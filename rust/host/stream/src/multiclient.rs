@@ -136,6 +136,9 @@ pub struct DeviceGuests {
     /// Each guest's controllers in the pool (`controller_sessions::key` of its launches, one for
     /// each screen), to unplug when it may no longer play.
     pads: Mutex<BTreeMap<u32, BTreeSet<String>>>,
+    /// How often each guest's pads were unplugged by a permission change, so its control peers
+    /// replay the controller announcements the new pads lost.
+    controller_unplugged: Mutex<BTreeMap<u32, u64>>,
     /// Latest waiter ticket per pending join request id so retried HTTP requests supersede
     /// abandoned blocking threads instead of racing on `Guests::outcome`.
     waiters: Mutex<std::collections::HashMap<u32, u64>>,
@@ -272,7 +275,7 @@ pub(crate) fn sweep(h: &Shared) {
             .collect();
         (live, live_owners, live_streams)
     };
-    let (game_ended, expired, keyboard_mouse, guest_streams, streaming, unplug_pads) = {
+    let (game_ended, expired, keyboard_mouse, guest_streams, streaming, unplug_pads, live_guests) = {
         let mut state = locked(&guests.state);
         let game_ended = state.follow_game(
             game.as_ref()
@@ -336,6 +339,7 @@ pub(crate) fn sweep(h: &Shared) {
             .filter(|g| !g.launches.is_empty() && g.permission.keyboard_mouse())
             .map(|g| g.id)
             .collect();
+        let live_guests: BTreeSet<u32> = state.guests().iter().map(|g| g.id).collect();
         (
             game_ended,
             expired,
@@ -343,8 +347,13 @@ pub(crate) fn sweep(h: &Shared) {
             guest_streams,
             streaming,
             unplug_pads,
+            live_guests,
         )
     };
+    {
+        let mut unplugged = locked(&guests.controller_unplugged);
+        unplugged.retain(|id, _| live_guests.contains(id));
+    }
     guests.reconcile_releases(&guest_streams, &live_owners, streaming, owner_gen_before);
     if !game_ended.is_empty() {
         guests.answered.notify_all();
@@ -793,6 +802,14 @@ impl DeviceGuests {
         })
     }
 
+    /// Generation of controller unplugs for `launch`'s guest; 0 for an owner or none yet.
+    pub fn controller_epoch(&self, launch: &Launch) -> u64 {
+        launch
+            .guest()
+            .and_then(|id| locked(&self.controller_unplugged).get(&id).copied())
+            .unwrap_or(0)
+    }
+
     /// Whether `event` from session `s` reaches the PC: a guest's only with its permission, and
     /// keyboard and mouse input only from their holder. Without guests streaming, non-guest
     /// sessions cost one atomic load; guest sessions always check `self.state`.
@@ -1103,8 +1120,14 @@ impl DeviceGuests {
         // with the guest's next controller input.
         if !permission.gamepads() {
             let keys = locked(&self.pads).get(&id).cloned().unwrap_or_default();
+            let mut unplugged = false;
             for key in &keys {
-                h.controller_sessions.unplug(key);
+                unplugged |= h.controller_sessions.unplug(key);
+            }
+            if unplugged {
+                let mut epoch = locked(&self.controller_unplugged);
+                let slot = epoch.entry(id).or_default();
+                *slot = slot.wrapping_add(1).max(1);
             }
         }
         self.wake_sweeper();

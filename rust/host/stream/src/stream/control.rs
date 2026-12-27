@@ -1,6 +1,7 @@
 //! The control worker: ENet control peers, input dispatch, feedback and roaming for every
 //! session.
 
+mod announcements;
 mod audio;
 mod clipboard;
 mod cursor;
