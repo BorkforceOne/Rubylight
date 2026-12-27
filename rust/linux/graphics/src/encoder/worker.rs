@@ -71,11 +71,13 @@ struct Shared {
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+/// How long the end waits for the thread. A driver may keep it for ever, and a slow one that is
+/// well (the first picture opens the device) is not to run beside the next encoder.
+const PATIENCE: Duration = Duration::from_secs(2);
 pub(super) struct Worker {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
-    /// How long the end waits for the thread. None: until it is done.
-    patience: Option<Duration>,
+    patience: Duration,
     on_gpu: bool,
 }
 impl Worker {
@@ -170,7 +172,7 @@ impl Worker {
         Ok(Self {
             shared,
             thread: Some(thread),
-            patience: None,
+            patience: PATIENCE,
             on_gpu,
         })
     }
@@ -251,9 +253,9 @@ impl Worker {
         }
         self.take()
     }
-    /// The end gives the thread only a moment. A driver may keep it for ever.
+    /// The end gives the thread only a moment: somebody waits for the desktop to close.
     pub fn leave_behind(&mut self) {
-        self.patience = Some(Duration::from_millis(200));
+        self.patience = Duration::from_millis(200);
     }
     pub fn joined(&self) -> bool {
         self.shared.joined.load(Ordering::Acquire)
@@ -272,17 +274,22 @@ impl Drop for Worker {
         let Some(thread) = self.thread.take() else {
             return;
         };
-        if let Some(patience) = self.patience {
-            let until = Instant::now() + patience;
-            while !thread.is_finished() {
-                if Instant::now() >= until {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
+        if !join_within(thread, self.patience) {
+            tracing::warn!("the graphics driver does not answer; its encoder is left behind");
         }
-        let _ = thread.join();
     }
+}
+/// Whether the thread ended within `patience`. One that did not goes on by itself.
+fn join_within(thread: JoinHandle<()>, patience: Duration) -> bool {
+    let until = Instant::now() + patience;
+    while !thread.is_finished() {
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let _ = thread.join();
+    true
 }
 impl Shared {
     /// The next picture and the loss reported before it; `None` at the end.
@@ -627,5 +634,24 @@ impl Encoding {
         self.spent.encoded += converted.elapsed();
         shared.rate.store(rate, Ordering::Release);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_thread_the_driver_keeps_is_left_and_a_finished_one_is_joined() {
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let stuck = std::thread::spawn(move || {
+            let _ = held.recv();
+        });
+        assert!(!join_within(stuck, Duration::from_millis(20)));
+        drop(release);
+        assert!(join_within(
+            std::thread::spawn(|| {}),
+            Duration::from_secs(10)
+        ));
     }
 }
