@@ -72,6 +72,15 @@ public final class HostWaker {
         return plan != null;
     }
 
+    /** On the handler thread, accept an online report between ticks. Other reports leave the resend timer alone. */
+    boolean finishIfOnline() {
+        if (plan == null) return false;
+        ComputerDetails current = host.get();
+        if (current == null || current.state != ComputerDetails.State.ONLINE) return false;
+        advance(run, current);
+        return true;
+    }
+
     /** Starts the wait; false when one is under way already. */
     public boolean start() {
         if (plan != null) {
@@ -97,10 +106,10 @@ public final class HostWaker {
     }
 
     private void tick(int mine) {
-        if (mine != run || plan == null) {
-            return;
-        }
-        ComputerDetails current = host.get();
+        if (mine == run && plan != null) advance(mine, host.get());
+    }
+
+    private void advance(int mine, ComputerDetails current) {
         boolean online = current != null && current.state == ComputerDetails.State.ONLINE;
         switch (plan.next(online, clock.getAsLong())) {
             case ONLINE:

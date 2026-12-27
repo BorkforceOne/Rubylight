@@ -43,6 +43,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Open &amp; play network wait, session/read retries, stable-id matching, timeout limits and PIN gating. */
 @RunWith(RobolectricTestRunner.class)
@@ -118,6 +119,33 @@ public class GameDetailOpenPlayRecoveryTest extends GameDetailOpenPlayCase {
         assertEquals(GameDetailActivity.Auto.COUNTING, screen.auto);
         assertEquals(1, Collections.frequency(rig.transport.calls, "tower|library"));
         assertFalse(OpenPlay.armed(context));
+    }
+
+    @Test
+    public void pollsDoNotRestartTheReadAfterTheCountdown() throws Exception {
+        open(true, null, null);
+        loaded();
+        AtomicLong clock = new AtomicLong();
+        ReflectionHelpers.setField(screen, "drawn", new HostsDrawn(clock::get));
+        rig.transport.calls.clear();
+        CountDownLatch hold = holdReads();
+        try {
+            pass(3100);
+            assertEquals(GameDetailActivity.Auto.GOING, screen.auto);
+            feed.update(nativeHost("other", "Other PC", true));
+            pass(1000);
+            // A minute boundary normally redraws relative times.
+            clock.addAndGet(HostsDrawn.CLOCK_STEP_MS);
+            feed.update(nativeHost("tower", "Tower", true));
+            pass(1000);
+            assertTrue(screen.plays.isEmpty());
+        } finally {
+            hold.countDown();
+        }
+        readsDone();
+        assertEquals(Collections.singletonList("Portal"), screen.plays);
+        assertEquals(1, Collections.frequency(rig.transport.calls, "tower|library"));
+        assertEquals(1, Collections.frequency(rig.transport.calls, "tower|session"));
     }
 
     @Test
@@ -425,6 +453,31 @@ public class GameDetailOpenPlayRecoveryTest extends GameDetailOpenPlayCase {
     }
 
     @Test
+    public void anAutomaticWakeStillChecksThePairingWhenItRetriesTheSession() throws Exception {
+        open(false, "00:11:22:33:44:55", null);
+        loaded();
+        pass(3100);
+        readsDone();
+        assertTrue(screen.isWakeWaiting());
+        rig.transport.reply("tower", "session", SESSION_FAILS);
+        feed.update(nativeHost("tower", "Tower", true));
+        pass(1100);
+        readsDone();
+        assertTrue(screen.model.sessionUnread);
+        assertTrue(screen.plays.isEmpty());
+
+        rig.transport.reply("tower", "session", ok(NativeApiFixtures.IDLE));
+        ComputerDetails replacement = nativeHost("tower", "Tower", true);
+        replacement.serverCert = NativeApiFixtures.otherIdentity().certificate;
+        feed.update(replacement);
+        pass(2100);
+        readsDone();
+        assertTrue(screen.plays.isEmpty());
+        assertEquals(context.getString(R.string.scut_not_paired),
+                ((TextView) shown().findViewById(android.R.id.message)).getText().toString());
+    }
+
+    @Test
     public void aPcThatWokeStillHasALimitWhenItsReadNeverComesBack() throws Exception {
         open(false, "00:11:22:33:44:55", null);
         Dialog countdown = shown();
@@ -441,6 +494,9 @@ public class GameDetailOpenPlayRecoveryTest extends GameDetailOpenPlayCase {
         assertTrue("within the limit", ShadowDialog.getLatestDialog() == countdown);
         pass(16_000);
         hold.countDown();
+        readsDone();
+        assertTrue("the late read cannot turn into a manual start", screen.plays.isEmpty());
+        assertFalse("the timed out read was discarded", screen.modelLive);
         assertEquals(context.getString(R.string.open_play_no_list, "Tower"),
                 ((TextView) shown().findViewById(android.R.id.message)).getText().toString());
         assertTrue(OpenPlay.armed(context));

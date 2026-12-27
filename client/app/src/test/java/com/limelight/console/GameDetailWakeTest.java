@@ -256,14 +256,17 @@ public class GameDetailWakeTest {
             assertEquals(page.screen.getString(R.string.console_wake_waiting, "Tower"), page.note.getText().toString());
             assertTrue("nothing starts while it sleeps", Detail.played.isEmpty());
 
+            page.rig.transport.calls.clear();
             page.host(true, "aa:bb:cc:dd:ee:ff");
-            page.pass(1_100);
-            await(() -> Detail.played.size() == 1);
-            assertEquals("Portal", Detail.played.get(0));
+            assertFalse("the feed's answer ends the wait before the next tick", page.screen.isWakeWaiting());
+            page.readsDone();
+            assertEquals(Collections.singletonList("Portal"), page.screen.plays);
             page.pass(60_000);
             page.readsDone();
             page.pass(1_000);
             assertEquals("exactly one start", 1, Detail.played.size());
+            assertEquals(1, Collections.frequency(page.rig.transport.calls, "tower|library"));
+            assertEquals(1, Collections.frequency(page.rig.transport.calls, "tower|session"));
         } finally {
             page.close();
         }
@@ -522,7 +525,6 @@ public class GameDetailWakeTest {
                     "Portal", "steam:400", false))));
             page.host(true, "aa:bb:cc:dd:ee:ff");
             page.pass(1_100);
-            // The refreshed model can arrive before the waker's next tick handles the pending start.
             await(() -> {
                 android.app.Dialog dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
                 return dialog != null && dialog.isShowing();

@@ -367,7 +367,6 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
         if (feed != null) {
             feed.pause();
         }
-        handler.removeCallbacks(reload);
         handler.removeCallbacks(stopWaiting);
         super.onPause();
     }
@@ -414,7 +413,8 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
 
     @Override
     public void onHostsChanged() {
-        if (currentHost() == null) {
+        ComputerDetails current = currentHost();
+        if (current == null) {
             // Drop even a pending read, and redraw if a PC with the same details is paired again.
             generation++;
             drawn.forget();
@@ -422,10 +422,14 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
             if (model != null) views.pcRemoved();
             return;
         }
-        // An automatic start and a wake wait on the polls themselves, so check each one for a reload.
-        // Otherwise every poll reports the PC, changed or not, and only news is worth reading the page again for.
-        boolean waitsOnPolls = auto != Auto.OFF || playWhenReady || wakePressedOnHome || isWakeWaiting();
-        if (waitsOnPolls || drawn.changed(drawnFrom(feed.host(hostUuid)), feed.checking(hostUuid))) {
+        // onOnline starts a fresh read now. Don't queue another one behind it.
+        if (waker != null && waker.finishIfOnline()) return;
+        // An unchanged poll must not supersede a slow read after the countdown or wake.
+        // redrawAtNextPoll lets the next poll redraw once the refresh has finished.
+        List<ComputerDetails> hosts = drawnFrom(current);
+        boolean checking = feed.checking(hostUuid);
+        boolean starting = auto != Auto.OFF || playWhenReady || wakePressedOnHome;
+        if (starting ? drawn.hostsChanged(hosts, checking) : drawn.changed(hosts, checking)) {
             scheduleReload();
         }
     }
@@ -486,6 +490,8 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
 
     void forceLiveReload() {
         generation++;
+        // If the service isn't ready for the read yet, the next poll must try again.
+        drawn.forget();
         modelLive = false;
         handler.removeCallbacks(reload);
         reloadNow();
@@ -622,23 +628,26 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
                 if (auto == Auto.NETWORK && live) {
                     openPlay.onNetworkRead(snapshot.host(hostUuid));
                 }
-                if (auto == Auto.GOING && !openPlay.autoActed) {
-                    if (live) openPlay.actOnAuto();
-                } else if (playWhenReady && !isWakeWaiting() && (auto != Auto.GOING || live)) {
-                    // The PC woke and the page is fresh from it: the Play that started the wait carries on, once.
+                if (isWakeWaiting() || (auto == Auto.GOING && !live)) return;
+                boolean actOnAuto = auto == Auto.GOING && !openPlay.autoActed;
+                if (playWhenReady || actOnAuto) {
+                    // A retry after an unreadable session still belongs to the PC we woke.
                     playWhenReady = false;
-                    if (auto == Auto.GOING) {
+                    int issue = wakeTarget == null ? 0 : wakeTarget.problem(currentHost(), feed.binder(), false);
+                    if (issue != 0) {
+                        openPlay.wakeFailed(issue, null);
+                    } else if (actOnAuto) {
+                        openPlay.actOnAuto();
+                    } else if (auto == Auto.GOING) {
                         openPlay.startAuto(next);
+                    } else if (!GameAction.sameApp(wakeGame, next.app())) {
+                        openPlay.wakeFailed(R.string.startup_app_missing, null);
+                    } else if (next.canStart()) {
+                        playsAfterWake = true;
+                        onPlay();
+                        playsAfterWake = false;
                     } else {
-                        int issue = wakeTarget.problem(currentHost(), feed.binder(), false);
-                        if (issue != 0) openPlay.wakeFailed(issue, null);
-                        else if (!GameAction.sameApp(wakeGame, next.app())) openPlay.wakeFailed(R.string.startup_app_missing, null);
-                        else if (next.canStart()) {
-                            playsAfterWake = true;
-                            onPlay();
-                            playsAfterWake = false;
-                        }
-                        else WakeFeedback.said(this, next.hostName, whyNot(next));
+                        WakeFeedback.said(this, next.hostName, whyNot(next));
                     }
                 }
             }
@@ -725,8 +734,12 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
         if (views.offersWake(model)) wakeAndPlay();
     }
 
-    private void cancelWake() {
+    void cancelWake() {
+        // A late answer must not start a game once the wait has ended.
+        generation++;
+        handler.removeCallbacks(reload);
         playWhenReady = false;
+        wakeTarget = null;
         if (waker != null) {
             waker.cancel();
         }
@@ -749,6 +762,7 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
             openPlay.wakeFailed(R.string.error_pc_offline, null);
             return;
         }
+        wakeTarget = new GameAction(computer, feed.binder());
         if (computer.state == ComputerDetails.State.ONLINE) {
             // It woke by itself since the page was drawn: refresh, then the second press plays.
             // An automatic start has no second press: it plays once the page is fresh.
@@ -783,10 +797,8 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
                     // Reload at once: the page needs the PC's library and its running game before it plays.
                     // The wake's limit ended with the wake; a read that never comes back needs its own.
                     if (auto == Auto.GOING) openPlay.startAutoLimit();
-                    modelLive = false;
                     loadedSignature = null;
-                    handler.removeCallbacks(reload);
-                    reloadNow();
+                    forceLiveReload();
                 }
 
                 @Override
@@ -807,7 +819,6 @@ public class GameDetailActivity extends NightjarActivity implements HostFeed.Lis
             });
         }
         wakeGame = model.app();
-        wakeTarget = new GameAction(computer, feed.binder());
         playWhenReady = true;
         waker.start();
         render(model, computer);

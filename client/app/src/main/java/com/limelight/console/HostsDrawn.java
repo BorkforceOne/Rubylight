@@ -21,6 +21,7 @@ final class HostsDrawn {
 
     private final LongSupplier clock;
     private Object[] drawn;
+    private long minute;
 
     HostsDrawn() {
         this(System::currentTimeMillis);
@@ -37,7 +38,8 @@ final class HostsDrawn {
      * @param waiting the feed still waits for a saved PC ({@link HostFeed#waiting}); Home's empty state follows it
      */
     void set(List<ComputerDetails> hosts, boolean waiting) {
-        drawn = key(hosts, waiting, clock.getAsLong());
+        drawn = key(hosts, waiting);
+        minute = clock.getAsLong() / CLOCK_STEP_MS;
     }
 
     /** The next poll reloads whatever it brings. */
@@ -47,15 +49,19 @@ final class HostsDrawn {
 
     /** Whether a reload now would start from anything the last one did not have. */
     boolean changed(List<ComputerDetails> hosts, boolean waiting) {
-        return drawn == null || !Arrays.deepEquals(drawn, key(hosts, waiting, clock.getAsLong()));
+        return minute != clock.getAsLong() / CLOCK_STEP_MS || hostsChanged(hosts, waiting);
     }
 
-    private static Object[] key(List<ComputerDetails> hosts, boolean waiting, long nowMs) {
-        Object[] key = new Object[hosts.size() + 2];
+    /** A start waits for news of its PC. Updating relative times can wait until the read finishes. */
+    boolean hostsChanged(List<ComputerDetails> hosts, boolean waiting) {
+        return drawn == null || !Arrays.deepEquals(drawn, key(hosts, waiting));
+    }
+
+    private static Object[] key(List<ComputerDetails> hosts, boolean waiting) {
+        Object[] key = new Object[hosts.size() + 1];
         key[0] = waiting;
-        key[1] = nowMs / CLOCK_STEP_MS;
         for (int i = 0; i < hosts.size(); i++) {
-            key[i + 2] = hosts.get(i).fields();
+            key[i + 1] = hosts.get(i).fields();
         }
         return key;
     }

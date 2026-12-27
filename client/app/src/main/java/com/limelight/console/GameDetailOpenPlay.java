@@ -283,6 +283,7 @@ final class GameDetailOpenPlay {
     /** An automatic start failed and says so: the player lands on Home, and the guard stays armed. */
     void autoFailed(AlertDialog said) {
         if (activity.auto != GameDetailActivity.Auto.GOING) return;
+        activity.cancelWake();
         endAuto();
         if (said == null) {
             activity.finish();
