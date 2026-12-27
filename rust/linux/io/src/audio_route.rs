@@ -166,10 +166,11 @@ impl AudioPreparation<Route> for Arc<Route> {
     }
 }
 
-/// Restores what an interrupted stream left, unless a stream is using it.
+/// Restores what an interrupted stream left, unless a stream has the default device. One that only
+/// listens leaves it alone, and would keep the PC on a sink that is gone.
 pub fn recover(directory: &Path) -> Result<()> {
     let active = active();
-    if active.is_some() {
+    if active.as_ref().is_some_and(|active| !active.capture_only) {
         return Ok(());
     }
     restore(directory, JOURNAL, false)?;
@@ -564,7 +565,7 @@ impl PendingRestoreWatch {
                             return;
                         }
                     }
-                    if active().is_none() && directory.join(JOURNAL).exists() {
+                    if directory.join(JOURNAL).exists() {
                         let _ = recover(&directory);
                     }
                     if !microphone::in_use() && directory.join(microphone::JOURNAL).exists() {

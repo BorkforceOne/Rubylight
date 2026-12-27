@@ -218,6 +218,12 @@ fn the_choice_survives_the_session_manager(directory: &Path, server: &mut pipewi
     assert_eq!(saved(), [true, true]);
     // Nothing could say what to put back after a stream that starts now.
     assert!(MicrophoneRoute::acquire(directory).is_err());
+    // A stream that only listens to an output does not keep the PC from getting its own back.
+    let listens = self::config(&format!(
+        "audio_sink = {DESK}\naudio_sink_capture_only = enabled\n"
+    ));
+    let _listening = Route::acquire(&listens, directory, false, 2).unwrap();
+    assert_eq!(saved(), [true, true]);
 
     let _watch = PendingRestoreWatch::start(directory.into());
     server.start("wireplumber");
