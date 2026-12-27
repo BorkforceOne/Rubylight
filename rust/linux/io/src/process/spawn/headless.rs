@@ -232,7 +232,7 @@ impl Process {
         let hdr = environment
             .get("SUNSHINE_CLIENT_HDR")
             .is_some_and(|s| s == "true");
-        compositor::launch(rate, hdr, cancel, |mut command, layer| {
+        compositor::launch(rate, hdr, cancel, |mut command, layer, limit| {
             let job = Job::gamescope()?;
             command
                 .args(["--backend", "headless", "--expose-wayland"])
@@ -286,7 +286,7 @@ impl Process {
                     }
                     let _ = std::io::copy(&mut output, &mut std::io::sink());
                 })?;
-            let deadline = Instant::now() + Duration::from_secs(15);
+            let deadline = Instant::now() + limit;
             let mut early: Option<(Endpoints, Instant)> = None;
             let (node, display, x11) = loop {
                 let now = Instant::now();

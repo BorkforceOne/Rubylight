@@ -1,7 +1,12 @@
 //! Optional Gamescope for a private launch. Only the matching compositor, helper and
 //! Vulkan layer understand this combination of fractional refresh, pacing and HDR.
 use super::{Command, CommandCancellation, Path, PathBuf, Rate, Result, find_program};
-use std::env;
+use std::{env, time::Duration};
+
+/// How long a compositor may take until it names its picture and its display.
+const START: Duration = Duration::from_secs(15);
+/// The same for the private one while the system's can take over, should it hang.
+const START_BEFORE_STOCK: Duration = Duration::from_secs(6);
 
 fn package(binary: PathBuf) -> Option<PathBuf> {
     let binary = binary.canonicalize().ok()?;
@@ -44,7 +49,7 @@ pub(super) fn launch<T>(
     rate: Rate,
     hdr: bool,
     cancel: Option<&CommandCancellation>,
-    attempt: impl FnMut(Command, Option<&Path>) -> Result<T>,
+    attempt: impl FnMut(Command, Option<&Path>, Duration) -> Result<T>,
 ) -> Result<T> {
     let setting = env::var_os("RUBYLIGHT_GAMESCOPE");
     select(
@@ -65,7 +70,7 @@ fn select<T>(
     rate: Rate,
     hdr: bool,
     cancel: Option<&CommandCancellation>,
-    mut attempt: impl FnMut(Command, Option<&Path>) -> Result<T>,
+    mut attempt: impl FnMut(Command, Option<&Path>, Duration) -> Result<T>,
 ) -> Result<T> {
     if setting != Some("0".as_ref())
         && let Some(binary) = lookup()
@@ -76,7 +81,12 @@ fn select<T>(
                 .parent()
                 .map(Path::to_owned);
             tracing::info!("Starting rubylight-gamescope for the private game");
-            match attempt(command, dir.as_deref()) {
+            let limit = if stock.is_some() {
+                START_BEFORE_STOCK
+            } else {
+                START
+            };
+            match attempt(command, dir.as_deref(), limit) {
                 Ok(value) => return Ok(value),
                 Err(error) if cancel.is_some_and(CommandCancellation::requested) => {
                     return Err(error);
@@ -100,7 +110,7 @@ fn select<T>(
     tracing::info!("Starting system Gamescope for the private game");
     let mut command = Command::new(stock);
     configure(&mut command, rate, false, hdr);
-    attempt(command, None)
+    attempt(command, None, START)
 }
 
 fn configure(command: &mut Command, rate: Rate, private: bool, hdr: bool) {
@@ -222,8 +232,17 @@ fn installed_package_is_preferred_and_failed_launch_retries_only_once() {
             Rate(60_000),
             true,
             None,
-            |mut command, layer| {
+            |mut command, layer, limit| {
                 calls.push(layer.is_some());
+                let first_of_two = fail && layer.is_some();
+                assert_eq!(
+                    limit,
+                    if first_of_two {
+                        START_BEFORE_STOCK
+                    } else {
+                        START
+                    }
+                );
                 assert_eq!(
                     command.get_args().any(|a| a == "--hdr-enabled"),
                     layer.is_some()
@@ -268,7 +287,7 @@ fn a_cancelled_launch_is_not_tried_again() {
         Rate(120_000),
         false,
         Some(&cancel),
-        |_, _| -> Result<()> {
+        |_, _, _| -> Result<()> {
             calls += 1;
             cancel.cancel()?;
             anyhow::bail!("cancelled")

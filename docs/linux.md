@@ -59,8 +59,9 @@ The [optional Rubylight Gamescope package](../packaging/gamescope/README.md)
 can follow the game's frame timing and keep fractional rates such as 59.94 Hz.
 Rubylight uses it automatically when installed. Keep system Gamescope installed
 for fallback where available.
-If the package is incomplete or does not get as far as opening its display,
-Rubylight logs the reason and tries system Gamescope once if installed. To use
+If the package is incomplete or does not get as far as opening its display
+within 6 seconds, Rubylight logs the reason and tries system Gamescope once if
+installed. To use
 system Gamescope directly, set `RUBYLIGHT_GAMESCOPE=0` in the host's environment
 and restart the host.
 For HDR, enable HDR on the client before starting
