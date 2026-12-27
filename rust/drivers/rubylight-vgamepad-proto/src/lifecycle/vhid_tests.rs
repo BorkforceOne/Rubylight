@@ -481,10 +481,11 @@ fn mouse_coalescing_multiplier_absolute_and_cursor_wake() {
         state.vhid_on_set_feature(VhidKind::Mouse, MOUSE_MULTIPLIER_FEATURE_ID, &[3, 0]),
         DriverStatus::Success
     );
-    let partial = state
+    let kept = state
         .vhid_submit_mouse(20, &VhidMouseSubmitRequest::scroll(20, false))
         .unwrap()
         .unwrap();
+    assert_eq!(kept.report_id, MOUSE_RELATIVE_REPORT_ID);
     assert_eq!(state.vhid.mouse.hdr.queue.in_flight.data[6], 1);
     state.vhid_submit_finish(VhidKind::Mouse, 0x2002, true, false);
     assert!(state.vhid_on_ready(VhidKind::Mouse).is_none());
