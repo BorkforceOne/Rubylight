@@ -630,3 +630,7 @@ Copyright (c) 2013-2022 Valve Corporation and (c) 2022 NVIDIA Corporation,
 under [BSD-2-Clause](https://github.com/ValveSoftware/gamescope/blob/87b52b06af91aaf5339264a437ea97f070793c7e/LICENSE).
 The staged package carries both notices and bundled dependency licences in
 `share/licenses/rubylight-gamescope`.
+
+## Nightjar's optional Radeon clock profile
+
+On 2026-12-27 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) adapted the lifetime of an amdgpu context from [Nonary's moonlight-qt](https://github.com/Nonary/moonlight-qt/tree/bf826108c032e478c5e6724e370e18e8cfec4180/app/streaming) (`gpuperformancehold.cpp` and `.h`, Chase Payne and contributors, GPL-3.0). Nightjar's Rust implementation in `client/protocol/desktop-media/src/stream/gpu_clocks/hold.rs` opts into STANDARD on the mapped render node for 60 fps HEVC on battery-free desktops. See [NOTICE](../NOTICE) and [LICENSE](../LICENSE).

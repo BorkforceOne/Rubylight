@@ -1107,3 +1107,11 @@ and Maxime Imperatori (0068). Changes adapt pacing, HDR and reconnect to one
 packed-RGB stream. The separate package builds ValveSoftware/gamescope 3.17.3
 (Valve Corporation and NVIDIA Corporation, BSD-2-Clause). It ships Gamescope's
 licence and Punktfunk's MIT notice. See rust/THIRD_PARTY.md.
+
+On 2026-12-27 RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) adapted the stream-scoped amdgpu
+context idea from Nonary's moonlight-qt, Chase Payne and contributors, GPL-3.0,
+app/streaming/gpuperformancehold.{cpp,h} at bf826108c032e478c5e6724e370e18e8cfec4180.
+Nightjar's client/protocol/desktop-media/src/stream/gpu_clocks/hold.rs uses
+STANDARD on the mapped VA-API render node for selected HEVC streams, opt-in.
+https://github.com/Nonary/moonlight-qt

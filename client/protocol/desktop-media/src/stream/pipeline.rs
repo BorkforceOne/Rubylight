@@ -250,6 +250,8 @@ pub struct Decoder {
     /// import in `receive` drops the map, and Vulkan video takes the stream over where it can
     /// (`vulkan_for_unmapped`).
     vaapi_mapped: bool,
+    #[cfg(target_os = "linux")]
+    clock_hold: Option<std::fs::File>,
     /// The stream format Vulkan video decodes in place of a VAAPI decoder whose pictures could
     /// not be mapped: should FFmpeg take it to software, VAAPI through memory is next, not software.
     stands_in: Option<u32>,
@@ -354,6 +356,8 @@ impl Decoder {
             generation: 0,
             packed_mapped: false,
             vaapi_mapped: false,
+            #[cfg(target_os = "linux")]
+            clock_hold: None,
             stands_in: None,
             refused: Vec::new(),
             chip: Default::default(),
@@ -945,6 +949,8 @@ impl Decoder {
     /// so the stream never decodes in software under a hardware decoder's name, nor fails every
     /// frame (AV1) while another decoder could decode it.
     fn replace_refused(&mut self, refused: Hardware) {
+        #[cfg(target_os = "linux")]
+        drop(self.clock_hold.take());
         let setup = self.setup.expect("decoder setup precedes frames");
         let attempt = self
             .decoder
@@ -1057,6 +1063,8 @@ fn say_cuda_fallback(shared: &Shared, decoder: &mut media::VideoDecoder) {
 impl Decoder {
     fn setup_with_notice(&mut self, setup: &VideoSetup, notify_failure: bool) -> Result<(), i32> {
         self.setup = Some(*setup);
+        #[cfg(target_os = "linux")]
+        drop(self.clock_hold.take());
         self.generation = super::decoder_cache::generation();
         self.shared
             .fps_millihz
@@ -1677,6 +1685,8 @@ impl VideoDecoder for Decoder {
     }
 
     fn cleanup(&mut self) {
+        #[cfg(target_os = "linux")]
+        drop(self.clock_hold.take());
         if let Some(summary) = self
             .pyrowave
             .as_ref()
@@ -1925,9 +1935,12 @@ mod cleanup_tests {
         #[cfg(target_os = "linux")]
         {
             decoder.vaapi_refused = true;
+            decoder.clock_hold = Some(std::fs::File::open("/dev/null").unwrap());
         }
 
         decoder.cleanup();
+        #[cfg(target_os = "linux")]
+        assert!(decoder.clock_hold.is_none());
 
         assert!(
             decoder.refused.is_empty(),

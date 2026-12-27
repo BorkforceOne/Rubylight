@@ -741,6 +741,13 @@ impl Decoder {
             mapped = false;
         }
         self.vaapi_mapped = mapped && decoder.hardware == Hardware::Vaapi;
+        #[cfg(target_os = "linux")]
+        {
+            drop(self.clock_hold.take());
+            if self.vaapi_mapped {
+                self.clock_hold = crate::stream::gpu_clocks::hold::start(setup, self.hardware);
+            }
+        }
         say_cuda_fallback(&self.shared, &mut decoder);
         // The overlay's decoder name, in the log for runs nobody watches.
         eprintln!("nightjar: video decoder {}", decoder.name);
@@ -1090,6 +1097,8 @@ impl Decoder {
         // it can, from a key frame, before every picture goes through memory.
         if unmapped {
             self.vaapi_mapped = false;
+            #[cfg(target_os = "linux")]
+            drop(self.clock_hold.take());
             if let Some(vulkan) = self.vulkan_instead(true, false, &setup) {
                 self.decoder = None;
                 self.install(vulkan, &setup);
