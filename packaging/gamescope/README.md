@@ -20,6 +20,33 @@ built for the native architecture only. Layer pacing and HDR need that layer.
 The launcher recognises the v1 directory and enables its layer only for
 private sessions. See [Linux setup](../../docs/linux.md#gamescope).
 
+## Release packages
+
+The independent **Optional Linux Gamescope** workflow runs for a pushed
+release tag or a manual dispatch. Download the matching package and SHA-256
+file from its artifacts. This workflow has read-only source access and does
+not gate or publish the host release. A release created by automation can
+use a manual dispatch at that tag.
+
+To reproduce a matrix build, start at the repository root. Replace the image
+with another matrix entry for Debian 13, Fedora, openSUSE Tumbleweed or Arch.
+Only run the dependency installer in a disposable container.
+
+```sh
+version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
+mkdir -p dist
+docker run --rm -v "$PWD/packaging/gamescope:/src/packaging/gamescope:ro" \
+  -v "$PWD/third-party/licenses:/src/third-party/licenses:ro" -v "$PWD/dist:/out" \
+  -w /work ubuntu:24.04 bash -ec 'bash /src/packaging/gamescope/dependencies.sh
+  bash /src/packaging/gamescope/package.sh "$1"' bash "$version"
+```
+
+The build pins newer Wayland, libdrm, xkbcommon and Pixman for distributions
+that need them. Their shared objects live beside the private executable and
+use a relative loader path. The system linker configuration stays unchanged.
+Install system Gamescope separately for automatic fallback on distributions
+where it is unavailable in the default repository.
+
 ## Sources
 
 [Gamescope 3.17.3](https://github.com/ValveSoftware/gamescope/tree/87b52b06af91aaf5339264a437ea97f070793c7e)

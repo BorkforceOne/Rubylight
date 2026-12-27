@@ -1,0 +1,41 @@
+name: Optional Linux Gamescope
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+permissions:
+  contents: read
+
+# Independent artifacts. No host checks or publication jobs depend on these builds.
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { distro: ubuntu, image: 'ubuntu:24.04' }
+          - { distro: debian, image: 'debian:13' }
+          - { distro: fedora, image: 'fedora:latest' }
+          - { distro: opensuse, image: 'opensuse/tumbleweed:latest' }
+          - { distro: arch, image: 'archlinux:latest' }
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
+        with:
+          persist-credentials: false
+      - name: Build in the target distribution
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["workspace"]["package"]["version"])')
+          mkdir dist
+          docker run --rm -v "$PWD/packaging/gamescope:/src/packaging/gamescope:ro" \
+            -v "$PWD/third-party/licenses:/src/third-party/licenses:ro" -v "$PWD/dist:/out" \
+            -w /work "$IMAGE" bash -ec 'bash /src/packaging/gamescope/dependencies.sh
+            bash /src/packaging/gamescope/package.sh "$1"' bash "$version"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: rubylight-gamescope-${{ matrix.distro }}-x86_64
+          path: dist/
+          if-no-files-found: error

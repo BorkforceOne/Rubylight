@@ -22,8 +22,8 @@ done
 [[ $(git write-tree) == a43975ad0efc182150b82965125c65f86bbbf2a7 ]]
 cp "$here/wayland-protocols.wrap" subprojects/
 meson setup build --buildtype=release --prefix="$prefix" --libdir=lib \
-    -Dforce_fallback_for=libliftoff,vkroots,wlroots,libdisplay-info \
+    -Dforce_fallback_for=libliftoff,vkroots,wlroots,libdisplay-info,wayland-protocols \
     -Dpipewire=enabled -Dinput_emulation=enabled -Denable_openvr_support=false \
     -Denable_tests=false -Dbenchmark=disabled
-meson compile -C build -j "${JOBS:-4}"
+meson compile -C build -j "${JOBS:-4}" gamescope gamescopereaper "VkLayer_FROG_gamescope_wsi_$(uname -m)"
 bash "$here/stage.sh" "$DESTDIR$prefix"
