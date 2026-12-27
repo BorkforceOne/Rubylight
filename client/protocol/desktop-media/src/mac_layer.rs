@@ -1,5 +1,5 @@
 //! The Metal layer SDL draws the picture into on a Mac, an iPhone and an iPad, given back by HDR. On an
-//! Apple TV SDL draws no HDR, so nothing is left behind there.
+//! Apple TV the tvOS SDL patch restores the layer when its PQ renderer is destroyed.
 //!
 //! SDL keeps one layer for a window and uses it again for every Metal renderer it makes there. For HDR
 //! it gives the layer 16-bit pixels, linear sRGB and the display's extended range, and for SDR it sets

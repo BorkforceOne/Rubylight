@@ -1,23 +1,22 @@
---- a/src/render/metal/SDL_render_metal.m	2026-12-26 15:14:41
-+++ b/src/render/metal/SDL_render_metal.m	2026-12-26 15:14:42
-@@ -130,6 +130,11 @@
+--- a/src/render/metal/SDL_render_metal.m
++++ b/src/render/metal/SDL_render_metal.m
+@@ -130,6 +130,12 @@
  @property(nonatomic, retain) id<MTLRenderCommandEncoder> mtlcmdencoder;
  @property(nonatomic, retain) id<MTLLibrary> mtllibrary;
  @property(nonatomic, retain) id<CAMetalDrawable> mtlbackbuffer;
 +#ifdef SDL_PLATFORM_TVOS
-+/* Nightjar (tvos-pq-present.patch): linear output is drawn here and written to the drawable as PQ. */
++/* Nightjar, 2026-12-27. NickMagic25 adapted SDL 3.4.20's Metal renderer (Sam Lantinga,
++   zlib) for Apple TV. Linear output is drawn here and written to the drawable as PQ. */
 +@property(nonatomic, retain) id<MTLTexture> mtlpqframe;
 +@property(nonatomic, retain) id<MTLRenderPipelineState> mtlpqpipeline;
 +#endif
  @property(nonatomic, retain) NSMutableDictionary<NSNumber *, id<MTLSamplerState>> *mtlsamplers;
  @property(nonatomic, retain) id<MTLBuffer> mtlbufconstants;
  @property(nonatomic, retain) id<MTLBuffer> mtlbufquadindices;
-@@ -438,8 +443,68 @@
-     }
- 
+@@ -440,6 +446,66 @@
      return MakePipelineState(data, cache, [NSString stringWithFormat:@" (blend=custom 0x%x)", blendmode], blendmode);
-+}
-+
+ }
+ 
 +#ifdef SDL_PLATFORM_TVOS
 +/* Nightjar: tvOS has no wantsExtendedDynamicRangeContent. HDR goes out as HDR10: the frame is drawn in
 +   linear BT.709 (1.0 = 203 nits, SDL's PQ reference white) and one pass writes it as BT.2020 PQ. */
@@ -48,8 +47,8 @@
 +    desc.fragmentFunction = [library newFunctionWithName:@"nj_pq_fragment"];
 +    desc.colorAttachments[0].pixelFormat = format;
 +    return [device newRenderPipelineStateWithDescriptor:desc error:err];
- }
- 
++}
++
 +static id<MTLTexture> METAL_PQFrame(SDL3METAL_RenderData *data, id<MTLTexture> drawable)
 +{
 +    if (data.mtlpqframe == nil || data.mtlpqframe.width != drawable.width || data.mtlpqframe.height != drawable.height) {
@@ -81,7 +80,7 @@
  static bool METAL_ActivateRenderCommandEncoder(SDL_Renderer *renderer, MTLLoadAction load, MTLClearColor *clear_color, id<MTLBuffer> vertex_buffer)
  {
      SDL3METAL_RenderData *data = (__bridge SDL3METAL_RenderData *)renderer->internal;
-@@ -463,6 +528,11 @@
+@@ -463,6 +529,11 @@
              }
              if (data.mtlbackbuffer != nil) {
                  mtltexture = data.mtlbackbuffer.texture;
@@ -93,7 +92,7 @@
              }
          }
  
-@@ -2031,6 +2101,11 @@
+@@ -2031,6 +2102,11 @@
          //  But we'll still try to commit the command buffer in case it was already enqueued.
          if (ready) {
              SDL_assert(data.mtlbackbuffer != nil);
@@ -105,7 +104,27 @@
              /* Nightjar: tell the app about each drawable, which asks it when it was shown. */
              void (*presenting)(void *) = (void (*)(void *))SDL_GetPointerProperty(SDL_GetGlobalProperties(), "SDL.metal.presenting", NULL);
              if (presenting) {
-@@ -2224,6 +2299,8 @@
+@@ -2071,6 +2147,19 @@
+             }
+ 
+             DestroyAllPipelines(data.allpipelines, data.pipelinescount);
++
++#ifdef SDL_PLATFORM_TVOS
++            /* The next renderer can be SDL GPU instead of Metal. Give the shared layer back now. */
++            if (data.mtlpqpipeline != nil) {
++                data.mtllayer.pixelFormat = MTLPixelFormatBGRA8Unorm;
++                data.mtllayer.colorspace = NULL;
++#if __TV_OS_VERSION_MAX_ALLOWED >= 260000
++                if (@available(tvOS 26.0, *)) {
++                    data.mtllayer.preferredDynamicRange = CADynamicRangeStandard;
++                }
++#endif
++            }
++#endif
+ 
+             /* Release the metal view instead of destroying it,
+                in case we want to use it later (recreating the renderer)
+@@ -2224,6 +2313,8 @@
          if (@available(macos 10.11, iOS 16.0, *)) {
              scRGB_supported = true;
          }
@@ -114,30 +133,34 @@
  #endif
          if (renderer->output_colorspace != SDL_COLORSPACE_SRGB) {
              if (renderer->output_colorspace == SDL_COLORSPACE_SRGB_LINEAR && scRGB_supported) {
-@@ -2301,6 +2378,26 @@
+@@ -2300,7 +2391,30 @@
+             CGColorSpaceRef colorspace = CGColorSpaceCreateWithName(name);
              layer.colorspace = colorspace;
              CGColorSpaceRelease(colorspace);
-         }
++        }
 +#else
 +        if (renderer->output_colorspace == SDL_COLORSPACE_SRGB_LINEAR) {
 +            data.mtlpqpipeline = METAL_MakePQPipeline(mtldevice, MTLPixelFormatBGR10A2Unorm, &err);
 +            if (data.mtlpqpipeline == nil) {
++                METAL_DestroyRenderer(renderer);
++                renderer->internal = NULL;
 +                return SDL_SetError("The PQ present: %s", err.localizedDescription.UTF8String);
 +            }
-+        }
-+        {
-+            /* The layer outlives the renderer: SDR sets it back. */
-+            const bool pq = data.mtlpqpipeline != nil;
-+            CGColorSpaceRef colorspace = pq ? CGColorSpaceCreateWithName(kCGColorSpaceITUR_2100_PQ) : NULL;
-+            layer.pixelFormat = pq ? MTLPixelFormatBGR10A2Unorm : MTLPixelFormatBGRA8Unorm;
++            CGColorSpaceRef colorspace = CGColorSpaceCreateWithName(kCGColorSpaceITUR_2100_PQ);
++            if (colorspace == NULL) {
++                METAL_DestroyRenderer(renderer);
++                renderer->internal = NULL;
++                return SDL_SetError("The HDR10 color space is unavailable");
++            }
++            layer.pixelFormat = MTLPixelFormatBGR10A2Unorm;
 +            layer.colorspace = colorspace;
 +            CGColorSpaceRelease(colorspace);
 +#if __TV_OS_VERSION_MAX_ALLOWED >= 260000
 +            if (@available(tvOS 26.0, *)) {
-+                layer.preferredDynamicRange = pq ? CADynamicRangeHigh : CADynamicRangeStandard;
++                layer.preferredDynamicRange = CADynamicRangeHigh;
 +            }
 +#endif
-+        }
+         }
  #endif // !SDL_PLATFORM_TVOS
  
          layer.device = mtldevice;

@@ -1157,15 +1157,11 @@ impl App {
         self.hdr_wait = None;
         let gamescope = handheld::gamescope();
         let kms_auto = hdr_auto && kms::active();
-        // Apple TV's GPU renderer, which some picture settings need, has no HDR: the stream plays
-        // in SDR, as it did before Apple TV had HDR.
-        let tv_shaders = cfg!(target_os = "tvos") && sdl::renderer_name(self.renderer) == "gpu";
-        let shown = if tv_shaders && settings.hdr && !hdr_output {
-            handheld::HdrStream::SdrWithNote
-        } else {
-            handheld::hdr_stream(settings.hdr, hdr_output, gamescope, kms_auto)
-        };
-        match shown {
+        // Auto can outlive a TV or mode change. Also keep streams needing the shader renderer
+        // playable on Apple TV, where only the plain Metal renderer presents HDR.
+        let tv_sdr = cfg!(target_os = "tvos")
+            && (hdr_auto || sdl::renderer_is(self.renderer, "gpu"));
+        match handheld::hdr_stream(settings.hdr, hdr_output, gamescope, kms_auto || tv_sdr) {
             handheld::HdrStream::Refuse => {
                 let why = sdl::output_decision().and_then(Result::err).map_or(
                     "the compositor reports no HDR for this window",
@@ -1210,8 +1206,8 @@ impl App {
                     .map_or("no HDR output", handheld::SdrReason::says);
                 eprintln!("nightjar: HDR asked for, streaming in SDR: {why}");
                 settings.hdr = false;
-                self.hdr_note = Some(if tv_shaders {
-                    tr("HDR output unavailable").to_owned()
+                self.hdr_note = Some(if tv_sdr {
+                    trf("HDR is off for this stream. {}", &[&tr("HDR output unavailable")])
                 } else if gamescope {
                     tr(HDR_OFF_NOTE).to_owned()
                 } else {

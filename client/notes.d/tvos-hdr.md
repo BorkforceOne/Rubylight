@@ -1,2 +1,2 @@
-## en
-- Apple TV shows HDR. Turn on **Match Dynamic Range** in the Apple TV's settings, or set its format to 4K HDR.
+## desktop
+- Apple TV can show HDR10 streams. Turn on **Match Dynamic Range** or choose **4K HDR** on Apple TV. PyroWave, 4:4:4 and shader upscaling still use SDR. Thanks to **NickMagic25** (@NickMagic25, [#400](https://github.com/RamazanKara/Rubylight/pull/400)).

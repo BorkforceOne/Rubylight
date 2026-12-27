@@ -718,10 +718,17 @@ impl App {
             let _ = self.teardown_kms_hdr_calibration();
         }
         let swapchain_hdr = sdl::swapchain_takes_hdr(self.renderer);
-        // Apple TV shows HDR from the Metal renderer alone.
-        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         let (display_hdr, can_use_hdr_backend, target_gpu_for_hdr, vulkan_video) =
-            (sdl::window_display_hdr(self.window), true, is_gpu && !cfg!(target_os = "tvos"), false);
+            (sdl::window_display_hdr(self.window), true, is_gpu, false);
+        // Only Metal can show HDR on Apple TV. Leave AVPlayer alone on ordinary launcher frames.
+        #[cfg(target_os = "tvos")]
+        let (display_hdr, can_use_hdr_backend, target_gpu_for_hdr, vulkan_video) = (
+            calibrating && !swapchain_hdr && sdl::window_display_hdr(self.window),
+            true,
+            false,
+            false,
+        );
         #[cfg(target_os = "linux")]
         let (display_hdr, can_use_hdr_backend, target_gpu_for_hdr, vulkan_video) = (
             handheld::hdr_display(handheld::gamescope(), sdl::display_hdr_for(self.window)),
@@ -885,18 +892,15 @@ impl App {
     #[cfg(target_os = "tvos")]
     pub(crate) fn leave_hdr_after_stream(&mut self) {
         let hdr = self.launcher.screen != Screen::HdrCalibration
-            && sdl::renderer_name(self.renderer) == "metal"
+            && sdl::renderer_is(self.renderer, "metal")
             && sdl::swapchain_takes_hdr(self.renderer);
         if !hdr || self.hdr_leave_retry.is_some_and(|at| Instant::now() < at) {
             return;
         }
         // A start on its way, or one that waits for an answer, keeps the mode it was made for.
-        let busy = self.network_launch.is_some()
+        let busy = self.stream_comes()
             || self.stream_holds_renderer()
-            || self.pending_replace.is_some()
-            || self.attempts.is_connecting()
             || self.attempts.is_busy()
-            || self.probe.is_some()
             || !self.ending_probes.is_empty()
             || self.teardowns_busy();
         if busy {
@@ -1806,6 +1810,18 @@ impl App {
 #[cfg(test)]
 mod hdr_calibration_swapchain_tests {
     use super::{UnixCalibrationSwitch, UnixHdrCalibrationSwapchain};
+
+    #[test]
+    fn apple_tv_calibration_borrows_metal_and_returns_to_the_sdr_shader_renderer() {
+        let mut state = UnixHdrCalibrationSwapchain::default();
+        let switch = |state: &mut UnixHdrCalibrationSwapchain, calibrating, display, gpu, hdr| {
+            state.decide(calibrating, display, gpu, hdr, true, false).map(|s| (s.gpu, s.hdr))
+        };
+        assert_eq!(switch(&mut state, true, false, true, false), None, "SDR TV");
+        assert_eq!(switch(&mut state, true, true, true, false), Some((false, true)));
+        assert_eq!(switch(&mut state, false, true, false, true), Some((true, false)));
+        assert_eq!(switch(&mut state, false, true, true, false), None);
+    }
 
     #[test]
     fn macos_metal_calibration_switches_to_hdr_once_and_restores_sdr_on_exit() {

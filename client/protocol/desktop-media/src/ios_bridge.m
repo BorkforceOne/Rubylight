@@ -13,9 +13,9 @@
 #import <AVFoundation/AVFoundation.h>
 #if TARGET_OS_TV
 #import <AVKit/AVKit.h>
+#import <CoreMedia/CoreMedia.h>
 #endif
 #import <CoreHaptics/CoreHaptics.h>
-#import <CoreMedia/CoreMedia.h>
 #if !TARGET_OS_TV
 #import <CoreMotion/CoreMotion.h>
 #import <CoreSpotlight/CoreSpotlight.h>
@@ -623,14 +623,14 @@ void nj_tv_display(void *ui_window, bool *eligible, bool *matching, float *headr
 
 // Asks for HDR10 at the rate the screen runs now, or gives the mode back. tvOS honors it only as
 // its Match Content settings allow.
-void nj_tv_set_hdr(void *ui_window, bool hdr) {
+bool nj_tv_set_hdr(void *ui_window, bool hdr) {
     UIWindow *window = (__bridge UIWindow *)ui_window;
     if (!window) {
-        return;
+        return false;
     }
     if (!hdr) {
         window.avDisplayManager.preferredDisplayCriteria = nil;
-        return;
+        return true;
     }
     NSDictionary *colour = @{
         (__bridge id)kCMFormatDescriptionExtension_ColorPrimaries :
@@ -645,12 +645,17 @@ void nj_tv_set_hdr(void *ui_window, bool hdr) {
                                                      (__bridge CFDictionaryRef)colour, &format);
     if (status != noErr) {
         fprintf(stderr, "nightjar: Apple TV HDR: no format description (%d)\n", (int)status);
-        return;
+        return false;
     }
-    window.avDisplayManager.preferredDisplayCriteria =
+    AVDisplayCriteria *criteria =
         [[AVDisplayCriteria alloc] initWithRefreshRate:(float)window.screen.maximumFramesPerSecond
                                      formatDescription:format];
     CFRelease(format);
+    if (!criteria) {
+        return false;
+    }
+    window.avDisplayManager.preferredDisplayCriteria = criteria;
+    return true;
 }
 #endif // TARGET_OS_TV
 

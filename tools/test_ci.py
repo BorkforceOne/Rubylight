@@ -144,17 +144,24 @@ class Filters(unittest.TestCase):
             self.assertNotEqual(run_key(), base)
         # A patch missing from the key would leave the cached SDL without it.
         deps = (ci.ROOT / 'client/protocol/desktop-media/ios-deps.sh').read_text(encoding='utf-8')
-        shared, ios_only = (re.findall(r'sdl3-src/patches/([\w-]+\.patch)', part)
-                            for part in deps.split('if [[ "$cmake_sys" == iOS ]]; then', 1))
+        common, variants = deps.split('if [[ "$cmake_sys" == iOS ]]; then', 1)
+        ios, tvos = variants.split('\nfi', 1)[0].split('\nelse\n')
+        shared, ios_only, tvos_only = (re.findall(r'sdl3-src/patches/([\w-]+\.patch)', part)
+                                       for part in (common, ios, tvos))
         self.assertIn('metal-command-queue.patch', shared)
+        self.assertIn('mfi-back-buttons.patch', shared)
+        self.assertIn('tvos-pq-present.patch', tvos_only)
         self.assertTrue(ios_only)
         for wf_path in ('.github/workflows/nightjar-ios.yml', 'client/.github/workflows/ios.yml',
                         'client/.github/workflows/release-apple.yml'):
             text = (ci.ROOT / wf_path).read_text(encoding='utf-8')
             for line in text.splitlines():
                 if 'key: ios-media-' in line or 'key: tvos-media-' in line:
-                    for name in ('ios-deps.sh', *shared, *(ios_only if 'key: ios-' in line else ())):
+                    own, other = (ios_only, tvos_only) if 'key: ios-' in line else (tvos_only, ios_only)
+                    for name in ('ios-deps.sh', *shared, *own):
                         self.assertIn(name, line, f'{wf_path}: {line}')
+                    for name in other:
+                        self.assertNotIn(name, line, f'{wf_path}: {line}')
 
     @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the script with stand-ins for its tools')
     def test_the_mac_media_libraries_answer_with_their_folder_alone_also_when_they_are_built(self):

@@ -16,9 +16,11 @@ Nightjar looks for a new stable release when it starts, at most every 12 hours, 
 
 ## HDR
 
-Turn on **Settings › Video and Audio › Match Content › Match Dynamic Range** on the Apple TV, or set **Format** to a 4K HDR one. Nightjar then switches the TV to HDR10 for HDR streams and the HDR calibration, and back afterwards. The TV can go black for a moment while it switches. PyroWave, 4:4:4 and shader upscaling stream in SDR on Apple TV.
+On an HDR TV, turn on **Settings › Video and Audio › Match Content › Match Dynamic Range** on Apple TV, or choose a **4K HDR** format. Nightjar requests HDR10 for HDR streams and calibration and releases the request afterwards. The TV may go black briefly while switching.
 
-In the HDR calibration, adjust with the clickpad, press **Select** for the next step and **Menu** to go back, and hold **Select** to reset the step.
+If only **Match Frame Rate** is on, Nightjar may report HDR even when the TV stays in SDR. Check the TV’s picture mode before calibrating. PyroWave, 4:4:4 and shader upscaling use SDR on Apple TV.
+
+In HDR calibration, adjust with the clickpad, press **Select** to advance or **Menu** to go back, and hold **Select** to reset the current step. The hints follow the remote or controller you use. On a controller, **A** advances and **X** resets the step.
 
 ## Where settings are kept
 

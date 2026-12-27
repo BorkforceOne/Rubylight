@@ -18,7 +18,7 @@ const HEADROOM: f32 = 10_000.0 / 203.0;
 struct Tv {
     /// The TV and its connection take HDR.
     eligible: bool,
-    /// Match Content is on: an app may ask for another mode.
+    /// Match Content is on. tvOS reports the same flag for frame rate matching alone.
     matching: bool,
     /// Above 1 with the output already in HDR; 1 proves nothing.
     headroom: f32,
@@ -28,10 +28,10 @@ struct Tv {
 /// HDR shows, so it is remembered until [`forget`]; with Match Content on it may be only a mode
 /// an app asked for, so nothing is.
 const fn fixed_hdr(tv: Tv, was: bool) -> bool {
-    !tv.matching && (was || tv.headroom > 1.0)
+    tv.eligible && !tv.matching && (was || tv.headroom > 1.0)
 }
 
-/// Whether an HDR picture reaches the TV as HDR: by a mode switch, or the output already is HDR.
+/// Whether to request HDR. Match Content permits a request but does not confirm a mode switch.
 const fn reachable(tv: Tv, fixed: bool) -> bool {
     tv.eligible && (tv.matching || fixed)
 }
@@ -53,7 +53,7 @@ unsafe extern "C" {
         matching: *mut bool,
         headroom: *mut f32,
     );
-    fn nj_tv_set_hdr(ui_window: *mut std::ffi::c_void, hdr: bool);
+    fn nj_tv_set_hdr(ui_window: *mut std::ffi::c_void, hdr: bool) -> bool;
 }
 
 #[cfg(target_os = "tvos")]
@@ -87,33 +87,29 @@ pub(super) fn can_show_hdr(window: *mut SDL_Window) -> bool {
 /// TV can show it, else SDR. Returns whether it is HDR. Main thread only.
 #[cfg(target_os = "tvos")]
 pub(super) fn prepare(window: *mut SDL_Window, hdr: bool) -> bool {
-    let shown = hdr && can_show_hdr(window);
-    if hdr {
-        let tv = read(window);
-        eprintln!(
-            "nightjar: Apple TV HDR {}: eligible {}, match content {}, headroom {:.2}",
-            if shown { "asked for" } else { "not available" },
-            tv.eligible,
-            tv.matching,
-            tv.headroom
-        );
-    }
+    let request = hdr && can_show_hdr(window);
     // SAFETY: a live window on the main thread; SDL's property names are constants.
     unsafe {
         let props = SDL_GetWindowProperties(window);
-        SDL_SetBooleanProperty(props, PQ_PRESENT.as_ptr(), shown);
-        SDL_SetFloatProperty(props, SDL_PROP_WINDOW_SDR_WHITE_LEVEL_FLOAT, 1.0);
-        SDL_SetFloatProperty(
-            props,
-            SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT,
-            if shown { HEADROOM } else { 1.0 },
-        );
-        SDL_SetBooleanProperty(props, SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN, shown);
+        // Leave an ordinary SDR launch alone. Only undo a request this window made.
+        if !request && !SDL_GetBooleanProperty(props, PQ_PRESENT.as_ptr(), false) {
+            return false;
+        }
+        let ui_window = crate::ios_bridge::uikit_window(window);
+        // SDL reads the headroom for its linear renderer. Don't advertise the request as a
+        // compositor report (SDL_PROP_WINDOW_HDR_ENABLED_BOOLEAN) to the next Auto decision.
+        if request
+            && SDL_SetBooleanProperty(props, PQ_PRESENT.as_ptr(), true)
+            && SDL_SetFloatProperty(props, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT, HEADROOM)
+            && nj_tv_set_hdr(ui_window, true)
+        {
+            return true;
+        }
+        nj_tv_set_hdr(ui_window, false);
+        SDL_ClearProperty(props, PQ_PRESENT.as_ptr());
+        SDL_ClearProperty(props, SDL_PROP_WINDOW_HDR_HEADROOM_FLOAT);
     }
-    let ui_window = crate::ios_bridge::uikit_window(window);
-    // SAFETY: the app's live UIWindow, or null, on the main thread.
-    unsafe { nj_tv_set_hdr(ui_window, shown) };
-    shown
+    false
 }
 
 #[cfg(test)]
@@ -136,6 +132,8 @@ mod tests {
         assert!(shows(tv(true, false, 1.0), true), "it was HDR before");
         assert!(!shows(tv(true, false, 1.0), false));
         assert!(!shows(tv(false, true, 1.2), true));
+        assert!(!fixed_hdr(tv(false, false, 1.0), true), "the TV changed");
+        assert!(!shows(tv(false, true, 1.0), false), "SDR TV with matching on");
         assert!(
             !fixed_hdr(tv(true, true, 1.2), true),
             "a mode asked for is not the output's own"
