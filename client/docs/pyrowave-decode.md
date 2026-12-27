@@ -134,6 +134,16 @@ licences in `licenses-pyrowave\`. It checks before the build that the folder mat
 (commit, Granite, API, patches) and that the DLL's SHA-256 is the one `build-info.txt` recorded, and
 refuses otherwise. Without the switch the package has no GPU decoder.
 
+## Compute shader selection on Linux
+
+SDK patch 0009 uses two batches of texture gathers and unpacks alternating rows
+in parallel on integrated RADV devices with FP16 and storage-buffer decoding.
+The pinned programs remain available if program creation fails. Set
+`NIGHTJAR_PYROWAVE_STOCK_SHADERS=1` before launch to compare. Run
+`python3 shaders/nightjar.py` in the patched SDK tree to rebuild its embedded
+programs with glslangValidator and spirv-val. The SDL and Metal presentation
+shaders have separate inputs.
+
 ## Measurements
 
 RX 7900 XT, release build, one plane set, random but valid records filling a frame at about 0.3 of
