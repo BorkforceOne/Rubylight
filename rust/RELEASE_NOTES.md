@@ -24,6 +24,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - **@GBry** described [losing a stream when switching apps](https://github.com/RamazanKara/nightjar/issues/460). **@sakthyvelsivanesan-code** asked to [send gestures from a built-in Mac trackpad](https://github.com/RamazanKara/nightjar/issues/458).
 - **@ObsoleteSavior** identified the [built-in Steam Machine receiver that Nightjar missed](https://github.com/RamazanKara/nightjar/issues/471).
 - **@ludipraxa** described [playing together on one TV](https://github.com/RamazanKara/Rubylight/issues/405), found [which virtual controllers appeared in setup](https://github.com/RamazanKara/Rubylight/issues/406) and asked to [keep the USB receiver on that device for one game](https://github.com/RamazanKara/nightjar/issues/478).
+- **@thomassicaud** isolated [a startup crash in Work on Linux](https://github.com/RamazanKara/Rubylight/issues/407) and found how to keep the private desktop running.
 - **@Kirihi147** tracked down [crackling on Windows](https://github.com/RamazanKara/nightjar/issues/475) by comparing audio settings. **@davidigea** traced [two misplaced keys on Spanish keyboards](https://github.com/RamazanKara/nightjar/issues/476) to their physical positions.
 - **@Senescento** reported [missing trigger travel and rumble on an 8BitDo Pro 3 and getting stuck in Controller test](https://github.com/RamazanKara/nightjar/issues/446).
 - **@Nicodark284** shared [two logs from an LG TV](https://github.com/RamazanKara/nightjar/issues/472) showing where video froze while sound kept playing.
@@ -68,6 +69,7 @@ When setting up the PC, keep the suggested username or enter your own. **Forgot 
 
 **Library, input and settings**
 
+- [Work could fail to open on Linux](https://github.com/RamazanKara/Rubylight/issues/407) when the processor had to draw the desktop. The private display now uses Mesa when available so it can start without access to the graphics card.
 - In Italian and other languages, **RTSS sync mode** could show a saved choice as custom or fail to save a new one. The menu now translates only the labels.
 - A local Playnite game could stay open after **Quit game**, especially if you chose a different Play action or the game had no install folder. The connector now reports the selected game file. After updating the plugin, fully exit Playnite and open it again.
 - **Quit game** could leave a game running after its launcher exited. Rubylight now recognizes more saved Steam entries and follows directly imported Windows games even when the install folder is missing. It also honors a shutdown timeout saved as text, including zero.

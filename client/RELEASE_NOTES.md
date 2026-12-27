@@ -26,6 +26,7 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - **@GBry** described [losing a stream when switching apps](https://github.com/RamazanKara/nightjar/issues/460). **@sakthyvelsivanesan-code** asked to [send gestures from a built-in Mac trackpad](https://github.com/RamazanKara/nightjar/issues/458).
 - **@ObsoleteSavior** identified the [built-in Steam Machine receiver that Nightjar missed](https://github.com/RamazanKara/nightjar/issues/471).
 - **@ludipraxa** described [playing together on one TV](https://github.com/RamazanKara/Rubylight/issues/405), found [which virtual controllers appeared in setup](https://github.com/RamazanKara/Rubylight/issues/406) and asked to [keep the USB receiver on that device for one game](https://github.com/RamazanKara/nightjar/issues/478).
+- **@thomassicaud** isolated [a startup crash in Work on Linux](https://github.com/RamazanKara/Rubylight/issues/407) and found how to keep the private desktop running.
 - **@Kirihi147** tracked down [crackling on Windows](https://github.com/RamazanKara/nightjar/issues/475) by comparing audio settings. **@davidigea** traced [two misplaced keys on Spanish keyboards](https://github.com/RamazanKara/nightjar/issues/476) to their physical positions.
 - **@Senescento** reported [missing trigger travel and rumble on an 8BitDo Pro 3 and getting stuck in Controller test](https://github.com/RamazanKara/nightjar/issues/446).
 - **@Nicodark284** shared [two logs from an LG TV](https://github.com/RamazanKara/nightjar/issues/472) showing where video froze while sound kept playing.

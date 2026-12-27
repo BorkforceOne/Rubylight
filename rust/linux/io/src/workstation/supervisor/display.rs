@@ -194,14 +194,8 @@ impl Display {
     /// Xvfb fixes the RandR ceiling at boot. Set the initial landscape mode before any manager,
     /// client or display pin can observe it.
     pub fn in_memory(look: Look) -> Result<Self> {
-        let edge = PrivateDisplay::MAX_EDGE;
-        let mut server = Program::spawn(
-            process::Command::new("/usr/bin/Xvfb")
-                .args([NUMBER, "-screen", "0", &format!("{edge}x{edge}x24")])
-                .args(SERVER)
-                .stdin(Stdio::null()),
-            false,
-        )?;
+        let mesa = Path::new("/usr/share/glvnd/egl_vendor.d/50_mesa.json");
+        let mut server = Program::spawn(&mut xvfb(mesa), false)?;
         server.wait_ready(answers)?;
         PrivateDisplay::initialize(server.id(), look.size, look.fps)?;
         Ok(Self {
@@ -269,6 +263,21 @@ fn end_if_stuck(server: OwnedFd, limit: Duration, mut ask: impl FnMut() -> Resul
     }
 }
 
+fn xvfb(mesa: &Path) -> process::Command {
+    let edge = PrivateDisplay::MAX_EDGE;
+    let mut command = process::Command::new("/usr/bin/Xvfb");
+    command
+        .args([NUMBER, "-screen", "0", &format!("{edge}x{edge}x24")])
+        .args(SERVER)
+        .stdin(Stdio::null());
+    // GLX can load a hardware EGL vendor even with LIBGL_ALWAYS_SOFTWARE set.
+    // Without its device nodes that vendor may crash Xvfb before it accepts connections.
+    if mesa.is_file() {
+        command.env("__EGL_VENDOR_LIBRARY_FILENAMES", mesa);
+    }
+    command
+}
+
 fn answers() -> bool {
     x11rb::connect(None).is_ok()
 }
@@ -276,6 +285,22 @@ fn answers() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xvfb_uses_mesa_when_installed_and_keeps_glx() {
+        let dir = tempfile::tempdir().unwrap();
+        let mesa = dir.path().join("50_mesa.json");
+        let vendor = || {
+            xvfb(&mesa)
+                .get_envs()
+                .find(|(key, _)| *key == "__EGL_VENDOR_LIBRARY_FILENAMES")
+                .and_then(|(_, value)| value.map(std::path::PathBuf::from))
+        };
+        assert_eq!(vendor(), None);
+        File::create(&mesa).unwrap();
+        assert_eq!(vendor().as_deref(), Some(mesa.as_path()));
+        assert!(!xvfb(&mesa).get_args().any(|arg| arg == "-extension"));
+    }
 
     /// As an X server whose driver hangs: it takes the connection and never says a word.
     #[test]
