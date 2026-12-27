@@ -955,12 +955,19 @@ final class MediaCodecVulkanHelper {
         return hdr10Plus != null && hdr10Plus.state() == PackedHdr10Plus.State.PASSED;
     }
 
-    // The frame's HDR10+ payload, when it differs from the last one: a frame without one keeps it.
+    // The frame's HDR10+ payload when it differs from the last one; a frame without one ends it.
     void noteVulkanHdr10Plus(VulkanRendererBridge vulkan, long timestampUs, ByteBuffer direct,
                              byte[] data, int length) {
-        byte[] t35 = hdr10PlusIfChanged(direct, data, length, r.vulkanHdr10PlusNoted);
-        if (t35 == null || t35 == r.vulkanHdr10PlusNoted) return;
-        if (r.vulkanHdr10PlusNoted == null) LimeLog.info("HDR10+ metadata in the stream (" + t35.length + " bytes)");
+        byte[] previous = r.vulkanHdr10PlusNoted;
+        byte[] t35 = hdr10PlusIfChanged(direct, data, length, previous);
+        if (t35 == previous) return;
+        if (t35 == null) {
+            // The PC stopped measuring and carries static HDR10 only from here on.
+            r.vulkanHdr10PlusNoted = null;
+            vulkan.noteHdr10Plus(timestampUs, null);
+            return;
+        }
+        if (previous == null) LimeLog.info("HDR10+ metadata in the stream (" + t35.length + " bytes)");
         r.vulkanHdr10PlusNoted = t35;
         vulkan.noteHdr10Plus(timestampUs, t35);
     }
