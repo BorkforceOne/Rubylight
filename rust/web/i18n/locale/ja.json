@@ -5277,7 +5277,6 @@
 "There is no such co-op session.": "そのような協力プレイのセッションはありません。",
 "There is no such invite link.": "その招待リンクはありません。",
 "There is no such trial to undo on this stream.": "このストリームに、元に戻せる試用はありません。",
-"There is nothing to undo.": "元に戻すものはありません。",
 "There is nothing to undo: this game's display settings were chosen in its own settings. Change them there.": "元に戻すものはありません。このゲームのディスプレイ設定はゲームごとの設定で選ばれています。そこで変更してください。",
 "These are the last known permissions. Check again before editing.": "これは前回の権限です。編集する前に、もう一度確認してください。",
 "These changes don’t apply to the previous PIN. It may still work until it expires. Create a new PIN to replace it.": "これらの変更は前の PIN には適用されません。前の PIN は期限が切れるまで使える場合があります。置き換えるには、新しい PIN を作成してください。",

@@ -8,7 +8,7 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 ## New in 8.1.6
 
-**Listen to your PC from another device without streaming a picture.** On Linux, you can give a handheld its own Gamescope display and Steam login while someone else uses the PC.
+**Move a game to another screen or pause it while you play something else.** You can also listen to your PC without streaming video and give a Linux handheld its own Gamescope display and Steam login.
 
 #### Thank you!
 
@@ -20,6 +20,9 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - While browsing games on TV, [the selected row](https://github.com/RamazanKara/Rubylight/pull/390) stays in view, [the top bar](https://github.com/RamazanKara/Rubylight/pull/399) scrolls away and [the focus ring](https://github.com/RamazanKara/Rubylight/pull/396) stays clear of other covers. [Apple TV scrolling](https://github.com/RamazanKara/Rubylight/pull/395) follows the screen refresh rate. Back takes you to the top. Thanks to **freender** (@freender, [#398](https://github.com/RamazanKara/Rubylight/pull/398)).
 - Nightjar can list just the settings you changed. Thanks to **Jason** (@jtsorlinis, [#384](https://github.com/RamazanKara/Rubylight/pull/384)).
 - **@IQSANS** asked to [use a phone as PC speakers](https://github.com/RamazanKara/Rubylight/issues/377). **@c7r4x** compared [two starts with a 5.1 receiver](https://github.com/RamazanKara/Rubylight/issues/394).
+- **@VirtualGIT20** showed us [where focus was hard to see on Android TV](https://github.com/RamazanKara/nightjar/issues/445). **@ZeroFox5866** asked to [play from two PCs on one TV](https://github.com/RamazanKara/nightjar/issues/465).
+- **@GBry** described [losing a stream when switching apps](https://github.com/RamazanKara/nightjar/issues/460). **@sakthyvelsivanesan-code** asked to [send gestures from a built-in Mac trackpad](https://github.com/RamazanKara/nightjar/issues/458).
+- **@ObsoleteSavior** explained how [Steam Input could show a Steam Controller in Nightjar while the PC saw an Xbox controller](https://github.com/RamazanKara/nightjar/issues/471).
 - **@Senescento** reported [getting stuck on the controller test page with a USB controller](https://github.com/RamazanKara/nightjar/issues/446).
 - **@Nicodark284** shared [two logs from an LG TV](https://github.com/RamazanKara/nightjar/issues/472) showing where video froze while sound kept playing.
 - **@malcommoniz** shared [session reports](https://github.com/RamazanKara/nightjar/issues/456) that helped us trace gaps between pictures.
@@ -31,11 +34,22 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 
 #### What's new
 
+- **Pick up where you left off.** Home shows which device is playing. Choose **Continue here** in a supported browser to move the game. With **Quick Suspend** on, **Pause and play** lets you start a second game and return to the first when you close it. The first game must be idle and you need permission to pause it. Both games use memory, so the option only appears when the PC has room.
 - **Speakers only.** Turn on **System audio** and choose **Speakers only** in Nightjar’s PC menu. The device needs permission to view streams and launch apps. It sends no controls or microphone audio.
 - **Private Linux games.** Use Gamescope for the whole library, including new imports and Steam Big Picture, or just for one device. Individual games can always use it or stay on the desktop. Desktop still shows the real desktop. The [optional boot service](https://github.com/RamazanKara/Rubylight/blob/v8.1.6/docs/linux-install.md) lets you play private Gamescope games with a keyboard and mouse after a restart. Sign in locally for controllers or Desktop. A running game continues until you end it.
 - **Play two Steam games at once.** With native Steam and Bubblewrap, give a device or game a separate Steam profile. Each profile needs its own login and downloads. Controllers can reach both games. For a single account, you can instead let Rubylight ask desktop Steam to close when idle. It stays open if someone is using the PC, a game or download is running, or Rubylight can’t tell.
 - **Store apps in Work.** On Windows 11 24H2 and newer, choose supported desktop apps by name under **Workstations → Approved applications**. Approval follows the signed app through updates. If another copy may be using the same data, Work asks before opening a second copy. Confirmation applies only to that pairing and app version. Work explains why an app can’t open. Some apps, including Paint, may show a window but refuse keyboard or mouse input.
 - **Background games.** Work can find a standalone game’s program in a Steam or Playnite entry. It must run without a launcher, extra arguments or anti-cheat. Update the Playnite connector and restart Playnite so it can identify the game’s play action.
+
+#### Using the console
+
+Game pages bring artwork, time played and clips together. After a game, share a new clip or download it if your browser can’t share files.
+
+**Quick settings** groups picture, sound, smoothness and controls. Find codec, capture and encoder choices under **Expert**. With automatic bitrate and stream tips on, Home can lower the bitrate for a device that struggled. This can smooth out motion at the cost of fine detail. Choose **Undo** to restore the previous limit. Home now shows network round trip separately from the time the PC takes to process a frame.
+
+Pairing shows a waiting request or a QR code. In **Devices**, choose who can approve new devices. In **Work**, choose **View**, **Control**, **Full access** or **Custom** for each device and see connections update as they happen.
+
+When setting up the PC, keep the suggested username or enter your own. **Forgot password?** explains how to reset your password on the PC with Windows administrator approval. A reset signs out browsers and revokes API tokens. Paired devices stay paired.
 
 #### Fixes
 
