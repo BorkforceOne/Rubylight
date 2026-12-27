@@ -7,7 +7,7 @@ fragments is 100% idempotent.
 
 Usage:
     python3 tools/release_prep.py [version] --status [--manifest <path>]
-        [--evidence <path>] [--json | --compact | --evidence-template] [--no-gh]
+        [--evidence <path>] [--flow] [--json | --compact | --evidence-template] [--no-gh]
     python3 tools/release_prep.py <version> [--nightjar-code <int>]
         [--manifest <path>] [--prev-tag <tag>] [--changelog-en <path>]
         [--skip-gates] [--json] [--dry-run] [--audit-only] [--no-gh]
@@ -1908,6 +1908,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="Read release evidence and the next step without changing the manifest or starting jobs.",
     )
     parser.add_argument(
+        "--flow", action="store_true",
+        help="Show release dependencies, parallel checks and manual stops with --status.",
+    )
+    parser.add_argument(
         "--evidence", type=pathlib.Path,
         help="Local JSON record of manual checks and validation for --status.",
     )
@@ -1930,8 +1934,10 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     root = args.root.resolve()
 
-    if not args.status and (args.evidence or args.compact or args.evidence_template):
-        parser.error("--evidence, --compact and --evidence-template require --status")
+    if not args.status and (args.evidence or args.compact or args.evidence_template or args.flow):
+        parser.error("--evidence, --compact, --flow and --evidence-template require --status")
+    if args.flow and (args.compact or args.evidence_template):
+        parser.error("--flow cannot be combined with --compact or --evidence-template")
     if args.evidence_template and args.evidence:
         parser.error("--evidence-template cannot be combined with --evidence")
     if args.status and (args.audit_only or args.skip_gates or args.dry_run or args.prev_tag
@@ -1948,7 +1954,7 @@ def main(argv: list[str] | None = None) -> int:
             version = normalize_version(raw_version)
             return release_status.report(root, version, args.manifest or default_manifest_path(version),
                                          args.evidence, args.no_gh, args.json,
-                                         compact=args.compact, template=args.evidence_template)
+                                         compact=args.compact, template=args.evidence_template, flow=args.flow)
         result = run_release_prep(
             root=root,
             version=raw_version,

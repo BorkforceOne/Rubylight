@@ -3,8 +3,11 @@
 usage: python tools/dev.py plan [TOPIC ...] [--base REF] [--paths PATH ...] [--json]
        python tools/dev.py handoff [RUN] [--windows RUN] [--compact] [--json]
        python tools/dev.py handoff --worktrees DIR ... [--json]
+       python tools/dev.py team {claim,update,show} BATCH ...
+       python tools/dev.py batch BATCH --expect-head SHA [--base REF] [--windows SUMMARY [--dispatch-macs]]
+       python tools/dev.py watch {team,check,release,play} ...
        python tools/dev.py stats --since YYYY-MM-DD [--until YYYY-MM-DD] [--json]
-       python tools/dev.py check [--base REF] [--expect-head SHA] [--dry-run] [--fast] [--log-dir DIR]
+       python tools/dev.py check [--base REF] [--expect-head SHA] [--reuse] [--dry-run] [--fast] [--log-dir DIR]
                                  [--target-dir DIR] [--paths PATH ...]
        python tools/dev.py cargo [--client] [--fast] [--label L] -- <cargo args...>   (tools/dev_cargo.py)
        python3 tools/dev.py wincheck [cargo clippy arguments]   (tools/wincheck.py, not on Windows)
@@ -2111,6 +2114,15 @@ def main(argv=None):
     if argv[:1] == ['handoff']:
         import dev_handoff
         return dev_handoff.main(argv[1:])
+    if argv[:1] == ['batch']:
+        import dev_batch
+        return dev_batch.main(argv[1:])
+    if argv[:1] == ['team']:
+        import dev_team
+        return dev_team.main(argv[1:])
+    if argv[:1] == ['watch']:
+        import dev_watch
+        return dev_watch.main(argv[1:])
     if argv[:1] == ['stats']:
         import dev_stats
         return dev_stats.main(argv[1:])
@@ -2124,7 +2136,7 @@ def main(argv=None):
         import maccheck
         return maccheck.main(argv[1:])
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0],
-                                     epilog='See also: plan [topic], handoff [run], stats, cargo, wincheck, maccheck.')
+                                     epilog='See also: plan [topic], handoff [run], team, batch, watch, stats, cargo, wincheck, maccheck.')
     parser.add_argument('command', choices=['check', 'claim-slot', 'test-suite'])
     parser.add_argument('suite_dir', nargs='?', help='test-suite: directory containing unittest files (e.g. tools, rust/release)')
     parser.add_argument('--pattern', default='test_*.py', help='test-suite: unittest filename glob (default: test_*.py)')
@@ -2133,6 +2145,8 @@ def main(argv=None):
     parser.add_argument('--base', default='origin/main', help='compare against the merge base with this ref')
     parser.add_argument('--expect-head', type=str.lower, metavar='SHA',
                         help='check only a clean checkout at this full commit SHA')
+    parser.add_argument('--reuse', action='store_true',
+                        help='share a verified combined --local --expect-head check in this worktree')
     parser.add_argument('--dry-run', action='store_true', help='print the plan only')
     parser.add_argument('--fast', action='store_true',
                         help='run static checks, cargo check --tests, and svelte-check only')
@@ -2154,6 +2168,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.expect_head is not None and (args.command != 'check' or not re.fullmatch('[a-f0-9]{40}', args.expect_head)):
         parser.error('--expect-head requires check and a full 40-character commit SHA')
+    if args.reuse:
+        if not (args.expect_head and args.local) or args.paths is not None or any((
+                args.elsewhere, args.dry_run, args.fast, args.fresh_dependencies, args.log_dir,
+                args.lock_directory, args.target_dir, args.pool)):
+            parser.error('--reuse needs check --local --expect-head SHA on the detected diff with default directories')
+        if not 0 <= args.lock_timeout < float('inf'):
+            parser.error('--reuse needs a finite, nonnegative --lock-timeout')
     if args.lock_timeout < 0:
         parser.error('--lock-timeout must be nonnegative')
     root = ROOT
@@ -2176,8 +2197,10 @@ def main(argv=None):
         if args.expect_head and not dev_handoff.clean_candidate(root, args.expect_head, before):
             print(f'--expect-head requires a clean checkout at {args.expect_head}.', file=sys.stderr)
             return 1
+    if args.reuse:
+        args.base_commit = dev_handoff.base_commit(root, args.base)
     if args.paths is None:
-        merge_base, paths = changed(args.base, root)
+        merge_base, paths = changed(args.base_commit if args.reuse else args.base, root)
         print(f'{len(paths)} changed files against {args.base} (merge base {merge_base[:9]})')
     else:
         paths = explicit_paths(args.paths, root)
@@ -2206,8 +2229,8 @@ def main(argv=None):
             print('Checkout changed while planning checks.', file=sys.stderr)
             return 1
     if not checks:
-        print('Nothing to check.')
-        return 0
+        print('Nothing to check. No verified pass for --reuse.' if args.reuse else 'Nothing to check.')
+        return int(args.reuse)
     if args.dry_run:
         print(f'Plan (Cargo target: {where}; logs in {log_dir}):')
         for check in checks:
@@ -2215,9 +2238,21 @@ def main(argv=None):
             if check.check_only:
                 print(f'  {"":<16} check {", ".join(check.check_only)}')
         return 0
-    log_dir.mkdir(parents=True, exist_ok=True)
-    report = dev_handoff.Report(root, log_dir, before, checks, paths, unchecked, args,
-                                merge_base if args.paths is None else None)
+
+    def run_checks(verify_inputs=None):
+        log_dir.mkdir(parents=True, exist_ok=True)
+        report = dev_handoff.Report(root, log_dir, before, checks, paths, unchecked, args,
+                                    merge_base if args.paths is None else None, verify_inputs)
+        return execute_plan(root, args, log_dir, checks, report)
+
+    if args.reuse:
+        import dev_reuse
+        return dev_reuse.combined(root, args, log_dir, merge_base, paths, run_checks)
+    return int(run_checks()['status'] in ('failed', 'stale'))
+
+
+def execute_plan(root, args, log_dir, checks, report):
+    """Execute independent lanes and return the finished summary."""
     targets = {}
     print_lock = threading.Lock()
     targets_lock = threading.Lock()
@@ -2331,7 +2366,7 @@ def main(argv=None):
         print(f'Not run here, another run of this commit has to show it: {", ".join(sorted(set(args.elsewhere)))}')
     if summary['status'] != 'passed':
         print(f"Next: {summary['next']}")
-    return int(summary['status'] in ('failed', 'stale'))
+    return summary
 
 
 if __name__ == '__main__':

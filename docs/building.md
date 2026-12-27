@@ -188,9 +188,40 @@ the table names its steps of 10 seconds and more. The Cargo stages build in a wa
 target pool `C:\src\rl-target-pool` (`-Pool` chooses another; `-TargetDir` one folder instead). These are
 development results and may include uncommitted changes.
 
+#### Coordinate a batch
+
+Each builder claims literal files or directories and names a focused test. Claims in the same batch share one local file across worktrees and reject overlap while active or blocked. Use one batch name per integration. For example, from a builder's worktree run
+
+```sh
+python3 tools/dev.py team claim fixes input --owner alex --paths tools/ci.py tools/test_ci_json.py --tests test_ci_json
+python3 -m unittest discover -s tools -p test_ci_json.py
+```
+
+After committing the work, record the actual result. A blocker uses `--status blocked --risks "reason"`. For a successful handoff the commands are
+
+```sh
+python3 tools/dev.py team update fixes input --owner alex --status done --changes "CI resumption and tests" --checks "test_ci_json passed" --risks "Live dispatch untested"
+python3 tools/dev.py team show fixes --json
+```
+
+`show` rechecks completed worktrees. A changed checkout goes stale, including unrelated changes in a shared tree. The page lives under `unified/dev-team` in the local build cache. Owner labels coordinate work and do not authenticate users. Keep secrets out of notes and use `--log` for a path. Ownership ends on completion. To reopen use `--status active`.
+
+Report cumulative task totals with `team update` and any of `--input-tokens`, `--cached-tokens`, `--output-tokens`, `--compactions` and `--messages`. Include cached input in input tokens. Use actual counts from the provider. An update replaces that task's last total for each supplied field. `usage` shows totals and how many tasks reported each metric. Leave unknown counts out. No transcripts are collected.
+
+After integration, freeze the full commit ID once. The integrator runs
+
+```sh
+sha=$(git rev-parse HEAD)
+python3 tools/dev.py batch fixes --expect-head "$sha"
+```
+
+This checks that each builder's clean handoff commit is included and runs the combined local check with reuse. A squash or rebase needs fresh handoffs on the integrated commits. On Linux, resume with `--windows ../windows-summary.json` after the [matching Windows check](#pick-up-a-check-run). The latest local check must still cover this candidate and base. Once the approved push to `wip/fixes` is complete, adding `--dispatch-macs` to that resume command starts missing Apple checks and watches the whole batch. No command here pushes, merges or publishes.
+
 #### Validate a fixed commit
 
 For a combined build, keep the candidate checkout clean and continue edits in a separate worktree. Pass the full commit ID selected for the batch to `python3 tools/dev.py check --local --expect-head <sha>` or `tools\dev.ps1 check -Local -ExpectHead <sha>`. A different commit or uncommitted changes stop the run. Keep logs outside the source tree. Normal development checks still accept local edits. When the checkout or comparison base changes during a run, queued builds can stop before compilation and the result goes stale.
+
+For identical requests in the same worktree add `--reuse` (`-Reuse` in PowerShell) to the pinned local check. Only detected full diffs with the normal log, lock and build directories qualify. One owner runs the checks while followers wait outside the build lanes. The last run must have opted in, finished successfully and still match the worktree, resolved base, platform, environment, tool signatures and check plan. Queue timeout or a failed owner requires investigation. Partial coverage is still visible and returns nonzero. Use the normal check without reuse to investigate external changes such as refreshed dependencies.
 
 #### Pick up a check run
 
@@ -323,6 +354,22 @@ python3 tools/ci.py wip/my-topic --resume --dispatch macos,ios --expect-head <sh
 The PowerShell equivalent is `tools\dev.ps1 ci wip/my-topic -Resume -Dispatch 'macos,ios' -ExpectHead <sha>`. This attaches to existing Mac dispatches on that branch and commit, requires the Intel test, starts missing workflows and leaves failed attempts for investigation. For other workflows, a matching push also counts. Use the same command after interruption. Without `--dispatch`, `--resume` only observes the regular batch and starts no jobs. Keep one owner across machines. Wait for the final verdict and verify the SHA, exit code and `ready` before proceeding.
 
 For a snapshot run `python3 tools/ci.py wip/my-topic --json --no-wait`. Check `sha` and `ready` before advancing. Polling can exit zero while jobs run. Inspect `readiness`, `missing_jobs` and `reused_from` for the reason. Allow log reads to verify reuse. Resolve failures under `optional` too, as they affect `status`. Device checks and release approval remain separate.
+
+#### Wait for changes
+
+Run a single observer as a background command in the agent host. Its output is flushed on changes and the exit wakes the caller. The local lock prevents duplicate observers for the same source. Resume with the same arguments after interruption. Observers read current state and never replay old notifications.
+
+```sh
+python3 tools/dev.py watch team fixes --json
+python3 tools/dev.py watch check --json
+python3 tools/ci.py wip/fixes --expect-head "$sha" --resume --dispatch macos,ios --events
+python3 tools/dev.py watch release --expect-head "$sha" --stage main_ci --evidence ../evidence.json --json
+python3 tools/dev.py watch play 8.1.3 461 --track beta --timeout 86400 --json
+```
+
+`watch check` follows a run directory supplied as an argument or pins the latest here. `watch release` follows the [release flow](../rust/release/README.md#resume-a-release) to the next human action. Select an individual stage to wait for a pending job while other work continues. Play uses the same service account environment and client libraries as the Nightjar Play workflow. It lists releases only, checks both name and bundle code, and never opens an edit. Beta and production are separate tracks. Publication still needs explicit approval.
+
+`watch` exits 0 for an observed completion, 1 for a failure, 2 for a blocker or unavailable evidence, and 3 on timeout. A completed team report or single stage grants no release permission. Defaults are 5 seconds between local checks, 90 for releases and 600 for Play. Set `--interval` and `--timeout` in seconds. Timeout 0 reads once. JSON mode emits one line per change and a final outcome. CI uses its own exit codes and `--events` emits the final `ready` verdict.
 
 #### Review a repository move
 

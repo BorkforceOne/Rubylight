@@ -1,7 +1,7 @@
 """GitHub CI status and check lane: inspect main or watch a pushed wip/** branch, emit bounded digests.
 
 python tools/ci.py [branch] [--dispatch host,android,macos,ios,webos,windows,tools,www,windows-arm64|all] [--anyway]
-                    [--resume] [--expect-head SHA] [--timeout SECONDS] [--keep-going] [--no-wait] [--json]
+                    [--resume] [--expect-head SHA] [--timeout SECONDS] [--keep-going] [--no-wait] [--json | --events]
 
 Pushes nothing: push the branch yourself (`git push origin HEAD:wip/<topic>`).
 When `branch` is omitted, defaults to the currently checked-out git branch (`main` is read-only:
@@ -549,13 +549,18 @@ def main(argv=None):
     parser.add_argument('--poll', type=float, default=30)
     parser.add_argument('--keep-going', action='store_true', help='wait for every run, also after a job failed')
     parser.add_argument('--no-wait', action='store_true', help='print a snapshot. Exit 0 can mean checks are still pending')
-    parser.add_argument('--json', action='store_true', dest='json_output',
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument('--events', action='store_true',
+                        help='one pinned --resume observer, with JSON lines on change and a final verdict')
+    output.add_argument('--json', action='store_true', dest='json_output',
                         help='include the batch verdict (ready, readiness) separately from polling status and exit_code')
     parser.add_argument('--digest-lines', type=int, default=DIGEST_MAX_LINES,
                         help=f'maximum lines in failure digest (default {DIGEST_MAX_LINES}, 0 disables log fetch)')
     args = parser.parse_args(argv)
     if args.expect_head is not None and not re.fullmatch('[a-f0-9]{40}', args.expect_head):
         parser.error('--expect-head requires a full 40-character commit SHA')
+    if args.events and not (args.resume and args.expect_head):
+        parser.error('--events requires --resume and --expect-head SHA')
     if args.digest_lines < 0:
         parser.error('--digest-lines must be nonnegative')
     raw_branch = args.branch if args.branch is not None else current_branch()
@@ -569,11 +574,29 @@ def main(argv=None):
     if unknown:
         parser.error(f'unknown workflow {unknown[0]}; choose from {", ".join(DISPATCH)} or all')
     with ExitStack() as locks:
-        return watch(branch, args, wanted, locks)
+        if not args.events:
+            return watch(branch, args, wanted, locks)
+        import dev_watch
+        owner = dev_watch.slot('ci', (REPO, branch, args.expect_head))
+        if not owner.try_take(f'ci {args.expect_head}'):
+            dev_watch.emit('busy', {}, output=True, action='CI already watched on this machine.', code=2)
+            return 2
+        locks.callback(owner.release)
+        try:
+            return watch(branch, args, wanted, locks)
+        except (OSError, ValueError, SystemExit) as exc:
+            dev_watch.emit('unavailable', {}, output=True, action=str(exc)[:320], code=2)
+            return 2
 
 
 def watch(branch, args, wanted, locks):
-    as_json = args.json_output
+    as_json = args.json_output or args.events
+
+    def emit_verdict(payload):
+        if args.events:
+            print(json.dumps(dict(event='finished', **payload)), flush=True)
+        else:
+            _emit_json(payload)
     dispatch_only = bool(wanted) and not args.resume
     dispatches = {WORKFLOW_NAMES[k] for k in wanted} if args.resume else set()
     deadline = time.monotonic() + args.timeout if args.resume else None
@@ -592,7 +615,7 @@ def watch(branch, args, wanted, locks):
 
     def cannot_start(reason, message, code):
         if as_json:
-            _emit_json({
+            emit_verdict({
                 'branch': branch, 'sha': sha, 'status': reason, 'exit_code': code,
                 'ready': False, 'readiness': reason, 'optional': {},
                 'error': message, 'expected': [], 'missing': [], 'runs': [], 'failure_digest': [],
@@ -687,10 +710,14 @@ def watch(branch, args, wanted, locks):
                      and r['workflowName'] in want_names]
         # The newest run per workflow (a re-run or a later dispatch replaces it).
         latest = latest_runs(found)
-        state = {(n, r['status'], r['conclusion']) for n, r in latest.items()}
+        state = {(n, r['status'], r['conclusion'], r['databaseId'], r.get('attempt', 1)) for n, r in latest.items()}
         if state != last:
-            for n, status, conclusion in sorted(state - last if args.resume else state):
-                say(f'  {n}: {conclusion or status}', flush=True)
+            for n, status, conclusion, run_id, attempt in sorted(state - last if args.resume else state):
+                if args.events:
+                    print(json.dumps(dict(event='changed', sha=sha, workflow=n, run_id=run_id,
+                                          attempt=attempt, status=conclusion or status)), flush=True)
+                else:
+                    say(f'  {n}: {conclusion or status}', flush=True)
             last = state
         missing = want_names - latest.keys()
         settled = time.monotonic() - started >= args.settle
@@ -809,7 +836,7 @@ def watch(branch, args, wanted, locks):
     else:
         exit_code, overall = 0, 'passed'
     if as_json:
-        _emit_json({
+        emit_verdict({
             'branch': branch,
             'sha': sha,
             'head_sha': head,

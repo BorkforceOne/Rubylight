@@ -56,7 +56,7 @@ def selection(check, fast):
 
 def verdict(data):
     if data['status'] == 'stale':
-        return 'stale', 'The checkout or its base changed. Rerun checks on the current diff.'
+        return 'stale', 'The checkout, base or build inputs changed. Rerun checks on the current diff.'
     if not data['finished']:
         return 'incomplete', 'Check whether the run is still active. If interrupted, rerun it.'
     for check in data['checks']:
@@ -73,8 +73,9 @@ def verdict(data):
 
 class Report:
     """One atomic summary per invocation. A killed process leaves an unfinished run."""
-    def __init__(self, root, run, before, checks, paths, unchecked, args, merge_base):
+    def __init__(self, root, run, before, checks, paths, unchecked, args, merge_base, verify_inputs=None):
         self.root, self.run = root, run.resolve()
+        self.verify_inputs = verify_inputs
         self.lock = threading.Lock()
         self.started = time.monotonic()
         head, fingerprint = before
@@ -89,6 +90,8 @@ class Report:
                          time='', wait='', detail=c.skip) for c in checks])
         if args.expect_head:
             self.data['scope']['expect_head'] = args.expect_head
+        if args.reuse:
+            self.data['scope']['base_commit'] = args.base_commit
         self._save()
 
     def record(self, idx, result, took, wait, detail):
@@ -101,7 +104,7 @@ class Report:
         with self.lock:
             if self.data['status'] == 'stale':
                 return False
-            if current(self.data, self.root, self.run):
+            if current(self.data, self.root, self.run) and (not self.verify_inputs or self.verify_inputs()):
                 return True
             self.data['status'] = 'stale'
             self._save()
@@ -136,6 +139,10 @@ class Report:
                 time.sleep(0.05)
 
 
+def base_commit(root, ref):
+    return dev.git('rev-parse', '--verify', '--end-of-options', f'{ref}^{{commit}}', root=root).strip()
+
+
 def current(data, root, run):
     if data['worktree'] != str(root):
         return False
@@ -145,6 +152,8 @@ def current(data, root, run):
         if now != (data['head'], data['fingerprint']):
             return False
         if scope.get('expect_head') and not clean_candidate(root, scope['expect_head'], now):
+            return False
+        if 'base_commit' in scope and base_commit(root, scope['base']) != scope['base_commit']:
             return False
         return scope['base'] is None or dev.git(
             'merge-base', 'HEAD', scope['base'], root=root).strip() == scope['merge_base']

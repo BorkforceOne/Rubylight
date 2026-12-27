@@ -6,7 +6,7 @@ Here we check which run and artifacts are available for it to inspect.
 import datetime as dt
 import re
 
-from release_prep import release_check as check, run_items
+from release_prep import ROOT, load_module, release_check as check, run_items
 
 REPO = "RamazanKara/nightjar"
 # Match release.yml's preflight. Linux ARM64 and Decky are optional.
@@ -120,8 +120,9 @@ def inspect(host_sha, client_tree, version, get):
     follow_up = [
         check("nightjar_apple", "manual", "Apple packages follow the release.",
               "Verify the DMG, both IPAs, Apple checksums, source feed and Homebrew tap."),
-        check("nightjar_play", "manual", "Play approval is separate.",
-              "Confirm beta approval and maintainer authorization before production."),
+        check("nightjar_play", "external", "Play approval is separate.",
+              f"Check Google beta review for v{version} via check_only=true. Manual beta upload and production "
+              "promotion each require maintainer approval. Wait for Google beta approval before promotion."),
     ]
     tagged, tag_sha = tagged_commit(get, REPO, version)
     ref = f"v{version}" if tagged else "main"
@@ -153,3 +154,24 @@ def inspect(host_sha, client_tree, version, get):
                                 "Verify the dry run's provenance manifest, file hashes and signatures before promotion.",
                                 url=dry["url"], evidence_id=dry["evidence_id"]))
     return dict(mirror_sha=sha, tagged=tagged, checks=checks, follow_up=follow_up)
+
+
+def published_files(version):
+    """Required platforms in release.yml. Decky and aarch64 Linux remain optional."""
+    return {f"SHA256SUMS-{version}.txt", "nightjar.apk", "nightjar.flatpakref",
+            f"com.butterpollo.nightjar_{version}_arm.ipk",
+            *(f"nightjar-{version}{s}" for s in (".apk", ".aab", "-mapping.txt", "-play-mapping.txt",
+                                                "-native-debug-symbols.zip")),
+            *(f"nightjar-desktop-{version}-windows-{arch}{s}" for arch in ("x86_64", "arm64")
+              for s in (".zip", "-setup.exe")),
+            *(f"nightjar-desktop-{version}-{s}" for s in ("linux-x86_64.tar.gz", "linux-x86_64.deb",
+                                                         "linux-x86_64.rpm", "x86_64.AppImage", "x86_64.flatpak"))}
+
+
+def apple_files(version):
+    apple = load_module("apple_release", ROOT / "client/scripts/apple_release.py")
+    names = {name for name, _ in apple.packages(version).values()}
+    names.add(apple.sums_name(version))
+    if "-" not in version:
+        names.add(apple.IOS_SOURCE)
+    return names

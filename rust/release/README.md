@@ -6,6 +6,10 @@ Pending changes go in fragments, one file per topic: `rust/release/notes.d/<topi
 
 Run `python3 tools/release_prep.py --status` from the release commit. The version defaults to Cargo's. Use the same `--manifest <file>` as preparation. Add `--json` for agents or `--no-gh` to stay offline with remote checks unverified. Status reads the manifest, current main CI, both tags, the mirror tree, jobs and artifact expiry. It never writes preparation files, starts jobs, signs or publishes.
 
+Use `python3 tools/release_prep.py --status --flow --evidence ../evidence.json` to resume. Omit `--evidence` on the first run. Checks with no outstanding prerequisite can be inspected in parallel. Recheck after each change. The JSON form (`--flow --json`) adds a `flow` list with each step's `id`, `status`, prerequisite IDs in `needs`, `next` action and run URL where available. `passed` means the tool verified the stated check. `recorded` means a person supplied the result. `blocked` lists the prerequisites still open.
+
+A signing step waits for the main checks, packages, notes and Nightjar dry run. The queue check sees the most recent 100 runs of each shared login workflow. Check again immediately before signing and investigate any refused login with the maintainer. Never overlap logins. Approval steps stop for a decision on each tag. An existing tag switches the flow to checking that project's publication. A split release needs separate review of the other project.
+
 The candidate commit supplies `client/`. An existing host tag may point to a different commit, as it did in 8.1.4. The mirror has its own commit with the same tree as `client/`. A split or previously tagged release stays separate from a new approval request. Historical runs are checked against today's requirements, so an old driver matrix or expired packages may no longer qualify.
 
 After committing both sets of final notes, run `python3 tools/release_prep.py --audit-only` on a clean checkout with full history and the previous release tag. A draft, an older manifest, a missing range or a skipped check leaves the audit unverified.
@@ -24,12 +28,15 @@ Omit `--no-gh` to check both repositories. Add missing fields from the same cand
 | Candidate | `version`, `candidate_sha`, `host_sha`, `client_tree`, `mirror_sha`, `audit_base` |
 | Host | `artifact_id` from `host_signing`, `sha256sums` from `signed_driver_update`, and `host_sha256` measured independently from `butterpollo.exe` inside the tested zip. Keep the full report beside the evidence file. `VALIDATION-LOCAL.json` takes precedence over `VALIDATION.json`. |
 | Nightjar | `evidence_id` from `nightjar_provenance` identifies the dry run, attempt and all required artifacts. |
+| Published content | `host_release_id` and `nightjar_release_id` include each release's last update. Record `host_follow_up` and `nightjar_follow_up` after inspecting the signed downloads, release text, links and distribution channels. |
 
 Add a field for each completed manual check, for example `"review": {"passed": true, "reference": "review record or URL"}`. Use `review` for independent review of the full range, notes and credits in both projects, `windows` for the interactive Windows checks, `signed_driver_update` for the verified `signed_files.py take` result, `nightjar_provenance` for the dry-run manifest, hashes and signatures, `xinput` for the real-PC driver checks and `devices` for device results and applicable soak. Use `driver_update` only if status requests manual confirmation of identical inputs. Keep private details out of references.
 
 To test signed files with `check.ps1 -Package`, preserve the directory from `signed_files.py take`. Stage byte-identical copies of the installer and zip in another directory as `butterpollo-setup-<version>.exe` and `butterpollo-rust-release.zip`.
 
-Manual results appear as `recorded`. The report cannot authenticate those references or grant approval. Exit 0 means `awaiting_approval`, 1 means blocked or already tagged and 2 means invalid arguments. Apple packages and Play approvals stay visible separately.
+After tagging, status checks the public release channel and uploaded filenames and sizes. It compares the published host checksum digest with the signed driver test marker when available. It reads `VALIDATION.json` and `REAL-CLIENT.json` by asset ID to check the installed version, full test matrix and smoke results. The installation check needs the same signed evidence and measured host digest. Keep the maintainer's explicit approval for installs and uploads separate. Apple packages and Play review are independent follow-up work. Check Google's beta decision before requesting production approval.
+
+Manual results appear as `recorded`. The report cannot authenticate those references or grant approval. Exit 0 means `awaiting_approval`, 1 means blocked or already tagged and 2 means invalid arguments.
 
 ### Measure the wait
 

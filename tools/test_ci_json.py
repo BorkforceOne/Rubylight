@@ -429,6 +429,24 @@ class CiJsonAndDigest(unittest.TestCase):
             with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
                 ci.main([branch, '--resume', '--dispatch', 'macos'])
 
+    def test_events_are_change_only_with_one_verified_terminal_verdict(self):
+        sha = 'a' * 40
+        green = dict(self.android, headSha=sha)
+        busy = dict(green, status='in_progress', conclusion=None)
+        argv = ['--resume', '--events', '--expect-head', sha]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(ci.build_lock, 'lock_directory', return_value=pathlib.Path(tmp)):
+            code, out, _ = self._invoke(argv, [busy], [busy], [green], sha=sha,
+                                       files=(), jobs_by_id=self.batch_jobs)
+            events = [json.loads(line) for line in out.splitlines()]
+            self.assertEqual([e['event'] for e in events], ['changed', 'changed', 'finished'])
+            self.assertEqual([e['status'] for e in events], ['in_progress', 'success', 'passed'])
+            self.assertEqual((code, events[-1]['ready']), (0, True))
+            with mock.patch.object(ci.build_lock.HandleSlot, 'try_take', return_value=False):
+                code, out, calls = self._invoke(argv, [green], sha=sha)
+                self.assertEqual((code, json.loads(out)['event'], calls), (2, 'busy', []))
+            code, out, _ = self._invoke(argv, sha='f' * 40)
+            self.assertEqual((code, json.loads(out)['readiness']), (2, 'stale'))
+
     def test_expect_head_refuses_the_wrong_candidate_before_reading_or_starting_runs(self):
         sha = 'a' * 40
         args = ['--json', '--expect-head', sha.upper(), '--resume', '--dispatch', 'macos,ios']

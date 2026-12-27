@@ -170,7 +170,15 @@ def _signed(get, build, sha, version):
                 detail = 'Driver test marker found. Verify the signed bytes, version and SHA256SUMS match.'
                 digest = next(iter(markers)).removeprefix(signed_files.TESTED)
                 return [signed, _check('signed_driver_update', state, detail, take, test, sha256sums=digest)]
-    return [signed, _check('signed_driver_update', state, detail, take, test)]
+    if state == 'pending':
+        action = 'Wait for the signed Driver update test to finish.'
+    elif state == 'failed':
+        action = 'Stop. Investigate the failed driver test and arrange immediate removal of failed signed files.'
+    elif tests == []:
+        action = f'Check driver-update.yml for Signing check {run["id"]} (signed_run={run["id"]}) before any dispatch.'
+    else:
+        action = 'Inspect the signed driver jobs and marker before verifying the signed files.'
+    return [signed, _check('signed_driver_update', state, detail, action, test)]
 
 
 def inspect(host_sha, version, get):
@@ -212,3 +220,68 @@ def validation(data, version, digest):
         except (KeyError, TypeError):
             pass  # An incomplete report cannot establish that the package passed.
     return _check('hardware', 'unverified', 'Fast, incomplete, skipped or failed validation.', action)
+
+
+def signing_queue(get):
+    """Check all workflows sharing the Certum login, including other versions."""
+    action = 'Check python3 rust/release/signed_files.py others and the host Signing check queue. Never overlap logins.'
+    for repo, workflow in (*signed_files.LOGINS, (REPO, 'signing-check.yml')):
+        data = get(repo or REPO, f'actions/workflows/{workflow}/runs?per_page=100')
+        runs = data.get('workflow_runs') if isinstance(data, dict) else None
+        if not isinstance(runs, list) or not all(isinstance(r, dict) and r.get('id') and r.get('status') for r in runs):
+            return _check('signing_queue', 'unverified', f'Cannot inspect {workflow}.', action)
+        for run in runs:
+            if run.get('status') != 'completed':
+                return _check('signing_queue', 'pending', f'{workflow} run {run.get("id")} is still open.',
+                              f'Wait for {workflow} run {run.get("id")} to finish. Never overlap logins.')
+    return _check('signing_queue', 'passed', 'No active login workflow observed. Recheck before signing.')
+
+
+def published_files(version):
+    return {'SHA256SUMS', 'SHA256SUMS-linux', f'rubylight-setup-{version}.exe',
+            f'rubylight-{version}-windows-x64.zip',
+            *(f'rubylight-{version}-linux-x86_64.{ext}' for ext in ('deb', 'rpm', 'pkg.tar.zst'))}
+
+
+def published_reports(version, assets, get, digest):
+    """Check the two public reports without copying machine details into the handoff."""
+    rows = []
+    for name, key, action in (
+        ('VALIDATION.json', 'host_validation', 'Get explicit maintainer approval before check.ps1 installs and uploads.'),
+        ('REAL-CLIENT.json', 'host_smoke', 'Confirm approval for smoke.ps1 and its upload after the verified install.'),
+    ):
+        asset = assets.get(name)
+        if not asset:
+            rows.append(_check(key, 'missing', f'{name} missing.', action))
+            continue
+        data = None
+        if type(asset.get('id')) is int:
+            data = get(REPO, f"releases/assets/{asset['id']}")
+        if not isinstance(data, dict):
+            rows.append(_check(key, 'unverified', f'Cannot read {name}.', f'Inspect the published {name}.'))
+            continue
+        if key == 'host_validation':
+            if not digest:
+                rows.append(_check(key, 'unverified', 'Cannot bind the install to the signed candidate.',
+                                   'Check the signed artifact, driver test marker and recorded executable SHA-256.'))
+                continue
+            result = validation(data, version, digest)
+            installed = data.get('installation')
+            if result['status'] == 'passed' and (
+                    data.get('installed') is not True or not isinstance(installed, dict)
+                    or installed.get('setup_exit') != 0 or installed.get('reported_version') != version
+                    or installed.get('host_sha256') != digest):
+                result = _check(key, 'failed', 'Installation evidence does not match the tested host.',
+                                'Investigate the published installation report.')
+            rows.append(dict(result, id=key))
+        else:
+            runs = data.get('runs')
+            if (data.get('passed') is True and isinstance(runs, list)
+                    and all(isinstance(r, dict) and r.get('passed') is True and r.get('host_version') == version
+                            and r.get('failures') == [] for r in runs)
+                    and {'AV1', 'HEVC'} <= {str(r.get('codec')).upper() for r in runs}):
+                rows.append(_check(key, 'passed', 'Real-client runs passed on the published version.'))
+            else:
+                rows.append(_check(key, 'failed', 'Incomplete, failed or mismatched smoke report.',
+                                   'Investigate the published REAL-CLIENT.json.'))
+    return rows
