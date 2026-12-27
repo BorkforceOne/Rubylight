@@ -5,15 +5,15 @@
 //!
 //! Ported from moonlight-common-c's `AudioStream.c` (GPL-3.0, Cameron Gutman and
 //! contributors).
-//! Modified 2026-12-24 by RamazanKara and contributors for [Rubylight](https://github.com/RamazanKara/Rubylight)
-//! to measure startup audio progress on the socket read clock.
+//! Modified 2026-12-27 by RamazanKara and contributors for [Rubylight](https://github.com/RamazanKara/Rubylight)
+//! to check for a drained socket after a block of live audio.
 
 use std::collections::VecDeque;
 use std::net::UdpSocket;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use super::net::{self, NextSocket};
 use super::shared::{ends_by, join_bounded, TEARDOWN_JOIN_BUDGET};
@@ -556,12 +556,19 @@ fn receive_thread(
     let mut received = false;
     let mut jitter: Option<ArrivalJitter> = None;
     let mut trace = PacketTrace::from_env(Stream::Audio);
+    let mut probing = false;
     while !stop.load(Ordering::Acquire) {
         if let Some(trace) = trace.as_mut() {
             trace.waiting();
         }
-        let count = match next_socket.receive(&mut batch, &socket, net::UDP_RECV_POLL_TIMEOUT) {
+        let timeout = if probing {
+            Duration::ZERO
+        } else {
+            net::UDP_RECV_POLL_TIMEOUT
+        };
+        let count = match next_socket.receive(&mut batch, &socket, timeout) {
             Ok(0) => {
+                probing = false;
                 if let Some(next) = next_socket.take() {
                     session.log("Audio moved to the roam's new socket");
                     socket = next;
@@ -640,7 +647,7 @@ fn receive_thread(
             });
         }
         if let Some(read_us) = read_us {
-            receiver.finish_startup_read(pending, read_us);
+            probing = receiver.finish_startup_read(pending, read_us, probing);
         }
         *lock(&shared.stats) = receiver.stats();
     }
