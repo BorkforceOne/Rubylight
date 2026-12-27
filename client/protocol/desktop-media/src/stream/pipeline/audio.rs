@@ -437,11 +437,22 @@ fn server_takes_short_period(driver: &str, set: Option<&str>) -> bool {
     driver == "pipewire" && set.is_none_or(|value| value.trim() != "0")
 }
 
-/// [`SHORT_PERIOD`] for a stream at `rate`, unless the player turned it off. Hi-Res rates do
+/// Some WASAPI drivers accept a 5 ms period but crackle during playback (#475).
+/// Keep the SDL default unless requested. The native spatial path opens separately.
+#[cfg(any(windows, test))]
+fn windows_sdl_short_period(value: Option<&str>) -> bool {
+    value.is_some_and(|v| v.trim() == "1")
+}
+
+/// [`SHORT_PERIOD`] for a stream at `rate` where enabled. Hi-Res rates do
 /// without: 480 frames are 5 ms or less there.
 fn short_period(rate: u32) -> Option<&'static std::ffi::CStr> {
     #[cfg(windows)]
-    let allowed = super::super::wasapi::low_period_enabled();
+    let allowed = windows_sdl_short_period(
+        std::env::var(super::super::wasapi::LOW_PERIOD_ENV)
+            .ok()
+            .as_deref(),
+    );
     #[cfg(target_os = "linux")]
     let allowed = server_takes_short_period(
         &sdl_audio_driver(),
@@ -1804,6 +1815,15 @@ mod direct_output_tests {
 #[cfg(test)]
 mod drop_tests {
     use super::*;
+
+    #[test]
+    fn windows_sdl_short_period_is_opt_in() {
+        for setting in [None, Some(""), Some("0"), Some(" 0 "), Some("invalid")] {
+            assert!(!windows_sdl_short_period(setting), "{setting:?}");
+        }
+        assert!(windows_sdl_short_period(Some("1")));
+        assert!(windows_sdl_short_period(Some(" 1 ")));
+    }
 
     #[test]
     fn pipewire_gets_5_ms_periods_and_the_others_keep_10() {

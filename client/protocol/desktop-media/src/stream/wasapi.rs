@@ -55,14 +55,14 @@ const WAVE_FORMAT_EXTENSIBLE: u16 = 0xFFFE;
 const SUBTYPE_IEEE_FLOAT: GUID = GUID::from_u128(0x00000003_0000_0010_8000_00aa00389b71);
 /// How long the offer's probe of the output is trusted.
 const OFFER_FOR: Duration = Duration::from_secs(2);
-const LOW_PERIOD_ENV: &str = "NIGHTJAR_WASAPI_LOW_PERIOD";
+pub(super) const LOW_PERIOD_ENV: &str = "NIGHTJAR_WASAPI_LOW_PERIOD";
 
 fn low_period_enabled_from(value: Option<&str>) -> bool {
     value.is_none_or(|v| v.trim() != "0")
 }
 
 /// `NIGHTJAR_WASAPI_LOW_PERIOD=0` keeps Windows' default period, for a driver that crackles.
-pub(super) fn low_period_enabled() -> bool {
+fn low_period_enabled() -> bool {
     low_period_enabled_from(std::env::var(LOW_PERIOD_ENV).ok().as_deref())
 }
 
