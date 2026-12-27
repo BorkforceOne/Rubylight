@@ -2287,6 +2287,29 @@ class CheckStreams(unittest.TestCase):
         self.assertIn(len(aside), (0, 1) if ctypes.windll.shell32.IsUserAnAdmin() else (1,), run.stdout + run.stderr)
         self.assertTrue((self.run / 'e2e-hevc-failed/result.json').exists())
 
+    def test_a_transient_denial_moving_old_logs_does_not_cost_another_stream(self):
+        failed = self.run / 'e2e-hevc-failed'
+        failed.mkdir()
+        (failed / 'old.log').write_text('prior run')
+        # Make the old folder undeletable and deny just its first rename.
+        hook = r"""
+function Remove-Item($LiteralPath, [switch]$Recurse, [switch]$Force, $ErrorAction) {
+    if ($LiteralPath -like '*-failed') { throw [UnauthorizedAccessException]::new() }
+    Microsoft.PowerShell.Management\Remove-Item @PSBoundParameters
+}
+function Rename-Item($LiteralPath, $NewName, $ErrorAction) {
+    if (!$script:denied) { $script:denied = $true; throw [UnauthorizedAccessException]::new() }
+    Microsoft.PowerShell.Management\Rename-Item @PSBoundParameters
+}
+"""
+        driver = DRIVER.replace('Invoke-StreamCase ', hook + 'Invoke-StreamCase ')
+        (self.root / 'driver.ps1').write_text(driver)
+        run, held, _ = self.stream('1,0')
+        self.assertEqual((run.returncode, len(held)), (0, 2), run.stdout + run.stderr)
+        self.assertEqual([p.read_text() for p in self.run.glob('old-*-e2e-hevc-failed/old.log')], ['prior run'])
+        self.assertTrue((failed / 'result.json').exists())
+        self.assertReleased()
+
     def test_a_second_failure_stops_the_check(self):
         run, held, _ = self.stream('1,1')
         self.assertEqual((run.returncode, len(held)), (1, 2), run.stdout + run.stderr)

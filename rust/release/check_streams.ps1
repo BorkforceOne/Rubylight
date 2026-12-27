@@ -406,7 +406,9 @@ function Invoke-StreamCase([string] $Case, [string[]] $Stream, [string] $Run) {
                 # As e2e.py's clear: the keys of a host that ran as administrator stay locked.
                 try { Remove-Item -LiteralPath $failed -Recurse -Force -ErrorAction Stop } catch {
                     $aside = "old-$([DateTime]::UtcNow.Ticks)-e2e-$Case-failed"
-                    Rename-Item -LiteralPath $failed $aside
+                    # A reader can briefly block even the rename. Only retry the filesystem
+                    # operation, with the same bound as a busy lock file.
+                    Invoke-LockFile { Rename-Item -LiteralPath $failed $aside -ErrorAction Stop }
                     Write-Host "$(Join-Path $Run $aside) holds keys only an administrator may delete; it can go"
                 }
             }
