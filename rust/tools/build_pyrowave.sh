@@ -142,8 +142,7 @@ fi
 echo "Granite: $GRANITE_SHA"
 for patch in "$PATCH_DIR"/*.patch; do
 	git -C "$SRC" apply --check "$patch"
-	# Mark files added by SDK patches so the next forced checkout removes them.
-	git -C "$SRC" apply --intent-to-add "$patch"
+	git -C "$SRC" apply "$patch"
 done
 
 # 3. Configure. The defaults build the shared C API; PYROWAVE_DEVEL/UTILS would
