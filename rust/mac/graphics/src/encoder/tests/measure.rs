@@ -175,3 +175,31 @@ fn measure_1440p() {
 fn measure_2160p() {
     matrix((3840, 2160));
 }
+
+/// A still screen, on which the host sends two pictures a second, and then motion again.
+#[test]
+#[ignore = "a measurement: run it in a release build on an idle Mac"]
+fn measure_after_stillness() {
+    let _alone = alone();
+    let images = surfaces(3456, 2170);
+    let config = Negotiated {
+        fps: 120,
+        bitrate_kbps: 80_000,
+        ..stream(1, 3456, 2170)
+    };
+    let mut encoder = Encoder::new_gpu(&config, &images[0]).unwrap();
+    let still: Vec<_> = (0..44).map(|_| images[0].clone()).collect();
+    size::paced(&mut encoder, &images, 120, 120, |_| false);
+    size::paced(&mut encoder, &still, 2, 44, |_| false);
+    for second in 1..=4 {
+        let began = Instant::now();
+        let out = size::paced(&mut encoder, &images, 120, 120, |_| false);
+        let mut took: Vec<_> = out.iter().filter_map(|picture| picture.latency).collect();
+        took.sort();
+        println!(
+            "second {second}: 120 pictures in {:.2} s, half within {:.1} ms",
+            began.elapsed().as_secs_f64(),
+            took[took.len() / 2].as_secs_f64() * 1000.
+        );
+    }
+}

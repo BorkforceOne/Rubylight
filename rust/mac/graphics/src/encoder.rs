@@ -172,7 +172,7 @@ impl Encoder {
     }
 
     /// None: the rate control counts by the pictures' times, so a game below the stream's rate
-    /// gets the bits of its missing pictures already.
+    /// gets the bits of its missing pictures already, down to 20 pictures a second.
     pub fn raise_limit(&mut self) -> Option<u32> {
         None
     }

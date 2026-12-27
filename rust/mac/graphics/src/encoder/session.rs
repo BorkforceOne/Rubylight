@@ -34,6 +34,12 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// The longest gap between two pictures' times under [`Control::Streaming`]. By these times macOS
+/// sets the media engine's speed: after 20 seconds with two pictures a second, each took more than
+/// twice as long, also for seconds after the screen moved again. Films and games from 24 pictures
+/// a second keep their true times.
+const LONGEST_GAP: Duration = Duration::from_millis(50);
+
 /// What became of a picture: `None` when the rate control left it out.
 pub(super) type Answer = Result<Option<Picture>>;
 
@@ -43,8 +49,9 @@ pub(super) struct Session {
     control: Control,
     kbps: u32,
     floor: u8,
-    began: Instant,
-    /// The last picture's time, in microseconds.
+    /// When the last picture was handed over.
+    last: Instant,
+    /// The time it was given, in microseconds.
     stamp: i64,
 }
 
@@ -99,7 +106,7 @@ impl Session {
             control: plan.control,
             kbps: 0,
             floor: limit::FREE,
-            began: Instant::now(),
+            last: Instant::now(),
             stamp: -1,
         };
         this.configure(plan)?;
@@ -220,9 +227,9 @@ impl Session {
         answer: impl Fn(Answer) + Send + Sync + 'static,
     ) -> Result<()> {
         // The rate control counts by these times, so a source below the stream's rate gets the
-        // bits its missing pictures left. They must rise with every picture.
-        let micros = at.saturating_duration_since(self.began).as_micros() as i64;
-        self.stamp = micros.max(self.stamp + 1);
+        // bits its missing pictures left, up to `LONGEST_GAP`. They must rise with every picture.
+        self.stamp += step(self.control, at.saturating_duration_since(self.last));
+        self.last = at;
         let options = keyframe.then(|| {
             // SAFETY: This is a constant string of VideoToolbox.
             let key = unsafe { kVTEncodeFrameOptionKey_ForceKeyFrame };
@@ -264,6 +271,15 @@ impl Session {
     }
 }
 
+/// How much later than the last a picture is for VideoToolbox, in microseconds.
+fn step(control: Control, gap: Duration) -> i64 {
+    let gap = match control {
+        Control::Bounded => gap,
+        Control::Streaming => gap.min(LONGEST_GAP),
+    };
+    (gap.as_micros() as i64).max(1)
+}
+
 impl Drop for Session {
     fn drop(&mut self) {
         let began = Instant::now();
@@ -291,4 +307,19 @@ fn refusal(status: i32, plan: &Plan, error: anyhow::Error) -> anyhow::Error {
         )));
     }
     error
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gaps_are_shortened_only_below_20_pictures_a_second() {
+        let micros = Duration::from_micros;
+        assert_eq!(step(Control::Streaming, micros(8_333)), 8_333);
+        assert_eq!(step(Control::Streaming, micros(41_667)), 41_667);
+        assert_eq!(step(Control::Streaming, micros(500_000)), 50_000);
+        assert_eq!(step(Control::Bounded, micros(500_000)), 500_000);
+        assert_eq!(step(Control::Streaming, Duration::ZERO), 1);
+    }
 }
