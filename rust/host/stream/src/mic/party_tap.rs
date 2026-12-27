@@ -120,7 +120,7 @@ impl PartyTap {
             decoder.reset();
         }
         if let Arrival::AfterLoss { missing } = arrival {
-            for _ in 1..missing.min(4) {
+            for _ in 1..missing {
                 let _ = decoder.decode(None, false, &mut self.pcm);
             }
             if decoder.decode(Some(opus), true, &mut self.pcm).is_err() {
