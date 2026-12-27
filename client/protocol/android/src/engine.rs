@@ -608,6 +608,7 @@ pub fn stop() {
     *lock(&ENGINE.clipboard) = None;
     set_host_messages(&[]);
     crate::frame_warp::end();
+    reset_phase_lock();
     ENGINE.host_packed444_modes.store(-1, Ordering::SeqCst);
     ENGINE.host_dolby.store(0, Ordering::SeqCst);
     ENGINE.announced_hdr_format.store(0, Ordering::SeqCst);
