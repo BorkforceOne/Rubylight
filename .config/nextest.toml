@@ -8,6 +8,12 @@ slow-timeout = { period = "15s", terminate-after = 4 }
 filter = 'test(=pyrowave_probe::tests::a_client_receives_every_packet_of_a_loopback_probe)'
 threads-required = "num-test-threads"
 
+# If the loopback receiver wakes after a whole keyframe has queued, it measures
+# how quickly it can drain the socket instead of the spacing between packets.
+[[profile.default.overrides]]
+filter = 'test(=video_send::tests::opening_burst::an_average_picture_leaves_at_once_and_a_keyframe_stays_spread)'
+threads-required = "num-test-threads"
+
 # Ten real delay probes with 2 s each: on a busy PC one starved probe counts as lost.
 [[profile.default.overrides]]
 filter = 'test(=network_test::tests::a_pc_that_answers_has_its_delay_measured_over_plain_http)'

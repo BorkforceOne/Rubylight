@@ -981,7 +981,7 @@ class EnvironmentAndNextest(unittest.TestCase):
                 self.assertIsNotNone(match)
                 module, name = match.groups()
                 paths = [ROOT / root / (module.replace('::', '/') + '.rs') for root in roots]
-                definition = re.compile(rf'\bfn\s+{name}\s*\(')
+                definition = re.compile(rf'^\s*#\[test\]\s+fn\s+{name}\s*\(', re.MULTILINE)
                 self.assertTrue(any(definition.search(path.read_text(encoding='utf-8'))
                                     for path in paths if path.is_file()), f'No Rust test found for {item.strip()}')
 
