@@ -95,6 +95,10 @@ public class SettingsHideTest {
     }
 
     private ActivityController<StreamSettings> start() {
+        return SettingsStructureTest.startPreferences(devices);
+    }
+
+    private ActivityController<StreamSettings> startVisible() {
         ActivityController<StreamSettings> built = Robolectric.buildActivity(StreamSettings.class);
         built.get().devices = devices;
         built.get().savedPcReader = task -> { };
@@ -665,7 +669,7 @@ public class SettingsHideTest {
 
     @Test
     public void anIgdbClientIdSetInItsDialogShowsTheSecretAtOnce() {
-        try (ActivityController<StreamSettings> controller = start()) {
+        try (ActivityController<StreamSettings> controller = startVisible()) {
             StreamSettings screen = controller.get();
             StreamSettings.SettingsFragment fragment = open(screen, "advanced");
             List<String> rows = visible(fragment);

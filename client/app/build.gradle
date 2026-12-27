@@ -558,6 +558,11 @@ if (unitTestSplitActive) {
         Collections.sort(selected)
     }
     unitTestSplitState.tiers = TestShardPlanner.partitionByTier(allTestFiles, selected, indirectActivityTests)
+    // Keep classes using the same Android image near one another. Each Robolectric
+    // fork pays for loading and instrumenting every SDK it encounters.
+    unitTestSplitState.activityGroups = unitTestSplitState.tiers['robo-activity'].groupBy { rel ->
+        TestShardPlanner.extractConfigSdks(allTestFiles[rel].getText('UTF-8')).join(',')
+    }.values().sort { a, b -> b.size() <=> a.size() }
 }
 
 android {
@@ -704,6 +709,8 @@ android {
                 List<String> roboActivityClasses = unitTestSplitState.tiers['robo-activity']
                 unitTestSplitState.baseDeps = new ArrayList<>(testTask.dependsOn)
                 unitTestSplitState.libraryPath = effectiveLibraryPath
+                // The pure and lite tasks must still discover classes in the original roots.
+                unitTestSplitState.classDirs = testTask.testClassesDirs
                 // Robolectric retains resources across classes. Activity-launching classes stay at
                 // forkEvery = 16 inside testDebugUnitTest so batches never exhaust the 2 GB heap.
                 testTask.inputs.property('testTier', "${shardLabel}:robo-activity:${roboActivityClasses.size()}:${TestShardPlanner.digestSelected(roboActivityClasses)}")
@@ -712,9 +719,12 @@ android {
                     testTask.filter.failOnNoMatchingTests = false
                     testTask.enabled = false
                 } else {
-                    roboActivityClasses.each { rel ->
-                        testTask.include("${rel}.class", "${rel}\$*.class")
-                    }
+                    def roots = unitTestSplitState.classDirs
+                    testTask.testClassesDirs = project.files(unitTestSplitState.activityGroups.collect { group ->
+                        roots.asFileTree.matching { patterns ->
+                            group.each { rel -> patterns.include("${rel}.class", "${rel}\$*.class") }
+                        }
+                    })
                 }
                 forkEvery = unitTestActivityForkEvery
                 maxHeapSize = '2g'
@@ -828,7 +838,7 @@ if (unitTestSplitActive) {
             tierTask.group = 'verification'
             tierTask.description = "Runs the ${tierName} tier of debug unit tests."
             Test baseTask = (Test) tasks.named('testDebugUnitTest').get()
-            tierTask.testClassesDirs = baseTask.testClassesDirs
+            tierTask.testClassesDirs = unitTestSplitState.classDirs
             tierTask.classpath = baseTask.classpath
             tierTask.workingDir = baseTask.workingDir
             tierTask.jvmArgs = new ArrayList<>(baseTask.jvmArgs)
