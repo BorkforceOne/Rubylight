@@ -91,7 +91,11 @@ fn goodbye_to(h: &Host, s: &Session, next: &Owner) -> Switch {
     if !back {
         return Switch::StaysAway;
     }
-    if let Err(error) = h.session_return.note.leave(&s.launch.client.uuid, before) {
+    if let Err(error) = h
+        .session_return
+        .note
+        .leave(device_uuid(&s.launch.client.uuid), before)
+    {
         tracing::warn!(error = %format!("{error:#}"), "no note for the next host; the device stays away");
         return Switch::StaysAway;
     }
@@ -462,6 +466,28 @@ mod tests {
         let back = stream(&f, Some(Some(BOB)));
         assert_eq!(told(&back, account(ANN)), QUIET);
         assert_eq!(told(&back, account(BOB)), SESSION_SWITCH_TERMINATION);
+    }
+
+    #[test]
+    fn a_returning_second_screen_is_bound_through_its_device_note() {
+        let f = Fixture::new();
+        let second = tv().second_screen();
+        let mut launch = f.launch(second.clone(), Role::Stream);
+        launch
+            .options
+            .insert(SESSION_SWITCH_LAUNCH_PARAMETER.into(), "1".into());
+        let session = Session::new(launch, Default::default());
+        used(&session);
+        f.host.session_return.remember(&account(ANN));
+        assert_eq!(
+            goodbye_to(&f.host, &session, &account(ANN)),
+            Switch::ComesBack
+        );
+        assert_eq!(
+            next_launch(&f, second).returned(),
+            ann(),
+            "the second screen comes back under its device's note"
+        );
     }
 
     #[test]
