@@ -470,6 +470,8 @@ fn launcher_handoff_never_owns_shared_launchers_even_inside_the_game_folder() {
     let launchers = [
         process(1, 0, "Battle.net Launcher.exe"),
         process(2, 1, "Agent.exe"),
+        process(6, 0, "Playnite.DesktopApp.exe"),
+        process(7, 0, "Playnite.FullscreenApp.exe"),
     ];
     let image = |_| Some(r"E:\Games\Diablo IV\program.exe".into());
     assert_eq!(tracker.update(&launchers, image), Tracked::Waiting);

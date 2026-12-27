@@ -607,12 +607,16 @@ impl RunningApp {
             .and_then(serde_json::Value::as_str)
             .filter(|folder| !folder.trim().is_empty())
             .filter(|_| {
-                (!app.cmd.trim().is_empty()
-                    && app
-                        .extra
-                        .get("steam-id")
-                        .is_some_and(serde_json::Value::is_string))
-                    || imported.is_some()
+                // A saved Steam ID may be a JSON number. The command only asks the
+                // client to start the game, so its job alone cannot close the game.
+                imported.is_some()
+                    || (!app.cmd.trim().is_empty()
+                        && app.extra.get("steam-id").is_some_and(|id| {
+                            id.is_string()
+                                || id
+                                    .as_u64()
+                                    .is_some_and(|id| (1..=u64::from(u32::MAX)).contains(&id))
+                        }))
             });
         #[cfg(target_os = "linux")]
         let game_folder = folder
@@ -631,18 +635,24 @@ impl RunningApp {
                 .as_deref()
                 .or_else(|| running.marker.is_some().then_some(""))
         };
-        // A ROM's folder is its emulator's, which may hold any other program too: only the
-        // emulator started here and what that starts are the game.
+        // A ROM's folder is shared. With no saved folder a direct import still has the
+        // program we start below. In both cases follow only that seed and its children.
         #[cfg(windows)]
-        let folder = folder.map(|folder| {
-            let rom = butterpollo_session::library::Source::Rom.key();
-            let source = app.extra.get("launcher-source");
-            if source.and_then(serde_json::Value::as_str) == Some(rom) {
-                ""
+        let folder = {
+            use butterpollo_session::library::{Launch, Source};
+            let source = app
+                .extra
+                .get("launcher-source")
+                .and_then(serde_json::Value::as_str);
+            let direct = folder.is_none()
+                && [Source::Local.key(), Source::Rom.key()].contains(&source.unwrap_or_default())
+                && matches!(&imported, Some(Launch::Program { program, .. }) if focus::watches_program(program));
+            if direct || (folder.is_some() && source == Some(Source::Rom.key())) {
+                Some("")
             } else {
                 folder
             }
-        });
+        };
         if let Some(folder) = folder {
             match session_processes() {
                 Ok(before) => {

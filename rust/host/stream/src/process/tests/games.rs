@@ -77,10 +77,10 @@ impl Folder {
         }
         pid
     }
-    /// Whether the program started first ends within `wait`.
-    fn ends_within(&mut self, wait: Duration) -> bool {
+    fn ends_within(&mut self, pid: u32, wait: Duration) -> bool {
+        let child = self.programs.iter_mut().find(|p| p.id() == pid).unwrap();
         let until = std::time::Instant::now() + wait;
-        while self.programs[0].try_wait().unwrap().is_none() {
+        while child.try_wait().unwrap().is_none() {
             if std::time::Instant::now() >= until {
                 return false;
             }
@@ -121,17 +121,54 @@ fn quitting_closes_a_store_game_that_appeared_since_the_last_look() {
         }
         app.stop();
         if ended {
-            assert!(!folder.ends_within(Duration::from_millis(300)));
+            assert!(!folder.ends_within(pid, Duration::from_millis(300)));
         } else {
-            assert!(folder.ends_within(Duration::from_secs(5)));
+            assert!(folder.ends_within(pid, Duration::from_secs(5)));
         }
     }
+}
+
+#[test]
+fn quitting_a_numeric_steam_id_closes_only_the_new_game_after_the_command_exits() {
+    let mut folder = Folder::new();
+    let program = folder.program("game.exe");
+    let launcher = folder.program("steam.exe");
+    let old = folder.start(&program);
+    let path = butterpollo_win_io::process::image_path(old).unwrap();
+    let (own, _) = path.rsplit_once(['/', '\\']).unwrap();
+    assert!(own.contains("rubylight-game-"), "{path}");
+    // The command only asks the store to start the game. Simulate the handoff without Steam.
+    let app: App = serde_json::from_value(serde_json::json!({
+        "name": "Game", "cmd": "exit 0", "steam-id": 570, "steam-install-dir": own,
+        "elevated": butterpollo_win_io::process::user_environment().is_err()
+    }))
+    .unwrap();
+    let mut running = RunningApp::with_environment(&app, BTreeMap::new()).unwrap();
+    running.exit_timeout = Duration::ZERO;
+    running
+        .child
+        .as_ref()
+        .unwrap()
+        .wait(Duration::from_secs(5))
+        .unwrap();
+    let steam = folder.start(&launcher);
+    let game = folder.start(&program);
+    running.stop();
+    assert!(folder.ends_within(game, Duration::from_secs(5)));
+    assert!(!folder.ends_within(old, Duration::ZERO));
+    assert!(!folder.ends_within(steam, Duration::ZERO));
 }
 
 /// A ROM is installed in its emulator's folder, where other programs may live too.
 #[cfg(windows)]
 #[test]
 fn a_rom_is_its_emulator_and_never_the_programs_beside_it() {
+    check_emulator(true);
+    check_emulator(false);
+}
+
+#[cfg(windows)]
+fn check_emulator(has_folder: bool) {
     use butterpollo_session::library::{Game, Launch, Selection, Source, import};
     let mut folder = Folder::new();
     let (emulator, beside) = (folder.program("emulator.exe"), folder.program("beside.exe"));
@@ -152,6 +189,9 @@ fn a_rom_is_its_emulator_and_never_the_programs_beside_it() {
     let mut apps = vec![];
     import(&mut apps, &[game], &[selected]);
     let mut app: App = serde_json::from_value(apps.remove(0)).unwrap();
+    if !has_folder {
+        app.extra.remove("launcher-install-dir");
+    }
     let elevated = butterpollo_win_io::process::user_environment().is_err();
     app.extra.insert("elevated".into(), elevated.into());
     let mut running = RunningApp::with_environment(&app, BTreeMap::new()).unwrap();
@@ -177,5 +217,5 @@ fn a_rom_is_its_emulator_and_never_the_programs_beside_it() {
         assert!(std::time::Instant::now() < until, "the emulator still runs");
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(!folder.ends_within(Duration::from_millis(300)));
+    assert!(!folder.ends_within(other, Duration::from_millis(300)));
 }

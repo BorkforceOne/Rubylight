@@ -65,6 +65,8 @@ const NOT_THE_GAME: &[&str] = &[
     "epicwebhelper.exe",
     "origin.exe",
     "galaxyclient.exe",
+    "playnite.desktopapp.exe",
+    "playnite.fullscreenapp.exe",
     "werfault.exe",
 ];
 const STEAM_PROCESSES: &[&str] = &[
