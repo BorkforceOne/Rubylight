@@ -136,7 +136,7 @@ final class GameStreamUiSetup {
                         | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
                         | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
         game.getWindow().addFlags(WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
                 && TclTvPolicy.disablesMinimalPostProcessing(TclTvPolicy.readSoftwareVersion(),
                         Build.HARDWARE, Build.BOARD)) {
             // The stream window asks the TV for minimal post-processing (ALLM / game mode) in the
