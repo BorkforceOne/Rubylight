@@ -429,12 +429,16 @@ impl MediaShared {
             *recovery = LegacyRecovery::Idle;
             self.frame_taken();
         } else if now_us() >= self.load_again_at_us.load(Ordering::Relaxed) {
-            let detail = match played {
-                Some(Err(e)) => e.as_str(),
-                _ => "Legacy NDL showed no picture within five seconds of reopening.",
-            };
             *recovery = LegacyRecovery::Failed;
-            self.fail_video(detail);
+            let message = trf(
+                "The video decoder stopped working: no picture for {} s.",
+                &[&(LOAD_AGAIN_US / 1_000_000)],
+            );
+            if let Some(Err(error)) = played {
+                self.fail_with_detail(&message, error);
+            } else {
+                self.fail(message);
+            }
             crate::sdl::wake();
         }
         *recovery
