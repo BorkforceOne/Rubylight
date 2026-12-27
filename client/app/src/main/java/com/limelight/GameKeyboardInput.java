@@ -1,3 +1,4 @@
+/** Routes keyboard input and shortcuts during a stream. */
 package com.limelight;
 
 import com.limelight.binding.input.ControllerHandler;
@@ -296,7 +297,7 @@ final class GameKeyboardInput {
     // some IMEs will not generate real key events for pressing Shift. Instead
     // they will simply send key events with isShiftPressed() returning true,
     // and we will need to send the modifier flag ourselves.
-    private byte getModifierState(KeyEvent event) {
+    private byte getModifierState(KeyEvent event, int scanCode) {
         // Start with the global modifier state to ensure we cover the case
         // detailed in https://github.com/moonlight-stream/moonlight-android/issues/840
         byte modifier = getModifierState();
@@ -313,19 +314,25 @@ final class GameKeyboardInput {
         if (event.isMetaPressed() && !Boolean.FALSE.equals(game.systemKeysToggled())) {
             modifier |= KeyboardPacket.MODIFIER_META;
         }
-        return applyKeySpecificModifiers(event.getKeyCode(), modifier);
-    }
-
-    private byte getModifierState(int keyCode) {
-        return applyKeySpecificModifiers(keyCode, getModifierState());
-    }
-
-    private byte applyKeySpecificModifiers(int keyCode, byte modifier) {
-        if (keyCode == KeyEvent.KEYCODE_PLUS) {
-            // The host protocol has a single US =/+ virtual key, so Android's semantic plus key needs Shift.
+        // A semantic Plus needs Shift on the US =/+ key. The ISO key keeps only the user's modifiers.
+        if (event.getKeyCode() == KeyEvent.KEYCODE_PLUS && !KeyboardTranslator.isIso102nd(event.getKeyCode(), scanCode)) {
             modifier |= KeyboardPacket.MODIFIER_SHIFT;
         }
         return modifier;
+    }
+
+    private static int physicalScanCode(KeyEvent event) {
+        if (event.getDeviceId() < 0 || !event.isFromSource(InputDevice.SOURCE_KEYBOARD)
+                || (event.getFlags() & (KeyEvent.FLAG_SOFT_KEYBOARD | KeyEvent.FLAG_FALLBACK)) != 0) {
+            return 0;
+        }
+        return event.getScanCode();
+    }
+
+    private void sendTranslatedKey(KeyEvent event, int keyCode, int scanCode, short translated, byte direction) {
+        boolean normalized = game.keyboardTranslator.hasNormalizedMapping(keyCode, scanCode, event.getDeviceId());
+        sendKeyboardInput(translated, direction, getModifierState(event, scanCode),
+                normalized ? 0 : MoonBridge.SS_KBE_FLAG_NON_NORMALIZED);
     }
 
     private byte getModifierState() {
@@ -775,14 +782,9 @@ final class GameKeyboardInput {
                         return true;
                     }
                     if (game.conn != null && game.conn.canSendInput() && game.keyboardTranslator != null) {
-                        if (game.keyboardTranslator == null) {
-                return false;
-            }
-
-            short translated = game.keyboardTranslator.translate(keyCode, event.getScanCode(), event.getDeviceId());
+                        short translated = game.keyboardTranslator.translate(keyCode, event.getDeviceId());
                         if (translated != 0) {
-                            sendKeyboardInput(translated, KeyboardPacket.KEY_DOWN, getModifierState(event),
-                                    game.keyboardTranslator.hasNormalizedMapping(keyCode, event.getDeviceId()) ? 0 : MoonBridge.SS_KBE_FLAG_NON_NORMALIZED);
+                            sendTranslatedKey(event, keyCode, 0, translated, KeyboardPacket.KEY_DOWN);
                         }
                     }
                     return true;
@@ -800,7 +802,8 @@ final class GameKeyboardInput {
                 return false;
             }
 
-            short translated = game.keyboardTranslator.translate(keyCode, event.getScanCode(), event.getDeviceId());
+            int scanCode = physicalScanCode(event);
+            short translated = game.keyboardTranslator.translate(keyCode, scanCode, event.getDeviceId());
             if (translated == 0) {
                 // Make sure it has a valid Unicode representation and it's not a dead character
                 // (which we don't support). If those are true, we can send it as UTF-8 text.
@@ -822,8 +825,7 @@ final class GameKeyboardInput {
                 return true;
             }
 
-            sendKeyboardInput(translated, KeyboardPacket.KEY_DOWN, getModifierState(event),
-                    game.keyboardTranslator.hasNormalizedMapping(keyCode, event.getDeviceId()) ? 0 : MoonBridge.SS_KBE_FLAG_NON_NORMALIZED);
+            sendTranslatedKey(event, keyCode, scanCode, translated, KeyboardPacket.KEY_DOWN);
         }
 
         return true;
@@ -870,14 +872,9 @@ final class GameKeyboardInput {
             if (!game.grabbedInput) {
                 if (canConsumeUngrabbedEscape(keyCode)) {
                     if (game.conn != null && game.conn.canSendInput() && game.keyboardTranslator != null) {
-                        if (game.keyboardTranslator == null) {
-                return false;
-            }
-
-            short translated = game.keyboardTranslator.translate(keyCode, event.getScanCode(), event.getDeviceId());
+                        short translated = game.keyboardTranslator.translate(keyCode, event.getDeviceId());
                         if (translated != 0) {
-                            sendKeyboardInput(translated, KeyboardPacket.KEY_UP, getModifierState(event),
-                                    game.keyboardTranslator.hasNormalizedMapping(keyCode, event.getDeviceId()) ? 0 : MoonBridge.SS_KBE_FLAG_NON_NORMALIZED);
+                            sendTranslatedKey(event, keyCode, 0, translated, KeyboardPacket.KEY_UP);
                         }
                     }
                     return true;
@@ -889,7 +886,8 @@ final class GameKeyboardInput {
                 return false;
             }
 
-            short translated = game.keyboardTranslator.translate(keyCode, event.getScanCode(), event.getDeviceId());
+            int scanCode = physicalScanCode(event);
+            short translated = game.keyboardTranslator.translate(keyCode, scanCode, event.getDeviceId());
             if (translated == 0) {
                 // If we sent this event as UTF-8 on key down, also report that it was handled
                 // when we get the key up event for it.
@@ -899,8 +897,7 @@ final class GameKeyboardInput {
 
             // Android cancels a held key when the window loses the keyboard.
             if (event.isCanceled()) maskLoneModifier();
-            sendKeyboardInput(translated, KeyboardPacket.KEY_UP, getModifierState(event),
-                    game.keyboardTranslator.hasNormalizedMapping(keyCode, event.getDeviceId()) ? 0 : MoonBridge.SS_KBE_FLAG_NON_NORMALIZED);
+            sendTranslatedKey(event, keyCode, scanCode, translated, KeyboardPacket.KEY_UP);
         }
 
         return true;

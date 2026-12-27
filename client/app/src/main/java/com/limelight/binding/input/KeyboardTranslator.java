@@ -1,3 +1,4 @@
+/** Maps Android key events to the Windows virtual keys sent to the host. */
 package com.limelight.binding.input;
 
 import android.annotation.TargetApi;
@@ -107,7 +108,10 @@ public class KeyboardTranslator implements InputManager.InputDeviceListener {
         }
     }
 
-    public boolean hasNormalizedMapping(int keycode, int deviceId) {
+    public boolean hasNormalizedMapping(int keycode, int scanCode, int deviceId) {
+        if (scanCodeKey(keycode, scanCode) != 0) {
+            return true;
+        }
         if (deviceId >= 0) {
             KeyboardMapping mapping = keyboardMappings.get(deviceId);
             if (mapping != null) {
@@ -137,11 +141,24 @@ public class KeyboardTranslator implements InputManager.InputDeviceListener {
     /** Translates a key event's keycode and Linux scan code into a host Windows virtual key. */
     @SuppressLint("InlinedApi")
     public short translate(int keycode, int scanCode, int deviceId) {
-        // Linux KEY_102ND (scan code 86) maps to KEYCODE_BACKSLASH in Android's Generic.kl; preserve ISO 102nd key.
-        if (keycode == KeyEvent.KEYCODE_BACKSLASH && scanCode == 86) {
+        short position = scanCodeKey(keycode, scanCode);
+        return position != 0 ? position : translateInternal(keycode, deviceId);
+    }
+
+    // Generic.kl calls both positions BACKSLASH. Spain's layout calls the ISO key PLUS,
+    // so the inverse device map can lose the other BACKSLASH entirely (nightjar#476).
+    public static boolean isIso102nd(int keycode, int scanCode) {
+        return scanCode == 86 && (keycode == KeyEvent.KEYCODE_BACKSLASH || keycode == KeyEvent.KEYCODE_PLUS);
+    }
+
+    private static short scanCodeKey(int keycode, int scanCode) {
+        if (isIso102nd(keycode, scanCode)) {
             return (short) ((KEY_PREFIX << 8) | 0xE2);
         }
-        return translateInternal(keycode, deviceId);
+        if (scanCode == 43 && keycode == KeyEvent.KEYCODE_BACKSLASH) {
+            return translateKeyCode(KeyEvent.KEYCODE_BACKSLASH);
+        }
+        return 0;
     }
 
     @SuppressLint("InlinedApi")

@@ -1,3 +1,4 @@
+/** Tests keyboard events and overlays during a stream. */
 package com.limelight;
 
 import android.app.Application;
@@ -466,6 +467,38 @@ public class GameKeyboardOverlayTest {
         ReflectionHelpers.setField(game, "foreground", true);
         ReflectionHelpers.setField(game, "connected", true);
         return game;
+    }
+
+    /** nightjar#476: check both directions, including the normalization flag sent to the host. */
+    @Test
+    public void spanishIsoKeepsRealShiftAndTheSeparateCedillaKey() {
+        RecordingConnection connection = new RecordingConnection() {
+            @Override public void sendKeyboardInput(short key, byte direction, byte modifiers, byte flags) {
+                keys.add(new int[] {key & 0xffff, direction, modifiers, flags});
+            }
+        };
+        Game game = game(connection);
+        assertKeyPair(game, connection, KeyEvent.KEYCODE_PLUS, 86, 0, 0, 0x80E2, 0, 0);
+        assertKeyPair(game, connection, KeyEvent.KEYCODE_PLUS, 86, KeyEvent.META_SHIFT_ON, 0,
+                0x80E2, KeyboardPacket.MODIFIER_SHIFT, 0);
+        assertKeyPair(game, connection, KeyEvent.KEYCODE_BACKSLASH, 43, 0, 0, 0x80DC, 0, 0);
+        assertKeyPair(game, connection, KeyEvent.KEYCODE_PLUS, 0, 0, 0,
+                0x80BB, KeyboardPacket.MODIFIER_SHIFT, 1);
+        assertKeyPair(game, connection, KeyEvent.KEYCODE_PLUS, 86, 0, KeyEvent.FLAG_SOFT_KEYBOARD,
+                0x80BB, KeyboardPacket.MODIFIER_SHIFT, 1);
+    }
+
+    private static void assertKeyPair(Game game, RecordingConnection connection, int key, int scanCode,
+                                      int meta, int flags, int vk, int modifiers, int hostFlags) {
+        connection.keys.clear();
+        for (int action : new int[] {KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP}) {
+            KeyEvent event = new KeyEvent(0, 0, action, key, 0, meta, 31, scanCode, flags, InputDevice.SOURCE_KEYBOARD);
+            shadowOf(event).setDevice(keyboardKey(action, key).getDevice());
+            assertTrue(action == KeyEvent.ACTION_DOWN ? game.handleKeyDown(event) : game.handleKeyUp(event));
+        }
+        assertEquals(2, connection.keys.size());
+        assertArrayEquals(new int[] {vk, KeyboardPacket.KEY_DOWN, modifiers, hostFlags}, connection.keys.get(0));
+        assertArrayEquals(new int[] {vk, KeyboardPacket.KEY_UP, modifiers, hostFlags}, connection.keys.get(1));
     }
 
     /** A key of a physical keyboard (a device that is not a game controller). */
