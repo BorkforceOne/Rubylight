@@ -302,7 +302,8 @@ impl AudioQueue {
         let length = packet.len();
         let (payload_type, base_seq, base_timestamp, ssrc, block_size);
         if header.packet_type == RTP_PAYLOAD_TYPE_AUDIO {
-            if length < RTP_HEADER {
+            // A zero-byte payload is not audio (moonlight-common-c 412c37d, GPL-3.0).
+            if length <= RTP_HEADER {
                 self.stats.packet_count_invalid += 1;
                 return None;
             }
@@ -329,7 +330,8 @@ impl AudioQueue {
             ssrc = header.ssrc;
             block_size = (length - RTP_HEADER) as u16;
         } else if header.packet_type == RTP_PAYLOAD_TYPE_FEC {
-            if length < RTP_HEADER + FEC_HEADER {
+            // A zero-byte parity shard cannot repair anything (moonlight-common-c 412c37d).
+            if length <= RTP_HEADER + FEC_HEADER {
                 self.stats.packet_count_fec_invalid += 1;
                 return None;
             }
