@@ -100,6 +100,14 @@ async fn the_switch_opens_for_exactly_the_games_that_start() {
     for case in &cases {
         let (f, runs) = pc(case);
         let (name, mode, offer) = (&case["pc"], case["mode"].as_str().unwrap(), &case["offer"]);
+        if case["runs"] == true {
+            // Before anyone saves a mode, the editors get the same open Workstation
+            // offer without a background_mode setting in the serialized configuration.
+            let shown = request(&f, "GET", "/api/config", Value::Null).await;
+            let config = value(shown, StatusCode::OK).await;
+            assert!(config.get("background_mode").is_none());
+            assert_eq!(config["background_start"], *offer, "{name}");
+        }
         if mode == "rdp" {
             // Written into the file by hand: the console offers no such mode.
             let mut config = f.host.config.write().unwrap();

@@ -185,13 +185,18 @@ test('the Workstation game hint keeps the setup warning once, alongside the edit
   const { offer, mode } = OFFERS.find((one) => one.offer.open && one.mode === 'workstation');
   const hint = async host => visible(await body('BackgroundGameHint', { host, on: true })).replace(/\s+/g, ' ');
   const text = await hint({ background_mode: mode, background_start: offer });
+  assert.equal(await hint({ background_start: offer }), text, 'the host omits the default mode from /api/config');
+  assert.equal(await hint({ background_start: { open: true } }), text);
+  assert.equal(await hint({ background_mode: '', background_start: offer }), text);
+  assert.equal(await hint({ background_mode: ' COOP_HELPER ', background_start: offer }),
+    await hint({ background_mode: 'coop_helper', background_start: offer }));
   assert.equal(text.split(limits).length, 2, 'show the same warning exactly once');
   for (const limit of ['one controller and stereo sound', 'keyboard, mouse and touch don’t reach the game', 'One device at a time',
     'not while Work is in use', 'connected to this PC or used in another stream', 'Connecting one later ends the game', 'Nightjar',
     'game’s own .exe without extra options', 'games with anti-cheat stay closed', 'So does everything else']) {
     assert.ok(text.toLowerCase().includes(limit.toLowerCase()), limit);
   }
-  for (const host of [null, { background_start: offer }, { background_mode: 'coop_helper', background_start: offer },
+  for (const host of [null, { background_mode: mode }, { background_mode: 'coop_helper', background_start: offer },
     { background_mode: mode, background_start: OFFERS.find(one => one.offer.closed === 'checking').offer }]) {
     assert.doesNotMatch(await hint(host), /change of this PC’s speakers|Progress the game has not saved/);
   }

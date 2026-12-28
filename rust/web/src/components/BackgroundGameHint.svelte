@@ -24,6 +24,8 @@
 
   const start = $derived(readBackgroundStart(host?.background_start));
   const place = $derived(backgroundPlace(start?.closed));
+  // /api/config omits unsaved settings. An open offer uses Workstation unless the helper was chosen.
+  const helper = $derived(typeof host?.background_mode === 'string' && host.background_mode.trim().toLowerCase() === 'coop_helper');
 
   // The check of a host that has just started ends by itself, so the switch opens by itself too.
   const checking = $derived(start?.closed === 'checking');
@@ -48,12 +50,12 @@
   {:else}
     <p class="note">{start.reason} {@render where()}</p>
   {/if}
-{:else if start && host?.background_mode === 'coop_helper'}
+{:else if start && helper}
   <p class="note">
     The co-op helper runs these games. It works with the games it supports, with controllers only, and blocks games
     with anti-cheat. Everything else stays closed while this is on.
   </p>
-{:else if start && host?.background_mode === 'workstation'}
+{:else if start}
   <div class="note">
     <p>
       Work runs these games in a separate Windows session. Only the device running Nightjar gets the game’s picture,

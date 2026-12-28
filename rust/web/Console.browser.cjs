@@ -1365,17 +1365,18 @@ test('a closed pairing panel opens at Play games again, whatever was chosen', as
 
 test('the game and device editors warn about speaker changes only for Workstation background games', async t => {
   const offers = require('../core/session/src/nucleus/offers.json');
-  for (const mode of ['workstation', 'coop_helper']) {
-    const { offer } = offers.find(one => one.mode === mode && one.offer.open);
+  for (const mode of [undefined, 'workstation', 'coop_helper']) {
+    const { offer } = offers.find(one => one.mode === (mode ?? 'workstation') && one.offer.open);
+    const config = { sunshine_name: 'Fixture host', background_start: offer, ...(mode ? { background_mode: mode } : {}) };
     const apps = [{ uuid: 'orbit', id: 8, name: 'Orbit', cmd: 'orbit.exe' }];
     const clients = [{ uuid: 'first', name: 'TV', enabled: true, connected: false, perm: 0x071f1f00 }];
     const { page, writes } = await fixture(t, { apps, clients, api: (method, path) => method === 'GET' && path === '/api/config'
-      ? { json: { sunshine_name: 'Fixture host', background_mode: mode, background_start: offer } } : null });
+      ? { json: config } : null });
     const check = async () => {
-      const work = mode === 'workstation';
+      const work = mode !== 'coop_helper';
       await page.getByText(work ? /^Work runs these games/ : /^The co-op helper runs these games/).waitFor();
       const warning = page.getByText(/change of this PC’s speakers.*Progress the game has not saved is lost/);
-      assert.equal(await warning.count(), work ? 1 : 0, mode);
+      assert.equal(await warning.count(), work ? 1 : 0, mode ?? 'default Workstation');
       if (work) assert(await warning.isVisible());
     };
     await page.goto(base + '/library/orbit');
@@ -1395,18 +1396,21 @@ test('a background switch opens by itself once the PC has finished checking', as
   let background_start = offers.find(offer => offer.closed === 'checking');
   const clients = [{ uuid: 'first', name: 'TV', enabled: true, connected: false, perm: 0x071f1f00 }];
   const { page } = await fixture(t, { clients, api: (method, path) => method === 'GET' && path === '/api/config'
-    ? { json: { sunshine_name: 'Fixture host', background_mode: 'workstation', background_start } } : null });
+    ? { json: { sunshine_name: 'Fixture host', background_start } } : null });
   await page.clock.install();
   await page.goto(base + '/devices');
   await page.getByRole('button', { name: 'Settings TV', exact: true }).click();
   await page.locator('summary', { hasText: 'Play in the background' }).click();
   const background = page.getByLabel('Stream in the background');
+  const warning = page.getByText(/change of this PC’s speakers/);
   await page.getByText(background_start.reason).waitFor();
   assert(await background.isDisabled());
+  assert.equal(await warning.count(), 0);
   background_start = offers.find(offer => offer.open);
   await page.clock.runFor(5_100);
   await page.getByText(/^Work runs these games/).waitFor();
   assert(await background.isEnabled());
+  assert.equal(await warning.count(), 1);
 });
 
 test('game access recovery opens the paired list directly, and a real request can still arrive', async t => {
