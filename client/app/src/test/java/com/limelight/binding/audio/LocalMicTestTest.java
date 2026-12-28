@@ -21,7 +21,7 @@ public class LocalMicTestTest {
     private static final class FakeAudio implements LocalMicTest.Audio {
         LocalMicTest.Clip take;
         Runnable interrupt;
-        boolean busy, refuse;
+        boolean busy, refuse, failDuringRelease, releaseThrows;
         int plays, releases, played, first;
 
         @Override public void record(MicrophoneCapture.LocalSink sink, Runnable interrupted) {
@@ -46,6 +46,14 @@ public class LocalMicTestTest {
             assertTrue(busy);
             busy = false;
             releases++;
+            if (releaseThrows) throw new IllegalStateException();
+            if (failDuringRelease) {
+                Thread failure = new Thread(interrupt);
+                failure.start();
+                try { failure.join(2000); }
+                catch (InterruptedException e) { throw new AssertionError(e); }
+                assertFalse("failure callback stalled", failure.isAlive());
+            }
         }
 
         void erased() {
@@ -142,6 +150,27 @@ public class LocalMicTestTest {
         assertFalse(audio.busy);
         assertEquals(0, audio.plays);
         assertEquals(1, audio.releases);
+    }
+
+    @Test public void failureDuringRecorderReleaseCannotPublishASealedClip() {
+        test.start();
+        audio.take.send(new short[]{7, 42}, 2);
+        audio.failDuringRelease = true;
+        test.finish();
+        int retained = audio.take.pcm[0];
+        test.play();
+        assertEquals("failure during release left playable PCM", 0, audio.plays);
+        assertEquals("failed recording was not erased before release returned", 0, retained);
+        assertFalse(audio.busy);
+        audio.erased();
+
+        audio.failDuringRelease = false;
+        audio.releaseThrows = true;
+        test.start();
+        audio.take.send(new short[]{24}, 1);
+        test.finish();
+        assertEquals(UNAVAILABLE, test.state());
+        audio.erased();
     }
 
     @Test public void discardReRecordAndIgnoreCallbacksAfterDismissal() {

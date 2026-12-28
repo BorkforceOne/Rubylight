@@ -56,8 +56,8 @@ public final class LocalMicTest implements AutoCloseable {
         Clip take = clip = new Clip();
         state = State.RECORDING;
         try {
-            audio.record(take, () -> interrupted(take, State.RECORDING));
             main.postDelayed(this::finish, SECONDS * 1000L);
+            audio.record(take, () -> interrupted(take, State.RECORDING));
             changed.run();
         } catch (RuntimeException unavailable) {
             stop(State.UNAVAILABLE);
@@ -87,9 +87,9 @@ public final class LocalMicTest implements AutoCloseable {
     public void cancel() { stop(State.IDLE); }
 
     private void interrupted(Clip take, State operation) {
+        // Failure may arrive during release(), while the UI is waiting for the recorder.
+        if (operation == State.RECORDING) take.discardIfRecording();
         if (Looper.myLooper() != main.getLooper()) {
-            // The hold may be released before the main thread handles a recorder failure.
-            if (operation == State.RECORDING) take.discardIfRecording();
             main.post(() -> interrupted(take, operation));
         } else if (clip == take && state == operation) {
             stop(operation == State.RECORDING ? State.UNAVAILABLE : State.IDLE);
@@ -98,17 +98,30 @@ public final class LocalMicTest implements AutoCloseable {
 
     private void stop(State next) {
         main.removeCallbacksAndMessages(null);
+        boolean active = state == State.RECORDING || state == State.PLAYING;
+        state = State.IDLE;
         if (clip != null) {
             clip.seal();
-            if (next == State.READY && clip.count == 0) next = State.IDLE;
             if (next != State.READY) {
                 clip.erase();
                 clip = null;
             }
         }
-        boolean active = state == State.RECORDING || state == State.PLAYING;
+        if (active) {
+            try {
+                audio.release();
+            } catch (RuntimeException failed) {
+                if (clip != null) clip.erase();
+                clip = null;
+                next = State.UNAVAILABLE;
+            }
+        }
+        // Sealing only prevents more writes. Publish once shutdown has confirmed a good take.
+        if (next == State.READY && !clip.keep()) {
+            clip = null;
+            next = State.IDLE;
+        }
         state = next;
-        if (active) audio.release();
         if (!closed) changed.run();
     }
 
@@ -119,21 +132,24 @@ public final class LocalMicTest implements AutoCloseable {
 
     /** Sealing also rejects a final callback from a recorder that outlived stop(). */
     static final class Clip implements MicrophoneCapture.LocalSink {
+        private final long deadlineNs = System.nanoTime() + SECONDS * 1_000_000_000L;
         final short[] pcm = new short[RATE * SECONDS];
         private AudioRecord active;
-        private boolean sealed;
+        private boolean sealed, kept;
         private int count, peak;
 
         @Override public synchronized void recording(AudioRecord recorder) {
             if (!sealed) active = recorder;
         }
 
-        synchronized AudioDeviceInfo input() {
-            return active == null ? null : active.getRoutedDevice();
+        AudioDeviceInfo input() {
+            AudioRecord recorder;
+            synchronized (this) { recorder = active; }
+            return recorder == null ? null : recorder.getRoutedDevice();
         }
 
         @Override public synchronized int send(short[] frame, int samples) {
-            if (sealed) return -1;
+            if (complete()) return -1;
             int n = Math.min(samples, pcm.length - count);
             System.arraycopy(frame, 0, pcm, count, n);
             for (int i = 0; i < n; i++) peak = Math.max(peak, Math.abs((int) frame[i]));
@@ -141,10 +157,17 @@ public final class LocalMicTest implements AutoCloseable {
             return 0;
         }
 
-        @Override public synchronized boolean complete() { return sealed || count == pcm.length; }
+        @Override public synchronized boolean complete() {
+            return sealed || count == pcm.length || System.nanoTime() - deadlineNs >= 0;
+        }
 
-        synchronized void discardIfRecording() {
-            if (sealed) return;
+        synchronized boolean keep() {
+            kept = count > 0;
+            return kept;
+        }
+
+        @Override public synchronized void discardIfRecording() {
+            if (kept) return;
             seal();
             erase();
         }
@@ -160,7 +183,7 @@ public final class LocalMicTest implements AutoCloseable {
             active = null;
         }
 
-        void erase() {
+        synchronized void erase() {
             Arrays.fill(pcm, (short) 0);
             count = peak = 0;
         }
