@@ -141,6 +141,7 @@ unsafe fn fill_monitor_modes<M>(
     let Some(modes) = crate::registry::find(|m| m.id == id).map(|m| m.modes()) else {
         return STATUS_NOT_FOUND;
     };
+    let modes = rubylight_vdisplay_proto::modes::with_game_sizes(modes);
     let count = flatten(&modes).count() as u32;
     out_args.MonitorModeBufferOutputCount = count;
     if in_count < count {
@@ -243,6 +244,7 @@ unsafe fn fill_target_modes<M>(
     else {
         return STATUS_NOT_FOUND;
     };
+    let modes = rubylight_vdisplay_proto::modes::with_game_sizes(modes);
     let count = flatten(&modes).count() as u32;
     out_args.TargetModeBufferOutputCount = count;
     if in_count < count {

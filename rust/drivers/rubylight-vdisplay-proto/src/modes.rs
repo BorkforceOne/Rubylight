@@ -130,7 +130,7 @@ pub fn union_history(into: &mut Vec<Mode>, history: &[Mode], fastest_mhz: u32) {
 /// The list a monitor advertises: the requested mode first, then the requested resolution
 /// at the slower [`REQUESTED_RESOLUTION_RATES`], then the fallbacks capped at the faster of
 /// the requested rate and 60 Hz (never above the requested rate on the requested resolution),
-/// then scaled fullscreen sizes and whatever it advertised before (`history`, empty when it is created) at no rate above
+/// then whatever it advertised before (`history`, empty when it is created) at no rate above
 /// the requested one.
 #[must_use]
 pub fn advertised_modes(requested: Mode, history: &[Mode]) -> Vec<Mode> {
@@ -188,19 +188,22 @@ fn advertised(requested: Vec<Mode>, history: &[Mode]) -> Vec<Mode> {
     let mut modes = requested;
     union_modes(&mut modes, &slower);
     union_modes(&mut modes, &fallbacks);
-    add_game_sizes(&mut modes);
     union_history(&mut modes, history, fastest);
     modes
 }
 
 /// Let fullscreen games enlarge a fixed-size HUD without changing the preferred desktop.
 /// Keep the rates of existing fallbacks intact, including 720p's 60 Hz limit.
-fn add_game_sizes(modes: &mut Vec<Mode>) {
-    let (w, h) = (modes[0].width, modes[0].height);
+/// Expand only the copy sent to Windows. Derived sizes must never occupy history slots.
+#[must_use]
+pub fn with_game_sizes(mut modes: Vec<Mode>) -> Vec<Mode> {
+    let Some(first) = modes.first() else {
+        return modes;
+    };
+    let (w, h) = (first.width, first.height);
     let mut add = |width: u32, height: u32| {
         if width.min(height) >= 720
             && width.max(height) >= 1280
-            && modes.len() < MODE_LIST_CAP
             && !modes.iter().any(|m| (m.width, m.height) == (width, height))
         {
             modes.push(Mode {
@@ -210,13 +213,16 @@ fn add_game_sizes(modes: &mut Vec<Mode>) {
             });
         }
     };
-    add(w - w.div_ceil(4), h - h.div_ceil(4));
-    add(w / 2, h / 2);
+    // Round proportional sizes down to whole chroma pairs on both axes.
+    let three_quarters = |n: u32| (n - n.div_ceil(4)) & !1;
+    add(three_quarters(w), three_quarters(h));
+    add((w / 2) & !1, (h / 2) & !1);
     // Panels with extra rows above a 16:10 picture (e.g. 3024×1964) also
     // get the exact 16:10 half-width size (1512×945).
     if w > h && w.is_multiple_of(16) && w / 16 * 10 < h {
         add(w / 2, w / 16 * 5);
     }
+    modes
 }
 
 /// Fallbacks after the requested mode, so a topology change still finds a mode.
@@ -399,24 +405,56 @@ mod tests {
 
     #[test]
     fn fullscreen_sizes_keep_the_native_desktop_first_and_follow_its_refresh() {
-        let list = advertised_modes(mode(3024, 1964, &[119_880]), &[]);
+        let history = advertised_modes(mode(3024, 1964, &[119_880]), &[]);
+        let list = with_game_sizes(history.clone());
         assert_eq!(list[0], mode(3024, 1964, &[119_880, 60_000]));
-        for (w, h) in [(2268, 1473), (1512, 982), (1512, 945)] {
+        for (w, h) in [(2268, 1472), (1512, 982), (1512, 945)] {
             assert!(list.contains(&mode(w, h, &[119_880, 60_000])));
         }
-        let slower = advertised_modes(mode(3024, 1964, &[60_000]), &list);
+        let slower = with_game_sizes(advertised_modes(mode(3024, 1964, &[60_000]), &history));
         assert_eq!(slower.len(), list.len());
         assert!(flatten(&slower).all(|m| m.refresh_mhz == 60_000));
     }
 
     #[test]
     fn scaled_sizes_skip_small_modes_and_leave_standard_fallbacks_alone() {
-        let list = advertised_modes(mode(1920, 1080, &[144_000]), &[]);
+        let list = with_game_sizes(advertised_modes(mode(1920, 1080, &[144_000]), &[]));
         assert!(list.contains(&mode(1440, 810, &[144_000, 60_000, 120_000])));
         assert!(!list.iter().any(|m| m.width == 960));
-        let list = advertised_modes(mode(3840, 2160, &[240_000]), &[]);
+        let list = with_game_sizes(advertised_modes(mode(3840, 2160, &[240_000]), &[]));
         assert_eq!(list.iter().filter(|m| m.width == 1920).count(), 1);
         assert_eq!(list[2], mode(1920, 1080, &[60_000, 120_000]));
+    }
+
+    #[test]
+    fn proportional_sizes_round_down_on_both_axes_in_either_orientation() {
+        for (w, h) in [(3026, 1962), (1962, 3026)] {
+            let list = with_game_sizes(advertised_modes(mode(w, h, &[60_000]), &[]));
+            for (x, y) in [(2268, 1470), (1512, 980)] {
+                let (x, y) = if w > h { (x, y) } else { (y, x) };
+                assert!(list.contains(&mode(x, y, &[60_000])));
+            }
+        }
+    }
+
+    #[test]
+    fn game_sizes_leave_all_nine_custom_history_slots_for_resizes_and_both_screens() {
+        let screens = [(1972, 1248), (2448, 1848)];
+        let mut history = Vec::new();
+        let mut expected = screens.to_vec();
+        for (w, h) in screens
+            .into_iter()
+            .chain((0..7).map(|i| (3024 - i * 32, 1964 - i * 24)))
+        {
+            history = advertised_screens(Some(&screens), mode(w, h, &[60_000]), &history);
+            let reported = with_game_sizes(history.clone());
+            expected.push((w, h));
+            for size in &expected {
+                assert!(reported.iter().any(|m| (m.width, m.height) == *size));
+            }
+        }
+        assert_eq!(history.len(), MODE_LIST_CAP);
+        assert!(with_game_sizes(history).len() > MODE_LIST_CAP);
     }
 
     #[test]

@@ -907,6 +907,7 @@ pub fn update_monitor_modes(
             epoch,
         )
     };
+    let new_modes = modes::with_game_sizes(new_modes);
     let mut targets: Vec<iddcx::IDDCX_TARGET_MODE2> = flatten(&new_modes)
         .map(|item| target_mode2(item.width, item.height, item.refresh_mhz))
         .collect();
