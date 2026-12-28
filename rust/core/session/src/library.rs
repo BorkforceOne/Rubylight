@@ -485,6 +485,39 @@ pub struct Game {
     #[serde(skip)]
     pub last_played: Option<u64>,
 }
+/// The title Playnite supplied survives a console rename. Only Epic's plugin
+/// can provide a title alias for an Epic manifest.
+pub fn playnite_epic_title(app: &Value) -> Option<String> {
+    app["playnite-id"].as_str().filter(|id| !id.is_empty())?;
+    if Source::of_playnite_plugin(app["playnite-plugin-name"].as_str()?) != Some(Source::Epic) {
+        return None;
+    }
+    let title = app["playnite-name"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| app["name"].as_str())?;
+    let key = name_key(title);
+    (!key.is_empty()).then_some(key)
+}
+
+/// A title identifies an installation only when all matching manifests agree.
+pub fn epic_titles(games: &[Game]) -> std::collections::HashMap<String, Option<&str>> {
+    let mut titles = std::collections::HashMap::new();
+    for game in games
+        .iter()
+        .filter(|game| game.source == Source::Epic && !game.name.is_empty())
+    {
+        let id = game.id.as_str();
+        let entry = titles.entry(name_key(&game.name)).or_insert(Some(id));
+        if entry
+            .is_some_and(|other| Source::Epic.install_key(other) != Source::Epic.install_key(id))
+        {
+            *entry = None;
+        }
+    }
+    titles
+}
+
 impl Game {
     pub fn new(
         source: Source,
@@ -540,6 +573,11 @@ impl Game {
         let text = |key: &str| app[key].as_str().unwrap_or("");
         let name = name_key(&self.name);
         let same_name = !name.is_empty() && name_key(text("name")) == name;
+        if self.source == Source::Epic
+            && let Some(original) = playnite_epic_title(app)
+        {
+            return !name.is_empty() && (same_name || original == name);
+        }
         if same_name && !text("playnite-id").is_empty() {
             let plugin = name_key(text("playnite-plugin-name"));
             let launchers = self.source.playnite_plugins();
@@ -632,7 +670,7 @@ pub fn import(apps: &mut Vec<Value>, games: &[Game], selected: &[Selection]) -> 
     // Each selected game looks up its few candidate apps in the index ([`AppIndex`])
     // instead of trying every app, and an app just added joins the index as a search
     // would find it for the next selection.
-    let mut index = sync::AppIndex::new(apps);
+    let mut index = sync::AppIndex::for_games(apps, games);
     selected
         .iter()
         .map(|selection| {

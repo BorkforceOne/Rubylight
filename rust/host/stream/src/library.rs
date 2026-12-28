@@ -484,7 +484,7 @@ pub fn discovery(h: &Shared) -> Result<Value> {
         .collect::<Result<_, _>>()?;
     // Each game looks up its few candidate apps in the index ([`library::AppIndex`])
     // instead of trying every app, with its name keys recomputed per comparison.
-    let index = library::AppIndex::new(&apps);
+    let index = library::AppIndex::for_games(&apps, &found);
     let mut games = vec![];
     for game in &mut found {
         let existing = index.find(&apps, game);
@@ -524,12 +524,93 @@ pub fn dismissed(document: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
+// Keep one visible removal per Playnite tile. The original source title
+// survives reload until a complete scan can bind it to a unique manifest.
+// Once bound, a later game with the same title cannot inherit the removal.
+const EPIC_ALIASES: &str = "playnite-dismissed-epic";
+
+fn launcher_dismissals(
+    document: &mut Value,
+    games: &[library::Game],
+    read: &[library::Source],
+) -> (Vec<String>, bool) {
+    let mut keys = dismissed(document);
+    let Some(aliases) = document
+        .get_mut(EPIC_ALIASES)
+        .and_then(Value::as_object_mut)
+    else {
+        return (keys, false);
+    };
+    let titles = read
+        .contains(&library::Source::Epic)
+        .then(|| library::epic_titles(games));
+    let mut changed = false;
+    let mut extra = vec![];
+    for key in &keys {
+        let Some(alias) = aliases.get_mut(key) else {
+            continue;
+        };
+        if alias["id"].is_null()
+            && let Some(title) = alias["title"].as_str()
+            && let Some(Some(id)) = titles.as_ref().and_then(|titles| titles.get(title))
+        {
+            alias["id"] = json!(id);
+            changed = true;
+        }
+        if let Some(id) = alias["id"].as_str() {
+            extra.push(library::dismissed_key(library::Source::Epic, id));
+        }
+    }
+    keys.extend(extra);
+    (keys, changed)
+}
+
+/// A restore or explicit import clears the associated Playnite dismissal too.
+fn undismiss(document: &mut Value, chosen: Option<&HashSet<String>>) -> usize {
+    let mut kept = dismissed(document);
+    let before = kept.len();
+    let mut aliases = document
+        .get_mut(EPIC_ALIASES)
+        .and_then(Value::as_object_mut);
+    kept.retain(|key| {
+        let remove = chosen.is_none_or(|selected| {
+            selected.contains(library::dismissal_identity(key).as_ref())
+                || aliases
+                    .as_ref()
+                    .and_then(|map| map.get(key))
+                    .and_then(|alias| alias["id"].as_str())
+                    .is_some_and(|id| {
+                        selected.contains(&library::dismissed_key(
+                            library::Source::Epic,
+                            &library::Source::Epic.install_key(id),
+                        ))
+                    })
+        });
+        if remove && let Some(map) = &mut aliases {
+            map.remove(key);
+        }
+        !remove
+    });
+    let count = before - kept.len();
+    if count > 0 {
+        document[library::DISMISSED] = json!(kept);
+    }
+    count
+}
+
 /// Remembers the deleted apps' games so no sync brings them back: each one's Steam, launcher and
 /// Playnite game, whoever added the app. `apps` are the deleted apps as JSON.
 pub fn dismiss(document: &mut Value, apps: &[Value]) {
     let mut list = dismissed(document);
     let before = list.len();
     let mut known: HashSet<String> = list.iter().cloned().collect();
+    for app in apps {
+        if let Some(title) = library::playnite_epic_title(app)
+            && let Some(id) = app["playnite-id"].as_str()
+        {
+            document[EPIC_ALIASES][library::playnite_dismissed_key(id)] = json!({"title":title});
+        }
+    }
     for key in apps.iter().flat_map(library::dismissal_keys) {
         if known.insert(key.clone()) {
             list.push(key);
@@ -548,24 +629,12 @@ pub fn restore(h: &Shared, keys: Option<&[String]>) -> Result<Value> {
     }
     let chosen = keys.map(|keys| {
         keys.iter()
-            .map(|k| library::dismissal_identity(k))
+            .map(|k| library::dismissal_identity(k).into_owned())
             .collect::<HashSet<_>>()
     });
     let mut restored = 0;
     crate::steam::update_library(h, |_, document| {
-        let before = dismissed(document);
-        let kept: Vec<&String> = before
-            .iter()
-            .filter(|key| {
-                chosen
-                    .as_ref()
-                    .is_some_and(|chosen| !chosen.contains(&library::dismissal_identity(key)))
-            })
-            .collect();
-        restored = before.len() - kept.len();
-        if restored > 0 {
-            document[library::DISMISSED] = json!(kept);
-        }
+        restored = undismiss(document, chosen.as_ref());
         restored > 0
     })?;
     Ok(json!({ "status": true, "restored": restored }))
@@ -892,7 +961,7 @@ pub(crate) fn can_prune(
 fn update_launcher_apps(
     h: &Shared,
     settings: &library::Settings,
-    change: impl FnOnce(&mut Vec<Value>, &Value, &library::Settings) -> bool,
+    change: impl FnOnce(&mut Vec<Value>, &mut Value, &library::Settings) -> bool,
 ) -> Result<bool> {
     crate::steam::update_library_with_apps(h, |apps, document, current| {
         let mut settings = std::borrow::Cow::Borrowed(settings);
@@ -947,16 +1016,11 @@ fn sync_discovering_reported(
             )?;
         }
         update_launcher_apps(h, &keeping, |apps, document, keeping| {
-            change = library::reconcile_with_playnite(
-                apps,
-                &games,
-                keeping,
-                &read,
-                &dismissed(document),
-                automatic,
-            );
+            let (deleted, resolved) = launcher_dismissals(document, &games, &read);
+            change =
+                library::reconcile_with_playnite(apps, &games, keeping, &read, &deleted, automatic);
             kept = kept_uninstalled(apps, &games, keeping, &read);
-            change.changed()
+            resolved || change.changed()
         })?;
         if change.changed() {
             invalidate(h);
@@ -1104,9 +1168,10 @@ fn sync_games_reported(
     let mut change = library::SyncChange::default();
     let mut kept = KeptUninstalled::default();
     update_launcher_apps(h, settings, |apps, document, settings| {
-        change = library::reconcile(apps, &games, settings, read, &dismissed(document));
+        let (deleted, resolved) = launcher_dismissals(document, &games, read);
+        change = library::reconcile(apps, &games, settings, read, &deleted);
         kept = kept_uninstalled(apps, &games, settings, read);
-        change.changed()
+        resolved || change.changed()
     })?;
     if change.changed() {
         tracing::info!(
@@ -1421,7 +1486,7 @@ pub(crate) fn import_games(
         .collect::<Result<_, _>>()?;
     // Each game looks up its few candidate apps in the index ([`library::AppIndex`])
     // and the selection once in a set, instead of trying every app per game.
-    let index = library::AppIndex::new(&existing);
+    let index = library::AppIndex::for_games(&existing, &games);
     let chosen: HashSet<(library::Source, String)> = selected
         .iter()
         .map(|entry| (entry.source, entry.id.clone()))
@@ -1447,16 +1512,12 @@ pub(crate) fn import_games(
                 library::dismissed_key(result.source, &result.source.install_key(&result.id))
             })
             .collect();
-        let before = dismissed(document);
-        let kept: Vec<&String> = before
-            .iter()
-            .filter(|key| !added.contains(library::dismissal_identity(key).as_ref()))
-            .collect();
-        let undismissed = kept.len() != before.len();
-        if undismissed {
-            document[library::DISMISSED] = json!(kept);
+        if added.is_empty() {
+            return false;
         }
-        undismissed || results.iter().any(|result| result.result == "added")
+        launcher_dismissals(document, &games, &[library::Source::Epic]);
+        undismiss(document, Some(&added));
+        true
     })?;
     if results.iter().any(|result| result.result == "added") {
         crate::steamgriddb::trigger(h);

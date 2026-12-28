@@ -930,3 +930,19 @@ fn epic_manifest_transition_keeps_the_tile_and_legacy_dismissal() {
         }
     }
 }
+#[test]
+fn renamed_playnite_epic_keeps_custom_artwork_and_only_matches_a_unique_title() {
+    let game = epic_game();
+    let settings = Settings::default();
+    let mut apps = vec![json!({"name":"My custom game","playnite-name":game.name,
+        "playnite-id":"p1","playnite-plugin-name":"Epic Library","image-path":"my.png"})];
+    let original = apps.clone();
+    let sync = |apps: &mut Vec<Value>, games: &[Game]| {
+        reconcile_with_playnite(apps, games, &settings, &[Source::Epic], &[], false)
+    };
+    assert!(!sync(&mut apps, std::slice::from_ref(&game)).changed());
+    assert_eq!(apps, original);
+    let mut other = game.clone();
+    other.id = "other:item:other".into();
+    assert_eq!(sync(&mut apps, &[game, other]).added, 2);
+}

@@ -378,7 +378,7 @@ fn add_missing(
     let mut dismissed_set: FastSet<Cow<'_, str>> =
         FastSet::with_capacity_and_hasher(dismissed.len(), FastBuildHasher::default());
     dismissed_set.extend(dismissed.iter().map(|key| dismissal_identity(key)));
-    let mut index = AppIndex::new(apps);
+    let mut index = AppIndex::for_games(apps, games);
     for game in games {
         if !wanted.contains(&(game.source, game.id.as_str()))
             || (!dismissed_set.is_empty()
@@ -749,6 +749,7 @@ pub struct AppIndex {
     by_uuid: FastMap<String, Slots>,
     by_steam: FastMap<u32, Slots>,
     by_name: FastMap<String, Slots>,
+    ambiguous_epic: FastSet<String>,
     contiguous_len: usize,
     by_folder: RefCell<FolderIndex>,
 }
@@ -761,6 +762,18 @@ impl AppIndex {
         };
         for (at, app) in apps.iter().enumerate() {
             index.add(at, app);
+        }
+        index
+    }
+
+    /// Keep exact IDs available even when a title alone is ambiguous.
+    pub fn for_games(apps: &[Value], games: &[Game]) -> Self {
+        let mut index = Self::new(apps);
+        if !index.by_name.is_empty() {
+            index.ambiguous_epic = super::epic_titles(games)
+                .into_iter()
+                .filter_map(|(name, id)| id.is_none().then_some(name))
+                .collect();
         }
         index
     }
@@ -788,6 +801,9 @@ impl AppIndex {
         }
         if let Some(id) = crate::steam::game_of(app) {
             record_slot(&mut self.by_steam, id, at);
+        }
+        if let Some(title) = super::playnite_epic_title(app) {
+            record_slot(&mut self.by_name, title, at);
         }
         // Only Steam and Playnite copies can match by title.
         if text("playnite-id").is_some_and(|id| !id.is_empty())
@@ -844,6 +860,7 @@ impl AppIndex {
         if !self.by_name.is_empty() {
             let name = name_key(&game.name);
             if !name.is_empty()
+                && (game.source != Source::Epic || !self.ambiguous_epic.contains(&name))
                 && let Some(slots) = self.by_name.get(name.as_str())
             {
                 for &at in slots.as_slice() {
