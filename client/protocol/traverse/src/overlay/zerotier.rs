@@ -262,66 +262,103 @@ fn start(config: &Config) -> io::Result<(Node, u64)> {
 pub(super) fn open(config: &Config, report: &dyn Fn(Status)) -> io::Result<Arc<dyn PacketSocket>> {
     let network = network_id(&config.network)?;
     let (mut node, id) = start(config)?;
-    let api = &node.api;
     if config.stop.load(Ordering::Acquire) {
         return Err(ErrorKind::Interrupted.into());
     }
-    // SAFETY: the service has constructed its node. Join exactly one network.
-    check("join", unsafe { (api.zts_net_join)(network) })?;
-    node.joined = Some(network);
+    node.join(network)?;
     report(Status::Approve(format!("{id:010x}")));
-    while !config.stop.load(Ordering::Relaxed) {
-        // SAFETY: control queries use the active membership. zts_addr_get
-        // writes into an aligned zts_sockaddr_storage owned by this call.
-        let status = unsafe { (api.zts_net_get_status)(network) };
-        match status {
-            NO_RESULT | 0 | 2 => {} // requesting configuration or awaiting authorization
-            1 if unsafe { (api.zts_node_is_online)() } == 1 => {
-                let mut address = Address::default();
-                let result = unsafe { (api.zts_addr_get)(network, INET.into(), &mut address) };
-                if result != NO_RESULT {
-                    check("IPv4 address", result)?;
-                    let assigned = address.decode()?;
-                    // libzt stores the assignment prefix length in the port field.
-                    let prefix = assigned.port();
-                    if !(1..=32).contains(&prefix) || assigned.ip().is_unspecified() {
-                        return Err(Error::other("Invalid ZeroTier IPv4 assignment"));
-                    }
-                    return Socket::bind(
-                        node,
-                        SocketAddrV4::new(*assigned.ip(), config.port),
-                        if config.accept_routes {
-                            0
-                        } else {
-                            u32::MAX << (32 - prefix)
-                        },
-                    );
-                }
-            }
-            1 => {}
-            3 => {
-                return Err(Error::new(
-                    ErrorKind::NotFound,
-                    "ZeroTier network not found",
-                ));
-            }
-            4 => return Err(Error::other("ZeroTier virtual port error")),
-            5 => return Err(Error::other("ZeroTier SDK update required")),
-            _ => {
-                return Err(Error::other(format!(
-                    "ZeroTier membership failed ({status})"
-                )));
-            }
+    while !config.stop.load(Ordering::Acquire) {
+        if let Some(assignment) = node.assignment()? {
+            return Socket::bind(node, assignment, config.port, config.accept_routes);
         }
         thread::sleep(Duration::from_millis(100));
     }
     Err(ErrorKind::Interrupted.into())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Assignment {
+    ip: Ipv4Addr,
+    prefix: u16,
+}
+
+impl Node {
+    fn join(&mut self, network: u64) -> io::Result<()> {
+        // SAFETY: start returned an initialized node with an exclusive service lease.
+        check("join", unsafe { (self.api.zts_net_join)(network) })?;
+        self.joined = Some(network);
+        Ok(())
+    }
+
+    // Read the SDK's local configuration once. No connection attempt, wait
+    // for controller replies, or lock on the media socket is needed here.
+    fn assignment(&self) -> io::Result<Option<Assignment>> {
+        let Some(network) = self.joined else {
+            return Ok(None);
+        };
+        let api = &self.api;
+        // SAFETY: this node owns the service lease. zts_addr_get writes to
+        // a caller-owned, aligned zts_sockaddr_storage for the joined network.
+        unsafe {
+            read_assignment(
+                (api.zts_net_get_status)(network),
+                (api.zts_node_is_online)(),
+                |addr| (api.zts_addr_get)(network, INET.into(), addr),
+            )
+        }
+    }
+}
+
+fn read_assignment(
+    status: i32,
+    online: i32,
+    query: impl FnOnce(&mut Address) -> i32,
+) -> io::Result<Option<Assignment>> {
+    match status {
+        NO_RESULT | 0 | 2 => return Ok(None), // pending or awaiting authorization
+        1 if online != 1 => return Ok(None),
+        1 => {}
+        3 => {
+            return Err(Error::new(
+                ErrorKind::NotFound,
+                "ZeroTier network not found",
+            ));
+        }
+        4 => return Err(Error::other("ZeroTier virtual port error")),
+        5 => return Err(Error::other("ZeroTier SDK update required")),
+        _ => {
+            return Err(Error::other(format!(
+                "ZeroTier membership failed ({status})"
+            )));
+        }
+    }
+    let mut address = Address::default();
+    let result = query(&mut address);
+    if result == NO_RESULT {
+        return Ok(None);
+    }
+    check("IPv4 address", result)?;
+    let assigned = address.decode()?;
+    // libzt stores the assignment prefix length in the port field.
+    let prefix = assigned.port();
+    let ip = *assigned.ip();
+    if !(1..=32).contains(&prefix) || ip.is_unspecified() {
+        return Err(Error::other("Invalid ZeroTier IPv4 assignment"));
+    }
+    Ok(Some(Assignment { ip, prefix }))
+}
+
+impl Assignment {
+    fn still_valid(self, current: io::Result<Option<Self>>) -> bool {
+        current.is_ok_and(|value| value == Some(self))
+    }
+}
+
 struct Socket {
     node: Node,
     fd: i32,
     local: SocketAddrV4,
+    assignment: Assignment,
     mask: u32,
     // libzt builds lwIP without LWIP_NETCONN_FULLDUPLEX. Serialize operations
     // on the netconn, leaving its independently synchronized poll outside.
@@ -329,7 +366,19 @@ struct Socket {
 }
 
 impl Socket {
-    fn bind(node: Node, local: SocketAddrV4, mask: u32) -> io::Result<Arc<dyn PacketSocket>> {
+    fn bind(
+        node: Node,
+        assignment: Assignment,
+        port: u16,
+        accept_routes: bool,
+    ) -> io::Result<Arc<dyn PacketSocket>> {
+        let local = SocketAddrV4::new(assignment.ip, port);
+        // Keep the managed prefix even when route filtering is disabled.
+        let mask = if accept_routes {
+            0
+        } else {
+            u32::MAX << (32 - assignment.prefix)
+        };
         // SAFETY: use only the SDK's IPv4 ABI. Socket owns the descriptor
         // immediately, including when bind or getsockname fails.
         unsafe {
@@ -338,6 +387,7 @@ impl Socket {
                 node,
                 fd,
                 local,
+                assignment,
                 mask,
                 io: Mutex::new(()),
             };
@@ -373,6 +423,10 @@ fn allowed(local: Ipv4Addr, remote: Ipv4Addr, mask: u32) -> bool {
 }
 
 impl PacketSocket for Socket {
+    fn healthy(&self) -> bool {
+        self.assignment.still_valid(self.node.assignment())
+    }
+
     // A managed IPv4 address does not identify a ZeroTier node or its active
     // physical paths. Keep PacketSocket's "unknown" path for this provider.
     fn local_addr(&self) -> io::Result<SocketAddr> {
@@ -452,6 +506,50 @@ mod tests {
         ] {
             assert!(network_id(id).is_err());
         }
+    }
+
+    #[test]
+    fn membership_loss_rejects_cached_addresses() {
+        let assigned = Assignment {
+            ip: Ipv4Addr::new(192, 0, 2, 1),
+            prefix: 24,
+        };
+        for (status, online) in [
+            (2, 1),
+            (0, 1),
+            (NO_RESULT, 1),
+            (-2, 0),
+            (1, 0),
+            (3, 1),
+            (4, 1),
+            (5, 1),
+        ] {
+            let current =
+                read_assignment(status, online, |_| panic!("must not use a stale address"));
+            assert!(!assigned.still_valid(current));
+        }
+        for error in [NO_RESULT, -2] {
+            assert!(!assigned.still_valid(read_assignment(1, 1, |_| error)));
+        }
+    }
+
+    #[test]
+    fn changed_address_or_prefix_requires_a_new_socket() {
+        let assigned = Assignment {
+            ip: Ipv4Addr::new(192, 0, 2, 1),
+            prefix: 24,
+        };
+        let refresh = |ip, prefix| {
+            read_assignment(1, 1, |addr| {
+                *addr = Address::new(SocketAddrV4::new(ip, prefix));
+                0
+            })
+        };
+        assert!(assigned.still_valid(refresh(assigned.ip, 24)));
+        assert!(!assigned.still_valid(refresh(Ipv4Addr::new(192, 0, 2, 2), 24)));
+        assert!(!assigned.still_valid(refresh(assigned.ip, 25)));
+        assert!(!assigned.still_valid(refresh(assigned.ip, 0)));
+        assert!(!assigned.still_valid(refresh(Ipv4Addr::UNSPECIFIED, 24)));
     }
 
     #[test]

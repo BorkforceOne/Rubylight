@@ -78,7 +78,19 @@ and [ZeroTierOne license](https://github.com/zerotier/ZeroTierOne/blob/c53c6bd9c
 credit ZeroTier, Inc. Their BSL 1.1 terms specify Apache 2.0 change dates of
 2026-01-01 and 2025-01-01 respectively. Check new revisions separately before
 upgrading. The generated notices record the source revisions, library hash,
-dated changes and license texts, including lwIP, libnatpmp, MiniUPnPc and
-prometheus-cpp-lite. Keep the notices with distributions and provide the
+dated changes and license texts. They include ConcurrentQueue, the embedded
+LZ4 in `node/Packet.cpp`, lwIP and its platform port, libnatpmp, MiniUPnPc,
+nlohmann/json and prometheus-cpp-lite. The Apache 2.0 text comes from the
+vendored redis-plus-plus license. The SDK target excludes the controller.
+The libzt tree pins the following submodules, recorded by `git submodule status`
+in every package.
+
+| Source | Commit |
+| --- | --- |
+| [ZeroTierOne](https://github.com/zerotier/ZeroTierOne) | `c53c6bd9c320ea839c525972d8afba448a58606e` |
+| [lwIP](https://github.com/joseph-henry/lwip) | `32708c0a8b140efb545cc35101ee5fdeca6d6489` |
+| [lwIP contrib](https://github.com/joseph-henry/lwip-contrib) | `4fd612c9c72dfcd1db6618bd59c1a17d9f5b55f8` |
+
+Keep the notices with distributions and provide the
 matching source and build instructions alongside
 [Rubylight by RamazanKara](https://github.com/RamazanKara/Rubylight).

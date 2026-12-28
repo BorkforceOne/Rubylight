@@ -142,3 +142,11 @@ fn a_device_without_ports_for_a_path_says_what_helps() {
     };
     assert!(words.starts_with(PORTS_TAKEN), "{words}");
 }
+
+impl ClientTunnel {
+    /// Drive the same timeout as the tunnel timer without waiting through 45 seconds of silence.
+    pub(crate) fn expire_peer_for_test(&self) {
+        let tunnel = self.shared.tunnel.lock().unwrap().clone().unwrap();
+        tunnel.close(tunnel::PEER_TIMEOUT);
+    }
+}

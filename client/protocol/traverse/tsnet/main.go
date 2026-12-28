@@ -28,12 +28,13 @@ import (
 
 func main() {}
 
-// Rust owns one handle until the last Arc drops. Only send, receive and path
-// run concurrently. No Go pointers escape, and no caller buffers are retained.
+// Rust owns one handle until the last Arc drops. Packet I/O and status
+// queries run concurrently. No Go pointers escape or caller buffers persist.
 type node struct {
-	server *tsnet.Server
-	client *local.Client
-	socket net.PacketConn
+	server          *tsnet.Server
+	client          *local.Client
+	socket          net.PacketConn
+	retryingStartup bool
 }
 
 func (n *node) close() {
@@ -100,8 +101,15 @@ func (n *node) poll(port uint16, routes bool) (netip.AddrPort, string, int32) {
 	defer cancel()
 	status, err := n.client.StatusWithoutPeers(ctx)
 	if err != nil {
+		// During enrollment the local API can miss a query while bringing
+		// up the netstack. Return to Rust for cancellation before retrying.
+		if !n.retryingStartup {
+			n.retryingStartup = true
+			return netip.AddrPort{}, "", 0
+		}
 		return netip.AddrPort{}, "", -1
 	}
+	n.retryingStartup = false
 	switch status.BackendState {
 	case "Running":
 		_, err = n.client.EditPrefs(ctx, &ipn.MaskedPrefs{Prefs: ipn.Prefs{RouteAll: routes}, RouteAllSet: true})
@@ -145,6 +153,43 @@ func rlts_poll(handle uintptr, port uint16, routes uint8, ip *uint32, bound *uin
 
 func ipv4(ip uint32) net.IP {
 	return binary.BigEndian.AppendUint32(nil, ip)
+}
+
+// Direct packets can continue during a controller outage. Only invalidate
+// an established socket on evidence that its authorization or address changed.
+// A real packet I/O failure also ends the Rust receive loop.
+func keepBinding(status *ipnstate.Status, bound netip.Addr) bool {
+	if status == nil {
+		return true
+	}
+	if status.AuthURL != "" || (status.Self != nil && status.Self.Expired) {
+		return false
+	}
+	switch status.BackendState {
+	case "NeedsLogin", "NeedsMachineAuth", "Stopped":
+		return false
+	case "Running":
+		if !status.HaveNodeKey {
+			return false
+		}
+		if len(status.TailscaleIPs) != 0 || (status.Self != nil && status.Self.InNetworkMap) {
+			return slices.Contains(status.TailscaleIPs, bound)
+		}
+	}
+	return true
+}
+
+//export rlts_healthy
+func rlts_healthy(handle uintptr, ip uint32) int32 {
+	n := cgo.Handle(handle).Value().(*node)
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	status, err := n.client.StatusWithoutPeers(ctx)
+	bound, _ := netip.AddrFromSlice(ipv4(ip))
+	if err == nil && !keepBinding(status, bound) {
+		return 0
+	}
+	return 1
 }
 
 //export rlts_send

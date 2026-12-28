@@ -576,5 +576,7 @@ Under the existing paired Internet Play v1 capability, optional `networks` in
 selector, address is an IPv4 socket on that network. No identities or login URLs.
 Only on explicitly enabled provider sockets, UDP 47998, `RLN1` followed by a
 sealed Internet Play client Record requests the current host Record. The reply
-uses the same prefix and echoes the challenge in peer_session. No change to
-Moonlight, native STUN/DHT, or the tunnel data format.
+uses the same prefix and echoes the challenge in peer_session. An authenticated
+Close on a provider path can carry the four bytes `RLN1` to request native
+reselection when a membership ends. Native paths ignore this hint. The existing
+tunnel framing, Moonlight protocol and native STUN/DHT messages stay unchanged.

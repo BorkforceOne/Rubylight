@@ -21,6 +21,8 @@ use std::{
 };
 
 const PREFIX: u128 = 0x0100_0000_0000_0000_0000_0000_0000_0000;
+pub(crate) const LOST: &str = "private network disconnected";
+pub(crate) const RETRY: &[u8] = b"RLN1";
 const QUERY: &[u8] = b"RLN1";
 static NEXT: AtomicU32 = AtomicU32::new(1);
 pub(crate) type Receiver = Arc<dyn Fn(&mut [u8], SocketAddr) -> bool + Send + Sync>;
@@ -87,17 +89,34 @@ fn unpack(addr: SocketAddr) -> Option<(u32, SocketAddr)> {
 }
 
 pub(super) struct Routes {
-    slot: u32,
+    slot: AtomicU32,
+    users: Mutex<Vec<crate::tunnel::NetworkPath>>,
     clients: Mutex<Vec<(SocketAddr, Receiver)>>,
 }
 
 impl Routes {
     pub(super) fn new() -> Self {
         Self {
-            slot: NEXT.fetch_add(1, Ordering::Relaxed),
+            slot: AtomicU32::new(NEXT.fetch_add(1, Ordering::Relaxed)),
+            users: Mutex::new(Vec::new()),
             clients: Mutex::new(Vec::new()),
         }
     }
+    fn slot(&self) -> u32 {
+        self.slot.load(Ordering::Acquire)
+    }
+
+    pub(super) fn retire(&self) {
+        let paths = std::mem::take(&mut *self.users.lock().unwrap());
+        for path in paths {
+            path.disconnect();
+        }
+        self.clients.lock().unwrap().clear();
+        // Reopening, even with the same IPv4 address, starts a new generation.
+        self.slot
+            .store(NEXT.fetch_add(1, Ordering::Relaxed), Ordering::Release);
+    }
+
     pub(super) fn dispatch(&self, peer: SocketAddr, data: &mut [u8]) {
         if !valid(peer) || !(wire::is_wire(data) || data.starts_with(QUERY) && data.len() <= 128) {
             return;
@@ -113,7 +132,7 @@ impl Routes {
                 .map(|(_, r)| r.clone())
         };
         if let Some(rx) = receiver {
-            rx(data, address(self.slot, peer));
+            rx(data, address(self.slot(), peer));
         }
     }
 }
@@ -126,9 +145,17 @@ fn socket_for(to: SocketAddr) -> Option<(Arc<Profile>, SocketAddr)> {
     let (slot, peer) = unpack(to)?;
     let reg = REGISTRY.get()?;
     let list = reg.profiles.lock().unwrap();
-    let p = list.iter().find(|p| p.routes.slot == slot)?;
+    let p = list.iter().find(|p| p.routes.slot() == slot)?;
     Some((p.clone(), peer))
 }
+pub(crate) fn watch(peer: SocketAddr, path: crate::tunnel::NetworkPath) {
+    if let Some((profile, _)) = socket_for(peer) {
+        let mut users = profile.routes.users.lock().unwrap();
+        users.retain(|p| p.active());
+        users.push(path);
+    }
+}
+
 pub(crate) fn send(to: SocketAddr, data: &[u8]) -> io::Result<usize> {
     if !wire::is_wire(data) && !data.starts_with(QUERY) {
         return Err(io::ErrorKind::InvalidInput.into());
@@ -244,12 +271,13 @@ pub(crate) fn probe(node: &Node, keys: &Keys, targets: &[Destination]) -> Option
     });
     let mut peers = vec![];
     for target in targets {
-        if let Some(profile) = profiles
-            .iter()
-            .find(|p| p.id == target.id && p.socket.read().unwrap().is_some())
-        {
+        if let Some(profile) = profiles.iter().find(|p| {
+            p.id == target.id
+                && !p.config.stop.load(Ordering::Acquire)
+                && matches!(*p.status.lock().unwrap(), super::Status::Online(_))
+        }) {
             register(profile, target.addr, receiver.clone());
-            peers.push(address(profile.routes.slot, target.addr));
+            peers.push(address(profile.routes.slot(), target.addr));
         }
     }
     if peers.is_empty() {
