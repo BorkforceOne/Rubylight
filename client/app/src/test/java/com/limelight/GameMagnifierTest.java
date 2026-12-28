@@ -1,5 +1,6 @@
 package com.limelight;
 
+import android.app.Activity;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
@@ -9,6 +10,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 
 import com.limelight.binding.input.capture.InputCaptureProvider;
+import com.limelight.binding.video.MagnifierLens;
 import com.limelight.binding.video.StreamMagnifier.Support;
 import com.limelight.nvstream.input.MouseButtonPacket;
 import com.limelight.ui.MagnifierView;
@@ -20,14 +22,18 @@ import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.util.ReflectionHelpers;
 
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.Assert.*;
 
-/** What the magnifier's tile does where the stream cannot show it, and what a closed lens costs. */
+/** The magnifier tile, input handling and suppression while a screenshot is being copied. */
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34, qualifiers = "en", application = Application.class,
         shadows = {PcViewLifecycleTest.NoNativeMoonBridge.class, com.limelight.ui.MagnifierViewTest.CursorEvent.class},
@@ -110,6 +116,91 @@ public class GameMagnifierTest {
             } else frame.dispatchTouchEvent(event);
         } finally {
             event.recycle();
+        }
+    }
+
+    private static MagnifierLens drawn(Game game) {
+        return ReflectionHelpers.getField(game.decoderRenderer.getMagnifier(), "lens");
+    }
+
+    private static Game openLens(Activity window) {
+        Game game = GameRecoveryTestSupport.establishedGame();
+        FrameLayout frame = stream(game);
+        window.setContentView(frame);
+        game.setIntent(new Intent().putExtra(Game.EXTRA_MAGNIFIER_OPEN, true));
+        game.magnifier.onStreamReady();
+        layOut(frame);
+        assertNotSame(MagnifierLens.CLOSED, drawn(game));
+        return game;
+    }
+
+    @Test
+    @Config(qualifiers = "en-w800dp-h360dp-land-xhdpi")
+    public void theFirstScreenshotCannotRestoreTheLensWhileTheSecondIsWaitingToDraw() {
+        try (var window = Robolectric.buildActivity(Activity.class).setup()) {
+            Game game = openLens(window.get());
+            List<Runnable> copied = new ArrayList<>();
+            game.magnifier.withoutLens(copied::add);
+            ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS);
+            game.magnifier.withoutLens(copied::add);
+            ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS);
+            assertEquals(2, copied.size());
+            assertSame(MagnifierLens.CLOSED, drawn(game));
+
+            copied.get(0).run();
+            game.magnifier.changed();  // A new picture while the second worker is still waiting.
+            assertSame(MagnifierLens.CLOSED, drawn(game));
+            copied.get(1).run();
+            assertNotSame(MagnifierLens.CLOSED, drawn(game));
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "en-w800dp-h360dp-land-xhdpi")
+    public void reopeningTheLensAndCancellingTheNewerCaptureCannotExposeTheEarlierOne() {
+        try (var window = Robolectric.buildActivity(Activity.class).setup()) {
+            Game game = openLens(window.get());
+            game.magnifier.closed();
+            List<Runnable> restore = new ArrayList<>();
+            game.magnifier.withoutLens(restore::add);
+            assertEquals(1, restore.size());  // The lens was closed, so there is no settling delay.
+            game.getIntent().putExtra(Game.EXTRA_MAGNIFIER_OPEN, true);
+            game.magnifier.onStreamReady();
+            assertTrue(game.magnifier.isOpen());
+            assertSame(MagnifierLens.CLOSED, drawn(game));
+
+            game.magnifier.withoutLens(restore::add);
+            assertEquals(1, restore.size());
+            ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS);
+            restore.get(1).run();
+            assertSame(MagnifierLens.CLOSED, drawn(game));
+            restore.get(0).run();
+            assertNotSame(MagnifierLens.CLOSED, drawn(game));
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "en-w800dp-h360dp-land-xhdpi")
+    public void aCancelledCaptureDoesNotRestoreTheLensInTheBackgroundOrReopenAClosedLens() {
+        try (var window = Robolectric.buildActivity(Activity.class).setup()) {
+            Game game = openLens(window.get());
+            List<Runnable> restore = new ArrayList<>();
+            game.magnifier.withoutLens(restore::add);
+            ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS);
+            game.foreground = false;
+            game.foregroundGeneration++;
+            restore.get(0).run();
+            assertSame(MagnifierLens.CLOSED, drawn(game));
+            game.foreground = true;
+            game.streamView.getViewTreeObserver().dispatchOnPreDraw();
+            assertNotSame(MagnifierLens.CLOSED, drawn(game));
+
+            game.magnifier.withoutLens(restore::add);
+            ShadowLooper.idleMainLooper(200, TimeUnit.MILLISECONDS);
+            game.magnifier.closed();
+            restore.get(1).run();
+            assertFalse(game.magnifier.isOpen());
+            assertSame(MagnifierLens.CLOSED, drawn(game));
         }
     }
 

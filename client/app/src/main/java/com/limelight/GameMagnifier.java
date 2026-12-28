@@ -35,12 +35,14 @@ final class GameMagnifier implements MagnifierView.Host {
     private final Game game;
     private final ViewTreeObserver.OnPreDrawListener follow = () -> {
         followPicture();
+        restoreAfterScreenshots();  // A copy may have finished while the stream was in the background.
         return true;
     };
     private Magnifier model;
     private MagnifierView view;
     private StreamMagnifier presenter;
     private boolean open, leftOut;
+    private int pendingScreenshots;
     private float[] picture, screen, surface;
 
     GameMagnifier(Game game) {
@@ -111,18 +113,25 @@ final class GameMagnifier implements MagnifierView.Host {
         return view != null && view.takes(event);
     }
 
-    /** Runs {@code capture} on a picture without the lens. It is given what brings the lens back. */
+    /** Each capture releases its hold once, on copy or cancellation. The last one brings the lens back. */
     void withoutLens(Consumer<Runnable> capture) {
-        if (!open || leftOut) {
-            capture.accept(() -> { });
-            return;
+        if (++pendingScreenshots == 1) {
+            leftOut = true;
+            if (open) show();
         }
-        leftOut = true;
-        show();
-        view.postDelayed(() -> capture.accept(() -> {
-            leftOut = false;
-            showAgain();
-        }), SCREENSHOT_SETTLE_MS);
+        Runnable release = () -> {
+            pendingScreenshots--;
+            restoreAfterScreenshots();
+        };
+        if (open) view.postDelayed(() -> capture.accept(release), SCREENSHOT_SETTLE_MS);
+        else capture.accept(release);
+    }
+
+    private void restoreAfterScreenshots() {
+        if (!leftOut || pendingScreenshots != 0) return;
+        if (open && (!game.foreground || !game.connected || game.isFinishing() || game.isDestroyed())) return;
+        leftOut = false;
+        if (open) showAgain();
     }
 
     @Override
