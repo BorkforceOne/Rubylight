@@ -82,11 +82,11 @@ impl Discovery {
             install,
             app["steam-library-path"].as_str(),
         )
-        .unwrap_or_else(|| {
+        .unwrap_or(
             !self.incomplete
                 && self.unreadable_libraries.is_empty()
-                && self.unreadable_apps.is_empty()
-        })
+                && self.unreadable_apps.is_empty(),
+        )
     }
 }
 
