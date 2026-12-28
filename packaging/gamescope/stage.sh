@@ -23,11 +23,14 @@ PY
 install -Dm644 LICENSE "$licenses/Gamescope"
 install -Dm644 "$here/../../third-party/licenses/punktfunk-LICENSE-MIT.txt" "$licenses/Punktfunk"
 for source in src/reshade subprojects/{libdisplay-info,libliftoff,vkroots,wlroots,glm,stb,wayland-protocols} thirdparty/SPIRV-Headers; do
+    found=
     for file in "$source"/{LICENSE*,COPYING*,copying.txt}; do
         [[ -e $file ]] || continue
         mkdir -p "$licenses/${source##*/}"
         cp -R "$file" "$licenses/${source##*/}/"
+        found=1
     done
+    [[ -n $found ]] || { echo "No licence file in $source" >&2; exit 1; }
 done
 mkdir -p "$root/bin"
 if [[ -L $root/bin/rubylight-gamescope && $(readlink "$root/bin/rubylight-gamescope") == ../lib/rubylight-gamescope/v1/rubylight-gamescope ]]; then exit 0; fi

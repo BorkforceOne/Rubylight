@@ -28,8 +28,6 @@ import com.limelight.nvstream.jni.NightjarJni;
 import com.limelight.preferences.SettingsCatalogGen;
 import com.limelight.preferences.StreamSettings;
 
-import java.util.LinkedHashSet;
-import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -43,13 +41,10 @@ public final class WakeRelayService extends Service {
     static final String ACTION_START = "com.limelight.computers.wake.RELAY_START";
     static final String ACTION_STOP = "com.limelight.computers.wake.RELAY_STOP";
     static final String ACTION_TURN_OFF = "com.limelight.computers.wake.RELAY_TURN_OFF";
-    static final String ACTION_STREAM_STARTED = "com.limelight.computers.wake.RELAY_STREAM_STARTED";
-    static final String ACTION_STREAM_ENDED = "com.limelight.computers.wake.RELAY_STREAM_ENDED";
-    static final String EXTRA_TOKEN = "token";
+    static final String ACTION_STREAMS_CHANGED = "com.limelight.computers.wake.RELAY_STREAMS_CHANGED";
     private static final String CHANNEL = "wake_relay";
-    private static final String STREAMS = "wake_relay_streams";
     private static final int NOTIFICATION = 0x5752;
-    /** How often a relay that waits looks again: for its streams to end, or for the first pairing. */
+    /** How often it looks for a stream whose process died and for the first or last pairing, which nobody reports. */
     static final long CHECK_MS = 60_000;
 
     /** The JNI worker calls, replaceable in Robolectric tests. */
@@ -80,12 +75,12 @@ public final class WakeRelayService extends Service {
     /** Whether this process has a live service object (possibly just started, before onStartCommand). */
     static volatile boolean alive;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Set<String> streams = new LinkedHashSet<>();
     private volatile long relay;
     private volatile boolean running;
     private volatile int latestStart;
     private volatile boolean closed;
     private boolean serving;
+    private boolean streaming;
     private final Runnable checkAgain = this::checkAgain;
     private boolean foregroundStarted;
     private ExecutorService worker;
@@ -97,8 +92,6 @@ public final class WakeRelayService extends Service {
     public void onCreate() {
         super.onCreate();
         alive = true;
-        // The system may start only this process again while a stream runs in its own.
-        streams.addAll(getSharedPreferences(STREAMS, MODE_PRIVATE).getStringSet(STREAMS, Set.of()));
         // JNI open/sync/stop read files and stop waits for the worker; keep them off the main thread.
         worker = Executors.newSingleThreadExecutor(task -> new Thread(task, "Wake relay"));
         connMgr = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
@@ -131,17 +124,9 @@ public final class WakeRelayService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         latestStart = startId;
         String action = intent == null ? ACTION_START : intent.getAction();
-        if (ACTION_STREAM_STARTED.equals(action)) {
-            String token = intent.getStringExtra(EXTRA_TOKEN);
-            if (token != null) streams.add(token);
-        } else if (ACTION_STREAM_ENDED.equals(action)) {
-            String token = intent.getStringExtra(EXTRA_TOKEN);
-            if (token != null) streams.remove(token);
-        }
-        dropEndedStreams();
-        boolean streaming = !streams.isEmpty();
+        streaming = WakeRelayHost.streaming(this);
         // Every startForegroundService must be answered with startForeground before any stop.
-        if (!enterForeground(streaming)) {
+        if (!enterForeground()) {
             shutdown();
             stopSelf(startId);
             return START_NOT_STICKY;
@@ -159,13 +144,14 @@ public final class WakeRelayService extends Service {
             return START_NOT_STICKY;
         }
         running = true;
-        serve(startId, streaming);
+        serve(startId);
         return START_STICKY;
     }
 
-    private void serve(int startId, boolean streaming) {
+    private void serve(int startId) {
         main.removeCallbacks(checkAgain);
-        if (streaming) main.postDelayed(checkAgain, CHECK_MS);
+        main.postDelayed(checkAgain, CHECK_MS);
+        boolean paused = streaming;
         worker.execute(() -> {
             if (closed || !running || latestStart != startId) return;
             try {
@@ -175,35 +161,29 @@ public final class WakeRelayService extends Service {
                     main.post(() -> relayFailed(startId));
                     return;
                 }
-                boolean serves = engine.sync(relay, true, streaming);
-                main.post(() -> synced(startId, streaming, serves));
+                boolean serves = engine.sync(relay, true, paused);
+                main.post(() -> synced(startId, serves));
             } catch (LinkageError | RuntimeException e) {
                 main.post(() -> relayFailed(startId));
             }
         });
     }
 
-    private void synced(int startId, boolean streaming, boolean serves) {
+    private void synced(int startId, boolean serves) {
         if (closed || !running || latestStart != startId) return;
         if (serving != serves) {
             serving = serves;
-            enterForeground(streaming);
+            enterForeground();
         }
-        if (!serves && !streaming) main.postDelayed(checkAgain, CHECK_MS);
         updateWifiLock();
     }
 
-    private void dropEndedStreams() {
-        streams.removeIf(token -> !WakeRelayHost.streamRuns(token));
-        getSharedPreferences(STREAMS, MODE_PRIVATE).edit().putStringSet(STREAMS, Set.copyOf(streams)).apply();
-    }
-
-    /** A stream whose process was killed never says that it ended, nor does the first pairing say that it is done. */
     private void checkAgain() {
         if (closed || !running) return;
-        dropEndedStreams();
-        if (streams.isEmpty()) enterForeground(false);
-        serve(latestStart, !streams.isEmpty());
+        boolean before = streaming;
+        streaming = WakeRelayHost.streaming(this);
+        if (streaming != before) enterForeground();
+        serve(latestStart);
     }
 
     private void relayFailed(int startId) {
@@ -241,12 +221,12 @@ public final class WakeRelayService extends Service {
         return Build.MODEL != null && !Build.MODEL.isEmpty() ? Build.MODEL : "Nightjar";
     }
 
-    private boolean enterForeground(boolean streaming) {
+    private boolean enterForeground() {
         try {
             if (!foregroundStarted) createChannel();
             int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
                     ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE : 0;
-            ServiceCompat.startForeground(this, NOTIFICATION, notification(streaming), type);
+            ServiceCompat.startForeground(this, NOTIFICATION, notification(), type);
             foregroundStarted = true;
             return true;
         } catch (RuntimeException e) {
@@ -268,7 +248,7 @@ public final class WakeRelayService extends Service {
         manager.createNotificationChannel(channel);
     }
 
-    private Notification notification(boolean streaming) {
+    private Notification notification() {
         PendingIntent open = PendingIntent.getActivity(this, 0,
                 new Intent(this, StreamSettings.class).putExtra(StreamSettings.EXTRA_SECTION, "streaming"),
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
@@ -302,7 +282,7 @@ public final class WakeRelayService extends Service {
     /** One Wi-Fi lock only while Wi-Fi is the active transport and the relay actually serves. */
     private void updateWifiLock() {
         if (closed) return;
-        boolean hold = running && serving && wifiActive() && streams.isEmpty();
+        boolean hold = running && serving && wifiActive() && !streaming;
         if (hold) {
             if (wifiLock == null) {
                 WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);

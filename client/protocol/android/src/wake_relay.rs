@@ -333,6 +333,10 @@ fn identity_at(dir: &Path) -> Option<Arc<nightjar_core::http::ClientIdentity>> {
     }
 }
 
+fn has_paired_pc(dir: &Path) -> bool {
+    !nightjar_core::wake_relay::relay::paired_entries(dir, true).is_empty()
+}
+
 fn status_json(status: &WorkerStatus) -> String {
     let problem = match &status.problem {
         None => Value::Null,
@@ -380,7 +384,8 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeWakeRel
     RELAY_HOSTS.insert(RelayHost { dir, controller })
 }
 
-/// Whether the relay can serve: not before the first pairing, which makes the identity it needs.
+/// Whether the relay can serve: only with a paired PC. The app's identity alone says nothing, the
+/// PC list makes one as soon as it opens.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeWakeRelayHostSync(
     _: JNIEnv,
@@ -391,7 +396,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeWakeRel
 ) -> jboolean {
     let dir = RELAY_HOSTS.with(handle, |host| host.dir.clone());
     let identity = dir.as_deref().and_then(identity_at);
-    let serves = enabled != 0 && identity.is_some();
+    let serves = enabled != 0 && identity.is_some() && dir.as_deref().is_some_and(has_paired_pc);
     let synced = RELAY_HOSTS.with(handle, |host| {
         host.controller.sync(serves, streaming != 0, identity);
     });
