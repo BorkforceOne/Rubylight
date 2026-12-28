@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">Crominanza completa</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">Sposta l’ultimo fotogramma durante i movimenti della visuale con mouse o stick destro per una risposta visiva immediata. Richiede il supporto del PC (usa HDR10 sugli schermi Dolby Vision).</string>
+    <string name="summary_frame_warp">Rende più reattivi i movimenti della telecamera. L’immagine si muove con il mouse o lo stick prima che arrivi il fotogramma successivo del PC. Rubylight impara prima ogni gioco, quindi inizia a funzionare dopo un po’ di gioco. Può sostituire l’upscaling. Richiede un PC compatibile.</string>
     <string name="title_motion_cover">Compensa i fotogrammi persi</string>
-    <string name="summary_motion_cover">Quando si perdono fotogrammi, l’ultimo continua a muoversi con la telecamera invece di bloccarsi. I personaggi mantengono la posa e i bordi possono apparire sfocati. Richiede supporto sul PC.</string>
+    <string name="summary_motion_cover">Per connessioni Wi-Fi o mobili deboli. Quando si perde un fotogramma, l’immagine continua a muoversi con la telecamera invece di bloccarsi. I bordi possono apparire sfocati. Non fa nulla con una connessione stabile. Richiede un PC compatibile.</string>
     <string name="motion_cover_unavailable">“Compensa i fotogrammi persi” è disattivato per questo streaming: %1$s</string>
     <string name="motion_cover_replaces_upscaling">“Compensa i fotogrammi persi” disegna l’immagine senza upscaling.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: agganciato %1$s px/unità, ritardo %2$s ms, spostamento %3$s px (picco %4$s)</string>
@@ -1156,7 +1156,7 @@
     <string name="conn_metered_bitrate">Per questo il bitrate qui è più basso. «%1$s» nelle impostazioni lo cambia.</string>
     <string name="pacing_ultra">Latenza ultrabassa</string>
     <string name="title_frame_generation">Generazione di fotogrammi su questo dispositivo</string>
-    <string name="summary_frame_generation">Riempie gli aggiornamenti liberi dello schermo con fotogrammi previsti: 60 fps scorrono più fluidi su uno schermo a 120 Hz, senza ritardo aggiunto. Le scene veloci possono mostrare piccoli errori e servono più potenza grafica e batteria. «Automatico» sceglie il modo più veloce di rilevare il movimento. Non si usa con Bassa latenza.</string>
+    <string name="summary_frame_generation">Rende il movimento più fluido quando lo schermo è più veloce dello stream, ad esempio 60 fps su 120 Hz. Non rende i controlli più reattivi. Con Frame Warp attivo, i tuoi giri vengono resi più fluidi da Frame Warp. Altri movimenti della telecamera, come gli spostamenti laterali o le scene d’intermezzo, possono risultare meno fluidi. Le scene veloci possono mostrare piccoli errori e consuma più energia. Richiede il frame pacing «Bilanciato», che può aggiungere un po’ di ritardo.</string>
     <string name="frame_generation_unavailable">La generazione di fotogrammi è disattivata per questo stream: %1$s</string>
     <string name="frame_generation_reason_slow">il chip grafico impiega troppo tempo</string>
     <string name="frame_generation_reason_search">nessuna ricerca del movimento funziona su questo chip grafico</string>

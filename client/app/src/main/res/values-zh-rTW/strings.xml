@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">全色度</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">使用滑鼠或右搖桿轉動視角時即時位移最新影格，提供即時的視覺反應。需要電腦支援（Dolby Vision 螢幕使用 HDR10）。</string>
+    <string name="summary_frame_warp">讓轉動視角的反應更快。在 PC 的下一張影格到達前，畫面會隨滑鼠或搖桿移動。Rubylight 會先學習每款遊戲，因此玩一會兒後才會開始生效。可能取代放大功能。需要相容的 PC。</string>
     <string name="title_motion_cover">平滑銜接遺失的影格</string>
-    <string name="summary_motion_cover">遺失影格時，最後一個影格會繼續隨視角移動，而不會停住。人物維持原本的姿勢，畫面邊緣可能變模糊。需要電腦支援。</string>
+    <string name="summary_motion_cover">適用於較弱的 Wi-Fi 或行動網路連線。遺失影格時，畫面會繼續隨視角移動，而不會停住。邊緣可能變模糊。連線穩定時沒有任何作用。需要相容的 PC。</string>
     <string name="motion_cover_unavailable">此串流已關閉「平滑銜接遺失的影格」：%1$s</string>
     <string name="motion_cover_replaces_upscaling">「平滑銜接遺失的影格」繪製畫面時不進行放大。</string>
     <string name="frame_warp_overlay_mouse">Frame Warp：已鎖定 %1$s px/計數，延遲 %2$s ms，平移 %3$s px（峰值 %4$s）</string>
@@ -1154,7 +1154,7 @@
     <string name="conn_metered_bitrate">因此這裡的位元速率較低。可在設定的「%1$s」中變更。</string>
     <string name="pacing_ultra">超低延遲</string>
     <string name="title_frame_generation">在此裝置上生成影格</string>
-    <string name="summary_frame_generation">用預測的影格填補螢幕空閒的更新：60 fps 在 120 Hz 螢幕上更流暢，不增加延遲。快速場景可能出現小瑕疵，並會消耗更多圖形效能和電量。「自動」會選用最快的動態偵測方式。「低延遲」下不使用。</string>
+    <string name="summary_frame_generation">當螢幕更新率比串流快的影格率時，例如在 120 Hz 螢幕上播放 60 fps，它能讓動作更流暢。它不會讓操作反應更快。 開啟 Frame Warp 時，你自己的轉動由 Frame Warp 平滑處理。其他鏡頭移動，例如橫移或過場動畫，可能看起來不那麼流暢。快速場景可能出現小瑕疵，而且會消耗更多電量。需要「平衡」影格節奏，這可能會增加一點延遲。</string>
     <string name="frame_generation_unavailable">此串流已關閉影格生成：%1$s</string>
     <string name="frame_generation_reason_slow">圖形晶片處理耗時過長</string>
     <string name="frame_generation_reason_search">此圖形晶片上沒有可用的動態搜尋</string>

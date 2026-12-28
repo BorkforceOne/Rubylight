@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">全色度</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">在鼠标或右摇杆转动视角时即时偏移最新一帧，带来更快的视觉响应。需要电脑支持（Dolby Vision 屏幕使用 HDR10）。</string>
+    <string name="summary_frame_warp">让转动视角的响应更快。在 PC 的下一帧到达之前，画面会随鼠标或摇杆移动。Rubylight 会先学习每款游戏，因此玩一会儿后才会开始生效。可能取代放大功能。需要兼容的 PC。</string>
     <string name="title_motion_cover">平滑过渡丢失的帧</string>
-    <string name="summary_motion_cover">丢帧时，最后一帧会继续随视角移动，而不是停住。人物保持原有姿势，画面边缘可能变模糊。需要电脑支持。</string>
+    <string name="summary_motion_cover">适用于较弱的 Wi-Fi 或移动网络连接。丢帧时，画面会继续随视角移动，而不是停住。边缘可能变模糊。连接稳定时没有任何作用。需要兼容的 PC。</string>
     <string name="motion_cover_unavailable">此串流已关闭“平滑过渡丢失的帧”：%1$s</string>
     <string name="motion_cover_replaces_upscaling">“平滑过渡丢失的帧”绘制画面时不进行放大。</string>
     <string name="frame_warp_overlay_mouse">Frame Warp：已锁定 %1$s px/计数，延迟 %2$s ms，平移 %3$s px（峰值 %4$s）</string>
@@ -1154,7 +1154,7 @@
     <string name="conn_metered_bitrate">因此这里的码率较低。可在设置的“%1$s”中更改。</string>
     <string name="pacing_ultra">超低延迟</string>
     <string name="title_frame_generation">在此设备上生成帧</string>
-    <string name="summary_frame_generation">用预测的帧填补屏幕空闲的刷新：60 fps 在 120 Hz 屏幕上更流畅，不增加延迟。快速场景可能出现小瑕疵，并会消耗更多图形性能和电量。“自动”会选用最快的运动检测方式。“低延迟”下不使用。</string>
+    <string name="summary_frame_generation">当屏幕刷新率高于串流帧率时，例如在 120 Hz 屏幕上播放 60 fps，它能让运动更流畅。它不会让操作响应更快。 开启 Frame Warp 时，你自己的转动由 Frame Warp 平滑处理。其他镜头运动，例如横移或过场动画，可能看起来不那么流畅。快速场景可能出现小瑕疵，并且会消耗更多电量。需要“平衡”帧速调节，这可能会增加一点延迟。</string>
     <string name="frame_generation_unavailable">此串流已关闭帧生成：%1$s</string>
     <string name="frame_generation_reason_slow">图形芯片处理耗时过长</string>
     <string name="frame_generation_reason_search">此图形芯片上没有可用的运动搜索</string>

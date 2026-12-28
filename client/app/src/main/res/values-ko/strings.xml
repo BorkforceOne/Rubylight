@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">풀 크로마</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">마우스나 오른쪽 스틱으로 시점을 돌릴 때 최신 프레임을 즉시 보정해 빠른 반응성을 제공합니다. PC 지원이 필요합니다(Dolby Vision 화면에서는 HDR10 사용).</string>
+    <string name="summary_frame_warp">카메라 회전 반응을 더 빠르게 합니다. PC의 다음 프레임이 도착하기 전에 마우스나 스틱을 따라 화면이 움직입니다. Rubylight가 각 게임을 먼저 학습하므로 조금 플레이한 뒤 작동하기 시작합니다. 업스케일링을 대신할 수 있습니다. 호환 PC가 필요합니다.</string>
     <string name="title_motion_cover">손실된 프레임 보완</string>
-    <string name="summary_motion_cover">프레임이 손실되면 마지막 프레임이 멈추지 않고 카메라를 따라 계속 움직입니다. 캐릭터의 자세는 그대로 유지되며 가장자리가 흐려질 수 있습니다. PC 지원이 필요합니다.</string>
+    <string name="summary_motion_cover">약한 Wi-Fi나 모바일 연결용입니다. 프레임이 손실되면 마지막 프레임이 멈추지 않고 카메라를 따라 계속 움직입니다. 가장자리가 흐려질 수 있습니다. 안정적인 연결에서는 아무 효과가 없습니다. 호환 PC가 필요합니다.</string>
     <string name="motion_cover_unavailable">이 스트림에서는 ‘손실된 프레임 보완’이(가) 꺼져 있습니다: %1$s</string>
     <string name="motion_cover_replaces_upscaling">‘손실된 프레임 보완’은(는) 업스케일링 없이 화면을 그립니다.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: 고정 %1$s px/카운트, 지연 %2$s ms, 이동 %3$s px (최대 %4$s)</string>
@@ -1154,7 +1154,7 @@
     <string name="conn_metered_bitrate">그래서 여기서는 비트레이트가 더 낮습니다. 설정의 “%1$s”에서 바꿀 수 있습니다.</string>
     <string name="pacing_ultra">초저지연</string>
     <string name="title_frame_generation">이 기기에서 프레임 생성</string>
-    <string name="summary_frame_generation">화면의 남는 새로 고침을 예측한 프레임으로 채웁니다. 120Hz 화면에서 60fps가 더 부드럽게 움직이며 지연은 늘지 않습니다. 빠른 장면에서는 작은 오류가 보일 수 있고 그래픽 성능과 배터리를 더 사용합니다. ‘자동’은 움직임을 가장 빨리 찾는 방법을 고릅니다. 저지연에서는 사용하지 않습니다.</string>
+    <string name="summary_frame_generation">화면이 스트림보다 빠를 때, 예를 들어 120Hz 화면에서 60fps일 때 움직임을 더 부드럽게 합니다. 조작 반응이 빨라지는 것은 아닙니다. Frame Warp를 켜면 사용자가 직접 하는 회전은 Frame Warp가 부드럽게 만듭니다. 옆으로 이동하거나 컷신처럼 다른 카메라 움직임은 덜 부드러워 보일 수 있습니다. 빠른 장면에서는 작은 오류가 보일 수 있고 전력을 더 사용합니다. 약간의 지연이 생길 수 있는 ‘균형’ 프레임 페이싱이 필요합니다.</string>
     <string name="frame_generation_unavailable">이 스트림에서는 프레임 생성이 꺼져 있습니다: %1$s</string>
     <string name="frame_generation_reason_slow">그래픽 칩이 처리하는 데 너무 오래 걸립니다</string>
     <string name="frame_generation_reason_search">이 그래픽 칩에서 작동하는 움직임 검색이 없습니다</string>

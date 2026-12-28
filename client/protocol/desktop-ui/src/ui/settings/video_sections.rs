@@ -553,7 +553,7 @@ pub(super) fn draw_video_sections(
         rows,
         &["frame_warp"],
         "Frame Warp",
-        "Shifts the latest frame during mouse or right-stick camera turns for instant visual response. Requires PC support.",
+        "Makes camera turns feel quicker. The picture moves with your mouse or stick before the PC’s next frame arrives. Rubylight learns each game first, so it starts working after a little play. May replace upscaling. Needs a compatible PC.",
         |ui, s| toggle(ui, &mut s.frame_warp),
     );
     setting_row(
@@ -562,7 +562,7 @@ pub(super) fn draw_video_sections(
         rows,
         &["motion_cover"],
         "Smooth over lost frames",
-        "When frames are lost, the last one keeps moving with the camera instead of freezing. Characters hold their pose and the edges may blur. Requires PC support.",
+        "For weak Wi-Fi or mobile connections. When a frame is lost, the picture keeps moving with the camera instead of freezing. Edges may blur. Does nothing on a clean connection. Needs a compatible PC.",
         |ui, s| toggle(ui, &mut s.motion_cover),
     );
     setting_row(
@@ -571,7 +571,7 @@ pub(super) fn draw_video_sections(
         rows,
         &["frame_generation"],
         "Frame generation on this device",
-        "Fills the screen’s spare refreshes with predicted frames, so 60 fps moves more smoothly on a 120 Hz screen, without added delay. Fast scenes may show small errors, and it uses more graphics power and battery. Automatic picks the fastest way to find the motion. Not used with Low latency.",
+        "Makes motion smoother when your screen is faster than the stream, such as 60 fps on 120 Hz. It doesn’t make controls respond sooner. With Frame Warp on, your own turns are smoothed by Frame Warp. Other camera movement, such as strafing or cutscenes, may look less smooth. Fast scenes may show small errors, and it uses more power. Needs Balanced frame pacing, which can add a little delay.",
         |ui, s| {
             let selected = s.frame_generation;
             Combo::from_id_salt("frame-generation")

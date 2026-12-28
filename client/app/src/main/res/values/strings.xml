@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">Full chroma</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">Shifts the latest frame during mouse or right-stick camera turns for instant visual response. Requires PC support (uses HDR10 on Dolby Vision screens).</string>
+    <string name="summary_frame_warp">Makes camera turns feel quicker. The picture moves with your mouse or stick before the PC’s next frame arrives. Rubylight learns each game first, so it starts working after a little play. May replace upscaling. Needs a compatible PC.</string>
     <string name="title_motion_cover">Smooth over lost frames</string>
-    <string name="summary_motion_cover">When frames are lost, the last one keeps moving with the camera instead of freezing. Characters hold their pose and the edges may blur. Requires PC support.</string>
+    <string name="summary_motion_cover">For weak Wi-Fi or mobile connections. When a frame is lost, the picture keeps moving with the camera instead of freezing. Edges may blur. Does nothing on a clean connection. Needs a compatible PC.</string>
     <string name="motion_cover_unavailable">Smooth over lost frames is off for this stream: %1$s</string>
     <string name="motion_cover_replaces_upscaling">Smooth over lost frames draws the picture without upscaling.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: locked %1$s px/count, lag %2$s ms, shift %3$s px (peak %4$s)</string>
@@ -1227,7 +1227,7 @@
     <string name="conn_metered_bitrate">So the bitrate is lower here. “%1$s” in Settings changes it.</string>
     <string name="pacing_ultra">Ultra low latency</string>
     <string name="title_frame_generation">Frame generation on this device</string>
-    <string name="summary_frame_generation">Fills the screen’s spare refreshes with predicted frames, so 60 fps moves more smoothly on a 120 Hz screen, without added delay. Fast scenes may show small errors, and it uses more graphics power and battery. Automatic picks the fastest way to find the motion. Not used with Low latency.</string>
+    <string name="summary_frame_generation">Makes motion smoother when your screen is faster than the stream, such as 60 fps on 120 Hz. It doesn’t make controls respond sooner. With Frame Warp on, your own turns are smoothed by Frame Warp. Other camera movement, such as strafing or cutscenes, may look less smooth. Fast scenes may show small errors, and it uses more power. Needs Balanced frame pacing, which can add a little delay.</string>
     <string name="frame_generation_unavailable">Frame generation is off for this stream: %1$s</string>
     <string name="frame_generation_reason_slow">the graphics chip takes too long for it</string>
     <string name="frame_generation_reason_search">no motion search works on this graphics chip</string>

@@ -240,6 +240,14 @@ PyroWave SDR streams use SGSR 1 inside the Vulkan renderer for both FSR and SGSR
 
 Sharpening ranges from 0–100%, default 50%. At 0%, FSR bypasses extra sharpening; SGSR still performs spatial reconstruction. The setting applies next stream. Compare text, edges, motion, battery use and added time, not just a still image.
 
+## Which one do I need?
+
+- Turns feel late: **Frame Warp**
+- The picture freezes for a moment on Wi-Fi: **Smooth over lost frames**
+- Motion looks choppy on a fast screen: **Frame generation on this device**
+
+They work together. Turn on one at a time so you can see what each does. Leave all three off if the stream already looks and feels right.
+
 ## Frame Warp
 
 **Frame Warp** (Video settings on Android and the desktop, off by default) shows a mouse, right-stick or gyro camera turn on the next refresh of this screen instead of a network round trip and the game's own delay later. Each picture is shifted by the part of your turn the PC has not drawn yet, and the game's HUD (crosshair, health, minimap, weapon) stays where it is. On a screen faster than the stream, such as a 60 fps stream on a 120 Hz screen, the picture is drawn again with a new shift between frames while you turn, so the turn moves at the screen's rate.
@@ -257,7 +265,7 @@ Nightjar reads the latest turn close to drawing. When it knows the screen orient
 
 The Statistics and Debug overlays show its state: not offered by the PC, needs the current version on the PC, learning, or locked with the learned gain, the game's delay and the current and largest shift.
 
-On Android it draws through Vulkan where the device has it (Android 10 and newer), even if the renderer was not set to Vulkan, or else through OpenGL ES without upscaling; PyroWave streams draw it in PyroWave's own renderer, with its upscaling and HDR. It is off for a stream with Full chroma, and for HDR on a device without Vulkan, with a message saying why. On the desktop every presenter draws it; with beam racing on, the shift is set once per frame and the picture is not drawn again between frames.
+On Android it draws through Vulkan where the device has it (Android 10 and newer), even if the renderer was not set to Vulkan, or else through OpenGL ES without upscaling; PyroWave streams draw it in PyroWave's own renderer, with its upscaling and HDR. It is off for a stream with Full chroma, and for HDR on a device without Vulkan, with a message saying why. On the desktop every presenter draws it; on a Mac it replaces MetalFX upscaling; with beam racing on, the shift is set once per frame and the picture is not drawn again between frames.
 
 The protocol is described in [Frame Warp](protocol/frame-warp.md).
 
@@ -281,7 +289,7 @@ It needs a PC that offers it (Rubylight 8.0.2 or newer) and sends under 0.1 Mbit
 
 What to expect:
 
-- The stream's own frames are shown as before, at the same time. Nothing is held back to look ahead, so there is no added delay. Input does not show earlier either: a camera turn that shows sooner is what [Frame Warp](#frame-warp) does, and both work together.
+- The stream's own frames are shown as before, at the same time. Nothing is held back to look ahead; it does not make controls respond sooner. It needs **Balanced** frame pacing, which can add a little delay. A camera turn that shows sooner is what [Frame Warp](#frame-warp) does. With Frame Warp on, your own turns are smoothed by Frame Warp. Other camera movement, such as strafing or cutscenes, may look less smooth.
 - A predicted frame is a guess. Fast or busy scenes, thin edges, fading text and what comes into view from behind something can show small errors for one refresh. Where the guess is no better than the last frame, that part stands still, and the game's HUD stays in place.
 - At a change of scene or in a still picture the prediction stops. During a short gap [Smooth over lost frames](#smooth-over-lost-frames) can supply the camera move while frame generation adds motion relative to the camera.
 - When you move past a nearby wall, Nightjar uses how fast each side of its edge moves to help keep the wall separate from the background. It can still mistake a moving object for a close surface.

@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">Chroma complet</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">Décale la dernière image lors des mouvements de caméra à la souris ou au stick droit pour une réactivité instantanée. Nécessite un PC compatible (utilise HDR10 sur écrans Dolby Vision).</string>
+    <string name="summary_frame_warp">Rend les mouvements de caméra plus réactifs. L’image suit la souris ou le stick avant l’arrivée de l’image suivante du PC. Rubylight apprend d’abord chaque jeu, si bien que cela commence à fonctionner après un peu de jeu. Peut remplacer la mise à l’échelle. Nécessite un PC compatible.</string>
     <string name="title_motion_cover">Masquer les images perdues</string>
-    <string name="summary_motion_cover">Quand des images se perdent, la dernière continue de suivre la caméra au lieu de se figer. Les personnages gardent leur pose et les bords peuvent devenir flous. Nécessite la prise en charge du PC.</string>
+    <string name="summary_motion_cover">Pour les connexions Wi-Fi ou mobiles faibles. Quand une image se perd, l’image continue de suivre la caméra au lieu de se figer. Les bords peuvent devenir flous. Ne fait rien sur une connexion stable. Nécessite un PC compatible.</string>
     <string name="motion_cover_unavailable">« Masquer les images perdues » est désactivé pour ce stream : %1$s</string>
     <string name="motion_cover_replaces_upscaling">« Masquer les images perdues » dessine l’image sans mise à l’échelle.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp : calé %1$s px/unité, délai %2$s ms, décalage %3$s px (pic %4$s)</string>
@@ -1156,7 +1156,7 @@
     <string name="conn_metered_bitrate">Le débit est donc plus bas ici. « %1$s » dans les réglages permet de le changer.</string>
     <string name="pacing_ultra">Latence ultra-faible</string>
     <string name="title_frame_generation">Génération d’images sur cet appareil</string>
-    <string name="summary_frame_generation">Remplit les rafraîchissements libres de l’écran avec des images prédites : 60 fps sont plus fluides sur un écran 120 Hz, sans délai ajouté. Les scènes rapides peuvent montrer de petites erreurs, et la puce graphique et la batterie sont plus sollicitées. « Automatique » choisit le moyen le plus rapide de détecter le mouvement. Non utilisée avec Faible latence.</string>
+    <string name="summary_frame_generation">Rend le mouvement plus fluide lorsque l’écran est plus rapide que le flux, par exemple 60 fps sur 120 Hz. Cela ne rend pas les contrôles plus réactifs. Avec Frame Warp activé, ce sont vos propres rotations que Frame Warp fluidifie. Les autres mouvements de caméra, comme les déplacements latéraux ou les cinématiques, peuvent paraître moins fluides. Les scènes rapides peuvent montrer de petites erreurs, et cela consomme plus d’énergie. Nécessite le Frame pacing « Équilibré », qui peut ajouter un peu de délai.</string>
     <string name="frame_generation_unavailable">La génération d’images est désactivée pour ce stream : %1$s</string>
     <string name="frame_generation_reason_slow">la puce graphique met trop de temps</string>
     <string name="frame_generation_reason_search">aucune recherche de mouvement ne fonctionne sur cette puce graphique</string>

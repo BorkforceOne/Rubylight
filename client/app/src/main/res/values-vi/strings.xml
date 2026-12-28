@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">Màu đầy đủ</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">Dịch khung hình mới nhất khi xoay camera bằng chuột hoặc cần analog phải để phản hồi tức thì. Cần PC hỗ trợ (dùng HDR10 trên màn hình Dolby Vision).</string>
+    <string name="summary_frame_warp">Làm cảm giác xoay camera nhanh hơn. Hình ảnh di chuyển theo chuột hoặc cần điều khiển trước khi khung hình tiếp theo từ PC đến. Rubylight học từng trò chơi trước, nên bắt đầu hoạt động sau một lúc chơi. Có thể thay thế tính năng phóng to. Cần PC tương thích.</string>
     <string name="title_motion_cover">Bù khung hình bị mất</string>
-    <string name="summary_motion_cover">Khi mất khung hình, khung hình cuối vẫn chuyển động theo camera thay vì đứng yên. Nhân vật giữ nguyên tư thế và phần rìa có thể bị mờ. Cần PC hỗ trợ.</string>
+    <string name="summary_motion_cover">Dành cho kết nối Wi-Fi hoặc di động yếu. Khi mất khung hình, hình ảnh vẫn chuyển động theo camera thay vì đứng yên. Phần rìa có thể bị mờ. Không có tác dụng với kết nối ổn định. Cần PC tương thích.</string>
     <string name="motion_cover_unavailable">“Bù khung hình bị mất” đang tắt cho luồng này: %1$s</string>
     <string name="motion_cover_replaces_upscaling">“Bù khung hình bị mất” vẽ hình ảnh mà không nâng tỷ lệ.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: đã khớp %1$s px/đơn vị, độ trễ %2$s ms, dịch %3$s px (cao nhất %4$s)</string>
@@ -1154,7 +1154,7 @@
     <string name="conn_metered_bitrate">Vì vậy tốc độ bit ở đây thấp hơn. “%1$s” trong Cài đặt thay đổi mức này.</string>
     <string name="pacing_ultra">Độ trễ cực thấp</string>
     <string name="title_frame_generation">Tạo khung hình trên thiết bị này</string>
-    <string name="summary_frame_generation">Lấp các lần làm mới còn trống của màn hình bằng khung hình dự đoán: 60 fps chuyển động mượt hơn trên màn hình 120 Hz mà không tăng độ trễ. Cảnh nhanh có thể có lỗi nhỏ, đồng thời tốn thêm sức mạnh đồ họa và pin. “Tự động” chọn cách tìm chuyển động nhanh nhất. Không dùng với Độ trễ thấp.</string>
+    <string name="summary_frame_generation">Giúp chuyển động mượt hơn khi màn hình nhanh hơn luồng, chẳng hạn 60 fps trên 120 Hz. Không làm điều khiển phản hồi sớm hơn. Khi bật Frame Warp, các cú xoay của chính bạn được Frame Warp làm mượt. Các chuyển động camera khác, như bước ngang hoặc đoạn cắt cảnh, có thể trông kém mượt hơn. Cảnh nhanh có thể có lỗi nhỏ và tốn nhiều năng lượng hơn. Cần nhịp độ khung hình “Cân bằng”, có thể thêm một chút độ trễ.</string>
     <string name="frame_generation_unavailable">Tạo khung hình đang tắt cho stream này: %1$s</string>
     <string name="frame_generation_reason_slow">chip đồ họa mất quá nhiều thời gian cho việc này</string>
     <string name="frame_generation_reason_search">không có cách tìm chuyển động nào chạy được trên chip đồ họa này</string>

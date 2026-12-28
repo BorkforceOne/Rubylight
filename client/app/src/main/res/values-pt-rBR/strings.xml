@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">Croma completo</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">Desloca o quadro mais recente ao girar a câmera com o mouse ou analógico direito para resposta visual instantânea. Requer suporte do PC (usa HDR10 em telas Dolby Vision).</string>
+    <string name="summary_frame_warp">Torna os giros de câmera mais rápidos. A imagem se move com o mouse ou o controle antes de chegar o próximo quadro do PC. O Rubylight aprende primeiro cada jogo, então começa a funcionar depois de um pouco de jogo. Pode substituir a ampliação. Requer um PC compatível.</string>
     <string name="title_motion_cover">Suavizar quadros perdidos</string>
-    <string name="summary_motion_cover">Quando quadros se perdem, o último continua se movendo com a câmera em vez de congelar. Os personagens mantêm a pose e as bordas podem ficar borradas. Requer suporte do PC.</string>
+    <string name="summary_motion_cover">Para conexões Wi-Fi ou móveis fracas. Quando um quadro se perde, a imagem continua se movendo com a câmera em vez de congelar. As bordas podem ficar borradas. Não faz nada em uma conexão estável. Requer um PC compatível.</string>
     <string name="motion_cover_unavailable">“Suavizar quadros perdidos” está desativado nesta transmissão: %1$s</string>
     <string name="motion_cover_replaces_upscaling">“Suavizar quadros perdidos” desenha a imagem sem upscaling.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: calibrado %1$s px/contagem, atraso %2$s ms, deslocamento %3$s px (pico %4$s)</string>
@@ -1156,7 +1156,7 @@
     <string name="conn_metered_bitrate">Por isso, a taxa de bits é menor aqui. “%1$s” nas Configurações muda isso.</string>
     <string name="pacing_ultra">Latência ultrabaixa</string>
     <string name="title_frame_generation">Geração de quadros neste dispositivo</string>
-    <string name="summary_frame_generation">Preenche as atualizações livres da tela com quadros previstos: 60 fps ficam mais fluidos em uma tela de 120 Hz, sem atraso adicional. Cenas rápidas podem mostrar pequenos erros, e o uso da placa gráfica e da bateria aumenta. “Automático” escolhe a forma mais rápida de detectar o movimento. Não é usada com Baixa latência.</string>
+    <string name="summary_frame_generation">Deixa o movimento mais fluido quando a tela é mais rápida que a transmissão, como 60 fps em 120 Hz. Não faz os controles responderem mais cedo. Com o Frame Warp ativado, seus próprios giros são suavizados pelo Frame Warp. Outros movimentos da câmera, como andar de lado ou cenas de corte, podem parecer menos fluidos. Cenas rápidas podem mostrar pequenos erros, e consome mais energia. Requer o ritmo de quadros “Equilibrado”, que pode adicionar um pouco de atraso.</string>
     <string name="frame_generation_unavailable">A geração de quadros está desativada nesta transmissão: %1$s</string>
     <string name="frame_generation_reason_slow">o chip gráfico demora demais para isso</string>
     <string name="frame_generation_reason_search">nenhuma busca de movimento funciona neste chip gráfico</string>

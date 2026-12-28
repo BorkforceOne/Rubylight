@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">Pełna chrominancja</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">Przesuwa najnowszą klatkę podczas obracania kamery myszą lub prawym drążkiem dla natychmiastowej reakcji obrazu. Wymaga obsługi przez komputer (używa HDR10 na ekranach Dolby Vision).</string>
+    <string name="summary_frame_warp">Sprawia, że obroty kamery są szybsze. Obraz porusza się za myszą lub drążkiem, zanim dotrze następna klatka z komputera. Rubylight najpierw uczy się każdej gry, więc zaczyna działać po chwili gry. Może zastąpić skalowanie. Wymaga zgodnego komputera.</string>
     <string name="title_motion_cover">Wygładzaj utracone klatki</string>
-    <string name="summary_motion_cover">Gdy klatki giną, ostatnia nadal porusza się z kamerą, zamiast zastygać. Postacie zachowują pozę, a krawędzie mogą się rozmyć. Wymaga wsparcia komputera.</string>
+    <string name="summary_motion_cover">Do słabych połączeń Wi-Fi lub mobilnych. Gdy klatka ginie, obraz nadal porusza się z kamerą, zamiast zastygać. Krawędzie mogą się rozmyć. Nic nie robi na stabilnym połączeniu. Wymaga zgodnego komputera.</string>
     <string name="motion_cover_unavailable">Opcja „Wygładzaj utracone klatki” jest wyłączona w tym strumieniu: %1$s</string>
     <string name="motion_cover_replaces_upscaling">Opcja „Wygładzaj utracone klatki” rysuje obraz bez skalowania w górę.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: dopasowany %1$s px/jednostkę, opóźnienie %2$s ms, przesunięcie %3$s px (szczyt %4$s)</string>
@@ -1160,7 +1160,7 @@
     <string name="conn_metered_bitrate">Dlatego szybkość transmisji jest tu niższa. „%1$s” w Ustawieniach to zmienia.</string>
     <string name="pacing_ultra">Ultraniskie opóźnienie</string>
     <string name="title_frame_generation">Generowanie klatek na tym urządzeniu</string>
-    <string name="summary_frame_generation">Wypełnia wolne odświeżenia ekranu przewidzianymi klatkami: 60 fps porusza się płynniej na ekranie 120 Hz, bez dodatkowego opóźnienia. Szybkie sceny mogą pokazywać drobne błędy, a układ graficzny i bateria są bardziej obciążone. „Automatycznie” wybiera najszybszy sposób wykrywania ruchu. Nie działa z Niskim opóźnieniem.</string>
+    <string name="summary_frame_generation">Wygładza ruch, gdy ekran jest szybszy niż strumień, na przykład 60 fps na 120 Hz. Nie przyspiesza reakcji na sterowanie. Gdy Frame Warp jest włączony, Twoje własne obroty wygładza Frame Warp. Inne ruchy kamery, takie jak ruch w bok czy przerywniki filmowe, mogą wyglądać mniej płynnie. Szybkie sceny mogą pokazywać drobne błędy, a funkcja zużywa więcej energii. Wymaga tempa klatek „Zrównoważone”, które może dodać trochę opóźnienia.</string>
     <string name="frame_generation_unavailable">Generowanie klatek jest wyłączone w tym strumieniu: %1$s</string>
     <string name="frame_generation_reason_slow">układ graficzny potrzebuje na to zbyt dużo czasu</string>
     <string name="frame_generation_reason_search">na tym układzie graficznym nie działa żadne wyszukiwanie ruchu</string>

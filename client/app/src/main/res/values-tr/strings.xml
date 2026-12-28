@@ -2,9 +2,9 @@
 <resources>
     <string name="title_packed_444">Tam kroma</string>
     <string name="title_frame_warp">Frame Warp</string>
-    <string name="summary_frame_warp">Anında görsel tepki için fare veya sağ çubuk kamera dönüşlerinde son kareyi kaydırır. Bilgisayar desteği gerekir (Dolby Vision ekranlarda HDR10 kullanır).</string>
+    <string name="summary_frame_warp">Kamera dönüşlerini daha hızlı hissettirir. Görüntü, PC’nin sonraki karesi gelmeden önce fare veya çubukla hareket eder. Rubylight her oyunu önce öğrenir, bu yüzden biraz oyundan sonra çalışmaya başlar. Ölçeklemeyi değiştirebilir. Uyumlu bir PC gerekir.</string>
     <string name="title_motion_cover">Kayıp kareleri telafi et</string>
-    <string name="summary_motion_cover">Kareler kaybolduğunda son kare donmak yerine kamerayla birlikte hareket etmeyi sürdürür. Karakterler duruşunu korur ve kenarlar bulanıklaşabilir. Bilgisayar desteği gerekir.</string>
+    <string name="summary_motion_cover">Zayıf Wi-Fi veya mobil bağlantılar için. Bir kare kaybolduğunda görüntü donmak yerine kamerayla birlikte hareket etmeye devam eder. Kenarlar bulanıklaşabilir. Sorunsuz bir bağlantıda hiçbir şey yapmaz. Uyumlu bir PC gerekir.</string>
     <string name="motion_cover_unavailable">“Kayıp kareleri telafi et” bu yayın için kapalı: %1$s</string>
     <string name="motion_cover_replaces_upscaling">“Kayıp kareleri telafi et” görüntüyü yükseltme olmadan çizer.</string>
     <string name="frame_warp_overlay_mouse">Frame Warp: kilitli %1$s px/sayım, gecikme %2$s ms, kayma %3$s px (en çok %4$s)</string>
@@ -1156,7 +1156,7 @@
     <string name="conn_metered_bitrate">Bu yüzden bit hızı burada daha düşük. Ayarlar’daki “%1$s” bunu değiştirir.</string>
     <string name="pacing_ultra">Ultra düşük gecikme</string>
     <string name="title_frame_generation">Bu cihazda kare üretimi</string>
-    <string name="summary_frame_generation">Ekranın boş kalan yenilemelerini tahmin edilen karelerle doldurur: 60 fps, 120 Hz ekranda ek gecikme olmadan daha akıcı hareket eder. Hızlı sahnelerde küçük hatalar görülebilir; daha fazla grafik gücü ve pil kullanır. “Otomatik”, hareketi bulmanın en hızlı yolunu seçer. Düşük gecikme ile kullanılmaz.</string>
+    <string name="summary_frame_generation">Ekran yayından daha hızlı olduğunda, örneğin 120 Hz ekranda 60 fps değerinde hareketi daha akıcı gösterir. Kontrollerin daha çabuk tepki vermesini sağlamaz. Frame Warp açıkken kendi dönüşlerinizi Frame Warp yumuşatır. Yan adım veya ara sahneler gibi diğer kamera hareketleri daha az akıcı görünebilir. Hızlı sahnelerde küçük hatalar görülebilir ve daha fazla güç kullanır. Biraz gecikme ekleyebilen “Dengeli” kare zamanlamasını gerektirir.</string>
     <string name="frame_generation_unavailable">Kare üretimi bu yayında kapalı: %1$s</string>
     <string name="frame_generation_reason_slow">grafik çipi bunun için çok uzun süre harcıyor</string>
     <string name="frame_generation_reason_search">bu grafik çipinde hiçbir hareket araması çalışmıyor</string>
