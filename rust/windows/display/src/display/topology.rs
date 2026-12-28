@@ -29,6 +29,7 @@ pub struct Topology {
 // A synchronous layout can fail after Windows has accepted only its first
 // write. Count real commits on this thread, never a concurrent session's.
 thread_local! {
+    static DRIVER_GUARDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static LAYOUT_WRITES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 impl Topology {
@@ -54,15 +55,30 @@ impl Topology {
     /// Driver arrival, removal and the following lookups can fail independently.
     /// Verify once on any exit after a successful write, preserving the error.
     pub(crate) fn verify_on_drop(verify: impl FnMut()) -> impl Drop {
-        struct Arrival<F: FnMut()>(u64, F);
+        // The counter and evidence belong to this thread.
+        struct Arrival<F: FnMut()>(u64, F, std::marker::PhantomData<*const ()>);
         impl<F: FnMut()> Drop for Arrival<F> {
             fn drop(&mut self) {
+                DRIVER_GUARDS.set(DRIVER_GUARDS.get() - 1);
                 if Topology::layout_writes() != self.0 {
                     (self.1)();
                 }
             }
         }
-        Arrival(Self::layout_writes(), verify)
+        DRIVER_GUARDS.set(DRIVER_GUARDS.get() + 1);
+        Arrival(Self::layout_writes(), verify, std::marker::PhantomData)
+    }
+
+    /// The last reference can outlive its arrangement. During creation rollback
+    /// the outer guard already owns the pre-driver evidence. Recapturing then
+    /// would adopt the driver's intermediate timing as a manual edit.
+    pub(crate) fn with_removal<G>(capture: impl FnOnce() -> Result<G>, remove: impl FnOnce()) {
+        let _guard = (DRIVER_GUARDS.get() == 0).then(|| {
+            capture().inspect_err(|error| {
+                tracing::warn!(%error, "could not preserve physical timings before virtual removal");
+            })
+        });
+        remove();
     }
 
     pub(crate) fn layout_writes() -> u64 {

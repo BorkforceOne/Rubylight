@@ -345,17 +345,23 @@ fn failed_maintain_recreation_rollback_preserves_previous_vdd_ownership() {
 #[test]
 fn only_an_accepted_removal_triggers_verification_if_recreation_fails() {
     for code in [None, Some(ERROR_NOT_FOUND), Some(ERROR_ACCESS_DENIED)] {
-        let mut verified = false;
-        let result: Result<()> = (|| {
-            let _arrival = Topology::verify_on_drop(|| verified = true);
+        let remove = || {
             let removed = driver::remove_lease(|| match code {
                 None => Ok(()),
                 Some(error) => Err(windows::core::Error::from_hresult(error.to_hresult()).into()),
             });
             assert_eq!(removed.is_err(), code == Some(ERROR_ACCESS_DENIED));
+        };
+        let mut verified = false;
+        let result: Result<()> = (|| {
+            let _arrival = Topology::verify_on_drop(|| verified = true);
+            remove();
             anyhow::bail!("reopen failed")
         })();
         assert_eq!(result.unwrap_err().to_string(), "reopen failed");
+        assert_eq!(verified, code.is_none());
+        verified = false;
+        Topology::with_removal(|| Ok(Topology::verify_on_drop(|| verified = true)), remove);
         assert_eq!(verified, code.is_none());
     }
 }
