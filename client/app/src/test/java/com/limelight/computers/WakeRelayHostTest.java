@@ -272,7 +272,7 @@ public class WakeRelayHostTest {
     /** A stream of its own process, which the stand-in for /proc lists until the test removes it. */
     private String streamOf(String process) {
         startProcess(process, "5000");
-        return process + ":5000:stream";
+        return process + "-5000-stream";
     }
 
     private void startProcess(String process, String start) {
@@ -294,12 +294,12 @@ public class WakeRelayHostTest {
     public void aStreamsTokenKnowsItsOwnProcess() {
         WakeRelayHost.processes = new File("/proc");
         String token = WakeRelayHost.newStreamToken();
-        assertTrue(token, token.matches("\\d+:\\d*:.+"));
+        assertTrue(token, token.matches("\\d+-\\d*-.+"));
         String self = String.valueOf(android.os.Process.myPid());
         WakeRelayHost.processes = processes;
         startProcess(self, "77");
         String own = WakeRelayHost.newStreamToken();
-        assertTrue(own, own.startsWith(self + ":77:"));
+        assertTrue(own, own.startsWith(self + "-77-"));
         assertTrue(WakeRelayHost.streamRuns(own));
         startProcess(self, "78");
         assertFalse("another process has its number now", WakeRelayHost.streamRuns(own));

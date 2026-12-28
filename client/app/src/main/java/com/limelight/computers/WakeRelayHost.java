@@ -123,7 +123,7 @@ public final class WakeRelayHost {
     /** Names one stream and its process, which the relay stops waiting for once it is gone. */
     public static String newStreamToken() {
         String process = String.valueOf(Process.myPid());
-        return process + ":" + startOf(process) + ":" + UUID.randomUUID();
+        return process + "-" + startOf(process) + "-" + UUID.randomUUID(); // names a file too
     }
 
     /**
@@ -131,7 +131,7 @@ public final class WakeRelayHost {
      * its number, but not its start.
      */
     static boolean streamRuns(String token) {
-        String[] parts = token.split(":", 3);
+        String[] parts = token.split("-", 3);
         return parts.length == 3 && new File(processes, parts[0]).isDirectory() && startOf(parts[0]).equals(parts[1]);
     }
 

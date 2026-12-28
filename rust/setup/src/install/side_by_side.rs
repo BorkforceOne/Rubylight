@@ -577,9 +577,18 @@ pub(super) fn activity_in(response: &str) -> Activity {
 /// again for a few seconds. One that stays silent is stopped, or setup could
 /// never replace a host that hangs.
 pub(crate) fn ensure_idle(address: SocketAddr, end_streams: bool) -> Result<()> {
+    ensure_idle_while(address, end_streams, || {
+        system::process_running("butterpollo.exe")
+    })
+}
+pub(super) fn ensure_idle_while(
+    address: SocketAddr,
+    end_streams: bool,
+    host_running: impl Fn() -> bool,
+) -> Result<()> {
     let answer = answer_of(
         || serverinfo(address),
-        || !end_streams && system::process_running("butterpollo.exe"),
+        || !end_streams && host_running(),
         || std::thread::sleep(Duration::from_secs(1)),
     );
     match answer {
@@ -598,8 +607,8 @@ pub(crate) fn ensure_idle(address: SocketAddr, end_streams: bool) -> Result<()> 
         }
     }
 }
-/// The first full answer of up to five tries, the later ones only while the host runs. An empty
-/// answer, or one cut off before the host's version, says nothing about its streams.
+/// The first complete answer of up to five tries, the later ones only while the host runs. An empty
+/// or cut off answer may lack the counts of its streams.
 pub(super) fn answer_of(
     mut ask: impl FnMut() -> std::io::Result<String>,
     host_running: impl Fn() -> bool,
@@ -607,7 +616,7 @@ pub(super) fn answer_of(
 ) -> std::io::Result<String> {
     let mut answer = ask();
     for _ in 0..4 {
-        if answer.as_ref().is_ok_and(|text| is_rust_host(text)) || !host_running() {
+        if answer.as_ref().is_ok_and(|text| text.contains("</root>")) || !host_running() {
             break;
         }
         pause();

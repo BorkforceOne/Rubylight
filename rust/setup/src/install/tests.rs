@@ -636,7 +636,7 @@ fn a_running_host_that_misses_an_answer_is_asked_again() {
             || {
                 asked.set(asked.get() + 1);
                 if asked.get() == answers_at {
-                    Ok("<RustHostVersion>8.1.6</RustHostVersion>".to_owned())
+                    Ok("<root><RustHostVersion>8.1.6</RustHostVersion></root>".to_owned())
                 } else {
                     missed
                         .map(str::to_owned)
@@ -654,7 +654,11 @@ fn a_running_host_that_misses_an_answer_is_asked_again() {
     // A host that stays silent holds setup up for a moment, not for good.
     assert_eq!(tries(0, true), (5, false));
     // An empty answer and one cut off after its headers tell nothing about a stream.
-    for missed in ["", "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\n\r\n"] {
+    for missed in [
+        "",
+        "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\n\r\n",
+        "HTTP/1.1 200 OK\r\n\r\n<root><RustHostVersion>8.1.6</RustHostVersion>",
+    ] {
         assert_eq!(tries_after(Some(missed), 3, true), (3, true));
         assert_eq!(tries_after(Some(missed), 0, true), (5, true));
     }
@@ -665,9 +669,9 @@ fn a_running_host_that_misses_an_answer_is_asked_again() {
 fn a_stopped_or_unresponsive_host_does_not_block_setup() -> Result<()> {
     // Windows refuses a closed loopback port only after about two seconds.
     let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
-    ensure_idle(closed, false)?;
+    ensure_idle_while(closed, false, || false)?;
     let silent = std::net::TcpListener::bind("127.0.0.1:0")?;
-    ensure_idle(silent.local_addr()?, false)?;
+    ensure_idle_while(silent.local_addr()?, false, || false)?;
     // A busy host is still refused over a real connection, unless the
     // user chose to end its stream.
     let busy = std::net::TcpListener::bind("127.0.0.1:0")?;
@@ -686,8 +690,9 @@ fn a_stopped_or_unresponsive_host_does_not_block_setup() -> Result<()> {
         }
         Ok(())
     });
-    assert!(ensure_idle(address, false).is_err());
-    ensure_idle(address, true)?;
+    // Its first complete answer counts, also without a version.
+    assert!(ensure_idle_while(address, false, || true).is_err());
+    ensure_idle_while(address, true, || true)?;
     server.join().unwrap()?;
     Ok(())
 }
