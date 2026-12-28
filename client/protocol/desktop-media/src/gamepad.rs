@@ -62,6 +62,14 @@ impl Default for TriggerMemory {
     }
 }
 
+impl TriggerMemory {
+    fn forget(&mut self, slot: u8) {
+        if let Some(triggers) = self.0.get_mut(usize::from(slot)) {
+            *triggers = ControllerTriggers::default();
+        }
+    }
+}
+
 /// Why [`Gamepads::added`] left a controller out.
 #[derive(Debug, PartialEq)]
 pub enum NotOpened {
@@ -795,6 +803,12 @@ impl Gamepads {
         pad.deck_imu = None;
         // SAFETY: a gamepad we opened.
         unsafe { SDL_CloseGamepad(pad.handle) };
+        // The game's trigger effects were for this controller, not for the one that takes its number.
+        if let Some(slot) = slot
+            && !self.pads.iter().any(|pad| pad.slot() == Some(slot))
+        {
+            self.trigger_memory.borrow_mut().forget(slot);
+        }
         self.assign_slots();
         slot
     }

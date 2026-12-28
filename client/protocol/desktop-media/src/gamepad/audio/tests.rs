@@ -240,6 +240,34 @@ fn adaptive_trigger_effects_are_remembered_across_feedback_pause_and_reset() {
         assert_eq!(effect[21], left_mode, "left still remembered");
         assert_eq!(&effect[22..32], &left);
 
+        // Unplugged: the controller that takes its number doesn't get them.
+        pads.stop_rumble();
+        pads.removed(id);
+        SDL_DetachVirtualJoystick(id);
+        *TRIGGER_EFFECT.lock().unwrap() = None;
+        let id = SDL_AttachVirtualJoystick(&desc);
+        pads.added(id).unwrap();
+        assert_eq!(pads.pads[0].slot(), Some(0));
+        pads.set_feedback_allowed(true);
+        assert!(
+            take_trigger_effect().is_none(),
+            "a new controller starts without the last one's effects"
+        );
+        pads.adaptive_triggers(0, 0x08, left_mode, 0x05, &left, &[0; 10]);
+        assert!(take_trigger_effect().is_some());
+
+        // One player: the second controller keeps what both had.
+        pads.one_player = true;
+        let second = SDL_AttachVirtualJoystick(&desc);
+        pads.added(second).unwrap();
+        pads.stop_rumble();
+        pads.removed(id);
+        SDL_DetachVirtualJoystick(id);
+        *TRIGGER_EFFECT.lock().unwrap() = None;
+        pads.set_feedback_allowed(true);
+        effect = take_trigger_effect().expect("player 1 still has a controller");
+        assert_eq!(&effect[22..32], &left);
+
         // Stream end forgets the effects, so no later controller gets them.
         pads.reset();
         *TRIGGER_EFFECT.lock().unwrap() = None;
@@ -250,8 +278,8 @@ fn adaptive_trigger_effects_are_remembered_across_feedback_pause_and_reset() {
             "reset forgot the remembered effects"
         );
 
-        pads.removed(id);
-        SDL_DetachVirtualJoystick(id);
+        pads.removed(second);
+        SDL_DetachVirtualJoystick(second);
         SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     }
 }
