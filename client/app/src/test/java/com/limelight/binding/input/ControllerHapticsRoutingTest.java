@@ -212,7 +212,8 @@ public class ControllerHapticsRoutingTest {
         }
     }
 
-    private static ControllerHandler.RadialWheelHost wheelHost(StartRadialWheelState wheelState, int[] startDownCalls) {
+    private static ControllerHandler.RadialWheelHost wheelHost(StartRadialWheelState wheelState, int[] startDownCalls,
+                                                               Runnable beforeDismiss) {
         return new ControllerHandler.RadialWheelHost() {
             @Override public boolean continuingDismissedStart(Object key, boolean repeat) {
                 return wheelState.continuingDismissedStart(key, repeat);
@@ -232,15 +233,19 @@ public class ControllerHapticsRoutingTest {
             @Override public void onStickInput(float x, float y) { }
             @Override public void onHatInput(float x, float y) { }
             @Override public boolean onButtonWhileOverlayVisible(int keyCode, boolean pressed) { return false; }
-            @Override public void dismiss(boolean keepSwallowingIfHeld) { wheelState.dismiss(keepSwallowingIfHeld); }
+            @Override public void dismiss(boolean keepSwallowingIfHeld) {
+                if (beforeDismiss != null) beforeDismiss.run();
+                wheelState.dismiss(keepSwallowingIfHeld);
+            }
             @Override public void onOwnerGone(Object key) { }
         };
     }
 
-    @Test public void usbStartReleasedWhileDisabledCanBeTappedAgain() { recaptureUsbStart(true); }
-    @Test public void usbStartStillHeldAcrossRecaptureStaysSwallowed() { recaptureUsbStart(false); }
+    @Test public void usbStartReleasedWhileDisabledCanBeTappedAgain() throws Exception { recaptureUsbStart(true, false); }
+    @Test public void usbStartStillHeldAcrossRecaptureStaysSwallowed() throws Exception { recaptureUsbStart(false, false); }
+    @Test public void usbReleaseBeforeDismissDoesNotSwallowTheNextTap() throws Exception { recaptureUsbStart(true, true); }
 
-    private void recaptureUsbStart(boolean releaseWhileDisabled) {
+    private void recaptureUsbStart(boolean releaseWhileDisabled, boolean race) throws Exception {
         try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
             NvConnection connection = new NvConnection(null,
                     new ComputerDetails.AddressTuple("127.0.0.1", 47989), 47984, "test",
@@ -251,12 +256,37 @@ public class ControllerHapticsRoutingTest {
             int id = pad.getControllerId();
             handler.usbDeviceContexts.put(id, ctx);
             StartRadialWheelState state = new StartRadialWheelState();
-            handler.setRadialWheelHost(wheelHost(state, new int[1]));
+            CountDownLatch dismissing = new CountDownLatch(1), resume = new CountDownLatch(1);
+            handler.setRadialWheelHost(wheelHost(state, new int[1], !race ? null : () -> {
+                dismissing.countDown();
+                try {
+                    assertTrue(resume.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException interrupted) {
+                    throw new AssertionError(interrupted);
+                }
+            }));
             try {
                 handler.reportControllerState(id, ControllerPacket.PLAY_FLAG, 0, 0, 0, 0, 0, 0);
                 assertEquals(StartRadialWheelState.Phase.HOLD_PENDING, state.phase());
-                handler.setInputEnabled(false);
-                if (releaseWhileDisabled) handler.reportControllerState(id, 0, 0, 0, 0, 0, 0, 0);
+                if (race) {
+                    AtomicReference<Throwable> error = new AtomicReference<>();
+                    Thread disable = new Thread(() -> handler.setInputEnabled(false));
+                    disable.setUncaughtExceptionHandler((thread, thrown) -> error.set(thrown));
+                    disable.start();
+                    try {
+                        assertTrue(dismissing.await(5, TimeUnit.SECONDS));
+                        assertFalse(handler.inputEnabled);
+                        handler.reportControllerState(id, 0, 0, 0, 0, 0, 0, 0);
+                    } finally {
+                        resume.countDown();
+                        disable.join(5000);
+                    }
+                    assertFalse(disable.isAlive());
+                    assertNull(error.get());
+                } else {
+                    handler.setInputEnabled(false);
+                    if (releaseWhileDisabled) handler.reportControllerState(id, 0, 0, 0, 0, 0, 0, 0);
+                }
                 handler.setInputEnabled(true);
                 handler.reportControllerState(id, ControllerPacket.PLAY_FLAG, 0, 0, 0, 0, 0, 0);
                 assertEquals(0, ctx.inputMap & ControllerPacket.PLAY_FLAG);
@@ -278,7 +308,7 @@ public class ControllerHapticsRoutingTest {
             ControllerHandler handler = new ControllerHandler(activity.get(), connection, null, new PreferenceConfiguration());
             StartRadialWheelState wheelState = new StartRadialWheelState();
             int[] startDownCalls = {0};
-            handler.setRadialWheelHost(wheelHost(wheelState, startDownCalls));
+            handler.setRadialWheelHost(wheelHost(wheelState, startDownCalls, null));
             try {
                 // Controller has its own Guide button so Select+Start forwards directly without Guide emulation.
                 handler.defaultContext.hasMode = true;

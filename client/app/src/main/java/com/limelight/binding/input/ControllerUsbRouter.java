@@ -419,6 +419,9 @@ final class ControllerUsbRouter {
                 boolean prevStart = context.usbStartDown;
                 context.usbStartDown = startPressed;
                 if (startPressed && !prevStart) {
+                    // A neutral report may have preceded dismiss(true) while focus was leaving.
+                    // This edge proves the old hold ended even if dismissal ran second.
+                    wheel.continuingDismissedStart(context, false);
                     // Cancel any in-flight tap holdover from a prior rapid Start release so the
                     // fresh press does not leak PLAY_FLAG while the radial hold timer is armed.
                     if (context.usbStartTapEnd != null) {
