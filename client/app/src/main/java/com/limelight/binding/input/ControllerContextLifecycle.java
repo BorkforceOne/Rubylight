@@ -343,12 +343,13 @@ final class ControllerContextLifecycle {
         return pad.batteryOrder > best.batteryOrder;
     }
 
-    // Include the arriving context even before its map entry is visible (USB and migration).
+    // The slot belongs to a successful arrival until detach or replacement publishes
+    // the next snapshot. Teardown of the old sensors can overlap that handover.
     private ControllerHandler.GenericControllerContext selectBatteryOwner(
             short slot, ControllerHandler.GenericControllerContext best) {
         for (ControllerHandler.InputDeviceContext pad : handler.inputDeviceContexts.valuesSnapshot()) {
-            if (pad.external && !pad.destroyed && pad.assignedControllerNumber && pad.controllerNumber == slot
-                    && preferred(pad, best)) best = pad;
+            if (pad.external && pad.assignedControllerNumber && pad.controllerNumber == slot &&
+                    (!pad.destroyed || pad.batteryReadToken == 0) && preferred(pad, best)) best = pad;
         }
         for (ControllerHandler.UsbDeviceContext pad : handler.usbDeviceContexts.valuesSnapshot()) {
             if (!pad.destroyed && !pad.arrivalPending && pad.assignedControllerNumber && pad.controllerNumber == slot
@@ -371,8 +372,15 @@ final class ControllerContextLifecycle {
 
     // Built-in and touch controls have their own arrival on handback. A physical pad that
     // stayed connected needs a fresh sample without re-announcing its buttons or axes.
-    void releaseBatterySlot(ControllerHandler.GenericControllerContext removed) {
+    void detachController(int id, ControllerHandler.GenericControllerContext removed) {
         synchronized (batteryOwners) {
+            // A finishing read must not see the new device list before the handback.
+            if (removed instanceof ControllerHandler.UsbDeviceContext) {
+                handler.usbDeviceContexts.remove(id, removed);
+            } else {
+                handler.inputDeviceContexts.remove(id, removed);
+            }
+            if (!removed.assignedControllerNumber) return;
             boolean owner = ownsBatterySlot(removed);
             removed.batteryOrder = 0;
             if (!owner) return;
@@ -472,7 +480,8 @@ final class ControllerContextLifecycle {
     }
 
     private boolean canSample(ControllerHandler.InputDeviceContext context, boolean deviceOnly) {
-        return context.batteryOrder != 0 && !context.destroyed && !handler.stopped && context.assignedControllerNumber
+        return context.batteryReadToken != 0 && context.batteryOrder != 0 &&
+                !context.destroyed && !handler.stopped && context.assignedControllerNumber
                 && (context.external || !handler.slots.sharesSlotWithExternalPad(context))
                 && (!deviceOnly || (ownsBatterySlot(context) && context.batterySample == BatterySample.IDLE
                 && !context.hasPadBattery && handler.prefConfig.reportDeviceBattery));
@@ -494,7 +503,7 @@ final class ControllerContextLifecycle {
             if (winner == context) return !failed;
             if (winner instanceof ControllerHandler.InputDeviceContext) {
                 ControllerHandler.InputDeviceContext pad = (ControllerHandler.InputDeviceContext) winner;
-                if (pad.batterySample != BatterySample.IDLE) return false;
+                if (pad.batteryReadToken == 0 || pad.batterySample != BatterySample.IDLE) return false;
                 if (pad.padReading != null) {
                     handler.sendControllerBatteryPacket(pad, pad.padReading);
                 } else if (!pad.hasPadBattery && handler.prefConfig.reportDeviceBattery) {
@@ -844,12 +853,9 @@ final class ControllerContextLifecycle {
             }
             target.ledArgbValue = oldContext.ledArgbValue;
             synchronized (batteryOwners) {
-                target.batteryOrder = oldContext.batteryOrder;
-                target.batteryReadToken = oldContext.batteryReadToken;
-                oldContext.batteryOrder = 0;
-                target.hasPadBattery = oldContext.hasPadBattery;
-                target.padReading = oldContext.padReading;
-                target.batterySample = oldContext.batterySample;
+                // Keep the old source visible but retire its reads before tearing down
+                // the device. Vendor calls below must run outside the battery lock.
+                oldContext.batteryReadToken = 0;
             }
             target.gyroReportRateHz = oldContext.gyroReportRateHz;
             target.accelReportRateHz = oldContext.accelReportRateHz;
@@ -921,6 +927,16 @@ final class ControllerContextLifecycle {
         handler.rumble.reapplyMotors(target);
 
         synchronized (batteryOwners) {
+            target.batteryOrder = oldContext.batteryOrder;
+            target.batteryReadToken = ++batterySequence;
+            oldContext.batteryOrder = 0;
+            target.hasPadBattery = oldContext.hasPadBattery;
+            target.padReading = oldContext.padReading;
+            target.batterySample = oldContext.batterySample;
+            if (!handler.inputDeviceContexts.replace(oldContext.id, oldContext, target)) {
+                target.batteryOrder = 0;
+                return;
+            }
             if (handler.prefConfig.sendControllers && canSample(target, false)) {
                 queueBatterySample(target);
             }
@@ -1191,14 +1207,16 @@ final class ControllerContextLifecycle {
                     return;
                 }
                 arrivalDeferLogged.remove(context);
-                claimBatterySlot(context);
-                // Flush any battery reading captured before registration or while arrival was pending
-                // BEFORE publishing arrivalPending = false so live battery updates cannot overtake it.
                 PendingUsbBattery pendingBattery = pendingUsbBatteries.remove(context.id);
-                if (pendingBattery != null) {
-                    publishUsbBattery(context, pendingBattery.state, pendingBattery.percentage);
+                // Publish the retained packet before admitting live reports. A competing
+                // Android completion sees either the whole arrival or none of it.
+                synchronized (batteryOwners) {
+                    claimBatterySlot(context);
+                    if (pendingBattery != null) {
+                        publishUsbBattery(context, pendingBattery.state, pendingBattery.percentage);
+                    }
+                    publishUsbArrivalState(context, false, 0L);
                 }
-                publishUsbArrivalState(context, false, 0L);
                 completed = true;
                 registerDeferredMotion = context.deviceSensors != null;
                 LimeLog.info("USB controller announcement queued: slot=" + context.controllerNumber +

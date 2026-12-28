@@ -109,7 +109,7 @@ final class ControllerSlotRouter {
                 context.reservedControllerNumber = false;
             }
             // Out of the map first, so a built-in device no longer holds player 1 in the mask.
-            handler.inputDeviceContexts.remove(deviceId);
+            handler.lifecycle.detachController(deviceId, context);
             handler.gamepad.clearTouchDevice(deviceId);
             invalidateActiveMask();
             boolean reannouncePeer = joyConPeer != null && joyConPeer.assignedControllerNumber && !handler.stopped &&
@@ -153,7 +153,6 @@ final class ControllerSlotRouter {
         // Migrate the existing context into this new one by moving any stateful elements
         ControllerHandler.InputDeviceContext newContext = handler.createInputDeviceContextForDevice(device);
         newContext.migrateContext(existingContext);
-        handler.inputDeviceContexts.put(deviceId, newContext);
         invalidateActiveMask();
     }
 
@@ -240,7 +239,6 @@ final class ControllerSlotRouter {
         assignmentsInFlight.incrementAndGet();
         topologyGen.incrementAndGet();
         try {
-            if (context.assignedControllerNumber) handler.lifecycle.releaseBatterySlot(context);
             boolean stillAssigned = context.assignedControllerNumber && slotStillAssigned(context, context.controllerNumber);
             int rumbleRelease = NightjarInputJni.rumbleReleaseSlot(
                     handler.rumbleStateHandle, context.controllerNumber, context.assignedControllerNumber,

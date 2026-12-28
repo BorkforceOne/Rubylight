@@ -127,7 +127,7 @@ public class ControllerSlowSystemCallTest {
 
     private RecordingConnection connection;
     private ControllerHandler handler;
-    private ControllerHandler.InputDeviceContext context;
+    private ControllerHandler.InputDeviceContext context, nextReplacement;
 
     @Before
     public void setUp() {
@@ -140,7 +140,13 @@ public class ControllerSlowSystemCallTest {
 
         connection = new RecordingConnection();
         handler = new ControllerHandler(Robolectric.buildActivity(android.app.Activity.class).create().get(),
-                connection, null, new PreferenceConfiguration());
+                connection, null, new PreferenceConfiguration()) {
+            @Override InputDeviceContext createInputDeviceContextForDevice(InputDevice device) {
+                // Keep production routing and migration, without probing lights in SlowDevice.
+                if (nextReplacement != null && device.getId() == nextReplacement.id) return nextReplacement;
+                return super.createInputDeviceContextForDevice(device);
+            }
+        };
         context = ReflectionHelpers.getField(handler, "defaultContext");
         context.assignedControllerNumber = true;
         handler.lifecycle.claimBatterySlot(context);
@@ -328,7 +334,8 @@ public class ControllerSlowSystemCallTest {
         pad.id = id;
         pad.external = true;
         pad.inputDevice = Shadow.newInstanceOf(InputDevice.class);
-        handler.inputDeviceContexts.put(pad.id, pad);
+        // The router publishes replacement contexts only as migration completes.
+        handler.inputDeviceContexts.putIfAbsent(pad.id, pad);
         return pad;
     }
 
@@ -489,6 +496,161 @@ public class ControllerSlowSystemCallTest {
         assertEquals(3, SlowDevice.reads);
     }
 
+    // Stop at the production boundaries, leaving the handler lock held exactly as
+    // it is during removal and USB arrival. The battery worker uses a different lock.
+    @Implements(value = ControllerSlotRouter.class, isInAndroidSdk = false)
+    public static class RemovingSlot {
+        @RealObject ControllerSlotRouter router;
+        static Runnable afterRemoval;
+        @Implementation protected void releaseControllerNumber(ControllerHandler.GenericControllerContext pad,
+                                                                  boolean reannounce) {
+            if (afterRemoval != null) afterRemoval.run();
+            Shadow.directlyOn(router, ControllerSlotRouter.class, "releaseControllerNumber",
+                    ReflectionHelpers.ClassParameter.from(ControllerHandler.GenericControllerContext.class, pad),
+                    ReflectionHelpers.ClassParameter.from(boolean.class, reannounce));
+        }
+    }
+
+    @Implements(value = ControllerContextLifecycle.class, isInAndroidSdk = false)
+    public static class ArrivingUsb {
+        @RealObject ControllerContextLifecycle lifecycle;
+        static Runnable afterPacket;
+        @Implementation protected void publishUsbArrivalState(ControllerHandler.UsbDeviceContext pad,
+                                                               boolean pending, long retryAt) {
+            if (!pending && afterPacket != null) afterPacket.run();
+            Shadow.directlyOn(lifecycle, ControllerContextLifecycle.class, "publishUsbArrivalState",
+                    ReflectionHelpers.ClassParameter.from(ControllerHandler.UsbDeviceContext.class, pad),
+                    ReflectionHelpers.ClassParameter.from(boolean.class, pending),
+                    ReflectionHelpers.ClassParameter.from(long.class, retryAt));
+        }
+    }
+
+    private void startSharedSlot() throws InterruptedException {
+        handler.prefConfig.multiController = false;
+        handler.connectionStarted = true;
+        SlowDevice.present = true;
+        arrive(pad(40));
+        drainWorker();
+        SlowDevice.charge = .25f;
+    }
+
+    private void blockGripRefresh() throws InterruptedException {
+        ControllerPreparationTestSupport.addInputDevice(handler.activityContext, 43, true,
+                ControllerPreparationTestSupport.JOYPAD);
+        ControllerHandler.InputDeviceContext grip = pad(43);
+        SlowDevice.batteryless = grip.inputDevice;
+        arrive(grip);
+        drainWorker();
+        nextReplacement = pad(43);
+        SlowDevice.batteryless = nextReplacement.inputDevice;
+        SlowDevice.slow = true;
+        handler.onInputDeviceChanged(43);
+        assertSame(nextReplacement, handler.inputDeviceContexts.getInt(43));
+        assertTrue(SlowDevice.entered.await(5, TimeUnit.SECONDS));
+    }
+
+    private void finishGripRead() {
+        assertTrue(Thread.holdsLock(handler));
+        SlowDevice.slow = false;
+        SlowDevice.released.countDown();
+        // An atomic transition holds the worker until the entire update is visible.
+        // Otherwise settle the read here so it sees the intermediate state.
+        Object lock = ReflectionHelpers.getField(handler.lifecycle, "batteryOwners");
+        if (!Thread.holdsLock(lock)) {
+            try {
+                drainWorker();
+            } catch (InterruptedException interrupted) {
+                throw new AssertionError(interrupted);
+            }
+        }
+    }
+
+    private List<Integer> chargeLevels() {
+        List<Integer> levels = new ArrayList<>();
+        for (byte[] event : connection.batteryEvents) levels.add((int) event[2]);
+        return levels;
+    }
+
+    @Config(shadows = RemovingSlot.class, instrumentedPackages = {"com.limelight.nvstream.jni", "com.limelight.binding.input"})
+    @Test public void androidRemovalCannotLoseTheSurvivorsRefresh() throws InterruptedException {
+        checkRemoval(false);
+    }
+
+    @Config(shadows = RemovingSlot.class, instrumentedPackages = {"com.limelight.nvstream.jni", "com.limelight.binding.input"})
+    @Test public void usbRemovalCannotLoseTheSurvivorsRefresh() throws InterruptedException {
+        checkRemoval(true);
+    }
+
+    private void checkRemoval(boolean usb) throws InterruptedException {
+        startSharedSlot();
+        ControllerPreparationTestSupport.Pad wired = new ControllerPreparationTestSupport.Pad(42,
+                MoonBridge.LI_CCAP_BATTERY_STATE);
+        if (usb) {
+            handler.deviceAdded(wired);
+            handler.reportControllerBattery(42, MoonBridge.LI_BATTERY_STATE_DISCHARGING, (byte) 25);
+        } else {
+            arrive(pad(41));
+        }
+        drainWorker();
+        blockGripRefresh();
+        SlowDevice.charge = .75f;
+        int reads = SlowDevice.reads;
+        RemovingSlot.afterRemoval = this::finishGripRead;
+        try {
+            if (usb) handler.deviceRemoved(wired);
+            else handler.onInputDeviceRemoved(41);
+        } finally {
+            RemovingSlot.afterRemoval = null;
+        }
+        assertEquals(0, SlowDevice.released.getCount());
+        drainWorker();
+        assertEquals(java.util.Arrays.asList(50, 25, 75), chargeLevels());
+        assertEquals(reads + 1, SlowDevice.reads);
+    }
+
+    @Test public void migrationKeepsTheOwnerVisibleUntilItsReplacementIsReady() throws InterruptedException {
+        startSharedSlot();
+        ControllerPreparationTestSupport.addInputDevice(handler.activityContext, 41, true,
+                ControllerPreparationTestSupport.JOYPAD, "Bluetooth pad", 0x045e, 0x02fd);
+        ControllerHandler.InputDeviceContext owner = handler.new InputDeviceContext() {
+            @Override void cancelMotors() {
+                super.cancelMotors();
+                if (SlowDevice.slow) finishGripRead();
+            }
+        };
+        owner.id = 41;
+        owner.external = true;
+        owner.inputDevice = InputDevice.getDevice(41);
+        handler.inputDeviceContexts.put(41, owner);
+        arrive(owner);
+        drainWorker();
+        blockGripRefresh();
+        nextReplacement = pad(41);
+        assertSame(owner, handler.inputDeviceContexts.getInt(41));
+        handler.onInputDeviceChanged(41);
+        assertEquals(0, SlowDevice.released.getCount());
+        drainWorker();
+        assertSame(nextReplacement, handler.inputDeviceContexts.getInt(41));
+        assertEquals(java.util.Arrays.asList(50, 25), chargeLevels());
+    }
+
+    @Config(shadows = ArrivingUsb.class, instrumentedPackages = {"com.limelight.nvstream.jni", "com.limelight.binding.input"})
+    @Test public void pendingUsbChargeAndLiveReportsKeepTheSlotAcrossACompetingRead() throws InterruptedException {
+        startSharedSlot();
+        blockGripRefresh();
+        handler.reportControllerBattery(42, MoonBridge.LI_BATTERY_STATE_DISCHARGING, (byte) 25);
+        ArrivingUsb.afterPacket = this::finishGripRead;
+        try {
+            handler.deviceAdded(new ControllerPreparationTestSupport.Pad(42, MoonBridge.LI_CCAP_BATTERY_STATE));
+        } finally {
+            ArrivingUsb.afterPacket = null;
+        }
+        assertEquals(0, SlowDevice.released.getCount());
+        drainWorker();
+        handler.reportControllerBattery(42, MoonBridge.LI_BATTERY_STATE_DISCHARGING, (byte) 24);
+        assertEquals(java.util.Arrays.asList(50, 25, 24), chargeLevels());
+    }
+
     @Test public void withdrawalWaitsForTheSurvivingPadsFreshCharge() throws InterruptedException {
         checkQueuedRefresh(true, 75);
     }
@@ -533,9 +695,7 @@ public class ControllerSlowSystemCallTest {
             SlowDevice.released.countDown();
         }
         drainWorker();
-        List<Integer> levels = new ArrayList<>();
-        for (byte[] event : connection.batteryEvents) levels.add((int) event[2]);
-        assertEquals(java.util.Arrays.asList(50, 25, fresh), levels);
+        assertEquals(java.util.Arrays.asList(50, 25, fresh), chargeLevels());
         assertEquals("three arrivals, one blocked read and one refresh", 5, SlowDevice.reads);
     }
 
@@ -597,10 +757,8 @@ public class ControllerSlowSystemCallTest {
             drainWorker();
             drainWorker();
             int first = change == PendingChange.PHONE ? 73 : 50;
-            List<Integer> levels = new ArrayList<>();
-            for (byte[] event : connection.batteryEvents) levels.add((int) event[2]);
             assertEquals(change.name(), unchanged ?
-                    java.util.Arrays.asList(first, 25) : java.util.Arrays.asList(first, 25, first), levels);
+                    java.util.Arrays.asList(first, 25) : java.util.Arrays.asList(first, 25, first), chargeLevels());
             assertEquals(change.name(), change == PendingChange.PHONE,
                     handler.backgroundThreadHandler.hasCallbacks(grip.deviceBatteryUpdateRunnable));
             handler.onInputDeviceRemoved(40);
