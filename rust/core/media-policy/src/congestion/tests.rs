@@ -477,6 +477,85 @@ fn the_target_does_not_run_ahead_of_a_bitrate_something_else_holds() {
     assert!((28_000_000..=30_000_000).contains(&target), "{target}");
 }
 
+/// At the floor of a fast stream the encoder runs at two packets a frame: half as much again is
+/// three, of which the encoder's share is still two.
+#[test]
+fn a_busy_stream_of_two_packets_a_frame_can_still_grow() {
+    let mut cc = Congestion::new(2_000_000, 100_000_000);
+    cc.set_frame_period(Duration::from_micros(8_333));
+    cc.delay_bps = 2_000_000.;
+    let two_packets = 2 * 1_400 * 8 * 120;
+    let mut now = 0;
+    for _ in 0..600 {
+        report_at(&mut cc, &mut now, 10, Some(1.), two_packets, |_| false);
+    }
+    let encoder = cc.target_bps() as f64 * ENCODER_SHARE;
+    assert!(encoder >= (4 * 1_400 * 8 * 120) as f64, "{encoder}");
+}
+
+/// Link-rate control may drop the encoder far below this target: a queue then still has to bring
+/// the target under what runs.
+#[test]
+fn a_cut_reaches_under_a_bitrate_held_far_below_the_target() {
+    let mut cc = Congestion::new(2_000_000, 100_000_000);
+    cc.delay_bps = 100_000_000.;
+    // 20 Mbps sent into 16 Mbps: the queue grows.
+    let mut link = Link::new(16e6);
+    let mut now = 0;
+    while cc.counters.overuse_cuts == 0 {
+        assert!(now < 5_000_000, "no cut");
+        let packets: Vec<_> = (0..89)
+            .map(|i| {
+                let sent = now + i * 560;
+                PacketResult {
+                    sent_us: sent,
+                    arrival_us: link.carry(sent, PACKET).map(|at| CLIENT_OFFSET + at),
+                    wire_bytes: PACKET,
+                }
+            })
+            .collect();
+        now += 50_000;
+        let feedback = Feedback {
+            packets: &packets,
+            stride: 1,
+            late: 0,
+            skipped: 0,
+        };
+        cc.on_feedback(now, feedback, 200);
+        cc.set_applied(now, 20_000_000);
+        cc.tick(now, Duration::from_millis(10), 0, Some(1.));
+    }
+    let target = cc.target_bps();
+    assert!(target < 20_000_000, "{target}");
+}
+
+/// A control thread that stalls ticks once for a long span: that rate counts for as long as it
+/// ran, not once.
+#[test]
+fn a_late_tick_counts_for_as_long_as_its_rate_ran() {
+    let mut cc = Congestion::new(2_000_000, 100_000_000);
+    cc.source = Some(0.5);
+    for arrival in [0, 400_000] {
+        cc.acked.push_back(Acked {
+            host_us: arrival,
+            last_send: arrival,
+            arrival,
+            received: 750_000,
+            sent: 750_000,
+            least_queue: 0,
+        });
+    }
+    cc.acked_received_sum = 1_500_000;
+    cc.acked_sent_sum = 1_500_000;
+    cc.set_applied(200_000, 40_000_000);
+    for tick in 11..=20 {
+        cc.set_applied(tick * 20_000, 20_000_000);
+    }
+    let sent = cc.sent_bps().expect("a full window") as f64;
+    let share = cc.source_share().expect("busy");
+    assert!((share - (sent / 30e6).min(1.)).abs() < 0.02, "{share}");
+}
+
 /// PyroWave fills the same share at any bitrate, so that share is what a cut has to allow for.
 /// H.26x frames get fuller as the bitrate drops and are read as full.
 #[test]

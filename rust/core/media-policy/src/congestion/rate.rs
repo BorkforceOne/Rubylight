@@ -4,11 +4,11 @@ use std::time::Duration;
 
 use super::{
     ADDITIVE_INCREASE, APP_LIMITED, BaseDelay, Change, ChangeKind, Congestion, DECREASE_FACTOR,
-    Decision, FEC_ABSORBS, FORGET_CAPACITY, LOSS_CUT_GAP_US, LOSS_HELD_US, LOSS_HIGH, LOSS_LOW,
-    MAX_CUT, MIN_ADDITIVE_BPS, MIN_SOURCE_SHARE, MULTIPLICATIVE_INCREASE, NEAR_CAPACITY,
-    OVERUSE_PENDING_US, PACE_FRACTION, PACE_HEADROOM, PACE_PROBE_FACTOR, PACE_PROBE_US,
-    PACE_SAMPLES, PACE_WINDOW_US, RECOVERED_FRACTION, RECOVERIES, RECOVERY_CAP_US, RateState,
-    STALE_US, Trendline,
+    Decision, ENCODER_SHARE, FEC_ABSORBS, FORGET_CAPACITY, GROWTH_SLACK_BYTES, LOSS_CUT_GAP_US,
+    LOSS_HELD_US, LOSS_HIGH, LOSS_LOW, MAX_CUT, MIN_ADDITIVE_BPS, MIN_SOURCE_SHARE,
+    MULTIPLICATIVE_INCREASE, NEAR_CAPACITY, OVERUSE_PENDING_US, PACE_FRACTION, PACE_HEADROOM,
+    PACE_PROBE_FACTOR, PACE_PROBE_US, PACE_SAMPLES, PACE_WINDOW_US, RECOVERED_FRACTION, RECOVERIES,
+    RECOVERY_CAP_US, RateState, STALE_US, Trendline,
 };
 
 impl Congestion {
@@ -117,9 +117,12 @@ impl Congestion {
             RateState::Hold => {}
             RateState::Increase => {
                 let limit = if self.source.is_some() {
-                    self.applied
-                        .back()
-                        .map(|&(_, bps)| APP_LIMITED * bps as f64)
+                    self.applied.back().map(|&(_, bps)| {
+                        let slack = (GROWTH_SLACK_BYTES * 8_000_000)
+                            .checked_div(self.frame_us)
+                            .unwrap_or(0);
+                        (APP_LIMITED * bps as f64).max((bps + slack) as f64)
+                    })
                 } else {
                     acked.map(|a| APP_LIMITED * a as f64 + 10_000.)
                 };
@@ -154,7 +157,12 @@ impl Congestion {
                     let share = self.source_share().unwrap_or(1.);
                     let aimed = DECREASE_FACTOR * acked as f64 / share;
                     if aimed < self.delay_bps {
-                        self.delay_bps = aimed.max(self.delay_bps * (1. - MAX_CUT));
+                        // Something else may hold the encoder far below this target: the most one
+                        // cut takes is counted from what runs, or cuts would change nothing.
+                        let running = self.applied.back().map_or(self.delay_bps, |&(_, bps)| {
+                            self.delay_bps.min(bps as f64 / ENCODER_SHARE)
+                        });
+                        self.delay_bps = aimed.max(running * (1. - MAX_CUT));
                         self.delay_bps = self.delay_bps.max(self.min_bps as f64);
                         self.counters.overuse_cuts += 1;
                         self.last_decrease = Some(now_us);

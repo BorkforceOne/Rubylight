@@ -98,6 +98,12 @@ const NEAR_CAPACITY: f64 = 0.75;
 /// runs at for a busy source, which link-rate control may hold far below this controller's. A
 /// busy source is not held to what it sends: a PyroWave game fills 58 % of its budget at any rate.
 const APP_LIMITED: f64 = 1.5;
+/// Growth may always pass the applied bitrate by this much a frame. At a few packets a frame the
+/// encoder's share of the target, less its headroom, rounds down to the packets it already sends.
+const GROWTH_SLACK_BYTES: u64 = 3 * 1500;
+/// The encoder's wire rate is this share of the target it was set from
+/// ([`WireBudget::encoder_kbps`](crate::adaptive_bitrate::WireBudget::encoder_kbps)).
+const ENCODER_SHARE: f64 = 0.9;
 /// The least share of the stream's frames a source is taken to send: a film at 24 fps on the
 /// fastest stream (480 fps) sends 0.05.
 const MIN_SOURCE_SHARE: f64 = 0.04;
@@ -313,6 +319,7 @@ pub struct Congestion {
     applied: VecDeque<(u64, u64)>,
     /// See [`Congestion::set_constant_fill`].
     constant_fill: bool,
+    frame_us: u64,
     last_loss_cut: Option<u64>,
     /// The last held loss cut: when, and the rate it would have left.
     held_loss: Option<(u64, f64)>,
@@ -366,6 +373,7 @@ impl Congestion {
             source: None,
             applied: VecDeque::new(),
             constant_fill: false,
+            frame_us: 0,
             last_loss_cut: None,
             held_loss: None,
             loss_fence_us: None,
@@ -406,6 +414,7 @@ impl Congestion {
     /// The stream's frame period: above 120 fps the inter-arrival groups shrink to half a frame
     /// ([`group_burst_us`]). A change forgets the open groups.
     pub fn set_frame_period(&mut self, period: std::time::Duration) {
+        self.frame_us = period.as_micros() as u64;
         let burst = group_burst_us(period);
         if burst != self.inter.burst_us() {
             self.inter.set_burst_us(burst);
@@ -699,15 +708,20 @@ impl Congestion {
         let frames = self.source?;
         let measured = || {
             let sent_in = self.acked.front()?.last_send..=self.acked.back()?.last_send;
-            let (ticks, allowed) = self
-                .applied
-                .iter()
-                .filter(|(at, _)| sent_in.contains(at))
-                .fold((0u32, 0f64), |(ticks, sum), (_, bps)| {
-                    (ticks + 1, sum + *bps as f64)
-                });
+            let (start, end) = (*sent_in.start(), *sent_in.end());
+            // Each applied rate held since the tick before it, the last one still holds: weigh
+            // by time, so a late tick counts for as long as its rate ran.
+            let mut from = 0;
+            let (mut covered, mut allowed) = (0u64, 0f64);
+            for (i, &(at, bps)) in self.applied.iter().enumerate() {
+                let to = if i + 1 == self.applied.len() { end } else { at };
+                let held = to.min(end).saturating_sub(from.max(start));
+                covered += held;
+                allowed += bps as f64 * held as f64;
+                from = at;
+            }
             let sent = self.sent_bps()? as f64;
-            (allowed > 0.).then(|| sent * f64::from(ticks) / allowed)
+            (allowed > 0.).then(|| sent * covered as f64 / allowed)
         };
         let least = if self.constant_fill {
             MIN_SOURCE_SHARE
