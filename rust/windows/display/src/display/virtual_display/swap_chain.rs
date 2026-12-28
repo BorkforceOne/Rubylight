@@ -142,7 +142,10 @@ impl VirtualDisplay {
         &self.swap_chain.decision
     }
     /// Removes a display that failed on D3D12; the heartbeat then creates it again.
-    pub(super) fn leave_d3d12(&mut self) {
+    pub(super) fn leave_d3d12<T>(
+        &mut self,
+        before_remove: impl FnOnce() -> Result<T>,
+    ) -> Result<Option<T>> {
         if self.swap_chain.first.waiting()
             && let Ok(status) = self.status()
         {
@@ -158,11 +161,15 @@ impl VirtualDisplay {
             }
         }
         let Some(trouble) = crate::lock_unpoisoned(&LEDGER).leaves(self.id) else {
-            return;
+            return Ok(None);
         };
+        // Removal alone can recall a different physical timing. Keep the
+        // same evidence through renewal, driver reopen and re-creation.
+        let arrival = before_remove()?;
         // What the driver has to say about it comes before the display goes.
         self.drain_log();
         tracing::warn!(output = %self.name, ?trouble, "the virtual display failed with D3D12; creating it again with D3D11");
         DisplayProvider::remove(&self.driver, self.id);
+        Ok(Some(arrival))
     }
 }

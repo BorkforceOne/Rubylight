@@ -317,6 +317,7 @@ pub(super) fn switch_on(
     let supplied_modes = (!compacted_modes.is_empty()).then_some(compacted_modes.as_slice());
     let kept = apply(&compacted_paths, supplied_modes);
     if kept == 0 {
+        Topology::layout_written();
         return Ok(true);
     }
     // Some drivers refuse supplied modes beside an unspecified one. Letting
@@ -333,6 +334,7 @@ pub(super) fn switch_on(
             std::io::Error::from_raw_os_error(kept)
         )
     })?;
+    Topology::layout_written();
     Ok(false)
 }
 
@@ -431,6 +433,7 @@ impl Topology {
         check(unsafe { SetDisplayConfig(Some(&loose), None, flags) }).with_context(|| {
             format!("Windows refused the cloned layout (saved modes: {exact:#})")
         })?;
+        Self::layout_written();
         super::super::end_trace::committed("clone groups, Windows' modes", false);
         Ok(())
     }

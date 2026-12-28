@@ -72,20 +72,12 @@ struct LayoutModes(Vec<(String, (u32, u32, u32))>);
 /// Windows can recall another timing at driver arrival, before Lease::acquire
 /// (or without it on rollback). Do not hold the layout lock over driver calls.
 pub fn virtual_arrival(original: Option<&Snapshot>) -> Result<impl Drop + use<>> {
-    struct Arrival(u64, LayoutModes);
-    impl Drop for Arrival {
-        fn drop(&mut self) {
-            // Verification logs each refusal and must not hide a creation error.
-            if Topology::layout_writes() != self.0 {
-                let _ = self.1.verify(None);
-            }
-        }
-    }
     let mut state = crate::lock_unpoisoned(state());
-    Ok(Arrival(
-        Topology::layout_writes(),
-        LayoutModes::capture_from(&mut state, None, original)?,
-    ))
+    let modes = LayoutModes::capture_from(&mut state, None, original)?;
+    Ok(Topology::verify_on_drop(move || {
+        // Verification logs each refusal and must not hide a creation error.
+        let _ = modes.verify(None);
+    }))
 }
 
 impl LayoutModes {

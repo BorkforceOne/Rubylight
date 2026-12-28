@@ -328,6 +328,7 @@ impl Protection {
                 )
             })?;
         }
+        Topology::layout_written();
         let after = Topology::query()?;
         let after_names = identities(&after.paths);
         anyhow::ensure!(

@@ -280,6 +280,15 @@ pub(super) fn apply_render_adapter(control: &Control, options: &VirtualOptions) 
         }
     }
 }
+/// Only an accepted removal changes the desktop. An expired lease was
+/// already absent when the heartbeat captured its baseline.
+pub(super) fn remove_lease(remove: impl FnMut() -> Result<()>) -> Result<()> {
+    if lease_exists(retry_busy(remove, Duration::from_secs(1)))? {
+        Topology::layout_written();
+    }
+    Ok(())
+}
+
 /// A monitor belongs to this process and departs when it stops sending heartbeats; the
 /// display id is the driver's session id.
 impl DisplayProvider for Control {
@@ -294,10 +303,7 @@ impl DisplayProvider for Control {
         }
     }
     fn remove(&self, id: u64) {
-        if let Err(e) = lease_exists(retry_busy(
-            || Control::remove(self, id),
-            Duration::from_secs(1),
-        )) {
+        if let Err(e) = remove_lease(|| Control::remove(self, id)) {
             tracing::warn!(error=%e,"virtual display removal failed; the driver departs it when this host stops");
         }
         // Do not unregister by bare session id here: a concurrent reconnect for the same

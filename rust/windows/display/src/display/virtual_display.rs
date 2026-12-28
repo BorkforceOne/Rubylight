@@ -635,10 +635,13 @@ impl VirtualDisplay {
         self.maintain(true)
     }
     fn maintain(&mut self, recover: bool) -> Result<()> {
-        if recover {
+        let capture = || crate::display_arrangement::virtual_arrival(None);
+        let fallback = if recover {
             self.last_feed = Instant::now();
-            self.leave_d3d12();
-        }
+            self.leave_d3d12(capture)?
+        } else {
+            None
+        };
         let renewed = lease_exists(self.renew());
         if renewed.is_err() {
             // Reopen a stale transport for the next heartbeat, without
@@ -694,10 +697,9 @@ impl VirtualDisplay {
                     let shown = all.iter().filter(|m| !m.display_name.is_empty());
                     shown.map(|m| &m.device_id).collect()
                 });
-                let _arrival = crate::display_arrangement::virtual_arrival(None)?;
+                let _arrival = fallback.map_or_else(capture, Ok)?;
                 activate_target(&self.routes()?, Recall::Keep)?
                     .context("owned virtual display has no connected route yet")?;
-                Topology::layout_written();
                 // Publish the change before the name lookup, which can lag
                 // the switch. Once the display is on, later heartbeats find
                 // it present, so a failed lookup must not leave the guard
@@ -738,7 +740,7 @@ impl VirtualDisplay {
         .min(1_000_000);
         let recreated = (self.mode.0, self.mode.1, listed);
         // One this heartbeat removed ([`Self::leave_d3d12`]) can still be departing.
-        let _arrival = crate::display_arrangement::virtual_arrival(None)?;
+        let _arrival = fallback.map_or_else(capture, Ok)?;
         let response = retry_busy(
             || {
                 self.driver.add_bytes(
