@@ -196,7 +196,7 @@ fn transient_ring_is_sized_slots_plus_two() {
 
 #[test]
 fn transient_ring_has_an_output_for_every_picture_the_pacer_holds() {
-    // An H.264 or HEVC session with one reference starts with four outputs. Pacing by the PC's
+    // An H.264 or HEVC session with one reference can hold four outputs. Pacing by the PC's
     // frame times holds 50 ms of pictures after a network hiccup, and the queue takes eight more
     // (`pipeline::pool_waiting` at 60, 120, 240 and 360 FPS).
     for waiting in [13, 16, 22, 28] {
@@ -214,8 +214,24 @@ fn transient_ring_has_an_output_for_every_picture_the_pacer_holds() {
     assert_eq!(
         transient_output_limit(17, 3),
         transient_output_count(17),
-        "never below what the session opens with"
+        "never below the reference pool plus two"
     );
+}
+
+#[test]
+fn required_output_failure_propagates_but_extra_pacer_growth_can_stop() {
+    let mut limit = 17;
+    let failed = || D3d12DecodeError::Windows("texture allocation".into());
+    // Four DPB slots entitle this session to six outputs, even if it starts with three.
+    for count in 3..6 {
+        assert!(matches!(
+            output_growth_failed(&mut limit, count, 4, failed()),
+            Err(D3d12DecodeError::Windows(reason)) if reason == "texture allocation"
+        ));
+        assert_eq!(limit, 17);
+    }
+    output_growth_failed(&mut limit, 6, 4, failed()).unwrap();
+    assert_eq!(limit, 6);
 }
 
 #[test]
@@ -929,7 +945,7 @@ fn presenter_reuse_waits_only_a_signalled_copy() {
     assert_eq!(signal.wait_target().unwrap(), Some(1));
     signal.record(0); // queue dropped the next lease without any read
     assert_eq!(signal.wait_target().unwrap(), None);
-    signal.record(7); // other transients use the intervening values
+    signal.record(7); // a later read of this transient
     assert_eq!(signal.wait_target().unwrap(), Some(7));
     // Signal failed after a read. No reuse attempt may submit a GPU wait
     // for a promise the presenter never made.
