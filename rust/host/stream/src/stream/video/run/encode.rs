@@ -293,6 +293,10 @@ pub(super) fn encode_frame(
     // snapshot. A concurrent toggle stays pending for the next picture.
     let cursor_gen = s.client_cursor.toggle_gen();
     let client_cursor = s.client_cursor.active();
+    // Read once: the check below and the encoder must not see two values of a change in between.
+    let sdr_white_nits = (stream.hdr
+        || image.pixel != butterpollo_win_graphics::capture::Pixel::Bgra8)
+        .then(|| image.gpu.sdr_white_nits());
     #[cfg(windows)]
     if !direct::accepts(
         s,
@@ -302,6 +306,7 @@ pub(super) fn encode_frame(
         active,
         menu,
         focus,
+        sdr_white_nits,
     ) {
         latest.require_rgb();
         return Ok(EncodeStep::Continue);
@@ -516,13 +521,12 @@ pub(super) fn encode_frame(
     if !fast_repeat {
         // RTX HDR uses its own SDR white and scale; otherwise follow Windows' SDR brightness for HDR
         // and an HDR desktop (FP16, or PQ that an SDR stream tone-maps). Keep whole-frame
-        // `sdrWhiteScale` steady on `image.gpu.sdr_white_nits()` rather than overriding it from a
+        // `sdrWhiteScale` steady on the output's `sdr_white_nits` rather than overriding it from a
         // transient pointer snapshot, since `sdrWhiteScale` also scales SDR-of-FP16 desktops and
         // the Couch Menu overlay and would flash when the cursor hides or shows.
-        let wanted_luminance = enhancer.luminance().or_else(|| {
-            (stream.hdr || image.pixel != butterpollo_win_graphics::capture::Pixel::Bgra8)
-                .then(|| (image.gpu.sdr_white_nits(), 1.0))
-        });
+        let wanted_luminance = enhancer
+            .luminance()
+            .or_else(|| sdr_white_nits.map(|white| (white, 1.0)));
         if let Some((white, scale)) = wanted_luminance
             && (rebuilt || *applied_luminance != Some((white, scale)))
         {

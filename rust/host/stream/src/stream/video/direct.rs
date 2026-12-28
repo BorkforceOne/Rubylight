@@ -4,7 +4,9 @@ use super::*;
 use butterpollo_media_policy::{display_swap_chain::direct_rate, rtsp::Negotiated};
 
 /// Rechecked before consuming any keyframe, repair, cursor or overlay work.
-/// The encoder checks the same immutable contract again at submission.
+/// The encoder checks the same immutable contract again at submission. `sdr_white_nits` is what
+/// it will be given for this picture: Windows can change it in between.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn accepts(
     s: &Session,
     stream: &Negotiated,
@@ -13,6 +15,7 @@ pub(super) fn accepts(
     encoder: &Encoder,
     menu: &crate::couch_menu::VideoOverlay,
     focus: &crate::stream_focus::Focus,
+    sdr_white_nits: Option<f32>,
 ) -> bool {
     let Some(tag) = image.direct_rgb() else {
         return true;
@@ -21,7 +24,8 @@ pub(super) fn accepts(
         || menu.has_overlay()
         || focus.on()
         || !at_stream_rate(image, stream)
-        || (stream.hdr && (image.gpu.sdr_white_nits() / 80.0).to_bits() != tag.values()[9])
+        || (stream.hdr
+            && sdr_white_nits.map(|nits| (nits / 80.0).to_bits()) != Some(tag.values()[9]))
     {
         return false;
     }
