@@ -66,6 +66,37 @@ go build -mod=readonly -trimpath -tags ts_omit_logtail,ts_omit_webclient,ts_omit
 python3 notices.py "$OUT/arm64-v8a/librltsnet.so" > "$OUT/tsnet-arm64-notices.txt"
 ```
 
+## Paired tunnel and reconnect on Linux
+
+This check runs the real shared library in separate Rust host and client
+processes. It uses two disposable tsnet identities, a test device secret and
+local HTTPS control, DERP and STUN servers. The network namespace has only
+loopback. Its extra documentation address lets tsnet detect an active IPv4
+interface. No public rendezvous or account is needed.
+
+Build `$OUT/librltsnet.so` as above. From the Rubylight repository root run
+
+```sh
+RUBYLIGHT_NETWORK_SDKS=1 python3 tools/dev.py cargo --client -- test -p rubylight-traverse --test tsnet --no-run
+```
+
+Copy the executable shown for `tests/tsnet.rs` to `$OUT/paired`. Then run
+
+```sh
+cd client/protocol/traverse/tsnet
+go test -c -tags ts_omit_logtail,ts_omit_webclient,ts_omit_debugeventbus,ts_omit_portmapper -o "$OUT/control.test" .
+export TSNET_TRAVERSE_TEST="$OUT/paired" TMPDIR="$OUT"
+unshare -Urn sh -ec 'ip link set lo up
+ip addr add 192.0.2.1/32 dev lo
+exec "$1" -test.v -test.run "^TestPairedInternetPlay$" -test.timeout=180s' sh "$OUT/control.test"
+```
+
+In each round the host sends 120 synthetic frames in four UDP packets each.
+The client verifies their contents and returns one input update per frame
+through the control channel. The second round restarts the client with its
+saved identity. Both ends check the Tailscale route. This exercises the
+paired transport without a display, encoder or decoder.
+
 ## Redistribution
 
 Use [network_sources.py](../network_sources.py) to package the Go shim and
