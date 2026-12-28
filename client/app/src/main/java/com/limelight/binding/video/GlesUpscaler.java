@@ -1121,16 +1121,19 @@ final class GlesUpscaler implements AutoCloseable, SurfaceTexture.OnFrameAvailab
         } else if (useLut) {
             GLES30.glUseProgram(lutFinalProgram);
             GLES30.glUniformMatrix4fv(lutTransformUniform, 1, false, transform, 0);
-            if (frameWarp) applyWarpToLutProgram(ptsUs);
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer);
         } else {
             GLES30.glUseProgram(upscaleProgram);
             GLES30.glUniformMatrix4fv(transformUniform, 1, false, transform, 0);
-            if (frameWarp) applyWarp(ptsUs);
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer);
         }
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT);
         GLES30.glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        // Sample input after preparing the output surface, immediately before the picture draw.
+        if (frameWarp && mode != UpscalingPolicy.Mode.FSR1) {
+            if (useLut) applyWarpToLutProgram(ptsUs);
+            else applyWarp(ptsUs);
+        }
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3);
         lensChanged = false;
         if (lens.open()) drawLens(useLut);
