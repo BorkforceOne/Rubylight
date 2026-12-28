@@ -22,6 +22,10 @@ on:
     - cron: '47 2 * * 1'
   workflow_dispatch:
     inputs:
+      private_networks:
+        description: Include private network SDKs for validation (wip/ branches only; no publishing)
+        type: boolean
+        default: false
       publish:
         description: Release the version in Cargo.toml (main only); tags it like a pushed tag would
         type: boolean
@@ -30,6 +34,9 @@ on:
         description: Only rewrite the published release's text from rust/RELEASE_NOTES.md on main; no build
         type: boolean
         default: false
+env:
+  RUBYLIGHT_NETWORK_SDKS: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/wip/') && inputs.private_networks && !inputs.publish && !inputs.notes && '1' || '0' }}
+
 concurrency:
   # A release run is never cancelled by a later push to main.
   group: butterpollo-rust-${{ github.ref }}-${{ inputs.publish && 'publish' || inputs.notes && 'notes' || github.event_name == 'schedule' && 'weekly' || 'ci' }}
@@ -573,6 +580,18 @@ jobs:
         with: &linux-codecs
           path: ${{ runner.temp }}/package-cache/codecs
           key: linux-codecs-${{ hashFiles('rust/tools/build_codecs_linux.sh', 'client/protocol/desktop-media/ffmpeg-deps-linux.sh') }}
+      - name: Install Go for the private network SDKs
+        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Check native network SDK tools
+        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+        run: |
+          gcc --version
+          g++ --version
+          cmake --version
       - name: Build the packages
         env:
           RUBYLIGHT_TARGET_POOL: ${{ runner.temp }}/pool
@@ -585,7 +604,7 @@ jobs:
               docker pull -q "$1" && break
               sleep 20
             done
-            docker run --rm -v "$PWD:/check:ro" "$1" bash /check/packaging/linux/check-package.sh /check/dist > "$2.log" 2>&1
+            docker run --rm -e RUBYLIGHT_NETWORK_SDKS -v "$PWD:/check:ro" "$1" bash /check/packaging/linux/check-package.sh /check/dist > "$2.log" 2>&1
           }
           images=(ubuntu:24.04 debian:13 fedora:latest opensuse/tumbleweed:latest archlinux:latest)
           jobs=()
@@ -703,6 +722,25 @@ jobs:
           $raw | python -c "import json, sys; pages = json.load(sys.stdin.buffer); json.dump([r for p in pages for r in p if not r.get('prerelease') or any(a.get('name', '').endswith('-windows-x64.zip') for a in r.get('assets', []))], open(sys.argv[1], 'w', encoding='utf-8'))" "$env:RUNNER_TEMP\releases.json"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "BUTTERPOLLO_RELEASES_JSON=$env:RUNNER_TEMP\releases.json" >> $env:GITHUB_ENV
+      - name: Install Go for the private network SDKs
+        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Select MinGW for cgo and native Visual Studio CMake for libzt
+        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+        shell: pwsh
+        env:
+          MSYS_ROOT: ${{ steps.msys.outputs.msys2-location }}
+          NETWORK_CC: ucrt64\bin\gcc.exe
+        run: |
+          $bin = Join-Path $env:MSYS_ROOT $env:NETWORK_CC
+          if (!(Test-Path -LiteralPath $bin -PathType Leaf)) { throw "Missing cgo compiler: $bin" }
+          $cmake = Join-Path $env:ProgramFiles 'CMake\bin\cmake.exe'
+          if (!(Test-Path -LiteralPath $cmake -PathType Leaf)) { throw "Missing native CMake: $cmake" }
+          "NETWORK_CMAKE=$cmake" >> $env:GITHUB_ENV
+          "NETWORK_CC=$bin" >> $env:GITHUB_ENV
       - name: Build and package Rust
         # Any build of main, by a push or by hand, can be signed and promoted by tag. Only disposable
         # packages can use parallel codegen. Set it after restoring main's dependency cache.
@@ -718,6 +756,9 @@ jobs:
         with:
           path: *iddcx-path
           key: ${{ steps.iddcx-cache.outputs.cache-primary-key }}
+      - name: Verify the private network libraries and notices in the host zip
+        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+        run: python client/protocol/traverse/verify_networks.py host "$env:RUNNER_TEMP\butterpollo-rust-target\butterpollo-rust-release.zip"
       # SignPath signs a file only when its version information names
       # Rubylight and the release; every build checks that it would.
       - name: Check release binary metadata
