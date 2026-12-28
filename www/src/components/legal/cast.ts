@@ -38,6 +38,8 @@ export const cast: readonly Group[] = [
       { role: { en: 'Steam Controller input and reconnects', de: 'Eingaben und Wiederverbindung beim Steam Controller' }, by: [['Jonathan LoBue', github('jlobue10')]] },
       { role: { en: 'Browsing games on TV', de: 'Spiele auf dem Fernseher durchsuchen' }, by: [['freender', github('freender')]] },
       { role: { en: 'Physical display modes', de: 'Anzeigemodi physischer Monitore' }, by: [['Randy Kim', github('rhkim1292')]] },
+      { role: { en: 'Right Joy-Con button mapping', de: 'Tastenbelegung des rechten Joy-Con' }, by: [['eve-ai-dev', github('Heeervas')]] },
+      { role: { en: 'Android game shortcuts', de: 'Spielverknüpfungen für Android' }, by: [['Arshad', github('nisegami')]] },
       { role: { en: 'Right-click with the Magic Remote', de: 'Rechtsklick mit der Magic Remote' }, by: [['Schllek', github('Schllek')]] },
       { role: { en: 'Controller layouts for each PC and game', de: 'Controller-Belegung für einzelne PCs und Spiele' }, by: [['NickMagic25', github('NickMagic25')]] },
       { role: { en: 'Nightjar on Apple TV', de: 'Nightjar auf dem Apple TV' }, by: [['Wan Arif', github('zerofltexx')]] },
