@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * Writes one game entry file per host app into a frontend's ROMs folder and, when given the
@@ -106,8 +107,11 @@ public final class FrontendExporter {
     public static final class Selection {
         public final List<NvApp> apps;
         public final int error;
+        // Verify old shortcuts against the games we actually filtered, even if the PC cache changes.
+        private final List<NvApp> visible;
 
-        private Selection(List<NvApp> apps, int error) {
+        private Selection(List<NvApp> visible, List<NvApp> apps, int error) {
+            this.visible = visible;
             this.apps = apps;
             this.error = error;
         }
@@ -120,15 +124,13 @@ public final class FrontendExporter {
 
     /** Also used to preview this PC's selection before enabling the filter. */
     public Selection selection(boolean favourites) {
-        List<NvApp> apps = loadVisible();
-        if (apps == null || (!favourites && apps.isEmpty())) {
-            return new Selection(null, R.string.frontend_export_no_apps);
+        List<NvApp> visible = loadVisible();
+        if (visible == null || (!favourites && visible.isEmpty())) {
+            return new Selection(null, null, R.string.frontend_export_no_apps);
         }
-        if (favourites) {
-            apps = ConsoleRepository.starred(context, computer.uuid, apps);
-            if (apps == null) return new Selection(null, R.string.frontend_favourites_unreadable);
-        }
-        return new Selection(apps, 0);
+        List<NvApp> apps = favourites ? ConsoleRepository.starred(context, computer.uuid, visible) : visible;
+        if (apps == null) return new Selection(null, null, R.string.frontend_favourites_unreadable);
+        return new Selection(visible, apps, 0);
     }
 
     /** Fetches covers the app grid never loaded from the PC while exporting. */
@@ -168,7 +170,7 @@ public final class FrontendExporter {
 
     public int export(List<NvApp> apps, Uri romsTree, Uri esdeTree, Map<String, String> ownCovers)
             throws IOException {
-        return export(apps, romsTree, esdeTree, ownCovers, null);
+        return export(new Selection(apps, apps, 0), romsTree, esdeTree, ownCovers, null);
     }
 
     /**
@@ -178,34 +180,34 @@ public final class FrontendExporter {
      * written is replaced when the art changes or removed, and the record is updated in place.
      * Covers the user placed or changed are never touched.
      */
-    public int export(List<NvApp> apps, Uri romsTree, Uri esdeTree, Map<String, String> ownCovers,
+    public int export(Selection selection, Uri romsTree, Uri esdeTree, Map<String, String> ownCovers,
                       FrontendExportStore store) throws IOException {
         if (!computer.allowsGameShortcuts()) throw new IOException("PC does not allow game shortcuts");
+        List<NvApp> apps = selection.apps;
+        String previous = store == null ? null : store.legacyFingerprint(romsTree, esdeTree);
         Uri romsRoot = treeRoot(romsTree);
         Uri systemDir = directory(romsTree, romsRoot, FrontendEntry.ES_SYSTEM_NAME);
-        Map<String, Uri> existing = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        existing.putAll(listChildren(romsTree, systemDir));
-        Map<String, Map<String, String>> entries = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        // A provider can list both Game.art and game.ART. Check each before choosing new names.
+        Map<String, Uri> existing = listChildren(romsTree, systemDir);
+        Map<String, Map<String, String>> entries = new TreeMap<>();
         Set<String> exported = new HashSet<>();
-        Set<String> legacy = null;
+        Map<String, List<String>> legacy = new HashMap<>();
         for (Map.Entry<String, Uri> child : existing.entrySet()) {
             String name = child.getKey();
-            if (name.length() >= FrontendEntry.EXTENSION.length() && name.regionMatches(true,
-                    name.length() - FrontendEntry.EXTENSION.length(), FrontendEntry.EXTENSION, 0,
-                    FrontendEntry.EXTENSION.length())) {
+            if (isEntryName(name)) {
                 String raw = readEntry(child.getValue());
                 Map<String, String> values = parseEntry(raw);
                 if (values != null) {
                     entries.put(name, values);
-                    if ("1".equals(values.get(FrontendEntry.KEY_EXPORTED))) {
-                        if (legacy == null) legacy = legacyEntries(store, romsTree, esdeTree);
-                        if (legacy.contains(raw)) exported.add(name);
+                    if (previous != null && "1".equals(values.get(FrontendEntry.KEY_EXPORTED))) {
+                        legacy.computeIfAbsent(raw, ignored -> new ArrayList<>(1)).add(name);
                     } else if (FrontendEntry.writtenByExport(raw, values)) {
                         exported.add(name);
                     }
                 }
             }
         }
+        exported.addAll(legacyEntries(previous, selection.visible, legacy));
 
         Uri coversDir = null;
         Map<String, Uri> existingCovers = new HashMap<>();
@@ -229,9 +231,11 @@ public final class FrontendExporter {
             }
         }
 
+        Set<String> occupied = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        occupied.addAll(existing.keySet());
         int written = 0;
         for (NvApp app : apps) {
-            String fileName = entryFileName(app, existing, entries);
+            String fileName = entryFileName(app, occupied, entries);
             String base = baseName(fileName);
             String contents = FrontendEntry.serializeExport(computer.uuid, computer.name,
                     app.getAppUuid(), app.getAppName(), app.getAppId());
@@ -240,6 +244,7 @@ public final class FrontendExporter {
             if (entry == null) {
                 entry = createText(systemDir, ENTRY_MIME, fileName, contents);
                 existing.put(fileName, entry);
+                occupied.add(fileName);
                 entries.put(fileName, values);
                 exported.add(fileName);
                 written++;
@@ -283,20 +288,21 @@ public final class FrontendExporter {
 
     /** 8.1.6 saved a fingerprint of all visible games. Verify that catalogue first, then
      * reconstruct its entries from the PC, never from fields read back from the files. */
-    private Set<String> legacyEntries(FrontendExportStore store, Uri roms, Uri esde) {
-        String previous = store == null ? null : store.legacyFingerprint(roms, esde);
-        if (previous == null) return Collections.emptySet();
-        List<NvApp> visible = loadVisible();
-        if (visible == null || !previous.equals(FrontendSync.fingerprint(computer.name, visible, this::artKey))) {
+    private Set<String> legacyEntries(String previous, List<NvApp> visible, Map<String, List<String>> filesByText) {
+        if (previous == null || filesByText.isEmpty()
+                || !previous.equals(FrontendSync.fingerprint(computer.name, visible, this::artKey))) {
             return Collections.emptySet();
         }
-        Set<String> originals = new HashSet<>();
+        Set<String> verified = new HashSet<>();
         for (NvApp app : visible) {
             if (app.getAppId() <= 0) continue;
-            originals.add(FrontendEntry.serialize(computer.uuid, computer.name, app.getAppUuid(),
-                    app.getAppName(), app.getAppId()) + "[" + FrontendEntry.KEY_EXPORTED + "] 1\n");
+            String original = FrontendEntry.serialize(computer.uuid, computer.name, app.getAppUuid(),
+                    app.getAppName(), app.getAppId()) + "[" + FrontendEntry.KEY_EXPORTED + "] 1\n";
+            List<String> names = filesByText.get(original);
+            // A redirected shortcut can be identical to another game's original. Protect both.
+            if (names != null && names.size() == 1) verified.add(names.get(0));
         }
-        return originals;
+        return verified;
     }
 
     private String coverStamp(Uri cover) {
@@ -349,6 +355,11 @@ public final class FrontendExporter {
         return stale;
     }
 
+    private static boolean isEntryName(String name) {
+        String extension = FrontendEntry.EXTENSION;
+        return name.regionMatches(true, name.length() - extension.length(), extension, 0, extension.length());
+    }
+
     private static String baseName(String entryFileName) {
         return entryFileName.substring(0, entryFileName.length() - FrontendEntry.EXTENSION.length());
     }
@@ -367,7 +378,7 @@ public final class FrontendExporter {
     /**
      * Preserve an existing game's file even when names collide after sanitizing or truncating.
      */
-    private String entryFileName(NvApp app, Map<String, Uri> existing,
+    private String entryFileName(NvApp app, Set<String> occupied,
                                 Map<String, Map<String, String>> entries) {
         for (Map.Entry<String, Map<String, String>> entry : entries.entrySet()) {
             if (FrontendEntry.matchesApp(entry.getValue(), computer.uuid, app.getAppUuid(), app.getAppId())) {
@@ -377,7 +388,7 @@ public final class FrontendExporter {
         String base = FrontendEntry.fileBaseName(app.getAppName());
         String hostBase = FrontendEntry.fileBaseName(app.getAppName() + " (" + computer.name + ")");
         for (int suffix = 1; ; suffix++) {
-            if (!existing.containsKey(base + FrontendEntry.EXTENSION)) {
+            if (!occupied.contains(base + FrontendEntry.EXTENSION)) {
                 return base + FrontendEntry.EXTENSION;
             }
             base = suffix == 1 ? hostBase : hostBase + " (" + suffix + ")";
@@ -545,7 +556,11 @@ public final class FrontendExporter {
                 throw new IOException("Unable to list folder");
             }
             while (cursor.moveToNext()) {
-                children.put(cursor.getString(1), DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0)));
+                String name = cursor.getString(1);
+                Uri document = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0));
+                if (children.put(name, document) != null && isEntryName(name)) {
+                    throw new IOException("Multiple launcher entries have the same file name");
+                }
             }
         }
         return children;

@@ -87,15 +87,16 @@ public final class FrontendSync {
      */
     static List<FrontendLauncher> sync(Context context, ComputerDetails computer, FrontendExporter exporter) {
         List<FrontendLauncher> failed = new ArrayList<>();
-        List<NvApp> apps = null;
+        FrontendExporter.Selection selection = null;
         String fingerprint = null;
         for (FrontendLauncher launcher : FrontendExportStore.exported(context, computer.uuid)) {
             FrontendExportStore store = new FrontendExportStore(context, computer.uuid, launcher);
-            if (apps == null) {
-                apps = exporter.selection().apps;
-                if (apps == null) return failed;
-                fingerprint = fingerprint(computer.name, apps, exporter::artKey);
+            if (selection == null) {
+                selection = exporter.selection();
+                if (selection.apps == null) return failed;
+                fingerprint = fingerprint(computer.name, selection.apps, exporter::artKey);
             }
+            List<NvApp> apps = selection.apps;
             Uri roms = null;
             Uri esde = null;
             // The folders, the cover record and the result are read and saved with the folder
@@ -109,7 +110,7 @@ public final class FrontendSync {
                         throw new IOException("No lasting access to the folder");
                     }
                     Map<String, String> covers = store.covers(esde);
-                    exporter.export(apps, roms, esde, covers, store);
+                    exporter.export(selection, roms, esde, covers, store);
                     String recordedFingerprint = esde == null || exporter.hasAllCachedCovers(apps) ? fingerprint : null;
                     store.saveIfUnchanged(roms, esde, recordedFingerprint, covers);
                     LimeLog.info("Frontend sync wrote " + apps.size() + " games for " + launcher.label);

@@ -211,8 +211,8 @@ public class FrontendExporterTest {
     }
 
     @Test
-    public void unreadableOrMalformedEntriesAreNeverOverwritten() throws Exception {
-        File existing = file("roms/butterpollo/Game.art");
+    public void malformedEntriesStillReserveTheirNamesIgnoringCase() throws Exception {
+        File existing = file("roms/butterpollo/Game.ART");
         Files.writeString(existing.toPath(), "Not a game entry");
         exporter.export(Collections.singletonList(app), romsTree, null);
         assertEquals("Not a game entry", Files.readString(existing.toPath()));
@@ -392,8 +392,10 @@ public class FrontendExporterTest {
 
     public static class TestDocuments extends DocumentsProvider {
         public File root;
+        final java.util.Map<String, String> displayNames = new java.util.HashMap<>();
         String failWriteSuffix;
         String failReadOnce;
+        Runnable beforeReadOnce;
         boolean noTimestamp;
 
         @Override public boolean onCreate() { return true; }
@@ -419,8 +421,9 @@ public class FrontendExporterTest {
             MatrixCursor.RowBuilder row = cursor.newRow();
             for (String column : cursor.getColumnNames()) {
                 if (Document.COLUMN_DOCUMENT_ID.equals(column)) row.add(documentId);
-                else if (Document.COLUMN_DISPLAY_NAME.equals(column)) row.add(document.getName());
-                else if (Document.COLUMN_MIME_TYPE.equals(column)) row.add(document.isDirectory()
+                else if (Document.COLUMN_DISPLAY_NAME.equals(column)) {
+                    row.add(displayNames.getOrDefault(document.getName(), document.getName()));
+                } else if (Document.COLUMN_MIME_TYPE.equals(column)) row.add(document.isDirectory()
                         ? Document.MIME_TYPE_DIR : "application/octet-stream");
                 else if (Document.COLUMN_SIZE.equals(column)) row.add(document.length());
                 else if (Document.COLUMN_LAST_MODIFIED.equals(column)) row.add(noTimestamp ? null : document.lastModified());
@@ -467,6 +470,10 @@ public class FrontendExporterTest {
         @Override
         public ParcelFileDescriptor openDocument(String documentId, String mode, CancellationSignal signal)
                 throws FileNotFoundException {
+            if (beforeReadOnce != null && mode.equals("r")) {
+                beforeReadOnce.run();
+                beforeReadOnce = null;
+            }
             if (failReadOnce != null && mode.equals("r") && documentId.endsWith("/" + failReadOnce)) {
                 failReadOnce = null;
                 throw new FileNotFoundException("Simulated provider read failure");

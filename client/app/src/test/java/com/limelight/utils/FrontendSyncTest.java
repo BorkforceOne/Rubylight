@@ -116,10 +116,10 @@ public class FrontendSyncTest {
     /** The export by hand that turns syncing on. */
     private void exported() throws Exception {
         FrontendExporter exporter = new FrontendExporter(context, computer);
-        java.util.List<NvApp> apps = exporter.selection().apps;
+        FrontendExporter.Selection selection = exporter.selection();
         java.util.Map<String, String> covers = store.covers(esdeTree);
-        exporter.export(apps, romsTree, esdeTree, covers, store);
-        store.save(romsTree, esdeTree, FrontendSync.fingerprint(computer.name, apps, exporter::artKey), covers);
+        exporter.export(selection, romsTree, esdeTree, covers, store);
+        store.save(romsTree, esdeTree, FrontendSync.fingerprint(computer.name, selection.apps, exporter::artKey), covers);
     }
 
     private String[] entries() {
@@ -170,6 +170,81 @@ public class FrontendSyncTest {
                 .putString("host:ES_DE:esde", esdeTree.toString())
                 .putString("host:ES_DE:apps", FrontendSync.fingerprint(computer.name, apps, exporter::artKey))
                 .apply();
+    }
+
+    @Test
+    public void anUpgradeUsesTheSameCatalogueEvenIfTheCacheVanishesDuringTheFolderScan() throws Exception {
+        hostGames("Game", "Racing");
+        legacyExport();
+        try {
+            assertEquals(Boolean.TRUE, ConsoleRepository.prepareFavouritesExport(context, true));
+            FrontendExportStore.setOnlyFavourites(context, computer.uuid, true);
+            provider.beforeReadOnce = () -> assertTrue(CacheHelper.deleteCacheFile(
+                    context.getCacheDir(), "applist", computer.uuid));
+
+            assertTrue(sync().isEmpty());
+            assertNull(provider.beforeReadOnce);
+            assertEquals(0, entries().length);
+            assertEquals(FrontendSync.fingerprint(computer.name, Collections.emptyList(), NvApp::getAssetCacheKey),
+                    store.fingerprint());
+        } finally {
+            ConsoleRepository.closeForTests(context.getFilesDir());
+        }
+    }
+
+    @Test
+    public void duplicateLegacyShortcutsAreNeitherRemovedNorRewritten() throws Exception {
+        hostGames("Game", "Racing", "Chess", "Puzzle", "Bowling");
+        legacyExport();
+        File game = file("roms/butterpollo/Game.art");
+        File racing = file("roms/butterpollo/Racing.art");
+        File chess = file("roms/butterpollo/Chess.art");
+        File puzzle = file("roms/butterpollo/Puzzle.art");
+        String removed = Files.readString(racing.toPath());
+        String kept = Files.readString(puzzle.toPath());
+        // Two redirected shortcuts, one pointing at a game being removed and one at a game being kept.
+        Files.writeString(game.toPath(), removed);
+        Files.writeString(chess.toPath(), kept);
+        ConsoleRepository stars = new ConsoleRepository(context.getFilesDir(), null, null, null,
+                System::currentTimeMillis, null);
+        try {
+            stars.setFavourite(computer.uuid, "PC", "", 4, "Puzzle", true);
+            FrontendExportStore.setOnlyFavourites(context, computer.uuid, true);
+            assertTrue(sync().isEmpty());
+            assertArrayEquals(new String[] {"Chess.art", "Game.art", "Puzzle.art", "Racing.art"}, entries());
+            assertEquals(removed, Files.readString(game.toPath()));
+            assertEquals(removed, Files.readString(racing.toPath()));
+            assertEquals(kept, Files.readString(chess.toPath()));
+            assertEquals(kept, Files.readString(puzzle.toPath()));
+        } finally {
+            ConsoleRepository.closeForTests(context.getFilesDir());
+        }
+    }
+
+    @Test
+    public void ambiguousProviderNamesNeverHideASecondCopy() throws Exception {
+        hostGames("Game", "Racing");
+        legacyExport();
+        File game = file("roms/butterpollo/Game.art");
+        File racing = file("roms/butterpollo/Racing.art");
+        String text = Files.readString(racing.toPath());
+        Files.writeString(game.toPath(), text);
+        try {
+            assertEquals(Boolean.TRUE, ConsoleRepository.prepareFavouritesExport(context, true));
+            FrontendExportStore.setOnlyFavourites(context, computer.uuid, true);
+            provider.displayNames.put("Game.art", "Racing.art");
+            assertEquals(Collections.singletonList(FrontendLauncher.ES_DE), sync());
+            assertTrue(store.failed());
+
+            // The provider now reports two distinct names. Both still match the same original.
+            provider.displayNames.put("Game.art", "racing.ART");
+            exported();
+            assertFalse(store.failed());
+            assertEquals(text, Files.readString(game.toPath()));
+            assertEquals(text, Files.readString(racing.toPath()));
+        } finally {
+            ConsoleRepository.closeForTests(context.getFilesDir());
+        }
     }
 
     @Test
