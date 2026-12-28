@@ -49,7 +49,14 @@ final class DisplayedIntervals {
             newestReleaseNs = releaseNs;
             if (displayNs <= newestDisplayNs) return;
             newestDisplayNs = displayNs;
-        } else if (displayNs >= newestDisplayNs) return;
+        } else {
+            if (displayNs >= newestDisplayNs) return;
+            // Only a late callback can repeat an older presentation. Check the occupied
+            // slots before it can displace a distinct picture at the edge of the window.
+            for (int i = size - 1; i >= 0; i--) {
+                if (times[i] == displayNs) return;
+            }
+        }
         retain(displayNs);
     }
 
