@@ -129,10 +129,10 @@ void main() {
         float deltaY = clamp(finalY - center, -23.0 / 255.0, 23.0 / 255.0);
         rgb = clamp(rgb + deltaY, 0.0, 1.0);
     }
-#ifdef FRAME_WARP
-#ifdef FRAME_GEN_SET
+#if defined(FRAME_WARP) && defined(FRAME_GEN_SET)
     rgb = clamp(rgb + historyCorrection * (params.fullRange != 0 ? 1.0 : 255.0 / 219.0), 0.0, 1.0);
 #endif
+#ifdef FRAME_WARP
     rgb *= warpFade;
 #endif
 #ifdef LUT3D
