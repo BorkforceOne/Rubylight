@@ -814,7 +814,7 @@ While a curtain is up the host looks at the PC four times a second, instead of e
 
 Under **Settings → Games → Game list limits**, set a maximum for each source and a total across sources. Zero means unlimited. For example, with Steam at 5 and the total at 12, the host skips Steam games after the fifth and keeps filling the list from other sources in host order. Clients may sort the result differently. In a paired device’s **Stream settings**, override the total for that device or choose **Inherit** to follow the host.
 
-These limits apply to the Moonlight app list. They leave discovery, imports, artwork and the host library unchanged. Desktop, Steam Big Picture, manual apps, the running game and session controls such as Remote Input and Remote Monitor do not count. The limits leave existing device permissions and display options unchanged. A star stored on a client cannot keep a game in the host’s list. Raise the limit or set it to zero and refresh the list to see more games. These preferences do not restrict launch permissions.
+These limits apply to the Moonlight app list and Nightjar’s Home library. They leave discovery, imports, artwork and the host library unchanged. Desktop, Steam Big Picture, manual apps, the running game and session controls such as Remote Input and Remote Monitor do not count. The limits leave existing device permissions and display options unchanged. A star stored on a client cannot keep a game in the host’s list. Raise the limit or set it to zero and refresh the list to see more games. These preferences do not restrict launch permissions.
 
 ## When a Playnite game closes
 

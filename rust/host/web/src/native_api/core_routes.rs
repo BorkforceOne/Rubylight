@@ -42,7 +42,8 @@ fn library_of(h: &Shared, client: &Client) -> native_api::library::Library {
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
     // The co-op entries follow the user's apps, as in `/applist`.
-    let configured = nucleus::configured(&h.config.read().unwrap_or_else(PoisonError::into_inner));
+    let config = h.config_snapshot();
+    let configured = nucleus::configured(&config);
     let coop = h.nucleus.entries(&apps, &configured);
     apps.extend(coop.into_iter().map(|coop| coop.entry));
     let current = h
@@ -58,7 +59,10 @@ fn library_of(h: &Shared, client: &Client) -> native_api::library::Library {
         library::tell_collections_cut(&apps, scan);
     }
     let visible = invites::visible_apps(h, client);
-    apps.retain(|app| visible(app.id()));
+    let device = butterpollo_stream::stream::device_config(h, client).ok();
+    let mut keep =
+        butterpollo_stream::nvhttp::game_list_filter(current, device.as_ref().unwrap_or(&config));
+    apps.retain(|app| visible(app.id()) && keep(app));
     // The same directory `/appasset` serves covers and hero art from.
     let assets = h.assets.parent().unwrap_or(&h.assets);
     let mut library = native::library_with_artwork(
@@ -355,6 +359,60 @@ fn usb_token(hex: &str) -> Option<[u8; native_api::usb::TOKEN_BYTES]> {
 mod library_tests {
     use super::*;
     use butterpollo_stream::{process::RunningApp, state::test_support::Fixture};
+
+    #[test]
+    fn native_list_applies_device_and_source_limits_before_computing_its_revision() {
+        let f = Fixture::new();
+        library::seed(&f.host, native::Scan::default());
+        let mut client = f.client(u32::MAX);
+        let apps: Vec<App> = serde_json::from_value(serde_json::json!([
+            {"name":"First","synced-by":"steam"},
+            {"name":"Second","synced-by":"steam"},
+            {"name":"Third","synced-by":"playnite"},
+            {"name":"Fourth","synced-by":"playnite"},
+            {"name":"Manual"}
+        ]))
+        .unwrap();
+        let running = RunningApp::with_environment(&apps[1], Default::default()).unwrap();
+        *f.host.apps.write().unwrap() = apps;
+        let titles = |list: &native_api::library::Library| {
+            list.games
+                .iter()
+                .map(|g| g.title.clone())
+                .collect::<Vec<_>>()
+        };
+        let full = library_of(&f.host, &client);
+        assert_eq!(
+            titles(&full),
+            ["First", "Second", "Third", "Fourth", "Manual"]
+        );
+        {
+            let mut config = f.host.config.write().unwrap();
+            config
+                .values
+                .insert("library_limit_total".into(), "2".into());
+            config
+                .values
+                .insert("library_limit_steam".into(), "1".into());
+        }
+        let capped = library_of(&f.host, &client);
+        assert_eq!(titles(&capped), ["First", "Third", "Manual"]);
+        assert_ne!(capped.revision, full.revision);
+        client.extra.insert(
+            "config_overrides".into(),
+            serde_json::json!({"library_limit_total": 0}),
+        );
+        let unlimited = library_of(&f.host, &client);
+        assert_eq!(titles(&unlimited), ["First", "Third", "Fourth", "Manual"]);
+        assert_ne!(unlimited.revision, capped.revision);
+        client.extra.remove("config_overrides");
+        assert_eq!(library_of(&f.host, &client).revision, capped.revision);
+        *f.host.current_app.lock().unwrap() = Some(running);
+        let playing = library_of(&f.host, &client);
+        assert_eq!(titles(&playing), ["First", "Second", "Third", "Manual"]);
+        assert!(playing.games[1].running);
+        assert_eq!(f.host.apps.read().unwrap().len(), 5);
+    }
 
     #[test]
     fn a_running_game_is_marked_after_its_app_got_a_new_id() {

@@ -26,27 +26,31 @@ fn source(app: &App) -> Option<usize> {
     SOURCES.iter().position(|&(source, _)| source == name)
 }
 
-/// One selector per request. The caller checks permission first and bypasses
-/// this for controls. Keep the host order and original indices of surviving apps.
+/// Match a projected Moonlight entry back to its configured app. Synthetic
+/// entries such as co-op controls have no corresponding slot in this slice.
 pub(super) fn selector<'a>(
     apps: &'a [App],
     running: Option<u32>,
     config: &Config,
 ) -> impl FnMut(&remote::Entry) -> bool + 'a {
+    let mut keep = game_list_filter(running, config);
+    move |entry| {
+        apps.get(entry.index)
+            .is_none_or(|app| app.id() != entry.id || keep(app))
+    }
+}
+
+/// One counter per device request for the Moonlight list and the native
+/// library. Only pass visible apps, in host order, after checking permissions.
+pub fn game_list_filter(running: Option<u32>, config: &Config) -> impl FnMut(&App) -> bool + use<> {
     let limit = |key| config.integer(key, 0).clamp(0, 10_000) as usize;
     let total = limit("library_limit_total");
     let limits = SOURCES.map(|(_, key)| limit(key));
     let unlimited = total == 0 && limits.iter().all(|&n| n == 0);
     let mut used = [0; SOURCES.len()];
     let mut count = 0;
-    move |entry| {
-        if unlimited || running == Some(entry.id) {
-            return true;
-        }
-        let Some(app) = apps.get(entry.index) else {
-            return true;
-        };
-        if app.id() != entry.id {
+    move |app| {
+        if unlimited || running == Some(app.id()) {
             return true;
         }
         let Some(i) = source(app) else {
