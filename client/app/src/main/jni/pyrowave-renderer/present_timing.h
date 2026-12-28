@@ -367,22 +367,30 @@ private:
     Plan planHeld(int64_t hostUs, int64_t readyNs) {
         if (anchored_ && hostUs == lastHostUs_) return lastPlan_;
         const int64_t leadNs = heldLeadNs();
-        int64_t targetNs = nextVsync(readyNs + leadNs + networkHoldNs_);
+        // At e.g. 75 fps on 120 Hz, advance the unrounded clock by 1.6 refreshes.
+        // Adding two to each rounded target eventually schedules two pictures together.
+        const bool fractional = screenMuchFaster() && heldRefreshes() == 1;
+        int64_t idealNs = readyNs + leadNs + networkHoldNs_;
+        int64_t targetNs = nextVsync(idealNs);
         if (anchored_ && hostUs > lastHostUs_ && hostUs - lastHostUs_ < pauseGapNs() / 1000 &&
             readyNs >= lastReadyNs_ && readyNs - lastReadyNs_ < pauseGapNs()) {
-            const int64_t refreshes =
-                    std::max<int64_t>(1, ((hostUs - lastHostUs_) * 1000 + periodNs_ / 2) / periodNs_);
+            const int64_t elapsedNs = (hostUs - lastHostUs_) * 1000;
+            const int64_t mappedNs = lastPlan_.idealNs + elapsedNs;
+            const int64_t refreshes = std::max<int64_t>(1, (elapsedNs + periodNs_ / 2) / periodNs_);
             // From half a refresh before, so the measured phase may have moved a little since
-            const int64_t keptNs = nextVsync(lastPlan_.targetNs + refreshes * periodNs_ - periodNs_ / 2);
+            const int64_t keptNs = fractional ? nextVsync(mappedNs)
+                    : nextVsync(lastPlan_.targetNs + refreshes * periodNs_ - periodNs_ / 2);
             const int64_t earlyNs = keptNs - readyNs - leadNs;
             if (earlyNs >= -kHeldLateNs && earlyNs <= periodNs_ * 2 + kHeldEarlyNs + networkHoldNs_) {
                 targetNs = keptNs;
+                idealNs = mappedNs;
                 if (earlyNs < periodNs_ + networkHoldNs_) {
                     surplusSinceNs_ = 0;
                 } else if (surplusSinceNs_ == 0) {
                     surplusSinceNs_ = readyNs;
                 } else if (readyNs - surplusSinceNs_ >= kHeldSurplusNs) {
                     targetNs -= periodNs_;
+                    idealNs -= periodNs_;
                     surplusSinceNs_ = 0;
                 }
             } else {
@@ -394,7 +402,7 @@ private:
         lastHostUs_ = hostUs;
         lastReadyNs_ = readyNs;
         lastPlan_ = {std::max(readyNs, targetNs - leadNs - kHeldLateNs - periodNs_ * 2), targetNs - periodNs_ / 2, targetNs,
-                     true, targetNs};
+                     true, fractional ? idealNs : targetNs};
         return lastPlan_;
     }
     // How late the network brings pictures: against the PC's times, from the earliest of the last

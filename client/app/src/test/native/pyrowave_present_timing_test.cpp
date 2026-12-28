@@ -584,6 +584,38 @@ static void testHeldPicturesKeepTheHostsCadence() {
     }
 }
 
+// A steady host clock need not advance by a whole number of refreshes.
+// Rounding each interval separately used to give two pictures the same target.
+static void testHeldPicturesKeepFractionalCadence() {
+    for (const auto &[fps, hz] : {std::pair{75, 120}, {60, 100}, {45, 120}, {50, 120}, {24, 60}}) {
+        const int64_t period = 1'000'000'000 / hz;
+        const int floor = hz / fps;
+        for (int phase = 0; phase < 8; ++phase) {
+            Timing timing;
+            timing.configure(Timing::Mode::Balanced, period);
+            timing.setStreamInterval(1'000'000'000 / fps);
+            assert(timing.layerBetter());
+            timing.holdRefreshes(true);
+            timing.observeVsync(epoch + phase * period / 8);
+            int64_t first = 0, last = 0;
+            for (int i = 0; i <= 600; ++i) {
+                const int64_t us = i * 1'000'000LL / fps;
+                const int64_t ready = epoch + us * 1000;
+                const auto plan = timing.plan(1'000'000 + us, ready);
+                assert(plan.paced && plan.targetNs >= ready);
+                if (i == 0) first = plan.targetNs;
+                else {
+                    const int64_t step = plan.targetNs - last;
+                    assert(step == floor * period || step == (floor + 1) * period);
+                    assert(std::abs(plan.targetNs - first - us * 1000) < period);
+                }
+                assert(timing.plan(1'000'000 + us, ready + ms).targetNs == plan.targetNs);
+                last = plan.targetNs;
+            }
+        }
+    }
+}
+
 static void testAHeldPictureTooLateMovesOnAndAPauseStartsAnew() {
     Timing timing;
     timing.configure(Timing::Mode::Balanced, 10 * ms);
@@ -1017,6 +1049,7 @@ int main() {
     testHeldRefreshesNeverGoBack();
     testHeldPicturesKeepTheirRefreshThroughJitter();
     testHeldPicturesKeepTheHostsCadence();
+    testHeldPicturesKeepFractionalCadence();
     testAHeldPictureTooLateMovesOnAndAPauseStartsAnew();
     testHeldPicturesGiveBackTheDelayOfAHitch();
     testTheDelayIsGivenBackAfterAsLongOnAFastScreen();
