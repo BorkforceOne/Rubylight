@@ -35,6 +35,24 @@ export function fileProblem(file: { name: string; size: number }): string {
   return '';
 }
 
+/** Metadata already contains the translated host warning. Match its translated template
+ * so a diagnostic with paths, punctuation or newlines can't hide the recovery advice. */
+export function restoreFailure(message: string) {
+  for (const template of [
+    "The settings restore was cut off and could not be finished, so some settings are the backup's and some are the earlier ones: {error}. To go back, restore the newest backups\\before-restore file.",
+    'The settings restore failed and the previous settings were kept: {error}. The archive was kept as backups\\restore-failed.zip.',
+  ]) {
+    const [before, after] = template.split('{error}');
+    if (before && after && message.startsWith(before) && message.endsWith(after)) {
+      return {
+        title: template.replace(/\s*[:：]\s*\{error\}/, ''),
+        detail: message.slice(before.length, -after.length),
+      };
+    }
+  }
+  return { title: 'The restore failed', detail: message };
+}
+
 /** The sentence above the Restore button: what happens, and the secrets warning when they are in it. */
 export function restoreNote(inspection: BackupInspection): string {
   const made = new Date(inspection.summary.created_unix * 1000);

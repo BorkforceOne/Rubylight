@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { hostTexts } from './i18n/host.mjs';
+import { LANGUAGES } from './i18n/locale.mjs';
+import { languageFile } from './i18n/plugin.mjs';
 import { createTestServer } from './test-server.mjs';
 
 const server = await createTestServer();
-const { backupFileName, changeLabel, fileProblem, restoreNote, BACKUP_LIMIT } = await server.ssrLoadModule(
+const { backupFileName, changeLabel, fileProblem, restoreFailure, restoreNote, BACKUP_LIMIT } = await server.ssrLoadModule(
   '/src/components/maintenance/backup.ts',
 );
 const inspection = secrets => ({
@@ -25,6 +28,28 @@ test('only a non-empty .zip within the host limit is uploaded', () => {
   assert.match(fileProblem({ name: 'a.zip', size: 0 }), /empty/);
   assert.match(fileProblem({ name: 'a.zip', size: BACKUP_LIMIT + 1 }), /larger/);
   assert.match(fileProblem({ name: 'sunshine.conf', size: 10 }), /\.zip/);
+});
+
+test('both host restore warnings keep the translated outcome and recovery outside Details', async t => {
+  const { hostText, useLanguage } = await server.ssrLoadModule('/src/lib/i18n.ts');
+  t.after(() => useLanguage('en', null));
+  const keys = hostTexts().map(({ key }) => key).filter(key => key.startsWith('The settings restore '));
+  assert.equal(keys.length, 2);
+  const diagnostic = 'C:\\my game\\config: access denied. Try again.\nD:\\second file: busy';
+  for (const language of ['en', ...LANGUAGES]) {
+    useLanguage(language, language === 'en' ? null : languageFile(language, keys));
+    for (const key of keys) {
+      const message = hostText(key.replace('{error}', diagnostic));
+      const { title, detail } = restoreFailure(message);
+      assert.equal(detail, diagnostic, language);
+      assert.equal(title, message.replace(diagnostic, '').replace(/\s*[:：]\s*([.。])/, '$1'), language);
+    }
+  }
+});
+
+test('an unfamiliar restore warning stays intact in Details', () => {
+  const message = 'Unrecognized host reply: ' + 'file unavailable. '.repeat(200);
+  assert.deepEqual(restoreFailure(message), { title: 'The restore failed', detail: message });
 });
 
 test('the restore note warns about a pairing identity only when the backup has one', () => {

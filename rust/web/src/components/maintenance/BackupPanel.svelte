@@ -6,7 +6,7 @@
   import { api, type BackupInspection } from '../../lib/api';
   import { confirm, failed, notify } from '../../lib/feedback.svelte';
   import { session } from '../../lib/session.svelte';
-  import { backupFileName, changeLabel, fileProblem, restoreNote } from './backup';
+  import { backupFileName, changeLabel, fileProblem, restoreFailure, restoreNote } from './backup';
   import { backAfterRestart } from './host';
   import RestartDelay from './RestartDelay.svelte';
   import FailureText from '../FailureText.svelte';
@@ -86,6 +86,8 @@
     restoring = true;
     try {
       saved = (await api.backup.restore(inspection.token)).saved;
+      // The host has just saved a new snapshot. Earlier advice about the newest one is obsolete.
+      restoreWarning = '';
     } catch (error) {
       restoring = false;
       failed('The restore failed', error, 'danger');
@@ -142,7 +144,7 @@
   {#if restoreWarning}
     <!-- A cut-off restore can leave mixed settings. Keep the host's rollback instructions in view. -->
     <Banner tone="danger" live ondismiss={() => (restoreWarning = '')}>
-      <FailureText title={restoreWarning} />
+      <FailureText {...restoreFailure(restoreWarning)} />
     </Banner>
   {/if}
   {#if fileError}
