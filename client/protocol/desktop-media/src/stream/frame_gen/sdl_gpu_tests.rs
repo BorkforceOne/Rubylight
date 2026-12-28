@@ -222,7 +222,12 @@ fn a_pan_leaves_only_the_motion_of_the_foreground() {
         let (noise, _) = test_pictures();
         // Pan four pixels per picture with and without a faster square. Keep
         // the one-pixel case small so it barely shifts the camera estimate.
-        for (extra, side) in [(1, 64), (8, 128), (0, 0)] {
+        for (extra, side, striped) in [
+            (1, 64, false),
+            (8, 128, false),
+            (8, 128, true),
+            (0, 0, false),
+        ] {
             let mut gpu = SdlGpu::new(device, Pipelines::new(device).unwrap(), size).unwrap();
             for step in 0..5 {
                 let left = 192 + (4 + extra) * step;
@@ -230,7 +235,12 @@ fn a_pan_leaves_only_the_motion_of_the_foreground() {
                     .map(|at| {
                         let (x, y) = (at % W, at / W);
                         if (left..left + side).contains(&x) && (128..128 + side).contains(&y) {
-                            noise[y * W + x - left]
+                            // Every other pair of rows hides the motion.
+                            if striped && matches!(y % 4, 0 | 3) {
+                                96
+                            } else {
+                                noise[y * W + x - left]
+                            }
                         } else {
                             noise[y * W + (x + W - 4 * step) % W]
                         }
@@ -264,7 +274,7 @@ fn a_pan_leaves_only_the_motion_of_the_foreground() {
                     let error = (dx - extra as f32).hypot(dy);
                     assert!(
                         error <= if extra == 0 { 0.0 } else { 0.05 },
-                        "at ({x}, {y}), less_camera={less_camera}: residual ({dx}, {dy}), expected ({extra}, 0)"
+                        "at ({x}, {y}), less_camera={less_camera}, striped={striped}: residual ({dx}, {dy}), expected ({extra}, 0)"
                     );
                 }
             }

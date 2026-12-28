@@ -436,7 +436,9 @@ void errors(uint3 id : SV_DispatchThreadID) {
             sum.y += abs(n - in1.SampleLevel(smp, (p - v) / size, 0).r);
             // Reuse one sample per row. Only compare the overlapping area
             // and require the same R8 luma code at the camera offset.
-            if (panFits && x == ((y * 3) & 7)) {
+            // Permute the columns so striped detail cannot fall entirely
+            // between probes on every second pair of rows or columns.
+            if (panFits && x == ((5 * (y ^ (y >> 1))) & 7)) {
                 float2 prior = p - pan;
                 if (all(prior >= 0.5) && all(prior <= size - 0.5))
                     panFits = abs(n - in1.Load(int3(prior, 0)).r) < 0.5 / 255.0;
