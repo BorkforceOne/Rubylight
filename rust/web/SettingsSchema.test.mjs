@@ -1229,7 +1229,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 297);
+  assert.equal(parts.length, 298);
 });
 
 test('D3D12 for virtual displays is Automatic, keeps a saved switch and warns only when On', () => {
@@ -1250,6 +1250,24 @@ test('D3D12 for virtual displays is Automatic, keeps a saved switch and warns on
     if (shown === 'enabled') assert.match(caution, /4K HDR.*try Off/);
     else assert.equal(caution, undefined, String(saved));
   }
+});
+
+test('one-step color conversion is an advanced switch that is off, for the whole host', () => {
+  const { VIRTUAL_DISPLAY_OS } = types;
+  const setting = settings.get('virtual_display_direct_conversion');
+  assert.equal(setting.default, false);
+  assert.equal(setting.advanced, true);
+  assert.equal(setting.control.kind, 'toggle');
+  assert.deepEqual([setting.category, setting.group], ['encoders', 'Capture']);
+  // Off for D3D12 keeps this off too, and it does nothing without Radeon encoding.
+  const os = { [VIRTUAL_DISPLAY_OS]: true, encoder: 'amf' };
+  for (const [d3d12, applies] of [[undefined, true], ['auto', true], ['enabled', true], ['disabled', false]]) {
+    assert.equal(setting.visibleWhen({ ...os, virtual_display_d3d12: d3d12 }), applies, String(d3d12));
+  }
+  assert.equal(setting.visibleWhen({ ...os, encoder: 'nvenc' }), false);
+  assert.equal(setting.visibleWhen({ ...os, [VIRTUAL_DISPLAY_OS]: false }), false);
+  assert.match(setting.inactiveHint, /24H2/);
+  assert.doesNotMatch(setting.label, /queue|CUDA|D3D12|Experimental/i);
 });
 
 test('a Steam account is off by default, chosen from the PC\'s own and set per device or game', () => {

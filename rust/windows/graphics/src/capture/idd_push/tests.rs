@@ -1,4 +1,5 @@
 use super::*;
+use butterpollo_config::config::Config;
 use rubylight_vdisplay_proto::control::{
     CAP_COMPUTE_COPY, CAP_DIRECT_RGB, MONITOR_D3D12, MONITOR_SWAP_CHAIN,
 };
@@ -25,19 +26,26 @@ pub(super) fn conversion(hdr: bool) -> (Layout, DirectRgb) {
 }
 
 #[test]
-fn direct_rgb_needs_automatic_and_an_in_place_d3d12_ring_of_the_requested_shape() {
+fn direct_rgb_needs_its_own_setting_and_an_in_place_d3d12_ring_of_the_requested_shape() {
+    let config = |text: &str| Config::parse(text).unwrap();
     let old = CAP_COMPUTE_COPY | CAP_FENCE_RING;
     let caps = old | CAP_DIRECT_RGB;
-    assert!(direct::allowed(Choice::Automatic, true, true, caps));
-    for (choice, in_place, d3d12, caps) in [
-        (Choice::Automatic, true, true, old),
-        (Choice::Automatic, false, true, caps),
-        (Choice::Automatic, true, false, caps),
-        (Choice::On, true, true, caps),
-        (Choice::Off, true, true, caps),
-    ] {
-        assert!(!direct::allowed(choice, in_place, d3d12, caps));
+    let on = "virtual_display_direct_conversion = true\n";
+    assert!(direct::allowed(&config(on), true, true, caps));
+    assert!(!direct::allowed(&config(on), true, true, old));
+    assert!(!direct::allowed(&config(on), false, true, caps));
+    assert!(!direct::allowed(&config(on), true, false, caps));
+    for (d3d12, runs) in [("auto", true), ("enabled", true), ("disabled", false)] {
+        let d3d12 = format!("virtual_display_d3d12 = {d3d12}\n");
+        // Without its own setting nothing is ever requested, whatever the display uses.
+        assert!(!direct::allowed(&config(&d3d12), true, true, caps));
+        assert_eq!(
+            direct::allowed(&config(&format!("{on}{d3d12}")), true, true, caps),
+            runs,
+            "{d3d12}"
+        );
     }
+    assert!(!direct::allowed(&Config::default(), true, true, caps));
     for hdr in [false, true] {
         let (layout, direct) = conversion(hdr);
         assert!(direct::fits(layout, direct));

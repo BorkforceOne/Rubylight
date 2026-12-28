@@ -1,6 +1,6 @@
 // Generated from rust/core/config/settings.toml by tools/generated_docs.py; do not edit by hand.
 import { type Setting } from '../settings-types';
-import { VIRTUAL_DISPLAY_OS_GATE, on, read, scales, switchWords, virtualDisplayOs } from './rules.gen';
+import { VIRTUAL_DISPLAY_OS_GATE, amf, on, read, scales, switchWords, virtualDisplayOs } from './rules.gen';
 
 export const settings: Setting[] = [
   {
@@ -74,6 +74,19 @@ export const settings: Setting[] = [
     visibleWhen: virtualDisplayOs,
     cautionWhen: (values) => (read(values, 'virtual_display_d3d12', 'auto') === 'enabled' ? 'If 4K HDR feels slower, try Off.' : undefined),
     hostGated: VIRTUAL_DISPLAY_OS_GATE,
+    advanced: true,
+  },
+  {
+    key: 'virtual_display_direct_conversion',
+    label: 'One-step color conversion for virtual displays',
+    description: 'Meant to save AMD Radeon cards work at high resolutions: the virtual display prepares its picture for the encoder. Turn it off if the picture freezes, stutters or has wrong colors.',
+    details: "Used only while one device is streaming and Virtual display refresh rate is Off (match stream rate). HDR streams also need HDR dynamic metadata off. Needs Windows 11 24H2 or later. If it can't be used or has a problem, the stream continues with the usual conversion. A change applies from the next stream.",
+    category: 'encoders',
+    group: 'Capture',
+    control: { kind: 'toggle' },
+    default: false,
+    inactiveHint: 'Needs an AMD Radeon card, Windows 11 24H2 or later, and D3D12 for virtual displays on Automatic or On.',
+    visibleWhen: (values) => virtualDisplayOs(values) && amf(values) && read(values, 'virtual_display_d3d12', 'auto') !== 'disabled',
     advanced: true,
   },
   {

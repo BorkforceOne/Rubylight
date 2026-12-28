@@ -114,6 +114,7 @@ export const SEARCH_WORDS: Readonly<Record<string, readonly string[]>> = {
   virtual_display_layout: ['monitors while streaming', 'turn off monitor', 'black screen on pc', 'privacy', 'extended desktop'],
   dd_virtual_display_scale: ['small text', 'dpi', 'text size'],
   virtual_display_d3d12: ['stutter', 'gpu load', 'compute queue'],
+  virtual_display_direct_conversion: ['color conversion', 'colour conversion', 'gpu load', 'radeon', 'nv12', 'p010'],
   dd_resolution_option: ['wrong resolution', '4k', 'black bars', 'aspect ratio', 'stream resolution', 'ultrawide'],
   dd_refresh_rate_option: ['120 fps', '120 hz', '60 hz', '144 hz'],
   dd_disconnect_behavior: ['resolution not restored', 'monitor stays off'],

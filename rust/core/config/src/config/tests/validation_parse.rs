@@ -342,6 +342,22 @@ fn virtual_display_d3d12_takes_automatic_beside_the_switch_it_was() {
 }
 
 #[test]
+fn direct_conversion_is_off_unless_the_host_turns_it_on() {
+    let key = "virtual_display_direct_conversion";
+    assert!(!Config::default().virtual_display_direct_conversion());
+    // One capture serves every viewer of a display, so a device or game can't choose.
+    assert!(!super::override_allowed(key));
+    // The other switch, in any position, never turns this one on.
+    for other in ["auto", "enabled", "disabled", "true"] {
+        let config = Config::parse(&format!("virtual_display_d3d12 = {other}\n")).unwrap();
+        assert!(!config.virtual_display_direct_conversion(), "{other}");
+    }
+    let on = Config::parse(&format!("{key} = enabled\n")).unwrap();
+    assert!(on.validate_catalog_values().is_ok());
+    assert!(on.virtual_display_direct_conversion());
+}
+
+#[test]
 fn existing_config_round_trips() {
     let c = Config::parse("# Apollo\nport=48123\nunknown_key = custom\nprep_cmd = [\n {\"do\":\"echo #kept\",\"undo\":\"\"}\n]\n").unwrap();
     assert_eq!(c.ports().unwrap().rtsp, 48144);

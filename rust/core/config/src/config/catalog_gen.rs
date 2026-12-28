@@ -989,6 +989,10 @@ impl Config {
         let value = unquote(self.get("dvr_directory", "").trim()).trim();
         (!value.is_empty()).then(|| PathBuf::from(value))
     }
+    /// Whether the display driver may convert a virtual display's pictures for the encoder (`virtual_display_direct_conversion`, off by default).
+    pub fn virtual_display_direct_conversion(&self) -> bool {
+        self.boolean("virtual_display_direct_conversion", false)
+    }
     /// When a remote monitor is removed from Windows: `never` (default), `stream_end` or `disconnect`.
     pub fn remove_remote_monitor(&self) -> RemoveRemoteMonitor {
         let value = self.get("remove_remote_monitor", "never");

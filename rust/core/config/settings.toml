@@ -372,6 +372,7 @@ keys = [
 heading = "### Expert"
 keys = [
   "virtual_display_d3d12",
+  "virtual_display_direct_conversion",
   "encoder",
   "adapter_name",
   "encoder_focus",
@@ -3770,6 +3771,23 @@ visible_when = { ref = "virtualDisplayOs" }
 host_gated = "virtual_display_os"
 caution_when = { when = { read_eq = "virtual_display_d3d12", default = "auto", value = "enabled" }, message = "If 4K HDR feels slower, try Off." }
 validate = { kind = "tristate" }
+
+[[setting]]
+key = "virtual_display_direct_conversion"
+search = ["color conversion", "colour conversion", "gpu load", "radeon", "nv12", "p010"]
+part = "display_screen"
+type = "bool"
+default = false
+advanced = true
+category = "encoders"
+group = "Capture"
+label = "One-step color conversion for virtual displays"
+description = "Meant to save AMD Radeon cards work at high resolutions: the virtual display prepares its picture for the encoder. Turn it off if the picture freezes, stutters or has wrong colors."
+details = "Used only while one device is streaming and Virtual display refresh rate is Off (match stream rate). HDR streams also need HDR dynamic metadata off. Needs Windows 11 24H2 or later. If it can't be used or has a problem, the stream continues with the usual conversion. A change applies from the next stream."
+inactive_hint = "Needs an AMD Radeon card, Windows 11 24H2 or later, and D3D12 for virtual displays on Automatic or On."
+control = { kind = "toggle" }
+visible_when = { all = [{ ref = "virtualDisplayOs" }, { ref = "amf" }, { read_neq = "virtual_display_d3d12", default = "auto", value = "disabled" }] }
+rust_accessor = { kind = "bool", method = "virtual_display_direct_conversion", doc = "Whether the display driver may convert a virtual display's pictures for the encoder (`virtual_display_direct_conversion`, off by default)." }
 
 [[setting]]
 key = "dd_configuration_option"

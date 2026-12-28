@@ -218,7 +218,7 @@ impl Session {
             .lock()
             .unwrap()
             .since(FenceScope::new(&monitor, adapter), now);
-        let direct_allowed = direct::allowed(Choice::of(config), zero_copy, d3d12, control.caps());
+        let direct_allowed = direct::allowed(config, zero_copy, d3d12, control.caps());
         let mut session = Self {
             gpu,
             control,
