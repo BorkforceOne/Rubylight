@@ -384,8 +384,8 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeWakeRel
     RELAY_HOSTS.insert(RelayHost { dir, controller })
 }
 
-/// Whether the relay can serve: only with a paired PC. The app's identity alone says nothing, the
-/// PC list makes one as soon as it opens.
+/// Requests the desired worker state. A paired identity makes the relay eligible to retry.
+/// Only nativeWakeRelayHostStatus reports whether the asynchronous worker is running.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeWakeRelayHostSync(
     _: JNIEnv,
@@ -396,11 +396,11 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeWakeRel
 ) -> jboolean {
     let dir = RELAY_HOSTS.with(handle, |host| host.dir.clone());
     let identity = dir.as_deref().and_then(identity_at);
-    let serves = enabled != 0 && identity.is_some() && dir.as_deref().is_some_and(has_paired_pc);
+    let eligible = enabled != 0 && identity.is_some() && dir.as_deref().is_some_and(has_paired_pc);
     let synced = RELAY_HOSTS.with(handle, |host| {
-        host.controller.sync(serves, streaming != 0, identity);
+        host.controller.sync(eligible, streaming != 0, identity);
     });
-    jboolean::from(serves && synced.is_some())
+    jboolean::from(eligible && synced.is_some())
 }
 
 #[unsafe(no_mangle)]
