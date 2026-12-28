@@ -62,13 +62,38 @@ public class TouchPresetTransferTest {
         return new JSONArray().put(id).put("Name").put(42).put(layout).put(JSONObject.NULL).toString();
     }
 
-    @Test
-    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
-    public void onlyReferencedThumbnailsTravelWithAPreset() throws Exception {
+    private static String picture() {
         android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888);
         java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
         image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bytes);
-        String encoded = android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP);
+        return android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP);
+    }
+
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void aSliderCannotExportThePictureFromItsPreviousButton() throws Exception {
+        String encoded = picture();
+        String id = PadPictures.id(encoded);
+        PadCustomButton button = new PadCustomButton("throttle");
+        button.setPicture(id);
+        button.setSlider(PadCustomButton.Axis.LT, true, false);
+        PadLayout layout = new PadLayout();
+        layout.addCustomButton(button);
+        PadNamedPresets.create(store, "Throttle", true, layout);
+        // Another layout on this device still uses the picture.
+        store.edit().putString(PadPictures.PREFIX + id, encoded).commit();
+        String file = TouchPresetTransfer.export(store, password);
+        store.edit().clear().commit();
+        TouchPresetTransfer.prepare(store, file, password).apply(store);
+        assertFalse(store.contains(PadPictures.PREFIX + id));
+        String preset = PadNamedPresets.findByName(store, "Throttle").id;
+        assertFalse(PadNamedPresets.readLayout(store, preset, true).serialize().contains(id));
+    }
+
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void onlyReferencedThumbnailsTravelWithAPreset() throws Exception {
+        String encoded = picture();
         PadCustomButton button = new PadCustomButton("fire");
         button.setPicture(PadPictures.id(encoded));
         PadLayout layout = new PadLayout();

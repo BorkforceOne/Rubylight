@@ -100,6 +100,25 @@ public class PadPicturesTest extends ModernControllerHarness {
         assertFalse(store.contains(PadPictures.PREFIX + id));
     }
 
+    @Test public void sliderDropsItsPrivatePictureButUndoCanStillSaveIt() throws Exception {
+        ModernController pad = controller(GAME);
+        pad.startEditing();
+        PadEditor editor = (PadEditor) frame.getChildAt(frame.getChildCount() - 1);
+        editor.addCustomButton();
+        String encoded = picture();
+        String key = PadPictures.PREFIX + PadPictures.id(encoded);
+        editor.acceptPicture(editor.selectedButton(), encoded);
+        editor.recordCheckpoint();
+        editor.selectedButton().setSlider(PadCustomButton.Axis.LT, true, false);
+        editor.notifyEdited();
+        assertFalse(editor.draftForSave().serialize().contains(PadPictures.id(encoded)));
+        assertFalse(editor.store().contains(key));
+        editor.undo();
+        assertEquals(PadPictures.id(encoded), editor.selectedButton().pictureId());
+        pad.finishEditing(true);
+        assertEquals(encoded, editor.store().getString(key, null));
+    }
+
     @Test public void cancelledEditDoesNotSaveThePicture() throws Exception {
         ModernController pad = controller(GAME);
         pad.startEditing();

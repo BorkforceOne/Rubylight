@@ -281,6 +281,7 @@ public final class PadCustomButton {
         this.vertical = vertical;
         this.spring = spring;
         bindingKind = BindingKind.SLIDER;
+        picture = "";
         secondary = null;
         dragAim = toggle = false;
         cachedDefaultLabel = null;
