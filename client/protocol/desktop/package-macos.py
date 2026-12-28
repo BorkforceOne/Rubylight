@@ -306,6 +306,9 @@ def main():
             plistlib.dump(info, plist)
         for lib in libs:
             subprocess.run(["codesign", "--force", "--sign", "-", lib], check=True)
+        if env.get("RUBYLIGHT_NETWORK_SDKS") == "1":
+            subprocess.run([sys.executable, WORKSPACE / "traverse/macos_networks.py",
+                            app, arch, "--refresh"], check=True)
         # Signed before the app that holds it, and under its own name: the installed copy keeps
         # this signature, without which Apple silicon runs nothing.
         subprocess.run(["codesign", "--force", "--sign", "-", "--identifier", USB_HELPER_ID, helper], check=True)

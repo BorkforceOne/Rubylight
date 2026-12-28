@@ -172,8 +172,11 @@ class PackageMacosUniversalTest(unittest.TestCase):
 
         # Verify nested dylibs are signed before the bundle and strict verification runs last.
         sign_cmds = [c for c in commands if c[0] == "codesign" and "--force" in c]
+        refresh = next(i for i, cmd in enumerate(commands) if cmd[-2:] == ["universal", "--refresh"])
+        self.assertLess(refresh, commands.index(sign_cmds[-1]))
         for name in networks:
-            self.assertTrue(any(c[-1].endswith(name) for c in sign_cmds))
+            signed = next(c for c in sign_cmds if c[-1].endswith(name))
+            self.assertLess(commands.index(signed), refresh)
             notice = out_app / "Contents/Resources/Licenses" / f"{name}.notices.txt"
             for arch in ("arm64", "x86_64"):
                 self.assertIn(f"{arch} inventory", notice.read_text(encoding="utf-8"))

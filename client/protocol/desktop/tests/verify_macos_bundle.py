@@ -6,6 +6,7 @@ from pathlib import Path
 import platform
 import plistlib
 import subprocess
+import sys
 import tempfile
 
 USB_HELPER = "nightjar-usb-helper"
@@ -123,14 +124,8 @@ def verify_app(app_source, *, arch, kosmickrisp, pyrowave_metal, inspect_only):
         binary = contents / "MacOS" / info["CFBundleExecutable"]
         frameworks = contents / "Frameworks"
         if os.environ.get("RUBYLIGHT_NETWORK_SDKS") == "1":
-            for lib in ("librltsnet.dylib", "libzt.dylib"):
-                if not (frameworks / lib).stat().st_size:
-                    raise ValueError(f"Empty {lib}")
-                # install_name_tool, lipo and ad-hoc signing change the thin SDK bytes.
-                # build_networks.py already matched each original digest before packaging.
-                text = (contents / "Resources/Licenses" / (lib + ".notices.txt")).read_text()
-                if text.count(lib + " SHA256 ") != (2 if arch == "universal" else 1):
-                    raise ValueError(f"Missing network SDK notices for {lib} ({arch})")
+            verifier = Path(__file__).resolve().parents[2] / "traverse/macos_networks.py"
+            subprocess.run([sys.executable, verifier, app, arch], check=True)
         for item in [binary, *sorted(frameworks.glob("*.dylib"))]:
             is_exec = item == binary
             slices = subprocess.check_output(["lipo", "-archs", str(item)], text=True).split()
@@ -188,6 +183,8 @@ def verify_app(app_source, *, arch, kosmickrisp, pyrowave_metal, inspect_only):
             if not (frameworks / "libvulkan.1.dylib").is_file():
                 raise ValueError("KosmicKrisp is bundled without the Vulkan loader")
             print(f"KosmicKrisp bundled: {manifest['ICD']['library_path']}")
+        if not inspect_only and os.environ.get("RUBYLIGHT_NETWORK_SDKS") == "1":
+            subprocess.run([str(binary), "--check-private-networks"], cwd=folder, check=True)
         if inspect_only:
             print(f"Inspected relocated, signed {arch} app for macOS {info['LSMinimumSystemVersion']} or later")
             return

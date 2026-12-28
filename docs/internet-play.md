@@ -87,7 +87,7 @@ WantedBy=default.target
 ## Private networks
 
 Rubylight on Windows x64 and Linux x64 includes Tailscale and ZeroTier.
-Nightjar includes both providers on Windows and Linux (x64 and ARM64)
+Nightjar includes both providers on Windows, Linux and macOS (x64 and ARM64)
 and Android. Memberships belong to the app. A paired stream can use either
 provider without a system VPN.
 The provider can relay the stream, increasing delay and data usage. Existing
