@@ -1157,11 +1157,17 @@ impl RingState12 {
             now,
             self.retained.last_retained,
         );
+        // Only force off-cadence conversion for urgent snapshot retention (shape change,
+        // pending seed, or no retained snapshot yet). Periodic 250 ms snapshot refreshes
+        // piggyback on the next on-cadence conversion instead of causing a 4 Hz phase jump.
+        let force_convert = !self.retained.matches_shape(&desc)
+            || self.retained.pending.is_pending()
+            || self.retained.last_retained.is_none();
         if is_direct
             && open.fits(&desc)
             && !self
                 .direct_cadence
-                .on_acquire(now, open.header().stream_rate_mhz(), should_retain)
+                .on_acquire(now, open.header().stream_rate_mhz(), force_convert)
         {
             let header = open.header();
             header.set_surface(width, height, format);

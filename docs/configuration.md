@@ -208,9 +208,7 @@ Automatic needs the display driver of 8.1.4 or later: earlier ones copied with t
 **Direct conversion** is optional and meant to save AMD Radeon cards work at high resolutions. It has not been tested on NVIDIA cards, and Intel cards always use the copy. The stream starts with the copy and changes over once the display driver is ready. It needs:
 
 - the display driver of 8.1.7 or later, and a display that uses D3D12;
-- one streaming device, at the display's own size, in 8-bit SDR 4:2:0 or HDR 4:2:0;
-- a virtual display that is no faster than the stream (**Virtual display refresh rate** on **Off (match stream rate)**);
-- in HDR, **HDR dynamic metadata** off.
+- one streaming device, at the display's own size, in 8-bit SDR 4:2:0 or HDR 4:2:0 (when the virtual display runs faster than the stream, the driver converts at the stream's frame rate; HDR dynamic metadata stays active).
 
 A second viewer, a menu, Static area sharpening, Frame Warp or a mouse pointer that the PC draws returns the stream to the copy. So does any failure, and D3D12 stays in use. **Stream details** says whether direct conversion is in use and, if not, why.
 
