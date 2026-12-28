@@ -100,6 +100,31 @@ public class PadPicturesTest extends ModernControllerHarness {
         assertFalse(store.contains(PadPictures.PREFIX + id));
     }
 
+    @Test public void aLatePickerCannotReplaceAnIconOrAttachToASlider() throws Exception {
+        ModernController pad = controller(GAME);
+        pad.startEditing();
+        PadEditor editor = (PadEditor) frame.getChildAt(frame.getChildCount() - 1);
+        editor.addCustomButton();
+        PadCustomButton button = editor.selectedButton();
+        String encoded = picture();
+        java.util.function.Consumer<String> first = editor.pictureResult(button);
+        button.setIcon(PadCustomButton.Icon.FIRE);
+        first.accept(encoded);
+        assertEquals("", button.pictureId());
+        java.util.function.Consumer<String> second = editor.pictureResult(button);
+        java.util.function.Consumer<String> third = editor.pictureResult(button);
+        second.accept(encoded);
+        assertEquals("", button.pictureId());
+        button.setSlider(PadCustomButton.Axis.LT, true, false);
+        third.accept(encoded);
+        button.setPicture(PadPictures.id(encoded));
+        assertEquals("", button.pictureId());
+        String saved = editor.draftForSave().serialize();
+        assertEquals(saved, PadLayout.parse(saved).serialize());
+        assertFalse(editor.store().contains(PadPictures.PREFIX + PadPictures.id(encoded)));
+        pad.finishEditing(false);
+    }
+
     @Test public void sliderDropsItsPrivatePictureButUndoCanStillSaveIt() throws Exception {
         ModernController pad = controller(GAME);
         pad.startEditing();

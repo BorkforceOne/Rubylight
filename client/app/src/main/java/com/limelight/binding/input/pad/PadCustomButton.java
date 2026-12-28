@@ -145,11 +145,14 @@ public final class PadCustomButton {
     public Icon icon = Icon.NONE;
     private static final java.util.regex.Pattern PICTURE_ID = java.util.regex.Pattern.compile("[A-Za-z0-9_-]{43}");
     String picture = "";
+    // Only the current editor object can receive a pending document result. Never copied or saved.
+    int pictureRevision;
 
     public String pictureId() { return picture; }
 
     public void setPicture(String id) {
-        picture = id != null && PICTURE_ID.matcher(id).matches() ? id : "";
+        pictureRevision++;
+        picture = bindingKind != BindingKind.SLIDER && id != null && PICTURE_ID.matcher(id).matches() ? id : "";
     }
     /** Per-button haptic feedback style (#294). */
     public PadHapticStyle haptic = PadHapticStyle.INHERIT;
@@ -281,7 +284,7 @@ public final class PadCustomButton {
         this.vertical = vertical;
         this.spring = spring;
         bindingKind = BindingKind.SLIDER;
-        picture = "";
+        setPicture(null);
         secondary = null;
         dragAim = toggle = false;
         cachedDefaultLabel = null;
@@ -308,6 +311,7 @@ public final class PadCustomButton {
     }
 
     public void setIcon(Icon icon) {
+        pictureRevision++;
         this.icon = icon == null ? Icon.NONE : icon;
     }
 

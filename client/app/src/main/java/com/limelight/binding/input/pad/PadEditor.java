@@ -978,10 +978,18 @@ final class PadEditor extends FrameLayout {
                 .setMessage(R.string.pad_picture_warning)
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(android.R.string.ok, (dialog, which) ->
-                        PadPicturePicker.open(activity, encoded -> acceptPicture(selected, encoded))).create());
+                        PadPicturePicker.open(activity, pictureResult(selected))).create());
+    }
+
+    java.util.function.Consumer<String> pictureResult(PadCustomButton target) {
+        int revision = ++target.pictureRevision;
+        return encoded -> {
+            if (revision == target.pictureRevision) acceptPicture(target, encoded);
+        };
     }
 
     void acceptPicture(PadCustomButton target, String encoded) {
+        if (target.bindingKind == PadCustomButton.BindingKind.SLIDER) return;
         if (!isAttachedToWindow() || target != draft.customButton(target.id)) return;
         if (encoded == null) {
             android.widget.Toast.makeText(getContext(), R.string.pad_picture_failed, android.widget.Toast.LENGTH_LONG).show();
