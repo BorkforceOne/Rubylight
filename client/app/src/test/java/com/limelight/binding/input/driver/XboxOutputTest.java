@@ -31,6 +31,19 @@ public class XboxOutputTest {
         UsbPads.Connection.reset();
     }
 
+    @Test
+    public void diagnosticsUseSelectedDriverAndOnlyInterfaceShape() {
+        UsbDevice receiver = UsbPads.device("private-address", 0x057e, 0x2009,
+                UsbPads.usbInterface(0, 3, 0, 0, UsbPads.endpoint(0x84, 64), UsbPads.endpoint(2, 64)),
+                UsbPads.usbInterface(1, 3, 1, 1, UsbPads.endpoint(0x83, 64)));
+        UsbDeviceConnection connection = Shadow.newInstanceOf(UsbDeviceConnection.class);
+        assertEquals("Switch Pro 3/0/0[IN,OUT] 3/1/1[IN]", UsbDriverService.driverSummary(
+                new SwitchProController(receiver, connection, 11, listener), receiver));
+        UsbDevice xbox = UsbPads.gameSir("private-address", 0x045e, false);
+        assertEquals("Xbox 360 255/93/1[IN,OUT]", UsbDriverService.driverSummary(
+                new Xbox360Controller(xbox, connection, 12, listener), xbox));
+    }
+
     private XboxOneController startedXboxOne() {
         UsbDevice device = UsbPads.xboxOne("/dev/bus/usb/001/002");
         XboxOneController pad = new XboxOneController(device, Shadow.newInstanceOf(UsbDeviceConnection.class), 11, listener);
