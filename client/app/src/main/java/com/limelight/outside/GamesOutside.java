@@ -57,6 +57,11 @@ public final class GamesOutside {
         denied.remove(uuid);
     }
 
+    /** A cached PC or an unanswered retry cannot override the last live denial for this PC. */
+    public static boolean canPublishShortcuts(ComputerDetails pc) {
+        return pc != null && pc.allowsGameShortcuts() && !denied.contains(pc.uuid);
+    }
+
     /** Whether names of games may show outside the app now. */
     public static boolean allowed(Context context) {
         return OutsideRules.allowed(
@@ -143,7 +148,7 @@ public final class GamesOutside {
             KnownGames known = KnownGames.read(context);
             // Filter before ranking so another PC can fill the slot. Keep history and search intact.
             List<KnownGames.Game> recents = new ArrayList<>(known.recents);
-            recents.removeIf(game -> denied.contains(game.pc.uuid));
+            recents.removeIf(game -> !canPublishShortcuts(game.pc));
             carryOut("icon", () -> IconGames.show(context,
                     OutsideRules.lastPlayed(known, recents, OutsideRules.Place.ICON)));
             carryOut("channel", () -> ContinueChannel.show(context,

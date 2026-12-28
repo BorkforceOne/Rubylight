@@ -114,6 +114,8 @@ public final class FrontendSync {
                     String recordedFingerprint = esde == null || exporter.hasAllCachedCovers(apps) ? fingerprint : null;
                     store.saveIfUnchanged(roms, esde, recordedFingerprint, covers);
                     LimeLog.info("Frontend sync wrote " + apps.size() + " games for " + launcher.label);
+                } catch (FrontendExporter.ShortcutsDeniedException ignored) {
+                    return failed;
                 } catch (IOException | RuntimeException e) {
                     LimeLog.warning("Frontend sync for " + launcher.label + " stopped: " + e);
                     // Stopped by the user or moved meanwhile: not this folder's failure to report.

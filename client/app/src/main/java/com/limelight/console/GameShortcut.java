@@ -14,6 +14,7 @@ import com.limelight.nativeapi.CachedAppListSource;
 import com.limelight.nativeapi.ConsoleSnapshot;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
+import com.limelight.outside.GamesOutside;
 import com.limelight.utils.ServerHelper;
 import com.limelight.utils.ShortcutHelper;
 
@@ -27,7 +28,7 @@ final class GameShortcut {
 
     /** A recent or favourite alone cannot prove that the PC still uses that number for this game. */
     private static NvApp verified(Context context, ComputerDetails pc, NvApp app, ConsoleSnapshot.Source source) {
-        if (pc == null || !pc.allowsGameShortcuts() || app.getAppId() == 0
+        if (!GamesOutside.canPublishShortcuts(pc) || app.getAppId() == 0
                 || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null;
         ShortcutManager manager = context.getSystemService(ShortcutManager.class);
         if (manager == null || !manager.isRequestPinShortcutSupported()) return null;

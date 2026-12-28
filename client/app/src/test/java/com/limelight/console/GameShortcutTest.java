@@ -4,6 +4,7 @@ package com.limelight.console;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
@@ -22,6 +23,8 @@ import com.limelight.nativeapi.ConsoleSnapshot;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.PairingManager;
+import com.limelight.outside.GamesOutside;
+import com.limelight.utils.ShortcutHelper;
 
 import java.util.Collections;
 
@@ -68,15 +71,42 @@ public class GameShortcutTest {
         Launcher.refuses = false;
         Launcher.asked = null;
         Runnable click = shortcutAction(screen, open);
+        assertNotNull(click);
         ComputerDetails denied = new ComputerDetails(pc);
         denied.permission = ComputerDetails.PERMISSION_VIEW;
         feed.update(denied);
         click.run();
-        org.junit.Assert.assertNull(Launcher.asked);
+        assertNull(Launcher.asked);
         assertEquals(screen.getString(R.string.unable_to_pin_shortcut), ShadowToast.getTextOfLatestToast());
+
+        // A failed poll can replace the denied PC with either a retry or the saved offline copy.
+        ComputerDetails retry = new ComputerDetails(pc);
+        retry.permission = -1;
+        ComputerDetails saved = new ComputerDetails(retry);
+        saved.state = ComputerDetails.State.OFFLINE;
+        saved.pairState = null;
+        try {
+            for (ComputerDetails cached : new ComputerDetails[] {retry, saved}) {
+                feed.update(pc);
+                click = shortcutAction(screen, open);
+                assertNotNull(click);
+                GamesOutside.hostAnswered(denied);
+                feed.update(denied);
+                feed.update(cached);
+                assertNotNull(feed.host(pc.uuid));
+                click.run();
+                assertNull(Launcher.asked);
+                assertNull("Reopening the menu should hide Create shortcut", shortcutAction(screen, open));
+                // The next genuine legacy reply lifts the denial.
+                GamesOutside.hostAnswered(pc);
+            }
+        } finally {
+            GamesOutside.forgetHost(pc.uuid);
+        }
 
         feed.update(pc);
         click = shortcutAction(screen, open);
+        assertNotNull(click);
         ComputerDetails offline = new ComputerDetails(pc);
         offline.state = ComputerDetails.State.OFFLINE;
         offline.permission = -1;
@@ -100,7 +130,8 @@ public class GameShortcutTest {
                 return () -> assertTrue(items.performItemClick(null, row, row));
             }
         }
-        throw new AssertionError("Missing Create shortcut action");
+        ShadowDialog.getLatestDialog().dismiss();
+        return null;
     }
 
     @Before
@@ -138,7 +169,7 @@ public class GameShortcutTest {
 
     @Test
     public void classicGridChecksPermissionAgainWhenPinning() {
-        com.limelight.utils.ShortcutHelper helper = new com.limelight.utils.ShortcutHelper(activity);
+        ShortcutHelper helper = new ShortcutHelper(activity);
         assertTrue(helper.canPinGame(pc));
         pc.permission = ComputerDetails.PERMISSION_LIST | ComputerDetails.PERMISSION_VIEW;
         assertFalse(helper.canPinGame(pc));
@@ -147,7 +178,38 @@ public class GameShortcutTest {
         pc.pairState = PairingManager.PairState.NOT_PAIRED;
         assertFalse(helper.canPinGame(pc));
         assertFalse(helper.createPinnedGameShortcut(pc, game(), null));
-        org.junit.Assert.assertNull(Launcher.asked);
+        assertNull(Launcher.asked);
+    }
+
+    @Test
+    public void cachedGamesAndClassicPinsRespectTheLastAnswerForTheirOwnPc() {
+        ShortcutHelper helper = new ShortcutHelper(activity);
+        ComputerDetails live = new ComputerDetails(pc);
+        live.state = ComputerDetails.State.ONLINE;
+        live.pairState = PairingManager.PairState.PAIRED;
+        live.permission = ComputerDetails.PERMISSION_VIEW;
+        ComputerDetails other = new ComputerDetails(pc);
+        other.uuid = "other";
+        pc.permission = ComputerDetails.PERMISSION_LAUNCH;
+        assertTrue(GameShortcut.offered(activity, pc, game(), null));
+        assertTrue(helper.canPinGame(pc));
+        try {
+            GamesOutside.hostAnswered(live);
+            assertRejected(game());
+            assertFalse(helper.canPinGame(pc));
+            assertFalse(helper.createPinnedGameShortcut(pc, game(), null));
+            assertNull(Launcher.asked);
+            assertTrue(GameShortcut.offered(activity, other, game(), null));
+            assertTrue(helper.canPinGame(other));
+
+            live.permission = -1;
+            GamesOutside.hostAnswered(live);
+            assertTrue(GameShortcut.offered(activity, pc, game(), null));
+            assertTrue(helper.createPinnedGameShortcut(pc, game(), null));
+            assertEquals(pc.uuid, Launcher.asked.getIntent().getStringExtra(AppView.UUID_EXTRA));
+        } finally {
+            GamesOutside.forgetHost(pc.uuid);
+        }
     }
 
     @Test
@@ -170,7 +232,7 @@ public class GameShortcutTest {
     private void assertRejected(NvApp app) {
         assertFalse(GameShortcut.offered(activity, pc, app, null));
         GameShortcut.create(activity, pc, app, null);
-        org.junit.Assert.assertNull(Launcher.asked);
+        assertNull(Launcher.asked);
     }
 
     @Test

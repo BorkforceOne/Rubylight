@@ -20,6 +20,7 @@ import com.limelight.nativeapi.HiddenStore;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.NvHTTP;
+import com.limelight.outside.GamesOutside;
 
 import org.xmlpull.v1.XmlPullParserException;
 
@@ -79,7 +80,7 @@ public final class FrontendExporter {
 
     /** Null unless a nonempty catalogue was read. Hiding every game gives an empty list. */
     private List<NvApp> loadVisible() {
-        if (!computer.allowsGameShortcuts()) return null;
+        if (!GamesOutside.canPublishShortcuts(computer)) return null;
         List<NvApp> apps = new ArrayList<>();
         try {
             String raw = CacheHelper.readInputStreamToString(
@@ -164,6 +165,13 @@ public final class FrontendExporter {
         return new DiskAssetLoader(context).getFile(computer.uuid, artKey(app));
     }
 
+    /** A denial after selection is not a failure of the user's chosen folder. */
+    static final class ShortcutsDeniedException extends IOException {
+        ShortcutsDeniedException() {
+            super("PC does not allow game shortcuts");
+        }
+    }
+
     /** Returns the number of entries written. Either tree may be null except the ROMs one. */
     public int export(List<NvApp> apps, Uri romsTree, Uri esdeTree) throws IOException {
         return export(apps, romsTree, esdeTree, new HashMap<String, String>());
@@ -183,7 +191,7 @@ public final class FrontendExporter {
      */
     public int export(Selection selection, Uri romsTree, Uri esdeTree, Map<String, String> ownCovers,
                       FrontendExportStore store) throws IOException {
-        if (!computer.allowsGameShortcuts()) throw new IOException("PC does not allow game shortcuts");
+        if (!GamesOutside.canPublishShortcuts(computer)) throw new ShortcutsDeniedException();
         List<NvApp> apps = selection.apps;
         String previous = store == null ? null : store.legacyFingerprint(romsTree, esdeTree);
         Uri romsRoot = treeRoot(romsTree);

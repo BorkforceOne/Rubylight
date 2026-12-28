@@ -116,7 +116,7 @@ public class ShortcutHelper {
     /** {@code artKey}: the launch's cover key ({@code Game.EXTRA_APP_ART_KEY}), or null. */
     public void reportGameLaunched(ComputerDetails computer, NvApp app, String artKey) {
         GamesOutside.hostAnswered(computer);
-        if (!computer.allowsGameShortcuts()) return;
+        if (!GamesOutside.canPublishShortcuts(computer)) return;
         tvChannelHelper.createTvChannel(computer);
         String resolvedArtKey = tvChannelHelper.addGameToChannel(computer, app, artKey);
         if (app.getRole() == NvApp.Role.STREAM) {
@@ -138,7 +138,7 @@ public class ShortcutHelper {
      * no game: a player who lets the names show outside the app gets the last games instead ({@code IconGames}).
      */
     void reportContinue(ComputerDetails computer, NvApp app, String artKey) {
-        if (sm == null || !computer.allowsGameShortcuts() || GamesOutside.allowed(context)) return;
+        if (sm == null || !GamesOutside.canPublishShortcuts(computer) || GamesOutside.allowed(context)) return;
         String id = computer.uuid + CONTINUE_SUFFIX;
         List<String> others = new ArrayList<>();
         for (ShortcutInfo info : sm.getDynamicShortcuts()) {
@@ -302,7 +302,7 @@ public class ShortcutHelper {
     }
 
     public boolean canPinGame(ComputerDetails computer) {
-        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && computer != null && computer.allowsGameShortcuts()
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && GamesOutside.canPublishShortcuts(computer)
                 && sm != null && sm.isRequestPinShortcutSupported();
     }
 
@@ -361,7 +361,7 @@ public class ShortcutHelper {
 
     /** Puts the pins of games that are back into use, as {@link #disableAppShortcuts}. */
     public void enableAppShortcuts(ComputerDetails computer, List<NvApp> apps) {
-        if (!computer.allowsGameShortcuts()) return;
+        if (!GamesOutside.canPublishShortcuts(computer)) return;
         List<String> ids = existingShortcutIds(computer, apps);
         if (!ids.isEmpty()) sm.enableShortcuts(ids);
     }

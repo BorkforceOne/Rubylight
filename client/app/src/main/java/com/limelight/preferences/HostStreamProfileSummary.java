@@ -20,6 +20,7 @@ import com.limelight.nvstream.http.HostCapabilities;
 import com.limelight.nvstream.http.PairingManager;
 import com.limelight.nvstream.wol.WakeOnLanSender;
 import com.limelight.nvstream.wol.WakeTargets;
+import com.limelight.outside.GamesOutside;
 import com.limelight.preferences.HostStreamProfile.Field;
 import com.limelight.ui.HostFeatureGate;
 import com.limelight.ui.NavigationDialogBuilder;
@@ -90,7 +91,7 @@ final class HostStreamProfileSummary {
                 actionRow(screen, host, "set_on_pc", R.string.hub_sync_sheet_title, () -> com.limelight.ui.HubProfileSheet.show(screen, pc))
                         .setSummary(R.string.hub_sync_sheet_summary);
             }
-            if (pc.allowsGameShortcuts()) {
+            if (GamesOutside.canPublishShortcuts(pc)) {
                 actionRow(screen, host, "frontend_export", R.string.frontend_export_menu, screen::startFrontendExport)
                         .setSummary(HostFrontendExporter.exportSummary(screen, pc));
                 host.addPreference(onlyFavouritesRow(screen, pc));

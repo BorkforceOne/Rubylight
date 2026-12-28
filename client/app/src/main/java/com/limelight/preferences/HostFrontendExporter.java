@@ -18,6 +18,7 @@ import com.limelight.R;
 import com.limelight.computers.IdentityManager;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
+import com.limelight.outside.GamesOutside;
 import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.utils.FrontendExportStore;
 import com.limelight.utils.FrontendExporter;
@@ -127,8 +128,8 @@ final class HostFrontendExporter {
     }
 
     void start() {
-        String hostUuid = activity.computer != null ? activity.computer.uuid : null;
-        if (exportRunning || (hostUuid != null && RUNNING_HOSTS.contains(hostUuid))) return;
+        if (exportRunning || !GamesOutside.canPublishShortcuts(activity.computer)
+                || RUNNING_HOSTS.contains(activity.computer.uuid)) return;
         FrontendLauncher[] launchers = FrontendLauncher.values();
         String[] labels = new String[launchers.length];
         for (int i = 0; i < labels.length; i++) labels[i] = launchers[i].label;

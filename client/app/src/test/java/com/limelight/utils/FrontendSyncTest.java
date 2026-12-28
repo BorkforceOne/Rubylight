@@ -1,7 +1,9 @@
 package com.limelight.utils;
 
 import android.app.Application;
+import android.content.ContentResolver;
 import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.pm.ProviderInfo;
 import android.net.Uri;
@@ -12,6 +14,8 @@ import com.limelight.AppView;
 import com.limelight.nativeapi.ConsoleRepository;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
+import com.limelight.nvstream.http.PairingManager;
+import com.limelight.outside.GamesOutside;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -131,6 +135,46 @@ public class FrontendSyncTest {
         String[] names = file("roms/butterpollo").list();
         Arrays.sort(names);
         return names;
+    }
+
+    @Test
+    public void aDenialAfterSelectionLeavesThePreviousExportAndItsFolderIntact() throws Exception {
+        hostGames("Game", "Racing");
+        exported();
+        String previous = store.fingerprint();
+        hostGames("Game");
+        FrontendExporter exporter = new FrontendExporter(context, computer);
+        FrontendExporter.Selection selection = exporter.selection();
+        assertEquals(1, selection.apps.size());
+        ComputerDetails reply = new ComputerDetails(computer);
+        reply.state = ComputerDetails.State.ONLINE;
+        reply.pairState = PairingManager.PairState.PAIRED;
+        reply.permission = ComputerDetails.PERMISSION_VIEW;
+        try {
+            // The PC answers while sync checks the folder grant, after selecting the new list.
+            Context duringSync = new ContextWrapper(context) {
+                @Override public ContentResolver getContentResolver() {
+                    GamesOutside.hostAnswered(reply);
+                    return super.getContentResolver();
+                }
+            };
+            assertTrue(FrontendSync.sync(duringSync, computer, exporter).isEmpty());
+            assertNull(exporter.selection().apps);
+            assertThrows(FrontendExporter.ShortcutsDeniedException.class, () ->
+                    exporter.export(selection, romsTree, esdeTree, store.covers(esdeTree), store));
+            assertTrue(sync().isEmpty());
+            assertArrayEquals(new String[] {"Game.art", "Racing.art"}, entries());
+            assertTrue(store.sameFolders(romsTree, esdeTree));
+            assertEquals(previous, store.fingerprint());
+            assertFalse(store.failed());
+
+            reply.permission = -1;
+            GamesOutside.hostAnswered(reply);
+            assertTrue(sync().isEmpty());
+            assertArrayEquals(new String[] {"Game.art"}, entries());
+        } finally {
+            GamesOutside.forgetHost(computer.uuid);
+        }
     }
 
     @Test

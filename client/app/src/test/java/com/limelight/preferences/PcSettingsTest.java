@@ -21,6 +21,7 @@ import com.limelight.nvstream.http.HostCapabilities;
 import com.limelight.nvstream.http.PairingManager;
 import com.limelight.nvstream.http.TestHosts;
 import com.limelight.nvstream.wol.WakeTargets;
+import com.limelight.outside.GamesOutside;
 import com.limelight.ui.HubProfileSheetTest;
 import com.limelight.utils.CacheHelper;
 import com.limelight.utils.FrontendEntry;
@@ -284,6 +285,35 @@ public class PcSettingsTest {
             screen.showComputer(computer);
             assertNull(row(screen, "frontend_export"));
         } finally {
+            controller.pause().stop().destroy();
+        }
+    }
+
+    @Test
+    public void aCachedPcCannotOfferAnExportAfterALiveDenial() {
+        String uuid = "denied-pc";
+        ActivityController<HostStreamSettings> controller = open(uuid, TestHosts.rubylight());
+        try {
+            HostStreamSettings screen = controller.get();
+            Preference export = row(screen, "frontend_export");
+            assertNotNull(export);
+            ComputerDetails reply = pc(uuid, TestHosts.rubylight(), true);
+            reply.permission = ComputerDetails.PERMISSION_VIEW;
+            GamesOutside.hostAnswered(reply);
+            android.app.Dialog before = ShadowDialog.getLatestDialog();
+            click(export);
+            assertSame(before, ShadowDialog.getLatestDialog());
+
+            screen.showComputer(pc(uuid, TestHosts.rubylight(), false));
+            assertNull(row(screen, "frontend_export"));
+            assertNull(row(screen, "frontend_favourites"));
+            reply.permission = -1;
+            GamesOutside.hostAnswered(reply);
+            screen.showComputer(reply);
+            assertNotNull(row(screen, "frontend_export"));
+            assertNotNull(row(screen, "frontend_favourites"));
+        } finally {
+            GamesOutside.forgetHost(uuid);
             controller.pause().stop().destroy();
         }
     }
