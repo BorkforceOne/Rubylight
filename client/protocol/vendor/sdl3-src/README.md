@@ -152,6 +152,12 @@ either (libsdl-org/SDL issue 10876; pull request 14157 adds no Vulkan path).
   G7 Pro over Bluetooth and the Tarantula 8K keep what SDL 3.4.20 does with them. The driver needs
   the controller's `/dev/hidraw*` node; the patch also logs, for every controller with a driver of
   SDL's, when that node cannot be opened. Drop the patch with SDL 3.6, whose driver this is.
+- `patches/8bitdo-reconnect.patch` (Linux via `build.rs` and macOS via `desktop-media/macos-deps.sh`;
+  dated 2026-12-28) is SDL's fix from commit `68c1e451a05e060d94f7884549cbd206d5fdefeb` (in
+  SDL 3.4.22), by Sam Lantinga. For the Ultimate 2 Wireless over Bluetooth only, it checks for the
+  first report with 5 reads of up to 100 ms instead of 3 of 80 ms, so the 34-byte v1.03 report after
+  hotplugging is seen and gyro, rumble and battery stay available. Drop the patch with SDL 3.4.22
+  or later. A slow reconnect can hold SDL's joystick lock up to 0.5 s instead of 0.24 s.
 - `patches/texture-headroom.patch` (Linux via `build.rs` and macOS via `desktop-media/macos-deps.sh`)
   makes a draw read the texture's `SDL_PROP_TEXTURE_HDR_HEADROOM_FLOAT` again, so SDL's own tone map
   follows the peak of each HDR10+ picture. SDL 3.4.20 reads the headroom once, as it makes the

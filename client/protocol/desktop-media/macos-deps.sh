@@ -24,6 +24,7 @@ sdl_patches=(
   "$here"/../vendor/sdl3-src/patches/texture-headroom.patch
   "$here"/../vendor/sdl3-src/patches/gamesir-hid.patch
   "$here"/../vendor/sdl3-src/patches/mfi-back-buttons.patch
+  "$here"/../vendor/sdl3-src/patches/8bitdo-reconnect.patch
 )
 inputs=("$0" "${ffmpeg_patches[@]}")
 if [[ ${NIGHTJAR_PYROWAVE_METAL:-0} == 1 ]]; then

@@ -592,6 +592,15 @@ fn the_gamesir_driver_is_wired_for_macos_too() {
     assert!(include_str!("../../macos-deps.sh").contains("gamesir-hid.patch"));
 }
 
+#[test]
+fn the_8bitdo_reconnect_fix_is_wired_for_macos_too() {
+    let patch = include_str!("../../../vendor/sdl3-src/patches/8bitdo-reconnect.patch");
+    assert!(patch.contains("+++ b/src/joystick/hidapi/SDL_hidapi_8bitdo.c"));
+    assert!(patch.contains("const int MAX_ATTEMPTS = 5;"));
+    assert!(patch.contains("SDL_hid_read_timeout(device->dev, data, sizeof(data), 100)"));
+    assert!(include_str!("../../macos-deps.sh").contains("8bitdo-reconnect.patch"));
+}
+
 /// A Kishi V3 Pro's back buttons reach the app on an iPad and a Mac only through this patch.
 #[test]
 fn apples_back_buttons_are_wired_for_ios_and_macos() {

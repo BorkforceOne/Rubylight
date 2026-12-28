@@ -435,6 +435,16 @@ Lantinga), by Sam Lantinga, chenzw, walle and XRenWu. Changed 2026-12-24 for SDL
 to that controller (client/protocol/vendor/sdl3-src/patches/gamesir-hid.patch). The file keeps SDL's
 notice; full text in third-party/licenses/SDL-LICENSE.txt.
 
+SDL (8BitDo Ultimate 2 Wireless in Nightjar desktop)
+
+Nightjar's Linux and macOS builds carry SDL's fix for detecting the 8BitDo Ultimate 2 Wireless
+Controller when it hotplugs over Bluetooth in SDL 3.4.20:
+src/joystick/hidapi/SDL_hidapi_8bitdo.c from SDL commit
+68c1e451a05e060d94f7884549cbd206d5fdefeb (https://github.com/libsdl-org/SDL, zlib license,
+Copyright (C) 1997-2026 Sam Lantinga), by Sam Lantinga. Changed 2026-12-28 for SDL 3.4.20 and
+limited to that controller (client/protocol/vendor/sdl3-src/patches/8bitdo-reconnect.patch). The
+file keeps SDL's notice; full text in third-party/licenses/SDL-LICENSE.txt.
+
 SDL (Apple controller back buttons in Nightjar)
 
 NickMagic25 adapted src/joystick/apple/SDL_mfijoystick.m in SDL 3.4.20
