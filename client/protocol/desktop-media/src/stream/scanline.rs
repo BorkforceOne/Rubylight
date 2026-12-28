@@ -769,8 +769,12 @@ mod win {
             Some(scan)
         }
 
+        pub(in crate::stream) fn is_open(&self) -> bool {
+            self.adapter != 0
+        }
+
         pub fn sample(&self) -> Option<Sample> {
-            if self.adapter == 0 {
+            if !self.is_open() {
                 return None;
             }
             let mut query = D3DKMT_GETSCANLINE {
@@ -795,9 +799,8 @@ mod win {
             monitor == self.monitor
         }
 
-        /// Reopens on the new monitor when the window moved to another one. When the new monitor
-        /// cannot be opened the old handle is closed (it reads another display's scan) and every
-        /// reading fails from then on.
+        /// Follow a move once, even if opening the new adapter fails. Keep its monitor handle
+        /// so a later move can recover without retrying an unsupported display at each present.
         pub fn follow_window(&mut self) -> Follow {
             let Some((monitor, device, rows)) = monitor_of(self.window) else {
                 return Follow::Same;
@@ -806,13 +809,12 @@ mod win {
                 return Follow::Same;
             }
             self.close();
+            self.monitor = monitor;
             let Some((adapter, source)) = open_adapter(&device) else {
-                self.monitor = monitor;
                 return Follow::Lost;
             };
             self.adapter = adapter;
             self.source = source;
-            self.monitor = monitor;
             self.id = monitor_id(&device);
             self.device = device;
             self.rows = rows;

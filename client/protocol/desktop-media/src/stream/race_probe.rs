@@ -47,6 +47,19 @@ type Slot<T> = Arc<Mutex<Option<(u32, T)>>>;
 /// What the calibration thread leaves: the beam.
 type Calibration = Slot<Result<Beam, CalibrationError>>;
 
+/// A slow worker for the previous display must not overwrite an unread result for the new one.
+/// An older result arriving into an empty slot is harmless: `take_current` rejects it.
+#[cfg(any(windows, target_os = "linux", test))]
+fn publish<T>(slot: &Slot<T>, generation: u32, result: T) {
+    if let Ok(mut pending) = slot.lock()
+        && pending
+            .as_ref()
+            .is_none_or(|(queued, _)| *queued <= generation)
+    {
+        *pending = Some((generation, result));
+    }
+}
+
 /// The result if it is for `generation`. A result for an earlier one (the window moved to another
 /// monitor while it ran) is dropped: it measured the wrong display.
 fn take_current<T>(slot: &Slot<T>, generation: u32) -> Option<T> {
@@ -203,6 +216,25 @@ pub struct RaceProbe {
     wayland: WaylandGrid,
 }
 
+/// Keep the reader even after a failed move: it remembers the unreadable monitor and
+/// only opens an adapter again when the window leaves it. A stream that could not open
+/// a reader in the first place does no polling.
+#[cfg(any(windows, test))]
+fn follow_scan<S>(
+    scan: Option<&mut S>,
+    presents: u32,
+    at_window: impl FnOnce(&S) -> bool,
+    follow_window: impl FnOnce(&mut S) -> Follow,
+) -> Follow {
+    const FOLLOW_EVERY: u32 = 120;
+    match scan {
+        Some(scan) if presents.is_multiple_of(FOLLOW_EVERY) || !at_window(scan) => {
+            follow_window(scan)
+        }
+        _ => Follow::Same,
+    }
+}
+
 impl RaceProbe {
     fn new(scanline_ok: bool, topic: &'static str) -> Self {
         Self {
@@ -278,6 +310,7 @@ impl RaceProbe {
         {
             self.scan
                 .as_ref()
+                .filter(|scan| scan.is_open())
                 .map(super::scanline::Scanline::display_id)
         }
         #[cfg(not(windows))]
@@ -329,12 +362,12 @@ impl RaceProbe {
                 // Another display has another scan: whatever was measured is not about this one.
                 self.forget();
                 self.moves += 1;
+                self.scanline_ok = follow == Follow::Moved;
                 if follow == Follow::Lost {
                     eprintln!(
                         "nightjar: {}: the scan line of the monitor the window moved to cannot be read",
                         self.topic
                     );
-                    self.scanline_ok = false;
                     return false;
                 }
                 eprintln!(
@@ -456,7 +489,7 @@ impl RaceProbe {
             test(self);
         }
         self.decide(around);
-        moved || rechecked || again
+        self.scanline_ok && (moved || rechecked || again)
     }
 
     /// Folds what the calibration thread found and the check so far into the verdict.
@@ -531,14 +564,11 @@ mod win {
         Beam, CalibrationError, Follow, RESTART_WINDOW_NS, Restart, Sample, Scanline,
         calibrate_scan, restart, restart_delay_ns, sleep_restart_poll,
     };
-    use super::{RaceProbe, Surroundings};
+    use super::{RaceProbe, Surroundings, follow_scan, publish};
 
     /// How long the calibration reads the scan line, and how often.
     const CALIBRATION: Duration = Duration::from_millis(1200);
     const EVERY: Duration = Duration::from_micros(250);
-
-    /// Presents between looks at whether the window moved to another monitor.
-    const FOLLOW_EVERY: u32 = 120;
 
     /// A helper that gets to a present more than this late (ns) has missed the first readings of
     /// the scan it was to watch for, and says nothing about that present.
@@ -595,7 +625,10 @@ mod win {
                 generation: job.generation,
             };
             let now = clock.elapsed().as_nanos() as u64;
-            if scan.follow_window() == Follow::Same && now <= job.returned_ns + LATE_START_NS {
+            if scan.follow_window() == Follow::Same
+                && scan.is_open()
+                && now <= job.returned_ns + LATE_START_NS
+            {
                 let end = job.returned_ns + RESTART_WINDOW_NS;
                 let mut after = Vec::with_capacity(64);
                 while (clock.elapsed().as_nanos() as u64) < end {
@@ -630,12 +663,7 @@ mod win {
                         scan.device_name(),
                         scan.rows()
                     );
-                    probe.helper = Helper::spawn(window, scan.clock());
-                    if probe.helper.is_none() {
-                        eprintln!("nightjar: {topic}: could not start the restart check's thread");
-                        probe.scanline_ok = false;
-                    }
-                    probe.calibrate_in_background(window);
+                    probe.measure(window);
                 }
                 None => eprintln!(
                     "nightjar: {topic}: the scan line of the window's monitor cannot be read (D3DKMTGetScanLine)"
@@ -645,7 +673,19 @@ mod win {
             probe
         }
 
-        fn calibrate_in_background(&mut self, window: HWND) {
+        fn measure(&mut self, window: HWND) {
+            let Some(scan) = &self.scan else { return };
+            if self.helper.is_none() {
+                self.helper = Helper::spawn(window, scan.clock());
+                if self.helper.is_none() {
+                    eprintln!(
+                        "nightjar: {}: could not start the restart check's thread",
+                        self.topic
+                    );
+                    self.scanline_ok = false;
+                    return;
+                }
+            }
             let result = self.calibration.clone();
             let generation = self.generation;
             // HWND is a plain handle value; the thread opens its own adapter on it.
@@ -657,9 +697,7 @@ mod win {
                         Some(scan) => calibrate_scan(&scan, CALIBRATION, EVERY),
                         None => Err(CalibrationError::NoScan),
                     };
-                    if let Ok(mut slot) = result.lock() {
-                        *slot = Some((generation, outcome));
-                    }
+                    publish(&result, generation, outcome);
                 });
             if let Err(error) = spawned {
                 eprintln!(
@@ -673,7 +711,9 @@ mod win {
         /// Whether the beam is that of the monitor the window is on: a move is only followed after
         /// the next present.
         pub fn at_window(&self) -> bool {
-            self.scan.as_ref().is_some_and(Scanline::at_window)
+            self.scan
+                .as_ref()
+                .is_some_and(|scan| scan.is_open() && scan.at_window())
         }
 
         /// The beam just before a present is issued, while the window is still on the monitor
@@ -681,7 +721,7 @@ mod win {
         pub fn before(&self) -> Option<Sample> {
             self.scan
                 .as_ref()
-                .filter(|scan| scan.at_window())
+                .filter(|scan| scan.is_open() && scan.at_window())
                 .and_then(Scanline::sample)
         }
 
@@ -709,21 +749,18 @@ mod win {
         /// then folds the verdict. `before` is `before()`'s reading.
         pub fn after(&mut self, window: HWND, before: Option<Sample>, around: Surroundings) {
             self.presents += 1;
-            let mut follow = Follow::Same;
-            // Follow a move as soon as the window is on another monitor, not only at the next
-            // periodic check: the old display's beam and verdict say nothing about the new one.
-            let moved = self.scan.as_ref().is_some_and(|scan| !scan.at_window());
-            if moved || self.presents.is_multiple_of(FOLLOW_EVERY) {
-                follow = self
-                    .scan
-                    .as_mut()
-                    .map_or(Follow::Same, Scanline::follow_window);
-                if follow == Follow::Lost {
-                    self.scan = None;
-                }
+            let follow = follow_scan(
+                self.scan.as_mut(),
+                self.presents,
+                Scanline::at_window,
+                Scanline::follow_window,
+            );
+            if follow == Follow::Lost {
+                // Release the helper's adapter too. The next readable display starts a new one.
+                self.helper = None;
             }
             if self.fold(around, follow, |probe| probe.test_present(before)) {
-                self.calibrate_in_background(window);
+                self.measure(window);
             }
         }
 
@@ -1006,17 +1043,14 @@ impl RaceProbe {
             .name("drm-vrr".into())
             .spawn(move || {
                 let reading = reader(&display);
-                if let Ok(mut slot) = slot.lock() {
-                    *slot = Some((generation, reading));
-                }
+                publish(&slot, generation, reading);
             });
-        if let Err(error) = spawned
-            && let Ok(mut slot) = self.drm_slot.lock()
-        {
-            *slot = Some((
+        if let Err(error) = spawned {
+            publish(
+                &self.drm_slot,
                 generation,
                 super::drm_vrr::Reading::Unknown(format!("could not start the read: {error}")),
-            ));
+            );
         }
     }
 
