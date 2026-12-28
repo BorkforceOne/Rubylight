@@ -669,8 +669,9 @@ fn a_running_host_that_misses_an_answer_is_asked_again() {
 fn retries_cannot_erase_a_partial_busy_answer() {
     let active = "<root><RustHostVersion>8.1.6</RustHostVersion><RustHostSessionCount>1</RustHostSessionCount>";
     let idle = "<root><RustHostVersion>8.1.6</RustHostVersion><RustHostSessionCount>0</RustHostSessionCount><RustHostPendingSessionCount>0</RustHostPendingSessionCount><RustHostApplicationActive>0</RustHostApplicationActive></root>";
-    let retry = |last: Option<&str>| {
-        let mut replies = [None, Some(active), None, None, last].into_iter();
+    let open = "<root><RustHostSessionCount>0</RustHostSessionCount><RustHostPendingSessionCount>0</RustHostPendingSessionCount><RustHostApplicationActive>1</RustHostApplicationActive>";
+    let retry = |first: &str, next: Option<&str>, last: Option<&str>| {
+        let mut replies = [Some(first), next, None, None, last].into_iter();
         let answer = answer_of(
             || {
                 replies
@@ -685,10 +686,13 @@ fn retries_cannot_erase_a_partial_busy_answer() {
         activity_in(&answer.unwrap())
     };
     for last in [None, Some(""), Some("HTTP/1.1 200 OK\r\n\r\n")] {
-        assert_eq!(retry(last), Activity::Streaming);
+        assert_eq!(retry(active, None, last), Activity::Streaming);
+        assert_eq!(retry(open, None, last), Activity::Open);
+        assert_eq!(retry(open, Some(active), last), Activity::Streaming);
+        assert_eq!(retry(active, Some(open), last), Activity::Streaming);
     }
     // A later complete report can confirm that the stream ended.
-    assert_eq!(retry(Some(idle)), Activity::Idle);
+    assert_eq!(retry(active, None, Some(idle)), Activity::Idle);
 }
 #[test]
 fn a_stopped_or_unresponsive_host_does_not_block_setup() -> Result<()> {

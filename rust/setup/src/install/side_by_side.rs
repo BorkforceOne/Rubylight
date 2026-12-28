@@ -618,6 +618,8 @@ pub(super) fn answer_of(
     let complete = |answer: &std::io::Result<String>| {
         answer.as_ref().is_ok_and(|text| text.contains("</root>"))
     };
+    let activity =
+        |reply: &std::io::Result<String>| reply.as_deref().map_or(Activity::Idle, activity_in);
     let mut answer = ask();
     for _ in 0..4 {
         if complete(&answer) || !host_running() {
@@ -625,7 +627,12 @@ pub(super) fn answer_of(
         }
         pause();
         let next = ask();
-        if !complete(&next) && answer.as_ref().is_ok_and(|text| !reports_idle(text)) {
+        if !complete(&next)
+            && matches!(
+                (activity(&answer), activity(&next)),
+                (Activity::Streaming, _) | (Activity::Open, Activity::Idle)
+            )
+        {
             continue;
         }
         answer = next;
