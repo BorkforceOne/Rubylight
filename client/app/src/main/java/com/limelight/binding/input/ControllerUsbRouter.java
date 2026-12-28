@@ -409,6 +409,11 @@ final class ControllerUsbRouter {
             if (buttonFlags != context.lastRawButtons) chordQuitFlags = chordButtonMask(context, buttonFlags);
             int buttons = context.buttonMap.mapButtonFlags(buttonFlags, handler.prefConfig.flipFaceButtons);
             ControllerHandler.RadialWheelHost wheel = handler.radialWheelHost;
+            // A change-only USB pad may send no other neutral report before the next press.
+            if (!handler.inputEnabled && context.usbStartDown && (buttons & ControllerPacket.PLAY_FLAG) == 0) {
+                context.usbStartDown = false;
+                if (wheel != null) wheel.continuingDismissedStart(context, false);
+            }
             if (wheel != null && handler.inputEnabled && handler.padCapture == null) {
                 boolean startPressed = (buttons & ControllerPacket.PLAY_FLAG) != 0;
                 boolean prevStart = context.usbStartDown;
