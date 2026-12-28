@@ -87,6 +87,9 @@ rm -rf "$stage"
 mkdir -p "$stage"
 cp "$exe" "$stage/nightjar"
 strip "$stage/nightjar"
+if [[ ${RUBYLIGHT_NETWORK_SDKS:-} == 1 ]]; then
+	python3 "$workspace/traverse/build_networks.py" "$stage"
+fi
 if [[ -n $sdk ]]; then
 	cp "$sdk/libpyrowave-shared.so" "$stage/"
 	cp "$sdk/build-info.txt" "$stage/pyrowave-sdk-build-info.txt"
@@ -186,6 +189,17 @@ tar -C "$out" -czf "$out/$name.tar.gz" "$name"
 unpacked=$(mktemp -d)
 tar -C "$unpacked" -xzf "$out/$name.tar.gz"
 cmp "$here/assets/NOTICE-DECODERS.txt" "$unpacked/$name/licenses-nightjar/NOTICE-DECODERS.txt"
+if [[ ${RUBYLIGHT_NETWORK_SDKS:-} == 1 ]]; then
+	for lib in librltsnet.so libzt.so; do
+		cmp "$stage/$lib.notices.txt" "$unpacked/$name/$lib.notices.txt"
+		cmp "$stage/$lib" "$unpacked/$name/$lib"
+		resolved=$(ldd "$unpacked/$name/$lib")
+		if grep -q 'not found' <<<"$resolved"; then
+			echo "error: $lib has missing dependencies: $resolved" >&2
+			exit 1
+		fi
+	done
+fi
 resolved=$(ldd "$unpacked/$name/nightjar")
 if grep -q 'not found' <<<"$resolved"; then
 	echo "error: nightjar from the archive has libraries that are not found:" >&2

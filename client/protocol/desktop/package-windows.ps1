@@ -164,6 +164,21 @@ if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force $stage | Out-Null
 Copy-Item $exe $stage
 foreach ($path in $found.Values) { Copy-Item $path $stage }
+if ($env:RUBYLIGHT_NETWORK_SDKS -eq '1') {
+    $previousArch, $previousCC = $env:GOARCH, $env:CC
+    try {
+        $env:GOARCH = if ($arch -eq 'arm64') { 'arm64' } else { 'amd64' }
+        if ($cross) {
+            $env:CC = if ($arch -eq 'arm64') { 'aarch64-w64-mingw32-clang' } else { 'x86_64-w64-mingw32-clang' }
+        } elseif ($arch -eq 'arm64') {
+            $env:CC = 'clang'
+        }
+        python (Join-Path $workspace 'traverse\build_networks.py') $stage
+        if ($LASTEXITCODE -ne 0) { throw 'Network SDK build failed' }
+    } finally {
+        $env:GOARCH, $env:CC = $previousArch, $previousCC
+    }
+}
 # MSYS2 runtime DLLs whose licence must travel with them: the ARM64 exe imports LLVM's
 # libunwind.dll (Rust's gnullvm target links it dynamically), under Apache-2.0 with LLVM
 # exceptions, whose exception covers only code built into a program, not the DLL itself.

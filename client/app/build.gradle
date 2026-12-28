@@ -1248,6 +1248,20 @@ def rustAbis = (project.hasProperty('abiFilters') ?
         new ArrayList<String>(canonicalAbiOrder))
         .unique()
         .sort { a, b -> canonicalAbiOrder.indexOf(a) <=> canonicalAbiOrder.indexOf(b) }
+// Optional, explicitly staged by protocol/traverse/build_android.py.
+if (project.hasProperty('overlaySdk')) {
+    def sdk = rootProject.file(project.property('overlaySdk'))
+    rustAbis.each { abi ->
+        ['librltsnet.so', 'libzt.so'].each { name ->
+            if (!new File(sdk, "jniLibs/$abi/$name").isFile() ||
+                    !new File(sdk, "assets/overlay-notices/$abi/${name}.notices.txt").isFile()) {
+                throw new GradleException("Incomplete overlay SDK for $abi. Run protocol/traverse/build_android.py.")
+            }
+        }
+    }
+    android.sourceSets.main.jniLibs.srcDir(new File(sdk, 'jniLibs'))
+    android.sourceSets.main.assets.srcDir(new File(sdk, 'assets'))
+}
 def rustProfile = project.findProperty('rustProfile')?.toString()?.trim() ?: 'release'
 def rustAbiParallelism = (project.findProperty('rustAbiParallelism') ?:
         (rustAbis.size() > 1 && Runtime.runtime.availableProcessors() >= 4 ? '2' : '1')) as int

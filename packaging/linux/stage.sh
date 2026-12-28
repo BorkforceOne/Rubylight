@@ -39,6 +39,9 @@ runtime=$prefix/lib/rubylight
 licenses=$prefix/share/licenses/rubylight
 assets=$prefix/share/rubylight/assets
 install -Dm755 -t "$runtime" "$build/bin/"{butterpollo,butterpollo-start} "$sdk/lib/libpyrowave-shared.so.1"
+if [[ ${RUBYLIGHT_NETWORK_SDKS:-0} == 1 ]]; then
+  python3 client/protocol/traverse/build_networks.py "$runtime"
+fi
 install -Dm755 -t "$prefix/bin" "$build/bin/rubylight-mcp"
 ln -s ../lib/rubylight/butterpollo "$prefix/bin/rubylight"
 ln -s ../lib/rubylight/butterpollo-start "$prefix/bin/rubylight-start"
