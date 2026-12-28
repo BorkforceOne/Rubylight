@@ -364,7 +364,7 @@ impl Transport<'_> {
         let picture = recovery::picture_pace(
             s,
             pace,
-            steady.burst_bps.filter(|_| !recovery_frame),
+            recovery_frame,
             frame.planned_frame.map(|(_, wire)| wire as u64),
             (frame.wire_frame, frame.idr),
             dequeued,
@@ -570,9 +570,8 @@ impl Transport<'_> {
         let ipv6 = super::peer_is_ipv6(peer.ip());
         let wire_overhead = super::peer_wire_overhead(ipv6, peer);
         let tunnelled = crate::network::tunnelled_ip(peer.ip());
-        let bps = cur.picture.bps;
-        // The datagram size, pace and batch cap are constant for the frame,
-        // so the batch payload limit is computed once, not for every batch.
+        let bps = cur.picture.opening_bps();
+        // Keep the opening rate's batch cap even when the tail can leave faster.
         let max_batch =
             network_pacing::recv_buf_batch_cap(s.config.client_recv_buf_kib, self.batch_kb * 1024);
         let budget = network_pacing::startup_batch_payload_limit_for_period_with_overhead(
@@ -664,11 +663,6 @@ impl Transport<'_> {
                 let limit = if cur.batches == 0 { opening } else { budget };
                 let count = Batch::slab_count(block_count - offset, stride, limit);
                 let chunk = slab.range_bytes(offset, count);
-                let batch_wire_bytes = if frame.idr {
-                    chunk.len() + count * wire_overhead
-                } else {
-                    0
-                };
                 let batch_before = self.batch.drops();
                 let full_until = self
                     .stall
@@ -730,7 +724,7 @@ impl Transport<'_> {
                         0
                     };
                 self.pacer
-                    .sent(finished, paced_bytes, sent_packets, ipv6, bps);
+                    .sent(finished, paced_bytes, sent_packets, ipv6, cur.picture.bps);
                 self.recv_burst.sent(
                     finished,
                     paced_bytes,
@@ -738,9 +732,18 @@ impl Transport<'_> {
                     ipv6,
                     cur.picture.capped_bps,
                 );
+                cur.picture.after_batch(
+                    &mut self.recv_burst,
+                    &self.pacer,
+                    stride,
+                    wire_overhead,
+                    count,
+                    sent_packets,
+                );
                 if frame.idr {
-                    cur.remaining_wire_bytes =
-                        cur.remaining_wire_bytes.saturating_sub(batch_wire_bytes);
+                    cur.remaining_wire_bytes = cur
+                        .remaining_wire_bytes
+                        .saturating_sub(chunk.len() + count * wire_overhead);
                     // A stalled socket is not predictable from the configured
                     // pace. Keep the strict barrier for the rest of that IDR.
                     cur.recovery_overlap_safe &= self.batch.dropped == cur.drops_before.dropped
@@ -816,7 +819,7 @@ impl Transport<'_> {
             sent_bytes,
             ..
         } = cur;
-        let bps = picture.bps;
+        let bps = picture.opening_bps();
         let frame_drops = self.batch.drops_since(drops_before);
         let (link_packets, link_bytes) =
             super::reached_socket(sent_packets, frame_drops.dropped, sent_bytes, frame.peer);

@@ -267,7 +267,6 @@ impl InlineSender {
                 }
             }
         };
-        let burst_bps = pace.burst_bps.filter(|_| !recovery_frame);
         let pace = if recovery_frame {
             crate::video_send::recovery::recovery_pace_with(
                 ctx.s,
@@ -288,7 +287,7 @@ impl InlineSender {
         let picture = crate::video_send::recovery::picture_pace(
             ctx.s,
             pace,
-            burst_bps,
+            recovery_frame,
             wire_bytes,
             (wire_frame, idr),
             Instant::now(),

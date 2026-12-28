@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 mod recv_burst;
 mod refusal;
-pub use recv_burst::{RecvBurst, recv_burst_limit_bytes, recv_burst_suits};
+pub use recv_burst::{FixedTail, RecvBurst, recv_burst_limit_bytes, recv_burst_suits};
 pub use refusal::{
     REFUSAL_CARE, SendRefusal, recovery_cap_after_refusal, recovery_pace_after_refusal,
 };

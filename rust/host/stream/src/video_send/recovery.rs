@@ -165,6 +165,42 @@ pub(crate) struct PicturePace {
     pub bps: u64,
     pub capped_bps: Option<u64>,
     pub receiver_limited: bool,
+    tail: Option<network_pacing::FixedTail>,
+}
+
+impl PicturePace {
+    /// Only a receiver-limited picture that sped up partway has both rates.
+    pub(crate) fn opening_bps(&self) -> u64 {
+        self.capped_bps
+            .filter(|_| self.receiver_limited)
+            .unwrap_or(self.bps)
+    }
+
+    /// Keep the smaller batch size. Only the spacing of the remaining batches changes.
+    pub(crate) fn after_batch(
+        &mut self,
+        receiver: &mut network_pacing::RecvBurst,
+        pacer: &network_pacing::Pacer,
+        stride: usize,
+        overhead: usize,
+        packets: usize,
+        sent: usize,
+    ) {
+        if self.tail.is_none() {
+            return;
+        }
+        // Even a refusal that parity covers is a reason to keep the cap.
+        // Smaller datagrams can still cost a whole page each on Android.
+        if sent != packets || stride < 1408 {
+            self.tail = None;
+            return;
+        }
+        let wire_bytes = packets * (stride + overhead);
+        if let Some(rate) = receiver.admit_tail(&mut self.tail, pacer, wire_bytes) {
+            self.capped_bps = Some(self.bps);
+            self.bps = rate;
+        }
+    }
 }
 
 /// Static per-stream pacing configuration read once at sender startup instead
@@ -503,7 +539,7 @@ fn select_with_outer(
 pub(crate) fn picture_pace(
     session: &Session,
     pace: Pace,
-    burst_bps: Option<u64>,
+    recovery_frame: bool,
     wire_bytes: Option<u64>,
     (wire_frame, idr): (u32, bool),
     now: Instant,
@@ -512,12 +548,21 @@ pub(crate) fn picture_pace(
 ) -> PicturePace {
     let (base, burst_bps) = match pace.fixed_cap_bps {
         Some(cap) => (cap, Some(pace.bps)),
-        None => (pace.bps, burst_bps),
+        None => (pace.bps, pace.burst_bps.filter(|_| !recovery_frame)),
     };
-    let burst_bps =
+    let mut burst_bps =
         burst_bps.filter(|_| wire_bytes.is_some_and(|wire| recv_burst.admit(now, pacer, wire)));
     if burst_bps.is_none() {
+        let start = now.max(pacer.due());
         recv_burst.hold(pacer);
+        // When the preceding picture finished early, waiting its turn can
+        // free enough of the receive window for this one to fit (#291).
+        if pace.fixed_cap_bps.is_some()
+            && pacer.due() > start
+            && wire_bytes.is_some_and(|wire| recv_burst.admit(now, pacer, wire))
+        {
+            burst_bps = Some(pace.bps);
+        }
     }
     // The loss guard judges the rate this picture really leaves at. If a loss slowed the
     // stream in between, the cap applies as well.
@@ -526,10 +571,17 @@ pub(crate) fn picture_pace(
         slowed if burst_bps.is_some_and(|burst| slowed < burst) => slowed.min(base),
         chosen => chosen,
     };
+    let receiver_limited = pace.fixed_cap_bps.is_some() && burst_bps.is_none();
+    let tail = if receiver_limited && !recovery_frame && bps == base {
+        wire_bytes.and_then(|wire| recv_burst.fixed_tail(wire, pace.bps))
+    } else {
+        None
+    };
     PicturePace {
         bps,
         capped_bps: burst_bps.map(|_| base),
-        receiver_limited: pace.fixed_cap_bps.is_some() && burst_bps.is_none(),
+        receiver_limited,
+        tail,
     }
 }
 

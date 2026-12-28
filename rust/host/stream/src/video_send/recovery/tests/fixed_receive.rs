@@ -68,13 +68,16 @@ fn a_fixed_limit_protects_large_pictures_and_keeps_normal_ones_fast() {
             (6, true, Some(275_638), large),
             (7, false, Some(repair), large),
             (8, false, Some(128 * 1024 + 1), large),
-            (9, false, None, large), // Already streaming in slices.
+            (9, false, None, large),           // Already streaming in slices.
+            (10, true, Some(160_666), large),  // Rollover in the 8.1.6 run.
+            (11, false, Some(160_666), large), // Reference repair of the same size.
+            (12, false, Some(160_666), large), // An ordinary picture can finish faster.
             (3836, true, Some(297_748), large),
             (30_001, true, Some(295 * 1024), large),
             (30_002, false, Some(55 * 1024), ordinary),
             (30_003, true, Some(wire_bytes(target as usize)), large),
         ] {
-            let after_invalidation = frame == 7;
+            let after_invalidation = matches!(frame, 7 | 11);
             let pace = if idr || after_invalidation {
                 recovery_pace_with(&session, pacing, &packetizer, period, peer, route)
             } else {
@@ -83,7 +86,7 @@ fn a_fixed_limit_protects_large_pictures_and_keeps_normal_ones_fast() {
             let picture = picture_pace(
                 &session,
                 pace,
-                None,
+                idr || after_invalidation,
                 wire,
                 (frame, idr),
                 now,
@@ -91,6 +94,11 @@ fn a_fixed_limit_protects_large_pictures_and_keeps_normal_ones_fast() {
                 &mut pacer,
             );
             assert_eq!(picture.bps, expected, "{kib} KiB at {limit}, frame {frame}");
+            assert_eq!(
+                picture.tail.is_some(),
+                kib == 256 && limit == 200_000 && matches!(frame, 8 | 12),
+                "{kib} KiB at {limit}, frame {frame}"
+            );
         }
     }
 }
@@ -137,6 +145,17 @@ fn ordinary_and_recovery_pictures_share_the_fixed_receive_window() {
         (7, 120, true, 235, CAP), // The 346,390-byte IDR in #291.
         (8, 170, false, 40, FIXED),
         (9, 186, false, 40, FIXED),
+        (10, 220, false, 109, CAP),
+        (11, 228, true, 109, CAP),
+        (12, 270, false, 109, CAP), // The socket refuses one packet in the prefix.
+        // At 120 Hz a batch of the first picture is still in the window when
+        // the third arrives, but expires by the time the second is paid for.
+        (13, 320, false, 33, FIXED),
+        (14, 328, false, 91, CAP),
+        (15, 337, false, 42, FIXED),
+        (16, 370, false, 33, FIXED),
+        (17, 378, false, 91, CAP),
+        (18, 387, true, 42, FIXED), // A small IDR can also fit after the wait.
     ] {
         let pace = if idr {
             recovery_pace_with(&session, pacing, &packetizer, period, peer, route)
@@ -144,10 +163,10 @@ fn ordinary_and_recovery_pictures_share_the_fixed_receive_window() {
             pace_with(&session, pacing, &packetizer, period, peer, route)
         };
         let ready = start + Duration::from_millis(ready_ms);
-        let picture = picture_pace(
+        let mut picture = picture_pace(
             &session,
             pace,
-            None,
+            idr,
             Some(packets as u64 * WIRE),
             (frame, idr),
             ready,
@@ -170,15 +189,38 @@ fn ordinary_and_recovery_pictures_share_the_fixed_receive_window() {
         ) / PACKET;
         let mut left = packets;
         let mut window_bytes = 0;
+        if frame == 11 {
+            assert!(pacer.due() >= start + Duration::from_millis(232));
+        }
+        if frame == 12 {
+            let mut small_packets = picture;
+            small_packets.after_batch(&mut receiver, &pacer, 1024, 66, 8, 8);
+            assert!(small_packets.tail.is_none());
+        }
+        if matches!(frame, 15 | 18) {
+            assert!(
+                pacer.due() > ready,
+                "the faster finish still owes pacing time"
+            );
+        }
         while left > 0 {
             let at = ready.max(pacer.due());
             let n = left.min(limit);
-            pacer.sent(at, n * PACKET, n, false, picture.bps);
-            receiver.sent(at, n * PACKET, n, false, picture.capped_bps);
+            let sent = n - usize::from(frame == 12 && left == packets);
+            pacer.sent(at, sent * PACKET, sent, false, picture.bps);
+            receiver.sent(at, sent * PACKET, sent, false, picture.capped_bps);
+            picture.after_batch(&mut receiver, &pacer, PACKET, 66, n, sent);
             if at < ready + network_pacing::RECV_BUF_DRAIN_WINDOW {
-                window_bytes += n as u64 * WIRE;
+                window_bytes += sent as u64 * WIRE;
             }
             left -= n;
+        }
+        assert_eq!(picture.opening_bps(), expected);
+        if matches!(frame, 10 | 14 | 17) {
+            assert_eq!(picture.bps, FIXED);
+            assert!(pacer.due() < ready + Duration::from_millis(9));
+        } else {
+            assert_eq!(picture.bps, expected);
         }
         if packets == 235 {
             // A receiver stalled for one window previously had to absorb
