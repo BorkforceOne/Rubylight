@@ -352,6 +352,18 @@ impl Pool {
     pub fn has_entries(&self) -> bool {
         !self.0.lock().unwrap().is_empty() || !self.1.lock().unwrap().is_empty()
     }
+    /// Update just the live threshold, preserving the hardware and Steam app
+    /// chosen at acquisition. The pad worker resubmits held sticks in place.
+    pub(crate) fn set_stick_touch(&self, launch: &Launch, threshold: u8) {
+        let mut entries = self.0.lock().unwrap();
+        if let Some(entry) = entries.get_mut(&key(launch))
+            && entry.policy.steam_stick_touch_threshold != threshold
+        {
+            entry.policy.steam_stick_touch_threshold = threshold;
+            entry.pads.set_policy(entry.policy.clone());
+        }
+    }
+
     /// The policy `key`'s controllers were made with.
     #[cfg(any(test, feature = "test-support"))]
     pub fn policy(&self, key: &str) -> Option<Policy> {

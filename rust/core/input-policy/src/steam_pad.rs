@@ -89,6 +89,74 @@ pub fn buttons(buttons: u32, capabilities: u16) -> u32 {
     }
 }
 
+/// The driver remembers explicit reports until the slot is unplugged. Once the
+/// host takes over, it must also implement 10% when the setting returns to default.
+/// Track client touch separately so a real sensor's release always wins.
+#[derive(Default)]
+pub struct StickTouch {
+    host_explicit: bool,
+    client_touch: bool,
+}
+
+impl StickTouch {
+    /// Apply after [`buttons`], before comparing with the last submitted report.
+    pub fn apply(
+        &mut self,
+        state: &mut ControllerState,
+        capabilities: u16,
+        percent: u8,
+        pads: [bool; 2],
+    ) {
+        use rubylight_protocol::steam_controller::{
+            LEFT_PAD_CLICK_FLAG, LEFT_STICK_TOUCH_FLAG, LEFT_TRIGGER_CLICK_FLAG,
+            RIGHT_PAD_CLICK_FLAG, RIGHT_STICK_TOUCH_FLAG, RIGHT_TRIGGER_CLICK_FLAG,
+        };
+        let bits = &mut state.buttons;
+        self.client_touch |= *bits & (LEFT_STICK_TOUCH_FLAG | RIGHT_STICK_TOUCH_FLAG) != 0;
+        self.host_explicit |= percent != 10;
+        if !self.host_explicit {
+            return;
+        }
+
+        // Explicit mode also disables the driver's analog trigger clicks and
+        // generic touchpad click mapping. Grip touches already ride in the word.
+        if *bits & BUTTONS_EXPLICIT == 0 {
+            *bits &= !(LEFT_TRIGGER_CLICK_FLAG
+                | RIGHT_TRIGGER_CLICK_FLAG
+                | LEFT_PAD_CLICK_FLAG
+                | RIGHT_PAD_CLICK_FLAG);
+            *bits |= BUTTONS_EXPLICIT;
+            if state.left_trigger >= 0xf0 {
+                *bits |= LEFT_TRIGGER_CLICK_FLAG;
+            }
+            if state.right_trigger >= 0xf0 {
+                *bits |= RIGHT_TRIGGER_CLICK_FLAG;
+            }
+            if *bits & 0x10_0000 != 0 {
+                if pads[0] {
+                    *bits |= LEFT_PAD_CLICK_FLAG;
+                }
+                if pads[1] || !pads[0] {
+                    *bits |= RIGHT_PAD_CLICK_FLAG;
+                }
+            }
+        }
+        if percent == 0 || self.client_touch || capabilities & LI_CCAP_STICK_TOUCH != 0 {
+            return;
+        }
+        let limit = i32::from(i16::MAX) * i32::from(percent) / 100;
+        for (axes, flag) in state
+            .sticks
+            .chunks_exact(2)
+            .zip([LEFT_STICK_TOUCH_FLAG, RIGHT_STICK_TOUCH_FLAG])
+        {
+            if axes.iter().any(|&axis| i32::from(axis).abs() > limit) {
+                *bits |= flag;
+            }
+        }
+    }
+}
+
 /// What becomes of a Steam feedback event from the driver.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Feedback {
@@ -254,6 +322,60 @@ mod tests {
             buttons(0x1000 | grips, LI_CCAP_SC26_BUTTONS),
             0x1000 | grips | BUTTONS_EXPLICIT
         );
+    }
+
+    #[test]
+    fn stick_touch_matches_the_driver_and_respects_client_sensors() {
+        use rubylight_protocol::steam_controller::{
+            LEFT_GRIP_TOUCH_FLAG as GRIP, LEFT_PAD_CLICK_FLAG as PAD,
+            LEFT_STICK_TOUCH_FLAG as LEFT, LEFT_TRIGGER_CLICK_FLAG as LT,
+            RIGHT_STICK_TOUCH_FLAG as RIGHT, RIGHT_TRIGGER_CLICK_FLAG as RT,
+        };
+        let report = |touch: &mut StickTouch, raw, caps, percent, sticks| {
+            let mut state = ControllerState {
+                buttons: buttons(raw, caps),
+                left_trigger: 0xef,
+                right_trigger: 0xf0,
+                sticks,
+            };
+            let original = state;
+            touch.apply(&mut state, caps, percent, [true, false]);
+            if percent == 10 && !touch.host_explicit {
+                assert_eq!(state, original);
+            }
+            state.buttons
+        };
+        let mut touch = StickTouch::default();
+        let full = [i16::MIN, 0, 0, i16::MAX];
+        let explicit = BUTTONS_EXPLICIT | RT;
+        assert_eq!(report(&mut touch, GRIP, 0, 10, full), GRIP);
+        assert_eq!(
+            report(&mut touch, GRIP | LT | 0x10_0000, 0, 0, full),
+            explicit | GRIP | 0x10_0000 | PAD
+        );
+        assert_eq!(
+            report(&mut touch, 0, 0, 2, [-655, 655, 0, -656]),
+            explicit | RIGHT
+        );
+        assert_eq!(report(&mut touch, 0, 0, 30, full), explicit | LEFT | RIGHT);
+        assert_eq!(
+            report(&mut touch, 0, 0, 10, [3277, 0, -3276, 0]),
+            explicit | LEFT
+        );
+        assert_eq!(report(&mut touch, RIGHT, 0, 0, full), explicit | RIGHT);
+        assert_eq!(report(&mut touch, 0, 0, 2, full), explicit);
+        let mut sensor = StickTouch::default();
+        assert_eq!(
+            report(&mut sensor, 0, LI_CCAP_STICK_TOUCH, 2, full),
+            explicit
+        );
+        for percent in [10, 0, 2] {
+            let real = GRIP | LT | LEFT;
+            assert_eq!(
+                report(&mut sensor, real, CAPABILITIES, percent, full),
+                real | BUTTONS_EXPLICIT
+            );
+        }
     }
 
     #[test]

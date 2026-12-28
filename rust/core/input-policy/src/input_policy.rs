@@ -282,6 +282,8 @@ pub struct Policy {
     pub forward_rumble: bool,
     pub motion_as_ds4: bool,
     pub touchpad_as_ds4: bool,
+    /// Percent of axis travel that simulates stick touch on a Steam Controller.
+    pub steam_stick_touch_threshold: u8,
     /// `ds4_back_as_touchpad_click`: Back also clicks the touchpad of a
     /// DualShock 4 chosen by name on ViGEmBus, for controllers without a
     /// touchpad button, as Vibepollo's manual DS4 does.
@@ -374,6 +376,7 @@ impl Policy {
             forward_rumble: config.boolean("forward_rumble", true),
             motion_as_ds4: config.boolean("motion_as_ds4", true),
             touchpad_as_ds4: config.boolean("touchpad_as_ds4", true),
+            steam_stick_touch_threshold: config.steam_stick_touch_threshold(),
             ds4_back_as_touchpad_click: config.boolean("ds4_back_as_touchpad_click", true),
             // As in Vibepollo: 0 turns host key repeat off and a negative
             // value keeps the default. Clamping 0 to an immediate repeat

@@ -1,4 +1,6 @@
 {
+"For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "En palancas sin sensores táctiles, el Steam Controller virtual registra un toque cuando inclinas la palanca hasta este punto. Usa 0 para desactivarlo.",
+"Stick touch from movement": "Toque de la palanca por movimiento",
 "The installation is incomplete or inaccessible.": "La instalación está incompleta o no se puede acceder a ella.",
 "\n\nOther saved permissions include ": "\n\nOtros permisos guardados: ",
 " Restored devices need new approval for Work access.": " Los dispositivos restaurados necesitan una nueva aprobación para acceder a Trabajo.",

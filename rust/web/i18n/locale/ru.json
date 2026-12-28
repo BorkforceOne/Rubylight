@@ -1,4 +1,6 @@
 {
+"For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Если у стика нет сенсора касания, виртуальный Steam Controller регистрирует касание при таком отклонении стика. Установите 0, чтобы отключить эту функцию.",
+"Stick touch from movement": "Касание при отклонении стика",
 "The installation is incomplete or inaccessible.": "Установка не завершена или файлы установки недоступны.",
 "\n\nOther saved permissions include ": "\n\nДругие сохранённые разрешения: ",
 " Restored devices need new approval for Work access.": " Восстановленным устройствам нужно новое подтверждение доступа к «Работа».",

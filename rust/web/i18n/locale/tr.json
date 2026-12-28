@@ -1,4 +1,6 @@
 {
+"For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Dokunma sensörü olmayan çubukları bu kadar ittiğinizde sanal Steam Kontrolcüsü bunu dokunma olarak algılar. Kapatmak için 0 olarak ayarlayın.",
+"Stick touch from movement": "Çubuk hareketiyle dokunma",
 "The installation is incomplete or inaccessible.": "Kurulum eksik veya kurulum dosyalarına erişilemiyor.",
 "\n\nOther saved permissions include ": "\n\nDiğer kayıtlı izinler: ",
 " Restored devices need new approval for Work access.": " Geri yüklenen cihazların İş erişimi için yeniden onay gerekir.",

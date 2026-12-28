@@ -1,4 +1,6 @@
 {
+"For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Jeśli drążek nie ma czujnika dotyku, wirtualny kontroler Steam wykrywa dotyk po wychyleniu drążka do tego poziomu. Ustaw 0, aby wyłączyć tę funkcję.",
+"Stick touch from movement": "Dotyk po wychyleniu drążka",
 "The installation is incomplete or inaccessible.": "Instalacja jest niekompletna lub niedostępna.",
 "\n\nOther saved permissions include ": "\n\nPozostałe zapisane uprawnienia: ",
 " Restored devices need new approval for Work access.": " Przywrócone urządzenia potrzebują nowej zgody na dostęp do funkcji „Praca”.",

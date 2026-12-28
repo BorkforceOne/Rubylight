@@ -323,12 +323,28 @@ pub(super) fn ensure_input_ready(
     true
 }
 
+/// A save during acquisition must also reach the newly attached worker.
+fn follow_stick_touch(h: &Shared, p: &mut ControlPeer, s: &Session, version: u64) {
+    if !p.pads_wait.is_waiting()
+        && p.pads_wait.stick_touch_version != Some(version)
+        && let Ok(config) = p.config(h, s)
+    {
+        h.controller_sessions
+            .set_stick_touch(&s.launch, config.steam_stick_touch_threshold());
+        p.pads_wait.stick_touch_version = Some(version);
+    }
+}
+
 /// Before `p`'s input is applied: the keyboard layout follows saves of `keyboard_layout`
 /// and a coalesced report (read here; the injector only takes it), and the injector
 /// follows the stream's display and size. Again in the same pass it changes nothing.
 pub(super) fn follow_session(h: &Shared, p: &mut ControlPeer, s: &Session) {
+    let version = h.config_version.load(Ordering::Acquire);
+    if p.injector.is_some() {
+        follow_stick_touch(h, p, s, version);
+    }
     p.keyboard_layout.follow(
-        h.config_version.load(Ordering::Acquire),
+        version,
         &s.launch.warnings,
         Instant::now(),
         || *s.keyboard_layout.lock().unwrap(),
@@ -639,6 +655,8 @@ pub struct PadsWait {
     /// Last `Session::output_revision` synced into the peer's injector so
     /// `follow_session` skips `s.output.read()` on steady-state 1000 Hz passes.
     output_seen: u64,
+    /// Effective settings revision applied to the attached pad worker.
+    stick_touch_version: Option<u64>,
 }
 
 impl PadsWait {
@@ -811,6 +829,7 @@ impl PadsWait {
         if let Some(result) = self.poll_pending(now) {
             return match result {
                 Ok(pads) => {
+                    self.stick_touch_version = None;
                     attach_pads(injector, pads, announced);
                     if std::mem::take(&mut self.warned) {
                         controllers_back(s);

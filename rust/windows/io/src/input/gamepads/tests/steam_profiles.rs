@@ -1033,3 +1033,67 @@ fn steam_controls_get_no_steam_pad_where_a_removed_mouse_breaks_the_pc() {
     pads.note_steam_controls(0, CTYPE_STEAM, settings, xbox);
     assert_eq!(codes(&pads.warnings), ["mouse_removal_crashes"]);
 }
+
+#[test]
+fn steam_stick_touch_changes_with_a_held_stick_without_replugging() {
+    use rubylight_protocol::steam_controller::{
+        LEFT_GRIP_TOUCH_FLAG, LEFT_STICK_TOUCH_FLAG, LEFT_TRIGGER_CLICK_FLAG,
+    };
+    use rubylight_vgamepad_proto::{
+        profiles::steam_controller::{Sc26State, encode_input, sc26_btn},
+        protocol::InputStateRequest,
+    };
+    let mut pads = scripted_pads();
+    pads.profile = VHF_STEAM_CONTROLLER;
+    pads.available |= 1 << (VHF_STEAM_CONTROLLER - 1);
+    pads.apply(&Event::Controller {
+        id: 0,
+        active: 1,
+        buttons: LEFT_GRIP_TOUCH_FLAG,
+        left_trigger: 240,
+        right_trigger: 0,
+        sticks: [-1000, 0, 0, 0],
+    })
+    .unwrap();
+    let slot = pads.active[&0];
+    assert_eq!(pads.last_submitted_state[&0].buttons, LEFT_GRIP_TOUCH_FLAG);
+    let mut driver = Sc26State::default();
+    let mut stock = Sc26State::default();
+    let mut request = InputStateRequest {
+        buttons: LEFT_GRIP_TOUCH_FLAG,
+        left_x: -1000,
+        left_trigger: 240,
+        ..Default::default()
+    };
+    script(&mut pads).calls.clear();
+    for (percent, expected) in [
+        (2, LEFT_STICK_TOUCH_FLAG),
+        (0, 0),
+        (2, LEFT_STICK_TOUCH_FLAG),
+        (10, 0),
+    ] {
+        let mut policy = pads.policy.clone();
+        policy.steam_stick_touch_threshold = percent;
+        pads.set_policy(policy).unwrap();
+        assert_eq!(
+            pads.last_submitted_state[&0].buttons,
+            steam_pad::BUTTONS_EXPLICIT | LEFT_TRIGGER_CLICK_FLAG | LEFT_GRIP_TOUCH_FLAG | expected
+        );
+        // Compare actual HID reports against an unmodified driver at 10%.
+        // Only the simulated touch should change, even after explicit mode latches.
+        request.buttons = LEFT_GRIP_TOUCH_FLAG;
+        let mut reference = encode_input(&request, &mut stock);
+        if percent == 2 {
+            for (byte, mask) in reference[2..6]
+                .iter_mut()
+                .zip(sc26_btn::LEFT_STICK_TOUCH.to_le_bytes())
+            {
+                *byte |= mask;
+            }
+        }
+        request.buttons = pads.last_submitted_state[&0].buttons;
+        let actual = encode_input(&request, &mut driver);
+        assert_eq!(actual, reference);
+    }
+    assert_eq!(script(&mut pads).calls, vec![format!("submit {slot}"); 4]);
+}

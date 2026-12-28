@@ -40,12 +40,29 @@ impl Gamepads {
         let profile = self.profiles.get(&id).copied();
         let buttons = profile_button_word(profile, buttons);
         let buttons = self.profile_buttons(id, buttons);
-        let next = steam_pad::ControllerState {
+        let mut next = steam_pad::ControllerState {
             buttons,
             left_trigger: left,
             right_trigger: right,
             sticks: *sticks,
         };
+        if profile == Some(VHF_STEAM_CONTROLLER) {
+            let (_, capabilities) = self.arrivals.get(&id).copied().unwrap_or_default();
+            let mut pads = [false; 2];
+            if buttons & 0x10_0000 != 0 {
+                for (&(pad, _), &slot) in &self.pointers {
+                    if u16::from(pad) == id {
+                        pads[usize::from(slot)] = true;
+                    }
+                }
+            }
+            self.stick_touch.entry(id).or_default().apply(
+                &mut next,
+                capabilities,
+                self.policy.steam_stick_touch_threshold,
+                pads,
+            );
+        }
         if steam_pad::suppress_unchanged_state(
             profile,
             self.last_submitted_state.get(&id).copied(),
@@ -54,7 +71,7 @@ impl Gamepads {
             return Ok(());
         }
         self.backend
-            .submit(self.slot(id)?, buttons, left, right, sticks)?;
+            .submit(self.slot(id)?, next.buttons, left, right, sticks)?;
         if profile == Some(VHF_STEAM_CONTROLLER) {
             self.last_submitted_state.insert(id, next);
         }
@@ -103,6 +120,7 @@ impl Gamepads {
         let profile = self.profiles.remove(&id);
         self.log_and_reset_slot_feedback(id, global, profile);
         self.active.remove(&id);
+        self.stick_touch.remove(&id);
         self.last_submitted_state.remove(&id);
         self.recreated_at.remove(&id);
         self.dropped.remove(&id);
@@ -129,6 +147,7 @@ impl Gamepads {
         self.steam_at_arrival.remove(&id);
         self.forget_steam_fallback(id);
         self.states.remove(&id);
+        self.stick_touch.remove(&id);
         self.last_submitted_state.remove(&id);
         self.last_feedback.remove(&id);
         self.feedback_failures.remove(&id);
@@ -167,6 +186,7 @@ impl Gamepads {
             return Ok(());
         };
         self.backend.plug(u32::from(global), profile)?;
+        self.stick_touch.remove(&id);
         self.last_submitted_state.remove(&id);
         // Whatever the retired pad had pending belongs to a device Windows
         // has already removed.

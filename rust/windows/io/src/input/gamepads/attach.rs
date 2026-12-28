@@ -175,6 +175,7 @@ impl Gamepads {
         let Some(global) = self.active.get(&id).copied() else {
             return;
         };
+        self.stick_touch.remove(&id);
         let profile = self.profiles.remove(&id);
         self.log_and_reset_slot_feedback(id, global, profile);
         self.active.remove(&id);

@@ -279,3 +279,45 @@ fn a_former_mouse_holders_waiting_input_goes_with_the_handoff() {
     let seen = inject(&mut peers);
     assert!(seen.is_empty(), "{seen:?}");
 }
+
+#[test]
+fn steam_stick_touch_follows_saves_on_the_active_worker() {
+    use crate::controller_sessions::{acquire_for, key};
+    use butterpollo_session::session::Role;
+    let f = crate::state::test_support::Fixture::new();
+    let session = f.session(f.client(u32::MAX), Role::Stream);
+    let mut peer = ControlPeer::new(
+        &f.host,
+        &session.launch,
+        PeerID(0),
+        Some(session.clone()),
+        &ControlSeqMemory::default(),
+    );
+    let _pads = acquire_for(&f.host, &session.launch, &Default::default()).unwrap();
+    let threshold = || {
+        f.host
+            .controller_sessions
+            .policy(&key(&session.launch))
+            .unwrap()
+            .steam_stick_touch_threshold
+    };
+    assert_eq!(threshold(), 10);
+    for percent in [2, 0, 10] {
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("steam_stick_touch_threshold".into(), percent.to_string());
+        let version = f.host.config_version.fetch_add(1, Ordering::Release) + 1;
+        follow_stick_touch(&f.host, &mut peer, &session, version);
+        assert_eq!(threshold(), percent);
+    }
+    f.host.apps.write().unwrap()[0].extra.insert(
+        "config-overrides".into(),
+        serde_json::json!({"steam_stick_touch_threshold": 7}),
+    );
+    let version = f.host.config_version.fetch_add(1, Ordering::Release) + 1;
+    follow_stick_touch(&f.host, &mut peer, &session, version);
+    assert_eq!(threshold(), 7, "the running game's override wins");
+}

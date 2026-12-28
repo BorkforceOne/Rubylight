@@ -32,6 +32,7 @@ pub const HARDWARE_METRICS: &[&str] = &[
 pub const OVERRIDE_ALLOWED: &[&str] = &[
     "controller",
     "gamepad",
+    "steam_stick_touch_threshold",
     "sdl_gamepad_compatibility",
     "ds4_back_as_touchpad_click",
     "back_button_timeout",
@@ -459,6 +460,12 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
             .is_some_and(|n| (0..=60000).contains(&n))
     {
         bail!("key_repeat_delay must be between 0 and 60000");
+    }
+    if changed("steam_stick_touch_threshold")
+        && !parse_integer(&next.values["steam_stick_touch_threshold"])
+            .is_some_and(|n| (0..=30).contains(&n))
+    {
+        bail!("steam_stick_touch_threshold must be between 0 and 30");
     }
     if changed("back_button_timeout")
         && !parse_integer(&next.values["back_button_timeout"])
@@ -907,6 +914,15 @@ impl Config {
     /// Send the text around the cursor to the device's keyboard (`text_input_surrounding_text`, off by default).
     pub fn text_input_surrounding_text(&self) -> bool {
         self.boolean("text_input_surrounding_text", false)
+    }
+    /// Stick movement that counts as touch on a virtual Steam Controller, in percent. Zero disables it.
+    pub fn steam_stick_touch_threshold(&self) -> u8 {
+        self.check_range(
+            "steam_stick_touch_threshold",
+            self.integer("steam_stick_touch_threshold", 10),
+            10,
+            0..=30,
+        ) as u8
     }
     /// Whether the DSU motion server listens where other devices on the network can reach it (`dsu_server_lan`, off by default).
     pub fn dsu_server_lan(&self) -> bool {

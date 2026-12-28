@@ -28,6 +28,7 @@ fn config_default_snapshot_covers_all_generated_typed_accessors() {
     assert_eq!(c.updates(), UpdatesMode::TellMe);
     assert!(c.pen_barrel_roll());
     assert_eq!(c.touch_mode(), TouchMode::Client);
+    assert_eq!(c.steam_stick_touch_threshold(), 10);
     assert_eq!(c.touch_sensitivity(), 100);
     assert!(c.touch_gestures());
     assert!(c.client_cursor());
@@ -95,7 +96,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
             toml_restarts.insert(key);
         }
     }
-    assert_eq!(toml_keys.len(), 311);
+    assert_eq!(toml_keys.len(), 312);
 
     let generated_overrides: BTreeSet<&str> = super::super::catalog_gen::OVERRIDE_ALLOWED
         .iter()
@@ -106,7 +107,7 @@ fn generated_tables_match_settings_toml_counts_and_uniqueness() {
         super::super::catalog_gen::OVERRIDE_ALLOWED.len()
     );
     assert_eq!(generated_overrides, toml_overrides);
-    assert_eq!(generated_overrides.len(), 144);
+    assert_eq!(generated_overrides.len(), 145);
     for key in &generated_overrides {
         assert!(override_allowed(key), "{key}");
         assert!(!retired_name(key), "{key} is retired yet overridable");
@@ -180,4 +181,18 @@ fn mcp_guard_settings_default_fail_closed_and_clamp_custom_values() {
         .unwrap()
         .mcp_guard_settings();
     assert_eq!(blank_hotkey.panic_hotkey, DEFAULT_MCP_PANIC_HOTKEY);
+}
+
+#[test]
+fn steam_stick_touch_accepts_only_whole_percentages_through_thirty() {
+    for value in ["0", "2", "10", "30", "-1", "31", "1.5"] {
+        let config = Config::parse(&format!("steam_stick_touch_threshold = {value}")).unwrap();
+        let valid = value.parse::<u8>().ok().filter(|v| *v <= 30);
+        assert_eq!(
+            config.validate_catalog_values().is_ok(),
+            valid.is_some(),
+            "{value}"
+        );
+        assert_eq!(config.steam_stick_touch_threshold(), valid.unwrap_or(10));
+    }
 }

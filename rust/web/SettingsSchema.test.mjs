@@ -1220,7 +1220,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 296);
+  assert.equal(parts.length, 297);
 });
 
 test('D3D12 for virtual displays is Automatic, keeps a saved switch and warns only when On', () => {
@@ -1333,4 +1333,13 @@ test('background games default to Workstation and keep the helper an explicit ho
   assert.deepEqual(mode.control.options.map(option => option.value), ['workstation', 'coop_helper']);
   assert.ok(!mode.overrideAllowed);
   assert.match(mode.description, /Work runs it in a Windows session of its own once set up/);
+});
+
+test('Steam Controller stick touch is an overridable percentage', async () => {
+  const { OVERRIDE_ALLOWED } = await server.ssrLoadModule('/src/lib/schema/overrides.gen.ts');
+  const setting = shipped.get('steam_stick_touch_threshold');
+  assert.equal(OVERRIDE_ALLOWED.includes(setting.key), true);
+  assert.deepEqual([setting.group, setting.default], ['Controllers', 10]);
+  assert.deepEqual(setting.control, { kind: 'number', min: 0, max: 30, step: 1, unit: '%' });
+  assert.equal(setting.visibleWhen({ controller: false }), false);
 });

@@ -1,4 +1,6 @@
 {
+"For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "タッチセンサーのないスティックをここまで倒すと、仮想 Steam コントローラがタッチとして認識します。0 に設定すると無効になります。",
+"Stick touch from movement": "スティックの動きでタッチを検出",
 "The installation is incomplete or inaccessible.": "インストールが完了していないか、インストール先にアクセスできません。",
 "\n\nOther saved permissions include ": "\n\nその他の保存済みの権限: ",
 " Restored devices need new approval for Work access.": "復元したデバイスには、仕事へのアクセスの新しい承認が必要です。",

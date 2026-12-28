@@ -1,4 +1,6 @@
 {
+"For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "若搖桿沒有觸控感應器，推到此幅度時，虛擬 Steam 控制器會判定你觸碰了搖桿。設為 0 即可關閉此功能。",
+"Stick touch from movement": "依搖桿移動判定觸碰",
 "The installation is incomplete or inaccessible.": "安裝不完整或無法存取安裝位置。",
 "\n\nOther saved permissions include ": "\n\n其他已儲存的權限包括",
 " Restored devices need new approval for Work access.": "還原的裝置需要重新核准才能存取工作。",

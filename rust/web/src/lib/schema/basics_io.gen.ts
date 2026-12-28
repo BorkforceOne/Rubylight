@@ -364,6 +364,17 @@ export const settings: Setting[] = [
     visibleWhen: controllerOn,
   },
   {
+    key: 'steam_stick_touch_threshold',
+    label: 'Stick touch from movement',
+    description: 'For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.',
+    category: 'input',
+    group: 'Controllers',
+    control: { kind: 'number', min: 0, max: 30, step: 1, unit: '%' },
+    default: 10,
+    inactiveHint: 'Enable Controller input to use this setting. Paired devices also need Controllers permission.',
+    visibleWhen: controllerOn,
+  },
+  {
     key: 'sdl_gamepad_compatibility',
     label: 'Xbox compatibility in SDL games',
     description: 'Restores buttons and sticks when older SDL games detect only LT and RT. Quit and relaunch the game to apply changes.',

@@ -4,6 +4,7 @@
 export const OVERRIDE_ALLOWED: readonly string[] = [
   'controller',
   'gamepad',
+  'steam_stick_touch_threshold',
   'sdl_gamepad_compatibility',
   'ds4_back_as_touchpad_click',
   'back_button_timeout',

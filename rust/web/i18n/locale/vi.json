@@ -1,4 +1,6 @@
 {
+"For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Với cần không có cảm biến chạm, Steam Controller ảo sẽ ghi nhận thao tác chạm khi bạn đẩy cần đến mức này. Đặt thành 0 để tắt.",
+"Stick touch from movement": "Nhận biết chạm khi di chuyển cần",
 "The installation is incomplete or inaccessible.": "Quá trình cài đặt chưa hoàn tất hoặc không thể truy cập thư mục cài đặt.",
 "\n\nOther saved permissions include ": "\n\nCác quyền khác đã lưu gồm ",
 " Restored devices need new approval for Work access.": " Thiết bị được khôi phục cần chấp thuận mới để có quyền Làm việc.",
