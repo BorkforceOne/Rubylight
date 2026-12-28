@@ -906,7 +906,7 @@ fn vhf_steam_controller_suppresses_unchanged_controller_submits_during_trackpad_
 #[test]
 fn individual_joycon_supports_motion_battery_and_preserves_sl_sr_paddles() {
     use butterpollo_input_policy::input_policy::{
-        GripTarget, PADDLES, VHF_SWITCH, VHF_SWITCH_JOYCON_LEFT, VHF_SWITCH_JOYCON_RIGHT,
+        PADDLES, VHF_SWITCH, VHF_SWITCH_JOYCON_LEFT, VHF_SWITCH_JOYCON_RIGHT, grip_target,
     };
     use rubylight_protocol::controller_identity::{
         ControllerIdentity, NINTENDO, SWITCH_JOYCON_LEFT, SWITCH_JOYCON_PAIR, SWITCH_JOYCON_RIGHT,
@@ -918,7 +918,7 @@ fn individual_joycon_supports_motion_battery_and_preserves_sl_sr_paddles() {
         | (1 << (VHF_SWITCH_JOYCON_LEFT - 1))
         | (1 << (VHF_SWITCH_JOYCON_RIGHT - 1));
     // Even if Steam Deck back_grip_* settings remap paddles, individual Joy-Con SL/SR survive.
-    pads.policy.back_grips = [Some(GripTarget::Buttons(0x1000)); 4];
+    pads.policy.back_grips = [grip_target("back_grip_r4", "a"); 4];
 
     pads.apply(&Event::ControllerIdentity(ControllerIdentity {
         controller: 0,

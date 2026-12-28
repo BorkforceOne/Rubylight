@@ -363,3 +363,16 @@ test('older device phase lock survives unrelated edits and cannot come back afte
       ? { phase_lock: null } : { phase_lock: null, config_overrides: { max_bitrate: 40000 } });
   }
 });
+
+test('each game can bind several buttons and triggers to a back grip', () => {
+  for (const key of ['back_grip_l4', 'back_grip_r4', 'back_grip_l5', 'back_grip_r5']) {
+    assert.ok(lib.CASCADE_KEYS.includes(key));
+    const setting = lib.cascadeSetting(key);
+    assert.equal(lib.storedValue(setting, 'lb+a+rt'), 'lb+a+rt');
+    const html = render(Cards, { props: { id: 'grip', groups: [{ id: 'input', title: 'Input', keys: [key] }],
+      layers: [{ id: 'app', name: 'Game', values: { [key]: 'lb+a+rt' } }, { id: 'host', name: 'Host', values: {} }],
+      onset: () => {} } }).body;
+    assert.equal((html.match(/<select /g) ?? []).length, 4);
+    assert.doesNotMatch(html, /not a choice/);
+  }
+});

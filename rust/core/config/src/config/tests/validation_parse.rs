@@ -608,3 +608,14 @@ fn multiline_parse_rejects_continuation_nuls_and_handles_many_unclosed_lines_lin
     let cfg = Config::parse(&hostile2).unwrap();
     assert_eq!(cfg.port().unwrap(), 48124);
 }
+
+#[test]
+fn only_grips_accept_combinations_of_real_buttons() {
+    let mut config = Config::default();
+    change(&mut config, "back_grip_l4", "a+rt+lb").unwrap();
+    for bad in ["none+a", "a+", "a++b", "rt+unknown"] {
+        assert!(change(&mut config, "back_grip_l4", bad).is_err());
+    }
+    assert_eq!(config.get("back_grip_l4", ""), "a+rt+lb");
+    assert!(change(&mut config, "gamepad", "auto+vhf_steam").is_err());
+}

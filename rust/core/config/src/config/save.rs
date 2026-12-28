@@ -36,6 +36,15 @@ fn spelling(key: &str, value: &str) -> Option<&'static str> {
         .copied()
 }
 
+/// A grip can press several of its catalog choices together. "none" stands alone.
+pub(super) fn valid_choice(key: &str, value: &str, choices: &[&str]) -> bool {
+    choices.contains(&value)
+        || (key.starts_with("back_grip_")
+            && value
+                .split('+')
+                .all(|part| part != "none" && choices.contains(&part)))
+}
+
 /// Encoding on the CPU, which only a Linux host has, is no choice of the catalog.
 fn linux_encoder(config: &Config, key: &str) -> bool {
     cfg!(target_os = "linux") && key == "encoder" && config.get(key, "") == "software"

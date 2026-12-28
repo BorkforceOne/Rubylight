@@ -11,6 +11,7 @@
   import Banner from '../Banner.svelte';
   import Button from '../Button.svelte';
   import Disclosure from '../Disclosure.svelte';
+  import GripControl from '../settings/GripControl.svelte';
   import SteamAccountSelect from '../settings/SteamAccountSelect.svelte';
   import type { Setting } from '../../lib/settings-types';
   import {
@@ -144,6 +145,9 @@
                   inherit={inherit(setting)}
                   onchange={(value) => onset(setting.key, storedValue(setting, value))}
                 />
+              {:else if setting.key.startsWith('back_grip_')}
+                <GripControl id={field} label={setting.label} value={text} inherit={inherit(setting)}
+                  onchange={(value) => onset(setting.key, value)} />
               {:else if control.kind === 'toggle' || control.kind === 'select'}
                 <select
                   id={field}

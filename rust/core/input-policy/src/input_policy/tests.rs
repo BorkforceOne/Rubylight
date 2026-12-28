@@ -684,13 +684,8 @@ fn mapped_back_grips_press_their_button_or_trigger_instead() {
     .unwrap();
     let [r4, l4, r5, l5] = PADDLES;
     assert_eq!(
-        policy.back_grips,
-        [
-            Some(GripTarget::Buttons(0x1000)),
-            Some(GripTarget::LeftTrigger),
-            Some(GripTarget::RightTrigger),
-            None
-        ]
+        policy.back_grips.map(|g| g.is_some()),
+        [true, true, true, false]
     );
     assert_eq!(policy.unmapped_back_grips(), l5);
     // R4 presses A; held with A itself, A stays down.
@@ -1147,4 +1142,16 @@ fn a_pc_that_breaks_on_mouse_removal_gets_no_mouse_on_automatic() {
     assert!(!resolve("mouse_mode = injection\nnative_touchpad = false\n").leave_out_mice());
     assert!(!resolve("mouse = false\n").leave_out_mice());
     assert!(!auto.leave_out_mice());
+}
+
+#[test]
+fn grip_chords_release_only_their_own_presses() {
+    let policy =
+        Policy::resolve(&Config::parse("back_grip_r4=lb+a+lt+rt\nback_grip_l4=a+b+lt").unwrap())
+            .unwrap();
+    let [r4, l4, ..] = PADDLES;
+    assert_eq!(policy.map_back_grips(r4 | l4, 20, 40), (0x3100, 255, 255));
+    assert_eq!(policy.map_back_grips(l4, 20, 40), (0x3000, 255, 40));
+    assert_eq!(policy.map_back_grips(0x1000, 20, 40), (0x1000, 20, 40));
+    assert_eq!(grip_target("back_grip_r4", "a+wrong"), None);
 }

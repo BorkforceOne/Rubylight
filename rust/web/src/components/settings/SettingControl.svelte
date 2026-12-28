@@ -6,6 +6,7 @@
   import RomProfilesControl from './RomProfilesControl.svelte';
   import KeyBindings from './KeyBindings.svelte';
   import ListControl from './ListControl.svelte';
+  import GripControl from './GripControl.svelte';
   import SelectControl from './SelectControl.svelte';
   import SteamAccountSelect from './SteamAccountSelect.svelte';
   import Switch from './Switch.svelte';
@@ -281,6 +282,8 @@
   <Switch {id} {describedby} checked={value === true} onchange={(checked) => onchange(checked)} />
 {:else if control.kind === 'steam-account'}
   <SteamAccountSelect {id} value={current} {describedby} {onchange} />
+{:else if setting.key.startsWith('back_grip_')}
+  <GripControl {id} {label} value={current} {onchange} {describedby} />
 {:else if isSelect}
   <SelectControl {setting} {id} {value} {onchange} {describedby} {pnp} />
 {:else if control.kind === 'number' || control.kind === 'text'}

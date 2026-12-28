@@ -559,9 +559,8 @@ fn custom_guide_button_chord_emulates_guide_on_gamepads() {
     // Clear prior controller state so the 100 ms Guide pulse from the earlier scenario does not
     // carry over into these independent assertions.
     pads.states.clear();
-    pads.policy.back_grips[0] = Some(butterpollo_input_policy::input_policy::GripTarget::Buttons(
-        0x1000,
-    ));
+    pads.policy.back_grips[0] =
+        butterpollo_input_policy::input_policy::grip_target("back_grip_r4", "a");
     pads.policy.guide_button_chord =
         butterpollo_input_policy::input_policy::GuideButtonChord::parse("r4").unwrap();
     pads.policy.back_button_timeout = Some(Duration::from_millis(500));

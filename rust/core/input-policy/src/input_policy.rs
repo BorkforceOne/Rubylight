@@ -90,43 +90,45 @@ pub fn deck_pad(value: &str) -> DeckPad {
     }
 }
 
-/// What a back grip presses on the virtual pad, none of which has back grips.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum GripTarget {
-    /// Moonlight button flags.
-    Buttons(u32),
-    LeftTrigger,
-    RightTrigger,
+/// A grip's simultaneous presses, resolved once when the stream starts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GripTarget {
+    buttons: u32,
+    left: bool,
+    right: bool,
 }
-/// The `back_grip_*` setting `key`; `none` and unknown values leave the grip
-/// unmapped.
+
+/// An unknown part leaves the entire grip unmapped.
 pub fn grip_target(key: &str, value: &str) -> Option<GripTarget> {
-    use GripTarget::*;
-    Some(match value {
-        "a" => Buttons(0x1000),
-        "b" => Buttons(0x2000),
-        "x" => Buttons(0x4000),
-        "y" => Buttons(0x8000),
-        "lb" => Buttons(0x0100),
-        "rb" => Buttons(0x0200),
-        "lt" => LeftTrigger,
-        "rt" => RightTrigger,
-        "l3" => Buttons(0x0040),
-        "r3" => Buttons(0x0080),
-        "back" => Buttons(0x0020),
-        "start" => Buttons(0x0010),
-        "guide" => Buttons(0x0400),
-        "dpad_up" => Buttons(0x0001),
-        "dpad_down" => Buttons(0x0002),
-        "dpad_left" => Buttons(0x0004),
-        "dpad_right" => Buttons(0x0008),
-        "touchpad" => Buttons(0x10_0000),
-        "misc" => Buttons(0x20_0000),
-        other => {
-            butterpollo_config::config::fallback(key, other, "none");
-            return None;
+    let mut target = GripTarget::default();
+    for part in value.split('+') {
+        match part {
+            "lt" => target.left = true,
+            "rt" => target.right = true,
+            "a" => target.buttons |= 0x1000,
+            "b" => target.buttons |= 0x2000,
+            "x" => target.buttons |= 0x4000,
+            "y" => target.buttons |= 0x8000,
+            "lb" => target.buttons |= 0x0100,
+            "rb" => target.buttons |= 0x0200,
+            "l3" => target.buttons |= 0x0040,
+            "r3" => target.buttons |= 0x0080,
+            "back" => target.buttons |= 0x0020,
+            "start" => target.buttons |= 0x0010,
+            "guide" => target.buttons |= 0x0400,
+            "dpad_up" => target.buttons |= 0x0001,
+            "dpad_down" => target.buttons |= 0x0002,
+            "dpad_left" => target.buttons |= 0x0004,
+            "dpad_right" => target.buttons |= 0x0008,
+            "touchpad" => target.buttons |= 0x10_0000,
+            "misc" => target.buttons |= 0x20_0000,
+            _ => {
+                butterpollo_config::config::fallback(key, value, "none");
+                return None;
+            }
         }
-    })
+    }
+    Some(target)
 }
 
 /// The stream-card hint for a Steam Deck whose controller reaches Moonlight
@@ -426,10 +428,12 @@ impl Policy {
             let Some(target) = target else { continue };
             buttons &= !flag;
             if held & flag != 0 {
-                match target {
-                    GripTarget::Buttons(pressed) => buttons |= pressed,
-                    GripTarget::LeftTrigger => left = u8::MAX,
-                    GripTarget::RightTrigger => right = u8::MAX,
+                buttons |= target.buttons;
+                if target.left {
+                    left = u8::MAX;
+                }
+                if target.right {
+                    right = u8::MAX;
                 }
             }
         }
