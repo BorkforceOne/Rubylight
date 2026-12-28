@@ -377,14 +377,16 @@ impl GpuProbe {
                 wait = asking.pass(now);
             }
         });
-        match started {
-            Ok(_) => {
-                self.cards.add(&card);
-                super::look_at(&card);
-                *current = Some((gpu, card));
-            }
-            Err(error) => tracing::warn!(%error, "GPU stall probe not started"),
+        if let Err(error) = started {
+            tracing::warn!(%error, "GPU stall probe not started");
+            return;
         }
+        *current = Some((gpu, card.clone()));
+        // The stall watch reads `card` while it holds its lists. Taking those with `card` still
+        // held kept both threads waiting for each other, and every later stream without a picture.
+        drop(current);
+        self.cards.add(&card);
+        super::look_at(&card);
     }
     /// Bind once per encoder. A replaced card cannot receive the new device's signals.
     pub(super) fn pictures(&self) -> Pictures {
