@@ -12,9 +12,11 @@
   import PairingBanner from './components/PairingBanner.svelte';
   import GuestJoinBanner from './components/GuestJoinBanner.svelte';
   import QuickSwitcher from './components/QuickSwitcher.svelte';
+  import RestartDelay from './components/maintenance/RestartDelay.svelte';
   import LiveBadge from './components/shell/LiveBadge.svelte';
   import ThemeSwitch from './components/shell/ThemeSwitch.svelte';
   import { api, setSignedOutHandler } from './lib/api';
+  import { returnFocus } from './lib/design/focus';
   import { failed } from './lib/feedback.svelte';
   import { poll } from './lib/format';
   import { advanced, isCurrent, primary, type NavItem } from './lib/navigation';
@@ -60,6 +62,7 @@
   let lastPath = route.path + route.search;
   /** The quick switcher (Ctrl+K or ⌘K). */
   let switcherOpen = $state(false);
+  let restartLate = $state(false);
   let switcherOver = $state.raw<DOMRect>();
   /** Bumped to draw the page again after the switcher synced the games the Games page lists. */
   let pageKey = $state(0);
@@ -393,6 +396,11 @@
     </aside>
     <div class="stage" class:settings={route.path === '/settings' || route.path.startsWith('/settings/')}>
       <main id="main-content" tabindex="-1" bind:this={content}>
+        {#if restartLate}
+          <div use:returnFocus={() => content}>
+            <RestartDelay onready={() => (restartLate = false)} ondismiss={() => (restartLate = false)} />
+          </div>
+        {/if}
         {#if session.pending.length && route.path !== '/devices' && route.path !== '/'}
           <PairingBanner requests={session.pending} />
         {/if}
@@ -424,7 +432,7 @@
       </nav>
     {/if}
   </div>
-  <QuickSwitcher bind:open={switcherOpen} {theme} ontheme={setTheme} over={switcherOver} onlibrarychanged={() => route.path === '/library' && pageKey++} />
+  <QuickSwitcher bind:open={switcherOpen} {theme} ontheme={setTheme} over={switcherOver} bind:restartLate onlibrarychanged={() => route.path === '/library' && pageKey++} />
 {/if}
 
 <ConfirmHost />

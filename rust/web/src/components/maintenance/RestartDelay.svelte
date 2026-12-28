@@ -8,7 +8,7 @@
   import FailureText from '../FailureText.svelte';
   import { RESTART_DELAY } from './host';
 
-  let { onready }: { onready: () => void } = $props();
+  let { onready, ondismiss }: { onready: () => void; ondismiss?: () => void } = $props();
   let checking = $state(false);
   let detail = $state('');
   let alive = true;
@@ -29,7 +29,7 @@
   }
 </script>
 
-<Banner tone="warn" live>
+<Banner tone="warn" live {ondismiss}>
   <FailureText title={RESTART_DELAY} {detail} />
   {#snippet actions()}
     <Button icon="refresh" busy={checking} onclick={check}>Check again</Button>

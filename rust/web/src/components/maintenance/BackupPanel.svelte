@@ -19,7 +19,8 @@
   let restoring = $state(false);
   let late = $state(false);
   let saved: string | undefined;
-  let problem = $state('');
+  let fileError = $state('');
+  let restoreWarning = $state('');
   let inspection = $state<BackupInspection | null>(null);
   let fileInput = $state<HTMLInputElement>();
   let alive = true;
@@ -61,13 +62,13 @@
     input.value = '';
     if (!file) return;
     inspection = null;
-    problem = fileProblem(file);
-    if (problem) return;
+    fileError = fileProblem(file);
+    if (fileError) return;
     checking = true;
     try {
       inspection = await api.backup.inspect(file);
     } catch (error) {
-      problem = reason(error);
+      fileError = reason(error);
     } finally {
       checking = false;
     }
@@ -100,10 +101,8 @@
 
   function finishRestore() {
     late = false;
-    const restoreWarning = session.metadata?.warnings.find((w) => w.code === 'settings_restore');
-    if (restoreWarning) {
-      problem = restoreWarning.message;
-    } else {
+    restoreWarning = session.metadata?.warnings.find((w) => w.code === 'settings_restore')?.message ?? '';
+    if (!restoreWarning) {
       // The pre-restore snapshot is the rollback handle if the restored settings misbehave.
       notify(`Settings restored. Your previous settings were saved as ${saved ?? 'a backup'}.`, 'info');
     }
@@ -140,9 +139,15 @@
     aria-label="Restore from file"
     onchange={check}
   />
-  {#if problem}
-    <Banner tone="danger" live ondismiss={() => (problem = '')}>
-      <FailureText title="This file can’t be restored." detail={problem} />
+  {#if restoreWarning}
+    <!-- A cut-off restore can leave mixed settings. Keep the host's rollback instructions in view. -->
+    <Banner tone="danger" live ondismiss={() => (restoreWarning = '')}>
+      <FailureText title={restoreWarning} />
+    </Banner>
+  {/if}
+  {#if fileError}
+    <Banner tone="danger" live ondismiss={() => (fileError = '')}>
+      <FailureText title="This file can’t be restored." detail={fileError} />
     </Banner>
   {/if}
   {#if late}

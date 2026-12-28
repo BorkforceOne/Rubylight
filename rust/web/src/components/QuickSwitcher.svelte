@@ -11,7 +11,7 @@
   import Icon from './Icon.svelte';
   import AppCover from './library/AppCover.svelte';
   import { closeApp, confirmClose } from './library/app';
-  import { backAfterRestart, confirmRestart, RESTART_DELAY } from './maintenance/host';
+  import { backAfterRestart, confirmRestart } from './maintenance/host';
   import { api, type App, type Client } from '../lib/api';
   import { confirm, failed, notify } from '../lib/feedback.svelte';
   import type { ActionId, Entry } from '../lib/quick-switch';
@@ -22,12 +22,15 @@
 
   let {
     open = $bindable(false),
+    restartLate = $bindable(false),
     theme = 'system',
     ontheme,
     over,
     onlibrarychanged,
   }: {
     open?: boolean;
+    /** The shell keeps Check again in reach after the palette closes. */
+    restartLate?: boolean;
     /** The button a finger opened it with: the field takes its place. */
     over?: DOMRect;
     /** The console's theme: the palette offers the others. */
@@ -118,6 +121,7 @@
   });
 
   let alive = true;
+  let restarting = false;
   let latestLoad = 0;
 
   async function load() {
@@ -197,15 +201,20 @@
       download.download = '';
       download.click();
     } else if (action === 'restart') {
-      if (!(await confirmRestart())) return;
+      if (restarting || !(await confirmRestart()) || !alive) return;
+      restarting = true;
       try {
         await api.host.restart();
+        if (!alive) return;
+        restartLate = false;
+        notify('Rubylight is restarting.');
+        const back = await backAfterRestart(() => alive);
+        if (alive) restartLate = !back;
       } catch (error) {
         failed('Restart failed', error);
-        return;
+      } finally {
+        restarting = false;
       }
-      notify('Rubylight is restarting.');
-      if (!(await backAfterRestart())) notify(RESTART_DELAY, 'danger');
     } else if (action === 'sync') {
       await sync();
     } else if (action === 'stop') {
@@ -290,6 +299,7 @@
   onDestroy(() => clearTimeout(revealTimer));
   onDestroy(() => {
     alive = false;
+    restartLate = false;
   });
   function reveal(name: string) {
     clearTimeout(revealTimer);

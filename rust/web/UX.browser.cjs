@@ -163,16 +163,22 @@ test('host actions are disabled while the restart request is pending and recover
   assert.equal(writes.filter(write => write.path === '/api/restart').length, 1);
 });
 
-for (const operation of ['restart', 'restore', 'restore with warning']) {
+// The host's CutOff diagnostic after both attempts were interrupted.
+const interruptedRestore = "The settings restore was cut off and could not be finished, so some settings are the backup's and some are the earlier ones: the restore was cut off before and could not be finished: the second try was cut off too. To go back, restore the newest backups\\before-restore file.";
+const inspectedBackup = { status: true, token: 'checked-backup',
+  summary: { created_unix: 123, host_version: '2.2.2', secrets: false, changes: [] } };
+const backupFile = { name: 'backup.zip', mimeType: 'application/zip', buffer: Buffer.from('mock archive') };
+
+for (const operation of ['restart', 'quick-switch restart', 'restore', 'restore with warning']) {
   test(`delayed ${operation} rechecks the PC without repeating the command`, async t => {
-    const restore = operation !== 'restart';
-    const warnings = [];
+    const restore = operation.startsWith('restore');
+    const quick = operation === 'quick-switch restart';
+    const warnings = restore ? [{ code: 'settings_restore', message: 'A previous restore failed' }] : [];
     let waiting = false;
     const path = restore ? '/api/backup/restore' : '/api/restart';
     const { page, writes } = await fixture(t, async (route, url) => {
       if (url.pathname === '/api/backup/inspect') {
-        await route.fulfill({ json: { status: true, token: 'checked-backup',
-          summary: { created_unix: 123, host_version: '2.2.2', secrets: false, changes: [] } } });
+        await route.fulfill({ json: inspectedBackup });
         return true;
       }
       if (url.pathname === path) {
@@ -187,52 +193,108 @@ for (const operation of ['restart', 'restore', 'restore with warning']) {
       return false;
     }, warnings);
     await page.clock.install();
-    await page.goto(base + '/troubleshoot');
-    const panel = page.locator(restore ? '#backup' : '#host');
-    if (restore) {
-      await panel.locator('input[type=file]').setInputFiles({
-        name: 'backup.zip', mimeType: 'application/zip', buffer: Buffer.from('mock archive'),
-      });
-    }
+    await page.goto(base + (quick ? '/help' : '/troubleshoot'));
+    const panel = quick ? page.getByRole('main') : page.locator(restore ? '#backup' : '#host');
+    if (restore) await panel.locator('input[type=file]').setInputFiles(backupFile);
     const action = { name: restore ? 'Restore and restart' : 'Restart', exact: true };
-    await panel.getByRole('button', action).click();
+    if (quick) {
+      await page.getByRole('heading', { level: 1, name: 'Help' }).waitFor();
+      await page.keyboard.press('Control+k');
+      const search = page.getByRole('combobox', { name: 'Search games, devices, settings and actions' });
+      await search.fill('Restart Rubylight');
+      await search.press('Enter');
+    } else {
+      await panel.getByRole('button', action).click();
+    }
     const firstPoll = page.waitForResponse(r => r.url().endsWith('/api/metadata') && r.status() === 503);
     await page.getByRole('dialog').getByRole('button', action).click();
     await firstPoll;
     await page.clock.fastForward(92_000);
-    await panel.getByText('Rubylight is taking longer than usual to restart.').waitFor();
-    const check = panel.getByRole('button', { name: 'Check again' });
+    const delay = panel.getByRole('status').filter({ hasText: 'Rubylight is taking longer than usual to restart.' });
+    await delay.waitFor();
+    const check = delay.getByRole('button', { name: 'Check again' });
+    const failedCheck = page.waitForResponse(r => r.url().endsWith('/api/metadata') && r.status() === 503);
     await check.click();
-    await panel.locator('summary').waitFor();
-    const detail = panel.getByText('Metadata temporarily unavailable');
+    assert.equal((await failedCheck).request().method(), 'GET');
+    await delay.locator('summary').waitFor();
+    const detail = delay.getByText('Metadata temporarily unavailable');
     assert.equal(await detail.isVisible(), false);
-    await panel.locator('summary').click();
+    await delay.locator('summary').click();
     await detail.waitFor();
+    warnings.length = 0;
     if (operation === 'restore with warning') {
-      warnings.push({ code: 'settings_restore', message: 'Staged restore failed' });
+      warnings.push({ code: 'settings_restore', message: interruptedRestore });
     }
     waiting = false;
+    const recovered = page.waitForResponse(r => r.url().endsWith('/api/metadata') && r.ok());
     await check.click();
-    await check.waitFor({ state: 'detached' });
+    assert.equal((await recovered).request().method(), 'GET');
+    await delay.waitFor({ state: 'detached' });
     if (restore) {
       const done = page.getByText('Settings restored. Your previous settings were saved as before.zip.');
       if (warnings.length) {
-        await panel.getByText('This file can’t be restored.').waitFor();
+        await panel.getByText("some settings are the backup's and some are the earlier ones").waitFor();
+        await panel.getByText('To go back, restore the newest backups\\before-restore file.').waitFor();
+        assert.equal(await panel.getByText('This file can’t be restored.').count(), 0);
         assert.equal(await done.count(), 0);
-        assert.equal(await panel.getByText('Staged restore failed').isVisible(), false);
-        await panel.locator('summary').click();
-        await panel.getByText('Staged restore failed').waitFor();
         await panel.getByRole('button', { name: 'Dismiss' }).click();
       } else {
         await done.waitFor();
       }
       assert.equal(writes.filter(w => w.path === '/api/backup/inspect').length, 1);
+    } else if (quick) {
+      await page.locator('main:focus').waitFor();
+      assert.equal(new URL(page.url()).pathname, '/help');
+      assert.deepEqual(writes.map(write => write.path), ['/api/restart']);
     } else {
       await panel.getByRole('button', action).waitFor();
     }
     assert.equal(writes.filter(w => w.path === path).length, 1);
   });
 }
+
+test('restoring another backup keeps inspection errors separate and reports the latest rollback file', async t => {
+  const warnings = [];
+  let attempt = 0, away = false;
+  const { page, writes } = await fixture(t, async (route, url) => {
+    if (url.pathname === '/api/backup/inspect') {
+      await route.fulfill({ json: inspectedBackup });
+    } else if (url.pathname === '/api/backup/restore') {
+      attempt++;
+      away = true;
+      await route.fulfill({ json: { status: true, saved: 'before-' + attempt + '.zip' } });
+    } else if (away && url.pathname === '/api/metadata') {
+      away = false;
+      warnings.length = 0;
+      if (attempt === 1) warnings.push({ code: 'settings_restore',
+        message: 'The settings restore failed and the previous settings were kept: bad archive. The archive was kept as backups\\restore-failed.zip.' });
+      await route.fulfill({ status: 503, body: 'Restarting' });
+    } else return false;
+    return true;
+  }, warnings);
+  await page.goto(base + '/troubleshoot');
+  const panel = page.locator('#backup');
+  const file = panel.locator('input[type=file]');
+  const restore = async () => {
+    await file.setInputFiles(backupFile);
+    const action = { name: 'Restore and restart', exact: true };
+    await panel.getByRole('button', action).click();
+    await page.getByRole('dialog').getByRole('button', action).click();
+  };
+  await restore();
+  const outcome = panel.getByRole('alert').filter({ hasText: 'the previous settings were kept' });
+  await outcome.getByText('backups\\restore-failed.zip').waitFor();
+  await file.setInputFiles({ ...backupFile, buffer: Buffer.alloc(0) });
+  await expectFailure(page, 'This file can’t be restored.', 'The file is empty.');
+  assert.ok(await outcome.isVisible(), 'checking another file leaves the rollback information in view');
+  await outcome.getByRole('button', { name: 'Dismiss' }).click();
+  await outcome.waitFor({ state: 'detached' });
+  await restore();
+  await page.getByText('Settings restored. Your previous settings were saved as before-2.zip.').waitFor();
+  assert.equal(await panel.getByRole('alert').count(), 0);
+  assert.equal(writes.filter(w => w.path === '/api/backup/inspect').length, 2);
+  assert.equal(writes.filter(w => w.path === '/api/backup/restore').length, 2);
+});
 
 test('failed layout refresh keeps the last state visible and offers retry', async t => {
   let failNext = false;
