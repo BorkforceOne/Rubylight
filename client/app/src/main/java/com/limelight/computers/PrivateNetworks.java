@@ -6,10 +6,12 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.preference.PreferenceManager;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -305,15 +307,21 @@ public final class PrivateNetworks {
         memberships.addView(button);
     }
 
+    private boolean television() {
+        PackageManager pm = activity.getPackageManager();
+        return pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                || pm.hasSystemFeature("amazon.hardware.fire_tv");
+    }
+
     private void signIn(String profileId, String url) {
         closeLoginCode();
-        if (url.startsWith("https://")) {
+        if (!television() && url.startsWith("https://")) {
             try {
                 activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))
                         .addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS));
                 return;
             } catch (ActivityNotFoundException | SecurityException ignored) {
-                // A TV may have no browser.
+                // Some devices have no browser at all.
             }
         }
         Bitmap code = url.startsWith("https://") ? QrCodes.encode(url, 512) : null;
@@ -340,6 +348,7 @@ public final class PrivateNetworks {
                 loginUrl = null;
             }
         });
+        if (shown.getWindow() != null) shown.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
 
     private void closeLoginCode() {

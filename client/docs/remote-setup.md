@@ -24,7 +24,7 @@ If both routers change ports per destination, the direct punch fails. A forwarde
 
 ## Private networks
 
-Turn on **Play over the internet** in both apps. Join the same network under **Settings → Network → Private networks** in Rubylight's local console and **Streaming → Private networks** in Nightjar. Sign in to Tailscale on both devices or approve both nodes in your ZeroTier controller. Once each has an address, restart Nightjar at home and contact the PC once to refresh its addresses. See [Rubylight's setup steps](https://github.com/RamazanKara/Rubylight/blob/main/docs/internet-play.md#private-networks).
+Turn on **Play over the internet** in both apps. Join the same network under **Settings → Network → Private networks** in Rubylight's local console and **Streaming → Private networks** in Nightjar. Sign in to Tailscale on both devices or approve both nodes in your ZeroTier controller. On Android TV, **Sign in** shows a QR code. Scan it with your phone. Once each has an address, restart Nightjar at home and contact the PC once to refresh its addresses. See [Rubylight's setup steps](https://github.com/RamazanKara/Rubylight/blob/main/docs/internet-play.md#private-networks).
 
 Nightjar tries that network alongside the direct punch. The provider may relay the encrypted stream, adding delay. You don't need a system VPN. A guest invite gives no access to this network. Turning off **Play over the internet** suspends the app's memberships. [Remove a profile](PRIVACY.md#private-networks) to delete its local identity.
 

@@ -4,11 +4,13 @@ package com.limelight.computers;
 import android.app.Application;
 import android.app.Dialog;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.BitmapDrawable;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ImageView;
@@ -30,6 +32,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowDialog;
 import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowPackageManager;
 
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -210,6 +213,100 @@ public class PrivateNetworksTest {
                 ShadowLooper.idleMainLooper(1100, TimeUnit.MILLISECONDS);
                 assertFalse("a replaced or expired link closes the code", second.isShowing());
                 assertTrue(main.isShowing());
+            } finally {
+                shadowOf(RuntimeEnvironment.getApplication()).checkActivities(false);
+                main.dismiss();
+            }
+        }
+    }
+
+    @Test public void tvWithAStubBrowserSkipsItAndShowsTheSignInCode() throws Exception {
+        ShadowPackageManager pm = shadowOf(RuntimeEnvironment.getApplication().getPackageManager());
+        pm.setSystemFeature(PackageManager.FEATURE_LEANBACK, true);
+        try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
+            Screen screen = controller.get();
+            String url = "https://example.invalid/tv";
+            new PrivateNetworks(screen, false, false, () -> login(url));
+            Dialog main = ShadowDialog.getLatestDialog();
+            LinearLayout rows = main.findViewById(R.id.network_memberships);
+            rows.getChildAt(1).performClick();
+            assertNull("a TV must not open the system stub browser", shadowOf(screen).getNextStartedActivity());
+            Dialog code = ShadowDialog.getLatestDialog();
+            assertNotSame(main, code);
+            assertTrue(code.isShowing());
+            ImageView picture = code.findViewById(R.id.network_login_code);
+            assertNotNull(picture);
+            Bitmap bitmap = ((BitmapDrawable) picture.getDrawable()).getBitmap();
+            assertEquals(url, decode(bitmap));
+            main.dismiss();
+        } finally {
+            pm.setSystemFeature(PackageManager.FEATURE_LEANBACK, false);
+        }
+    }
+
+    @Test public void fireTvWithAStubBrowserAlsoSkipsItAndShowsTheSignInCode() {
+        ShadowPackageManager pm = shadowOf(RuntimeEnvironment.getApplication().getPackageManager());
+        pm.setSystemFeature("amazon.hardware.fire_tv", true);
+        try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
+            Screen screen = controller.get();
+            String url = "https://example.invalid/fire";
+            new PrivateNetworks(screen, false, false, () -> login(url));
+            Dialog main = ShadowDialog.getLatestDialog();
+            LinearLayout rows = main.findViewById(R.id.network_memberships);
+            rows.getChildAt(1).performClick();
+            assertNull("Fire TV must not open the system stub browser", shadowOf(screen).getNextStartedActivity());
+            Dialog code = ShadowDialog.getLatestDialog();
+            assertNotSame(main, code);
+            assertTrue(code.isShowing());
+            main.dismiss();
+        } finally {
+            pm.setSystemFeature("amazon.hardware.fire_tv", false);
+        }
+    }
+
+    @Test public void tvWithoutABrowserShowsTheSignInCode() throws Exception {
+        ShadowPackageManager pm = shadowOf(RuntimeEnvironment.getApplication().getPackageManager());
+        pm.setSystemFeature(PackageManager.FEATURE_LEANBACK, true);
+        shadowOf(RuntimeEnvironment.getApplication()).checkActivities(true);
+        try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
+            Screen screen = controller.get();
+            String url = "https://example.invalid/tv-no-browser";
+            new PrivateNetworks(screen, false, false, () -> login(url));
+            Dialog main = ShadowDialog.getLatestDialog();
+            try {
+                LinearLayout rows = main.findViewById(R.id.network_memberships);
+                rows.getChildAt(1).performClick();
+                assertNull(shadowOf(screen).getNextStartedActivity());
+                Dialog code = ShadowDialog.getLatestDialog();
+                assertNotSame(main, code);
+                assertTrue(code.isShowing());
+                ImageView picture = code.findViewById(R.id.network_login_code);
+                assertNotNull(picture);
+                Bitmap bitmap = ((BitmapDrawable) picture.getDrawable()).getBitmap();
+                assertEquals(url, decode(bitmap));
+            } finally {
+                main.dismiss();
+            }
+        } finally {
+            shadowOf(RuntimeEnvironment.getApplication()).checkActivities(false);
+            pm.setSystemFeature(PackageManager.FEATURE_LEANBACK, false);
+        }
+    }
+
+    @Test public void signInCodeIsHiddenFromRecentApps() {
+        try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
+            Screen screen = controller.get();
+            new PrivateNetworks(screen, false, false, () -> login("https://example.invalid/once"));
+            Dialog main = ShadowDialog.getLatestDialog();
+            shadowOf(RuntimeEnvironment.getApplication()).checkActivities(true);
+            try {
+                LinearLayout rows = main.findViewById(R.id.network_memberships);
+                rows.getChildAt(1).performClick();
+                Dialog code = ShadowDialog.getLatestDialog();
+                assertNotSame(main, code);
+                assertTrue(code.isShowing());
+                assertTrue("the sign-in code must stay out of recent apps",
+                        (code.getWindow().getAttributes().flags & WindowManager.LayoutParams.FLAG_SECURE) != 0);
             } finally {
                 shadowOf(RuntimeEnvironment.getApplication()).checkActivities(false);
                 main.dismiss();
