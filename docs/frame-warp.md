@@ -72,6 +72,18 @@ Windows only) they run on a normal-priority queue beside it instead:
   the card has finished with it. Nothing waits for it on the CPU, no second queue is made meanwhile,
   and it does not keep a new conversion queue from starting.
 
+In the synthetic 4K `conversion_beside_frame_warp` test on the RX 7900 XT, the colour conversion
+after the passes took 0.08 to 0.22 ms with the separate queue instead of 0.22 to 0.55 ms sharing it.
+Offering pictures faster than the passes finished left 340 of 528 without a thumbnail because one
+capture is held at a time; paced at 120 or 240 Hz none were skipped. In 1920x1080x120 stream
+comparisons on Windows Graphics Capture and Desktop Duplication, idle and under GPU load, off and
+on had no missing pictures and no Frame Warp warning, and at most one of about 2,000 offered
+pictures was skipped under load. Repeated client pictures stayed at zero except one off run with
+144, accuracy was 0.81 to 0.97 with no consistent direction, input delay was 69.5 to 70.5 ms idle and
+74 to 82.5 ms loaded, and the median time to first picture matched idle (within 2 ms) while being
+13 to 15 ms longer under load (one on run 576 ms). The live runs were on one RX 7900 XT; other
+cards and a forced stall during a real stream remain untested.
+
 The HUD found so far ([the HUD mask](#the-hud-mask)) is left out of the profiles, since a wide
 static bar would pull every vertical shift toward zero, and a picture whose textured cells are
 mostly unchanged counts as standing still whatever moves in a corner of it. That mask is the one
