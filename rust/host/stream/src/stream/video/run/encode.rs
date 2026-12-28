@@ -712,19 +712,20 @@ pub(super) fn encode_frame(
                 EncodeOutcome::Shed => Ok(EncodeStep::Shed { output, begin }),
                 EncodeOutcome::Accepted => {
                     #[cfg(windows)]
-                    if backend == "idd-push" {
-                        latest.offer_direct_rgb(capture_wake, || {
-                            if !Arc::ptr_eq(raw_image, image)
-                                || s.frame_warp.enabled()
-                                || menu.has_overlay()
-                                || focus.on()
-                                || !direct::at_stream_rate(raw_image, stream)
-                            {
-                                return None;
-                            }
-                            active.direct_rgb(presented_image)
-                        });
-                    }
+                    direct::offer(
+                        s,
+                        runtime_config,
+                        stream,
+                        latest,
+                        capture_wake,
+                        backend,
+                        raw_image,
+                        image,
+                        presented_image,
+                        active,
+                        menu,
+                        focus,
+                    );
                     share.sent(begin);
                     focus.encoded(begin, || active.focus_stats().map_or(0, |stats| stats.maps));
                     Ok(EncodeStep::Encoded {

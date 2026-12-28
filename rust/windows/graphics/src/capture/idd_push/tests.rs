@@ -1,8 +1,5 @@
 use super::*;
-use butterpollo_config::config::Config;
-use rubylight_vdisplay_proto::control::{
-    CAP_COMPUTE_COPY, CAP_DIRECT_RGB, MONITOR_D3D12, MONITOR_SWAP_CHAIN,
-};
+use rubylight_vdisplay_proto::control::{CAP_COMPUTE_COPY, MONITOR_D3D12, MONITOR_SWAP_CHAIN};
 
 pub(super) fn conversion(hdr: bool) -> (Layout, DirectRgb) {
     let mode = u32::from(hdr);
@@ -26,10 +23,14 @@ pub(super) fn conversion(hdr: bool) -> (Layout, DirectRgb) {
 }
 
 #[test]
-fn only_the_direct_choice_lets_the_driver_convert_on_an_in_place_d3d12_ring() {
-    let old = CAP_COMPUTE_COPY | CAP_FENCE_RING;
-    let caps = old | CAP_DIRECT_RGB;
-    for (word, runs) in [
+fn only_the_direct_choice_lets_the_driver_convert() {
+    let offer = Offer {
+        vendor: 0x1002,
+        d3d12: true,
+        driver: true,
+        in_place: true,
+    };
+    for (word, chosen) in [
         ("", false),
         ("auto", false),
         ("enabled", false),
@@ -43,12 +44,14 @@ fn only_the_direct_choice_lets_the_driver_convert_on_an_in_place_d3d12_ring() {
         } else {
             format!("virtual_display_d3d12 = {word}\n")
         };
-        let config = Config::parse(&text).unwrap();
-        assert_eq!(direct::allowed(&config, true, true, caps), runs, "{word:?}");
-        assert!(!direct::allowed(&config, true, true, old), "{word:?}");
-        assert!(!direct::allowed(&config, false, true, caps), "{word:?}");
-        assert!(!direct::allowed(&config, true, false, caps), "{word:?}");
+        let config = butterpollo_config::config::Config::parse(&text).unwrap();
+        let state = State::at_start(Choice::of(&config).converts(), offer);
+        assert_eq!(state == State::Ready && state.allows(), chosen, "{word:?}");
     }
+}
+
+#[test]
+fn a_conversion_must_have_the_shape_of_the_ring() {
     for hdr in [false, true] {
         let (layout, direct) = conversion(hdr);
         assert!(direct::fits(layout, direct));

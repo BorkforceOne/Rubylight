@@ -1,7 +1,9 @@
 //! Keep RGB-only work out of a converted display generation.
 
 use super::*;
+use crate::stream::capture::Consumer;
 use butterpollo_media_policy::{
+    display_conversion::{self, Wait},
     display_swap_chain::{Choice, direct_rate},
     rtsp::Negotiated,
 };
@@ -43,6 +45,57 @@ pub(super) fn accepts(
         image
     };
     encoder.direct_rgb(presented) == Some(tag)
+}
+
+/// After a picture went out: ask for a conversion where this stream chose it, and say in its details
+/// what came of that.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn offer(
+    s: &Session,
+    config: &Config,
+    stream: &Negotiated,
+    latest: &Source,
+    consumer: &Arc<Consumer>,
+    backend: &str,
+    // As captured, for this encoder, and without a pointer that the client draws.
+    raw_image: &Arc<GpuImage>,
+    image: &Arc<GpuImage>,
+    presented: &GpuImage,
+    encoder: &Encoder,
+    menu: &crate::couch_menu::VideoOverlay,
+    focus: &crate::stream_focus::Focus,
+) {
+    let chosen = Choice::of(config).converts();
+    let captured = backend == "idd-push";
+    let mut wait = None;
+    if chosen && captured && raw_image.direct_rgb().is_none() {
+        let conversion = encoder.direct_rgb(presented);
+        wait = if !at_stream_rate(raw_image, stream) {
+            Some(Wait::Rate)
+        } else if !Arc::ptr_eq(raw_image, image)
+            || s.frame_warp.enabled()
+            || menu.has_overlay()
+            || focus.on()
+        {
+            Some(Wait::Effect)
+        } else if conversion.is_some() {
+            None
+        } else if stream.hdr && config.hdr_dynamic_metadata() {
+            Some(Wait::HdrMetadata)
+        } else if presented.pointer().is_some() {
+            Some(Wait::Pointer)
+        } else {
+            Some(Wait::Format)
+        };
+        latest.offer_direct_rgb(consumer, || conversion.filter(|_| wait.is_none()));
+    }
+    let stream = display_conversion::Stream {
+        chosen,
+        captured,
+        wait,
+        ..Default::default()
+    };
+    latest.say_direct(consumer, &s.launch.warnings, stream);
 }
 
 pub(super) fn at_stream_rate(image: &GpuImage, stream: &Negotiated) -> bool {

@@ -19,6 +19,7 @@
 use super::*;
 use crate::compute::Access;
 use butterpollo_media_policy::WarningSink;
+use butterpollo_media_policy::display_conversion::{Offer, State, Why};
 use butterpollo_media_policy::display_copy_times::Work;
 use butterpollo_media_policy::display_ring_ahead::Ahead;
 use butterpollo_media_policy::display_swap_chain::{Choice, Event};
@@ -26,7 +27,7 @@ use butterpollo_media_policy::virtual_output::{PushedFrame, PushedFrames};
 #[cfg(test)]
 use rubylight_vdisplay_proto::control::MonitorStatus;
 use rubylight_vdisplay_proto::control::{
-    CAP_FENCE_RING, CAP_SCOPED_CLEAR, SetDirectRingRequest, SetFenceRingRequest,
+    CAP_DIRECT_RGB, CAP_FENCE_RING, CAP_SCOPED_CLEAR, SetDirectRingRequest, SetFenceRingRequest,
     SetFrameRingRequest,
 };
 #[cfg(test)]
@@ -71,8 +72,8 @@ pub struct Session {
     wants_handoff: bool,
     /// The compute conversion reads ring textures in place (`idd_push_zero_copy`).
     zero_copy: bool,
-    /// Disabled for the session after the driver or host refuses direct conversion.
-    direct_allowed: bool,
+    /// Whether the driver may convert, and what became of it.
+    conversion: State,
     /// The ring of converted pictures that another thread makes meanwhile.
     next_ring: Ahead<(Layout, DirectRgb), Result<Ring>>,
     /// The card needs far too long for the running conversions.
@@ -224,7 +225,15 @@ impl Session {
             .lock()
             .unwrap()
             .since(FenceScope::new(&monitor, adapter), now);
-        let direct_allowed = direct::allowed(config, zero_copy, d3d12, control.caps());
+        let conversion = State::at_start(
+            Choice::of(config).converts(),
+            Offer {
+                vendor: gpu.vendor,
+                d3d12,
+                driver: control.caps() & CAP_DIRECT_RGB != 0,
+                in_place: zero_copy,
+            },
+        );
         let mut session = Self {
             gpu,
             control,
@@ -237,7 +246,7 @@ impl Session {
             pool,
             wants_handoff,
             zero_copy,
-            direct_allowed,
+            conversion,
             next_ring: Ahead::default(),
             slow_conversions: false,
             frame,
@@ -467,6 +476,9 @@ impl Session {
                 texture_format = direct.map_or(self.ring.layout.format, |c| c.target_format()),
                 "received the first picture from the virtual display ring"
             );
+            if direct.is_some() {
+                self.conversion = State::Active;
+            }
             if restored(meta) {
                 tracing::debug!(
                     "the display's kept picture opens the stream; asking Windows for a new one"

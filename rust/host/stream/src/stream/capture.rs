@@ -83,6 +83,9 @@ impl<T> State<T> {
 pub(super) struct Consumer {
     #[cfg(windows)]
     direct_attempt: std::sync::Once,
+    /// The sentence about direct conversion in this stream's details.
+    #[cfg(windows)]
+    direct_note: Mutex<Option<&'static str>>,
     signal: Signal,
     released: AtomicU64,
     session: Weak<crate::state::Session>,
@@ -155,6 +158,9 @@ pub(super) struct Latest<T> {
     /// Fast rejection before consulting the encoder on an RGB-only capture.
     #[cfg(windows)]
     pub(super) direct_available: AtomicBool,
+    /// What became of direct conversion in the capture.
+    #[cfg(windows)]
+    pub(super) conversion: Mutex<butterpollo_media_policy::display_conversion::State>,
     state: Mutex<State<T>>,
     changed: Mutex<Vec<Weak<Consumer>>>,
     origin: Instant,
@@ -173,6 +179,8 @@ impl<T> Latest<T> {
         Self {
             #[cfg(windows)]
             direct_available: AtomicBool::new(false),
+            #[cfg(windows)]
+            conversion: Default::default(),
             state: Mutex::new(State {
                 image: None,
                 cursor_only: false,
@@ -210,6 +218,8 @@ impl<T> Latest<T> {
             signal: Signal::new()?,
             #[cfg(windows)]
             direct_attempt: std::sync::Once::new(),
+            #[cfg(windows)]
+            direct_note: Mutex::new(None),
             // A new subscriber owns nothing from an earlier generation.
             released: AtomicU64::new(state.join_generation()),
             session,

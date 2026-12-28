@@ -1,6 +1,7 @@
 //! A single encoder may request a converted generation after its first RGB picture.
 
 use super::*;
+use butterpollo_media_policy::display_conversion;
 
 impl<T> Latest<T> {
     /// Make at most one attempt per connection. A later change of reader,
@@ -38,6 +39,25 @@ impl<T> Latest<T> {
                 state.direct = Some(request);
             }
         });
+    }
+
+    /// Say in `warnings` (the stream's details) what `stream` has to say, with its capture's part
+    /// filled in.
+    pub(in crate::stream) fn say_direct(
+        &self,
+        consumer: &Consumer,
+        warnings: &Arc<butterpollo_session::session::Warnings>,
+        mut stream: display_conversion::Stream,
+    ) {
+        stream.state = *self.conversion.lock().unwrap();
+        stream.refused = consumer.direct_attempt.is_completed() && self.direct_rgb().is_none();
+        let note = stream.note();
+        let mut said = consumer.direct_note.lock().unwrap();
+        if *said != note {
+            *said = note;
+            tracing::info!(note, "direct conversion of the virtual display's pictures");
+            warnings.note(display_conversion::NOTE, note.map(String::from));
+        }
     }
 
     pub(in crate::stream) fn direct_rgb(&self) -> Option<DirectRgb> {
@@ -96,6 +116,52 @@ mod tests {
         drop(guest);
         latest.offer_direct_rgb(&owner, || panic!("a second ring change"));
         assert_eq!(*latest.current()?.unwrap(), 4);
+        Ok(())
+    }
+
+    #[test]
+    fn the_stream_details_follow_the_capture_and_drop_the_note_for_streams_that_did_not_choose_it()
+    -> Result<()> {
+        let latest: Latest<()> = Latest::new();
+        let consumer = latest.subscribe(Weak::new())?;
+        let warnings = Arc::new(butterpollo_session::session::Warnings::default());
+        let chosen = display_conversion::Stream {
+            chosen: true,
+            captured: true,
+            ..Default::default()
+        };
+        let said = |stream| {
+            latest.say_direct(&consumer, &warnings, stream);
+            warnings
+                .notes()
+                .into_iter()
+                .find(|note| note.code == display_conversion::NOTE)
+                .map(|note| note.message)
+        };
+        assert_eq!(
+            said(chosen).as_deref(),
+            Some(
+                "Direct conversion is not in use: another stream opened this display without it. End all streams and connect again."
+            )
+        );
+        *latest.conversion.lock().unwrap() = display_conversion::State::Ready;
+        assert_eq!(
+            said(chosen).as_deref(),
+            Some("Direct conversion is being prepared.")
+        );
+        *latest.conversion.lock().unwrap() = display_conversion::State::Active;
+        assert_eq!(
+            said(chosen).as_deref(),
+            Some("Direct conversion is in use.")
+        );
+        // Another stream on this capture did not choose it, so it says nothing about it.
+        assert_eq!(
+            said(display_conversion::Stream {
+                chosen: false,
+                ..chosen
+            }),
+            None
+        );
         Ok(())
     }
 

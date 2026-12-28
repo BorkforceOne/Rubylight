@@ -204,12 +204,12 @@ impl Session {
             && !queue_stuck
             && let Some(reason) = self
                 .slow_conversions
-                .then_some("conversions are too slow")
+                .then_some(Why::Slow)
                 .or_else(|| direct::refusal(status.0, self.started, self.opened.elapsed()))
         {
-            self.direct_allowed = false;
+            self.conversion = State::Back(reason);
             tracing::warn!(
-                reason,
+                ?reason,
                 detail = status.1,
                 "returning to RGB capture after direct conversion failed"
             );
@@ -236,6 +236,7 @@ impl Session {
                 // Same shape, new resources and fences: all old frame readers keep their
                 // own ownership until done. This is not an unstable-shape retry.
                 if self.ring.fences.direct.is_some() {
+                    self.conversion = State::Ready;
                     return self.return_to_rgb();
                 }
                 return self.replace_ring(self.ring.layout);

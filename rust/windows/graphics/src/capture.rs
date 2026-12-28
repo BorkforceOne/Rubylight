@@ -248,6 +248,13 @@ impl Capture {
             session.set_hardware_cursor(enabled);
         }
     }
+    /// What became of direct conversion in this capture.
+    pub fn conversion(&self) -> butterpollo_media_policy::display_conversion::State {
+        match self {
+            Self::IddPush(session) => session.conversion(),
+            _ => Default::default(),
+        }
+    }
     /// Whether this capture can act on a direct conversion request or withdrawal.
     pub fn direct_rgb_available(&self) -> bool {
         matches!(self, Self::IddPush(session) if session.direct_rgb_available())

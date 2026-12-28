@@ -1,14 +1,8 @@
 //! Switch a running RGB capture to a driver-converted generation, and back.
 
 use super::*;
-use butterpollo_config::config::Config;
 use butterpollo_media_policy::display_ring_ahead::Poll;
-use rubylight_vdisplay_proto::control::{CAP_DIRECT_RGB, MONITOR_D3D12};
-
-/// Only the direct choice lets the driver convert, and only on an in-place D3D12 ring.
-pub(super) fn allowed(config: &Config, zero_copy: bool, d3d12: bool, caps: u32) -> bool {
-    Choice::of(config).converts() && zero_copy && d3d12 && caps & CAP_DIRECT_RGB != 0
-}
+use rubylight_vdisplay_proto::control::MONITOR_D3D12;
 
 pub(super) fn fits(layout: Layout, conversion: DirectRgb) -> bool {
     layout.width == conversion.width()
@@ -18,15 +12,15 @@ pub(super) fn fits(layout: Layout, conversion: DirectRgb) -> bool {
 
 /// Let device and adapter losses take the usual recovery path. A refusal of
 /// conversion alone must never demote a working RGB transport to D3D11 or WGC.
-pub(super) fn refusal(status: u32, started: bool, elapsed: Duration) -> Option<&'static str> {
+pub(super) fn refusal(status: u32, started: bool, elapsed: Duration) -> Option<Why> {
     match status {
-        ring::STATUS_DIRECT_UNAVAILABLE => Some("unsupported conversion"),
-        ring::STATUS_OPEN_FAILED => Some("could not open YUV textures"),
-        ring::STATUS_SIZE_MISMATCH | ring::STATUS_FORMAT_MISMATCH => Some("surface changed"),
+        ring::STATUS_DIRECT_UNAVAILABLE => Some(Why::Refused),
+        ring::STATUS_OPEN_FAILED => Some(Why::Refused),
+        ring::STATUS_SIZE_MISMATCH | ring::STATUS_FORMAT_MISMATCH => Some(Why::Changed),
         ring::STATUS_WAITING | ring::STATUS_STREAMING
             if !started && elapsed >= FENCE_HANDOFF_TIMEOUT =>
         {
-            Some("no converted picture")
+            Some(Why::NoPicture)
         }
         _ => None,
     }
@@ -34,7 +28,11 @@ pub(super) fn refusal(status: u32, started: bool, elapsed: Duration) -> Option<&
 
 impl Session {
     pub(in crate::capture) fn direct_rgb_available(&self) -> bool {
-        self.direct_allowed || self.ring.fences.direct.is_some()
+        self.conversion.allows() || self.ring.fences.direct.is_some()
+    }
+
+    pub(in crate::capture) fn conversion(&self) -> State {
+        self.conversion
     }
 
     /// The driver gave up on converting. It wakes the capture then, which need not wait for its
@@ -48,7 +46,8 @@ impl Session {
         &mut self,
         requested: Option<DirectRgb>,
     ) -> Result<()> {
-        let requested = requested.filter(|&c| self.direct_allowed && fits(self.ring.layout, c));
+        let requested =
+            requested.filter(|&c| self.conversion.allows() && fits(self.ring.layout, c));
         let current = self.ring.fences.direct;
         if requested.is_none() {
             self.next_ring.forget();
@@ -61,6 +60,7 @@ impl Session {
             // a failed generation before device recovery sees the failure.
             self.check()?;
             if self.ring.fences.direct.is_some() {
+                self.conversion = State::Back(Why::Needed);
                 self.return_to_rgb()?;
             }
             return Ok(());
@@ -78,7 +78,7 @@ impl Session {
             }
             ring::DirectSetup::Requested | ring::DirectSetup::Switching => return Ok(()),
             ring::DirectSetup::Unavailable => {
-                self.direct_allowed = false;
+                self.conversion = State::Back(Why::Refused);
                 tracing::warn!(
                     "the display driver could not prepare conversion, keeping RGB capture"
                 );
@@ -114,7 +114,7 @@ impl Session {
             {
                 return Err(error);
             }
-            self.direct_allowed = false;
+            self.conversion = State::Back(Why::Setup);
             tracing::warn!(error = %format!("{error:#}"), "direct conversion unavailable, keeping RGB capture");
             // Allocation can fail while the original RGB ring is still running.
             // A refused registration, however, has already retired that ring.

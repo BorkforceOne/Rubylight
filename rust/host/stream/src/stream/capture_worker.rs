@@ -924,7 +924,12 @@ impl Media {
                         if capture.direct_rgb_available() {
                             capture.set_direct_rgb(worker.direct_rgb())?;
                         }
-                        capture.next_gpu(publication)
+                        let image = capture.next_gpu(publication);
+                        #[cfg(windows)]
+                        {
+                            *worker.conversion.lock().unwrap() = capture.conversion();
+                        }
+                        image
                     })();
                     match captured {
                         Ok(Some(image)) => {

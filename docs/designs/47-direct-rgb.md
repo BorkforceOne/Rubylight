@@ -54,6 +54,8 @@ in a game.
   release, client or document wrote or recommended `enable` for this key.
   A person who typed it by hand gets direct conversion with 8.1.7.
 * `core/config/src/config/swap_chain.rs` alone reads and writes the words.
+* The stream's details say whether direct conversion is in use, or why not.
+  Streams that did not choose it say nothing about it.
 
 ## Verification
 
