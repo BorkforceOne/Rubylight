@@ -322,6 +322,10 @@ final class ControllerContextLifecycle {
 
     private void queueBatterySample(ControllerHandler.InputDeviceContext pad) {
         if (pad.batterySample != BatterySample.ARRIVAL) pad.batterySample = BatterySample.REFRESH;
+        // A callback already dequeued before reannouncement escapes removeCallbacks().
+        // Bind it to this read, so it cannot use the next arrival's token.
+        long token = pad.batteryReadToken;
+        pad.batteryStateUpdateRunnable = () -> runBatteryStateUpdate(pad, false, token);
         handler.backgroundThreadHandler.post(pad.batteryStateUpdateRunnable);
     }
 
@@ -534,11 +538,12 @@ final class ControllerContextLifecycle {
         }
     }
 
-    void runBatteryStateUpdate(ControllerHandler.InputDeviceContext context, boolean deviceOnly) {
+    void runBatteryStateUpdate(ControllerHandler.InputDeviceContext context, boolean deviceOnly, long scheduledToken) {
         long token;
         synchronized (batteryOwners) {
-            if (!canSample(context, deviceOnly)) return;
             token = context.batteryReadToken;
+            if (scheduledToken != 0 && scheduledToken != token) return;
+            if (!canSample(context, deviceOnly)) return;
         }
 
         // This can block for seconds. Other pads and the main thread must be free to progress.

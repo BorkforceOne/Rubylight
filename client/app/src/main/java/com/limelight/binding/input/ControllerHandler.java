@@ -1152,8 +1152,9 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         int batteryArrival;
         ControllerContextLifecycle.BatterySample batterySample = ControllerContextLifecycle.BatterySample.IDLE;
         BatteryReading padReading;
-        final Runnable batteryStateUpdateRunnable = () -> lifecycle.runBatteryStateUpdate(this, false);
-        final Runnable deviceBatteryUpdateRunnable = () -> lifecycle.runBatteryStateUpdate(this, true);
+        // Queued pad reads replace this callback. Direct notifications and phone timers use the current token.
+        volatile Runnable batteryStateUpdateRunnable = () -> lifecycle.runBatteryStateUpdate(this, false, 0);
+        final Runnable deviceBatteryUpdateRunnable = () -> lifecycle.runBatteryStateUpdate(this, true, 0);
 
         public final Runnable enableSensorRunnable = new Runnable() {
             @Override public void run() {

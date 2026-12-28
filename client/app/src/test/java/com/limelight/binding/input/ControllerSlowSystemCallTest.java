@@ -6,6 +6,7 @@ import android.hardware.BatteryState;
 import android.hardware.lights.LightsManager;
 import android.os.BatteryManager;
 import android.os.Handler;
+import android.os.Message;
 import android.os.Vibrator;
 import android.view.InputDevice;
 import android.view.KeyEvent;
@@ -866,6 +867,22 @@ public class ControllerSlowSystemCallTest {
                 }
             }
         };
+        pairJoyCons(left, right);
+        arrive(left);
+        drainWorker();
+        SlowDevice.charge = .25f;
+        arrive(right);
+        drainWorker();
+        SlowDevice.charge = .75f;
+        handler.onInputDeviceRemoved(right.id);
+        drainWorker();
+        assertNull(handler.joyCon.peer(left));
+        assertEquals(3, connection.arrivals);
+        assertEquals(3, SlowDevice.reads);
+        assertEquals(java.util.Arrays.asList(50, 25, 75), chargeLevels());
+    }
+
+    private void pairJoyCons(ControllerHandler.InputDeviceContext left, ControllerHandler.InputDeviceContext right) {
         right.id = 41;
         right.external = true;
         handler.inputDeviceContexts.put(right.id, right);
@@ -881,18 +898,64 @@ public class ControllerSlowSystemCallTest {
         }
         handler.joyCon.refreshPairing(left);
         assertSame(right, handler.joyCon.peer(left));
-        arrive(left);
+    }
+
+    @Test public void dequeuedFirstReadCannotUseTheSoloArrivalToken() throws InterruptedException {
+        reannounceDuringDispatch(false);
+    }
+
+    @Test public void dequeuedMigrationCannotUseTheSoloArrivalToken() throws InterruptedException {
+        reannounceDuringDispatch(true);
+    }
+
+    private void reannounceDuringDispatch(boolean migrate) throws InterruptedException {
+        handler.connectionStarted = true;
+        SlowDevice.present = true;
+        ControllerHandler.InputDeviceContext left = pad(40);
+        ControllerHandler.InputDeviceContext right = handler.new InputDeviceContext();
+        pairJoyCons(left, right);
+        if (migrate) {
+            arrive(left);
+            drainWorker();
+            SlowDevice.charge = .25f;
+            arrive(right);
+            drainWorker();
+            nextReplacement = pad(left.id);
+            nextReplacement.inputDevice = left.inputDevice;
+            nextReplacement.vendorId = left.vendorId;
+            nextReplacement.productId = left.productId;
+            nextReplacement.joyCon = left.joyCon;
+            nextReplacement.hasJoystickAxes = true;
+        }
+        ControllerHandler.InputDeviceContext survivor = migrate ? nextReplacement : left;
+        // Use the real looper. Pause after the message has left its queue but before
+        // the callback can take the battery lock, so cancellation cannot reach it.
+        Handler dispatch = new Handler(handler.backgroundThreadHandler.getLooper()) {
+            @Override public void dispatchMessage(Message message) {
+                if (message.getCallback() == survivor.batteryStateUpdateRunnable) SlowDevice.block();
+                super.dispatchMessage(message);
+            }
+        };
+        ReflectionHelpers.setField(handler, "backgroundThreadHandler", dispatch);
+        try {
+            if (migrate) handler.onInputDeviceChanged(left.id);
+            else arrive(left);
+            assertTrue(SlowDevice.entered.await(5, TimeUnit.SECONDS));
+            assertSame(survivor, handler.inputDeviceContexts.getInt(left.id));
+            assertFalse(dispatch.hasCallbacks(survivor.batteryStateUpdateRunnable));
+            if (!migrate) arrive(right);
+            SlowDevice.charge = .75f;
+            handler.onInputDeviceRemoved(right.id);
+            assertTrue(dispatch.hasCallbacks(survivor.batteryStateUpdateRunnable));
+        } finally {
+            SlowDevice.released.countDown();
+        }
         drainWorker();
-        SlowDevice.charge = .25f;
-        arrive(right);
-        drainWorker();
-        SlowDevice.charge = .75f;
-        handler.onInputDeviceRemoved(right.id);
-        drainWorker();
-        assertNull(handler.joyCon.peer(left));
         assertEquals(3, connection.arrivals);
-        assertEquals(3, SlowDevice.reads);
-        assertEquals(java.util.Arrays.asList(50, 25, 75), chargeLevels());
+        assertEquals(migrate ? 3 : 1, SlowDevice.reads);
+        assertEquals(migrate ? java.util.Arrays.asList(50, 25, 75) : java.util.Collections.singletonList(75),
+                chargeLevels());
+        assertFalse(dispatch.hasCallbacks(survivor.batteryStateUpdateRunnable));
     }
 
     @Test public void phoneChargeResumesWithAnAndroidGripInEitherOrder() throws InterruptedException {
