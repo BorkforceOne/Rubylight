@@ -1,6 +1,6 @@
 //! Side-by-side port allocation, profile creation and host health probing.
 use super::profile::profile_empty;
-use crate::{detect, host_service, log::line, private_files::PREVIOUS};
+use crate::{detect, host_service, log::line, private_files::PREVIOUS, system};
 use anyhow::{Context, Result, bail};
 use std::{
     net::{IpAddr, SocketAddr},
@@ -573,8 +573,16 @@ pub(super) fn activity_in(response: &str) -> Activity {
 /// none is running (Windows refuses a closed loopback port only after about
 /// two seconds), or it is Vibepollo, Apollo or Sunshine. A Rust host whose
 /// counts are blank (a LAN bind_address) may be streaming and is refused.
+/// While the host's process runs, one missed answer proves nothing: it is asked
+/// again for a few seconds. One that stays silent is stopped, or setup could
+/// never replace a host that hangs.
 pub(crate) fn ensure_idle(address: SocketAddr, end_streams: bool) -> Result<()> {
-    match serverinfo(address) {
+    let answer = answer_of(
+        || serverinfo(address),
+        || !end_streams && system::process_running("butterpollo.exe"),
+        || std::thread::sleep(Duration::from_secs(1)),
+    );
+    match answer {
         Ok(response) => match activity_in(&response) {
             Activity::Idle => Ok(()),
             busy if end_streams => {
@@ -589,6 +597,22 @@ pub(crate) fn ensure_idle(address: SocketAddr, end_streams: bool) -> Result<()> 
             Ok(())
         }
     }
+}
+/// The first answer of up to five tries, the later ones only while the host runs.
+pub(super) fn answer_of(
+    mut ask: impl FnMut() -> std::io::Result<String>,
+    host_running: impl Fn() -> bool,
+    pause: impl Fn(),
+) -> std::io::Result<String> {
+    let mut answer = ask();
+    for _ in 0..4 {
+        if answer.is_ok() || !host_running() {
+            break;
+        }
+        pause();
+        answer = ask();
+    }
+    answer
 }
 pub(super) fn serverinfo(address: SocketAddr) -> std::io::Result<String> {
     use std::io::{Read, Write};

@@ -102,6 +102,17 @@ public class UuidLaunchTest {
     }
 
     @Test
+    public void aLauncherEntryWithOnlyANumberStartsThatGame() throws Exception {
+        // client/docs/FRONTENDS.md offers AppId as an extra of its own.
+        for (String host : new String[] {"apollo", "rubylight"}) {
+            resetHost();
+            start(serverInfo(host, true, false), new NvApp("", 73, false), "");
+            assertEquals(host, List.of("launch"), FakeHost.requests);
+            assertEquals(host, "73", FakeHost.launches.get(0).getQueryParameter("appid"));
+        }
+    }
+
+    @Test
     public void aMissingShortcutUuidCannotFallBackToItsOldNumber() throws Exception {
         NvApp app = new NvApp("Saved", 73, false);
         app.setAppUuid(UUID);

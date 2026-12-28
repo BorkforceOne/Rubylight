@@ -117,7 +117,7 @@ public class StreamConfiguration {
             return this;
         }
 
-        /** Null for ordinary starts, empty for an unnamed shortcut that needs a stable UUID. */
+        /** Null for ordinary starts, empty for a shortcut without a name, which starts by its UUID or its number alone. */
         public StreamConfiguration.Builder setShortcutTitle(String title) {
             config.shortcutTitle = title;
             return this;

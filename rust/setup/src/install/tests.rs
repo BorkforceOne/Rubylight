@@ -628,6 +628,32 @@ fn an_open_game_or_what_8_0_reports_after_a_failed_work_check_is_named() -> Resu
     Ok(())
 }
 #[test]
+fn a_running_host_that_misses_an_answer_is_asked_again() {
+    use std::cell::Cell;
+    let tries = |answers_at: u32, running: bool| {
+        let asked = Cell::new(0);
+        let answer = answer_of(
+            || {
+                asked.set(asked.get() + 1);
+                if asked.get() == answers_at {
+                    Ok("busy".to_owned())
+                } else {
+                    Err(std::io::ErrorKind::TimedOut.into())
+                }
+            },
+            || running,
+            || {},
+        );
+        (asked.get(), answer.is_ok())
+    };
+    assert_eq!(tries(1, true), (1, true));
+    assert_eq!(tries(3, true), (3, true));
+    // A host that stays silent holds setup up for a moment, not for good.
+    assert_eq!(tries(0, true), (5, false));
+    // Nobody is there to ask again.
+    assert_eq!(tries(3, false), (1, false));
+}
+#[test]
 fn a_stopped_or_unresponsive_host_does_not_block_setup() -> Result<()> {
     // Windows refuses a closed loopback port only after about two seconds.
     let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;

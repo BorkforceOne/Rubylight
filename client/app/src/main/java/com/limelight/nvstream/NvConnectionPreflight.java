@@ -490,7 +490,9 @@ final class NvConnectionPreflight {
             conn.reportStartupFailure(R.string.host_launch_permission_denied);
             return false;
         }
-        if (shortcut && app.getAppUuid().isEmpty()) {
+        // A launcher entry someone wrote by hand may hold nothing but the number: that starts as it is.
+        boolean numberOnly = shortcut && app.isInitialized() && shortcutTitle.trim().isEmpty();
+        if (shortcut && app.getAppUuid().isEmpty() && !numberOnly) {
             currentApp = details.hasPermission(ComputerDetails.PERMISSION_LIST) ? h.getAppById(app.getAppId()) : null;
             if (currentApp == null || currentApp.getAppId() != app.getAppId() || shortcutTitle.trim().isEmpty()
                     || !shortcutTitle.equals(currentApp.getAppName())) {
