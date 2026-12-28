@@ -137,7 +137,7 @@ public class ControllerSlowSystemCallTest {
                 connection, null, new PreferenceConfiguration());
         context = ReflectionHelpers.getField(handler, "defaultContext");
         context.assignedControllerNumber = true;
-        context.batteryReady = true;
+        handler.lifecycle.claimBatterySlot(context);
         context.inputDevice = Shadow.newInstanceOf(InputDevice.class);
     }
 
@@ -314,8 +314,12 @@ public class ControllerSlowSystemCallTest {
     }
 
     private ControllerHandler.InputDeviceContext pad() {
+        return pad(41);
+    }
+
+    private ControllerHandler.InputDeviceContext pad(int id) {
         ControllerHandler.InputDeviceContext pad = handler.new InputDeviceContext();
-        pad.id = 41;
+        pad.id = id;
         pad.external = true;
         pad.inputDevice = Shadow.newInstanceOf(InputDevice.class);
         handler.inputDeviceContexts.put(pad.id, pad);
@@ -359,9 +363,9 @@ public class ControllerSlowSystemCallTest {
         drainWorker();
         assertEquals(73, connection.batteryEvents.get(0)[2]);
         ControllerHandler.InputDeviceContext pad = pad();
-        pad.batteryReady = pad.assignedControllerNumber = true;
         SlowDevice.present = true;
-        pad.batteryStateUpdateRunnable.run();
+        arrive(pad);
+        drainWorker();
         assertEquals(50, connection.batteryEvents.get(1)[2]);
         phoneBattery(nextLevel);
         context.deviceBatteryUpdateRunnable.run();
@@ -375,6 +379,79 @@ public class ControllerSlowSystemCallTest {
 
     @Test public void touchCannotOverwritePlayerOnesPadCharge() throws InterruptedException { sharedSlot(72); }
     @Test public void handbackReportsEvenAnUnchangedPhoneCharge() throws InterruptedException { sharedSlot(73); }
+
+    private void arrive(ControllerHandler.InputDeviceContext pad) {
+        pad.assignedControllerNumber = true;
+        handler.lifecycle.announceWithBattery(pad, (short) 1, (byte) 0, 0, (short) 0, true);
+    }
+
+    @Test public void singlePlayerReturnsChargeToTheGripOnlyWhenThePadLeaves() throws InterruptedException {
+        handler.prefConfig.multiController = false;
+        handler.prefConfig.reportDeviceBattery = true;
+        handler.connectionStarted = true;
+        phoneBattery(73);
+        ControllerHandler.InputDeviceContext grip = pad(40);
+        arrive(grip);
+        drainWorker();
+        assertEquals(73, connection.batteryEvents.get(0)[2]);
+        assertTrue(handler.backgroundThreadHandler.hasCallbacks(grip.deviceBatteryUpdateRunnable));
+        ControllerHandler.InputDeviceContext bluetooth = pad(41);
+        SlowDevice.present = true;
+        arrive(bluetooth);
+        drainWorker();
+        assertEquals(50, connection.batteryEvents.get(1)[2]);
+        SlowDevice.present = false;
+        phoneBattery(72);
+        grip.deviceBatteryUpdateRunnable.run();
+        assertEquals(2, connection.batteryEvents.size());
+        assertEquals(2, SlowDevice.reads);
+        handler.onInputDeviceRemoved(bluetooth.id);
+        drainWorker();
+        assertEquals(3, connection.batteryEvents.size());
+        assertEquals(72, connection.batteryEvents.get(2)[2]);
+        assertEquals(3, SlowDevice.reads);
+        assertTrue(handler.backgroundThreadHandler.hasCallbacks(grip.deviceBatteryUpdateRunnable));
+        assertFalse(handler.backgroundThreadHandler.hasCallbacks(grip.batteryStateUpdateRunnable));
+    }
+
+    @Test public void usbKeepsItsLatestReadingForHandbackFromAndroid() throws InterruptedException {
+        handler.prefConfig.multiController = false;
+        handler.connectionStarted = true;
+        ControllerHandler.UsbDeviceContext usb = handler.new UsbDeviceContext();
+        usb.id = 42;
+        usb.device = new ControllerPreparationTestSupport.Pad(usb.id, MoonBridge.LI_CCAP_BATTERY_STATE);
+        usb.assignedControllerNumber = true;
+        handler.usbDeviceContexts.put(usb.id, usb);
+        usb.sendControllerArrival();
+        handler.reportControllerBattery(usb.id, MoonBridge.LI_BATTERY_STATE_DISCHARGING, (byte) 73);
+        assertEquals(73, connection.batteryEvents.get(0)[2]);
+        ControllerHandler.InputDeviceContext bluetooth = pad();
+        SlowDevice.present = true;
+        arrive(bluetooth);
+        drainWorker();
+        assertEquals(50, connection.batteryEvents.get(1)[2]);
+        handler.reportControllerBattery(usb.id, MoonBridge.LI_BATTERY_STATE_DISCHARGING, (byte) 72);
+        assertEquals(2, connection.batteryEvents.size());
+        handler.onInputDeviceRemoved(bluetooth.id);
+        assertEquals(72, connection.batteryEvents.get(2)[2]);
+    }
+
+    @Test public void anOlderPhysicalReadCannotOvertakeANewerSlotArrival() throws InterruptedException {
+        handler.connectionStarted = true;
+        ControllerHandler.InputDeviceContext grip = pad(40);
+        SlowDevice.present = SlowDevice.slow = true;
+        arrive(grip);
+        assertTrue(SlowDevice.entered.await(5, TimeUnit.SECONDS));
+        ControllerHandler.InputDeviceContext bluetooth = pad(41);
+        arrive(bluetooth);
+        SlowDevice.released.countDown();
+        drainWorker();
+        assertEquals(2, SlowDevice.reads);
+        assertEquals(1, connection.batteryEvents.size());
+        handler.onInputDeviceRemoved(grip.id);
+        drainWorker();
+        assertEquals("a non-owner leaving cannot restart the owner", 2, SlowDevice.reads);
+    }
 
     @Test public void aBlockedReadLosesTheSlotToAnExternalPad() throws InterruptedException {
         SlowDevice.present = SlowDevice.slow = true;
@@ -408,9 +485,10 @@ public class ControllerSlowSystemCallTest {
         handler.prefConfig.reportDeviceBattery = true;
         phoneBattery(73);
         ControllerHandler.InputDeviceContext old = pad();
-        old.batteryReady = old.assignedControllerNumber = true;
+        handler.connectionStarted = true;
         SlowDevice.present = true;
-        old.batteryStateUpdateRunnable.run();
+        arrive(old);
+        drainWorker();
         assertEquals(50, connection.batteryEvents.get(0)[2]);
         SlowDevice.fail = true;
         ControllerHandler.InputDeviceContext replacement = pad();

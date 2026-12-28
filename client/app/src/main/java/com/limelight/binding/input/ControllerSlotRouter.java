@@ -240,6 +240,7 @@ final class ControllerSlotRouter {
         assignmentsInFlight.incrementAndGet();
         topologyGen.incrementAndGet();
         try {
+            if (context.assignedControllerNumber) handler.lifecycle.releaseBatterySlot(context);
             boolean stillAssigned = context.assignedControllerNumber && slotStillAssigned(context, context.controllerNumber);
             int rumbleRelease = NightjarInputJni.rumbleReleaseSlot(
                     handler.rumbleStateHandle, context.controllerNumber, context.assignedControllerNumber,

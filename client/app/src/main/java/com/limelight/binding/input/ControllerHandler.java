@@ -1021,6 +1021,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public float leftStickDeadzoneRadius, rightStickDeadzoneRadius, stickOuterDeadzone, triggerDeadzone;
         public volatile boolean assignedControllerNumber;
         public volatile short controllerNumber;
+        long batteryOrder; // Guarded by ControllerContextLifecycle.batteryOwners
         public ControllerAxisMap axisMap = new ControllerAxisMap();
         public final ControllerAxisMap.Report mappedReport = new ControllerAxisMap.Report();
         public GamepadStickCalibration stickCalibration = GamepadStickCalibration.IDENTITY;
@@ -1148,9 +1149,8 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         volatile boolean destroyed;
 
         volatile boolean hasPadBattery;
-        // Protected by this context. A blocked read belongs to exactly one successful arrival.
+        // Guarded by ControllerContextLifecycle.batteryOwners, including while an arrival is pending.
         int batteryArrival;
-        boolean batteryReady;
         final Runnable batteryStateUpdateRunnable = () -> lifecycle.runBatteryStateUpdate(this, false);
         final Runnable deviceBatteryUpdateRunnable = () -> lifecycle.runBatteryStateUpdate(this, true);
 
@@ -1198,6 +1198,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         short leftTriggerMotor, rightTriggerMotor;
         final AdaptiveTriggerPlayback adaptiveTriggers = new AdaptiveTriggerPlayback();
         volatile boolean destroyed, reportedOwnBattery;
+        byte batteryState, batteryPercentage;
         int lastReportedBatteryStatus;
         float lastReportedBatteryCapacity;
         final Runnable batteryStateUpdateRunnable = new Runnable() {
