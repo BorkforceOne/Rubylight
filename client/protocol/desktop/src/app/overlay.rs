@@ -653,7 +653,9 @@ pub(crate) struct StreamOverlay {
     pub(crate) radial_wheel_pad_style: Option<nightjar_policy::input_glyphs::Style>,
     /// Pointer interaction from `ui::radial_wheel::draw`, consumed right after `present()`.
     pub(crate) pending_radial_action: Option<ui::radial_wheel::Action>,
-    pub(crate) turn_off_native: bool,
+    /// Only this stream's guidance can enable the action, even after its toast expires.
+    native_note_offered: bool,
+    turn_off_native: bool,
     /// Deferred synthetic Start release after a short tap when Hold-Start radial wheel is enabled.
     pub(crate) pending_radial_start_tap: Option<(SDL_JoystickID, Instant)>,
 }
@@ -750,6 +752,35 @@ pub(crate) enum AgentBannerPointerRouting {
 }
 
 impl StreamOverlay {
+    /// The first native stream under Automatic offers a way back to FFmpeg.
+    pub(crate) fn offer_native_note(
+        &mut self,
+        main: &mut config::Settings,
+        live: &config::Settings,
+        ready: impl FnOnce() -> bool,
+    ) -> bool {
+        if !main.native_decoders_note
+            || main.native_decoding != config::NativeDecoding::Automatic
+            || live.native_decoding != config::NativeDecoding::Automatic
+            || !ready()
+        {
+            return false;
+        }
+        main.native_decoders_note = false;
+        self.native_note_offered = true;
+        true
+    }
+
+    pub(crate) fn take_turn_off_native(&mut self) -> bool {
+        std::mem::take(&mut self.turn_off_native) && std::mem::take(&mut self.native_note_offered)
+    }
+
+    fn native_note_action(&self, live: &config::Settings, toast: Option<&str>) -> bool {
+        self.native_note_offered
+            && live.native_decoding == config::NativeDecoding::Automatic
+            && toast.is_none_or(|text| text == tr(NATIVE_NOTE))
+    }
+
     /// Another PC's stream is shown, or none: what the PC before said about its displays, its
     /// curtain and its game's frames is not this one's. Each is asked again as the menu opens.
     pub(crate) fn forget_pc(&mut self) {
@@ -2051,10 +2082,8 @@ pub(crate) fn draw_overlay(
         // the first stream's one-click action available even after its toast expires.
         if half.is_none()
             && s.menu_visible
-            && s.settings.native_decoders_note
-            && s.settings.native_decoding == config::NativeDecoding::Automatic
+            && overlay.native_note_action(&s.settings, toast.as_deref())
             && s.decodes_natively()
-            && toast.as_deref().is_none_or(|text| text == tr(NATIVE_NOTE))
         {
             overlay.turn_off_native |= ui::stream_hud::toast_with_action(
                 &ctx, tr(NATIVE_NOTE), tr("Turn off"),
@@ -2546,6 +2575,79 @@ fn stream_muted_badge(ctx: &egui::Context, bottom_offset_y: f32) {
                 ]),
             );
         });
+}
+
+#[cfg(test)]
+mod native_note_tests {
+    use super::*;
+
+    #[test]
+    fn native_note_never_offers_to_change_global_on_for_an_automatic_game() {
+        use config::NativeDecoding::{Automatic, On};
+        let mut main = config::Settings {
+            native_decoding: On,
+            native_decoders_note: true,
+            ..Default::default()
+        };
+        let mut game = config::Overrides::default();
+        game.capture(
+            &config::Settings {
+                native_decoding: Automatic,
+                ..main.clone()
+            },
+            &["native_decoding"],
+        );
+        let mut pc = config::HostRecord::default();
+        pc.save_app_settings("game", 7, game);
+
+        let launches = [(); 2].map(|()| {
+            let live = pc.app_settings("game", 7).unwrap().apply(&main);
+            assert_eq!(live.native_decoding, Automatic);
+            let mut overlay = StreamOverlay::default();
+            let toast = overlay.offer_native_note(&mut main, &live, || true);
+            let action = overlay.native_note_action(&live, None);
+            // Even a stale click cannot opt this player out.
+            overlay.turn_off_native = true;
+            if overlay.take_turn_off_native() {
+                let _ = config::turn_off_native(("game", 7), Some(&mut pc), None, &mut main);
+            }
+            (toast, action)
+        });
+        assert_eq!(launches, [(false, false); 2]);
+        assert_eq!(main.native_decoding, On);
+        assert!(main.native_decoders_note);
+    }
+
+    #[test]
+    fn native_note_action_outlives_the_toast_only_on_the_announced_stream() {
+        let mut main = config::Settings {
+            native_decoding: config::NativeDecoding::Automatic,
+            native_decoders_note: true,
+            ..Default::default()
+        };
+        let live = main.clone();
+        let mut first = StreamOverlay::default();
+        assert!(!first.offer_native_note(&mut main, &live, || false));
+        assert!(main.native_decoders_note);
+        assert!(!first.native_note_action(&live, None));
+        assert!(first.offer_native_note(&mut main, &live, || true));
+        assert!(!main.native_decoders_note);
+        assert!(first.native_note_action(&live, Some(tr(NATIVE_NOTE))));
+        assert!(!first.native_note_action(&live, Some("another message")));
+        assert!(!first.offer_native_note(&mut main, &live, || true));
+        assert!(!first.take_turn_off_native());
+        assert!(first.native_note_action(&live, None));
+
+        let mut next = StreamOverlay::default();
+        let next_live = main.clone();
+        assert!(!next.offer_native_note(&mut main, &next_live, || true));
+        assert!(!next.native_note_action(&next_live, None));
+
+        first.turn_off_native = true;
+        assert!(first.take_turn_off_native());
+        assert!(!first.take_turn_off_native());
+        assert!(!first.native_note_action(&live, None));
+    }
 }
 
 #[cfg(test)]

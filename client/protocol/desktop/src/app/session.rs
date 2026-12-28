@@ -1628,10 +1628,9 @@ impl App {
         save_stream_settings(
             &mut self.launcher.settings,
             &self.store,
-            &mut self.overlay.disk_io,
+            &mut self.overlay,
             streaming,
             || self.gui.ctx.dragged_id().is_some(),
-            self.overlay.osc_editor.active,
             &self.waker,
         );
         if let Some(err) = self.overlay.disk_io.take_settings_error() {
@@ -1895,7 +1894,7 @@ impl App {
         if let Some(action) = self.overlay.pending_radial_action.take() {
             self.apply_radial_pointer_action(action);
         }
-        if std::mem::take(&mut self.overlay.turn_off_native)
+        if self.overlay.take_turn_off_native()
             && let Some((streaming, _)) = self.streaming.as_mut()
         {
             let network = self
