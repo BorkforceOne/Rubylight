@@ -160,6 +160,28 @@ pub fn overlay_size_on(interface: f32, screen: &Screen) -> SizeOn {
     }
 }
 
+/// Settings and the live overlay use the same physical screen information.
+/// Refresh on display changes, so preview drawing needs no display probes.
+pub fn set_preview_screen(ctx: &egui::Context, screen: Screen) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("nightjar-overlay-screen"), screen));
+}
+
+/// Fit Interface scale to the same window before choosing an overlay size.
+pub fn overlay_for_window(ui_zoom: u32, screen: &Screen, window: Option<Vec2>) -> SizeOn {
+    let percent = zoom_percent(ui_zoom, screen.height_points, screen.os_scale);
+    overlay_size_on(fitted(percent, || window) as f32, screen)
+}
+
+pub(super) fn preview_size(ctx: &egui::Context, ui_zoom: u32) -> SizeOn {
+    let screen = ctx
+        .data(|d| d.get_temp::<Screen>(egui::Id::unique("nightjar-overlay-screen")))
+        .unwrap_or_else(|| {
+            let (height, scale) = super::monitor_height(ctx);
+            Screen::new(height, scale)
+        });
+    overlay_for_window(ui_zoom, &screen, super::window_size(ctx))
+}
+
 /// The same for a page of the launcher, which draws at Interface scale itself: `tv` in the TV's app.
 pub fn overlay_size_here(ctx: &egui::Context, tv: bool) -> SizeOn {
     let screen = Screen::new(None, ctx.native_pixels_per_point().unwrap_or(1.0));

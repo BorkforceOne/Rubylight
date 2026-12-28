@@ -444,17 +444,21 @@ fn table<'a>(
     }
 }
 
+fn preview_look(ctx: &Context, settings: &crate::config::Settings) -> StatsLook {
+    StatsLook::sized(
+        settings.overlay_panel_opacity,
+        settings.overlay_size,
+        super::viewport_scale::preview_size(ctx, settings.ui_zoom),
+        ctx,
+    )
+}
+
 /// A short sample at the size and opacity the player will see in the stream.
 pub(super) fn preview(ui: &mut Ui, settings: &crate::config::Settings) {
     use crate::config::OverlayMode;
     use crate::strings::trf;
     use nightjar_desktop_config::performance::Readings;
-    let look = StatsLook::sized(
-        settings.overlay_panel_opacity,
-        settings.overlay_size,
-        super::viewport_scale::overlay_size_here(ui.ctx(), false),
-        ui.ctx(),
-    );
+    let look = preview_look(ui.ctx(), settings);
     let title = "3840 × 2160 120 fps, AV1";
     ui.scope(|ui| {
         ui.label(tr("Overlay preview"));
@@ -1785,6 +1789,61 @@ mod tests {
         );
         assert_eq!(fill(20).a(), 51);
         theme::own_palette();
+    }
+
+    fn check_preview(screen: crate::ui::viewport_scale::Screen, expected: f32) {
+        use crate::ui::viewport_scale::{overlay_size_on, set_preview_screen, zoom_percent};
+        let ctx = Context::default();
+        let settings = crate::config::Settings::default();
+        let interface =
+            zoom_percent(settings.ui_zoom, screen.height_points, screen.os_scale) as f32;
+        let live = overlay_size_on(interface, &screen);
+        let zoom = interface / 100.0;
+        ctx.set_zoom_factor(zoom);
+        set_preview_screen(&ctx, screen);
+        let mut pixels = 0.0;
+        for _ in 0..2 {
+            let mut input = egui::RawInput::default();
+            let viewport = input.viewports.entry(egui::ViewportId::ROOT).or_default();
+            viewport.native_pixels_per_point = Some(screen.pixels_per_point);
+            viewport.monitor_size = screen.height_points.map(|h| egui::vec2(h * 16.0 / 9.0, h));
+            ctx.run_ui(input, |ui| {
+                pixels =
+                    preview_look(ui.ctx(), &settings).scale * 12.0 * ui.ctx().pixels_per_point();
+            })
+            .textures_delta
+            .clear();
+        }
+        let streamed =
+            live.zoom_percent(settings.overlay_size) / 100.0 * 12.0 * screen.pixels_per_point;
+        assert!((streamed - expected).abs() < 0.01, "live {streamed}");
+        assert!(
+            (pixels - streamed).abs() < 0.01,
+            "preview {pixels}, live {streamed}"
+        );
+    }
+
+    #[test]
+    fn overlay_preview_matches_an_unscaled_4k_stream() {
+        check_preview(
+            crate::ui::viewport_scale::Screen::new(Some(2160.0), 1.0),
+            18.0,
+        );
+    }
+
+    #[test]
+    fn overlay_preview_matches_a_handheld_stream() {
+        use crate::ui::viewport_scale::Screen;
+        for height in [800.0, 1080.0] {
+            check_preview(
+                Screen {
+                    touch: true,
+                    game_mode: true,
+                    ..Screen::new(Some(height), 1.0)
+                },
+                12.0,
+            );
+        }
     }
 
     /// One capsule at `zoom` on a screen of `points` pixels to a point, in pixels.

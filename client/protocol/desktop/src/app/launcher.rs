@@ -345,8 +345,12 @@ impl App {
         }
     }
 
-    /// Refreshes `launcher.hdr_display` from the single-source-of-truth display HDR probe.
+    /// Refresh Settings' screen facts on entry and display changes, never on every draw.
     pub(crate) fn refresh_hdr_display(&mut self) {
+        if self.launcher.screen == Screen::Settings && !self.launcher.tv && !cfg!(target_os = "ios")
+        {
+            self.gui.prepare_overlay_preview(self.window);
+        }
         let capable = sdl::display_hdr_capable(self.window, self.renderer);
         if self.launcher.hdr_display != capable {
             self.launcher.hdr_display = capable;
@@ -852,6 +856,11 @@ impl App {
             && (kind == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || another_display(kind))
         {
             window_place::set_minimum_size(self.window);
+            if kind == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED
+                && self.launcher.screen == Screen::Settings
+            {
+                self.gui.prepare_overlay_preview(self.window);
+            }
         }
         if another_display(kind) {
             self.gui.set_refresh(display_of(self.window).refresh_hz);
