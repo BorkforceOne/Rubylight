@@ -32,6 +32,34 @@ pub(super) fn launcher_button(launcher: &mut Launcher, button: u8) -> Option<boo
     }
 }
 
+/// Only an input that actually takes control changes which focus cues are shown.
+enum LauncherInput {
+    Motion,
+    Click,
+    Key { device: InputSource, down: bool },
+    Pad(InputSource),
+    Repeat(InputSource),
+}
+
+impl LauncherInput {
+    fn apply(self, launcher: &mut Launcher) -> Option<InputSource> {
+        let source = match self {
+            Self::Motion => InputSource::None,
+            Self::Click => {
+                launcher.clicked = true;
+                InputSource::None
+            }
+            // Letting go of a key held over a click doesn't move the focus.
+            Self::Key { down: false, .. } => return None,
+            Self::Key { device, down: true } | Self::Pad(device) | Self::Repeat(device) => device,
+        };
+        launcher.input_source = source;
+        // A remote press and a pointer move may arrive before the same draw.
+        launcher.clicked &= source == InputSource::None;
+        Some(source)
+    }
+}
+
 impl<'a> App<'a> {
     /// Synchronises SDL's pointer visibility, relative mouse mode, and webOS Meta-key policy
     /// with whether input is currently going to the streamed game (pausing cleanly while the
@@ -84,13 +112,12 @@ impl<'a> App<'a> {
         self.dirty = true;
     }
 
-    fn set_input_source(&mut self, source: InputSource) {
-        // A pointer that only moves over the PC list leaves the start to go on to Home.
-        self.just_started &= source == InputSource::None;
-        self.input_source = source;
-        self.launcher.input_source = source;
-        // A remote press and a pointer move may arrive before the same draw.
-        self.launcher.clicked &= source == InputSource::None;
+    fn note_input(&mut self, input: LauncherInput) {
+        if let Some(source) = input.apply(&mut self.launcher) {
+            // Merely moving over the PC list leaves the start to go on to Home.
+            self.just_started &= source == InputSource::None;
+            self.input_source = source;
+        }
     }
 
     fn pad_input_source(&self, instance_id: i32) -> InputSource {
@@ -226,7 +253,7 @@ impl<'a> App<'a> {
                         });
                     }
                 } else {
-                    self.set_input_source(InputSource::None);
+                    self.note_input(LauncherInput::Motion);
                     let at = self.point(x, y);
                     self.input.push(egui::Event::PointerMoved(at));
                     self.dirty = true;
@@ -263,8 +290,7 @@ impl<'a> App<'a> {
                         self.keyboard.clicked(pos);
                     } else if !self.streaming() {
                         // The Magic Remote can click without sending motion first.
-                        self.set_input_source(InputSource::None);
-                        self.launcher.clicked = true;
+                        self.note_input(LauncherInput::Click);
                     }
                     self.input.push(egui::Event::PointerButton {
                         pos,
@@ -333,7 +359,7 @@ impl<'a> App<'a> {
                 }
                 if self.running.is_some() && !self.overlay.open && self.curtain_down() {
                     if down {
-                        self.set_input_source(self.pad_input_source(which));
+                        self.note_input(LauncherInput::Pad(self.pad_input_source(which)));
                         let swap = self.pads.swap_face_buttons();
                         let (ok, back) = if swap {
                             (sdl::pad::B, sdl::pad::A)
@@ -361,7 +387,7 @@ impl<'a> App<'a> {
                     self.pads.observe_button(which, button, down);
                     if down && !self.in_controller_test() {
                         let step = launcher_button(&mut self.launcher, button);
-                        self.set_input_source(self.pad_input_source(which));
+                        self.note_input(LauncherInput::Pad(self.pad_input_source(which)));
                         if let Some(forward) = step {
                             if self.overlay.open {
                                 if self.overlay.page == MenuPage::Grid {
@@ -416,7 +442,7 @@ impl<'a> App<'a> {
                         if let Some(forward) = self.overlay.triggers.pull(right, value)
                             && self.overlay.page == MenuPage::Grid
                         {
-                            self.set_input_source(self.pad_input_source(which));
+                            self.note_input(LauncherInput::Pad(self.pad_input_source(which)));
                             self.overlay.center.request_step(forward);
                             self.dirty = true;
                         }
@@ -425,7 +451,7 @@ impl<'a> App<'a> {
                         self.pads.stick_nav(which, axis, value).and_then(Self::nav_key)
                         && !self.in_controller_test()
                     {
-                        self.set_input_source(self.pad_input_source(which));
+                        self.note_input(LauncherInput::Pad(self.pad_input_source(which)));
                         self.nav(key);
                         let input = nav_repeat::Input::Axis(axis, value > 0);
                         self.hold_navigation(which, input, key);
@@ -534,7 +560,10 @@ impl<'a> App<'a> {
         if down && !self.keyboard.typing() {
             self.key_device = input::key_device(&key, self.key_device);
         }
-        self.set_input_source(self.key_device);
+        self.note_input(LauncherInput::Key {
+            device: self.key_device,
+            down,
+        });
         let mut nav = input::nav_for_key(&key);
         // A held Back must not close what its first press opened.
         if key.repeat && matches!(nav, Some(Nav::Back)) {
@@ -743,9 +772,14 @@ impl<'a> App<'a> {
             return;
         }
         let pads = &self.pads;
-        let keys = self
-            .nav_repeat
-            .due(Instant::now(), |pad, input| pads.nav_held(pad as i32, input));
+        let keys = self.nav_repeat.due(Instant::now(), |pad, input| {
+            pads.nav_held(pad as i32, input)
+        });
+        // A step that really fires takes the focus back, even without a fresh press.
+        if !keys.is_empty() {
+            let style = nightjar_desktop_ui::glyphs::Style::of(&self.pads_view);
+            self.note_input(LauncherInput::Repeat(InputSource::Pad(style)));
+        }
         for key in keys {
             self.nav(key);
         }
@@ -849,4 +883,70 @@ pub(super) fn apply_text_input(input: &mut Vec<egui::Event>, text: String, key_t
         _ => input.push(egui::Event::Text(text)),
     }
     true
+}
+
+#[cfg(test)]
+mod focus_tests {
+    use super::*;
+    use nightjar_desktop_ui::ui::safe_area::shows_ring;
+
+    fn launcher() -> Launcher {
+        let mut launcher = Launcher::new(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            super::super::Display {
+                width: 1920,
+                height: 1080,
+                refresh_hz: 60.0,
+                refresh_reported: true,
+            },
+        );
+        launcher.tv = true;
+        launcher
+    }
+
+    #[test]
+    fn shift_released_after_a_pointer_click_leaves_the_ring_hidden() {
+        let mut launcher = launcher();
+        let ctx = egui::Context::default();
+        let key = sdl::Key {
+            scancode: 225,
+            keycode: 0x4000_0000 | 225,
+            modifiers: sdl::KMOD_SHIFT,
+            repeat: false,
+        };
+        let device = input::key_device(&key, InputSource::Remote);
+        assert_eq!(device, InputSource::Keyboard);
+        let shift = |down| LauncherInput::Key { device, down };
+        shift(true).apply(&mut launcher);
+        LauncherInput::Click.apply(&mut launcher);
+        launcher.set_pointer_context(&ctx, Default::default());
+        assert!(!shows_ring(&ctx));
+        let released = shift(false).apply(&mut launcher);
+        launcher.set_pointer_context(&ctx, Default::default());
+        assert!(!shows_ring(&ctx));
+        assert_eq!(launcher.input_source, InputSource::None);
+        assert_eq!(released, None);
+    }
+
+    #[test]
+    fn a_held_direction_restores_the_ring_when_it_steps_after_a_click() {
+        let mut launcher = launcher();
+        let ctx = egui::Context::default();
+        let mut repeat = nav_repeat::NavRepeat::default();
+        let now = Instant::now();
+        let pad = InputSource::Pad(nightjar_desktop_ui::glyphs::Style::Xbox);
+        LauncherInput::Pad(pad).apply(&mut launcher);
+        repeat.hold(7, nav_repeat::Input::Button(12), Key::ArrowDown, now);
+        LauncherInput::Click.apply(&mut launcher);
+        launcher.set_pointer_context(&ctx, Default::default());
+        assert!(!shows_ring(&ctx));
+        let due = repeat.due(now + Duration::from_millis(401), |_, _| true);
+        assert_eq!(due, [Key::ArrowDown]);
+        LauncherInput::Repeat(pad).apply(&mut launcher);
+        LauncherInput::Motion.apply(&mut launcher);
+        launcher.set_pointer_context(&ctx, Default::default());
+        assert!(shows_ring(&ctx));
+    }
 }
