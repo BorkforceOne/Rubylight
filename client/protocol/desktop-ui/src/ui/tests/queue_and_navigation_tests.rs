@@ -374,7 +374,10 @@ fn back_on_an_apple_tvs_first_page_never_quits_without_asking() {
         assert_eq!(l.screen, if home { Screen::Home } else { Screen::Hosts });
         assert!(l.on_first_page() && commands.is_empty(), "home {home}");
         l.back(&mut commands, true);
-        assert_eq!(matches!(l.dialog, Dialog::ConfirmExit), swapped);
+        assert!(matches!(l.dialog, Dialog::ConfirmExit));
+        l.close_dialog();
+        l.back(&mut commands, false);
+        assert!(matches!(l.dialog, Dialog::ConfirmExit), "keyboard Escape");
         assert!(commands.is_empty());
     }
 }
@@ -387,7 +390,9 @@ fn an_apple_tv_leaves_only_from_a_first_page_with_nothing_over_it() {
     f.l.back_goes_home = true;
     f.settle();
     assert!(f.l.on_first_page() && f.l.back_leaves);
-    f.l.ask(Dialog::ConfirmExit);
+    f.l.settings.disable_ui_gamepad = true;
+    f.press(Key::Escape);
+    assert!(matches!(f.l.dialog, Dialog::ConfirmExit));
     f.settle();
     assert!(!f.l.back_leaves, "a dialog takes Back");
     f.l.close_dialog();

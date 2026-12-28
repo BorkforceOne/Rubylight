@@ -184,7 +184,7 @@ Nightjar's [Apple controller patch](../client/protocol/vendor/sdl3-src/patches/m
 
 Nightjar's [Apple TV HDR patch](../client/protocol/vendor/sdl3-src/patches/tvos-pq-present.patch) changes `src/render/metal/SDL_render_metal.m` in [SDL 3.4.20](https://github.com/libsdl-org/SDL) (zlib, Copyright (C) 1997-2026 Sam Lantinga). NickMagic25 added HDR10 presentation on 2026-12-26. [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) updated SDR restoration and error handling on 2026-12-27. The original notice remains in the source and in `third-party/licenses/SDL-LICENSE.txt`.
 
-Nightjar's [Apple TV Back patch](../client/protocol/vendor/sdl3-src/patches/tvos-back-leaves.patch) changes `src/video/uikit/SDL_uikitview.m` in [SDL 3.4.20](https://github.com/libsdl-org/SDL) (zlib, Copyright (C) 1997-2026 Sam Lantinga). freender let Back go on to tvOS on 2026-12-27. The original notice remains in the source and in `third-party/licenses/SDL-LICENSE.txt`.
+Nightjar's [Apple TV Back patch](../client/protocol/vendor/sdl3-src/patches/tvos-back-leaves.patch) changes `src/video/uikit/SDL_uikitview.m` in [SDL 3.4.20](https://github.com/libsdl-org/SDL) (zlib, Copyright (C) 1997-2026 Sam Lantinga). freender let Back go on to tvOS on 2026-12-27. On 2026-12-28, [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) limited forwarding to remote Back and paired releases with presses. The original notice remains in the source and in `third-party/licenses/SDL-LICENSE.txt`.
 
 ## Share on wired Xbox controllers from Linux's xpad driver
 

@@ -787,14 +787,14 @@ impl Launcher {
         }
         match &self.dialog {
             Dialog::None => match self.screen {
-                // The end of the line: Escape or B leaves Nightjar.
-                Screen::Home => self.leave_app(),
+                // The end of the line: Escape or B asks to close Nightjar.
+                Screen::Home => self.ask(Dialog::ConfirmExit),
                 Screen::Hosts => {
                     if !self.trail.is_empty() || self.root() == Screen::Home {
                         let root = self.root();
                         self.pop(root);
                     } else {
-                        self.leave_app();
+                        self.ask(Dialog::ConfirmExit);
                     }
                 }
                 Screen::Apps(_)
@@ -853,14 +853,6 @@ impl Launcher {
                 self.close_dialog();
             }
             _ => self.close_dialog(),
-        }
-    }
-
-    /// tvOS handles the remote and the controller's B itself. A remapped Back still asks
-    /// before closing Nightjar because tvOS cannot send that button to the Home Screen.
-    fn leave_app(&mut self) {
-        if !self.back_goes_home || self.settings.swap_face_buttons {
-            self.ask(Dialog::ConfirmExit);
         }
     }
 

@@ -170,7 +170,7 @@ pub struct Launcher {
     /// Drawn on a TV (the webOS and Apple TV apps): Settings leaves out what only the desktop app
     /// does (`settings::tv`).
     pub tv: bool,
-    /// Drawn on an Apple TV: Back on the first page goes to its Home Screen and asks nothing.
+    /// On Apple TV, the Siri Remote's Back on the first page goes to the Home Screen.
     pub back_goes_home: bool,
     /// Back would leave from what was drawn last: tvOS takes it then (`back_goes_home` only).
     pub back_leaves: bool,
@@ -264,6 +264,8 @@ pub struct Launcher {
     pressed_key: Option<String>,
     /// The finger that came down at the window's left edge, and where: moved in from there it goes back.
     edge_finger: Option<(egui::TouchId, Pos2)>,
+    /// All active contacts, including ones away from the edge or over a dialog.
+    swipe_contacts: Vec<egui::TouchId>,
     /// The cards a menu's Hide can take off this frame's screen, in the order drawn, with their game.
     cards: Vec<(String, String)>,
     /// Some PC has games to show, so Home has something on it: a native library, or the app list
@@ -553,6 +555,7 @@ impl Launcher {
             restore_key: None,
             pressed_key: None,
             edge_finger: None,
+            swipe_contacts: Vec::new(),
             cards: Vec::new(),
             home_ready: false,
             no_pcs: false,

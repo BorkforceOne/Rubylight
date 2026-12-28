@@ -387,7 +387,7 @@ SDL (Back on Apple TV in Nightjar)
 
 freender adapted src/video/uikit/SDL_uikitview.m in SDL 3.4.20
 (https://github.com/libsdl-org/SDL, zlib, Copyright (C) 1997-2026 Sam Lantinga) on 2026-12-27.
-Nightjar lets Back go on to tvOS with
+Nightjar limited forwarding to remote Back and paired releases with presses on 2026-12-28 in
 client/protocol/vendor/sdl3-src/patches/tvos-back-leaves.patch. The original notice remains
 in the source and in third-party/licenses/SDL-LICENSE.txt.
 

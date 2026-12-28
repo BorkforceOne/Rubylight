@@ -946,6 +946,8 @@ pub(crate) fn clear_picked_copies(temp: &std::path::Path) {
 /// the PC, and the remote must not occupy a gamepad slot.
 #[cfg(any(target_os = "tvos", test))]
 fn remote_hints(mut set: impl FnMut(*const std::ffi::c_char, &std::ffi::CStr)) {
+    // Keep gamepads out of UIKit. A keyless Menu press then belongs to the remote.
+    set(SDL_HINT_APPLE_TV_CONTROLLER_UI_EVENTS, c"0");
     set(SDL_HINT_TV_REMOTE_AS_JOYSTICK, c"0");
     set(SDL_HINT_TOUCH_MOUSE_EVENTS, c"0");
 }
@@ -957,7 +959,11 @@ fn siri_remote_sends_keys_without_a_mouse_or_gamepad() {
         // SAFETY: SDL hint names are static NUL-terminated strings.
         hints.push((unsafe { std::ffi::CStr::from_ptr(key) }, value.to_owned()));
     });
-    for key in [c"SDL_TV_REMOTE_AS_JOYSTICK", c"SDL_TOUCH_MOUSE_EVENTS"] {
+    for key in [
+        c"SDL_APPLE_TV_CONTROLLER_UI_EVENTS",
+        c"SDL_TV_REMOTE_AS_JOYSTICK",
+        c"SDL_TOUCH_MOUSE_EVENTS",
+    ] {
         assert!(hints.contains(&(key, c"0".to_owned())));
     }
 }
@@ -991,7 +997,11 @@ pub(crate) fn init_sdl() -> Result<(), String> {
     #[cfg(target_os = "ios")]
     clear_picked_copies(&std::env::temp_dir());
     #[cfg(target_os = "tvos")]
-    remote_hints(sdl::set_hint);
+    remote_hints(|key, value| {
+        // SAFETY: the remote routing contract requires these static hints even with an
+        // environment override. SDL copies the strings before returning.
+        unsafe { SDL_SetHintWithPriority(key, value.as_ptr(), SDL_HINT_OVERRIDE) };
+    });
     // Keep Alt+Tab and the Windows key for the host while the keyboard is grabbed.
     sdl::set_hint(SDL_HINT_ALLOW_ALT_TAB_WHILE_GRABBED, c"0");
     sdl::set_hint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, c"0");

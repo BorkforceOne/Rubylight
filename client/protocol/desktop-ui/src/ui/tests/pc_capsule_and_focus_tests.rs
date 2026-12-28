@@ -161,6 +161,11 @@ fn only_a_swipe_from_the_left_edge_goes_back() {
     f.frame(vec![touch(1, egui::TouchPhase::End, to)]);
     f.frame(vec![touch(2, egui::TouchPhase::End, to)]);
     assert_eq!(f.l.screen, game, "two fingers");
+    let middle = pos2(200.0, 300.0);
+    f.frame(vec![touch(2, egui::TouchPhase::Start, middle)]);
+    swipe(&mut f, from, to);
+    assert_eq!(f.l.screen, game, "the middle finger landed first");
+    f.frame(vec![touch(2, egui::TouchPhase::Cancel, middle)]);
     f.l.ios = false;
     swipe(&mut f, from, to);
     assert_eq!(f.l.screen, game, "not an iPhone");
