@@ -43,7 +43,8 @@ public class SettingRowLayout extends ViewGroup {
         int beside = controlWidth == 0 ? room : room - controlWidth - gap;
         words.measure(MeasureSpec.makeMeasureSpec(room, MeasureSpec.AT_MOST), free);
         int wanted = nameWidth(words, room);
-        stacked = controlWidth > 0 && wanted > beside && beside < room * WORDS_SHARE;
+        int longestWord = longestWordWidth(words, room);
+        stacked = controlWidth > 0 && (longestWord > beside || (wanted > beside && beside < room * WORDS_SHARE));
         words.measure(MeasureSpec.makeMeasureSpec(Math.max(0, stacked ? room : beside), MeasureSpec.EXACTLY), free);
         int controlHeight = controlWidth == 0 ? 0 : control.getMeasuredHeight();
         int height = stacked ? words.getMeasuredHeight() + under + controlHeight : Math.max(words.getMeasuredHeight(), controlHeight);
@@ -57,6 +58,27 @@ public class SettingRowLayout extends ViewGroup {
         if (!(name instanceof android.widget.TextView) || ((android.widget.TextView) name).getText() == null) return words.getMeasuredWidth();
         android.widget.TextView text = (android.widget.TextView) name;
         return Math.min(room, (int) Math.ceil(android.text.Layout.getDesiredWidth(text.getText(), text.getPaint())));
+    }
+
+    /** The widest unbreakable word in the row's name, so compound words stack instead of splitting mid-word. */
+    private static int longestWordWidth(View words, int room) {
+        View name = words.findViewById(android.R.id.title);
+        if (!(name instanceof android.widget.TextView) || ((android.widget.TextView) name).getText() == null) return 0;
+        android.widget.TextView text = (android.widget.TextView) name;
+        CharSequence value = text.getText();
+        android.text.TextPaint paint = text.getPaint();
+        int widest = 0;
+        int start = 0;
+        for (int i = 0; i <= value.length(); i++) {
+            if (i == value.length() || Character.isWhitespace(value.charAt(i))) {
+                if (i > start) {
+                    int w = (int) Math.ceil(android.text.Layout.getDesiredWidth(value, start, i, paint));
+                    if (w > widest) widest = w;
+                }
+                start = i + 1;
+            }
+        }
+        return Math.min(room, widest);
     }
 
     @Override

@@ -13,6 +13,8 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.os.VibratorManager;
 import android.preference.PreferenceManager;
+import android.text.Layout;
+import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.AttributeSet;
@@ -245,6 +247,10 @@ public final class ControllerStudioCardView extends FrameLayout {
     private String[] badges;
     private int hint;
     private String caption, deadzoneTitle, readout;
+    private StaticLayout captionLayout;
+    private String cachedCaption;
+    private int cachedCaptionWidth = -1;
+    private float cachedCaptionTextSize = -1f;
     private int lastButtons = -1;
     private boolean highContrast;
     private boolean reducedMotion;
@@ -946,8 +952,38 @@ public final class ControllerStudioCardView extends FrameLayout {
             scaled = Math.max(base, Math.min(scaled, screenHeight * 0.44f));
         }
         scaled += (fontScale - 1f) * (wide ? 80f : 104f);
+        StaticLayout captionMeasured = captionLayout(innerAvailW);
+        if (captionMeasured.getLineCount() > 1) {
+            float singleLine = captionMeasured.getLineBottom(0) - captionMeasured.getLineTop(0);
+            float extraPx = Math.max(0f, captionMeasured.getHeight() - singleLine);
+            scaled += extraPx / dp;
+        }
         int desiredHeight = Math.round(scaled * dp);
         setMeasuredDimension(width, resolveSize(desiredHeight, heightMeasureSpec));
+    }
+
+    private StaticLayout captionLayout(int widthPx) {
+        String text = caption == null ? "" : caption;
+        int w = Math.max(1, widthPx);
+        float size = 13 * sp;
+        if (captionLayout != null
+                && cachedCaptionWidth == w
+                && cachedCaptionTextSize == size
+                && text.equals(cachedCaption)) {
+            return captionLayout;
+        }
+        textPaint.setTextSize(size);
+        textPaint.setTextAlign(Paint.Align.LEFT);
+        captionLayout = StaticLayout.Builder.obtain(text, 0, text.length(), textPaint, w)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setMaxLines(2)
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .setIncludePad(false)
+                .build();
+        cachedCaption = text;
+        cachedCaptionWidth = w;
+        cachedCaptionTextSize = size;
+        return captionLayout;
     }
 
     private int buttonGap() {
@@ -1148,9 +1184,6 @@ public final class ControllerStudioCardView extends FrameLayout {
         canvas.drawRoundRect(cardRect, radius, radius, strokePaint);
 
         float innerPad = 14 * dp;
-        textPaint.setTextSize(13 * sp);
-        float captionY = cardRect.top + innerPad - textPaint.ascent();
-        float contentTop = captionY + textPaint.descent() + 8 * dp;
 
         // Live right-aligned numeric stick/trigger telemetry pill in the header when active.
         String liveTelemetry = buildLiveTelemetry();
@@ -1174,12 +1207,18 @@ public final class ControllerStudioCardView extends FrameLayout {
             telemetryReserve = pillW + 8 * dp;
         }
 
+        float availCaptionW = Math.max(0, cardRect.width() - 2 * innerPad - telemetryReserve);
+        StaticLayout layout = captionLayout(Math.round(availCaptionW));
         textPaint.setTextSize(13 * sp);
         textPaint.setTextAlign(Paint.Align.LEFT);
         textPaint.setColor(lastButtons == 0 && !isRumblePreviewActive() ? ink : accentInk);
-        float availCaptionW = Math.max(0, cardRect.width() - 2 * innerPad - telemetryReserve);
-        String line = TextUtils.ellipsize(caption, textPaint, availCaptionW, TextUtils.TruncateAt.END).toString();
-        canvas.drawText(line, cardRect.left + innerPad, captionY, textPaint);
+        canvas.save();
+        canvas.translate(cardRect.left + innerPad, cardRect.top + innerPad);
+        layout.draw(canvas);
+        canvas.restore();
+        float headerBottom = cardRect.top + innerPad + layout.getHeight();
+        if (liveTelemetry != null) headerBottom = Math.max(headerBottom, pillRect.bottom);
+        float contentTop = headerBottom + 8 * dp;
 
         boolean wide = cardRect.width() >= 500 * dp;
         int dividerColor = highContrast ? rim : ColorUtils.setAlphaComponent(ink, 0x16);

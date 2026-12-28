@@ -66,4 +66,40 @@ public class SettingRowTest {
             assertTrue("inside the row", pill.getRight() <= under.getWidth() - under.getPaddingRight() && pill.getBottom() <= under.getHeight());
         }
     }
+
+    @Test
+    public void unbreakableWordWiderThanBesideStacksInsteadOfMidWordBreak() {
+        try (var controller = Robolectric.buildActivity(Activity.class)) {
+            Activity screen = controller.get();
+            android.content.res.Configuration cfg = new android.content.res.Configuration(
+                    screen.getResources().getConfiguration());
+            cfg.fontScale = 2.0f;
+            android.content.Context large = screen.createConfigurationContext(cfg);
+            large.setTheme(R.style.StreamTheme);
+            controller.setup();
+
+            View inflated = android.view.LayoutInflater.from(large)
+                    .inflate(R.layout.settings_preference_value, new FrameLayout(large), false);
+            TextView title = inflated.findViewById(android.R.id.title);
+            title.setText("Touch-Modus");
+            ((TextView) inflated.findViewById(android.R.id.summary)).setText("Trackpad");
+            int width = 361;
+            inflated.measure(
+                    View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            inflated.layout(0, 0, inflated.getMeasuredWidth(), inflated.getMeasuredHeight());
+
+            SettingRowLayout layout = (SettingRowLayout) inflated;
+            int room = width - layout.getPaddingLeft() - layout.getPaddingRight();
+            int pillW = layout.findViewById(R.id.settings_pill).getMeasuredWidth();
+            int gap = large.getResources().getDimensionPixelSize(R.dimen.space_m);
+            int beside = room - pillW - gap;
+            assertTrue("Test precondition: beside (" + beside + ") must stay >= 42% of room (" + room + ")",
+                    beside >= room * SettingRowLayout.WORDS_SHARE);
+            assertTrue("Touch-Modus at 2.0x beside Trackpad must stack instead of splitting mid-word",
+                    layout.stacked());
+            assertEquals("Stacked Touch-Modus must fit on one line without mid-word wrap",
+                    1, title.getLayout().getLineCount());
+        }
+    }
 }

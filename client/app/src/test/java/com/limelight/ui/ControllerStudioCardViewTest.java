@@ -310,4 +310,37 @@ public class ControllerStudioCardViewTest {
         assertEquals("Unsupported controller must not fire hardware vibration", 2, vibrateCalls[0]);
         assertTrue("Visual rumble wave still runs for unsupported controller", card.isRumblePreviewActive());
     }
+
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void germanLargeFontNarrowCardWrapsCaptionToTwoLinesWithoutEllipsis() {
+        Context base = RuntimeEnvironment.getApplication();
+        Configuration cfg = new Configuration(base.getResources().getConfiguration());
+        cfg.setLocale(Locale.GERMAN);
+        cfg.fontScale = 2.0f;
+        Context deLarge = base.createConfigurationContext(cfg);
+        deLarge.setTheme(R.style.AppTheme);
+
+        ControllerStudioCardView card = new ControllerStudioCardView(deLarge);
+        int width = Math.round(411 * deLarge.getResources().getDisplayMetrics().density);
+        card.measure(android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED));
+        card.layout(0, 0, width, card.getMeasuredHeight());
+        android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
+                width, card.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+        try {
+            android.graphics.Canvas canvas = new android.graphics.Canvas(bmp);
+            card.draw(canvas);
+            android.text.StaticLayout first = org.robolectric.util.ReflectionHelpers.getField(card, "captionLayout");
+            assertTrue("Expected cached 2-line StaticLayout for German 2.0x caption",
+                    first != null && first.getLineCount() == 2);
+            assertEquals("German heading must not be ellipsized on narrow 2.0x screen",
+                    0, first.getEllipsisCount(first.getLineCount() - 1));
+            card.draw(canvas);
+            android.text.StaticLayout second = org.robolectric.util.ReflectionHelpers.getField(card, "captionLayout");
+            assertTrue("Repeated onDraw must reuse cached caption StaticLayout", first == second);
+        } finally {
+            bmp.recycle();
+        }
+    }
 }
