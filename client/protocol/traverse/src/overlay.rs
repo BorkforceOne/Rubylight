@@ -302,12 +302,18 @@ pub fn set_enabled(enabled: bool) {
 
 pub fn configure(provider: &str, network: &str, accept_routes: bool) -> Result<(), String> {
     let reg = REGISTRY.get().ok_or(messages::UNAVAILABLE)?;
+    #[cfg(not(target_os = "tvos"))]
+    let _inventory = {
+        if !reg.enabled.load(Ordering::Acquire) {
+            return Err(messages::ENABLE.into());
+        }
+        reg.lock_inventory(inventory::EDIT_WAIT)?
+    };
     let _edit = reg.edits.lock().unwrap();
+    // The setting can change while an edit is waiting its turn.
     if !reg.enabled.load(Ordering::Acquire) {
         return Err(messages::ENABLE.into());
     }
-    #[cfg(not(target_os = "tvos"))]
-    let _inventory = reg.lock_inventory()?;
     #[cfg(not(target_os = "tvos"))]
     reg.restore()?;
     add(reg, provider, network.trim(), accept_routes, true)

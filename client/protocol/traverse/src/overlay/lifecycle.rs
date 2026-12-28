@@ -41,6 +41,13 @@ impl Profile {
 
 impl Registry {
     pub(super) fn set_enabled(&'static self, enabled: bool) {
+        #[cfg(not(target_os = "tvos"))]
+        if self.enabled.load(Ordering::Acquire) == enabled {
+            if enabled {
+                self.refresh_if_idle();
+            }
+            return;
+        }
         let _edit = self.edits.lock().unwrap();
         #[cfg(not(target_os = "tvos"))]
         if enabled {
@@ -165,8 +172,8 @@ impl Registry {
         p.config.stop.store(false, Ordering::Release);
         if p.removing.load(Ordering::Acquire) {
             #[cfg(not(target_os = "tvos"))]
-            let Ok(_inventory) = self.lock_inventory() else {
-                *p.status.lock().unwrap() = Status::Error(messages::LOCK);
+            let Ok(_inventory) = self.lock_inventory(Duration::ZERO) else {
+                *p.status.lock().unwrap() = Status::Error(messages::PENDING);
                 return;
             };
             if self.erase_identity(p) {
@@ -201,6 +208,8 @@ impl Registry {
 
     pub(super) fn remove(&'static self, id: &str, timeout: Duration) -> Result<(), String> {
         let profile = {
+            #[cfg(not(target_os = "tvos"))]
+            let inventory = self.lock_inventory(inventory::EDIT_WAIT)?;
             let _edit = self.edits.lock().unwrap();
             let p = self
                 .profiles
@@ -216,13 +225,14 @@ impl Registry {
                 keychain::get()?.erase(id)?;
                 #[cfg(not(target_os = "tvos"))]
                 {
-                    let _inventory = self.lock_inventory()?;
                     let dir = self.root.join(id);
                     fs::rename(dir.join("profile.json"), dir.join("removing.json"))
                         .map_err(|_| messages::REMOVE)?;
                 }
                 p.removing.store(true, Ordering::Release);
             }
+            #[cfg(not(target_os = "tvos"))]
+            drop(inventory);
             self.stop(&p);
             p
         };

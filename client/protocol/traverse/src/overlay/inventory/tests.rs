@@ -38,6 +38,8 @@ fn isolated(check: impl FnOnce(&Path)) {
                 set_enabled(false);
                 assert_eq!(rows()[0]["detail"], messages::OFF);
             }
+            let _guard = (role == "inventory")
+                .then(|| lifecycle::lease(&root.join("networks"), "inventory").unwrap());
             println!("peer ready");
             let mut action = String::new();
             io::stdin().read_line(&mut action).unwrap();
@@ -325,5 +327,102 @@ fn interrupted_or_failed_first_save_can_retry_without_overwriting() {
         );
         assert!(publish_profile(&dir, |file| file.write_all(b"replacement")).is_err());
         assert_eq!(fs::read(record).unwrap(), original);
+    });
+}
+
+// Hold the guard until the call returns. The timeout releases it even on a
+// blocking implementation, so the failing test can exit cleanly.
+fn while_held<T>(guard: T, action: impl FnOnce() + Send) {
+    let (done, wait) = std::sync::mpsc::channel();
+    thread::scope(|scope| {
+        let worker = scope.spawn(move || {
+            action();
+            let _ = done.send(());
+        });
+        let finished = wait.recv_timeout(Duration::from_secs(2));
+        drop(guard);
+        worker.join().unwrap();
+        finished.expect("blocked on another editor");
+    });
+}
+
+#[test]
+fn suspended_writer_cannot_block_refresh_or_state_changes() {
+    isolated(|root| {
+        init(root).unwrap();
+        set_enabled(true);
+        configure("tailscale", "", false).unwrap();
+        while_held(peer(root, "inventory"), || {
+            set_enabled(true);
+            assert_eq!(rows()[0]["state"], "approve");
+            set_enabled(false);
+            assert_eq!(rows()[0]["detail"], messages::OFF);
+            set_enabled(true);
+            assert_eq!(rows()[0]["state"], "approve");
+        });
+        let reg = REGISTRY.get().unwrap();
+        while_held(reg.edits.lock().unwrap(), || set_enabled(true));
+    });
+}
+
+#[test]
+fn suspended_writer_defers_startup_until_the_next_unchanged_refresh() {
+    isolated(|root| {
+        saved(root, "zerotier", X);
+        while_held(peer(root, "inventory"), || {
+            init(root).unwrap();
+            set_enabled(true);
+        });
+        set_enabled(true);
+        assert!(lifecycle::lease(&root.join("networks"), &selector("zerotier", X)).is_err());
+        assert_eq!(rows()[0]["state"], "approve");
+    });
+}
+
+#[test]
+fn suspended_writer_cannot_trap_an_edit_or_change_an_identity() {
+    isolated(|root| {
+        init(root).unwrap();
+        set_enabled(true);
+        configure("tailscale", "", false).unwrap();
+        let id = selector("tailscale", "");
+        while_held(peer(root, "inventory"), || {
+            assert_eq!(
+                configure("zerotier", Y, false).unwrap_err(),
+                messages::IN_USE
+            );
+            assert_eq!(remove(&id).unwrap_err(), messages::IN_USE);
+        });
+        assert!(!directory(root, Y).exists());
+        assert_eq!(rows()[0]["id"], id);
+        configure("zerotier", Y, false).unwrap();
+        remove(&id).unwrap();
+    });
+}
+
+#[test]
+fn cleanup_retries_after_both_worker_shutdown_and_inventory_release() {
+    isolated(|root| {
+        let node = saved(root, "zerotier", X);
+        init(root).unwrap();
+        let reg = REGISTRY.get().unwrap();
+        let p = profiles().pop().unwrap();
+        let dir = directory(root, X);
+        fs::rename(dir.join("profile.json"), dir.join("removing.json")).unwrap();
+        p.removing.store(true, Ordering::Release);
+        p.config.stop.store(true, Ordering::Release);
+        assert_eq!(rows()[0]["detail"], messages::STOPPING);
+        assert!(node.is_dir());
+        while_held(peer(root, "inventory"), || {
+            let _edit = reg.edits.lock().unwrap();
+            reg.finish(&p);
+            assert!(matches!(
+                p.display_status(),
+                Status::Error(messages::PENDING)
+            ));
+            assert!(node.is_dir());
+        });
+        assert!(rows().is_empty());
+        assert!(!dir.exists());
     });
 }

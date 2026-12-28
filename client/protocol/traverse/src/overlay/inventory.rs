@@ -8,6 +8,10 @@ use super::*;
 ))]
 mod tests;
 
+// Only explicit add/remove workers wait briefly for a concurrent editor.
+// They do so before taking the process-local edits mutex.
+pub(super) const EDIT_WAIT: Duration = Duration::from_millis(100);
+
 pub(super) fn publish_profile(
     dir: &Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
@@ -26,32 +30,48 @@ pub(super) fn publish_profile(
 }
 
 impl Registry {
-    // Take edits first, then the short-lived inventory lock. Identity leases
-    // are always nonblocking and outlive both. Never wait here for an SDK.
-    pub(super) fn lock_inventory(&self) -> Result<fs::File, String> {
+    pub(super) fn lock_inventory(&self, wait: Duration) -> Result<fs::File, &'static str> {
         private_dir(&self.root).map_err(|_| messages::DIRECTORY)?;
         let file = lifecycle::lock_file(&self.root, "inventory")?;
-        file.lock().map_err(|_| messages::LOCK)?;
-        Ok(file)
+        let deadline = Instant::now() + wait;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(file),
+                Err(fs::TryLockError::WouldBlock) if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(4));
+                }
+                Err(fs::TryLockError::WouldBlock) => return Err(messages::IN_USE),
+                Err(_) => return Err(messages::LOCK),
+            }
+        }
     }
 
     pub(super) fn refresh(&self) -> Result<(), String> {
-        if self.root.try_exists().map_err(|_| messages::DIRECTORY)? {
-            let _inventory = self.lock_inventory()?;
-            self.restore()?;
+        if !self.root.try_exists().map_err(|_| messages::DIRECTORY)? {
+            return Ok(());
         }
-        Ok(())
+        match self.lock_inventory(Duration::ZERO) {
+            Ok(_inventory) => self.restore(),
+            // A suspended writer must not stall startup or the host runtime.
+            Err(messages::IN_USE) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
     }
 
     // Settings poll for status. Keep the last snapshot while another process
     // is saving a membership or the shutdown thread is finishing a removal.
     pub(super) fn refresh_if_idle(&self) {
-        if let Ok(_edit) = self.edits.try_lock()
-            && self.root.symlink_metadata().is_ok_and(|m| m.is_dir())
-            && let Ok(_inventory) = lifecycle::lease(&self.root, "inventory")
-        {
-            let _ = self.restore();
+        if let Ok(_edit) = self.edits.try_lock() {
+            let _ = self.refresh();
         }
+    }
+
+    // A shutdown may have finished while another process held the inventory.
+    // The stop flag remains set until the SDK worker has actually joined.
+    fn finish_pending(&self, p: &Profile) -> bool {
+        p.removing.load(Ordering::Acquire)
+            && !p.config.stop.load(Ordering::Acquire)
+            && self.erase_identity(p)
     }
 
     // Caller holds the inventory lock through the check and any ensuing save.
@@ -59,7 +79,7 @@ impl Registry {
         // Keep live workers and draining identities. Reread everything we
         // could not own, since another process may have removed it meanwhile.
         let mut next = self.profiles.lock().unwrap().clone();
-        next.retain(|p| p.check_lease().is_ok());
+        next.retain(|p| p.check_lease().is_ok() && !self.finish_pending(p));
         let owned = next.len();
         for entry in fs::read_dir(&self.root).map_err(|_| messages::DIRECTORY)? {
             if next.len() == LIMIT {
@@ -101,7 +121,7 @@ impl Registry {
             {
                 // Finish an interrupted removal under both locks before
                 // counting slots or deciding which providers can start.
-                if p.removing.load(Ordering::Acquire) && self.erase_identity(&p) {
+                if self.finish_pending(&p) {
                     continue;
                 }
                 next.push(p);
