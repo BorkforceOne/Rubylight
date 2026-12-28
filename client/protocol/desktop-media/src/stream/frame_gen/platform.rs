@@ -256,9 +256,15 @@ impl Streaming {
             None => (0, 0.0),
             Some(_) => {
                 let at_us = self.will_be_seen_us(session::now_us());
-                let covered = self.frame_warp.as_ref().is_some_and(|warp| warp.covering());
+                let plan = self
+                    .frame_warp
+                    .as_ref()
+                    .map_or_else(Default::default, |warp| warp.reprojection());
                 let own = self.frame_gen.as_mut();
-                (at_us, own.map_or(0.0, |own| own.phase(at_us, new, covered)))
+                (
+                    at_us,
+                    own.map_or(0.0, |own| own.draw_phase(at_us, new, plan)),
+                )
             }
         };
         // SAFETY: the caller's promise.

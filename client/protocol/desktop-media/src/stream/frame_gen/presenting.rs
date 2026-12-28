@@ -3,6 +3,7 @@
 //! SDL and of the graphics chip, so that the tests run the loop's own steps.
 
 use nightjar_core::frame_gen::Method;
+use nightjar_core::reprojection::Plan;
 
 use super::timing::{Rhythm, Screen, Shows};
 use super::{Arrival, FrameGen, Off};
@@ -314,11 +315,30 @@ impl<G> Presenting<G> {
     }
 
     /// How far on a draw that is seen at `at_us` shows its picture. `new` for a picture's first: 0 unless
-    /// it is taken for the held one again. `covered` while motion cover moves it on.
+    /// it is taken for the held one again. `covered` when only the camera can be trusted.
     pub fn phase(&mut self, at_us: u64, new: bool, covered: bool) -> f32 {
         let moves = if new { self.again } else { self.current };
         let at_us = self.presents_us(at_us);
         self.shared.draw(at_us, &self.screen, covered || !moves)
+    }
+
+    /// Only a usable search on this exact pair can change a stationary view.
+    pub fn residual_ready(&self, now_us: u64) -> bool {
+        self.current
+            && self.shared.on()
+            && self.shared.schedule.adjacent_pair()
+            && self.shared.schedule.phase_at(now_us, &self.screen) > 0.0
+    }
+
+    /// Apply Motion Cover's choice only at the shader boundary. The presentation
+    /// scheduler still sees ordinary time in picture periods.
+    pub fn draw_phase(&mut self, at_us: u64, new: bool, plan: Plan) -> f32 {
+        let plan = if plan != Plan::Ordinary && (new || !self.shared.schedule.adjacent_pair()) {
+            Plan::CameraOnly
+        } else {
+            plan
+        };
+        plan.shader_phase(self.phase(at_us, new, plan == Plan::CameraOnly))
     }
 
     /// The draw could not move its picture on after all.

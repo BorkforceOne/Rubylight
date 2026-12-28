@@ -4,7 +4,11 @@
 // Row 0 of every picture here is its top.
 
 vec2 frameGenVector(vec2 uv) {
-    return textureLod(motionTex, clamp(uv, 0.0, 1.0) * frameGenGrid.xy, 0.0).xy * frameGen.x;
+    // In a short gap the warp already moves the camera. Use only the residual
+    // motion in zw, or xy if finish already removed it (marked by z > 1).
+    vec4 motion = textureLod(motionTex, clamp(uv, 0.0, 1.0) * frameGenGrid.xy, 0.0);
+    if (frameGen.x >= 2.0) return (motion.z > 1.0 ? motion.xy : motion.zw) * (frameGen.x - 2.0);
+    return motion.xy * frameGen.x;
 }
 
 bool frameGenStill(vec2 uv) {

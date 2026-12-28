@@ -31,6 +31,7 @@ import com.limelight.R;
 import com.limelight.nvstream.av.video.HostTimingReport;
 import com.limelight.nvstream.av.video.VideoDecoderRenderer;
 import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.nvstream.jni.NightjarJni;
 import com.limelight.nvstream.jni.NightjarPolicyJni;
 import com.limelight.preferences.FrameGenerationChoice;
 import com.limelight.preferences.PreferenceConfiguration;
@@ -284,7 +285,17 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     /** True once after heat began to slow this device down. */
     public boolean takeHeatNotice() { return telemetry.powerMonitor != null && telemetry.powerMonitor.takeHeatNotice(); }
     public void setHeatEffects(boolean holdsBitrate, boolean easesLoad) { heatHoldsBitrate = holdsBitrate; heatEasesLoad = easesLoad; }
-    public void onOutputDisplayChanged(Display display) { colorLut.onOutputDisplayChanged(display); }
+    public void onOutputDisplayChanged(Display display) {
+        updateWarpDisplay(display);
+        colorLut.onOutputDisplayChanged(display);
+    }
+
+    private void updateWarpDisplay(Display display) {
+        if (!prefs.frameWarp || !MoonBridge.isFrameWarpStream()) return;
+        Display.Mode mode = display != null && display.isValid() ? display.getMode() : null;
+        NightjarJni.frameWarpDisplay(mode == null ? 0f : mode.getRefreshRate(),
+                mode == null ? -1 : display.getRotation());
+    }
     public StreamMagnifier getMagnifier() { return magnifier; }
     public boolean canToggleColorLut() { return colorLut.canToggleInStream(); }
     public boolean isColorLutSessionEnabled() { return colorLut.isSessionEnabled(); }
@@ -371,7 +382,10 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         pendingRenderedFrames.incrementAndGet();
         if (!pictureShown) pictureShown = true;
     }
-    private void setupUpscaling() { vulkanHelper.setupUpscaling(); }
+    private void setupUpscaling() {
+        updateWarpDisplay(outputDisplay);
+        vulkanHelper.setupUpscaling();
+    }
     static String pyroWaveModeName(UpscalingPolicy.Mode mode, String bilinearName) { return MediaCodecVulkanHelper.pyroWaveModeName(mode, bilinearName); }
 
     public boolean isHevcSupported() { return hevcDecoder != null; }

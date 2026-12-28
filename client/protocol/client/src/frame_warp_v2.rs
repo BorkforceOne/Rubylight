@@ -24,7 +24,7 @@
 
 use std::collections::VecDeque;
 
-use crate::frame_warp::{EDGE_RAMP, REBASE_IDLE};
+use crate::frame_warp::{EDGE_RAMP, MAX_SCANOUT_LEAD, REBASE_IDLE};
 use rubylight_protocol::frame_warp::HELD_NONE;
 pub use rubylight_protocol::frame_warp_v2::{
     BIAS_STILL_RATE, FRAME_WARP_V2_META_MESSAGE_TYPE, FrameWarpV2Meta, GyroAxes, GyroBias,
@@ -57,6 +57,8 @@ const MAX_GYRO_WINDOW_US: u64 = 400_000;
 /// Gyro history kept: the window and a margin for a meta naming a packet sent before it.
 const GYRO_HISTORY_US: u64 = MAX_GYRO_WINDOW_US + 600_000;
 const GYRO_SAMPLES: usize = 4096;
+/// Two prediction intervals without a gyro packet leave no reliable scanline rate.
+const GYRO_RATE_AGE_US: u64 = 2 * MAX_SCANOUT_LEAD.as_micros() as u64;
 /// A gyro packet's number among those the host counts (motion packets with a gyro reading).
 const GYRO: u8 = 2;
 /// How many packets either side of where the counts say it is the client looks for the packet a
@@ -444,7 +446,7 @@ impl V2 {
 
     /// The gyro's part of picture `frame`'s shift at the picture's centre, picture pixels.
     pub fn gyro_shift(&self, frame: u32, now_us: u64) -> [f32; 2] {
-        self.gyro_shift_fading(frame, now_us, 16_667, false)
+        self.gyro_shift_fading(frame, now_us, 16_667, false).0
     }
 
     /// Like [`Self::gyro_shift`], optionally using the last locked gyro meta while the
@@ -452,35 +454,36 @@ impl V2 {
     /// When `frame`'s own meta has not arrived yet and an older meta within [`MAX_META_AGE`]
     /// frames stands in for it, `gyro_held_us` advances by the missing frames' `frame_period_us`
     /// so dropped unreliable metas do not cause multi-frame gyro overshoot.
+    /// Returns both the shift and the latest usable rate in picture pixels per second.
     pub(crate) fn gyro_shift_fading(
         &self,
         frame: u32,
         now_us: u64,
         frame_period_us: u64,
         allow_fading: bool,
-    ) -> [f32; 2] {
+    ) -> ([f32; 2], [f32; 2]) {
         let (timing_meta, gain_meta) = if self.gyro_locked() {
             let Some(meta) = self.meta(frame) else {
-                return [0.0; 2];
+                return Default::default();
             };
             (meta, meta)
         } else if allow_fading && self.request.gyro_pad().is_some() {
             let Some(fading) = self.fading_meta else {
-                return [0.0; 2];
+                return Default::default();
             };
             let Some(timing) = self.meta(frame) else {
-                return [0.0; 2];
+                return Default::default();
             };
             (timing, fading)
         } else {
-            return [0.0; 2];
+            return Default::default();
         };
         let Some(newest) = self.samples.back() else {
-            return [0.0; 2];
+            return Default::default();
         };
         let host_seq = timing_meta.gyro_seq.wrapping_add(self.seq_offset);
         if host_seq != newest.seq && after(host_seq, newest.seq) {
-            return [0.0; 2];
+            return Default::default();
         }
         let earliest = now_us.saturating_sub(MAX_GYRO_WINDOW_US);
         let ahead_frames = frame.wrapping_sub(timing_meta.frame);
@@ -522,10 +525,22 @@ impl V2 {
                 angle[1] += sample.rate[axis][1] * held;
             }
         }
-        [
-            gain_meta.gyro_gain[0] * angle[0],
-            gain_meta.gyro_gain[1] * angle[1],
-        ]
+        let scaled = |v: [f32; 2]| [gain_meta.gyro_gain[0] * v[0], gain_meta.gyro_gain[1] * v[1]];
+        // Unlike a stick, a gyro stops reporting if samples are lost. Do not bend the
+        // picture on a stale reading, a substitute meta or a fading lock.
+        let rate = if !allow_fading
+            && gain_meta.has(meta_flags::GYRO_LOCKED)
+            && ahead_frames == 0
+            && start < now_us
+            && now_us
+                .checked_sub(newest.at_us)
+                .is_some_and(|age| age <= GYRO_RATE_AGE_US)
+        {
+            scaled(newest.rate[axis])
+        } else {
+            [0.0; 2]
+        };
+        (scaled(angle), rate)
     }
 
     /// Host-measured camera angular velocity in picture pixels per second for `frame`

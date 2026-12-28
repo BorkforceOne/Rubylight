@@ -582,7 +582,7 @@ impl FrameGen {
     }
 
     /// How far on the draw to be presented now shows its picture: 0 for one of the stream's own,
-    /// and while motion cover already moves the picture on (`covered`).
+    /// and when motion cover can only use the camera (`covered`).
     pub fn draw(&mut self, now_us: u64, screen: &Screen, covered: bool) -> f32 {
         let phase = if self.on() && !covered {
             self.schedule.phase_at(now_us, screen)

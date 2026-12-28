@@ -199,9 +199,10 @@ bool Renderer::genFill(int index, const PyroWaveFill &fill, bool *stale) {
     // Whether or not it is drawn, the next one looked at is a later one
     gen.lastShownNs = shownNs;
     if (index != gen.slot || !genRuns()) return true;
-    if (!gen.schedule.fills(shownNs, presentTiming.periodNs()) ||
+    const FrameWarpApi *warp = warpApi.load(std::memory_order_acquire);
+    if (!gen.schedule.fills(shownNs, presentTiming.periodNs(), warp != nullptr) ||
         (gen.schedule.phaseAt(shownNs) > 0.0f && !gen.engine.moves(gen.schedule.held()))) return true;
-    return presentAgain(index, warpApi.load(std::memory_order_acquire), shownNs, fill.desiredNs, stale);
+    return presentAgain(index, warp, shownNs, fill.desiredNs, stale);
 }
 
 // A real picture is ready ahead of its refresh, `targetNs`, and handed over at `submitNs`: the

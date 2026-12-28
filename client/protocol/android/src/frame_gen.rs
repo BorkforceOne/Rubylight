@@ -10,7 +10,7 @@ use nightjar_core::frame_gen::{
     self, BLOCK, Method, Search, TEST_HEIGHT, TEST_WIDTH, Trial, Vector,
 };
 
-pub const API_VERSION: u32 = 4;
+pub const API_VERSION: u32 = 5;
 
 /// One search's answer to the test pictures (`FrameGenTrial`).
 #[repr(C)]
@@ -71,6 +71,10 @@ pub struct FrameGenApi {
     pub repeats_any: unsafe extern "C" fn(repeats: *const Repeats) -> i32,
     /// [`repeats::is_new`].
     pub is_new: extern "C" fn(differ: f32, moved: f32) -> i32,
+    /// Optical flow to use with the camera transform most recently latched.
+    pub cover_scale: extern "C" fn() -> f32,
+    /// 1 when a stationary view still needs a redraw for object motion.
+    pub cover_changed: extern "C" fn() -> i32,
 }
 
 pub static API: FrameGenApi = FrameGenApi {
@@ -92,6 +96,8 @@ pub static API: FrameGenApi = FrameGenApi {
     repeats_go_on: api_repeats_go_on,
     repeats_any: api_repeats_any,
     is_new: api_is_new,
+    cover_scale: api_cover_scale,
+    cover_changed: api_cover_changed,
 };
 
 /// The searches an Android renderer can have, with their codes (`FRAME_GEN_SEARCH_*`).
@@ -267,6 +273,14 @@ unsafe extern "C" fn api_repeats_go_on(repeats: *const Repeats) -> i32 {
 unsafe extern "C" fn api_repeats_any(repeats: *const Repeats) -> i32 {
     // SAFETY: as `api_repeats_expects`.
     unsafe { repeats.as_ref() }.map_or(0, |r| i32::from(r.any()))
+}
+
+extern "C" fn api_cover_changed() -> i32 {
+    i32::from(crate::frame_warp::residual_changed())
+}
+
+extern "C" fn api_cover_scale() -> f32 {
+    crate::frame_warp::reprojection().scale()
 }
 
 extern "C" fn api_is_new(differ: f32, moved: f32) -> i32 {

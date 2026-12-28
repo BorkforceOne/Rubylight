@@ -104,8 +104,11 @@ float4 draw(float4 position : SV_Position, float2 uv : TEXCOORD0) : SV_Target {
     float2 chromaAt = clamp(uv + float2(flag(8) ? 0 : 0.5 / textureSize.x, 0), 1.0 / textureSize,
                             (picture - 1.0) / textureSize);
     // Each view covers one slice (FirstArraySlice = slice, ArraySize = 1), so its index is 0.
-    float3 rgb = rgbOf(luma.Sample(linearClamp, float3(lumaAt, 0)),
-                       chroma.Sample(linearClamp, float3(chromaAt, 0)));
+    float y = luma.Sample(linearClamp, float3(lumaAt, 0));
+#ifdef FRAME_GEN
+    y += historyCorrection;
+#endif
+    float3 rgb = rgbOf(y, chroma.Sample(linearClamp, float3(chromaAt, 0)));
     if (flag(4) || flag(7)) {
         [branch] if (flag(7)) rgb = hlgToNits(saturate(rgb));
         else rgb = pqToNits(saturate(rgb));

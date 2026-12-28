@@ -18,6 +18,9 @@ layout(set = 1, binding = 0) uniform sampler2D uHud;
 
 #include "video_common.glsl"
 #include "frame_gen_draw.glsl"
+#ifdef FRAME_GEN_SET
+#include "history.glsl"
+#endif
 
 layout(location = 0) in vec2 vUv;
 layout(location = 0) out vec4 outColor;
@@ -55,6 +58,7 @@ void main() {
     vec2 borderTangent = vec2(0.0);
 #ifdef FRAME_GEN_SET
     bool moves = true;
+    float historyCorrection = 0.0;
 #endif
     // The shift is the same for every pixel, so this branch is too: without one, no mask is read
     if (pc.warp.x != 0.0 || pc.warp.y != 0.0 || pc.warpV2.z != 0.0 || pc.warpV2.w != 0.0) {
@@ -81,6 +85,9 @@ void main() {
             // picture: the probe looks for it a few cells back along the shift, and without it this
             // pixel stays where it is rather than drawing the HUD a second time beside itself.
             bool found = pc.warp.z <= 0.5 || texture(uHud, shifted).r <= 0.5;
+#ifdef FRAME_GEN_SET
+            if (found) historyCorrection = historyLuma(p, shifted);
+#endif
             if (!found) {
                 found = frameWarpProbe(p, shifted, edgeFade);
             }
@@ -106,6 +113,9 @@ void main() {
         vec3 s0 = texture(uVideo, clamp(clampedUv - stepUv, pc.uvClamp.xy, pc.uvClamp.zw)).rgb;
         vec3 s1 = texture(uVideo, clamp(clampedUv + stepUv, pc.uvClamp.xy, pc.uvClamp.zw)).rgb;
         sampled = sampled * 0.5 + (s0 + s1) * 0.25;
+#ifdef FRAME_GEN_SET
+        if (historyCorrection != 0.0) sampled = clamp(sampled + historyCorrection, 0.0, 1.0);
+#endif
     }
 #ifdef LUT3D
     // Calibrated variant: tone map and apply Warp edge fade in display-referred RGB before LUT + dither.

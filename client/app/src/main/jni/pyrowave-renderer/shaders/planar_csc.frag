@@ -9,14 +9,21 @@ layout(set = 0, binding = 1) uniform sampler2D u_cb;
 layout(set = 0, binding = 2) uniform sampler2D u_cr;
 #ifdef FRAME_GEN_SET
 layout(push_constant) uniform Color { int ten_bit; int hdr; int full_range; int rotationQuarterTurns; int hlg; float phase; } color;
-#define FRAME_GEN_PHASE color.phase
-#include "frame_gen.glsl"
 #else
 layout(push_constant) uniform Color { int ten_bit; int hdr; int full_range; int rotationQuarterTurns; int hlg; } color;
 #endif
 #include "ycbcr.glsl"
 #ifdef FRAME_WARP
 #include "frame_warp.glsl"
+#endif
+#ifdef FRAME_GEN_SET
+#define FRAME_GEN_PHASE color.phase
+#include "frame_gen.glsl"
+#ifdef FRAME_WARP
+#include "history.glsl"
+#endif
+#endif
+#ifdef FRAME_WARP
 #include "../../vulkan/shaders/hlg.glsl"
 
 vec3 hlgToLinear(vec3 e) {
@@ -68,6 +75,10 @@ void main() {
 #endif
     vec3 rgb = pyroPlanesToRgb(uv, color.ten_bit, color.hdr, color.full_range);
 #ifdef FRAME_WARP
+#ifdef FRAME_GEN_SET
+    float limited = color.ten_bit != 0 ? 1023.0 / 876.0 : 255.0 / 219.0;
+    rgb += historyCorrection * (color.full_range != 0 ? 1.0 : limited);
+#endif
     if (warpFade < 1.0) {
         if (color.hdr != 0) {
             // Attenuate in linear light so border vignette never shifts hue on PQ or HLG.

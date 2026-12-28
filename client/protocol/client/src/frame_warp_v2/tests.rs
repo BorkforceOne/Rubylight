@@ -183,8 +183,25 @@ fn the_gyro_turn_the_frame_lacks_shifts_it() {
     v2.on_meta(FrameWarpV2Meta { flags: 0, ..locked }, 1_000 * MS);
     assert_eq!(v2.gyro_shift(7, 1_000 * MS), [0.0; 2], "not locked");
     v2.on_meta(FrameWarpV2Meta { frame: 8, ..locked }, 1_000 * MS);
+    assert_eq!(
+        v2.gyro_shift_fading(7, 1_000 * MS, 16_667, false).1,
+        [0.0; 2],
+        "a lock on the next picture does not unlock prediction on this one"
+    );
     let shift = v2.gyro_shift(8, 1_000 * MS);
     let expected = gain[0] * 90.0 * RADIANS_PER_DEGREE * 0.2;
+    let (_, rate) = v2.gyro_shift_fading(8, 1_000 * MS, 16_667, false);
+    assert!((rate[0] * 0.2 - expected).abs() < expected * 0.01);
+    assert_eq!(
+        v2.gyro_shift_fading(8, 1_040 * MS, 16_667, false).1,
+        [0.0; 2],
+        "stale reading"
+    );
+    assert_eq!(
+        v2.gyro_shift_fading(9, 1_000 * MS, 16_667, false).1,
+        [0.0; 2],
+        "substitute meta"
+    );
     assert!(
         (shift[0] - expected).abs() < expected * 0.01,
         "{shift:?} vs {expected}"
@@ -782,7 +799,7 @@ fn dropped_meta_advances_gyro_held_time_and_stale_meta_does_not_spike() {
     v2.on_meta(m10, 1_000 * MS);
     // Frame 12's meta was dropped (2 frames ahead at 60 fps = 33.334 ms): reflection advances
     // from 800 ms to ~833.334 ms, leaving ~166.666 ms of turn instead of 200 ms.
-    let extrapolated = v2.gyro_shift_fading(12, 1_000 * MS, 16_667, false);
+    let extrapolated = v2.gyro_shift_fading(12, 1_000 * MS, 16_667, false).0;
     let expected = gain[0] * 90.0 * RADIANS_PER_DEGREE * (1.0 - 0.833_334);
     assert!(
         (extrapolated[0] - expected).abs() < expected * 0.02,
@@ -791,7 +808,7 @@ fn dropped_meta_advances_gyro_held_time_and_stale_meta_does_not_spike() {
     // Frame 30 is way past MAX_META_AGE (4): stale meta 10 must NOT produce a 400 ms gyro slam.
     assert_eq!(
         v2.gyro_shift_fading(30, 1_000 * MS, 16_667, false),
-        [0.0; 2]
+        ([0.0; 2], [0.0; 2])
     );
 }
 

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from joemossjr16/artemis-android-pyrowave 387d3a5c.
+// Modified 2026-12-28 for RamazanKara/Rubylight to latch residual motion and refresh scanline changes.
 // PyroWave Frame Warp HUD mask staging, shift uniforms, warp pipelines and redraws.
 
 #include "pyrowave_renderer_internal.h"
@@ -70,7 +71,9 @@ int32_t Renderer::setWarpShift(int index, const FrameWarpApi *warp, int32_t mask
     slot.shiftMapped[0] = out[0];
     slot.shiftMapped[1] = out[1];
     slot.shiftMapped[2] = code >= 0 && code == mask ? 1.0f : 0.0f;
-    slot.shiftMapped[3] = 0.0f;
+    const float scale = frameGenApi ? frameGenApi->cover_scale() : 0.0f;
+    slot.shiftMapped[3] = scale > 0.0f && (!genRuns() || index != generation->slot ||
+            !generation->schedule.adjacentPair()) ? -1.0f : scale;
     // vec4 lens, then vec4 v2
     std::memcpy(slot.shiftMapped + 4, out + 4, 4 * sizeof(float));
     frameWarpV2Row(out, slot.shiftMapped + 8);
@@ -116,9 +119,9 @@ bool Renderer::redrawSlot(int index, int64_t vsyncNs) {
     // Peeked, so a vsync that draws nothing is not counted; setWarpShift() takes what is drawn
     float peeked[FRAME_WARP_FLOATS] = {};
     const bool active = warp->peek(warpSlots[index].frameNumber, peeked) != FRAME_WARP_INACTIVE;
-    if (!frameWarpMoved(warpDrawn.px[0], warpDrawn.px[1], warpDrawn.cross[0], warpDrawn.cross[1],
-                        active ? peeked[2] : 0.0f, active ? peeked[3] : 0.0f,
-                        active ? peeked[10] : 0.0f, active ? peeked[11] : 0.0f)) {
+    if (!warpDrawn.moved(active, peeked) &&
+            !(genRuns() && generation->schedule.adjacentPair() && generation->schedule.phaseAt(vsyncNs) > 0.0f && frameGenApi->cover_changed() &&
+              generation->engine.moves(generation->schedule.held()))) {
         if (!active && warpDrawn.px[0] == 0.0f && warpDrawn.px[1] == 0.0f &&
             warpDrawn.cross[0] == 0.0f && warpDrawn.cross[1] == 0.0f) {
             warpDrawn.active = false;

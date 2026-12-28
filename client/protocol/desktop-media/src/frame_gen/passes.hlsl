@@ -236,14 +236,18 @@ void cells(uint3 group : SV_GroupID, uint index : SV_GroupIndex) {
     }
     GroupMemoryBarrierWithGroupSync();
     uint2 at = group.xy * 2 + uint2(index % 2, index / 2);
-    if (index < 4 && all(float2(at) < ceil(size / CELL)))
-        result[at] = float4(float(stillCount[index]) / 16, float(movingCount[index]) / 16, 0, 0);
+    if (index < 4 && all(float2(at) < ceil(size / CELL))) {
+        // Keep one mean luma per cell for a turn back into a strip we just saw. Mip 3
+        // covers the same 8 x 8 pixels. The search has already made it.
+        float luma = in0.SampleLevel(smp, (float2(at) + 0.5) * CELL / size, 3).r;
+        result[at] = float4(float(stillCount[index]) / 16, float(movingCount[index]) / 16, luma, 0);
+    }
 }
 
 // `hud`: what stands still while the picture around it moves, joined and grown a little. What was
 // HUD stays it as long as its detail stands still, moving picture around it or not.
 // t0 the cells, t1 the last picture's output (with FG_LAST, else anything); output ceil(size / 8),
-// x 1 on the HUD.
+// x 1 on the HUD, yz the newest and preceding luma, w 1 with no history or HUD on either picture.
 groupshared float2 seen[324];
 groupshared uint core[16];
 
@@ -282,7 +286,9 @@ void hud(uint3 group : SV_GroupID, uint3 id : SV_DispatchThreadID, uint index : 
         wide = wide | (wide << 1) | (wide << 2) | (wide >> 1) | (wide >> 2);
         all &= wide >> 2;
     }
-    result[id.xy] = float4(all == 31 ? 1 : 0, 0, 0, 0);
+    float2 prior = (flags & FG_LAST) != 0 ? in1.Load(int3(id.xy, 0)).xy : float2(1, 0);
+    float still = all == 31 ? 1 : 0;
+    result[id.xy] = float4(still, in0.Load(int3(id.xy, 0)).z, prior.y, max(still, prior.x));
 }
 
 // `middle`: the middle vector of the picture, which is the camera's. t0 the search's vectors,
@@ -474,37 +480,105 @@ void compare(uint index : SV_GroupIndex) {
     if (index == 0) result[uint2(0, 0)] = float4(float2(differing, explained) / float(count), 0, 0);
 }
 
-// `finish`: what the draw function reads. t0 the filled vectors, t1 the gate, t2 the middle vector;
-// output ceil(size / 16), xy the vector in fractions of the picture, z how much of it counted.
-[numthreads(8, 8, 1)]
-void finish(uint3 id : SV_DispatchThreadID) {
-    int2 end = int2(blocks()) - 1;
-    if (any(int2(id.xy) > end)) return;
-    uint yes[9], no[9];
-    int x, y;
-    for (y = 0; y < 9; y++) {
-        yes[y] = 0;
-        no[y] = 0;
-        for (x = 0; x < 9; x++) {
-            float2 g = in1.Load(int3(clamp(int2(id.xy) + int2(x, y) - 4, 0, end), 0)).xy;
-            if (g.x > 0.5) yes[y] |= 1u << x;
-            if (g.y > 0.5) no[y] |= 1u << x;
-        }
+// Relative inverse depth from motion parallax. Across a strafe, flow scales with inverse
+// depth. Moving forward, it also scales with the distance from the centre of expansion.
+// Bring a neighbour's motion to this block's position, keeping the error across that axis.
+float2 layerAt(int2 at, float2 basis, float radius) {
+    float2 v = in0.Load(int3(at, 0)).xy;
+    float depth = dot(v, basis) / dot(basis, basis);
+    float2 error = v - depth * basis;
+    return float2(depth * radius, dot(error, error));
+}
+
+// A mixed block at a depth edge can place the surface between two real ones. Only move
+// it onto a layer when both sides agree with a second block, and one is clearly closer
+// to what we measured. Keep the usual motion for pans, slopes and independent motion.
+float2 parallax(int2 at, int2 end, float2 v, float2 camera, bool across, bool down) {
+    float pixel = scale();
+    bool radial = dot(camera, camera) < 4 * pixel * pixel;
+    float2 basis = radial ? (float2(at) + 0.5) * BLOCK - size * 0.5 : camera;
+    float radius = length(basis);
+    if (radial && radius < 4 * BLOCK) return v;
+    float2 axis = basis / radius;
+    float here = dot(v, axis);
+    float2 error = v - axis * here;
+    // Radial motion may be inward or outward. A strafe must agree with the camera.
+    if ((radial ? abs(here) : here) < 2 * pixel || dot(error, error) > pixel * pixel) return v;
+    for (int i = 0; i < 2; i++) {
+        if (i == 0 ? !across : !down) continue;
+        int2 d = i == 0 ? int2(1, 0) : int2(0, 1);
+        if (any(at < 2 * d) || any(at + 2 * d > end)) continue;
+        float2 step = radial ? float2(d) * BLOCK : float2(0, 0);
+        float2 a = layerAt(at - d, basis - step, radius);
+        float2 b = layerAt(at + d, basis + step, radius);
+        float gap = abs(a.x - b.x);
+        if (gap < 4 * pixel || max(a.y, b.y) > pixel * pixel || a.x * b.x <= 0) continue;
+        float2 delta = float2(a.x, b.x) - here;
+        float nearest = abs(delta.x) < abs(delta.y) ? delta.x : delta.y;
+        if (delta.x * delta.y >= 0 || abs(nearest) * 3 > gap) continue;
+        float2 c = layerAt(at - 2 * d, basis - 2 * step, radius);
+        float2 e = layerAt(at + 2 * d, basis + 2 * step, radius);
+        if (max(c.y, e.y) > pixel * pixel || max(abs(c.x - a.x), abs(e.x - b.x)) > pixel) continue;
+        return v + axis * clamp(nearest, -2 * pixel, 2 * pixel);
     }
-    // Most of those of the 25 around that can tell decide, then the edges are softened.
+    return v;
+}
+
+// `finish`: what the draw function reads. t0 the filled vectors, t1 the gate, t2 the middle vector;
+// output ceil(size / 16), xy ordinary motion, zw camera-relative motion for a late warp.
+// Reuse the workgroup arrays declared for hud and middle. Their contents are
+// private to each dispatch. Each of the 16 rows holds yes and no as 16-bit masks.
+#define votes core
+#define accepted acrossCount
+
+[numthreads(8, 8, 1)]
+void finish(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex) {
+    int2 end = int2(blocks()) - 1;
+    uint2 local = uint2(index % 8, index / 8);
+    // The 8 x 8 outputs share 12 x 12 majorities over 16 x 16 votes. Count each
+    // majority just once and keep the votes for finding depth edges below.
+    if (index < 16) {
+        int2 start = int2(id.xy - local) - 4;
+        uint row = 0;
+        for (int x = 0; x < 16; x++) {
+            float2 g = in1.Load(int3(clamp(start + int2(x, index), 0, end), 0)).xy;
+            if (g.x > 0.5) row |= 1u << x;
+            if (g.y > 0.5) row |= 1u << (x + 16);
+        }
+        votes[index] = row;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    for (uint i = index; i < 144; i += 64) {
+        uint2 count = 0;
+        for (uint k = 0; k < 5; k++) {
+            uint bits = votes[i / 12 + k] >> (i % 12);
+            count += countbits(uint2(bits, bits >> 16) & 31u);
+        }
+        accepted[i] = count.x > count.y && count.x > 3 ? 1 : 0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (any(int2(id.xy) > end)) return;
     static const float soft[5] = { 0.0545, 0.2442, 0.4026, 0.2442, 0.0545 };
     float weight = 0;
-    for (y = 0; y < 5; y++) {
-        for (x = 0; x < 5; x++) {
-            uint a = 0, b = 0;
-            for (int k = 0; k < 5; k++) {
-                a += countbits((yes[y + k] >> x) & 31u);
-                b += countbits((no[y + k] >> x) & 31u);
-            }
-            if (a > b && a > 3) weight += soft[x] * soft[y];
-        }
-    }
+    for (uint y = 0; y < 5; y++)
+        for (uint x = 0; x < 5; x++)
+            if (accepted[(local.y + y) * 12 + local.x + x] != 0) weight += soft[x] * soft[y];
     float2 v = in0.Load(int3(id.xy, 0)).xy;
-    if ((flags & FG_LESS_CAMERA) != 0) v -= in2.Load(int3(0, 0, 0)).xy;
-    result[id.xy] = float4(v * weight / size, weight, 0);
+    float2 camera = in2.Load(int3(0, 0, 0)).xy;
+    // Five consecutive confident blocks across or down, using the votes already in hand.
+    bool across = ((votes[local.y + 4] >> (local.x + 2)) & 31u) == 31u;
+    uint column = 1u << (local.x + 4);
+    for (uint j = 2; j <= 6; j++) column &= votes[local.y + j];
+    bool down = column != 0;
+    if (weight > 0.5 && (across || down))
+        v = parallax(int2(id.xy), end, v, camera, across, down);
+    float2 full = v * weight / size;
+    float2 relative = (v - camera) * weight / size;
+    // When the camera is already left out, preserve the full motion for history.
+    // A z above one identifies that layout even after bilinear filtering.
+    if ((flags & FG_LESS_CAMERA) != 0)
+        result[id.xy] = float4(relative, clamp(full, -0.125, 0.125) * 16 + float2(4, 0));
+    else result[id.xy] = float4(full, clamp(relative, -1, 1));
 }
+#undef votes
+#undef accepted

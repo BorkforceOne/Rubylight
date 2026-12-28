@@ -1,6 +1,7 @@
 // VulkanRenderer image-reader callback, Choreographer vsync loop, aligned front-buffer
 // scheduling, present-ahead, keep-alive and Frame Warp redraws.
 // Adapted from MoreOrLessSoftware/moonlight-android (see SOURCE).
+// Modified 2026-12-28 for RamazanKara/Rubylight to refresh changes along the panel scan.
 // Modified 2026-12-26 for RamazanKara/Rubylight to count a picture at its first successful present.
 
 #include "vulkan_renderer_internal.h"
@@ -621,9 +622,9 @@ bool VulkanRenderer::warpRefresh(int64_t vsyncNs) {
     // Peeked, so a refresh that draws nothing is not counted; renderFrame() takes the shift it draws
     float out[FRAME_WARP_FLOATS] = {};
     const bool active = warpApi_->peek(current_->frameNumber, out) != FRAME_WARP_INACTIVE;
-    if (!frameWarpMoved(warpDrawn_.px[0], warpDrawn_.px[1], warpDrawn_.cross[0], warpDrawn_.cross[1],
-                        active ? out[2] : 0.0f, active ? out[3] : 0.0f,
-                        active ? out[10] : 0.0f, active ? out[11] : 0.0f)) {
+    if (!warpDrawn_.moved(active, out) &&
+            !(genRuns() && genSchedule_.adjacentPair() && genSchedule_.phaseAt(vsyncNs) > 0.0f && config_.frameGen->cover_changed() &&
+              frameGen_->moves(genSchedule_.held()))) {
         if (!active && warpDrawn_.px[0] == 0.0f && warpDrawn_.px[1] == 0.0f &&
                 warpDrawn_.cross[0] == 0.0f && warpDrawn_.cross[1] == 0.0f) {
             warpDrawn_.active = false;

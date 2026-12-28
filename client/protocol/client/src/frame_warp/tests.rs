@@ -339,6 +339,106 @@ fn stick_shift_integrates_what_was_held_after_the_tags_packet() {
 }
 
 #[test]
+fn each_scanline_follows_the_held_stick_in_panel_order() {
+    let mut p = Predictor::new(Some(0));
+    p.on_model(model(false, true));
+    p.warp(0, SETTLED - 200_000);
+    p.note_controller(0, (32767, 0), SETTLED);
+    p.on_tags(
+        &tags(&[Tag {
+            frame: 1,
+            controller_seq: 1,
+            controller_held_us: 0,
+            ..Tag::default()
+        }]),
+        SETTLED,
+    );
+    let centre = SETTLED + 30_000;
+    let mid = p.warp(1, centre);
+    for (rotation, first, last) in [
+        (0, [0.5, 0.0], [0.5, 1.0]),
+        (1, [0.0, 0.5], [1.0, 0.5]),
+        (2, [0.5, 1.0], [0.5, 0.0]),
+        (3, [1.0, 0.5], [0.0, 0.5]),
+    ] {
+        let scan = Scanout {
+            lead: Duration::from_millis(4),
+            rotation: Some(rotation),
+        };
+        let warp = p.shift(1, centre, false, scan);
+        assert_eq!(warp, p.shift(1, centre, true, scan));
+        assert_eq!(warp.pixels, mid.pixels);
+        for (point, ms) in [(first, 26.0), ([0.5, 0.5], 30.0), (last, 34.0)] {
+            let source = source_homography(point, warp.uv, warp.lens, [warp.v2[2], warp.v2[3]]);
+            assert!(
+                ((source[0] - point[0]) * 1000.0 - ms).abs() < 0.001,
+                "{rotation} {source:?}"
+            );
+            assert_eq!(source[1], point[1]);
+        }
+    }
+}
+
+#[test]
+fn scanline_prediction_respects_time_and_motion_limits() {
+    let mut p = Predictor::new(Some(0));
+    p.on_model(model(false, true));
+    p.warp(0, SETTLED - 200_000);
+    p.note_controller(0, (0, 32767), SETTLED);
+    p.on_tags(
+        &tags(&[Tag {
+            frame: 1,
+            controller_seq: 1,
+            controller_held_us: 0,
+            ..Tag::default()
+        }]),
+        SETTLED,
+    );
+    let scan = Scanout {
+        lead: Duration::from_millis(8),
+        rotation: Some(0),
+    };
+    let at = SETTLED + 30_000;
+    let warp = p.shift(1, at, false, scan);
+    // At 8 ms the 12 ms cap leaves 4 ms to either side. 500 px/s on 500 rows.
+    assert!(
+        ((warp.lens[3] - 1.0).abs() - 0.008).abs() < 1e-5,
+        "{warp:?}"
+    );
+    for invalid in [
+        Scanout {
+            rotation: None,
+            ..scan
+        },
+        Scanout {
+            lead: Duration::ZERO,
+            ..scan
+        },
+        Scanout {
+            lead: Duration::MAX,
+            ..scan
+        },
+    ] {
+        assert_eq!(p.shift(1, at, false, invalid), p.peek(1, at));
+    }
+    assert_eq!(p.shift(2, at, false, scan), p.peek(2, at), "missing tag");
+    let max = SETTLED + 210_000;
+    assert_eq!(
+        p.shift(1, max, false, scan),
+        p.peek(1, max),
+        "offset saturated"
+    );
+    for next in [-32767, 0] {
+        p.note_controller(0, (0, next), max);
+        assert_eq!(
+            p.shift(1, max + 15_000, false, scan),
+            p.peek(1, max + 15_000),
+            "reversed or released"
+        );
+    }
+}
+
+#[test]
 fn stick_counts_ahead_of_the_client_shift_nothing() {
     let mut p = Predictor::new(Some(0));
     p.on_model(model(false, true));
@@ -643,7 +743,7 @@ fn the_stick_integral_from_the_newest_end_matches_walking_every_packet() {
                 // Presents a little after the newest packet, or computed for just before it.
                 let at = (now + u64::from(next(50_000)))
                     .saturating_sub(u64::from(next(4) == 0) * 20_000);
-                let newest_end = p.stick_unreflected(&tag, &model, at);
+                let newest_end = p.stick_unreflected(&tag, &model, at).0;
                 assert_eq!(
                     newest_end,
                     walked(&sent, p.seq_offset, &tag, &model, at),
