@@ -147,24 +147,26 @@ int32_t Renderer::lutMemoryType(uint32_t bits, VkMemoryPropertyFlags flags) cons
     return -1;
 }
 
+bool Renderer::checkDrawFence(VkResult result) {
+    if (result == VK_SUCCESS) return true;
+    if (result == VK_NOT_READY) return false;  // Polling a draw into a detached layer.
+    LOGE("PyroWave: draw fence failed (%d)", result);
+    if (result == VK_ERROR_DEVICE_LOST) {
+        {
+            std::lock_guard<std::mutex> lock(slotMutex);
+            failed = true;
+        }
+        decodeReady.notify_all();
+        slotReady.notify_all();
+        stopCv.notify_all();
+    }
+    return false;
+}
+
 bool Renderer::waitAllDrawFences() {
     for (const auto &slot : slots) {
-        if (slot.drawFence != VK_NULL_HANDLE) {
-            const VkResult res = vk.WaitForFences(device, 1, &slot.drawFence, VK_TRUE, FENCE_TIMEOUT_NS);
-            if (res != VK_SUCCESS) {
-                LOGE("PyroWave: draw fence wait failed (%d)", res);
-                if (res == VK_ERROR_DEVICE_LOST) {
-                    {
-                        std::lock_guard<std::mutex> lock(slotMutex);
-                        failed = true;
-                    }
-                    decodeReady.notify_all();
-                    slotReady.notify_all();
-                    stopCv.notify_all();
-                }
-                return false;
-            }
-        }
+        if (slot.drawFence != VK_NULL_HANDLE &&
+            !checkDrawFence(vk.WaitForFences(device, 1, &slot.drawFence, VK_TRUE, FENCE_TIMEOUT_NS))) return false;
     }
     return true;
 }

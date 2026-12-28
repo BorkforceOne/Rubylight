@@ -8,6 +8,31 @@
 
 static constexpr int64_t ms = 1'000'000;
 
+static void onlyPendingLayerDrawsKeepTheImagesAlive() {
+    struct Slot { int drawFence; bool directDraw; };
+    Slot slots[] = {{0, true}, {1, false}, {2, true}};
+    bool ready[] = {true, false, true};
+    int polls[] = {0, 0, 0};
+    const auto done = [&](int fence) { ++polls[fence]; return ready[fence]; };
+
+    // The new window draw (1) is still in flight. Both earlier layer draws finished.
+    assert(pyroDirectDrawsDone(slots, done));
+    assert(polls[0] == 1 && polls[1] == 0 && polls[2] == 1);
+
+    // The window has finished, but a draw into the old layer (2) has not.
+    slots[0].directDraw = slots[2].directDraw = true;
+    ready[1] = true;
+    ready[2] = false;
+    assert(!pyroDirectDrawsDone(slots, done));
+    assert(!slots[0].directDraw && slots[2].directDraw);
+    ready[0] = false;  // The retired slot is drawing into a window now.
+    assert(!pyroDirectDrawsDone(slots, done));
+    ready[2] = true;
+    assert(pyroDirectDrawsDone(slots, done));
+    assert(!slots[2].directDraw);
+    assert(polls[0] == 2 && polls[1] == 0 && polls[2] == 4);
+}
+
 // Fences by number: a missing one is still pending, and each is closed exactly once.
 struct Fences {
     struct State {
@@ -168,6 +193,7 @@ static void itGoesOnWithTheBuffersItGot() {
 }
 
 int main() {
+    onlyPendingLayerDrawsKeepTheImagesAlive();
     itGoesOnWithTheBuffersItGot();
     buffersGoRoundOnceTheDisplayLetGo();
     aBufferIsHeldForGoodOnlyUntilTheLayerIsGivenUp();

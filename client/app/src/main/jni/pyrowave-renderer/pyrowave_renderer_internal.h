@@ -307,6 +307,7 @@ private:
     bool lutActive() const;
     bool loadLutFunctions();
     int32_t lutMemoryType(uint32_t bits, VkMemoryPropertyFlags flags) const;
+    bool checkDrawFence(VkResult result);
     bool waitAllDrawFences();
     bool ensureLutBaseResources();
     bool ensureLutPipelines(bool withWarp, bool withUpscale);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from joemossjr16/artemis-android-pyrowave 387d3a5c.
 // Modified 2026-12-26 for RamazanKara/Rubylight to report the first picture without blocking submission.
+// Modified 2026-12-28 for RamazanKara/Rubylight to retire direct draws without waiting on the window.
 // PyroWave frame/chunk submission, decode worker, present worker and draw command recording.
 
 #include "pyrowave_renderer_internal.h"
@@ -468,6 +469,9 @@ bool Renderer::submitDraw(Slot &slot, uint32_t imageIndex, VkPresentTimeGOOGLE &
     submitInfo.pCommandBuffers = &slot.drawCommandBuffer;
     submitInfo.signalSemaphoreCount = signalCount;
     submitInfo.pSignalSemaphores = direct ? directScreen.drawn() : &renderDone[imageIndex];
+    // reserveDecodeSlot() or presentAgain() saw the previous draw complete before recordDraw().
+    // Its use of the layer ends here even if this same slot now draws into the window.
+    slot.directDraw = false;
     if (!check(vk.ResetFences(device, 1, &slot.drawFence), "reset draw fence")) return false;
     VkPresentInfoKHR presentInfo = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
     presentInfo.waitSemaphoreCount = 1;
@@ -493,6 +497,7 @@ bool Renderer::submitDraw(Slot &slot, uint32_t imageIndex, VkPresentTimeGOOGLE &
         if (!direct) presented = sharedPresented ? VK_SUCCESS : vk.QueuePresentKHR(queue, &presentInfo);
     }
     if (direct) {
+        slot.directDraw = true;  // Submitted even if show() cannot hand it to the compositor.
         // Only a new picture asks for the time it was handed over; a redraw has none to report
         const DirectScreen::Picture picture = {releasedNs ? slot.ptsUs : 0, slot.completedNs, handedNs, targetNs};
         const bool described = hdr && !hlg && hdrMetadata.maxLuminance > 0;
@@ -538,7 +543,9 @@ void Renderer::swapchainShown() {
     }
     // What it shows is on the display before the layer above goes
     if (directScreen.shown()) directScreen.leave(nowNs() + 3 * presentTiming.periodNs());
-    if (directScreen.leftImages() && waitAllDrawFences()) directScreen.dropImages();
+    if (directScreen.leftImages() && pyroDirectDrawsDone(slots, [this](VkFence fence) {
+        return checkDrawFence(vk.GetFenceStatus(device, fence));
+    })) directScreen.dropImages();
     if (!directAllowed()) return;
     if (++swapchainPictures > DirectScreen::PICTURES_BEFORE - DirectScreen::Buffers::FIRST && !directScreen.prepared()) {
         directScreen.prepare(device, queueFamily, window, swapchainFormat, swapchainExtent, displayExtent,

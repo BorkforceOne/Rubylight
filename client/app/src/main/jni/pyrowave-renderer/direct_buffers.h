@@ -6,6 +6,18 @@
 #include <deque>
 #include <mutex>
 
+// After detaching a layer, keep its Vulkan images until every draw into them is done.
+// A window draw can reuse the same fence without using any of those images. Present thread only.
+template <class Slots, class Poll>
+bool pyroDirectDrawsDone(Slots &slots, Poll poll) {
+    for (auto &slot : slots) {
+        if (!slot.directDraw) continue;
+        if (!poll(slot.drawFence)) return false;
+        slot.directDraw = false;
+    }
+    return true;
+}
+
 // The buffers of the layer that pictures go to the display on without a swapchain (direct_screen.h),
 // and what the display said about each picture. No Vulkan or Android dependency, so
 // pyrowave_direct_buffers_test.cpp runs it with fences of its own.
