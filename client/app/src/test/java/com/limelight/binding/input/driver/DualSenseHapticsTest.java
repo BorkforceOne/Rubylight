@@ -140,12 +140,15 @@ public class DualSenseHapticsTest {
         FailingWaveformBridge.writeFails = new CountDownLatch(1);
         FailingWaveformBridge.writing = new CountDownLatch(1);
         CountDownLatch failed = new CountDownLatch(1);
-        DualSenseHaptics playback = new DualSenseHaptics(usbAudio(true), active -> failed.countDown());
         AtomicInteger motors = new AtomicInteger();
         DualSenseController pad = new DualSenseController(UsbPads.dualSense("test"), null, 42, null, null) {
             @Override public void rumble(short low, short high) { motors.set(low | high); }
-            @Override public void stop() { playback.close(); }
+            @Override public void stop() { } // No HID connection. The test owns playback.
         };
+        DualSenseHaptics playback = new DualSenseHaptics(usbAudio(true), active -> {
+            ReflectionHelpers.callInstanceMethod(pad, "setWaveformMode", from(boolean.class, active));
+            failed.countDown();
+        });
         pad.capabilities |= MoonBridge.LI_CCAP_HAPTICS_PCM;
         ReflectionHelpers.setField(pad, "haptics", playback);
         ReflectionHelpers.setField(pad, "waveformOpenFinished", true);
@@ -157,6 +160,8 @@ public class DualSenseHapticsTest {
                 assertTrue(FailingWaveformBridge.writing.await(5, TimeUnit.SECONDS));
                 handler.deviceAdded(pad);
                 handler.reportControllerState(42, 0, 0, 0, 0, 0, 0, 0);
+                // The worker is blocked in its write while the pad owns the motors.
+                ReflectionHelpers.callInstanceMethod(pad, "setWaveformMode", from(boolean.class, true));
                 byte[] pcm = new byte[192];
                 for (int i = 1; i < pcm.length; i += 2) pcm[i] = 0x60;
                 handler.handleControllerHaptics((short) 0, 1, pcm);
@@ -253,10 +258,15 @@ public class DualSenseHapticsTest {
         FailingWaveformBridge.writeFails = new CountDownLatch(1);
         FailingWaveformBridge.status = null;
         AtomicBoolean requestedUsbCapture = new AtomicBoolean();
+        CountDownLatch released = new CountDownLatch(1);
         NvConnection connection = new NvConnectionControllerMicrophoneTest.Connection(73) {
             @Override public boolean beginControllerMicrophone() {
                 requestedUsbCapture.set(true);
                 return false;
+            }
+            @Override public void releaseControllerMicrophone(Object owner) {
+                super.releaseControllerMicrophone(owner);
+                released.countDown();
             }
         };
         UsbDevice device = UsbPads.dualSense("test");
@@ -265,8 +275,7 @@ public class DualSenseHapticsTest {
                 42, listener, null);
         ReflectionHelpers.setField(pad, "output", new DualSenseReport.Output(true));
         ReflectionHelpers.setField(pad, "outEndpoint", device.getInterface(0).getEndpoint(1));
-        CountDownLatch failed = new CountDownLatch(1);
-        DualSenseHaptics playback = new DualSenseHaptics(usbAudio(true), active -> failed.countDown());
+        DualSenseHaptics playback = new DualSenseHaptics(usbAudio(true), active -> { });
         ReflectionHelpers.setField(pad, "haptics", playback);
         pad.startOutput();
         try {
@@ -297,7 +306,7 @@ public class DualSenseHapticsTest {
             byte[] stale = {1, 2, 5, 0, (byte) 0xf0, 3, 99, 98, 97, 0x33, 1, 0x18};
             pad.controllerAudio(DualSenseAudioPacket.CONTROL, stale);
             FailingWaveformBridge.writeFails.countDown();
-            assertTrue(failed.await(5, TimeUnit.SECONDS));
+            assertTrue(released.await(5, TimeUnit.SECONDS));
             assertTrue(connection.isMicrophoneMutedForReconnect());
             assertTrue(connection.isMicrophoneMuted());
             assertFalse(connection.isMicrophoneCapturing());
@@ -402,7 +411,10 @@ public class DualSenseHapticsTest {
         FailingWaveformBridge.writeFails = new CountDownLatch(1);
         CountDownLatch microphoneStuck = new CountDownLatch(1);
         CountDownLatch unstick = new CountDownLatch(1);
-        DualSenseHaptics haptics = new DualSenseHaptics(usbAudio(false), active -> { });
+        CountDownLatch motorsFree = new CountDownLatch(1);
+        DualSenseHaptics haptics = new DualSenseHaptics(usbAudio(false), active -> {
+            if (!active) motorsFree.countDown();
+        });
         haptics.microphone(new DualSenseHaptics.Microphone() {
             @Override public boolean enabled() { return false; }
             @Override public boolean start() { return false; }
@@ -420,6 +432,7 @@ public class DualSenseHapticsTest {
             assertTrue(microphoneStuck.await(2, TimeUnit.SECONDS));
             // The waveform output fails; its worker now waits for the stuck microphone worker.
             FailingWaveformBridge.writeFails.countDown();
+            assertTrue("motor fallback must not wait for USB cleanup", motorsFree.await(2, TimeUnit.SECONDS));
             long started = System.nanoTime();
             mainThread.submit(haptics::close).get(2, TimeUnit.SECONDS);
             long waitedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);

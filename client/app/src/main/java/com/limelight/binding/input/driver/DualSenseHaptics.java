@@ -239,14 +239,19 @@ final class DualSenseHaptics implements AutoCloseable {
             updateTesting(false);
             queue.clear(); speaker.clear(); headphones.clear();
             microphoneWorker.interrupt();
-            boolean interrupted = false;
-            while (microphoneWorker.isAlive()) {
-                try { microphoneWorker.join(); }
-                catch (InterruptedException e) { interrupted = true; }
+            // Return the motors to ordinary rumble before a slow USB release can
+            // outlast the effect that follows the last waveform packet.
+            try {
+                mode.accept(false);
+            } finally {
+                boolean interrupted = false;
+                while (microphoneWorker.isAlive()) {
+                    try { microphoneWorker.join(); }
+                    catch (InterruptedException e) { interrupted = true; }
+                }
+                if (interrupted) Thread.currentThread().interrupt();
+                audio.close();
             }
-            if (interrupted) Thread.currentThread().interrupt();
-            audio.close();
-            mode.accept(false);
         }
     }
 
