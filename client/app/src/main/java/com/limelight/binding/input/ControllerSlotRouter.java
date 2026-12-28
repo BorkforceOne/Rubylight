@@ -108,12 +108,13 @@ final class ControllerSlotRouter {
                 joyConPeer.reservedControllerNumber = true;
                 context.reservedControllerNumber = false;
             }
-            // Out of the map first, so a built-in device no longer holds player 1 in the mask.
-            handler.lifecycle.detachController(deviceId, context);
-            handler.gamepad.clearTouchDevice(deviceId);
-            invalidateActiveMask();
             boolean reannouncePeer = joyConPeer != null && joyConPeer.assignedControllerNumber && !handler.stopped &&
                     handler.inputDeviceContexts.containsKey(joyConPeer.id);
+            // Out of the map first, so a built-in device no longer holds player 1 in the mask.
+            handler.lifecycle.detachController(deviceId, context,
+                    reannouncePeer && joyConPeer.inputDevice != null ? joyConPeer : null);
+            handler.gamepad.clearTouchDevice(deviceId);
+            invalidateActiveMask();
             releaseControllerNumber(context, reannouncePeer);
             context.destroy();
             handler.motion.resumeOnscreenMotion();

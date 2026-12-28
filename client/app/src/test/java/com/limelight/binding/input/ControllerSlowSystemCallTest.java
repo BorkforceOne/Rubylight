@@ -534,6 +534,20 @@ public class ControllerSlowSystemCallTest {
         SlowDevice.charge = .25f;
     }
 
+    private ControllerPreparationTestSupport.Pad secondArrival(boolean usb) throws InterruptedException {
+        ControllerPreparationTestSupport.Pad wired = new ControllerPreparationTestSupport.Pad(42,
+                MoonBridge.LI_CCAP_BATTERY_STATE);
+        if (usb) {
+            handler.deviceAdded(wired);
+            handler.reportControllerBattery(42, MoonBridge.LI_BATTERY_STATE_DISCHARGING, (byte) 25);
+        } else {
+            arrive(pad(41));
+        }
+        drainWorker();
+        assertEquals(java.util.Arrays.asList(50, 25), chargeLevels());
+        return wired;
+    }
+
     private void blockGripRefresh() throws InterruptedException {
         ControllerPreparationTestSupport.addInputDevice(handler.activityContext, 43, true,
                 ControllerPreparationTestSupport.JOYPAD);
@@ -583,15 +597,7 @@ public class ControllerSlowSystemCallTest {
 
     private void checkRemoval(boolean usb) throws InterruptedException {
         startSharedSlot();
-        ControllerPreparationTestSupport.Pad wired = new ControllerPreparationTestSupport.Pad(42,
-                MoonBridge.LI_CCAP_BATTERY_STATE);
-        if (usb) {
-            handler.deviceAdded(wired);
-            handler.reportControllerBattery(42, MoonBridge.LI_BATTERY_STATE_DISCHARGING, (byte) 25);
-        } else {
-            arrive(pad(41));
-        }
-        drainWorker();
+        ControllerPreparationTestSupport.Pad wired = secondArrival(usb);
         blockGripRefresh();
         SlowDevice.charge = .75f;
         int reads = SlowDevice.reads;
@@ -741,7 +747,12 @@ public class ControllerSlowSystemCallTest {
             try {
                 assertTrue(SlowDevice.entered.await(5, TimeUnit.SECONDS));
                 arrive(grip);
-                if (change == PendingChange.REMOVE_PAD) handler.onInputDeviceRemoved(41);
+                if (change == PendingChange.REMOVE_PAD) {
+                    handler.onInputDeviceRemoved(41);
+                    // The surviving pad still reports 50%. Only the grip has no battery.
+                    SlowDevice.present = true;
+                    SlowDevice.charge = .5f;
+                }
                 if (change == PendingChange.CANCEL_GRIP || change == PendingChange.CANCEL_UNCHANGED ||
                         change == PendingChange.RECONNECT_GRIP) {
                     handler.onInputDeviceRemoved(42);
@@ -769,27 +780,119 @@ public class ControllerSlowSystemCallTest {
     }
 
     @Test public void aUsbPublicationCountsEvenWhenRemovedDuringAnAndroidRead() throws InterruptedException {
-        handler.prefConfig.multiController = false;
-        handler.connectionStarted = true;
-        SlowDevice.present = true;
-        arrive(pad(40));
-        drainWorker();
-        ControllerHandler.UsbDeviceContext usb = arriveUsb(MoonBridge.LI_CCAP_BATTERY_STATE);
-        handler.reportControllerBattery(usb.id, MoonBridge.LI_BATTERY_STATE_DISCHARGING, (byte) 25);
+        removeDuringFirstRead(true, false, 50);
+    }
+
+    @Test public void firstGripReadCannotHideAndroidRemoval() throws InterruptedException {
+        removeDuringFirstRead(false, false, 75);
+    }
+
+    @Test public void firstGripReadCannotHideUsbRemoval() throws InterruptedException {
+        removeDuringFirstRead(true, false, 75);
+    }
+
+    @Test public void aNewBatteryWinsWithoutReadingTheOlderPadAgain() throws InterruptedException {
+        removeDuringFirstRead(false, true, 75);
+    }
+
+    private void removeDuringFirstRead(boolean usb, boolean newBattery, int fresh) throws InterruptedException {
+        startSharedSlot();
+        ControllerPreparationTestSupport.Pad wired = secondArrival(usb);
+        ControllerHandler.InputDeviceContext arriving = pad(43);
+        if (!newBattery) SlowDevice.batteryless = arriving.inputDevice;
         SlowDevice.slow = true;
-        SlowDevice.present = false;
-        arrive(pad(41));
+        arrive(arriving);
         try {
             assertTrue(SlowDevice.entered.await(5, TimeUnit.SECONDS));
-            handler.deviceRemoved(usb.device);
+            SlowDevice.charge = fresh / 100f;
+            if (usb) handler.deviceRemoved(wired);
+            else handler.onInputDeviceRemoved(41);
         } finally {
+            SlowDevice.slow = false;
             SlowDevice.released.countDown();
         }
         drainWorker();
-        assertEquals(3, connection.batteryEvents.size());
-        assertEquals(50, connection.batteryEvents.get(0)[2]);
-        assertEquals(25, connection.batteryEvents.get(1)[2]);
-        assertEquals(50, connection.batteryEvents.get(2)[2]);
+        drainWorker(); // A refresh scheduled after the first reading may follow the first marker.
+        assertEquals(java.util.Arrays.asList(50, 25, fresh), chargeLevels());
+        assertEquals((usb ? 2 : 3) + (newBattery ? 0 : 1), SlowDevice.reads);
+    }
+
+    @Test public void removingANewerArrivalDoesNotRestartAnOutstandingRead() throws InterruptedException {
+        cancelNewerArrival(false);
+    }
+
+    @Test public void removingANewerArrivalDoesNotRestartAMigration() throws InterruptedException {
+        cancelNewerArrival(true);
+    }
+
+    private void cancelNewerArrival(boolean migrate) throws InterruptedException {
+        handler.connectionStarted = true;
+        handler.prefConfig.multiController = false;
+        SlowDevice.present = true;
+        ControllerHandler.InputDeviceContext survivor = pad(40);
+        if (migrate) {
+            arrive(survivor);
+            drainWorker();
+            SlowDevice.charge = .75f;
+        }
+        SlowDevice.slow = true;
+        if (migrate) pad(40).migrateContext(survivor);
+        else arrive(survivor);
+        try {
+            assertTrue(SlowDevice.entered.await(5, TimeUnit.SECONDS));
+            arrive(pad(41));
+            handler.onInputDeviceRemoved(41);
+        } finally {
+            SlowDevice.slow = false;
+            SlowDevice.released.countDown();
+        }
+        drainWorker();
+        assertEquals(migrate ? java.util.Arrays.asList(50, 75) : java.util.Collections.singletonList(50), chargeLevels());
+        assertEquals(migrate ? 2 : 1, SlowDevice.reads);
+    }
+
+    @Test public void soloJoyConSamplesOnlyAfterItsNewArrival() throws InterruptedException {
+        handler.connectionStarted = true;
+        SlowDevice.present = true;
+        ControllerHandler.InputDeviceContext left = pad(40);
+        ControllerHandler.InputDeviceContext right = handler.new InputDeviceContext() {
+            @Override void cancelMotors() {
+                super.cancelMotors();
+                // Give any work posted by detach time to finish before the solo arrival.
+                try {
+                    drainWorker();
+                } catch (InterruptedException interrupted) {
+                    throw new AssertionError(interrupted);
+                }
+            }
+        };
+        right.id = 41;
+        right.external = true;
+        handler.inputDeviceContexts.put(right.id, right);
+        for (ControllerHandler.InputDeviceContext half : new ControllerHandler.InputDeviceContext[]{left, right}) {
+            half.vendorId = JoyConPairing.NINTENDO_VENDOR_ID;
+            half.productId = half == left ? JoyConPairing.JOYCON_LEFT_PRODUCT_ID : JoyConPairing.JOYCON_RIGHT_PRODUCT_ID;
+            half.joyCon = JoyConMapping.DeviceState.create(half.vendorId, half.productId, true);
+            half.name = half == left ? "Joy-Con (L)" : "Joy-Con (R)";
+            ControllerPreparationTestSupport.addInputDevice(handler.activityContext, half.id, true,
+                    ControllerPreparationTestSupport.JOYPAD, half.name, half.vendorId, half.productId);
+            half.inputDevice = InputDevice.getDevice(half.id);
+            half.hasJoystickAxes = true;
+        }
+        handler.joyCon.refreshPairing(left);
+        assertSame(right, handler.joyCon.peer(left));
+        arrive(left);
+        drainWorker();
+        SlowDevice.charge = .25f;
+        arrive(right);
+        drainWorker();
+        SlowDevice.charge = .75f;
+        handler.onInputDeviceRemoved(right.id);
+        drainWorker();
+        assertNull(handler.joyCon.peer(left));
+        assertEquals(3, connection.arrivals);
+        assertEquals(3, SlowDevice.reads);
+        assertEquals(java.util.Arrays.asList(50, 25, 75), chargeLevels());
     }
 
     @Test public void phoneChargeResumesWithAnAndroidGripInEitherOrder() throws InterruptedException {

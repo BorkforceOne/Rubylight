@@ -316,12 +316,12 @@ final class ControllerContextLifecycle {
         }
     }
 
-    // Both kinds of queued read make cached charge stale. Only a new arrival has
-    // unknown priority. A refreshing batteryless grip must not outrank a known battery.
-    enum BatterySample { IDLE, ARRIVAL, REFRESH }
+    // Only an arrival has unknown priority. STALE waits for the slot decision
+    // before scheduling a refresh, so a newer pad with charge costs no extra read.
+    enum BatterySample { IDLE, ARRIVAL, REFRESH, STALE }
 
     private void queueBatterySample(ControllerHandler.InputDeviceContext pad) {
-        if (pad.batterySample == BatterySample.IDLE) pad.batterySample = BatterySample.REFRESH;
+        if (pad.batterySample != BatterySample.ARRIVAL) pad.batterySample = BatterySample.REFRESH;
         handler.backgroundThreadHandler.post(pad.batteryStateUpdateRunnable);
     }
 
@@ -372,7 +372,8 @@ final class ControllerContextLifecycle {
 
     // Built-in and touch controls have their own arrival on handback. A physical pad that
     // stayed connected needs a fresh sample without re-announcing its buttons or axes.
-    void detachController(int id, ControllerHandler.GenericControllerContext removed) {
+    void detachController(int id, ControllerHandler.GenericControllerContext removed,
+                          ControllerHandler.InputDeviceContext reannouncing) {
         synchronized (batteryOwners) {
             // A finishing read must not see the new device list before the handback.
             if (removed instanceof ControllerHandler.UsbDeviceContext) {
@@ -381,22 +382,51 @@ final class ControllerContextLifecycle {
                 handler.inputDeviceContexts.remove(id, removed);
             }
             if (!removed.assignedControllerNumber) return;
+            short slot = removed.controllerNumber;
+            // A paired half will get its own sample after the solo arrival. Retire
+            // queued or in-flight results before motor teardown can let them finish.
+            if (reannouncing != null) reannouncing.batteryReadToken = 0;
+            PublishedBattery last = published[slot];
+            if (last != null && last.order == removed.batteryOrder) {
+                // A pending arrival may own the slot without ever reporting charge.
+                // Invalidate the fallbacks now, but read only the eventual winner.
+                for (ControllerHandler.InputDeviceContext pad : handler.inputDeviceContexts.valuesSnapshot()) {
+                    if (pad.external && pad.assignedControllerNumber && pad.controllerNumber == slot &&
+                            pad.batterySample == BatterySample.IDLE) {
+                        pad.batterySample = BatterySample.STALE;
+                    }
+                }
+            }
             boolean owner = ownsBatterySlot(removed);
             removed.batteryOrder = 0;
             if (!owner) return;
-            short slot = removed.controllerNumber;
             ControllerHandler.GenericControllerContext previous = selectBatteryOwner(slot, null);
             if (previous == null || handler.stopped) return;
-            // Discard outstanding reads without changing the surviving controller's arrival order.
-            previous.batteryReadToken = ++batterySequence;
-            if (previous instanceof ControllerHandler.InputDeviceContext) {
-                ControllerHandler.InputDeviceContext pad = (ControllerHandler.InputDeviceContext) previous;
-                handler.backgroundThreadHandler.removeCallbacks(pad.deviceBatteryUpdateRunnable);
-                handler.backgroundThreadHandler.removeCallbacks(pad.batteryStateUpdateRunnable);
-                queueBatterySample(pad);
-            } else {
-                resumeUsbBattery((ControllerHandler.UsbDeviceContext) previous);
-            }
+            if (previous instanceof ControllerHandler.UsbDeviceContext) previous.batteryReadToken = ++batterySequence;
+            resumeBattery(previous);
+        }
+    }
+
+    // Withdrawal and completion of a provisional read can hand back the same slot.
+    // Reuse an outstanding sample and never replay a reading marked stale on detach.
+    private void resumeBattery(ControllerHandler.GenericControllerContext winner) {
+        if (winner.batteryReadToken == 0) return;
+        if (winner instanceof ControllerHandler.UsbDeviceContext) {
+            resumeUsbBattery((ControllerHandler.UsbDeviceContext) winner);
+            return;
+        }
+        ControllerHandler.InputDeviceContext pad = (ControllerHandler.InputDeviceContext) winner;
+        if (pad.batterySample == BatterySample.ARRIVAL || pad.batterySample == BatterySample.REFRESH) return;
+        if (pad.batterySample == BatterySample.STALE) {
+            pad.batteryReadToken = ++batterySequence;
+            handler.backgroundThreadHandler.removeCallbacks(pad.deviceBatteryUpdateRunnable);
+            queueBatterySample(pad);
+        } else if (pad.padReading != null) {
+            handler.sendControllerBatteryPacket(pad, pad.padReading);
+        } else if (!pad.hasPadBattery && handler.prefConfig.reportDeviceBattery) {
+            // Read only the phone when the grip was silent behind a pad with charge.
+            handler.backgroundThreadHandler.removeCallbacks(pad.deviceBatteryUpdateRunnable);
+            handler.backgroundThreadHandler.post(pad.deviceBatteryUpdateRunnable);
         }
     }
 
@@ -494,27 +524,12 @@ final class ControllerContextLifecycle {
         synchronized (batteryOwners) {
             if (token != context.batteryReadToken || !canSample(context, false)) return false;
             context.batterySample = BatterySample.IDLE;
-            if (!failed) {
-                context.hasPadBattery = ownBattery;
-                context.padReading = reading;
-            }
+            if (!failed) context.hasPadBattery = ownBattery;
+            context.padReading = reading;
             short slot = context.controllerNumber;
             ControllerHandler.GenericControllerContext winner = selectBatteryOwner(slot, context);
             if (winner == context) return !failed;
-            if (winner instanceof ControllerHandler.InputDeviceContext) {
-                ControllerHandler.InputDeviceContext pad = (ControllerHandler.InputDeviceContext) winner;
-                if (pad.batteryReadToken == 0 || pad.batterySample != BatterySample.IDLE) return false;
-                if (pad.padReading != null) {
-                    handler.sendControllerBatteryPacket(pad, pad.padReading);
-                } else if (!pad.hasPadBattery && handler.prefConfig.reportDeviceBattery) {
-                    // The grip was silent while another controller had its own charge.
-                    // Read just the phone on the worker, outside the ownership lock.
-                    handler.backgroundThreadHandler.removeCallbacks(pad.deviceBatteryUpdateRunnable);
-                    handler.backgroundThreadHandler.post(pad.deviceBatteryUpdateRunnable);
-                }
-            } else {
-                resumeUsbBattery((ControllerHandler.UsbDeviceContext) winner);
-            }
+            resumeBattery(winner);
             return false;
         }
     }
