@@ -216,6 +216,7 @@ public abstract class AbstractController {
     public void controllerHaptics(int sequence, byte[] pcm) {}
     public void controllerAudio(int kind, byte[] payload) {}
     public void bindAudio(com.limelight.nvstream.NvConnection connection, int number) {}
+    public void setHeadphoneBufferMs(int bufferMs) {}
     public boolean headphoneAudio(short[] samples, int length, float volume) { return false; }
 
     /** Fast non-blocking check for whether USB controller headphone audio is currently routed. */

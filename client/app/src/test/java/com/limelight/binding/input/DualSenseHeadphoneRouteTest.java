@@ -144,4 +144,45 @@ public class DualSenseHeadphoneRouteTest {
             }
         }
     }
+
+    @Test
+    public void controllerHandlerPropagatesSoundBufferMsToDualSenseHeadphoneQueue() throws Exception {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            RecordingConnection conn = new RecordingConnection();
+            PreferenceConfiguration prefs = new PreferenceConfiguration();
+            prefs.soundBufferMs = 60;
+            ControllerHandler handler = new ControllerHandler(activity.get(), conn, null, prefs);
+            UsbDriverListener listener = new UsbDriverListener() {
+                @Override public void reportControllerState(int id, int buttons, float lx, float ly,
+                                                            float rx, float ry, float lt, float rt) {}
+                @Override public void reportControllerTouch(int id, byte eventType, int pointerId,
+                                                            float x, float y, float pressure) {}
+                @Override public void reportControllerMotion(int id, byte motionType, float x, float y, float z) {}
+                @Override public void reportControllerBattery(int id, byte state, byte percentage) {}
+                @Override public void deviceRemoved(com.limelight.binding.input.driver.AbstractController dev) {}
+                @Override public void deviceAdded(com.limelight.binding.input.driver.AbstractController dev) {}
+            };
+
+            UsbDevice device = UsbPads.dualSense("/dev/bus/usb/001/061");
+            DualSenseController pad = new DualSenseController(
+                    device, Shadow.newInstanceOf(UsbDeviceConnection.class), 61, listener, null);
+            AutoCloseable haptics = newReadyDualSenseHaptics();
+            try {
+                ReflectionHelpers.setField(pad, "haptics", haptics);
+                ReflectionHelpers.setField(pad, "capabilities",
+                        (short) (MoonBridge.LI_CCAP_RUMBLE | MoonBridge.LI_CCAP_HAPTICS_PCM));
+                handler.deviceAdded(pad);
+
+                Object headphonesQueue = ReflectionHelpers.getField(haptics, "headphones");
+                long floorNs = ReflectionHelpers.getField(headphonesQueue, "floorNs");
+                int floorFrames = ReflectionHelpers.getField(headphonesQueue, "floorFrames");
+                assertEquals(60_000_000L, floorNs);
+                assertEquals(60 * 48, floorFrames);
+            } finally {
+                pad.stop();
+                haptics.close();
+                handler.destroy();
+            }
+        }
+    }
 }

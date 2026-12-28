@@ -813,6 +813,9 @@ final class ControllerUsbRouter {
         if (handler.usbDeviceContexts.get(controller.getControllerId()) != null) {
             return;
         }
+        if (handler.prefConfig != null) {
+            controller.setHeadphoneBufferMs(handler.prefConfig.soundBufferMs);
+        }
 
         ControllerHandler.UsbDeviceContext context = handler.classifier.createUsbDeviceContextForDevice(controller);
         handler.lifecycle.refreshUsbContextCache(context);

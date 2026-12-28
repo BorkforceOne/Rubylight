@@ -159,6 +159,10 @@ final class DualSenseHaptics implements AutoCloseable {
     void speaker(int sequence, byte[] samples, int offset, int length) {
         if (!stopped) speaker.offer(sequence, samples, offset, length, System.nanoTime());
     }
+    void setHeadphoneBufferMs(int bufferMs) {
+        headphones.setFloorMs(bufferMs);
+    }
+
     synchronized void headphones(short[] pcm, int length, float volume) {
         for (int offset = 0; offset < length;) {
             int count = Math.min(480, length - offset) & ~1;

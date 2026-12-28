@@ -183,4 +183,52 @@ public class DualSenseHapticsQueueTest {
         second.render(usb, NOW);
         assertEquals(2, usb[DualSenseHapticsQueue.FADE_FRAMES * 8 + 4]);
     }
+
+    @Test
+    public void floorHoldsHeadphoneSoundBufferAcrossSilenceAndSurvivesClear() {
+        DualSenseHapticsQueue queue = new DualSenseHapticsQueue();
+        queue.setFloorMs(120);
+        // 120 ms floor = 5760 frames (24 packets of 240 frames).
+        byte[] usb = new byte[DualSenseHapticsQueue.USB_BYTES];
+        // A single 5 ms packet waits past 100 ms (does not flush at 15 ms or expire at 80 ms)
+        // and flushes once START_FLUSH_NS + floorNs (135 ms) elapses.
+        queue.offer(0, stereoPcm(240, (short)1000, (short)1000), NOW);
+        queue.render(usb, NOW + 100_000_000L, 0, true);
+        assertArrayEquals(new byte[usb.length], usb);
+        assertEquals(240, queue.queuedFrames());
+        queue.render(usb, NOW + DualSenseHapticsQueue.START_FLUSH_NS + 120_000_000L, 0, true);
+        assertEquals((short)1000, sampleAt(usb, DualSenseHapticsQueue.FADE_FRAMES, 0));
+
+        // clear() resets samples/playback state without erasing the configured floor.
+        queue.clear();
+        // Silence stays queued while floor > 0 so a gap of silence does not drain the reserve.
+        for (int i = 0; i < 23; i++) {
+            queue.offer(i, stereoPcm(240, (short)0, (short)0), NOW + i * 5_000_000L);
+        }
+        assertEquals(23 * 240, queue.queuedFrames());
+        // Still below the 5760-frame watermark; render must hold back playback.
+        queue.render(usb, NOW + 115_000_000L, 0, true);
+        assertEquals(23 * 240, queue.queuedFrames());
+
+        // Reaching 24 packets (5760 frames) satisfies the watermark and starts playback;
+        // backlog cap is MAX_FRAMES + floorFrames (3840 + 5760 = 9600 frames = 40 packets).
+        for (int i = 23; i < 45; i++) {
+            queue.offer(i, stereoPcm(240, (short)2000, (short)-2000), NOW + 115_000_000L);
+        }
+        assertEquals(DualSenseHapticsQueue.MAX_FRAMES + 120 * 48, queue.queuedFrames());
+        queue.render(usb, NOW + 115_000_000L, 0, true);
+        assertEquals(DualSenseHapticsQueue.MAX_FRAMES + 120 * 48 - DualSenseHapticsQueue.USB_FRAMES,
+                queue.queuedFrames());
+
+        // Stale eviction respects STALE_NS + floorNs (200 ms), not bare 80 ms.
+        DualSenseHapticsQueue aging = new DualSenseHapticsQueue();
+        aging.setFloorMs(120);
+        for (int i = 0; i < 24; i++) {
+            aging.offer(i, stereoPcm(240, (short)3000, (short)3000), NOW);
+        }
+        aging.render(usb, NOW + DualSenseHapticsQueue.STALE_NS + 119_000_000L, 0, true);
+        assertEquals((short)3000, sampleAt(usb, DualSenseHapticsQueue.FADE_FRAMES, 0));
+        aging.render(usb, NOW + DualSenseHapticsQueue.STALE_NS + 120_000_000L, 0, true);
+        assertEquals(0, aging.queuedFrames());
+    }
 }

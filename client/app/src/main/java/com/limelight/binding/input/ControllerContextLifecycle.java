@@ -1256,6 +1256,9 @@ final class ControllerContextLifecycle {
                 LimeLog.info("USB controller announcement queued: slot=" + context.controllerNumber +
                         ", type=" + type + ", capabilities=0x" + Integer.toHexString(capabilities & 0xffff));
                 context.device.setPlayerNumber(context.controllerNumber);
+                if (handler.prefConfig != null) {
+                    context.device.setHeadphoneBufferMs(handler.prefConfig.soundBufferMs);
+                }
                 context.device.bindAudio(handler.conn, context.controllerNumber);
             } finally {
                 if (!completed && context.arrivalPending && context.arrivalRetryAt == Long.MAX_VALUE) {

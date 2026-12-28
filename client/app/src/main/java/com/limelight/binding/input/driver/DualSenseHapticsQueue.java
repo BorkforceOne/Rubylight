@@ -20,6 +20,8 @@ final class DualSenseHapticsQueue {
     private final ArrayDeque<Chunk> freeChunks = new ArrayDeque<>(CHUNK_POOL_SIZE);
     private boolean haveSequence, haveNonzero, playing;
     private int sequence, queuedFrames;
+    private long floorNs;
+    private int floorFrames;
     private long lastNonzero;
     private short lastLeft, lastRight;
     private short fadeInStartLeft, fadeInStartRight;
@@ -38,6 +40,13 @@ final class DualSenseHapticsQueue {
         for (int i = 0; i < CHUNK_POOL_SIZE; i++) {
             freeChunks.add(new Chunk());
         }
+    }
+
+    /** Minimum buffered audio before starting (and after underrun), mirroring desktop's headphone floor. */
+    synchronized void setFloorMs(int floorMs) {
+        int clamped = Math.max(0, floorMs);
+        floorNs = clamped * 1_000_000L;
+        floorFrames = clamped * 48;
     }
 
     synchronized void offer(int nextSequence, byte[] pcm, long now) {
@@ -74,7 +83,9 @@ final class DualSenseHapticsQueue {
             lastNonzero = now;
             haveNonzero = true;
         }
-        if (!active(now)) return; // Continuous host silence must not suppress ordinary rumble.
+        // With a fixed buffer silence counts as sound: left out, it would let the queue run down,
+        // and what follows would play sooner than the buffer says.
+        if (!active(now) && floorFrames == 0) return; // Continuous host silence must not suppress ordinary rumble.
         enqueue(pcm, pcmOffset, pcmLength, now);
     }
 
@@ -98,7 +109,8 @@ final class DualSenseHapticsQueue {
         slot.offset = 0;
         chunks.addLast(slot);
         queuedFrames += frames;
-        while (queuedFrames > MAX_FRAMES && !chunks.isEmpty()) {
+        int maxFrames = MAX_FRAMES + floorFrames;
+        while (queuedFrames > maxFrames && !chunks.isEmpty()) {
             Chunk evicted = chunks.removeFirst();
             queuedFrames -= (evicted.length - evicted.offset) / 4;
             recycleChunk(evicted);
@@ -125,14 +137,17 @@ final class DualSenseHapticsQueue {
 
     synchronized boolean render(byte[] usb, long now, int channelOffset, boolean clear) {
         if (clear) Arrays.fill(usb, (byte)0);
-        while (!chunks.isEmpty() && now - chunks.peekFirst().received >= STALE_NS) {
+        long staleNs = STALE_NS + floorNs;
+        while (!chunks.isEmpty() && now - chunks.peekFirst().received >= staleNs) {
             Chunk stale = chunks.removeFirst();
             queuedFrames -= (stale.length - stale.offset) / 4;
             recycleChunk(stale);
         }
         if (!playing && !chunks.isEmpty()) {
-            boolean ready = queuedFrames >= START_WATERMARK_FRAMES
-                    || now - chunks.peekFirst().received >= START_FLUSH_NS;
+            int watermark = Math.max(START_WATERMARK_FRAMES, floorFrames);
+            long flushNs = START_FLUSH_NS + floorNs;
+            boolean ready = queuedFrames >= watermark
+                    || now - chunks.peekFirst().received >= flushNs;
             if (ready) {
                 playing = true;
                 fadeInStartLeft = lastLeft;

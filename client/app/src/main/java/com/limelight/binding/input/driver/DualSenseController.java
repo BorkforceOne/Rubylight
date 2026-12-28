@@ -49,6 +49,7 @@ public class DualSenseController extends AbstractController {
     private volatile com.limelight.nvstream.NvConnection audioConnection;
     private volatile boolean audioNegotiated, microphoneAccepted, headphonesConnected, hostMicMuted;
     private volatile boolean headphoneAudioActive;
+    private volatile int headphoneBufferMs;
     private volatile Object microphoneOwner;
     private final java.util.ArrayDeque<byte[]> audioControls = new java.util.ArrayDeque<>();
     private int audioNumber, micSequence;
@@ -217,6 +218,7 @@ public class DualSenseController extends AbstractController {
                         return false;
                     }
                     haptics = new DualSenseHaptics(audio, this::setWaveformMode);
+                    haptics.setHeadphoneBufferMs(headphoneBufferMs);
                     haptics.setOnTestStateChanged(waveformUiListener);
                     capabilities |= MoonBridge.LI_CCAP_HAPTICS_PCM;
                     refreshHeadphoneAudioActive();
@@ -453,6 +455,16 @@ public class DualSenseController extends AbstractController {
                 LimeLog.info("DualSense USB first waveform packet received");
             }
             playback.offer(sequence, pcm);
+        }
+    }
+
+    @Override
+    public void setHeadphoneBufferMs(int bufferMs) {
+        int clamped = Math.max(0, bufferMs);
+        headphoneBufferMs = clamped;
+        DualSenseHaptics playback = haptics;
+        if (playback != null) {
+            playback.setHeadphoneBufferMs(clamped);
         }
     }
 
