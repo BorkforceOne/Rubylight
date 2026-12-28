@@ -516,7 +516,9 @@ pub fn dismissed(document: &Value) -> Vec<String> {
 
 mod dismissals;
 pub use dismissals::dismiss;
-pub(crate) use dismissals::{epic_exclusions, playnite_dismissals, steam_exclusions};
+pub(crate) use dismissals::{
+    epic_exclusions, playnite_dismissals, resolve_steam, steam_exclusions,
+};
 use dismissals::{launcher_dismissals, undismiss};
 
 /// `POST /api/library/restore`: takes deleted games off the list, the ones named by their

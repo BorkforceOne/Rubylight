@@ -190,7 +190,7 @@ fn sync_beside(
         if !can_prune {
             return false;
         }
-        let dismissed = crate::library::steam_exclusions(document, &[]);
+        let dismissed = crate::library::steam_exclusions(document, apps);
         steam::reconcile_checked(apps, &selected, settings, &covers, &dismissed, discovery)
     })?;
     if changed {

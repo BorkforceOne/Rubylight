@@ -1,12 +1,57 @@
 //! Keep one visible removal per tile. Store the other launcher’s identity
 //! only when a complete catalogue identifies the same game unambiguously.
 use super::{dismissed, library};
-use butterpollo_session::playnite;
+use butterpollo_session::{playnite, steam};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
 const EPIC: &str = "playnite-dismissed-epic";
 const STEAM: &str = "playnite-dismissed-steam";
+const LINKS: &str = "playnite-steam-ids";
+
+/// A Steam-first match creates no Playnite tile, and a manual tile must
+/// not be rewritten. Keep their exact GUID/app ID pairs in the profile.
+pub(crate) fn resolve_steam(
+    document: &mut Value,
+    apps: &[Value],
+    games: &mut [playnite::Game],
+    complete: bool,
+) -> bool {
+    let stores: HashSet<_> = apps.iter().filter_map(steam::game_of).collect();
+    let tiles: HashSet<_> = apps.iter().filter_map(unlinked_tile).collect();
+    let mut changed = false;
+    for game in games {
+        let key = library::playnite_dismissed_key(&game.id);
+        let saved = saved_steam(document, &key);
+        if let Some(id) = game.steam_id {
+            if complete
+                && saved != Some(id)
+                && (stores.contains(&id) || tiles.contains(&key) || saved.is_some())
+            {
+                document[LINKS][key] = json!(id);
+                changed = true;
+            }
+        } else if saved.is_some()
+            && library::Source::of_playnite_plugin(&game.plugin_name)
+                .is_none_or(|source| source == library::Source::Steam)
+        {
+            game.steam_id = saved;
+        }
+    }
+    changed
+}
+
+fn unlinked_tile(app: &Value) -> Option<String> {
+    let id = app["playnite-id"].as_str().filter(|id| !id.is_empty())?;
+    app["playnite-steam-id"]
+        .as_str()
+        .is_none_or(str::is_empty)
+        .then(|| library::playnite_dismissed_key(id))
+}
+
+fn saved_steam(document: &Value, key: &str) -> Option<u32> {
+    u32::try_from(document[LINKS][key].as_u64()?).ok()
+}
 
 fn unresolved(document: &Value, keys: &[String]) -> HashSet<String> {
     keys.iter()
@@ -50,12 +95,14 @@ pub(crate) fn steam_exclusions(document: &Value, apps: &[Value]) -> Vec<String> 
     // A previous connector may have left a Playnite GUID without its
     // store ID. Use the complete cached snapshot even if Steam runs first.
     let mut missing = unresolved(document, &keys);
-    missing.extend(apps.iter().filter_map(|app| {
-        let id = app["playnite-id"].as_str().filter(|s| !s.is_empty())?;
-        app["playnite-steam-id"]
-            .is_null()
-            .then(|| library::playnite_dismissed_key(id))
-    }));
+    missing.extend(apps.iter().filter_map(unlinked_tile));
+    missing.retain(|key| {
+        if let Some(id) = saved_steam(document, key) {
+            keys.push(format!("steam:{id}"));
+            return false;
+        }
+        true
+    });
     if !missing.is_empty() {
         crate::playnite::with_complete_games(|games| {
             keys.extend(games.iter().filter_map(|game| {
@@ -82,6 +129,7 @@ fn backfill(document: &mut Value, keys: &[String], games: &[playnite::Game]) -> 
                 continue;
             }
             if let Some(id) = game.steam_id {
+                document[LINKS][&key] = json!(id);
                 document[STEAM][key] = json!(format!("steam:{id}"));
             } else if epic_plugin(game) && !game.name.is_empty() {
                 document[EPIC][key] = json!({"title":library::name_key(&game.name)});
@@ -92,9 +140,20 @@ fn backfill(document: &mut Value, keys: &[String], games: &[playnite::Game]) -> 
         }
     }
 
-    // Remember each exact GUID on the original removal, even when the
-    // game has no tile or is re-imported under a different Playnite GUID.
-    // Preserve all links until Restore, independent of catalogue order.
+    let links = games
+        .iter()
+        .filter_map(|game| Some((game.steam_id?, library::playnite_dismissed_key(&game.id))));
+    link_removals(document, keys, links) || changed
+}
+
+/// The same link can be learned before or after a removal. Keep every
+/// exact GUID until Restore, independent of catalogue order.
+fn link_removals(
+    document: &mut Value,
+    keys: &[String],
+    links: impl Iterator<Item = (u32, String)>,
+) -> bool {
+    let mut changed = false;
     let mut removed: HashMap<u32, Vec<&String>> = HashMap::new();
     for key in keys {
         for alias in std::iter::once(key.as_str()).chain(steam_aliases(&document[STEAM][key])) {
@@ -106,15 +165,16 @@ fn backfill(document: &mut Value, keys: &[String], games: &[playnite::Game]) -> 
     if removed.is_empty() {
         return changed;
     }
-    for game in games {
-        let Some(owners) = game.steam_id.and_then(|id| removed.get(&id)) else {
+    for (id, key) in links {
+        let Some(owners) = removed.get(&id) else {
             continue;
         };
-        let key = library::playnite_dismissed_key(&game.id);
         for &owner in owners {
             if owner == &key || steam_aliases(&document[STEAM][owner]).any(|alias| alias == key) {
                 continue;
             }
+            // A later Restore still needs this exact store identity.
+            document[LINKS][&key] = json!(id);
             let links = &mut document[STEAM][owner];
             if let Some(list) = links.as_array_mut() {
                 list.push(json!(key));
@@ -343,8 +403,13 @@ pub fn dismiss(document: &mut Value, apps: &[Value]) {
     for app in apps {
         if let Some(id) = app["playnite-id"].as_str() {
             let key = library::playnite_dismissed_key(id);
-            if let Some(steam) = app["playnite-steam-id"].as_str() {
-                document[STEAM][key] = json!(format!("steam:{steam}"));
+            if let Some(id) = app["playnite-steam-id"]
+                .as_str()
+                .and_then(|id| id.parse::<u32>().ok())
+                .or_else(|| saved_steam(document, &key))
+            {
+                document[LINKS][&key] = json!(id);
+                document[STEAM][key] = json!(format!("steam:{id}"));
             } else if let Some(title) = library::playnite_epic_title(app) {
                 document[EPIC][key] = json!({"title":title});
             }
@@ -362,6 +427,13 @@ pub fn dismiss(document: &mut Value, apps: &[Value]) {
         }
     }
     if list.len() != before {
+        if let Some(links) = document[LINKS].as_object() {
+            let remembered: Vec<_> = links
+                .keys()
+                .filter_map(|key| Some((saved_steam(document, key)?, key.clone())))
+                .collect();
+            link_removals(document, &list[before..], remembered.into_iter());
+        }
         document[library::DISMISSED] = json!(list);
     }
 }

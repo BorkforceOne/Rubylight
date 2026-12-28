@@ -897,8 +897,16 @@ fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
             .unwrap();
         }
         let saved_copy = host.app_document.read().unwrap()["apps"][before].clone();
-        let export =
-            |complete| apply_catalog(host, &games, complete, &settings, &Artwork::new()).unwrap();
+        let export = |complete| {
+            apply_catalog(
+                host,
+                &mut games.clone(),
+                complete,
+                &settings,
+                &Artwork::new(),
+            )
+            .unwrap()
+        };
         let count = host.apps.read().unwrap().len();
         export(false);
         assert_eq!(host.apps.read().unwrap().len(), count);
@@ -911,13 +919,10 @@ fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
         host.current_app.lock().unwrap().take();
         let mut no_id = games.clone();
         no_id[0].steam_id = None;
-        let stopped = || apply_catalog(host, &no_id, true, &settings, &Artwork::new()).unwrap();
-        if legacy == "dismissed" || user_copy {
-            stopped();
-            assert!(!stopped());
-        } else {
-            export(true);
-        }
+        let stopped =
+            || apply_catalog(host, &mut no_id.clone(), true, &settings, &Artwork::new()).unwrap();
+        stopped();
+        assert!(!stopped());
         let saved = host.app_document.read().unwrap().clone();
         let apps = saved["apps"].as_array().unwrap();
         assert_eq!(
@@ -931,14 +936,9 @@ fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
         if user_copy {
             assert_eq!(apps.last().unwrap(), &saved_copy);
         }
-        *CATALOG.lock().unwrap() = Catalog {
-            can_prune: true,
-            games: games.to_vec(),
-            ..Default::default()
-        };
-        let changed = steam_pass();
-        *CATALOG.lock().unwrap() = Catalog::default();
-        assert!(!changed);
+        // The last full catalogue no longer has the store ID. Even a
+        // new Steam pass before Playnite retries must honour the link.
+        assert!(!steam_pass(), "{legacy}");
         for _ in 0..2 {
             assert!(!export(false));
             assert!(!export(true));
@@ -987,7 +987,7 @@ fn steam_dismissal_after_exit(edit: &str, after_exit: Option<u32>) {
             steam_id,
             ..Default::default()
         };
-        apply_catalog(host, &[game], complete, &settings, &artwork).unwrap()
+        apply_catalog(host, &mut [game], complete, &settings, &artwork).unwrap()
     };
     assert!(export(None, false));
     assert_eq!(host.apps.read().unwrap().len(), before + 1);
@@ -1069,7 +1069,7 @@ fn late_alias_steam_dismissal_survives_id_less_batches_without_an_import() {
             steam_id,
             ..Default::default()
         };
-        apply_catalog(host, &[game], complete, &settings, &Artwork::new()).unwrap()
+        apply_catalog(host, &mut [game], complete, &settings, &Artwork::new()).unwrap()
     };
     export("legacy", Some(570), true);
     assert!(!export("legacy", None, false));
@@ -1178,13 +1178,13 @@ fn late_alias_uninstall_without_artwork_keeps_only_the_edited_copy() {
     settings.fullscreen_entry = false;
     settings.remove_uninstalled = true;
     let export = |installed, complete| {
-        let games = ["edited", "plain"].map(|id| Game {
+        let mut games = ["edited", "plain"].map(|id| Game {
             id: id.into(),
             name: id.into(),
             installed,
             ..Default::default()
         });
-        apply_catalog(host, &games, complete, &settings, &Artwork::new()).unwrap()
+        apply_catalog(host, &mut games, complete, &settings, &Artwork::new()).unwrap()
     };
     assert!(export(true, true));
     crate::steam::update_apps(host, |apps| {
@@ -1226,14 +1226,14 @@ fn late_alias_an_epic_removal_binds_only_the_installed_guid() {
     })
     .unwrap();
     let export = |complete| {
-        let games = ["original", "other"].map(|id| Game {
+        let mut games = ["original", "other"].map(|id| Game {
             id: id.into(),
             name: "Twin".into(),
             plugin_name: "Epic".into(),
             installed: id == "original",
             ..Default::default()
         });
-        apply_catalog(host, &games, complete, &settings, &Artwork::new()).unwrap()
+        apply_catalog(host, &mut games, complete, &settings, &Artwork::new()).unwrap()
     };
     export(true);
     assert_eq!(host.apps.read().unwrap().len(), before);
@@ -1293,7 +1293,7 @@ fn late_alias_an_epic_removal_follows_the_installation_never_its_namesake() {
         let export = |complete| {
             apply_catalog(
                 host,
-                std::slice::from_ref(&game),
+                &mut [game.clone()],
                 complete,
                 &settings,
                 &Artwork::new(),

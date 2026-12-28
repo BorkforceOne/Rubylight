@@ -334,7 +334,7 @@ pub fn sync(h: &Shared) -> Result<Outcome> {
         bail!("Playnite is not running");
     }
     snapshot()?;
-    let (games, can_prune) = {
+    let (mut games, can_prune) = {
         let catalog = CATALOG.lock().unwrap_or_else(PoisonError::into_inner);
         (catalog.games.clone(), catalog.can_prune)
     };
@@ -414,7 +414,7 @@ pub fn sync(h: &Shared) -> Result<Outcome> {
             Some((id, (cover, icon)))
         })
         .collect();
-    let changed = apply_catalog(h, &games, can_prune, &settings, &artwork)?;
+    let changed = apply_catalog(h, &mut games, can_prune, &settings, &artwork)?;
     if changed {
         tracing::info!(games = games.len(), "Playnite library synced");
     }
@@ -424,14 +424,15 @@ pub fn sync(h: &Shared) -> Result<Outcome> {
         covers_waiting: budget.more(),
     })
 }
-fn apply_catalog(
+pub(crate) fn apply_catalog(
     h: &Shared,
-    games: &[Game],
+    games: &mut [Game],
     can_prune: bool,
     settings: &Settings,
     artwork: &Artwork,
 ) -> Result<bool> {
     crate::steam::update_library_with_apps(h, |apps, document, current| {
+        let linked = crate::library::resolve_steam(document, apps, games, can_prune);
         let (dismissed, resolved) = crate::library::playnite_dismissals(document, games, can_prune);
         let can_prune = can_prune
             && crate::library::can_prune(h, current, |app| {
@@ -448,7 +449,7 @@ fn apply_catalog(
             playnite::SyncMode::AddOnly
         };
         let synced = playnite::reconcile(apps, games, settings, now(), artwork, mode, &dismissed);
-        playnite::fullscreen_entry(apps, settings.fullscreen_entry) | synced | resolved
+        playnite::fullscreen_entry(apps, settings.fullscreen_entry) | synced | resolved | linked
     })
 }
 struct Watch {

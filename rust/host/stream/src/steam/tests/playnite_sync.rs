@@ -11,7 +11,7 @@ fn installed_manifest(root: &Path, id: u32) {
 
 #[test]
 fn sync_now_beside_playnite_imports_shared_installs_once_in_either_order() {
-    use butterpollo_session::playnite::{self, Artwork, SyncMode};
+    use butterpollo_session::playnite::{self, Artwork};
     for steam_first in [true, false] {
         let f = Fixture::new();
         let root = f.host.directory.join("Steam");
@@ -30,58 +30,66 @@ fn sync_now_beside_playnite_imports_shared_installs_once_in_either_order() {
         ) else {
             panic!()
         };
-        let export = |games: &[playnite::Game]| {
-            update_library(&f.host, |apps, doc| {
-                let (keys, resolved) = crate::library::playnite_dismissals(doc, games, true);
-                playnite::reconcile(
-                    apps,
-                    games,
-                    &playnite::Settings::from_config(&Config::default()),
-                    0,
-                    &Artwork::new(),
-                    SyncMode::Full,
-                    &keys,
-                ) || resolved
-            })
+        let mut playnite = playnite::Settings::from_config(&Config::default());
+        playnite.fullscreen_entry = false;
+        let export = |game: &playnite::Game, complete| {
+            crate::playnite::apply_catalog(
+                &f.host,
+                &mut [game.clone()],
+                complete,
+                &playnite,
+                &Artwork::new(),
+            )
             .unwrap()
         };
-        let playnite_pass = || export(&games);
+        let original = format!("playnite:{}", games[0].id);
+        let mut no_id = games[0].clone();
+        no_id.steam_id = None;
         let before = f.host.apps.read().unwrap().len();
         if steam_first {
             assert!(steam_pass());
+            let mut expected = f.host.app_document.read().unwrap().clone();
+            expected["playnite-steam-ids"][&original] = json!(21690);
+            assert!(export(&games[0], true));
+            assert_eq!(*f.host.app_document.read().unwrap(), expected);
         } else {
-            assert!(playnite_pass());
+            assert!(export(&games[0], true));
         }
-        let saved = std::fs::read(&f.host.apps_path).unwrap();
-        assert!(!steam_pass());
-        assert!(!playnite_pass());
-        assert_eq!(f.host.apps.read().unwrap().len(), before + 1);
-        assert_eq!(std::fs::read(&f.host.apps_path).unwrap(), saved);
+        let stable = |count| {
+            let saved = std::fs::read(&f.host.apps_path).unwrap();
+            *f.host.app_document.write().unwrap() = serde_json::from_slice(&saved).unwrap();
+            for complete in [false, true] {
+                assert!(!export(&no_id, complete));
+                for enabled in [false, true] {
+                    assert!(
+                        !sync_beside(&f.host, &settings, &discovery, enabled, Sync::Automatic)
+                            .unwrap()
+                            .changed
+                    );
+                }
+                assert!(!steam_pass());
+                assert_eq!(f.host.apps.read().unwrap().len(), count);
+                assert_eq!(std::fs::read(&f.host.apps_path).unwrap(), saved);
+            }
+            assert!(!export(&games[0], true));
+        };
+        stable(before + 1);
         update_library(&f.host, |apps, doc| {
             let removed = apps.pop().unwrap();
             crate::library::dismiss(doc, &[removed]);
             true
         })
         .unwrap();
-        let reloaded = std::fs::read(&f.host.apps_path).unwrap();
-        *f.host.app_document.write().unwrap() = serde_json::from_slice(&reloaded).unwrap();
-        assert!(!steam_pass());
-        // A Steam-first removal learns the original GUID here. A
-        // Playnite-first removal already recorded its Steam app ID.
+        // A retry without the ID must not re-add either kind of removal.
+        stable(before);
         let mut expected = f.host.app_document.read().unwrap().clone();
-        let original = format!("playnite:{}", games[0].id);
         let steam = "steam:21690";
         let aliases = "playnite-dismissed-steam";
-        assert_eq!(playnite_pass(), steam_first);
-        if steam_first {
-            expected[aliases][steam] = json!(original);
-        }
-        assert_eq!(*f.host.app_document.read().unwrap(), expected);
-        assert!(!playnite_pass());
         let mut reimported = games.clone();
         reimported[0].id = "22222222-2222-4222-8222-222222222222".into();
         let second = format!("playnite:{}", reimported[0].id);
-        assert!(export(&reimported));
+        assert!(export(&reimported[0], true));
+        expected["playnite-steam-ids"][&second] = json!(21690);
         if steam_first {
             expected[aliases][steam] = json!([original, second]);
         } else {
@@ -92,18 +100,23 @@ fn sync_now_beside_playnite_imports_shared_installs_once_in_either_order() {
         let mut missing_id = reimported.clone();
         missing_id[0].steam_id = None;
         for _ in 0..2 {
-            assert!(!export(&missing_id));
-            assert!(!export(&reimported));
-            assert!(!playnite_pass());
+            assert!(!export(&missing_id[0], false));
+            assert!(!export(&reimported[0], true));
+            assert!(!export(&games[0], true));
             assert!(!steam_pass());
             assert_eq!(std::fs::read(&f.host.apps_path).unwrap(), saved);
         }
         assert_eq!(
-            crate::library::restore(&f.host, Some(&["steam:21690".into()])).unwrap()["restored"],
+            crate::library::restore(
+                &f.host,
+                Some(&[if steam_first { original } else { steam.into() }])
+            )
+            .unwrap()["restored"],
             1
         );
         assert!(steam_pass());
-        assert!(!playnite_pass());
+        stable(before + 1);
+        assert!(!export(&missing_id[0], true));
     }
 }
 
@@ -215,42 +228,77 @@ fn older_steam_exports_need_a_unique_manifest_directory() {
 }
 
 #[test]
-fn late_alias_toggle_hands_over_a_changed_steam_command_or_cover_before_deduplication() {
+fn late_alias_toggle_preserves_external_edits_before_refresh_or_deduplication() {
     let f = Fixture::new();
     let root = f.host.directory.join("Steam");
     installed_manifest(&root, 570);
     let discovery = steam::discover_checked(&[root]);
     let settings = Settings::from_config(&Config::default());
-    for edit in [
-        json!({"cmd":"custom.exe"}),
-        json!({"image-path":"user.png","steam-artwork-client-path":"old.png"}),
-    ] {
-        let mut tile = json!({"name":"Edited","steam-id":"570","synced-by":"steam"});
-        tile.as_object_mut()
-            .unwrap()
-            .extend(edit.as_object().unwrap().clone());
-        let mut apps = vec![
-            tile,
-            json!({"playnite-id":"P","playnite-steam-id":"570","name":"P"}),
-        ];
-        let sync = |apps: &mut Vec<Value>| {
+    let selected = [&discovery.games[0]];
+    let mut imported = vec![];
+    assert!(steam::add_missing(
+        &mut imported,
+        &selected,
+        &settings,
+        &Default::default(),
+        &[]
+    ));
+    // A provider rename moves the baseline, so a second refresh still
+    // owns the unedited tile.
+    let mut renamed = discovery.games[0].clone();
+    renamed.name = "Store rename".into();
+    let mut untouched = imported.clone();
+    for changed in [true, false] {
+        assert_eq!(
             steam::reconcile_checked(
-                apps,
-                &[&discovery.games[0]],
+                &mut untouched,
+                &[&renamed],
                 &settings,
                 &Default::default(),
                 &[],
-                &discovery,
-            )
-        };
-        assert!(sync(&mut apps));
-        assert_eq!(apps.len(), 2);
-        assert_eq!(apps[0]["steam-managed"], "manual");
-        assert!(apps[0].get("synced-by").is_none());
-        for (k, v) in edit.as_object().unwrap() {
-            assert_eq!(apps[0][k], *v);
+                &discovery
+            ),
+            changed
+        );
+        assert_eq!(untouched[0]["name"], renamed.name);
+        assert_eq!(untouched[0]["synced-by"], "steam");
+    }
+    for edit in [
+        json!({"name":"My edit"}),
+        json!({"cmd":"custom.exe"}),
+        json!({"image-path":"user.png","steam-artwork-client-path":"old.png"}),
+        json!({"image-path":"mine.png"}),
+    ] {
+        for duplicate in [true, false] {
+            let mut apps = imported.clone();
+            apps[0]
+                .as_object_mut()
+                .unwrap()
+                .extend(edit.as_object().unwrap().clone());
+            if duplicate {
+                apps.push(json!({"playnite-id":"P","playnite-steam-id":"570","name":"P"}));
+            }
+            let mut expected = apps.clone();
+            butterpollo_session::library::hand_over(&mut expected[0], "steam");
+            // Playnite active, then disabled, then active again.
+            let offline = steam::Discovery::default();
+            assert!(!steam::prune_uninstalled(&mut apps, &offline));
+            for first in [true, false] {
+                assert_eq!(
+                    steam::reconcile_checked(
+                        &mut apps,
+                        &selected,
+                        &settings,
+                        &Default::default(),
+                        &[],
+                        &discovery
+                    ),
+                    first
+                );
+                assert_eq!(apps, expected, "{edit} duplicate={duplicate}");
+                assert!(!steam::prune_uninstalled(&mut apps, &offline));
+            }
         }
-        assert!(!sync(&mut apps));
     }
 }
 

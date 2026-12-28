@@ -310,11 +310,16 @@ fn set_cover(edit: &mut AppEdit<'_>, cover: &Path) {
 pub(super) fn update(app: &mut Value, game: &Game, source: &str, cover: Option<&Path>) -> bool {
     let image = app["image-path"].as_str().unwrap_or("");
     let replace_image = image.is_empty() || app["steam-artwork-client-path"] == image;
+    let supplemental = app.get(library::PLAYNITE_FILL).is_some();
     let mut edit = AppEdit::new(app);
-    if game.name.is_empty() {
-        edit.set("name", format!("Steam {}", game.appid));
+    let name = if game.name.is_empty() {
+        std::borrow::Cow::Owned(format!("Steam {}", game.appid))
     } else {
-        edit.set("name", game.name.as_str());
+        std::borrow::Cow::Borrowed(game.name.as_str())
+    };
+    edit.set("name", name.as_ref());
+    if supplemental {
+        edit.set(library::PLAYNITE_FILL, name.as_ref());
     }
     edit.set("uuid", canonical_uuid(game.appid));
     edit.set("steam-id", game.appid.to_string());
@@ -379,10 +384,37 @@ fn user_cover(app: &Value) -> bool {
         && image != FALLBACK_IMAGE
         && !crate::steamgriddb::fetched_cover(app)
 }
-fn edited_command(app: &Value, expected: &str) -> bool {
-    app["cmd"]
-        .as_str()
-        .is_some_and(|cmd| !cmd.is_empty() && cmd != expected)
+/// A supplemental import records the name even when it had no artwork.
+/// Older Steam tiles without either baseline keep a custom image in place
+/// without changing ownership.
+#[derive(PartialEq, Eq)]
+enum Edit {
+    Unchanged,
+    KeepCover,
+    HandOver,
+}
+
+fn edits(app: &Value, expected: &str) -> Edit {
+    let name = app[library::PLAYNITE_FILL].as_str();
+    if name.is_some_and(|original| app["name"] != original)
+        || app["cmd"]
+            .as_str()
+            .is_some_and(|cmd| !cmd.is_empty() && cmd != expected)
+    {
+        return Edit::HandOver;
+    }
+    if !user_cover(app) {
+        return Edit::Unchanged;
+    }
+    if name.is_some()
+        || app["steam-artwork-client-path"]
+            .as_str()
+            .is_some_and(|path| !path.is_empty())
+    {
+        Edit::HandOver
+    } else {
+        Edit::KeepCover
+    }
 }
 /// Bring the Steam apps this sync owns ([`library::SYNCED_BY`]) in `apps` in line with
 /// `selected`. Every other app belongs to the user, whatever its marker or UUID: it is never
@@ -412,12 +444,8 @@ pub(crate) fn unchanged_import(app: &Value) -> Option<u32> {
     let id = app_id_of(app)?;
     (library::synced_by(app, "steam")
         && !is_shortcut_app(app)
-        && app[library::PLAYNITE_FILL]
-            .as_str()
-            .is_none_or(|name| app["name"] == name)
-        && !user_cover(app)
-        && !edited_command(app, &expected_cmd(app, id)))
-    .then_some(id)
+        && edits(app, &expected_cmd(app, id)) == Edit::Unchanged)
+        .then_some(id)
 }
 
 /// While Playnite supplies new games, still retire Steam's own uninstalls.
@@ -511,10 +539,7 @@ pub fn reconcile_checked(
             let expected = by_id
                 .get(&id.to_string())
                 .map_or_else(|| expected_cmd(app, id), |game| launch_command_for(game));
-            let tracked = app["steam-artwork-client-path"]
-                .as_str()
-                .is_some_and(|path| !path.is_empty());
-            if edited_command(app, &expected) || (tracked && user_cover(app)) {
+            if edits(app, &expected) == Edit::HandOver {
                 library::hand_over(app, "steam");
                 changed = true;
             }
