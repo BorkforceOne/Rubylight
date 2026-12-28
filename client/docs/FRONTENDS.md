@@ -12,7 +12,7 @@ Nightjar can stream a game opened from Beacon, ES-DE, Daijisho, Pegasus or anoth
 4. For ES-DE, optionally select its configuration folder as well. Other launchers go straight to export.
 5. Follow the setup instructions shown when export finishes. For Beacon, Daijisho and Pegasus, **Copy launch command** copies the command for your installed Nightjar package, including root or debug builds.
 
-Nightjar remembers the folders separately for each PC and launcher. With lasting folder access, **PC settings** shows **Kept in sync**. Nightjar updates those folders a few seconds after it sees a change in the PC's library or you hide or show a game. Unchanged lists skip the update.
+Nightjar remembers the folders separately for each PC and launcher. With lasting folder access, **PC settings** shows **Kept in sync**. Nightjar updates those folders a few seconds after it sees a change in the PC's library or you hide or show a game.
 
 Select the launcher again to see its options. **Update games** refreshes the folder now. **Pick folder** changes the destination. **Setup instructions** reopens the guide. **Stop syncing** forgets the destination and leaves the files in place.
 
@@ -30,7 +30,7 @@ Nightjar matches a shortcut by PC and game ID. Renaming a game keeps the shortcu
 
 New `.art` files carry a checksum on the `[nightjar_export]` line. Nightjar checks it before changing a shortcut or removing one for a game you hid, removed or filtered out. It leaves files with a mismatched checksum, unmarked files and other PCs' shortcuts alone. If a handwritten shortcut and a verified export launch the same game, Nightjar updates only the verified export.
 
-**Upgrading from 8.1.6.** Older shortcuts say `[nightjar_export] 1`. That version kept filenames across game renames without recording which file belonged to each game. On the first update, Nightjar checks the PC name, visible games and cover choices against its record of the last export to the same folders. A shortcut must match the filename and contents Nightjar expects for the current title. Nightjar skips ambiguous filenames and games with multiple old marked shortcuts, even if the files differ.
+**Upgrading from 8.1.6.** Older shortcuts say `[nightjar_export] 1`. That version kept filenames across game renames without recording which file belonged to each game. After you update from 8.1.6, Nightjar checks your older shortcuts once, even if your games haven't changed. It then keeps managing the ones it can verify and leaves the rest alone. After that, unchanged lists skip the update. During this check, Nightjar checks the PC name, visible games and cover choices against its record of the last export to the same folders. A shortcut must match the filename and contents Nightjar expects for the current title. Nightjar skips ambiguous filenames and games with multiple old marked shortcuts, even if the files differ.
 
 To protect a shortcut you repurposed, remove its `[nightjar_export] 1` line before updating.
 

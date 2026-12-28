@@ -905,6 +905,49 @@ public class FrontendSyncTest {
     }
 
     @Test
+    public void theFirstAnswerVerifiesALegacyExportBeforeAGameIsHidden() throws Exception {
+        hostGames("Racing", "Chess");
+        cover(1, (byte) 1);
+        cover(2, (byte) 2);
+        legacyExport();
+        ComputerDetails live = new ComputerDetails(computer);
+        live.state = ComputerDetails.State.ONLINE;
+        live.pairState = PairingManager.PairState.PAIRED;
+        live.permission = ComputerDetails.PERMISSION_LAUNCH;
+        Map<String, ScheduledFuture<?>> pending = ReflectionHelpers.getStaticField(FrontendSync.class, "PENDING");
+        GamesOutside.forgetHost(computer.uuid);
+        try {
+            ScheduledFuture<?> first;
+            synchronized (pending) {
+                GamesOutside.hostAnswered(context, live);
+                first = pending.get(computer.uuid);
+                assertNotNull("the first answer must verify a saved legacy export", first);
+            }
+            first.get(20, TimeUnit.SECONDS);
+            assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Racing", 1),
+                    Files.readString(file("roms/butterpollo/Racing.art").toPath()));
+            assertFalse(FrontendExportStore.needsRetry(context, computer.uuid));
+
+            GamesOutside.forgetHost(computer.uuid);
+            synchronized (pending) {
+                GamesOutside.hostAnswered(context, live);
+                assertNull("verification runs once, not on every answer", pending.get(computer.uuid));
+            }
+
+            context.getSharedPreferences(AppView.HIDDEN_APPS_PREF_FILENAME, Context.MODE_PRIVATE).edit()
+                    .putStringSet(computer.uuid, new HashSet<>(Collections.singleton("2"))).apply();
+            assertTrue(sync().isEmpty());
+            assertArrayEquals(new String[] {"Racing.art"}, entries());
+        } finally {
+            synchronized (pending) {
+                ScheduledFuture<?> leftover = pending.remove(computer.uuid);
+                if (leftover != null) leftover.cancel(false);
+            }
+            GamesOutside.forgetHost(computer.uuid);
+        }
+    }
+
+    @Test
     public void manualUpdatesNeverAdoptAnEditedLegacyEntryEvenIfThePcLaterMatchesIt() throws Exception {
         hostGames("Game", "Racing");
         legacyExport();

@@ -44,11 +44,18 @@ public final class FrontendExportStore {
                 && !preferences.getBoolean(key + ":interrupted", false);
     }
 
-    /** A new process has no previous permission answer to signal restoration. */
+    /** A new process has no previous permission answer to signal restoration, and a saved export
+     * with no checksum proof still needs its first 8.1.6 verification. */
     public static boolean needsRetry(Context context, String hostUuid) {
         SharedPreferences preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
         for (FrontendLauncher launcher : FrontendLauncher.values()) {
-            if (preferences.getBoolean(hostUuid + ":" + launcher.name() + ":interrupted", false)) return true;
+            String key = hostUuid + ":" + launcher.name();
+            if (preferences.getBoolean(key + ":interrupted", false)) return true;
+            if (preferences.getString(key + ":roms", null) != null
+                    && !preferences.getBoolean(key + ":failed", false)
+                    && !preferences.getBoolean(key + ":digests", false)) {
+                return true;
+            }
         }
         return false;
     }
