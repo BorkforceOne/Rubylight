@@ -13,7 +13,9 @@ import android.net.Network;
 import android.net.NetworkCapabilities;
 import android.net.wifi.WifiManager;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.preference.PreferenceManager;
 
 import androidx.core.app.NotificationCompat;
@@ -29,11 +31,14 @@ import com.limelight.preferences.StreamSettings;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
  * Keeps the Android TV away wake relay running in standby: a quiet connectedDevice foreground
  * service driving the shared Rust relay worker, paused while a stream runs, with no wake lock or
  * multicast lock and a high-performance Wi-Fi lock only while Wi-Fi is the active transport.
+ * The manifest declares CHANGE_WIFI_STATE, which connectedDevice requires.
  */
 public final class WakeRelayService extends Service {
     static final String ACTION_START = "com.limelight.computers.wake.RELAY_START";
@@ -69,10 +74,15 @@ public final class WakeRelayService extends Service {
         }
     };
 
+    /** Whether this process has a live service object (possibly just started, before onStartCommand). */
+    static volatile boolean alive;
+    private final Handler main = new Handler(Looper.getMainLooper());
     private final Set<String> streams = Collections.synchronizedSet(new LinkedHashSet<String>());
     private volatile long relay;
+    private volatile boolean running;
+    private volatile boolean closed;
     private boolean foregroundStarted;
-    private boolean destroyed;
+    private ExecutorService worker;
     private ConnectivityManager connMgr;
     private ConnectivityManager.NetworkCallback networkCallback;
     private WifiManager.WifiLock wifiLock;
@@ -80,22 +90,25 @@ public final class WakeRelayService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        alive = true;
+        // JNI open/sync/stop read files and stop waits for the worker; keep them off the main thread.
+        worker = Executors.newSingleThreadExecutor(task -> new Thread(task, "Wake relay"));
         connMgr = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
         if (connMgr != null) {
             networkCallback = new ConnectivityManager.NetworkCallback() {
                 @Override
                 public void onAvailable(Network network) {
-                    runOnUiThread(() -> updateWifiLock());
+                    main.post(() -> updateWifiLock());
                 }
 
                 @Override
                 public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
-                    runOnUiThread(() -> updateWifiLock());
+                    main.post(() -> updateWifiLock());
                 }
 
                 @Override
                 public void onLost(Network network) {
-                    runOnUiThread(() -> updateWifiLock());
+                    main.post(() -> updateWifiLock());
                 }
             };
             try {
@@ -108,24 +121,8 @@ public final class WakeRelayService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (closed) return START_NOT_STICKY;
         String action = intent == null ? ACTION_START : intent.getAction();
-        if (ACTION_TURN_OFF.equals(action)) {
-            PreferenceManager.getDefaultSharedPreferences(this).edit()
-                    .putBoolean(SettingsCatalogGen.WAKE_RELAY_PREF_STRING, false).apply();
-            shutdown();
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-        if (ACTION_STOP.equals(action)) {
-            shutdown();
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-        if (!WakeRelayHost.enabled(this)) {
-            shutdown();
-            stopSelf();
-            return START_NOT_STICKY;
-        }
         if (ACTION_STREAM_STARTED.equals(action)) {
             String token = intent.getStringExtra(EXTRA_TOKEN);
             if (token != null) streams.add(token);
@@ -134,6 +131,7 @@ public final class WakeRelayService extends Service {
             if (token != null) streams.remove(token);
         }
         boolean streaming = !streams.isEmpty();
+        // Every startForegroundService must be answered with startForeground before any stop.
         if (!foregroundStarted) {
             if (!enterForeground(streaming)) {
                 shutdown();
@@ -143,35 +141,70 @@ public final class WakeRelayService extends Service {
         } else {
             updateNotification(streaming);
         }
-        if (relay == 0) {
-            try {
-                relay = engine.open(getFilesDir().getAbsolutePath(), deviceName());
-            } catch (LinkageError e) {
-                LimeLog.warning("Wake relay: the engine is unavailable: " + e);
-                relay = 0;
-            }
-            if (relay == 0) {
-                LimeLog.warning("Wake relay: the relay worker could not be opened");
-                shutdown();
-                stopSelf();
-                return START_NOT_STICKY;
-            }
-        }
-        try {
-            engine.sync(relay, true, streaming);
-        } catch (LinkageError e) {
-            LimeLog.warning("Wake relay: the engine is unavailable: " + e);
+        if (ACTION_TURN_OFF.equals(action)) {
+            PreferenceManager.getDefaultSharedPreferences(this).edit()
+                    .putBoolean(SettingsCatalogGen.WAKE_RELAY_PREF_STRING, false).apply();
             shutdown();
             stopSelf();
             return START_NOT_STICKY;
         }
-        updateWifiLock();
+        if (ACTION_STOP.equals(action) || !WakeRelayHost.enabled(this)) {
+            shutdown();
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+        running = true;
+        final String filesDir = getFilesDir().getAbsolutePath();
+        final String name = deviceName();
+        final boolean streamingNow = streaming;
+        worker.execute(() -> {
+            if (closed || !running) return;
+            long handle = relay;
+            if (handle == 0) {
+                try {
+                    handle = engine.open(filesDir, name);
+                } catch (LinkageError e) {
+                    handle = 0;
+                }
+                relay = handle;
+            }
+            if (handle == 0) {
+                main.post(this::relayFailed);
+                return;
+            }
+            try {
+                engine.sync(handle, true, streamingNow);
+            } catch (LinkageError e) {
+                main.post(this::relayFailed);
+                return;
+            }
+            main.post(this::updateWifiLock);
+        });
         return START_STICKY;
+    }
+
+    private void relayFailed() {
+        if (closed || !running) return;
+        LimeLog.warning("Wake relay: the engine is unavailable");
+        shutdown();
+        stopSelf();
     }
 
     @Override
     public void onDestroy() {
-        shutdown();
+        if (!closed) {
+            closed = true;
+            alive = false;
+            if (networkCallback != null && connMgr != null) {
+                try {
+                    connMgr.unregisterNetworkCallback(networkCallback);
+                } catch (RuntimeException ignored) {
+                }
+                networkCallback = null;
+            }
+            shutdown();
+            if (worker != null) worker.shutdown();
+        }
         super.onDestroy();
     }
 
@@ -249,8 +282,8 @@ public final class WakeRelayService extends Service {
 
     /** One Wi-Fi lock only while Wi-Fi is the active transport and the relay actually serves. */
     private void updateWifiLock() {
-        if (destroyed) return;
-        boolean hold = wifiActive() && relay != 0 && streams.isEmpty();
+        if (closed) return;
+        boolean hold = running && wifiActive() && relay != 0 && streams.isEmpty();
         if (hold) {
             if (wifiLock == null) {
                 WifiManager wifi = (WifiManager) getApplicationContext().getSystemService(Context.WIFI_SERVICE);
@@ -271,28 +304,12 @@ public final class WakeRelayService extends Service {
                     wifiLock = null;
                 }
             }
-        } else if (wifiLock != null && wifiLock.isHeld()) {
-            wifiLock.release();
+        } else {
+            releaseWifiLock();
         }
     }
 
-    private void shutdown() {
-        if (destroyed) return;
-        destroyed = true;
-        if (foregroundStarted) {
-            foregroundStarted = false;
-            try {
-                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
-            } catch (RuntimeException ignored) {
-            }
-        }
-        if (networkCallback != null && connMgr != null) {
-            try {
-                connMgr.unregisterNetworkCallback(networkCallback);
-            } catch (RuntimeException ignored) {
-            }
-            networkCallback = null;
-        }
+    private void releaseWifiLock() {
         if (wifiLock != null) {
             if (wifiLock.isHeld()) {
                 try {
@@ -302,13 +319,31 @@ public final class WakeRelayService extends Service {
             }
             wifiLock = null;
         }
-        long handle = relay;
-        relay = 0;
-        if (handle != 0) {
+    }
+
+    /** Stops serving for now; the service object may still receive another start before onDestroy. */
+    private void shutdown() {
+        running = false;
+        main.removeCallbacksAndMessages(null);
+        if (foregroundStarted) {
+            foregroundStarted = false;
             try {
-                engine.stop(handle);
-            } catch (LinkageError ignored) {
+                ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
+            } catch (RuntimeException ignored) {
             }
+        }
+        releaseWifiLock();
+        if (worker != null && !worker.isShutdown()) {
+            worker.execute(() -> {
+                long handle = relay;
+                relay = 0;
+                if (handle != 0) {
+                    try {
+                        engine.stop(handle);
+                    } catch (LinkageError ignored) {
+                    }
+                }
+            });
         }
     }
 }

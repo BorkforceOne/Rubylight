@@ -4,10 +4,13 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Application;
+import android.app.Service;
 import android.content.Intent;
+import android.os.Looper;
 import android.preference.PreferenceManager;
 
 import com.limelight.preferences.SettingsCatalogGen;
@@ -23,6 +26,7 @@ import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /** Android TV wake relay: the switch's availability, restart after boot, and pause while streaming. */
@@ -33,25 +37,49 @@ public class WakeRelayHostTest {
     private WakeRelayService.Engine originalEngine;
 
     private static final class FakeEngine implements WakeRelayService.Engine {
-        final List<Boolean> streaming = new ArrayList<>();
-        int opened;
-        int stopped;
+        final List<String> events = Collections.synchronizedList(new ArrayList<>());
+        final List<Boolean> streaming = Collections.synchronizedList(new ArrayList<>());
+        volatile boolean onMainThread;
+        volatile int opened;
+        volatile int stopped;
+
+        private void offMain() {
+            if (Looper.myLooper() == Looper.getMainLooper()) onMainThread = true;
+        }
 
         @Override
         public long open(String filesDir, String deviceName) {
+            offMain();
+            events.add("open");
             opened++;
             return 42;
         }
 
         @Override
-        public void sync(long handle, boolean enabled, boolean streaming) {
+        public void sync(long handle, boolean enabled, boolean streamingNow) {
+            offMain();
             assertTrue(enabled);
-            this.streaming.add(streaming);
+            events.add("sync");
+            streaming.add(streamingNow);
         }
 
         @Override
         public void stop(long handle) {
+            offMain();
+            events.add("stop");
             stopped++;
+        }
+
+        List<Boolean> streamingNow() {
+            synchronized (streaming) {
+                return new ArrayList<>(streaming);
+            }
+        }
+
+        List<String> eventLog() {
+            synchronized (events) {
+                return new ArrayList<>(events);
+            }
         }
     }
 
@@ -59,12 +87,36 @@ public class WakeRelayHostTest {
     public void setUp() {
         PreferenceManager.getDefaultSharedPreferences(app).edit().clear().commit();
         originalEngine = WakeRelayService.engine;
+        WakeRelayHost.processNameForTest = null;
+        WakeRelayHost.serviceWanted = false;
+        WakeRelayService.alive = false;
     }
 
     @After
     public void tearDown() {
         WakeRelayService.engine = originalEngine;
+        WakeRelayHost.processNameForTest = null;
+        WakeRelayHost.serviceWanted = false;
+        WakeRelayService.alive = false;
         PreferenceManager.getDefaultSharedPreferences(app).edit().clear().commit();
+    }
+
+    private static void waitUntil(String what, java.util.function.BooleanSupplier done) {
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (System.currentTimeMillis() < deadline) {
+            if (done.getAsBoolean()) return;
+            try {
+                Thread.sleep(10);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                fail(what);
+            }
+        }
+        fail("timed out waiting for " + what);
+    }
+
+    private static Intent action(String action) {
+        return new Intent(RuntimeEnvironment.getApplication(), WakeRelayService.class).setAction(action);
     }
 
     @Test
@@ -87,6 +139,18 @@ public class WakeRelayHostTest {
 
     @Test
     @Config(qualifiers = "television")
+    public void relayListenerRunsOnlyInTheMainProcess() {
+        assertTrue(WakeRelayHost.supportedInThisProcess(app));
+        WakeRelayHost.processNameForTest = app.getPackageName() + ":split1";
+        assertTrue("the TV build still supports the relay", WakeRelayHost.supported(app));
+        assertFalse(WakeRelayHost.isMainProcess(app));
+        assertFalse("a stream process never starts the service", WakeRelayHost.supportedInThisProcess(app));
+        WakeRelayHost.processNameForTest = app.getPackageName();
+        assertTrue(WakeRelayHost.supportedInThisProcess(app));
+    }
+
+    @Test
+    @Config(qualifiers = "television")
     public void bootStartsWithTheSwitchOnAndDoesNothingWhenOff() {
         new WakeRelayBootReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
         Intent off = shadowOf(app).getNextStartedService();
@@ -103,6 +167,37 @@ public class WakeRelayHostTest {
 
     @Test
     @Config(qualifiers = "television")
+    public void stopUsesAStopActionSoAPendingStartStillEntersForeground() {
+        PreferenceManager.getDefaultSharedPreferences(app).edit()
+                .putBoolean(SettingsCatalogGen.WAKE_RELAY_PREF_STRING, true).commit();
+        WakeRelayHost.start(app);
+        Intent start = shadowOf(app).getNextStartedService();
+        assertNotNull(start);
+        assertEquals(WakeRelayService.ACTION_START, start.getAction());
+        WakeRelayHost.stop(app);
+        Intent stop = shadowOf(app).getNextStartedService();
+        assertNotNull("stop goes through onStartCommand, not stopService", stop);
+        assertEquals(WakeRelayService.class.getName(), stop.getComponent().getClassName());
+        assertEquals(WakeRelayService.ACTION_STOP, stop.getAction());
+    }
+
+    @Test
+    @Config(qualifiers = "television")
+    public void stopActionStillEntersForegroundBeforeStopping() {
+        FakeEngine fake = new FakeEngine();
+        WakeRelayService.engine = fake;
+        ServiceController<WakeRelayService> controller = Robolectric.buildService(WakeRelayService.class).create();
+        WakeRelayService service = controller.get();
+        assertEquals(Service.START_NOT_STICKY,
+                service.onStartCommand(action(WakeRelayService.ACTION_STOP), 0, 1));
+        assertNotNull("startForegroundService requires startForeground even when stopping",
+                shadowOf(service).getLastForegroundNotification());
+        assertTrue(fake.eventLog().isEmpty());
+        service.onDestroy();
+    }
+
+    @Test
+    @Config(qualifiers = "television")
     public void servicePausesWhileStreamingResumesAndStopsCleanly() {
         PreferenceManager.getDefaultSharedPreferences(app).edit()
                 .putBoolean(SettingsCatalogGen.WAKE_RELAY_PREF_STRING, true).commit();
@@ -111,22 +206,46 @@ public class WakeRelayHostTest {
         ServiceController<WakeRelayService> controller = Robolectric.buildService(WakeRelayService.class).create();
         WakeRelayService service = controller.get();
 
-        assertEquals(android.app.Service.START_STICKY,
-                service.onStartCommand(new Intent(app, WakeRelayService.class)
-                        .setAction(WakeRelayService.ACTION_START), 0, 1));
-        assertEquals(1, fake.opened);
-        assertEquals(List.of(false), fake.streaming);
+        assertEquals(Service.START_STICKY,
+                service.onStartCommand(action(WakeRelayService.ACTION_START), 0, 1));
+        waitUntil("started", () -> fake.streamingNow().equals(List.of(false)));
+        assertFalse("engine work stays off the main thread", fake.onMainThread);
+        assertEquals(List.of("open", "sync"), fake.eventLog());
 
-        service.onStartCommand(new Intent(app, WakeRelayService.class)
-                .setAction(WakeRelayService.ACTION_STREAM_STARTED).putExtra(WakeRelayService.EXTRA_TOKEN, "a"), 0, 2);
-        assertEquals(List.of(false, true), fake.streaming);
+        service.onStartCommand(action(WakeRelayService.ACTION_STREAM_STARTED)
+                .putExtra(WakeRelayService.EXTRA_TOKEN, "a"), 0, 2);
+        waitUntil("paused", () -> fake.streamingNow().equals(List.of(false, true)));
+        assertEquals(List.of("open", "sync", "sync"), fake.eventLog());
 
-        service.onStartCommand(new Intent(app, WakeRelayService.class)
-                .setAction(WakeRelayService.ACTION_STREAM_ENDED).putExtra(WakeRelayService.EXTRA_TOKEN, "a"), 0, 3);
-        assertEquals(List.of(false, true, false), fake.streaming);
+        service.onStartCommand(action(WakeRelayService.ACTION_STREAM_ENDED)
+                .putExtra(WakeRelayService.EXTRA_TOKEN, "a"), 0, 3);
+        waitUntil("resumed", () -> fake.streamingNow().equals(List.of(false, true, false)));
 
         service.onDestroy();
-        assertEquals(1, fake.stopped);
+        waitUntil("stopped", () -> fake.stopped == 1);
+        assertFalse("stop stays off the main thread", fake.onMainThread);
+        assertEquals("stop", fake.eventLog().get(fake.eventLog().size() - 1));
+    }
+
+    @Test
+    @Config(qualifiers = "television")
+    public void stopForNowCanStartAgainBeforeDestroyAndStopsAgain() {
+        PreferenceManager.getDefaultSharedPreferences(app).edit()
+                .putBoolean(SettingsCatalogGen.WAKE_RELAY_PREF_STRING, true).commit();
+        FakeEngine fake = new FakeEngine();
+        WakeRelayService.engine = fake;
+        ServiceController<WakeRelayService> controller = Robolectric.buildService(WakeRelayService.class).create();
+        WakeRelayService service = controller.get();
+
+        service.onStartCommand(action(WakeRelayService.ACTION_START), 0, 1);
+        waitUntil("opened once", () -> fake.opened == 1 && fake.streamingNow().size() == 1);
+        service.onStartCommand(action(WakeRelayService.ACTION_STOP), 0, 2);
+        waitUntil("stopped once", () -> fake.stopped == 1);
+
+        service.onStartCommand(action(WakeRelayService.ACTION_START), 0, 3);
+        waitUntil("opened again", () -> fake.opened == 2 && fake.streamingNow().size() == 2);
+        service.onDestroy();
+        waitUntil("stopped again on destroy", () -> fake.stopped == 2);
     }
 
     @Test
@@ -138,10 +257,12 @@ public class WakeRelayHostTest {
         WakeRelayService.engine = fake;
         ServiceController<WakeRelayService> controller = Robolectric.buildService(WakeRelayService.class).create();
         WakeRelayService service = controller.get();
-        service.onStartCommand(new Intent(app, WakeRelayService.class).setAction(WakeRelayService.ACTION_START), 0, 1);
-        service.onStartCommand(new Intent(app, WakeRelayService.class).setAction(WakeRelayService.ACTION_TURN_OFF), 0, 2);
+        service.onStartCommand(action(WakeRelayService.ACTION_START), 0, 1);
+        waitUntil("opened", () -> fake.opened == 1);
+        service.onStartCommand(action(WakeRelayService.ACTION_TURN_OFF), 0, 2);
+        waitUntil("stopped", () -> fake.stopped == 1);
         assertFalse(PreferenceManager.getDefaultSharedPreferences(app)
                 .getBoolean(SettingsCatalogGen.WAKE_RELAY_PREF_STRING, true));
-        assertEquals(1, fake.stopped);
+        service.onDestroy();
     }
 }

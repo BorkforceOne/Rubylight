@@ -46,7 +46,7 @@ public class NightjarApplication extends Application {
         AppStart.whenUsable(() -> new Thread(() -> com.limelight.files.PickedDownload.sweep(this),
                 "Download cache cleanup").start());
         AppStart.whenUsable(() -> com.limelight.binding.usb.UsbForwarding.syncPersistentPermission(this));
-        if (WakeRelayHost.supported(this)) {
+        if (WakeRelayHost.supportedInThisProcess(this)) {
             wakeRelaySetting = (prefs, key) -> {
                 if (SettingsCatalogGen.WAKE_RELAY_PREF_STRING.equals(key)) {
                     WakeRelayHost.sync(this);
