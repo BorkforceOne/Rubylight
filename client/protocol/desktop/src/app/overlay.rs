@@ -757,9 +757,12 @@ impl StreamOverlay {
         &mut self,
         main: &mut config::Settings,
         live: &config::Settings,
+        split_active: bool,
         ready: impl FnOnce() -> bool,
     ) -> bool {
+        // The app enters split screen before the first frame assigns the two views.
         if !main.native_decoders_note
+            || split_active
             || main.native_decoding != config::NativeDecoding::Automatic
             || live.native_decoding != config::NativeDecoding::Automatic
             || !ready()
@@ -2604,7 +2607,7 @@ mod native_note_tests {
             let live = pc.app_settings("game", 7).unwrap().apply(&main);
             assert_eq!(live.native_decoding, Automatic);
             let mut overlay = StreamOverlay::default();
-            let toast = overlay.offer_native_note(&mut main, &live, || true);
+            let toast = overlay.offer_native_note(&mut main, &live, false, || true);
             let action = overlay.native_note_action(&live, None);
             // Even a stale click cannot opt this player out.
             overlay.turn_off_native = true;
@@ -2619,6 +2622,26 @@ mod native_note_tests {
     }
 
     #[test]
+    fn a_split_start_without_a_view_yet_keeps_the_native_note_for_full_screen() {
+        let mut main = config::Settings {
+            native_decoding: config::NativeDecoding::Automatic,
+            native_decoders_note: true,
+            ..Default::default()
+        };
+        let live = main.clone();
+        let mut split = StreamOverlay::default();
+        // Native decoding, no warnings or other toast, before the first split_views call.
+        assert!(!split.offer_native_note(&mut main, &live, true, || true));
+        assert!(main.native_decoders_note);
+        assert!(!split.native_note_action(&live, None));
+
+        let mut whole = StreamOverlay::default();
+        assert!(whole.offer_native_note(&mut main, &live, false, || true));
+        assert!(whole.native_note_action(&live, None));
+        assert!(!main.native_decoders_note);
+    }
+
+    #[test]
     fn native_note_action_outlives_the_toast_only_on_the_announced_stream() {
         let mut main = config::Settings {
             native_decoding: config::NativeDecoding::Automatic,
@@ -2627,20 +2650,20 @@ mod native_note_tests {
         };
         let live = main.clone();
         let mut first = StreamOverlay::default();
-        assert!(!first.offer_native_note(&mut main, &live, || false));
+        assert!(!first.offer_native_note(&mut main, &live, false, || false));
         assert!(main.native_decoders_note);
         assert!(!first.native_note_action(&live, None));
-        assert!(first.offer_native_note(&mut main, &live, || true));
+        assert!(first.offer_native_note(&mut main, &live, false, || true));
         assert!(!main.native_decoders_note);
         assert!(first.native_note_action(&live, Some(tr(NATIVE_NOTE))));
         assert!(!first.native_note_action(&live, Some("another message")));
-        assert!(!first.offer_native_note(&mut main, &live, || true));
+        assert!(!first.offer_native_note(&mut main, &live, false, || true));
         assert!(!first.take_turn_off_native());
         assert!(first.native_note_action(&live, None));
 
         let mut next = StreamOverlay::default();
         let next_live = main.clone();
-        assert!(!next.offer_native_note(&mut main, &next_live, || true));
+        assert!(!next.offer_native_note(&mut main, &next_live, false, || true));
         assert!(!next.native_note_action(&next_live, None));
 
         first.turn_off_native = true;

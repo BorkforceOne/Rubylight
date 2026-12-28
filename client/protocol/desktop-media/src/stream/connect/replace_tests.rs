@@ -4,6 +4,7 @@ pub(super) fn launch_plan() -> LaunchPlan {
     let xml = r#"<?xml version="1.0" encoding="utf-8"?><root status_code="200"><hostname>PC</hostname><uniqueid>uid</uniqueid><HttpsPort>47984</HttpsPort><ExternalPort>47989</ExternalPort><PairStatus>1</PairStatus><currentgame>7</currentgame><state>SUNSHINE_SERVER_BUSY</state><RustHostVersion>3.0.0</RustHostVersion></root>"#;
     LaunchPlan {
         host_id: 1,
+        profile_id: None,
         record: Default::default(),
         host_name: "PC".into(),
         info: ServerInfo::parse(xml, 47989).expect("the answer parses"),
@@ -79,10 +80,14 @@ fn turning_off_native_decoding_survives_manual_and_automatic_rejoin() {
     use crate::config::NativeDecoding::{Automatic, Off, On};
 
     let mut plan = launch_plan();
+    plan.profile_id = Some(22);
     plan.settings.native_decoding = Automatic;
     plan.settings.native_decoders_note = true;
     let mut live = plan.settings.clone();
-    plan.turn_off_native(&mut live);
+    let mut main = plan.settings.clone();
+    let file = plan.turn_off_native(&mut live, None, &mut Default::default(), &mut main);
+    assert_eq!(file, None);
+    assert_eq!(main.native_decoding, Off);
     assert_eq!(live.native_decoding, Off);
     let menu = MenuSettings::of(&live);
     for mut next in [
@@ -90,6 +95,7 @@ fn turning_off_native_decoding_survives_manual_and_automatic_rejoin() {
         automatic_rejoin(&plan, AppRole::Stream, true, false, 60_000, false, true).unwrap(),
     ] {
         menu.apply(&mut next.settings);
+        assert_eq!(next.profile_id, plan.profile_id);
         assert_eq!(next.settings.native_decoding, Off);
     }
     // Saving other menu settings must leave another game's override alone.

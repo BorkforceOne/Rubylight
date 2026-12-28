@@ -1965,6 +1965,7 @@ mod device_loss_tests {
         let (pacing, vrr) = stream::present::pacing_for(&settings, false, false);
         let plan = LaunchPlan {
             host_id: 42,
+            profile_id: None,
             record: Default::default(),
             host_name: "PC".into(),
             info: nightjar_core::http::ServerInfo::parse(xml, 47989).expect("valid xml"),

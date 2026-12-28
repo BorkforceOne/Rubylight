@@ -1630,6 +1630,7 @@ impl App {
             &self.store,
             &mut self.overlay,
             streaming,
+            self.split.is_some(),
             || self.gui.ctx.dragged_id().is_some(),
             &self.waker,
         );
@@ -1897,17 +1898,12 @@ impl App {
         if self.overlay.take_turn_off_native()
             && let Some((streaming, _)) = self.streaming.as_mut()
         {
-            let network = self
-                .launcher
-                .network
-                .kind(&self.launcher.profiles.home_wifi);
-            let app = streaming.app();
-            let saved = match config::turn_off_native(
-                (&app.uuid, app.id),
+            let saved = match streaming.plan.turn_off_native(
+                &mut streaming.settings,
                 self.hosts
                     .get_mut(streaming.host_id)
                     .map(|host| &mut host.record),
-                self.launcher.profiles.profile_mut(network),
+                &mut self.launcher.profiles,
                 &mut self.launcher.settings,
             ) {
                 Some(config::DecoderOverrideFile::Hosts) => save_hosts(&self.store, &self.hosts),
@@ -1919,7 +1915,6 @@ impl App {
             self.overlay
                 .disk_io
                 .schedule_settings(Instant::now(), true, false);
-            streaming.plan.turn_off_native(&mut streaming.settings);
             if let Err(error) = saved {
                 eprintln!("nightjar: saving the decoder override failed: {error}");
                 streaming.show_toast(save_failed_text(self.store.dir()));

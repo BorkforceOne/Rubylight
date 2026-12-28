@@ -272,6 +272,7 @@ mod tests {
         let xml = r#"<?xml version="1.0" encoding="utf-8"?><root status_code="200"><hostname>PC</hostname><uniqueid>uid</uniqueid><HttpsPort>47984</HttpsPort><ExternalPort>47989</ExternalPort><PairStatus>1</PairStatus><currentgame>7</currentgame><state>SUNSHINE_SERVER_BUSY</state><RustHostVersion>3.0.0</RustHostVersion></root>"#;
         LaunchPlan {
             host_id: 1,
+            profile_id: None,
             host_name: "PC".into(),
             record: HostRecord::default(),
             info: ServerInfo::parse(xml, 47989).expect("the answer parses"),

@@ -263,6 +263,21 @@ pub(crate) fn menu_pads<'a>(split: Option<&'a SplitScreen>, pads: &'a Gamepads) 
     split.and_then(SplitScreen::driving_pads).unwrap_or(pads)
 }
 
+/// A side can name its own profile in place of the screen and network selection.
+pub(crate) fn launch_profile<'a>(
+    split: Option<&SplitScreen>,
+    host_id: u64,
+    profiles: &'a config::Profiles,
+    network: crate::network::Kind,
+) -> Option<&'a config::Profile> {
+    let own = split
+        .and_then(|split| split.starting.map(|side| split.side(side)))
+        .filter(|side| side.host == host_id)
+        .and_then(|side| side.profile);
+    let id = own.or_else(|| profiles.selected(network))?;
+    profiles.entries.iter().find(|p| p.id == id)
+}
+
 /// The controllers a reconnect tells its PC of: `pads`, or the other side's set where that is the
 /// side that connects.
 pub(crate) fn connecting_pads<'a>(
@@ -879,16 +894,6 @@ impl App {
             eprintln!("nightjar: split screen: a side's start was given up");
             self.split_side_gone(None);
         }
-    }
-
-    /// The settings a split screen side's start begins with, in place of the profile a stream
-    /// would use: the side's own profile over the main settings. None outside a split start.
-    pub(crate) fn split_base_settings(&self, host_id: u64) -> Option<config::Settings> {
-        let split = self.split.as_ref()?;
-        let side = split.starting?;
-        let setup = split.side(side);
-        (setup.host == host_id && setup.profile.is_some())
-            .then(|| self.split_profile_settings(setup.profile))
     }
 
     /// The settings a side's stream would start with, before its split screen size and
@@ -2583,6 +2588,69 @@ mod tests {
             assert_eq!(plan.settings.window_mode, WindowMode::Fullscreen);
             assert_eq!(plan.bitrate_before_manual, Some(40_000), "still set");
         }
+    }
+
+    #[test]
+    fn turn_off_after_a_full_screen_reconnect_keeps_the_split_sides_profile() {
+        use crate::network::Kind;
+        use config::NativeDecoding::{Automatic, Off, On};
+
+        let mut main = config::Settings {
+            native_decoding: Automatic,
+            ..alone()
+        };
+        let profile = |id, name, choice| {
+            let mut own = config::Overrides::default();
+            own.capture(
+                &config::Settings {
+                    native_decoding: choice,
+                    ..main.clone()
+                },
+                &["native_decoding"],
+            );
+            config::Profile::new(id, name, own)
+        };
+        let mut profiles = config::Profiles {
+            active: Some(11),
+            entries: vec![profile(11, "A", On), profile(22, "B", Automatic)],
+            ..Default::default()
+        };
+        let mut split = split(false, true);
+        split.starting = Some(Side::Second);
+        split.setup.sides[1].profile = Some(22);
+        let selected = launch_profile(Some(&split), 2, &profiles, Kind::Other).unwrap();
+        assert_eq!(selected.id, 22);
+        let mut plan = launch_plan(selected.apply(&main));
+        plan.host_id = 2;
+        plan.profile_id = Some(selected.id);
+        assert_eq!(plan.settings.native_decoding, Automatic);
+        plan.take_shape(split.shape(Side::Second, Size::Half).unwrap());
+        plan.take_shape(split.shape(Side::Second, Size::Whole).unwrap());
+        assert_eq!(Shape::of(&plan.settings).size, DISPLAY);
+        assert_eq!(profiles.selected(Kind::Other), Some(11));
+
+        let mut live = plan.settings.clone();
+        let file = plan.turn_off_native(&mut live, None, &mut profiles, &mut main);
+        assert_eq!(file, Some(config::DecoderOverrideFile::Profiles));
+        assert_eq!(profiles.entries[0].apply(&main).native_decoding, On);
+        assert_eq!(profiles.entries[1].apply(&main).native_decoding, Off);
+        assert_eq!(
+            (live.native_decoding, plan.settings.native_decoding),
+            (Off, Off)
+        );
+
+        // A missing side profile must never redirect Turn off to the active one.
+        profiles.entries.truncate(1);
+        assert!(launch_profile(Some(&split), 2, &profiles, Kind::Other).is_none());
+        assert_eq!(
+            launch_profile(None, 2, &profiles, Kind::Other).unwrap().id,
+            11
+        );
+        assert_eq!(
+            plan.turn_off_native(&mut live, None, &mut profiles, &mut main),
+            None
+        );
+        assert_eq!(profiles.entries[0].apply(&main).native_decoding, On);
     }
 
     /// The stream a second PC joined drops while that one connects, and waits: beside it, it comes

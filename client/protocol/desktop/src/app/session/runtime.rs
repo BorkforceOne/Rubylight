@@ -484,6 +484,7 @@ pub(super) fn save_stream_settings(
     store: &Store,
     overlay: &mut StreamOverlay,
     streaming: &mut Streaming,
+    split_active: bool,
     pointer_dragging: impl FnOnce() -> bool,
     waker: &hosts::Waker,
 ) {
@@ -505,7 +506,7 @@ pub(super) fn save_stream_settings(
         settings.control_center_opened = true;
         discrete_changed = true;
     }
-    if overlay.offer_native_note(settings, &streaming.settings, || {
+    if overlay.offer_native_note(settings, &streaming.settings, split_active, || {
         streaming.toast.is_none()
             && streaming.split_view().is_none()
             && streaming.decodes_natively()

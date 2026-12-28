@@ -929,15 +929,19 @@ impl App {
             return;
         }
         let listed = matches!(&host.apps, Apps::Loaded(apps) if apps.contains(&app));
-        // A split screen side starts from its own profile, where it names one.
-        let base = self.split_base_settings(host_id).unwrap_or_else(|| {
-            self.launcher.profiles.settings(
-                &self.launcher.settings,
-                self.launcher
-                    .network
-                    .kind(&self.launcher.profiles.home_wifi),
-            )
-        });
+        let profile = split::launch_profile(
+            self.split.as_ref(),
+            host_id,
+            &self.launcher.profiles,
+            self.launcher
+                .network
+                .kind(&self.launcher.profiles.home_wifi),
+        );
+        let profile_id = profile.map(|p| p.id);
+        let base = profile.map_or_else(
+            || self.launcher.settings.clone(),
+            |p| p.apply(&self.launcher.settings),
+        );
         let mut settings = host.record.settings(&base);
         if let Some(overrides) = host.record.app_settings(&app.uuid, app.id) {
             settings = overrides.apply(&settings);
@@ -1552,6 +1556,7 @@ impl App {
         );
         let plan = LaunchPlan {
             host_id,
+            profile_id,
             record: host.connect_record(),
             host_name: host.display_name().to_owned(),
             info,

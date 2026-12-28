@@ -1380,6 +1380,7 @@ pub(super) fn launch_plan(settings: config::Settings) -> LaunchPlan {
     let (pacing, vrr) = stream::present::pacing_for(&settings, true, false);
     LaunchPlan {
         host_id: 1,
+        profile_id: None,
         record: Default::default(),
         host_name: "PC".into(),
         info: nightjar_core::http::ServerInfo::parse(xml, 47989).expect("valid xml"),

@@ -29,6 +29,8 @@ pub use nightjar_desktop_config::stream_types::Display;
 #[derive(Clone)]
 pub struct LaunchPlan {
     pub host_id: u64,
+    /// The profile used for this launch, including a split side's choice. Keep it across reconnects.
+    pub profile_id: Option<u64>,
     pub record: HostRecord,
     /// What this device calls the PC: the name chosen here, else the PC's own.
     pub host_name: String,
@@ -163,9 +165,19 @@ pub enum AudioOnly {
 impl LaunchPlan {
     /// Turn off native decoding for the next start. Both kinds of reconnect clone this plan.
     /// Keep the choice out of MenuSettings so it cannot override another game's decoder.
-    pub fn turn_off_native(&mut self, live: &mut Settings) {
+    pub fn turn_off_native(
+        &mut self,
+        live: &mut Settings,
+        pc: Option<&mut HostRecord>,
+        profiles: &mut crate::config::Profiles,
+        main: &mut Settings,
+    ) -> Option<crate::config::DecoderOverrideFile> {
+        let profile = self
+            .profile_id
+            .and_then(|id| profiles.entries.iter_mut().find(|p| p.id == id));
         live.native_decoding = crate::config::NativeDecoding::Off;
         self.settings.native_decoding = live.native_decoding;
+        crate::config::turn_off_native((&self.app.uuid, self.app.id), pc, profile, main)
     }
 
     /// Turn an ordinary resume into the one simpler playback attempt for this stream.
