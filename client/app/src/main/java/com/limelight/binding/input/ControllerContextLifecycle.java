@@ -429,8 +429,7 @@ final class ControllerContextLifecycle {
             handler.sendControllerBatteryPacket(pad, pad.padReading);
         } else if (!pad.hasPadBattery && handler.prefConfig.reportDeviceBattery) {
             // Read only the phone when the grip was silent behind a pad with charge.
-            handler.backgroundThreadHandler.removeCallbacks(pad.deviceBatteryUpdateRunnable);
-            handler.backgroundThreadHandler.post(pad.deviceBatteryUpdateRunnable);
+            schedulePhonePoll(pad.deviceBatteryUpdateRunnable, 0);
         }
     }
 
@@ -444,9 +443,16 @@ final class ControllerContextLifecycle {
             }
         } else if (handler.prefConfig.reportDeviceBattery && cache != null &&
                 (cache.rawCapabilities & MoonBridge.LI_CCAP_BATTERY_STATE) == 0) {
-            handler.backgroundThreadHandler.removeCallbacks(pad.batteryStateUpdateRunnable);
-            handler.backgroundThreadHandler.post(pad.batteryStateUpdateRunnable);
+            schedulePhonePoll(pad.batteryStateUpdateRunnable, 0);
         }
+    }
+
+    // Called under batteryOwners. Both phone timers use the same serial worker.
+    // If a poll was already dequeued when a handback posted another, its fresh
+    // reading satisfies both requests. Replace the pending request on rearm too.
+    private void schedulePhonePoll(Runnable poll, long delayMs) {
+        handler.backgroundThreadHandler.removeCallbacks(poll);
+        handler.backgroundThreadHandler.postDelayed(poll, delayMs);
     }
 
     void runUsbBatteryStateUpdate(ControllerHandler.UsbDeviceContext context, Runnable self) {
@@ -466,7 +472,7 @@ final class ControllerContextLifecycle {
                 return;
             }
             if (!context.arrivalPending && battery != null) sendControllerBatteryPacket(context, battery);
-            handler.backgroundThreadHandler.postDelayed(self, ControllerHandler.BATTERY_RECHECK_INTERVAL_MS);
+            schedulePhonePoll(self, ControllerHandler.BATTERY_RECHECK_INTERVAL_MS);
         }
     }
 
@@ -569,10 +575,10 @@ final class ControllerContextLifecycle {
         synchronized (batteryOwners) {
             if (token != context.batteryReadToken || !ownsBatterySlot(context) || !canSample(context, deviceOnly)) return;
             if (battery != null) handler.sendControllerBatteryPacket(context, battery);
-            handler.backgroundThreadHandler.removeCallbacks(context.deviceBatteryUpdateRunnable);
             if (!ownBattery && battery != null) {
-                handler.backgroundThreadHandler.postDelayed(context.deviceBatteryUpdateRunnable,
-                        ControllerHandler.BATTERY_RECHECK_INTERVAL_MS);
+                schedulePhonePoll(context.deviceBatteryUpdateRunnable, ControllerHandler.BATTERY_RECHECK_INTERVAL_MS);
+            } else {
+                handler.backgroundThreadHandler.removeCallbacks(context.deviceBatteryUpdateRunnable);
             }
         }
     }
@@ -1091,6 +1097,7 @@ final class ControllerContextLifecycle {
         synchronized (batteryOwners) {
             if (!context.reportedOwnBattery) {
                 context.reportedOwnBattery = true;
+                handler.backgroundThreadHandler.removeCallbacks(context.batteryStateUpdateRunnable);
                 if (context.batteryOrder != 0) selectBatteryOwner(context.controllerNumber, context);
             }
             context.batteryState = state;
@@ -1228,6 +1235,9 @@ final class ControllerContextLifecycle {
                 }
                 arrivalDeferLogged.remove(context);
                 PendingUsbBattery pendingBattery = pendingUsbBatteries.remove(context.id);
+                boolean usePhone = pendingBattery == null && !context.reportedOwnBattery
+                        && handler.prefConfig.reportDeviceBattery
+                        && (cache.rawCapabilities & MoonBridge.LI_CCAP_BATTERY_STATE) == 0 && hasDeviceBattery();
                 // Publish the retained packet before admitting live reports. A competing
                 // Android completion sees either the whole arrival or none of it.
                 synchronized (batteryOwners) {
@@ -1236,6 +1246,7 @@ final class ControllerContextLifecycle {
                         publishUsbBattery(context, pendingBattery.state, pendingBattery.percentage);
                     }
                     publishUsbArrivalState(context, false, 0L);
+                    if (usePhone && !context.reportedOwnBattery) schedulePhonePoll(context.batteryStateUpdateRunnable, 0);
                 }
                 completed = true;
                 registerDeferredMotion = context.deviceSensors != null;
@@ -1243,13 +1254,6 @@ final class ControllerContextLifecycle {
                         ", type=" + type + ", capabilities=0x" + Integer.toHexString(capabilities & 0xffff));
                 context.device.setPlayerNumber(context.controllerNumber);
                 context.device.bindAudio(handler.conn, context.controllerNumber);
-                if (pendingBattery == null && !context.reportedOwnBattery
-                        && handler.prefConfig.reportDeviceBattery
-                        && (context.device.getCapabilities() & MoonBridge.LI_CCAP_BATTERY_STATE) == 0
-                        && hasDeviceBattery()) {
-                    handler.backgroundThreadHandler.removeCallbacks(context.batteryStateUpdateRunnable);
-                    handler.backgroundThreadHandler.post(context.batteryStateUpdateRunnable);
-                }
             } finally {
                 if (!completed && context.arrivalPending && context.arrivalRetryAt == Long.MAX_VALUE) {
                     publishUsbArrivalState(context, true, android.os.SystemClock.uptimeMillis() + 1000);

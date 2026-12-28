@@ -29,6 +29,7 @@ import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.RealObject;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowSystemClock;
 import org.robolectric.util.ReflectionHelpers;
 import java.util.ArrayList;
 import java.util.List;
@@ -466,12 +467,17 @@ public class ControllerSlowSystemCallTest {
     }
 
     private ControllerHandler.UsbDeviceContext arriveUsb(short caps) {
+        ControllerHandler.UsbDeviceContext usb = prepareUsb(caps);
+        usb.sendControllerArrival();
+        return usb;
+    }
+
+    private ControllerHandler.UsbDeviceContext prepareUsb(short caps) {
         ControllerHandler.UsbDeviceContext usb = handler.new UsbDeviceContext();
         usb.id = 42;
         usb.device = new ControllerPreparationTestSupport.Pad(usb.id, caps);
         usb.assignedControllerNumber = true;
         handler.usbDeviceContexts.put(usb.id, usb);
-        usb.sendControllerArrival();
         return usb;
     }
 
@@ -956,6 +962,109 @@ public class ControllerSlowSystemCallTest {
         assertEquals(migrate ? java.util.Arrays.asList(50, 25, 75) : java.util.Collections.singletonList(75),
                 chargeLevels());
         assertFalse(dispatch.hasCallbacks(survivor.batteryStateUpdateRunnable));
+    }
+
+    private static final class PhonePollCounter extends Handler {
+        final Runnable poll;
+        volatile int calls;
+        volatile boolean pause;
+
+        PhonePollCounter(Handler worker, Runnable poll) {
+            super(worker.getLooper());
+            this.poll = poll;
+        }
+
+        @Override public void dispatchMessage(Message message) {
+            if (message.getCallback() == poll) {
+                calls++;
+                if (pause) SlowDevice.block();
+            }
+            super.dispatchMessage(message);
+        }
+    }
+
+    private PhonePollCounter countPhonePolls(Runnable poll) {
+        PhonePollCounter counter = new PhonePollCounter(handler.backgroundThreadHandler, poll);
+        ReflectionHelpers.setField(handler, "backgroundThreadHandler", counter);
+        return counter;
+    }
+
+    private int tickPhonePoll(PhonePollCounter counter) throws InterruptedException {
+        int before = counter.calls;
+        ShadowSystemClock.advanceBy(ControllerHandler.BATTERY_RECHECK_INTERVAL_MS, TimeUnit.MILLISECONDS);
+        drainWorker();
+        return counter.calls - before;
+    }
+
+    @Test public void usbHandbackWhileDequeuedKeepsOnePhonePoll() throws InterruptedException {
+        checkPhonePolls(true, true);
+    }
+
+    @Test public void usbReannouncementWhileDequeuedKeepsOnePhonePoll() throws InterruptedException {
+        checkPhonePolls(true, false);
+    }
+
+    @Test public void androidReannouncementWhileDequeuedKeepsOnePhonePoll() throws InterruptedException {
+        checkPhonePolls(false, false);
+    }
+
+    private void checkPhonePolls(boolean usb, boolean handback) throws InterruptedException {
+        handler.prefConfig.multiController = false;
+        handler.connectionStarted = handler.prefConfig.reportDeviceBattery = true;
+        phoneBattery(73);
+        if (handback) {
+            SlowDevice.present = true;
+            arrive(pad(41));
+            drainWorker();
+        }
+        ControllerHandler.UsbDeviceContext wired = usb ? prepareUsb((short) 0) : null;
+        ControllerHandler.InputDeviceContext grip = usb ? null : pad(40);
+        PhonePollCounter counter = countPhonePolls(usb ? wired.batteryStateUpdateRunnable : grip.deviceBatteryUpdateRunnable);
+        // Pause the initial USB fallback on handback, or a recurring timer on reannouncement.
+        counter.pause = handback;
+        try {
+            if (usb) wired.sendControllerArrival();
+            else arrive(grip);
+            if (!handback) {
+                drainWorker();
+                counter.pause = true;
+                ShadowSystemClock.advanceBy(ControllerHandler.BATTERY_RECHECK_INTERVAL_MS, TimeUnit.MILLISECONDS);
+            }
+            assertTrue(SlowDevice.entered.await(5, TimeUnit.SECONDS));
+            assertFalse(counter.hasCallbacks(counter.poll));
+            if (handback) handler.onInputDeviceRemoved(41);
+            else if (usb) wired.sendControllerArrival();
+            else arrive(grip);
+        } finally {
+            counter.pause = false;
+            SlowDevice.released.countDown();
+        }
+        drainWorker();
+        assertEquals(java.util.Arrays.asList(handback ? 50 : 73, 73), chargeLevels());
+        int callsBeforeTicks = counter.calls;
+        // Unchanged packets are deduplicated. Count actual deliveries across three intervals.
+        List<Integer> ticks = new ArrayList<>();
+        for (int i = 0; i < 3; i++) ticks.add(tickPhonePoll(counter));
+        assertEquals(java.util.Arrays.asList(1, 1, 1), ticks);
+        // Only USB reannouncement had a phone poll before the paused one.
+        assertEquals(usb && !handback ? 2 : 1, callsBeforeTicks);
+        assertEquals(2, connection.batteryEvents.size());
+        if (usb) handler.deviceRemoved(wired.device);
+        else handler.onInputDeviceRemoved(grip.id);
+        assertEquals(0, tickPhonePoll(counter));
+    }
+
+    @Test public void firstUsbChargeCancelsThePhoneTimer() throws InterruptedException {
+        handler.connectionStarted = handler.prefConfig.reportDeviceBattery = true;
+        phoneBattery(73);
+        ControllerHandler.UsbDeviceContext usb = prepareUsb((short) 0);
+        PhonePollCounter counter = countPhonePolls(usb.batteryStateUpdateRunnable);
+        usb.sendControllerArrival();
+        drainWorker();
+        assertEquals(1, tickPhonePoll(counter));
+        handler.reportControllerBattery(usb.id, MoonBridge.LI_BATTERY_STATE_DISCHARGING, (byte) 32);
+        assertEquals(java.util.Arrays.asList(73, 32), chargeLevels());
+        assertEquals(0, tickPhonePoll(counter));
     }
 
     @Test public void phoneChargeResumesWithAnAndroidGripInEitherOrder() throws InterruptedException {
