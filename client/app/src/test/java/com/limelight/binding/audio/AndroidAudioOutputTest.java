@@ -644,6 +644,48 @@ public class AndroidAudioOutputTest {
     }
 
     @Test @Config(sdk = 30)
+    public void switchingBackDuringTheFirstProbeCannotReuseTheOriginalNegative() {
+        MultichannelProbeRenderer renderer = automaticHdmi(0);
+        assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+        renderer.noteVideoMode(11);
+        renderer.duringProbe = () -> renderer.noteVideoMode(10);
+        renderer.playSecond();
+        renderer.duringProbe = null;
+        renderer.eligibility = 1;
+        renderer.playSecond();
+        renderer.playSecond();
+        assertEquals(0, renderer.recreations);
+        renderer.cleanup();
+    }
+
+    @Test @Config(sdk = 30)
+    public void onlyTheImmediatelyPrecedingModeCanSupplyANegativeProbe() {
+        // Mode 10 was negative. Mode 11's first answer may be unknown, negative or positive.
+        // Keep 11, go back to 10 or continue to 12, during that probe or after it completes.
+        for (int answer = -1; answer <= 1; answer++) {
+            for (int lastMode = 10; lastMode <= 12; lastMode++) {
+                for (boolean during : new boolean[]{false, true}) {
+                    MultichannelProbeRenderer renderer = automaticHdmi(0);
+                    assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+                    renderer.noteVideoMode(11);
+                    renderer.eligibility = answer;
+                    int target = lastMode;
+                    if (during) renderer.duringProbe = () -> renderer.noteVideoMode(target);
+                    renderer.playSecond();
+                    renderer.duringProbe = null;
+                    if (!during) renderer.noteVideoMode(target);
+                    renderer.eligibility = 1;
+                    for (int i = 0; i < 5; i++) renderer.playSecond();
+                    boolean recover = lastMode == 11 || (!during && answer == 0);
+                    assertEquals("answer=" + answer + " lastMode=" + lastMode + " during=" + during,
+                            recover ? 1 : 0, renderer.recreations);
+                    renderer.cleanup();
+                }
+            }
+        }
+    }
+
+    @Test @Config(sdk = 30)
     public void completedHdmiHandoffAtModeSwitchDoesNotUseThePreviousDevicesProbe() {
         checkCompletedHdmiHandoff(false);
     }
