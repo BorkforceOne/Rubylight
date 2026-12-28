@@ -32,6 +32,19 @@ pub(super) fn launcher_button(launcher: &mut Launcher, button: u8) -> Option<boo
     }
 }
 
+/// The USB keyboard's printable fallback until SDL supplies its own text.
+fn printable(key: &sdl::Key) -> Option<char> {
+    if !(0x20..0x7f).contains(&key.keycode) {
+        return None;
+    }
+    let c = char::from(key.keycode as u8);
+    Some(if key.modifiers & sdl::KMOD_SHIFT != 0 {
+        c.to_ascii_uppercase()
+    } else {
+        c
+    })
+}
+
 /// Only an input that actually takes control changes which focus cues are shown.
 enum LauncherInput {
     Motion,
@@ -54,7 +67,10 @@ impl LauncherInput {
             nav = None;
         }
         // An ignored repeat must not claim focus or change the device hints.
-        if key.repeat && matches!(nav, Some(Nav::Back | Nav::Ok)) {
+        if key.repeat
+            && (matches!(nav, Some(Nav::Back | Nav::Ok))
+                || (nav.is_none() && printable(key).is_none()))
+        {
             return None;
         }
         // The TV's own keyboard may send letters as keys too.
@@ -643,13 +659,7 @@ impl<'a> App<'a> {
                 }
             }
             None => {
-                // A USB keyboard's letters and signs, for the address and name fields.
-                let k = key.keycode;
-                if down && (0x20..0x7F).contains(&k) {
-                    let mut c = (k as u8) as char;
-                    if key.modifiers & sdl::KMOD_SHIFT != 0 {
-                        c = c.to_ascii_uppercase();
-                    }
+                if down && let Some(c) = printable(&key) {
                     self.key_text(c.to_string());
                 }
             }
@@ -973,6 +983,11 @@ mod focus_tests {
             (40, 13, false),
             (40, 13, true),
             (44, 32, false),
+            (43, 9, false), // Tab
+            (43, 9, true),
+            (225, 0x4000_0000 | 225, false), // Shift
+            (69, 0x4000_0000 | 69, false),   // F12
+            (0, 0, true),
         ] {
             let key = sdl::Key {
                 scancode,
@@ -995,6 +1010,23 @@ mod focus_tests {
             LauncherInput::Pad(pad).apply(&mut launcher);
             dispatch(&mut launcher);
             assert_eq!(launcher.input_source, pad);
+        }
+    }
+
+    #[test]
+    fn printable_repeats_reach_the_text_field() {
+        let mut device = InputSource::Keyboard;
+        for (scancode, keycode, expected) in [(4, 97, 'A'), (44, 32, ' '), (45, 45, '-')] {
+            let key = sdl::Key {
+                scancode,
+                keycode,
+                modifiers: sdl::KMOD_SHIFT,
+                repeat: true,
+            };
+            let (event, nav) = LauncherInput::key(&key, true, true, &mut device).unwrap();
+            assert_eq!(nav, None);
+            assert_eq!(printable(&key), Some(expected));
+            assert_eq!(event.apply(&mut launcher()), Some(InputSource::Keyboard));
         }
     }
 
