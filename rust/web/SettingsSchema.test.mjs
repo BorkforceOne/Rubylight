@@ -346,6 +346,22 @@ test('encoder focus shows in the Encoder group for AMF and for NVENC', () => {
   assert.equal(focus.visibleWhen({ encoder: 'auto', [NATIVE_ENCODERS]: ['qsv'] }), false, 'Intel-only Automatic hides AMF/NVENC focus');
 });
 
+test('the Intel conversion shows only where Quick Sync encodes on Windows, and is off', async () => {
+  const { NATIVE_ENCODERS } = types;
+  const beside = settings.get('quicksync_d3d12_conversion');
+  assert.equal(beside.group, 'Encoder');
+  assert.equal(beside.default, false);
+  assert.equal(beside.advanced, true);
+  assert.equal(beside.visibleWhen({ encoder: 'qsv', [NATIVE_ENCODERS]: ['amf', 'qsv'] }), true);
+  assert.equal(beside.visibleWhen({ encoder: 'auto', [NATIVE_ENCODERS]: ['qsv'] }), true);
+  assert.equal(beside.visibleWhen({ encoder: 'auto', [NATIVE_ENCODERS]: ['amf', 'nvenc'] }), false);
+  for (const encoder of ['amf', 'nvenc']) {
+    assert.equal(beside.visibleWhen({ encoder, [NATIVE_ENCODERS]: ['amf', 'nvenc', 'qsv'] }), false, encoder);
+  }
+  const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
+  assert.ok(!linuxSettings(parts).some(setting => setting.key === beside.key));
+});
+
 test('Automatic uses AMF on AMD, NVENC on NVIDIA and QSV on Intel GPUs, on the chosen graphics card', () => {
   const gpu = (name, vendor, pnp_id = null) => ({ name, vendor, dedicated_memory: 0, luid: [1, 0], pnp_id });
   const radeon = gpu('AMD Radeon RX 7900 XT', 0x1002, 'PCI\\VEN_1002&DEV_744C\\1');
@@ -1229,7 +1245,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 297);
+  assert.equal(parts.length, 298);
 });
 
 test('D3D12 for virtual displays has four choices, keeps what was saved and never calls direct conversion a custom value', () => {

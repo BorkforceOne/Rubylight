@@ -8,7 +8,7 @@ export const linuxWindowHint = 'Blank while waiting for the window or when minim
 const windowsOnly = new Set([
   'install_steam_audio_drivers', 'virtual_display_d3d12', 'hdr_dynamic_metadata',
   'virtual_display_hdr_calibration', 'vulkan_hdr_layer', 'nvidia_virtual_display_vsync', 'capture_window_frame',
-  'rtss_install_path', 'rtss_frame_limit_type', 'capture_gpu_priority',
+  'rtss_install_path', 'rtss_frame_limit_type', 'capture_gpu_priority', 'quicksync_d3d12_conversion',
   'keyboard_mode', 'mouse_mode', 'ds4_back_as_touchpad_click', 'sdl_gamepad_compatibility',
   'background_mode', 'nucleus_path', 'nucleus_coop_players', 'lossless_scaling_path',
   'library_limit_battlenet', 'library_limit_ea', 'library_limit_microsoft', 'library_limit_playnite', 'library_limit_ubisoft',

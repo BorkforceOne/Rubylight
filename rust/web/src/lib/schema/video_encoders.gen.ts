@@ -1,6 +1,6 @@
 // Generated from rust/core/config/settings.toml by tools/generated_docs.py; do not edit by hand.
 import { type Setting } from '../settings-types';
-import { amf, amfUsageCaution, coderWords, nvenc, on, read, switchWords, tristate } from './rules.gen';
+import { amf, amfUsageCaution, coderWords, nvenc, on, qsv, read, switchWords, tristate } from './rules.gen';
 
 export const settings: Setting[] = [
   {
@@ -61,6 +61,19 @@ export const settings: Setting[] = [
     default: 'off',
     inactiveHint: 'Applies when AMD AMF or NVIDIA NVENC encodes, as Automatic does on AMD and NVIDIA graphics cards.',
     visibleWhen: (values) => amf(values) || nvenc(values),
+  },
+  {
+    key: 'quicksync_d3d12_conversion',
+    label: 'Prepare Intel pictures beside the game',
+    description: "Lets an Intel graphics card convert pictures for Quick Sync apart from the game's own graphics work. Leave it off unless the stream stutters while a game fills an Intel card.",
+    details: 'Costs one more copy of each picture. Turn it off again if colors look wrong or the picture stutters more. Applies when the next stream starts. The first pictures are converted in the usual way until this is ready. If the graphics card or its driver cannot do it, or fails later, the same stream goes on in the usual way and shows the reason. Pictures that go through main memory are always converted in the usual way.',
+    category: 'encoders',
+    group: 'Encoder',
+    control: { kind: 'toggle' },
+    default: false,
+    inactiveHint: 'Applies when Intel Quick Sync encodes, as Automatic does on PCs with Intel graphics only.',
+    visibleWhen: qsv,
+    advanced: true,
   },
   {
     key: 'amd_usage',

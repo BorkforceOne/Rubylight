@@ -6,13 +6,15 @@
 //! converted with [`crate::gpu_color::Converter`] to NV12/P010 and copied on the graphics card
 //! into a texture the runtime reads ([`frames`]). A driver that refuses those, when the encoder
 //! opens or with any picture, gets them through a staging texture and main memory instead, in the
-//! same stream. The log says which way runs and why. Pictures are submitted synchronously with
-//! bounded waits. A client that reports lost pictures gets a repair from an older one ([`repairs`]).
+//! same stream. The log says which way runs and why. The conversion can run on the compute queue
+//! instead ([`d3d12`]). Pictures are submitted synchronously with bounded waits. A client that
+//! reports lost pictures gets a repair from an older one ([`repairs`]).
 //! Only hardware encoding is accepted: software or partial acceleration is refused.
 
 mod adapter;
 mod blur;
 mod config;
+mod d3d12;
 mod frames;
 mod repairs;
 mod runtime;
@@ -33,6 +35,7 @@ use crate::encoder::{Encoded, Unit};
 use anyhow::{Context, Result, bail, ensure};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::{
+    WarningSink,
     hdr::Metadata,
     rate_change::Settled,
     rtsp::{MAX_BITRATE_KBPS, Negotiated},
@@ -347,6 +350,9 @@ fn repeat_entry_matches(
 type Open = fn(&Negotiated, u32, &Device, &'static str, Refused) -> Result<Session>;
 
 pub struct Encoder {
+    /// The conversion on the compute queue. Before the session, which can then close without work
+    /// of ours left on the way to its pictures.
+    beside: d3d12::Beside,
     // Declared before the device so Drop closes the oneVPL session while the
     // D3D11 device and input surfaces still exist.
     session: Session,
@@ -379,6 +385,20 @@ impl Encoder {
         tuning: &Config,
     ) -> Result<Self> {
         Self::with_runtime(config, device, tuning, Session::open)
+    }
+
+    /// An encoder for a stream, which can have its pictures converted on the compute queue.
+    /// `warnings` hears why that ended.
+    pub(crate) fn new_gpu_reported(
+        config: &Negotiated,
+        device: Device,
+        tuning: &Config,
+        warnings: &Arc<dyn WarningSink>,
+        allow_compute: bool,
+    ) -> Result<Self> {
+        let mut encoder = Self::new_device_options(config, device, tuning)?;
+        encoder.beside = d3d12::Beside::new(tuning, allow_compute, warnings);
+        Ok(encoder)
     }
 
     fn with_runtime(
@@ -445,6 +465,7 @@ impl Encoder {
             "Intel Quick Sync answers lost pictures"
         );
         Ok(Self {
+            beside: d3d12::Beside::off(),
             session,
             open,
             surfaces: Vec::new(),
@@ -465,6 +486,11 @@ impl Encoder {
             repairs,
             overlay: None,
         })
+    }
+
+    /// Whether pictures are converted on the compute queue, or will be once that is ready.
+    pub fn converts_on_compute(&self) -> bool {
+        self.beside.wanted()
     }
 
     pub fn log_stall(&self) {
@@ -587,6 +613,28 @@ impl Encoder {
             .with_context(|| format!("changing Quick Sync bitrate to {requested} Kbps"))
     }
 
+    /// `image` converted on the compute queue, into the input returned. None is the usual way.
+    fn convert_beside(&mut self, image: &GpuImage) -> Result<Option<usize>> {
+        let on_card = self.session.memory() == Memory::Card;
+        if !self
+            .beside
+            .ready(&self.gpu, &self.config, &self.coded, image, on_card)
+        {
+            return Ok(None);
+        }
+        let index = self.acquire_surface()?;
+        let picture = d3d12::Picture {
+            image,
+            config: &self.config,
+            luminance: self.luminance,
+            overlay: self.overlay.as_ref(),
+        };
+        let converted = self
+            .beside
+            .convert(&picture, self.surfaces[index].texture()?);
+        Ok(converted.then_some(index))
+    }
+
     fn convert_frame(&mut self, image: &GpuImage) -> Result<usize> {
         let source = (image.width, image.height, image.pixel);
         let format = if self.coded.ten_bit() {
@@ -614,6 +662,16 @@ impl Encoder {
         }
         // Clear any stale repeat entry before modifying conversion or staging state.
         self.repeat_cache = None;
+        if let Some(slot_index) = self.convert_beside(image)? {
+            if self.source != Some(source) {
+                self.converter = None;
+                self.source = Some(source);
+            }
+            if self.overlay.is_none() {
+                self.repeat_cache = Some(CachedRepeat::new(image, key, slot_index));
+            }
+            return Ok(slot_index);
+        }
         let first = self.surfaces.is_empty();
         let began = Instant::now();
         if self.converter.is_none() || self.source != Some(source) {
@@ -697,8 +755,25 @@ impl Encoder {
         let rated = self
             .apply_bitrate(bitrate)
             .and_then(|()| self.session.make_room());
-        let asked = rated.is_ok() && self.repairs.on();
+        let rate_taken = rated.is_ok();
+        let asked = rate_taken && self.repairs.on();
         let mut tried = rated.and_then(|()| self.submit(image, force_idr, started));
+        // The usual conversion first, before the driver is blamed for anything.
+        if rate_taken
+            && self.beside.made_last()
+            && let Err(error) = &tried
+            && self.goes_on_after(error)
+        {
+            self.beside
+                .stop(&format!("the encoder failed with a picture: {error:#}"));
+            let refused = self.session.refused().clone();
+            tried = self.open_again(bitrate, refused, error).and_then(|()| {
+                if self.repairs.on() {
+                    self.repairs.begin(self.session.references());
+                }
+                self.submit(image, true, started)
+            });
+        }
         let mut blamed = None;
         // It may be what the encoder was asked to keep that it failed at: once more without, the
         // same picture as a keyframe.

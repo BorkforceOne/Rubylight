@@ -306,9 +306,14 @@ impl Encoder {
                     }
                 }
                 "qsv" => {
-                    let encoder =
-                        crate::qsv::Encoder::new_device_options(config, image.gpu.clone(), tuning)
-                            .map_err(|error| qsv_failed(error, &image.gpu.display.adapter))?;
+                    let encoder = crate::qsv::Encoder::new_gpu_reported(
+                        config,
+                        image.gpu.clone(),
+                        tuning,
+                        warnings,
+                        allow_compute,
+                    )
+                    .map_err(|error| qsv_failed(error, &image.gpu.display.adapter))?;
                     Self::Qsv(Box::new(encoder))
                 }
                 "amf" => {
@@ -417,7 +422,7 @@ impl Encoder {
         match self {
             Self::Amf(e) => e.converts_on_compute(),
             Self::Nvenc(e) => e.converts_on_compute(),
-            Self::Qsv(_) => false,
+            Self::Qsv(e) => e.converts_on_compute(),
             Self::Pyrowave(e) => e.converts_on_compute(),
         }
     }
