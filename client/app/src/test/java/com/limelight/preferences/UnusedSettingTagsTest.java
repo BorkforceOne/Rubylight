@@ -91,7 +91,10 @@ public class UnusedSettingTagsTest {
                     .putBoolean(PreferenceConfiguration.VULKAN_RENDER_PREF_STRING, false).commit();
             assertEquals("Not used with Variable refresh rate", reason(key));
             prefs.edit().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, false).commit();
-            assertEquals("Not used without Low latency", reason(key));
+            assertNull("Balanced PyroWave falls back to the direct layer", reason(key));
+            prefs.edit().putBoolean(PreferenceConfiguration.FRAME_WARP_PREF_STRING, true).commit();
+            assertEquals("Not used with Frame Warp", reason(key));
+            prefs.edit().putBoolean(PreferenceConfiguration.FRAME_WARP_PREF_STRING, false).commit();
             for (String latency : new String[] {"latency", "ultra"}) {
                 prefs.edit().putString("frame_pacing", latency).commit();
                 assertNull(latency, reason(key));

@@ -119,7 +119,10 @@ final class SettingRules {
             case PreferenceConfiguration.DIRECT_TO_SCREEN_PREF_STRING:
                 DirectToScreen direct = PreferenceConfiguration.readDirectToScreen(prefs);
                 if (direct == DirectToScreen.OFF) return null;
-                if (direct == DirectToScreen.ON) {
+                // Fastest cannot use a front buffer with Balanced. PyroWave falls back to the
+                // same direct layer as On, subject to all the same presentation constraints.
+                if (direct == DirectToScreen.ON || (pyroWaveChosen(prefs)
+                        && FramePacingChoice.BALANCED.equals(FramePacingChoice.read(prefs)))) {
                     // PyroWave's renderer alone has the layer, for its own pictures at once or in Balanced
                     // (PyroWavePresentTiming::usesLayer and Renderer::directAllowed).
                     if (!pyroWaveChosen(prefs)) return context.getString(R.string.tag_unused_without, PYROWAVE);
