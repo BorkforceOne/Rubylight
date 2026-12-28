@@ -585,11 +585,15 @@ class ReleasePrepUnitTests(unittest.TestCase):
                          [("Bob Example", "Nightjar"), ("Bob Example", "Rubylight")])
         for assistant in ("Copilot <223556219+Copilot@users.noreply.github.com>", "Codex <codex@openai.com>",
                           "GPT-6.3 Astra <noreply@openai.com>",
+                          "GPT-6.3-Astra <gpt-6.3-astra@users.noreply.github.com>",
+                          "DeepSeek V4.1 Flash <noreply@deepseek.com>",
                           "Cursor <cursoragent@cursor.com>", "Claude <noreply@anthropic.com>",
                           "Connector <199175422+chatgpt-codex-connector[bot]@users.noreply.github.com>"):
             self.assertEqual(found(f"Co-authored-by: {assistant}"), [], assistant)
         # Working there, or being called that, is not enough.
         self.assertEqual(found("Co-authored-by: Ann Example <ann@openai.com>"), [("Ann Example", "Rubylight")])
+        self.assertEqual(found("Co-authored-by: Ann Example <ann@deepseek.com>"), [("Ann Example", "Rubylight")])
+        self.assertEqual(found("Co-authored-by: GPT-6.3-Astra <another@example.org>"), [("GPT-6.3-Astra", "Rubylight")])
         self.assertEqual(found("Co-authored-by: Codex <7+codexfan@users.noreply.github.com>"), [("Codex", "Rubylight")])
 
         # The audit of merged PRs asks for the PR's author, and only for them.
