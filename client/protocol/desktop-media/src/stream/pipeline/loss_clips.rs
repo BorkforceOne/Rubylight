@@ -49,3 +49,23 @@ pub(super) fn patterns() -> impl Iterator<Item = (&'static str, Vec<usize>)> {
         (name, kept)
     })
 }
+
+/// Host AMF's unmodified decode order and the actual rewritten stream after two repairs.
+pub(super) fn host_pairs() -> [(Codec, &'static [u8], &'static [u8]); 2] {
+    [
+        (
+            Codec::H264,
+            include_bytes!("../../../tests/fixtures/evidence/h264-host-full.mp4"),
+            include_bytes!("../../../tests/fixtures/evidence/h264-host-wire.mp4"),
+        ),
+        (
+            Codec::Hevc,
+            include_bytes!("../../../tests/fixtures/evidence/hevc-host-full.mp4"),
+            include_bytes!("../../../tests/fixtures/evidence/hevc-host-wire.mp4"),
+        ),
+    ]
+}
+
+pub(super) fn survivors() -> impl Iterator<Item = usize> {
+    (0..64).filter(|index| !matches!(index, 5..=8 | 17..=20))
+}

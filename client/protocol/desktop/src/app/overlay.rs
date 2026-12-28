@@ -5,6 +5,10 @@
 
 use super::*;
 
+pub(super) const NATIVE_NOTE: &str = crate::strings::en(
+    "Native decoders are now on by default. If the picture looks wrong, turn them off.",
+);
+
 pub(crate) type AudioDeviceEntry = (SDL_AudioDeviceID, String);
 
 /// Cycles the host physical monitor privacy curtain: `Off -> Blank -> Poster -> Off`.
@@ -649,8 +653,7 @@ pub(crate) struct StreamOverlay {
     pub(crate) radial_wheel_pad_style: Option<nightjar_policy::input_glyphs::Style>,
     /// Pointer interaction from `ui::radial_wheel::draw`, consumed right after `present()`.
     pub(crate) pending_radial_action: Option<ui::radial_wheel::Action>,
-    /// The one-click button of a toast was clicked.
-    pub(crate) pending_toast_action: Option<nightjar_desktop_media::stream::ToastAction>,
+    pub(crate) turn_off_native: bool,
     /// Deferred synthetic Start release after a short tap when Hold-Start radial wheel is enabled.
     pub(crate) pending_radial_start_tap: Option<(SDL_JoystickID, Instant)>,
 }
@@ -1601,7 +1604,6 @@ pub(crate) fn draw_overlay(
         .as_ref()
         .map(|(t, _)| t.clone())
         .or_else(|| s.quick_suspend.banner().map(str::to_owned));
-    let toast_action = s.toast_action;
     let input_only = s.facts.role == nightjar_core::http::AppRole::InputOnly;
     let small_stream = s.small_stream_input_only();
     let audio_only = s.audio_only();
@@ -2045,28 +2047,23 @@ pub(crate) fn draw_overlay(
                 None => ui::stream_hud::stats(&ctx, anchor, offset, stats, look),
             };
         }
-        if let Some(text) = &toast {
-            let clicked = match (toast_action, half) {
-                (Some(_), None) => ui::stream_hud::toast_with_action(
-                    &ctx,
-                    text,
-                    tr("Turn off"),
-                ),
-                (_, Some(area)) => {
-                    ui::stream_hud::toast_in(&ctx, area, 0, text);
-                    false
-                }
-                (None, None) => {
-                    ui::stream_hud::toast(&ctx, text);
-                    false
-                }
+        // A playing game owns the pointer. The Control Center has local input and keeps
+        // the first stream's one-click action available even after its toast expires.
+        if half.is_none()
+            && s.menu_visible
+            && s.settings.native_decoders_note
+            && s.settings.native_decoding == config::NativeDecoding::Automatic
+            && s.decodes_natively()
+            && toast.as_deref().is_none_or(|text| text == tr(NATIVE_NOTE))
+        {
+            overlay.turn_off_native |= ui::stream_hud::toast_with_action(
+                &ctx, tr(NATIVE_NOTE), tr("Turn off"),
+            );
+        } else if let Some(text) = &toast {
+            match half {
+                Some(area) => ui::stream_hud::toast_in(&ctx, area, 0, text),
+                None => ui::stream_hud::toast(&ctx, text),
             };
-            if clicked && let Some(action) = toast_action {
-                overlay.pending_toast_action = Some(action);
-                s.toast = None;
-                s.toast_action = None;
-                s.needs_redraw = true;
-            }
         }
         if let Some((area, text)) = &overlay.split_connecting {
             let area = split_half_points(&ctx, *area);

@@ -112,7 +112,18 @@ pub(super) fn check_key(d3d11: *mut c_void, codec: Codec) -> native_check::Key {
     let device = if d3d11.is_null() {
         "adapter0".to_owned()
     } else {
-        crate::gpu_adapters::renderer_driver(d3d11).unwrap_or_else(|| "unknown".into())
+        let driver =
+            crate::gpu_adapters::renderer_driver(d3d11).unwrap_or_else(|| "unknown".into());
+        // SAFETY: the renderer device is borrowed only while retrieving an owned adapter.
+        let luid = unsafe { presenter_adapter(d3d11) }
+            .ok()
+            .and_then(|adapter| {
+                // SAFETY: this owned adapter lives through the query.
+                unsafe { adapter.GetDesc() }
+                    .ok()
+                    .map(|desc| (desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart))
+            });
+        format!("{driver}|{luid:?}")
     };
     native_check::Key::new(LABEL, device, codec)
 }
@@ -874,6 +885,28 @@ mod tests {
             logical_height: 128,
             color_space: 1,
             color_range: 0,
+        }
+    }
+
+    #[test]
+    #[ignore = "requires a Direct3D 12 video device on adapter 0"]
+    fn d3d12_loss_patterns_host_repairs_match_full_decode() {
+        use super::super::loss_clips;
+        for (codec, full, wire) in loss_clips::host_pairs() {
+            let full = crate::mp4::read(full).unwrap();
+            let wire = crate::mp4::read(wire).unwrap();
+            assert_eq!((full.samples.len(), wire.samples.len()), (64, 56));
+            let expected = native_check::tests::software(codec, &full, 64);
+            let codec = match codec {
+                crate::media::Codec::H264 => Codec::H264,
+                crate::media::Codec::Hevc => Codec::Hevc,
+                crate::media::Codec::Av1 => unreachable!(),
+            };
+            let actual = decode_clips(std::ptr::null_mut(), codec)(&wire, 56).unwrap();
+            assert_eq!(actual.len(), 56);
+            for (pixels, index) in actual.iter().zip(loss_clips::survivors()) {
+                assert!(pixels == &expected[index], "{codec:?} host frame {index}");
+            }
         }
     }
 

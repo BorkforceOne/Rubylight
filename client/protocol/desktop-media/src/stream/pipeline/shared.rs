@@ -237,6 +237,7 @@ pub struct Shared {
     /// `notices` locked, so a late termination of an earlier attempt is dropped, not queued.
     attempt: AtomicU32,
     pub decoder_name: Mutex<String>,
+    pub native_fallback: std::sync::atomic::AtomicBool,
     /// The coded size of a packed full chroma stream whose pictures are rebuilt from memory
     /// (`packed_from_memory`), for the stream doctor.
     pub packed_from_memory: Mutex<Option<(i32, i32)>>,
@@ -336,6 +337,7 @@ impl Shared {
             pause_offer: Mutex::new(None),
             attempt: AtomicU32::new(0),
             decoder_name: Mutex::new(String::new()),
+            native_fallback: std::sync::atomic::AtomicBool::new(false),
             packed_from_memory: Mutex::new(None),
             controller_audio: GuardedList::new(),
             counters: Counters::default(),

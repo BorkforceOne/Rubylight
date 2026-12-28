@@ -179,10 +179,12 @@ pub(super) fn check_key(gpu: *mut c_void, codec: Codec) -> native_check::Key {
     } else {
         // SAFETY: the renderer keeps its device alive while checks run.
         let identity = unsafe {
-            crate::linux_video::vulkan_identity(gpu.cast::<sdl3_sys::everything::SDL_GPUDevice>())
+            crate::linux_video::vulkan_check_device(
+                gpu.cast::<sdl3_sys::everything::SDL_GPUDevice>(),
+            )
         };
         match identity {
-            Ok(identity) => format!("{}|{}|{}", identity.device, identity.driver, identity.info),
+            Ok(identity) => identity,
             Err(error) => format!("unknown:{error}"),
         }
     };

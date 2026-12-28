@@ -118,6 +118,13 @@ def file_checksum(path: pathlib.Path) -> tuple[int, int, int, int]:
 
 
 SOURCES = {
+    **{
+        f"{codec}-host-{variant}.mp4": (
+            f"Rubylight AMF {codec} {variant}, RX 7900 XT, 256x144@120, 750 kbps, two forced LTR repairs"
+        )
+        for codec in ("h264", "hevc")
+        for variant in ("full", "wire")
+    },
     "h264-x264.mp4": "libx264 (host software encoder library), 256x144@60, 3 IDRs, 3 refs, no B-frames",
     "h264-slices.mp4": "libx264 (host software encoder library), 256x144@60, 3 IDRs, 4 slices per picture",
     "hevc-x265.mp4": "libx265 (host software encoder library), 256x144@60, 3 IDRs, 3 refs, no B-frames",
@@ -139,7 +146,7 @@ def main():
         if args.amf:
             make_amf("h264", HERE / "h264-amf.mp4")
             make_amf("hevc", HERE / "hevc-amf.mp4")
-    for name in sorted(p.name for p in HERE.glob("*.mp4")):
+    for name in sorted(SOURCES):
         width, height, frames, sum_value = file_checksum(HERE / name)
         outputs[name] = {
             "width": width,

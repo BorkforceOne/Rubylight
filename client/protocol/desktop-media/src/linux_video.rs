@@ -261,6 +261,8 @@ pub fn note(line: &str) {
 
 #[cfg(target_os = "linux")]
 pub use queries::{vaapi_identity, vulkan_identity};
+#[cfg(target_os = "linux")]
+pub(crate) use queries::vulkan_check_device;
 
 #[cfg(target_os = "linux")]
 mod queries {
@@ -391,6 +393,24 @@ mod queries {
                 profiles.push(VaDecodeProfile { profile, rt_format: known(attributes[0]).unwrap_or(0), max });
             }
             Ok(VaapiIdentity { node, vendor, profiles })
+        }
+    }
+
+    /// Local cache identity only. Never include a device UUID in diagnostics.
+    ///
+    /// # Safety
+    /// `gpu` is the renderer's live SDL device.
+    pub(crate) unsafe fn vulkan_check_device(gpu: *mut SDL_GPUDevice) -> Result<String, String> {
+        // SAFETY: the renderer keeps the borrowed handles alive throughout this query.
+        unsafe {
+            let sdl = SdlVulkan::of_device(gpu)?;
+            let get_instance_proc_addr = zero_copy::get_instance_proc_addr()?;
+            let instance = ash::Instance::load(&ash::StaticFn { get_instance_proc_addr }, sdl.instance);
+            let mut ids = vk::PhysicalDeviceIDProperties::default();
+            let mut properties = vk::PhysicalDeviceProperties2::default().push_next(&mut ids);
+            instance.get_physical_device_properties2(sdl.physical_device, &mut properties);
+            let version = properties.properties.driver_version;
+            Ok(format!("{:x?}|{:x?}|{version}", ids.device_uuid, ids.driver_uuid))
         }
     }
 

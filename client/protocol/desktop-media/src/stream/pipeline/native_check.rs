@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -201,33 +201,22 @@ fn read_cache(path: &Path) -> BTreeMap<String, Cached> {
         .unwrap_or_default()
 }
 
-fn write_cache(path: &Path, cache: &BTreeMap<String, Cached>) {
-    let Ok(text) = serde_json::to_vec_pretty(cache) else {
-        return;
-    };
-    if let Some(parent) = path.parent()
-        && let Err(error) = std::fs::create_dir_all(parent)
-    {
-        eprintln!("nightjar: cannot keep decoder check results: {error}");
-        return;
+/// A second Nightjar process may be checking a different codec. Merge under a stable lock
+/// file, since write_private replaces the data file atomically.
+fn write_cache(path: &Path, key: String, entry: Cached) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
     }
-    let temp = path.with_extension(format!("json.{}", std::process::id()));
-    if let Err(error) =
-        crate::config::write_private(&temp, &text).and_then(|()| std::fs::rename(&temp, path))
-    {
-        eprintln!("nightjar: cannot keep decoder check results: {error}");
-        let _ = std::fs::remove_file(&temp);
-    }
-}
-
-static DISK: OnceLock<Mutex<BTreeMap<String, Cached>>> = OnceLock::new();
-
-fn disk() -> MutexGuard<'static, BTreeMap<String, Cached>> {
-    DISK.get_or_init(|| {
-        Mutex::new(cache_path().map_or_else(BTreeMap::new, |path| read_cache(&path)))
-    })
-    .lock()
-    .unwrap_or_else(|error| error.into_inner())
+    let guard = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(path.with_extension("lock"))?;
+    guard.lock()?;
+    let mut cache = read_cache(path);
+    cache.insert(key, entry);
+    crate::config::write_private(path, &serde_json::to_vec_pretty(&cache)?)
 }
 
 /// The remembered answer of `key` for this GPU and driver version, when the check has run before
@@ -236,7 +225,9 @@ fn remembered(key: &Key) -> Option<Result<(), String>> {
     if cfg!(test) || !key.persistable() {
         return None;
     }
-    disk().get(&key.cache_key()).map(Cached::answer)
+    read_cache(&cache_path()?)
+        .get(&key.cache_key())
+        .map(Cached::answer)
 }
 
 /// Remembers the check's answer for `key`'s GPU and driver version.
@@ -254,10 +245,10 @@ fn remember(key: &Key, answer: &Result<(), String>) {
             reason: reason.clone(),
         },
     };
-    let mut cache = disk();
-    cache.insert(key.cache_key(), entry);
-    if let Some(path) = cache_path() {
-        write_cache(&path, &cache);
+    if let Some(path) = cache_path()
+        && let Err(error) = write_cache(&path, key.cache_key(), entry)
+    {
+        eprintln!("nightjar: cannot keep decoder check results: {error}");
     }
 }
 
@@ -316,44 +307,46 @@ pub(super) fn refuse(key: Key, reason: &str) {
     ANSWERED.notify_all();
 }
 
+/// Exactly one caller checks this key. No filesystem operation holds the answers lock.
+fn begin(key: &Key) -> bool {
+    {
+        let mut entries = answers();
+        if entries.iter().any(|(asked, _)| asked == key) {
+            return false;
+        }
+        entries.push((key.clone(), None));
+    }
+    if let Some(answer) = remembered(key) {
+        settle(key.clone(), answer, false);
+        return false;
+    }
+    true
+}
+
+fn run_check(key: Key, mut decode: impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String>) {
+    match catch_unwind(AssertUnwindSafe(|| check(&key, &mut decode))) {
+        Ok(answer) => settle(key, answer, true),
+        Err(_) => settle(
+            key,
+            Err("the check panicked before it could answer".into()),
+            false,
+        ),
+    }
+}
+
 /// Starts the check of `key`'s decoder in the background, unless it has been started before or
 /// its GPU and driver version already answered. `decode` decodes the first `pictures` access units
 /// of a clip and returns each shown picture as tight NV12 at the clip's visible size.
 pub(super) fn start(
     key: Key,
-    mut decode: impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String> + Send + 'static,
+    decode: impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String> + Send + 'static,
 ) {
-    {
-        let mut answers = answers();
-        if answers.iter().any(|(asked, _)| *asked == key) {
-            return;
-        }
-        if let Some(answer) = remembered(&key) {
-            if let Err(why) = &answer {
-                eprintln!(
-                    "nightjar: {}: FFmpeg decodes {:?} here (check remembered: {why})",
-                    key.label, key.codec
-                );
-            }
-            answers.push((key, Some(answer)));
-            ANSWERED.notify_all();
-            return;
-        }
-        answers.push((key.clone(), None));
+    if !begin(&key) {
+        return;
     }
     let thread_key = key.clone();
     let thread = std::thread::Builder::new().name("decoder-check".into());
-    if let Err(error) = thread.spawn(move || {
-        let checked = catch_unwind(AssertUnwindSafe(|| check(&thread_key, &mut decode)));
-        let (answer, remember_it) = match checked {
-            Ok(answer) => (answer, true),
-            Err(_) => (
-                Err("the check panicked before it could answer".to_owned()),
-                false,
-            ),
-        };
-        settle(thread_key, answer, remember_it);
-    }) {
+    if let Err(error) = thread.spawn(move || run_check(thread_key, decode)) {
         settle(key, Err(format!("no thread for the check: {error}")), false);
     }
 }
@@ -386,28 +379,12 @@ fn answer(key: Key, patience: Duration) -> Result<(), String> {
 #[cfg(target_os = "linux")]
 pub(super) fn passed_on_stream(
     key: Key,
-    mut decode: impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String>,
+    decode: impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String>,
 ) -> Result<(), String> {
-    {
-        let mut entries = answers();
-        if entries.iter().any(|(asked, _)| *asked == key) {
-            drop(entries);
-            return answer(key, PATIENCE);
-        }
-        let cached = remembered(&key);
-        entries.push((key.clone(), cached.clone()));
-        if let Some(result) = cached {
-            return result;
-        }
+    if begin(&key) {
+        run_check(key.clone(), decode);
     }
-    let outcome = catch_unwind(AssertUnwindSafe(|| check(&key, &mut decode)));
-    let persist = outcome.is_ok();
-    settle(
-        key.clone(),
-        outcome.unwrap_or_else(|_| Err("the check panicked".into())),
-        persist,
-    );
-    answer(key, Duration::ZERO)
+    answer(key, PATIENCE)
 }
 
 /// [`start`] and its answer. Streams after the first get the same one.
@@ -545,17 +522,34 @@ pub(super) mod tests {
             "../../../tests/fixtures/evidence/checksums.json"
         ))
         .unwrap();
-        for (name, codec, bytes) in super::super::loss_clips::clips() {
+        use super::super::loss_clips;
+        let verify = |name: &str, codec, bytes: &[u8], count| {
             let clip = crate::mp4::read(bytes).unwrap();
             let entry = &expected[format!("{name}.mp4")];
             assert_eq!(entry["width"], clip.width);
             assert_eq!(entry["height"], clip.height);
             assert_eq!(entry["frames"], clip.samples.len());
-            assert_eq!(clip.samples.len(), 60);
-            let frames = software(codec, &clip, 60);
-            assert_eq!(frames.len(), 60);
+            assert_eq!(clip.samples.len(), count);
+            let frames = software(codec, &clip, count);
+            assert_eq!(frames.len(), count);
             let got = checksum(clip.width.into(), clip.height.into(), &frames).unwrap();
             assert_eq!(entry["checksum"], format!("0x{got:016x}"), "{name}");
+            frames
+        };
+        for (name, codec, bytes) in loss_clips::clips() {
+            verify(name, codec, bytes, 60);
+        }
+        for (codec, full, wire) in loss_clips::host_pairs() {
+            let name = if codec == media::Codec::H264 {
+                "h264"
+            } else {
+                "hevc"
+            };
+            let full = verify(&format!("{name}-host-full"), codec, full, 64);
+            let wire = verify(&format!("{name}-host-wire"), codec, wire, 56);
+            for (picture, index) in wire.iter().zip(loss_clips::survivors()) {
+                assert!(picture == &full[index], "{name} frame {index}");
+            }
         }
     }
 
@@ -664,16 +658,26 @@ pub(super) mod tests {
             "node=Some(128)|Mesa 26.3.2 GPU",
             Codec::Hevc,
         );
-        let mut cache = BTreeMap::new();
-        cache.insert(
+        write_cache(
+            &path,
             key.cache_key(),
             Cached {
                 ok: true,
                 reason: String::new(),
             },
-        );
-        write_cache(&path, &cache);
+        )
+        .unwrap();
+        write_cache(
+            &path,
+            "other".into(),
+            Cached {
+                ok: false,
+                reason: "refused".into(),
+            },
+        )
+        .unwrap();
         let loaded = read_cache(&path);
+        assert_eq!(loaded["other"].answer(), Err("refused".into()));
         assert_eq!(
             loaded.get(&key.cache_key()).map(Cached::answer),
             Some(Ok(()))

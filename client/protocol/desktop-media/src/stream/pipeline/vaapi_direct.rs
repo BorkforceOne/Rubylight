@@ -76,8 +76,27 @@ fn device_decodes_with(node: Option<u32>, codec: Codec, log: bool) -> bool {
 
 /// The GPU, driver version and render node a check result belongs to.
 pub(super) fn check_key(node: Option<u32>, codec: Codec) -> native_check::Key {
+    // iHD's vendor string identifies the driver but can be identical across generations.
+    // Bind the result to the PCI device on the node the native session will actually open.
+    let minor = node.or_else(|| {
+        let path = crate::native_decode::vaapi_decode::render_node_paths()
+            .into_iter()
+            .next()?;
+        crate::dmabuf::render_node_minor(std::path::Path::new(&path).file_name()?.to_str()?)
+    });
+    let gpu = minor
+        .and_then(|minor| {
+            let path = std::path::PathBuf::from(format!("/sys/class/drm/renderD{minor}/device"));
+            let model = std::fs::read_to_string(path.join("device")).ok()?;
+            Some(format!(
+                "{}|{}",
+                path.canonicalize().ok()?.display(),
+                model.trim()
+            ))
+        })
+        .unwrap_or_else(|| "unknown".into());
     let device = match media::vaapi_device_quiet(node) {
-        Ok(identity) => format!("node={node:?}|{}", identity.vendor),
+        Ok(identity) => format!("{gpu}|{}", identity.vendor),
         Err(error) => format!("node={node:?}|unavailable:{error}"),
     };
     native_check::Key::new(LABEL, device, codec)

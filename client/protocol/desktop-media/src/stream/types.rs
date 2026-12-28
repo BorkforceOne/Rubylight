@@ -24,13 +24,6 @@ use crate::config::{
 use crate::media::Hardware;
 use crate::strings::{notice_shown, tr, trf};
 
-/// What a toast's one-click button does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ToastAction {
-    /// Turn Native decoders off, so FFmpeg decodes the next stream.
-    NativeDecodingOff,
-}
-
 pub use nightjar_desktop_config::stream_types::Display;
 
 #[derive(Clone)]

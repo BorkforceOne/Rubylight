@@ -772,3 +772,124 @@ fn vaapi_built_in_check_clips_match_software_on_real_hardware() {
         }
     }
 }
+
+#[test]
+#[ignore = "requires VA-API H.264 and HEVC"]
+fn vaapi_loss_patterns_resize_while_the_presenter_holds_old_pictures() {
+    for (codec, small, large) in [
+        (
+            media::Codec::H264,
+            H264_AMF,
+            crate::latency_bench::H264_CLIP,
+        ),
+        (
+            media::Codec::Hevc,
+            HEVC_AMF,
+            crate::latency_bench::HEVC_CLIP,
+        ),
+    ] {
+        let mut pair = Pair::new(codec, (256, 144)).expect("VA-API decode required");
+        let mut held = Vec::new();
+        let mut number = 0;
+        for bytes in [small, large, small] {
+            let clip = crate::mp4::read(bytes).unwrap();
+            pair.size = (clip.width.into(), clip.height.into());
+            let mut frames = evidence_frames(codec, &clip);
+            for frame in frames.iter_mut().take(5) {
+                number += 1;
+                frame.number = number;
+                frame.rtp_timestamp = number * 1500;
+                pair.decode_in_software(frame);
+                assert_eq!(pair.native.submit(frame), DecodeStatus::Ok);
+                let lease = pair.check_picture(number);
+                if frame.frame_type == FrameType::Idr {
+                    let generation = lease.generation();
+                    let pixels = read_nv12(&lease, pair.size.0, pair.size.1).unwrap();
+                    held.push((generation, lease, pair.size, pixels));
+                }
+            }
+        }
+        assert_eq!(held.len(), 3);
+        assert!(held.windows(2).all(|pair| pair[0].0 != pair[1].0));
+        for (_, lease, (width, height), expected) in held {
+            assert!(read_nv12(&lease, width, height).unwrap() == expected);
+        }
+        assert_eq!(pair.errors(), 0);
+        assert!(pair.native.vaapi_direct.is_some());
+    }
+}
+
+#[test]
+#[ignore = "requires VA-API H.264 and HEVC"]
+fn vaapi_loss_patterns_exhausted_surfaces_resume_at_the_next_idr() {
+    for (codec, bytes) in [
+        (media::Codec::H264, H264_AMF),
+        (media::Codec::Hevc, HEVC_AMF),
+    ] {
+        let mut pair = Pair::new(codec, (256, 144)).expect("VA-API decode required");
+        let frames = evidence_frames(codec, &crate::mp4::read(bytes).unwrap());
+        for frame in &frames {
+            pair.decode_in_software(frame);
+        }
+        let mut held = Vec::new();
+        let mut dropped = false;
+        let mut resumed = false;
+        for frame in &frames {
+            if dropped && frame.frame_type != FrameType::Idr {
+                continue;
+            }
+            let status = pair.native.submit(frame);
+            if status == DecodeStatus::NeedIdr {
+                assert!(!dropped && !held.is_empty());
+                assert!(lock(&pair.shared.frames).is_empty());
+                held.clear();
+                dropped = true;
+            } else {
+                let lease = pair.check_picture(frame.number);
+                if dropped {
+                    resumed = true;
+                    break;
+                }
+                held.push(lease);
+            }
+        }
+        assert!(resumed && pair.native.vaapi_direct.is_some());
+        assert_eq!(pair.shared.counters.replaced.load(Ordering::Relaxed), 1);
+        assert_eq!(pair.errors(), 0);
+    }
+}
+
+#[test]
+#[ignore = "requires VA-API H.264 and HEVC"]
+fn vaapi_loss_patterns_host_repairs_match_full_decode() {
+    for (codec, full, wire) in host_pairs() {
+        let mut pair = Pair::new(codec, (256, 144)).expect("VA-API decode required");
+        let full = crate::mp4::read(full).unwrap();
+        let wire = crate::mp4::read(wire).unwrap();
+        assert_eq!((full.samples.len(), wire.samples.len()), (64, 56));
+        for frame in evidence_frames(codec, &full) {
+            pair.decode_in_software(&frame);
+        }
+        assert_eq!(pair.software.drain(), 0);
+        pair.receive();
+        let mut generation = None;
+        for (mut frame, index) in evidence_frames(codec, &wire).into_iter().zip(survivors()) {
+            frame.number = index as u32 + 1;
+            frame.rtp_timestamp = frame.number * 1500;
+            frame.after_invalidation = matches!(index, 9 | 21);
+            assert_eq!(
+                pair.native.submit(&frame),
+                DecodeStatus::Ok,
+                "{codec:?} {index}"
+            );
+            let lease = pair.check_picture(frame.number);
+            assert_eq!(
+                *generation.get_or_insert(lease.generation()),
+                lease.generation()
+            );
+        }
+        assert_eq!(pair.pictures.len(), 8);
+        assert!(pair.native.vaapi_direct.is_some());
+        assert_eq!(pair.errors(), 0);
+    }
+}

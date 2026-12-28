@@ -1661,7 +1661,6 @@ impl App {
             // The lost-network notice stays until a network returns.
             if at.elapsed() > strings::notice_shown(text) && !streaming.network_lost {
                 streaming.toast = None;
-                streaming.toast_action = None;
                 streaming.needs_redraw = true;
             }
         }
@@ -1880,21 +1879,15 @@ impl App {
         if let Some(action) = self.overlay.pending_radial_action.take() {
             self.apply_radial_pointer_action(action);
         }
-        if let Some(action) = self.overlay.pending_toast_action.take() {
-            match action {
-                nightjar_desktop_media::stream::ToastAction::NativeDecodingOff => {
-                    self.launcher.settings.native_decoding = config::NativeDecoding::Off;
-                    if let Some((streaming, _)) = self.streaming.as_mut() {
-                        streaming.settings.native_decoding = config::NativeDecoding::Off;
-                        streaming.show_toast(tr(
-                            "Native decoders are off. FFmpeg will decode the next stream.",
-                        ));
-                    }
-                    self.overlay
-                        .disk_io
-                        .schedule_settings(Instant::now(), true, false);
-                }
+        if std::mem::take(&mut self.overlay.turn_off_native) {
+            self.launcher.settings.native_decoding = config::NativeDecoding::Off;
+            if let Some((streaming, _)) = self.streaming.as_mut() {
+                streaming.settings.native_decoding = config::NativeDecoding::Off;
+                streaming.show_toast(tr(
+                    "Native decoders are off. FFmpeg will decode the next stream.",
+                ));
             }
+            self.overlay.disk_io.schedule_settings(Instant::now(), true, false);
         }
         if std::mem::take(&mut self.overlay.screenshot_after_menu) {
             self.screenshot_requested = true;

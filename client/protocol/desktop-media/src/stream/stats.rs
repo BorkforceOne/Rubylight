@@ -468,7 +468,13 @@ impl Streaming {
                 .as_deref(),
             }),
         ));
-        lines.push(("Decoder".into(), lock(&self.shared.decoder_name).clone()));
+        let mut decoder = lock(&self.shared.decoder_name).clone();
+        if self.shared.native_fallback.load(Ordering::Relaxed)
+            && !matches!(decoder.as_str(), "openh264" | "libde265" | "rav1d")
+        {
+            decoder = format!("FFmpeg ({decoder})");
+        }
+        lines.push(("Decoder".into(), decoder));
         if self.settings.upscaling != config::Upscaling::Bilinear {
             lines.push(("Upscaling".into(), self.upscaling_line()));
         }

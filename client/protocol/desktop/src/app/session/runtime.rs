@@ -545,10 +545,7 @@ pub(super) fn save_stream_settings(
         return;
     }
     if native_note {
-        streaming.show_toast_with_action(
-            tr("Native decoders are now on by default. If the picture looks wrong, turn them off."),
-            nightjar_desktop_media::stream::ToastAction::NativeDecodingOff,
-        );
+        streaming.show_toast(tr(super::super::overlay::NATIVE_NOTE));
     }
     let pointer_dragging = pointer_dragging();
     if let Some(opacity) = opacity {
