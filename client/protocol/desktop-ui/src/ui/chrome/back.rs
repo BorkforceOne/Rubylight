@@ -59,10 +59,15 @@ impl Launcher {
         const EDGE: f32 = 24.0;
         const FAR: f32 = 60.0;
         let section = self.section_over_list();
-        let leads_back = section || self.has_back(ctx);
-        if !self.ios || covered || !matches!(self.dialog, Dialog::None) || !leads_back {
+        if !self.ios || !ctx.input(|i| i.focused) {
             self.edge_finger = None;
+            self.swipe_contacts.clear();
             return;
+        }
+        let allowed =
+            !covered && matches!(self.dialog, Dialog::None) && (section || self.has_back(ctx));
+        if !allowed {
+            self.edge_finger = None;
         }
         let edge = ctx.content_rect().left() + EDGE;
         let touches: Vec<_> = ctx.input(|i| {
@@ -75,9 +80,15 @@ impl Launcher {
         for (id, phase, pos) in touches {
             if phase == egui::TouchPhase::Start {
                 // A second finger makes it something else.
-                let alone = self.edge_finger.is_none();
-                self.edge_finger = (alone && pos.x <= edge).then_some((id, pos));
+                let alone = self.swipe_contacts.is_empty();
+                if !self.swipe_contacts.contains(&id) {
+                    self.swipe_contacts.push(id);
+                }
+                self.edge_finger = (allowed && alone && pos.x <= edge).then_some((id, pos));
                 continue;
+            }
+            if matches!(phase, egui::TouchPhase::End | egui::TouchPhase::Cancel) {
+                self.swipe_contacts.retain(|finger| *finger != id);
             }
             let Some((_, from)) = self.edge_finger.filter(|(finger, _)| *finger == id) else {
                 continue;
@@ -97,6 +108,11 @@ impl Launcher {
                 egui::TouchPhase::Cancel => self.edge_finger = None,
                 _ => {}
             }
+        }
+        // A launch scene can consume a lift while the page is hidden.
+        if !self.swipe_contacts.is_empty() && !ctx.input(|i| i.any_touches()) {
+            self.swipe_contacts.clear();
+            self.edge_finger = None;
         }
     }
 

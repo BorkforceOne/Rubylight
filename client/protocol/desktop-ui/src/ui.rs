@@ -264,6 +264,8 @@ pub struct Launcher {
     pressed_key: Option<String>,
     /// The finger that came down at the window's left edge, and where: moved in from there it goes back.
     edge_finger: Option<(egui::TouchId, Pos2)>,
+    /// All active contacts, including ones away from the edge or over a dialog.
+    swipe_contacts: Vec<egui::TouchId>,
     /// The cards a menu's Hide can take off this frame's screen, in the order drawn, with their game.
     cards: Vec<(String, String)>,
     /// Some PC has games to show, so Home has something on it: a native library, or the app list
@@ -553,6 +555,7 @@ impl Launcher {
             restore_key: None,
             pressed_key: None,
             edge_finger: None,
+            swipe_contacts: Vec::new(),
             cards: Vec::new(),
             home_ready: false,
             no_pcs: false,
