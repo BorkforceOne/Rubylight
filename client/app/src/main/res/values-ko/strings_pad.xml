@@ -191,4 +191,8 @@
     <string name="pad_preset_history_landscape">가로</string>
     <string name="pad_preset_history_portrait">세로</string>
     <string name="pad_preset_undo_delete">\"%1$s\" 삭제 실행 취소</string>
+    <string name="pad_group">버튼 그룹</string>
+    <string name="pad_group_press">그룹을 열고 버튼을 한 번 누르면 닫기</string>
+    <string name="pad_group_outside">그룹을 열고 바깥을 누를 때까지 유지하기</string>
+    <string name="pad_group_close">그룹 닫기</string>
 </resources>

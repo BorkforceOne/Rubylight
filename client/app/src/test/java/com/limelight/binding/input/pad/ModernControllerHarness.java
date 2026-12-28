@@ -126,6 +126,23 @@ abstract class ModernControllerHarness {
         }
     }
 
+    void fingers(int action, float... xs) {
+        MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[xs.length];
+        MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[xs.length];
+        for (int i = 0; i < xs.length; i++) {
+            props[i] = new MotionEvent.PointerProperties();
+            props[i].id = i;
+            props[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+            coords[i] = new MotionEvent.PointerCoords();
+            coords[i].x = xs[i];
+            coords[i].y = 360;
+        }
+        MotionEvent event = MotionEvent.obtain(0, 10, action, xs.length, props, coords,
+                0, 0, 1, 1, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
+        assertTrue(frame.dispatchTouchEvent(event));
+        event.recycle();
+    }
+
     static void drag(View view, float fromX, float fromY, float toX, float toY) {
         long now = android.os.SystemClock.uptimeMillis();
         MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, fromX, fromY, 0);

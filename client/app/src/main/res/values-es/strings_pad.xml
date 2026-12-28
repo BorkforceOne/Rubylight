@@ -191,4 +191,8 @@
     <string name="pad_preset_history_landscape">Horizontal</string>
     <string name="pad_preset_history_portrait">Vertical</string>
     <string name="pad_preset_undo_delete">Deshacer eliminación de \"%1$s\"</string>
+    <string name="pad_group">Grupo de botones</string>
+    <string name="pad_group_press">Abrir un grupo y cerrarlo tras una pulsación</string>
+    <string name="pad_group_outside">Abrir un grupo y mantenerlo abierto hasta tocar fuera</string>
+    <string name="pad_group_close">Cerrar grupo</string>
 </resources>

@@ -148,6 +148,7 @@ final class PadLayoutCodec {
             }
         }
         PadLayout.Spec pad = layout.spec(PadLayout.Control.POINTER_PAD);
+        layout.resolveGroups();
         if (!validCustom || PadGyroConfig.owner(layout) == null) PadGyroConfig.select(layout, null, null);
         if (!padBelow && !pad.hidden && !pad.placed()) {
             // Added before its default place moved and never dragged: it stays in the middle, where it was.

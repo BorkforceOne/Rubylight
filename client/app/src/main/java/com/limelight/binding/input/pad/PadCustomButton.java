@@ -27,7 +27,7 @@ public final class PadCustomButton {
 
     public enum Shape { ROUND, PILL, RECT }
 
-    public enum BindingKind { KEY, KEY_CHORD, MOUSE_BUTTON, MOUSE_SCROLL, GAMEPAD_BUTTON, SWITCH_LAYOUT }
+    public enum BindingKind { KEY, KEY_CHORD, MOUSE_BUTTON, MOUSE_SCROLL, GAMEPAD_BUTTON, SWITCH_LAYOUT, GROUP }
 
     /** Crisp geometric vector glyphs selectable per custom button (#294). */
     public enum Icon {
@@ -110,6 +110,9 @@ public final class PadCustomButton {
     public int mouseButton = MouseButtonPacket.BUTTON_LEFT;
     public int scrollDirection = 1;
     public GamepadInput gamepadInput = GamepadInput.LB;
+    /** Empty for an always visible button. Members refer to their opener by its layout-local ID. */
+    public String groupId = "";
+    public boolean closeAfterPress = true;
     public String switchPresetId = "";
     public boolean switchToggleBack = true;
     public float cx = 0.50f;
@@ -246,6 +249,19 @@ public final class PadCustomButton {
         cachedDefaultLabel = null;
     }
 
+    String groupName() {
+        return label.isEmpty() ? id : label + " (" + id + ")";
+    }
+
+    public void setGroup(boolean closeAfterPress) {
+        bindingKind = BindingKind.GROUP;
+        this.closeAfterPress = closeAfterPress;
+        groupId = "";
+        secondary = null;
+        dragAim = toggle = false;
+        cachedDefaultLabel = null;
+    }
+
     public void setSwitchLayout(String presetId, boolean toggleBack) {
         bindingKind = BindingKind.SWITCH_LAYOUT;
         switchPresetId = PadNamedPresets.sanitizeId(presetId);
@@ -324,6 +340,8 @@ public final class PadCustomButton {
                 return scrollDirection >= 0 ? "SCR+" : "SCR-";
             case GAMEPAD_BUTTON:
                 return gamepadInput != null ? gamepadInput.shortLabel : GamepadInput.LB.shortLabel;
+            case GROUP:
+                return "⋯";
             case SWITCH_LAYOUT:
                 return "SWAP";
             case KEY_CHORD: {
@@ -435,6 +453,8 @@ public final class PadCustomButton {
         gamepadInput = other.gamepadInput == null ? GamepadInput.LB : other.gamepadInput;
         switchPresetId = PadNamedPresets.sanitizeId(other.switchPresetId);
         switchToggleBack = other.switchToggleBack;
+        groupId = other.groupId;
+        closeAfterPress = other.closeAfterPress;
         setCenter(other.cx, other.cy);
         setSize(other.widthScale, other.heightScale);
         setOpacity(other.opacity);

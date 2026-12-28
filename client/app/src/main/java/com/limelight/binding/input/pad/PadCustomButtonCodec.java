@@ -66,15 +66,17 @@ public final class PadCustomButtonCodec {
             boolean hasIcon = b.icon != null && b.icon != PadCustomButton.Icon.NONE;
             boolean hasHaptic = b.haptic != null && !b.haptic.isDefault();
             boolean hasSecondary = b.secondary != null;
-            if (hasIcon || hasHaptic || hasSecondary) {
+            boolean hasGroup = !b.groupId.isEmpty();
+            if (hasIcon || hasHaptic || hasSecondary || hasGroup) {
                 out.append(',').append(hasIcon ? b.icon.token() : "");
             }
-            if (hasHaptic || hasSecondary) {
+            if (hasHaptic || hasSecondary || hasGroup) {
                 out.append(',').append(hasHaptic ? b.haptic.format() : "");
             }
-            if (hasSecondary) {
-                out.append(',').append(b.secondary.formatWire());
+            if (hasSecondary || hasGroup) {
+                out.append(',').append(hasSecondary ? b.secondary.formatWire() : "");
             }
+            if (hasGroup) out.append(',').append(escape(b.groupId));
         }
     }
 
@@ -149,6 +151,7 @@ public final class PadCustomButtonCodec {
     private static boolean sameCustomButtonFields(PadCustomButton a, PadCustomButton b) {
         if (!java.util.Objects.equals(a.id, b.id)
                 || a.shape != b.shape
+                || !a.groupId.equals(b.groupId)
                 || a.bindingKind != b.bindingKind
                 || a.opacity != b.opacity
                 || a.toggle != b.toggle
@@ -171,6 +174,8 @@ public final class PadCustomButtonCodec {
 
     private static boolean sameButtonPrimaryBinding(PadCustomButton a, PadCustomButton b) {
         switch (a.bindingKind) {
+            case GROUP:
+                return a.closeAfterPress == b.closeAfterPress;
             case MOUSE_BUTTON:
                 return a.mouseButton == b.mouseButton;
             case MOUSE_SCROLL:
@@ -278,6 +283,8 @@ public final class PadCustomButtonCodec {
             if (fields.length >= 15 && !fields[14].isEmpty()) {
                 b.secondary = PadButtonAction.parseWire(fields[14]);
             }
+            if (fields.length > 15) b.groupId = PadTouchZone.sanitizeId(unescape(fields[15]), "");
+            if (kind == PadCustomButton.BindingKind.GROUP) b.setGroup(b.closeAfterPress);
             return b;
         } catch (IllegalArgumentException e) {
             return null;
@@ -286,6 +293,8 @@ public final class PadCustomButtonCodec {
 
     private static String formatBindingSpec(PadCustomButton b) {
         switch (b.bindingKind) {
+            case GROUP:
+                return b.closeAfterPress ? "press" : "outside";
             case MOUSE_BUTTON:
                 return Integer.toString(b.mouseButton);
             case MOUSE_SCROLL:
@@ -314,6 +323,10 @@ public final class PadCustomButtonCodec {
     private static boolean applyBindingSpec(PadCustomButton b, PadCustomButton.BindingKind kind, String spec) {
         if (spec == null || spec.isEmpty()) return false;
         switch (kind) {
+            case GROUP:
+                if (!"press".equals(spec) && !"outside".equals(spec)) return false;
+                b.setGroup("press".equals(spec));
+                return true;
             case MOUSE_BUTTON:
                 b.setMouseButton(Integer.parseInt(spec));
                 return true;
@@ -459,6 +472,10 @@ public final class PadCustomButtonCodec {
             jsonField(sb, "haptic", b.haptic != null ? b.haptic.format() : "").append(',');
             jsonField(sb, "switch_preset_id", b.switchPresetId != null ? b.switchPresetId : "").append(',');
             jsonBool(sb, "switch_toggle_back", b.switchToggleBack);
+            if (!b.groupId.isEmpty()) jsonField(sb.append(','), "group", b.groupId);
+            if (b.bindingKind == PadCustomButton.BindingKind.GROUP) {
+                jsonBool(sb.append(','), "close_after_press", b.closeAfterPress);
+            }
             if (b.secondary != null) {
                 sb.append(',');
                 jsonField(sb, "secondary", b.secondary.formatWire());
@@ -516,6 +533,7 @@ public final class PadCustomButtonCodec {
         layout.clearCustomButtons();
         for (PadTouchZone z : zones) layout.addTouchZone(z);
         for (PadCustomButton b : buttons) layout.addCustomButton(b);
+        layout.resolveGroups();
         if (!valid || (rawZones instanceof List<?> && zones.size() != ((List<?>) rawZones).size())
                 || (rawButtons instanceof List<?> && buttons.size() != ((List<?>) rawButtons).size())
                 || PadGyroConfig.owner(layout) == null) PadGyroConfig.select(layout, null, null);
@@ -587,6 +605,8 @@ public final class PadCustomButtonCodec {
             if (!secondaryWire.isEmpty()) {
                 b.secondary = PadButtonAction.parseWire(secondaryWire);
             }
+            b.groupId = PadTouchZone.sanitizeId(map.str("group", ""), "");
+            if (kind == PadCustomButton.BindingKind.GROUP) b.setGroup(map.bool("close_after_press", true));
             return b;
         } catch (IllegalArgumentException e) {
             return null;

@@ -191,4 +191,8 @@
     <string name="pad_preset_history_landscape">横向き</string>
     <string name="pad_preset_history_portrait">縦向き</string>
     <string name="pad_preset_undo_delete">「%1$s」の削除を取り消す</string>
+    <string name="pad_group">ボタングループ</string>
+    <string name="pad_group_press">グループを開き、ボタンを一度押すと閉じる</string>
+    <string name="pad_group_outside">グループを開き、外側をタップするまで表示する</string>
+    <string name="pad_group_close">グループを閉じる</string>
 </resources>

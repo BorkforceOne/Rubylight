@@ -197,4 +197,8 @@
     <string name="pad_zone_indicator_match">Match zone opacity</string>
     <string name="pad_zone_indicator_match_value">Match (%1$d%%)</string>
     <string name="pad_zone_indicator_opacity">Stick opacity</string>
+    <string name="pad_group">Button group</string>
+    <string name="pad_group_press">Open a group and close it after one press</string>
+    <string name="pad_group_outside">Open a group and keep it open until I tap outside</string>
+    <string name="pad_group_close">Close group</string>
 </resources>

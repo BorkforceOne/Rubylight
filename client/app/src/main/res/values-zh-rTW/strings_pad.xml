@@ -191,4 +191,8 @@
     <string name="pad_preset_history_landscape">橫向</string>
     <string name="pad_preset_history_portrait">直向</string>
     <string name="pad_preset_undo_delete">復原刪除「%1$s」</string>
+    <string name="pad_group">按鈕群組</string>
+    <string name="pad_group_press">開啟群組，按一次按鈕後關閉</string>
+    <string name="pad_group_outside">開啟群組，點按群組外時關閉</string>
+    <string name="pad_group_close">關閉群組</string>
 </resources>

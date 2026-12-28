@@ -89,6 +89,7 @@ final class PadEditorSurface extends View {
     private final float[] testPointerOriginX = new float[MAX_TEST_POINTERS];
     private final float[] testPointerOriginY = new float[MAX_TEST_POINTERS];
     private final StringBuilder hudBuilder = new StringBuilder(64);
+    private PadCustomButton testGroup;
     private long lastTestFrameMs;
     private final String testIdleHint;
 
@@ -168,6 +169,7 @@ final class PadEditorSurface extends View {
 
     /** Clears all live-test touches, presses, stick deflections, and animations. */
     void resetTestPlay() {
+        testGroup = null;
         Arrays.fill(testPointerIds, MotionEvent.INVALID_POINTER_ID);
         Arrays.fill(testPointerControl, null);
         Arrays.fill(testPointerCustomId, null);
@@ -341,11 +343,20 @@ final class PadEditorSurface extends View {
         }
         painter.setOpacity(1);
 
-        // Draw custom KBM buttons and highlight any currently pressed in Test Mode.
-        PadCustomInspector.drawCustomButtons(editor.skin(), canvas, draft, width, height, density, base, box);
+        drawTestButtons(canvas, width, height, base, "");
+        if (testGroup != null) drawTestButtons(canvas, width, height, base, testGroup.id);
+        drawTestHudPill(canvas, width, height);
+        if (keepAnimating) postInvalidateOnAnimation();
+    }
+
+    private void drawTestButtons(Canvas canvas, float width, float height, float base, String group) {
+        PadSkin70 skin = editor.skin();
         for (PadCustomButton button : draft.customButtons()) {
-            if (!isTestCustomPressed(button.id)) continue;
+            if (!button.groupId.equals(group)) continue;
             button.bounds(width, height, density, box);
+            skin.setOpacity(Math.max(.35f, base * button.opacity / 100f));
+            PadCustomButtonView.drawButton(canvas, skin, button, box[0], box[1], box[2], box[3], 0f, false);
+            if (!isTestCustomPressed(button.id)) continue;
             float pad = 2 * density;
             rect.set(box[0] - pad, box[1] - pad, box[0] + box[2] + pad, box[1] + box[3] + pad);
             float r = button.shape == PadCustomButton.Shape.ROUND ? Math.min(rect.width(), rect.height()) / 2f
@@ -354,12 +365,7 @@ final class PadEditorSurface extends View {
             picked.setStrokeWidth(2.4f * density);
             canvas.drawRoundRect(rect, r, r, picked);
         }
-
-        drawTestHudPill(canvas, width, height);
-
-        if (keepAnimating) {
-            postInvalidateOnAnimation();
-        }
+        skin.setOpacity(1);
     }
 
     private float activeAlpha(float resting, PadPainter.State st) {
@@ -693,6 +699,19 @@ final class PadEditorSurface extends View {
         float w = getWidth(), h = getHeight();
         long now = SystemClock.uptimeMillis();
         int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
+            int id = event.getPointerId(event.getActionIndex());
+            for (int i = 0; i < MAX_TEST_POINTERS; i++) {
+                if (testPointerIds[i] != id || testPointerCustomId[i] == null) continue;
+                PadCustomButton button = draft.customButton(testPointerCustomId[i]);
+                if (button == null) continue;
+                if (button.bindingKind == PadCustomButton.BindingKind.GROUP) testGroup = button;
+                else if (testGroup != null && testGroup.closeAfterPress && testGroup.id.equals(button.groupId)) {
+                    closeTestGroup();
+                }
+            }
+        }
+        if (action == MotionEvent.ACTION_CANCEL) resetTestPlay();
         switch (action) {
             case MotionEvent.ACTION_DOWN:
             case MotionEvent.ACTION_POINTER_DOWN: {
@@ -701,8 +720,11 @@ final class PadEditorSurface extends View {
                 float x = event.getX(idx), y = event.getY(idx);
                 int slot = allocateTestPointer(pid);
                 if (slot < 0) break;
-                PadCustomButton custom = PadCustomInspector.hitButton(draft, x, y, w, h, density, box);
-                if (custom != null) {
+                PadCustomButton custom = PadCustomInspector.hitButton(draft, x, y, w, h, density, box,
+                        testGroup == null ? "" : testGroup.id);
+                if (testGroup != null && custom == null) {
+                    closeTestGroup();
+                } else if (custom != null) {
                     testPointerCustomId[slot] = custom.id;
                     testPointerControl[slot] = null;
                     Haptics.feedback(this, Haptics.Event.SNAP_GRID);
@@ -742,6 +764,14 @@ final class PadEditorSurface extends View {
         }
         invalidate();
         return true;
+    }
+
+    private void closeTestGroup() {
+        for (int i = 0; i < MAX_TEST_POINTERS; i++) {
+            PadCustomButton button = draft.customButton(testPointerCustomId[i]);
+            if (button != null && testGroup.id.equals(button.groupId)) testPointerCustomId[i] = null;
+        }
+        testGroup = null;
     }
 
     private int allocateTestPointer(int pointerId) {

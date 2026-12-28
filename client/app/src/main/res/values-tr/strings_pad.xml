@@ -191,4 +191,8 @@
     <string name="pad_preset_history_landscape">Yatay</string>
     <string name="pad_preset_history_portrait">Dikey</string>
     <string name="pad_preset_undo_delete">\"%1$s\" silme işlemini geri al</string>
+    <string name="pad_group">Düğme grubu</string>
+    <string name="pad_group_press">Grubu aç ve bir basıştan sonra kapat</string>
+    <string name="pad_group_outside">Grubu aç ve dışına dokunana kadar açık tut</string>
+    <string name="pad_group_close">Grubu kapat</string>
 </resources>

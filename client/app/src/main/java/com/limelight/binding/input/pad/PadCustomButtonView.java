@@ -44,6 +44,8 @@ final class PadCustomButtonView extends View {
     private int secondaryGamepadSlot = -1;
     private Runnable gamepadChanged;
     private LayoutSwitchListener layoutSwitchListener;
+    Runnable groupTap;
+    Runnable groupCancel;
     private boolean hapticsEnabled = true;
     private float restingAlpha = 1f;
     private int activePointerId = MotionEvent.INVALID_POINTER_ID;
@@ -113,6 +115,8 @@ final class PadCustomButtonView extends View {
         this.haloLayer = new HaloLayer(context, this);
         setFocusable(false);
         setHapticFeedbackEnabled(true);
+        setContentDescription(button.effectiveLabel());
+        setClickable(true);
     }
 
     void setPrepareAim(Runnable prepareAim) {
@@ -164,6 +168,29 @@ final class PadCustomButtonView extends View {
     @Override
     public boolean hasOverlappingRendering() {
         return false;
+    }
+
+    @Override
+    public boolean performClick() {
+        if (!isShown() || activePointerId != MotionEvent.INVALID_POINTER_ID) return false;
+        super.performClick();
+        long now = android.os.SystemClock.uptimeMillis();
+        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, getWidth()/2f, getHeight()/2f, 0);
+        handleDown(down, 0);
+        down.recycle();
+        handleUp(now);
+        return true;
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (!focused) cancelInput();
+    }
+
+    private void cancelInput() {
+        releaseInput();
+        if (groupCancel != null) groupCancel.run();
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -219,7 +246,7 @@ final class PadCustomButtonView extends View {
                 return true;
             }
             case MotionEvent.ACTION_CANCEL:
-                releaseInput();
+                cancelInput();
                 return true;
             default:
                 return false;
@@ -300,15 +327,14 @@ final class PadCustomButtonView extends View {
         if (!hasHoldableNonSwitchAction()) {
             pressed = false;
             startEase();
-            return;
-        }
-        if (!button.toggle && pressed) {
+        } else if (!button.toggle && pressed) {
             pressed = false;
             applyAllNonSwitch(false);
             startEase();
         } else {
             applyAlphaAndRedraw();
         }
+        if (groupTap != null) groupTap.run();
     }
 
     private void commitPendingSwitch() {
@@ -322,6 +348,7 @@ final class PadCustomButtonView extends View {
         startEase();
         LayoutSwitchListener listener = layoutSwitchListener;
         String targetPresetId = button.switchTargetPresetId();
+        if (groupTap != null) groupTap.run();
         if (listener != null && !targetPresetId.isEmpty()) {
             listener.onSwitchLayout(targetPresetId, button.isSwitchToggleBack());
         }

@@ -191,4 +191,8 @@
     <string name="pad_preset_history_landscape">Querformat</string>
     <string name="pad_preset_history_portrait">Hochformat</string>
     <string name="pad_preset_undo_delete">Löschen von „%1$s“ rückgängig machen</string>
+    <string name="pad_group">Tastengruppe</string>
+    <string name="pad_group_press">Gruppe öffnen und nach einem Tastendruck schließen</string>
+    <string name="pad_group_outside">Gruppe öffnen und erst beim Tippen außerhalb schließen</string>
+    <string name="pad_group_close">Gruppe schließen</string>
 </resources>

@@ -191,4 +191,8 @@
     <string name="pad_preset_history_landscape">Poziomo</string>
     <string name="pad_preset_history_portrait">Pionowo</string>
     <string name="pad_preset_undo_delete">Cofnij usunięcie „%1$s”</string>
+    <string name="pad_group">Grupa przycisków</string>
+    <string name="pad_group_press">Otwórz grupę i zamknij po jednym naciśnięciu</string>
+    <string name="pad_group_outside">Otwórz grupę i zamknij po dotknięciu poza nią</string>
+    <string name="pad_group_close">Zamknij grupę</string>
 </resources>

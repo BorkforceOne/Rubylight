@@ -191,4 +191,8 @@
     <string name="pad_preset_history_landscape">Ngang</string>
     <string name="pad_preset_history_portrait">Dọc</string>
     <string name="pad_preset_undo_delete">Hoàn tác xóa \"%1$s\"</string>
+    <string name="pad_group">Nhóm nút</string>
+    <string name="pad_group_press">Mở nhóm rồi đóng sau một lần nhấn</string>
+    <string name="pad_group_outside">Mở nhóm cho đến khi chạm ra ngoài</string>
+    <string name="pad_group_close">Đóng nhóm</string>
 </resources>

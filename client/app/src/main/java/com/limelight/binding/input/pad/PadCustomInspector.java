@@ -70,6 +70,7 @@ final class PadCustomInspector {
 
     // Custom button inspector widgets
     private TextView keySummaryButton;
+    private TextView groupButton;
     private TextView secondarySummaryButton;
     private TextView iconSummaryButton;
     private TextView hapticSummaryButton;
@@ -333,11 +334,16 @@ final class PadCustomInspector {
                         if (target == null) return;
                         editor.recordCheckpoint();
                         target.copyFrom(updated);
+                        editor.draft().resolveGroups();
                         editor.notifyEdited();
                     });
             if (dialog != null) editor.showSubDialog(dialog);
         });
         kbmSection.addView(keySummaryButton, marginLp(0, gap, 0, gap));
+
+        groupButton = makeChip(context.getString(R.string.pad_group));
+        groupButton.setOnClickListener(v -> chooseGroup());
+        kbmSection.addView(groupButton, marginLp(0, 0, 0, gap));
 
         secondarySummaryButton = makeChip(context.getString(R.string.pad_kbm_secondary_action));
         secondarySummaryButton.setOnClickListener(v -> {
@@ -498,7 +504,44 @@ final class PadCustomInspector {
         indicatorMatchChip.setVisibility(inherited ? View.GONE : View.VISIBLE);
     }
 
+    private void chooseGroup() {
+        PadCustomButton button = editor.selectedButton();
+        if (button == null) return;
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        java.util.List<String> ids = new java.util.ArrayList<>();
+        labels.add(context.getString(R.string.pad_group_press));
+        labels.add(context.getString(R.string.pad_group_outside));
+        if (button.bindingKind != PadCustomButton.BindingKind.GROUP) {
+            labels.add(context.getString(R.string.pad_kbm_secondary_none));
+            ids.add("");
+            for (PadCustomButton other : editor.draft().customButtons()) {
+                if (other.bindingKind != PadCustomButton.BindingKind.GROUP) continue;
+                labels.add(other.groupName());
+                ids.add(other.id);
+            }
+        }
+        editor.showSubDialog(new com.limelight.ui.NavigationDialogBuilder(context)
+                .setTitle(R.string.pad_group)
+                .setItems(labels.toArray(new String[0]), (dialog, which) -> {
+                    editor.recordCheckpoint();
+                    if (which < 2) button.setGroup(which == 0);
+                    else button.groupId = ids.get(which - 2);
+                    editor.notifyEdited();
+                }).create());
+    }
+
     private void bindButton(PadCustomButton button) {
+        boolean opener = button.bindingKind == PadCustomButton.BindingKind.GROUP;
+        PadCustomButton parent = editor.draft().customButton(button.groupId);
+        String group = opener ? context.getString(button.closeAfterPress
+                ? R.string.pad_group_press : R.string.pad_group_outside)
+                : parent != null ? parent.groupName() : context.getString(R.string.pad_kbm_secondary_none);
+        groupButton.setText(context.getString(R.string.pad_group) + ": " + group);
+        groupButton.setSingleLine(false);
+        groupButton.setMaxLines(5);
+        secondarySummaryButton.setVisibility(opener ? View.GONE : View.VISIBLE);
+        dragAimSwitch.setVisibility(opener ? View.GONE : View.VISIBLE);
+        toggleSwitch.setVisibility(opener ? View.GONE : View.VISIBLE);
         String title = context.getString(R.string.pad_kbm_change_key) + ": " + button.effectiveLabel();
         keySummaryButton.setText(title);
         String secText;
@@ -680,10 +723,17 @@ final class PadCustomInspector {
     }
 
     static PadCustomButton hitButton(PadLayout draft, float x, float y, float w, float h, float density, float[] box) {
+        return hitButton(draft, x, y, w, h, density, box, null);
+    }
+
+    /** Null shows every button while editing, empty selects only the top level during a test. */
+    static PadCustomButton hitButton(PadLayout draft, float x, float y, float w, float h, float density,
+                                     float[] box, String group) {
         if (draft == null) return null;
         java.util.List<PadCustomButton> buttons = draft.customButtons();
         for (int i = buttons.size() - 1; i >= 0; i--) {
             PadCustomButton b = buttons.get(i);
+            if (group != null && !group.equals(b.groupId)) continue;
             b.bounds(w, h, density, box);
             if (x >= box[0] && x <= box[0] + box[2] && y >= box[1] && y <= box[1] + box[3]) {
                 return b;

@@ -191,4 +191,8 @@
     <string name="pad_preset_history_landscape">Paysage</string>
     <string name="pad_preset_history_portrait">Portrait</string>
     <string name="pad_preset_undo_delete">Annuler la suppression de « %1$s »</string>
+    <string name="pad_group">Groupe de boutons</string>
+    <string name="pad_group_press">Ouvrir un groupe et le fermer après un appui</string>
+    <string name="pad_group_outside">Garder le groupe ouvert jusqu’à un appui en dehors</string>
+    <string name="pad_group_close">Fermer le groupe</string>
 </resources>

@@ -191,4 +191,8 @@
     <string name="pad_preset_history_landscape">Paisagem</string>
     <string name="pad_preset_history_portrait">Retrato</string>
     <string name="pad_preset_undo_delete">Desfazer exclusão de \"%1$s\"</string>
+    <string name="pad_group">Grupo de botões</string>
+    <string name="pad_group_press">Abrir um grupo e fechar após um toque</string>
+    <string name="pad_group_outside">Abrir um grupo e manter aberto até tocar fora</string>
+    <string name="pad_group_close">Fechar grupo</string>
 </resources>

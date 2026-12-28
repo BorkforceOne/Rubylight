@@ -191,4 +191,8 @@
     <string name="pad_preset_history_landscape">Альбомная</string>
     <string name="pad_preset_history_portrait">Книжная</string>
     <string name="pad_preset_undo_delete">Отменить удаление «%1$s»</string>
+    <string name="pad_group">Группа кнопок</string>
+    <string name="pad_group_press">Открыть группу и закрыть после одного нажатия</string>
+    <string name="pad_group_outside">Открыть группу и закрыть при касании вне её</string>
+    <string name="pad_group_close">Закрыть группу</string>
 </resources>

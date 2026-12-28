@@ -191,4 +191,8 @@
     <string name="pad_preset_history_landscape">Orizzontale</string>
     <string name="pad_preset_history_portrait">Verticale</string>
     <string name="pad_preset_undo_delete">Annulla eliminazione di \"%1$s\"</string>
+    <string name="pad_group">Gruppo di pulsanti</string>
+    <string name="pad_group_press">Apri un gruppo e chiudilo dopo un tocco</string>
+    <string name="pad_group_outside">Apri un gruppo e tienilo aperto finché non tocco fuori</string>
+    <string name="pad_group_close">Chiudi gruppo</string>
 </resources>
