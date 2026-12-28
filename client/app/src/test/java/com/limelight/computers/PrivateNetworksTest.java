@@ -25,6 +25,21 @@ import static org.robolectric.Shadows.shadowOf;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 30, application = Application.class)
 public class PrivateNetworksTest {
+    @Test @Config(qualifiers = "de")
+    public void translatesValidationAndStoppedNetworkWithoutChangingProviderDetails() {
+        try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
+            PrivateNetworks panel = new PrivateNetworks(controller.get(), true, true, () ->
+                    "[{\"id\":\"a\",\"provider\":\"tailscale\",\"state\":\"error\","
+                    + "\"detail\":\"Play over the internet is off\"}]");
+            assertTrue(panel.message("Enter a managed 16-digit ZeroTier network ID").contains("16-stellige"));
+            assertEquals("SDK 4711", panel.message("SDK 4711"));
+            Dialog dialog = ShadowDialog.getLatestDialog();
+            LinearLayout rows = dialog.findViewById(R.id.network_memberships);
+            assertTrue(((TextView) rows.getChildAt(0)).getText().toString().contains("ausgeschaltet"));
+            dialog.dismiss();
+        }
+    }
+
     @Test public void changingProviderClearsTheServerAndRouteConsent() {
         try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
             new PrivateNetworks(controller.get(), true, true, () -> "[]");

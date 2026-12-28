@@ -2,7 +2,7 @@
 
 [Rubylight docs](README.md) › [Play anywhere](README.md#play-anywhere) · [Configuration](configuration.md#play-over-the-internet) · [Privacy](privacy.md#third-party-services)
 
-Devices reach your PC from outside your network without forwarding ports by hand, and without any server run by the Rubylight project: no relay carries your stream and no rendezvous server knows your devices. Two settings are involved:
+Devices can reach your PC from outside your network without forwarding ports by hand. No Rubylight project server carries the stream. When the devices punch a path through their routers, they stream directly. If you also join a [private network](#private-networks) in both apps, its provider may relay the encrypted stream.
 
 - **Automatic port forwarding** (`upnp`, off by default) asks your router to forward the streaming ports: through UPnP IGD, else PCP, else NAT-PMP, for IPv4, and opens IPv6 firewall pinholes through UPnP IGDv2 or PCP. Stock Moonlight benefits as well: it reaches a forwarded port at the PC's `ExternalIP`.
 - **Play over the internet** (`internet_play`, off by default) adds a direct path for when no port can be forwarded, such as behind carrier-grade NAT: Nightjar and the host find each other through a public peer-to-peer directory, the Mainline DHT, where each leaves an encrypted note only the other can read, and punch a UDP path through both routers. Nothing is downloaded or shared through it.
@@ -12,11 +12,11 @@ Devices reach your PC from outside your network without forwarding ports by hand
 1. **The local network.** While the PC answers there nothing else is tried, and nothing is added to the stream.
 2. **The PC's IPv6 address.** No router mapping is needed where the router lets it in (or the host opened a pinhole).
 3. **A forwarded IPv4 port**, at the PC's public address, when every streaming port is forwarded under its own number.
-4. **A punched path.** Only Nightjar, only with a host that offers it (`RustHostInternetPlayVersion` 1 in a paired serverinfo), and only after the paired device reached the PC once at home or through a VPN such as Tailscale with the option on, or opened an [invite](multiclient.md#invite-a-friend-over-the-internet). The details come over HTTPS from the certificate the device paired with, never from whoever answers at the address.
+4. **Play over the internet.** Nightjar tries a direct punch and any shared [private networks](#private-networks) in parallel. The host must offer `RustHostInternetPlayVersion` 1 in paired serverinfo. Connect once at home or through a VPN with the option on to get the details over HTTPS using the certificate the device paired with. Devices paired by [invite](multiclient.md#invite-a-friend-over-the-internet) can try the direct punch but get no private network addresses.
 
 From another network than the PC's, the punched path starts one second after the first round of polls began, beside the PC's own addresses, and where the device may be at home one second into the second round (desktop: once the second poll has failed too). No round waits for it until the PC reads as offline, so a PC that is off reads as offline as soon as without it; the line then says that Nightjar is still looking over the internet. The first address that answers ends it, whatever the others still do, so for a PC that answers directly within that second the path asks neither the STUN servers nor the directory. When it fails, the next try is at least a minute away. With a VPN on, a PC with an address at home or in the VPN is looked for there first, and over the internet once three rounds have failed (Android and TVs).
 
-The PC's line in Nightjar names the path in use (Internet (IPv6), Internet (forwarded port) or Internet (direct path)). When none works, it lists every path and why it failed, such as "IPv6: no answer; a direct internet path: both routers change ports per destination".
+The PC's line in Nightjar names the path in use. When none works, it lists the paths tried and why they failed.
 
 ## What the host does
 
@@ -44,7 +44,7 @@ Both sides send authenticated punches to every endpoint the other published, eve
 - **Media.** Video, audio, control and microphone datagrams go straight over the punched path, one sealed datagram each, without the stream layer. Streams over it use Moonlight's remote packet size (1024 bytes) so the sealed datagrams fit.
 - **The device's side.** The tunnel binds the PC's port numbers on a loopback address of the device (127.78.x.y from the PC's ID; 127.0.0.1 on macOS, which binds only that). Nightjar then talks to that address as to the PC, so pairing, the library and both streaming engines are unchanged. Where another program on the device holds one of the numbers on every address, as Rubylight itself does on a Windows PC, the tunnel binds all of them 1024 lower, or lower still, and Nightjar's sockets go there (`local_end` in `rubylight-traverse`). What it saves, sends and shows keeps the PC's numbers. The device closes the path once it has carried no connection and no media for two minutes (the host list's polls and streams keep it up); the next connection punches again.
 
-Punching works for IPv4 when at least one side has a cone NAT, or both are port-restricted cones. Two symmetric NATs, or a symmetric NAT opposite a port-restricted one, cannot be punched; then only a forwarded port or IPv6 reaches the PC.
+Punching works for IPv4 when at least one side has a cone NAT, or both are port-restricted cones. Two symmetric NATs, or a symmetric NAT opposite a port-restricted one, prevent the direct punch. Try IPv6, a forwarded port, a VPN or a [private network](#private-networks).
 
 <a id="away-wake-relay"></a>
 
@@ -90,7 +90,7 @@ Rubylight on Windows x64 and Linux x64 includes Tailscale and ZeroTier.
 Nightjar includes both providers on Windows, Linux and macOS (x64 and ARM64),
 Android, iPhone, iPad, Apple TV and LG webOS. Memberships belong to the app. A paired stream can use either
 provider without a system VPN.
-The provider can relay the stream, increasing delay and data usage. Existing
+The provider can relay the encrypted stream, increasing delay and data usage. Existing
 LAN, IPv6 and forwarded connections retain their head start.
 
 1. Enable **Play over the internet** in both apps. On the gaming PC open
@@ -131,8 +131,9 @@ A live authenticated reply refreshes the PC's session after a restart. Native
 Internet Play and the private networks try to connect in parallel. A ready
 direct connection wins. Nightjar allows a pending direct attempt up to 200 ms
 when a provider answers first. The public directory has no
-provider addresses. ZeroTier's SDK does not identify a peer reliably from its
-assigned IP, so its path indication remains unknown.
+provider addresses. [Route reports](network-path.md) use the embedded provider.
+ZeroTier cannot reliably identify a peer from its assigned IP, so its route
+remains unknown.
 
 Build instructions and dependency records are in [libzt](../client/protocol/traverse/libzt/README.md)
 and [tsnet](../client/protocol/traverse/tsnet/README.md). Desktop, Apple mobile and webOS packaging

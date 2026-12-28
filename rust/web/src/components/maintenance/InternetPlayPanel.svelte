@@ -119,10 +119,13 @@
           {#each status.rendezvous.paths as path (path.device)}
             <dt>{path.device || 'A device'}</dt>
             <dd>
-              {#if path.connected}
+              {#if !path.connected}
+                <Badge tone="neutral">Connecting</Badge>
+              {:else if path.peer && !path.provider}
                 <Badge tone="ok">Connected directly</Badge> <span class="muted">{path.peer}</span>
               {:else}
-                <Badge tone="neutral">Connecting</Badge>
+                <Badge tone="ok">Connected</Badge>
+                {#if path.provider}<span class="muted">{path.provider}</span>{/if}
               {/if}
             </dd>
           {/each}

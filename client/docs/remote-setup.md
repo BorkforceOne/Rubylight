@@ -2,7 +2,7 @@
 
 [Nightjar docs](index.md) › [Play anywhere](index.md#play-anywhere) · [Pairing](pairing.md) · [Troubleshooting](TROUBLESHOOTING.md)
 
-Nightjar streams from outside the home network over a private VPN such as Tailscale, which connects this device and the PC without exposing the host to the Internet, or, with a PC that offers it, [without a VPN](#without-a-vpn). Nightjar does not install software, change router settings, open public ports or create accounts. The guide works with any paired Moonlight-compatible host.
+Pair and test a stream at home first. With any Moonlight-compatible host, you can install a VPN such as Tailscale on both devices. With Rubylight you can also [connect directly](#without-a-vpn) or [join a private network in the apps](#private-networks). Nightjar leaves your router settings alone.
 
 ## Set up on Android
 
@@ -20,7 +20,13 @@ Long-press a saved PC, choose **PC settings…**, then **Play away from home**. 
 
 **Settings → Streaming → Play over the internet** (on by default) reaches a PC without a VPN or port forwarding when its host offers it (Rubylight with Play over the internet on). Away from home, Nightjar tries the local network, the PC's IPv6 address and a forwarded port, and, if none of them answers within a second, also a direct path that both sides punch through their routers, found through public servers and a public peer-to-peer directory that holds only encrypted notes ([Privacy](PRIVACY.md)). Connect once at home or through a VPN such as Tailscale first, so the PC can give this device its key. While Nightjar still looks, the PC's line says so. The PC's line names the path in use. When none works, Nightjar says what to do from where you are: set the PC up once you're home, check your VPN, turn on **Play over the internet**, wake the PC, or try another network. The paths it tried and why each failed are in **View details** on desktop and in the message you get when you open the PC on Android.
 
-A VPN still works where this cannot: two routers that both change ports per destination can't be punched through. Turn the setting off to never look up or punch a path.
+If both routers change ports per destination, the direct punch fails. A forwarded port, IPv6, a system VPN or an in-app private network can still work.
+
+## Private networks
+
+Turn on **Play over the internet** in both apps. Join the same network under **Settings → Network → Private networks** in Rubylight's local console and **Streaming → Private networks** in Nightjar. Sign in to Tailscale on both devices or approve both nodes in your ZeroTier controller. Once each has an address, restart Nightjar at home and contact the PC once to refresh its addresses. See [Rubylight's setup steps](https://github.com/RamazanKara/Rubylight/blob/main/docs/internet-play.md#private-networks).
+
+Nightjar tries that network alongside the direct punch. The provider may relay the encrypted stream, adding delay. You don't need a system VPN. A guest invite gives no access to this network. Turning off **Play over the internet** suspends the app's memberships. [Remove a profile](PRIVACY.md#private-networks) to delete its local identity.
 
 ## Wake the PC from away
 
@@ -51,4 +57,4 @@ In the PC's details, **Play away from home → Remote access → Test this PC** 
 
 A successful test confirms that the paired host is reachable from the current network and presents its paired identity. The response time includes the host's request processing, and a failed request is not a measure of video packet loss. The streaming ports and sustained bandwidth are only exercised by a real stream, and a test run from inside the home network cannot show whether remote access works.
 
-Hosts that support it (Rubylight 3.0) also report the current Tailscale route to this device: **direct**, **DERP relay**, **peer relay** or **unknown**. The report covers only the requesting device's active route and contains no addresses, other peers, names, keys or account details. A relayed route works but can add delay; compare with a direct route where one is possible. Other VPNs, subnet routers, idle peers and hosts without the report show **unknown** rather than a guess. The guide never sends traffic to force a direct route.
+With **View streams** or **Launch apps** permission, Rubylight can report this device's Tailscale route as **direct**, **DERP relay**, **peer relay** or **unknown**. For an in-app connection, Rubylight asks the embedded provider. For other connections it can check a separately installed Tailscale service on Windows. ZeroTier, idle peers and subnet routes can show **unknown** even when a stream works. The report omits addresses, other peers, names, keys and account details. The guide never sends traffic to force a direct route.

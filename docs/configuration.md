@@ -121,7 +121,7 @@ Each default below is what a fresh install uses, checked against the host code. 
 | **Network, pairing and access** | | |
 | Allow pairing — `enable_pairing` | `true` | New devices can pair. Turn it off once yours are paired. |
 | Local network encryption — `lan_encryption_mode` | `0` (Off) | Encryption costs performance on slower devices; the local network is yours. |
-| Internet encryption — `wan_encryption_mode` | `1` (Optional (when supported)) | Streams leaving your network are encrypted whenever the device can; a device that cannot encrypt still streams, with a warning in the console. Tailscale counts as your network, and Tailscale encrypts it. |
+| Internet encryption — `wan_encryption_mode` | `1` (Optional (when supported)) | Streams leaving your network are encrypted whenever the device can; a device that cannot encrypt still streams, with a warning in the console. A system Tailscale VPN counts as local. [In-app private networks](internet-play.md#private-networks) use the internet setting inside an encrypted tunnel. |
 | Web console access — `origin_web_ui_allowed` | `lan` | The console and its API answer only on your local network. |
 | **Permissions and sharing** | | |
 | USB forwarding — `usb_forwarding` | `false` | A USB device on the PC is a real device; you choose to allow it, and each device needs its own permission. See [Clipboard, files and USB](#clipboard-files-and-usb). |
@@ -1259,11 +1259,13 @@ Off by default. With **WebRTC server** (`webrtc_server`) on, Rubylight listens f
 
 ## Play over the internet
 
-Devices away from home reach the PC in this order: its IPv6 address, a forwarded IPv4 port, then a direct path both sides punch through their routers ([Play over the internet](internet-play.md)). On the local network nothing changes.
+Away from home, Nightjar tries the PC's own addresses, including IPv6 and a forwarded IPv4 port, before starting [Play over the internet](internet-play.md) alongside them. On the local network nothing changes.
 
 **Automatic port forwarding** (`upnp`, **Settings → Network → Discovery and internet**) asks the router to forward every streaming port, through UPnP, PCP or NAT-PMP, and to open the IPv6 firewall for them through UPnP or PCP. It renews the mappings while the host runs and removes them when it stops. Browser guests' ports (TCP 47991 and UDP 8002-8005 by default) are forwarded only while an invite link works or a guest watches, and an invite link made for guests **On the internet** forwards them also while this setting is off ([Guests in the browser](browser-guests.md#what-must-be-reachable)). **Internet status** (**Settings → Network**) shows what the router mapped, each port it refused and why, and the public address. Stock Moonlight reaches a forwarded port at the PC's public address, which paired serverinfo reports as `ExternalIP`.
 
-**Play over the internet** (`internet_play`) lets Nightjar reach the PC where no port can be forwarded, such as behind carrier-grade NAT. The host finds its public address through public STUN servers and meets each paired device through a public peer-to-peer directory (the Mainline DHT), where it leaves only encrypted notes. Nothing is downloaded or shared through it, and neither the project nor anyone else runs a server for it ([Privacy](privacy.md#third-party-services)). A paired device learns the way when it reaches the PC once, at home or through a VPN. With it off, an [invite to a friend](multiclient.md#invite-a-friend-over-the-internet) still turns the rendezvous on, only for unused invites and the devices paired from them, until their time ends. Two routers that both change ports per destination cannot be punched; then only a forwarded port or IPv6 reaches the PC.
+**Play over the internet** (`internet_play`) lets Nightjar reach the PC without forwarding ports. Connect once at home or through a VPN so the paired device gets its key. For a direct path, the host finds its public address through STUN and exchanges encrypted notes with the device through a public directory (the Mainline DHT). Neither service carries the stream ([Privacy](privacy.md#third-party-services)). Even with the setting off, an [invite to a friend](multiclient.md#invite-a-friend-over-the-internet) starts this exchange for unused invites and the devices paired from them until they expire.
+
+If both routers change ports per destination, the direct punch fails. IPv6, a forwarded port or a VPN can still work. With **Play over the internet** on, you can also [join Tailscale or ZeroTier in both apps](internet-play.md#private-networks). Nightjar tries that network alongside the direct punch. The provider can relay the encrypted stream. Turning the setting off suspends memberships and keeps their identities until you remove them.
 
 | Key | Default | What it means |
 | --- | --- | --- |
@@ -1636,7 +1638,7 @@ The Games tab lists these as one row, Game sources, with a link to the Games pag
 | Discovery and internet: Local network discovery | `enable_discovery` | `true` | Broadcast this PC on your local network (mDNS) so clients find it automatically. When off, add this PC by IP address. |
 | Discovery and internet: STUN servers | `internet_play_stun_servers` | empty | Comma-separated STUN servers (host:port) for public IP detection. Empty uses built-in defaults. Requires a restart. |
 | Discovery and internet: Remote wake relay | `away_wake_relay` | `false` | Allow an always-on paired Nightjar device on your LAN to wake this PC over the internet. Requires Play over the internet. [Away wake relay](#away-wake-relay) |
-| Streams: Local network encryption | `lan_encryption_mode` | `0` (Off) | Encrypts stream traffic on your local network (including Tailscale). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients. |
+| Streams: Local network encryption | `lan_encryption_mode` | `0` (Off) | Encrypts stream traffic on your local network (including a system Tailscale VPN). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients. |
 | Streams: Internet encryption | `wan_encryption_mode` | `1` (Optional (when supported)) | Encrypts streams outside your local network. Off sends unencrypted video over the internet; Required blocks clients without encryption. |
 | Streams: Disconnect timeout | `ping_timeout` | `10000` ms | How long to wait without a response from a client before ending its stream. Longer waits survive brief drops but hold sessions open longer. |
 | Streams: Prioritize stream traffic (DSCP) | `dscp_tagging` | `true` | Marks local stream packets so supported routers and Wi-Fi prioritize video and audio. Turn off if your router stutters or drops marked packets. |

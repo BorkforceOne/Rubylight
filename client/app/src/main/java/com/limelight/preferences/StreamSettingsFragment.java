@@ -21,10 +21,12 @@ import android.widget.ListView;
 import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
+import androidx.lifecycle.Observer;
 
 import com.limelight.LimeLog;
 import com.limelight.R;
 import com.limelight.binding.video.DisplayFrameRatePolicy;
+import com.limelight.computers.PrivateNetworks;
 import com.limelight.nvstream.StreamConfiguration;
 import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.utils.UiHelper;
@@ -97,6 +99,13 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
                     devicesChanged();
                 }
             };
+
+    // The native loader may still be reading memberships when Android restores Settings.
+    private final Observer<Boolean> privateNetworksChanged = offered -> {
+        if (!setShown("private_networks", offered)) return;
+        placeRows();
+        if (!((StreamSettings) getActivity()).searchQuery.isEmpty()) filterPreferences();
+    };
 
     private final SharedPreferences.OnSharedPreferenceChangeListener summaryUpdater =
             (prefs, key) -> {
@@ -259,10 +268,9 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         }
     }
 
-    /** Records whether a setting applies; placeRows then puts it in or out of the list. */
-    void setShown(String key, boolean shown) {
-        if (shown) hidden.remove(key);
-        else hidden.add(key);
+    /** Returns true if the setting's visibility changed. Call placeRows to update the list. */
+    boolean setShown(String key, boolean shown) {
+        return shown ? hidden.remove(key) : hidden.add(key);
     }
 
     /** Puts a row into its own category, or into its group on Essentials, which shows rows of several sections; or out of both. */
@@ -621,6 +629,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
             micRevoked = true;
         }
         getPreferenceManager().getSharedPreferences().registerOnSharedPreferenceChangeListener(summaryUpdater);
+        PrivateNetworks.offered().observe((StreamSettings) getActivity(), privateNetworksChanged);
         android.hardware.input.InputManager input = (android.hardware.input.InputManager)
                 getActivity().getSystemService(Context.INPUT_SERVICE);
         if (input != null) input.registerInputDeviceListener(deviceListener, null);
@@ -689,6 +698,7 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
         dismissRecommendedReset();
         if (studioCard != null) studioCard.clearInput();
         getPreferenceManager().getSharedPreferences().unregisterOnSharedPreferenceChangeListener(summaryUpdater);
+        PrivateNetworks.offered().removeObserver(privateNetworksChanged);
         android.hardware.input.InputManager input = (android.hardware.input.InputManager)
                 getActivity().getSystemService(Context.INPUT_SERVICE);
         if (input != null) input.unregisterInputDeviceListener(deviceListener);

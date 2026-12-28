@@ -245,6 +245,19 @@ fn nat_name(nat: Nat) -> &'static str {
     }
 }
 
+fn console_path(path: &traverse::host::PathStatus) -> Value {
+    use traverse::overlay;
+    // Hide the internal slot even if the profile disappeared after the snapshot.
+    let peer = path.peer.filter(|addr| !overlay::is_virtual(*addr));
+    let provider = path.peer.and_then(overlay::provider);
+    json!({
+        "device": path.device,
+        "peer": peer,
+        "provider": provider.map(traverse::path::Path::label),
+        "connected": path.connected,
+    })
+}
+
 /// `GET /api/internet-play`, the console's status card.
 pub fn console_status(h: &Shared) -> Result<Value> {
     let config = h.config_snapshot();
@@ -268,11 +281,7 @@ pub fn console_status(h: &Shared) -> Result<Value> {
             "devices": status.devices,
             "published": status.published,
             "dhtError": status.dht_error,
-            "paths": status.paths.iter().map(|path| json!({
-                "device": path.device,
-                "peer": path.peer,
-                "connected": path.connected,
-            })).collect::<Vec<_>>(),
+            "paths": status.paths.iter().map(console_path).collect::<Vec<_>>(),
             "pathErrors": status.path_errors.iter().map(|(device, error)| json!({
                 "device": device,
                 "error": error,

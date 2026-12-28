@@ -18,6 +18,7 @@ use std::{
 #[cfg(any(target_os = "tvos", test))]
 mod keychain;
 mod lifecycle;
+mod messages;
 mod routing;
 mod tailscale;
 mod zerotier;
@@ -191,10 +192,8 @@ fn validate(provider: &str, network: &str) -> Result<String, String> {
             Ok(if url == DEFAULT_CONTROL { "" } else { url }.to_owned())
         }
         "zerotier" if zerotier::network_id(network).is_ok() => Ok(network.to_ascii_lowercase()),
-        "zerotier" => Err("Enter a managed 16-digit ZeroTier network ID".into()),
-        _ => Err(
-            "Choose Tailscale with its default or an HTTPS coordination server, or ZeroTier".into(),
-        ),
+        "zerotier" => Err(messages::ZEROTIER_ID.into()),
+        _ => Err(messages::PROVIDER.into()),
     }
 }
 
@@ -332,7 +331,7 @@ pub fn set_enabled(enabled: bool) {
 }
 
 pub fn configure(provider: &str, network: &str, accept_routes: bool) -> Result<(), String> {
-    let reg = REGISTRY.get().ok_or("Networks are unavailable")?;
+    let reg = REGISTRY.get().ok_or(messages::UNAVAILABLE)?;
     add(reg, provider, network.trim(), accept_routes, true)
 }
 
@@ -340,19 +339,19 @@ pub fn configure(provider: &str, network: &str, accept_routes: bool) -> Result<(
 fn prepare(dir: &Path, new: Option<Value>) -> Result<bool, String> {
     let removing = dir.join("removing.json").is_file();
     if removing && (new.is_some() || dir.join("profile.json").exists()) {
-        return Err("Network is being removed".into());
+        return Err(messages::REMOVING.into());
     }
     if !removing {
         if new.is_none() && !dir.join("profile.json").is_file() {
-            return Err("Network was removed".into());
+            return Err(messages::REMOVED.into());
         }
         for d in [dir, &dir.join("node")] {
-            private_dir(d).map_err(|_| "Cannot create network directory")?;
+            private_dir(d).map_err(|_| messages::DIRECTORY)?;
         }
     }
     if let Some(data) = new {
         let file = dir.join("profile.json");
-        fs::write(&file, data.to_string()).map_err(|_| "Cannot save network")?;
+        fs::write(&file, data.to_string()).map_err(|_| messages::SAVE)?;
     }
     Ok(removing)
 }
@@ -368,33 +367,33 @@ fn add(
     let network = validate(provider, network)?;
     // Reopen the original identity in place, including the old explicit default.
     let id = selector(provider, if save { &network } else { original });
-    let library = library(provider).ok_or("Unsupported platform")?;
+    let library = library(provider).ok_or(messages::PLATFORM)?;
     if save && !installed(provider, &library) {
-        return Err("Network component is missing".into());
+        return Err(messages::MISSING.into());
     }
     let _edit = reg.edits.lock().unwrap();
     if save && !reg.enabled.load(Ordering::Acquire) {
-        return Err("Turn on Play over the internet first".into());
+        return Err(messages::ENABLE.into());
     }
     {
         let list = reg.profiles.lock().unwrap();
         if list.len() >= LIMIT {
-            return Err("Remove a network before adding another".into());
+            return Err(messages::LIMIT.into());
         }
         if provider == "zerotier" && list.iter().any(|p| p.provider == "zerotier") {
-            return Err("Remove the current ZeroTier network before joining another".into());
+            return Err(messages::ZEROTIER_LIMIT.into());
         }
         // Preserve access to both pre-existing nodes if both forms were saved.
         if list
             .iter()
             .any(|p| p.id == id || (save && matches_selector(&p.id, &id)))
         {
-            return Err("Network already added".into());
+            return Err(messages::DUPLICATE.into());
         }
     }
     let dir = reg.root.join(&id);
     let state = dir.join("node");
-    private_dir(&reg.root).map_err(|_| "Cannot create network directory")?;
+    private_dir(&reg.root).map_err(|_| messages::DIRECTORY)?;
     let lease = lifecycle::lease(&reg.root, &id)?;
     let new =
         save.then(|| json!({"provider":provider,"network":network,"acceptRoutes":accept_routes}));
@@ -467,7 +466,7 @@ impl Profile {
         // Probe the ABI once, only after opt-in and on the worker. A wrong-architecture
         // or incomplete install cannot be repaired by reconnecting every minute.
         if !usable(&self.provider, &self.config.library) {
-            report(Status::Error("Network component is unavailable"));
+            report(Status::Error(messages::COMPONENT));
             return;
         }
         let mut backoff = Duration::from_secs(1);
@@ -485,9 +484,7 @@ impl Profile {
                     report(Status::Connecting);
                 }
                 Err(_) => {
-                    report(Status::Error(
-                        "Network unavailable. Check authorization and the installed component.",
-                    ));
+                    report(Status::Error(messages::AUTHORIZATION));
                 }
             }
             // Also covers provider restarts and accounts awaiting renewed approval.
@@ -563,7 +560,7 @@ impl Profile {
 }
 
 pub fn remove(id: &str) -> Result<(), String> {
-    let reg = REGISTRY.get().ok_or("Networks are unavailable")?;
+    let reg = REGISTRY.get().ok_or(messages::UNAVAILABLE)?;
     reg.remove(id, Duration::from_millis(500))
 }
 
@@ -592,7 +589,7 @@ pub fn status() -> String {
             let (state, detail) = match &status {
                 Status::Connecting => ("connecting", String::new()),
                 Status::Login(url) if https(url) => ("login", url.clone()),
-                Status::Login(_) => ("error", "Invalid sign-in address".into()),
+                Status::Login(_) => ("error", messages::LOGIN.into()),
                 Status::ApprovalPending => ("approve", String::new()),
                 Status::Approve(id) => ("approve", id.clone()),
                 Status::Online(addr) => ("online", addr.ip().to_string()),

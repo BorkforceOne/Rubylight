@@ -34,7 +34,7 @@ const base = {
     devices: 2,
     published: 2,
     dhtError: null,
-    paths: [{ device: 'Phone', peer: '198.51.100.7:50000', connected: true }],
+    paths: [{ device: 'Phone', peer: '198.51.100.7:50000', provider: null, connected: true }],
     pathErrors: [],
   },
   notes: [],
@@ -49,6 +49,17 @@ test('the internet status shows the mapping method, the public address and conne
   assert.match(out, /2 of 2 can find this PC/);
   assert.match(out, /Phone/);
   assert.match(out, /Connected directly/);
+  assert.match(out, /198\.51\.100\.7:50000/);
+});
+
+test('a private network may relay a connected device and never shows the internal endpoint', () => {
+  for (const [provider, peer] of [['Tailscale', '[100::1:6440:1]:50000'], ['ZeroTier', null], [null, null]]) {
+    const paths = [{ device: 'Phone', connected: true, provider, peer }];
+    const out = html({ ...base, rendezvous: { ...base.rendezvous, paths } });
+    assert.match(out, /Connected/);
+    assert.doesNotMatch(out, /directly|100::1:6440:1/);
+    if (provider) assert.ok(out.includes(provider));
+  }
 });
 
 test('a failed mapping says why, per port and for the router', () => {

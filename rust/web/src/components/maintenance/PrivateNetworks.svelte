@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, ApiError, type PrivateNetworks } from '../../lib/api';
+  import { hostText } from '../../lib/i18n';
   import { poll } from '../../lib/format';
   import Panel from '../Panel.svelte';
   import { reason } from './util';
@@ -29,7 +30,7 @@
     } catch (error) {
       if (current !== sequence) return;
       if (error instanceof ApiError && (error.status === 401 || error.status === 403)) snapshot = null;
-      else refreshProblem = reason(error);
+      else refreshProblem = hostText(reason(error));
     }
   }
 
@@ -44,7 +45,7 @@
       network = '';
       acceptRoutes = false;
     } catch (error) {
-      problem = reason(error);
+      problem = hostText(reason(error));
     } finally {
       busy = false;
     }
@@ -70,6 +71,8 @@
             <span>Approve this device in your network. {profile.detail}</span>
           {:else if profile.state === 'online'}
             <span>Connected · {profile.detail}</span>
+          {:else if profile.state === 'error'}
+            <span>{hostText(profile.detail)}</span>
           {:else}
             <span>{profile.detail || 'Connecting…'}</span>
           {/if}

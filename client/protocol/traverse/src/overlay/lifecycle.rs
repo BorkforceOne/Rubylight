@@ -10,16 +10,15 @@ pub(super) fn lease(root: &Path, id: &str) -> Result<fs::File, String> {
         .read(true) // Windows cannot lock an append-only handle.
         .append(true)
         .open(root.join(format!("{id}.lock")))
-        .map_err(|_| "Cannot open network lock")?;
-    file.try_lock()
-        .map_err(|_| "Network is in use by another instance")?;
+        .map_err(|_| messages::LOCK)?;
+    file.try_lock().map_err(|_| messages::IN_USE)?;
     Ok(file)
 }
 
 impl Profile {
     pub(super) fn display_status(&self) -> Status {
         if self.config.stop.load(Ordering::Acquire) {
-            return Status::Error("Waiting for the network to stop. Local identity retained.");
+            return Status::Error(messages::STOPPING);
         }
         self.status.lock().unwrap().clone()
     }
@@ -48,11 +47,11 @@ impl Registry {
             return;
         }
         if !self.enabled.load(Ordering::Acquire) {
-            *p.status.lock().unwrap() = Status::Error("Play over the internet is off");
+            *p.status.lock().unwrap() = Status::Error(messages::OFF);
             return;
         }
         if !installed(&p.provider, &p.config.library) {
-            *p.status.lock().unwrap() = Status::Error("Network component is unavailable");
+            *p.status.lock().unwrap() = Status::Error(messages::COMPONENT);
             return;
         }
         let worker = p.clone();
@@ -62,7 +61,7 @@ impl Registry {
             .spawn(move || worker.run())
         {
             Ok(handle) => *p.worker.lock().unwrap() = Some(handle),
-            Err(_) => *p.status.lock().unwrap() = Status::Error("Could not start network"),
+            Err(_) => *p.status.lock().unwrap() = Status::Error(messages::START),
         }
     }
 
@@ -98,7 +97,7 @@ impl Registry {
             });
         if result.is_err() {
             // Keep the stop request and identity in place until process exit.
-            *p.status.lock().unwrap() = Status::Error("Restart to finish stopping the network");
+            *p.status.lock().unwrap() = Status::Error(messages::RESTART);
         }
     }
 
@@ -140,7 +139,7 @@ impl Registry {
                     .unwrap()
                     .retain(|other| !Arc::ptr_eq(other, p));
             } else {
-                *p.status.lock().unwrap() = Status::Error("Cannot remove network identity");
+                *p.status.lock().unwrap() = Status::Error(messages::FORGET);
             }
         } else {
             self.resume(p);
@@ -157,7 +156,7 @@ impl Registry {
                 .iter()
                 .find(|p| p.id == id)
                 .cloned()
-                .ok_or("Unknown network")?;
+                .ok_or(messages::UNKNOWN)?;
             if !p.removing.load(Ordering::Acquire) {
                 #[cfg(target_os = "tvos")]
                 keychain::get()?.erase(id)?;
@@ -165,7 +164,7 @@ impl Registry {
                 {
                     let dir = self.root.join(id);
                     fs::rename(dir.join("profile.json"), dir.join("removing.json"))
-                        .map_err(|_| "Cannot remove saved network")?;
+                        .map_err(|_| messages::REMOVE)?;
                 }
                 p.removing.store(true, Ordering::Release);
             }
@@ -181,9 +180,7 @@ impl Registry {
             .any(|p| Arc::ptr_eq(p, &profile))
         {
             if Instant::now() >= deadline {
-                return Err(
-                    "Removal pending. Local identity retained until shutdown completes.".into(),
-                );
+                return Err(messages::PENDING.into());
             }
             thread::sleep(Duration::from_millis(10));
         }
@@ -264,16 +261,13 @@ mod tests {
         let (reg, p) = fixture();
         reg.resume(&p);
         assert!(p.worker.lock().unwrap().is_none());
-        assert!(matches!(
-            p.display_status(),
-            Status::Error("Play over the internet is off")
-        ));
+        assert!(matches!(p.display_status(), Status::Error(messages::OFF)));
         assert!(lease(&reg.root, &p.id).is_err());
         reg.set_enabled(true);
         assert!(p.worker.lock().unwrap().is_none());
         assert!(matches!(
             p.display_status(),
-            Status::Error("Network component is unavailable")
+            Status::Error(messages::COMPONENT)
         ));
         assert!(p.config.state.join("identity").is_file());
         reg.remove(&p.id, Duration::ZERO).unwrap();

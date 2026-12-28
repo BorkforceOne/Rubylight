@@ -3,6 +3,24 @@
 use super::*;
 
 #[test]
+fn console_hides_virtual_peers_even_after_their_profile_is_gone() {
+    let path = |peer: &str| {
+        console_path(&traverse::host::PathStatus {
+            device: "Phone".into(),
+            peer: Some(peer.parse().unwrap()),
+            connected: true,
+        })
+    };
+    assert_eq!(
+        path("[100::1:6440:1]:50000"),
+        json!({"device": "Phone", "peer": null, "provider": null, "connected": true})
+    );
+    for peer in ["198.51.100.7:50000", "[2001:db8::1]:50000"] {
+        assert_eq!(path(peer)["peer"], peer);
+    }
+}
+
+#[test]
 fn only_public_ipv4_counts_as_external() {
     assert!(public_ipv4("203.0.113.5".parse().unwrap()));
     assert!(!public_ipv4("192.168.1.1".parse().unwrap()));

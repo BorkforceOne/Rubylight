@@ -10,7 +10,7 @@ covers the desktop client. On iPhone, iPad, Apple TV and LG TVs the app works
 as on a computer; what is different there is on the
 [website's privacy page](https://rubylight.de/privacy/#nightjar).
 
-Nightjar streams your PC's desktop, apps, video and audio directly to your
+Nightjar streams your PC's desktop, apps, video and audio to your
 device. Your controls and any clipboard text you choose to send go to your PC.
 Nightjar does not operate a streaming relay, advertising service, analytics
 service or automatic crash-report upload service, and has no user accounts.
@@ -137,7 +137,7 @@ PC gives the key over the encrypted connection the two paired with, at home
 and also through a VPN such as Tailscale. An invite link from a friend brings
 one along.
 
-To find such a PC, Nightjar asks public servers. It doesn't wait until every
+For the direct punch, Nightjar asks public servers. It doesn't wait until every
 other way has failed: from another network than the PC's, it asks them as
 early as one second after it starts looking, while the PC's own addresses
 (local network, VPN, IPv6 or a forwarded port) are still being tried. If the
@@ -159,9 +159,25 @@ A node that sees a note published can link that device's notes within the
 same hour, but not across hours: the signing key changes every hour and
 only this device and the PC can derive the next one. Notes published by
 older versions keep their one static signing key until they expire, so
-those stay linkable across hours until then. The stream then goes directly
-between this device and the PC, sealed with those keys. No server of the
-Nightjar project is involved. Turn the setting off to never contact them.
+those stay linkable across hours until then. On a punched path the encrypted
+stream travels directly between this device and the PC. Turn the setting off
+to stop these lookups.
+
+### Private networks
+
+To [join a private network in Nightjar](remote-setup.md#private-networks),
+sign in through Tailscale or your own coordination server, or authorize the
+device in your ZeroTier controller. The provider handles device identity,
+membership and IP addresses, even between streams. Nightjar gets the PC's
+private network addresses over paired HTTPS. They stay out of the public
+directory. Nightjar can try the private network alongside the direct punch.
+A relay may carry the encrypted stream and see its timing and volume.
+
+Turning off **Play over the internet** suspends memberships and keeps their
+identities on this device. Remove the profile to delete its local identity
+once the provider shuts down. Revoke the device separately with the provider.
+
+### Other connections
 
 Opening a help or source link contacts the website you choose to visit. The
 site and your browser apply their own privacy practices.
@@ -298,6 +314,7 @@ on for this access; it usually passes those to its provider too. Apart from your
 - The servers and the public directory named above under **Play over the
   internet**, only while that setting is on, to find a PC that does not answer
   directly, as described there.
+- The [private network providers](#private-networks) you join in Nightjar.
 - `qt.conntest.moonlight-stream.org`, Moonlight's port-test server, only when
   you choose **Test the network** on the card of a stream that could not
   start; never during a stream. It tries TCP ports 47984, 47989 and 48010 and

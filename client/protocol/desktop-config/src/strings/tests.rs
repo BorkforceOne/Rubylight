@@ -18,6 +18,15 @@ fn a_longer_notice_shows_longer_within_limits() {
 }
 
 #[test]
+fn private_networks_translate_validation_and_lifecycle_but_keep_provider_details() {
+    with_lang(Lang::De, || {
+        assert!(tr("Enter a managed 16-digit ZeroTier network ID").contains("16-stellige"));
+        assert!(tr("Play over the internet is off").contains("ausgeschaltet"));
+        assert_eq!(tr("SDK 4711"), "SDK 4711");
+    });
+}
+
+#[test]
 fn english_is_the_literal_and_german_is_looked_up() {
     assert_eq!(translate(Lang::En, "Add PC"), "Add PC");
     assert_eq!(translate(Lang::De, "Add PC"), "PC hinzufügen");

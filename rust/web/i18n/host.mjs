@@ -28,6 +28,7 @@ const PLACES = [
   'host/stream/src/workstation',
   'host/web/src/card_hdr.rs', 'host/stream/src/stream_tips.rs', 'host/stream/src/state/graphics_check.rs',
   '../client/protocol/native-api/src/mcp_ipc/assist/proposals.rs',
+  '../client/protocol/traverse/src/overlay/messages.rs',
   'windows/io/src/nucleus/session.rs', 'windows/io/src/nucleus/session/launch.rs',
   'core/config/src', 'core/session/src/log_analysis.rs', 'core/session/src/usbip_doctor.rs', 'core/session/src/quick_suspend',
   'core/session/src/settings_backup.rs', 'core/session/src/settings_backup', 'core/session/src/device_overrides.rs',

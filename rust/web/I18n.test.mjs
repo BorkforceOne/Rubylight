@@ -350,6 +350,17 @@ test('no percent sign stands alone at the start of a line', () => {
   }
 });
 
+test('private network validation and errors translate while provider details stay intact', () => {
+  try {
+    i18n.useLanguage('de', languageFile('de', [], 'console'));
+    assert.match(i18n.hostText('Enter a managed 16-digit ZeroTier network ID'), /16-stellige/);
+    assert.match(i18n.hostText('Play over the internet is off'), /ausgeschaltet/);
+    assert.equal(i18n.hostText('SDK 4711'), 'SDK 4711');
+  } finally {
+    inEnglish();
+  }
+});
+
 test('why a game keeps another Steam account or stays closed is said in the language', () => {
   const english = "The game was not started. Steam on the PC still uses the account of the device that played before, and that one goes first. Steam did not close when asked. Close it on the PC, then try again.";
   const refused = 'Background games have stereo sound. Set the sound of this device to stereo, then start the game again.';

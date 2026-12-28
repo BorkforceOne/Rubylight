@@ -165,7 +165,7 @@ fn panel(ui: &mut Ui, hooks: &PrivateNetworks, form: &mut Form, tv: bool) {
             form.add(ui, hooks);
         }
         if let Some(error) = &form.error {
-            ui.colored_label(*WARN, error);
+            ui.colored_label(*WARN, tr(error));
         }
         for profile in form.profiles.clone().iter() {
             form.profile(ui, hooks, profile, tv);
@@ -291,7 +291,7 @@ impl Form {
                     ui.label(format!("{} · {detail}", tr("Online")));
                 }
                 "error" => {
-                    ui.colored_label(*WARN, trf("Failed: {}", &[&detail]));
+                    ui.colored_label(*WARN, trf("Failed: {}", &[&tr(detail)]));
                 }
                 _ => {
                     ui.label(tr("Connecting"));

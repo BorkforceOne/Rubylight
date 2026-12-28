@@ -204,7 +204,13 @@ export interface InternetPlayStatus {
     devices: number;
     published: number;
     dhtError: string | null;
-    paths: { device: string; peer: string | null; connected: boolean }[];
+    paths: {
+      device: string;
+      /** Null for private networks, including profiles that have since been removed. */
+      peer: string | null;
+      provider: 'Tailscale' | 'ZeroTier' | null;
+      connected: boolean;
+    }[];
     /** Devices whose path did not start lately, and why. */
     pathErrors: { device: string; error: string }[];
   } | null;

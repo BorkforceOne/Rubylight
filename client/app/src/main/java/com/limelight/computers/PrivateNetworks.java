@@ -17,6 +17,8 @@ import android.widget.RadioGroup;
 import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
+import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MutableLiveData;
 
 import com.limelight.BuildConfig;
 import com.limelight.R;
@@ -35,7 +37,8 @@ import java.util.concurrent.Executors;
 import java.util.function.Supplier;
 
 public final class PrivateNetworks {
-    private static volatile boolean tailscale, zerotier, saved;
+    private static volatile boolean tailscale, zerotier;
+    private static final MutableLiveData<Boolean> OFFERED = new MutableLiveData<>();
     private static final ExecutorService EDITS = Executors.newSingleThreadExecutor();
 
     // SharedPreferences keeps listeners weakly. Observe changes even while
@@ -57,20 +60,32 @@ public final class PrivateNetworks {
         boolean hasTailscale = libs != null && new File(libs, "librltsnet.so").isFile();
         boolean hasZeroTier = libs != null && new File(libs, "libzt.so").isFile();
         if (!"".equals(NightjarJni.privateNetworksInit(context.getNoBackupFilesDir().getAbsolutePath(),
-                hasTailscale, hasZeroTier))) return;
-        saved = !"[]".equals(NightjarJni.privateNetworksStatus());
-        if (!BuildConfig.NETWORK_SDKS) return;
+                hasTailscale, hasZeroTier))) {
+            OFFERED.postValue(false);
+            return;
+        }
+        boolean saved = !"[]".equals(NightjarJni.privateNetworksStatus());
+        if (!BuildConfig.NETWORK_SDKS) {
+            loaded(false, false, saved);
+            return;
+        }
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
         prefs.registerOnSharedPreferenceChangeListener(CHANGES);
         EDITS.execute(() -> syncEnabled(prefs));
         // The APK extracts these with useLegacyPackaging. Loading a provider just to
         // ask if it is installed would start its runtime even before the user opts in.
-        tailscale = hasTailscale;
-        zerotier = hasZeroTier;
+        loaded(hasTailscale, hasZeroTier, saved);
     }
 
-    public static boolean offered() {
-        return tailscale || zerotier || saved;
+    static void loaded(boolean hasTailscale, boolean hasZeroTier, boolean saved) {
+        tailscale = hasTailscale;
+        zerotier = hasZeroTier;
+        OFFERED.postValue(tailscale || zerotier || saved);
+    }
+
+    /** Unset until the loader has checked both providers and saved memberships. */
+    public static LiveData<Boolean> offered() {
+        return OFFERED;
     }
 
     public static void show(Activity activity) {
@@ -141,7 +156,7 @@ public final class PrivateNetworks {
                 memberships.setVisibility(View.VISIBLE);
                 problem.setVisibility(View.GONE);
                 if (!"".equals(error)) {
-                    problem.setText(error);
+                    problem.setText(message(error));
                     problem.setVisibility(View.VISIBLE);
                 } else if (adding) {
                     network.setText("");
@@ -160,7 +175,7 @@ public final class PrivateNetworks {
         if (status == null || status.equals(previous)) return;
         try {
             JSONArray profiles = new JSONArray(status);
-            saved = profiles.length() != 0;
+            if (!tailscale && !zerotier) OFFERED.setValue(profiles.length() != 0);
             memberships.removeAllViews();
             for (int i = 0; i < profiles.length(); i++) profile(profiles.getJSONObject(i));
             previous = status;
@@ -168,6 +183,67 @@ public final class PrivateNetworks {
             // The status may contain a one-time sign-in URL. Never log the payload or parser error.
             problem.setText(R.string.ws_files_state_failed);
             problem.setVisibility(View.VISIBLE);
+        }
+    }
+
+    // Only the app's fixed validation and lifecycle messages are translation keys.
+    String message(String error) {
+        if (error == null) return activity.getString(R.string.ws_files_state_failed);
+        switch (error) {
+            case "Enter a managed 16-digit ZeroTier network ID":
+                return activity.getString(R.string.private_networks_error_zerotier_id);
+            case "Choose Tailscale with its default or an HTTPS coordination server, or ZeroTier":
+                return activity.getString(R.string.private_networks_error_provider);
+            case "Networks are unavailable":
+                return activity.getString(R.string.private_networks_error_unavailable);
+            case "Unsupported platform":
+                return activity.getString(R.string.private_networks_error_platform);
+            case "Network component is missing":
+                return activity.getString(R.string.private_networks_error_missing);
+            case "Turn on Play over the internet first":
+                return activity.getString(R.string.private_networks_error_enable);
+            case "Remove a network before adding another":
+                return activity.getString(R.string.private_networks_error_limit);
+            case "Remove the current ZeroTier network before joining another":
+                return activity.getString(R.string.private_networks_error_zerotier_limit);
+            case "Network already added":
+                return activity.getString(R.string.private_networks_error_duplicate);
+            case "Cannot create network directory":
+                return activity.getString(R.string.private_networks_error_directory);
+            case "Network is being removed":
+                return activity.getString(R.string.private_networks_error_removing);
+            case "Network was removed":
+                return activity.getString(R.string.private_networks_error_removed);
+            case "Cannot save network":
+                return activity.getString(R.string.private_networks_error_save);
+            case "Network component is unavailable":
+                return activity.getString(R.string.private_networks_error_component);
+            case "Network unavailable. Check authorization and the installed component.":
+                return activity.getString(R.string.private_networks_error_authorization);
+            case "Invalid sign-in address":
+                return activity.getString(R.string.private_networks_error_login);
+            case "Cannot open network lock":
+                return activity.getString(R.string.private_networks_error_lock);
+            case "Network is in use by another instance":
+                return activity.getString(R.string.private_networks_error_in_use);
+            case "Waiting for the network to stop. Local identity retained.":
+                return activity.getString(R.string.private_networks_error_stopping);
+            case "Play over the internet is off":
+                return activity.getString(R.string.private_networks_error_off);
+            case "Could not start network":
+                return activity.getString(R.string.private_networks_error_start);
+            case "Restart to finish stopping the network":
+                return activity.getString(R.string.private_networks_error_restart);
+            case "Cannot remove network identity":
+                return activity.getString(R.string.private_networks_error_forget);
+            case "Unknown network":
+                return activity.getString(R.string.private_networks_error_unknown);
+            case "Cannot remove saved network":
+                return activity.getString(R.string.private_networks_error_remove);
+            case "Removal pending. Local identity retained until shutdown completes.":
+                return activity.getString(R.string.private_networks_error_pending);
+            default:
+                return error;
         }
     }
 
@@ -181,7 +257,7 @@ public final class PrivateNetworks {
         switch (state) {
             case "online": status = activity.getString(R.string.pc_status_online) + " · " + detail; break;
             case "approve": status = activity.getString(R.string.private_networks_approve) + " " + detail; break;
-            case "error": status = activity.getString(R.string.ws_files_state_failed) + " · " + detail; break;
+            case "error": status = activity.getString(R.string.ws_files_state_failed) + " · " + message(detail); break;
             case "login": status = ""; break;
             default: status = activity.getString(R.string.conn_establishing_title);
         }

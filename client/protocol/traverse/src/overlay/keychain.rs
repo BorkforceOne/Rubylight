@@ -6,8 +6,8 @@ use serde_json::Map;
 
 const KEY: &str = "networks.v1";
 const READ: &str = "Cannot read networks";
-const SAVE: &str = "Cannot save network";
-const REMOVE: &str = "Cannot remove saved network";
+const SAVE: &str = messages::SAVE;
+const REMOVE: &str = messages::REMOVE;
 type Index = Map<String, Value>;
 type Write = dyn Fn(&str, &[u8]) -> bool + Send + Sync;
 
@@ -148,7 +148,7 @@ impl Store {
     ) -> Result<(), &'static str> {
         let mut index = self.index.lock().unwrap();
         if new.is_some() && index.contains_key(id) {
-            return Err("Network already added");
+            return Err(messages::DUPLICATE);
         }
         if new.is_some()
             && let Err(e) = fs::remove_dir_all(dir)

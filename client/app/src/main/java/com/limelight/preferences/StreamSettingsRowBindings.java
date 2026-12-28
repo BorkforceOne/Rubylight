@@ -635,14 +635,11 @@ final class StreamSettingsRowBindings {
             });
         }
         Preference networks = fragment.findPreference("private_networks");
-        if (PrivateNetworks.offered()) {
-            networks.setOnPreferenceClickListener(preference -> {
-                PrivateNetworks.show(activity);
-                return true;
-            });
-        } else {
-            ((PreferenceCategory) fragment.findPreference("category_streaming_connection")).removePreference(networks);
-        }
+        fragment.setShown(networks.getKey(), Boolean.TRUE.equals(PrivateNetworks.offered().getValue()));
+        networks.setOnPreferenceClickListener(preference -> {
+            PrivateNetworks.show(activity);
+            return true;
+        });
         // Set before the search descriptions are read: the tests' names find the row.
         Preference networkTests = fragment.findPreference(StreamSettings.NETWORK_TESTS_KEY);
         networkTests.setSummary(networkTestsSummary(activity));
