@@ -2570,6 +2570,7 @@ mod tests {
             assert_eq!(list.len(), 2);
             let zt = list.iter().find(|p| p.id == id_zt).unwrap().clone();
             let ts = list.iter().find(|p| p.id == id_ts).unwrap().clone();
+            drop(list);
             assert!(matches!(zt.display_status(), Status::Error(messages::SAVE)));
             assert!(zt.check_lease().is_ok());
             assert!(matches!(ts.display_status(), Status::Error(messages::OFF)));
@@ -2636,6 +2637,7 @@ mod tests {
         let list = reg.profiles.lock().unwrap().clone();
         assert_eq!(list.len(), 1);
         let ts = list[0].clone();
+        drop(list);
         assert!(matches!(ts.display_status(), Status::Error(messages::SAVE)));
         reg.enabled.store(true, Ordering::Release);
         reg.resume(&ts);
