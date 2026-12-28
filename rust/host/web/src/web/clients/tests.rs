@@ -788,3 +788,54 @@ fn update_treats_masked_legacy_perm_bits_as_revoked() {
     assert_eq!(updated["disconnected"], true);
     assert_eq!(f.host.paired.read().unwrap().clients[0].perm, PERM);
 }
+
+#[test]
+fn grip_chords_follow_saved_app_and_device_overrides_through_launch_and_reset() {
+    use butterpollo_input_policy::input_policy::{PADDLES, Policy};
+    use butterpollo_session::session::Role;
+    let f = Fixture::new();
+    let client = f.client(PERM);
+    let device = |overrides| {
+        handle(
+            &f.host,
+            "POST",
+            "/api/clients/update",
+            &json!({"uuid": client.uuid, "config_overrides": overrides}),
+        )
+    };
+    let game = |overrides| {
+        super::super::apps::handle(
+            &f.host,
+            "POST",
+            "/api/apps",
+            &json!({"uuid": "grips", "name": "Game", "config-overrides": overrides}),
+        )
+    };
+    let launch = || {
+        let saved = f.host.paired.read().unwrap().clients[0].clone();
+        let mut launch = f.launch(saved, Role::Stream);
+        launch.app_id = f
+            .host
+            .apps
+            .read()
+            .unwrap()
+            .iter()
+            .find(|app| app.extra.get("uuid") == Some(&json!("grips")))
+            .unwrap()
+            .id();
+        let config = butterpollo_stream::stream::effective_config(&f.host, &launch).unwrap();
+        Policy::resolve(&config)
+            .unwrap()
+            .map_back_grips(PADDLES[1], 12, 34)
+    };
+
+    device(json!({"back_grip_l4":"a+lt"})).unwrap();
+    game(json!({"back_grip_l4":"b+lb+rt"})).unwrap();
+    assert_eq!(launch(), (0x2100, 12, 255));
+    assert!(game(json!({"back_grip_l4":"a+none"})).is_err());
+    assert_eq!(launch(), (0x2100, 12, 255));
+    game(json!({})).unwrap();
+    assert_eq!(launch(), (0x1000, 255, 34));
+    device(json!({})).unwrap();
+    assert_eq!(launch(), (PADDLES[1], 12, 34));
+}
