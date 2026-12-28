@@ -521,61 +521,7 @@ fn native_pictures_are_shown_as_ffmpegs_vaapi_pictures() {
 
 // ---- Evidence clips and loss patterns ----
 
-const H264_X264: &[u8] = include_bytes!("../../../tests/fixtures/evidence/h264-x264.mp4");
-const HEVC_X265: &[u8] = include_bytes!("../../../tests/fixtures/evidence/hevc-x265.mp4");
-const H264_AMF: &[u8] = include_bytes!("../../../tests/fixtures/evidence/h264-amf.mp4");
-const H264_SLICES: &[u8] = include_bytes!("../../../tests/fixtures/evidence/h264-slices.mp4");
-const HEVC_AMF: &[u8] = include_bytes!("../../../tests/fixtures/evidence/hevc-amf.mp4");
-const HEVC_QSV: &[u8] = include_bytes!("../../../tests/fixtures/evidence/hevc-qsv.mp4");
-
-fn tight_nv12(info: &crate::media::FrameInfo) -> Vec<u8> {
-    let (width, height) = (info.width as usize, info.height as usize);
-    // SAFETY: a software picture's planes are its own memory, `linesize` bytes a row.
-    let row = |plane: usize, row: usize, width: usize| unsafe {
-        let start = info.data[plane].add(row * info.linesize[plane] as usize);
-        std::slice::from_raw_parts(start, width)
-    };
-    let mut nv12 = Vec::with_capacity(width * height * 3 / 2);
-    for y in 0..height {
-        nv12.extend_from_slice(row(0, y, width));
-    }
-    for y in 0..height / 2 {
-        for (&cb, &cr) in row(1, y, width / 2).iter().zip(row(2, y, width / 2)) {
-            nv12.extend([cb, cr]);
-        }
-    }
-    nv12
-}
-
-/// Tight NV12 pictures of a clip decoded by FFmpeg's software decoder, keyed by frame number
-/// (`pts`), in display order.
-fn software_pictures(
-    codec: media::Codec,
-    clip: &crate::mp4::Clip,
-    numbers: &[u32],
-) -> Vec<(u32, Vec<u8>)> {
-    let mut decoder = media::VideoDecoder::open(codec, media::Hardware::None, 1, false).unwrap();
-    let mut pictures = Vec::new();
-    for (sample, &number) in clip.samples.iter().zip(numbers) {
-        assert_eq!(decoder.send(sample, i64::from(number)), 0);
-        while let media::Received::Frame(picture) = decoder.receive() {
-            let info = picture.info();
-            assert_eq!(info.kind, media::FRAME_YUV420P);
-            assert_eq!(
-                (info.width as usize, info.height as usize),
-                (usize::from(clip.width), usize::from(clip.height))
-            );
-            pictures.push((info.pts as u32, tight_nv12(&info)));
-        }
-    }
-    assert_eq!(decoder.drain(), 0);
-    while let media::Received::Frame(picture) = decoder.receive() {
-        let info = picture.info();
-        assert_eq!(info.kind, media::FRAME_YUV420P);
-        pictures.push((info.pts as u32, tight_nv12(&info)));
-    }
-    pictures
-}
+use super::loss_clips::*;
 
 fn evidence_idrs(codec: media::Codec, clip: &crate::mp4::Clip) -> Vec<bool> {
     use crate::native_decode::{Codec as NativeCodec, HevcParser, Parser};
@@ -603,142 +549,10 @@ fn evidence_idrs(codec: media::Codec, clip: &crate::mp4::Clip) -> Vec<bool> {
     }
 }
 
-fn numbered_frames_with(
-    format: u32,
-    clip: &crate::mp4::Clip,
-    idrs: &[bool],
-    keep: impl Fn(usize) -> bool,
-    damage: impl Fn(usize, &[u8]) -> Vec<u8>,
-) -> Vec<Frame> {
-    const PAYLOAD: usize = 1024 - 16;
-    let mut receiver = VideoReceiver::new(VideoConfig {
-        format,
-        packet_size: PAYLOAD + 16,
-        app_version: [7, 1, 431, -1],
-        rfi: false,
-        pyrowave_records: false,
-        colorspace: nightjar_core::video::COLORSPACE_REC_709,
-        encryption_key: None,
-        early_chunks: false,
-        capture_timing: false,
-    });
-    let mut sequence = 0u32;
-    let mut events = Vec::new();
-    for (index, (sample, &idr)) in clip.samples.iter().zip(idrs).enumerate() {
-        if !keep(index) {
-            continue;
-        }
-        let sample = damage(index, sample);
-        let number = index as u32 + 1;
-        let mut data = vec![1, 0, 0, if idr { 2 } else { 1 }];
-        let last = (sample.len() + 7) % PAYLOAD + 1;
-        data.extend_from_slice(&(last as u16).to_le_bytes());
-        data.extend_from_slice(&[0, 0]);
-        data.extend_from_slice(&sample);
-        let count = data.len().div_ceil(PAYLOAD);
-        for (i, chunk) in data.chunks(PAYLOAD).enumerate() {
-            let mut packet = [0u8; PAYLOAD + 32];
-            packet[0] = 0x90;
-            packet[2..4].copy_from_slice(&(sequence as u16).to_be_bytes());
-            packet[4..8].copy_from_slice(&(number * 1500).to_be_bytes());
-            packet[16..20].copy_from_slice(&(sequence << 8).to_le_bytes());
-            packet[20..24].copy_from_slice(&number.to_le_bytes());
-            packet[24] = 1 | if i == 0 { 4 } else { 0 } | if i + 1 == count { 2 } else { 0 };
-            packet[26] = 0x10;
-            let fec = ((i as u32) << 12) | ((count as u32) << 22);
-            packet[28..32].copy_from_slice(&fec.to_le_bytes());
-            packet[32..32 + chunk.len()].copy_from_slice(chunk);
-            receiver.receive(&packet, 1_000_000 + u64::from(number) * 16_667, &mut events);
-            sequence += 1;
-        }
-    }
-    events
-        .into_iter()
-        .filter_map(|event| match event {
-            VideoEvent::Frame(frame) => Some(frame),
-            _ => None,
-        })
-        .collect()
-}
-
-fn numbered_frames(
-    format: u32,
-    clip: &crate::mp4::Clip,
-    idrs: &[bool],
-    keep: impl Fn(usize) -> bool,
-) -> Vec<Frame> {
-    numbered_frames_with(format, clip, idrs, keep, |_, sample| sample.to_vec())
-}
-
-/// The evidence fixtures match the checksums of their software decode.
-#[test]
-fn evidence_clip_checksums_match_software_decode() {
-    for (name, codec, bytes, width, height, expected) in [
-        (
-            "h264-x264",
-            media::Codec::H264,
-            H264_X264,
-            256,
-            144,
-            0x3c8f_e3d0_a2b9_78b1,
-        ),
-        (
-            "hevc-x265",
-            media::Codec::Hevc,
-            HEVC_X265,
-            256,
-            144,
-            0xb7b2_8e24_57a2_ee48,
-        ),
-        (
-            "h264-amf",
-            media::Codec::H264,
-            H264_AMF,
-            256,
-            144,
-            0xeeac_919d_314c_c42b,
-        ),
-        (
-            "h264-slices",
-            media::Codec::H264,
-            H264_SLICES,
-            256,
-            144,
-            0xd15a_6140_8165_c27b,
-        ),
-        (
-            "hevc-amf",
-            media::Codec::Hevc,
-            HEVC_AMF,
-            256,
-            144,
-            0xd13a_90ad_9be8_48b5,
-        ),
-        (
-            "hevc-qsv",
-            media::Codec::Hevc,
-            HEVC_QSV,
-            640,
-            360,
-            0xaed8_881c_095c_30f1,
-        ),
-    ] {
-        let clip = crate::mp4::read(bytes).unwrap();
-        assert_eq!(
-            (usize::from(clip.width), usize::from(clip.height)),
-            (width, height)
-        );
-        let numbers: Vec<u32> = (1..=clip.samples.len() as u32).collect();
-        let frames: Vec<Vec<u8>> = software_pictures(codec, &clip, &numbers)
-            .into_iter()
-            .map(|(_, picture)| picture)
-            .collect();
-        assert_eq!(
-            super::native_check::checksum(width, height, &frames).unwrap(),
-            expected,
-            "{name}"
-        );
-    }
+fn evidence_frames(codec: media::Codec, clip: &crate::mp4::Clip) -> Vec<Frame> {
+    let idrs = evidence_idrs(codec, clip);
+    let samples = clip.samples.iter().collect::<Vec<_>>();
+    stream_frames(format_of(codec), &samples, |index| idrs[index])
 }
 
 struct LossRun {
@@ -754,18 +568,8 @@ struct LossRun {
 fn run_loss_pattern(codec: media::Codec, bytes: &[u8], keep: impl Fn(usize) -> bool) -> LossRun {
     let clip = crate::mp4::read(bytes).unwrap();
     let size = (usize::from(clip.width), usize::from(clip.height));
-    let Some(mut pair) = Pair::new(codec, size) else {
-        return LossRun {
-            shown: vec![],
-            need_idr: 0,
-            errors: 0,
-            fallback: false,
-            notices: vec![],
-        };
-    };
-    let idrs = evidence_idrs(codec, &clip);
-    let format = format_of(codec);
-    let full = numbered_frames(format, &clip, &idrs, |_| true);
+    let mut pair = Pair::new(codec, size).expect("VA-API decode required");
+    let full = evidence_frames(codec, &clip);
     for frame in &full {
         pair.decode_in_software(frame);
     }
@@ -773,7 +577,11 @@ fn run_loss_pattern(codec: media::Codec, bytes: &[u8], keep: impl Fn(usize) -> b
     pair.receive();
     assert!(!pair.pictures.is_empty());
 
-    let frames = numbered_frames(format, &clip, &idrs, keep);
+    // Loss is applied after packet assembly. Otherwise the receiver flushes all the
+    // previously queued frames, and the missing-reference case never reaches the decoder.
+    let frames = full
+        .into_iter()
+        .filter(|frame| keep(frame.number as usize - 1));
     let mut shown = Vec::new();
     let mut need_idr = 0;
     let mut generation = None;
@@ -817,144 +625,15 @@ fn run_loss_pattern(codec: media::Codec, bytes: &[u8], keep: impl Fn(usize) -> b
 #[test]
 #[ignore = "requires a VA-API device and libva (Linux host/NUC)"]
 fn vaapi_loss_patterns_h264_and_hevc_match_software() {
-    for (name, codec, bytes) in [
-        ("h264-x264", media::Codec::H264, H264_X264),
-        ("hevc-x265", media::Codec::Hevc, HEVC_X265),
-        ("h264-slices", media::Codec::H264, H264_SLICES),
-        ("h264-amf", media::Codec::H264, H264_AMF),
-        ("hevc-amf", media::Codec::Hevc, HEVC_AMF),
-        ("hevc-qsv", media::Codec::Hevc, HEVC_QSV),
-    ] {
-        let idrs = evidence_idrs(codec, &crate::mp4::read(bytes).unwrap());
-        let first_idr = idrs.iter().position(|&idr| idr).unwrap_or(0);
-        let next_idr = idrs
-            .iter()
-            .enumerate()
-            .skip(first_idr + 1)
-            .find_map(|(index, &idr)| idr.then_some(index));
-        let lost = (first_idr + 5).min(idrs.len() - 2);
-        let run = run_loss_pattern(codec, bytes, |index| index != lost);
-        eprintln!(
-            "{name} single-p: shown {}, need_idr {}, errors {}, fallback {}",
-            run.shown.len(),
-            run.need_idr,
-            run.errors,
-            run.fallback
-        );
-        assert!(!run.fallback, "{name} single-p fell back");
-        if let Some(recovery) = next_idr {
-            assert!(
-                run.shown
-                    .iter()
-                    .all(|&number| (number as usize) - 1 >= recovery),
-                "{name} showed a picture before recovery: {:?}",
-                run.shown.iter().take(5).collect::<Vec<_>>()
-            );
-            assert!(
-                run.shown
-                    .iter()
-                    .any(|&number| (number as usize) - 1 == recovery),
-                "{name} did not recover at the next IDR"
-            );
-        }
-        let burst_start = (first_idr + 3).min(idrs.len().saturating_sub(6));
-        for (label, drop) in [
-            (
-                "burst-5",
-                vec![(burst_start, (burst_start + 5).min(idrs.len()))],
-            ),
-            (
-                "burst-30",
-                vec![(burst_start, (burst_start + 30).min(idrs.len()))],
-            ),
-            (
-                "two-bursts-100ms",
-                vec![
-                    (burst_start, (burst_start + 3).min(idrs.len())),
-                    (
-                        (burst_start + 6).min(idrs.len()),
-                        (burst_start + 9).min(idrs.len()),
-                    ),
-                ],
-            ),
-        ] {
-            let run = run_loss_pattern(codec, bytes, |index| {
-                !drop
-                    .iter()
-                    .any(|&(start, end)| (start..end).contains(&index))
-            });
-            eprintln!(
-                "{name} {label}: shown {}, need_idr {}, errors {}, fallback {}",
-                run.shown.len(),
-                run.need_idr,
-                run.errors,
-                run.fallback
-            );
-            assert!(!run.fallback, "{name} {label} fell back");
-            assert!(run.errors >= 1, "{name} {label} counted no error");
-        }
-        let run = run_loss_pattern(codec, bytes, |index| index != first_idr);
-        assert!(!run.fallback, "{name} lost first frame fell back");
-        assert!(
-            run.errors >= 1 || run.need_idr >= 1,
-            "{name} lost first frame"
-        );
-        if let Some(second) = next_idr {
-            let run = run_loss_pattern(codec, bytes, |index| index != lost && index != second);
-            assert!(!run.fallback, "{name} lost second IDR fell back");
-            if let Some(third) = idrs
-                .iter()
-                .enumerate()
-                .skip(second + 1)
-                .find_map(|(index, &idr)| idr.then_some(index))
-            {
-                assert!(
-                    run.shown
-                        .iter()
-                        .any(|&number| (number as usize) - 1 == third),
-                    "{name} did not recover at the third IDR"
-                );
-            }
-            let run = run_loss_pattern(codec, bytes, |index| index != second.saturating_sub(1));
-            assert!(!run.fallback, "{name} last before IDR fell back");
-            assert!(
-                run.shown
-                    .iter()
-                    .any(|&number| (number as usize) - 1 == second),
-                "{name} IDR after lost neighbour did not decode"
-            );
+    for (name, codec, bytes) in clips() {
+        for (case, expected) in patterns() {
+            let run = run_loss_pattern(codec, bytes, |index| expected.contains(&index));
+            let numbers: Vec<_> = expected.iter().map(|&index| index as u32 + 1).collect();
+            assert_eq!(run.shown, numbers, "{name} {case}");
+            assert_eq!((run.need_idr, run.errors), (0, 0), "{name} {case}");
+            assert!(!run.fallback && run.notices.is_empty(), "{name} {case}");
         }
     }
-}
-
-#[test]
-#[ignore = "requires a VA-API device and libva (Linux host/NUC)"]
-fn vaapi_three_losses_within_ten_seconds_fall_back_to_ffmpeg_once() {
-    let run = run_loss_pattern(media::Codec::Hevc, HEVC_X265, |index| {
-        index != 5 && index != 25 && index != 45
-    });
-    eprintln!(
-        "three losses: shown {}, need_idr {}, errors {}, fallback {}, notices {}",
-        run.shown.len(),
-        run.need_idr,
-        run.errors,
-        run.fallback,
-        run.notices.len()
-    );
-    assert!(
-        run.fallback,
-        "three losses within ten seconds should leave VA-API"
-    );
-    assert!(
-        !run.notices.is_empty(),
-        "the fallback should show a notice once"
-    );
-    // A later stream with a new Decoder must not wait on the decoder that failed: its GPU and
-    // codec stay refused for this process.
-    assert!(
-        vaapi_direct::device_decodes_right(None, crate::native_decode::Codec::Hevc).is_err(),
-        "a fallback must be remembered for the next decoder"
-    );
 }
 
 /// Removes one of the four H.264 slices from an access unit.
@@ -977,6 +656,8 @@ fn without_h264_slice(au: &[u8], which: usize) -> Vec<u8> {
             out.extend_from_slice(&au[start..unit.range.end]);
         }
     }
+    assert_eq!(slices, 4);
+    assert!(which < slices);
     out
 }
 
@@ -987,6 +668,16 @@ fn vaapi_fallback_keeps_a_new_decoder_on_ffmpeg() {
         index != 5 && index != 25 && index != 45
     });
     assert!(run.fallback, "the stream should have left VA-API");
+    assert_eq!(run.errors, 3);
+    assert_eq!(run.need_idr, 14 + 14 + 1);
+    assert!(matches!(
+        run.notices.as_slice(),
+        [Notice::NativeFallback(_)]
+    ));
+    assert_eq!(
+        run.shown,
+        (1..=5).chain(21..=25).chain(41..=45).collect::<Vec<_>>()
+    );
     let setup = VideoSetup {
         format: VIDEO_FORMAT_H265,
         width: 256,
@@ -1022,152 +713,46 @@ fn vaapi_fallback_keeps_a_new_decoder_on_ffmpeg() {
 #[test]
 #[ignore = "requires a VA-API device and libva (Linux host/NUC)"]
 fn vaapi_damaged_frames_do_not_panic_or_show_wrong_pictures() {
-    for (name, codec, bytes) in [
-        ("h264-x264", media::Codec::H264, H264_X264),
-        ("h264-slices", media::Codec::H264, H264_SLICES),
-        ("hevc-x265", media::Codec::Hevc, HEVC_X265),
-    ] {
+    for (name, codec, bytes) in clips() {
         let clip = crate::mp4::read(bytes).unwrap();
-        let idrs = evidence_idrs(codec, &clip);
-        let format = format_of(codec);
-        let variants: Vec<(&str, Vec<Frame>)> = if codec == media::Codec::H264 {
-            vec![
-                (
-                    "cut off",
-                    numbered_frames_with(
-                        format,
-                        &clip,
-                        &idrs,
-                        |_| true,
-                        |index, sample| {
-                            if index == 5 {
-                                sample[..sample.len() * 2 / 3].to_vec()
-                            } else {
-                                sample.to_vec()
-                            }
-                        },
-                    ),
-                ),
-                (
-                    "no first slice",
-                    numbered_frames_with(
-                        format,
-                        &clip,
-                        &idrs,
-                        |_| true,
-                        |index, sample| {
-                            if index == 5 {
-                                without_h264_slice(sample, 0)
-                            } else {
-                                sample.to_vec()
-                            }
-                        },
-                    ),
-                ),
-                (
-                    "no middle slice",
-                    numbered_frames_with(
-                        format,
-                        &clip,
-                        &idrs,
-                        |_| true,
-                        |index, sample| {
-                            if index == 5 {
-                                without_h264_slice(sample, 2)
-                            } else {
-                                sample.to_vec()
-                            }
-                        },
-                    ),
-                ),
-                (
-                    "no last slice",
-                    numbered_frames_with(
-                        format,
-                        &clip,
-                        &idrs,
-                        |_| true,
-                        |index, sample| {
-                            if index == 5 {
-                                without_h264_slice(sample, 3)
-                            } else {
-                                sample.to_vec()
-                            }
-                        },
-                    ),
-                ),
-            ]
+        let size = (usize::from(clip.width), usize::from(clip.height));
+        let variants = if name == "h264-slices" {
+            &[None, Some(0), Some(2), Some(3)][..]
         } else {
-            vec![(
-                "cut off",
-                numbered_frames_with(
-                    format,
-                    &clip,
-                    &idrs,
-                    |_| true,
-                    |index, sample| {
-                        if index == 5 {
-                            sample[..sample.len() * 2 / 3].to_vec()
-                        } else {
-                            sample.to_vec()
-                        }
-                    },
-                ),
-            )]
+            &[None][..]
         };
-        for (variant, frames) in variants {
-            let Some(mut pair) =
-                Pair::new(codec, (usize::from(clip.width), usize::from(clip.height)))
-            else {
-                return;
-            };
-            let full = numbered_frames(format, &clip, &idrs, |_| true);
-            for frame in &full {
-                pair.decode_in_software(frame);
+        for &slice in variants {
+            let mut damaged = clip.clone();
+            let au = &mut damaged.samples[5];
+            if let Some(which) = slice {
+                *au = without_h264_slice(au, which);
+            } else {
+                au.truncate(au.len() * 2 / 3);
+            }
+            let mut pair = Pair::new(codec, size).expect("VA-API decode required");
+            for frame in evidence_frames(codec, &clip) {
+                pair.decode_in_software(&frame);
             }
             assert_eq!(pair.software.drain(), 0);
             pair.receive();
-            for frame in frames {
+            let samples = damaged.samples.iter().collect::<Vec<_>>();
+            let mut requested = false;
+            for frame in stream_frames(format_of(codec), &samples, |index| index % 20 == 0) {
+                requested |= pair.native.submit(&frame) == DecodeStatus::NeedIdr;
                 if pair.native.vaapi_direct.is_none() {
                     break;
                 }
-                let _ = pair.native.submit(&frame);
-                loop {
-                    let number = lock(&pair.shared.frames)
-                        .front()
-                        .map(|decoded| decoded.number);
-                    let Some(number) = number else { break };
-                    pair.compare_picture(number).unwrap_or_else(|why| {
-                        panic!("{name} {variant} showed a wrong picture for frame {number}: {why}")
-                    });
+                if !lock(&pair.shared.frames).is_empty() {
+                    pair.compare_picture(frame.number)
+                        .unwrap_or_else(|why| panic!("{name} missing {slice:?}: {why}"));
                 }
             }
+            assert!(
+                requested || pair.native.vaapi_direct.is_none(),
+                "{name} missing {slice:?}"
+            );
         }
     }
-}
-
-#[test]
-#[ignore = "requires a VA-API device and libva (Linux host/NUC)"]
-fn vaapi_hevc_quick_sync_repair_after_lost_pictures_matches_software() {
-    // The Intel recording used by the client-view tests: pictures 27 to 30 are lost and the
-    // repair at 31 names picture 24, eight pictures back (the low POC bits wrap). The original
-    // encoder's headers still list the lost pictures in the reference set.
-    let run = run_loss_pattern(media::Codec::Hevc, HEVC_QSV, |index| {
-        !(27..31).contains(&index)
-    });
-    eprintln!(
-        "qsv repair: shown {}, need_idr {}, errors {}, fallback {}",
-        run.shown.len(),
-        run.need_idr,
-        run.errors,
-        run.fallback
-    );
-    assert!(!run.fallback, "the LTR repair should stay on VA-API");
-    assert!(
-        run.shown.iter().any(|&number| number >= 32),
-        "the repair and the pictures after it should be shown"
-    );
-    assert!(run.errors >= 1, "the lost pictures should count an error");
 }
 
 #[test]

@@ -1,0 +1,51 @@
+//! Closed GOPs for hardware checks. Frame numbers here start at zero.
+use crate::media::Codec;
+
+pub(super) const H264_X264: &[u8] =
+    include_bytes!("../../../tests/fixtures/evidence/h264-x264.mp4");
+pub(super) const HEVC_X265: &[u8] =
+    include_bytes!("../../../tests/fixtures/evidence/hevc-x265.mp4");
+pub(super) const H264_AMF: &[u8] = include_bytes!("../../../tests/fixtures/evidence/h264-amf.mp4");
+pub(super) const H264_SLICES: &[u8] =
+    include_bytes!("../../../tests/fixtures/evidence/h264-slices.mp4");
+pub(super) const HEVC_AMF: &[u8] = include_bytes!("../../../tests/fixtures/evidence/hevc-amf.mp4");
+
+pub(super) fn clips() -> [(&'static str, Codec, &'static [u8]); 5] {
+    [
+        ("h264-x264", Codec::H264, H264_X264),
+        ("hevc-x265", Codec::Hevc, HEVC_X265),
+        ("h264-slices", Codec::H264, H264_SLICES),
+        ("h264-amf", Codec::H264, H264_AMF),
+        ("hevc-amf", Codec::Hevc, HEVC_AMF),
+    ]
+}
+
+/// Simulate the receiver withholding a broken GOP up to the next surviving IDR.
+pub(super) fn patterns() -> impl Iterator<Item = (&'static str, Vec<usize>)> {
+    [
+        ("clean", &[][..]),
+        ("one P", &[5..6]),
+        ("five", &[3..8]),
+        ("thirty", &[3..33]),
+        ("two bursts 100 ms apart", &[3..6, 9..12]),
+        ("before IDR", &[19..20]),
+        ("lost IDR", &[20..21]),
+        ("lost first", &[0..1]),
+        ("lost recovery", &[5..6, 20..21]),
+    ]
+    .into_iter()
+    .map(|(name, gaps)| {
+        let mut waiting = false;
+        let kept = (0..60)
+            .filter(|index| {
+                if gaps.iter().any(|gap| gap.contains(index)) {
+                    waiting = true;
+                } else if index % 20 == 0 {
+                    waiting = false;
+                }
+                !waiting
+            })
+            .collect();
+        (name, kept)
+    })
+}

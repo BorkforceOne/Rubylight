@@ -1628,7 +1628,7 @@ fn the_native_decoders_switch_becomes_a_choice_and_says_once_that_the_default_ch
     let choice = |s: &Settings| (s.native_decoding, s.native_decoders_note);
     assert_eq!(
         choice(&store.settings()),
-        (Automatic, false),
+        (Automatic, default_note),
         "a new install"
     );
     for (saved, expected) in [

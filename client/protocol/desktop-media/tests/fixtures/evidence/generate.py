@@ -3,7 +3,6 @@
 
 The portable clips are encoded with the same encoder libraries Nightjar's host uses:
   * x264/x265: the host's software encoder (libx264/libx265) on any PC;
-  * QSV: the checked-in Quick Sync recording from rust/core/media-policy (HEVC repair);
   * AMF: a real AMF encoder when available (FFmpeg h264_amf/hevc_amf on an AMD PC).
 
 Run from the repository root:
@@ -12,18 +11,15 @@ Run from the repository root:
 import argparse
 import json
 import pathlib
-import shutil
 import struct
 import subprocess
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
-ROOT = HERE.parents[5]
 PRIME = 0x100000001B3
 OFFSET = 0xCBF29CE484222325
 MASK = (1 << 64) - 1
 SOURCE = "testsrc2=size=256x144:rate=60"
-QSV_SOURCE = ROOT / "rust/core/media-policy/src/bitstream/fixtures/intel-hevc-repair.bin"
 
 
 def fnv(data: bytes) -> int:
@@ -81,16 +77,8 @@ def make_x265(out: pathlib.Path):
         "ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", SOURCE,
         "-frames:v", "60", "-c:v", "libx265", "-pix_fmt", "yuv420p",
         "-preset", "veryfast", "-bf", "0", "-refs", "3",
-        "-x265-params", "keyint=20:min-keyint=20:scenecut=0:repeat-headers=1:aud=1:info=0",
+        "-x265-params", "open-gop=0:keyint=20:min-keyint=20:scenecut=0:repeat-headers=1:aud=1:info=0",
         "-tag:v", "hvc1", "-movflags", "+faststart", str(out),
-    ])
-
-
-def make_qsv(out: pathlib.Path):
-    run([
-        "ffmpeg", "-v", "error", "-y", "-r", "60", "-f", "hevc",
-        "-i", str(QSV_SOURCE), "-c", "copy", "-tag:v", "hvc1",
-        "-movflags", "+faststart", str(out),
     ])
 
 
@@ -120,7 +108,7 @@ def file_checksum(path: pathlib.Path) -> tuple[int, int, int, int]:
     # Nightjar's software decoder runs one slice thread; FFmpeg's default frame threading can
     # reorder or race on a hardware encoder's stream, so match it explicitly.
     raw = subprocess.check_output([
-        "ffmpeg", "-v", "error", "-threads", "1", "-i", str(path), "-map", "0:v:0",
+        "ffmpeg", "-xerror", "-v", "error", "-threads", "1", "-i", str(path), "-map", "0:v:0",
         "-f", "rawvideo", "-pix_fmt", "nv12", "-",
     ])
     size = width * height * 3 // 2
@@ -133,7 +121,6 @@ SOURCES = {
     "h264-x264.mp4": "libx264 (host software encoder library), 256x144@60, 3 IDRs, 3 refs, no B-frames",
     "h264-slices.mp4": "libx264 (host software encoder library), 256x144@60, 3 IDRs, 4 slices per picture",
     "hevc-x265.mp4": "libx265 (host software encoder library), 256x144@60, 3 IDRs, 3 refs, no B-frames",
-    "hevc-qsv.mp4": "Intel Quick Sync recording (rust/core/media-policy intel-hevc-repair.bin), remuxed with -c copy",
     "h264-amf.mp4": "AMD AMF encoder (FFmpeg h264_amf on Radeon RX 7900 XT), 256x144@60, 3 IDRs, CQP",
     "hevc-amf.mp4": "AMD AMF encoder (FFmpeg hevc_amf on Radeon RX 7900 XT), 256x144@60, 3 IDRs, CQP",
 }
@@ -149,13 +136,9 @@ def main():
         make_x264(HERE / "h264-x264.mp4")
         make_x265(HERE / "hevc-x265.mp4")
         make_h264_slices(HERE / "h264-slices.mp4")
-        make_qsv(HERE / "hevc-qsv.mp4")
         if args.amf:
-            try:
-                make_amf("h264", HERE / "h264-amf.mp4")
-                make_amf("hevc", HERE / "hevc-amf.mp4")
-            except subprocess.CalledProcessError as error:
-                print(f"AMF unavailable: {error}", file=sys.stderr)
+            make_amf("h264", HERE / "h264-amf.mp4")
+            make_amf("hevc", HERE / "hevc-amf.mp4")
     for name in sorted(p.name for p in HERE.glob("*.mp4")):
         width, height, frames, sum_value = file_checksum(HERE / name)
         outputs[name] = {
@@ -163,7 +146,7 @@ def main():
             "height": height,
             "frames": frames,
             "checksum": f"0x{sum_value:016x}",
-            "source": SOURCES.get(name, "AMD AMF encoder (host AMD path)"),
+            "source": SOURCES[name],
         }
     text = json.dumps(outputs, indent=2, sort_keys=True) + "\n"
     if args.write:

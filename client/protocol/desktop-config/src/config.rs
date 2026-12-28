@@ -404,8 +404,7 @@ pub struct Settings {
     pub moonlight_offer_seen: bool,
     /// The Control Center was opened once on this device: the connecting screen stops saying how.
     pub control_center_opened: bool,
-    /// An update made native decoders the default here, which the first stream that uses them
-    /// says once.
+    /// Offer a one-click return to FFmpeg on the first stream decoded natively.
     pub native_decoders_note: bool,
     /// Frame pacing was Low latency when Balanced became the default (Windows), and nothing says
     /// whether that was a choice: the launcher asks once, and either answer clears this for good.

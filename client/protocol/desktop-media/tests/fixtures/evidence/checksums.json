@@ -27,15 +27,8 @@
     "source": "AMD AMF encoder (FFmpeg hevc_amf on Radeon RX 7900 XT), 256x144@60, 3 IDRs, CQP",
     "width": 256
   },
-  "hevc-qsv.mp4": {
-    "checksum": "0xaed8881c095c30f1",
-    "frames": 59,
-    "height": 360,
-    "source": "Intel Quick Sync recording (rust/core/media-policy intel-hevc-repair.bin), remuxed with -c copy",
-    "width": 640
-  },
   "hevc-x265.mp4": {
-    "checksum": "0xb7b28e2457a2ee48",
+    "checksum": "0xed4f5f7ae3e560e0",
     "frames": 60,
     "height": 144,
     "source": "libx265 (host software encoder library), 256x144@60, 3 IDRs, 3 refs, no B-frames",

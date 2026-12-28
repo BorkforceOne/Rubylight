@@ -76,7 +76,7 @@ fn device_decodes_with(node: Option<u32>, codec: Codec, log: bool) -> bool {
 
 /// The GPU, driver version and render node a check result belongs to.
 pub(super) fn check_key(node: Option<u32>, codec: Codec) -> native_check::Key {
-    let device = match crate::linux_video::vaapi_identity(node) {
+    let device = match media::vaapi_device_quiet(node) {
         Ok(identity) => format!("node={node:?}|{}", identity.vendor),
         Err(error) => format!("node={node:?}|unavailable:{error}"),
     };

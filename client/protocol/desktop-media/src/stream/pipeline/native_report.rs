@@ -97,7 +97,7 @@ fn time_in_turn(
 fn summary(times: Result<Vec<u64>, String>) -> String {
     let mut times = match times {
         Ok(times) => times,
-        Err(why) => return format!("failed ({})", public_reason(&why)),
+        Err(_) => return "failed".into(),
     };
     times.sort_unstable();
     let count = times.len();
@@ -123,10 +123,10 @@ fn check(codec: Codec) -> (String, bool) {
     (line, right)
 }
 
-/// A driver family and version from libva's vendor string, with no GPU, vendor or machine name,
-/// and no path.
-pub(super) fn public_driver(vendor: &str) -> String {
-    let family = if vendor.contains("radeonsi") || vendor.contains("Mesa") {
+/// Never copy driver strings or errors into a report. Even a plausible version can be an
+/// address, and a single word in a driver diagnostic can be a machine or user name.
+fn public_driver(vendor: &str) -> &'static str {
+    if vendor.contains("radeonsi") || vendor.contains("Mesa") {
         "Mesa"
     } else if vendor.contains("iHD") {
         "Intel iHD"
@@ -134,56 +134,6 @@ pub(super) fn public_driver(vendor: &str) -> String {
         "Intel i965"
     } else {
         "VA-API"
-    };
-    let version = if let Some(rest) = vendor.split(" - ").nth(1) {
-        rest.split_whitespace().next()
-    } else if let Some(rest) = vendor.split("driver ").nth(1) {
-        rest.split_whitespace().next()
-    } else {
-        None
-    };
-    match version.filter(|v| {
-        v.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
-            && v.chars().any(|c| c.is_ascii_digit())
-            && v.len() <= 32
-    }) {
-        Some(version) => format!("{family} {version}"),
-        None => family.to_owned(),
-    }
-}
-
-/// A failure reason that is safe to post publicly: no paths, addresses or long serial-like
-/// tokens. The detailed reason stays in the log.
-pub(super) fn public_reason(why: &str) -> String {
-    let words: Vec<String> = why
-        .split_whitespace()
-        .map(|word| {
-            let core = word.trim_matches(|c: char| c.is_ascii_punctuation());
-            let path = core.contains('/')
-                || core.contains('\\')
-                || core.contains('@')
-                || core.matches(':').count() >= 2
-                || core.starts_with("\\\\.\\");
-            let serial = core.len() >= 8
-                && core
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '_'))
-                && (core.chars().filter(char::is_ascii_digit).count() >= 4
-                    || (core.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
-                        && core.chars().any(|c| c.is_ascii_digit())));
-            if path || serial {
-                "<redacted>".to_owned()
-            } else {
-                word.to_owned()
-            }
-        })
-        .collect();
-    let text = words.join(" ");
-    if text.chars().count() > 160 {
-        format!("{}...", text.chars().take(157).collect::<String>())
-    } else {
-        text
     }
 }
 
@@ -265,7 +215,7 @@ mod tests {
             summary(Ok(times)),
             "p50 50.00, p95 95.00, p99 99.00 ms over 100 pictures"
         );
-        assert_eq!(summary(Err("no device".into())), "failed (no device)");
+        assert_eq!(summary(Err("no device".into())), "failed");
     }
 
     #[test]
@@ -309,27 +259,23 @@ mod tests {
                 "Mesa Gallium driver 26.3.2-arch3.3 for AMD Radeon 780M Graphics \
                  (radeonsi, phoenix, ACO, DRM 3.64, 7.3.10-1-cachyos)"
             ),
-            "Mesa 26.3.2-arch3.3"
+            "Mesa"
         );
         assert_eq!(
             public_driver("Intel iHD driver for Intel(R) Gen Graphics - 25.2.3 ()"),
-            "Intel iHD 25.2.3"
+            "Intel iHD"
         );
         assert_eq!(public_driver("AMD Radeon 780M Graphics"), "VA-API");
-        let reason = public_reason(
-            "native VA-API failed loading /home/rambo/.cache/libva.so from 192.168.4.13 \
-             serial A1B2C3D4E5F6 token user@host and h264-benchmark",
-        );
         for private in [
-            "rambo",
-            "/home",
-            "192.168.4.13",
-            "A1B2C3D4E5F6",
-            "user@host",
-            "C:\\Users",
+            "Ada",
+            "host42",
+            "/private",
+            "192.0.2.1",
+            "fe80::1",
+            "ABC123",
         ] {
-            assert!(!reason.contains(private), "{private} stayed in {reason}");
+            assert_eq!(public_driver(&format!("Mesa driver {private}")), "Mesa");
+            assert_eq!(summary(Err(private.into())), "failed");
         }
-        assert!(reason.contains("h264-benchmark"), "{reason}");
     }
 }

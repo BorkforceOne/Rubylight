@@ -202,10 +202,8 @@ enum CheckSession {
 fn decode_clips(
     gpu: *mut c_void,
     codec: Codec,
-) -> impl FnMut(&crate::mp4::Clip, usize) -> Result<Vec<Vec<u8>>, String> + Send + 'static {
-    let gpu = gpu as usize;
+) -> impl FnMut(&crate::mp4::Clip, usize) -> Result<Vec<Vec<u8>>, String> {
     move |clip, pictures| {
-        let gpu = gpu as *mut c_void;
         const CAPACITY: usize = 8 << 20;
         let mut parsers = AllCodecParsers::new();
         let mut session: Option<CheckSession> = None;
@@ -304,15 +302,7 @@ fn decode_clips(
 /// version, or why not.
 #[cfg(target_os = "linux")]
 pub(super) fn device_decodes_right(gpu: *mut c_void, codec: Codec) -> Result<(), String> {
-    native_check::passed(check_key(gpu, codec), decode_clips(gpu, codec))
-}
-
-/// Asks in the background for the codecs most streams have.
-#[cfg(target_os = "linux")]
-pub(super) fn check_ahead(gpu: *mut c_void) {
-    for codec in [Codec::Hevc, Codec::H264] {
-        native_check::start(check_key(gpu, codec), decode_clips(gpu, codec));
-    }
+    native_check::passed_on_stream(check_key(gpu, codec), decode_clips(gpu, codec))
 }
 
 /// The native rung's pure gate: native decoders on (the shared resolver's verdict:

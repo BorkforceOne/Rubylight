@@ -156,6 +156,12 @@ impl Key {
         }
     }
 
+    fn persistable(&self) -> bool {
+        !matches!(self.device.as_str(), "none" | "adapter0" | "vulkan")
+            && !self.device.contains("unknown")
+            && !self.device.contains("unavailable:")
+    }
+
     fn cache_key(&self) -> String {
         let codec = match self.codec {
             Codec::H264 => "h264",
@@ -227,7 +233,7 @@ fn disk() -> MutexGuard<'static, BTreeMap<String, Cached>> {
 /// The remembered answer of `key` for this GPU and driver version, when the check has run before
 /// and the file may be used.
 fn remembered(key: &Key) -> Option<Result<(), String>> {
-    if cfg!(test) {
+    if cfg!(test) || !key.persistable() {
         return None;
     }
     disk().get(&key.cache_key()).map(Cached::answer)
@@ -235,7 +241,7 @@ fn remembered(key: &Key) -> Option<Result<(), String>> {
 
 /// Remembers the check's answer for `key`'s GPU and driver version.
 fn remember(key: &Key, answer: &Result<(), String>) {
-    if cfg!(test) {
+    if cfg!(test) || !key.persistable() {
         return;
     }
     let entry = match answer {
@@ -280,10 +286,10 @@ fn settle(key: Key, answer: Result<(), String>, remember_it: bool) {
         }
     };
     drop(answers);
+    ANSWERED.notify_all();
     if newly && remember_it {
         remember(&key, &answer);
     }
-    ANSWERED.notify_all();
 }
 
 /// Whether `key` is the first failure to be told to the player in this process.
@@ -359,14 +365,49 @@ fn answer(key: Key, patience: Duration) -> Result<(), String> {
         let known = answers.iter().find(|(asked, _)| *asked == key);
         known.and_then(|(_, answer)| answer.clone())
     };
-    let (answers, _) = ANSWERED
+    let (mut answers, _) = ANSWERED
         .wait_timeout_while(answers(), patience, |answers| known(answers).is_none())
         .unwrap_or_else(|error| error.into_inner());
-    known(&answers).unwrap_or_else(|| {
-        let (label, _, codec) = (&key.label, &key.device, key.codec);
-        eprintln!("nightjar: {label}: FFmpeg decodes {codec:?} here, the check has not ended yet");
-        Err("the driver has not answered yet".into())
-    })
+    if let Some(result) = known(&answers) {
+        return result;
+    }
+    // A hung worker must not cost another timeout on every reconnect. Late success cannot
+    // replace this process-local refusal, and a future launch can try the check again.
+    let result = Err("the driver has not answered yet".to_owned());
+    if let Some((_, entry)) = answers.iter_mut().find(|(asked, _)| *asked == key) {
+        *entry = Some(result.clone());
+    }
+    ANSWERED.notify_all();
+    result
+}
+
+/// Vulkan borrows SDL's device. The stream must finish checking it before the renderer can
+/// be destroyed. Never hand a borrowed device or a shared Vulkan queue to a detached thread.
+#[cfg(target_os = "linux")]
+pub(super) fn passed_on_stream(
+    key: Key,
+    mut decode: impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String>,
+) -> Result<(), String> {
+    {
+        let mut entries = answers();
+        if entries.iter().any(|(asked, _)| *asked == key) {
+            drop(entries);
+            return answer(key, PATIENCE);
+        }
+        let cached = remembered(&key);
+        entries.push((key.clone(), cached.clone()));
+        if let Some(result) = cached {
+            return result;
+        }
+    }
+    let outcome = catch_unwind(AssertUnwindSafe(|| check(&key, &mut decode)));
+    let persist = outcome.is_ok();
+    settle(
+        key.clone(),
+        outcome.unwrap_or_else(|_| Err("the check panicked".into())),
+        persist,
+    );
+    answer(key, Duration::ZERO)
 }
 
 /// [`start`] and its answer. Streams after the first get the same one.
@@ -435,12 +476,16 @@ fn check(
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::media::{self, Hardware, Received, VideoDecoder};
 
     /// Every picture of `samples` as tight NV12, as FFmpeg's software decoder shows them.
-    fn software(codec: media::Codec, clip: &Clip, pictures: usize) -> Vec<Vec<u8>> {
+    pub(in crate::stream::pipeline) fn software(
+        codec: media::Codec,
+        clip: &Clip,
+        pictures: usize,
+    ) -> Vec<Vec<u8>> {
         let (width, height) = (usize::from(clip.width), usize::from(clip.height));
         let mut decoder = VideoDecoder::open(codec, Hardware::None, 1, false).unwrap();
         let mut frames = Vec::new();
@@ -492,6 +537,26 @@ mod tests {
             return Err("no picture came out".into());
         }
         Ok(frames)
+    }
+
+    #[test]
+    fn evidence_clip_checksums_match_software_decode() {
+        let expected: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/evidence/checksums.json"
+        ))
+        .unwrap();
+        for (name, codec, bytes) in super::super::loss_clips::clips() {
+            let clip = crate::mp4::read(bytes).unwrap();
+            let entry = &expected[format!("{name}.mp4")];
+            assert_eq!(entry["width"], clip.width);
+            assert_eq!(entry["height"], clip.height);
+            assert_eq!(entry["frames"], clip.samples.len());
+            assert_eq!(clip.samples.len(), 60);
+            let frames = software(codec, &clip, 60);
+            assert_eq!(frames.len(), 60);
+            let got = checksum(clip.width.into(), clip.height.into(), &frames).unwrap();
+            assert_eq!(entry["checksum"], format!("0x{got:016x}"), "{name}");
+        }
     }
 
     #[test]
@@ -551,7 +616,7 @@ mod tests {
         assert_eq!(early, Err("the driver has not answered yet".into()));
         go.send(()).unwrap();
         let late = answer(key, PATIENCE);
-        assert_eq!(late, Err("an answer after all".into()));
+        assert_eq!(late, early);
     }
 
     #[test]

@@ -151,7 +151,12 @@ pub(super) fn check_key_for(codec: Codec) -> native_check::Key {
     let device = find_device(codec, PIX_FMT_NV12)
         .ok()
         .and_then(|path| probe_device(&path).ok())
-        .map(|info| format!("{}|{}|{}", info.driver, info.card, info.path))
+        .map(|info| {
+            format!(
+                "{}|{}|{}|{}",
+                info.driver, info.version, info.card, info.path
+            )
+        })
         .unwrap_or_else(|| "none".into());
     native_check::Key::new(LABEL, device, codec)
 }

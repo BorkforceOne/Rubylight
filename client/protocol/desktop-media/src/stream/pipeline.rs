@@ -30,6 +30,8 @@ mod chip_time;
 #[cfg(windows)]
 mod d3d12_direct;
 mod ffmpeg;
+#[cfg(all(test, any(windows, target_os = "linux")))]
+mod loss_clips;
 #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
 mod macos_vt_direct;
 #[cfg(any(target_os = "linux", windows))]
@@ -159,7 +161,6 @@ pub fn check_native_ahead(setting: NativeDecoding, hardware: Hardware) {
             vaapi_direct::check_ahead(media::vaapi_node(hardware).minor());
             v4l2_direct::check_ahead();
         }
-        Hardware::Auto(gpu, _) => vk_direct::check_ahead(gpu),
         Hardware::Vaapi => vaapi_direct::check_ahead(media::vaapi_node(hardware).minor()),
         _ => {}
     }
@@ -595,20 +596,16 @@ impl Decoder {
         bump_decoder_generation();
         let Some(setup) = self.setup else { return };
         let opened = self.setup_with_notice(&setup, true);
-        let Some(decoder) = self.decoder.as_ref().filter(|_| opened.is_ok()) else {
+        if opened.is_err() || self.decoder.is_none() {
             self.failing.given_up = true;
             return;
-        };
-        // Setup says itself when it ends in software, and before the first picture there is
-        // nothing to notice.
-        let shown = self.shared.counters.decoded.load(Ordering::Relaxed) > 0;
-        if shown && decoder.hardware != Hardware::None {
-            let notice = crate::strings::tr(
-                "The native decoder cannot decode this stream. Now decoding with FFmpeg.",
-            );
-            self.shared
-                .notify(taken_over(decoder.hardware, notice.to_owned()));
         }
+        self.shared.notify(Notice::NativeFallback(
+            crate::strings::tr(
+                "The native decoder cannot decode this stream. Now decoding with FFmpeg.",
+            )
+            .to_owned(),
+        ));
     }
 
     /// Makes a native decoder, which the caller puts in place, the one of this stream. Its

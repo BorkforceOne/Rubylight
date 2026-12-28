@@ -506,9 +506,13 @@ pub(super) fn save_stream_settings(
         settings.control_center_opened = true;
         discrete_changed = true;
     }
-    // An update made native decoders the default here: said in the first stream that uses them,
-    // with a one-click way back to FFmpeg.
-    let native_note = settings.native_decoders_note && streaming.decodes_natively();
+    // Give new and returning players a way back when Automatic first chooses native decoding.
+    let native_note = settings.native_decoders_note
+        && settings.native_decoding == config::NativeDecoding::Automatic
+        && streaming.settings.native_decoding == config::NativeDecoding::Automatic
+        && streaming.toast.is_none()
+        && streaming.split_view().is_none()
+        && streaming.decodes_natively();
     if native_note {
         settings.native_decoders_note = false;
         discrete_changed = true;

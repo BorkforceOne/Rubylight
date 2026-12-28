@@ -878,6 +878,31 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "requires a Direct3D 12 video device on adapter 0"]
+    fn d3d12_loss_patterns_match_full_software_decode() {
+        use super::super::loss_clips;
+        for (name, codec, bytes) in loss_clips::clips() {
+            let full = crate::mp4::read(bytes).unwrap();
+            let expected = native_check::tests::software(codec, &full, 60);
+            assert_eq!(expected.len(), 60);
+            let codec = match codec {
+                crate::media::Codec::H264 => Codec::H264,
+                crate::media::Codec::Hevc => Codec::Hevc,
+                crate::media::Codec::Av1 => unreachable!(),
+            };
+            for (case, kept) in loss_clips::patterns() {
+                let mut clip = full.clone();
+                clip.samples = kept.iter().map(|&i| full.samples[i].clone()).collect();
+                let actual = decode_clips(std::ptr::null_mut(), codec)(&clip, kept.len()).unwrap();
+                assert_eq!(actual.len(), kept.len(), "{name} {case}");
+                for (pixels, index) in actual.iter().zip(kept) {
+                    assert!(pixels == &expected[index], "{name} {case} frame {index}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn cancelled_preparation_can_finish_after_drop() {
         let (resume, wait) = std::sync::mpsc::channel();
         let (finished, done) = std::sync::mpsc::channel();

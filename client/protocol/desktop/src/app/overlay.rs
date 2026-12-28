@@ -2052,11 +2052,7 @@ pub(crate) fn draw_overlay(
                     text,
                     tr("Turn off"),
                 ),
-                (Some(_), Some(area)) => {
-                    ui::stream_hud::toast_in(&ctx, area, 0, text);
-                    false
-                }
-                (None, Some(area)) => {
+                (_, Some(area)) => {
                     ui::stream_hud::toast_in(&ctx, area, 0, text);
                     false
                 }
