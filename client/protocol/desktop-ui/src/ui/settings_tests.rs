@@ -843,6 +843,77 @@ fn client_command_rows_are_hidden_when_this_nightjar_does_not_offer_them() {
     );
 }
 
+#[test]
+fn command_fields_clamp_to_narrow_width_and_wait_row_requires_start_command() {
+    let mut f = settings_with(Settings::default());
+    f.l.settings_view.section = "Streaming";
+    f.settle();
+    assert!(
+        !shows(&f, "Wait until finished"),
+        "Wait until finished should be hidden while Start command is empty: {:?}",
+        f.drawn
+    );
+
+    // Turning Wait until finished on without a Start command keeps the row visible with its note.
+    f.l.settings.client_command_start = "   ".into();
+    f.l.settings.client_command_wait = true;
+    f.settle();
+    assert!(shows(&f, "Wait until finished"), "{:?}", f.drawn);
+    assert!(
+        shows(&f, "Not used without Start command"),
+        "expected applicability note when Start command is blank: {:?}",
+        f.drawn
+    );
+
+    // Setting a Start command makes Wait until finished apply cleanly without the unused note.
+    f.l.settings.client_command_start = "echo hi".into();
+    f.settle();
+    assert!(shows(&f, "Wait until finished"), "{:?}", f.drawn);
+    assert!(
+        !shows(&f, "Not used without Start command"),
+        "note must clear once Start command is non-empty: {:?}",
+        f.drawn
+    );
+
+    // On a narrow window, Start/End command inputs and the SteamGridDB key input stay within bounds.
+    f.size = vec2(280.0, 4000.0);
+    f.l.settings_view.page_open = true;
+    f.settle();
+    let start_rect = f
+        .ctx
+        .read_response(Id::unique("client command start"))
+        .expect("start command input")
+        .rect;
+    let end_rect = f
+        .ctx
+        .read_response(Id::unique("client command end"))
+        .expect("end command input")
+        .rect;
+    assert!(
+        start_rect.right() <= f.size.x && start_rect.width() < 280.0,
+        "Start command TextEdit overflowed narrow window: {start_rect:?}"
+    );
+    assert!(
+        end_rect.right() <= f.size.x && end_rect.width() < 280.0,
+        "End command TextEdit overflowed narrow window: {end_rect:?}"
+    );
+
+    f.size = vec2(240.0, 4000.0);
+    f.l.game_info_keys.steamgriddb = "sample-key".into();
+    f.l.settings_view.section = "Expert";
+    f.l.settings_view.page_open = true;
+    f.settle();
+    let art_rect = f
+        .ctx
+        .read_response(Id::unique("game info artwork key"))
+        .expect("SteamGridDB key input")
+        .rect;
+    assert!(
+        art_rect.right() <= f.size.x && art_rect.width() < 240.0,
+        "SteamGridDB TextEdit overflowed narrow window: {art_rect:?}"
+    );
+}
+
 /// The Ctrl+F hint shows only where the empty field's placeholder leaves it room, in every language.
 #[test]
 fn the_ctrl_f_hint_never_covers_the_search_placeholder() {

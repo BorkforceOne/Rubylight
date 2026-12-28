@@ -886,7 +886,7 @@ pub(super) fn draw_controls_sections(
                 ui.add(
                     egui::TextEdit::singleline(value)
                         .id(id)
-                        .desired_width(320.0)
+                        .desired_width(ui.available_width().min(320.0))
                         .char_limit(nightjar_policy::client_commands::MAX_COMMAND_CHARS)
                         .font(regular(text::BODY))
                         .hint_text(tr("Not set")),
@@ -924,6 +924,9 @@ pub(super) fn draw_controls_sections(
                 )
             },
         );
+        rows.applies(!s.client_command_start.trim().is_empty(), || {
+            trf("Not used without {}", &[&tr("Start command")])
+        });
         setting_row(
             ui,
             s,

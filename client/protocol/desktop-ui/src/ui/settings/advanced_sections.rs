@@ -261,7 +261,7 @@ pub(super) fn draw_advanced_sections(
                         egui::TextEdit::singleline(value)
                             .id(field)
                             .password(secret)
-                            .desired_width(280.0)
+                            .desired_width(ui.available_width().min(280.0))
                             .char_limit(200)
                             .font(regular(text::BODY))
                             .hint_text(tr("Not set")),
