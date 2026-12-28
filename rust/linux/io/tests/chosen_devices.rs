@@ -119,7 +119,12 @@ fn captured_on_its_own(directory: &Path) {
             }
             assert!(Instant::now() < until, "the capture goes on");
         };
-        assert!(ended.to_string().contains("went away"), "{ended:#}");
+        // PipeWire says it either way, depending on whether the node or its link goes first.
+        let ended = ended.to_string();
+        assert!(
+            ended.contains("went away") || ended.contains("target not found"),
+            "{ended}"
+        );
         assert!(route.capture_sink(&config).is_err());
         assert!(Loopback::new_sink(2, HEADSET).is_err());
 
