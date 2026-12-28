@@ -1,7 +1,7 @@
-Nightjar, 2026-12-27. SDL 3.4.20 (Sam Lantinga and contributors, zlib).
+Nightjar, 2026-12-27. NickMagic25 (#413) adapted SDL 3.4.20 (Sam Lantinga and contributors, zlib).
 Applied only to tvOS. Preserve local Siri Remote keys with a paired keyboard,
 and route captured Select and raw trackpad fingers through the SDL event queue.
-Adapted 2026-12-28 to follow tvos-back-leaves.patch and retain Back ownership.
+NickMagic25 adapted it on 2026-12-28 to follow tvos-back-leaves.patch and retain Back ownership.
 
 --- a/src/video/uikit/SDL_uikitview.m
 +++ b/src/video/uikit/SDL_uikitview.m

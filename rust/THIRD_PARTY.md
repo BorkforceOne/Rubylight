@@ -192,6 +192,8 @@ Nightjar's [Apple TV HDR patch](../client/protocol/vendor/sdl3-src/patches/tvos-
 
 Nightjar's [Apple TV Back patch](../client/protocol/vendor/sdl3-src/patches/tvos-back-leaves.patch) changes `src/video/uikit/SDL_uikitview.m` in [SDL 3.4.20](https://github.com/libsdl-org/SDL) (zlib, Copyright (C) 1997-2026 Sam Lantinga). freender let Back go on to tvOS on 2026-12-27. On 2026-12-28, [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) limited forwarding to remote Back and paired releases with presses. The original notice remains in the source and in `third-party/licenses/SDL-LICENSE.txt`.
 
+Nightjar's [Siri Remote keys patch](../client/protocol/vendor/sdl3-src/patches/tvos-remote-keys.patch) changes `src/video/uikit/SDL_uikitview.m` and `src/events/SDL_touch.c` in [SDL 3.4.20](https://github.com/libsdl-org/SDL) (zlib, Copyright (C) 1997-2026 Sam Lantinga). NickMagic25 adapted it on 2026-12-27 (#413) and on 2026-12-28 to follow `tvos-back-leaves.patch` and retain Back ownership. The original notice remains in the source and in `third-party/licenses/SDL-LICENSE.txt`.
+
 ## Share on wired Xbox controllers from Linux's xpad driver
 
 Nightjar Android's `SHARE_FROM_END` (`client/app/src/main/java/com/limelight/binding/input/driver/XboxOneController.java`) states which wired Xbox controllers have a Share button in their input report, and where. These are facts read in the Linux kernel's `drivers/input/joystick/xpad.c` (android16-6.12, GPL-2.0-or-later, Copyright (c) 2002 Marko Friedemann and the authors named in that file). No code was copied.
