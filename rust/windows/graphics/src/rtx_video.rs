@@ -901,7 +901,7 @@ pub(crate) mod test_adapter {
     use std::time::{Duration, Instant};
 
     pub(crate) unsafe extern "C" fn destroy(_: *mut c_void) {}
-    unsafe extern "C" fn convert(
+    pub(super) unsafe extern "C" fn convert(
         _: *mut c_void,
         input: *mut c_void,
         _: u32,
@@ -1039,6 +1039,39 @@ mod tests {
         assert!(filter.apply_gpu(&image).is_err());
         assert!(!filter.time.sent(), "failed pass must cancel open query");
         assert!(filter.take_time().is_none());
+        // Restoring the adapter must allow subsequent passes to succeed cleanly.
+        filter.convert = test_adapter::convert;
+        filter.apply_gpu(&image)?;
+        Ok(())
+    }
+
+    #[test]
+    fn pooled_target_reuses_live_texture_and_evicts_dropped_entries() -> Result<()> {
+        let device = Device::warp_for_test()?;
+        let mut passes = ProxyPasses::new(&device)?;
+        let (raw1, _, _) = target(&device, 64, 64, DXGI_FORMAT_B8G8R8A8_UNORM)?;
+        let (raw2, _, _) = target(&device, 64, 64, DXGI_FORMAT_B8G8R8A8_UNORM)?;
+        let tex1 = std::sync::Arc::new(raw1);
+        let tex2 = std::sync::Arc::new(raw2);
+        // SAFETY: single-threaded WARP test device; textures belong to `device`.
+        unsafe {
+            let rtv1a = passes.pooled_target(&device, &tex1, 64, 64, Pixel::Bgra8)?;
+            let rtv1b = passes.pooled_target(&device, &tex1, 64, 64, Pixel::Bgra8)?;
+            assert_eq!(rtv1a.as_raw(), rtv1b.as_raw());
+            assert_eq!(passes.pooled_targets.len(), 1);
+            drop(tex1);
+            let rtv2 = passes.pooled_target(&device, &tex2, 64, 64, Pixel::Bgra8)?;
+            assert_ne!(rtv2.as_raw(), rtv1a.as_raw());
+            assert_eq!(
+                passes.pooled_targets.len(),
+                1,
+                "dropped pooled texture must be evicted rather than pinned"
+            );
+            assert!(std::ptr::eq(
+                passes.pooled_targets[0].weak.as_ptr(),
+                std::sync::Arc::as_ptr(&tex2)
+            ));
+        }
         Ok(())
     }
 }

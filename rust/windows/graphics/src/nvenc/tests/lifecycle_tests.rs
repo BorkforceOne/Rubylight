@@ -312,8 +312,78 @@ fn partial_output_allocation_is_released_and_reference_caps_control_advertisemen
         drop(encoder);
         assert_clean();
     }
+    // When MULTIPLE_REF_FRAMES is supported, numRefL0/numFwdRefs uses 1 while
+    // backward refs, B-frame refs, and temporal filter stay disabled.
+    for codec in [0, 1, 2] {
+        reset();
+        let encoder = session(
+            &Negotiated {
+                codec,
+                ..Default::default()
+            },
+            ApiVersion(13, 0),
+        )?;
+        assert!(encoder.retained >= 1);
+        let (_, config) = initialized();
+        // SAFETY: `codec` selects the active plain-data union member.
+        unsafe {
+            match codec {
+                0 => {
+                    let c = config.encodeCodecConfig.h264Config;
+                    assert_eq!(c.numRefL0, _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_1);
+                    assert_eq!(
+                        c.numRefL1,
+                        _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_AUTOSELECT
+                    );
+                    assert_eq!(
+                        c.useBFramesAsRef,
+                        _NV_ENC_BFRAME_REF_MODE_NV_ENC_BFRAME_REF_MODE_DISABLED
+                    );
+                    assert_eq!(
+                        c.tfLevel,
+                        _NV_ENC_TEMPORAL_FILTER_LEVEL_NV_ENC_TEMPORAL_FILTER_LEVEL_0
+                    );
+                }
+                1 => {
+                    let c = config.encodeCodecConfig.hevcConfig;
+                    assert_eq!(c.numRefL0, _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_1);
+                    assert_eq!(
+                        c.numRefL1,
+                        _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_AUTOSELECT
+                    );
+                    assert_eq!(
+                        c.useBFramesAsRef,
+                        _NV_ENC_BFRAME_REF_MODE_NV_ENC_BFRAME_REF_MODE_DISABLED
+                    );
+                    assert_eq!(
+                        c.tfLevel,
+                        _NV_ENC_TEMPORAL_FILTER_LEVEL_NV_ENC_TEMPORAL_FILTER_LEVEL_0
+                    );
+                }
+                _ => {
+                    let c = config.encodeCodecConfig.av1Config;
+                    assert_eq!(c.numFwdRefs, _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_1);
+                    assert_eq!(
+                        c.numBwdRefs,
+                        _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_AUTOSELECT
+                    );
+                    assert_eq!(
+                        c.useBFramesAsRef,
+                        _NV_ENC_BFRAME_REF_MODE_NV_ENC_BFRAME_REF_MODE_DISABLED
+                    );
+                    assert_eq!(
+                        c.tfLevel,
+                        _NV_ENC_TEMPORAL_FILTER_LEVEL_NV_ENC_TEMPORAL_FILTER_LEVEL_0
+                    );
+                }
+            }
+        }
+        drop(encoder);
+        assert_clean();
+    }
     // API 11.0 lays out NV_ENC_PIC_PARAMS::qpDeltaMap at offset 1696 instead of 1712,
-    // so Session::configure must never enable qpMapMode below API 12.0.
+    // so Session::configure must never enable qpMapMode below API 12.0, while API 12.0+
+    // enables delta QP maps as requested.
     reset();
     let api11 = open_with(
         &Negotiated::default(),
@@ -327,6 +397,20 @@ fn partial_output_allocation_is_released_and_reference_caps_control_advertisemen
         _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DISABLED
     );
     drop(api11);
+    assert_clean();
+    reset();
+    let api12 = open_with(
+        &Negotiated::default(),
+        ApiVersion(12, 0),
+        "encoder_focus = centre\n",
+        None,
+    )?;
+    assert!(api12.qp_map);
+    assert_eq!(
+        initialized().1.rcParams.qpMapMode,
+        _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DELTA
+    );
+    drop(api12);
     assert_clean();
     Ok(())
 }

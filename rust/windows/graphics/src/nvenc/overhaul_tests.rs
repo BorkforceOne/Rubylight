@@ -587,6 +587,58 @@ fn a_new_picture_size_on_a_busy_gpu_waits_instead_of_leaving_the_compute_queue()
 }
 
 #[test]
+fn d3d12_readback_growth_on_a_busy_gpu_waits_instead_of_demoting() -> Result<()> {
+    use windows::Win32::Graphics::Direct3D12::{
+        D3D12_HEAP_TYPE_DEFAULT, D3D12_HEAP_TYPE_READBACK, D3D12_RESOURCE_STATE_COMMON,
+        D3D12_RESOURCE_STATE_COPY_DEST,
+    };
+
+    reset_driver();
+    with_state(|d| d.d3d12 = true);
+    let gpu = crate::capture::Device::warp_for_test()?;
+    let compute = crate::compute::Compute::for_device(&gpu.device)?;
+    let input = crate::compute::focus_buffer(
+        &compute.device,
+        D3D12_HEAP_TYPE_DEFAULT,
+        4096,
+        D3D12_RESOURCE_STATE_COMMON,
+    )?;
+    let make_readback = |size: u32| {
+        crate::compute::focus_buffer(
+            &compute.device,
+            D3D12_HEAP_TYPE_READBACK,
+            u64::from(size),
+            D3D12_RESOURCE_STATE_COPY_DEST,
+        )
+    };
+    let fence = Rc::new(AtomicFakeFence::new(0));
+    let done = fence.0.clone();
+    let mut s = open_session(&Negotiated::default(), ApiVersion(13, 0), "", Some(fence))?;
+    let slot = s.resource_slot(&input, None, make_readback)?;
+    let initial_size = s.slots[slot].input.d3d12.as_ref().unwrap().size;
+    s.submit(slot, d3d12_kept(1), true, Instant::now())?;
+    // Raise stream bitrate so readback_size grows above the initial 2 MiB floor
+    // while `slot` is pending and the GPU holds the frame > DRAIN_TIMEOUT (100 ms).
+    s.stream.bitrate_kbps = 300_000;
+    let grown_target = encoder::readback_size(&s.stream, s.vbv_increase);
+    assert!(grown_target > initial_size);
+    let waker = std::thread::spawn(move || {
+        std::thread::sleep(DRAIN_TIMEOUT + Duration::from_millis(100));
+        done.store(1, Ordering::Release);
+    });
+    let grown = s.resource_slot(&input, None, make_readback);
+    waker.join().unwrap();
+    let new_slot = grown?;
+    assert_eq!(
+        s.slots[new_slot].input.d3d12.as_ref().unwrap().size,
+        grown_target
+    );
+    assert_eq!((s.pending.len(), s.ready.len()), (0, 1));
+    assert!(!s.d3d12_ring_stats().unwrap().demoted);
+    Ok(())
+}
+
+#[test]
 fn d3d12_overlap_drain_recovers_from_transient_lock_busy_without_demotion() -> Result<()> {
     reset_driver();
     with_state(|d| {

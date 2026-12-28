@@ -177,6 +177,8 @@ unsafe extern "C" fn preset(
     unsafe {
         if codec.Data1 == NV_ENC_CODEC_H264_GUID.Data1 {
             let h264 = &mut p.presetCfg.encodeCodecConfig.h264Config;
+            h264.sliceMode = 3;
+            h264.sliceModeData = 4;
             h264.useBFramesAsRef = _NV_ENC_BFRAME_REF_MODE_NV_ENC_BFRAME_REF_MODE_EACH;
             h264.numRefL1 = _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_1;
             if api.modern_depth() {
@@ -184,6 +186,8 @@ unsafe extern "C" fn preset(
             }
         } else if codec.Data1 == NV_ENC_CODEC_HEVC_GUID.Data1 {
             let hevc = &mut p.presetCfg.encodeCodecConfig.hevcConfig;
+            hevc.sliceMode = 3;
+            hevc.sliceModeData = 4;
             hevc.useBFramesAsRef = _NV_ENC_BFRAME_REF_MODE_NV_ENC_BFRAME_REF_MODE_EACH;
             hevc.numRefL1 = _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_1;
             if api.modern_depth() {

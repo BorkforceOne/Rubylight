@@ -522,6 +522,16 @@ mod tests {
     #[test]
     fn short_populated_caps_are_truncated_to_the_drivers_count() {
         let fake = Fake::with(Fault::ShortCaps);
+        // SAFETY: fake driver functions and resources on this thread.
+        unsafe {
+            let api = Api::load(fake::create_instance, Some(fake::max_version)).unwrap();
+            let session = Session::open(api, fake.device(), fake.context(), (1920, 1080)).unwrap();
+            assert_eq!(
+                session.caps(0).unwrap(),
+                vec![2, 4],
+                "caps must truncate to populated count rather than keeping trailing zeroes"
+            );
+        }
         play(&fake, (1920, 1080), 2).unwrap();
         assert_eq!(fake.left_open(), (0, 0));
         assert_eq!(fake.broken(), Vec::<String>::new());
