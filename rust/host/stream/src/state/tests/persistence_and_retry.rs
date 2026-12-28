@@ -68,6 +68,65 @@ fn quick_sync_and_nvenc_settings_stay_while_removed_knobs_migrate() {
     );
 }
 
+#[test]
+fn settings_restore_notice_follows_the_latest_staged_restore() {
+    use super::super::test_support::Fixture;
+    use butterpollo_session::settings_backup::{BACKUPS, STAGED};
+
+    let directory = Fixture::profile();
+    let backups = directory.join(BACKUPS);
+    std::fs::create_dir_all(&backups).unwrap();
+    let config = directory.join("sunshine.conf");
+    std::fs::write(&config, "sunshine_name = Den\n").unwrap();
+    let archive = crate::settings_backup::export(&directory, false).unwrap();
+    std::fs::write(&config, "sunshine_name = Study\n").unwrap();
+    let visible = |fixture: &Fixture, code: &str| {
+        crate::host_warnings::visible(&fixture.host.directory, &fixture.host.warnings)
+            .into_iter()
+            .find(|w| w.code == code)
+            .map(|w| w.message)
+    };
+    let warning = |fixture: &Fixture| visible(fixture, "settings_restore");
+
+    std::fs::write(backups.join(STAGED), b"invalid archive").unwrap();
+    let failed = Fixture::load(directory.clone());
+    let original = warning(&failed).unwrap();
+    assert!(original.contains("the previous settings were kept"));
+    assert_eq!(
+        failed.host.config_snapshot().get("sunshine_name", ""),
+        "Study"
+    );
+    let restarted = Fixture::load(directory.clone());
+    assert_eq!(warning(&restarted), Some(original));
+
+    // Both attempts were interrupted. This outcome replaces the earlier failure.
+    std::fs::write(backups.join("restore-applying.zip"), &archive).unwrap();
+    std::fs::write(backups.join("restore-attempt"), b"2").unwrap();
+    let interrupted = Fixture::load(directory.clone());
+    let latest = warning(&interrupted).unwrap();
+    assert!(latest.contains("some settings are the backup's"));
+    assert!(latest.contains(r"restore the newest backups\before-restore file"));
+    let restarted_again = Fixture::load(directory.clone());
+    assert_eq!(warning(&restarted_again), Some(latest));
+
+    crate::host_warnings::notice(
+        &directory,
+        &restarted_again.host.warnings,
+        "other",
+        "Keep me",
+    );
+    std::fs::write(backups.join(STAGED), archive).unwrap();
+    let applied = Fixture::load(directory.clone());
+    assert_eq!(
+        applied.host.config_snapshot().get("sunshine_name", ""),
+        "Den"
+    );
+    assert_eq!(warning(&applied), None);
+    let final_start = Fixture::load(directory);
+    assert_eq!(warning(&final_start), None);
+    assert_eq!(visible(&final_start, "other").as_deref(), Some("Keep me"));
+}
+
 #[cfg(windows)]
 #[test]
 fn nvidia_settings_a_2_6_host_left_pending_are_reported_at_start() {

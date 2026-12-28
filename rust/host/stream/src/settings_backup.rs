@@ -29,16 +29,16 @@ fn fresh_secret() -> String {
     hex::encode(butterpollo_crypto::crypto::random::<32>())
 }
 
-/// Applies a staged restore at start; the message for the console when one
-/// failed. Also sweeps leftover support bundle zips from previous runs.
-pub fn apply_staged(directory: &Path) -> std::result::Result<(), String> {
+/// Returns true only when a staged backup was applied, or a console message on failure.
+/// Also sweeps leftover support bundle zips from previous runs.
+pub fn apply_staged(directory: &Path) -> std::result::Result<bool, String> {
     crate::maintenance::sweep_support_bundles_once(directory);
     match core::apply_staged(directory, fresh_secret) {
         Ok(true) => {
             tracing::info!("settings restored from a backup");
-            Ok(())
+            Ok(true)
         }
-        Ok(false) => Ok(()),
+        Ok(false) => Ok(false),
         Err(error) => {
             tracing::error!(error = %format!("{error:#}"), "the staged settings restore failed");
             if error.downcast_ref::<core::CutOff>().is_some() {

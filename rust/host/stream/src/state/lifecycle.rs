@@ -631,12 +631,17 @@ impl Host {
         // A restore the console staged applies before anything is read
         // (docs/configuration.md, "Settings backup and restore").
         let restored = crate::settings_backup::apply_staged(&directory);
-        let (mut config, retired) = Config::load_retiring(&config_path)?;
         let warnings = Warnings::default();
         crate::host_warnings::restore(&directory, &warnings);
-        if let Err(message) = restored {
-            crate::host_warnings::notice(&directory, &warnings, "settings_restore", &message);
+        // An ordinary restart must keep the last outcome, even if the configuration cannot load.
+        match restored {
+            Ok(true) => crate::host_warnings::withdraw(&directory, &warnings, "settings_restore"),
+            Ok(false) => {}
+            Err(message) => {
+                crate::host_warnings::notice(&directory, &warnings, "settings_restore", &message);
+            }
         }
+        let (mut config, retired) = Config::load_retiring(&config_path)?;
         if let Some(warning) = butterpollo_config::config::retired_warning(&retired) {
             // Written back, so the file no longer has them; the notice is saved
             // until the console dismisses it. A file that cannot be written
