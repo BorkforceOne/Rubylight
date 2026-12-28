@@ -295,16 +295,33 @@ public final class FrontendExporter {
                 || !previous.equals(FrontendSync.fingerprint(computer.name, visible, this::artKey))) {
             return Collections.emptySet();
         }
-        // 8.1.6 kept filenames across renames. Count even edited shortcuts for the same
-        // game. As in matchesApp, only a file without a UUID can match by numeric ID.
+        // 8.1.6 kept filenames across renames. Count competing targets as ShortcutTrampoline
+        // resolves them. These matches can only veto ownership, never establish it.
         Map<String, Integer> byUuid = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
-        Map<String, Integer> byId = new HashMap<>();
+        Map<Integer, Integer> byId = new HashMap<>();
+        Set<String> byTitleOnly = new HashSet<>();
         for (String name : legacy.keySet()) {
             Map<String, String> entry = entries.get(name);
-            if (!computer.uuid.equalsIgnoreCase(entry.get(FrontendEntry.KEY_HOST_UUID))) continue;
+            String host = entry.get(FrontendEntry.KEY_HOST_UUID);
+            boolean samePc = host != null ? computer.uuid.equalsIgnoreCase(host)
+                    : entry.get(FrontendEntry.KEY_HOST_NAME).equals(computer.name);
+            if (!samePc) continue;
             String uuid = entry.get(FrontendEntry.KEY_APP_UUID);
-            if (uuid != null) byUuid.merge(uuid, 1, Integer::sum);
-            else byId.merge(entry.get(FrontendEntry.KEY_APP_ID), 1, Integer::sum);
+            if (uuid != null) {
+                byUuid.merge(uuid, 1, Integer::sum);
+                continue;
+            }
+            String id = entry.get(FrontendEntry.KEY_APP_ID);
+            if (id != null) {
+                try {
+                    byId.merge(Integer.parseInt(id), 1, Integer::sum);
+                    continue;
+                } catch (NumberFormatException ignored) {
+                    // An invalid ID cannot launch, but still protect a matching title.
+                }
+            }
+            String title = entry.get(FrontendEntry.KEY_APP_NAME);
+            if (title != null) byTitleOnly.add(title);
         }
         // 8.1.6 didn't record which file won a name collision. Only a unique, unsuffixed
         // name can identify the original. A title can itself look like another game's suffix.
@@ -322,9 +339,8 @@ public final class FrontendExporter {
             String base = candidate.getKey();
             if (app == null || app.getAppId() <= 0 || alternatives.contains(base)) continue;
             if (base.endsWith(")") && alternatives.contains(base.replaceFirst(" \\([0-9]+\\)$", ""))) continue;
-            int matches = byUuid.getOrDefault(app.getAppUuid(), 0)
-                    + byId.getOrDefault(Integer.toString(app.getAppId()), 0);
-            if (matches != 1) continue;
+            int matches = byUuid.getOrDefault(app.getAppUuid(), 0) + byId.getOrDefault(app.getAppId(), 0);
+            if (matches != 1 || byTitleOnly.contains(app.getAppName())) continue;
             String original = FrontendEntry.serialize(computer.uuid, computer.name, app.getAppUuid(),
                     app.getAppName(), app.getAppId()) + "[" + FrontendEntry.KEY_EXPORTED + "] 1\n";
             String expected = base + FrontendEntry.EXTENSION;

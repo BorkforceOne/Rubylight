@@ -256,20 +256,53 @@ public class FrontendSyncTest {
 
     @Test
     public void swappedGameTitlesDoNotMakeARedirectedLegacyShortcutSafeToRemove() throws Exception {
+        assertSwappedShortcutsSurvive(original -> original + "# edited\n");
+    }
+
+    @Test
+    public void aLeadingZeroStillIdentifiesTheSameLegacyTarget() throws Exception {
+        assertSwappedShortcutsSurvive(original -> original.replace("[app_id] 2", "[app_id] 02"));
+    }
+
+    @Test
+    public void aNameOnlyShortcutStillIdentifiesTheSameLegacyTarget() throws Exception {
+        assertSwappedShortcutsSurvive(original -> original.replace("[app_id] 2\n", ""));
+    }
+
+    @Test
+    public void anOverflowingIdDoesNotAuthorizeRemovingAMatchingTitle() throws Exception {
+        assertSwappedShortcutsSurvive(original -> original.replace("[app_id] 2", "[app_id] 2147483648"));
+    }
+
+    @Test
+    public void legacyTargetsUseTheLastNonemptyFieldsLikeTheLauncher() throws Exception {
+        assertSwappedShortcutsSurvive(original -> "\uFEFF[host_uuid] other\r\n[ HOST_UUID ]\tHOST \r\n"
+                + "[app_id] 3\n[ APP_ID ] \t+002 \r\n[app_id]  \n[nightjar_export] 0\n[Nightjar_Export] 1\n");
+    }
+
+    @Test
+    public void aLegacyShortcutCanIdentifyBothThePcAndTheGameByName() throws Exception {
+        assertSwappedShortcutsSurvive(original -> "[host_name] Other\n[Host_Name] PC\n[app_name] Chess\n"
+                + "[APP_NAME] \tGame \n[app_id] \n[nightjar_export] 1\n");
+    }
+
+    private void assertSwappedShortcutsSurvive(java.util.function.UnaryOperator<String> edit) throws Exception {
         hostGames("Racing", "Game", "Chess");
         legacyExport("Game", "Racing", "Chess");
         File game = file("roms/butterpollo/Game.art");
         File racing = file("roms/butterpollo/Racing.art");
         String currentGame = Files.readString(racing.toPath());
+        String edited = edit.apply(currentGame);
+        assertNotEquals(currentGame, edited);
         Files.writeString(game.toPath(), currentGame);
-        Files.writeString(racing.toPath(), currentGame + "# edited\n");
+        Files.writeString(racing.toPath(), edited);
         try {
             assertEquals(Boolean.TRUE, ConsoleRepository.prepareFavouritesExport(context, true));
             FrontendExportStore.setOnlyFavourites(context, computer.uuid, true);
             assertTrue(sync().isEmpty());
             assertArrayEquals(new String[] {"Game.art", "Racing.art"}, entries());
             assertEquals(currentGame, Files.readString(game.toPath()));
-            assertEquals(currentGame + "# edited\n", Files.readString(racing.toPath()));
+            assertEquals(edited, Files.readString(racing.toPath()));
         } finally {
             ConsoleRepository.closeForTests(context.getFilesDir());
         }
