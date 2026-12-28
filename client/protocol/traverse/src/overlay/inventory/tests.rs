@@ -45,6 +45,9 @@ fn isolated(check: impl FnOnce(&Path)) {
             io::stdin().read_line(&mut action).unwrap();
             match action.trim() {
                 "remove" => remove(&selector("zerotier", X)).unwrap(),
+                "interrupt" => {
+                    interrupt_removal();
+                }
                 "add" => competing_save(root, X, Y),
                 "" => (),
                 _ => panic!("unexpected action"),
@@ -98,6 +101,19 @@ fn peer(root: &Path, role: &str) -> Peer {
 
 fn rows() -> Vec<Value> {
     serde_json::from_str(&status()).unwrap()
+}
+
+// Pause a removal at the same boundary as a worker that is still draining.
+fn interrupt_removal() -> Arc<Profile> {
+    let p = profiles().pop().unwrap();
+    p.config.stop.store(true, Ordering::Release);
+    let reg = REGISTRY.get().unwrap();
+    assert_eq!(
+        reg.remove(&p.id, Duration::ZERO).unwrap_err(),
+        messages::PENDING
+    );
+    assert!(p.removing.load(Ordering::Acquire));
+    p
 }
 
 fn assert_y_rejected(root: &Path) {
@@ -517,7 +533,7 @@ fn interrupted_or_failed_first_save_can_retry_without_overwriting() {
         let record = dir.join("profile.json");
         const INTERRUPT: &str = "RUBYLIGHT_TEST_INTERRUPT_SAVE";
         if env::var_os(INTERRUPT).is_some() {
-            publish_profile(&dir, |file| {
+            publish_new(&dir, &record, |file| {
                 file.write_all(b"{")?;
                 std::process::exit(86);
             })
@@ -530,7 +546,7 @@ fn interrupted_or_failed_first_save_can_retry_without_overwriting() {
             !record.exists(),
             "an interrupted write published partial metadata"
         );
-        let failed = publish_profile(&dir, |file| {
+        let failed = publish_new(&dir, &record, |file| {
             file.write_all(b"{")?;
             Err(io::Error::other("write failed"))
         });
@@ -544,7 +560,7 @@ fn interrupted_or_failed_first_save_can_retry_without_overwriting() {
             serde_json::from_slice::<Value>(&original).unwrap()["network"],
             X
         );
-        assert!(publish_profile(&dir, |file| file.write_all(b"replacement")).is_err());
+        assert!(publish_new(&dir, &record, |file| file.write_all(b"replacement")).is_err());
         assert_eq!(fs::read(record).unwrap(), original);
     });
 }
@@ -706,5 +722,239 @@ fn interrupted_removal_preserves_an_unverified_node_or_reappearing_record() {
         assert_eq!(rows()[0]["detail"], messages::FORGET);
         assert_eq!(fs::read(record).unwrap(), original);
         assert!(lifecycle::lease(&root.join("networks"), &selector("zerotier", X)).is_err());
+    });
+}
+
+#[test]
+fn removal_preserves_siblings_and_rejoins_with_fresh_provider_state() {
+    isolated(|root| {
+        init(root).unwrap();
+        set_enabled(true);
+        for (provider, network, identity) in [
+            ("tailscale", "", "tailscaled.state"),
+            ("zerotier", X, "identity.secret"),
+        ] {
+            configure(provider, network, false).unwrap();
+            let id = selector(provider, network);
+            let dir = root.join("networks").join(&id);
+            let node = dir.join("node");
+            fs::write(node.join(identity), "old").unwrap();
+            fs::create_dir(node.join("cache")).unwrap();
+            fs::write(node.join("cache/entry"), "provider data").unwrap();
+            fs::write(dir.join("notes"), "keep").unwrap();
+            fs::write(dir.join("planet"), "custom roots").unwrap();
+            remove(&id).unwrap();
+            assert!(!node.exists());
+            assert!(!dir.join("profile.json").exists());
+            assert!(!dir.join("removing.json").exists());
+            assert_eq!(fs::read(dir.join("notes")).unwrap(), b"keep");
+            assert_eq!(fs::read(dir.join("planet")).unwrap(), b"custom roots");
+            configure(provider, network, false).unwrap();
+            assert!(!node.join(identity).exists());
+            let p = profiles().into_iter().find(|p| p.id == id).unwrap();
+            assert_eq!(
+                p.config.planet,
+                (provider == "zerotier").then(|| dir.join("planet"))
+            );
+        }
+    });
+}
+
+#[test]
+fn removal_after_a_blocked_node_preserves_files_beside_the_marker() {
+    isolated(|root| {
+        let node = saved(root, "zerotier", X);
+        let dir = directory(root, X);
+        fs::rename(dir.join("profile.json"), dir.join("removing.json")).unwrap();
+        fs::write(&node, "busy").unwrap();
+        init(root).unwrap();
+        assert_eq!(rows()[0]["detail"], messages::FORGET);
+        fs::remove_file(node).unwrap();
+        fs::write(dir.join("planet"), "custom roots").unwrap();
+        fs::create_dir(dir.join("unrelated")).unwrap();
+        fs::write(dir.join("unrelated/notes"), "keep").unwrap();
+        assert!(rows().is_empty());
+        assert!(!dir.join("removing.json").exists());
+        assert_eq!(fs::read(dir.join("planet")).unwrap(), b"custom roots");
+        assert_eq!(fs::read(dir.join("unrelated/notes")).unwrap(), b"keep");
+    });
+}
+
+#[test]
+fn removal_under_a_legacy_marker_cannot_claim_restored_state() {
+    isolated(|root| {
+        let node = saved(root, "zerotier", X);
+        let dir = directory(root, X);
+        fs::rename(dir.join("profile.json"), dir.join("removing.json")).unwrap();
+        fs::write(&node, "busy").unwrap();
+        init(root).unwrap();
+        fs::remove_file(&node).unwrap();
+        fs::create_dir(&node).unwrap();
+        fs::write(node.join("identity.secret"), "restored").unwrap();
+        assert_eq!(rows()[0]["detail"], messages::FORGET);
+        assert_eq!(fs::read(node.join("identity.secret")).unwrap(), b"restored");
+        fs::rename(node, root.join("safe")).unwrap();
+        assert!(rows().is_empty());
+    });
+}
+
+#[test]
+fn removal_cannot_claim_a_node_replaced_before_the_request() {
+    isolated(|root| {
+        init(root).unwrap();
+        set_enabled(true);
+        configure("tailscale", "", false).unwrap();
+        let p = profiles().pop().unwrap();
+        let node = &p.config.state;
+        fs::rename(node, root.join("old")).unwrap();
+        fs::create_dir(node).unwrap();
+        fs::write(node.join("tailscaled.state"), "restored").unwrap();
+        let reg = REGISTRY.get().unwrap();
+        assert!(reg.remove(&p.id, Duration::ZERO).is_err());
+        assert_eq!(
+            fs::read(node.join("tailscaled.state")).unwrap(),
+            b"restored"
+        );
+    });
+}
+
+#[test]
+fn removal_does_not_consume_a_replacement_while_the_worker_drains() {
+    isolated(|root| {
+        drop(peer(root, "hold"));
+        init(root).unwrap();
+        let p = interrupt_removal();
+        let node = &p.config.state;
+        fs::rename(node, root.join("old")).unwrap();
+        fs::create_dir(node).unwrap();
+        fs::write(node.join("identity"), "restored").unwrap();
+        let reg = REGISTRY.get().unwrap();
+        {
+            let _edit = reg.edits.lock().unwrap();
+            reg.finish(&p);
+        }
+        assert_eq!(fs::read(node.join("identity")).unwrap(), b"restored");
+        assert_eq!(rows()[0]["detail"], messages::FORGET);
+        assert_eq!(
+            reg.remove(&p.id, Duration::ZERO).unwrap_err(),
+            messages::FORGET
+        );
+        assert_eq!(fs::read(node.join("identity")).unwrap(), b"restored");
+        assert!(lifecycle::lease(&reg.root, &p.id).is_err());
+        fs::rename(node, root.join("safe")).unwrap();
+        assert!(rows().is_empty());
+        assert_eq!(fs::read(root.join("safe/identity")).unwrap(), b"restored");
+    });
+}
+
+fn leave_removal_pending(root: &Path) {
+    let mut owner = peer(root, "hold");
+    writeln!(owner.0.stdin.as_mut().unwrap(), "interrupt").unwrap();
+    drop(owner);
+    assert!(directory(root, X).join("removing.json").is_file());
+}
+
+#[test]
+fn removal_after_restart_preserves_a_replacement_under_a_surviving_marker() {
+    isolated(|root| {
+        leave_removal_pending(root);
+        let dir = directory(root, X);
+        let node = dir.join("node");
+        fs::rename(&node, root.join("old")).unwrap();
+        fs::create_dir(&node).unwrap();
+        fs::write(node.join("identity.secret"), "restored").unwrap();
+        init(root).unwrap();
+        set_enabled(true);
+        assert_eq!(fs::read(node.join("identity.secret")).unwrap(), b"restored");
+        assert_eq!(rows()[0]["detail"], messages::FORGET);
+        assert!(dir.join("removing.json").is_file());
+        assert_y_rejected(root);
+        fs::rename(node, root.join("safe")).unwrap();
+        assert!(rows().is_empty());
+    });
+}
+
+#[test]
+fn removal_after_restart_finishes_the_original_request() {
+    isolated(|root| {
+        leave_removal_pending(root);
+        init(root).unwrap();
+        assert!(rows().is_empty());
+        assert!(!directory(root, X).exists());
+    });
+}
+
+#[test]
+fn removal_with_only_a_stale_binding_allows_a_fresh_enrollment() {
+    isolated(|root| {
+        leave_removal_pending(root);
+        let dir = directory(root, X);
+        fs::remove_dir_all(dir.join("node")).unwrap();
+        fs::remove_file(dir.join("removing.json")).unwrap();
+        fs::write(dir.join("planet"), "keep").unwrap();
+        init(root).unwrap();
+        set_enabled(true);
+        configure("zerotier", X, false).unwrap();
+        assert!(!dir.join("node/identity").exists());
+        remove(&selector("zerotier", X)).unwrap();
+        assert_eq!(fs::read(dir.join("planet")).unwrap(), b"keep");
+    });
+}
+
+#[test]
+fn removal_rejects_a_copied_node_even_if_its_files_are_restored_together() {
+    isolated(|root| {
+        leave_removal_pending(root);
+        let node = directory(root, X).join("node");
+        let old = root.join("old");
+        fs::rename(&node, &old).unwrap();
+        fs::create_dir(&node).unwrap();
+        for entry in fs::read_dir(old).unwrap() {
+            let entry = entry.unwrap();
+            fs::copy(entry.path(), node.join(entry.file_name())).unwrap();
+        }
+        fs::write(node.join("identity"), "restored").unwrap();
+        init(root).unwrap();
+        assert_eq!(fs::read(node.join("identity")).unwrap(), b"restored");
+        assert_eq!(rows()[0]["detail"], messages::FORGET);
+    });
+}
+
+#[test]
+fn removal_cannot_adopt_an_untracked_identity_through_a_new_enrollment() {
+    isolated(|root| {
+        let dir = directory(root, X);
+        fs::create_dir_all(dir.join("node")).unwrap();
+        fs::write(dir.join("node/identity.secret"), "restored").unwrap();
+        init(root).unwrap();
+        set_enabled(true);
+        assert!(configure("zerotier", X, false).is_err());
+        assert!(!dir.join("profile.json").exists());
+        assert_eq!(
+            fs::read(dir.join("node/identity.secret")).unwrap(),
+            b"restored"
+        );
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn removal_rejects_a_membership_directory_replaced_by_a_link() {
+    isolated(|root| {
+        drop(peer(root, "hold"));
+        init(root).unwrap();
+        let dir = directory(root, X);
+        let moved = root.join("moved");
+        fs::rename(&dir, &moved).unwrap();
+        std::os::unix::fs::symlink(&moved, &dir).unwrap();
+        assert!(
+            REGISTRY
+                .get()
+                .unwrap()
+                .remove(&selector("zerotier", X), Duration::ZERO)
+                .is_err()
+        );
+        assert_eq!(fs::read(moved.join("node/identity")).unwrap(), b"original");
+        assert!(moved.join("profile.json").is_file());
     });
 }

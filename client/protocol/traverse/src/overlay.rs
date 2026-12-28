@@ -238,6 +238,24 @@ fn default_tailscale_server_matches_saved_selectors_only() {
     assert!(!matches_selector(&legacy, &custom));
 }
 
+fn publish_new(
+    dir: &Path,
+    target: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    // A crash can strand a scratch file. Never reuse that name or replace
+    // an existing record, even one we could not parse.
+    let nonce = u64::from_ne_bytes(crypto::random());
+    let scratch = dir.join(format!("profile-{nonce:016x}.tmp"));
+    let mut file = fs::File::create_new(&scratch)?;
+    let written = write(&mut file).and_then(|()| file.sync_all());
+    drop(file);
+    // A hard link on the same filesystem publishes all bytes in one no-replace step.
+    let published = written.and_then(|()| fs::hard_link(&scratch, target));
+    let _ = fs::remove_file(scratch);
+    published
+}
+
 fn private_dir(root: &Path) -> io::Result<()> {
     let mut builder = fs::DirBuilder::new();
     #[cfg(unix)]
@@ -339,11 +357,14 @@ fn prepare(dir: &Path, new: Option<Value>) -> Result<bool, &'static str> {
         for d in [dir, &dir.join("node")] {
             private_dir(d).map_err(|_| messages::DIRECTORY)?;
         }
+        lifecycle::bind_node(dir, new.is_some()).map_err(|_| messages::DIRECTORY)?;
     }
     if let Some(data) = new {
         use io::Write as _;
-        inventory::publish_profile(dir, |file| file.write_all(data.to_string().as_bytes()))
-            .map_err(|_| messages::SAVE)?;
+        publish_new(dir, &dir.join("profile.json"), |file| {
+            file.write_all(data.to_string().as_bytes())
+        })
+        .map_err(|_| messages::SAVE)?;
     }
     Ok(removing)
 }
@@ -402,6 +423,9 @@ fn open_profile(
     let (lease, removing, status) = {
         let file = lease?;
         keychain::get()?.prepare(&dir, &id, new)?;
+        // The Keychain commit is authoritative. A missing cache link can
+        // prevent recursive cleanup, but cannot undo a durable enrollment.
+        let _ = lifecycle::bind_cache(&dir);
         (Some(file), false, Status::Connecting)
     };
     #[cfg(not(target_os = "tvos"))]

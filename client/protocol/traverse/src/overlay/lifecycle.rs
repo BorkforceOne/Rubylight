@@ -1,6 +1,7 @@
 //! Keep profile edits responsive while an SDK drains or flushes its identity.
 
 use super::*;
+use io::Write as _;
 
 pub(super) fn lock_file(root: &Path, id: &str) -> Result<fs::File, &'static str> {
     // Keep the lock outside the directory being deleted. Never unlink the lock
@@ -17,6 +18,143 @@ pub(super) fn lease(root: &Path, id: &str) -> Result<fs::File, &'static str> {
     let file = lock_file(root, id)?;
     file.try_lock().map_err(|_| messages::IN_USE)?;
     Ok(file)
+}
+
+// A network selector stays the same when its local identity is replaced.
+// Bind a fresh random token to both sides while preparing a live membership.
+// Never issue a new token to a node found under a removal marker.
+const OWNER: &str = ".rubylight-node";
+const PREFIX: &str = "rubylight-node-v1-";
+
+fn node_token(dir: &Path) -> io::Result<Option<String>> {
+    let path = dir.join(OWNER);
+    let meta = match path.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    if !meta.is_file() || meta.len() != (PREFIX.len() + 32) as u64 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let token = fs::read_to_string(path)?;
+    if !token
+        .strip_prefix(PREFIX)
+        .is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(Some(token))
+}
+
+fn fresh_token() -> String {
+    format!("{PREFIX}{:032x}", u128::from_ne_bytes(crypto::random()))
+}
+
+// A successful Keychain restore can reconstruct a node after tvOS discarded
+// just the inner link. Only the Keychain can authorize a nonempty new cache.
+#[cfg(any(target_os = "tvos", test))]
+pub(super) fn bind_cache(dir: &Path) -> io::Result<()> {
+    if node_token(&dir.join("node"))?.is_none() && node_token(dir)?.is_some() {
+        fs::remove_file(dir.join(OWNER))?;
+    }
+    bind_node(dir, false)
+}
+
+pub(super) fn bind_node(dir: &Path, new: bool) -> io::Result<()> {
+    let node = dir.join("node");
+    if new {
+        // An interrupted first save can leave our link, but enrollment must
+        // never adopt a pre-existing, untracked provider identity.
+        for entry in fs::read_dir(&node)? {
+            if entry?.file_name() != OWNER {
+                return Err(io::ErrorKind::AlreadyExists.into());
+            }
+        }
+    }
+    let inside = node_token(&node)?;
+    if let Some(token) = node_token(dir)? {
+        if inside.as_ref() == Some(&token) {
+            return Ok(());
+        }
+        if !new || inside.is_some() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        // A previous deletion left only our outer link. The fresh
+        // enrollment check above established that the node is empty.
+        fs::remove_file(dir.join(OWNER))?;
+    }
+    let witness = node.join(OWNER);
+    if inside.is_none() {
+        publish_new(dir, &witness, |file| {
+            file.write_all(fresh_token().as_bytes())
+        })?;
+    }
+    fs::hard_link(witness, dir.join(OWNER))
+}
+
+// A backup can contain identical copies of both files. A write through the
+// outer name must also appear inside the node before we can erase its data.
+fn verify_link(dir: &Path, node: &Path) -> io::Result<()> {
+    let token = fresh_token();
+    fs::File::options()
+        .write(true)
+        .open(dir.join(OWNER))?
+        .write_all(token.as_bytes())?;
+    if node_token(node)?.as_ref() != Some(&token) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(())
+}
+
+// Keep the proof until every provider entry is gone. A locked SDK file
+// must leave enough evidence to retry safely after a restart.
+fn clear_bound_node(node: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(node)? {
+        let entry = entry?;
+        if entry.file_name() == OWNER {
+            continue;
+        }
+        if entry.file_type()?.is_dir() {
+            fs::remove_dir_all(entry.path())?;
+        } else {
+            fs::remove_file(entry.path())?;
+        }
+    }
+    fs::remove_file(node.join(OWNER))?;
+    fs::remove_dir(node)
+}
+
+fn erase_files(dir: &Path, marker: Option<PathBuf>) -> io::Result<()> {
+    match dir.symlink_metadata() {
+        Err(e) if marker.is_none() && e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Ok(meta) if meta.is_dir() => (),
+        _ => return Err(io::ErrorKind::InvalidData.into()),
+    }
+    let node = dir.join("node");
+    let token = node_token(dir)?;
+    match node.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Ok(meta) if meta.is_dir() => {
+            if token.is_some() && node_token(&node)? == token {
+                verify_link(dir, &node)?;
+                clear_bound_node(&node)?;
+            } else {
+                // Older pending removals have no ownership evidence. They
+                // can finish if the directory is already empty or absent.
+                fs::remove_dir(&node)?;
+            }
+        }
+        _ => return Err(io::ErrorKind::InvalidData.into()),
+    }
+    if token.is_some() {
+        fs::remove_file(dir.join(OWNER))?;
+    }
+    // The parent can contain custom roots or unrelated restored files.
+    // On tvOS even profile.json and removing.json are unrelated to our store.
+    if let Some(marker) = marker {
+        fs::remove_file(marker)?;
+    }
+    let _ = fs::remove_dir(dir);
+    Ok(())
 }
 
 impl Profile {
@@ -248,21 +386,12 @@ impl Registry {
             *p.status.lock().unwrap() = Status::Error(messages::FORGET);
             return false;
         }
-        // Keep the marker until the identity is gone. An open Windows file
-        // can prevent deletion, and must not interrupt unrelated restores.
-        let state = fs::remove_dir_all(&p.config.state);
-        if (state.is_ok() || state.is_err_and(|e| e.kind() == io::ErrorKind::NotFound))
-            && match fs::remove_dir_all(&dir) {
-                Ok(()) => true,
-                // The Keychain removal is durable even if tvOS purged the cache.
-                Err(e) => cfg!(target_os = "tvos") && e.kind() == io::ErrorKind::NotFound,
-            }
-        {
-            true
-        } else {
+        let marker = (!cfg!(target_os = "tvos")).then(|| dir.join("removing.json"));
+        if erase_files(&dir, marker).is_err() {
             *p.status.lock().unwrap() = Status::Error(messages::FORGET);
-            false
+            return false;
         }
+        true
     }
 
     pub(super) fn remove(&'static self, id: &str, timeout: Duration) -> Result<(), String> {
@@ -306,6 +435,9 @@ impl Registry {
             .iter()
             .any(|p| Arc::ptr_eq(p, &profile))
         {
+            if matches!(profile.display_status(), Status::Error(messages::FORGET)) {
+                return Err(messages::FORGET.into());
+            }
             if Instant::now() >= deadline {
                 return Err(messages::PENDING.into());
             }
@@ -329,6 +461,7 @@ mod tests {
         let dir = root.join(&id);
         let state = dir.join("node");
         private_dir(&state).unwrap();
+        bind_node(&dir, false).unwrap();
         fs::write(
             dir.join("profile.json"),
             r#"{"provider":"tailscale","network":""}"#,
@@ -362,6 +495,33 @@ mod tests {
             profiles: Mutex::new(vec![p.clone()]),
         }));
         (reg, p)
+    }
+
+    #[test]
+    fn keychain_cache_removal_ignores_disk_profiles_and_handles_eviction() {
+        let (reg, p) = fixture();
+        let dir = reg.root.join(&p.id);
+        let state = dir.join("node");
+        let files = ["planet", "removing.json", "profile.json", "restored/note"];
+        fs::create_dir(dir.join("restored")).unwrap();
+        for name in files {
+            fs::write(dir.join(name), name).unwrap();
+        }
+        // Simulate tvOS evicting only the node, then a successful Keychain
+        // restore before the user explicitly removes the durable membership.
+        fs::remove_dir_all(&state).unwrap();
+        fs::create_dir(&state).unwrap();
+        fs::write(state.join("tailscaled.state"), "restored from Keychain").unwrap();
+        bind_cache(&dir).unwrap();
+        erase_files(&dir, None).unwrap();
+        assert!(!state.exists());
+        for name in files {
+            assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), name);
+        }
+        fs::remove_dir_all(&dir).unwrap();
+        erase_files(&dir, None).unwrap();
+        drop(p);
+        fs::remove_dir_all(&reg.root).unwrap();
     }
 
     #[test]

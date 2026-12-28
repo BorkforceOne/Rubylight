@@ -12,23 +12,6 @@ mod tests;
 // They do so before taking the process-local edits mutex.
 pub(super) const EDIT_WAIT: Duration = Duration::from_millis(100);
 
-pub(super) fn publish_profile(
-    dir: &Path,
-    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
-) -> io::Result<()> {
-    // A crash can strand a scratch file. Never reuse that name or replace
-    // an existing record, even one we could not parse.
-    let nonce = u64::from_ne_bytes(crypto::random());
-    let scratch = dir.join(format!("profile-{nonce:016x}.tmp"));
-    let mut file = fs::File::create_new(&scratch)?;
-    let written = write(&mut file).and_then(|()| file.sync_all());
-    drop(file);
-    // A same-directory hard link publishes all bytes in one no-replace step.
-    let published = written.and_then(|()| fs::hard_link(&scratch, dir.join("profile.json")));
-    let _ = fs::remove_file(scratch);
-    published
-}
-
 // A missing file is normal during a first save. A directory, symlink or
 // unreadable file in its place means the inventory is not safe to extend.
 pub(super) fn record_exists(path: &Path) -> Result<bool, &'static str> {
@@ -84,7 +67,8 @@ pub(super) fn verified(dir: &Path, id: &str, removing: bool) -> bool {
     } else {
         ("profile.json", "removing.json")
     };
-    matches!(record_exists(&dir.join(absent)), Ok(false))
+    dir.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+        && matches!(record_exists(&dir.join(absent)), Ok(false))
         && matches!(read_record(&dir.join(present), id), Ok(Some(_)))
 }
 
