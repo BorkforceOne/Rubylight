@@ -47,7 +47,7 @@ class Filters(unittest.TestCase):
         app = next(i for i, step in enumerate(steps) if 'actions/create-github-app-token@' in step.get('uses', ''))
         self.assertEqual(steps[app + 1]['id'], 'push')
 
-    def test_the_release_builds_and_attaches_all_five_gamescope_packages(self):
+    def test_the_release_attaches_gamescope_packages_after_publishing(self):
         gs = yaml.safe_load((ci.ROOT / '.github/workflows/linux-gamescope.yml').read_text(encoding='utf-8'))
         on = gs.get('on', gs.get(True))
         self.assertIn('workflow_call', on)
@@ -62,13 +62,27 @@ class Filters(unittest.TestCase):
         self.assertIn("needs.tag.result == 'success'", gamescope['if'])
         self.assertIn("!contains(needs.tag.outputs.version, '-')", gamescope['if'])
         publish = jobs['publish']
-        self.assertIn('gamescope', publish['needs'])
-        self.assertIn("contains(needs.tag.outputs.version, '-') || needs.gamescope.result == 'success'", publish['if'])
+        self.assertNotIn('gamescope', publish['needs'])
+        self.assertNotIn('gamescope', publish['if'])
         step = next(s for s in publish['steps'] if s.get('name') == 'Publish the release')
-        self.assertIn('for distro in ubuntu debian fedora opensuse arch; do', step['run'])
-        self.assertIn('rubylight-gamescope-$distro-x86_64', step['run'])
-        self.assertIn('::error::Optional Linux Gamescope package', step['run'])
-        self.assertLess(step['run'].index('rubylight-gamescope-$distro-x86_64'), step['run'].index('SHA256SUMS-linux'))
+        self.assertNotIn('rubylight-gamescope', step['run'])
+        assets = jobs['gamescope-assets']
+        self.assertEqual(assets['needs'], ['tag', 'gamescope', 'publish'])
+        self.assertIn("needs.publish.result == 'success'", assets['if'])
+        self.assertIn("!contains(needs.tag.outputs.version, '-')", assets['if'])
+        self.assertNotIn("needs.gamescope.result == 'success'", assets['if'])
+        self.assertEqual(assets['permissions'], {'contents': 'write', 'actions': 'read'})
+        attach = next(s for s in assets['steps'] if s.get('name') == 'Attach the Gamescope packages')
+        self.assertIn('for distro in ubuntu debian fedora opensuse arch; do', attach['run'])
+        self.assertIn('rubylight-gamescope-$distro-x86_64', attach['run'])
+        self.assertIn('sha256sum --strict --quiet -c', attach['run'])
+        self.assertIn('SHA256SUMS-gamescope', attach['run'])
+        self.assertIn('--clobber', attach['run'])
+        self.assertIn('::error::Optional Linux Gamescope packages missing or damaged', attach['run'])
+        self.assertLess(
+            attach['run'].index('gh release upload'),
+            attach['run'].index('::error::Optional Linux Gamescope packages missing or damaged'),
+        )
 
     def test_failed_fetch_does_not_use_a_stale_comparison_base(self):
         with mock.patch.object(ci, 'run', side_effect=SystemExit('unavailable')) as run:

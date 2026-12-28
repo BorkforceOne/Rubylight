@@ -24,16 +24,17 @@ See [Linux setup](../../docs/linux.md#gamescope).
 
 ## Release packages
 
-Each release run calls the **Optional Linux Gamescope** reusable workflow and
-attaches all five packages to its GitHub release, with their checksums listed
-in `SHA256SUMS-linux`. Anyone can download them from the release page without
-a GitHub account, and they do not expire. The release's publish job fails if
-any of the five packages is missing. On Ubuntu 24.04, HDR and frame pacing need
+Each release run calls the **Optional Linux Gamescope** reusable workflow. A
+separate `gamescope-assets` job attaches the packages that built to the GitHub
+release, with their checksums listed in `SHA256SUMS-gamescope`; anyone can
+download them from the release page without a GitHub account, and they do not
+expire. The release never waits for them or fails with them: if one is missing,
+`gamescope-assets` turns red and re-running failed jobs builds and attaches it.
+Start **Optional Linux Gamescope** by hand on the release commit before tagging
+and require all five builds to pass. On Ubuntu 24.04, HDR and frame pacing need
 Vulkan loader 1.3.296 or newer, and its 1.3.275 loader is older, so Vulkan
 games that use the system's loader get neither; Steam games in a current Steam
-container bring their own. Starting **Optional Linux Gamescope** by hand builds
-the five packages without publishing them, for checking a change before a
-release.
+container bring their own.
 
 To reproduce a matrix build, start at the repository root. Replace the image
 with another matrix entry for Debian 13, Fedora, openSUSE Tumbleweed or Arch.
