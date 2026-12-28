@@ -101,6 +101,44 @@ impl Overrides {
     }
 }
 
+/// The additional file that needs saving after the stream menu disables native decoding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecoderOverrideFile {
+    Hosts,
+    Profiles,
+}
+
+/// Keep the global opt-out and change only the highest override for this stream.
+pub fn turn_off_native(
+    app: (&str, i32),
+    pc: Option<&mut super::HostRecord>,
+    profile: Option<&mut Profile>,
+    main: &mut Settings,
+) -> Option<DecoderOverrideFile> {
+    const KEY: &[&str] = &["native_decoding"];
+    main.native_decoding = super::NativeDecoding::Off;
+    if let Some(pc) = pc {
+        if let Some(mut own) = pc
+            .app_settings(app.0, app.1)
+            .filter(|own| own.has(KEY))
+            .cloned()
+        {
+            own.capture(main, KEY);
+            pc.save_app_settings(app.0, app.1, own);
+            return Some(DecoderOverrideFile::Hosts);
+        }
+        if let Some(own) = pc.settings.as_mut().filter(|own| own.has(KEY)) {
+            own.capture(main, KEY);
+            return Some(DecoderOverrideFile::Hosts);
+        }
+    }
+    if let Some(profile) = profile.filter(|profile| profile.settings.has(KEY)) {
+        profile.settings.capture(main, KEY);
+        return Some(DecoderOverrideFile::Profiles);
+    }
+    None
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
     pub id: u64,
