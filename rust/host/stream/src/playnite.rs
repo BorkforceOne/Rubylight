@@ -66,6 +66,12 @@ static CATALOG: Mutex<Catalog> = Mutex::new(Catalog {
     plugins: vec![],
     at: None,
 });
+/// Only a complete snapshot can resolve removals saved by an older host.
+pub(crate) fn with_complete_games<T>(visit: impl FnOnce(&[Game]) -> T) -> Option<T> {
+    let catalog = CATALOG.lock().unwrap_or_else(PoisonError::into_inner);
+    catalog.can_prune.then(|| visit(&catalog.games))
+}
+
 /// One library connection to the plugin at a time: a new one replaces the
 /// plugin's previous connection.
 static CONNECTION: Mutex<()> = Mutex::new(());
@@ -409,9 +415,10 @@ pub fn sync(h: &Shared) -> Result<Outcome> {
         })
         .collect();
     let changed = crate::steam::update_library_with_apps(h, |apps, document, current| {
+        let (dismissed, resolved) =
+            crate::library::playnite_dismissals(document, &games, can_prune);
         let can_prune = can_prune
             && crate::library::can_prune(h, current, |app| app.extra.contains_key("playnite-id"));
-        let dismissed = crate::library::dismissed(document);
         let mode = if !settings.auto_sync {
             playnite::SyncMode::Refresh
         } else if can_prune {
@@ -421,7 +428,7 @@ pub fn sync(h: &Shared) -> Result<Outcome> {
         };
         let synced =
             playnite::reconcile(apps, &games, &settings, now(), &artwork, mode, &dismissed);
-        playnite::fullscreen_entry(apps, settings.fullscreen_entry) | synced
+        playnite::fullscreen_entry(apps, settings.fullscreen_entry) | synced | resolved
     })?;
     if changed {
         tracing::info!(games = games.len(), "Playnite library synced");

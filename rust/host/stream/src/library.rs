@@ -524,132 +524,10 @@ pub fn dismissed(document: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-// Keep one visible removal per Playnite tile. The original source title
-// survives reload until a complete scan can bind it to a unique manifest.
-// Once bound, a later game with the same title cannot inherit the removal.
-const EPIC_ALIASES: &str = "playnite-dismissed-epic";
-const STEAM_ALIASES: &str = "playnite-dismissed-steam";
-
-pub(crate) fn steam_dismissals(document: &Value) -> Vec<String> {
-    let mut keys = dismissed(document);
-    if let Some(aliases) = document[STEAM_ALIASES].as_object() {
-        let extra: Vec<_> = keys
-            .iter()
-            .filter_map(|key| aliases.get(key)?.as_str().map(str::to_owned))
-            .collect();
-        keys.extend(extra);
-    }
-    keys
-}
-
-fn launcher_dismissals(
-    document: &mut Value,
-    games: &[library::Game],
-    read: &[library::Source],
-) -> (Vec<String>, bool) {
-    let mut keys = dismissed(document);
-    let Some(aliases) = document
-        .get_mut(EPIC_ALIASES)
-        .and_then(Value::as_object_mut)
-    else {
-        return (keys, false);
-    };
-    let titles = read
-        .contains(&library::Source::Epic)
-        .then(|| library::epic_titles(games));
-    let mut changed = false;
-    let mut extra = vec![];
-    for key in &keys {
-        let Some(alias) = aliases.get_mut(key) else {
-            continue;
-        };
-        if alias["id"].is_null()
-            && let Some(title) = alias["title"].as_str()
-            && let Some(Some(id)) = titles.as_ref().and_then(|titles| titles.get(title))
-        {
-            alias["id"] = json!(id);
-            changed = true;
-        }
-        if let Some(id) = alias["id"].as_str() {
-            extra.push(library::dismissed_key(library::Source::Epic, id));
-        }
-    }
-    keys.extend(extra);
-    (keys, changed)
-}
-
-/// A restore or explicit import clears the associated Playnite dismissal too.
-fn undismiss(document: &mut Value, chosen: Option<&HashSet<String>>) -> usize {
-    let mut kept = dismissed(document);
-    let before = kept.len();
-    let mut steam = document.get_mut(STEAM_ALIASES).map(Value::take);
-    let mut aliases = document
-        .get_mut(EPIC_ALIASES)
-        .and_then(Value::as_object_mut);
-    kept.retain(|key| {
-        let remove = chosen.is_none_or(|selected| {
-            selected.contains(library::install_identity(key).as_ref())
-                || steam
-                    .as_ref()
-                    .and_then(|map| map[key].as_str())
-                    .is_some_and(|id| selected.contains(id))
-                || aliases
-                    .as_ref()
-                    .and_then(|map| map.get(key))
-                    .and_then(|alias| alias["id"].as_str())
-                    .is_some_and(|id| {
-                        selected.contains(&library::dismissed_key(
-                            library::Source::Epic,
-                            &library::Source::Epic.install_key(id),
-                        ))
-                    })
-        });
-        if remove && let Some(map) = &mut aliases {
-            map.remove(key);
-        }
-        if remove && let Some(map) = steam.as_mut().and_then(Value::as_object_mut) {
-            map.remove(key);
-        }
-        !remove
-    });
-    if let Some(steam) = steam {
-        document[STEAM_ALIASES] = steam;
-    }
-    let count = before - kept.len();
-    if count > 0 {
-        document[library::DISMISSED] = json!(kept);
-    }
-    count
-}
-
-/// Remembers the deleted apps' games so no sync brings them back: each one's Steam, launcher and
-/// Playnite game, whoever added the app. `apps` are the deleted apps as JSON.
-pub fn dismiss(document: &mut Value, apps: &[Value]) {
-    let mut list = dismissed(document);
-    let before = list.len();
-    let mut known: HashSet<String> = list.iter().cloned().collect();
-    for app in apps {
-        if let Some(steam) = app["playnite-steam-id"].as_str()
-            && let Some(id) = app["playnite-id"].as_str()
-        {
-            document[STEAM_ALIASES][library::playnite_dismissed_key(id)] =
-                json!(format!("steam:{steam}"));
-        }
-        if let Some(title) = library::playnite_epic_title(app)
-            && let Some(id) = app["playnite-id"].as_str()
-        {
-            document[EPIC_ALIASES][library::playnite_dismissed_key(id)] = json!({"title":title});
-        }
-    }
-    for key in apps.iter().flat_map(library::dismissal_keys) {
-        if known.insert(key.clone()) {
-            list.push(key);
-        }
-    }
-    if list.len() != before {
-        document[library::DISMISSED] = json!(list);
-    }
-}
+mod dismissals;
+pub use dismissals::dismiss;
+use dismissals::{launcher_dismissals, undismiss};
+pub(crate) use dismissals::{playnite_dismissals, steam_dismissals};
 
 /// `POST /api/library/restore`: takes deleted games off the list, the ones named by their
 /// `launcher-dismissed` key or, for `None`, all of them, so the next sync adds them again.
@@ -1000,6 +878,11 @@ fn update_launcher_apps(
         }) && let Some(epic) = settings.to_mut().sources.get_mut(&library::Source::Epic)
         {
             epic.remove_uninstalled = false;
+            // An exclusion can also remove the running tile. Defer that
+            // source until exit instead of importing an excluded game.
+            if !epic.exclusions.is_empty() {
+                epic.enabled = false;
+            }
         }
         change(apps, document, &settings)
     })
@@ -1490,21 +1373,34 @@ fn watch_stamp(h: &Shared, stamp: u64) {
 pub fn import(h: &Shared, selected: &[Selection]) -> Result<Value> {
     ensure!(!selected.is_empty(), "Select at least one installed game.");
     let settings = settings(h);
-    let result = import_games(
-        h,
-        butterpollo_win_io::library::in_background(|| {
-            butterpollo_win_io::library::discover(&settings).games
-        }),
-        selected,
-    );
+    let scan = butterpollo_win_io::library::in_background(|| {
+        butterpollo_win_io::library::discover(&settings)
+    });
+    let read: Vec<_> = scan
+        .sources
+        .iter()
+        .filter(|s| s.read_for_sync())
+        .map(|s| s.source)
+        .collect();
+    let result = import_read(h, scan.games, selected, &read);
     invalidate(h);
     result
 }
 
+#[cfg(test)]
 pub(crate) fn import_games(
+    h: &Shared,
+    games: Vec<library::Game>,
+    selected: &[Selection],
+) -> Result<Value> {
+    import_read(h, games, selected, &library::Source::ALL)
+}
+
+fn import_read(
     h: &Shared,
     mut games: Vec<library::Game>,
     selected: &[Selection],
+    read: &[library::Source],
 ) -> Result<Value> {
     let existing: Vec<Value> = h
         .apps
@@ -1544,7 +1440,7 @@ pub(crate) fn import_games(
         if added.is_empty() {
             return false;
         }
-        launcher_dismissals(document, &games, &[library::Source::Epic]);
+        launcher_dismissals(document, &games, read);
         undismiss(document, Some(&added));
         true
     })?;

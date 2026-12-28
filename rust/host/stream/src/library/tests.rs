@@ -1034,6 +1034,15 @@ fn an_epic_launch_after_discovery_prevents_cleanup_at_commit() {
         .unwrap()
         .id();
     for playnite in [false, true] {
+        let mut settings = settings.clone();
+        if !playnite {
+            settings
+                .sources
+                .get_mut(&library::Source::Epic)
+                .unwrap()
+                .exclusions
+                .push((title.clone(), String::new()));
+        }
         let commit = || {
             update_launcher_apps(&f.host, &settings, |apps, _, options| {
                 if playnite {
@@ -1218,4 +1227,183 @@ fn epic_cover_repair_follows_the_installation_across_artifacts() {
             cover.to_string_lossy().replace('\\', "/")
         );
     }
+}
+
+#[test]
+fn an_epic_removal_survives_a_late_playnite_export_in_both_orders() {
+    use butterpollo_session::playnite::{self, Artwork, SyncMode};
+    let epic = library::epic(include_bytes!(
+        "../../../../core/session/src/library/fixtures/epic.item"
+    ))
+    .unwrap()
+    .unwrap();
+    let games = [playnite::Game {
+        id: "p1".into(),
+        name: epic.name.clone(),
+        plugin_name: "Epic Library".into(),
+        installed: true,
+        ..Default::default()
+    }];
+    for playnite_first in [false, true] {
+        let f = Fixture::new();
+        let launchers = || {
+            crate::steam::update_library(&f.host, |apps, doc| {
+                let read = [library::Source::Epic];
+                let records = std::slice::from_ref(&epic);
+                let (keys, resolved) = launcher_dismissals(doc, records, &read);
+                library::reconcile_with_playnite(
+                    apps,
+                    records,
+                    &Default::default(),
+                    &read,
+                    &keys,
+                    false,
+                )
+                .changed()
+                    || resolved
+            })
+            .unwrap()
+        };
+        let export = || {
+            crate::steam::update_library(&f.host, |apps, doc| {
+                let (keys, resolved) = playnite_dismissals(doc, &games, true);
+                playnite::reconcile(
+                    apps,
+                    &games,
+                    &playnite::Settings::from_config(&Default::default()),
+                    0,
+                    &Artwork::new(),
+                    SyncMode::Full,
+                    &keys,
+                ) || resolved
+            })
+            .unwrap()
+        };
+        let both = || {
+            if playnite_first {
+                export();
+            }
+            launchers();
+            if !playnite_first {
+                export();
+            }
+        };
+        let before = f.host.apps.read().unwrap().len();
+        assert!(launchers());
+        crate::steam::update_library(&f.host, |apps, doc| {
+            let mut tile = apps.pop().unwrap();
+            tile["name"] = json!("Edited");
+            dismiss(doc, &[tile]);
+            true
+        })
+        .unwrap();
+        let saved = std::fs::read(&f.host.apps_path).unwrap();
+        *f.host.app_document.write().unwrap() = serde_json::from_slice(&saved).unwrap();
+        both();
+        assert_eq!(f.host.apps.read().unwrap().len(), before);
+        assert!(!export());
+        assert!(!launchers());
+        let key = if playnite_first {
+            "playnite:p1".to_owned()
+        } else {
+            library::dismissed_key(epic.source, &epic.id)
+        };
+        assert_eq!(restore(&f.host, Some(&[key])).unwrap()["restored"], 1);
+        both();
+        assert_eq!(f.host.apps.read().unwrap().len(), before + 1);
+    }
+}
+
+#[test]
+fn legacy_playnite_dismissals_wait_for_a_complete_scan_and_partial_imports_do_not_bind() {
+    use butterpollo_session::playnite;
+    let epic = library::epic(include_bytes!(
+        "../../../../core/session/src/library/fixtures/epic.item"
+    ))
+    .unwrap()
+    .unwrap();
+    let games = [playnite::Game {
+        id: "P1".into(),
+        plugin_name: "Epic".into(),
+        name: epic.name.clone(),
+        ..Default::default()
+    }];
+    let mut doc = json!({"launcher-dismissed":["playnite:p1"]});
+    assert!(!playnite_dismissals(&mut doc, &games, false).1);
+    assert!(playnite_dismissals(&mut doc, &games, true).1);
+    let unresolved = doc.clone();
+    let records = std::slice::from_ref(&epic);
+    let mut apps = vec![];
+    for read in [&[][..], &[library::Source::Epic][..]] {
+        let (keys, resolved) = launcher_dismissals(&mut doc, records, read);
+        assert_eq!(resolved, !read.is_empty());
+        assert_eq!(
+            library::reconcile(&mut apps, records, &Default::default(), read, &keys).added,
+            0
+        );
+    }
+    assert_eq!(undismiss(&mut doc, None), 1);
+    assert_eq!(
+        library::reconcile(
+            &mut apps,
+            records,
+            &Default::default(),
+            &[library::Source::Epic],
+            &dismissed(&doc)
+        )
+        .added,
+        1
+    );
+    let f = Fixture::new();
+    crate::steam::update_library(&f.host, |_, doc| {
+        *doc = unresolved;
+        true
+    })
+    .unwrap();
+    let selected = [Selection {
+        source: epic.source,
+        id: epic.id.clone(),
+    }];
+    import_read(&f.host, vec![epic], &selected, &[]).unwrap();
+    assert_eq!(
+        dismissed(&f.host.app_document.read().unwrap()),
+        ["playnite:p1"]
+    );
+}
+
+#[test]
+fn an_epic_removal_cannot_bind_to_another_store_or_ambiguous_title() {
+    use butterpollo_session::playnite::Game;
+    let mut doc = json!({});
+    dismiss(
+        &mut doc,
+        &[
+            json!({"launcher-source":"epic","launcher-id":"ns:item:old","name":"Edited","launcher-name":"Original"}),
+        ],
+    );
+    let game = |id: &str, plugin: &str| Game {
+        id: id.into(),
+        name: "Original".into(),
+        plugin_name: plugin.into(),
+        installed: true,
+        ..Default::default()
+    };
+    let games = [game("gog", "GOG"), game("one", "Epic"), game("two", "Epic")];
+    let keys = dismissed(&doc);
+    assert_eq!(
+        playnite_dismissals(&mut doc, &games, true),
+        (keys.clone(), false)
+    );
+    assert_eq!(
+        playnite_dismissals(&mut doc, &games[..1], true),
+        (keys, false)
+    );
+    assert!(!playnite_dismissals(&mut doc, &games[..2], false).1);
+    let (keys, changed) = playnite_dismissals(&mut doc, &games[..2], true);
+    assert!(changed);
+    assert_eq!(keys.last().unwrap(), "playnite:one");
+    assert_eq!(
+        playnite_dismissals(&mut doc, &games[2..], true),
+        (keys, false)
+    );
 }
