@@ -8,15 +8,44 @@ Nightjar can stream a game opened from Beacon, ES-DE, Daijisho, Pegasus or anoth
 
 1. Pair the PC in Nightjar and open its library once to cache the current app list.
 2. Open **PC settings → Add games to a launcher** and choose your launcher.
-3. Pick a ROMs folder. Nightjar creates a `butterpollo` subfolder containing one `.art` entry per visible game. Use that subfolder as the launcher's game folder.
+3. Pick a ROMs folder. Nightjar creates a `butterpollo` subfolder with one `.art` shortcut per selected game. Use that subfolder as the launcher's game folder.
 4. For ES-DE, optionally select its configuration folder as well. Other launchers go straight to export.
-5. Follow the setup instructions shown when export finishes. **Copy launch command** copies a command for the installed Nightjar package, including root or debug builds.
+5. Follow the setup instructions shown when export finishes. For Beacon, Daijisho and Pegasus, **Copy launch command** copies the command for your installed Nightjar package, including root or debug builds.
 
-Nightjar remembers each successful export's folders separately for each PC and launcher, and from then on keeps that export in sync by itself: whenever it sees the PC's games change (fetched while the PC's library is open) or a game is hidden or shown, it writes the export again a few seconds later in the background. Unchanged lists write nothing. The PC's settings show **Kept in sync** with the launchers; the launcher's menu offers **Update games** to export at once, **Pick folder** to change the destination, **Setup instructions** to reopen the guide and command, and **Stop syncing** to forget the destination (the exported files stay). If folder access expires or the SD card is absent, syncing stops with a notice, the PC's settings say so, and the launcher's menu offers the folder picker again.
+Nightjar remembers the folders separately for each PC and launcher. With lasting folder access, **PC settings** shows **Kept in sync**. Nightjar updates those folders a few seconds after it sees a change in the PC's library or you hide or show a game. Unchanged lists skip the update.
 
-**Only favourites in launchers**, below it in the PC's settings, exports just the games you marked as favourites. Turning it on or off, or changing a favourite, updates every launcher's folder by itself.
+Select the launcher again to see its options. **Update games** refreshes the folder now. **Pick folder** changes the destination. **Setup instructions** reopens the guide. **Stop syncing** forgets the destination and leaves the files in place.
 
-On Android 11+, select the actual ROMs/ES-DE directories rather than a restricted storage root. The folder provider must permit creating and updating files. Devices without a system folder picker cannot export locally; Android home-screen shortcuts remain available when the home launcher supports them.
+On Android 11+, select the actual ROMs and ES-DE folders. Android restricts access to storage roots. The folder provider must allow Nightjar to read, create, update and remove files. On devices without a system folder picker, you can still pin Android home-screen shortcuts if the home launcher supports them.
+
+### Only favourites in launchers
+
+Turn on **Only favourites in launchers** in **PC settings** to send just this PC's visible favourites to all its launchers. If you've never saved favourites or the change would leave an existing export empty, Nightjar asks first. Favourites on other PCs don't count. **Cancel** keeps the filter off and the shortcuts in place. **OK** turns it on and removes [shortcuts Nightjar can verify](#which-files-nightjar-updates) for this PC.
+
+Once the filter is on, adding or removing a star updates the folders automatically, including when you remove the last star. To set up a new folder, star at least one visible game or turn off the filter. If you change the filter during the first export, Nightjar checks the selection again after it saves the folder.
+
+### Which files Nightjar updates
+
+Nightjar matches a shortcut by PC and game ID. Renaming a game keeps the shortcut and cover filenames. Games with the same name on different PCs get separate files.
+
+New `.art` files carry a checksum on the `[nightjar_export]` line. Nightjar checks it before changing a shortcut or removing one for a game you hid, removed or filtered out. It leaves edited and unmarked files alone, along with other PCs' shortcuts.
+
+**Upgrading from 8.1.6.** Older shortcuts say `[nightjar_export] 1`. On the first update, Nightjar checks the PC name, visible games and cover choices against its record of the last export to the same folders. It can update or remove only old shortcuts that also match the original contents exactly.
+
+An unverified shortcut can stay in your launcher after you remove its star. To have Nightjar manage that game again, move the old file somewhere safe outside the scanned folder, make sure the game is selected and choose **Update games**.
+
+For ES-DE, Nightjar copies cached covers and tries to fetch missing ones from the PC. It replaces or removes a cover only if it can verify that the file is unchanged since Nightjar wrote it. Custom covers and changes made by a scraper stay in place.
+
+### Resume a stopped sync
+
+If Nightjar loses folder access or cannot read an `.art` file during automatic sync, **PC settings** shows **Syncing stopped, folder unavailable**. Keep the saved destination so Nightjar can recognise the original folders.
+
+1. Reconnect the SD card if needed and check that the files are readable. If a failed export left an incomplete new file, move that copy somewhere safe outside the scanned folder.
+2. Open **PC settings → Add games to a launcher**, select the affected launcher and choose **Pick folder**.
+3. Grant access to the same ROMs folder that contains `butterpollo`. For ES-DE, select the same configuration folder as before, or choose **Skip** if you skipped it originally.
+4. If **Only favourites in launchers** is on and no games are selected, confirm only if you want to remove this PC's verified shortcuts from the folder. You can do this without adding a favourite. A successful export with lasting folder access resumes automatic updates.
+
+If Nightjar cannot read your favourites or has no usable game list, it leaves the shortcuts alone. Check your favourites and open the PC's library to refresh the list before trying again.
 
 ## Beacon
 
@@ -32,19 +61,15 @@ am start -n com.butterpollo.client/com.limelight.ShortcutTrampoline -a android.i
 
 Keep Beacon's `{file_uri}` placeholder exactly as written; its underscore differs from Daijisho/Pegasus. The URI and read grant let Nightjar open the entry without broad storage permissions. Use the **Custom** platform and command rather than Beacon's built-in Moonlight player: these are self-contained `.art` entries, not numeric `.moonlight` files or a `Moonlight.uuid` setup. Existing `.moonlight` exports need to be re-exported through Nightjar.
 
-The custom-command placeholders are also documented by [Bannerlator's Beacon integration](https://github.com/moukrea/Bannerlator-AutoSetup/blob/main/marcescence-frontends.md). Launcher field labels may vary with its language/version.
+[Bannerlator's Beacon guide](https://github.com/The412Banner/Bannerlator/blob/main/marcescence-frontends.md) lists Beacon's placeholders. For Nightjar, use the command above with `{file_uri}`. Launcher field labels may vary with the language and version.
 
 ## ES-DE
 
 1. Pair the PC in Nightjar and open its library once to refresh the cached app list.
 2. Long-press the PC, choose **PC settings…**, then **Add games to a launcher → ES-DE**.
-3. Select the ROMs folder used by ES-DE. The exporter creates a `butterpollo` subfolder containing a game entry for each visible app.
+3. Select the ROMs folder used by ES-DE. Nightjar creates a `butterpollo` subfolder containing a shortcut for each selected game.
 4. Select the ES-DE folder to merge the custom system and copy cached covers. Skip this step when exporting only game files for another frontend.
 5. Restart ES-DE and open its **Nightjar** system.
-
-Entries are matched by PC and app identity and updated in place even if a game was renamed; the existing filename and matching cover filename stay stable. Same-name games from different PCs are disambiguated. This behavior also applies to exports for the other launchers.
-
-An unsuccessful new entry or cover write is removed when the document provider permits it, so a retry does not leave a broken duplicate or empty cover. Existing custom covers and files belonging to other PCs are preserved. Every export (by hand or in sync) removes the entries it wrote for this PC's games that were removed or hidden, and the covers Nightjar wrote for them. Entries it writes carry `[nightjar_export] 1`; an unmarked entry counts as the export's only when it is exactly what an earlier export wrote for one game. Entries you wrote (only a PC, a game by name, or edited), other files, other PCs' entries, and covers Nightjar did not write or that changed since (by you or a scraper) are never touched. Covers Nightjar wrote are replaced when the PC's art changes, and covers the library never loaded are fetched from the PC. Exports never empty the folder when no game list is cached. If storage permission or a provider failure prevents cleanup, remove the incomplete file before retrying.
 
 The system folder and emulator name stay `butterpollo` and `BUTTERPOLLO` from the app's earlier name, so existing ROM and media folders keep working; ES-DE shows the system as **Nightjar**. The exporter uses these literal paths and identifiers:
 
@@ -89,7 +114,7 @@ A launcher or a device that starts an app at boot needs no entry for one game: s
 
 ## Entry format and direct intents
 
-A game entry is plain UTF-8 text. This example uses synthetic identifiers:
+A game entry is plain UTF-8 text. This hand-written example uses synthetic identifiers.
 
 ```text
 # Nightjar game entry
@@ -98,10 +123,9 @@ A game entry is plain UTF-8 text. This example uses synthetic identifiers:
 [app_uuid] 22222222-2222-2222-2222-222222222222
 [app_name] Example game
 [app_id] 1234567
-[nightjar_export] 1
 ```
 
-`[nightjar_export] 1` marks an entry Nightjar's export wrote and may update or remove; leave it out of entries you write yourself.
+Leave `[nightjar_export]` out of entries you write yourself. Nightjar adds it when exporting a shortcut to [check for edits](#which-files-nightjar-updates).
 
 The host UUID is preferred over its name. The app UUID is preferred over a numeric ID, then an app name; name lookup uses the known app list. Entries without app fields open the PC library.
 
@@ -184,5 +208,5 @@ nightjar --kms --host <PC name or UUID> --app <app name or UUID> --quit-on-exit
 | PC not found | PC is not saved on this Android installation. | Pair it here and export again. |
 | Library opens instead of the game | Entry has no usable app fields. | Open the PC library to refresh it, then re-export. |
 | Beacon opens the wrong app or rejects the file | Built-in Moonlight player, wrong placeholder or missing read grant. | Select Nightjar on a Custom platform, scan `.art`, and paste Nightjar's copied command with `{file_uri}` and `--grant-read-uri-permission`. |
-| Update games fails after working previously | SD card absent, folder moved or access revoked. | Restore the card or choose **Pick folder** and grant access again. |
+| Syncing stopped or **Update games** fails | SD card absent, folder moved, access revoked or a shortcut is unreadable. | [Restore folder access and resume syncing](#resume-a-stopped-sync). |
 | Nightjar system absent in ES-DE | Configuration folder was skipped/wrong or ES-DE has not reloaded it. | Select the correct ES-DE folder, check both custom XML files, then restart ES-DE. |
