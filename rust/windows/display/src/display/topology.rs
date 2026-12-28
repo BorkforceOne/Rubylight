@@ -1,7 +1,7 @@
 //! Display identities, topology queries, and desktop route changes.
 
 use super::modes::{
-    apply_mode_with, gdi_fallback_candidates, timing_matches, timing_matches_exact,
+    Timing, apply_mode_with, gdi_fallback_candidates, timing_matches, timing_matches_exact,
 };
 pub use super::monitor::Monitor;
 use super::*;
@@ -398,18 +398,42 @@ impl Topology {
         rate: butterpollo_media_policy::framegen::Rate,
         exact: bool,
     ) -> Result<()> {
-        if width == 0 || height == 0 || rate.0 == 0 {
+        Self::apply_mode_rate(
+            name,
+            (width, height, rate.0),
+            exact,
+            || {
+                let topology = Self::query()?;
+                let monitors = topology.basic_monitors();
+                Ok((topology, monitors))
+            },
+            mode,
+            Self::restore,
+            |name, next| apply_mode_with(name, next, CDS_TYPE(0)),
+        )
+    }
+
+    fn apply_mode_rate(
+        name: &str,
+        (width, height, mhz): Timing,
+        exact: bool,
+        query: impl Fn() -> Result<(Self, Vec<Monitor>)>,
+        mode: impl Fn(&str) -> Result<DEVMODEW>,
+        apply_ccd: impl FnOnce(&Self) -> Result<()>,
+        mut apply_gdi: impl FnMut(&str, &DEVMODEW) -> Result<()>,
+    ) -> Result<()> {
+        if width == 0 || height == 0 || mhz == 0 {
             bail!("invalid display mode");
         }
-        let mut topology = Self::query()?;
-        let monitor = topology
-            .basic_monitors()
+        let requested = (width, height, mhz);
+        let (mut topology, monitors) = query()?;
+        let monitor = monitors
             .into_iter()
             .find(|m| m.matches(name))
             .context("display unavailable")?;
-        let matches_requested = |actual: butterpollo_media_policy::framegen::Rate| -> Result<bool> {
-            let current = mode(&monitor.display_name)?;
-            let requested = (width, height, rate.0);
+        let matches_requested = |topology: &Self, target: &Monitor| -> Result<bool> {
+            let actual = topology.refresh_in(std::slice::from_ref(target), &target.device_id)?;
+            let current = mode(&target.display_name)?;
             let shown = (current.dmPelsWidth, current.dmPelsHeight, actual.0);
             Ok(if exact {
                 timing_matches_exact(requested, shown)
@@ -420,16 +444,24 @@ impl Topology {
         // Windows chooses the target timing itself, even for the mode a display
         // already has, so a display already in this mode is left alone. Reuse the
         // topology just queried for the initial check.
-        if matches_requested(
-            topology.refresh_in(std::slice::from_ref(&monitor), &monitor.device_id)?,
-        )? {
+        if matches_requested(&topology, &monitor)? {
             return Ok(());
         }
-        let applied = || -> Result<bool> {
-            let actual = Self::query()?.refresh(&monitor.device_id)?;
-            matches_requested(actual)
+        // Even a refused mode switch can reassign GDI names. Resolve the
+        // original device for each subsequent read and fallback write.
+        let target = || -> Result<_> {
+            let (topology, monitors) = query()?;
+            let current = monitors
+                .into_iter()
+                .find(|m| m.device_id == monitor.device_id)
+                .context("display unavailable")?;
+            Ok((topology, current))
         };
-        let (num, den) = rate.rational();
+        let applied = || {
+            let (topology, current) = target()?;
+            matches_requested(&topology, &current)
+        };
+        let (num, den) = butterpollo_media_policy::framegen::Rate(mhz).rational();
         for path in &mut topology.paths {
             if path.targetInfo.adapterId == monitor.adapter && path.targetInfo.id == monitor.target
             {
@@ -451,7 +483,7 @@ impl Topology {
                 path.targetInfo.Anonymous.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
             }
         }
-        let ccd_result = topology.restore();
+        let ccd_result = apply_ccd(&topology);
         if ccd_result.is_ok() {
             super::end_trace::committed("mode", false);
             if applied()? {
@@ -460,7 +492,7 @@ impl Topology {
         } else if let Err(error) = &ccd_result {
             tracing::debug!(
                 output = %monitor.display_name,
-                requested = %super::modes::format_timing((width, height, rate.0)),
+                requested = %super::modes::format_timing(requested),
                 error = %format!("{error:#}"),
                 "SetDisplayConfig did not apply display rate; trying GDI mode list"
             );
@@ -471,14 +503,15 @@ impl Topology {
         // fractional NTSC modes (59.94 / 119.88) are listed under truncated GDI
         // labels (59 / 119). Try each GDI candidate and verify CCD readback.
         let mut last_gdi_error = None;
-        for hz in gdi_fallback_candidates(rate.0) {
+        for hz in gdi_fallback_candidates(mhz) {
+            let (_, monitor) = target()?;
             tracing::debug!(output = %monitor.display_name, hz, "display rate applied through the mode list");
             let mut next = mode(&monitor.display_name)?;
             next.dmPelsWidth = width;
             next.dmPelsHeight = height;
             next.dmDisplayFrequency = hz;
             next.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
-            match apply_mode_with(&monitor.display_name, &next, CDS_TYPE(0)) {
+            match apply_gdi(&monitor.display_name, &next) {
                 Ok(()) => {
                     super::end_trace::committed("mode from the mode list", false);
                     if applied()? {
@@ -501,9 +534,10 @@ impl Topology {
         {
             return Err(ccd_error);
         }
+        let (topology, monitor) = target()?;
         let current = mode(&monitor.display_name)?;
-        let actual_mhz = Self::query()
-            .and_then(|t| t.refresh(&monitor.device_id))
+        let actual_mhz = topology
+            .refresh_in(std::slice::from_ref(&monitor), &monitor.device_id)
             .map(|r| r.0)
             .unwrap_or_else(|_| current.dmDisplayFrequency.saturating_mul(1000));
         bail!(
@@ -511,7 +545,7 @@ impl Topology {
             current.dmPelsWidth,
             current.dmPelsHeight,
             f64::from(actual_mhz) / 1000.,
-            f64::from(rate.0) / 1000.
+            f64::from(mhz) / 1000.
         );
     }
     pub fn monitors(&self) -> Vec<Monitor> {

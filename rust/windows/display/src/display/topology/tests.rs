@@ -1,5 +1,103 @@
 use super::super::monitor;
 use super::*;
+
+const DISPLAY1: &str = r"\\.\DISPLAY1";
+const DISPLAY2: &str = r"\\.\DISPLAY2";
+
+fn tv_and_desk(swapped: bool) -> (Topology, Vec<Monitor>) {
+    let mut tv = monitor("tv", 1, false);
+    let mut desk = monitor("desk", 2, false);
+    desk.display_name = DISPLAY2.into();
+    if swapped {
+        std::mem::swap(&mut tv.display_name, &mut desk.display_name);
+    }
+    let path = |monitor: &Monitor, hz| {
+        let mut path = DISPLAYCONFIG_PATH_INFO::default();
+        path.targetInfo.adapterId = monitor.adapter;
+        path.targetInfo.id = monitor.target;
+        path.targetInfo.refreshRate.Numerator = hz;
+        path.targetInfo.refreshRate.Denominator = 1;
+        path.sourceInfo.Anonymous.modeInfoIdx = 0;
+        path
+    };
+    let topology = Topology {
+        paths: vec![path(&tv, 60), path(&desk, 120)],
+        modes: vec![DISPLAYCONFIG_MODE_INFO {
+            infoType: DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
+            ..Default::default()
+        }],
+    };
+    (topology, vec![tv, desk])
+}
+
+fn swap_during_ccd(ccd: Result<()>) -> Result<()> {
+    let swapped = std::cell::Cell::new(false);
+    let applied = std::cell::Cell::new(false);
+    let mut writes = Vec::new();
+    Topology::apply_mode_rate(
+        "tv",
+        (3840, 2160, 60000),
+        true,
+        || Ok(tv_and_desk(swapped.get())),
+        |name| {
+            // Only the desk starts at 4K. Its size mixed with the TV's
+            // 60 Hz would look like a successful CCD write to the TV.
+            let tv = if swapped.get() { DISPLAY2 } else { DISPLAY1 };
+            let small = name == tv && !applied.get();
+            Ok(DEVMODEW {
+                dmPelsWidth: if small { 1920 } else { 3840 },
+                dmPelsHeight: if small { 1080 } else { 2160 },
+                ..Default::default()
+            })
+        },
+        |_| {
+            swapped.set(true);
+            ccd
+        },
+        |name, _| {
+            writes.push(name.to_owned());
+            applied.set(name == DISPLAY2);
+            Ok(())
+        },
+    )?;
+    assert_eq!(writes, [DISPLAY2]);
+    Ok(())
+}
+
+#[test]
+fn refused_ccd_never_sends_the_tv_mode_to_a_reassigned_desk_display() -> Result<()> {
+    swap_during_ccd(Err(anyhow::anyhow!("CCD refused")))
+}
+
+#[test]
+fn successful_ccd_verifies_both_size_and_rate_on_the_tv_after_renumbering() -> Result<()> {
+    swap_during_ccd(Ok(()))
+}
+
+#[test]
+fn each_fractional_gdi_candidate_follows_the_original_device() {
+    let swapped = std::cell::Cell::new(false);
+    let mut writes = Vec::new();
+    let result = Topology::apply_mode_rate(
+        DISPLAY1,
+        (3840, 2160, 59940),
+        false,
+        || Ok(tv_and_desk(swapped.get())),
+        |_| Ok(DEVMODEW::default()),
+        |_| bail!("CCD refused"),
+        |name, mode| {
+            writes.push((name.to_owned(), mode.dmDisplayFrequency));
+            swapped.set(true);
+            bail!("GDI refused")
+        },
+    );
+    assert_eq!(
+        writes,
+        [(DISPLAY1.to_owned(), 59), (DISPLAY2.to_owned(), 60)]
+    );
+    assert_eq!(result.unwrap_err().to_string(), "CCD refused");
+}
+
 #[test]
 fn a_headless_console_has_an_empty_topology_without_querying_empty_buffers() {
     let topology = Topology::query_with(

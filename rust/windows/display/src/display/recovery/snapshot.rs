@@ -384,7 +384,7 @@ impl Snapshot {
                     n.mode.width, n.mode.height, n.mode.refresh_hz
                 ),
                 Topology::set_mode_rate_exact(
-                    &m.display_name,
+                    &n.device_id,
                     n.mode.width,
                     n.mode.height,
                     butterpollo_media_policy::framegen::Rate(
