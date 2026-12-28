@@ -316,13 +316,22 @@ final class ControllerContextLifecycle {
         }
     }
 
+    // Both kinds of queued read make cached charge stale. Only a new arrival has
+    // unknown priority. A refreshing batteryless grip must not outrank a known battery.
+    enum BatterySample { IDLE, ARRIVAL, REFRESH }
+
+    private void queueBatterySample(ControllerHandler.InputDeviceContext pad) {
+        if (pad.batterySample == BatterySample.IDLE) pad.batterySample = BatterySample.REFRESH;
+        handler.backgroundThreadHandler.post(pad.batteryStateUpdateRunnable);
+    }
+
     private static boolean hasOrMayHaveBattery(ControllerHandler.GenericControllerContext pad) {
         if (pad instanceof ControllerHandler.UsbDeviceContext) {
             return ((ControllerHandler.UsbDeviceContext) pad).reportedOwnBattery;
         }
         ControllerHandler.InputDeviceContext input = (ControllerHandler.InputDeviceContext) pad;
         // Hold an older result until the newer pad's one-off read settles.
-        return input.hasPadBattery || input.batterySamplePending;
+        return input.hasPadBattery || input.batterySample == BatterySample.ARRIVAL;
     }
 
     private static boolean preferred(ControllerHandler.GenericControllerContext pad,
@@ -376,7 +385,7 @@ final class ControllerContextLifecycle {
                 ControllerHandler.InputDeviceContext pad = (ControllerHandler.InputDeviceContext) previous;
                 handler.backgroundThreadHandler.removeCallbacks(pad.deviceBatteryUpdateRunnable);
                 handler.backgroundThreadHandler.removeCallbacks(pad.batteryStateUpdateRunnable);
-                handler.backgroundThreadHandler.post(pad.batteryStateUpdateRunnable);
+                queueBatterySample(pad);
             } else {
                 resumeUsbBattery((ControllerHandler.UsbDeviceContext) previous);
             }
@@ -456,16 +465,17 @@ final class ControllerContextLifecycle {
         synchronized (batteryOwners) {
             if (context.destroyed || handler.stopped || arrival != context.batteryArrival ||
                     (!context.external && handler.slots.sharesSlotWithExternalPad(context))) return;
-            context.batterySamplePending = true;
+            context.batterySample = BatterySample.ARRIVAL;
             claimBatterySlot(context);
-            handler.backgroundThreadHandler.post(context.batteryStateUpdateRunnable);
+            queueBatterySample(context);
         }
     }
 
     private boolean canSample(ControllerHandler.InputDeviceContext context, boolean deviceOnly) {
         return context.batteryOrder != 0 && !context.destroyed && !handler.stopped && context.assignedControllerNumber
                 && (context.external || !handler.slots.sharesSlotWithExternalPad(context))
-                && (!deviceOnly || (ownsBatterySlot(context) && !context.hasPadBattery && handler.prefConfig.reportDeviceBattery));
+                && (!deviceOnly || (ownsBatterySlot(context) && context.batterySample == BatterySample.IDLE
+                && !context.hasPadBattery && handler.prefConfig.reportDeviceBattery));
     }
 
     // A result from a still-connected pad can finish while another arrival is being sampled.
@@ -474,7 +484,7 @@ final class ControllerContextLifecycle {
                                     ControllerHandler.BatteryReading reading, boolean ownBattery, boolean failed) {
         synchronized (batteryOwners) {
             if (token != context.batteryReadToken || !canSample(context, false)) return false;
-            context.batterySamplePending = false;
+            context.batterySample = BatterySample.IDLE;
             if (!failed) {
                 context.hasPadBattery = ownBattery;
                 context.padReading = reading;
@@ -484,7 +494,7 @@ final class ControllerContextLifecycle {
             if (winner == context) return !failed;
             if (winner instanceof ControllerHandler.InputDeviceContext) {
                 ControllerHandler.InputDeviceContext pad = (ControllerHandler.InputDeviceContext) winner;
-                if (pad.batterySamplePending) return false;
+                if (pad.batterySample != BatterySample.IDLE) return false;
                 if (pad.padReading != null) {
                     handler.sendControllerBatteryPacket(pad, pad.padReading);
                 } else if (!pad.hasPadBattery && handler.prefConfig.reportDeviceBattery) {
@@ -839,7 +849,7 @@ final class ControllerContextLifecycle {
                 oldContext.batteryOrder = 0;
                 target.hasPadBattery = oldContext.hasPadBattery;
                 target.padReading = oldContext.padReading;
-                target.batterySamplePending = oldContext.batterySamplePending;
+                target.batterySample = oldContext.batterySample;
             }
             target.gyroReportRateHz = oldContext.gyroReportRateHz;
             target.accelReportRateHz = oldContext.accelReportRateHz;
@@ -912,7 +922,7 @@ final class ControllerContextLifecycle {
 
         synchronized (batteryOwners) {
             if (handler.prefConfig.sendControllers && canSample(target, false)) {
-                handler.backgroundThreadHandler.post(target.batteryStateUpdateRunnable);
+                queueBatterySample(target);
             }
         }
     }

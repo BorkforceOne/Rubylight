@@ -489,6 +489,56 @@ public class ControllerSlowSystemCallTest {
         assertEquals(3, SlowDevice.reads);
     }
 
+    @Test public void withdrawalWaitsForTheSurvivingPadsFreshCharge() throws InterruptedException {
+        checkQueuedRefresh(true, 75);
+    }
+
+    @Test public void anUnchangedHandbackStillTakesJustOneFreshReading() throws InterruptedException {
+        checkQueuedRefresh(true, 50);
+    }
+
+    @Test public void reconfigurationWaitsForTheSurvivingPadsFreshCharge() throws InterruptedException {
+        checkQueuedRefresh(false, 75);
+    }
+
+    private void checkQueuedRefresh(boolean withdraw, int fresh) throws InterruptedException {
+        handler.prefConfig.multiController = false;
+        handler.connectionStarted = true;
+        SlowDevice.present = true;
+        ControllerHandler.InputDeviceContext first = pad(40);
+        arrive(first);
+        drainWorker();
+        SlowDevice.charge = .25f;
+        ControllerHandler.InputDeviceContext second = pad(41);
+        arrive(second);
+        drainWorker();
+        ControllerHandler.InputDeviceContext grip = pad(42);
+        SlowDevice.batteryless = grip.inputDevice;
+        arrive(grip);
+        drainWorker();
+
+        // Block the grip's read during withdrawal, or the second pad's read as it
+        // loses its battery. In either case the first pad's refresh is next in line.
+        SlowDevice.slow = true;
+        ControllerHandler.InputDeviceContext replacement = pad(withdraw ? grip.id : second.id);
+        SlowDevice.batteryless = replacement.inputDevice;
+        replacement.migrateContext(withdraw ? grip : second);
+        try {
+            assertTrue(SlowDevice.entered.await(5, TimeUnit.SECONDS));
+            if (withdraw) handler.onInputDeviceRemoved(second.id);
+            else pad(first.id).migrateContext(first);
+            SlowDevice.charge = fresh / 100f;
+        } finally {
+            SlowDevice.slow = false;
+            SlowDevice.released.countDown();
+        }
+        drainWorker();
+        List<Integer> levels = new ArrayList<>();
+        for (byte[] event : connection.batteryEvents) levels.add((int) event[2]);
+        assertEquals(java.util.Arrays.asList(50, 25, fresh), levels);
+        assertEquals("three arrivals, one blocked read and one refresh", 5, SlowDevice.reads);
+    }
+
     private enum PendingChange {
         LOSE_BATTERY, KEEP_BATTERY, REMOVE_PAD, CANCEL_GRIP, CANCEL_UNCHANGED, RECONNECT_GRIP, PHONE
     }

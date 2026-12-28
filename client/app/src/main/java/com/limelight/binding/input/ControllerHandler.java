@@ -1150,7 +1150,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         volatile boolean hasPadBattery;
         // Guarded by ControllerContextLifecycle.batteryOwners, including while an arrival is pending.
         int batteryArrival;
-        boolean batterySamplePending;
+        ControllerContextLifecycle.BatterySample batterySample = ControllerContextLifecycle.BatterySample.IDLE;
         BatteryReading padReading;
         final Runnable batteryStateUpdateRunnable = () -> lifecycle.runBatteryStateUpdate(this, false);
         final Runnable deviceBatteryUpdateRunnable = () -> lifecycle.runBatteryStateUpdate(this, true);
