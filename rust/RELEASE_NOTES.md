@@ -41,7 +41,7 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 #### Games and controls
 
-- **Sync now** picks up new and reinstalled Epic games before Playnite refreshes its library, and uninstalled games leave the list. Games stay while they’re running, still installing or on a disconnected drive.
+- **Sync now** picks up new and reinstalled Epic games before Playnite refreshes its library, and uninstalled games leave the list. Games stay while they’re running, still installing or on a disconnected drive. Epic games you remove now stay removed, and renamed Playnite tiles no longer appear twice.
 - **Quit game** can close the Playnite game you started from its tile. Disconnect and End work on the first screen while the second is open.
 - Rubylight recognises a Switch 2 Pro Controller even when its details arrive late.
 - Touchpad gestures survive bursts of input, and the mouse wheel stays steady after a resolution change. A guest who switches to View only and back keeps the selected controller type.
