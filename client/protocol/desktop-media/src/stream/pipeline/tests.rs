@@ -352,10 +352,10 @@ fn automatic_vaapi_ineligible_uses_ffmpeg_without_a_notice() {
     );
 }
 
-/// Explicit On still tells the player when the requested native VA-API decoder cannot decode.
+/// Explicit On stays silent and uses FFmpeg when the device has no native VA-API driver.
 #[cfg(target_os = "linux")]
 #[test]
-fn on_vaapi_ineligible_still_shows_the_native_fallback_notice() {
+fn on_vaapi_ineligible_uses_ffmpeg_without_a_notice() {
     let shared = Shared::new(Arc::new(|| {}), 8);
     let mut decoder = Decoder::new(
         shared.clone(),
@@ -366,12 +366,34 @@ fn on_vaapi_ineligible_still_shows_the_native_fallback_notice() {
     decoder.setup(&vaapi_ineligible_setup()).unwrap();
     assert!(decoder.decoder.is_some(), "FFmpeg decodes the stream");
     assert!(decoder.vaapi_direct.is_none());
-    assert!(shared.native_fallback.load(Ordering::Relaxed));
+    assert!(!shared.native_fallback.load(Ordering::Relaxed));
     assert!(
-        notices(&shared)
+        !notices(&shared)
             .iter()
             .any(|notice| matches!(notice, Notice::NativeFallback(_))),
-        "On must keep the native-fallback notice"
+        "On must stay silent when VA-API is not eligible"
+    );
+}
+
+/// With On, an unavailable VA-API device shows no notice when native V4L2 takes the stream.
+#[cfg(target_os = "linux")]
+#[test]
+fn on_vaapi_ineligible_with_v4l2_takeover_shows_no_notice() {
+    let shared = Shared::new(Arc::new(|| {}), 8);
+    let mut decoder = Decoder::new(
+        shared.clone(),
+        Hardware::Auto(std::ptr::null_mut(), Some(9997)),
+    )
+    .with_native_decoding(NativeDecoding::On);
+    decoder.dmabuf = true;
+    decoder.v4l2_test_node = Some("test-v4l2".into());
+    decoder.setup(&vaapi_ineligible_setup()).unwrap();
+    assert!(decoder.v4l2_direct.is_some(), "V4L2 takes the stream");
+    assert!(decoder.decoder.is_none(), "FFmpeg is not opened");
+    assert!(!shared.native_fallback.load(Ordering::Relaxed));
+    assert!(
+        notices(&shared).is_empty(),
+        "no notice when V4L2 takes over"
     );
 }
 

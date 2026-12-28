@@ -336,6 +336,9 @@ pub struct Decoder {
     /// Test-only hook to trigger `fallback_from_vt_direct` inside `VideoDecoder::submit` on any OS.
     #[cfg(test)]
     vt_direct_test_fallback: Option<&'static str>,
+    /// Test-only V4L2 node, standing in for a real device in setup tests.
+    #[cfg(all(test, target_os = "linux"))]
+    v4l2_test_node: Option<String>,
 }
 
 impl Decoder {
@@ -410,6 +413,8 @@ impl Decoder {
             vaapi_refused: false,
             #[cfg(test)]
             vt_direct_test_fallback: None,
+            #[cfg(all(test, target_os = "linux"))]
+            v4l2_test_node: None,
         }
     }
 
@@ -1096,38 +1101,14 @@ fn announce_native_fallback(shared: &Shared) {
 /// Tells the player once per process when the GPU check in `Automatic` leaves a codec to FFmpeg.
 #[cfg(target_os = "linux")]
 fn say_native_check_failed(shared: &Shared, rung: &str, key: &native_check::Key, why: &str) {
-    say_native_fallback(shared, rung, key, why, true);
-}
-
-/// Tells the player once per process when an explicit `On` cannot use the native decoder.
-#[cfg(target_os = "linux")]
-fn say_native_unavailable(shared: &Shared, rung: &str, key: &native_check::Key, why: &str) {
-    say_native_fallback(shared, rung, key, why, false);
-}
-
-#[cfg(target_os = "linux")]
-fn say_native_fallback(
-    shared: &Shared,
-    rung: &str,
-    key: &native_check::Key,
-    why: &str,
-    checked: bool,
-) {
     shared.native_fallback.store(true, Ordering::Relaxed);
     if !native_check::first_told(key) {
         return;
     }
-    if checked {
-        eprintln!(
-            "nightjar: {rung}: the GPU check failed for {:?} ({why}); falling back to FFmpeg",
-            key.codec
-        );
-    } else {
-        eprintln!(
-            "nightjar: {rung}: cannot decode {:?} ({why}); falling back to FFmpeg",
-            key.codec
-        );
-    }
+    eprintln!(
+        "nightjar: {rung}: the GPU check failed for {:?} ({why}); falling back to FFmpeg",
+        key.codec
+    );
     shared.notify(Notice::NativeFallback(
         crate::strings::tr(NATIVE_FALLBACK).to_owned(),
     ));
@@ -1414,11 +1395,9 @@ impl Decoder {
                     if vaapi_direct::device_decodes(node, codec) {
                         true
                     } else {
-                        say_native_unavailable(
-                            &self.shared,
-                            "native VA-API",
-                            &vaapi_direct::check_key(node, codec),
-                            "the device has no VA driver of its own that decodes it",
+                        eprintln!(
+                            "nightjar: native VA-API not eligible for {:?}: the device has no VA driver of its own that decodes it; using FFmpeg",
+                            codec
                         );
                         false
                     }
@@ -1490,7 +1469,13 @@ impl Decoder {
             // V4L2 and Vulkan require explicit opt-in until hardware validation.
             use crate::native_decode::v4l2_decode::{PIX_FMT_NV12, find_device};
             let node = (native == NativeDecoding::On && shape)
-                .then(|| find_device(native_codec, PIX_FMT_NV12).ok())
+                .then(|| {
+                    #[cfg(test)]
+                    if let Some(node) = self.v4l2_test_node.clone() {
+                        return Some(node);
+                    }
+                    find_device(native_codec, PIX_FMT_NV12).ok()
+                })
                 .flatten();
             let device_found = node.is_some();
             if v4l2_direct::rung_eligible(
