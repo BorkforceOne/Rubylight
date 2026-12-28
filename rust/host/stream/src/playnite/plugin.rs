@@ -156,12 +156,26 @@ pub fn install_worker(source: &Path, target: &Path) -> Result<()> {
     }
     Ok(())
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Connector {
+    Script,
+    // A newer connector can serve the library without the bundled launcher script.
+    Library,
+    Missing,
+}
+
+impl Connector {
+    fn script(present: bool) -> Self {
+        if present { Self::Script } else { Self::Missing }
+    }
+}
+
 /// Install missing files or an upgrade before Playnite starts. An existing
 /// process keeps its loaded plugin until the user restarts Playnite.
-pub(super) fn update_plugin(h: &Shared) -> bool {
+pub(super) fn update_plugin(h: &Shared) -> Connector {
     let Some(target) = installed_plugin() else {
         tracing::warn!("Playnite plugin folder could not be resolved for the signed-in user");
-        return false;
+        return Connector::Missing;
     };
     let source = packaged_plugin(h);
     let present = plugin_present(&target);
@@ -171,24 +185,27 @@ pub(super) fn update_plugin(h: &Shared) -> bool {
     tracing::debug!(folder = %target.display(), ?installed, ?packaged, present, running, "Playnite plugin check");
     let Some(packaged) = packaged else {
         tracing::warn!(folder = %source.display(), "packaged Playnite plugin is unavailable");
-        return present;
+        return Connector::script(present);
     };
     if needs_update(&packaged, &target) {
         if let Err(error) = copy_plugin_as_user(&source, &target) {
             tracing::warn!(error = %format!("{error:#}"), "the Playnite plugin could not be installed or updated");
-            return present;
+            return Connector::script(present);
         }
         if running {
             tracing::warn!("Playnite plugin files changed; restart Playnite to load them");
         }
-        return !running || present;
+        return Connector::script(!running || present);
     }
     if !present {
         tracing::warn!(
-            "the installed Playnite plugin is not the supported script connector; using the CLI fallback"
+            ?installed,
+            ?packaged,
+            "keeping the newer Playnite plugin and using the CLI fallback. Install the bundled plugin in Games and restart Playnite for full launch tracking"
         );
+        return Connector::Library;
     }
-    present
+    Connector::Script
 }
 
 pub fn uninstall_plugin() -> Result<()> {

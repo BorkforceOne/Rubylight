@@ -1,0 +1,1 @@
+- **Quit game** can now close a Playnite game started from its own tile even when Rubylight keeps a newer connector and launches the game from the command line. The connector must report the matching game and its executable. For Playnite Fullscreen, use the bundled plugin and restart Playnite.

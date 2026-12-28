@@ -106,7 +106,12 @@ const ARGUMENTS: [&str; 3] = ["-n", "30", "127.0.0.1"];
 /// of the selected file, even if another game runs beside it.
 #[test]
 fn playnite_quit_closes_only_the_selected_game() {
-    for (id, shared) in [("sample", false), ("", false), ("sample", true)] {
+    for (id, shared, library) in [
+        ("sample", false, false),
+        ("", false, false),
+        ("sample", true, false),
+        ("sample", true, true),
+    ] {
         let mut folder = Folder::new();
         let game = folder.program("Selected game.exe");
         let other = folder.program("Other.exe");
@@ -127,6 +132,7 @@ fn playnite_quit_closes_only_the_selected_game() {
         app.playnite = Some(crate::playnite::Launch::from_game_started(
             id,
             &line.to_string(),
+            library,
             baseline,
         ));
         app.exit_timeout = Duration::ZERO;
@@ -149,7 +155,8 @@ fn playnite_quit_does_not_replace_a_missing_target_with_a_new_neighbor() {
     let line = serde_json::json!({"type":"status","status":{
         "name":"gameStarted","id":"sample","installDir":folder.path,"exe":game
     }});
-    let launch = crate::playnite::Launch::from_game_started("sample", &line.to_string(), baseline);
+    let launch =
+        crate::playnite::Launch::from_game_started("sample", &line.to_string(), false, baseline);
     let audio = launch
         .audio_processes(&session_processes().unwrap())
         .unwrap();

@@ -149,7 +149,54 @@ pub(super) struct LaunchState {
     pub(super) tracked_audio: BTreeMap<u32, u64>,
     pub(super) tracked_audio_ready: bool,
 }
+// Older connectors can send a quoted File action.
+fn game_program(exe: &str) -> Option<&str> {
+    let path = exe.trim();
+    let path = path
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(path);
+    if path.is_empty() {
+        None // Partial replay. Keep the executable we already confirmed.
+    } else if !path.contains('"') && crate::process::watches_program(path) {
+        Some(path)
+    } else {
+        Some("")
+    }
+}
+
+fn direct_game(exe: &str) -> bool {
+    let path = Path::new(exe);
+    path.is_absolute()
+        && path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+}
+
 impl LaunchState {
+    /// A library connection reports every game. Only a specific tile and a
+    /// confirmed executable can identify our target, never a shared folder.
+    pub(super) fn library_start(&mut self, id: &str, message: Message) -> bool {
+        let Message::Status { name, exe, .. } = &message else {
+            return false;
+        };
+        if self.phase != Phase::Untracked
+            || self.fullscreen
+            || id.is_empty()
+            || name != "gameStarted"
+            || !game_program(exe).is_some_and(direct_game)
+        {
+            return false;
+        }
+        self.status(id, message);
+        if self.phase != Phase::Running {
+            return false;
+        }
+        // The library listener can now close. Follow the executable and its children.
+        self.disconnected();
+        true
+    }
+
     pub(super) fn status(&mut self, id: &str, message: Message) {
         let Message::Status {
             name,
@@ -182,19 +229,8 @@ impl LaunchState {
                 if !install_dir.is_empty() {
                     self.install_dir = install_dir;
                 }
-                // Older connectors can send a quoted File action. Check the same path
-                // for an absolute executable here and when matching it on Quit.
-                let path = exe.trim();
-                let path = path
-                    .strip_prefix('"')
-                    .and_then(|s| s.strip_suffix('"'))
-                    .unwrap_or(path);
-                if !path.is_empty() {
-                    self.exe = if !path.contains('"') && crate::process::watches_program(path) {
-                        path.to_owned()
-                    } else {
-                        String::new()
-                    };
+                if let Some(program) = game_program(&exe) {
+                    self.exe = program.to_owned();
                 }
                 if previous.0 != self.install_dir || previous.1 != self.exe {
                     self.tracked_audio.clear();
@@ -272,21 +308,14 @@ impl LaunchState {
     /// Local games can share an install folder. Only use the folder for a store
     /// handoff without a game executable, even if the selected game has exited.
     pub(super) fn process_folder(&self) -> &str {
-        if self.direct_game() {
+        if direct_game(&self.exe) {
             ""
         } else {
             &self.install_dir
         }
     }
-    fn direct_game(&self) -> bool {
-        let path = Path::new(&self.exe);
-        path.is_absolute()
-            && path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-    }
     pub(super) fn has_process_hint(&self) -> bool {
-        !self.install_dir.trim().is_empty() || self.direct_game()
+        !self.install_dir.trim().is_empty() || direct_game(&self.exe)
     }
     pub(super) fn poll(&mut self, at: Instant, alive: Option<bool>) {
         if !self.verifying() {

@@ -244,9 +244,17 @@ fn available(file: &File) -> Result<u32> {
     unsafe { PeekNamedPipe(handle(file), None, 0, None, Some(&mut count), None)? };
     Ok(count)
 }
-fn open_with_flags(name: &str, wait: Duration, extra_flags: u32) -> Result<File> {
+fn open_with_flags(
+    name: &str,
+    wait: Duration,
+    extra_flags: u32,
+    cancel: &AtomicBool,
+) -> Result<File> {
     let deadline = Instant::now() + wait;
     loop {
+        if cancel.load(Ordering::Acquire) {
+            bail!("Playnite connection cancelled");
+        }
         match std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -261,7 +269,7 @@ fn open_with_flags(name: &str, wait: Duration, extra_flags: u32) -> Result<File>
                 let wide: Vec<u16> = name.encode_utf16().chain(Some(0)).collect();
                 // SAFETY: `wide` is a NUL-terminated pipe name that outlives the call.
                 unsafe {
-                    let _ = WaitNamedPipeW(windows::core::PCWSTR(wide.as_ptr()), 500);
+                    let _ = WaitNamedPipeW(windows::core::PCWSTR(wide.as_ptr()), 100);
                 }
             }
             Err(error) if Instant::now() < deadline => {
@@ -272,8 +280,9 @@ fn open_with_flags(name: &str, wait: Duration, extra_flags: u32) -> Result<File>
         }
     }
 }
+#[cfg(test)]
 fn open(name: &str, wait: Duration) -> Result<File> {
-    open_with_flags(name, wait, 0)
+    open_with_flags(name, wait, 0, &AtomicBool::new(false))
 }
 fn pipe_event() -> Result<OwnedHandle> {
     // SAFETY: CreateEventW returns a fresh manual-reset event handle owned only by this value.
@@ -413,17 +422,28 @@ impl Pipe {
     /// Connect and introduce this side with `hello`. The plugin answers on
     /// its well-known pipe with the name of a private one.
     pub fn connect(hello: &serde_json::Value) -> Result<Self> {
-        Self::connect_to(PIPE, hello)
+        Self::connect_cancellable(hello, &AtomicBool::new(false))
     }
-    fn connect_to(control_name: &str, hello: &serde_json::Value) -> Result<Self> {
+    /// Stop waiting for the plugin when the stream ends during Playnite startup.
+    pub fn connect_cancellable(hello: &serde_json::Value, cancel: &AtomicBool) -> Result<Self> {
+        Self::connect_to(PIPE, hello, cancel)
+    }
+    fn connect_to(
+        control_name: &str,
+        hello: &serde_json::Value,
+        cancel: &AtomicBool,
+    ) -> Result<Self> {
         // SAFETY: GetCurrentProcessId takes no arguments and cannot fail.
         let current = session(unsafe { GetCurrentProcessId() })
             .context("reading the host's Windows session")?;
-        let mut control = open(control_name, Duration::from_secs(2))
+        let mut control = open_with_flags(control_name, Duration::from_secs(2), 0, cancel)
             .context("the Playnite plugin is not running")?;
         check_session(&control, current).context("checking the Playnite control pipe session")?;
         let deadline = Instant::now() + Duration::from_secs(2);
         while available(&control).context("reading the Playnite control pipe handshake")? < 80 {
+            if cancel.load(Ordering::Acquire) {
+                bail!("Playnite connection cancelled");
+            }
             if Instant::now() > deadline {
                 bail!(
                     "the Playnite plugin did not send its 80-byte control pipe handshake within 2 seconds"
@@ -453,6 +473,7 @@ impl Pipe {
             &format!(r"\\.\pipe\{name}"),
             Duration::from_secs(5),
             FILE_FLAG_OVERLAPPED.0,
+            cancel,
         )
         .context("connecting to the Playnite private pipe")?;
         check_session(&file, current).context("checking the Playnite private pipe session")?;

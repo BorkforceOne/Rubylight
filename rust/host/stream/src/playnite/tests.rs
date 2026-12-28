@@ -335,6 +335,8 @@ fn fullscreen_relaunch_during_exit_grace_uses_the_new_action() {
     state.tracked_audio_ready = true;
     state.status("", start("", ""));
     assert_eq!(state.exe, "C:/Games/First.exe", "partial replay");
+    state.status("", start("C:/Games", "\"\""));
+    assert_eq!(state.exe, "C:/Games/First.exe", "quoted empty action");
     state.status("", status("gameStopped", "same"));
     state.status("", start("D:/Emulator", ""));
     assert_eq!(state.process_folder(), "D:/Emulator");
