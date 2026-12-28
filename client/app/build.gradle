@@ -1436,17 +1436,25 @@ abstract class VerifyInstallPermission extends DefaultTask {
         }
         // The wake-relay service type is declared on GitHub builds only; store builds remove the
         // service, its boot receiver and its permissions.
-        def hasRelay = permissions.any { it.'@android:name'.text() == 'android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE' } &&
-                permissions.any { it.'@android:name'.text() == 'android.permission.RECEIVE_BOOT_COMPLETED' } &&
-                parsed.'service'.any { it.'@android:name'.text() == 'com.limelight.computers.WakeRelayService' } &&
-                parsed.'receiver'.any { it.'@android:name'.text() == 'com.limelight.computers.WakeRelayBootReceiver' }
-        if (hasRelay == storeRelease.get()) {
-            throw new GradleException(storeRelease.get() ?
-                    'The store build (-PgithubUpdates=false) still declares the wake-relay service.' :
-                    'The GitHub build lost the wake-relay service or its connectedDevice declaration.')
+        def service = parsed.application.service.findAll {
+            it.'@android:name'.text() == 'com.limelight.computers.WakeRelayService'
+        }
+        def entries = [
+            connectedDevice: permissions.any { it.'@android:name'.text() == 'android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE' },
+            boot: permissions.any { it.'@android:name'.text() == 'android.permission.RECEIVE_BOOT_COMPLETED' },
+            service: service.size() > 0,
+            receiver: parsed.application.receiver.any { it.'@android:name'.text() == 'com.limelight.computers.WakeRelayBootReceiver' }
+        ]
+        entries.each { name, declared ->
+            if (declared == storeRelease.get()) {
+                throw new GradleException("Unexpected wake relay ${name} declaration (present=${declared}, store=${storeRelease.get()})")
+            }
+        }
+        if (entries.service && service.'@android:foregroundServiceType'.text() != 'connectedDevice') {
+            throw new GradleException('Wake relay must declare connectedDevice.')
         }
         stampFile.get().asFile.text = "REQUEST_INSTALL_PACKAGES ${present ? 'declared' : 'absent'}\n" +
-                "WAKE_RELAY_SERVICE ${hasRelay ? 'declared' : 'absent'}\n"
+                "WAKE_RELAY_SERVICE ${entries.service ? 'declared' : 'absent'}\n"
     }
 }
 

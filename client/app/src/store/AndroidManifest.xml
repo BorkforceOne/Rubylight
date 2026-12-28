@@ -16,10 +16,12 @@
     <uses-permission
         android:name="android.permission.RECEIVE_BOOT_COMPLETED"
         tools:node="remove" />
-    <service
-        android:name=".computers.WakeRelayService"
-        tools:node="remove" />
-    <receiver
-        android:name=".computers.WakeRelayBootReceiver"
-        tools:node="remove" />
+    <application>
+        <service
+            android:name=".computers.WakeRelayService"
+            tools:node="remove" />
+        <receiver
+            android:name=".computers.WakeRelayBootReceiver"
+            tools:node="remove" />
+    </application>
 </manifest>
