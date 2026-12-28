@@ -134,11 +134,14 @@ typedef struct {
     // Decode thread only: frames dropped by the shared late bound, for diagnostics.
     atomic_uint lateDroppedFrames;
     // The most the reserve may grow to (the renderer's policy limit), and the ended gaps: jitter, which
-    // the reserve can still grow to cover (the ring dry for at most the limit less the reserve), and
-    // stalls (longer), which are concealed: a reserve grown for them would not cover the next one.
+    // the reserve can still grow to cover within the usual limit, and stalls (longer), which are
+    // concealed unless they repeat and AudioBufferPolicy lets the reserve grow for them.
     atomic_uint limitFrames, jitterGaps, stallGaps;
     // Reserve that would have covered the last recoverable gap. Refilling time is excluded.
     atomic_uint jitterTargetFrames;
+    // The same for the last long stall (stallGaps), so AudioBufferPolicy can measure recurring
+    // long pauses; mirrors nightjar_policy::audio_reserve::LONG_COVER_US in Java.
+    atomic_uint stallTargetFrames;
     // Client-side local gain stored as Q15 attenuation (0 = 1.0f unity, LOCAL_GAIN_UNITY_Q15 = 0.0f mute).
     atomic_uint localGainAttenuationQ15;
 } AudioOutput;
@@ -356,6 +359,10 @@ static void audioFill(AudioOutput* output, int16_t* pcm, uint32_t frames) {
             output->concealing = false;
             output->concealRun = output->concealStart = output->concealCount = 0;
             uint32_t most = atomic_load_explicit(&output->limitFrames, memory_order_relaxed);
+            // Mirrors AudioBufferPolicy.MAX_RESERVE_MS (and Rust COVER_US): a gap beyond the
+            // usual reserve is a long pause even while the reserve is allowed to grow for them.
+            uint32_t usual = output->rate / 1000u * 40u;
+            if (most > usual) most = usual;
             uint32_t target = atomic_load_explicit(&output->queue.targetFrames, memory_order_relaxed);
             // A second gap may have drained a partial reserve. Do not count unfilled frames
             // a second time as part of the deficit or misclassify the gap as a long stall.
@@ -364,6 +371,7 @@ static void audioFill(AudioOutput* output, int16_t* pcm, uint32_t frames) {
                 atomic_store_explicit(&output->jitterTargetFrames, target + output->dryRun, memory_order_relaxed);
                 atomic_fetch_add_explicit(&output->jitterGaps, 1, memory_order_release);
             } else {
+                atomic_store_explicit(&output->stallTargetFrames, target + output->dryRun, memory_order_relaxed);
                 atomic_fetch_add_explicit(&output->stallGaps, 1, memory_order_relaxed);
             }
         }
@@ -610,6 +618,7 @@ Java_com_limelight_binding_audio_AndroidAudioRenderer_nativeOpenAudio(JNIEnv* en
     atomic_init(&output->jitterGaps, 0);
     atomic_init(&output->jitterTargetFrames, 0);
     atomic_init(&output->stallGaps, 0);
+    atomic_init(&output->stallTargetFrames, 0);
     atomic_init(&output->localGainAttenuationQ15, 0u);
     output->rate = (uint32_t)rate;
     // The concealer decodes stereo only; a surround stall plays silence.
@@ -950,7 +959,8 @@ Java_com_limelight_binding_audio_AndroidAudioRenderer_nativeAudioStats(JNIEnv* e
             output->AAudioStream_getBufferCapacityInFrames(output->stream),
             (jint)atomic_load(&output->concealedFrames), (jint)atomic_load(&output->skippedFrames),
             (jint)jitterGaps, (jint)atomic_load(&output->stallGaps),
-            (jint)atomic_load_explicit(&output->jitterTargetFrames, memory_order_relaxed)};
+            (jint)atomic_load_explicit(&output->jitterTargetFrames, memory_order_relaxed),
+            (jint)atomic_load_explicit(&output->stallTargetFrames, memory_order_relaxed)};
     const jsize count = sizeof(stats) / sizeof(stats[0]);
     jintArray result = (*env)->NewIntArray(env, count);
     if (result) (*env)->SetIntArrayRegion(env, result, 0, count, stats);

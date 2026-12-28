@@ -62,6 +62,8 @@ public class AndroidAudioRenderer implements AudioRenderer {
     AudioBufferPolicy.StallWatch stallWatch;
     // What the output holds at most for jitter, in frames: the ring's reserve or the track's buffer.
     int reserveFrames;
+    // The native reserve growth limit last given to the ring's gap classifier.
+    int appliedReserveLimit;
     private boolean reserveStarvationShown;
     private int largestReserveFrames;
     // The AAudio underruns the log last showed: each new one is logged, a stall too, which leaves the reserve as it is.
@@ -272,6 +274,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
         lastBufferCheckMs = 0;
         reserveStarvationShown = false;
         largestReserveFrames = 0;
+        appliedReserveLimit = 0;
         loggedUnderruns = 0;
         nativeRate = nativeOutputRate();
 
@@ -330,11 +333,15 @@ public class AndroidAudioRenderer implements AudioRenderer {
         lastBufferCheckMs = 0;
         loggedUnderruns = 0;
         bufferPolicy = new AudioBufferPolicy(stats[0], stats[8], stats[4], stats[5], now);
-        // Before the first packet: the ring has not primed, so the larger start only delays that.
-        int start = nativeAudioReserve(nativeAudio, AudioBufferPolicy.reserveStartFrames(stats[0], sampleRate));
-        reservePolicy = AudioBufferPolicy.forReserve(stats[0], stats[1], start,
+        // Before the first packet: the ring has not primed, so the larger start (or Sound buffer
+        // floor) only delays that.
+        reservePolicy = AudioBufferPolicy.forReserve(stats[0], stats[1],
+                AudioBufferPolicy.reserveStartFrames(stats[0], sampleRate),
                 reserveStarvations(stats), now, sampleRate);
-        nativeAudioReserveLimit(nativeAudio, reservePolicy.limit());
+        int start = nativeAudioReserve(nativeAudio, reservePolicy.frames());
+        reservePolicy.applied(start);
+        appliedReserveLimit = reservePolicy.limit();
+        nativeAudioReserveLimit(nativeAudio, appliedReserveLimit);
         stallWatch = new AudioBufferPolicy.StallWatch(stats[STAT_STALLS]);
         stats = nativeAudioStats(nativeAudio);
         setReserve(stats[2]);
@@ -975,7 +982,13 @@ public class AndroidAudioRenderer implements AudioRenderer {
     }
 
     // nativeAudioStats: gaps the reserve could still grow to cover (aaudio_output.c), and longer ones.
-    static final int STAT_JITTER_GAPS = 11, STAT_STALLS = 12, STAT_JITTER_TARGET = 13;
+    static final int STAT_JITTER_GAPS = 11, STAT_STALLS = 12, STAT_JITTER_TARGET = 13,
+            STAT_STALL_TARGET = 14;
+
+    /** A native stats field, or 0 when an older stub returned a shorter array. */
+    static int stat(int[] stats, int index) {
+        return stats != null && index >= 0 && index < stats.length ? stats[index] : 0;
+    }
 
     /**
      * What starves the AAudio reserve for its growth: the jitter gaps only. A stall it could not grow
@@ -1049,9 +1062,15 @@ public class AndroidAudioRenderer implements AudioRenderer {
             // and gives the growth back after 30 s clean. Device xruns grow only the device buffer,
             // the callback keeps that one full of whatever it has. Only jitter grows the reserve
             // (reserveStarvations).
-            int reserve = reservePolicy.sample(reserveStarvations(stats), now, stats[STAT_JITTER_TARGET]);
+            int reserve = reservePolicy.sample(stat(stats, STAT_JITTER_GAPS), now,
+                    stat(stats, STAT_JITTER_TARGET), stat(stats, STAT_STALLS),
+                    stat(stats, STAT_STALL_TARGET));
             int device = bufferPolicy.sample(stats[5], now);
             boolean resized = reserve != stats[2] || device != stats[4];
+            if (reservePolicy.limit() != appliedReserveLimit) {
+                appliedReserveLimit = reservePolicy.limit();
+                nativeAudioReserveLimit(nativeAudio, appliedReserveLimit);
+            }
             if (resized) {
                 if (reserve != stats[2]) {
                     int applied = nativeAudioReserve(nativeAudio, reserve);

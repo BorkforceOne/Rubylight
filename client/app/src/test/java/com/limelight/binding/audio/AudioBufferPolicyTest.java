@@ -517,6 +517,76 @@ public class AudioBufferPolicyTest {
         assertTrue(AudioBufferPolicy.dropLateForTrack(40, 4800, 0, 48000));
     }
 
+    private static AudioBufferPolicy reserve() {
+        int burst = 192; // 4 ms at 48 kHz
+        int start = AudioBufferPolicy.reserveStartFrames(burst, 48000);
+        return AudioBufferPolicy.forReserve(burst, 16384, start, 0, 0, 48000);
+    }
+
+    private static final int LONG_60_MS = 2880; // 60 ms at 48 kHz
+
+    @Test public void recurringLongPausesGrowPastFortyMillisecondsToEightyAndShrinkStepByStep() {
+        AudioBufferPolicy policy = reserve();
+        int initial = policy.frames();
+        assertEquals(672, initial);
+        assertEquals(1920, policy.limit());
+        assertEquals(initial, policy.sample(0, 1000, 0, 1, LONG_60_MS));
+        assertEquals(initial, policy.sample(0, 2000, 0, 2, LONG_60_MS));
+        assertEquals("two long pauses cost today's reserve", initial, policy.frames());
+        assertEquals(2880, policy.sample(0, 3000, 0, 3, LONG_60_MS));
+        assertTrue(policy.frames() > 1920);
+        assertTrue(policy.frames() <= 4032);
+        assertTrue(policy.limit() <= 4032);
+        // Stopping: no 20 s pause means long mode ends, and the extra goes a burst at a time.
+        int before = policy.frames();
+        int after = policy.sample(0, 43000, 0, 3, LONG_60_MS);
+        assertEquals(before - 192, after);
+        assertTrue("not cut at once", policy.frames() > 1920);
+        assertEquals(1920, policy.limit());
+        for (long t = 73000; t < 800000; t += 30000) policy.sample(0, t, 0, 3, LONG_60_MS);
+        assertEquals(384, policy.frames());
+    }
+
+    @Test public void longPausesEightSecondsApartKeepLongModeOn() {
+        AudioBufferPolicy policy = reserve();
+        policy.sample(0, 1000, 0, 1, LONG_60_MS);
+        policy.sample(0, 9000, 0, 2, LONG_60_MS);
+        assertEquals(2880, policy.sample(0, 17000, 0, 3, LONG_60_MS));
+        // Another long pause 8 s later stays inside 20 s and keeps the raised reserve.
+        assertEquals(2880, policy.sample(0, 25000, 0, 4, LONG_60_MS));
+        assertTrue(policy.limit() > 1920);
+        // More than 20 s without one ends it; the next new long pause starts counting again.
+        policy.sample(0, 45001, 0, 4, LONG_60_MS);
+        assertEquals(1920, policy.limit());
+        int raised = policy.frames();
+        policy.sample(0, 53001, 0, 5, LONG_60_MS);
+        assertTrue("one new pause does not grow again", policy.frames() <= raised);
+        policy.sample(0, 61001, 0, 6, LONG_60_MS);
+        assertTrue(policy.limit() <= 1920);
+        policy.sample(0, 69001, 0, 7, LONG_60_MS);
+        assertTrue(policy.limit() > 1920);
+    }
+
+    @Test public void aSingleLongStallAndPausesMinutesApartCostWhatTheyDidToday() {
+        AudioBufferPolicy policy = reserve();
+        int initial = policy.frames();
+        assertEquals(initial, policy.sample(0, 1000, 0, 1, 9600)); // one 200 ms stall
+        assertEquals(initial, policy.sample(0, 2000, 0, 2, 9600));
+        assertEquals(initial, policy.sample(0, 3000, 0, 3, 9600));
+        assertEquals(initial, policy.sample(0, 4000, 0, 4, 9600));
+        assertEquals(1920, policy.limit());
+
+        policy = reserve();
+        for (int i = 1; i <= 4; i++) {
+            long at = i * 180_000L;
+            int before = policy.frames();
+            policy.sample(0, at, 0, i, LONG_60_MS);
+            assertTrue("pauses minutes apart do not grow the reserve", policy.frames() <= before);
+            assertEquals(1920, policy.limit());
+        }
+        assertTrue(policy.frames() <= initial);
+    }
+
     @Test public void amlogicDetectionCoversHardwareBoardAndSocManufacturer() {
         assertTrue(AudioBufferPolicy.isAmlogicHardware("amlogic", null, null));
         assertTrue(AudioBufferPolicy.isAmlogicHardware("Amlogic", null, null));
