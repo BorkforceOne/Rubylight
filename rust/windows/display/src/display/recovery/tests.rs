@@ -718,7 +718,7 @@ fn reapplied_timing_controls_teardown() -> Result<()> {
         // The arrangement goes back first. Its own snapshot must not reintroduce
         // the acquisition timing, even if a partial repair changed the rate.
         let finish = |live| {
-            let shown = arrangement_mode(&settings, baseline, Some(live), None);
+            let shown = arrangement_mode(&settings, baseline, Some((None, live)), None);
             if restore(shown) { previous } else { shown }
         };
         assert_eq!(finish(landed), desktop);
@@ -766,11 +766,11 @@ fn nominal_layout_readback_is_owned_without_a_mode_write() -> Result<()> {
     ));
     assert_eq!(journal, Some((desktop, stream)));
     assert_eq!(
-        arrangement_mode(&settings, baseline, Some(stream), None),
+        arrangement_mode(&settings, baseline, Some((None, stream)), None),
         desktop
     );
     assert_eq!(
-        arrangement_mode(&settings, baseline, Some(initial), None),
+        arrangement_mode(&settings, baseline, Some((None, initial)), None),
         initial
     );
     observe_layout_mode(&mut settings, stream, stream, None, |_, _| {
@@ -868,7 +868,7 @@ fn an_unchanged_desktop_can_be_retimed_by_the_layout_alone() -> Result<()> {
     )?;
     assert_eq!(settings.mode, Some((desktop, (3840, 2160, 59940))));
     assert_eq!(
-        arrangement_mode(&settings, baseline, Some(recalled_rate), Some(2)),
+        arrangement_mode(&settings, baseline, Some((turn, recalled_rate)), Some(2)),
         portrait
     );
     Ok(())
@@ -942,7 +942,8 @@ fn failed_repairs_keep_the_desktop_through_arrangement_and_guard_teardown() -> R
                 );
                 assert_eq!(adopted.mode, Some((desktop, stream)));
             }
-            let end = |live| arrangement_mode(&settings, baseline, Some(shown(live)), rotation);
+            let end =
+                |live| arrangement_mode(&settings, baseline, Some((turn, shown(live))), rotation);
             assert_eq!(end(landed), shown(desktop));
             assert_eq!(end(initial), shown(initial), "later manual 59.94 Hz");
             // If arrangement replay failed, an absent TV keeps its entry. A
@@ -1049,7 +1050,13 @@ fn layout_failures_preserve_the_first_error_and_restore_only_owned_timings() -> 
                 || {
                     verify_timing(
                         &mut settings,
+                        initial,
+                        false,
                         || {
+                            if live.get() != shown(recall) {
+                                anyhow::ensure!(fault != "readback", "readback");
+                                return Ok((turn, live.get()));
+                            }
                             attempts += 1;
                             anyhow::ensure!(
                                 fault != "offline" && !(attempts == 1 && fault == "rotation"),
@@ -1079,10 +1086,6 @@ fn layout_failures_preserve_the_first_error_and_restore_only_owned_timings() -> 
                             anyhow::ensure!(fault != "set", "rate refused");
                             Ok(())
                         },
-                        || {
-                            anyhow::ensure!(fault != "readback", "readback");
-                            Ok(live.get())
-                        },
                     )
                 },
             );
@@ -1094,23 +1097,19 @@ fn layout_failures_preserve_the_first_error_and_restore_only_owned_timings() -> 
                     matches!(fault, "none" | "rotation" | "timing")
                 );
             }
-            if settings.layout_pending {
-                assert_eq!(fault, "offline");
-                // No evidence yet. Do not clear the journal until the display returns.
-                finish_journal(&settings, false, || unreachable!(), |_, _| unreachable!())?;
-                // Both initial probes failed. The first available read is at teardown.
-                let (turn, now) = probe_layout(&mut settings, || Ok((turn, live.get())))?;
-                note_recalled_mode(&mut settings, stream, now, turn);
-            }
+            // The first successful sample after both probes failed might
+            // already be a user's edit. Neither a pause nor teardown owns it.
             for edited in [false, true] {
                 let mode = Cell::new(if edited { shown(manual) } else { live.get() });
                 let expected = if edited || writes == 0 {
                     manual
+                } else if fault == "offline" {
+                    recall
                 } else {
                     desktop
                 };
                 assert_eq!(
-                    arrangement_mode(&settings, baseline, Some(mode.get()), Some(2)),
+                    arrangement_mode(&settings, baseline, Some((turn, mode.get())), Some(2)),
                     shown(expected)
                 );
                 // No arrangement replay. The guard must also reach the same result.
@@ -1161,6 +1160,83 @@ fn layout_failures_preserve_the_first_error_and_restore_only_owned_timings() -> 
                     1
                 }
             );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn layout_ownership_follows_the_display_and_its_live_rotation() -> Result<()> {
+    let desktop = (1920, 1080, 60000);
+    let stream = (3840, 2160, 60000);
+    let manual = (2560, 1440, 120000);
+    let portrait = Some((1, 2));
+    let upright = Some((1, 1));
+    for (before, post, end, expected) in [
+        // B joins and positions displays while A stays at its user's setting.
+        (manual, Ok(manual), manual, manual),
+        // Both probes failed. The first readable timing is a paused user's edit.
+        (stream, Err(()), manual, manual),
+        // Windows turns the display back during the layout.
+        (stream, Ok((2420, 1668, 30000)), stream, desktop),
+        (stream, Ok(stream), stream, desktop),
+    ] {
+        let mut settings = Settings {
+            held: Some(stream),
+            mode: Some((desktop, stream)),
+            rotation: portrait,
+            ..Default::default()
+        };
+        let saved = arrangement_mode(&settings, before_turn(stream, portrait), None, Some(2));
+        let writes = std::cell::Cell::new(0);
+        let result = verify_timing(
+            &mut settings,
+            before,
+            false,
+            || {
+                if writes.get() != 0 {
+                    return Ok((portrait, before_turn(stream, portrait)));
+                }
+                post.map(|m| (upright, m))
+                    .map_err(|_| anyhow::anyhow!("offline"))
+            },
+            |_, _, _| Ok(()),
+            |_, wanted| {
+                assert_eq!(wanted, stream);
+                writes.set(writes.get() + 1);
+                Ok(())
+            },
+        );
+        assert_eq!(result.is_err(), post.is_err());
+        assert_eq!(writes.get(), usize::from(post == Ok((2420, 1668, 30000))));
+        assert_eq!(settings.rotation, portrait);
+        for live_turn in [upright, portrait] {
+            let live = before_turn(end, live_turn);
+            let restored = arrangement_mode(&settings, saved, Some((live_turn, live)), Some(2));
+            assert_eq!(before_turn(restored, portrait), expected);
+            // Without arrangement replay the guard compares after rotation restoration.
+            let mut final_mode = before_turn(live, live_turn);
+            let ok = restore_settings(
+                &settings,
+                "tv",
+                "TV",
+                false,
+                Some(&[monitor("tv", 2, false)]),
+                |_, _| unreachable!(),
+                |original, _| {
+                    if owns_timing(&settings, final_mode) {
+                        final_mode = original;
+                    }
+                    Ok(())
+                },
+                |start, applied| {
+                    assert_eq!((start, applied), (1, 2));
+                    Ok(())
+                },
+                |_, _| unreachable!(),
+            );
+            assert!(ok);
+            assert_eq!(final_mode, expected);
         }
     }
     Ok(())

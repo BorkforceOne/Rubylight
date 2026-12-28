@@ -1,6 +1,6 @@
 //! Per-stream display settings guard for physical and virtual displays.
 
-use super::super::modes::{current_timing, format_timing, supported_modes};
+use super::super::modes::{format_timing, observed_timing, supported_modes};
 use super::super::virtual_display::{
     DisplayLease, SharedDisplay, display_lease, joined_monitor, raise_lease, reserve_lease,
     retime_lease_exclusive,
@@ -533,35 +533,38 @@ impl Guard {
         }
         Ok(())
     }
-    /// Set the stream's mode again, after a step that lets Windows recall
-    /// another one, such as applying a layout. A physical display gets its
-    /// first stream's. A refusal is logged; callers verify and report the
-    /// mode themselves.
+    /// Virtual displays have their own driver lease. Physical timings are
+    /// verified synchronously by the arrangement that changed them.
     pub fn apply_stream_mode(&self, stage: &str) {
         if let Some(display) = &self.virtual_display {
             crate::lock_unpoisoned(display).apply_mode(stage);
-            return;
-        }
-        if let Err(error) = Self::verify_physical(&self.identity, &self.output, stage, false) {
-            tracing::warn!(output = %self.output, stage, error = %format!("{error:#}"), "the stream's display mode could not be set again");
         }
     }
 
-    pub(crate) fn observe_rollback(identity: &str) {
-        observe_pending(identity, true);
+    pub(crate) fn before_layout(identity: &str) -> Option<super::Timing> {
+        let turn = crate::lock_unpoisoned(&SETTINGS)
+            .get(identity)
+            .filter(|s| s.users > 0 && s.held.is_some())?
+            .rotation;
+        match observed_timing(identity, turn).or_else(|_| observed_timing(identity, turn)) {
+            Ok((rotation, now)) => Some(before_turn(now, rotation)),
+            Err(error) => {
+                tracing::warn!(identity, %error, "display timing unavailable before layout; ownership uncertain");
+                None
+            }
+        }
     }
 
-    /// Re-resolve by stable ID since activating paths can change GDI names.
-    pub(crate) fn verify_layout(identity: &str) -> Result<()> {
-        Self::verify_physical(identity, identity, "after topology change", false)
-    }
-
-    fn verify_physical(identity: &str, output: &str, stage: &str, retry: bool) -> Result<()> {
+    pub(crate) fn verify_layout(
+        identity: &str,
+        before: super::Timing,
+        rollback: bool,
+    ) -> Result<()> {
         let slot = display_slot(identity);
         let _lock = crate::lock_unpoisoned(&slot);
         let Some(local) = crate::lock_unpoisoned(&SETTINGS)
             .get(identity)
-            .filter(|s| s.users > 0 && (!retry || s.layout_pending))
+            .filter(|s| s.users > 0 && s.held.is_some())
             .cloned()
         else {
             return Ok(());
@@ -570,11 +573,13 @@ impl Guard {
         let mut commit = SettingsCommit { identity, local };
         super::verify_timing(
             &mut commit.local,
-            || probe(identity, turn),
-            |before, mode, pending| Self::record_mode(identity, output, before, mode, pending),
+            before,
+            rollback,
+            || observed_timing(identity, turn),
+            |before, mode, pending| Self::record_mode(identity, identity, before, mode, pending),
             |now, wanted| {
                 tracing::info!(
-                    output = %output, stage, shown = %format_timing(now),
+                    identity, shown = %format_timing(now),
                     stream = %format_timing(wanted),
                     "Windows gave the display another mode; setting the stream's again"
                 );
@@ -585,20 +590,7 @@ impl Guard {
                     butterpollo_media_policy::framegen::Rate(wanted.2),
                 )
             },
-            || current_timing(identity),
         )
-    }
-    fn retry_layout(&self) {
-        let pending = self.virtual_display.is_none()
-            && crate::lock_unpoisoned(&SETTINGS)
-                .get(&self.identity)
-                .is_some_and(|s| s.layout_pending);
-        if pending
-            && let Err(error) =
-                Self::verify_physical(&self.identity, &self.output, "retry after layout", true)
-        {
-            tracing::debug!(%error, "display timing verification still pending");
-        }
     }
     /// Whether this guard owns a virtual display rather than a physical one.
     pub fn is_virtual(&self) -> bool {
@@ -721,7 +713,6 @@ impl Guard {
     /// True when the display was recovered, or a recovered display's HDR and
     /// mode were restored late: capture and the stream's layout follow it.
     pub fn feed(&mut self) -> Result<bool> {
-        self.retry_layout();
         if let Some(display) = &mut self.virtual_display {
             let mut display = crate::lock_unpoisoned(display);
             display.feed()?;
@@ -827,7 +818,6 @@ impl Guard {
     /// A paused game retains its display for reconnect, but must not switch
     /// it on or restore mode/HDR after the user changed the local layout.
     pub fn keep_alive(&mut self) -> Result<()> {
-        self.retry_layout();
         if let Some(display) = &self.virtual_display {
             crate::lock_unpoisoned(display).keep_alive()?;
         }
@@ -935,37 +925,6 @@ fn restore_recovered(
     display.ensure_own_desktop()?;
     display.finish_hotplug("after recovery settings")
 }
-fn probe(identity: &str, turn: Option<(u32, u32)>) -> Result<super::Observation> {
-    let turn = match turn {
-        Some((original, _)) => Some((original, rotation(identity)?)),
-        None => None,
-    };
-    Ok((turn, current_timing(identity)?))
-}
-
-/// The last stream is leaving. Observe a still-pending recall without
-/// reapplying the stream mode. A later manual change gets a fresh comparison.
-pub(super) fn observe_pending(identity: &str, rollback: bool) {
-    let slot = display_slot(identity);
-    let _lock = crate::lock_unpoisoned(&slot);
-    let Some(local) = crate::lock_unpoisoned(&SETTINGS)
-        .get(identity)
-        .filter(|s| s.held.is_some() && (rollback || s.layout_pending))
-        .cloned()
-    else {
-        return;
-    };
-    let Some(held) = local.held else { return };
-    let mut commit = SettingsCommit { identity, local };
-    let turn = commit.local.rotation;
-    match super::probe_layout(&mut commit.local, || probe(identity, turn)) {
-        Ok((turn, now)) => super::note_recalled_mode(&mut commit.local, held, now, turn),
-        Err(error) => {
-            tracing::warn!(identity, %error, "display timing still unavailable at teardown")
-        }
-    }
-}
-
 fn drop_guard_with(
     settings_map: &std::sync::Mutex<std::collections::BTreeMap<String, super::Settings>>,
     identity: &str,
@@ -1009,7 +968,6 @@ fn drop_guard_with(
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        observe_pending(&self.identity, false);
         drop_guard_with(
             &SETTINGS,
             &self.identity,
