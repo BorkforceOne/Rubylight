@@ -485,3 +485,49 @@ fn function_keys_f1_through_f24_map_to_expected_scancodes_and_vks() {
         }
     }
 }
+
+/// #418: compare the input that goes to Windows injection with the physical
+/// key the virtual keyboard gets. Num Lock is a separate key on the host.
+#[test]
+fn numpad_and_navigation_keep_distinct_scans_and_hid_usages() {
+    use super::super::tests::Recorder;
+    for (vk, modifiers, scan, extended, usage) in [
+        (0x60, 0, 0x52, false, 0x62),
+        (0x61, 0, 0x4f, false, 0x59),
+        (0x62, 0, 0x50, false, 0x5a),
+        (0x63, 0, 0x51, false, 0x5b),
+        (0x64, 0, 0x4b, false, 0x5c),
+        (0x65, 0, 0x4c, false, 0x5d),
+        (0x66, 0, 0x4d, false, 0x5e),
+        (0x67, 0, 0x47, false, 0x5f),
+        (0x68, 0, 0x48, false, 0x60),
+        (0x69, 0, 0x49, false, 0x61),
+        (0x6a, 0, 0x37, false, 0x55),
+        (0x6b, 0, 0x4e, false, 0x57),
+        (0x6d, 0, 0x4a, false, 0x56),
+        (0x6e, 0, 0x53, false, 0x63),
+        (0x6f, 0, 0x35, true, 0x54),
+        (0x6f, MODIFIER_EXTENDED, 0x35, true, 0x54),
+        (0x0d, MODIFIER_EXTENDED, 0x1c, true, 0x58),
+        (0x90, 0, 0x45, true, 0x53),
+        (0x90, MODIFIER_EXTENDED, 0x45, true, 0x53),
+        (0x26, 0, 0x48, true, 0x52), // Up shares keypad 8's scan.
+        (0x2e, 0, 0x53, true, 0x4c), // Delete shares decimal's scan.
+    ] {
+        for down in [true, false] {
+            for flags in [0, 1] {
+                let input = keyboard(keyboard_identity(vk, modifiers), down, flags);
+                if flags == 0 {
+                    assert_eq!(input, scan_record(scan, extended, down));
+                }
+                assert!(
+                    matches!(
+                        Recorder::key_route(&input),
+                        Some(KeyboardRoute::Hid(HidKey::Keyboard(key))) if key == usage
+                    ),
+                    "VK {vk:#x} produced {input:?}"
+                );
+            }
+        }
+    }
+}
