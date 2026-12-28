@@ -546,7 +546,11 @@ pub fn restore(h: &Shared, keys: Option<&[String]>) -> Result<Value> {
     if keys.is_some_and(<[String]>::is_empty) {
         anyhow::bail!("Select at least one game.");
     }
-    let chosen: Option<HashSet<&str>> = keys.map(|keys| keys.iter().map(String::as_str).collect());
+    let chosen = keys.map(|keys| {
+        keys.iter()
+            .map(|k| library::dismissal_identity(k))
+            .collect::<HashSet<_>>()
+    });
     let mut restored = 0;
     crate::steam::update_library(h, |_, document| {
         let before = dismissed(document);
@@ -555,7 +559,7 @@ pub fn restore(h: &Shared, keys: Option<&[String]>) -> Result<Value> {
             .filter(|key| {
                 chosen
                     .as_ref()
-                    .is_some_and(|chosen| !chosen.contains(key.as_str()))
+                    .is_some_and(|chosen| !chosen.contains(&library::dismissal_identity(key)))
             })
             .collect();
         restored = before.len() - kept.len();
@@ -1042,9 +1046,9 @@ fn kept_uninstalled(
     read: &[library::Source],
 ) -> KeptUninstalled {
     let mut kept = KeptUninstalled::default();
-    let installed: HashSet<(library::Source, &str)> = games
+    let installed: HashSet<_> = games
         .iter()
-        .map(|game| (game.source, game.id.as_str()))
+        .map(|game| (game.source, game.source.install_key(&game.id)))
         .collect();
     for app in apps {
         let Some(source) = app["launcher-source"]
@@ -1062,7 +1066,7 @@ fn kept_uninstalled(
         let Some(id) = app["launcher-id"].as_str().filter(|id| !id.is_empty()) else {
             continue;
         };
-        if installed.contains(&(source, id)) {
+        if installed.contains(&(source, source.install_key(id))) {
             continue;
         }
         if library::synced_by(app, "launcher") {
@@ -1439,10 +1443,15 @@ pub(crate) fn import_games(
         let added: HashSet<String> = results
             .iter()
             .filter(|result| result.result == "added")
-            .map(|result| library::dismissed_key(result.source, &result.id))
+            .map(|result| {
+                library::dismissed_key(result.source, &result.source.install_key(&result.id))
+            })
             .collect();
         let before = dismissed(document);
-        let kept: Vec<&String> = before.iter().filter(|key| !added.contains(*key)).collect();
+        let kept: Vec<&String> = before
+            .iter()
+            .filter(|key| !added.contains(library::dismissal_identity(key).as_ref()))
+            .collect();
         let undismissed = kept.len() != before.len();
         if undismissed {
             document[library::DISMISSED] = json!(kept);

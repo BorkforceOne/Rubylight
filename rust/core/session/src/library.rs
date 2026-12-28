@@ -31,9 +31,9 @@ pub use stores::{
 pub(crate) use sync::{AppEdit, PLAYNITE_PREFIX};
 pub use sync::{
     AppIndex, DISMISSED, LAUNCHER_COMMAND, LAUNCHER_NAME, MANAGED, SYNC_OWNER_VERSION, SYNCED_BY,
-    Stamped, SyncChange, chosen, dismissal_keys, dismissed_key, hand_over, managed_key,
-    playnite_dismissed_key, prune_uninstalled, reconcile, reconcile_at, reconcile_with_playnite,
-    stamp_synced, synced_by,
+    Stamped, SyncChange, chosen, dismissal_identity, dismissal_keys, dismissed_key, hand_over,
+    managed_key, playnite_dismissed_key, prune_uninstalled, reconcile, reconcile_at,
+    reconcile_with_playnite, stamp_synced, synced_by,
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -50,6 +50,17 @@ pub enum Source {
     Rom,
 }
 impl Source {
+    /// Compare the same Epic namespace/item across legacy and v2 manifests.
+    /// Keep persisted IDs and launch URIs intact, including their different suffixes.
+    pub fn install_key(self, id: &str) -> std::borrow::Cow<'_, str> {
+        if self == Self::Epic
+            && let Some(key) = epic_cover_key(id)
+        {
+            return key.to_ascii_lowercase().into();
+        }
+        id.into()
+    }
+
     pub const ALL: [Self; 9] = [
         Self::Steam,
         Self::Epic,
@@ -513,7 +524,9 @@ impl Game {
     }
     pub fn matches(&self, app: &Value) -> bool {
         (app["launcher-source"].as_str() == Some(self.source.key())
-            && app["launcher-id"].as_str() == Some(&self.id))
+            && app["launcher-id"]
+                .as_str()
+                .is_some_and(|id| self.source.install_key(id) == self.source.install_key(&self.id)))
             || app["uuid"].as_str() == Some(&self.uuid())
             || (self.source == Source::Steam
                 && crate::steam::game_of(app).is_some_and(|id| id.to_string() == self.id))

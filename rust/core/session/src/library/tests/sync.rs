@@ -876,3 +876,57 @@ fn inaccessible_epic_folder_preserves_existing_apps_without_importing() {
         }
     }
 }
+
+#[test]
+fn epic_manifest_transition_keeps_the_tile_and_legacy_dismissal() {
+    let settings = Settings::default();
+    let read = [Source::Epic];
+    let mut record: Value = serde_json::from_slice(EPIC_ITEM).unwrap();
+    record["CatalogNamespace"] = json!("ns-1");
+    record["CatalogItemId"] = json!("item-2");
+    record["AppName"] = json!("LegacyAppName");
+    record["MainGameAppName"] = json!("");
+    let legacy = epic(&serde_json::to_vec(&record).unwrap())
+        .unwrap()
+        .unwrap();
+    let (mut games, errors) = epic_v2(
+        json!({
+            "installationId":"V2-1", "complete":true, "dir":legacy.install_dir,
+            "platform":"Windows", "namespace":"ns-1", "itemId":"item-2",
+            "artifactId":"artifact-x", "launchExecutable":"Garden.exe"
+        })
+        .to_string()
+        .as_bytes(),
+        |_| "Garden".into(),
+    )
+    .unwrap();
+    assert!(errors.is_empty());
+    let current = games.pop().unwrap();
+    for playnite in [false, true] {
+        let sync = |apps: &mut Vec<Value>, games: &[Game], deleted: &[String]| {
+            if playnite {
+                reconcile_with_playnite(apps, games, &settings, &read, deleted, false)
+            } else {
+                reconcile(apps, games, &settings, &read, deleted)
+            }
+        };
+        let mut apps = vec![];
+        sync(&mut apps, std::slice::from_ref(&legacy), &[]);
+        apps[0]["image-path"] = json!("my-cover.png");
+        let original = apps[0].clone();
+        let deleted = dismissal_keys(&original);
+        for pass in [
+            vec![legacy.clone().defer(), current.clone()],
+            vec![current.clone()],
+        ] {
+            let change = sync(&mut apps, &pass, &[]);
+            assert_eq!((change.removed, change.added), (0, 0));
+            assert_eq!(apps.len(), 1);
+            for key in ["name", "uuid", "image-path"] {
+                assert_eq!(apps[0][key], original[key]);
+            }
+            assert!(apps[0]["cmd"].as_str().unwrap().contains("artifact-x"));
+            assert!(!sync(&mut vec![], &pass, &deleted).changed());
+        }
+    }
+}
