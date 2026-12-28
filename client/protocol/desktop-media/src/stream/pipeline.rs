@@ -60,6 +60,8 @@ pub(super) use ffmpeg::{Attempt, backends_after, map_to_vulkan};
 pub use native_report::check_decoders;
 pub(super) use shared::DecoderDescription;
 pub use shared::{Counters, DecodeWindow, Decoded, Events, GpuDevice, Notice, Shared};
+#[cfg(target_os = "linux")]
+pub use vaapi_direct::check_native_ahead;
 #[cfg(all(target_os = "linux", test))]
 pub(super) use vk_direct::shared_device as vk_shared_device;
 
@@ -160,23 +162,6 @@ fn native_for_format(mode: NativeDecoding, format: u32, packed: bool) -> NativeD
         NativeDecoding::Off
     } else {
         mode
-    }
-}
-
-/// Checks native decoding on `hardware`'s device in the background while a launch connects, so
-/// that the first stream need not wait for it. Only `Automatic` tests the GPU; `On` tries every
-/// native rung directly and `Off` none.
-#[cfg(target_os = "linux")]
-pub fn check_native_ahead(setting: NativeDecoding, hardware: Hardware) {
-    if native_decoding_for(setting) != NativeDecoding::Automatic {
-        return;
-    }
-    match hardware {
-        Hardware::Auto(gpu, _) if gpu.is_null() => {
-            vaapi_direct::check_ahead(media::vaapi_node(hardware).minor());
-        }
-        Hardware::Vaapi => vaapi_direct::check_ahead(media::vaapi_node(hardware).minor()),
-        _ => {}
     }
 }
 

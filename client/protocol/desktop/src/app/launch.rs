@@ -1309,8 +1309,6 @@ impl App {
         // instead of launching the game and being refused in the handshake.
         let refused_now = self.full_chroma_off == Some(ChromaRetry::HostRefused(host_id));
         let (hardware, size) = (self.hardware(&settings), (settings.width, settings.height));
-        #[cfg(target_os = "linux")]
-        stream::pipeline::check_native_ahead(settings.native_decoding, hardware);
         // It tries the codec's own 4:4:4 first: what this device decodes of it, and of the plain
         // formats, as a stream without packing has them. Offers follow what the decoder decodes
         // here, not what it is said to. The checks decode on a worker (`LaunchProbe`): a driver
@@ -1327,12 +1325,26 @@ impl App {
             .as_ref()
             .filter(|(key, _)| *key == color_key)
             .map(|(_, found)| found.clone());
-        let base_present = self
+        let cached_base = self
             .base_probed
             .as_ref()
-            .is_some_and(|entry| entry.key == base_key);
+            .filter(|entry| entry.key == base_key);
+        // Keep the native check parallel with the first hardware probe. On later starts
+        // narrow the candidates to the formats that probe actually decoded.
+        #[cfg(target_os = "linux")]
+        stream::pipeline::check_native_ahead(
+            settings.native_decoding,
+            hardware,
+            stream::plain_formats(
+                settings.codec,
+                settings.hdr,
+                info.trusted_codec_mode_support(),
+                cached_base.map_or(base_wanted, |entry| entry.result.decodable),
+            ),
+            || !kms_planes && self.dmabuf_import(),
+        );
         let color_missing = color_asked && cached_color.is_none();
-        let base_missing = hardware != Hardware::None && !base_present;
+        let base_missing = hardware != Hardware::None && cached_base.is_none();
         if color_missing || base_missing {
             self.decoder_probe(
                 ProbeWork::ColorAndBase {

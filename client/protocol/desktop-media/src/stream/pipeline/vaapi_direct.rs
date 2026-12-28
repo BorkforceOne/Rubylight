@@ -28,7 +28,7 @@ use super::native_common::{
     parsed_is_keyframe, record_decode_window, record_pipeline_full_drop, resolve_picture_geometry,
     starts_with_keyframe,
 };
-use super::{Decoded, Shared, native_check};
+use super::{Decoded, NativeDecoding, Shared, native_check};
 use crate::dmabuf::ExportError;
 use crate::linux_video;
 use crate::media::{self, Picture};
@@ -155,10 +155,49 @@ pub(super) fn device_decodes_right_fresh(node: Option<u32>, codec: Codec) -> Res
     native_check::check_now(&device_key(node, codec), decode_clips(node, codec))
 }
 
-/// Asks that in the background for the codecs most streams have.
-pub(super) fn check_ahead(node: Option<u32>) {
-    for codec in [Codec::Hevc, Codec::H264] {
-        start_check(node, codec);
+/// Start Automatic's checks while connecting, in codec preference order. A fallback
+/// that was not a candidate here can still start its own check during decoder setup.
+pub fn check_native_ahead(
+    setting: NativeDecoding,
+    hardware: media::Hardware,
+    formats: u32,
+    imports_dmabuf: impl FnOnce() -> bool,
+) {
+    check_ahead(
+        super::native_decoding_for(setting),
+        hardware,
+        formats,
+        imports_dmabuf,
+        start_check,
+    );
+}
+
+fn check_ahead(
+    mode: NativeDecoding,
+    hardware: media::Hardware,
+    formats: u32,
+    imports_dmabuf: impl FnOnce() -> bool,
+    mut start: impl FnMut(Option<u32>, Codec),
+) {
+    use nightjar_core::sdp::{VIDEO_FORMAT_AV1_MAIN8, VIDEO_FORMAT_H264, VIDEO_FORMAT_H265};
+
+    let eligible = match hardware {
+        media::Hardware::Auto(gpu, _) => gpu.is_null(),
+        media::Hardware::Vaapi => true,
+        _ => false,
+    };
+    if mode != NativeDecoding::Automatic || !eligible || !imports_dmabuf() {
+        return;
+    }
+    let node = media::vaapi_node(hardware).minor();
+    for (format, codec) in [
+        (VIDEO_FORMAT_AV1_MAIN8, Codec::Av1),
+        (VIDEO_FORMAT_H265, Codec::Hevc),
+        (VIDEO_FORMAT_H264, Codec::H264),
+    ] {
+        if formats & format != 0 {
+            start(node, codec);
+        }
     }
 }
 
@@ -520,6 +559,122 @@ impl VaapiDirect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn early_checks_follow_the_plain_formats_of_this_launch() {
+        use crate::config::CodecPreference;
+        use crate::stream::{color_probe::BASE_FORMATS, plain_formats};
+        use nightjar_core::sdp::{
+            SCM_HEVC, VIDEO_FORMAT_AV1_HIGH8_444, VIDEO_FORMAT_AV1_MAIN10, VIDEO_FORMAT_H265,
+        };
+
+        let checks = |choice, host, decodes| {
+            let mut asked = Vec::new();
+            check_ahead(
+                NativeDecoding::Automatic,
+                media::Hardware::Vaapi,
+                plain_formats(choice, false, host, decodes),
+                || true,
+                |node, codec| {
+                    assert_eq!(node, None);
+                    asked.push(codec);
+                },
+            );
+            asked
+        };
+        use Codec::{Av1, H264, Hevc};
+        assert_eq!(
+            checks(CodecPreference::Av1, 0, BASE_FORMATS),
+            [Av1, Hevc, H264]
+        );
+        for choice in [CodecPreference::Auto, CodecPreference::Hevc] {
+            assert_eq!(checks(choice, 0, BASE_FORMATS), [Hevc, H264]);
+        }
+        assert_eq!(checks(CodecPreference::H264, 0, BASE_FORMATS), [H264]);
+        assert_eq!(
+            checks(CodecPreference::Av1, SCM_HEVC, BASE_FORMATS),
+            [Hevc, H264]
+        );
+        assert_eq!(
+            checks(CodecPreference::Av1, 0, VIDEO_FORMAT_H265),
+            [Hevc, H264]
+        );
+        check_ahead(
+            NativeDecoding::Automatic,
+            media::Hardware::Vaapi,
+            VIDEO_FORMAT_AV1_MAIN10 | VIDEO_FORMAT_AV1_HIGH8_444,
+            || true,
+            |_, _| unreachable!(),
+        );
+    }
+
+    #[test]
+    fn manual_decoders_and_ineligible_renderers_start_no_clip_checks() {
+        use NativeDecoding::{Automatic, Off, On};
+        use media::Hardware;
+        for (setting, hardware) in [
+            (Off, Hardware::Vaapi),
+            (On, Hardware::Vaapi),
+            (Automatic, Hardware::None),
+        ] {
+            check_ahead(
+                setting,
+                hardware,
+                u32::MAX,
+                || unreachable!(),
+                |_, _| unreachable!(),
+            );
+        }
+        check_ahead(
+            Automatic,
+            Hardware::Vaapi,
+            u32::MAX,
+            || false,
+            |_, _| unreachable!(),
+        );
+    }
+
+    #[test]
+    fn av1_setup_reuses_the_check_already_decoding_on_the_display_node() {
+        use nightjar_core::sdp::VIDEO_FORMAT_AV1_MAIN8;
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+
+        let node = Some(999);
+        let key = check_key(node, Codec::Av1);
+        let (began, started) = channel();
+        let (release, wait) = channel();
+        let mut gate = Some((began, wait));
+        check_ahead(
+            NativeDecoding::Automatic,
+            media::Hardware::Auto(std::ptr::null_mut(), node),
+            VIDEO_FORMAT_AV1_MAIN8,
+            || true,
+            |on, codec| {
+                let local = check_key(on, codec);
+                assert_eq!(local, key);
+                let (began, wait) = gate.take().unwrap();
+                native_check::start(
+                    local.clone(),
+                    move || Ok(local),
+                    move |clip, pictures| {
+                        began.send(()).unwrap();
+                        wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                        Ok(native_check::tests::software(
+                            media::Codec::Av1,
+                            clip,
+                            pictures,
+                        ))
+                    },
+                );
+            },
+        );
+        started.recv_timeout(Duration::from_secs(5)).unwrap();
+        // Decoder setup arrives while the early check is still reading the clip.
+        native_check::start(key.clone(), || unreachable!(), |_, _| unreachable!());
+        release.send(()).unwrap();
+        assert_eq!(native_check::answer(key, native_check::PATIENCE), Ok(()));
+    }
 
     #[test]
     fn changed_parameters_rebuild_once_on_a_key_frame() {
