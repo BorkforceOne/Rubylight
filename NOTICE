@@ -8,9 +8,11 @@ code is included. Tailscale Inc. and contributors provide tailscale.com/tsnet
 v1.106.8 under BSD-3-Clause. ZeroTier, Inc. and contributors provide libzt
 a707ea6ae0910efdc1125d04758c411e2e9ea4f9 and its pinned ZeroTierOne core.
 The respective Business Source Licenses specify conversion to Apache-2.0
-on 2026-01-01 and 2025-01-01. client/protocol/traverse/libzt/build.py adds
-a service teardown query and adjusts build options. See rust/THIRD_PARTY.md
-and the generated notices accompanying each SDK for dependency details.
+on 2026-01-01 and 2025-01-01. On 2026-12-28 Rubylight modified libzt's
+src/Controls.cpp to query service teardown and CMakeLists.txt to select
+Windows SDK libraries and omit Android Java callbacks. See the patch in
+client/protocol/traverse/libzt/rubylight.patch, rust/THIRD_PARTY.md and
+the dependency notices and source archive accompanying the SDKs.
 
 ©2018 Valve Corporation. Steam and the Steam logo are trademarks and/or
 registered trademarks of Valve Corporation in the U.S. and/or other countries. All

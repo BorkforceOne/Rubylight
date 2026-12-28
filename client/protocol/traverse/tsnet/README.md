@@ -29,9 +29,9 @@ on machines with limited temporary storage.
 ```sh
 go mod download
 go mod verify
-go vet -tags ts_omit_logtail,ts_omit_webclient ./...
-go test -race -tags ts_omit_logtail,ts_omit_webclient,ts_omit_portmapper -timeout=120s .
-CGO_ENABLED=1 go build -mod=readonly -trimpath -tags ts_omit_logtail,ts_omit_webclient -buildmode=c-shared -o "$OUT/librltsnet.so" .
+go vet -tags ts_omit_logtail,ts_omit_webclient,ts_omit_debugeventbus ./...
+go test -race -tags ts_omit_logtail,ts_omit_webclient,ts_omit_debugeventbus,ts_omit_portmapper -timeout=120s .
+CGO_ENABLED=1 go build -mod=readonly -trimpath -tags ts_omit_logtail,ts_omit_webclient,ts_omit_debugeventbus -buildmode=c-shared -o "$OUT/librltsnet.so" .
 python3 notices.py "$OUT/librltsnet.so" > "$OUT/tsnet-notices.txt"
 ```
 
@@ -62,12 +62,15 @@ build with the following environment.
 ```sh
 export GOOS=android GOARCH=arm64 CGO_ENABLED=1
 export CC="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android25-clang"
-go build -mod=readonly -trimpath -tags ts_omit_logtail,ts_omit_webclient -buildmode=c-shared -o "$OUT/arm64-v8a/librltsnet.so" .
+go build -mod=readonly -trimpath -tags ts_omit_logtail,ts_omit_webclient,ts_omit_debugeventbus -buildmode=c-shared -o "$OUT/arm64-v8a/librltsnet.so" .
 python3 notices.py "$OUT/arm64-v8a/librltsnet.so" > "$OUT/tsnet-arm64-notices.txt"
 ```
 
 ## Redistribution
 
+Use [network_sources.py](../network_sources.py) to package the Go shim and
+vendored dependencies together with the libzt inputs. The build tags above
+exclude the web client and event bus debug UI, including their bundled assets.
 Generate notices for each target with the same Go toolchain and source tree
 as the build. The script reads build metadata, lists the linked modules with
 versions and checksums, and collects license and notice files along the used

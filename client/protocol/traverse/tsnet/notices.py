@@ -38,7 +38,7 @@ def inventory(binary):
                 continue
             if name not in deps or deps[name]["Version"] != version:
                 raise SystemExit(f"Module mismatch for {name} {version}")
-            base = Path(base)
+            base = Path(base) if base else Path(__file__).resolve().parent / "vendor" / name
         else:
             name, base = info["GoVersion"], root
         folder = Path(directory)
@@ -61,8 +61,9 @@ def inventory(binary):
             raise SystemExit(f"Missing notices for {name}")
     print(binary.name, "SHA256", hashlib.sha256(binary.read_bytes()).hexdigest())
     print(info["GoVersion"], settings["GOOS"], settings["GOARCH"])
+    print("Build tags", settings["-tags"])
     for dep in deps.values():
-        print(dep["Path"], dep["Version"], dep["Sum"])
+        print(dep["Path"], dep["Version"], dep.get("Sum") or "(vendored)")
     for label, files in sorted(notices.items()):
         for path in files:
             print(f"\n--- {label}/{path.name} ---\n")

@@ -91,6 +91,8 @@ in every package.
 | [lwIP](https://github.com/joseph-henry/lwip) | `32708c0a8b140efb545cc35101ee5fdeca6d6489` |
 | [lwIP contrib](https://github.com/joseph-henry/lwip-contrib) | `4fd612c9c72dfcd1db6618bd59c1a17d9f5b55f8` |
 
-Keep the notices with distributions and provide the
-matching source and build instructions alongside
-[Rubylight by RamazanKara](https://github.com/RamazanKara/Rubylight).
+From `client/protocol/traverse` on Linux, run
+`python3 network_sources.py Network-SDK-Sources.tar.gz` with Go 1.27.5 and Git.
+Distribute this archive, the notices and the matching application source
+alongside the binaries. The [archive README](SOURCES.md) explains offline
+rebuilds. The same [dated patch](rubylight.patch) applies to both build paths.

@@ -9,20 +9,27 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parent
+TAGS = "ts_omit_logtail,ts_omit_webclient,ts_omit_debugeventbus"
+
+
+def prepare_go(tsnet, env, offline=False):
+    version = subprocess.check_output(["go", "env", "GOVERSION"], env=env,
+                                      cwd=tsnet, text=True).strip()
+    if version != "go1.27.5":
+        raise SystemExit("Install Go 1.27.5 for the pinned network SDK build")
+    if not offline:
+        for action in ("download", "verify"):
+            subprocess.run(["go", "mod", action], check=True, env=env, cwd=tsnet)
 
 
 def build_tsnet(library, env):
     def run(*cmd, stdout=None):
         subprocess.run(cmd, check=True, env=env, cwd=ROOT / "tsnet", stdout=stdout)
 
-    version = subprocess.check_output(["go", "env", "GOVERSION"], env=env,
-                                      cwd=ROOT / "tsnet", text=True).strip()
-    if version != "go1.27.5":
-        raise SystemExit("Install Go 1.27.5 for the pinned network SDK build")
-    run("go", "mod", "download")
-    run("go", "mod", "verify")
-    run("go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
-        "-tags", "ts_omit_logtail,ts_omit_webclient", "-buildmode=c-shared",
+    offline = env.get("NETWORK_SDK_OFFLINE") == "1"
+    prepare_go(ROOT / "tsnet", env, offline)
+    run("go", "build", "-mod=vendor" if offline else "-mod=readonly", "-trimpath", "-buildvcs=false",
+        "-tags", TAGS, "-buildmode=c-shared",
         "-o", library, ".")
     with library.with_name(library.name + ".notices.txt").open("wb") as notices:
         run(sys.executable, ROOT / "tsnet/notices.py", library, stdout=notices)
