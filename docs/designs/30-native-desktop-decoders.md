@@ -33,12 +33,22 @@ Each comparison used one block per decoder with packet loss and fractional V-Syn
 The counter includes pacing and ends at the present call. It does not isolate GPU decode
 time or measure scanout. At 1080p the direction differed between H.264 and HEVC.
 
+On the Linux Intel Iris Plus 655 (iHD), `--check-decoders` exited 0 for H.264 and HEVC
+(460 pictures per codec). The driver did not offer AV1. Five VA-API hardware tests passed
+covering the built-in checksums, H.264 and HEVC output against software decoding, the 45
+closed-GOP loss cases and both AMF host repair recordings. The HEVC test also matched all
+eight pictures with two long-term references. These were headless debug builds run with
+compatible runtime libraries and the workstation's x86-64-v4 ELF requirement removed
+from temporary copies. This run establishes pixel correctness on those clips only.
+It did not measure release performance, live streaming or display output.
+
 `native_decoding` replaced the `native_decoders` switch. `Automatic` is the default on Linux and
 Windows; `On` tries every eligible native rung without the pre-check, and `Off` uses FFmpeg only.
 An earlier `native_decoders: true` migrates to `On`; its old `false` default becomes `Automatic`
 (except for a PC, game or profile layer, where an explicit false stays `Off`). The first Linux stream
-that uses native VA-API in `Automatic` says so once and offers **Turn off** in the Control Center. The
-environment variable still overrides the setting as On/Off.
+that uses native VA-API in `Automatic` says so once and offers **Turn off** in the Control Center.
+This updates the global choice and the highest explicit override for the current game, PC or profile.
+The environment variable still overrides the setting as On/Off.
 
 ### Built-in GPU check
 
@@ -48,7 +58,8 @@ FFmpeg's software decoder: the 1080p60 benchmark clips of H.264, HEVC and AV1 (s
 a 322x182 H.264 clip with B-frames, weighted prediction and cropping (`h264-check.mp4`), a
 322x182 HEVC clip with cropping (`hevc-check.mp4`), and `hevc-two-long-term.mp4` with two
 long-term references each. Automatic covers only unpacked 8-bit 4:2:0 on VA-API. A stream waits up to two
-seconds for an answer and a timeout refuses that key for the rest of the process. A Rust panic settles a pending answer in
+seconds including driver identification, eligibility, cache lookup and decoding. A timeout
+refuses that render node and codec for the rest of the process. A Rust panic settles a pending answer in
 unwinding builds. Abort builds cannot recover from a panic. Completed checks are stored in
 `decoder_checks.json` in the config folder keyed by backend, GPU, driver version and codec. A failed
 check logs why, names FFmpeg in the statistics overlay, and shows a notice; an Automatic stream that has to
@@ -78,8 +89,11 @@ silently displayed incorrect pixels when the third or fourth slice was removed, 
 of the five H.264 and HEVC clips was truncated. These tests inject damaged access units after
 packet assembly. Normal packet loss drops the incomplete frame before it reaches the decoder.
 The clean built-in checks do not detect this failure. FFmpeg 9.1 VA-API showed the same damage.
-`vaapi_damaged_frames_do_not_panic_or_show_wrong_pictures` feeds the same receiver output
-to both Nightjar paths. It reports mismatches against clean software output even when identical
+The ignored hardware test `vaapi_damaged_frames_do_not_panic_or_show_wrong_pictures`
+remains a known failure on Mesa. It rejects any wrong native picture and requires an IDR
+request or fallback. Run it explicitly with `--ignored`.
+`vaapi_damaged_frames_compare_with_ffmpeg` feeds the same receiver output to both
+Nightjar paths. It reports mismatches against clean software output even when identical
 on both GPU paths. A different wrong picture, loss of a correct picture, missed recovery
 request or unexpected native fallback fails the test.
 See [fixture instructions](../../client/protocol/desktop-media/tests/fixtures/evidence/README.md).
