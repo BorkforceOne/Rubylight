@@ -89,7 +89,19 @@ fn cropped(seen: &Seen) -> (Vec<u8>, bool) {
         let used = y < height || (luma..luma + height / 2).contains(&y);
         let (picture, beyond) = line.split_at(if used { width * samples } else { 0 });
         inside.extend_from_slice(picture);
-        black &= beyond.iter().all(|byte| *byte == 0);
+        black &= if seen.memory == Memory::Card && y >= luma {
+            if samples == 2 {
+                let (pairs, rest) = beyond.as_chunks::<2>();
+                rest.is_empty()
+                    && pairs
+                        .iter()
+                        .all(|&sample| sample == 0x8000u16.to_le_bytes())
+            } else {
+                beyond.iter().all(|&byte| byte == 0x80)
+            }
+        } else {
+            beyond.iter().all(|byte| *byte == 0)
+        };
     }
     (inside, black)
 }
