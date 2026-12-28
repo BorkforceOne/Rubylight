@@ -1483,7 +1483,7 @@ fn the_mouses_own_motion_is_left_alone_unless_it_is_wanted() {
     released.raw.store(true, Ordering::Release);
     released.raw_moved(5.0, -3.0);
     assert!(drained(&released).is_empty());
-    assert_eq!(*lock(&released.raw_pending), (0.0, 0.0));
+    assert_eq!(lock(&released.raw_pending).ready, (0.0, 0.0));
 }
 
 /// A trackpad moves while a mouse is connected: nothing reports its own motion for it, so SDL's

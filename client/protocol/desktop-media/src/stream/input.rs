@@ -494,12 +494,17 @@ impl Streaming {
                         self.mask_lone_modifier();
                     }
                     self.audio_follows_focus(false);
-                    self.raise_all_keys_with_pad_mask(pads.active_mask());
-                    self.controllers_lost(pads);
-                    if self.captured {
-                        self.set_capture(window, false);
-                        self.captured = true; // recapture on focus
-                    }
+                    automatic_mouse::release_on_focus_loss(
+                        self.mouse_auto.as_ref().map(|auto| auto.camera),
+                        || {
+                            self.raise_all_keys_with_pad_mask(pads.active_mask());
+                            self.controllers_lost(pads);
+                            if self.captured {
+                                self.set_capture(window, false);
+                                self.captured = true; // recapture on focus
+                            }
+                        },
+                    );
                 }
                 SDL_EVENT_WINDOW_MINIMIZED | SDL_EVENT_WINDOW_HIDDEN
                     if cfg!(any(target_os = "macos", target_os = "tvos")) =>

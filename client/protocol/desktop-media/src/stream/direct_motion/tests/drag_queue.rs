@@ -31,7 +31,7 @@ fn batch(events: Vec<SDL_Event>, raw: bool, relative: &[(i16, i16)]) -> Vec<f32>
 }
 
 fn restore(shared: &Shared<TestInput>, press: CameraPress, now: Instant) -> f32 {
-    shared.active.store(false, Ordering::Release);
+    shared.set_active(false);
     shared.camera_drag.store(false, Ordering::Release);
     let local = press.origin;
     camera_switch(Some(local), || {
@@ -141,7 +141,7 @@ fn dispatch(
                     {
                         shared.pending_warps.clear();
                         shared.send(dx, dy, 1.0);
-                        shared.active.store(true, Ordering::Release);
+                        shared.set_active(true);
                     } else if shared.active.load(Ordering::Acquire) {
                         shared.send_queued(&m, 100);
                     } else {
@@ -177,7 +177,7 @@ fn dispatch(
             // Drain at each step so the input queue cannot combine motion
             // from opposite sides of a button event and hide a reordering.
             movements.extend(drained(&shared));
-            release(&shared.ordered, &shared.queued, &shared.queued_pads, &e);
+            shared.dispatched(&e);
         }
         SDL_QuitSubSystem(SDL_INIT_EVENTS);
     }
@@ -261,7 +261,7 @@ fn camera_drag_motion_waits_for_a_shortcut_even_in_a_later_batch() {
         "the shortcut takes input before the move"
     );
     assert!(drained(&shared).is_empty());
-    release(&shared.ordered, &shared.queued, &shared.queued_pads, &key);
+    shared.dispatched(&key);
     assert_eq!(shared.ordered.load(Ordering::Acquire), 0);
     assert_eq!(shared.queued.load(Ordering::Acquire), 0);
 }
@@ -413,5 +413,104 @@ fn camera_drag_does_not_replay_local_moves_after_focus_loss() {
         SDL_QuitSubSystem(SDL_INIT_EVENTS);
         assert_eq!(batch[2].motion.x, 405.0);
         assert!(!preserved_motion(&batch[2].motion));
+    }
+}
+
+#[test]
+fn camera_drag_raw_reports_do_not_cross_the_release() {
+    let shared = test_shared(true);
+    shared.raw.store(true, Ordering::Release);
+    shared.camera_drag.store(true, Ordering::Release);
+    let mut key = event(SDL_EVENT_KEY_DOWN);
+    key.key.down = true;
+    key.key.scancode = SDL_SCANCODE_W;
+    assert_eq!(through(&shared, &mut key), BARRIER);
+    shared.raw_moved(4.0, -2.0);
+    let mut first = motion(416.0, 16.0);
+    through(&shared, &mut first);
+    let mut up = at(right(false), 416.0);
+    assert_eq!(through(&shared, &mut up), ORDERED);
+    shared.raw_moved(5.0, 1.0);
+    let mut next = motion(421.0, 5.0);
+    through(&shared, &mut next);
+    assert!(drained(&shared).is_empty());
+    shared.dispatched(&key);
+    // SAFETY: this is a complete SDL motion event.
+    shared.send_queued(unsafe { &first.motion }, 100);
+    assert_eq!(drained(&shared), relative_packets(&[(4, -2)]));
+    shared.set_active(false);
+    shared.dispatched(&up);
+    shared.set_active(true);
+    shared.send_raw_pending();
+    assert!(
+        drained(&shared).is_empty(),
+        "the later movement is desktop input"
+    );
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn camera_drag_focus_regain_preserves_both_sides_of_a_click() {
+    use crate::stream::{automatic_mouse::release_on_focus_loss, mouse_mode::CameraDrag};
+    let _guard = crate::sdl::TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    // SAFETY: the dummy video driver runs entirely in process. Hiding and showing
+    // its window drives real SDL focus changes before the main loop handles them.
+    unsafe {
+        assert!(SDL_SetHint(SDL_HINT_VIDEO_DRIVER, c"dummy".as_ptr()));
+        assert!(SDL_InitSubSystem(SDL_INIT_VIDEO));
+        let window = SDL_CreateWindow(c"camera".as_ptr(), 640, 480, SDL_WindowFlags(0));
+        assert!(!window.is_null());
+        assert!(SDL_SetWindowRelativeMouseMode(window, true));
+        SDL_FlushEvents(SDL_EVENT_FIRST.0, SDL_EVENT_LAST.0);
+        assert!(SDL_HideWindow(window));
+        assert!(SDL_ShowWindow(window));
+        assert_eq!(SDL_GetKeyboardFocus(), window);
+        assert!(SDL_GetWindowRelativeMouseMode(window));
+        let mut moves = [
+            motion(105.0, 5.0),
+            at(left(true), 105.0),
+            motion(125.0, 20.0),
+        ];
+        assert_eq!(SDL_PeepEvents(moves.as_mut_ptr(), 3, SDL_ADDEVENT, 0, 0), 3);
+        let mut event = SDL_Event::default();
+        let mut seen = Vec::new();
+        while SDL_PeepEvents(
+            &mut event,
+            1,
+            SDL_GETEVENT,
+            SDL_EVENT_FIRST.0,
+            SDL_EVENT_LAST.0,
+        ) == 1
+        {
+            match SDL_EventType(event.r#type) {
+                SDL_EVENT_WINDOW_FOCUS_LOST => {
+                    let press = CameraPress {
+                        window: SDL_GetWindowID(window).0,
+                        origin: (100.0, 20.0),
+                    };
+                    release_on_focus_loss(Some(CameraDrag::Captured(press)), || {
+                        assert!(SDL_SetWindowRelativeMouseMode(window, false));
+                    });
+                }
+                SDL_EVENT_WINDOW_FOCUS_GAINED => seen.push(("focus", 0.0)),
+                SDL_EVENT_MOUSE_MOTION => seen.push(("move", event.motion.x)),
+                SDL_EVENT_MOUSE_BUTTON_DOWN => seen.push(("click", event.button.x)),
+                _ => {}
+            }
+        }
+        SDL_DestroyWindow(window);
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);
+        SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
+        assert_eq!(
+            seen,
+            [
+                ("focus", 0.0),
+                ("move", 105.0),
+                ("click", 105.0),
+                ("move", 125.0)
+            ]
+        );
     }
 }
