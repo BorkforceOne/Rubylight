@@ -26,6 +26,7 @@
 //! inside the swap chain's window, which DWM waits on.
 
 pub(crate) mod direct;
+mod warmup;
 
 #[cfg(test)]
 use std::mem::ManuallyDrop;
@@ -280,6 +281,7 @@ struct List {
 
 pub struct Copier {
     kind: CopyQueue,
+    warmup: warmup::Warmup,
     queue: ID3D12CommandQueue,
     clock: Option<Clock>,
     /// Unlike the private fence this counts only copies, including the untimed ones.
@@ -385,6 +387,7 @@ impl Copier {
         }
         Ok(Self {
             kind,
+            warmup: warmup::Warmup::default(),
             clock: Clock::new(device, &queue, kind),
             copies: 0,
             run: CopyRun {
@@ -406,6 +409,17 @@ impl Copier {
         &self.queue
     }
 
+    pub(crate) fn compiling(&self) -> bool {
+        self.warmup.busy()
+    }
+
+    pub(crate) fn warm_direct(&mut self, device: &ID3D12Device, ten_bit: bool) -> Option<bool> {
+        if self.kind != CopyQueue::Compute {
+            return Some(false);
+        }
+        self.warmup.prepare(device, ten_bit)
+    }
+
     pub(crate) fn prepare_direct(
         &self,
         device: &ID3D12Device,
@@ -417,12 +431,13 @@ impl Copier {
                 "direct conversion needs a compute queue",
             ));
         }
-        let shader: &[u8] = if conversion.ten_bit() {
-            include_bytes!(concat!(env!("OUT_DIR"), "/yuv420_pq_scrgb.dxbc"))
-        } else {
-            include_bytes!(concat!(env!("OUT_DIR"), "/yuv420_sdr_bgra8.dxbc"))
-        };
-        direct::Direct::new(device, conversion, shader, LISTS).map(Arc::new)
+        // A new swap chain cannot inherit a different device's warmup.
+        let prepared = self
+            .warmup
+            .ready
+            .as_ref()
+            .ok_or_else(|| Error::new(E_FAIL, "display conversion pipeline not ready"))?;
+        direct::Direct::new(device, conversion, prepared, LISTS).map(Arc::new)
     }
 
     /// The newest timed copy that ended, by the card's own clock.
@@ -732,7 +747,7 @@ struct DeferredCopier {
 
 impl DeferredCopier {
     fn try_reap(&mut self) -> bool {
-        if self.copier.try_complete_or_removed(&self.d3d12) {
+        if !self.copier.compiling() && self.copier.try_complete_or_removed(&self.d3d12) {
             // SAFETY: plain status query on the live D3D12 device.
             if unsafe { self.d3d12.GetDeviceRemovedReason() }.is_err() {
                 self.device.mark_removed();
@@ -853,7 +868,7 @@ pub fn reap_deferred_copiers() -> usize {
 /// of live D3D12 textures, command allocators, and fences rather than dropping or leaking
 /// them while commands may still be in flight.
 pub fn defer_drop(mut copier: Copier, device: Arc<Direct3DDevice>, d3d12: ID3D12Device) {
-    if copier.try_complete_or_removed(&d3d12) {
+    if !copier.compiling() && copier.try_complete_or_removed(&d3d12) {
         // SAFETY: plain status query on the live D3D12 device.
         if unsafe { d3d12.GetDeviceRemovedReason() }.is_err() {
             device.mark_removed();
@@ -894,16 +909,26 @@ pub fn defer_drop(mut copier: Copier, device: Arc<Direct3DDevice>, d3d12: ID3D12
 /// is confirmed removed. Any still-live copiers remain safely owned in the static deferred
 /// queue rather than being dropped in flight or forgotten.
 pub fn shutdown_deferred_reaper() {
-    let (handle, done) = {
+    let (handle, done, compilers) = {
         let mut state = crate::registry::lock(&DEFERRED_REAPER);
         state.stopping = true;
         DEFERRED_REAPER_WAKE.notify_all();
         let done = poll_deferred_locked(&mut state);
-        (state.thread.take(), done)
+        // Stop executing code in this DLL before UMDF can unload it. Join
+        // outside the registry lock and independently of GPU completion.
+        let compilers: Vec<_> = state
+            .entries
+            .iter_mut()
+            .filter_map(|entry| entry.copier.warmup.task.take())
+            .collect();
+        (state.thread.take(), done, compilers)
     };
     drop(done);
     if let Some(handle) = handle {
         let _ = handle.join();
+    }
+    for task in compilers {
+        let _ = task.join();
     }
     let deadline = Instant::now() + SHUTDOWN_REAP_BUDGET;
     loop {

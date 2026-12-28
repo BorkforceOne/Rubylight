@@ -34,6 +34,52 @@ fn tokens_pack_into_their_fields() {
 }
 
 #[test]
+fn direct_setup_is_scoped_to_the_rgb_generation_and_leaves_every_slot_alone() {
+    let w = words();
+    let h = Header::new(&w).unwrap();
+    let layout = Layout {
+        kind: Kind::Fence,
+        slot_count: 2,
+        width: 1920,
+        height: 1080,
+        format: FORMAT_BGRA8,
+        generation: 1,
+    };
+    h.init(layout);
+    h.direct_prepared(true);
+    assert_eq!(h.direct_setup(), DirectSetup::Idle);
+    h.prepare_direct();
+    let mut picker = Picker::new(2);
+    let slot = picker.claim_fenced(&h, 0).unwrap().slot();
+    let seq = picker.next_seq();
+    assert!(picker.publish_fenced(&h, slot, seq));
+    h.publish(Token {
+        generation: layout.generation,
+        seq,
+        slot: slot as u8,
+    });
+    let published = h.latest().unwrap();
+    assert_eq!(h.direct_setup(), DirectSetup::Requested);
+    h.direct_prepared(true);
+    h.prepare_direct();
+    assert_eq!(h.direct_setup(), DirectSetup::Ready);
+    assert_eq!(h.latest(), Some(published));
+    assert_eq!(h.slot_state(slot), SlotState::Published { seq });
+    assert_eq!(h.layout(), Some(layout));
+    h.init(Layout {
+        generation: 2,
+        ..layout
+    });
+    assert_eq!(h.direct_setup(), DirectSetup::Idle);
+    h.prepare_direct();
+    h.direct_prepared(false);
+    h.direct_prepared(true);
+    assert_eq!(h.direct_setup(), DirectSetup::Unavailable);
+    w[W_DIRECT_SETUP].store(u64::MAX, Ordering::Release);
+    assert_eq!(h.direct_setup(), DirectSetup::Unavailable);
+}
+
+#[test]
 fn the_header_fits_its_page_and_initialises() {
     assert_eq!(HEADER_BYTES, 648);
     // What a driver before the copies were timed maps: the word is behind it.

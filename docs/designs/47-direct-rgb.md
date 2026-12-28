@@ -23,15 +23,20 @@ in a game.
   failed open, unreadable source or invalid layout ends the direct
   generation. The host can always request ordinary RGB again.
 * Automatic starts with the existing RGB stream. Only a compatible
-  hardware converter can request a switch after first picture. A display
+  hardware converter can request a switch after accepting an RGB picture.
+  The host keeps RGB while Radeon color-depth diagnostics need samples.
+  The driver prepares the pipeline off the acquisition thread while the
+  RGB ring remains live. Only a ready reply lets the host replace the
+  ring. If preparation fails, the same RGB generation continues. A display
   faster than the stream stays on RGB so discarded frames do not pay for
-  conversion. A second
-  reader, an encoder or output change, or a feature that needs RGB
+  conversion. A second reader, an encoder or output change, or a feature
+  that needs RGB
   withdraws that request. Each image keeps its generation's tag until
   its final GPU read completes. Stale direct pictures must never be
   interpreted as RGB. No consumer holds a capture lock over a device
   operation or a wait. A connection attempts promotion once. A new
-  connection starts with RGB.
+  connection starts with RGB. HDR streams that analyze the original
+  frame for dynamic metadata keep RGB. The default analysis stays on.
 * Explicit D3D11 and D3D12 choices retain their behavior. A host or driver
   without the new capability uses the existing transport. No new player
   setting, client capability, pairing data or persistent desktop change is
@@ -42,7 +47,11 @@ in a game.
 Check the wire layout and rejected inputs, old peers, reader transitions,
 static desktops, resource retirement, and both planes after slot reuse.
 Compare the two paths with identical images and private encoder textures on
-a real GPU in a release build. A signed compatible driver and an isolated
+a real GPU in a release build. The offscreen AMF test sends generated
+bars through RGB, converted slots and RGB again with one encoder. The
+middle bars change order to reveal stale repeats. To check the decoded
+frames separately, set `BUTTERPOLLO_TEST_DIRECT_DIRECTORY` to an empty
+test directory. A signed compatible driver and an isolated
 stream are needed to verify actual compositor access, time to first
 picture, pacing, game load, cursor transitions and reconnects before
 release.

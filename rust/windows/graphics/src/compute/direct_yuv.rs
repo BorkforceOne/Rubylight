@@ -238,7 +238,16 @@ mod tests {
                     .CreateCommandList(0, kind, &allocator, None)?;
                 copy_planes(&list, &reference.texture, &ring);
                 list.Close()?;
-                compute.wait(compute.execute(&list)?)?;
+                if let Err(error) = compute.execute(&list).and_then(|value| compute.wait(value)) {
+                    // A failed signal does not undo the preceding submission.
+                    let mut work = RetainedWork::new(&compute, &compute.queue);
+                    work.keep(&allocator);
+                    work.keep(&list);
+                    work.keep(reference.texture.as_ref());
+                    work.keep(&ring);
+                    work.finish(&compute);
+                    return Err(error);
+                }
             }
             drop(reference);
             let held = render(&mut converter, &[0; 8][..red.len()])?;

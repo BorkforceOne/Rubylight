@@ -250,6 +250,12 @@ impl Picture {
     }
 
     fn sample(&mut self, s: &Session, image: &GpuImage, now: Instant) {
+        // Scene tracking and display warnings still run. Only the pixel
+        // sampler requires the original desktop texture.
+        #[cfg(windows)]
+        if image.direct_rgb().is_some() {
+            return;
+        }
         if self.rows_failed || self.scene.front.is_none() {
             return;
         }

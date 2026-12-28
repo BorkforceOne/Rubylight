@@ -51,10 +51,28 @@ impl Session {
             // never apply old conversion constants after a display change.
             return self.switch_conversion(None);
         }
-        if self.started
-            && let Some(conversion) = requested
-            && let Err(error) = self.switch_conversion(Some(conversion))
-        {
+        let Some(conversion) = requested.filter(|_| self.started) else {
+            return Ok(());
+        };
+        // D3D12 PSO creation can take hundreds of milliseconds on a cold
+        // driver. Keep publishing RGB until that work has actually finished.
+        let header = self.ring.section.header();
+        match header.direct_setup() {
+            ring::DirectSetup::Idle => {
+                header.prepare_direct();
+                return Ok(());
+            }
+            ring::DirectSetup::Requested => return Ok(()),
+            ring::DirectSetup::Unavailable => {
+                self.direct_allowed = false;
+                tracing::warn!(
+                    "the display driver could not prepare conversion, keeping RGB capture"
+                );
+                return Ok(());
+            }
+            ring::DirectSetup::Ready => {}
+        }
+        if let Err(error) = self.switch_conversion(Some(conversion)) {
             if crate::device_loss::DeviceLost::from_error(&error).is_some()
                 || self.compute.is_stuck()
                 || self.ring.fences.failed.load(Ordering::Acquire)

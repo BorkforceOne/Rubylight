@@ -101,18 +101,24 @@ pub struct TenBitCheck {
 }
 
 impl TenBitCheck {
+    /// Converting in the display driver would discard the evidence the
+    /// Radeon check needs. Keep RGB between samples, including its backoff.
+    pub fn needs_rgb(&self, image: &GpuImage) -> bool {
+        !self.settled
+            && image.pixel == Pixel::Bgra8
+            && image.direct_rgb().is_none()
+            && butterpollo_media_policy::encoder_gpu::is_amd(image.gpu.vendor)
+            && image.width >= COLUMNS
+            && image.height >= ROWS
+    }
+
     /// Whether to hand `image` to [`Self::picture`] now. Only a Radeon GPU's
     /// 8-bit pictures of a display that `backend` takes as Windows composed
     /// them can carry the fault.
     pub fn wants(&self, image: &GpuImage, backend: &str, now: Instant) -> bool {
-        !self.settled
+        self.needs_rgb(image)
             && image.desktop_updated
-            && image.pixel == Pixel::Bgra8
-            && image.direct_rgb().is_none()
             && matches!(backend, "idd-push" | "wgc")
-            && butterpollo_media_policy::encoder_gpu::is_amd(image.gpu.vendor)
-            && image.width >= COLUMNS
-            && image.height >= ROWS
             && (self.pending || self.next.is_none_or(|next| now >= next))
     }
 
@@ -433,6 +439,7 @@ mod tests {
             assert_eq!(answer(&mut check, image, "idd-push")?, Some(expected));
             let later = Instant::now() + Duration::from_secs(3600);
             assert!(!check.wants(image, "idd-push", later), "it answers once");
+            assert!(!check.needs_rgb(image));
         }
         Ok(())
     }
@@ -482,6 +489,7 @@ mod tests {
             }
             let next = now + SAMPLE_EVERY * seconds;
             assert!(!check.wants(&plain, "idd-push", next - Duration::from_millis(1)));
+            assert!(check.needs_rgb(&plain), "backoff still needs RGB");
             now = next;
         }
         assert!(check.wants(&plain, "idd-push", now));

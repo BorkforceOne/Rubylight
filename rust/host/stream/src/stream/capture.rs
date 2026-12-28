@@ -152,6 +152,9 @@ pub(super) struct PacingSnapshot {
     pub(super) source_interval: Option<std::time::Duration>,
 }
 pub(super) struct Latest<T> {
+    /// Fast rejection before consulting the encoder on an RGB-only capture.
+    #[cfg(windows)]
+    pub(super) direct_available: AtomicBool,
     state: Mutex<State<T>>,
     changed: Mutex<Vec<Weak<Consumer>>>,
     origin: Instant,
@@ -168,6 +171,8 @@ impl<T> Latest<T> {
     pub(super) fn new() -> Self {
         static NEXT_SOURCE_ID: AtomicU64 = AtomicU64::new(1);
         Self {
+            #[cfg(windows)]
+            direct_available: AtomicBool::new(false),
             state: Mutex::new(State {
                 image: None,
                 cursor_only: false,

@@ -178,7 +178,12 @@ impl RingHandles {
     }
 
     pub fn open_failed(&self, status: u32, detail: u32) {
-        if self.is_direct() && status != ring::STATUS_DEVICE_LOST {
+        if self.is_direct()
+            && !matches!(
+                status,
+                ring::STATUS_DEVICE_LOST | ring::STATUS_WRONG_ADAPTER
+            )
+        {
             self.reject_direct(detail);
         } else {
             self.header().set_status(status, detail);

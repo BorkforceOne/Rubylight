@@ -18,6 +18,39 @@ use windows::core::{Error, Result};
 const VIEWS: usize = 4;
 const HEAP: D3D12_DESCRIPTOR_HEAP_TYPE = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
 
+/// Cold pipeline creation is independent of the display dimensions and
+/// encoder color parameters. These are bound only at a generation change.
+pub(crate) struct Pipeline {
+    pub(crate) ten_bit: bool,
+    root: ID3D12RootSignature,
+    pipeline: ID3D12PipelineState,
+}
+
+impl Pipeline {
+    pub(crate) fn new(device: &ID3D12Device, ten_bit: bool, shader: &[u8]) -> Result<Self> {
+        let root = root_signature(device)?;
+        let mut desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+            pRootSignature: ManuallyDrop::new(Some(root.clone())),
+            CS: D3D12_SHADER_BYTECODE {
+                pShaderBytecode: shader.as_ptr().cast(),
+                BytecodeLength: shader.len(),
+            },
+            ..Default::default()
+        };
+        // SAFETY: the shader and root signature outlive creation. Release the descriptor's
+        // cloned reference once, including on failure.
+        unsafe {
+            let pipeline = device.CreateComputePipelineState(&desc);
+            ManuallyDrop::drop(&mut desc.pRootSignature);
+            Ok(Self {
+                ten_bit,
+                root,
+                pipeline: pipeline?,
+            })
+        }
+    }
+}
+
 pub(crate) struct Direct {
     device: ID3D12Device,
     conversion: DirectRgb,
@@ -32,9 +65,12 @@ impl Direct {
     pub(crate) fn new(
         device: &ID3D12Device,
         conversion: DirectRgb,
-        shader: &[u8],
+        prepared: &Pipeline,
         lists: usize,
     ) -> Result<Self> {
+        if prepared.ten_bit != conversion.ten_bit() {
+            return Err(Error::from_hresult(E_INVALIDARG));
+        }
         let planes = if conversion.ten_bit() {
             [DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R16G16_UNORM]
         } else {
@@ -63,26 +99,14 @@ impl Direct {
         }
         let count = u32::try_from(lists.saturating_mul(VIEWS))
             .map_err(|_| Error::from_hresult(E_INVALIDARG))?;
-        let root = root_signature(device)?;
-        let mut desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
-            pRootSignature: ManuallyDrop::new(Some(root.clone())),
-            CS: D3D12_SHADER_BYTECODE {
-                pShaderBytecode: shader.as_ptr().cast(),
-                BytecodeLength: shader.len(),
-            },
-            ..Default::default()
-        };
-        // SAFETY: the shader and root signature outlive creation. Release the descriptor's
-        // cloned reference once, including on failure. The heap covers all list slots.
+        // SAFETY: this heap owns one descriptor table per in-flight list.
         unsafe {
-            let pipeline = device.CreateComputePipelineState(&desc);
-            ManuallyDrop::drop(&mut desc.pRootSignature);
             Ok(Self {
                 device: device.clone(),
                 conversion,
                 planes,
-                root,
-                pipeline: pipeline?,
+                root: prepared.root.clone(),
+                pipeline: prepared.pipeline.clone(),
                 heap: device.CreateDescriptorHeap(&D3D12_DESCRIPTOR_HEAP_DESC {
                     Type: HEAP,
                     NumDescriptors: count,

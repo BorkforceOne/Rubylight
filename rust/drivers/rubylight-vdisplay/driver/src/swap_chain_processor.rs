@@ -898,7 +898,7 @@ impl RingState12 {
         self.open = None;
         self.handles = None;
         self.retained.texture = None;
-        if !drained && !device.is_hardware_removed() {
+        if copier.compiling() || (!drained && !device.is_hardware_removed()) {
             crate::copier::defer_drop(copier, Arc::clone(device), d3d12.clone());
         }
     }
@@ -922,6 +922,16 @@ impl RingState12 {
         worker_id: u64,
     ) -> bool {
         if self.seen == Some(monitor.ring_gen.load(Ordering::Acquire)) {
+            // This handshake belongs to the old RGB generation. Publish as
+            // usual until compilation finishes, even for an idle desktop.
+            if let Some(h) = &self.handles
+                && self.open.is_some()
+                && !h.is_direct()
+                && h.header().direct_setup() == ring::DirectSetup::Requested
+                && let Some(ready) = copier.warm_direct(d3d12, h.format == ring::FORMAT_RGBA16F)
+            {
+                h.header().direct_prepared(ready);
+            }
             return false;
         }
         let (seq, handles) = monitor.ring();
@@ -949,7 +959,7 @@ impl RingState12 {
         };
         match OpenRing12::open(h.clone(), device, d3d12, copier) {
             Ok(mut open) => {
-                // Pipeline creation may have overlapped a host timeout or mode switch.
+                // Opening resources may have overlapped a host timeout or mode switch.
                 if monitor.ring_gen.load(Ordering::Acquire) != seq {
                     return true;
                 }

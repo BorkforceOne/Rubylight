@@ -945,6 +945,12 @@ impl Media {
                                 worker.publish_direct(image, captured, focus, desktop_updated, conversion)?;
                                 continue;
                             }
+                            #[cfg(windows)]
+                            worker.direct_available.store(
+                                active_capture.as_ref().is_some_and(Capture::direct_rgb_available)
+                                    && !ten_bit.borrow().needs_rgb(&image),
+                                Ordering::Release,
+                            );
                             let check = (ten_bit.borrow().wants(&image, backend, last_frame)
                                 && !butterpollo_win_graphics::capture::WindowTarget::parse(
                                     &target.0,

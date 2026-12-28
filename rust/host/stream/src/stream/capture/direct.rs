@@ -11,9 +11,14 @@ impl<T> Latest<T> {
         consumer: &Arc<Consumer>,
         conversion: impl FnOnce() -> Option<DirectRgb>,
     ) {
+        if consumer.direct_attempt.is_completed() || !self.direct_available.load(Ordering::Acquire)
+        {
+            return;
+        }
+        // A visible pointer or panel can make early frames ineligible.
+        // Do not spend the attempt until the encoder can use a conversion.
+        let Some(request) = conversion() else { return };
         consumer.direct_attempt.call_once(|| {
-            // Inspect the encoder and display before acquiring capture locks.
-            let Some(request) = conversion() else { return };
             let mut state = self.state.lock().unwrap();
             if state.image.is_none()
                 || state.recovery.active()
@@ -76,6 +81,10 @@ mod tests {
         let owner = latest.subscribe(Weak::new())?;
         latest.publish_captured(Arc::new(1), Instant::now())?;
         let color = conversion();
+        latest.offer_direct_rgb(&owner, || panic!("RGB diagnostics still pending"));
+        latest.direct_available.store(true, Ordering::Release);
+        latest.offer_direct_rgb(&owner, || None);
+        assert_eq!(latest.direct_rgb(), None);
         latest.offer_direct_rgb(&owner, || Some(color));
         assert!(latest.publish_direct(Arc::new(2), Instant::now(), None, true, color)?);
         let guest = latest.subscribe(Weak::new())?;
@@ -95,6 +104,7 @@ mod tests {
         let latest = Latest::new();
         let owner = latest.subscribe(Weak::new())?;
         latest.publish_captured(Arc::new(1), Instant::now())?;
+        latest.direct_available.store(true, Ordering::Release);
         latest.offer_direct_rgb(&owner, || Some(conversion()));
         assert!(latest.direct_rgb().is_some());
         latest.begin_recovery()?;

@@ -625,9 +625,7 @@ impl SessionThread<'_> {
                     );
             }
             let checks_started = Instant::now();
-            if is_rgb(&raw_image) {
-                enhancer.look(&h, &s, &runtime_config, &raw_image);
-            }
+            enhancer.look(&h, &s, &runtime_config, &raw_image);
             // WebRTC HDR: a transient SDR frame (mode switch, exclusive
             // fullscreen) is held back inside the fallback grace instead of
             // ending the stream; only sustained SDR ends it. The held frame

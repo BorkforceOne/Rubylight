@@ -162,6 +162,20 @@ const S_PUBLISH_QPC: usize = 3;
 const S_FRAME_NUMBER: usize = 4;
 /// A fence ring's [`SlotState`], packed; unused in a keyed-mutex ring.
 const S_STATE: usize = 5;
+/// Slot zero's first reserved word. This is a generation-wide handshake
+/// only for CAP_DIRECT_RGB peers, independent of all slot ownership words.
+const W_DIRECT_SETUP: usize = W_SLOTS + 6;
+
+/// Prepare the matching fixed shader while the original RGB ring is live.
+/// The request and response can only move forward within a generation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u64)]
+pub enum DirectSetup {
+    Idle,
+    Requested,
+    Ready,
+    Unavailable,
+}
 
 /// The driver's copies: which queue does them and how long the newest finished sample ran, a packed
 /// [`CopyRun`]. Behind the slots, where drivers and hosts before it neither read nor write: `0`
@@ -538,6 +552,41 @@ impl<'a> Header<'a> {
     #[must_use]
     pub fn copy_run(&self) -> Option<CopyRun> {
         CopyRun::unpack(self.get(W_COPY_RUN))
+    }
+
+    #[must_use]
+    pub fn direct_setup(&self) -> DirectSetup {
+        match self.get(W_DIRECT_SETUP) {
+            0 => DirectSetup::Idle,
+            1 => DirectSetup::Requested,
+            2 => DirectSetup::Ready,
+            _ => DirectSetup::Unavailable,
+        }
+    }
+
+    /// Host requests a pipeline for the RGB ring's immutable source format.
+    pub fn prepare_direct(&self) {
+        let _ = self.words[W_DIRECT_SETUP].compare_exchange(
+            DirectSetup::Idle as u64,
+            DirectSetup::Requested as u64,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
+    }
+
+    /// Driver confirms only once the pipeline is ready for an immediate switch.
+    pub fn direct_prepared(&self, ready: bool) {
+        let result = if ready {
+            DirectSetup::Ready
+        } else {
+            DirectSetup::Unavailable
+        };
+        let _ = self.words[W_DIRECT_SETUP].compare_exchange(
+            DirectSetup::Requested as u64,
+            result as u64,
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
     }
 
     // Both sides, fence ring.

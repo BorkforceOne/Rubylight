@@ -7,6 +7,8 @@ use butterpollo_media_policy::rtsp::Negotiated;
 
 #[path = "../../../../../drivers/rubylight-vdisplay/driver/src/copier/direct.rs"]
 mod driver;
+#[path = "direct_encode.rs"]
+mod encode;
 #[path = "pattern.rs"]
 mod pattern;
 
@@ -164,7 +166,8 @@ fn compare(gpu: &Device, queue: &Arc<Compute>, image: &GpuImage) -> Result<()> {
             list.ResolveQueryData(&queries, D3D12_QUERY_TYPE_TIMESTAMP, 0, 2, &ticks, 0);
         }
     })?;
-    let direct = driver::Direct::new(device, tag, shader(entry)?, 1)?;
+    let prepared = driver::Pipeline::new(device, hdr, shader(entry)?)?;
+    let direct = driver::Direct::new(device, tag, &prepared, 1)?;
     // SAFETY: all descriptions are queried on our live resources.
     let (source, target) = unsafe { (surface.GetDesc(), converted.GetDesc()) };
     anyhow::ensure!(direct.supports_source(&source) && direct.supports_target(&target));
