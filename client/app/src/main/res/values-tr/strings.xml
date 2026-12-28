@@ -1186,4 +1186,9 @@
     <string name="direct_to_screen_on">Açık (Önerilen)</string>
     <string name="direct_to_screen_fastest">En hızlı, görüntü yırtılabilir</string>
     <string name="summary_direct_to_screen">PyroWave her görüntüyü Android’in kuyruğuna koymak yerine doğrudan ekrana verir. “En hızlı, görüntü yırtılabilir”, “Düşük gecikme” ve “Ultra düşük gecikme” modlarında ekrandaki görüntüye çizer; H.264, HEVC ve AV1 bunun için “Vulkan ile işle” ayarını gerektirir. Bir kare oluşturma katmanı çalışmaz olursa “Kapalı” seçin.</string>
+    <string name="title_checkbox_wake_relay">Uzaktan uyandırma rölesi</string>
+    <string name="summary_checkbox_wake_relay">Eşleştirilmiş uzak cihazlarınızın, port yönlendirme olmadan bu TV üzerinden yerel ağdaki uyuyan bilgisayarları uyandırmasına izin verir. Sessiz bir bildirimle arka planda çalışır ve yayın sırasında duraklatılır.</string>
+    <string name="wake_relay_host_running">Arka planda çalışıyor.</string>
+    <string name="wake_relay_host_paused">Yayın sırasında duraklatıldı.</string>
+    <string name="wake_relay_host_turn_off">Kapat</string>
 </resources>

@@ -1721,6 +1721,12 @@ type = "String"
 value = "checkbox_internet_play"
 
 [[android_const]]
+name = "WAKE_RELAY_PREF_STRING"
+vis = "public"
+type = "String"
+value = "checkbox_wake_relay"
+
+[[android_const]]
 name = "WAKE_ON_LAN_PREF_STRING"
 vis = "public"
 type = "String"
@@ -4079,6 +4085,17 @@ desktop_key = "internet_play"
 advice = "On by default. Away from home, Nightjar reaches a PC that offers Play over the internet (Rubylight with the option on) without port forwarding: it tries the local network, the PC's IPv6 address and a forwarded port, and, if none of them answers within a second, also a direct internet path that both sides punch through their routers, found through public servers and a public peer-to-peer directory that holds only encrypted notes (see Privacy). Connect once at home or through a VPN so the PC can give this device its key. At home nothing changes: the local network answers first. The host list shows the path in use. Turn it off to never look up or punch a path."
 
 [[android_setting]]
+key = "checkbox_wake_relay"
+search = ["relay", "wake from away"]
+category = "category_streaming_connection"
+tier = "more"
+kind = "bool"
+xml_default = "false"
+scope = "global"
+desktop_key = "wake_relay"
+advice = "Lets paired devices wake sleeping PCs on this local network through this TV without port forwarding. Runs in the background with a quiet notification and pauses while streaming; Android TV in the GitHub build only."
+
+[[android_setting]]
 key = "conntest_auto"
 category = "category_streaming_connection"
 tier = "more"
@@ -5843,6 +5860,7 @@ rust_type = "bool"
 default_expr = "false"
 scope = "global"
 override_allowed = false
+android_key = "checkbox_wake_relay"
 
 [[desktop_setting]]
 key = "minimize_to_tray"

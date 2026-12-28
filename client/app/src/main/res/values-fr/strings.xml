@@ -1186,4 +1186,9 @@
     <string name="direct_to_screen_on">Activé (Recommandé)</string>
     <string name="direct_to_screen_fastest">Le plus rapide, déchirements possibles</string>
     <string name="summary_direct_to_screen">PyroWave envoie chaque image directement à l’écran au lieu de la placer dans la file d’attente d’Android. « Le plus rapide, déchirements possibles » dessine dans l’image affichée en mode « Faible latence » ou « Latence ultra-faible » ; H.264, HEVC et AV1 ont besoin pour cela de « Rendu via Vulkan ». Choisissez « Désactivé » si une superposition de génération d’images ne fonctionne plus.</string>
+    <string name="title_checkbox_wake_relay">Relais de réveil à distance</string>
+    <string name="summary_checkbox_wake_relay">Permet à vos appareils distants associés de réveiller les PC en veille sur ce réseau local via ce téléviseur, sans redirection de ports. S’exécute en arrière-plan avec une notification discrète et se met en pause pendant le streaming.</string>
+    <string name="wake_relay_host_running">S’exécute en arrière-plan.</string>
+    <string name="wake_relay_host_paused">En pause pendant le streaming.</string>
+    <string name="wake_relay_host_turn_off">Désactiver</string>
 </resources>

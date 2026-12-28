@@ -1184,4 +1184,9 @@
     <string name="direct_to_screen_on">사용(추천)</string>
     <string name="direct_to_screen_fastest">가장 빠름, 화면 찢어짐 가능</string>
     <string name="summary_direct_to_screen">PyroWave가 각 화면을 Android 대기열에 넣지 않고 화면에 바로 표시합니다. ‘가장 빠름, 화면 찢어짐 가능’은 ‘저지연’과 ‘초저지연’에서 표시 중인 이미지에 그립니다. H.264, HEVC, AV1에서는 ‘Vulkan으로 렌더링’이 필요합니다. 프레임 생성 오버레이가 작동하지 않으면 ‘사용 안 함’을 선택하세요.</string>
+    <string name="title_checkbox_wake_relay">원격 깨우기 릴레이</string>
+    <string name="summary_checkbox_wake_relay">포트 포워딩 없이 이 TV를 통해 페어링된 원격 기기가 같은 로컬 네트워크의 절전 PC를 깨울 수 있게 합니다. 조용한 알림과 함께 백그라운드에서 실행되며 스트리밍 중에는 일시 중지됩니다.</string>
+    <string name="wake_relay_host_running">백그라운드에서 실행 중.</string>
+    <string name="wake_relay_host_paused">스트리밍 중 일시 중지됨.</string>
+    <string name="wake_relay_host_turn_off">끄기</string>
 </resources>

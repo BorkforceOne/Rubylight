@@ -1190,4 +1190,9 @@
     <string name="direct_to_screen_on">Вкл. (Рекомендуется)</string>
     <string name="direct_to_screen_fastest">Быстрее всего, возможны разрывы</string>
     <string name="summary_direct_to_screen">PyroWave передаёт каждый кадр прямо на экран, а не ставит его в очередь Android. «Быстрее всего, возможны разрывы» рисует в показываемое изображение в режимах «Низкая задержка» и «Сверхнизкая задержка»; для H.264, HEVC и AV1 нужен «Рендеринг через Vulkan». Выберите «Выкл.», если перестал работать оверлей для генерации кадров.</string>
+    <string name="title_checkbox_wake_relay">Ретранслятор удалённого пробуждения</string>
+    <string name="summary_checkbox_wake_relay">Позволяет сопряжённым удалённым устройствам будить спящие ПК в этой локальной сети через этот телевизор без проброса портов. Работает в фоновом режиме с тихим уведомлением и приостанавливается во время трансляции.</string>
+    <string name="wake_relay_host_running">Работает в фоновом режиме.</string>
+    <string name="wake_relay_host_paused">Приостановлен на время трансляции.</string>
+    <string name="wake_relay_host_turn_off">Выключить</string>
 </resources>

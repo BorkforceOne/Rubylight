@@ -1186,4 +1186,9 @@
     <string name="direct_to_screen_on">Ativado (Recomendado)</string>
     <string name="direct_to_screen_fastest">Mais rápido, pode haver tearing</string>
     <string name="summary_direct_to_screen">O PyroWave envia cada imagem direto para a tela em vez de colocá-la na fila do Android. “Mais rápido, pode haver tearing” desenha na imagem exibida em “Baixa latência” e “Latência ultrabaixa”; H.264, HEVC e AV1 precisam de “Renderizar com Vulkan” para isso. Escolha “Desativado” se uma sobreposição de geração de quadros parar de funcionar.</string>
+    <string name="title_checkbox_wake_relay">Retransmissor de despertar remoto</string>
+    <string name="summary_checkbox_wake_relay">Permite que seus dispositivos remotos pareados despertem PCs em suspensão nesta rede local através desta TV, sem encaminhamento de portas. É executado em segundo plano com uma notificação silenciosa e pausa durante a transmissão.</string>
+    <string name="wake_relay_host_running">Em execução em segundo plano.</string>
+    <string name="wake_relay_host_paused">Pausado durante a transmissão.</string>
+    <string name="wake_relay_host_turn_off">Desativar</string>
 </resources>

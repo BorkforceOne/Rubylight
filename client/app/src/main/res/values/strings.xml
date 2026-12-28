@@ -1248,4 +1248,9 @@
     <string name="direct_to_screen_on">On (Recommended)</string>
     <string name="direct_to_screen_fastest">Fastest, may tear</string>
     <string name="summary_direct_to_screen">PyroWave gives each picture straight to the screen instead of putting it in Android’s queue. “Fastest, may tear” draws into the picture on screen in Low latency and Ultra low latency; H.264, HEVC and AV1 need Render through Vulkan for it. Choose Off if a frame-generation overlay stops working.</string>
+    <string name="title_checkbox_wake_relay">Remote wake relay</string>
+    <string name="summary_checkbox_wake_relay">Let your paired remote devices wake sleeping PCs on this local network through this TV without port forwarding. Runs in the background with a quiet notification and pauses while streaming.</string>
+    <string name="wake_relay_host_running">Running in the background.</string>
+    <string name="wake_relay_host_paused">Paused while streaming.</string>
+    <string name="wake_relay_host_turn_off">Turn off</string>
 </resources>

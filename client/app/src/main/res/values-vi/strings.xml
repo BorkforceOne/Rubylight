@@ -1184,4 +1184,9 @@
     <string name="direct_to_screen_on">Bật (đề xuất)</string>
     <string name="direct_to_screen_fastest">Nhanh nhất, có thể xé hình</string>
     <string name="summary_direct_to_screen">PyroWave đưa từng hình thẳng lên màn hình thay vì đặt vào hàng đợi của Android. “Nhanh nhất, có thể xé hình” vẽ vào hình đang hiển thị ở chế độ “Độ trễ thấp” và “Độ trễ cực thấp”; H.264, HEVC và AV1 cần “Kết xuất qua Vulkan” để dùng tùy chọn này. Chọn “Tắt” nếu lớp phủ tạo khung hình ngừng hoạt động.</string>
+    <string name="title_checkbox_wake_relay">Chuyển tiếp đánh thức từ xa</string>
+    <string name="summary_checkbox_wake_relay">Cho phép thiết bị từ xa đã ghép đôi đánh thức các PC đang ngủ trong mạng nội bộ này qua TV này mà không cần mở cổng. Chạy nền với thông báo im lặng và tạm dừng khi đang phát.</string>
+    <string name="wake_relay_host_running">Đang chạy ở chế độ nền.</string>
+    <string name="wake_relay_host_paused">Đã tạm dừng khi đang phát.</string>
+    <string name="wake_relay_host_turn_off">Tắt</string>
 </resources>

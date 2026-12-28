@@ -1184,4 +1184,9 @@
     <string name="direct_to_screen_on">開啟（推薦）</string>
     <string name="direct_to_screen_fastest">最快，可能撕裂</string>
     <string name="summary_direct_to_screen">PyroWave 會把每個畫面直接交給螢幕，而不放入 Android 的佇列。「最快，可能撕裂」會在「低延遲」與「超低延遲」下直接繪製到顯示中的影像；H.264、HEVC 和 AV1 需要為此開啟「透過 Vulkan 算繪」。如果影格生成覆蓋層無法使用，請選擇「關閉」。</string>
+    <string name="title_checkbox_wake_relay">遠端喚醒中繼</string>
+    <string name="summary_checkbox_wake_relay">讓已配對的遠端裝置透過這台電視喚醒同一區域網路中睡眠的電腦，無需設定連接埠轉送。在背景執行並顯示靜音通知，串流期間暫停。</string>
+    <string name="wake_relay_host_running">正在背景執行。</string>
+    <string name="wake_relay_host_paused">串流期間已暫停。</string>
+    <string name="wake_relay_host_turn_off">關閉</string>
 </resources>

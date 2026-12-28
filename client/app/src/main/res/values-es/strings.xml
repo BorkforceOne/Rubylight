@@ -1186,4 +1186,9 @@
     <string name="direct_to_screen_on">Activado (Recomendado)</string>
     <string name="direct_to_screen_fastest">Lo más rápido, puede haber desgarros</string>
     <string name="summary_direct_to_screen">PyroWave envía cada imagen directamente a la pantalla en lugar de ponerla en la cola de Android. «Lo más rápido, puede haber desgarros» dibuja en la imagen visible con «Baja latencia» y «Latencia ultrabaja»; H.264, HEVC y AV1 necesitan para ello «Renderizar con Vulkan». Elige «Desactivado» si deja de funcionar una superposición de generación de fotogramas.</string>
+    <string name="title_checkbox_wake_relay">Relé de activación remoto</string>
+    <string name="summary_checkbox_wake_relay">Permite que tus dispositivos remotos vinculados activen PC suspendidos de esta red local a través de este televisor sin abrir puertos. Se ejecuta en segundo plano con una notificación silenciosa y se pausa durante la transmisión.</string>
+    <string name="wake_relay_host_running">Se ejecuta en segundo plano.</string>
+    <string name="wake_relay_host_paused">En pausa mientras transmites.</string>
+    <string name="wake_relay_host_turn_off">Desactivar</string>
 </resources>

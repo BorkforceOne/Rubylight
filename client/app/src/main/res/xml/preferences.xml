@@ -1115,6 +1115,12 @@
             android:title="@string/title_internet_play"
             android:dialogMessage="@string/summary_internet_play"
             android:defaultValue="true" />
+        <!-- Android TV, GitHub builds only (WakeRelayHost.supported): relays wake requests for paired PCs. -->
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_wake_relay"
+            android:title="@string/title_checkbox_wake_relay"
+            android:dialogMessage="@string/summary_checkbox_wake_relay"
+            android:defaultValue="false" />
         <!-- Android only (the desktop test is manual-only): the automatic conntest after a
              failed start, termination or manual add. The manual Test the network button is
              not gated by it. Read by PreferenceReader, not the shared settings catalog. -->

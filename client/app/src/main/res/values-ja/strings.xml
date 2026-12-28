@@ -1184,4 +1184,9 @@
     <string name="direct_to_screen_on">オン（おすすめ）</string>
     <string name="direct_to_screen_fastest">最速（ティアリングあり）</string>
     <string name="summary_direct_to_screen">PyroWave は各画像を Android のキューに入れず、画面へ直接表示します。「最速（ティアリングあり）」は「低遅延」と「超低遅延」で表示中の画像に描画します。H.264、HEVC、AV1 では「Vulkanで描画」が必要です。フレーム生成用のオーバーレイが動かなくなった場合は「オフ」を選んでください。</string>
+    <string name="title_checkbox_wake_relay">リモートウェイクリレー</string>
+    <string name="summary_checkbox_wake_relay">ペアリング済みのデバイスが外出先から、このテレビを経由して、このローカルネットワーク上のスリープ中の PC をウェイクできるようにします。ポート開放は不要です。バックグラウンドで通知を控えめに表示して実行し、ストリーミング中は一時停止します。</string>
+    <string name="wake_relay_host_running">バックグラウンドで実行中。</string>
+    <string name="wake_relay_host_paused">ストリーミング中は一時停止中。</string>
+    <string name="wake_relay_host_turn_off">オフにする</string>
 </resources>

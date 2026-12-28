@@ -579,6 +579,9 @@ android {
         buildConfigField "String", "BRAND_NAME", "\"${brandName}\""
         // Builds for a store that updates the app itself (-PgithubUpdates=false) hide the in-app updater.
         buildConfigField "boolean", "GITHUB_UPDATES", storeBuild ? 'false' : 'true'
+        // Store builds do not declare the connectedDevice wake-relay service (Play asks for a
+        // manual declaration of every service type); the setting and service are GitHub-only.
+        buildConfigField "boolean", "WAKE_RELAY_HOST", storeBuild ? 'false' : 'true'
 
         externalNativeBuild {
             ndkBuild {
@@ -1423,14 +1426,35 @@ abstract class VerifyInstallPermission extends DefaultTask {
 
     @TaskAction
     void verify() {
-        def permissions = new groovy.xml.XmlSlurper(false, false).parse(manifest.get().asFile).'uses-permission'
+        def parsed = new groovy.xml.XmlSlurper(false, false).parse(manifest.get().asFile)
+        def permissions = parsed.'uses-permission'
         def present = permissions.any { it.'@android:name'.text() == 'android.permission.REQUEST_INSTALL_PACKAGES' }
         if (present == storeRelease.get()) {
             throw new GradleException(storeRelease.get() ?
                     'The store build (-PgithubUpdates=false) still declares REQUEST_INSTALL_PACKAGES, which Google Play rejects for self-updates.' :
                     'The GitHub build lost REQUEST_INSTALL_PACKAGES, which the in-app updater needs.')
         }
-        stampFile.get().asFile.text = "REQUEST_INSTALL_PACKAGES ${present ? 'declared' : 'absent'}\n"
+        // The wake-relay service type is declared on GitHub builds only; store builds remove the
+        // service, its boot receiver and its permissions.
+        def service = parsed.application.service.findAll {
+            it.'@android:name'.text() == 'com.limelight.computers.WakeRelayService'
+        }
+        def entries = [
+            connectedDevice: permissions.any { it.'@android:name'.text() == 'android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE' },
+            boot: permissions.any { it.'@android:name'.text() == 'android.permission.RECEIVE_BOOT_COMPLETED' },
+            service: service.size() > 0,
+            receiver: parsed.application.receiver.any { it.'@android:name'.text() == 'com.limelight.computers.WakeRelayBootReceiver' }
+        ]
+        entries.each { name, declared ->
+            if (declared == storeRelease.get()) {
+                throw new GradleException("Unexpected wake relay ${name} declaration (present=${declared}, store=${storeRelease.get()})")
+            }
+        }
+        if (entries.service && service.'@android:foregroundServiceType'.text() != 'connectedDevice') {
+            throw new GradleException('Wake relay must declare connectedDevice.')
+        }
+        stampFile.get().asFile.text = "REQUEST_INSTALL_PACKAGES ${present ? 'declared' : 'absent'}\n" +
+                "WAKE_RELAY_SERVICE ${entries.service ? 'declared' : 'absent'}\n"
     }
 }
 

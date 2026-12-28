@@ -108,6 +108,7 @@ A stream and the shared JSON models run on the Rust engine, `nightjar-core`, thr
 | Stream tips and recovery | `tips/StreamTips.java`, `tips/TipBook.java`, `preferences/TipSettings.java`, `GameRecovery.java` | `protocol/android/src/advice.rs` connects Android to the shared rules. Tests `TipCallsTest`, `StreamTipsTest`, `GameStreamTipsTest`, `NvConnectionFirstBitrateTest` and `StreamHealthTest`. |
 | PIN lock, updates, native API, files | `pin/`, `update/`, `nativeapi/`, `files/` | Thin layers over `nightjar_core` and `nightjar_policy`; their JNI side has the same names in `protocol/android/src/`. |
 | Workstation | `workstation/WorkSessionController.java`, `workstation/WorkHostState.java`, copied text `workstation/WorkClipboardLeftovers.java` | Rust side `protocol/android/src/work_session.rs`, `protocol/android/src/workspaces.rs`. |
+| Wake relay host (Android TV) | `computers/WakeRelayHost.java`, `computers/WakeRelayService.java`, `computers/WakeRelayBootReceiver.java`, `protocol/android/src/wake_relay.rs` | Shared worker `protocol/client/src/wake_relay/{relay,worker}.rs`; GitHub builds only (store manifest removes the service). Tests `WakeRelayHostTest`, `scripts/test_wake_relay_manifest.py`, core `wake_relay` tests. |
 
 Native code beside the engines, in `app/src/main/jni/`: `pyrowave-renderer/`, `vulkan/`, `adrenotools/` (shared arm64 custom Vulkan loader for Adreno and Mali), `window-dataspace/`, `frame_gen/`.
 

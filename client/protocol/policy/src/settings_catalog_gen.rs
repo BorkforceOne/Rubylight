@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 232;
+pub const ANDROID_SETTING_COUNT: usize = 233;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
 pub const DESKTOP_SETTING_COUNT: usize = 199;
 
@@ -829,6 +829,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "global",
     },
     SharedSetting {
+        android_key: "checkbox_wake_relay",
+        desktop_key: "wake_relay",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
         android_key: "checkbox_wake_on_lan",
         desktop_key: "wake_on_lan",
         tier: "more",
@@ -1131,6 +1137,7 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
         "checkbox_internet_play",
         &["away from home", "remote access", "vpn", "port forwarding", "outside network"],
     ),
+    ("checkbox_wake_relay", &["relay", "wake from away"]),
     (
         "checkbox_wake_on_lan",
         &["wake up pc", "turn on pc", "magic packet", "start computer", "sleeping pc"],
@@ -1263,6 +1270,7 @@ pub const DESKTOP_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ("ui_zoom", &["small text", "font size", "text size", "bigger"]),
     ("theme", &["dark mode", "light mode", "oled black", "colors"]),
     ("reduce_motion", &["animations", "motion sickness"]),
+    ("wake_relay", &["relay", "wake from away"]),
     ("minimize_to_tray", &["background", "close to tray"]),
     ("pointer_region_lock", &["mouse leaves window", "second monitor", "confine cursor"]),
     ("touch_mode", &["touchscreen", "direct touch", "trackpad"]),

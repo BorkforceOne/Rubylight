@@ -1186,4 +1186,9 @@
     <string name="direct_to_screen_on">An (Empfohlen)</string>
     <string name="direct_to_screen_fastest">Am schnellsten, Bildrisse möglich</string>
     <string name="summary_direct_to_screen">PyroWave gibt jedes Bild direkt an den Bildschirm, statt es in die Warteschlange von Android zu stellen. „Am schnellsten, Bildrisse möglich“ zeichnet bei „Niedrige Latenz“ und „Ultraniedrige Latenz“ in das angezeigte Bild; H.264, HEVC und AV1 brauchen dafür „Über Vulkan rendern“. Wähle „Aus“, wenn ein Frame-Generation-Overlay nicht mehr funktioniert.</string>
+    <string name="title_checkbox_wake_relay">Fern-Aufweck-Relay</string>
+    <string name="summary_checkbox_wake_relay">Erlaubt gekoppelten Geräten aus der Ferne, schlafende PCs in diesem lokalen Netz über diesen Fernseher ohne Portweiterleitung aufzuwecken. Läuft im Hintergrund mit einer stillen Benachrichtigung und pausiert während des Streamens.</string>
+    <string name="wake_relay_host_running">Läuft im Hintergrund.</string>
+    <string name="wake_relay_host_paused">Während des Streamens pausiert.</string>
+    <string name="wake_relay_host_turn_off">Ausschalten</string>
 </resources>

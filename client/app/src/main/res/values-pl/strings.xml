@@ -1190,4 +1190,9 @@
     <string name="direct_to_screen_on">Wł. (Zalecane)</string>
     <string name="direct_to_screen_fastest">Najszybciej, obraz może się rozrywać</string>
     <string name="summary_direct_to_screen">PyroWave przekazuje każdy obraz prosto na ekran, zamiast umieszczać go w kolejce Androida. „Najszybciej, obraz może się rozrywać” rysuje na wyświetlanym obrazie w trybach „Niskie opóźnienie” i „Ultraniskie opóźnienie”; H.264, HEVC i AV1 wymagają do tego „Renderowania przez Vulkan”. Wybierz „Wył.”, jeśli nakładka do generowania klatek przestanie działać.</string>
+    <string name="title_checkbox_wake_relay">Przekaźnik zdalnego wybudzania</string>
+    <string name="summary_checkbox_wake_relay">Pozwól sparowanym zdalnym urządzeniom wybudzać uśpione komputery w tej sieci lokalnej przez ten telewizor bez przekierowania portów. Działa w tle z cichym powiadomieniem i wstrzymuje się podczas strumieniowania.</string>
+    <string name="wake_relay_host_running">Działa w tle.</string>
+    <string name="wake_relay_host_paused">Wstrzymano podczas strumieniowania.</string>
+    <string name="wake_relay_host_turn_off">Wyłącz</string>
 </resources>
