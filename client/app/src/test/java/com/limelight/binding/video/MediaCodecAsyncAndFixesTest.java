@@ -72,6 +72,7 @@ public class MediaCodecAsyncAndFixesTest {
         static volatile CountDownLatch releaseEnteredLatch;
         static volatile CountDownLatch allowReleaseLatch;
         static volatile RuntimeException setCallbackFailure;
+        static volatile Runnable duringStart;
 
         static void reset() {
             callback = null;
@@ -88,6 +89,7 @@ public class MediaCodecAsyncAndFixesTest {
             releaseEnteredLatch = null;
             allowReleaseLatch = null;
             setCallbackFailure = null;
+            duringStart = null;
         }
 
         @Implementation
@@ -104,8 +106,12 @@ public class MediaCodecAsyncAndFixesTest {
         public void configure(MediaFormat format, Surface surface, MediaCrypto crypto, int flags) {}
 
         @Implementation
+        public void setVideoScalingMode(int mode) {}
+
+        @Implementation
         public void start() {
             startCalls.incrementAndGet();
+            if (duringStart != null) duringStart.run();
             MediaCodec.Callback cb = callback;
             Handler h = callbackHandler;
             MediaCodec mc = instance;
@@ -283,6 +289,50 @@ public class MediaCodecAsyncAndFixesTest {
         assertEquals(1, AsyncShadowCodec.queuedIndices.size());
         assertEquals(1, AsyncShadowCodec.releasedIndices.size());
         assertTrue(AsyncShadowCodec.releasedRenders.get(0));
+    }
+
+    @Test public void postFlushErrorDeliveredDuringStartBelongsToTheResumedCodec() throws Exception {
+        errorDuringStart(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_FLUSH);
+    }
+
+    @Test public void reconfiguredCodecErrorDeliveredDuringStartSurvivesRestart() throws Exception {
+        errorDuringStart(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART);
+    }
+
+    private void errorDuringStart(int recoveryType) throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        renderer.asyncMode.prepareForSetup(MoonBridge.VIDEO_FORMAT_H265);
+        MediaCodec codec = MediaCodec.createDecoderByType("video/hevc");
+        AsyncShadowCodec.instance = renderer.videoDecoder = codec;
+        renderer.videoFormat = MoonBridge.VIDEO_FORMAT_H265;
+        renderer.initialWidth = 1920;
+        renderer.initialHeight = 1080;
+        renderer.configuredFormat = MediaFormat.createVideoFormat("video/hevc", 1920, 1080);
+        renderer.asyncMode.registerCallback(codec);
+        codec.start();
+        MediaCodec.CodecException failure = ReflectionHelpers.callConstructor(MediaCodec.CodecException.class,
+                ReflectionHelpers.ClassParameter.from(int.class, 1), ReflectionHelpers.ClassParameter.from(int.class, 0),
+                ReflectionHelpers.ClassParameter.from(String.class, "resumed codec failed"));
+        CountDownLatch delivered = new CountDownLatch(1);
+        AsyncShadowCodec.duringStart = () -> {
+            // Run behind the pre-flush callback barrier but before start returns.
+            AsyncShadowCodec.callbackHandler.post(() -> {
+                AsyncShadowCodec.callback.onError(codec, failure);
+                delivered.countDown();
+            });
+            try {
+                assertTrue(delivered.await(5, TimeUnit.SECONDS));
+            } catch (InterruptedException interrupted) {
+                throw new AssertionError(interrupted);
+            }
+        };
+        renderer.codecRecoveryType.set(recoveryType);
+        assertTrue(renderer.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_INPUT_THREAD));
+        synchronized (renderer.codecRecoveryMonitor) {
+            assertEquals(0, delivered.getCount());
+            assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET, renderer.codecRecoveryType.get());
+            assertTrue(renderer.recoveryAfterFailure);
+        }
     }
 
     @Test

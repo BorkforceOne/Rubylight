@@ -115,12 +115,14 @@ final class MediaCodecRecovery {
     void stop() {
         synchronized (participants) {
             r.stopping = true;
-            r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
             endGeneration();
         }
     }
 
     private void endGeneration() {
+        // Publish idle and advance the generation in one operation with respect to promote().
+        r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
+        r.recoveryAfterFailure = false;
         r.codecRecoveryThreadQuiescedFlags = 0;
         generation++;
         participants.notifyAll();
@@ -225,7 +227,7 @@ final class MediaCodecRecovery {
                     LimeLog.warning("Flushing decoder");
                     try {
                         r.asyncMode.flushAndStart(r.videoDecoder);
-                        r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
+                        return true;
                     } catch (IllegalStateException e) {
                         LimeLog.severe("Decoder recovery failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
 
@@ -296,8 +298,6 @@ final class MediaCodecRecovery {
                             // Our Surface is gone, or Vulkan handover failed and already stopped the stream.
                             stop();
                         }
-                        r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
-                        r.recoveryAfterFailure = false;
                         r.hangResetPending = false;
                         outputStallSeconds = 0;
                         boolean sameDecoder = decoderBefore != null && decoderBefore.equals(r.session.lowLatencyKeysDecoder);
@@ -322,12 +322,14 @@ final class MediaCodecRecovery {
                         return true;
                     }
                 }
-
-                ++r.hangResetGeneration; // A later request must never inherit this deadline.
             } finally {
                 synchronized (participants) {
-                    if (current == generation) endGeneration();
+                    if (current == generation) {
+                        ++r.hangResetGeneration; // A later request must never inherit this deadline.
+                        endGeneration();
+                    }
                 }
+                r.asyncMode.completeRecovery();
             }
         }
 
@@ -359,7 +361,6 @@ final class MediaCodecRecovery {
                 Thread.currentThread().interrupt();
             }
             if (r.stopping || Thread.currentThread().isInterrupted()) {
-                r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
                 return false;
             }
         }
@@ -525,7 +526,10 @@ final class MediaCodecRecovery {
                 }
 
                 // The recovery will take place when all threads reach doCodecRecoveryIfRequired().
-                r.recoveryAfterFailure = true;
+                synchronized (participants) {
+                    if (expected != generation || r.stopping) return false;
+                    r.recoveryAfterFailure = true;
+                }
                 r.asyncMode.requestQuiesce();
                 r.asyncMode.wakeInputWaiters();
                 return false;
@@ -554,7 +558,10 @@ final class MediaCodecRecovery {
                     return false;
                 }
 
-                r.recoveryAfterFailure = true;
+                synchronized (participants) {
+                    if (expected != generation || r.stopping) return false;
+                    r.recoveryAfterFailure = true;
+                }
                 r.asyncMode.requestQuiesce();
                 r.asyncMode.wakeInputWaiters();
                 return false;
@@ -595,15 +602,15 @@ final class MediaCodecRecovery {
     }
 
     private boolean checkExpectedRecoveryType(long expected, boolean allowRestart) {
-        int type = r.codecRecoveryType.get();
-        if (type == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET ||
-                (allowRestart && type == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART)) {
-            return true;
+        synchronized (participants) {
+            if (r.stopping || expected != generation) return false;
+            int type = r.codecRecoveryType.get();
+            if (type == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET ||
+                    (allowRestart && type == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART)) {
+                return true;
+            }
+            throw new IllegalStateException("Unexpected codec recovery type: " + type);
         }
-        if (r.stopping || expected != generation) {
-            return false;
-        }
-        throw new IllegalStateException("Unexpected codec recovery type: " + type);
     }
 
     // The first exception, until the decoder puts out a frame after it: then the stream recovered,

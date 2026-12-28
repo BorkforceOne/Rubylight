@@ -278,6 +278,43 @@ public class DecoderFailureTest {
         }
     }
 
+    @Test public void resetCannotPublishIdleBeforeRetiringItsGeneration() throws Exception {
+        CountDownLatch resetting = new CountDownLatch(1), resume = new CountDownLatch(1);
+        ReflectionHelpers.setField(renderer, "recoveryCodec", new NoOpRecovery() {
+            @Override public void reset() {
+                resetting.countDown();
+                try {
+                    assertTrue(resume.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException interrupted) {
+                    throw new AssertionError(interrupted);
+                }
+            }
+        });
+        long old = renderer.recovery.generation();
+        failOnce();
+        renderer.codecRecoveryThreadQuiescedFlags = MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD;
+        Thread worker = participant(MediaCodecDecoderRenderer.CR_FLAG_INPUT_THREAD);
+        try {
+            assertTrue(resetting.await(5, TimeUnit.SECONDS));
+            Object participants = ReflectionHelpers.getField(renderer.recovery, "participants");
+            synchronized (participants) {
+                resume.countDown();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (worker.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) Thread.sleep(1);
+                assertEquals(Thread.State.BLOCKED, worker.getState());
+                renderer.recovery.handleDecoderException(new IllegalStateException(RELEASED), old);
+            }
+        } finally {
+            resume.countDown();
+            worker.join(5000);
+        }
+        assertFalse(worker.isAlive());
+        assertTrue(uncaught.toString(), uncaught.isEmpty());
+        assertEquals(old + 1, renderer.recovery.generation());
+        assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE, renderer.codecRecoveryType.get());
+        assertFalse(renderer.recoveryAfterFailure);
+    }
+
     @Test public void aLateCallbackCannotPromoteACompletedRecovery() {
         long old = renderer.recovery.generation();
         failOnce();
