@@ -1113,4 +1113,8 @@ impl Config {
             1..=4,
         ) as u32
     }
+    /// Whether Frame Warp analyses the picture apart from colour conversion (`frame_warp_separate_analysis`, Windows).
+    pub fn frame_warp_separate_analysis(&self) -> bool {
+        self.boolean("frame_warp_separate_analysis", false)
+    }
 }

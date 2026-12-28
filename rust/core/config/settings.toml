@@ -278,6 +278,7 @@ outside_console = [
   "wgc_helper_zero_copy",
   "wgc_user_helper",
   "idd_push_zero_copy",
+  "frame_warp_separate_analysis",
   "frame_pacing_predictive",
   "video_send_thread",
 ]
@@ -5319,6 +5320,13 @@ key = "idd_push_zero_copy"
 part = "outside_console"
 type = "bool"
 default = true
+
+[[setting]]
+key = "frame_warp_separate_analysis"
+part = "outside_console"
+type = "bool"
+default = false
+rust_accessor = { kind = "bool", method = "frame_warp_separate_analysis", doc = "Whether Frame Warp analyses the picture apart from colour conversion (`frame_warp_separate_analysis`, Windows)." }
 
 [[setting]]
 key = "frame_pacing_predictive"

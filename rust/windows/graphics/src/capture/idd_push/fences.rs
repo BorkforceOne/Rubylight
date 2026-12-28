@@ -121,7 +121,8 @@ impl Fences {
 
     /// Free `slot`, claimed for frame `seq`, behind every read of it submitted so far: on the
     /// compute queue for a ring read in place (and on the D3D11 device too when `d3d11_read`),
-    /// else on the D3D11 device. No signal is needed for an unread slot or one
+    /// else on the D3D11 device. `beside` are the reads on other compute queues not yet
+    /// finished, which only a ring read in place has. No signal is needed for an unread slot or one
     /// whose only readers have already finished on the compute queue.
     pub(super) fn free(
         &self,
@@ -129,13 +130,19 @@ impl Fences {
         seq: u32,
         d3d11_read: bool,
         compute_pending: bool,
+        beside: &[(ID3D12Fence, u64)],
     ) -> Result<()> {
         let mut values = self.values.lock().unwrap();
         anyhow::ensure!(
             !self.failed.load(Ordering::Acquire),
             "frame ring ordering failed"
         );
-        let release = if self.on_compute && !compute_pending && !d3d11_read {
+        if !self.on_compute && !beside.is_empty() {
+            // The D3D11 device cannot wait for them, and waiting here would hold up the capture.
+            self.fail_ordering();
+            anyhow::bail!("a copied frame ring slot has a reader on another compute queue");
+        }
+        let release = if self.on_compute && !compute_pending && !d3d11_read && beside.is_empty() {
             // The driver's `claim_fenced` treats release 0 as already complete.
             0
         } else {
@@ -154,7 +161,9 @@ impl Fences {
                     } else {
                         Ok(())
                     };
-                    bridged.and_then(|()| self.compute.queue.Signal(&self.released, release))
+                    bridged
+                        .and_then(|()| crate::compute::wait_for_reads(&self.compute.queue, beside))
+                        .and_then(|()| self.compute.queue.Signal(&self.released, release))
                 } else {
                     self.context
                         .Signal(&self.released11, release)
@@ -378,7 +387,11 @@ impl Drop for Lent {
     fn drop(&mut self) {
         let d3d11 = *self.d3d11.lock().unwrap();
         let compute = !d3d11 && self.reads.needs_signal(&self.fences.compute);
-        if let Err(error) = self.fences.free(self.slot, self.seq, d3d11, compute) {
+        let beside = self.reads.beside.pending();
+        if let Err(error) = self
+            .fences
+            .free(self.slot, self.seq, d3d11, compute, &beside)
+        {
             tracing::debug!(error = %format!("{error:#}"), slot = self.slot, "Rubylight frame ring slot retained after a GPU ordering error");
         }
     }

@@ -254,12 +254,53 @@ impl Compute {
     }
 }
 
+/// Reads on queues beside the capture's own ([`Compute::beside`]), each by its queue's fence and
+/// value. A reader keeps its capture until its list has run, so the gates below normally find
+/// them all finished. They wait for the rest on the GPU, never on the CPU.
+#[derive(Default)]
+pub(crate) struct ReadsBeside(Mutex<Vec<(ID3D12Fence, u64)>>);
+
+impl ReadsBeside {
+    fn record(&self, fence: &ID3D12Fence, value: u64) {
+        let mut reads = self.0.lock().unwrap();
+        reads.retain(|read| !finished(read));
+        match reads.iter_mut().find(|(known, _)| known == fence) {
+            Some((_, last)) => *last = (*last).max(value),
+            None => reads.push((fence.clone(), value)),
+        }
+    }
+    /// The reads not proved finished. A removed device proves nothing.
+    pub(crate) fn pending(&self) -> Vec<(ID3D12Fence, u64)> {
+        let mut reads = self.0.lock().unwrap();
+        reads.retain(|read| !finished(read));
+        reads.clone()
+    }
+}
+
+fn finished((fence, value): &(ID3D12Fence, u64)) -> bool {
+    // SAFETY: The fence is live; GetCompletedValue only reads it.
+    completed_value(unsafe { fence.GetCompletedValue() }).is_ok_and(|done| done >= *value)
+}
+
+/// Make `queue` wait for `reads` before what is submitted to it next. After an error the order is
+/// unknown, and the caller must not hand the texture back.
+pub(crate) fn wait_for_reads(
+    queue: &ID3D12CommandQueue,
+    reads: &[(ID3D12Fence, u64)],
+) -> windows::core::Result<()> {
+    reads.iter().try_for_each(|(fence, value)| {
+        // SAFETY: The fences belong to the queue's device ([`Compute::beside`]) and are live.
+        unsafe { queue.Wait(fence, *value) }
+    })
+}
+
 /// A ring slot can have several concurrent conversions. Only a submitted read
 /// with a known completion value can stop protecting the slot on the queue.
 #[derive(Default)]
 pub(crate) struct RingReads {
     pending: AtomicU64,
     through: AtomicU64,
+    pub(crate) beside: ReadsBeside,
 }
 
 impl RingReads {
@@ -272,9 +313,31 @@ impl RingReads {
     }
 }
 
+/// The reads of a texture lent under a keyed mutex: whether there was any, which drains the
+/// capture's own queue, and those beside it.
+#[derive(Default)]
+pub(crate) struct KeyedReads {
+    any: AtomicBool,
+    beside: ReadsBeside,
+}
+
+/// The reads of a pooled copy, which the next copy into it waits for.
+#[derive(Default)]
+pub(crate) struct PoolReads {
+    through: AtomicU64,
+    beside: ReadsBeside,
+}
+
+impl PoolReads {
+    /// The last read on the capture's own conversion queue.
+    pub(crate) fn through(&self) -> u64 {
+        self.through.load(Ordering::Acquire)
+    }
+}
+
 #[derive(Clone)]
 pub(crate) enum ComputeRead {
-    Keyed(Arc<AtomicBool>),
+    Keyed(Arc<KeyedReads>),
     Ring(Arc<RingReads>),
 }
 
@@ -285,7 +348,7 @@ pub struct Ready {
     pub(crate) value: u64,
     /// The D3D12 device whose queues can wait for the fence.
     pub(super) device: usize,
-    pub(super) readers: Option<Arc<AtomicU64>>,
+    pub(super) readers: Option<Arc<PoolReads>>,
     /// The exact conversion timeline the capture copy queue waits for. A
     /// replacement queue can share the same D3D12 device, but never its values.
     pub(super) reader_fence: Option<ID3D12Fence>,
@@ -320,7 +383,7 @@ impl Ready {
     /// Record that a D3D12 compute reader is about to read this texture.
     pub(crate) fn mark_compute_read(&self) {
         match &self.compute_read {
-            Some(ComputeRead::Keyed(read)) => read.store(true, Ordering::Release),
+            Some(ComputeRead::Keyed(reads)) => reads.any.store(true, Ordering::Release),
             Some(ComputeRead::Ring(reads)) => {
                 reads.pending.fetch_add(1, Ordering::Relaxed);
             }
@@ -335,35 +398,36 @@ impl Ready {
     pub(super) fn accepts_reader(&self, compute: &Compute) -> bool {
         self.reader_fence
             .as_ref()
-            .is_none_or(|fence| fence == &compute.fence)
+            .is_none_or(|fence| fence == &compute.fence || compute.is_beside(fence))
     }
-    pub(super) fn read_by(&self, compute: &Compute, value: u64) -> Result<()> {
-        let readers = match &self.compute_read {
-            Some(ComputeRead::Ring(reads)) => Some(&reads.through),
-            Some(ComputeRead::Keyed(read)) => {
-                read.store(true, Ordering::Release);
-                None
+    pub(crate) fn read_by(&self, compute: &Compute, value: u64) -> Result<()> {
+        let (through, beside) = match &self.compute_read {
+            Some(ComputeRead::Ring(reads)) => (Some(&reads.through), Some(&reads.beside)),
+            Some(ComputeRead::Keyed(reads)) => {
+                reads.any.store(true, Ordering::Release);
+                (None, Some(&reads.beside))
             }
-            None => self.readers.as_deref(),
+            None => match &self.readers {
+                Some(reads) => (Some(&reads.through), Some(&reads.beside)),
+                None => (None, None),
+            },
         };
-        if let Some(readers) = readers {
-            if self.reader_fence.as_ref() == Some(&compute.fence) {
-                readers.fetch_max(value, Ordering::Release);
-            } else {
+        if let Some(beside) = beside {
+            match &self.reader_fence {
+                Some(fence) if compute.is_beside(fence) => beside.record(&compute.fence, value),
+                Some(fence) if fence == &compute.fence => {
+                    // The keyed hand-back drains this whole queue and needs no value.
+                    if let Some(through) = through {
+                        through.fetch_max(value, Ordering::Release);
+                    }
+                }
+                None if through.is_none() => {}
                 // A different queue's value means nothing on the capture's
-                // reader fence. Finish the exceptional cross-queue read before
+                // reader fence, and the keyed hand-back drains only the queue that
+                // created the lease. Finish the exceptional cross-queue read before
                 // handing ownership back instead of publishing a false value.
-                compute.wait(value)?;
+                _ => compute.wait(value)?,
             }
-        } else if matches!(self.compute_read, Some(ComputeRead::Keyed(_)))
-            && self
-                .reader_fence
-                .as_ref()
-                .is_some_and(|fence| fence != &compute.fence)
-        {
-            // The keyed hand-back drains only the queue that created this
-            // lease, so a read on another queue must finish before that return.
-            compute.wait(value)?;
         }
         if let Some(ComputeRead::Ring(reads)) = &self.compute_read {
             reads.pending.fetch_sub(1, Ordering::Release);
@@ -469,7 +533,7 @@ impl Returns {
     }
     /// The D3D11 device has just taken a texture's keyed mutex: when compute
     /// work may read it, and a shared flag marked if any compute read runs.
-    pub(crate) fn acquired(&mut self) -> Result<(Ready, Arc<AtomicBool>)> {
+    pub(crate) fn acquired(&mut self) -> Result<(Ready, Arc<KeyedReads>)> {
         self.compute.ensure_active()?;
         self.value += 1;
         // SAFETY: The fence was opened on this context's device, which is multithread-protected.
@@ -479,7 +543,7 @@ impl Returns {
                 .inspect_err(|_| self.compute.retire())?;
             self.context.Flush();
         }
-        let compute_read = Arc::new(AtomicBool::new(false));
+        let compute_read = Arc::new(KeyedReads::default());
         Ok((
             Ready {
                 fence: self.acquired.0.clone(),
@@ -495,7 +559,7 @@ impl Returns {
     pub(crate) fn is_stuck(&self) -> bool {
         self.compute.is_stuck()
     }
-    /// Release `mutex` with `key`. When `compute_read` is true, waits for all
+    /// Release `mutex` with `key`. After a compute read, waits for all
     /// compute work submitted so far before releasing; otherwise no compute
     /// work read the texture, so D3D11 releases the mutex without queueing a
     /// compute-queue `Signal` and D3D11 `Wait`.
@@ -503,9 +567,9 @@ impl Returns {
         &mut self,
         mutex: &IDXGIKeyedMutex,
         key: u64,
-        compute_read: bool,
+        reads: &KeyedReads,
     ) -> Result<()> {
-        if !compute_read {
+        if !reads.any.load(Ordering::Acquire) {
             // SAFETY: The caller holds `mutex` and releases it only here; no
             // compute work read this texture, and `context` is live and
             // multithread-protected.
@@ -527,9 +591,8 @@ impl Returns {
                 // before ordering the context wait; a failed Signal retires the compute queue.
                 self.value += 1;
                 let value = self.value;
-                self.compute
-                    .queue
-                    .Signal(&self.drained.0, value)
+                wait_for_reads(&self.compute.queue, &reads.beside.pending())
+                    .and_then(|()| self.compute.queue.Signal(&self.drained.0, value))
                     .and_then(|()| self.context.Wait(&self.drained.1, value))
                     .context("order shared texture return after GPU readers")
             },
@@ -554,14 +617,14 @@ impl Returns {
 pub(crate) struct KeyedLease {
     mutex: IDXGIKeyedMutex,
     returns: Arc<Mutex<Returns>>,
-    compute_read: Arc<AtomicBool>,
+    compute_read: Arc<KeyedReads>,
     key: u64,
 }
 impl KeyedLease {
     pub(crate) fn new(
         mutex: IDXGIKeyedMutex,
         returns: Arc<Mutex<Returns>>,
-        compute_read: Arc<AtomicBool>,
+        compute_read: Arc<KeyedReads>,
         key: u64,
     ) -> Self {
         Self {
@@ -572,11 +635,10 @@ impl KeyedLease {
         }
     }
     pub(crate) fn hand_back(&self) -> Result<()> {
-        let read = self.compute_read.load(Ordering::Acquire);
         self.returns
             .lock()
             .unwrap()
-            .hand_back(&self.mutex, self.key, read)
+            .hand_back(&self.mutex, self.key, &self.compute_read)
     }
 }
 impl Drop for Returns {
@@ -685,7 +747,7 @@ pub struct Handoff {
     /// Releasing a helper must release its imported resources immediately.
     imported: HashMap<usize, (ID3D11Texture2D, ID3D12Resource)>,
     opened: HashSet<usize>,
-    pub(super) readers: HashMap<usize, (ID3D11Texture2D, Arc<AtomicU64>)>,
+    pub(super) readers: HashMap<usize, (ID3D11Texture2D, Arc<PoolReads>)>,
 }
 // The context is only used by the capture that owns this, under the D3D11
 // device's multithread protection; D3D12 objects are free-threaded.
@@ -777,7 +839,7 @@ impl Handoff {
         let readers = self
             .readers
             .entry(destination.as_raw() as usize)
-            .or_insert_with(|| (destination.clone(), Arc::new(AtomicU64::new(0))))
+            .or_insert_with(|| (destination.clone(), Arc::default()))
             .1
             .clone();
         let destination = self.open(destination)?;
@@ -840,8 +902,8 @@ impl Handoff {
                 self.context.Flush();
                 self.queue.Wait(&self.acquired.0, value)?;
                 // A conversion may still read the pool texture being reused.
-                self.queue
-                    .Wait(&self.compute.fence, readers.load(Ordering::Acquire))?;
+                self.queue.Wait(&self.compute.fence, readers.through())?;
+                wait_for_reads(&self.queue, &readers.beside.pending())?;
                 let commands = ID3D12CommandList::clone(commands);
                 // Once submitted, a failed signal must not leave the list
                 // looking idle (or waiting for an ordinary, never-sent value).
@@ -937,6 +999,10 @@ impl Drop for Handoff {
         work.finish(&self.compute);
     }
 }
+
+#[cfg(test)]
+#[path = "beside_tests.rs"]
+mod beside_tests;
 
 #[cfg(test)]
 mod tests {

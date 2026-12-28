@@ -171,6 +171,9 @@ pub struct Compute {
     pub(crate) raised: bool,
     /// Set when the queue cannot safely be reused after an ordering error or timeout.
     pub(super) stuck: std::sync::atomic::AtomicBool,
+    /// The capture's queue this one runs beside ([`Self::beside`]): the textures opened there are
+    /// used here too, and the capture's release gates take this queue's fence for a read.
+    pub(super) parent: Option<Arc<Compute>>,
 }
 
 /// Shared compute queues by `(adapter LUID, GLOBAL_REALTIME requested)`.
@@ -379,8 +382,63 @@ impl Compute {
                 amd_realtime,
                 raised,
                 stuck: std::sync::atomic::AtomicBool::new(false),
+                parent: None,
             }))
         }
+    }
+    /// A normal-priority compute queue beside `parent` on its device, for passes that must not
+    /// hold up the conversions there. It keeps no textures of its own: a ring texture's handle is
+    /// known only to `parent`, whose owner also forgets it. A capture lent on `parent`'s timeline
+    /// may be read here, because its release waits for this queue's fence too.
+    pub(crate) fn beside(parent: &Arc<Self>) -> Result<Arc<Self>> {
+        parent.ensure_active()?;
+        anyhow::ensure!(
+            parent.parent.is_none(),
+            "a second queue has none of its own"
+        );
+        let priority = D3D12_COMMAND_QUEUE_PRIORITY_NORMAL.0;
+        // SAFETY: Both objects are created on the live device `parent` keeps.
+        let (queue, fence) = unsafe {
+            (
+                parent
+                    .device
+                    .CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
+                        Type: D3D12_COMMAND_LIST_TYPE_COMPUTE,
+                        Priority: priority,
+                        Flags: D3D12_COMMAND_QUEUE_FLAG_NONE,
+                        NodeMask: 0,
+                    })
+                    .context("a second D3D12 compute queue")?,
+                parent.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?,
+            )
+        };
+        Ok(Arc::new(Self {
+            device: parent.device.clone(),
+            queue,
+            fence,
+            next: Mutex::new(0),
+            opened: Mutex::new(OpenedCache::new(1)),
+            foreign: Mutex::new(OpenedCache::new(1)),
+            has_foreign: std::sync::atomic::AtomicBool::new(false),
+            cache_epoch: AtomicU64::new(0),
+            priority,
+            vendor_id: parent.vendor_id,
+            amd_realtime: false,
+            raised: parent.raised,
+            stuck: std::sync::atomic::AtomicBool::new(false),
+            parent: Some(parent.clone()),
+        }))
+    }
+    /// Whether this queue runs beside the one whose fence is `fence` ([`Self::beside`]).
+    pub(super) fn is_beside(&self, fence: &ID3D12Fence) -> bool {
+        self.parent
+            .as_ref()
+            .is_some_and(|parent| &parent.fence == fence)
+    }
+    /// The epoch of the cache [`Self::open`] answers from.
+    pub(super) fn cache_epoch(&self) -> u64 {
+        let owner = self.parent.as_deref().unwrap_or(self);
+        owner.cache_epoch.load(Ordering::Acquire)
     }
     /// The compute queue for the GPU a D3D11 device runs on, shared by the
     /// capture and the encoders on that GPU (default `HIGH` priority).
@@ -455,7 +513,7 @@ impl Compute {
     }
     /// Signal the fence after the work submitted so far; returns its value.
     #[cfg(test)]
-    pub(super) fn signal(&self) -> Result<u64> {
+    pub(crate) fn signal(&self) -> Result<u64> {
         let mut next = self.next.lock().unwrap();
         // Advance only once the signal is queued: a value nothing will ever
         // signal would hold every later wait on it.
@@ -538,6 +596,9 @@ impl Compute {
     /// A shared D3D11 texture as a D3D12 resource on this device.
     pub fn open(&self, texture: &ID3D11Texture2D) -> Result<ID3D12Resource> {
         self.ensure_active()?;
+        if let Some(parent) = &self.parent {
+            return parent.open(texture);
+        }
         let key = texture.as_raw() as usize;
         if self.has_foreign.load(Ordering::Acquire) {
             let mut foreign = self.foreign.lock().unwrap();
@@ -692,6 +753,8 @@ impl Drop for Compute {
         // until the queue finishes, so destroying the last `Compute` never frees
         // the queue, device or imported textures behind in-flight GPU work.
         let mut work = RetainedWork::new(self, &self.queue);
+        // Whoever submitted here has waited for its work or retained it (`FrameWarpGpu`'s drop).
+        work.skip_drop_wait = self.parent.is_some();
         for (_, (d3d11, d3d12)) in self.opened.get_mut().unwrap().drain() {
             work.keep(&d3d11);
             work.keep(&d3d12);

@@ -200,9 +200,9 @@ impl Rig {
         &self,
         converter: &mut Converter,
         image: &Image,
-    ) -> Result<(Converted, usize, Arc<AtomicU64>)> {
+    ) -> Result<(Converted, usize, Arc<PoolReads>)> {
         let mut source = GpuImage::upload_settled(&self.gpu, image)?;
-        let readers = Arc::new(AtomicU64::new(0));
+        let readers = Arc::new(PoolReads::default());
         source.ready = Some(Ready {
             fence: self.compute.fence.clone(),
             value: 0,
@@ -216,7 +216,7 @@ impl Rig {
         let slot = (0..SLOTS)
             .find(|&slot| converter.slots[slot].fence == converted.conversion)
             .context("the conversion's slot")?;
-        assert_eq!(readers.load(Ordering::Acquire), converted.conversion);
+        assert_eq!(readers.through(), converted.conversion);
         Ok((converted, slot, readers))
     }
     /// [`Rig::queue`], submit the statistics, then wait for everything on the
@@ -227,7 +227,7 @@ impl Rig {
         converter.submit_hdr_stats()?;
         assert_ne!(converter.slots[slot].stats, QUEUED);
         assert_eq!(
-            readers.load(Ordering::Acquire),
+            readers.through(),
             converter.slots[slot].last(),
             "the capture was handed back before every read of its source"
         );
@@ -529,7 +529,7 @@ fn hdr_stats_skip_captures_read_on_another_timeline() -> Result<()> {
         fence: rig.compute.fence.clone(),
         value: 0,
         device: rig.compute.device.as_raw() as usize,
-        readers: Some(Arc::new(AtomicU64::new(0))),
+        readers: Some(Arc::new(PoolReads::default())),
         reader_fence: Some(other),
         compute_read: None,
     });
@@ -581,7 +581,7 @@ fn hdr_stats_pass_holds_the_capture_until_it_has_run() -> Result<()> {
     converter.submit_hdr_stats()?;
     let pass = converter.slots[slot].stats;
     assert!(pass > converted.conversion && pass != QUEUED);
-    assert_eq!(readers.load(Ordering::Acquire), pass);
+    assert_eq!(readers.through(), pass);
     converter.release_completed();
     assert!(
         converter.slots[slot].capture.is_some(),

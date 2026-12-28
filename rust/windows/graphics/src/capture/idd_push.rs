@@ -575,7 +575,7 @@ impl Session {
         };
         // The copy is queued on this device (or ordered before it by the compute handoff),
         // so freeing now cannot let the driver overwrite pixels still being read.
-        fences.free(index, seq, false, false)?;
+        fences.free(index, seq, false, false, &[])?;
         let Some(mut image) = image else {
             return Ok(None);
         };

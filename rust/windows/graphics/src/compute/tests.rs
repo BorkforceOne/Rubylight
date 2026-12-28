@@ -285,7 +285,7 @@ fn reader_values_belong_to_a_fence_not_the_shared_device() -> Result<()> {
         "D3D12 should reuse the adapter device"
     );
     assert_ne!(old.fence, new.fence);
-    let readers = Arc::new(AtomicU64::new(0));
+    let readers = Arc::new(PoolReads::default());
     let ready = Ready {
         fence: old.fence.clone(),
         value: 0,
@@ -296,7 +296,7 @@ fn reader_values_belong_to_a_fence_not_the_shared_device() -> Result<()> {
     };
     let old_value = old.signal()?;
     ready.read_by(&old, old_value)?;
-    assert_eq!(readers.load(Ordering::Acquire), old_value);
+    assert_eq!(readers.through(), old_value);
     let _ = new.signal()?;
     let new_value = new.signal()?;
     ready.read_by(&new, new_value)?;
@@ -305,7 +305,7 @@ fn reader_values_belong_to_a_fence_not_the_shared_device() -> Result<()> {
         "cross-generation read returned before finishing"
     );
     assert_eq!(
-        readers.load(Ordering::Acquire),
+        readers.through(),
         old_value,
         "new fence value entered the old timeline"
     );
@@ -797,7 +797,7 @@ fn capture_ownership_ends_at_conversion_and_handoff_forgets_its_textures() -> Re
             .readers
             .as_ref()
             .unwrap()
-            .load(Ordering::Acquire),
+            .through(),
         converter.slots[0].fence
     );
     converted.wait()?;

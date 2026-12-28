@@ -440,6 +440,28 @@ pub use planar::Planes;
 mod access_tests;
 #[cfg(test)]
 mod ayuv_tests;
+/// A closed gate makes a queue as slow as a test needs, whatever the card. Dropping it, also after a
+/// failed assertion, lets the queue go on.
+#[cfg(test)]
+pub(crate) struct Gate(ID3D12Fence);
+#[cfg(test)]
+impl Gate {
+    pub(crate) fn before(compute: &Compute) -> Result<Self> {
+        // SAFETY: The new fence and the queue belong to the same live device.
+        unsafe {
+            let gate = Self(compute.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?);
+            compute.queue.Wait(&gate.0, 1)?;
+            Ok(gate)
+        }
+    }
+}
+#[cfg(test)]
+impl Drop for Gate {
+    fn drop(&mut self) {
+        // SAFETY: Only this test signals its live fence.
+        let _ = unsafe { self.0.Signal(1) };
+    }
+}
 #[cfg(test)]
 #[path = "compute/tests/direct.rs"]
 mod direct_tests;

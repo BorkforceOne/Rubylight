@@ -7,6 +7,10 @@ use crate::compute::frame_warp::*;
 #[cfg(target_os = "linux")]
 use anyhow::{Context, Result};
 
+#[cfg(windows)]
+#[path = "compute_frame_warp_tests/scheduling.rs"]
+mod scheduling;
+
 /// A grey BGRA picture, `value(x, y)` in every colour channel.
 fn grey(width: u32, height: u32, value: impl Fn(u32, u32) -> u8) -> Image {
     let mut bytes = Vec::with_capacity((width * height * 4) as usize);

@@ -1085,7 +1085,14 @@ impl SessionThread<'_> {
             // skip when RTX Video falls back to a non-shared surface pool. A dropped picture
             // never reached the client, so no warp pass runs for it.
             if submitted && is_rgb(&raw_image) {
-                frame_warp.frame(h, s, &raw_image, fresh, (stream.width, stream.height));
+                frame_warp.frame(
+                    h,
+                    s,
+                    &runtime_config,
+                    &raw_image,
+                    fresh,
+                    (stream.width, stream.height),
+                );
             }
         }
         Ok(())

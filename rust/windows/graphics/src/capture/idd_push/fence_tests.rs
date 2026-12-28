@@ -181,7 +181,7 @@ fn a_fence_ring_carries_frames_both_ways_without_keyed_mutexes() -> Result<()> {
                 // SAFETY: the fence is opened on this context's device.
                 unsafe { fences.context.Wait(&fences.written11, u64::from(seq))? };
                 let image = pool.copy(&gpu, &ring.slots[index].texture, None)?.unwrap();
-                fences.free(index, seq, false, false)?;
+                fences.free(index, seq, false, false, &[])?;
                 image
             };
             // A D3D11 reader sees the driver's pixels, never an older frame.
@@ -733,5 +733,88 @@ fn fenced_transport_probe() -> Result<()> {
     for pixel in [Pixel::Bgra8, Pixel::RgbaF16] {
         transport_probe(pixel, 1)?;
     }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires native shared GPU fences"]
+fn a_slot_read_beside_the_conversions_returns_behind_that_queue() -> Result<()> {
+    use crate::compute::{Compute, Gate};
+    let _com = ComGuard::new()?;
+    let gpu = Device::new("")?;
+    let compute = Compute::for_device(&gpu.device)?;
+    let ring = |in_place| {
+        Ring::fenced(
+            &gpu,
+            compute.clone(),
+            Layout {
+                kind: Kind::Fence,
+                slot_count: 2,
+                width: 16,
+                height: 16,
+                format: ring::FORMAT_BGRA8,
+                generation: 1,
+            },
+            Access::InTurns,
+            in_place,
+            None,
+        )
+    };
+    let free = |header: &Header<'_>| {
+        (0..2).find_map(|slot| match header.slot_state(slot) {
+            ring::SlotState::Free { release } => Some(release),
+            _ => None,
+        })
+    };
+    let beside = Compute::beside(&compute)?;
+    let in_place = ring(true)?;
+    let mut driver = FakeDriver::open(&in_place)?;
+    let source = solid(&driver.gpu, 40)?;
+    let mut consumer = Consumer::new(1, 2);
+    let header = in_place.section.header();
+    for early in [false, true] {
+        anyhow::ensure!(driver.push(&header, &source.texture)?.is_some());
+        let first = claim_image(&gpu, &in_place, &mut consumer)?;
+        anyhow::ensure!(driver.push(&header, &source.texture)?.is_some());
+        let second = claim_image(&gpu, &in_place, &mut consumer)?;
+        // A ring texture's handle exists already: only the capture's queue finds it.
+        assert_eq!(beside.open(&first.texture)?, compute.open(&first.texture)?);
+        let ready = first.ready.clone().unwrap();
+        beside.wait_ready(&ready)?;
+        let gate = early.then(|| Gate::before(&beside)).transpose()?;
+        let read = beside.signal()?;
+        ready.read_by(&beside, read)?;
+        if !early {
+            beside.wait(read)?;
+        }
+        let before = Instant::now();
+        drop(first);
+        assert!(before.elapsed() < Duration::from_millis(500));
+        let release = free(&header).context("the slot returns")?;
+        if early {
+            // A reader that let go too soon still holds the driver back.
+            assert!(release > driver.released());
+            assert_eq!(driver.push(&header, &source.texture)?, None);
+            drop(gate);
+            until("the read beside", || driver.released() >= release)?;
+        } else {
+            assert_eq!(release, 0, "a finished read needs no signal");
+        }
+        drop(second);
+    }
+    // A ring that is copied has no such readers. One is refused, and its slot stays the host's.
+    let copied = ring(false)?;
+    let mut driver = FakeDriver::open(&copied)?;
+    let header = copied.section.header();
+    anyhow::ensure!(driver.push(&header, &source.texture)?.is_some());
+    let consumer = Consumer::new(1, 2);
+    let (slot, seq) = consumer.claim(&header).context("a frame")?;
+    let read = [(beside.fence.clone(), 1)];
+    assert!(copied.fences.free(slot, seq, false, false, &read).is_err());
+    assert!(copied.fences.failed.load(Ordering::Acquire));
+    assert!(matches!(
+        header.slot_state(slot),
+        ring::SlotState::Reading { .. }
+    ));
     Ok(())
 }

@@ -16,9 +16,13 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, SyncSender};
 use std::time::{Duration, Instant};
 
+use butterpollo_config::config::Config;
 use butterpollo_media_policy::frame_warp::{Mask, Measurer, Model, Thumbnail};
 use butterpollo_win_graphics::capture::GpuImage;
 use butterpollo_win_graphics::compute::frame_warp::{FrameWarpGpu, Hud, Pass, hud_grid};
+
+use anyhow::Result;
+use butterpollo_session::session::Warnings;
 
 use super::frame_warp_prior::Store;
 use crate::state::{Launch, Session, Shared};
@@ -27,6 +31,8 @@ use crate::state::{Launch, Session, Shared};
 const MASK_EVERY: Duration = Duration::from_millis(250);
 /// Readbacks waiting for the worker; past it they are dropped (a thumbnail costs its sample).
 const QUEUE: usize = 8;
+/// The warning's code while the picture analysis had to join the colour conversion again.
+const NOT_BESIDE: &str = "frame_warp_separate_analysis";
 
 /// The video thread's part: the stream's size, the GPU passes and their readbacks.
 #[derive(Default)]
@@ -43,6 +49,28 @@ pub(crate) struct VideoFrameWarp {
     /// Logged once when `FrameWarpGpu::can_read` rejects a capture surface so silent non-engagement
     /// is visible in host logs.
     unreadable_logged: bool,
+    beside: Beside,
+}
+
+/// Whether the passes run apart from colour conversion (`frame_warp_separate_analysis`). Once
+/// that failed they stay with it for the rest of this video thread.
+#[derive(Default)]
+struct Beside {
+    failed: bool,
+}
+
+impl Beside {
+    fn wanted(&self, config: &Config) -> bool {
+        config.frame_warp_separate_analysis() && !self.failed
+    }
+
+    fn give_up(&mut self, warnings: &Warnings, error: &anyhow::Error) {
+        self.failed = true;
+        warnings.set(
+            NOT_BESIDE,
+            format!("Frame Warp could not analyse the picture apart from colour conversion ({error:#}), so both share the graphics card's time again for the rest of this stream. The stream and Frame Warp go on. If this comes back, remove {NOT_BESIDE} from the configuration file or update the graphics driver."),
+        );
+    }
 }
 
 impl VideoFrameWarp {
@@ -53,6 +81,7 @@ impl VideoFrameWarp {
         &mut self,
         h: &Shared,
         s: &Arc<Session>,
+        config: &Config,
         image: &GpuImage,
         fresh: bool,
         picture: (u32, u32),
@@ -70,7 +99,7 @@ impl VideoFrameWarp {
         }
         if !s.frame_warp.measures() || self.stopped {
             // Turned off: the passes' buffers go; the worker stays to save at the end.
-            self.passes = None;
+            self.leave_passes();
             return;
         }
         if self.worker.is_none() {
@@ -108,11 +137,11 @@ impl VideoFrameWarp {
                     }
                 }
             }
-            Some(Err(error)) => {
+            Some(Err(error)) if !self.share_again(s, &error) => {
                 self.fail(s, image, &error);
                 return;
             }
-            None => {}
+            Some(Err(_)) | None => {}
         }
         if !fresh {
             return;
@@ -132,13 +161,13 @@ impl VideoFrameWarp {
             .as_ref()
             .is_some_and(|passes| !passes.accepts(image))
         {
-            self.passes = None;
+            self.leave_passes();
         }
         if self.passes.is_none() {
             if self.failed_on == Some(image.gpu.key()) {
                 return;
             }
-            match FrameWarpGpu::for_image(image) {
+            match self.make(s, config, image) {
                 Ok(passes) => {
                     self.passes = Some(passes);
                     self.failed_on = None;
@@ -187,8 +216,45 @@ impl VideoFrameWarp {
         match passes.submit(image, &pass, s.frame_warp.us(image.captured)) {
             Ok(Some(true)) => self.mask_due = Some(now + MASK_EVERY),
             Ok(_) => {}
-            Err(error) => self.fail(s, image, &error),
+            Err(error) => {
+                if !self.share_again(s, &error) {
+                    self.fail(s, image, &error);
+                }
+            }
         }
+    }
+
+    fn make(&mut self, s: &Session, config: &Config, image: &GpuImage) -> Result<FrameWarpGpu> {
+        if !self.beside.wanted(config) {
+            return FrameWarpGpu::for_image(image);
+        }
+        match FrameWarpGpu::for_image_beside(image) {
+            Ok(passes) => Ok(passes),
+            Err(error) => {
+                // A card that makes neither has another problem, which the caller reports.
+                let passes = FrameWarpGpu::for_image(image)?;
+                self.beside.give_up(&s.launch.warnings, &error);
+                Ok(passes)
+            }
+        }
+    }
+
+    /// Drops the passes while pictures keep coming.
+    fn leave_passes(&mut self) {
+        if let Some(passes) = self.passes.take() {
+            passes.leave();
+        }
+    }
+
+    /// After `error`: whether the passes ran apart from colour conversion, so they start again
+    /// beside it with the next capture. A lost card is not theirs to answer for.
+    fn share_again(&mut self, s: &Session, error: &anyhow::Error) -> bool {
+        let beside = self.passes.as_ref().is_some_and(FrameWarpGpu::runs_beside);
+        if beside {
+            self.leave_passes();
+            self.beside.give_up(&s.launch.warnings, error);
+        }
+        beside
     }
 
     /// Releases GPU passes on capture generation reset so no dead
@@ -369,6 +435,23 @@ fn game_key(h: &Shared, launch: &Launch) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_analysis_stays_with_colour_conversion_unless_asked_and_after_a_failure() {
+        let warnings = Warnings::default();
+        let mut beside = Beside::default();
+        let asked = Config::parse("frame_warp_separate_analysis = true\n").unwrap();
+        assert!(!beside.wanted(&Config::default()));
+        assert!(!beside.wanted(&Config::parse("frame_warp_separate_analysis = false\n").unwrap()));
+        assert!(beside.wanted(&asked));
+        assert!(warnings.snapshot().is_empty());
+        beside.give_up(&warnings, &anyhow::anyhow!("no second queue"));
+        assert!(!beside.wanted(&asked));
+        let shown = warnings.snapshot();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].code, NOT_BESIDE);
+        assert!(shown[0].message.contains("no second queue"));
+    }
 
     #[test]
     fn reset_clears_gpu_state_and_mask_timer_while_keeping_session_flags() {
