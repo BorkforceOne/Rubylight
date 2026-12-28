@@ -190,3 +190,19 @@ test('ids that name an object’s prototype are refused and never read as grants
   const draft = toDraft(client({ shared_folders: { toString: 'read' } }));
   assert.ok(savingEndsStream(true, draft, { ...draft, shared_folders: {} }));
 });
+
+test('folder refresh drops stale results, never labels an edited path or probes a new draft', async () => {
+  const check = folders.folderChecks();
+  let resolve;
+  const late = check([games], () => new Promise((done) => { resolve = done; }));
+  const current = await check([games, { id: '', name: 'unsaved', path: 'D:\Draft' }], async (paths) => {
+    assert.deepEqual(paths, { games: games.path });
+    return { folders: { games: 'missing' } };
+  });
+  assert.equal(current(games), 'missing');
+  assert.equal(current({ ...games, path: 'D:\Changed' }), undefined);
+  resolve({ folders: { games: 'ok' } });
+  assert.equal(await late, undefined);
+  const recovered = await check([games], async () => ({ folders: { games: 'ok' } }));
+  assert.equal(recovered(games), 'ok');
+});

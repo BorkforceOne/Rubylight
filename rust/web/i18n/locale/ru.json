@@ -1,4 +1,8 @@
 {
+"Can’t check shared folders. Try refreshing.": "Не удалось проверить общие папки. Попробуйте обновить список.",
+"Can’t check this folder. Try refreshing.": "Не удалось проверить папку. Попробуйте обновить список.",
+"Can’t read this folder. Check its permissions.": "Не удалось прочитать папку. Проверьте права доступа.",
+"Folder missing. Check the drive or path.": "Папка не найдена. Проверьте диск или путь.",
 "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Если у стика нет сенсора касания, виртуальный Steam Controller регистрирует касание при таком отклонении стика. Установите 0, чтобы отключить эту функцию.",
 "Stick touch from movement": "Касание при отклонении стика",
 "The installation is incomplete or inaccessible.": "Установка не завершена или файлы установки недоступны.",
@@ -5543,6 +5547,7 @@
 "This page has unsaved changes.": "На этой странице есть несохранённые изменения.",
 "This page must be opened over https:// to sign in.": "Чтобы войти, откройте эту страницу через https://.",
 "This page will keep trying to reach the PC.": "Страница продолжит попытки подключиться к ПК.",
+"This path is no longer a folder.": "Этот путь больше не указывает на папку.",
 "This profile changed on another device. Refresh from the PC before saving.": "Этот профиль изменили на другом устройстве. Прежде чем сохранять, обновите его с ПК.",
 "This profile queues frames at 4K. Ultra low latency is the fastest.": "С этим профилем в 4K кадры встают в очередь. Быстрее всего «Сверхнизкая задержка».",
 "This proposal is no longer open.": "Это предложение уже неактуально.",

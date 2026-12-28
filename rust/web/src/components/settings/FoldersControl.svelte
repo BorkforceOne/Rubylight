@@ -1,12 +1,12 @@
 <script lang="ts">
   import { linuxHost } from '../../lib/platform';
-  import { tick } from 'svelte';
+  import { onMount, tick } from 'svelte';
   import Button from '../Button.svelte';
   import RemoveButton from '../RemoveButton.svelte';
   import PathPicker from '../PathPicker.svelte';
   import { keepRowFocus } from '../../lib/design/focus';
-  import type { ConfigValue } from '../../lib/api';
-  import { folderErrors, hasFolderErrors, newFolder, readFolders, type SharedFolder } from '../../lib/shared-folders';
+  import { api, type ConfigValue } from '../../lib/api';
+  import { folderChecks, type FolderStatus, folderErrors, hasFolderErrors, newFolder, readFolders, type SharedFolder } from '../../lib/shared-folders';
 
   let {
     id,
@@ -23,6 +23,28 @@
   const folderList = $derived(readFolders(value));
   const folders = $derived(folderList.folders);
   const folderProblems = $derived(folderErrors(folders));
+
+  const check = folderChecks();
+  const saved = $derived(folders.some((folder) => folder.id));
+  let status = $state<((folder: SharedFolder) => FolderStatus | undefined)>();
+  let checking = $state(false);
+  let failed = $state(false);
+
+  async function refresh() {
+    if (!saved || checking) return;
+    checking = true;
+    failed = false;
+    status = undefined;
+    try {
+      status = await check(folders, api.config.folderStatus);
+    } catch {
+      failed = true;
+    } finally {
+      checking = false;
+    }
+  }
+
+  onMount(() => void refresh());
 
   let rowsElement = $state<HTMLElement>();
 
@@ -83,7 +105,18 @@
             oninput={(event) => setFolder(index, { path: event.currentTarget.value })}
           />
         </PathPicker>
-        {#if problem.path}<p class="error cell-error" id="{id}-{index}-path-error">{problem.path}</p>{/if}
+        {#if problem.path}
+          <p class="error cell-error" id="{id}-{index}-path-error">{problem.path}</p>
+        {:else}
+          {@const state = status?.(folder)}
+          <div role="status" class="note">
+            {#if state === 'missing'}Folder missing. Check the drive or path.
+            {:else if state === 'file'}This path is no longer a folder.
+            {:else if state === 'unreadable'}Can’t read this folder. Check its permissions.
+            {:else if state === 'unavailable'}Can’t check this folder. Try refreshing.
+            {/if}
+          </div>
+        {/if}
       </div>
       <div class="command-foot">
         {#if problem.id}
@@ -97,7 +130,9 @@
   {:else}
     <p class="none">No folders are shared.</p>
   {/each}
+  {#if failed}<p class="error" role="status">Can’t check shared folders. Try refreshing.</p>{/if}
   <div>
+    {#if saved}<Button size="sm" icon="refresh" busy={checking} onclick={refresh}>Refresh</Button>{/if}
     <Button size="sm" icon="plus" onclick={() => addRow([...folders, newFolder()])}>Add folder</Button>
   </div>
 </div>

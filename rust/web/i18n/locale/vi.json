@@ -1,4 +1,8 @@
 {
+"Can’t check shared folders. Try refreshing.": "Không thể kiểm tra các thư mục chia sẻ. Hãy thử làm mới.",
+"Can’t check this folder. Try refreshing.": "Không thể kiểm tra thư mục này. Hãy thử làm mới.",
+"Can’t read this folder. Check its permissions.": "Không thể đọc thư mục này. Hãy kiểm tra quyền truy cập.",
+"Folder missing. Check the drive or path.": "Không tìm thấy thư mục. Kiểm tra ổ đĩa hoặc đường dẫn.",
 "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Với cần không có cảm biến chạm, Steam Controller ảo sẽ ghi nhận thao tác chạm khi bạn đẩy cần đến mức này. Đặt thành 0 để tắt.",
 "Stick touch from movement": "Nhận biết chạm khi di chuyển cần",
 "The installation is incomplete or inaccessible.": "Quá trình cài đặt chưa hoàn tất hoặc không thể truy cập thư mục cài đặt.",
@@ -5543,6 +5547,7 @@
 "This page has unsaved changes.": "Trang này có thay đổi chưa lưu.",
 "This page must be opened over https:// to sign in.": "Phải mở trang này qua https:// để đăng nhập.",
 "This page will keep trying to reach the PC.": "Trang này sẽ tiếp tục thử kết nối với PC.",
+"This path is no longer a folder.": "Đường dẫn này không còn trỏ đến thư mục.",
 "This profile changed on another device. Refresh from the PC before saving.": "Hồ sơ này đã thay đổi trên thiết bị khác. Hãy làm mới từ PC trước khi lưu.",
 "This profile queues frames at 4K. Ultra low latency is the fastest.": "Hồ sơ này để khung hình xếp hàng ở 4K. “Độ trễ cực thấp” là nhanh nhất.",
 "This proposal is no longer open.": "Đề xuất này không còn hiệu lực.",

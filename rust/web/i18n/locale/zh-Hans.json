@@ -1,4 +1,8 @@
 {
+"Can’t check shared folders. Try refreshing.": "无法检查共享文件夹。请尝试刷新。",
+"Can’t check this folder. Try refreshing.": "无法检查此文件夹。请尝试刷新。",
+"Can’t read this folder. Check its permissions.": "无法读取此文件夹。请检查权限。",
+"Folder missing. Check the drive or path.": "找不到文件夹。请检查驱动器或路径。",
 "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "对于没有触摸传感器的摇杆，推到此幅度时，虚拟 Steam 控制器会判定你触摸了摇杆。设为 0 可关闭此功能。",
 "Stick touch from movement": "根据摇杆移动判定触摸",
 "The installation is incomplete or inaccessible.": "安装不完整或无法访问安装位置。",
@@ -5543,6 +5547,7 @@
 "This page has unsaved changes.": "此页面有未保存的更改。",
 "This page must be opened over https:// to sign in.": "必须通过 https:// 打开此页面才能登录。",
 "This page will keep trying to reach the PC.": "此页面会继续尝试连接电脑。",
+"This path is no longer a folder.": "此路径指向的已不是文件夹。",
 "This profile changed on another device. Refresh from the PC before saving.": "此配置已在另一台设备上更改。请先从电脑刷新再保存。",
 "This profile queues frames at 4K. Ultra low latency is the fastest.": "此配置在 4K 下会使帧排队。“超低延迟”最快。",
 "This proposal is no longer open.": "此建议已失效。",

@@ -13,6 +13,7 @@ pub use clients::pairing_qr;
 mod config;
 mod displays;
 pub(crate) mod dvr;
+mod folder_status;
 mod gamepad_driver;
 mod graphics_check;
 mod guests;
@@ -547,6 +548,9 @@ pub(crate) async fn api(
     }
     if method == Method::GET && path == "/api/radeon" {
         return radeon::read(&h).await;
+    }
+    if method == Method::POST && path == "/api/config/folder-status" {
+        return Json(folder_status::check(&h, &data).await).into_response();
     }
     if method == Method::GET && path == "/api/browse" {
         return apps::browse(&uri).await;

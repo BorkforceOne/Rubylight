@@ -60,6 +60,7 @@ Thanks to [@himynameismate](https://github.com/RamazanKara/Rubylight/issues/332)
 
 - Windows setup rechecks a running host after a missed reply and remembers if it already reported an active game or stream.
 - On Linux, the console hides game list limits for sources it can’t sync.
+- Shared folder settings show which folders are missing or unreadable and which paths are now files. Choose **Refresh** to check again.
 - If the console loses your PC during a restart or a settings restore, **Check again** looks for it without repeating the restart or restore.
 - If Windows refuses a Work sign-in with status 2055, the host log includes the extra reason when available.
 - In Work, a failed clipboard or file transfer stays visible and tells you what to do next. If the browser blocks the clipboard, you can still edit your draft, select received text or save a picture.

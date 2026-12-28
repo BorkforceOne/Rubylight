@@ -1,4 +1,8 @@
 {
+"Can’t check shared folders. Try refreshing.": "共有フォルダーを確認できません。更新してください。",
+"Can’t check this folder. Try refreshing.": "フォルダーを確認できません。更新してください。",
+"Can’t read this folder. Check its permissions.": "フォルダーを読み取れません。アクセス許可を確認してください。",
+"Folder missing. Check the drive or path.": "フォルダーが見つかりません。ドライブまたはパスを確認してください。",
 "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "タッチセンサーのないスティックをここまで倒すと、仮想 Steam コントローラがタッチとして認識します。0 に設定すると無効になります。",
 "Stick touch from movement": "スティックの動きでタッチを検出",
 "The installation is incomplete or inaccessible.": "インストールが完了していないか、インストール先にアクセスできません。",
@@ -5543,6 +5547,7 @@
 "This page has unsaved changes.": "このページには保存していない変更があります。",
 "This page must be opened over https:// to sign in.": "サインインするには、このページを https:// で開く必要があります。",
 "This page will keep trying to reach the PC.": "このページでは引き続き PC への接続を試みます。",
+"This path is no longer a folder.": "このパスはフォルダーではなくなりました。",
 "This profile changed on another device. Refresh from the PC before saving.": "このプロファイルは別のデバイスで変更されました。保存する前に、PC から最新の内容を読み込んでください。",
 "This profile queues frames at 4K. Ultra low latency is the fastest.": "このプロファイルでは、4K のフレームが待たされます。「超低遅延」が最速です。",
 "This proposal is no longer open.": "この提案はもう受け付けていません。",

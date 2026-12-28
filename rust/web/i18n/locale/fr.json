@@ -1,4 +1,8 @@
 {
+"Can’t check shared folders. Try refreshing.": "Vérification des dossiers partagés impossible. Essayez d’actualiser.",
+"Can’t check this folder. Try refreshing.": "Vérification du dossier impossible. Essayez d’actualiser.",
+"Can’t read this folder. Check its permissions.": "Lecture du dossier impossible. Vérifiez les autorisations.",
+"Folder missing. Check the drive or path.": "Dossier introuvable. Vérifiez le lecteur ou le chemin.",
 "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Pour les sticks sans capteur tactile, le Steam Controller virtuel détecte un contact dès que le stick atteint cette inclinaison. Réglez sur 0 pour désactiver cette fonction.",
 "Stick touch from movement": "Contact par mouvement du stick",
 "The installation is incomplete or inaccessible.": "L’installation est incomplète ou inaccessible.",
@@ -5543,6 +5547,7 @@
 "This page has unsaved changes.": "Cette page a des modifications non enregistrées.",
 "This page must be opened over https:// to sign in.": "Cette page doit être ouverte par https:// pour se connecter.",
 "This page will keep trying to reach the PC.": "Cette page continuera d’essayer de se connecter au PC.",
+"This path is no longer a folder.": "Ce chemin ne désigne plus un dossier.",
 "This profile changed on another device. Refresh from the PC before saving.": "Ce profil a changé sur un autre appareil. Actualisez depuis le PC avant d’enregistrer.",
 "This profile queues frames at 4K. Ultra low latency is the fastest.": "Ce profil met des images en file d’attente en 4K. « Latence ultra-faible » est le plus rapide.",
 "This proposal is no longer open.": "Cette suggestion n’est plus en attente.",

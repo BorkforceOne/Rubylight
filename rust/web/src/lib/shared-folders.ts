@@ -218,3 +218,21 @@ export function grantRows(folders: readonly SharedFolder[], grants: FolderGrants
   }
   return rows;
 }
+
+export type FolderStatus = 'ok' | 'missing' | 'file' | 'unreadable' | 'unavailable';
+
+/** Each result belongs to one refresh and one saved path. A late reply must
+ * never label a replacement folder or a draft which has not been saved. */
+export function folderChecks() {
+  let latest = 0;
+  return async (
+    rows: SharedFolder[],
+    check: (paths: Record<string, string>) => Promise<{ folders: Record<string, FolderStatus> }>,
+  ) => {
+    const request = ++latest;
+    const paths = Object.fromEntries(rows.filter((row) => row.id).map((row) => [row.id, row.path]));
+    const { folders } = await check(paths);
+    if (request !== latest) return;
+    return (folder: SharedFolder) => paths[folder.id] === folder.path ? folders[folder.id] : undefined;
+  };
+}

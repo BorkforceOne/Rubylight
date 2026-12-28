@@ -640,11 +640,10 @@ async fn api_tokens_reach_neither_the_password_nor_the_file_picker() {
     let f = butterpollo_stream::state::test_support::Fixture::new();
     signed_up(&f);
     let catalog = token_catalog();
-    assert!(
-        !catalog
-            .iter()
-            .any(|s| s.path == "/api/password" || s.path == "/api/browse")
-    );
+    assert!(!catalog.iter().any(|s| matches!(
+        s.path.as_str(),
+        "/api/password" | "/api/browse" | "/api/config/folder-status"
+    )));
     // A token saved while both were offered loses them and keeps the rest.
     let scope = |path: &str, method: &str| crypto_auth::Scope {
         path: path.into(),
@@ -666,6 +665,15 @@ async fn api_tokens_reach_neither_the_password_nor_the_file_picker() {
     let bearer = format!("Bearer {secret}");
     let headers = [("Authorization", bearer.as_str())];
     let response = console_request(&f, "GET", "/api/browse?path=C%3A%5C", &headers, None).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let response = console_request(
+        &f,
+        "POST",
+        "/api/config/folder-status",
+        &headers,
+        Some(json!({})),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
     let password = json!({"newUsername": "user", "newPassword": "taken-over", "confirmNewPassword": "taken-over"});
     let response = console_request(&f, "POST", "/api/password", &headers, Some(password)).await;

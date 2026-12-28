@@ -1,4 +1,8 @@
 {
+"Can’t check shared folders. Try refreshing.": "공유 폴더를 확인할 수 없습니다. 새로 고침해 보세요.",
+"Can’t check this folder. Try refreshing.": "폴더를 확인할 수 없습니다. 새로 고침해 보세요.",
+"Can’t read this folder. Check its permissions.": "폴더를 읽을 수 없습니다. 권한을 확인하세요.",
+"Folder missing. Check the drive or path.": "폴더를 찾을 수 없습니다. 드라이브나 경로를 확인하세요.",
 "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "터치 센서가 없는 스틱을 이만큼 기울이면 가상 Steam Controller가 터치로 인식합니다. 0으로 설정하면 꺼집니다.",
 "Stick touch from movement": "스틱 움직임으로 터치 감지",
 "The installation is incomplete or inaccessible.": "설치가 완료되지 않았거나 설치 위치에 접근할 수 없습니다.",
@@ -5543,6 +5547,7 @@
 "This page has unsaved changes.": "이 페이지에 저장되지 않은 변경 사항이 있습니다.",
 "This page must be opened over https:// to sign in.": "로그인하려면 이 페이지를 https://로 열어야 합니다.",
 "This page will keep trying to reach the PC.": "이 페이지에서 PC에 계속 연결을 시도합니다.",
+"This path is no longer a folder.": "이 경로는 더 이상 폴더가 아닙니다.",
 "This profile changed on another device. Refresh from the PC before saving.": "이 프로필이 다른 기기에서 변경되었습니다. 저장하기 전에 PC에서 새로 고치세요.",
 "This profile queues frames at 4K. Ultra low latency is the fastest.": "이 프로필은 4K에서 프레임이 대기열에 쌓입니다. ‘초저지연’이 가장 빠릅니다.",
 "This proposal is no longer open.": "이 제안은 더 이상 열려 있지 않습니다.",

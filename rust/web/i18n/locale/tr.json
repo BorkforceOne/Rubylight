@@ -1,4 +1,8 @@
 {
+"Can’t check shared folders. Try refreshing.": "Paylaşılan klasörler kontrol edilemiyor. Yenilemeyi deneyin.",
+"Can’t check this folder. Try refreshing.": "Bu klasör kontrol edilemiyor. Yenilemeyi deneyin.",
+"Can’t read this folder. Check its permissions.": "Bu klasör okunamıyor. İzinleri kontrol edin.",
+"Folder missing. Check the drive or path.": "Klasör bulunamadı. Sürücüyü veya yolu kontrol edin.",
 "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Dokunma sensörü olmayan çubukları bu kadar ittiğinizde sanal Steam Kontrolcüsü bunu dokunma olarak algılar. Kapatmak için 0 olarak ayarlayın.",
 "Stick touch from movement": "Çubuk hareketiyle dokunma",
 "The installation is incomplete or inaccessible.": "Kurulum eksik veya kurulum dosyalarına erişilemiyor.",
@@ -5543,6 +5547,7 @@
 "This page has unsaved changes.": "Bu sayfada kaydedilmemiş değişiklikler var.",
 "This page must be opened over https:// to sign in.": "Oturum açmak için bu sayfa https:// üzerinden açılmalıdır.",
 "This page will keep trying to reach the PC.": "Bu sayfa bilgisayara bağlanmayı denemeye devam edecek.",
+"This path is no longer a folder.": "Bu yol artık bir klasöre işaret etmiyor.",
 "This profile changed on another device. Refresh from the PC before saving.": "Bu profil başka bir cihazda değişti. Kaydetmeden önce bilgisayardan yenileyin.",
 "This profile queues frames at 4K. Ultra low latency is the fastest.": "Bu profil 4K’da kareleri kuyruğa alır. En hızlısı “Ultra düşük gecikme”dir.",
 "This proposal is no longer open.": "Bu öneri artık açık değil.",

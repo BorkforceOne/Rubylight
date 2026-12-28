@@ -1,4 +1,8 @@
 {
+"Can’t check shared folders. Try refreshing.": "無法檢查共用資料夾。請嘗試重新整理。",
+"Can’t check this folder. Try refreshing.": "無法檢查此資料夾。請嘗試重新整理。",
+"Can’t read this folder. Check its permissions.": "無法讀取此資料夾。請檢查權限。",
+"Folder missing. Check the drive or path.": "找不到資料夾。請檢查磁碟機或路徑。",
 "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "若搖桿沒有觸控感應器，推到此幅度時，虛擬 Steam 控制器會判定你觸碰了搖桿。設為 0 即可關閉此功能。",
 "Stick touch from movement": "依搖桿移動判定觸碰",
 "The installation is incomplete or inaccessible.": "安裝不完整或無法存取安裝位置。",
@@ -5543,6 +5547,7 @@
 "This page has unsaved changes.": "此頁面有未儲存的變更。",
 "This page must be opened over https:// to sign in.": "必須透過 https:// 開啟此頁面才能登入。",
 "This page will keep trying to reach the PC.": "此頁面會繼續嘗試連線到電腦。",
+"This path is no longer a folder.": "此路徑指向的已不是資料夾。",
 "This profile changed on another device. Refresh from the PC before saving.": "此設定檔已在另一部裝置上變更。儲存前請從電腦重新整理。",
 "This profile queues frames at 4K. Ultra low latency is the fastest.": "此設定檔在 4K 時會讓影格排隊。「超低延遲」最快。",
 "This proposal is no longer open.": "此建議已失效。",
