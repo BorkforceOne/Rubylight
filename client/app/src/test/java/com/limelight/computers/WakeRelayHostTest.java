@@ -3,6 +3,7 @@ package com.limelight.computers;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 import static org.robolectric.Shadows.shadowOf;
@@ -53,6 +54,7 @@ public class WakeRelayHostTest {
         volatile boolean onMainThread;
         volatile int opened;
         volatile int stopped;
+        volatile boolean paired = true;
 
         private void offMain() {
             if (Looper.myLooper() == Looper.getMainLooper()) onMainThread = true;
@@ -67,11 +69,12 @@ public class WakeRelayHostTest {
         }
 
         @Override
-        public void sync(long handle, boolean enabled, boolean streamingNow) {
+        public boolean sync(long handle, boolean enabled, boolean streamingNow) {
             offMain();
             assertTrue(enabled);
             events.add("sync");
             streaming.add(streamingNow);
+            return paired;
         }
 
         @Override
@@ -328,12 +331,70 @@ public class WakeRelayHostTest {
         service.onStartCommand(action(WakeRelayService.ACTION_STREAM_STARTED)
                 .putExtra(WakeRelayService.EXTRA_TOKEN, streamOf("73")), 0, 4);
         waitUntil("paused again", () -> fake.streamingNow().equals(List.of(true, true, false, true)));
-        ShadowLooper.idleMainLooper(WakeRelayService.STREAM_CHECK_MS, TimeUnit.MILLISECONDS);
+        ShadowLooper.idleMainLooper(WakeRelayService.CHECK_MS, TimeUnit.MILLISECONDS);
         waitUntil("still paused", () -> fake.streamingNow().equals(List.of(true, true, false, true, true)));
         startProcess("73", "9000"); // killed, and another of the app's processes got its number
-        ShadowLooper.idleMainLooper(WakeRelayService.STREAM_CHECK_MS, TimeUnit.MILLISECONDS);
+        ShadowLooper.idleMainLooper(WakeRelayService.CHECK_MS, TimeUnit.MILLISECONDS);
         waitUntil("resumed again", () -> fake.streamingNow().equals(List.of(true, true, false, true, true, false)));
         service.onDestroy();
+    }
+
+    @Test
+    @Config(qualifiers = "television")
+    public void aRelayTurnedOnBeforeTheFirstPairingServesOnceThereIsOne() {
+        PreferenceManager.getDefaultSharedPreferences(app).edit()
+                .putBoolean(SettingsCatalogGen.WAKE_RELAY_PREF_STRING, true).commit();
+        FakeEngine fake = new FakeEngine();
+        fake.paired = false;
+        WakeRelayService.engine = fake;
+        WakeRelayService service = Robolectric.buildService(WakeRelayService.class).create().get();
+        service.onStartCommand(action(WakeRelayService.ACTION_START), 0, 1);
+        waitUntil("asked once", () -> fake.streamingNow().size() == 1);
+        ShadowLooper.idleMainLooper();
+        assertNull("claims nothing yet", notificationText(service));
+
+        fake.paired = true;
+        // The check is posted from the worker's answer, which may reach the looper only now.
+        waitUntil("asked again", () -> {
+            ShadowLooper.idleMainLooper(WakeRelayService.CHECK_MS, TimeUnit.MILLISECONDS);
+            return fake.streamingNow().size() >= 2;
+        });
+        waitUntil("running", () -> {
+            ShadowLooper.idleMainLooper();
+            return app.getString(R.string.wake_relay_host_running).equals(notificationText(service));
+        });
+        int asked = fake.streamingNow().size();
+        ShadowLooper.idleMainLooper(3 * WakeRelayService.CHECK_MS, TimeUnit.MILLISECONDS);
+        assertEquals("a serving relay needs no further look", asked, fake.streamingNow().size());
+        service.onDestroy();
+    }
+
+    @Test
+    @Config(qualifiers = "television")
+    public void aServiceStartedAgainDuringAStreamStaysPaused() {
+        PreferenceManager.getDefaultSharedPreferences(app).edit()
+                .putBoolean(SettingsCatalogGen.WAKE_RELAY_PREF_STRING, true).commit();
+        FakeEngine fake = new FakeEngine();
+        WakeRelayService.engine = fake;
+        WakeRelayService killed = Robolectric.buildService(WakeRelayService.class).create().get();
+        killed.onStartCommand(action(WakeRelayService.ACTION_STREAM_STARTED)
+                .putExtra(WakeRelayService.EXTRA_TOKEN, streamOf("71")), 0, 1);
+        waitUntil("paused", () -> fake.streamingNow().equals(List.of(true)));
+
+        WakeRelayService again = Robolectric.buildService(WakeRelayService.class).create().get();
+        again.onStartCommand(null, 0, 1);
+        waitUntil("still paused", () -> fake.streamingNow().equals(List.of(true, true)));
+        endProcess("71");
+        ShadowLooper.idleMainLooper(WakeRelayService.CHECK_MS, TimeUnit.MILLISECONDS);
+        waitUntil("resumed", () -> fake.streamingNow().contains(false));
+        killed.onDestroy();
+        again.onDestroy();
+    }
+
+    private static String notificationText(WakeRelayService service) {
+        CharSequence text = shadowOf(service).getLastForegroundNotification()
+                .extras.getCharSequence(Notification.EXTRA_TEXT);
+        return text == null ? null : text.toString();
     }
 
     @Test

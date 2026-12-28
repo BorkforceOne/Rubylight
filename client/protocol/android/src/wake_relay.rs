@@ -380,6 +380,7 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeWakeRel
     RELAY_HOSTS.insert(RelayHost { dir, controller })
 }
 
+/// Whether the relay can serve: not before the first pairing, which makes the identity it needs.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeWakeRelayHostSync(
     _: JNIEnv,
@@ -387,13 +388,14 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeWakeRel
     handle: jlong,
     enabled: jboolean,
     streaming: jboolean,
-) {
+) -> jboolean {
     let dir = RELAY_HOSTS.with(handle, |host| host.dir.clone());
     let identity = dir.as_deref().and_then(identity_at);
-    RELAY_HOSTS.with(handle, |host| {
-        host.controller
-            .sync(enabled != 0 && identity.is_some(), streaming != 0, identity);
+    let serves = enabled != 0 && identity.is_some();
+    let synced = RELAY_HOSTS.with(handle, |host| {
+        host.controller.sync(serves, streaming != 0, identity);
     });
+    jboolean::from(serves && synced.is_some())
 }
 
 #[unsafe(no_mangle)]

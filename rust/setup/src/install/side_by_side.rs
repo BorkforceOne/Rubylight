@@ -598,7 +598,8 @@ pub(crate) fn ensure_idle(address: SocketAddr, end_streams: bool) -> Result<()> 
         }
     }
 }
-/// The first answer of up to five tries, the later ones only while the host runs.
+/// The first full answer of up to five tries, the later ones only while the host runs. An empty
+/// answer, or one cut off before the host's version, says nothing about its streams.
 pub(super) fn answer_of(
     mut ask: impl FnMut() -> std::io::Result<String>,
     host_running: impl Fn() -> bool,
@@ -606,7 +607,7 @@ pub(super) fn answer_of(
 ) -> std::io::Result<String> {
     let mut answer = ask();
     for _ in 0..4 {
-        if answer.is_ok() || !host_running() {
+        if answer.as_ref().is_ok_and(|text| is_rust_host(text)) || !host_running() {
             break;
         }
         pause();

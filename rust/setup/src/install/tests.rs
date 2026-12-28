@@ -630,15 +630,17 @@ fn an_open_game_or_what_8_0_reports_after_a_failed_work_check_is_named() -> Resu
 #[test]
 fn a_running_host_that_misses_an_answer_is_asked_again() {
     use std::cell::Cell;
-    let tries = |answers_at: u32, running: bool| {
+    let tries_after = |missed: Option<&str>, answers_at: u32, running: bool| {
         let asked = Cell::new(0);
         let answer = answer_of(
             || {
                 asked.set(asked.get() + 1);
                 if asked.get() == answers_at {
-                    Ok("busy".to_owned())
+                    Ok("<RustHostVersion>8.1.6</RustHostVersion>".to_owned())
                 } else {
-                    Err(std::io::ErrorKind::TimedOut.into())
+                    missed
+                        .map(str::to_owned)
+                        .ok_or_else(|| std::io::ErrorKind::TimedOut.into())
                 }
             },
             || running,
@@ -646,10 +648,16 @@ fn a_running_host_that_misses_an_answer_is_asked_again() {
         );
         (asked.get(), answer.is_ok())
     };
+    let tries = |answers_at, running| tries_after(None, answers_at, running);
     assert_eq!(tries(1, true), (1, true));
     assert_eq!(tries(3, true), (3, true));
     // A host that stays silent holds setup up for a moment, not for good.
     assert_eq!(tries(0, true), (5, false));
+    // An empty answer and one cut off after its headers tell nothing about a stream.
+    for missed in ["", "HTTP/1.1 200 OK\r\nContent-Type: text/xml\r\n\r\n"] {
+        assert_eq!(tries_after(Some(missed), 3, true), (3, true));
+        assert_eq!(tries_after(Some(missed), 0, true), (5, true));
+    }
     // Nobody is there to ask again.
     assert_eq!(tries(3, false), (1, false));
 }
