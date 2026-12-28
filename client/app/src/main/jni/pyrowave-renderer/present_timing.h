@@ -252,7 +252,10 @@ public:
     // With a stream a little slower the queue runs empty by itself and is the faster one, at 90 pictures on
     // 120 refreshes by 7 ms and about as even. From two refreshes a picture on the layer is ahead again.
     bool layerBetter() const {
-        if (streamIntervalNs_ <= periodNs_ + periodNs_ / 200) return periodNs_ < kShortQueueNs && networkEven_;
+        if (streamIntervalNs_ <= periodNs_ + periodNs_ / 200) {
+            return periodNs_ < kShortQueueNs && networkEven_ &&
+                    heldLeadNs() + networkHoldNs_ < periodNs_ * 3;
+        }
         return screenMuchFaster();
     }
     int64_t periodNs() const { return periodNs_; }

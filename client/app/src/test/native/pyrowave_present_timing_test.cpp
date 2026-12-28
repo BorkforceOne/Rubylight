@@ -1126,7 +1126,35 @@ static void testHeldRefreshesNeverGoBack() {
     assert(last - ready <= timing.leadNs() + 20 * ms);
 }
 
+// At 1:1 on a fast screen, Direct-to-screen must yield to the 3-refresh window queue once the
+// learned compositor lead plus network hold reaches three refreshes (otherwise the layer is slower).
+static void testLayerYieldsWhenLeadAndNetworkHoldExceedWindowQueue() {
+    Timing timing;
+    constexpr int64_t period = 8'333'333; // 120 Hz
+    timing.configure(Timing::Mode::Balanced, period);
+    timing.setStreamInterval(period);
+    timing.holdRefreshes(true);
+    timing.observeVsync(epoch + 5 * ms);
+    int frame = 0;
+    // Calm-enough network that keeps networkEven_ true while raising networkHoldNs_ to 3/4 refresh (~6.25 ms).
+    const auto jitter = [](int i) { return i % 25 == 0 ? 14.0 : 1.0; };
+    receive(timing, frame, 1200, 8333, jitter);
+    assert(timing.networkHoldNs() > period / 2);
+    assert(timing.layerBetter());
+
+    // Simulate compositor missing targets so heldMoreNs_ ratchets to +period (heldLeadNs_ ≈ 2.5 refreshes).
+    for (int win = 0; win < 4; ++win) {
+        for (int i = 0; i < 64; ++i) {
+            const int64_t target = epoch + (int64_t(win) * 64 + i) * period;
+            timing.observeShown(target, i % 4 == 0 ? target + period : target);
+        }
+    }
+    assert(timing.leadNs() + timing.networkHoldNs() >= period * 3);
+    assert(!timing.layerBetter());
+}
+
 int main() {
+    testLayerYieldsWhenLeadAndNetworkHoldExceedWindowQueue();
     testHeldPicturesWaitForARestlessNetwork();
     testHeldPicturesStayEvenOnARestlessNetwork();
     testAFastScreenHoldsForTheNetworkToo();
