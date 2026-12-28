@@ -29,6 +29,22 @@ pub(super) struct ScaleSetup {
 }
 
 impl ScaleSetup {
+    /// A custom desktop scale cannot be leased or learned as a per-display step.
+    pub(super) fn finish(
+        &self,
+        result: Result<(i64, Option<u32>)>,
+    ) -> Result<(i64, Option<u32>, Option<String>)> {
+        match result {
+            #[cfg(windows)]
+            Err(error) if error.is::<butterpollo_win_display::display::CustomScale>() => {
+                tracing::warn!(error = %format!("{error:#}"), "keeping the Windows custom scale");
+                Ok((0, None, Some(error.to_string())))
+            }
+            Err(error) => Err(error),
+            Ok((scale, baseline)) => Ok((scale, baseline, self.warning(scale))),
+        }
+    }
+
     /// The device's warning for this stream once the scale in force is known: Windows refused
     /// the scale it asked for (none is in force), else it was lowered.
     pub(super) fn warning(&self, in_force: i64) -> Option<String> {
@@ -216,6 +232,10 @@ pub(super) fn apply_virtual_scale(
         (percent, _) if requested && percent != 0 => {
             match scale_display(output, percent, (width, height), set) {
                 Ok(()) => Ok(percent),
+                #[cfg(windows)]
+                Err(error) if error.is::<butterpollo_win_display::display::CustomScale>() => {
+                    Err(error)
+                }
                 Err(error) => {
                     tracing::warn!(
                         scale = percent,
@@ -228,6 +248,8 @@ pub(super) fn apply_virtual_scale(
         }
         (0, Some(percent)) => match set(output, i64::from(percent), width, height) {
             Ok(()) => Ok(i64::from(percent)),
+            #[cfg(windows)]
+            Err(error) if error.is::<butterpollo_win_display::display::CustomScale>() => Err(error),
             Err(error) => {
                 tracing::warn!(
                     scale = percent,

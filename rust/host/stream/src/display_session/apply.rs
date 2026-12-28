@@ -559,7 +559,7 @@ impl Prepared {
             || display::largest_scale(&output),
         )?;
         let remembered = kept_scale(remember, &launch.client.extra);
-        let (scale, scale_baseline) = set_up_scale(
+        let (scale, scale_baseline, warning) = setup.finish(set_up_scale(
             &output,
             setup.scale,
             setup.requested,
@@ -568,8 +568,8 @@ impl Prepared {
             setup.learns,
             display::virtual_scale,
             display::output_scale,
-        )?;
-        match setup.warning(scale) {
+        ))?;
+        match warning {
             Some(warning) => launch.warnings.set("display_scale", warning),
             None => launch.warnings.clear("display_scale"),
         }

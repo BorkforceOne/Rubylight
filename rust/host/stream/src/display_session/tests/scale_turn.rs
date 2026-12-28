@@ -638,3 +638,33 @@ fn a_window_stream_is_not_kept_for_a_reconnect_and_a_display_stream_is() {
     let display = Ready::prepare((prepared, limiter)).unwrap();
     assert!(display.display.kept_for_reconnect());
 }
+
+#[cfg(windows)]
+#[test]
+fn custom_scaling_keeps_the_desktop_and_warns_without_learning_or_retrying() {
+    for (scale, requested, remembered) in
+        [(150, true, None), (125, false, None), (0, false, Some(175))]
+    {
+        let setup = ScaleSetup {
+            scale,
+            requested,
+            lowered: None,
+            learns: scale == 0,
+        };
+        let result = set_up_scale(
+            "out",
+            scale,
+            requested,
+            remembered,
+            (2400, 1080),
+            setup.learns,
+            |_, _, _, _| Err(butterpollo_win_display::display::CustomScale(110).into()),
+            |_| panic!("no per-display baseline"),
+        );
+        let (in_force, baseline, warning) = setup.finish(result).unwrap();
+        assert_eq!((in_force, baseline), (0, None));
+        let warning = warning.unwrap();
+        assert!(warning.contains("110%") && warning.contains("turn off custom scaling"));
+        assert!(setup.finish(Err(anyhow::anyhow!("write failed"))).is_err());
+    }
+}

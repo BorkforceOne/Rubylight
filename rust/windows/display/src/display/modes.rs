@@ -117,14 +117,48 @@ fn virtual_scale_target(configured: i64, width: u32, height: u32) -> Result<Opti
     }
 }
 
+/// Windows shows a nonstandard scale and has no restorable per-display step.
+/// Only emitted before a virtual scale write, never for a failed write.
+#[derive(Debug)]
+pub struct CustomScale(pub u32);
+
+impl std::fmt::Display for CustomScale {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Windows is using {}% scaling. The virtual display keeps that scale. To scale displays separately, turn off custom scaling in Windows Display settings and sign out.",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for CustomScale {}
+
+fn virtual_scale_steps(
+    value: &DpiGet,
+    percent: u32,
+    effective: impl FnOnce() -> Option<u32>,
+) -> Result<(u32, i32)> {
+    let desired = dpi_relative_for(value, percent)?;
+    let current = dpi_percent(value).map_err(|error| {
+        if let Some(scale) = effective().filter(|s| (100..=500).contains(s) && !SCALES.contains(s))
+        {
+            return error.context(CustomScale(scale));
+        }
+        error
+    })?;
+    Ok((current, desired))
+}
+
 /// Journal and apply `percent` on a virtual display, as a physical stream
 /// leases its scale: validate range first, mark the entry virtual before
 /// applying so crashes never strand a 7-day physical entry, and record the
 /// landed scale after the set. Already at the scale: nothing to journal.
 fn journaled_virtual_scale(monitor: &Monitor, percent: u32) -> Result<()> {
     let value = dpi_query(monitor)?;
-    let current = dpi_percent(&value)?;
-    let desired = dpi_relative_for(&value, percent)?;
+    let (current, desired) = virtual_scale_steps(&value, percent, || {
+        super::end_trace::effective_scale(&monitor.display_name)
+    })?;
     if current == percent || desired == value.current {
         return Ok(());
     }
@@ -493,6 +527,34 @@ pub fn highest_refresh(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn custom_scaling_never_becomes_a_restorable_step() {
+        let mut value = DpiGet {
+            header: Default::default(),
+            min: -1,
+            current: 99,
+            max: 2,
+        };
+        let observed = || Some(super::super::end_trace::scale_percent(106));
+        let error = virtual_scale_steps(&value, 125, observed).unwrap_err();
+        assert_eq!(error.downcast_ref::<CustomScale>().unwrap().0, 110);
+        for scale in [None, Some(0), Some(125)] {
+            assert!(
+                !virtual_scale_steps(&value, 125, || scale)
+                    .unwrap_err()
+                    .is::<CustomScale>()
+            );
+        }
+        for invalid in [110, 200] {
+            assert!(virtual_scale_steps(&value, invalid, || panic!("validate first")).is_err());
+        }
+        value.current = 0;
+        assert_eq!(
+            virtual_scale_steps(&value, 150, || panic!("known step")).unwrap(),
+            (125, 1)
+        );
+    }
+
     #[test]
     fn the_largest_scale_is_the_ranges_top_step_from_100_percent() {
         // 1920x1080: recommended 125 % (min -1), up to 175 % (max +2).

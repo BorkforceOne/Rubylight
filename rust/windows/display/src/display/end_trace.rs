@@ -441,6 +441,15 @@ fn log_displays(step: &str, windows_placed: bool, debug_only: bool) {
     }
 }
 
+/// Effective scale can still be read when Windows has no per-display step.
+pub(super) fn effective_scale(output: &str) -> Option<u32> {
+    displays()
+        .into_iter()
+        .find(|display| display.name.eq_ignore_ascii_case(output))?
+        .dpi
+        .map(scale_percent)
+}
+
 /// The displays Windows shows now, with the monitor names the display configuration has.
 fn displays() -> Vec<DisplayState> {
     unsafe extern "system" fn visit(

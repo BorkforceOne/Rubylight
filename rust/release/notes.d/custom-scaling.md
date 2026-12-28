@@ -1,0 +1,1 @@
+- **Windows custom scaling.** If Windows uses a custom scale such as 110%, virtual display streams can start at that scale. Rubylight explains how to enable separate scaling for each display.
