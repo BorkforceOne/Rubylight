@@ -286,8 +286,74 @@ fn malformed_metadata_is_not_replaced_by_another_save() {
         init(root).unwrap();
         set_enabled(true);
         assert!(configure("zerotier", X, false).is_err());
+        assert!(configure("zerotier", Y, false).is_err());
+        assert!(!directory(root, Y).exists());
         assert_eq!(fs::read(dir.join("profile.json")).unwrap(), b"unreadable");
         assert_eq!(fs::read(dir.join("node/identity")).unwrap(), b"original");
+    });
+}
+
+#[test]
+fn unreadable_metadata_blocks_additions_without_hiding_healthy_nodes() {
+    isolated(|root| {
+        let bad = directory(root, X).join("profile.json");
+        fs::create_dir_all(&bad).unwrap();
+        let healthy = saved(root, "tailscale", "");
+        fs::create_dir(&healthy).unwrap();
+        fs::write(healthy.join("identity"), "original").unwrap();
+        init(root).unwrap();
+        set_enabled(true);
+        assert_eq!(rows().len(), 1);
+        assert_eq!(rows()[0]["state"], "approve");
+        assert!(configure("zerotier", Y, false).is_err());
+        assert!(configure("tailscale", "https://extra.invalid", false).is_err());
+        assert!(!directory(root, Y).exists());
+        assert!(bad.is_dir());
+        fs::remove_dir(&bad).unwrap();
+        saved(root, "zerotier", X);
+        configure("tailscale", "https://extra.invalid", false).unwrap();
+        assert_eq!(rows().len(), 3);
+        assert_eq!(fs::read(healthy.join("identity")).unwrap(), b"original");
+    });
+}
+
+#[test]
+fn unreadable_metadata_keeps_a_known_busy_row_until_repair() {
+    isolated(|root| {
+        let owner = peer(root, "hold");
+        init(root).unwrap();
+        set_enabled(true);
+        assert_eq!(rows()[0]["detail"], messages::IN_USE);
+        drop(owner);
+        let record = directory(root, X).join("profile.json");
+        let original = fs::read(&record).unwrap();
+        fs::write(&record, "{").unwrap();
+        assert_eq!(rows()[0]["network"], X);
+        assert!(configure("zerotier", Y, false).is_err());
+        fs::write(&record, original).unwrap();
+        assert_recovered(root);
+    });
+}
+
+#[test]
+fn conflicting_metadata_cannot_be_overwritten_by_remove() {
+    isolated(|root| {
+        drop(peer(root, "hold"));
+        let dir = directory(root, X);
+        let marker = dir.join("removing.json");
+        fs::copy(dir.join("profile.json"), &marker).unwrap();
+        init(root).unwrap();
+        set_enabled(true);
+        assert_eq!(rows()[0]["detail"], messages::REMOVING);
+        assert!(remove(&selector("zerotier", X)).is_err());
+        fs::remove_file(&marker).unwrap();
+        assert_recovered(root);
+        // A marker can also appear after we have acquired the lease.
+        fs::write(&marker, "unknown").unwrap();
+        assert!(remove(&selector("zerotier", X)).is_err());
+        assert_eq!(fs::read(marker).unwrap(), b"unknown");
+        assert_eq!(fs::read(dir.join("node/identity")).unwrap(), b"original");
+        assert!(dir.join("profile.json").is_file());
     });
 }
 

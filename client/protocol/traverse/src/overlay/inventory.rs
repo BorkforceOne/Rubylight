@@ -29,6 +29,52 @@ pub(super) fn publish_profile(
     published
 }
 
+// A missing file is normal during a first save. A directory, symlink or
+// unreadable file in its place means the inventory is not safe to extend.
+pub(super) fn record_exists(path: &Path) -> Result<bool, &'static str> {
+    match path.symlink_metadata() {
+        Ok(meta) if meta.is_file() => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        _ => Err(messages::SAVE),
+    }
+}
+
+struct Record {
+    provider: String,
+    network: String,
+    routes: bool,
+}
+
+fn read_record(path: &Path, id: &str) -> Result<Option<Record>, &'static str> {
+    if !record_exists(path)? {
+        return Ok(None);
+    }
+    let bytes = fs::read(path).map_err(|_| messages::SAVE)?;
+    let data: Value = serde_json::from_slice(&bytes).map_err(|_| messages::SAVE)?;
+    let provider = data["provider"].as_str().ok_or(messages::SAVE)?;
+    let network = data["network"].as_str().ok_or(messages::SAVE)?;
+    if selector(provider, network) != id || validate(provider, network).is_err() {
+        return Err(messages::SAVE);
+    }
+    Ok(Some(Record {
+        provider: provider.into(),
+        network: network.into(),
+        routes: data["acceptRoutes"] == true,
+    }))
+}
+
+// Check both names before a rename or a deletion. Never let a stale in-memory
+// row replace an unknown marker or remove a different record.
+pub(super) fn verified(dir: &Path, id: &str, removing: bool) -> bool {
+    let (present, absent) = if removing {
+        ("removing.json", "profile.json")
+    } else {
+        ("profile.json", "removing.json")
+    };
+    matches!(record_exists(&dir.join(absent)), Ok(false))
+        && matches!(read_record(&dir.join(present), id), Ok(Some(_)))
+}
+
 impl Registry {
     pub(super) fn lock_inventory(&self, wait: Duration) -> Result<fs::File, &'static str> {
         private_dir(&self.root).map_err(|_| messages::DIRECTORY)?;
@@ -51,7 +97,7 @@ impl Registry {
             return Ok(());
         }
         match self.lock_inventory(Duration::ZERO) {
-            Ok(_inventory) => self.restore(),
+            Ok(_inventory) => self.restore().map(|_| ()),
             // A suspended writer must not stall startup or the host runtime.
             Err(messages::IN_USE) => Ok(()),
             Err(error) => Err(error.into()),
@@ -75,9 +121,12 @@ impl Registry {
     }
 
     // Caller holds the inventory lock through the check and any ensuing save.
-    pub(super) fn restore(&self) -> Result<(), String> {
+    // Return whether every record was understood. Refresh can use a partial
+    // snapshot, but adding a membership requires a complete one.
+    pub(super) fn restore(&self) -> Result<bool, String> {
         // Keep live workers and draining identities. Reread everything we
         // could not own, since another process may have removed it meanwhile.
+        let mut complete = true;
         let mut next = self.profiles.lock().unwrap().clone();
         next.retain(|p| p.check_lease().is_ok() && !self.finish_pending(p));
         let owned = next.len();
@@ -85,46 +134,59 @@ impl Registry {
             if next.len() == LIMIT {
                 break;
             }
-            let entry = entry.map_err(|_| messages::DIRECTORY)?;
-            if !entry.file_type().map_err(|_| messages::DIRECTORY)?.is_dir() {
+            let Ok(entry) = entry else {
+                complete = false;
                 continue;
-            }
+            };
             let name = entry.file_name();
             let Some(id) = name.to_str() else {
                 continue;
             };
-            if id.len() != 32 || next.iter().any(|p| p.id == id) {
+            if id.len() != 32 || !id.bytes().all(|c| c.is_ascii_hexdigit()) {
+                continue;
+            }
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                complete = false;
                 continue;
             }
             let dir = entry.path();
-            let record = if dir.join("removing.json").is_file() {
-                "removing.json"
-            } else {
-                "profile.json"
-            };
-            let bytes = match fs::read(dir.join(record)) {
-                Ok(bytes) => bytes,
-                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-                Err(_) => return Err(messages::DIRECTORY.into()),
-            };
-            let Ok(data) = serde_json::from_slice::<Value>(&bytes) else {
-                continue;
-            };
-            let (Some(provider), Some(network)) =
-                (data["provider"].as_str(), data["network"].as_str())
-            else {
-                continue;
-            };
-            if id == selector(provider, network)
-                && let Ok(p) =
-                    open_profile(self, provider, network, data["acceptRoutes"] == true, false)
-            {
-                // Finish an interrupted removal under both locks before
-                // counting slots or deciding which providers can start.
-                if self.finish_pending(&p) {
+            let saved = read_record(&dir.join("profile.json"), id);
+            let marker = read_record(&dir.join("removing.json"), id);
+            let record = match (saved, marker) {
+                (Ok(None), Ok(None)) => continue,
+                (Ok(Some(r)), Ok(None)) | (Ok(None), Ok(Some(r))) => r,
+                // Show whichever row is readable, but prepare will refuse
+                // to open the identity with both names present.
+                (Ok(Some(r)), _) | (_, Ok(Some(r))) => {
+                    complete = false;
+                    r
+                }
+                _ => {
+                    complete = false;
                     continue;
                 }
-                next.push(p);
+            };
+            if next.iter().any(|p| p.id == id) {
+                continue;
+            }
+            match open_profile(
+                self,
+                &record.provider,
+                &record.network,
+                record.routes,
+                false,
+            ) {
+                Ok(p) if self.finish_pending(&p) => (),
+                Ok(p) => next.push(p),
+                Err(_) => complete = false,
+            }
+        }
+        // An unreadable record is not proof another process removed it.
+        if !complete {
+            for p in self.profiles.lock().unwrap().iter() {
+                if p.check_lease().is_err() && !next.iter().any(|row| row.id == p.id) {
+                    next.push(p.clone());
+                }
             }
         }
         // Publish the full inventory before deciding whether ZeroTier can run.
@@ -139,6 +201,6 @@ impl Registry {
                 self.resume(p);
             }
         }
-        Ok(())
+        Ok(complete)
     }
 }

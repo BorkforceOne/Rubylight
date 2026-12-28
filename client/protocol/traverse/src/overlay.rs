@@ -315,18 +315,21 @@ pub fn configure(provider: &str, network: &str, accept_routes: bool) -> Result<(
         return Err(messages::ENABLE.into());
     }
     #[cfg(not(target_os = "tvos"))]
-    reg.restore()?;
+    if !reg.restore()? {
+        return Err(messages::SAVE.into());
+    }
     add(reg, provider, network.trim(), accept_routes, true)
 }
 
 #[cfg(not(target_os = "tvos"))]
 fn prepare(dir: &Path, new: Option<Value>) -> Result<bool, &'static str> {
-    let removing = dir.join("removing.json").is_file();
-    if removing && (new.is_some() || dir.join("profile.json").exists()) {
+    let removing = inventory::record_exists(&dir.join("removing.json"))?;
+    let saved = inventory::record_exists(&dir.join("profile.json"))?;
+    if removing && (new.is_some() || saved) {
         return Err(messages::REMOVING);
     }
     if !removing {
-        if new.is_none() && !dir.join("profile.json").is_file() {
+        if new.is_none() && !saved {
             return Err(messages::REMOVED);
         }
         for d in [dir, &dir.join("node")] {

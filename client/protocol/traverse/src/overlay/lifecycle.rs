@@ -189,6 +189,11 @@ impl Registry {
 
     pub(super) fn erase_identity(&self, p: &Profile) -> bool {
         debug_assert!(p.check_lease().is_ok() && p.removing.load(Ordering::Acquire));
+        #[cfg(not(target_os = "tvos"))]
+        if !inventory::verified(&self.root.join(&p.id), &p.id, true) {
+            *p.status.lock().unwrap() = Status::Error(messages::FORGET);
+            return false;
+        }
         // Keep the marker until the identity is gone. An open Windows file
         // can prevent deletion, and must not interrupt unrelated restores.
         let state = fs::remove_dir_all(&p.config.state);
@@ -226,6 +231,9 @@ impl Registry {
                 #[cfg(not(target_os = "tvos"))]
                 {
                     let dir = self.root.join(id);
+                    if !inventory::verified(&dir, id, false) {
+                        return Err(messages::REMOVE.into());
+                    }
                     fs::rename(dir.join("profile.json"), dir.join("removing.json"))
                         .map_err(|_| messages::REMOVE)?;
                 }
@@ -267,7 +275,11 @@ mod tests {
         let dir = root.join(&id);
         let state = dir.join("node");
         private_dir(&state).unwrap();
-        fs::write(dir.join("profile.json"), "{}").unwrap();
+        fs::write(
+            dir.join("profile.json"),
+            r#"{"provider":"tailscale","network":""}"#,
+        )
+        .unwrap();
         fs::write(state.join("identity"), "fixture").unwrap();
         let p = Arc::new(Profile {
             id: id.clone(),
