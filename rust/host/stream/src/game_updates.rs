@@ -97,7 +97,7 @@ pub fn add(h: &Shared, library: &mut Library) {
 /// The Steam app behind an app of the library, while it is installed or not known to be gone.
 fn steam_app(app: &App, scan: Option<&Scan>) -> Option<u32> {
     let game_id = native::game_id(app, scan)?;
-    if scan.and_then(|scan| scan.installed(&game_id)) == Some(false) {
+    if scan.and_then(|scan| scan.installed_for(app, &game_id)) == Some(false) {
         return None;
     }
     game_id.strip_prefix("steam:")?.parse().ok()

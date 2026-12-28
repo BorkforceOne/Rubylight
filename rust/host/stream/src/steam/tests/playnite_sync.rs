@@ -278,3 +278,38 @@ fn late_alias_install_state_needs_a_complete_scan_to_report_an_absence() {
     std::fs::remove_file(file).unwrap();
     assert_eq!(native::installed(&tile, &scan(roots)), Some(false));
 }
+
+#[test]
+fn late_alias_a_clean_other_drive_does_not_prove_a_steam_uninstall() {
+    use butterpollo_session::native::{self, Scan};
+    let f = Fixture::new();
+    let root = f.host.directory.join("Steam");
+    let other = f.host.directory.join("Other");
+    installed_manifest(&other, 570);
+    let manifest = root.join("steamapps/appmanifest_21690.acf");
+    for (field, path) in [
+        ("steam-install-dir", root.join("steamapps/common/Game21690")),
+        ("steam-library-path", root.clone()),
+    ] {
+        let tile = json!({"name":"Original","steam-id":"21690",field:path});
+        let app = serde_json::from_value(tile.clone()).unwrap();
+        let check = |drive: &PathBuf, expected: Option<bool>| {
+            let discovery = steam::discover_checked_with(std::slice::from_ref(drive), true);
+            let scan = Scan::default().with_steam(&discovery);
+            assert_eq!(
+                discovery.allows_removal(&tile, Some(21690)),
+                expected.is_some()
+            );
+            assert_eq!(native::installed(&app, &scan), expected);
+            assert_eq!(
+                native::library(std::slice::from_ref(&app), Some(&scan), None).games[0].installed,
+                expected
+            );
+        };
+        installed_manifest(&root, 21690);
+        check(&root, Some(true));
+        check(&other, None);
+        std::fs::remove_file(&manifest).unwrap();
+        check(&root, Some(false));
+    }
+}

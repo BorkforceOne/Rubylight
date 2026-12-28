@@ -133,6 +133,27 @@ fn epic_plugin(game: &playnite::Game) -> bool {
     library::Source::of_playnite_plugin(&game.plugin_name) == Some(library::Source::Epic)
 }
 
+/// Only an unambiguous title from a supplemental import can supply a
+/// missing Epic ID. A second tile with the same title rules that out.
+fn supplemental_epic_ids(document: &Value) -> HashMap<String, Option<String>> {
+    let mut titles = HashMap::new();
+    for app in document["apps"].as_array().into_iter().flatten() {
+        let Some(title) = library::launcher_epic_title(app) else {
+            continue;
+        };
+        let id = app["launcher-id"].as_str().filter(|id| {
+            !id.is_empty()
+                && library::synced_by(app, "launcher")
+                && app.get(library::PLAYNITE_FILL).is_some()
+        });
+        titles
+            .entry(title)
+            .and_modify(|owner| *owner = None)
+            .or_insert_with(|| id.map(str::to_owned));
+    }
+    titles
+}
+
 /// From a removed Epic launcher tile to its later Playnite export.
 pub(crate) fn playnite_dismissals(
     document: &mut Value,
@@ -142,28 +163,53 @@ pub(crate) fn playnite_dismissals(
     let mut keys = dismissed(document);
     let mut changed = complete && backfill(document, &keys, games);
     include_steam_aliases(document, &mut keys);
-    if !keys.iter().any(|k| k.starts_with("epic:")) {
+    if !keys
+        .iter()
+        .any(|k| k.starts_with("epic:") || document[EPIC][k].is_object())
+    {
         return (keys, changed);
     }
-    let mut titles: HashMap<String, Vec<String>> = HashMap::new();
-    for game in games.iter().filter(|g| epic_plugin(g)) {
-        titles
-            .entry(library::name_key(&game.name))
-            .or_default()
-            .push(library::playnite_dismissed_key(&game.id));
-    }
+    let titles = playnite::installed_epic_titles(games);
+    let mut imports = None;
     let mut extra = vec![];
-    for key in keys.iter().filter(|k| k.starts_with("epic:")) {
+    for key in &keys {
         let alias = &document[EPIC][key];
-        if let Some(id) = alias["playnite"].as_str() {
-            extra.push(id.to_owned());
-        } else if let Some(ids) = alias["title"].as_str().and_then(|title| titles.get(title)) {
-            if !complete {
-                extra.extend_from_slice(ids);
-            } else if let [id] = ids.as_slice() {
-                document[EPIC][key]["playnite"] = json!(id);
-                extra.push(id.clone());
+        if key.starts_with("playnite:") {
+            // A complete export may arrive after an explicit store import.
+            // That marker records a unique native title at import time. Use
+            // it only to establish a missing link, never to replace one.
+            if let Some(id) = alias["id"].as_str() {
+                extra.push(library::dismissed_key(library::Source::Epic, id));
+            } else if complete
+                && let Some(title) = alias["title"].as_str()
+                && let Some([game]) = titles.get(title).map(Vec::as_slice)
+                && library::playnite_dismissed_key(&game.id) == *key
+                && let Some(Some(id)) = imports
+                    .get_or_insert_with(|| supplemental_epic_ids(document))
+                    .get(title)
+            {
+                extra.push(library::dismissed_key(library::Source::Epic, id));
+                document[EPIC][key]["id"] = json!(id);
                 changed = true;
+            }
+        } else if key.starts_with("epic:") {
+            if let Some(id) = alias["playnite"].as_str() {
+                extra.push(id.to_owned());
+            } else if let Some(matches) =
+                alias["title"].as_str().and_then(|title| titles.get(title))
+            {
+                if !complete {
+                    extra.extend(
+                        matches
+                            .iter()
+                            .map(|game| library::playnite_dismissed_key(&game.id)),
+                    );
+                } else if let [game] = matches.as_slice() {
+                    let id = library::playnite_dismissed_key(&game.id);
+                    document[EPIC][key]["playnite"] = json!(id);
+                    extra.push(id);
+                    changed = true;
+                }
             }
         }
     }
@@ -193,7 +239,7 @@ pub(crate) fn epic_exclusions(
         crate::playnite::with_complete_games(|catalog| {
             let titles = library::epic_titles(games);
             for (name, owner) in playnite::installed_epic_titles(catalog) {
-                if let (Some(game), Some(Some(id))) = (owner, titles.get(&name))
+                if let ([game], Some(Some(id))) = (owner.as_slice(), titles.get(&name))
                     && ids.contains(&library::playnite_dismissed_key(&game.id))
                 {
                     keys.push(library::dismissed_key(library::Source::Epic, id));

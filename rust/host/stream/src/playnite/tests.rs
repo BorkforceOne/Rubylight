@@ -909,7 +909,15 @@ fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
         export(true);
         assert_eq!(host.apps.read().unwrap().len(), count);
         host.current_app.lock().unwrap().take();
-        export(true);
+        let mut no_id = games.clone();
+        no_id[0].steam_id = None;
+        let stopped = || apply_catalog(host, &no_id, true, &settings, &Artwork::new()).unwrap();
+        if legacy == "dismissed" || user_copy {
+            stopped();
+            assert!(!stopped());
+        } else {
+            export(true);
+        }
         let saved = host.app_document.read().unwrap().clone();
         let apps = saved["apps"].as_array().unwrap();
         assert_eq!(
@@ -931,8 +939,11 @@ fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
         let changed = steam_pass();
         *CATALOG.lock().unwrap() = Catalog::default();
         assert!(!changed);
-        assert!(!export(true));
-        assert_eq!(*host.app_document.read().unwrap(), saved);
+        for _ in 0..2 {
+            assert!(!export(false));
+            assert!(!export(true));
+            assert_eq!(*host.app_document.read().unwrap(), saved);
+        }
     }
 }
 
@@ -1156,4 +1167,163 @@ fn late_alias_renamed_legacy_epic_tile_survives_repeated_store_syncs_without_a_c
     );
     assert_eq!(apps, [manual]);
     assert_eq!(doc, json!({}));
+}
+
+#[test]
+fn late_alias_uninstall_without_artwork_keeps_only_the_edited_copy() {
+    let f = crate::state::test_support::Fixture::new();
+    let host = &f.host;
+    let before = host.apps.read().unwrap().len();
+    let mut settings = Settings::from_config(&Default::default());
+    settings.fullscreen_entry = false;
+    settings.remove_uninstalled = true;
+    let export = |installed, complete| {
+        let games = ["edited", "plain"].map(|id| Game {
+            id: id.into(),
+            name: id.into(),
+            installed,
+            ..Default::default()
+        });
+        apply_catalog(host, &games, complete, &settings, &Artwork::new()).unwrap()
+    };
+    assert!(export(true, true));
+    crate::steam::update_apps(host, |apps| {
+        let app = apps
+            .iter_mut()
+            .find(|app| app["playnite-id"] == "edited")
+            .unwrap();
+        app["image-path"] = json!("mine.png");
+        true
+    })
+    .unwrap();
+    export(false, false);
+    assert_eq!(host.apps.read().unwrap().len(), before + 2);
+    assert!(export(false, true));
+    let saved = host.app_document.read().unwrap().clone();
+    assert_eq!(saved["apps"].as_array().unwrap().len(), before + 1);
+    let kept = &saved["apps"][before];
+    assert_eq!(kept["image-path"], "mine.png");
+    assert!(kept.get("synced-by").is_none());
+    for complete in [true, false, true] {
+        assert!(!export(false, complete));
+        assert_eq!(*host.app_document.read().unwrap(), saved);
+    }
+}
+
+#[test]
+fn late_alias_an_epic_removal_binds_only_the_installed_guid() {
+    let f = crate::state::test_support::Fixture::new();
+    let host = &f.host;
+    let before = host.apps.read().unwrap().len();
+    let mut settings = Settings::from_config(&Default::default());
+    settings.fullscreen_entry = false;
+    crate::steam::update_library(host, |_, doc| {
+        crate::library::dismiss(
+            doc,
+            &[json!({"launcher-source":"epic","launcher-id":"ns:a:old","name":"Twin"})],
+        );
+        true
+    })
+    .unwrap();
+    let export = |complete| {
+        let games = ["original", "other"].map(|id| Game {
+            id: id.into(),
+            name: "Twin".into(),
+            plugin_name: "Epic".into(),
+            installed: id == "original",
+            ..Default::default()
+        });
+        apply_catalog(host, &games, complete, &settings, &Artwork::new()).unwrap()
+    };
+    export(true);
+    assert_eq!(host.apps.read().unwrap().len(), before);
+    let saved = host.app_document.read().unwrap().clone();
+    assert_eq!(
+        saved["playnite-dismissed-epic"]["epic:ns:a:old"]["playnite"],
+        "playnite:original"
+    );
+    for complete in [false, true, false, true] {
+        assert!(!export(complete));
+        assert_eq!(*host.app_document.read().unwrap(), saved);
+    }
+}
+
+#[test]
+fn late_alias_an_epic_removal_follows_the_installation_never_its_namesake() {
+    use butterpollo_session::library;
+    let _catalog = catalog_test();
+    *CATALOG.lock().unwrap() = Catalog::default();
+    let mut epic = library::epic(include_bytes!(
+        "../../../../core/session/src/library/fixtures/epic.item"
+    ))
+    .unwrap()
+    .unwrap();
+    epic.id = "ns:a:old".into();
+    let game = Game {
+        id: "original".into(),
+        name: epic.name.clone(),
+        plugin_name: "Epic".into(),
+        installed: true,
+        ..Default::default()
+    };
+    let mut settings = Settings::from_config(&Default::default());
+    settings.fullscreen_entry = false;
+    for store_first in [true, false] {
+        let f = crate::state::test_support::Fixture::new();
+        let host = &f.host;
+        let before = host.apps.read().unwrap().len();
+        let import = |record: &library::Game| {
+            crate::steam::update_library(host, |apps, doc| {
+                let read = [library::Source::Epic];
+                let records = std::slice::from_ref(record);
+                let (keys, resolved) = crate::library::epic_exclusions(doc, apps, records, &read);
+                library::reconcile_with_playnite(
+                    apps,
+                    records,
+                    &Default::default(),
+                    &read,
+                    &keys,
+                    false,
+                )
+                .changed()
+                    || resolved
+            })
+            .unwrap()
+        };
+        let export = |complete| {
+            apply_catalog(
+                host,
+                std::slice::from_ref(&game),
+                complete,
+                &settings,
+                &Artwork::new(),
+            )
+            .unwrap()
+        };
+        crate::steam::update_library(host, |_, doc| {
+            doc["launcher-dismissed"] = json!(["playnite:original"]);
+            true
+        })
+        .unwrap();
+        assert!(export(true));
+        assert!(import(&epic));
+        let mut replacement = epic.clone();
+        replacement.id = "ns:a:new".into();
+        assert!(!import(&replacement));
+        assert_eq!(host.apps.read().unwrap().len(), before);
+        replacement.id = "ns:b:new".into();
+        assert!(import(&replacement));
+        let saved = host.app_document.read().unwrap().clone();
+        assert_eq!(saved["apps"][before]["launcher-id"], "ns:b:new");
+        for complete in [false, true, false, true] {
+            if store_first {
+                assert!(!import(&replacement));
+            }
+            assert!(!export(complete));
+            if !store_first {
+                assert!(!import(&replacement));
+            }
+            assert_eq!(*host.app_document.read().unwrap(), saved);
+        }
+    }
 }

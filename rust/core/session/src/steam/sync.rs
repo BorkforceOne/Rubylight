@@ -412,6 +412,9 @@ pub(crate) fn unchanged_import(app: &Value) -> Option<u32> {
     let id = app_id_of(app)?;
     (library::synced_by(app, "steam")
         && !is_shortcut_app(app)
+        && app[library::PLAYNITE_FILL]
+            .as_str()
+            .is_none_or(|name| app["name"] == name)
         && !user_cover(app)
         && !edited_command(app, &expected_cmd(app, id)))
     .then_some(id)
@@ -428,15 +431,8 @@ pub fn prune_uninstalled(apps: &mut Vec<Value>, discovery: &super::Discovery) ->
         .collect();
     let before = apps.len();
     apps.retain(|app| {
-        let Some(id) = app_id_of(app) else {
-            return true;
-        };
-        !library::synced_by(app, "steam")
-            || is_shortcut_app(app)
-            || installed.contains(&id)
-            || !discovery.allows_removal(app, Some(id))
-            || user_cover(app)
-            || edited_command(app, &expected_cmd(app, id))
+        unchanged_import(app)
+            .is_none_or(|id| installed.contains(&id) || !discovery.allows_removal(app, Some(id)))
     });
     apps.len() != before
 }

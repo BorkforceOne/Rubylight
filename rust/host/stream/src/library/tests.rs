@@ -1457,6 +1457,8 @@ fn late_alias_epic_dismissal_retires_a_cold_import_only_after_a_complete_export(
     };
     assert_eq!(import(&mut apps, &mut doc).added, 1);
     let export = |apps: &mut Vec<Value>, doc: &mut Value, mode| {
+        // The host resolves store aliases against the saved pre-sync tiles.
+        doc["apps"] = json!(apps);
         let (keys, resolved) = playnite_dismissals(doc, &games, mode == SyncMode::Full);
         playnite::reconcile(
             apps,
@@ -1474,6 +1476,11 @@ fn late_alias_epic_dismissal_retires_a_cold_import_only_after_a_complete_export(
     edited[0]["image-path"] = json!("mine.png");
     let original = edited.clone();
     export(&mut edited, &mut doc.clone(), SyncMode::Full);
+    assert_eq!(edited, original);
+    let read = [library::Source::Epic];
+    let removed =
+        library::reconcile_with_playnite(&mut edited, &[], &Default::default(), &read, &[], false);
+    assert!(!removed.changed());
     assert_eq!(edited, original);
     assert!(export(&mut apps, &mut doc, SyncMode::Full));
     assert!(apps.is_empty());

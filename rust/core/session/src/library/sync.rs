@@ -361,6 +361,14 @@ pub fn reconcile(
     reconcile_at(apps, games, settings, read, dismissed, now)
 }
 
+/// A synced cover is replaceable only while it is still the one we wrote.
+pub(crate) fn custom_cover(app: &Value) -> bool {
+    app["image-path"]
+        .as_str()
+        .is_some_and(|image| !image.is_empty() && image != app[PLAYNITE_COVER])
+        && !crate::steamgriddb::fetched_cover(app)
+}
+
 pub(crate) fn edited_outside(app: &Value) -> bool {
     let Some(baseline) = app[LAUNCHER_COMMAND]
         .as_str()
@@ -487,7 +495,8 @@ pub fn prune_uninstalled(
             return true;
         }
         let Some(game) = installed.get(&(source, source.install_key(id))) else {
-            return !options.remove_uninstalled;
+            return !options.remove_uninstalled
+                || (app.get(PLAYNITE_FILL).is_some() && custom_cover(app));
         };
         // Playnite owns imports, but a change of Epic artifact can invalidate
         // the URI on an existing launcher-owned tile.

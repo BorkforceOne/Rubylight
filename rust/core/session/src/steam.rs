@@ -68,42 +68,47 @@ impl Discovery {
         if is_shortcut_app(app) {
             return !self.unreadable_shortcuts;
         }
-        let install_dir = app
-            .get("steam-install-dir")
-            .and_then(serde_json::Value::as_str)
-            .map(str::trim)
-            .unwrap_or("");
-        if !install_dir.is_empty() {
-            if self
+        let install = app["steam-install-dir"].as_str().unwrap_or("").trim();
+        if !install.is_empty()
+            && self
                 .unreadable_libraries
                 .iter()
-                .any(|lib| dir_in_library(install_dir, lib))
-            {
-                return false;
-            }
-            if self
-                .readable_libraries
-                .iter()
-                .any(|lib| dir_in_library(install_dir, lib))
-            {
-                return true;
-            }
+                .any(|lib| dir_in_library(install, lib))
+        {
+            return false;
         }
-        // A disconnected drive can disappear from libraryfolders.vdf entirely.
-        // Reading a different library says nothing about the old installation.
-        if !self.readable_libraries.is_empty() {
-            if !install_dir.is_empty() {
-                return false;
-            }
-            if let Some(root) = app["steam-library-path"].as_str().filter(|s| !s.is_empty()) {
-                return self
-                    .readable_libraries
-                    .iter()
-                    .any(|lib| lib.parent().is_some_and(|p| same_path(p, Path::new(root))));
-            }
-        }
-        !self.incomplete && self.unreadable_libraries.is_empty() && self.unreadable_apps.is_empty()
+        library_read(
+            &self.readable_libraries,
+            install,
+            app["steam-library-path"].as_str(),
+        )
+        .unwrap_or_else(|| {
+            !self.incomplete
+                && self.unreadable_libraries.is_empty()
+                && self.unreadable_apps.is_empty()
+        })
     }
+}
+
+/// A drive can disappear from libraryfolders.vdf. Use the same evidence for
+/// cleanup and native status. Legacy apps without a location use scan health.
+pub(crate) fn library_read(
+    readable: &[PathBuf],
+    install: &str,
+    root: Option<&str>,
+) -> Option<bool> {
+    if readable.is_empty() {
+        return None;
+    }
+    if !install.is_empty() {
+        return Some(readable.iter().any(|lib| dir_in_library(install, lib)));
+    }
+    let root = root.filter(|path| !path.is_empty())?;
+    Some(
+        readable
+            .iter()
+            .any(|lib| lib.parent().is_some_and(|p| same_path(p, Path::new(root)))),
+    )
 }
 
 fn dir_in_library(install_dir: &str, steamapps: &Path) -> bool {
