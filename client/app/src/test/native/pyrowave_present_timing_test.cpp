@@ -629,24 +629,27 @@ static void testHeldPicturesGiveBackTheDelayOfAHitch() {
     assert(last == epoch + 199 * 10 * ms + 20 * ms);
 }
 
-// On a screen twice as fast as the stream it takes as long: 300 ms of pictures.
-static void testAFastScreenGivesTheDelayBackAsLate() {
-    Timing timing;
-    timing.configure(Timing::Mode::Balanced, 10 * ms);
-    timing.setStreamInterval(20 * ms);
-    timing.holdRefreshes(true);
-    timing.observeVsync(epoch);
-    int sooner = 0;
-    int64_t last = 0;
-    for (int i = 0; i < 80; ++i) {
-        const auto planned = timing.plan(1'000'000 + i * 20'000, epoch + i * 20 * ms + 2 * ms + (i == 10 ? 9 * ms : 0));
-        if (i > 0 && planned.targetNs == last + 10 * ms) {
-            assert(sooner == 0);
-            sooner = i;
+// It takes 300 ms of pictures, at the stream's own rate and on a screen twice as fast.
+static void testTheDelayIsGivenBackAfterAsLongOnAFastScreen() {
+    for (int refreshes : {1, 2}) {
+        Timing timing;
+        timing.configure(Timing::Mode::Balanced, 10 * ms);
+        timing.setStreamInterval(refreshes * 10 * ms);
+        timing.holdRefreshes(true);
+        timing.observeVsync(epoch);
+        int sooner = 0;
+        int64_t last = 0;
+        for (int i = 0; i < 80; ++i) {
+            const int64_t ready = epoch + i * refreshes * 10 * ms + 2 * ms + (i == 10 ? 9 * ms : 0);
+            const auto planned = timing.plan(1'000'000 + i * refreshes * 10'000, ready);
+            if (i > 0 && planned.targetNs == last + (refreshes - 1) * 10 * ms) {
+                assert(sooner == 0);
+                sooner = i;
+            }
+            last = planned.targetNs;
         }
-        last = planned.targetNs;
+        assert(sooner == (refreshes == 1 ? 41 : 26));
     }
-    assert(sooner == 26);
 }
 
 // Low latency stays with the window: each picture as it comes, and nothing is learned for a hold.
@@ -1016,7 +1019,7 @@ int main() {
     testHeldPicturesKeepTheHostsCadence();
     testAHeldPictureTooLateMovesOnAndAPauseStartsAnew();
     testHeldPicturesGiveBackTheDelayOfAHitch();
-    testAFastScreenGivesTheDelayBackAsLate();
+    testTheDelayIsGivenBackAfterAsLongOnAFastScreen();
     testLowLatencyHasNoLayerAndHoldsNothing();
     testTheHeldLeadDoesNotGrowWithTheRefresh();
     testHoldingLearnsADisplayThatNeedsLonger();
