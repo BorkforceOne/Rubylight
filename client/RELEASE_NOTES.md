@@ -40,7 +40,7 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 ### Picture and playback
 
 - Frame Warp picks up turns closer to display time. With frame generation and **Smooth over lost frames** enabled, objects can keep moving briefly through a missing picture, and fine details stay steady while the camera pans.
-- **Settings → Expert → Native decoders** defaults to **Automatic** on new installs. Updates keep your saved On or Off choice. On Linux, Nightjar checks short clips before trying native VA-API for unpacked 8-bit 4:2:0 video. This can reduce decoding delay but slow the first launch. If the check fails, Nightjar shows a notice and uses FFmpeg.
+- **Settings → Expert → Native decoders** on Windows and Linux defaults to **Automatic** on new installs. Updates keep your saved On or Off choice. On Linux, Nightjar checks short clips before trying native VA-API for unpacked 8-bit 4:2:0 video. This can reduce decoding delay but slow the first launch. If the check fails, Nightjar shows a notice and uses FFmpeg.
 - On Windows, **Automatic** keeps FFmpeg because native decoding sometimes delivered more late pictures. Choose **On** to try native decoding or **Off** to keep FFmpeg. The performance overlay names the active decoder.
 - On Windows, uneven games below a VRR screen’s range can look smoother. Moving a fullscreen stream to another monitor updates the refresh rate immediately.
 - Automatic bitrate leaves room for slower wired connections at startup. This can prevent early picture loss at the cost of some detail. Manual bitrate stays unchanged.
