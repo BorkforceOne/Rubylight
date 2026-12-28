@@ -72,6 +72,9 @@ pub const MANAGED: &str = "launcher-managed";
 /// kept as they are: without the baseline nobody can tell a rename from the launcher
 /// from one the user made.
 pub const LAUNCHER_NAME: &str = "launcher-name";
+/// Original name of an import made to fill a gap beside Playnite. Only
+/// such imports can be retired when an older Playnite ID resolves.
+pub const PLAYNITE_FILL: &str = "playnite-fill-name";
 /// The app field holding the command the launcher gave the game when its app was made:
 /// the baseline the sync refreshes launch fields from only while the app still carries
 /// it, and hands the app over when it no longer does.
@@ -356,7 +359,7 @@ pub fn reconcile(
     reconcile_at(apps, games, settings, read, dismissed, now)
 }
 
-fn edited_outside(app: &Value) -> bool {
+pub(crate) fn edited_outside(app: &Value) -> bool {
     let Some(baseline) = app[LAUNCHER_COMMAND]
         .as_str()
         .filter(|command| !command.is_empty())
@@ -416,7 +419,19 @@ pub fn reconcile_with_playnite(
         // Epic does not record play history, so selection is independent of the clock.
         let mut wanted = chosen_with_hasher::<FastBuildHasher>(games, settings, 0);
         wanted.retain(|(source, _)| *source == Source::Epic);
+        let before = apps.len();
         change.added = add_missing(apps, games, &wanted, dismissed);
+        if change.added > 0 {
+            // A title alone cannot identify two distinct Epic installations.
+            let titles = super::epic_titles(games);
+            for app in &mut apps[before..] {
+                if super::launcher_epic_title(app)
+                    .is_some_and(|title| matches!(titles.get(&title), Some(Some(_))))
+                {
+                    app[PLAYNITE_FILL] = app["name"].clone();
+                }
+            }
+        }
         change.covered = repair_covers(
             apps,
             games.iter().filter(|g| g.source == Source::Epic),

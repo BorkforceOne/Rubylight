@@ -1431,3 +1431,47 @@ fn restoring_either_copy_clears_both_linked_removals_only() {
         );
     }
 }
+
+#[test]
+fn late_alias_epic_dismissal_retires_a_cold_import_only_after_a_complete_export() {
+    use butterpollo_session::playnite::{self, Artwork, SyncMode};
+    let epic = library::epic(include_bytes!(
+        "../../../../core/session/src/library/fixtures/epic.item"
+    ))
+    .unwrap()
+    .unwrap();
+    let games = [playnite::Game {
+        id: "cold-epic".into(),
+        name: epic.name.clone(),
+        plugin_name: "Epic Library".into(),
+        installed: true,
+        ..Default::default()
+    }];
+    let mut doc = json!({"launcher-dismissed":["playnite:cold-epic"]});
+    let mut apps = Vec::new();
+    let import = |apps: &mut Vec<Value>, doc: &mut Value| {
+        let records = std::slice::from_ref(&epic);
+        let read = [library::Source::Epic];
+        let (keys, _) = launcher_dismissals(doc, records, &read);
+        library::reconcile_with_playnite(apps, records, &Default::default(), &read, &keys, false)
+    };
+    assert_eq!(import(&mut apps, &mut doc).added, 1);
+    let export = |apps: &mut Vec<Value>, doc: &mut Value, mode| {
+        let (keys, resolved) = playnite_dismissals(doc, &games, mode == SyncMode::Full);
+        playnite::reconcile(
+            apps,
+            &games,
+            &playnite::Settings::from_config(&Default::default()),
+            0,
+            &Artwork::new(),
+            mode,
+            &keys,
+        ) || resolved
+    };
+    export(&mut apps, &mut doc, SyncMode::AddOnly);
+    assert_eq!(apps.len(), 1);
+    assert!(export(&mut apps, &mut doc, SyncMode::Full));
+    assert!(apps.is_empty());
+    assert_eq!(import(&mut apps, &mut doc).added, 0);
+    assert!(!export(&mut apps, &mut doc, SyncMode::Full));
+}

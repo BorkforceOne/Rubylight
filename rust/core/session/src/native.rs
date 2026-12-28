@@ -44,6 +44,8 @@ fn json_bytes(name: &str) -> usize {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Scan {
     installed: BTreeSet<String>,
+    /// An incomplete Steam scan can confirm an installation, never an absence.
+    steam_incomplete: bool,
     /// Source keys the scan did not read (turned off): their games' state is unknown.
     skipped: BTreeSet<String>,
     /// The game folders the scan read, when it read any: a game folder outside them
@@ -72,6 +74,7 @@ impl Scan {
         Self {
             installed: BTreeSet::new(),
             skipped: BTreeSet::new(),
+            steam_incomplete: false,
             folders: None,
             played: BTreeMap::new(),
             playtime: BTreeMap::new(),
@@ -82,6 +85,23 @@ impl Scan {
             signed_out: BTreeSet::new(),
         }
         .adding(game_ids)
+    }
+    /// Include Steam even when its launcher imports are disabled.
+    pub fn with_steam(mut self, discovery: &crate::steam::Discovery) -> Self {
+        self.steam_incomplete = discovery.incomplete;
+        let installed = discovery.games.iter().filter(|game| game.installed);
+        self.adding(
+            installed
+                .clone()
+                .map(|game| format!("steam:{}", game.appid)),
+        )
+        .titled(installed.map(|game| {
+            (
+                Source::Steam,
+                game.name.clone(),
+                format!("steam:{}", game.appid),
+            )
+        }))
     }
     /// Also known by title: these installed games, each its source, title and `game_id`.
     pub fn titled(mut self, games: impl IntoIterator<Item = (Source, String, String)>) -> Self {
@@ -299,7 +319,11 @@ impl Scan {
                     .folders
                     .as_ref()
                     .is_some_and(|settings| !settings.reads_rom(id)));
-        (!unread).then(|| self.contains(game_id))
+        if unread {
+            return None;
+        }
+        let found = self.contains(game_id);
+        (found || source != Source::Steam.key() || !self.steam_incomplete).then_some(found)
     }
     pub fn from_games(games: &[crate::library::Game]) -> Self {
         Self::new(

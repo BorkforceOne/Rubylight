@@ -648,7 +648,59 @@ pub fn reconcile(
             changed = true;
         }
     }
+    if mode == SyncMode::Full {
+        changed |= retire_duplicate_imports(apps, dismissed, &by_id, &epic_by_name);
+    }
     changed
+}
+
+/// A cold import may predate the first export that links an existing
+/// Playnite tile or dismissal to its store. Count only surviving tiles.
+fn retire_duplicate_imports(
+    apps: &mut Vec<Value>,
+    dismissed: &[String],
+    by_id: &HashMap<String, &Game>,
+    epic_by_name: &HashMap<String, Option<&Game>>,
+) -> bool {
+    if !apps
+        .iter()
+        .any(|app| app.get(library::PLAYNITE_FILL).is_some())
+    {
+        return false;
+    }
+    let linked: HashSet<_> = apps
+        .iter()
+        .filter_map(|app| app["playnite-id"].as_str())
+        .chain(
+            dismissed
+                .iter()
+                .filter_map(|k| k.strip_prefix(library::PLAYNITE_PREFIX)),
+        )
+        .map(key)
+        .collect();
+    let steam: HashSet<_> = linked
+        .iter()
+        .filter_map(|id| by_id.get(id)?.steam_id)
+        .collect();
+    let before = apps.len();
+    apps.retain(|app| {
+        if app[library::PLAYNITE_FILL]
+            .as_str()
+            .is_none_or(|name| app["name"] != name)
+        {
+            return true;
+        }
+        if let Some(id) = crate::steam::unchanged_import(app) {
+            return !steam.contains(&id);
+        }
+        if !library::synced_by(app, "launcher") || library::edited_outside(app) {
+            return true;
+        }
+        library::launcher_epic_title(app)
+            .and_then(|title| epic_by_name.get(&title).copied().flatten())
+            .is_none_or(|game| !linked.contains(&key(&game.id)))
+    });
+    apps.len() != before
 }
 /// Whether [`fullscreen_entry`] would change anything, answered without building the JSON
 /// document it works on: the housekeeping tick asks every 30 seconds, and only a `true` is

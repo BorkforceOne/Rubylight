@@ -28,12 +28,12 @@ pub use rom::{
 pub use stores::{
     ea, ea_link2ea, epic, epic_cover_key, epic_covers, epic_v2, gog, gog_registry, ubisoft,
 };
-pub(crate) use sync::{AppEdit, PLAYNITE_PREFIX};
+pub(crate) use sync::{AppEdit, PLAYNITE_PREFIX, edited_outside};
 pub use sync::{
-    AppIndex, DISMISSED, LAUNCHER_COMMAND, LAUNCHER_NAME, MANAGED, SYNC_OWNER_VERSION, SYNCED_BY,
-    Stamped, SyncChange, chosen, dismissal_keys, dismissed_key, hand_over, install_identity,
-    managed_key, playnite_dismissed_key, prune_uninstalled, reconcile, reconcile_at,
-    reconcile_with_playnite, stamp_synced, synced_by,
+    AppIndex, DISMISSED, LAUNCHER_COMMAND, LAUNCHER_NAME, MANAGED, PLAYNITE_FILL,
+    SYNC_OWNER_VERSION, SYNCED_BY, Stamped, SyncChange, chosen, dismissal_keys, dismissed_key,
+    hand_over, install_identity, managed_key, playnite_dismissed_key, prune_uninstalled, reconcile,
+    reconcile_at, reconcile_with_playnite, stamp_synced, synced_by,
 };
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash, PartialOrd, Ord)]

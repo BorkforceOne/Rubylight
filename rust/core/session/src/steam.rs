@@ -32,6 +32,7 @@ pub use downloads::downloading;
 #[cfg(target_os = "linux")]
 pub use downloads::downloads_idle;
 pub use launch::{Launch, LibraryApp, game_executable, library_app, valve_anti_cheat};
+pub(crate) use sync::unchanged_import;
 pub use sync::{
     FALLBACK_IMAGE, Settings, add_missing, app_id_of, canonical_uuid, command_is_shortcut, game_of,
     id_names, importable, is_excluded, is_shortcut_app, launch_command, launch_command_for,

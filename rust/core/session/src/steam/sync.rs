@@ -413,6 +413,14 @@ pub fn reconcile(
     )
 }
 
+pub(crate) fn unchanged_import(app: &Value) -> Option<u32> {
+    let id = app_id_of(app)?;
+    (library::synced_by(app, "steam")
+        && !is_shortcut_app(app)
+        && !edited_outside(app, &expected_cmd(app, id)))
+    .then_some(id)
+}
+
 /// While Playnite supplies new games, still retire Steam's own uninstalls.
 /// Shortcuts can be absent simply because shortcut discovery is off.
 pub fn prune_uninstalled(apps: &mut Vec<Value>, discovery: &super::Discovery) -> bool {
@@ -466,6 +474,7 @@ pub fn add_missing(
                 settings.source(),
                 covers.get(&game.appid).map(PathBuf::as_path),
             );
+            app[library::PLAYNITE_FILL] = app["name"].clone();
             apps.push(app);
         }
     }
@@ -498,6 +507,23 @@ pub fn reconcile_checked(
         })
         .collect();
     let by_id: HashMap<String, &Game> = games.iter().map(|g| (g.appid.to_string(), *g)).collect();
+    // Hand edits over before building the index. Even an earlier copy
+    // of the same game must yield to the user's command or cover.
+    let mut changed = false;
+    for app in apps
+        .iter_mut()
+        .filter(|app| library::synced_by(app, "steam"))
+    {
+        if let Some(id) = app_id_of(app) {
+            let expected = by_id
+                .get(&id.to_string())
+                .map_or_else(|| expected_cmd(app, id), |game| launch_command_for(game));
+            if edited_outside(app, &expected) {
+                library::hand_over(app, "steam");
+                changed = true;
+            }
+        }
+    }
     // The games the user's own apps already have.
     let users: BTreeSet<u32> = apps
         .iter()
@@ -506,7 +532,6 @@ pub fn reconcile_checked(
         .collect();
     let source = settings.source();
     let remove_missing = settings.removes_missing();
-    let mut changed = false;
     let mut seen = BTreeSet::new();
     apps.retain_mut(|app| {
         let steam_id = id_of(app);
@@ -542,21 +567,12 @@ pub fn reconcile_checked(
         }
         seen.insert(steam_id.clone());
         if let Some(game) = by_id.get(&steam_id) {
-            if edited_outside(app, &launch_command_for(game)) {
-                // A manual command or cover belongs to the user from now on.
-                library::hand_over(app, "steam");
-                changed = true;
-            } else {
-                changed |= update(
-                    app,
-                    game,
-                    source,
-                    covers.get(&game.appid).map(PathBuf::as_path),
-                );
-            }
-        } else if parsed.is_some_and(|id| edited_outside(app, &expected_cmd(app, id))) {
-            library::hand_over(app, "steam");
-            changed = true;
+            changed |= update(
+                app,
+                game,
+                source,
+                covers.get(&game.appid).map(PathBuf::as_path),
+            );
         } else {
             if let Some(id) = parsed {
                 let mut edit = AppEdit::new(app);

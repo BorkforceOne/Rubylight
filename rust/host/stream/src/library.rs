@@ -77,7 +77,7 @@ fn scan_installed(settings: library::Settings) -> Scan {
         let roots = butterpollo_win_io::steam::roots();
         (
             discovery,
-            butterpollo_session::steam::discover_checked_with(&roots, true).games,
+            butterpollo_session::steam::discover_checked_with(&roots, true),
             butterpollo_session::steam::collections(&roots),
         )
     });
@@ -96,19 +96,7 @@ fn scan_installed(settings: library::Settings) -> Scan {
         tracing::warn!("{told}");
     }
     Scan::from_games(&discovery.games)
-        .adding(
-            steam
-                .iter()
-                .filter(|game| game.installed)
-                .map(|game| format!("steam:{}", game.appid)),
-        )
-        // A Playnite game of Steam's library takes its Steam id by title (`Scan::playnite_store`).
-        .titled(steam.iter().filter(|game| game.installed).map(|game| {
-            let game_id = format!("steam:{}", game.appid);
-            (library::Source::Steam, game.name.clone(), game_id)
-        }))
-        // Steam's installs are read above with its library off too, so its apps still say
-        // whether their game is installed.
+        .with_steam(&steam)
         .skipping(
             discovery
                 .skipped()
@@ -120,6 +108,7 @@ fn scan_installed(settings: library::Settings) -> Scan {
         // `0` is Steam's never played; without a read history the time is unknown.
         .playing(
             steam
+                .games
                 .iter()
                 .filter(|game| game.history)
                 .map(|game| (format!("steam:{}", game.appid), game.last_played)),
@@ -128,6 +117,7 @@ fn scan_installed(settings: library::Settings) -> Scan {
         // Steam's minutes count only when its play history was read.
         .played_for(
             steam
+                .games
                 .iter()
                 .filter(|game| game.history)
                 .map(|game| (format!("steam:{}", game.appid), game.playtime_minutes)),

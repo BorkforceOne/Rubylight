@@ -185,3 +185,68 @@ fn older_steam_exports_need_a_unique_manifest_directory() {
     playnite::identify_steam(&mut games, discover);
     assert_eq!(games[0].steam_id, None);
 }
+
+#[test]
+fn late_alias_toggle_hands_over_a_changed_steam_command_or_cover_before_deduplication() {
+    let f = Fixture::new();
+    let root = f.host.directory.join("Steam");
+    installed_manifest(&root, 570);
+    let discovery = steam::discover_checked(&[root]);
+    let settings = Settings::from_config(&Config::default());
+    for edit in [
+        json!({"cmd":"custom.exe"}),
+        json!({"image-path":"user.png","steam-artwork-client-path":"old.png"}),
+    ] {
+        let mut tile = json!({"name":"Edited","steam-id":"570","synced-by":"steam"});
+        tile.as_object_mut()
+            .unwrap()
+            .extend(edit.as_object().unwrap().clone());
+        let mut apps = vec![
+            tile,
+            json!({"playnite-id":"P","playnite-steam-id":"570","name":"P"}),
+        ];
+        let sync = |apps: &mut Vec<Value>| {
+            steam::reconcile_checked(
+                apps,
+                &[&discovery.games[0]],
+                &settings,
+                &Default::default(),
+                &[],
+                &discovery,
+            )
+        };
+        assert!(sync(&mut apps));
+        assert_eq!(apps.len(), 2);
+        assert_eq!(apps[0]["steam-managed"], "manual");
+        assert!(apps[0].get("synced-by").is_none());
+        for (k, v) in edit.as_object().unwrap() {
+            assert_eq!(apps[0][k], *v);
+        }
+        assert!(!sync(&mut apps));
+    }
+}
+
+#[test]
+fn late_alias_install_state_needs_a_complete_scan_to_report_an_absence() {
+    use butterpollo_session::native::{self, Scan};
+    let f = Fixture::new();
+    let root = f.host.directory.join("Steam");
+    installed_manifest(&root, 21690);
+    installed_manifest(&root, 570);
+    let roots = std::slice::from_ref(&root);
+    let scan =
+        |roots: &[PathBuf]| Scan::default().with_steam(&steam::discover_checked_with(roots, true));
+    let tile = serde_json::from_value(
+        json!({"name":"Legacy","playnite-id":"P","playnite-steam-id":"21690"}),
+    )
+    .unwrap();
+    assert_eq!(native::installed(&tile, &scan(roots)), Some(true));
+    let file = root.join("steamapps/appmanifest_21690.acf");
+    std::fs::write(&file, "").unwrap();
+    let partial = scan(roots);
+    assert_eq!(partial.installed("steam:570"), Some(true));
+    assert_eq!(native::installed(&tile, &partial), None);
+    assert_eq!(native::installed(&tile, &scan(&[])), None);
+    std::fs::remove_file(file).unwrap();
+    assert_eq!(native::installed(&tile, &scan(roots)), Some(false));
+}

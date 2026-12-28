@@ -810,3 +810,120 @@ fn steam_first_respects_legacy_playnite_tiles_and_removals_by_guid() {
     let present = butterpollo_session::steam::represented(&apps, &keys);
     assert_eq!(present, HashSet::from([570, 571]));
 }
+
+#[test]
+fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
+    use butterpollo_session::steam;
+    let _catalog = catalog_test();
+    *CATALOG.lock().unwrap() = Catalog::default();
+    for legacy in [
+        "owned",
+        "edited",
+        "dismissed",
+        "manual",
+        "external",
+        "cover",
+        "rename",
+    ] {
+        let f = crate::state::test_support::Fixture::new();
+        let host = &f.host;
+        let desktop = host.apps.read().unwrap()[0].clone();
+        let before = host.apps.read().unwrap().len();
+        let mut settings = Settings::from_config(&Default::default());
+        settings.auto_sync = true;
+        settings.fullscreen_entry = false;
+        let games = [Game {
+            id: "cold".into(),
+            name: "Playnite title".into(),
+            steam_id: Some(21690),
+            installed: true,
+            ..Default::default()
+        }];
+        let store = steam::Game {
+            appid: 21690,
+            name: "Different".into(),
+            installed: true,
+            ..Default::default()
+        };
+        let edited = json!({"name":"My edit","cmd":"mine.exe","playnite-id":"cold","playnite-managed":"manual"});
+        crate::steam::update_library(host, |apps, doc| {
+            match legacy {
+                "owned" => {
+                    apps.push(json!({"name":"Old","synced-by":"playnite","playnite-id":"cold"}))
+                }
+                "edited" => apps.push(edited),
+                _ => doc["launcher-dismissed"] = json!(["playnite:cold"]),
+            }
+            true
+        })
+        .unwrap();
+        let original = host.app_document.read().unwrap()["apps"][before].clone();
+        let steam_pass = || {
+            crate::steam::update_library(host, |apps, doc| {
+                steam::add_missing(
+                    apps,
+                    &[&store],
+                    &steam::Settings::from_config(&Default::default()),
+                    &Default::default(),
+                    &crate::library::steam_exclusions(doc, apps),
+                )
+            })
+            .unwrap()
+        };
+        assert!(steam_pass());
+        let user_copy = matches!(legacy, "manual" | "external" | "cover" | "rename");
+        if user_copy {
+            crate::steam::update_apps(host, |apps| {
+                let app = apps.last_mut().unwrap();
+                match legacy {
+                    "manual" => butterpollo_session::library::hand_over(app, "steam"),
+                    "cover" => {
+                        app["steam-artwork-client-path"] = json!("old.png");
+                        app["image-path"] = json!("mine.png");
+                    }
+                    "rename" => app["name"] = json!("custom"),
+                    _ => app["cmd"] = json!("custom.exe"),
+                }
+                true
+            })
+            .unwrap();
+        }
+        let saved_copy = host.app_document.read().unwrap()["apps"][before].clone();
+        let export =
+            |complete| apply_catalog(host, &games, complete, &settings, &Artwork::new()).unwrap();
+        let count = host.apps.read().unwrap().len();
+        export(false);
+        assert_eq!(host.apps.read().unwrap().len(), count);
+        let mut running =
+            crate::process::RunningApp::with_environment(&desktop, Default::default()).unwrap();
+        running.id = host.apps.read().unwrap().last().unwrap().id();
+        *host.current_app.lock().unwrap() = Some(running);
+        export(true);
+        assert_eq!(host.apps.read().unwrap().len(), count);
+        host.current_app.lock().unwrap().take();
+        export(true);
+        let saved = host.app_document.read().unwrap().clone();
+        let apps = saved["apps"].as_array().unwrap();
+        assert_eq!(
+            apps.len(),
+            before + usize::from(legacy != "dismissed"),
+            "{legacy}"
+        );
+        if legacy == "edited" {
+            assert_eq!(apps.last().unwrap(), &original);
+        }
+        if user_copy {
+            assert_eq!(apps.last().unwrap(), &saved_copy);
+        }
+        *CATALOG.lock().unwrap() = Catalog {
+            can_prune: true,
+            games: games.to_vec(),
+            ..Default::default()
+        };
+        let changed = steam_pass();
+        *CATALOG.lock().unwrap() = Catalog::default();
+        assert!(!changed);
+        assert!(!export(true));
+        assert_eq!(*host.app_document.read().unwrap(), saved);
+    }
+}

@@ -414,22 +414,7 @@ pub fn sync(h: &Shared) -> Result<Outcome> {
             Some((id, (cover, icon)))
         })
         .collect();
-    let changed = crate::steam::update_library_with_apps(h, |apps, document, current| {
-        let (dismissed, resolved) =
-            crate::library::playnite_dismissals(document, &games, can_prune);
-        let can_prune = can_prune
-            && crate::library::can_prune(h, current, |app| app.extra.contains_key("playnite-id"));
-        let mode = if !settings.auto_sync {
-            playnite::SyncMode::Refresh
-        } else if can_prune {
-            playnite::SyncMode::Full
-        } else {
-            playnite::SyncMode::AddOnly
-        };
-        let synced =
-            playnite::reconcile(apps, &games, &settings, now(), &artwork, mode, &dismissed);
-        playnite::fullscreen_entry(apps, settings.fullscreen_entry) | synced | resolved
-    })?;
+    let changed = apply_catalog(h, &games, can_prune, &settings, &artwork)?;
     if changed {
         tracing::info!(games = games.len(), "Playnite library synced");
     }
@@ -437,6 +422,33 @@ pub fn sync(h: &Shared) -> Result<Outcome> {
         changed,
         games: games.len(),
         covers_waiting: budget.more(),
+    })
+}
+fn apply_catalog(
+    h: &Shared,
+    games: &[Game],
+    can_prune: bool,
+    settings: &Settings,
+    artwork: &Artwork,
+) -> Result<bool> {
+    crate::steam::update_library_with_apps(h, |apps, document, current| {
+        let (dismissed, resolved) = crate::library::playnite_dismissals(document, games, can_prune);
+        let can_prune = can_prune
+            && crate::library::can_prune(h, current, |app| {
+                app.extra.contains_key("playnite-id")
+                    || app
+                        .extra
+                        .contains_key(butterpollo_session::library::PLAYNITE_FILL)
+            });
+        let mode = if !settings.auto_sync {
+            playnite::SyncMode::Refresh
+        } else if can_prune {
+            playnite::SyncMode::Full
+        } else {
+            playnite::SyncMode::AddOnly
+        };
+        let synced = playnite::reconcile(apps, games, settings, now(), artwork, mode, &dismissed);
+        playnite::fullscreen_entry(apps, settings.fullscreen_entry) | synced | resolved
     })
 }
 struct Watch {
