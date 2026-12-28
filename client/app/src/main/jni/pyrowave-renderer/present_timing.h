@@ -242,12 +242,12 @@ public:
     // the queue, once full, stays full, three refreshes deep at 120 Hz. On a network that pauses often that
     // costs no more than the layer has to hold and shows them more evenly; on a calm one the layer is 4 to
     // 8 ms faster and about as even. At 60 Hz the queue is a refresh shorter and never the slower one.
-    // With a stream a little slower the queue runs empty by itself and is the faster one, about as even at
-    // 116 pictures on 120 refreshes; at 108 and fewer the layer is more even, which counts for Balanced.
+    // With a stream a little slower the queue runs empty by itself and is the faster one, at 90 pictures on
+    // 120 refreshes by 7 ms and about as even. From two refreshes a picture on the layer is ahead again.
     bool layerBetter() const {
         if (mode_ != Mode::Immediate && mode_ != Mode::Balanced) return true;
         if (streamIntervalNs_ <= periodNs_ + periodNs_ / 200) return periodNs_ < kShortQueueNs && networkEven_;
-        return mode_ == Mode::Balanced ? streamIntervalNs_ > periodNs_ + periodNs_ / 20 : heldForDelay();
+        return screenMuchFaster();
     }
     int64_t periodNs() const { return periodNs_; }
     int64_t phaseNs() const { return phaseNs_; }
@@ -343,7 +343,8 @@ private:
     }
     // Low latency on a screen faster than the stream: a picture off by one refresh is off by less than
     // a picture there, so the delay counts for more
-    bool heldForDelay() const { return mode_ == Mode::Immediate && streamIntervalNs_ > periodNs_ * 3 / 2; }
+    bool heldForDelay() const { return mode_ == Mode::Immediate && screenMuchFaster(); }
+    bool screenMuchFaster() const { return streamIntervalNs_ > periodNs_ * 3 / 2; }
     // From ready to shown: the compositor starts a refresh ahead, and the draw comes before that
     int64_t heldLeadNs() const { return periodNs_ + std::min(periodNs_ / 2, kHeldDrawNs) + heldMoreNs_; }
     // Each picture gets the refresh as far after the last picture's as the PC's times are apart, and

@@ -892,9 +892,10 @@ static void testARestlessNetworkIsLeftToTheWindow() {
              std::tuple{Low, fast, int64_t(0), true, false}, std::tuple{Balanced, fast, fast, true, false},
              // Clocks that differ a little: still one for every refresh
              std::tuple{Low, fast, fast + 30'000, true, false}, std::tuple{Balanced, fast, fast - 30'000, true, false},
-             // 116 on 120, then 108 on 120: the queue runs empty by itself
+             // 116, 108 and 90 on 120: the queue runs empty by itself
              std::tuple{Low, fast, fast * 103 / 100, false, false}, std::tuple{Balanced, fast, fast * 103 / 100, false, false},
-             std::tuple{Low, fast, fast * 111 / 100, false, false}, std::tuple{Balanced, fast, fast * 111 / 100, true, true},
+             std::tuple{Low, fast, fast * 111 / 100, false, false}, std::tuple{Balanced, fast, fast * 111 / 100, false, false},
+             std::tuple{Low, fast, fast * 4 / 3, false, false}, std::tuple{Balanced, fast, fast * 4 / 3, false, false},
              // 60 on 120
              std::tuple{Low, fast, slow, true, true}, std::tuple{Balanced, fast, slow, true, true}}) {
         Timing timing;
