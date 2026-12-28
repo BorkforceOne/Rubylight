@@ -75,7 +75,7 @@ fn device_decodes_with(node: Option<u32>, codec: Codec, log: bool) -> bool {
 }
 
 /// The GPU, driver version and render node a check result belongs to.
-pub(super) fn check_key(node: Option<u32>, codec: Codec) -> native_check::Key {
+fn device_key(node: Option<u32>, codec: Codec) -> native_check::Key {
     // iHD's vendor string identifies the driver but can be identical across generations.
     // Bind the result to the PCI device on the node the native session will actually open.
     let minor = node.or_else(|| {
@@ -127,21 +127,38 @@ fn decode_clips(
     }
 }
 
-/// Whether the device decodes the built-in clips right, remembered once for this GPU and driver
-/// version, or why not.
+/// This key never goes to disk or needs to open the driver.
+pub(super) fn check_key(node: Option<u32>, codec: Codec) -> native_check::Key {
+    native_check::Key::new(LABEL, format!("node={node:?}"), codec)
+}
+
+fn start_check(node: Option<u32>, codec: Codec) {
+    native_check::start(
+        check_key(node, codec),
+        move || {
+            if !device_decodes(node, codec) {
+                return Err("the device has no VA driver of its own that decodes it".into());
+            }
+            Ok(device_key(node, codec))
+        },
+        decode_clips(node, codec),
+    );
+}
+
 pub(super) fn device_decodes_right(node: Option<u32>, codec: Codec) -> Result<(), String> {
-    native_check::passed(check_key(node, codec), decode_clips(node, codec))
+    start_check(node, codec);
+    native_check::answer(check_key(node, codec), native_check::PATIENCE)
 }
 
 /// Whether the device decodes the built-in clips right now, without the remembered answer.
 pub(super) fn device_decodes_right_fresh(node: Option<u32>, codec: Codec) -> Result<(), String> {
-    native_check::check_now(&check_key(node, codec), decode_clips(node, codec))
+    native_check::check_now(&device_key(node, codec), decode_clips(node, codec))
 }
 
 /// Asks that in the background for the codecs most streams have.
 pub(super) fn check_ahead(node: Option<u32>) {
     for codec in [Codec::Hevc, Codec::H264] {
-        native_check::start(check_key(node, codec), decode_clips(node, codec));
+        start_check(node, codec);
     }
 }
 

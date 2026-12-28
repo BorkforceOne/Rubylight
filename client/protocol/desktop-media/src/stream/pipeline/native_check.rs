@@ -22,7 +22,7 @@ use crate::native_decode::Codec;
 
 /// How long a stream's start waits for the answer, which takes about a tenth of a second. A driver
 /// that hangs in the check must not keep the stream from starting: FFmpeg takes it then.
-const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 2 });
+pub(super) const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 60 } else { 2 });
 
 /// Bump when the clips, their checksums or the checksum itself change, so old results do not count.
 const CHECK_VERSION: u32 = 1;
@@ -263,7 +263,7 @@ fn answers() -> MutexGuard<'static, Answers> {
 }
 
 /// What a stream said of the decoder in the meantime ([`refuse`]) stands.
-fn settle(key: Key, answer: Result<(), String>, remember_it: bool) {
+fn settle(key: Key, answer: Result<(), String>, cache: Option<Key>) {
     let mut answers = answers();
     let newly = match answers.iter_mut().find(|(asked, _)| *asked == key) {
         Some((_, known)) => {
@@ -278,8 +278,8 @@ fn settle(key: Key, answer: Result<(), String>, remember_it: bool) {
     };
     drop(answers);
     ANSWERED.notify_all();
-    if newly && remember_it {
-        remember(&key, &answer);
+    if newly && let Some(cache) = cache {
+        remember(&cache, &answer);
     }
 }
 
@@ -307,53 +307,43 @@ pub(super) fn refuse(key: Key, reason: &str) {
     ANSWERED.notify_all();
 }
 
-/// Exactly one caller checks this key. No filesystem operation holds the answers lock.
-fn begin(key: &Key) -> bool {
+/// Deduplicate by the process-local device (render node on Linux). Only the worker
+/// probes eligibility and resolves the full GPU/driver key used on disk.
+pub(super) fn start(
+    key: Key,
+    identify: impl FnOnce() -> Result<Key, String> + Send + 'static,
+    mut decode: impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String> + Send + 'static,
+) {
     {
         let mut entries = answers();
-        if entries.iter().any(|(asked, _)| asked == key) {
-            return false;
+        if entries.iter().any(|(asked, _)| *asked == key) {
+            return;
         }
         entries.push((key.clone(), None));
     }
-    if let Some(answer) = remembered(key) {
-        settle(key.clone(), answer, false);
-        return false;
-    }
-    true
-}
-
-fn run_check(key: Key, mut decode: impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String>) {
-    match catch_unwind(AssertUnwindSafe(|| check(&key, &mut decode))) {
-        Ok(answer) => settle(key, answer, true),
-        Err(_) => settle(
-            key,
-            Err("the check panicked before it could answer".into()),
-            false,
-        ),
-    }
-}
-
-/// Starts the check of `key`'s decoder in the background, unless it has been started before or
-/// its GPU and driver version already answered. `decode` decodes the first `pictures` access units
-/// of a clip and returns each shown picture as tight NV12 at the clip's visible size.
-pub(super) fn start(
-    key: Key,
-    decode: impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String> + Send + 'static,
-) {
-    if !begin(&key) {
-        return;
-    }
     let thread_key = key.clone();
     let thread = std::thread::Builder::new().name("decoder-check".into());
-    if let Err(error) = thread.spawn(move || run_check(thread_key, decode)) {
-        settle(key, Err(format!("no thread for the check: {error}")), false);
+    if let Err(error) = thread.spawn(move || {
+        let mut cache = None;
+        let answer = catch_unwind(AssertUnwindSafe(|| {
+            let device = identify()?;
+            if let Some(answer) = remembered(&device) {
+                return answer;
+            }
+            let answer = check(&device, &mut decode);
+            cache = Some(device);
+            answer
+        }))
+        .unwrap_or_else(|_| Err("the check panicked before it could answer".into()));
+        settle(thread_key, answer, cache);
+    }) {
+        settle(key, Err(format!("no thread for the check: {error}")), None);
     }
 }
 
 /// Whether `key`'s decoder gets the clips right, or why not. Waits `patience` for a check that is
 /// running.
-fn answer(key: Key, patience: Duration) -> Result<(), String> {
+pub(super) fn answer(key: Key, patience: Duration) -> Result<(), String> {
     let known = |answers: &Answers| {
         let known = answers.iter().find(|(asked, _)| *asked == key);
         known.and_then(|(_, answer)| answer.clone())
@@ -375,11 +365,13 @@ fn answer(key: Key, patience: Duration) -> Result<(), String> {
 }
 
 /// [`start`] and its answer. Streams after the first get the same one.
+#[cfg(test)]
 pub(super) fn passed(
     key: Key,
     decode: impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String> + Send + 'static,
 ) -> Result<(), String> {
-    start(key.clone(), decode);
+    let device = key.clone();
+    start(key.clone(), move || Ok(device), decode);
     answer(key, PATIENCE)
 }
 
@@ -586,13 +578,36 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn stalled_identity_lookup_times_out_before_decoding() {
+        let key = Key::new("identity", "node", Codec::Hevc);
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        start(
+            key.clone(),
+            move || {
+                wait.recv_timeout(Duration::from_secs(5)).unwrap();
+                Err("late identity failure".into())
+            },
+            |_, _| unreachable!(),
+        );
+        let early = answer(key.clone(), Duration::from_millis(10));
+        assert_eq!(early, Err("the driver has not answered yet".into()));
+        go.send(()).unwrap();
+        assert_eq!(answer(key, Duration::ZERO), early);
+    }
+
+    #[test]
     fn a_stream_does_not_wait_for_a_driver_that_hangs() {
         let key = Key::new("slow", "gpu", Codec::H264);
         let (go, wait) = std::sync::mpsc::channel::<()>();
-        start(key.clone(), move |_, _| {
-            wait.recv().unwrap();
-            Err("an answer after all".into())
-        });
+        let device = key.clone();
+        start(
+            key.clone(),
+            move || Ok(device),
+            move |_, _| {
+                wait.recv().unwrap();
+                Err("an answer after all".into())
+            },
+        );
         let early = answer(key.clone(), Duration::from_millis(10));
         assert_eq!(early, Err("the driver has not answered yet".into()));
         go.send(()).unwrap();
@@ -603,7 +618,12 @@ pub(super) mod tests {
     #[test]
     fn a_panicking_check_answers_instead_of_leaving_streams_waiting() {
         let key = Key::new("panic", "gpu", Codec::H264);
-        start(key.clone(), |_, _| panic!("the driver's answer blew up"));
+        let device = key.clone();
+        start(
+            key.clone(),
+            move || Ok(device),
+            |_, _| panic!("the driver's answer blew up"),
+        );
         let began = std::time::Instant::now();
         let answer = answer(key.clone(), PATIENCE);
         assert!(began.elapsed() < Duration::from_secs(5));

@@ -326,30 +326,48 @@ fn vaapi_device_with(
     node: Option<u32>,
     log: bool,
 ) -> Result<crate::linux_video::VaapiIdentity, String> {
-    type Known = Vec<(
-        Option<u32>,
-        Result<crate::linux_video::VaapiIdentity, String>,
-    )>;
-    static KNOWN: std::sync::Mutex<Known> = std::sync::Mutex::new(Vec::new());
-    let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, identity)) = known.iter().find(|(asked, _)| *asked == node) {
-        return identity.clone();
-    }
-    let identity = crate::linux_video::vaapi_identity(node);
-    if log {
-        match &identity {
-            Ok(identity) => crate::linux_video::note(&identity.line()),
-            Err(error) => {
-                let node = node.map_or_else(
-                    || "the default device".to_owned(),
-                    |minor| format!("renderD{minor}"),
-                );
-                crate::linux_video::note(&format!("vaapi: does not open on {node} ({error})"));
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex, OnceLock, mpsc};
+
+    // FFmpeg asks the same question after a native timeout. Never hold the cache
+    // lock across a driver call, or let fallback wait indefinitely for that call.
+    type Probe = Arc<OnceLock<Result<crate::linux_video::VaapiIdentity, String>>>;
+    static KNOWN: Mutex<BTreeMap<Option<u32>, Probe>> = Mutex::new(BTreeMap::new());
+    let probe = KNOWN
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(node)
+        .or_default()
+        .clone();
+    probe
+        .get_or_init(|| {
+            let (send, receive) = mpsc::channel();
+            std::thread::Builder::new()
+                .name("vaapi-identity".into())
+                .spawn(move || {
+                    let _ = send.send(crate::linux_video::vaapi_identity(node));
+                })
+                .map_err(|error| error.to_string())?;
+            let identity = receive
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .map_err(|error| format!("VA-API identity unavailable: {error}"))?;
+            if log {
+                match &identity {
+                    Ok(identity) => crate::linux_video::note(&identity.line()),
+                    Err(error) => {
+                        let node = node.map_or_else(
+                            || "the default device".to_owned(),
+                            |minor| format!("renderD{minor}"),
+                        );
+                        crate::linux_video::note(&format!(
+                            "vaapi: does not open on {node} ({error})"
+                        ));
+                    }
+                }
             }
-        }
-    }
-    known.push((node, identity.clone()));
-    identity
+            identity
+        })
+        .clone()
 }
 
 /// Opens the first backend of `order` that opens; `failed` hears about each one that did not, and

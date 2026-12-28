@@ -1375,21 +1375,17 @@ impl Decoder {
                 NativeDecoding::Off => false,
                 NativeDecoding::On => vaapi_direct::device_decodes(node, codec),
                 NativeDecoding::Automatic => {
-                    if vaapi_direct::device_decodes(node, codec) {
-                        match vaapi_direct::device_decodes_right(node, codec) {
-                            Ok(()) => true,
-                            Err(why) => {
-                                say_native_check_failed(
-                                    &self.shared,
-                                    "native VA-API",
-                                    &vaapi_direct::check_key(node, codec),
-                                    &why,
-                                );
-                                false
-                            }
+                    match vaapi_direct::device_decodes_right(node, codec) {
+                        Ok(()) => true,
+                        Err(why) => {
+                            say_native_check_failed(
+                                &self.shared,
+                                "native VA-API",
+                                &vaapi_direct::check_key(node, codec),
+                                &why,
+                            );
+                            false
                         }
-                    } else {
-                        false
                     }
                 }
             };
