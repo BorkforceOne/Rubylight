@@ -18,7 +18,7 @@ use std::{
     collections::BTreeMap,
     io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::{ChildStdin, Command, Stdio},
     sync::mpsc,
     time::{Duration, Instant},
 };
@@ -102,6 +102,60 @@ fn endpoints(output: &mut impl Read, mut found: impl FnMut(Endpoints)) -> Result
         return Ok(());
     }
     Err(remedy.unwrap_or(if display.is_some() { PIPEWIRE } else { GPU }))
+}
+
+/// Keep the only writer to the private game's pipe here until discovery succeeds.
+/// On failure the wrapper sees EOF and the process owns cleanup of the whole job.
+fn start(
+    command: Command,
+    directory: Option<&Path>,
+    environment: &BTreeMap<String, String>,
+    lifetime: Lifetime<'_>,
+    limit: Duration,
+    cancel: Option<&CommandCancellation>,
+) -> Result<(Process, Option<ChildStdin>, Endpoints)> {
+    let (child, (gate, _, output)) =
+        Process::start(command, directory, environment, lifetime, Stdio::null)?;
+    let mut output = output.context("Missing gamescope startup pipe")?;
+    let (send, receive) = mpsc::sync_channel(2);
+    std::thread::Builder::new()
+        .name("gamescope-log".into())
+        .stack_size(128 * 1024)
+        .spawn(move || {
+            let found = |found| {
+                let _ = send.send(Ok(found));
+            };
+            if let Err(remedy) = endpoints(&mut output, found) {
+                let _ = send.send(Err(remedy));
+            }
+            let _ = std::io::copy(&mut output, &mut std::io::sink());
+        })?;
+    let deadline = Instant::now() + limit;
+    let mut early: Option<(Endpoints, Instant)> = None;
+    let found = loop {
+        let now = Instant::now();
+        if let Some((found, _)) = early.take_if(|(_, until)| now >= *until) {
+            break found;
+        }
+        ensure!(
+            !cancel.is_some_and(CommandCancellation::requested),
+            "Gamescope launch cancelled"
+        );
+        ensure!(
+            now < deadline,
+            "Gamescope did not start in time. {PIPEWIRE}"
+        );
+        match receive.recv_timeout(Duration::from_millis(50)) {
+            Ok(Ok(found)) if found.2.is_some() => break found,
+            Ok(Ok(found)) => early = Some((found, x11_deadline(Instant::now(), deadline))),
+            Ok(Err(remedy)) => bail!("Gamescope did not expose a private stream. {remedy}"),
+            Err(mpsc::RecvTimeoutError::Timeout) if child.exit_code()?.is_none() => {
+                continue;
+            }
+            _ => bail!("Gamescope exited before the game started. {GPU}"),
+        }
+    };
+    Ok((child, gate, found))
 }
 
 /// How the store client starts that brings the game.
@@ -234,7 +288,7 @@ impl Process {
         let hdr = environment
             .get("SUNSHINE_CLIENT_HDR")
             .is_some_and(|s| s == "true");
-        compositor::launch(rate, hdr, cancel, |mut command, layer, limit| {
+        let (child, gate) = compositor::launch(rate, hdr, cancel, |mut command, layer, limit| {
             let job = Job::gamescope()?;
             command
                 .args(["--backend", "headless", "--expose-wayland"])
@@ -242,11 +296,7 @@ impl Process {
             if matches!(steam, Some(Steam::Controller)) {
                 command.arg("-e");
             }
-            // The game cannot supply messages on the compositor's discovery pipe. Pass every
-            // argument literally, including ROM names and imported commands.
-            command.args(["--", "/bin/sh", "-c", "exec \"$@\" 2>&1", "rubylight"]);
-            // Scope the output to the game, leaving gamescope's video node and the desktop alone.
-            compositor::game_env(&mut command, layer, environment);
+            compositor::game_command(&mut command, layer, environment);
             if matches!(steam, Some(Steam::Desktop)) {
                 // As with -e, open web links in Steam instead of the desktop browser.
                 command.arg("SRT_URLOPEN_PREFER_STEAM=1");
@@ -263,52 +313,14 @@ impl Process {
                     command.env(key, &fps);
                 }
             }
-            let (mut child, (_, _, output)) = Self::start(
+            let (mut child, gate, (node, display, x11)) = start(
                 command,
                 directory,
                 environment,
                 Lifetime::Gamescope(job, layer),
-                Stdio::null,
+                limit,
+                cancel,
             )?;
-            let mut output = output.context("Missing gamescope startup pipe")?;
-            let (send, receive) = mpsc::sync_channel(2);
-            std::thread::Builder::new()
-                .name("gamescope-log".into())
-                .stack_size(128 * 1024)
-                .spawn(move || {
-                    let found = |found| {
-                        let _ = send.send(Ok(found));
-                    };
-                    if let Err(remedy) = endpoints(&mut output, found) {
-                        let _ = send.send(Err(remedy));
-                    }
-                    let _ = std::io::copy(&mut output, &mut std::io::sink());
-                })?;
-            let deadline = Instant::now() + limit;
-            let mut early: Option<(Endpoints, Instant)> = None;
-            let (node, display, x11) = loop {
-                let now = Instant::now();
-                if let Some((found, _)) = early.take_if(|(_, until)| now >= *until) {
-                    break found;
-                }
-                ensure!(
-                    !cancel.is_some_and(CommandCancellation::requested),
-                    "Gamescope launch cancelled"
-                );
-                ensure!(
-                    now < deadline,
-                    "Gamescope did not start in time. {PIPEWIRE}"
-                );
-                match receive.recv_timeout(Duration::from_millis(50)) {
-                    Ok(Ok(found)) if found.2.is_some() => break found,
-                    Ok(Ok(found)) => early = Some((found, x11_deadline(Instant::now(), deadline))),
-                    Ok(Err(remedy)) => bail!("Gamescope did not expose a private stream. {remedy}"),
-                    Err(mpsc::RecvTimeoutError::Timeout) if child.exit_code()?.is_none() => {
-                        continue;
-                    }
-                    _ => bail!("Gamescope exited before the game started. {GPU}"),
-                }
-            };
             let stage = x11.map(|display| Stage {
                 display,
                 steam: steam == Some(Steam::Controller),
@@ -324,8 +336,11 @@ impl Process {
                 stage,
             )?;
             child.gamescope = Some(reservation.clone());
-            Ok(child)
-        })
+            Ok((child, gate))
+        })?;
+        // A release can never lead back into compositor selection.
+        compositor::release(gate, cancel)?;
+        Ok(child)
     }
 }
 

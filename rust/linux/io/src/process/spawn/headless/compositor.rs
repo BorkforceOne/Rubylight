@@ -1,7 +1,7 @@
 //! Optional Gamescope for a private launch. Only the matching compositor, helper and
 //! Vulkan layer understand this combination of fractional refresh, pacing and HDR.
 use super::{BTreeMap, Command, CommandCancellation, Path, PathBuf, Rate, Result, find_program};
-use std::{env, ffi::OsString, time::Duration};
+use std::{env, ffi::OsString, io::Write, process::ChildStdin, time::Duration};
 
 /// How long a compositor may take until it names its picture and its display.
 const START: Duration = Duration::from_secs(15);
@@ -52,12 +52,20 @@ pub(in crate::process::spawn) fn private_environment(
     Ok(())
 }
 
-pub(super) fn game_env(
+/// Keep game output off the discovery pipe and pass the command literally. The
+/// bundled Gamescope and its reaper preserve stdin. EOF without a newline means
+/// the host died or rejected this attempt. Only the private attempt can be retried on stock.
+pub(super) fn game_command(
     command: &mut Command,
     layer: Option<&Path>,
     extras: &BTreeMap<String, String>,
 ) {
-    command.arg("/usr/bin/env");
+    let wrapper = if layer.is_some() {
+        r#"IFS= read -r _ || exit 1; exec "$@" </dev/null 2>&1"#
+    } else {
+        r#"exec "$@" 2>&1"#
+    };
+    command.args(["--", "/bin/sh", "-c", wrapper, "rubylight", "/usr/bin/env"]);
     // Only the reaper needs the private bin directory. Keep the layer for the game.
     if layer.is_some() {
         if let Some(path) = value(extras, "PATH") {
@@ -68,6 +76,20 @@ pub(super) fn game_env(
             command.args(["-u", "PATH"]);
         }
     }
+}
+
+pub(super) fn release(
+    gate: Option<ChildStdin>,
+    cancel: Option<&CommandCancellation>,
+) -> Result<()> {
+    if let Some(mut gate) = gate {
+        anyhow::ensure!(
+            !cancel.is_some_and(CommandCancellation::requested),
+            "Gamescope launch cancelled"
+        );
+        gate.write_all(b"\n")?;
+    }
+    Ok(())
 }
 
 pub(super) fn launch<T>(
@@ -234,6 +256,7 @@ fn private_gamescope_and_game_receive_their_own_paths() {
         r#"echo "$PATH"
 echo "$VK_ADD_IMPLICIT_LAYER_PATH"
 echo "$DISABLE_GAMESCOPE_WSI"
+shift
 exec "$@""#,
         "gamescope",
     ]);
@@ -243,9 +266,9 @@ exec "$@""#,
         ("DISABLE_GAMESCOPE_WSI".into(), "0".into()),
     ]
     .into();
-    game_env(&mut command, Some(dir), &extras);
+    game_command(&mut command, Some(dir), &extras);
     command.args(["/usr/bin/printenv", "PATH", "VK_ADD_IMPLICIT_LAYER_PATH"]);
-    let (_child, (_, output, _)) = Process::start(
+    let (_child, (gate, output, _)) = Process::start(
         command,
         None,
         &extras,
@@ -253,6 +276,7 @@ exec "$@""#,
         Stdio::piped,
     )
     .unwrap();
+    release(gate, None).unwrap();
     let mut actual = String::new();
     output.unwrap().read_to_string(&mut actual).unwrap();
     let dir = dir.display();
@@ -264,26 +288,32 @@ exec "$@""#,
     );
 }
 
-#[test]
-fn installed_package_is_preferred_and_failed_launch_retries_only_once() {
+#[cfg(test)]
+fn executable(path: &Path, script: &str) {
     use std::os::unix::fs::PermissionsExt;
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp
-        .path()
+    std::fs::write(path, script).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(test)]
+fn fake_package(root: &Path, script: &str) -> PathBuf {
+    let dir = root
         .canonicalize()
         .unwrap()
         .join("lib/rubylight-gamescope/v1");
     std::fs::create_dir_all(&dir).unwrap();
-    for file in [
-        "wsi.json",
-        "wsi.so",
-        "gamescopereaper",
-        "rubylight-gamescope",
-    ] {
-        let path = dir.join(file);
-        std::fs::write(&path, "broken executable").unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    for file in ["wsi.json", "wsi.so", "gamescopereaper"] {
+        executable(&dir.join(file), "");
     }
+    let binary = dir.join("rubylight-gamescope");
+    executable(&binary, script);
+    binary
+}
+
+#[test]
+fn installed_package_is_preferred_and_failed_launch_retries_only_once() {
+    let temp = tempfile::tempdir().unwrap();
+    let binary = fake_package(temp.path(), "#!/missing/interpreter\n");
     for (setting, fail, expect) in [
         (None, false, vec![true]),
         (Some("0"), false, vec![false]),
@@ -293,7 +323,7 @@ fn installed_package_is_preferred_and_failed_launch_retries_only_once() {
         select(
             (fail || setting.is_some()).then(|| "/bin/true".into()),
             setting.map(AsRef::as_ref),
-            || Some(dir.join("rubylight-gamescope")),
+            || Some(binary.clone()),
             Rate(60_000),
             true,
             None,
@@ -325,30 +355,14 @@ fn installed_package_is_preferred_and_failed_launch_retries_only_once() {
 
 #[test]
 fn a_cancelled_launch_is_not_tried_again() {
-    use std::os::unix::fs::PermissionsExt;
     let temp = tempfile::tempdir().unwrap();
-    let dir = temp
-        .path()
-        .canonicalize()
-        .unwrap()
-        .join("lib/rubylight-gamescope/v1");
-    std::fs::create_dir_all(&dir).unwrap();
-    for file in [
-        "wsi.json",
-        "wsi.so",
-        "gamescopereaper",
-        "rubylight-gamescope",
-    ] {
-        let path = dir.join(file);
-        std::fs::write(&path, []).unwrap();
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    let binary = fake_package(temp.path(), "");
     let cancel = CommandCancellation::new().unwrap();
     let mut calls = 0;
     let result = select(
         Some("/bin/true".into()),
         None,
-        || Some(dir.join("rubylight-gamescope")),
+        || Some(binary.clone()),
         Rate(120_000),
         false,
         Some(&cancel),
@@ -360,4 +374,116 @@ fn a_cancelled_launch_is_not_tried_again() {
     );
     assert!(result.is_err());
     assert_eq!(calls, 1);
+}
+
+#[cfg(test)]
+const READY: &str = r#"#!/bin/sh
+while [ "$1" != -- ]; do shift; done
+shift
+echo "Running compositor on wayland display 'gamescope-0'" >&2
+echo 'Starting Xwayland on :2' >&2
+echo 'stream available on node ID: 44' >&2
+echo "${0##*/}" >> dispatched
+exec "$@"
+"#;
+
+#[cfg(test)]
+fn run_game(private: &str, expected: &str) {
+    use super::{Job, Lifetime, start};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let binary = fake_package(&root, private);
+    let stock = root.join("gamescope");
+    executable(&stock, READY);
+    let (child, gate) = select(
+        Some(stock),
+        None,
+        || Some(binary),
+        Rate(60_000),
+        false,
+        None,
+        |mut command, layer, limit| {
+            if layer.is_none() {
+                assert!(!root.join("marker").exists());
+            }
+            let extras = BTreeMap::from([("GAME_VAR".into(), "test value".into())]);
+            game_command(&mut command, layer, &extras);
+            command.args([
+                "/bin/sh",
+                "-c",
+                r#"echo "$1|$2|$GAME_VAR" >> marker; exit 37"#,
+                "game",
+                "two words",
+                "$literal *",
+            ]);
+            let (child, gate, _) = start(
+                command,
+                Some(&root),
+                &extras,
+                Lifetime::Gamescope(Job::new(false), layer),
+                limit.min(Duration::from_millis(500)),
+                None,
+            )?;
+            Ok((child, gate))
+        },
+    )
+    .unwrap();
+    release(gate, None).unwrap();
+    assert_eq!(child.wait(Duration::from_secs(5)).unwrap(), 37);
+    assert_eq!(
+        std::fs::read_to_string(root.join("dispatched")).unwrap(),
+        expected
+    );
+    assert_eq!(
+        std::fs::read_to_string(root.join("marker")).unwrap(),
+        "two words|$literal *|test value\n"
+    );
+}
+
+#[test]
+fn missing_endpoints_after_dispatch_only_run_the_game_under_stock() {
+    run_game(
+        r#"#!/bin/sh
+while [ "$1" != -- ]; do shift; done
+shift
+echo "${0##*/}" >> dispatched
+exec "$@"
+"#,
+        "rubylight-gamescope\ngamescope\n",
+    );
+}
+
+#[test]
+fn a_broken_private_executable_still_starts_the_game_once() {
+    run_game("#!/missing/interpreter\n", "gamescope\n");
+}
+
+#[test]
+fn a_ready_private_launch_preserves_arguments_environment_directory_and_status() {
+    run_game(READY, "rubylight-gamescope\n");
+}
+
+#[test]
+fn losing_the_host_pipe_ends_the_waiting_wrapper_without_running_the_game() {
+    use super::{Job, Lifetime, start};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let binary = fake_package(&root, READY);
+    let layer = binary.parent();
+    let mut command = Command::new(&binary);
+    game_command(&mut command, layer, &BTreeMap::new());
+    command.args(["/bin/sh", "-c", "echo started > marker"]);
+    let (child, gate, _) = start(
+        command,
+        Some(&root),
+        &BTreeMap::new(),
+        Lifetime::Gamescope(Job::new(false), layer),
+        Duration::from_secs(5),
+        None,
+    )
+    .unwrap();
+    drop(gate);
+    assert_eq!(child.wait(Duration::from_secs(5)).unwrap(), 1);
+    assert!(!root.join("marker").exists());
+    assert_eq!(child.active_processes().unwrap(), 0);
 }

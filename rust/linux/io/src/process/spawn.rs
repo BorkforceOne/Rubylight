@@ -164,10 +164,13 @@ impl Process {
             }
             command.env(key, value);
         }
+        command.stdin(stdio()).stdout(stdio()).stderr(stdio());
         let mut job = match lifetime {
             Lifetime::Gamescope(job, layer) => {
                 if let Some(dir) = layer {
                     headless::private_environment(&mut command, dir, extras)?;
+                    // The private compositor passes this pipe to the waiting game wrapper.
+                    command.stdin(Stdio::piped());
                 }
                 job
             }
@@ -184,7 +187,6 @@ impl Process {
         } else if let Some(home) = std::env::home_dir().filter(|home| home.is_dir()) {
             command.current_dir(home);
         }
-        command.stdin(stdio()).stdout(stdio()).stderr(stdio());
         if headless {
             command.stderr(Stdio::piped());
             for name in ["DISPLAY", "WAYLAND_DISPLAY", "WAYLAND_SOCKET", "XAUTHORITY"] {
