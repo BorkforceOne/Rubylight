@@ -390,13 +390,16 @@ void Renderer::presentLoop() {
         bool ok = true;
         if (below != 0) {
             const bool drawn = index >= 0 && drawBelow(index, belowNew, &ok);
+            // What went into the window is not on the layer yet: it is drawn there too, unless a new
+            // picture comes first
+            if (directScreen.shown()) drawAgain = true;
             std::lock_guard<std::mutex> lock(slotMutex);
             belowAnswered = below;
             belowDrawn = drawn;
             belowCv.notify_all();
         }
         if (lutPendingOnly) {
-            if (applyPendingLut()) lutRedraw = true;
+            if (applyPendingLut()) drawAgain = true;
             continue;
         }
         if (below == 0) {
@@ -856,7 +859,7 @@ bool Renderer::recordDraw(int index, uint32_t imageIndex, const FrameWarpApi *wa
         vk.CmdDraw(cmd, 3, 1, 0, 0);
     }
     lensDrawn = lensVersion;
-    lutRedraw = false;
+    drawAgain = false;
     vk.CmdEndRenderPass(cmd);
     if (direct) directScreen.endDraw(cmd);
     if (gen != nullptr) generation->engine.endFill(cmd);
@@ -874,7 +877,7 @@ void Renderer::setLens(const LensDraw &value) {
 
 // The picture on screen shows the lens as it was. Nothing is drawn for it into a front buffer.
 bool Renderer::lensPending() const {
-    return shownSlot >= 0 && (lutRedraw || (!frontBuffer && lens.changed(lensDrawn)));
+    return shownSlot >= 0 && (drawAgain || (!frontBuffer && lens.changed(lensDrawn)));
 }
 
 // How long until the picture on screen may be drawn again for the lens: not while a new one can

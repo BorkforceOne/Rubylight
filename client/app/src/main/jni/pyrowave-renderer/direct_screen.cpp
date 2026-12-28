@@ -92,7 +92,8 @@ bool DirectScreen::prepare(VkDevice onDevice, uint32_t queueFamily, ANativeWindo
 
 const char *DirectScreen::makePass() {
     if (pass != VK_NULL_HANDLE) return nullptr;
-    // Compatible with the renderer's own, whose pipelines draw into it, but the layouts are the barriers'
+    // Compatible with the renderer's own, whose pipelines draw into it: only the layouts may differ, and
+    // here they are the barriers'
     VkAttachmentDescription attachment = {};
     attachment.format = format;
     attachment.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -111,6 +112,9 @@ const char *DirectScreen::makePass() {
     info.pAttachments = &attachment;
     info.subpassCount = 1;
     info.pSubpasses = &subpass;
+    const VkSubpassDependency dependency = drawDependency(false);
+    info.dependencyCount = 1;
+    info.pDependencies = &dependency;
     return vk.CreateRenderPass(device, &info, nullptr, &pass) == VK_SUCCESS ? nullptr : "no render pass";
 }
 

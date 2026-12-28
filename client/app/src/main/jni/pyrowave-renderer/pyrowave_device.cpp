@@ -262,31 +262,38 @@ bool Renderer::createDevice() {
     directScreen.offer(instance, physicalDevice,
                        directAsked && (framePacingMode == 0 || framePacingMode == BALANCED_MODE) && !frameGenApi,
                        hardwareBuffers && hasExtension(extensions, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME));
-    if (directScreen.offered()) deviceExtensions.push_back(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME);
-    if (sharesBuffers || directScreen.offered()) {
-        deviceExtensions.push_back(VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME);
-        deviceExtensions.push_back(VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
-    }
-    if (priorityExtension != nullptr) {
-        deviceExtensions.push_back(priorityExtension);
-        queueInfo.pNext = &globalPriority;
-    }
-    deviceInfo.enabledExtensionCount = uint32_t(deviceExtensions.size());
-    deviceInfo.ppEnabledExtensionNames = deviceExtensions.data();
-    VkResult created = vk.CreateDevice(physicalDevice, &deviceInfo, nullptr, &device);
-    if (created != VK_SUCCESS && priorityExtension != nullptr) {
-        // Drivers may refuse elevated priority to unprivileged apps; run at normal priority.
-        LOGI("High GPU queue priority refused (%d); using normal priority", created);
-        deviceExtensions.pop_back();
-        queueInfo.pNext = nullptr;
+    // What the picture can do without is asked for last: a driver may name an extension and still refuse it.
+    const size_t needed = deviceExtensions.size();
+    const auto makeDevice = [&](bool layer, bool priority) {
+        deviceExtensions.resize(needed);
+        if (layer) deviceExtensions.push_back(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME);
+        if (layer || sharesBuffers) {
+            deviceExtensions.push_back(VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME);
+            deviceExtensions.push_back(VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
+        }
+        if (priority) deviceExtensions.push_back(priorityExtension);
+        queueInfo.pNext = priority ? &globalPriority : nullptr;
         deviceInfo.enabledExtensionCount = uint32_t(deviceExtensions.size());
-        priorityExtension = nullptr;
-        created = vk.CreateDevice(physicalDevice, &deviceInfo, nullptr, &device);
+        deviceInfo.ppEnabledExtensionNames = deviceExtensions.data();
+        return vk.CreateDevice(physicalDevice, &deviceInfo, nullptr, &device);
+    };
+    const auto makeAtAnyPriority = [&](bool layer) {
+        highPriorityQueue = priorityExtension != nullptr;
+        const VkResult result = makeDevice(layer, highPriorityQueue);
+        if (result == VK_SUCCESS || !highPriorityQueue) return result;
+        // Drivers may refuse elevated priority to unprivileged apps; run at normal priority.
+        LOGI("High GPU queue priority refused (%d); using normal priority", result);
+        highPriorityQueue = false;
+        return makeDevice(layer, false);
+    };
+    VkResult created = makeAtAnyPriority(directScreen.offered());
+    if (created != VK_SUCCESS && directScreen.offered()) {
+        directScreen.giveUp("the GPU driver refused its extensions");
+        created = makeAtAnyPriority(false);
     }
     if (!check(created, "vkCreateDevice")) {
         return false;
     }
-    highPriorityQueue = priorityExtension != nullptr;
     if (!vk.loadDevice(device)) {
         LOGE("Vulkan device is missing required functions");
         auto destroyDevice = reinterpret_cast<PFN_vkDestroyDevice>(vk.GetDeviceProcAddr(device, "vkDestroyDevice"));

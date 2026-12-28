@@ -541,12 +541,12 @@ private:
     int64_t warpLastPresentNs = 0;
     int64_t warpDueNs = 0;
     // The magnifier (lens_draw.h). Present thread: the version the picture on screen was drawn
-    // with, that picture's slot and when it came, when a redraw for the lens was last tried, and
-    // the largest viewport side the device takes.
+    // with, that picture's slot and when it came, whether it has to be drawn again for anything
+    // else, when a redraw was last tried, and the largest viewport side the device takes.
     LensState lens;
     uint32_t lensDrawn = 0;
     int shownSlot = -1;
-    bool lutRedraw = false;
+    bool drawAgain = false;
     int64_t shownPictureNs = 0;
     int64_t lensTriedNs = 0;
     float maxViewport = 4096.0f;

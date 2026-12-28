@@ -13,6 +13,19 @@ constexpr int SCREEN_QUEUED = 0;
 constexpr int SCREEN_DIRECT = 1;
 constexpr int SCREEN_FRONT_BUFFER = 2;
 
+// What orders a draw after the one before it, for every render pass the renderer's pipelines draw into:
+// Vulkan asks for the same dependencies in all of them. `inPlace`: into the image on screen.
+inline VkSubpassDependency drawDependency(bool inPlace) {
+    VkSubpassDependency dependency = {};
+    dependency.srcSubpass = VK_SUBPASS_EXTERNAL;
+    dependency.dstSubpass = 0;
+    dependency.srcStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    dependency.dstStageMask = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    if (inPlace) dependency.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    dependency.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    return dependency;
+}
+
 // Each picture is drawn into a hardware buffer and handed to the compositor with the refresh it is
 // for, on a child layer of the window. Without a swapchain in between, none waits behind another,
 // and the compositor answers with the time the display showed it.
