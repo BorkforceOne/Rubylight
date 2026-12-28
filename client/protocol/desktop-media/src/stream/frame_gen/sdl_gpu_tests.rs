@@ -222,11 +222,21 @@ fn a_pan_leaves_only_the_motion_of_the_foreground() {
         let (noise, _) = test_pictures();
         // Pan four pixels per picture with and without a faster square. Keep
         // the one-pixel case small so it barely shifts the camera estimate.
-        for (extra, side, striped) in [
-            (1, 64, false),
-            (8, 128, false),
-            (8, 128, true),
-            (0, 0, false),
+        // Each set bit hides a row of texture behind a constant stripe.
+        // The eight-row pattern hides every ordinary pan probe.
+        const CHECKER: u16 = 0xa969;
+        for (extra, side, plain_rows, flicker) in [
+            (1, 64, 0, false),
+            (8, 128, 0, false),
+            (8, 128, 0x9999, false),
+            (8, 128, 0x6969, false),
+            // A checkerboard leaves the last probe as the only evidence.
+            (8, 128, CHECKER, false),
+            // The same stripes move with the camera, with and without
+            // one luma code of flicker on the textured rows.
+            (0, 128, 0x6969, false),
+            (0, 128, 0x6969, true),
+            (0, 0, 0, false),
         ] {
             let mut gpu = SdlGpu::new(device, Pipelines::new(device).unwrap(), size).unwrap();
             for step in 0..5 {
@@ -235,11 +245,15 @@ fn a_pan_leaves_only_the_motion_of_the_foreground() {
                     .map(|at| {
                         let (x, y) = (at % W, at / W);
                         if (left..left + side).contains(&x) && (128..128 + side).contains(&y) {
-                            // Every other pair of rows hides the motion.
-                            if striped && matches!(y % 4, 0 | 3) {
+                            let row = y % BLOCK;
+                            let checker = plain_rows == CHECKER
+                                && row == 14
+                                && ((x - left) / BLOCK + y / BLOCK).is_multiple_of(2);
+                            if checker || plain_rows & (1 << row) != 0 {
                                 96
                             } else {
-                                noise[y * W + x - left]
+                                let luma = noise[y * W + x - left];
+                                luma.saturating_add(u8::from(flicker && step & 1 != 0))
                             }
                         } else {
                             noise[y * W + (x + W - 4 * step) % W]
@@ -274,7 +288,7 @@ fn a_pan_leaves_only_the_motion_of_the_foreground() {
                     let error = (dx - extra as f32).hypot(dy);
                     assert!(
                         error <= if extra == 0 { 0.0 } else { 0.05 },
-                        "at ({x}, {y}), less_camera={less_camera}, striped={striped}: residual ({dx}, {dy}), expected ({extra}, 0)"
+                        "at ({x}, {y}), less_camera={less_camera}, plain_rows={plain_rows:#06x}, flicker={flicker}: residual ({dx}, {dy}), expected ({extra}, 0)"
                     );
                 }
             }

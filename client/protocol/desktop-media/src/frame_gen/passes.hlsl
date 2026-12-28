@@ -410,6 +410,9 @@ void fill(uint3 id : SV_DispatchThreadID) {
     result[id.xy] = float4((sum.xy + camera * 0.02) / (sum.z + 0.02), camera);
 }
 
+// Mean change in luma codes above which a block differs by more than coding noise.
+static const float NOISE = 6;
+
 // `errors`: how far each block is from the picture before, held (x) and moved by the vectors (y),
 // and how much the block varies in itself (z), in luma codes. t0 the newest luma, t1 the one
 // before, t2 the filled vectors; output ceil(size / 16). A quarter of the pixels, staggered row by
@@ -419,32 +422,59 @@ void errors(uint3 id : SV_DispatchThreadID) {
     float2 grid = blocks();
     if (any(float2(id.xy) >= grid)) return;
     float3 sum = 0;
-    float2 camera = in2.Load(int3(id.xy, 0)).zw;
+    float4 field = in2.Load(int3(id.xy, 0));
+    float2 camera = field.zw;
     float2 pan = round(camera);
     // A block match can drift even on a perfect pan. Allow two 1/64 px
     // rounding steps from middle. For moves smaller than two pixels,
     // the local vectors can still correct a biased camera estimate.
     bool panFits = any(abs(pan) >= 2) && all(abs(camera - pan) <= 2.0 / 64.0);
     float mean = in0.SampleLevel(smp, (float2(id.xy) + 0.5) * BLOCK / size, 4).r;
-    // Every fourth pixel, no two of them side by side.
+    // Uniform stripes can hide independent movement at all eight pan
+    // probes. Cross-check a different row and column using luma values
+    // already sampled in this block. Sample (3,4) lies at pixel (6,9).
+    int2 sampleAt = int2(3, 4);
+    int2 priorAt = sampleAt - int2(pan) / 2;
+    float current = 0, priorLuma = 0;
+    float first = 0;
+    bool uniformLuma = true;
     for (int y = 0; y < 8; y++) {
+        int probe = (5 * (y ^ (y >> 1))) & 7;
+        float2 pair = 0;
+        float rowLuma = 0;
         for (int x = 0; x < 8; x++) {
             float2 p = min(float2(id.xy) * BLOCK + float2(x * 2 + (y & 1), y * 2 + (x & 1)) + 0.5, size - 0.5);
             float2 v = in2.SampleLevel(smp, p / (grid * BLOCK), 0).xy;
             float n = in0.SampleLevel(smp, p / size, 0).r;
-            sum.x += abs(n - in1.SampleLevel(smp, p / size, 0).r);
+            float old = in1.SampleLevel(smp, p / size, 0).r;
+            sum.x += abs(n - old);
             sum.y += abs(n - in1.SampleLevel(smp, (p - v) / size, 0).r);
-            // Reuse one sample per row. Only compare the overlapping area
-            // and require the same R8 luma code at the camera offset.
-            // Permute the columns so striped detail cannot fall entirely
-            // between probes on every second pair of rows or columns.
-            if (panFits && x == ((5 * (y ^ (y >> 1))) & 7)) {
-                float2 prior = p - pan;
-                if (all(prior >= 0.5) && all(prior <= size - 0.5))
-                    panFits = abs(n - in1.Load(int3(prior, 0)).r) < 0.5 / 255.0;
-            }
+            if (x == sampleAt.x && y == sampleAt.y) current = n;
+            rowLuma = x == priorAt.x ? old : rowLuma;
+            pair = x == probe ? float2(n, old) : pair;
             sum.z += abs(n - mean);
         }
+        if (y == priorAt.y) priorLuma = rowLuma;
+        float value = pair.x;
+        if (y == 0) first = value;
+        uniformLuma = uniformLuma && all(abs(first - pair) < 0.5 / 255.0);
+        // Require the same R8 luma code at the camera offset wherever the pictures overlap.
+        if (panFits) {
+            float2 offset = float2(probe * 2 + (y & 1), y * 2 + (probe & 1));
+            float2 prior = min(float2(id.xy) * BLOCK + offset + 0.5, size - 0.5) - pan;
+            if (all(prior >= 0.5) && all(prior <= size - 0.5))
+                panFits = abs(value - in1.Load(int3(prior, 0)).r) < 0.5 / 255.0;
+        }
+    }
+    // The sample grid repeats every four pixels. At other offsets the
+    // old value would belong to a different pixel. Skip partial blocks.
+    bool aligned = all((int2(pan) & 3) == 0) && all(priorAt >= 0) && all(priorAt < 8);
+    if (panFits && uniformLuma && any(round(field.xy) != pan) &&
+        sum.x * 255.0 > 64.0 * NOISE && aligned &&
+        all((float2(id.xy) + 1) * BLOCK <= size)) {
+        // Only counter the original match on a clear difference. A single
+        // luma code of flicker in a compressed pan is not independent motion.
+        panFits = abs(current - priorLuma) <= NOISE / 255.0;
     }
     result[id.xy] = float4(sum * (255.0 / 64.0), panFits ? 0 : 1);
 }
@@ -477,7 +507,6 @@ void gate(uint3 id : SV_DispatchThreadID) {
 // `compare`: whether the newest picture shows anything the one before did not, or is the same sent again
 // (`frame_gen/repeats.rs`). t0 the errors, t1 the gate; output 1 x 1, one group: x the share of the
 // blocks that differ by more than coding noise, y of those the vectors explained.
-static const float NOISE = 6;
 groupshared uint differing;
 groupshared uint explained;
 
