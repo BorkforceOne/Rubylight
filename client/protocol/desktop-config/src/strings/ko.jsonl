@@ -3485,7 +3485,7 @@
 ["End command", "종료 명령"]
 ["Wait until finished", "완료될 때까지 대기"]
 ["Runs on this computer just before the stream starts, as typed, with your own rights. It only delays the launch when Wait until finished is on, and a failure never stops the stream.", "스트림이 시작되기 직전에 입력한 그대로 이 컴퓨터에서 자신의 권한으로 실행됩니다. “완료될 때까지 대기”가 켜져 있을 때만 시작이 지연되며, 실패해도 스트림은 멈추지 않습니다."]
-["Runs on this computer when the stream ends for good, including after a failed start. Reconnects and resolution changes do not run it; if Nightjar is closed it runs at the next start.", "스트림이 완전히 끝날 때, 시작에 실패한 경우도 포함해 이 컴퓨터에서 실행됩니다. 재연결과 해상도 변경은 실행하지 않으며, Nightjar가 닫혔으면 다음 시작 때 실행됩니다."]
+["Runs on this computer when the stream ends for good, including after a failed start. Reconnects and resolution changes do not run it; if Nightjar crashes, it runs at the next start.", "스트림이 완전히 끝날 때, 시작에 실패한 경우도 포함해 이 컴퓨터에서 실행됩니다. 재연결과 해상도 변경은 실행하지 않으며, Nightjar가 비정상 종료되면 다음 시작 때 실행됩니다."]
 ["Waits up to 10 seconds for the start command before starting the game, off by default. A command still running after that keeps running.", "게임을 시작하기 전에 시작 명령을 최대 10초 기다리며 기본값은 꺼짐입니다. 그 후에도 실행 중인 명령은 계속 실행됩니다."]
 ["The start command could not start.", "시작 명령을 시작할 수 없습니다."]
 ["The start command did not finish within 10 seconds.", "시작 명령이 10초 안에 끝나지 않았습니다."]

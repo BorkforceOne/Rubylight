@@ -3485,7 +3485,7 @@
 ["End command", "Endbefehl"]
 ["Wait until finished", "Warten, bis fertig"]
 ["Runs on this computer just before the stream starts, as typed, with your own rights. It only delays the launch when Wait until finished is on, and a failure never stops the stream.", "Läuft auf diesem Computer kurz vor dem Streamstart, wie eingegeben und mit deinen eigenen Rechten. Es verzögert den Start nur, wenn „Warten, bis fertig“ an ist, und ein Fehler stoppt den Stream nie."]
-["Runs on this computer when the stream ends for good, including after a failed start. Reconnects and resolution changes do not run it; if Nightjar is closed it runs at the next start.", "Läuft auf diesem Computer, wenn der Stream endgültig endet, auch nach einem fehlgeschlagenen Start. Wiederverbindungen und Auflösungsänderungen lösen ihn nicht aus; wenn Nightjar geschlossen wird, läuft er beim nächsten Start."]
+["Runs on this computer when the stream ends for good, including after a failed start. Reconnects and resolution changes do not run it; if Nightjar crashes, it runs at the next start.", "Läuft auf diesem Computer, wenn der Stream endgültig endet, auch nach einem fehlgeschlagenen Start. Wiederverbindungen und Auflösungsänderungen lösen ihn nicht aus; stürzt Nightjar ab, läuft er beim nächsten Start."]
 ["Waits up to 10 seconds for the start command before starting the game, off by default. A command still running after that keeps running.", "Wartet bis zu 10 Sekunden auf den Startbefehl, bevor das Spiel startet, standardmäßig aus. Ein danach noch laufender Befehl läuft weiter."]
 ["The start command could not start.", "Der Startbefehl konnte nicht gestartet werden."]
 ["The start command did not finish within 10 seconds.", "Der Startbefehl war nach 10 Sekunden nicht beendet."]

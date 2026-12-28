@@ -957,7 +957,7 @@ pub(super) fn draw_controls_sections(
             rows,
             &["client_command_end"],
             "End command",
-            "Runs on this computer when the stream ends for good, including after a failed start. Reconnects and resolution changes do not run it; if Nightjar is closed it runs at the next start.",
+            "Runs on this computer when the stream ends for good, including after a failed start. Reconnects and resolution changes do not run it; if Nightjar crashes, it runs at the next start.",
             |ui, s| {
                 command_field(
                     ui,

@@ -3485,7 +3485,7 @@
 ["End command", "Команда завершення"]
 ["Wait until finished", "Чекати завершення"]
 ["Runs on this computer just before the stream starts, as typed, with your own rights. It only delays the launch when Wait until finished is on, and a failure never stops the stream.", "Запускається на цьому комп’ютері безпосередньо перед початком потоку, як введено і з вашими правами. Затримує запуск лише коли ввімкнено «Чекати завершення», а помилка ніколи не зупиняє потік."]
-["Runs on this computer when the stream ends for good, including after a failed start. Reconnects and resolution changes do not run it; if Nightjar is closed it runs at the next start.", "Запускається на цьому комп’ютері, коли потік остаточно завершується, зокрема після невдалого запуску. Перепідключення та зміна роздільності його не запускають; якщо Nightjar закрито, він запуститься наступного разу."]
+["Runs on this computer when the stream ends for good, including after a failed start. Reconnects and resolution changes do not run it; if Nightjar crashes, it runs at the next start.", "Запускається на цьому комп’ютері, коли потік остаточно завершується, зокрема після невдалого запуску. Перепідключення та зміна роздільності його не запускають; якщо Nightjar аварійно завершиться, команда виконається під час наступного запуску."]
 ["Waits up to 10 seconds for the start command before starting the game, off by default. A command still running after that keeps running.", "Чекає до 10 секунд на команду запуску перед стартом гри, типово вимкнено. Команда, що досі виконується, продовжує роботу."]
 ["The start command could not start.", "Не вдалося запустити команду запуску."]
 ["The start command did not finish within 10 seconds.", "Команда запуску не завершилася за 10 секунд."]
