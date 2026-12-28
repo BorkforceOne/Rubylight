@@ -647,6 +647,47 @@ async fn the_list_of_store_apps_is_for_a_signed_in_console_only() {
 }
 
 #[tokio::test]
+async fn private_networks_require_a_live_local_console_session() {
+    const ROUTE: &str = "/api/private-networks";
+    let f = Fixture::new();
+    signed_up(&f);
+    let catalog = token_catalog();
+    assert!(!catalog.iter().any(|scope| scope.path == ROUTE));
+    let config = catalog.iter().find(|s| s.path == "/api/config").unwrap();
+    let (secret, token) =
+        crypto_auth::issue("user".into(), vec![config.clone()], &catalog).unwrap();
+    f.host.aliases.lock().unwrap()["root"]["api_tokens"] = json!([token]);
+    let bearer = format!("Bearer {secret}");
+    let basic = "Basic dXNlcjpwYXNzd29yZDE="; // user:password1
+    let login = log_in(&f).await;
+    let cookie = format!(
+        "__Host-apollo_session={}",
+        login["access_token"].as_str().unwrap()
+    );
+    let session = ("Cookie", cookie.as_str());
+    for method in ["GET", "POST"] {
+        let body = (method == "POST").then(|| json!({}));
+        for auth in [basic, &bearer] {
+            let headers = [("Authorization", auth)];
+            let res = console_request(&f, method, ROUTE, &headers, body.clone()).await;
+            assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+        }
+        let headers = [session, ("Forwarded", "for=192.0.2.1")];
+        let res = console_request(&f, method, ROUTE, &headers, body).await;
+        assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    }
+    let res = console_request(&f, "GET", ROUTE, &[session], None).await;
+    assert_eq!(res.status(), StatusCode::OK);
+    let res = console_request(&f, "POST", ROUTE, &[session], Some(json!({}))).await;
+    let refused = value(res, StatusCode::BAD_REQUEST).await;
+    assert!(refused["error"].as_str().unwrap().contains("CSRF"));
+
+    f.host.web_sessions.lock().unwrap().clear();
+    let res = console_request(&f, "GET", ROUTE, &[session], None).await;
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
 async fn ai_troubleshooting_is_for_a_signed_in_console_only() {
     const ROUTE: &str = "/api/assistant";
     let f = Fixture::new();

@@ -89,6 +89,7 @@ async function fixture(t, options = {}) {
     });
     if (url.pathname === '/api/auth/sessions') return reply({ sessions: [] });
     if (url.pathname === '/api/tokens') return reply({ tokens: [] });
+    if (url.pathname === '/api/private-networks') return reply({ enabled: false, tailscale: false, zerotier: false, profiles: [] });
     if (url.pathname === '/api/internet-play') return reply({
       enabled: false, portMapping: false, externalIp: null, rendezvous: null, notes: [],
       mapping: { enabled: false, mapped: [], failed: [], method: null, externalIpv4: null, error: null,

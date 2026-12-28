@@ -194,19 +194,25 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
     }
     let fresh_password = path == "/api/password" && h.credentials.read().unwrap().is_none();
     let api_token = token_authenticated(&h, request.headers(), path, method.as_str());
-    // Work grants are private console state. Automation scopes must never
-    // confer workstation administration, even through a future wildcard.
-    if path == "/api/private-networks"
-        && (api_token
+    if path == "/api/private-networks" {
+        if api_token
             || !request.extensions().get::<Connection>().is_some_and(|c| {
                 butterpollo_stream::network::browser_on_this_pc(c.peer, c.local, request.headers())
-            }))
-    {
-        return error(
-            StatusCode::FORBIDDEN,
-            "Manage networks in the console on this PC",
-        );
+            })
+        {
+            return error(
+                StatusCode::FORBIDDEN,
+                "Manage networks in the console on this PC",
+            );
+        }
+        // Enrollment exposes sign-in links. Require a session for authenticated()
+        // below to validate, so it cannot fall back to Basic credentials.
+        if access(request.headers()).is_none() {
+            return error(StatusCode::UNAUTHORIZED, "console session required");
+        }
     }
+    // Work grants are private console state. Automation scopes must never
+    // confer workstation administration, even through a future wildcard.
     if api_token && path.starts_with(workstations::PATH) {
         return error(
             StatusCode::FORBIDDEN,

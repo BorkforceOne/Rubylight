@@ -60,6 +60,7 @@ async function fixture(t, intercept = async () => false) {
       '/api/auth/status': { status: true, credentials_configured: true, authenticated: true },
       '/api/csrf-token': { csrf_token: 'fixture-token' },
       '/api/config': { sunshine_name: 'Fixture host' },
+      '/api/private-networks': { enabled: false, tailscale: false, zerotier: false, profiles: [] },
       '/api/internet-play': { enabled: false, portMapping: false, externalIp: null, rendezvous: null, notes: [],
         mapping: { enabled: false, mapped: [], failed: [], method: null, externalIpv4: null, error: null,
           ipv6Method: null, ipv6Pinholes: 0, ipv6Error: null } },
