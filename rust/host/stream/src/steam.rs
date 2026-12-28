@@ -120,10 +120,8 @@ fn sync_beside(
         // Skip downloads for existing and dismissed games. Playnite may
         // still add another while covers are prepared, so check again on save.
         let doc = h.app_document.read().unwrap();
-        let present = steam::represented(
-            doc["apps"].as_array().map_or(&[], Vec::as_slice),
-            &crate::library::steam_dismissals(&doc),
-        );
+        let apps = doc["apps"].as_array().map_or(&[][..], Vec::as_slice);
+        let present = steam::represented(apps, &crate::library::steam_exclusions(&doc, apps));
         selected.retain(|game| !present.contains(&game.appid));
     }
     // Covers are prepared up to the pass's download cap and deadline; the rest get
@@ -185,14 +183,14 @@ fn sync_beside(
                     &selected,
                     settings,
                     &covers,
-                    &crate::library::steam_dismissals(document),
+                    &crate::library::steam_exclusions(document, apps),
                 );
             return removed || added;
         }
         if !can_prune {
             return false;
         }
-        let dismissed = crate::library::steam_dismissals(document);
+        let dismissed = crate::library::steam_exclusions(document, &[]);
         steam::reconcile_checked(apps, &selected, settings, &covers, &dismissed, discovery)
     })?;
     if changed {

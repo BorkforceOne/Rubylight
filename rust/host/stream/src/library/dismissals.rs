@@ -29,11 +29,19 @@ fn include_steam_aliases(document: &Value, keys: &mut Vec<String>) {
     }
 }
 
-pub(crate) fn steam_dismissals(document: &Value) -> Vec<String> {
+/// Include existing Playnite tiles saved before the connector exported store
+/// IDs. Leave those tiles untouched, including any edits and launch settings.
+pub(crate) fn steam_exclusions(document: &Value, apps: &[Value]) -> Vec<String> {
     let mut keys = dismissed(document);
     // A previous connector may have left a Playnite GUID without its
     // store ID. Use the complete cached snapshot even if Steam runs first.
-    let missing = unresolved(document, &keys);
+    let mut missing = unresolved(document, &keys);
+    missing.extend(apps.iter().filter_map(|app| {
+        let id = app["playnite-id"].as_str().filter(|s| !s.is_empty())?;
+        app["playnite-steam-id"]
+            .is_null()
+            .then(|| library::playnite_dismissed_key(id))
+    }));
     if !missing.is_empty() {
         crate::playnite::with_complete_games(|games| {
             keys.extend(games.iter().filter_map(|game| {

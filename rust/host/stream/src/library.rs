@@ -527,7 +527,7 @@ pub fn dismissed(document: &Value) -> Vec<String> {
 mod dismissals;
 pub use dismissals::dismiss;
 use dismissals::{launcher_dismissals, undismiss};
-pub(crate) use dismissals::{playnite_dismissals, steam_dismissals};
+pub(crate) use dismissals::{playnite_dismissals, steam_exclusions};
 
 /// `POST /api/library/restore`: takes deleted games off the list, the ones named by their
 /// `launcher-dismissed` key or, for `None`, all of them, so the next sync adds them again.

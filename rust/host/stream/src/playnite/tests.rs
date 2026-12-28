@@ -787,3 +787,26 @@ fn launcher_sync_can_resolve_a_legacy_removal_before_playnite_sync_runs() {
         id
     );
 }
+
+#[test]
+fn steam_first_respects_legacy_playnite_tiles_and_removals_by_guid() {
+    let _catalog = catalog_test();
+    let doc = json!({"launcher-dismissed":["playnite:removed"]});
+    let apps = [json!({"playnite-id":"Edited","name":"Other","cmd":"custom"})];
+    *CATALOG.lock().unwrap() = Catalog {
+        can_prune: true,
+        games: [("edited", 570), ("removed", 571), ("other", 572)]
+            .map(|(id, steam_id)| Game {
+                id: id.into(),
+                name: "Other".into(),
+                steam_id: Some(steam_id),
+                ..Default::default()
+            })
+            .into(),
+        ..Default::default()
+    };
+    let keys = crate::library::steam_exclusions(&doc, &apps);
+    *CATALOG.lock().unwrap() = Catalog::default();
+    let present = butterpollo_session::steam::represented(&apps, &keys);
+    assert_eq!(present, HashSet::from([570, 571]));
+}
