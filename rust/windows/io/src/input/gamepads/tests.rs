@@ -789,6 +789,7 @@ fn forced_dualsense_still_reports_a_failed_attach() {
 #[test]
 fn a_late_switch2_identity_starts_usbip_attach_and_respects_previous_failure() {
     use rubylight_protocol::controller_identity::{ControllerIdentity, NINTENDO, SWITCH2_PRO};
+    use std::sync::{Arc, Mutex};
     let late_identity = Event::ControllerIdentity(ControllerIdentity {
         controller: 0,
         vendor: NINTENDO,

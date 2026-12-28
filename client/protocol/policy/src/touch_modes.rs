@@ -1037,7 +1037,7 @@ mod tests {
         let vp = VideoViewport::default();
         let mut out = Vec::new();
         sm.finger_down(1, 0.5, 0.5, 100, &cfg, vp, &mut out);
-        sm.finger_up(1, 0.5, 0.5, 150, false, &cfg, vp, &mut out);
+        sm.finger_up(1, 0.5, 0.5, 150, false, &cfg, &mut out);
         sm.tick(200, 16, &cfg, vp, &mut out);
         out.clear();
         sm.reset_contacts(&mut out);
@@ -1045,7 +1045,7 @@ mod tests {
         // Within the double-tap window, this is a fresh tap, not tap-and-a-half drag.
         sm.finger_down(2, 0.5, 0.5, 250, &cfg, vp, &mut out);
         assert!(out.is_empty(), "a tap after reset starts fresh: {out:?}");
-        sm.finger_up(2, 0.5, 0.5, 280, false, &cfg, vp, &mut out);
+        sm.finger_up(2, 0.5, 0.5, 280, false, &cfg, &mut out);
         assert_eq!(
             out,
             vec![TouchAction::MouseButton {
