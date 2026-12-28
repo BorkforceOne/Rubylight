@@ -92,10 +92,12 @@ public class ControllerSlowSystemCallTest {
     private static class RecordingConnection extends NvConnection {
         boolean live = true;
         int arrivals;
+        Runnable onArrival;
         @Override public boolean canSendControllerInput() { return true; }
         @Override public int sendControllerIdentityEvent(byte slot, int vid, int pid) { return 0; }
         @Override public int sendControllerArrivalEvent(byte slot, short mask, byte type, int buttons, short caps) {
             arrivals++;
+            if (onArrival != null) onArrival.run();
             return live ? 0 : -2;
         }
         @Override public void sendControllerInput(short n, short mask, int flags, byte lt, byte rt,
@@ -341,14 +343,19 @@ public class ControllerSlowSystemCallTest {
         return pad;
     }
 
-    @Test public void preflightCannotConsumeTheFirstLivePadReading() throws InterruptedException {
+    private ControllerHandler.InputDeviceContext bluetoothPad() {
         ControllerPreparationTestSupport.addInputDevice(handler.activityContext, 41, true,
                 ControllerPreparationTestSupport.JOYPAD, "Bluetooth pad", 0x045e, 0x02fd);
-        // Prepopulate classification only. Launch still has to assign the pad and announce it.
         ControllerHandler.InputDeviceContext pad = pad();
         pad.inputDevice = InputDevice.getDevice(41);
         pad.hasJoystickAxes = true;
         pad.name = pad.inputDevice.getName();
+        return pad;
+    }
+
+    @Test public void preflightCannotConsumeTheFirstLivePadReading() throws InterruptedException {
+        // Prepopulate classification only. Launch still has to assign the pad and announce it.
+        ControllerHandler.InputDeviceContext pad = bluetoothPad();
         SlowDevice.present = true;
         connection.live = false;
         assertFalse(handler.prepareControllersForLaunch().isEmpty());
@@ -1186,6 +1193,112 @@ public class ControllerSlowSystemCallTest {
         assertEquals(2, connection.batteryEvents.size());
         handler.onInputDeviceRemoved(bluetooth.id);
         assertEquals(72, connection.batteryEvents.get(2)[2]);
+    }
+
+    private enum UsbCharge { RETAINED, PENDING, PHONE, UNREPORTED }
+
+    @Test public void usbResendAfterAndroidRestoresRetainedCharge() throws InterruptedException {
+        checkUsbResend(UsbCharge.RETAINED, true);
+    }
+
+    @Test public void usbResendBeforeAndroidRestoresRetainedCharge() throws InterruptedException {
+        checkUsbResend(UsbCharge.RETAINED, false);
+    }
+
+    @Test public void pendingChargeWinsAfterAndroid() throws InterruptedException {
+        checkUsbResend(UsbCharge.PENDING, true);
+    }
+
+    @Test public void pendingChargeWinsBeforeAndroid() throws InterruptedException {
+        checkUsbResend(UsbCharge.PENDING, false);
+    }
+
+    @Test public void usbPhoneFallbackWaitsAfterAndroid() throws InterruptedException {
+        checkUsbResend(UsbCharge.PHONE, true);
+    }
+
+    @Test public void usbPhoneFallbackWaitsBeforeAndroid() throws InterruptedException {
+        checkUsbResend(UsbCharge.PHONE, false);
+    }
+
+    @Test public void unreportedUsbChargeWaitsAfterAndroid() throws InterruptedException {
+        checkUsbResend(UsbCharge.UNREPORTED, true);
+    }
+
+    @Test public void unreportedUsbChargeWaitsBeforeAndroid() throws InterruptedException {
+        checkUsbResend(UsbCharge.UNREPORTED, false);
+    }
+
+    private void checkUsbResend(UsbCharge source, boolean androidFirst) throws InterruptedException {
+        handler.prefConfig.multiController = false;
+        handler.connectionStarted = handler.prefConfig.reportDeviceBattery = true;
+        phoneBattery(73);
+        boolean nativeCharge = source == UsbCharge.RETAINED || source == UsbCharge.PENDING;
+        ControllerHandler.UsbDeviceContext usb = prepareUsb(source == UsbCharge.PHONE ?
+                (short) 0 : MoonBridge.LI_CCAP_BATTERY_STATE);
+        PhonePollCounter counter = countPhonePolls(usb.batteryStateUpdateRunnable);
+        usb.sendControllerArrival();
+        if (nativeCharge) handler.reportControllerBattery(usb.id, MoonBridge.LI_BATTERY_STATE_DISCHARGING, (byte) 73);
+        drainWorker();
+        ControllerHandler.InputDeviceContext bluetooth = bluetoothPad();
+        SlowDevice.present = true;
+        arrive(bluetooth);
+        drainWorker();
+        if (nativeCharge) handler.reportControllerBattery(usb.id, MoonBridge.LI_BATTERY_STATE_CHARGING, (byte) 72);
+        if (source == UsbCharge.PENDING) {
+            connection.live = false;
+            usb.sendControllerArrival();
+            connection.live = true;
+            handler.reportControllerBattery(usb.id, MoonBridge.LI_BATTERY_STATE_DISCHARGING, (byte) 71);
+            assertTrue(usb.arrivalPending);
+        }
+        assertEquals(source == UsbCharge.UNREPORTED ? java.util.Collections.singletonList(50) :
+                java.util.Arrays.asList(73, 50), chargeLevels());
+        connection.batteryEvents.clear();
+        SlowDevice.charge = .25f;
+        phoneBattery(68);
+        // The real resend loop announces Android first, then USB. Settle the
+        // Android sample before the USB send returns, or hold it past the claim.
+        int usbArrival = connection.arrivals + 2;
+        SlowDevice.slow = !androidFirst;
+        connection.onArrival = () -> {
+            if (connection.arrivals == usbArrival && androidFirst) {
+                try {
+                    drainWorker();
+                } catch (InterruptedException interrupted) {
+                    throw new AssertionError(interrupted);
+                }
+            }
+        };
+        List<Integer> expected = new ArrayList<>();
+        if (androidFirst) expected.add(25);
+        if (nativeCharge) expected.add(source == UsbCharge.PENDING ? 71 : 72);
+        try {
+            handler.resendControllerArrivals();
+            assertEquals(usbArrival, connection.arrivals);
+            if (!androidFirst) assertTrue(SlowDevice.entered.await(5, TimeUnit.SECONDS));
+            assertEquals(expected, chargeLevels());
+        } finally {
+            connection.onArrival = null;
+            SlowDevice.slow = false;
+            SlowDevice.released.countDown();
+        }
+        drainWorker();
+        if (!androidFirst && !nativeCharge) expected.add(25);
+        assertEquals(expected, chargeLevels());
+        if (nativeCharge) assertEquals(source == UsbCharge.PENDING ? MoonBridge.LI_BATTERY_STATE_DISCHARGING :
+                MoonBridge.LI_BATTERY_STATE_CHARGING, connection.batteryEvents.get(expected.size() - 1)[1]);
+        handler.onInputDeviceRemoved(bluetooth.id);
+        drainWorker();
+        if (source == UsbCharge.PHONE) expected.add(68);
+        assertEquals(expected, chargeLevels());
+        assertEquals(source == UsbCharge.PHONE ? 1 : 0, tickPhonePoll(counter));
+        assertEquals(expected, chargeLevels());
+        if (source == UsbCharge.UNREPORTED) {
+            handler.reportControllerBattery(usb.id, MoonBridge.LI_BATTERY_STATE_DISCHARGING, (byte) 69);
+            expected.add(69);
+            assertEquals(expected, chargeLevels());
+        }
     }
 
     @Test public void anOlderPhysicalReadCannotOvertakeANewerSlotArrival() throws InterruptedException {

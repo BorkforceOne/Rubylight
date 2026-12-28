@@ -1244,6 +1244,9 @@ final class ControllerContextLifecycle {
                     claimBatterySlot(context);
                     if (pendingBattery != null) {
                         publishUsbBattery(context, pendingBattery.state, pendingBattery.percentage);
+                    } else if (context.reportedOwnBattery && ownsBatterySlot(context)) {
+                        // A resend can reclaim the slot without another driver report.
+                        resumeUsbBattery(context);
                     }
                     publishUsbArrivalState(context, false, 0L);
                     if (usePhone && !context.reportedOwnBattery) schedulePhonePoll(context.batteryStateUpdateRunnable, 0);
