@@ -99,8 +99,9 @@ LAN, IPv6 and forwarded connections retain their head start.
    network ID and approve the displayed node in your controller. The device
    needs an assigned IPv4 address. Leave subnet routes off unless needed.
 3. In Nightjar open **Streaming → Private networks**. Join the same network
-   and complete authorization for this second device. On the TV, select
-   **Sign in** and scan the Tailscale code privately with a phone. Tailscale and ZeroTier
+   and complete authorization for this second device. On Apple TV and LG webOS,
+   select **Sign in** and scan the Tailscale code privately with a phone.
+   On Android TV, **Sign in** opens a browser. Tailscale and ZeroTier
    can run together. Only one ZeroTier network can be active per app.
 4. Once both show an address, restart Nightjar at home and connect to the PC
    so the paired client learns its addresses. Pair locally first if needed.

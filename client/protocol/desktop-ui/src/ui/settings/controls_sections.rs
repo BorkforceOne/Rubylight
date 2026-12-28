@@ -998,6 +998,9 @@ pub(super) fn draw_controls_sections(
         "Prevents Wi-Fi power saving from batching video frames into stutters by filling quiet gaps with tiny packets. Slightly increases Wi-Fi battery use; requires PC support.",
         |ui, s| toggle(ui, &mut s.wifi_keepawake),
     );
+    // webOS polls all PCs with the device preference, even when older settings
+    // contain a per-PC override. The other launchers support per-PC control.
+    rows.when(!layered || !rows.tv || rows.apple_tv);
     setting_row(
         ui,
         s,
@@ -1007,6 +1010,7 @@ pub(super) fn draw_controls_sections(
         "Connect to your PC from outside your home network without port forwarding. First connect once at home or through a VPN.",
         |ui, s| toggle(ui, &mut s.internet_play),
     );
+    rows.always();
     if !layered {
         super::private_networks::show(ui, s, rows);
     }

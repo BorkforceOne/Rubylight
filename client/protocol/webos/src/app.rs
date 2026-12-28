@@ -34,6 +34,7 @@ use nightjar_desktop_ui::platform_hooks::{PRIVATE_NETWORKS, PrivateNetworks};
 use nightjar_desktop_ui::ui::{Command, ConnectingView, Launcher};
 use nightjar_policy::hosts::HostReachState;
 use nightjar_policy::http::{App as HostApp, Feature, ServerInfo};
+use nightjar_policy::internet_path::InternetPath;
 
 use crate::hosts::Hosts;
 use crate::keyboard::Keyboard;
@@ -77,7 +78,8 @@ fn network_background(background: bool) {
 }
 
 fn open_networks(store: &Store) {
-    if option_env!("RUBYLIGHT_NETWORK_SDKS") != Some("1") || store.is_read_only() {
+    // The shared loader gates SDK activation. Keep saved profiles removable on downgrade.
+    if store.is_read_only() {
         return;
     }
     if let Err(error) = networks::init(store.dir()) {
@@ -783,21 +785,7 @@ impl<'a> App<'a> {
             };
             host.record.apply_shared_fields(&snapshot.entry.shared);
             host.record.set_slots(&snapshot.entry.slots());
-            let was_reach = host.reach;
-            host.reach = match snapshot.state {
-                HostReachState::Online => Reach::Online,
-                HostReachState::Offline => Reach::Offline,
-                HostReachState::Unknown => Reach::Unknown,
-            };
-            if was_reach != Reach::Online
-                && host.reach == Reach::Online
-                && !host.art_retry.is_empty()
-            {
-                let now = Instant::now();
-                for at in Arc::make_mut(&mut host.art_retry).values_mut() {
-                    *at = now;
-                }
-            }
+            sync_reach(host, snapshot.state, snapshot.internet_path.as_deref());
             if let Some(info) = &snapshot.server_info {
                 let mut info = info.clone();
                 // What the native API added stays on the serverinfo the poll replaced.
@@ -916,6 +904,22 @@ fn needs_apps(apps: &Apps, paired_now: bool) -> bool {
         Apps::Loading => false,
         Apps::Loaded(_) => paired_now,
         Apps::NotLoaded | Apps::Failed(_) => true,
+    }
+}
+
+fn sync_reach(host: &mut UiHost, state: HostReachState, path: Option<&str>) {
+    host.path_override = path.and_then(InternetPath::from_key);
+    let was_reach = host.reach;
+    host.reach = match state {
+        HostReachState::Online => Reach::Online,
+        HostReachState::Offline => Reach::Offline,
+        HostReachState::Unknown => Reach::Unknown,
+    };
+    if was_reach != Reach::Online && host.reach == Reach::Online && !host.art_retry.is_empty() {
+        let now = Instant::now();
+        for at in Arc::make_mut(&mut host.art_retry).values_mut() {
+            *at = now;
+        }
     }
 }
 

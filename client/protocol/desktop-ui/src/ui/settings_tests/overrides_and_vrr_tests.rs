@@ -137,6 +137,35 @@ fn the_section_key_table_is_what_the_page_draws() {
     }
 }
 
+#[test]
+fn webos_private_networks_only_offer_the_device_internet_switch() {
+    for internet_play in [true, false] {
+        let mut f = settings_with(Settings {
+            internet_play,
+            ..Settings::default()
+        });
+        f.l.tv = true;
+        let id = f.hosts.list[0].id;
+        f.l.edit_overrides =
+            serde_json::from_value(serde_json::json!({"internet_play": !internet_play})).unwrap();
+        for screen in [Screen::Settings, Screen::HostSettings(id)] {
+            f.l.go(screen);
+            f.l.settings_view.section = "Streaming";
+            open_folds(&mut f);
+            for query in ["", "internet"] {
+                f.l.settings_view.query = query.into();
+                f.settle();
+                assert_eq!(
+                    setting_keys(&f).contains(&"internet_play"),
+                    screen == Screen::Settings,
+                    "{screen:?}, query={query:?}, device={internet_play}"
+                );
+            }
+            f.l.settings_view.query.clear();
+        }
+    }
+}
+
 /// A PC's, game's and profile's own page shows only settings read from there, while browsing and in
 /// the search: the main settings alone keep the app's own, and Wake-on-LAN and Play over the
 /// internet matter before a game of the PC is chosen.

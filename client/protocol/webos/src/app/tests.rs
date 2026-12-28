@@ -754,6 +754,66 @@ fn host_record_from_entry_preserves_shared_and_extra_fields() {
 }
 
 #[test]
+fn private_networks_follow_the_current_path_even_when_the_pc_stays_online() {
+    use super::{HostReachState, InternetPath, UiHost, sync_reach};
+    let mut host = UiHost::new(1, Default::default());
+    for path in [InternetPath::Tailscale, InternetPath::ZeroTier] {
+        sync_reach(&mut host, HostReachState::Online, Some(path.key()));
+        assert_eq!(host.path(), Some(path));
+        sync_reach(&mut host, HostReachState::Online, None);
+        assert_eq!(host.path(), Some(InternetPath::Lan));
+    }
+}
+
+#[test]
+fn private_networks_remain_removable_after_an_sdk_free_upgrade() {
+    use super::{PRIVATE_NETWORKS, Store, open_networks};
+    use std::{env, fs, process::Command};
+
+    // Hooks and registry are process-wide. Use a fresh process for each startup.
+    const STEP: &str = "NIGHTJAR_TEST_WEBOS_RESTORE";
+    const ID: &str = "6aed174f7016ce40b380a56074c741a4"; // default Tailscale selector
+    if let Ok(step) = env::var(STEP) {
+        let store = Store::at(env::current_dir().unwrap()).unwrap();
+        open_networks(&store);
+        let hooks = PRIVATE_NETWORKS.get().unwrap();
+        if step == "remove" {
+            assert!((hooks.status)().contains(ID));
+            (hooks.remove)(ID).unwrap();
+        }
+        assert_eq!((hooks.status)(), "[]");
+        return;
+    }
+    let root = env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("webos-networks-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let dir = root.join("networks").join(ID);
+    fs::create_dir_all(dir.join("node")).unwrap();
+    fs::write(
+        dir.join("profile.json"),
+        r#"{"provider":"tailscale","network":""}"#,
+    )
+    .unwrap();
+    fs::write(dir.join("node/identity"), "fixture").unwrap();
+    for step in ["remove", "restart"] {
+        let status = Command::new(env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "app::tests::private_networks_remain_removable_after_an_sdk_free_upgrade",
+            ])
+            .env(STEP, step)
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(!dir.exists());
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn saving_in_the_background_cannot_restart_a_membership() {
     use super::{memberships_enabled, network_background};
     network_background(true);
