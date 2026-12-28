@@ -42,6 +42,8 @@ def stage(output, android_abi=None, go_env=None):
         dest = Path(temp)
         env = dict(os.environ, CGO_ENABLED="1", GOTOOLCHAIN="local", GOWORK="off",
                    GOTMPDIR=temp, TMPDIR=temp, TMP=temp, TEMP=temp)
+        if target == "win32" and os.environ.get("NETWORK_CC"):
+            go_env = {"CC": os.environ["NETWORK_CC"]}
         build_tsnet(dest / name, {**env, **(go_env or {})})
         args = ["--android-abi", android_abi] if android_abi else []
         subprocess.run([sys.executable, ROOT / "libzt/build.py", dest, *args], env=env, check=True)

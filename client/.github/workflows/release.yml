@@ -22,6 +22,10 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
+      private_networks:
+        description: Include private network SDKs for validation (wip/ branches only; dry run required)
+        type: boolean
+        default: false
       dry_run:
         description: Build and verify only; publish nothing
         type: boolean
@@ -30,6 +34,9 @@ on:
         description: Only refresh the webOS and Flatpak feeds from the latest public stable release (main only)
         type: boolean
         default: false
+
+env:
+  RUBYLIGHT_NETWORK_SDKS: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/wip/') && inputs.private_networks && inputs.dry_run && !inputs.refresh_repositories && '1' || '0' }}
 
 permissions:
   contents: read
@@ -364,7 +371,7 @@ jobs:
     if: needs.preflight.outputs.promote_run == ''
     # An aarch64 failure shows as a failed leg and a warning at the release; x86_64, Windows and
     # Android still ship.
-    continue-on-error: ${{ matrix.arch == 'aarch64' }}
+    continue-on-error: ${{ matrix.arch == 'aarch64' && !inputs.private_networks }}
     strategy:
       fail-fast: false
       matrix:
@@ -506,6 +513,18 @@ jobs:
       # package-linux.sh checks the SDK against the pin, then runs the unpacked archive as
       # `nightjar --check-pyrowave`: the library must load (a runner has no Vulkan device). It also
       # fails when the unpacked executable loads an FFmpeg library from outside the archive.
+      - name: Install Go for the private network SDKs
+        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Check native network SDK tools
+        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+        run: |
+          gcc --version
+          g++ --version
+          cmake --version
       - name: Build and package
         run: bash protocol/desktop/package-linux.sh -f "$GITHUB_WORKSPACE/ffprefix" -s "$GITHUB_WORKSPACE/pyrowave-sdk" -v "$VERSION" -o "$GITHUB_WORKSPACE/dist"
       - name: Check the package
@@ -716,10 +735,26 @@ jobs:
           path: protocol/target
           key: desktop-windows-${{ matrix.arch }}-${{ steps.rustc.outputs.version }}-${{ hashFiles('protocol/Cargo.lock', 'protocol/Cargo.toml') }}
           restore-keys: desktop-windows-${{ matrix.arch }}-${{ steps.rustc.outputs.version }}-
+      - name: Install Go for the private network SDKs
+        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Select MinGW for cgo and native Visual Studio CMake for libzt
+        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+        shell: pwsh
+        env:
+          NETWORK_CC: ${{ matrix.arch == 'arm64' && 'clangarm64\bin\clang.exe' || 'ucrt64\bin\gcc.exe' }}
+        run: python scripts/windows_network_tools.py
       - uses: ./.github/actions/windows-package
         with:
           arch: ${{ matrix.arch }}
           version: ${{ env.VERSION }}
+      - name: Verify network libraries and notices in the Windows zip
+        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+        shell: pwsh
+        run: python protocol/traverse/verify_networks.py windows "dist/nightjar-desktop-$env:VERSION-windows-${{ matrix.arch }}.zip"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: desktop-windows-${{ matrix.arch }}
@@ -907,6 +942,22 @@ jobs:
             sudo apt-get install -y llvm
           fi
           bash protocol/build-android.sh
+      - name: Install Go for the private network SDKs
+        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Stage private network SDKs for every Android ABI
+        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+        run: |
+          ndk=$(sed -n 's/^ *ndkVersion "\([^"]*\)"/\1/p' app/build.gradle)
+          test -n "$ndk"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/$ndk"
+          if [[ ! -d "$ANDROID_NDK_HOME" ]]; then sdkmanager "ndk;$ndk"; fi
+          cmake --version
+          python3 protocol/traverse/build_android.py "$RUNNER_TEMP/network-sdk"
+          echo "ORG_GRADLE_PROJECT_overlaySdk=$RUNNER_TEMP/network-sdk" >> "$GITHUB_ENV"
       - name: Decode the keystore
         env:
           NIGHTJAR_KEYSTORE_B64: ${{ secrets.NIGHTJAR_KEYSTORE_B64 }}
@@ -965,6 +1016,11 @@ jobs:
             echo "::error::$bundle is signed by '$fingerprints', not by the Nightjar release certificate"
             exit 1
           fi
+      - name: Verify network libraries and notices in both Android packages
+        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+        run: |
+          python3 protocol/traverse/verify_networks.py apk app/build/outputs/apk/release/app-release.apk
+          python3 protocol/traverse/verify_networks.py aab app/build/outputs/bundle/release/app-release.aab
       # Nothing after the build needs the key.
       - name: Remove the keystore
         run: rm -f "$RUNNER_TEMP/nightjar-release.keystore"

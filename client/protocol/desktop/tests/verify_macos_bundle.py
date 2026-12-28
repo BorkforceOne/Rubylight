@@ -122,6 +122,15 @@ def verify_app(app_source, *, arch, kosmickrisp, pyrowave_metal, inspect_only):
             raise ValueError(f"{icns_path.name} is missing the icns header or 1024px ic10 entry")
         binary = contents / "MacOS" / info["CFBundleExecutable"]
         frameworks = contents / "Frameworks"
+        if os.environ.get("RUBYLIGHT_NETWORK_SDKS") == "1":
+            for lib in ("librltsnet.dylib", "libzt.dylib"):
+                if not (frameworks / lib).stat().st_size:
+                    raise ValueError(f"Empty {lib}")
+                # install_name_tool, lipo and ad-hoc signing change the thin SDK bytes.
+                # build_networks.py already matched each original digest before packaging.
+                text = (contents / "Resources/Licenses" / (lib + ".notices.txt")).read_text()
+                if text.count(lib + " SHA256 ") != (2 if arch == "universal" else 1):
+                    raise ValueError(f"Missing network SDK notices for {lib} ({arch})")
         for item in [binary, *sorted(frameworks.glob("*.dylib"))]:
             is_exec = item == binary
             slices = subprocess.check_output(["lipo", "-archs", str(item)], text=True).split()

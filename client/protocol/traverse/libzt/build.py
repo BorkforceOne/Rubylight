@@ -77,7 +77,9 @@ extern "C" ZTS_API int ZTCALL rubylight_zt_idle() {
         "-DALLOW_INSTALL_TARGET=OFF", "-DBUILD_STATIC_LIB=OFF",
         "-DBUILD_HOST_SELFTEST=OFF", "-DZTS_DISABLE_CENTRAL_API=ON",
         # The bundled prometheus-cpp-lite needs this header on new compilers.
-        "-DCMAKE_CXX_FLAGS=" + ("/FIstdexcept" if windows else "-include stdexcept"),
+        # Upstream sets OMIT_JSON_SUPPORT only for non-Windows builds. This SDK
+        # omits the controller on all targets and has no nlohmann include path.
+        "-DCMAKE_CXX_FLAGS=" + ("/FIstdexcept /DOMIT_JSON_SUPPORT=1" if windows else "-include stdexcept"),
     ]
     cmake = work / "CMakeLists.txt"
     source = cmake.read_text(encoding="utf-8")
@@ -103,8 +105,10 @@ extern "C" ZTS_API int ZTCALL rubylight_zt_idle() {
         source = source.replace("-DZTS_ENABLE_JAVA=1", "")
     cmake.write_text(source, encoding="utf-8")
 
-    run("cmake", "-S", ".", "-B", "build", *options)
-    run("cmake", "--build", "build", "--config", "Release", "--target", "zt-shared",
+    # The packaging scripts put MSYS2 first for Rust and cgo. libzt uses MSVC.
+    cmake_exe = os.environ.get("NETWORK_CMAKE", "cmake") if windows else "cmake"
+    run(cmake_exe, "-S", ".", "-B", "build", *options)
+    run(cmake_exe, "--build", "build", "--config", "Release", "--target", "zt-shared",
         "--parallel", os.getenv("CMAKE_BUILD_PARALLEL_LEVEL", "4"))
     name = "libzt.so"
     if windows:
