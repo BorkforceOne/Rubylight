@@ -8,8 +8,8 @@ use super::super::virtual_display::{
 use super::super::*;
 use super::{
     Pending, Plan, SETTINGS, apply_physical_mode, before_turn, choose, hdr_switch, lease_hdr,
-    lease_setting, plan, recalled, restore_mode_rate_with, restore_settings, rotation,
-    set_rotation, still_left,
+    lease_setting, plan, restore_mode_rate_with, restore_settings, rotation, set_rotation,
+    still_left,
 };
 
 /// The driver's view of a virtual display while a stream waits for its first
@@ -57,19 +57,6 @@ fn display_slot(identity: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
     slot
 }
 
-pub(super) fn clone_settings(settings: &super::Settings) -> super::Settings {
-    super::Settings {
-        users: settings.users,
-        mode: settings.mode,
-        mode_requested: settings.mode_requested,
-        mode_from: settings.mode_from,
-        held: settings.held,
-        color: settings.color.clone(),
-        rotation: settings.rotation,
-        scale: settings.scale,
-    }
-}
-
 struct SettingsCommit<'a> {
     identity: &'a str,
     local: super::Settings,
@@ -79,33 +66,25 @@ impl Drop for SettingsCommit<'_> {
     fn drop(&mut self) {
         let mut all = crate::lock_unpoisoned(&SETTINGS);
         if let Some(target) = all.get_mut(self.identity) {
-            target.mode = self.local.mode;
-            target.mode_requested = self.local.mode_requested;
-            target.mode_from = self.local.mode_from;
-            target.held = self.local.held;
-            target.color = self.local.color.clone();
-            target.rotation = self.local.rotation;
-            target.scale = self.local.scale;
+            // The map owns the live reference count. Move every setting,
+            // including unresolved probes and writes, together.
+            self.local.users = target.users;
+            *target = std::mem::take(&mut self.local);
         }
     }
 }
 impl Guard {
     fn record_mode(
-        &self,
+        identity: &str,
+        output: &str,
         original: super::Timing,
         mode: super::Timing,
         pending_from: Option<super::Timing>,
     ) -> Result<()> {
         if let Some(from) = pending_from {
-            crate::display_recovery::mode_rate_requested(
-                &self.identity,
-                &self.output,
-                original,
-                mode,
-                from,
-            )
+            crate::display_recovery::mode_rate_requested(identity, output, original, mode, from)
         } else {
-            crate::display_recovery::mode_rate(&self.identity, &self.output, original, mode)
+            crate::display_recovery::mode_rate(identity, output, original, mode)
         }
     }
 
@@ -209,7 +188,7 @@ impl Guard {
             let mut all = crate::lock_unpoisoned(&SETTINGS);
             let settings = all.entry(guard.identity.clone()).or_default();
             settings.users += 1;
-            clone_settings(settings)
+            settings.clone()
         };
         let mut commit = SettingsCommit {
             identity: &guard.identity,
@@ -306,7 +285,9 @@ impl Guard {
                         original,
                         requested,
                         left.rotation,
-                        |before, mode, pending| guard.record_mode(before, mode, pending),
+                        |before, mode, pending| {
+                            Self::record_mode(&guard.identity, &guard.output, before, mode, pending)
+                        },
                         || {
                             Topology::set_mode_rate(
                                 &guard.output,
@@ -396,11 +377,10 @@ impl Guard {
             .iter()
             .find(|m| m.device_id == self.identity)
             .context("display is unavailable for its HDR state")?;
-        let local = clone_settings(
-            crate::lock_unpoisoned(&SETTINGS)
-                .get(&self.identity)
-                .context("display has no settings lease")?,
-        );
+        let local = crate::lock_unpoisoned(&SETTINGS)
+            .get(&self.identity)
+            .context("display has no settings lease")?
+            .clone();
         let mut commit = SettingsCommit {
             identity: &self.identity,
             local,
@@ -562,66 +542,62 @@ impl Guard {
             crate::lock_unpoisoned(display).apply_mode(stage);
             return;
         }
-        let display_lock = display_slot(&self.identity);
-        let _display_lock = crate::lock_unpoisoned(&display_lock);
+        if let Err(error) = Self::verify_physical(&self.identity, &self.output, stage, false) {
+            tracing::warn!(output = %self.output, stage, error = %format!("{error:#}"), "the stream's display mode could not be set again");
+        }
+    }
+
+    pub(crate) fn observe_rollback(identity: &str) {
+        observe_pending(identity, true);
+    }
+
+    /// Re-resolve by stable ID since activating paths can change GDI names.
+    pub(crate) fn verify_layout(identity: &str) -> Result<()> {
+        Self::verify_physical(identity, identity, "after topology change", false)
+    }
+
+    fn verify_physical(identity: &str, output: &str, stage: &str, retry: bool) -> Result<()> {
+        let slot = display_slot(identity);
+        let _lock = crate::lock_unpoisoned(&slot);
         let Some(local) = crate::lock_unpoisoned(&SETTINGS)
-            .get(&self.identity)
-            .map(clone_settings)
+            .get(identity)
+            .filter(|s| s.users > 0 && (!retry || s.layout_pending))
+            .cloned()
         else {
-            return;
-        };
-        let Some(held) = local.held else {
-            return;
+            return Ok(());
         };
         let turn = local.rotation;
-        let result = (|| -> Result<()> {
-            let turn = match turn {
-                Some((original, _)) => Some((original, rotation(&self.identity)?)),
-                None => None,
-            };
-            let now = current_timing(&self.identity)?;
-            // If acquisition needed no write, the held timing was the desktop's.
-            let mut commit = SettingsCommit {
-                identity: &self.identity,
-                local,
-            };
-            let Some(wanted) = recalled(Some(held), turn, now) else {
-                return super::observe_layout_mode(
-                    &mut commit.local,
-                    held,
-                    now,
-                    turn,
-                    |before, actual| self.record_mode(before, actual, None),
+        let mut commit = SettingsCommit { identity, local };
+        super::verify_timing(
+            &mut commit.local,
+            || probe(identity, turn),
+            |before, mode, pending| Self::record_mode(identity, output, before, mode, pending),
+            |now, wanted| {
+                tracing::info!(
+                    output = %output, stage, shown = %format_timing(now),
+                    stream = %format_timing(wanted),
+                    "Windows gave the display another mode; setting the stream's again"
                 );
-            };
-            tracing::info!(
-                output = %self.output,
-                stage,
-                shown = %format_timing(now),
-                stream = %format_timing(wanted),
-                "Windows gave the display another mode; setting the stream's again"
-            );
-            super::note_recalled_mode(&mut commit.local, held, now, turn);
-            let (_, applied) = apply_physical_mode(
-                &mut commit.local,
-                held,
-                wanted,
-                turn,
-                |before, mode, pending| self.record_mode(before, mode, pending),
-                || {
-                    Topology::set_mode_rate(
-                        &self.identity,
-                        wanted.0,
-                        wanted.1,
-                        butterpollo_media_policy::framegen::Rate(wanted.2),
-                    )
-                },
-                || current_timing(&self.identity),
-            )?;
-            applied
-        })();
-        if let Err(error) = result {
-            tracing::warn!(output = %self.output, stage, error = %format!("{error:#}"), "the stream's display mode could not be set again");
+                Topology::set_mode_rate(
+                    identity,
+                    wanted.0,
+                    wanted.1,
+                    butterpollo_media_policy::framegen::Rate(wanted.2),
+                )
+            },
+            || current_timing(identity),
+        )
+    }
+    fn retry_layout(&self) {
+        let pending = self.virtual_display.is_none()
+            && crate::lock_unpoisoned(&SETTINGS)
+                .get(&self.identity)
+                .is_some_and(|s| s.layout_pending);
+        if pending
+            && let Err(error) =
+                Self::verify_physical(&self.identity, &self.output, "retry after layout", true)
+        {
+            tracing::debug!(%error, "display timing verification still pending");
         }
     }
     /// Whether this guard owns a virtual display rather than a physical one.
@@ -745,6 +721,7 @@ impl Guard {
     /// True when the display was recovered, or a recovered display's HDR and
     /// mode were restored late: capture and the stream's layout follow it.
     pub fn feed(&mut self) -> Result<bool> {
+        self.retry_layout();
         if let Some(display) = &mut self.virtual_display {
             let mut display = crate::lock_unpoisoned(display);
             display.feed()?;
@@ -850,6 +827,7 @@ impl Guard {
     /// A paused game retains its display for reconnect, but must not switch
     /// it on or restore mode/HDR after the user changed the local layout.
     pub fn keep_alive(&mut self) -> Result<()> {
+        self.retry_layout();
         if let Some(display) = &self.virtual_display {
             crate::lock_unpoisoned(display).keep_alive()?;
         }
@@ -957,6 +935,37 @@ fn restore_recovered(
     display.ensure_own_desktop()?;
     display.finish_hotplug("after recovery settings")
 }
+fn probe(identity: &str, turn: Option<(u32, u32)>) -> Result<super::Observation> {
+    let turn = match turn {
+        Some((original, _)) => Some((original, rotation(identity)?)),
+        None => None,
+    };
+    Ok((turn, current_timing(identity)?))
+}
+
+/// The last stream is leaving. Observe a still-pending recall without
+/// reapplying the stream mode. A later manual change gets a fresh comparison.
+pub(super) fn observe_pending(identity: &str, rollback: bool) {
+    let slot = display_slot(identity);
+    let _lock = crate::lock_unpoisoned(&slot);
+    let Some(local) = crate::lock_unpoisoned(&SETTINGS)
+        .get(identity)
+        .filter(|s| s.held.is_some() && (rollback || s.layout_pending))
+        .cloned()
+    else {
+        return;
+    };
+    let Some(held) = local.held else { return };
+    let mut commit = SettingsCommit { identity, local };
+    let turn = commit.local.rotation;
+    match super::probe_layout(&mut commit.local, || probe(identity, turn)) {
+        Ok((turn, now)) => super::note_recalled_mode(&mut commit.local, held, now, turn),
+        Err(error) => {
+            tracing::warn!(identity, %error, "display timing still unavailable at teardown")
+        }
+    }
+}
+
 fn drop_guard_with(
     settings_map: &std::sync::Mutex<std::collections::BTreeMap<String, super::Settings>>,
     identity: &str,
@@ -974,7 +983,7 @@ fn drop_guard_with(
         if settings.users != 0 {
             return;
         }
-        clone_settings(settings)
+        settings.clone()
     };
     // Leave `identity` in `SETTINGS` (with `users == 0`) while `SETTINGS` is unlocked
     // across Win32 display restore and journal release so concurrent `leased_displays()`
@@ -1000,6 +1009,7 @@ fn drop_guard_with(
 
 impl Drop for Guard {
     fn drop(&mut self) {
+        observe_pending(&self.identity, false);
         drop_guard_with(
             &SETTINGS,
             &self.identity,
@@ -1073,7 +1083,9 @@ impl Drop for Guard {
                     settings,
                     restored,
                     || crate::display_recovery::release(&self.identity),
-                    |before, actual| self.record_mode(before, actual, None),
+                    |before, actual| {
+                        Self::record_mode(&self.identity, &self.output, before, actual, None)
+                    },
                 ) {
                     tracing::warn!(error=%e,"display recovery journal cleanup failed");
                 }

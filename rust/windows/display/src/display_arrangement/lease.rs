@@ -64,6 +64,20 @@ pub(super) fn repair_then_lay_out(
     lay_out()?;
     Ok(failure)
 }
+fn verify_live() -> Result<()> {
+    let owners = crate::lock_unpoisoned(state()).owners.clone();
+    verify_owners(&owners)
+}
+
+fn verify_owners(owners: &[(String, usize)]) -> Result<()> {
+    let mut result = Ok(());
+    for (id, _) in owners {
+        // Check the remaining displays even if one of them went away.
+        result = result.and(crate::display::Guard::verify_layout(id));
+    }
+    result
+}
+
 impl Lease {
     pub fn exclusive(&self) -> bool {
         self.arrangement == Arrangement::Exclusive
@@ -103,14 +117,49 @@ impl Lease {
             .iter()
             .find(|m| m.matches(output))
             .ok_or_else(|| anyhow::anyhow!("display arrangement target unavailable"))?;
-        let mut state = crate::lock_unpoisoned(state());
         let target_id = target.device_id.clone();
-        note_device(&mut state, &target_id, device);
         let retained: Vec<_> = monitors
             .iter()
             .filter(|m| retained.contains(&m.display_name) || retained.contains(&m.device_id))
             .map(|m| m.device_id.clone())
             .collect();
+        let before = Topology::layout_writes();
+        let result = Self::acquire_inner(
+            target_id.clone(),
+            arrangement,
+            retained,
+            virtual_target,
+            original,
+            device,
+        );
+        if Topology::layout_writes() != before {
+            // The joining stream verifies itself after launch. A failed
+            // launch must only observe the rollback, never undo it.
+            if result.is_err() {
+                crate::display::Guard::observe_rollback(&target_id);
+            }
+            let owners = crate::lock_unpoisoned(state()).owners.clone();
+            for (id, _) in owners {
+                if id != target_id
+                    && let Err(error) = crate::display::Guard::verify_layout(&id)
+                {
+                    tracing::warn!(%error, "another stream's display verification failed during launch");
+                }
+            }
+        }
+        result
+    }
+
+    fn acquire_inner(
+        target_id: String,
+        arrangement: Arrangement,
+        retained: Vec<String>,
+        virtual_target: bool,
+        original: Option<Snapshot>,
+        device: &str,
+    ) -> Result<Self> {
+        let mut state = crate::lock_unpoisoned(state());
+        note_device(&mut state, &target_id, device);
         if state.users != 0 {
             // Another stream owns the layout: join without coercing an Isolated
             // lease into a physical/extended/exclusive layout (or vice versa).
@@ -339,9 +388,14 @@ impl Lease {
                 // A pending recovery may have supplied an older, healthy baseline.
                 // Only restoring that baseline permits clearing its journal, and with a
                 // display of it away that isn't done: see `left_watch`.
-                before.restore()?;
-                if !was_pending || before.displays_connected() {
-                    crate::display_recovery::arrangement(None)?;
+                let rollback = before.restore().and_then(|()| {
+                    if !was_pending || before.displays_connected() {
+                        crate::display_recovery::arrangement(None)?;
+                    }
+                    Ok(())
+                });
+                if let Err(rollback) = rollback {
+                    tracing::warn!(%rollback, "initial layout rollback also failed");
                 }
                 return Err(error);
             }
@@ -391,6 +445,10 @@ impl Lease {
     /// that took that up ([`WakeFollow`]). True when its return took a layout pass that can
     /// have recalled the stream's display's mode. An error is the last try's.
     pub fn follow_wake(&self) -> Result<bool> {
+        Topology::verified_layout(|| self.follow_wake_inner(), verify_live)
+    }
+
+    fn follow_wake_inner(&self) -> Result<bool> {
         let mut guard = crate::lock_unpoisoned(state());
         let state = &mut *guard;
         let Some(follow) = state.following.as_mut().filter(|f| !f.done) else {
@@ -489,6 +547,10 @@ impl Lease {
     /// Reapply the stream layout after an owned VDD is recreated, retaining the
     /// original restoration snapshot and recovery journal.
     pub fn reapply(&self, output: &str, retained: &[String]) -> Result<()> {
+        Topology::verified_layout(|| self.reapply_inner(output, retained), verify_live)
+    }
+
+    fn reapply_inner(&self, output: &str, retained: &[String]) -> Result<()> {
         let monitors = crate::display::basic_monitors()?;
         let mut state = crate::lock_unpoisoned(state());
         let mut owned = crate::lock_unpoisoned(&self.target);
@@ -567,13 +629,18 @@ impl Lease {
         output: &str,
         retained: &[String],
     ) -> Result<Option<String>> {
-        repair_then_lay_out(
+        Topology::verified_layout(
             || {
-                let state = crate::lock_unpoisoned(state());
-                let arrangement = state.arrangement.unwrap_or(self.arrangement);
-                undo_recall_after_departure(&state, arrangement)
+                repair_then_lay_out(
+                    || {
+                        let state = crate::lock_unpoisoned(state());
+                        let arrangement = state.arrangement.unwrap_or(self.arrangement);
+                        undo_recall_after_departure(&state, arrangement)
+                    },
+                    || self.reapply_inner(output, retained),
+                )
             },
-            || self.reapply(output, retained),
+            verify_live,
         )
     }
 }
@@ -691,7 +758,11 @@ impl Drop for Lease {
                 let arrangement = state.arrangement.unwrap_or(self.arrangement);
                 let as_applied = left_as_applied(|| unchanged(&state.applied));
                 let result = display_left(&mut state, &target, as_applied, |state| {
-                    apply(state, arrangement, Some(&target))
+                    let owners = state.owners.clone();
+                    Topology::verified_layout(
+                        || apply(state, arrangement, Some(&target)),
+                        || verify_owners(&owners),
+                    )
                 });
                 if let Err(error) = result {
                     tracing::warn!(%error, "display arrangement update for the remaining streams failed");

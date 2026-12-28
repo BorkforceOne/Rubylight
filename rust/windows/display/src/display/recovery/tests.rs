@@ -1011,3 +1011,157 @@ fn failed_repairs_keep_the_desktop_through_arrangement_and_guard_teardown() -> R
     }
     Ok(())
 }
+
+#[test]
+fn layout_failures_preserve_the_first_error_and_restore_only_owned_timings() -> Result<()> {
+    use crate::display_recovery::restore_mode_needed;
+    use std::cell::Cell;
+    let desktop = (1920, 1080, 60000);
+    let initial = (3840, 2160, 59940);
+    let stream = (3840, 2160, 60000);
+    let manual = (2560, 1440, 120000);
+    let recall = (2420, 1668, 30000);
+    // Each number is the count of successful Windows writes before failure.
+    for (writes, failure) in [(0, "activation"), (1, "query"), (1, "positions"), (2, "")] {
+        for fault in [
+            "none", "rotation", "timing", "offline", "journal", "set", "readback", "record",
+        ] {
+            let turn = Some((1, 2));
+            let shown = |m| before_turn(m, turn);
+            let mut settings = Settings {
+                held: Some(stream),
+                mode: Some((desktop, initial)),
+                rotation: turn,
+                ..Default::default()
+            };
+            let baseline = arrangement_mode(&settings, shown(initial), None, Some(2));
+            let live = Cell::new(shown(manual));
+            let mut attempts = 0;
+            let result = Topology::verified_layout(
+                || {
+                    for _ in 0..writes {
+                        Topology::layout_written();
+                        live.set(shown(recall));
+                    }
+                    anyhow::ensure!(failure.is_empty(), "{failure}");
+                    Ok(())
+                },
+                || {
+                    verify_timing(
+                        &mut settings,
+                        || {
+                            attempts += 1;
+                            anyhow::ensure!(
+                                fault != "offline" && !(attempts == 1 && fault == "rotation"),
+                                "rotation"
+                            );
+                            anyhow::ensure!(attempts != 1 || fault != "timing", "timing");
+                            Ok((turn, live.get()))
+                        },
+                        |_, _, pending| {
+                            anyhow::ensure!(
+                                fault
+                                    != if pending.is_some() {
+                                        "journal"
+                                    } else {
+                                        "record"
+                                    },
+                                "journal failed"
+                            );
+                            Ok(())
+                        },
+                        |_, wanted| {
+                            live.set(if matches!(fault, "set" | "readback") {
+                                shown((3840, 2160, 30000))
+                            } else {
+                                wanted
+                            });
+                            anyhow::ensure!(fault != "set", "rate refused");
+                            Ok(())
+                        },
+                        || {
+                            anyhow::ensure!(fault != "readback", "readback");
+                            Ok(live.get())
+                        },
+                    )
+                },
+            );
+            if !failure.is_empty() {
+                assert_eq!(result.unwrap_err().to_string(), failure);
+            } else {
+                assert_eq!(
+                    result.is_ok(),
+                    matches!(fault, "none" | "rotation" | "timing")
+                );
+            }
+            if settings.layout_pending {
+                assert_eq!(fault, "offline");
+                // No evidence yet. Do not clear the journal until the display returns.
+                finish_journal(&settings, false, || unreachable!(), |_, _| unreachable!())?;
+                // Both initial probes failed. The first available read is at teardown.
+                let (turn, now) = probe_layout(&mut settings, || Ok((turn, live.get())))?;
+                note_recalled_mode(&mut settings, stream, now, turn);
+            }
+            for edited in [false, true] {
+                let mode = Cell::new(if edited { shown(manual) } else { live.get() });
+                let expected = if edited || writes == 0 {
+                    manual
+                } else {
+                    desktop
+                };
+                assert_eq!(
+                    arrangement_mode(&settings, baseline, Some(mode.get()), Some(2)),
+                    shown(expected)
+                );
+                // No arrangement replay. The guard must also reach the same result.
+                let restored = restore_settings(
+                    &settings,
+                    "tv",
+                    "TV",
+                    false,
+                    Some(&[monitor("tv", 2, false)]),
+                    |_, _| unreachable!(),
+                    |original, applied| {
+                        if restore_mode_needed(
+                            settings.mode_requested,
+                            mode.get(),
+                            applied,
+                            settings.mode_from.unwrap_or(original),
+                        ) {
+                            mode.set(original);
+                        }
+                        Ok(())
+                    },
+                    |_, _| {
+                        mode.set(shown(mode.get()));
+                        Ok(())
+                    },
+                    |_, _| unreachable!(),
+                );
+                assert_eq!(mode.get(), expected);
+                let mut released = false;
+                finish_journal(
+                    &settings,
+                    restored,
+                    || {
+                        released = true;
+                        Ok(())
+                    },
+                    |_, _| unreachable!(),
+                )?;
+                assert!(released);
+            }
+            assert_eq!(
+                attempts,
+                if writes == 0 {
+                    0
+                } else if matches!(fault, "rotation" | "timing" | "offline") {
+                    2
+                } else {
+                    1
+                }
+            );
+        }
+    }
+    Ok(())
+}

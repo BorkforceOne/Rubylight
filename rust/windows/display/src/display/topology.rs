@@ -26,7 +26,38 @@ pub struct Topology {
     pub(super) paths: Vec<DISPLAYCONFIG_PATH_INFO>,
     pub(super) modes: Vec<DISPLAYCONFIG_MODE_INFO>,
 }
+// A synchronous layout can fail after Windows has accepted only its first
+// write. Count real commits on this thread, never a concurrent session's.
+thread_local! {
+    static LAYOUT_WRITES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
 impl Topology {
+    /// A query, fallback or positioning failure cannot undo an earlier CCD
+    /// commit. Finish verification even on error, retaining the layout error.
+    pub(crate) fn verified_layout<T>(
+        layout: impl FnOnce() -> Result<T>,
+        verify: impl FnOnce() -> Result<()>,
+    ) -> Result<T> {
+        let before = Topology::layout_writes();
+        let result = layout();
+        if Topology::layout_writes() != before
+            && let Err(error) = verify()
+        {
+            if result.is_ok() {
+                return Err(error);
+            }
+            tracing::warn!(%error, "timing verification also failed after a partial layout");
+        }
+        result
+    }
+
+    pub(crate) fn layout_writes() -> u64 {
+        LAYOUT_WRITES.get()
+    }
+    pub(super) fn layout_written() {
+        LAYOUT_WRITES.set(Self::layout_writes().wrapping_add(1));
+    }
+
     pub(super) fn rotations(&self) -> std::collections::BTreeMap<String, u32> {
         self.rotations_of(&self.basic_monitors())
     }
@@ -190,6 +221,7 @@ impl Topology {
         }
         self.restore()
             .with_context(|| format!("placing {placed:?}"))?;
+        Self::layout_written();
         super::end_trace::committed("positions", false);
         Ok(())
     }
