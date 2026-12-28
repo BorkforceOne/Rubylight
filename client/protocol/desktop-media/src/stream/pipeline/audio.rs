@@ -512,7 +512,8 @@ fn sdl_audio_driver() -> String {
 unsafe fn open_output(device: SDL_AudioDeviceID, spec: &SDL_AudioSpec) -> *mut SDL_AudioStream {
     crate::sdl::with_default_audio_category(|| {
         // SAFETY: the caller's; `spec` outlives the calls.
-        let open = || unsafe { SDL_OpenAudioDeviceStream(device, spec, None, std::ptr::null_mut()) };
+        let open =
+            || unsafe { SDL_OpenAudioDeviceStream(device, spec, None, std::ptr::null_mut()) };
         if let Some(period) = short_period(spec.freq.max(0) as u32) {
             crate::sdl::set_hint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, period);
             let stream = open();

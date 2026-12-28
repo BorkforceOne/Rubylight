@@ -2832,6 +2832,11 @@ impl<B: NativeWindowBackend> WorkSessionRuntime<B> {
         }
     }
 
+    /// Whether Work playback audio consent is currently active for this session.
+    pub fn playback_audio_enabled(&self) -> bool {
+        self.media_audio.playback_enabled()
+    }
+
     /// Drains all currently queued fresh 5 ms playback PCM blocks into `audio_sink`,
     /// or flushes and stops `audio_sink` immediately if playback consent is inactive.
     pub fn drain_audio_to_sink<A: WorkAudioSink + ?Sized>(

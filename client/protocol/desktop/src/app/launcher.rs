@@ -1852,7 +1852,14 @@ impl App {
                 self.attempts.is_busy(),
                 teardown_pending,
             ));
-        let work_state_changed = self.work.poll_runtime_with_launcher(&mut self.launcher);
+        let ui_feedback = &mut self.ui_feedback;
+        let work_state_changed =
+            self.work
+                .poll_runtime_with_launcher_suspending(&mut self.launcher, &mut || {
+                    if ui_feedback::ISOLATE_WORK_AUDIO {
+                        ui_feedback.suspend_for_stream();
+                    }
+                });
         if work_state_changed {
             state_changed = true;
         }
@@ -2191,7 +2198,12 @@ impl App {
                     | Command::PauseAndPlay
             )
         });
-        let sounds_enabled = self.launcher.settings.ui_sounds && !launching_stream;
+        let work_audio_suppresses = ui_feedback::work_audio_suppresses_interface_sounds(
+            ui_feedback::ISOLATE_WORK_AUDIO,
+            self.work.playback_audio_active(),
+        );
+        let sounds_enabled =
+            self.launcher.settings.ui_sounds && !launching_stream && !work_audio_suppresses;
         let feedback_batch = ui::feedback_hook::drain(&self.gui.ctx);
         let pad_rumble_ok = !self.launcher.settings.disable_rumble
             && matches!(

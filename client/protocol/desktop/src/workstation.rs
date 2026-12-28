@@ -734,6 +734,17 @@ impl WorkCoordinator {
         }
     }
 
+    /// True while Workstation playback audio owns an open SDL playback stream or is enabled to
+    /// open one on the next media tick.
+    pub(crate) fn playback_audio_active(&self) -> bool {
+        self.audio_sink.is_open()
+            || (!self.stream_audio_suppressed
+                && self
+                    .runtime
+                    .as_ref()
+                    .is_some_and(|rt| rt.playback_audio_enabled()))
+    }
+
     /// Returns the merged AI agent HUD combining local Desktop MCP bridge state and the active
     /// host's `/api/native/v1/workstation/agent` status, tagged with its authoritative origin.
     pub fn effective_agent_hud(&self) -> Option<WorkAgentHud> {
@@ -5475,8 +5486,19 @@ impl WorkCoordinator {
     /// Like [`Self::poll_runtime`], additionally synchronizing `launcher.work_ui` immediately
     /// so transport loss closes any open launcher confirmation dialog on the exact same tick
     /// before the next launcher UI frame can render or emit a confirmation intent (B2).
+    #[cfg(test)]
     pub fn poll_runtime_with_launcher(&mut self, launcher: &mut Launcher) -> bool {
-        let changed = self.poll_runtime();
+        self.poll_runtime_with_launcher_suspending(launcher, &mut || {})
+    }
+
+    /// Like [`Self::poll_runtime_with_launcher`], calling `before_playback` strictly before
+    /// Workstation opens or feeds its SDL playback sink whenever Work playback is enabled.
+    pub(crate) fn poll_runtime_with_launcher_suspending(
+        &mut self,
+        launcher: &mut Launcher,
+        before_playback: &mut dyn FnMut(),
+    ) -> bool {
+        let changed = self.poll_runtime_mode(false, before_playback).state_changed;
         self.sync_launcher_attachment(launcher);
         changed
     }
@@ -5501,8 +5523,9 @@ impl WorkCoordinator {
     /// destroyed on transport loss OR video topology removal!
     ///
     /// Returns `true` when session lifecycle state changed (e.g. connection lost teardown).
+    #[cfg(test)]
     pub fn poll_runtime(&mut self) -> bool {
-        self.poll_runtime_mode(false).state_changed
+        self.poll_runtime_mode(false, &mut || {}).state_changed
     }
 
     /// Media-only runtime pump for the launcher event loop between UI frames:
@@ -5510,11 +5533,25 @@ impl WorkCoordinator {
     /// without re-running slower UI/clipboard/file housekeeping on every tick,
     /// additionally reporting whether record draining stopped at the tick cap
     /// (`progressed`) so the event loop only sleeps when the socket drained empty.
+    #[cfg(test)]
     pub fn poll_runtime_media_step(&mut self) -> WorkMediaPoll {
-        self.poll_runtime_mode(true)
+        self.poll_runtime_media_step_suspending(&mut || {})
     }
 
-    fn poll_runtime_mode(&mut self, media_fast: bool) -> WorkMediaPoll {
+    /// Like [`Self::poll_runtime_media_step`], calling `before_playback` strictly before
+    /// Workstation opens or feeds its SDL playback sink whenever Work playback is enabled.
+    pub(crate) fn poll_runtime_media_step_suspending(
+        &mut self,
+        before_playback: &mut dyn FnMut(),
+    ) -> WorkMediaPoll {
+        self.poll_runtime_mode(true, before_playback)
+    }
+
+    fn poll_runtime_mode(
+        &mut self,
+        media_fast: bool,
+        before_playback: &mut dyn FnMut(),
+    ) -> WorkMediaPoll {
         if !media_fast {
             self.clipboard_backend.retry_clear(Instant::now());
             // Resuming is no longer offered: Work was ended, taken over or unpaired.
@@ -5641,6 +5678,9 @@ impl WorkCoordinator {
                     nightjar_desktop_media::workstation::audio::NoopWorkAudioSink::default();
                 let _ = rt.drain_audio_to_sink(Instant::now(), &mut discarded);
             } else {
+                if rt.playback_audio_enabled() {
+                    before_playback();
+                }
                 let _ = rt.drain_audio_to_sink(Instant::now(), self.audio_sink.as_mut());
             }
             let _ = rt.pump_microphone_from_source(self.mic_source.as_mut());

@@ -1401,7 +1401,12 @@ impl App {
                 // instead of holding those records until the 16 ms UI tick.
                 let mut work_progressed = false;
                 if work_active {
-                    let media = self.work.poll_runtime_media_step();
+                    let ui_feedback = &mut self.ui_feedback;
+                    let media = self.work.poll_runtime_media_step_suspending(&mut || {
+                        if ui_feedback::ISOLATE_WORK_AUDIO {
+                            ui_feedback.suspend_for_stream();
+                        }
+                    });
                     if media.state_changed {
                         return true;
                     }

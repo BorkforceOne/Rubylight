@@ -49,6 +49,7 @@ sdl_patches=(
   "$here"/../vendor/sdl3-src/patches/metal-command-queue.patch
   "$here"/../vendor/sdl3-src/patches/ios-dualsense-triggers.patch
   "$here"/../vendor/sdl3-src/patches/mfi-back-buttons.patch
+  "$here"/../vendor/sdl3-src/patches/ios-audio-session-close.patch
 )
 if [[ "$cmake_sys" == iOS ]]; then
   sdl_patches+=(

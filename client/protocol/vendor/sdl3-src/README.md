@@ -66,6 +66,12 @@ either (libsdl-org/SDL issue 10876; pull request 14157 adds no Vulkan path).
   the framework's controller in the joystick property `SDL.joystick.ios.gc_controller` while it is
   connected. SDL sends no controller effects there, so Nightjar sets a DualSense's trigger effects
   on the framework's own object (`desktop-media/src/ios_bridge.m`).
+- `patches/ios-audio-session-close.patch` (CoreAudio, iOS and tvOS via `desktop-media/ios-deps.sh`;
+  dated 2026-12-28, by Nightjar) excludes the closing physical device from `CountOpenAudioDevices`
+  in `UpdateAudioSession` and skips `setCategory` when no devices remain open, deactivating
+  `AVAudioSession` with `NotifyOthersOnDeactivation`. SDL 3.4.20 calls `UpdateAudioSession` before
+  freeing `device->hidden`, so closing the last device still counted it as open, switched an
+  ambient launcher session to `Playback | DuckOthers`, and reactivated it.
 - `patches/mfi-back-buttons.patch` (Apple's GameController driver; iOS and tvOS via
   `desktop-media/ios-deps.sh`, macOS via `desktop-media/macos-deps.sh`; dated 2026-12-26, by
   Nightjar) gives a controller without Xbox paddles its back buttons as SDL's paddles. SDL 3.4.20

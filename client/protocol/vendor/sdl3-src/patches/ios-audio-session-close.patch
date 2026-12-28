@@ -1,0 +1,55 @@
+Exclude the closing audio device from CoreAudio's open-device count on iOS/tvOS so closing the
+last device deactivates AVAudioSession instead of switching categories and reactivating it.
+Copyright (C) 2026 RamazanKara (https://github.com/RamazanKara/Rubylight), dated 2026-12-28.
+Adapted for SDL 3.4.20 (https://github.com/libsdl-org/SDL, zlib license).
+
+--- a/src/audio/coreaudio/SDL_coreaudio.m
++++ b/src/audio/coreaudio/SDL_coreaudio.m
+@@ -385,14 +385,15 @@
+ 
+ typedef struct
+ {
++    const SDL_AudioDevice *closing;
+     int playback;
+     int recording;
+ } CountOpenAudioDevicesData;
+ 
+ static bool CountOpenAudioDevices(SDL_AudioDevice *device, void *userdata)
+ {
+     CountOpenAudioDevicesData *data = (CountOpenAudioDevicesData *) userdata;
+-    if (device->hidden != NULL) {  // assume it's open if hidden != NULL
++    if (device != data->closing && device->hidden != NULL) {  // assume it's open if hidden != NULL
+         if (device->recording) {
+             data->recording++;
+         } else {
+@@ -416,6 +417,9 @@ static bool UpdateAudioSession(SDL_AudioDevice *device, bool open, bool allow_pl
+ 
+         CountOpenAudioDevicesData data;
+         SDL_zero(data);
++        /* Nightjar: COREAUDIO_CloseDevice calls UpdateAudioSession before device->hidden is freed,
++           so skip the closing device here or closing the last device still sees playback/recording == 1. */
++        data.closing = open ? NULL : device;
+         (void) SDL_FindPhysicalAudioDeviceByCallback(CountOpenAudioDevices, &data);
+ 
+         hint = SDL_GetHint(SDL_HINT_AUDIO_CATEGORY);
+@@ -468,7 +472,8 @@ static bool UpdateAudioSession(SDL_AudioDevice *device, bool open, bool allow_pl
+             options |= AVAudioSessionCategoryOptionDuckOthers;
+         }
+ 
+-        if (![session.category isEqualToString:category] || session.categoryOptions != options) {
++        if ((data.playback || data.recording) &&
++            (![session.category isEqualToString:category] || session.categoryOptions != options)) {
+             // Stop the current session so we don't interrupt other application audio
+             PauseAudioDevices();
+             [session setActive:NO error:nil];
+@@ -499,7 +504,9 @@ static bool UpdateAudioSession(SDL_AudioDevice *device, bool open, bool allow_pl
+             ResumeAudioDevices();
+         } else if (!data.playback && !data.recording && session_active) {
+             PauseAudioDevices();
+-            [session setActive:NO error:nil];
++            [session setActive:NO
++                   withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
++                         error:nil];
+             session_active = false;
+         }
+ 

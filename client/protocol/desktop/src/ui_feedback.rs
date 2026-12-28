@@ -45,6 +45,21 @@ pub(crate) fn launcher_audio_suppressed(
     streaming || attempt_busy || teardown_pending
 }
 
+/// iOS and iPadOS share one `AVAudioSession` physical playback device across SDL logical devices.
+/// Suspending interface sounds around active Work playback audio lets SDL close the `ambient`
+/// physical device before Work opens under the default playback category and prevents launcher
+/// taps from holding that playback session open after Work stops.
+pub(crate) const ISOLATE_WORK_AUDIO: bool = cfg!(target_os = "ios");
+
+/// True when interface sounds must stay closed so Work playback audio owns the physical playback
+/// device with the default `AVAudioSession` category instead of inheriting `ambient`.
+pub(crate) fn work_audio_suppresses_interface_sounds(
+    isolate_work_audio: bool,
+    work_playback_active: bool,
+) -> bool {
+    isolate_work_audio && work_playback_active
+}
+
 /// The WAV file for a contract sound. These are the committed Facet files, embedded verbatim.
 fn wav(sound: Sound) -> &'static [u8] {
     match sound {
@@ -1063,5 +1078,59 @@ mod tests {
             );
             player.suspend_for_stream();
         }
+    }
+
+    #[test]
+    fn ios_work_audio_suspends_and_suppresses_interface_sounds_until_work_stops() {
+        use nightjar_desktop_media::workstation::audio::{SdlWorkAudioSink, WorkAudioSink};
+
+        assert!(!work_audio_suppresses_interface_sounds(false, false));
+        assert!(!work_audio_suppresses_interface_sounds(false, true));
+        assert!(!work_audio_suppresses_interface_sounds(true, false));
+        assert!(work_audio_suppresses_interface_sounds(true, true));
+
+        with_dummy_audio(|| {
+            let mut player = UiFeedbackPlayer::new();
+            let mut work_sink = SdlWorkAudioSink::new();
+            let batch = [Feedback {
+                haptic: None,
+                sound: Some(Sound::Select),
+            }];
+
+            // Launcher tap opens the interface device under `ambient`.
+            player.play_batch(&batch, false, true, false);
+            assert!(player.is_open());
+
+            // Before Work playback opens on iOS/iPadOS, interface sounds suspend so SDL closes
+            // the `ambient` physical device before Work opens under the default category.
+            let suppressed = work_audio_suppresses_interface_sounds(true, true);
+            assert!(suppressed);
+            player.suspend_for_stream();
+            assert!(!player.is_open());
+
+            work_sink
+                .set_active(true)
+                .expect("work sink must open cleanly after interface player suspends");
+            assert!(work_sink.is_open());
+
+            // Launcher taps while Work playback is active must not reopen the interface device.
+            player.play_batch(&batch, false, !suppressed, false);
+            assert!(
+                !player.is_open(),
+                "interface sounds must stay closed while Work playback owns the iOS audio session"
+            );
+
+            // Once Work playback stops, launcher sounds reopen on the next tap.
+            work_sink.flush_and_stop();
+            assert!(!work_sink.is_open());
+            let suppressed_after = work_audio_suppresses_interface_sounds(true, false);
+            assert!(!suppressed_after);
+            player.play_batch(&batch, false, !suppressed_after, false);
+            assert!(
+                player.is_open(),
+                "interface sounds must reopen after Work playback stops"
+            );
+            player.suspend_for_stream();
+        });
     }
 }
