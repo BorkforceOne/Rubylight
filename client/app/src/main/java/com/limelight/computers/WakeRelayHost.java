@@ -1,12 +1,9 @@
 package com.limelight.computers;
 
-import android.app.ActivityManager;
-import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
-import android.os.Build;
 import android.os.Process;
 import android.preference.PreferenceManager;
 
@@ -15,6 +12,7 @@ import androidx.core.content.ContextCompat;
 
 import com.limelight.BuildConfig;
 import com.limelight.LimeLog;
+import com.limelight.NightjarApplication;
 import com.limelight.preferences.SettingsCatalogGen;
 
 import java.io.BufferedReader;
@@ -49,26 +47,12 @@ public final class WakeRelayHost {
         return BuildConfig.WAKE_RELAY_HOST && isTelevision(context);
     }
 
-    private static String processName(Context context) {
-        if (processNameForTest != null) return processNameForTest;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            return Application.getProcessName();
-        }
-        ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
-        java.util.List<ActivityManager.RunningAppProcessInfo> processes =
-                manager == null ? null : manager.getRunningAppProcesses();
-        if (processes != null) {
-            for (ActivityManager.RunningAppProcessInfo info : processes) {
-                if (info.pid == Process.myPid()) return info.processName;
-            }
-        }
-        return null;
-    }
-
     /** Only the main process follows the setting and owns the service; stream processes just send tokens. */
     public static boolean isMainProcess(Context context) {
-        String name = processName(context);
-        return context.getPackageName().equals(name);
+        if (processNameForTest != null) {
+            return context != null && context.getPackageName().equals(processNameForTest);
+        }
+        return NightjarApplication.isMainProcess(context);
     }
 
     /** Whether this process is the one that listens to the setting and starts the service. */
