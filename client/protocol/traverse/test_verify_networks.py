@@ -21,6 +21,7 @@ class NetworkPayloadTest(unittest.TestCase):
 
     def test_wrong_abi_or_missing_license(self):
         check_inventory("rltsnet.dll", self.pe, self.inventory, "amd64")
+        check_inventory("rltsnet.dll", self.pe + self.pe, self.inventory, "amd64")
         with self.assertRaisesRegex(ValueError, "architecture"):
             check_inventory("rltsnet.dll", self.pe, self.inventory, "arm64")
         for broken in (self.inventory.replace("h1:", "h1:a"), self.inventory.split("---")[0],

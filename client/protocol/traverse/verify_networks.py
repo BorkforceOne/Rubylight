@@ -44,7 +44,10 @@ def check_inventory(library, binary, record, windows_arch):
         # module. Compare the whole set, even on a promotion runner without Go.
         linked = [line.decode().replace("\t", " ") for line in
                   re.findall(rb"(?m)^dep\t([^\n]+)", binary)]
-        if sorted(modules) != sorted(linked):
+        # A Windows c-shared DLL can contain two copies of its build info.
+        # Distinct versions or sums remain distinct, and the notice must list
+        # each dependency exactly once.
+        if sorted(modules) != sorted(set(linked)):
             raise ValueError(f"{library}: license inventory differs from linked modules")
         roots = {label.rpartition("/")[0] for label in licenses
                  if label.rpartition("/")[2].upper().startswith(("LICENSE", "LICENCE", "COPYING"))}
