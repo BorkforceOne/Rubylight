@@ -137,6 +137,8 @@
   let backKey = false;
   /** The button that closed the menu may still be down: the game gets the pads once all are up. */
   let menuPress = false;
+  /** A key pressed in the menu can repeat or come up on the picture once focus returns. */
+  const menuKeys = new Set<string>();
   let connectedPads = 0;
   let windowFocused = initialWindowFocused();
   let context = '';
@@ -747,11 +749,8 @@
     return () => ((over = true), clearTimeout(timer));
   });
 
-  let closeMenuTimer: ReturnType<typeof setTimeout> | undefined;
-
   function ended(from: PlayStream, reason: string, closed: boolean) {
     if (stream !== from || gone) return;
-    clearTimeout(closeMenuTimer);
     exitPointerLock();
     pointerLocked = false;
     pointerLockNotice = '';
@@ -772,7 +771,6 @@
   }
 
   async function openMenu() {
-    clearTimeout(closeMenuTimer);
     typing = false;
     exitPointerLock();
     stream?.releaseAll();
@@ -786,16 +784,15 @@
     menuBox?.querySelector<HTMLElement>('[data-nav]')?.focus();
   }
 
-  function closeMenu() {
+  async function closeMenu() {
+    const current = attempt;
     menu = false;
     menuPress = connectedPads > 0;
-    clearTimeout(closeMenuTimer);
-    // The dock is a modal dialog until it unmounts, so focus cannot move yet: hand it back next tick.
-    closeMenuTimer = setTimeout(() => {
-      if (gone || menu || phase !== 'stream') return;
-      surface?.focus();
-      if (pointerLockPref && source === 'mouse' && surface) void requestPointerLock(surface);
-    });
+    // The modal keeps focus until Svelte removes it. Give the next key to the game as soon as it does.
+    await tick();
+    if (gone || menu || phase !== 'stream' || attempt !== current) return;
+    surface?.focus();
+    if (pointerLockPref && source === 'mouse' && surface) void requestPointerLock(surface);
   }
 
   /** Presses keys on the PC from the menu, and goes back to see what they did. */
@@ -805,7 +802,6 @@
   }
 
   function disconnect() {
-    clearTimeout(closeMenuTimer);
     exitPointerLock();
     pointerLocked = false;
     pointerLockNotice = '';
@@ -826,7 +822,6 @@
   async function quit() {
     const from = stream;
     if (quitting || !from || from.closed) return;
-    clearTimeout(closeMenuTimer);
     exitPointerLock();
     pointerLocked = false;
     pointerLockNotice = '';
@@ -982,6 +977,12 @@
   const inTextField = (target: EventTarget | null) =>
     target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type === 'search');
 
+  // The text panel consumes Escape before it bubbles to the window.
+  function rememberMenuKey(event: KeyboardEvent) {
+    if (menu) menuKeys.add(event.code);
+    else if (!event.repeat) menuKeys.delete(event.code);
+  }
+
   function windowKey(event: KeyboardEvent) {
     const from = keySource(event, agent);
     if (from !== source) source = from;
@@ -1004,6 +1005,7 @@
   }
 
   function windowKeyUp(event: KeyboardEvent) {
+    menuKeys.delete(event.code);
     if (keyAction(event) === 'back') {
       backKey = false;
       keyHold.update(false, performance.now());
@@ -1011,7 +1013,10 @@
     }
   }
 
-  const key = (event: KeyboardEvent, down: boolean) => surfaceInput.key(event, down);
+  function key(event: KeyboardEvent, down: boolean) {
+    if (menuKeys.has(event.code)) return event.preventDefault();
+    surfaceInput.key(event, down);
+  }
   const pointer = (event: PointerEvent) => surfaceInput.pointer(event);
   const pressed = (mask: number) => surfaceInput.pressed(mask);
   const wheel = (event: WheelEvent) => surfaceInput.wheel(event);
@@ -1027,6 +1032,7 @@
   function blurred() {
     windowFocused = false;
     surfaceFocused = false;
+    menuKeys.clear();
     surfaceInput.resetButtons();
     backKey = false;
     keyHold.update(false, performance.now());
@@ -1090,7 +1096,6 @@
       cancelAnimationFrame(frame);
       frame = 0;
     }
-    clearTimeout(closeMenuTimer);
     cancelPairing?.();
     stream?.close();
   });
@@ -1120,6 +1125,7 @@
 </script>
 
 <svelte:window
+  onkeydowncapture={rememberMenuKey}
   onkeydown={windowKey}
   onkeyup={windowKeyUp}
   onblur={blurred}

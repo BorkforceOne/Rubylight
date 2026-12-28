@@ -473,8 +473,9 @@ test('Work.svelte preserves held keys across pointer clicks, pauses stats while 
 test('Play.svelte, Guest.svelte, and Stream.svelte guard async races, hidden-tab stats, and timer leaks', () => {
   const play = readSrc('play/Play.svelte');
   assert.match(play, /async function resetToRecommended\(\) \{[\s\S]*?const startStream = stream;[\s\S]*?if \(gone \|\| stream !== startStream\) return;/);
-  assert.match(play, /let closeMenuTimer:/);
-  assert.match(play, /if \(gone \|\| menu \|\| phase !== 'stream'\) return;/);
+  const closeMenu = play.slice(play.indexOf('async function closeMenu()'), play.indexOf('function pressChord('));
+  assert.doesNotMatch(closeMenu, /setTimeout/);
+  assert.match(closeMenu, /const current = attempt;[\s\S]*?await tick\(\);\s*if \(gone \|\| menu \|\| phase !== 'stream' \|\| attempt !== current\) return;\s*surface\?\.focus\(\);/);
   assert.match(play, /if \(document\.hidden\) \{\s*last = null;\s*timer = setTimeout\(look, STATS_MS\);/);
 
   const guest = readSrc('guest/Guest.svelte');
