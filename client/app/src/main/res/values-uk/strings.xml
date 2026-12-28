@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">Контролери</string>
     <string name="title_checkbox_vibrate_fallback">Вібрація пристрою замість контролера</string>
     <string name="summary_checkbox_vibrate_fallback">Вібрувати цим пристроєм для Гравця 1, коли контролер не має вібромоторів.</string>
+    <string name="title_checkbox_vibrate_always">Завжди вмикати вібрацію на цьому пристрої</string>
+    <string name="summary_checkbox_vibrate_always">Відчувайте вібрацію гравця 1 тут, навіть коли вібрує контролер. Увімкніть, якщо двигуни контролера слабкі чи зламані.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Сила вібрації пристрою</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Сила резервної вібрації пристрою.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>

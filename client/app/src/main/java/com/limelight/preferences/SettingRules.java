@@ -495,7 +495,7 @@ final class SettingRules {
      * Thermal protection, which a PC's or one stream's Automatic bitrate lets act, is always shown with its own tag.
      */
     static final java.util.List<String> WHEN_ROWS = java.util.Arrays.asList(
-            VIBRATE_STRENGTH, MOUSE_SPEED, MOUSE_NAV_BUTTONS, LOCAL_MOUSE_CURSOR,
+            PreferenceConfiguration.VIBRATE_ALWAYS_PREF_STRING, VIBRATE_STRENGTH, MOUSE_SPEED, MOUSE_NAV_BUTTONS, LOCAL_MOUSE_CURSOR,
             TRACKPAD_SPEED, LOCAL_CURSOR_SPEED, ACCELERATION_CURVE,
             PreferenceConfiguration.THREE_FINGER_TAP_PREF_STRING, PreferenceConfiguration.FOUR_FINGER_TAP_PREF_STRING,
             PreferenceConfiguration.TRACKPAD_SCROLL_SPEED_PREF_STRING, PreferenceConfiguration.RIGHT_ALT_AS_META_PREF_STRING,
@@ -578,6 +578,7 @@ final class SettingRules {
             case ADAPTIVE_QUALITY_MIN_RESOLUTION:
             case ADAPTIVE_QUALITY_MIN_FPS:
                 return qualityLimitsApply(prefs) ? null : c -> unusedWithout(c, R.string.title_adaptive_quality_setting);
+            case PreferenceConfiguration.VIBRATE_ALWAYS_PREF_STRING:
             case VIBRATE_STRENGTH:
                 return prefs.getBoolean("checkbox_vibrate_fallback", false) ? null
                         : c -> unusedWithout(c, R.string.title_checkbox_vibrate_fallback);

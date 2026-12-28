@@ -122,6 +122,7 @@ public class SettingsCatalogGen {
     static final String UNLOCK_FPS_STRING = "checkbox_unlock_fps";
     static final String VIBRATE_OSC_PREF_STRING = "checkbox_vibrate_osc";
     static final String VIBRATE_FALLBACK_PREF_STRING = "checkbox_vibrate_fallback";
+    static final String VIBRATE_ALWAYS_PREF_STRING = "checkbox_vibrate_always";
     static final String VIBRATE_FALLBACK_STRENGTH_PREF_STRING = "seekbar_vibrate_fallback_strength";
     static final String FLIP_FACE_BUTTONS_PREF_STRING = "checkbox_flip_face_buttons";
     static final String TOUCHSCREEN_TRACKPAD_PREF_STRING = "checkbox_touchscreen_trackpad";
@@ -238,6 +239,7 @@ public class SettingsCatalogGen {
     static final boolean DEFAULT_UNLOCK_FPS = false;
     static final boolean DEFAULT_VIBRATE_OSC = true;
     static final boolean DEFAULT_VIBRATE_FALLBACK = false;
+    static final boolean DEFAULT_VIBRATE_ALWAYS = false;
     static final int DEFAULT_VIBRATE_FALLBACK_STRENGTH = 100;
     static final boolean DEFAULT_FLIP_FACE_BUTTONS = false;
     static final boolean DEFAULT_TOUCHSCREEN_TRACKPAD = true;

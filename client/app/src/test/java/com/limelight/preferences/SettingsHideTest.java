@@ -270,6 +270,7 @@ public class SettingsHideTest {
     }
 
     private static final List<Row> ROWS = Arrays.asList(
+            new Row("checkbox_vibrate_always", "controller", NOTHING, on("checkbox_vibrate_fallback"), on("checkbox_vibrate_always")),
             new Row("seekbar_mouse_speed", "input", true, NOTHING, (e, d) -> d.mouse = true, number("seekbar_mouse_speed", 150)),
             new Row("checkbox_mouse_nav_buttons", "input", true, NOTHING, (e, d) -> d.mouse = true, on("checkbox_mouse_nav_buttons")),
             new Row("checkbox_local_mouse_cursor", "input", true, NOTHING, (e, d) -> d.mouse = true, on("checkbox_local_mouse_cursor")),

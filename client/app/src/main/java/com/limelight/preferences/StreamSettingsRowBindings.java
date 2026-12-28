@@ -882,6 +882,7 @@ final class StreamSettingsRowBindings {
         Vibrator vibrator = (Vibrator) activity.getSystemService(Context.VIBRATOR_SERVICE);
         if (vibrator == null || !vibrator.hasVibrator()) {
             fragment.removeSetting("checkbox_vibrate_fallback");
+            fragment.removeSetting(PreferenceConfiguration.VIBRATE_ALWAYS_PREF_STRING);
             fragment.removeSetting("seekbar_vibrate_fallback_strength");
             fragment.removeSetting(PreferenceConfiguration.STEAM_HAPTICS_TARGET_PREF_STRING);
             // The entire OSC category may have already been removed by the touchscreen check above

@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">Kontrolery</string>
     <string name="title_checkbox_vibrate_fallback">Wibracje urządzenia zamiast kontrolera</string>
     <string name="summary_checkbox_vibrate_fallback">Użyj wibracji tego urządzenia dla Gracza 1, gdy kontroler nie ma silników wibracyjnych.</string>
+    <string name="title_checkbox_vibrate_always">Zawsze wibruj na tym urządzeniu</string>
+    <string name="summary_checkbox_vibrate_always">Poczuj tutaj wibracje gracza 1, nawet gdy kontroler wibruje. Włącz tę opcję, jeśli silniki kontrolera są słabe lub uszkodzone.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Siła wibracji urządzenia</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Siła zastępczych wibracji urządzenia.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>

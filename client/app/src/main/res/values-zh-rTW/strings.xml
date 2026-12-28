@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">控制器</string>
     <string name="title_checkbox_vibrate_fallback">以裝置震動代替控制器震動</string>
     <string name="summary_checkbox_vibrate_fallback">當控制器沒有震動馬達時，以此裝置的震動代替玩家 1 的控制器震動。</string>
+    <string name="title_checkbox_vibrate_always">一律讓此裝置震動</string>
+    <string name="summary_checkbox_vibrate_always">即使控制器震動，此裝置也會同步回應玩家 1 的震動。控制器馬達震動微弱或損壞時可開啟。</string>
     <string name="title_seekbar_vibrate_fallback_strength">裝置震動強度</string>
     <string name="summary_seekbar_vibrate_fallback_strength">裝置替代震動的強度。</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>

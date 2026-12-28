@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">컨트롤러</string>
     <string name="title_checkbox_vibrate_fallback">컨트롤러 진동을 기기 진동으로 대체</string>
     <string name="summary_checkbox_vibrate_fallback">컨트롤러에 진동 모터가 없을 때 플레이어 1 진동을 이 기기의 진동으로 대체합니다.</string>
+    <string name="title_checkbox_vibrate_always">이 기기에서 항상 진동</string>
+    <string name="summary_checkbox_vibrate_always">컨트롤러가 진동할 때도 이 기기에서 플레이어 1의 진동을 느낄 수 있습니다. 컨트롤러 모터가 약하거나 고장 났을 때 켜세요.</string>
     <string name="title_seekbar_vibrate_fallback_strength">기기 진동 세기</string>
     <string name="summary_seekbar_vibrate_fallback_strength">기기 대체 진동의 강도입니다.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>

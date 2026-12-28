@@ -20,6 +20,7 @@ import com.limelight.ShortcutTrampoline;
 import com.limelight.nativeapi.ConsoleSnapshot;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
+import com.limelight.nvstream.http.PairingManager;
 
 import java.util.Collections;
 
@@ -66,6 +67,9 @@ public class GameShortcutTest {
         Launcher.asked = null;
         pc.uuid = "5ede0e16-0000-4000-8000-000000000001";
         pc.name = "Desk";
+        pc.state = ComputerDetails.State.OFFLINE;
+        pc.rawAppList = "<root status_code=\"200\"><App><AppTitle>Palworld</AppTitle><ID>42</ID><UUID>"
+                + game().getAppUuid() + "</UUID></App></root>";
     }
 
     private static NvApp game() {
@@ -76,8 +80,8 @@ public class GameShortcutTest {
 
     @Test
     public void theLauncherGetsTheGameUnderItsNameAndStartsIt() {
-        assertTrue(GameShortcut.offered(activity, pc, 42, null));
-        GameShortcut.create(activity, pc, game(), null);
+        assertTrue(GameShortcut.offered(activity, pc, game(), null));
+        GameShortcut.create(activity, pc, new NvApp("Palworld", 42, false), null);
         assertNotNull(Launcher.asked);
         assertEquals("Palworld", String.valueOf(Launcher.asked.getShortLabel()));
         Intent intent = Launcher.asked.getIntent();
@@ -89,24 +93,47 @@ public class GameShortcutTest {
     }
 
     @Test
+    public void staleOrDeniedTargetsAreRejectedAgainAtPinTime() {
+        NvApp recent = new NvApp("Palworld", 42, false);
+        assertTrue(GameShortcut.offered(activity, pc, recent, null));
+        pc.permission = ComputerDetails.PERMISSION_VIEW;
+        assertRejected(recent);
+        pc.permission = -1;
+        pc.pairState = PairingManager.PairState.NOT_PAIRED;
+        assertRejected(recent);
+        pc.pairState = PairingManager.PairState.PAIRED;
+        pc.rawAppList = pc.rawAppList.replace("Palworld", "Other").replace(game().getAppUuid(), "other-id");
+        assertRejected(recent);
+        assertRejected(game());
+        pc.rawAppList = null;
+        assertRejected(recent);
+    }
+
+    private void assertRejected(NvApp app) {
+        assertFalse(GameShortcut.offered(activity, pc, app, null));
+        GameShortcut.create(activity, pc, app, null);
+        org.junit.Assert.assertNull(Launcher.asked);
+    }
+
+    @Test
     public void aLauncherCannotPinAGameThatTheHostCannotStart() {
         for (String field : new String[] {"added", "installed_raw", "launchable"}) {
             String json = "{\"titles\":[{\"copies\":[{\"host_uid\":\"" + pc.uuid
                     + "\",\"app_id\":42,\"" + field + "\":false}]}]}";
             ConsoleSnapshot snapshot = ConsoleSnapshot.fromRustJson(json, Collections.singletonList(pc),
                     Collections.emptyMap());
-            assertFalse(field, GameShortcut.offered(activity, pc, 42, snapshot.titles.get(0).sources.get(0)));
+            assertFalse(field, GameShortcut.offered(activity, pc, game(), snapshot.titles.get(0).sources.get(0)));
         }
     }
 
     @Test
     public void aLauncherWithoutShortcutsIsNotAskedAndARefusalIsTold() {
-        assertFalse(GameShortcut.offered(activity, pc, 0, null));
+        assertFalse(GameShortcut.offered(activity, pc, new NvApp("Missing", 0, false), null));
         Launcher.refuses = true;
         GameShortcut.create(activity, pc, game(), null);
         assertEquals(activity.getString(R.string.unable_to_pin_shortcut), ShadowToast.getTextOfLatestToast());
         Launcher.takes = false;
-        assertFalse(GameShortcut.offered(activity, pc, 42, null));
-        assertFalse(GameShortcut.offered(activity, null, 42, null));
+        assertFalse(GameShortcut.offered(activity, pc, game(), null));
+        assertFalse(GameShortcut.offered(activity, null, game(), null));
     }
 }

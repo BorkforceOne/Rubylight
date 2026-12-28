@@ -782,6 +782,11 @@
             android:title="@string/title_checkbox_vibrate_fallback"
             android:dialogMessage="@string/summary_checkbox_vibrate_fallback"
             android:defaultValue="false" />
+        <com.limelight.preferences.MaterialSwitchPreference
+            android:key="checkbox_vibrate_always"
+            android:title="@string/title_checkbox_vibrate_always"
+            android:dialogMessage="@string/summary_checkbox_vibrate_always"
+            android:defaultValue="false" />
         <com.limelight.preferences.SeekBarPreference
             android:key="seekbar_vibrate_fallback_strength"
             android:defaultValue="100"

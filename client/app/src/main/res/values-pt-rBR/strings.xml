@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">Controles</string>
     <string name="title_checkbox_vibrate_fallback">Vibrar o dispositivo como vibração do controle</string>
     <string name="summary_checkbox_vibrate_fallback">Vibra este dispositivo para a vibração do Jogador 1 quando o controle não tem motores de vibração.</string>
+    <string name="title_checkbox_vibrate_always">Sempre vibrar neste dispositivo</string>
+    <string name="summary_checkbox_vibrate_always">Sinta aqui a vibração do jogador 1 mesmo quando o controle vibrar. Ative se os motores do controle estiverem fracos ou com defeito.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Intensidade da vibração do dispositivo</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Intensidade da vibração alternativa no dispositivo.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>

@@ -495,7 +495,8 @@ final class ControllerRumbleRouter {
 
         int route = NightjarInputJni.rumbleDeviceVibratorRoute(
                 handler.rumbleStateHandle, controllerNumber, lowFreqMotor, highFreqMotor,
-                foundMatchingDevice, vibrated, handler.prefConfig.onscreenController,
+                // Mirroring only removes the pad-success veto. Policy still owns Player 1, strength and stops.
+                foundMatchingDevice, vibrated && !handler.prefConfig.vibrateAlways, handler.prefConfig.onscreenController,
                 handler.prefConfig.onlyL3R3, handler.prefConfig.vibrateOsc,
                 handler.prefConfig.vibrateFallbackToDevice, handler.prefConfig.vibrateFallbackToDeviceStrength,
                 rumbleSingleOut);

@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">Controller</string>
     <string name="title_checkbox_vibrate_fallback">Gerät vibrieren lassen</string>
     <string name="summary_checkbox_vibrate_fallback">Lässt dieses Gerät für Spieler 1 vibrieren, wenn der Controller keine Vibrationsmotoren hat.</string>
+    <string name="title_checkbox_vibrate_always">Dieses Gerät immer vibrieren lassen</string>
+    <string name="summary_checkbox_vibrate_always">Spüre die Vibrationen von Spieler 1 hier auch dann, wenn der Controller vibriert. Schalte dies ein, wenn seine Motoren schwach oder defekt sind.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Vibrationsstärke des Geräts</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Wie stark dieses Gerät vibriert, wenn es den Controller ersetzt.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>

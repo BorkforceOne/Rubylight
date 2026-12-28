@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">Kumandalar</string>
     <string name="title_checkbox_vibrate_fallback">Titreşim için cihazı titret</string>
     <string name="summary_checkbox_vibrate_fallback">Kumandada titreşim motoru yoksa 1. Oyuncu titreşimi için bu cihazı titretir.</string>
+    <string name="title_checkbox_vibrate_always">Bu cihazı her zaman titret</string>
+    <string name="summary_checkbox_vibrate_always">Kumanda titreşse bile 1. oyuncunun titreşimini burada hisset. Kumandanın motorları zayıfsa veya bozuksa aç.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Cihaz titreşim gücü</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Kumanda yerine bu cihaz titrediğinde titreşimin gücü.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>

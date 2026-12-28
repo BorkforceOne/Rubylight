@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">Tay cầm</string>
     <string name="title_checkbox_vibrate_fallback">Rung thiết bị thay cho rung tay cầm</string>
     <string name="summary_checkbox_vibrate_fallback">Rung thiết bị này cho Người chơi 1 khi tay cầm không có mô-tơ rung.</string>
+    <string name="title_checkbox_vibrate_always">Luôn rung thiết bị này</string>
+    <string name="summary_checkbox_vibrate_always">Cảm nhận rung của người chơi 1 trên thiết bị này ngay cả khi tay cầm rung. Bật khi động cơ tay cầm yếu hoặc bị hỏng.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Cường độ rung của thiết bị</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Cường độ rung dự phòng của thiết bị.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>

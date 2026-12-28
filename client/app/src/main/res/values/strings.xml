@@ -178,6 +178,8 @@
     <string name="category_gamepad_settings">Controllers</string>
     <string name="title_checkbox_vibrate_fallback">Vibrate device for rumble</string>
     <string name="summary_checkbox_vibrate_fallback">Vibrate this device for Player 1 rumble when the controller has no rumble motors.</string>
+    <string name="title_checkbox_vibrate_always">Always vibrate this device</string>
+    <string name="summary_checkbox_vibrate_always">Feel Player 1 rumble here even when the controller vibrates. Turn this on if the controller’s motors are weak or broken.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Device vibration strength</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Intensity of device rumble fallback.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
