@@ -156,6 +156,8 @@ pub struct LinkControl {
     pub floor_warned: bool,
     sample: Option<(Instant, u64, u64)>,
     busy: bool,
+    /// The frames of the last sample over what the stream's rate allows, at most 1.
+    frame_share: f64,
 }
 
 impl Default for LinkControl {
@@ -177,6 +179,7 @@ impl LinkControl {
             floor_warned: false,
             sample: None,
             busy: false,
+            frame_share: 1.,
         }
     }
 
@@ -211,16 +214,24 @@ impl LinkControl {
             return self.busy;
         }
         self.sample = Some((now, frames, bytes));
+        let sent = frames.saturating_sub(before_frames);
+        self.frame_share = (sent as f64 * period.as_secs_f64() / elapsed.as_secs_f64()).min(1.);
         self.busy = elapsed <= Duration::from_secs(2)
             && crate::network_pacing::traffic_busy(
                 elapsed,
-                frames.saturating_sub(before_frames),
+                sent,
                 bytes.saturating_sub(before_bytes),
                 period,
                 kbps,
                 byte_share,
             );
         self.busy
+    }
+
+    /// While video is busy (the last verdict of [`Self::busy`]), the share of the stream's
+    /// frames the source sends: a half for a 60 fps game on a 120 fps stream.
+    pub fn source_share(&self) -> Option<f64> {
+        self.busy.then_some(self.frame_share)
     }
 
     /// The client set the bitrate itself: the controller stays off and the
@@ -361,6 +372,22 @@ mod tests {
             let dark = game + full / 3;
             assert!(!link.busy(t0 + second * 2, fps * 2, dark, period, 10_000, BYTE_SHARE));
         }
+    }
+
+    #[test]
+    fn the_source_share_is_the_frames_a_running_game_sends() {
+        let t0 = Instant::now();
+        let second = Duration::from_secs(1);
+        let period = second / 120;
+        let mut link = LinkControl::default();
+        assert_eq!(link.source_share(), None, "no verdict yet");
+        link.busy(t0, 0, 0, period, 10_000, BYTE_SHARE);
+        // 90 full frames of 120, then a scene that needs next to nothing.
+        assert!(link.busy(t0 + second, 90, 937_500, period, 10_000, BYTE_SHARE));
+        let share = link.source_share().expect("busy");
+        assert!((share - 0.75).abs() < 0.01, "{share}");
+        assert!(!link.busy(t0 + second * 2, 180, 950_000, period, 10_000, BYTE_SHARE));
+        assert_eq!(link.source_share(), None);
     }
 
     /// Review 2026-10-29: a PyroWave game scene fills about 58 % of its frame

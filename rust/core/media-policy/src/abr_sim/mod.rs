@@ -84,6 +84,9 @@ struct ContentPhase {
     until_ms: u64,
     /// Share of the per-frame allowance a frame fills.
     fill_pct: u32,
+    /// What the picture needs at most, encoder kbps: a calm scene takes this much however high
+    /// the bitrate, and fills its frames once the bitrate is below it.
+    need_kbps: u32,
     /// Still picture: frames are a few packets and the controllers are told it is idle.
     idle: bool,
 }
@@ -93,6 +96,7 @@ impl Default for ContentPhase {
         ContentPhase {
             until_ms: u64::MAX,
             fill_pct: 90,
+            need_kbps: u32::MAX,
             idle: false,
         }
     }
@@ -105,6 +109,12 @@ struct StreamCfg {
     width: u32,
     height: u32,
     fps: u32,
+    /// The game renders this many frames a second, fewer than the stream's `fps`, and the host
+    /// sends no repeats: each picture still gets one stream frame's share of the bitrate.
+    source_fps: Option<u32>,
+    /// How much of a stream frame's share each picture of such a game gets, percent: up to 200
+    /// (`stream_policy::BitrateShare`).
+    raise_pct: u32,
     /// The client's route is Wi-Fi (`clientWireless`): route pacing keeps twice the bitrate.
     wireless: bool,
     /// `link_rate_adaptation` (on by default).
@@ -131,6 +141,8 @@ impl Default for StreamCfg {
             width: 1920,
             height: 1080,
             fps: 60,
+            source_fps: None,
+            raise_pct: 100,
             wireless: false,
             link_rate: true,
             congestion: false,
@@ -288,8 +300,17 @@ impl Cc {
         (video(floor), video(ceiling))
     }
 
-    fn tick(&mut self, now_us: u64, rtt: Duration, period: Duration) {
-        let decision = self.cc.tick(now_us, rtt, FEC as u32);
+    fn tick(
+        &mut self,
+        now_us: u64,
+        rtt: Duration,
+        period: Duration,
+        source: Option<f64>,
+        applied_kbps: u32,
+    ) {
+        self.cc
+            .set_applied(now_us, self.budget.video_bps(applied_kbps, FEC, period));
+        let decision = self.cc.tick(now_us, rtt, FEC as u32, source);
         let (budget, floor, ceiling) = (self.budget, self.floor_kbps, self.ceiling_kbps);
         self.wanted = decision.video_bps.map(|bps| {
             budget
@@ -354,7 +375,10 @@ fn simulate(sc: &Scenario) -> Trace {
         failed_probes: 0,
         decisions: Fnv::new(),
     };
-    let fps = u64::from(sc.stream.fps.max(1));
+    let fps = u64::from(sc.stream.source_fps.unwrap_or(sc.stream.fps).max(1));
+    let mut busy = crate::link_control::LinkControl::default();
+    let mut sent_bytes = 0u64;
+    let mut sent_frames = 0u64;
     let mut index: u32 = 0;
     let mut sender_free_us = 0u64;
     for now_ms in 0..sc.duration_ms {
@@ -375,13 +399,15 @@ fn simulate(sc: &Scenario) -> Trace {
             let wire_frame = index;
             let idr = std::mem::take(&mut keyframe_due);
             let repair = !idr && std::mem::take(&mut repair_due);
-            let allowance = u64::from(encoder_kbps) * 125 * period.as_micros() as u64 / 1_000_000;
+            let budget = |kbps: u32| u64::from(kbps) * 125 * period.as_micros() as u64 / 1_000_000;
+            let allowance = budget(encoder_kbps) * u64::from(sc.stream.raise_pct) / 100;
+            let need = budget(phase.need_kbps);
             let jitter = sc.stream.size_jitter_pct;
             let scale = 100 + rng.below(u64::from(2 * jitter) + 1) - u64::from(jitter);
             let mut bytes = if phase.idle {
                 1_500
             } else {
-                allowance * u64::from(phase.fill_pct) / 100 * scale / 100
+                (allowance * u64::from(phase.fill_pct) / 100).min(need) * scale / 100
             };
             // Rate control holds the average: a large frame is paid back by the next ones,
             // half an allowance a frame at most.
@@ -438,6 +464,8 @@ fn simulate(sc: &Scenario) -> Trace {
                 lr.on_keyframe_sent(wire_frame, at(frame_us));
             }
             t.offered[(frame_us / 1_000_000) as usize % seconds] += packets * DATAGRAM;
+            sent_frames += 1;
+            sent_bytes += bytes;
             let mut results = Vec::with_capacity(packets as usize);
             let mut last_arrival = frame_us;
             let mut complete = true;
@@ -542,7 +570,15 @@ fn simulate(sc: &Scenario) -> Trace {
             t.queue.push(link.queue_us(now_us));
         }
         if now_ms % TICK_MS == 0 {
-            let limited = lr.tick(at(now_us), rtt, FEC, period, encoder_kbps, !phase.idle);
+            let moving = busy.busy(
+                at(now_us),
+                sent_frames,
+                sent_bytes,
+                period,
+                encoder_kbps,
+                crate::link_control::BYTE_SHARE,
+            );
+            let limited = lr.tick(at(now_us), rtt, FEC, period, encoder_kbps, moving);
             if let Some(change) = lr.take_change() {
                 use link_rate::ChangeKind;
                 match change.kind {
@@ -557,7 +593,7 @@ fn simulate(sc: &Scenario) -> Trace {
             }
             let mut wanted = limited.unwrap_or(requested);
             if let Some(c) = cc.as_mut() {
-                c.tick(now_us, rtt, period);
+                c.tick(now_us, rtt, period, busy.source_share(), encoder_kbps);
                 if let Some(change) = c.cc.take_change() {
                     if matches!(
                         change.kind,

@@ -12,6 +12,109 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 
 **Move a game between screens, switch apps on Android without losing your stream, or play from two PCs on one Android TV.** You can also use your phone or computer as speakers for another PC.
 
+### What's new
+
+- **Move a game between devices.** Home shows where you’re playing. Choose **Continue here** to take over. The first device shows where the stream went and stops trying to reconnect. To keep both screens in the game, choose **Stream here too** or **Join** where available.
+- **Pause and play.** Leave a game idle on a compatible PC, then start a second game without closing the first. Both use memory. If the PC can no longer keep both open, Nightjar cancels the switch. When you finish the second game, open the first and choose **Resume game**.
+- **Switch apps on Android.** With picture-in-picture off, a single game can stay connected for up to two minutes. Video still uses data. Sound, microphone, clipboard sync and controls pause. Tap the notification to return or choose **Leave** to disconnect. Locking the screen, using a Nightjar PIN, split screen, a second display or USB forwarding can end the connection.
+- **Split screen on Android TV.** Pair two PCs and choose **Split screen** beside the PC selector on Home. Pick one game on each PC and play side by side or one above the other. In the stream menu, open **More → Split screen** to assign controllers, change the layout or adjust each side’s sound and share of the bitrate.
+- **Speakers only.** Select it in the PC menu with Rubylight 8.1.6 and **System audio** enabled. Listen without starting a game, streaming a picture, using the microphone or sending input. On Android you can turn the screen off and stop playback from the notification. On desktop you can minimize Nightjar and keep listening.
+- **Change controls for one game.** Open **Controller → Button remapping** in a PC’s or game’s settings. A game can override individual buttons, paddles, stick axes and triggers. The rest follow the PC’s layout and your main settings. Start a new stream to use your changes.
+
+### During a stream
+
+- **Control Center** opens with shortcuts for the current stream. The wheel uses the same actions. **More** remembers your last section. Switch sections with the controller triggers, swipe on Android or press `Ctrl+Tab` on desktop. **Back** retraces your steps. **Return to stream** closes the menu from any page.
+- **Leave** ends this stream and normally keeps the game running. **Leave and restore PC** also gives the PC its screen and sound back. **Pause** keeps you connected while the game waits. **Quit game** asks before closing the game. If a game is set to quit when you leave, the menu shows **Quit game** in place of **Leave**.
+- Open **Quality** on a compatible PC to choose **Auto**, enter a **Manual** rate in Mbps or select **Keep my bitrate** to stop automatic adjustments. Nightjar shows the rate the PC accepted. **Start with this bitrate from now on** saves it to the game, PC, profile or main settings that supplied the original rate.
+- If motion breaks up, open **More → Picture → Why did my stream stutter?** On Android, look under **Diagnostics**. When repeated network loss triggers a trial at a lower bitrate, you can undo it here. A lower rate can smooth out motion and soften fine detail.
+
+### Settings and controls
+
+- **Quick settings** brings smoothness, picture, sound and controls together. Look under **Expert** for video codecs. After the first pairing, Android shows the resolution, frame rate, starting bitrate and HDR choice for this PC on Auto.
+- In **Bitrate**, **Auto** can use a speed test from the last hour or video measurements from the last day on this PC and network. The mobile data limit still applies. **Adjust sooner** reacts earlier to missing pictures. **Manual** requests a fixed rate. Earlier combinations appear as **Custom** until you change them.
+- **Stream tips** can apply a change to an **Auto** setting for one PC after several streams show it helps. Home explains the change and offers **Undo**. You decide whether to change settings you picked yourself. Turning tips off clears the local history and reverses any trial still in progress.
+- New Android installs use **HDR Auto** for brighter highlights when the PC, screen and decoder support HDR. This can use more bandwidth. Updates keep your choice. Changing smoothness or picture quality leaves HDR alone.
+- **Find what you changed.** In Settings, turn on **Customized only** under the search box. On Android, open **Customized settings** and tap a result to go straight to it. The list includes individual wheel slots and Control Center buttons. Private artwork keys stay hidden.
+- **Work → Devices** shows what the PC allows. On Android, choose **Custom** to manage what this device shares. On desktop, open **Details** for the full report when a connection fails. Switching windows pauses clipboard sync. Leaving Work clears text you copied from it. Work needs its own permission on the PC, even for an already paired device.
+- On desktop, select a button on the controller picture, then press the button it should send. On Android, **Map a button** listens for a press and **Buttons** lists paddles by name. Resetting one game’s mapping leaves the PC and other games alone.
+- To keep a USB receiver here for one game, open **Stream settings for this game → Controller** and turn off **Automatic USB forwarding**. This keeps all automatic devices local for that game, even after you plug them back in. You can still attach devices manually.
+
+### Games and clips
+
+- On desktop, Home can load a paired PC’s game library faster. On Android, **Wake and play** can continue as soon as the PC comes online. It keeps the original PC pairing when retrying.
+- Game pages show artwork, time played and clips from your PC above the game’s stream settings. **Get game info from Steam** sends that game’s numeric ID directly to Steam and saves the answer locally. You don’t need an API key. Search Settings for **SteamGridDB** or **IGDB** to set up optional background lookups.
+- Choose **Share** on a new clip. Android uses a temporary copy and leaves your Movies library alone. iPhone opens the share sheet. On desktop, paste the copied file into another app.
+- On iPhone and iPad, **Interface size → Auto** follows the system text size where space allows. Swipe in from the edge to go back. Hold a game for actions, including sharing a link to its page. The recipient needs a paired PC with that game.
+- On iPhone and iPad, add the Nightjar widget to your Home Screen or Lock Screen to open the most recent visible game, Games or PCs. On supported devices from iOS 16.2, a Live Activity shows status and elapsed time, hides game and PC names and stays off when you use a Nightjar PIN.
+- On Mac, use **Native touchpad gestures → Exclusive** to send built-in trackpad gestures to a compatible PC while the mouse is captured. Open the stream menu or switch windows to return control to the Mac. macOS can reserve some gestures.
+- **Browse games on TV.** In Games and All games, press Back to jump to the top and again to leave. Apple TV and LG TVs keep the selected row in view, show game names below the covers and scroll the top bar away to make room. On Home you can switch between Grid and List.
+- **HDR on Apple TV.** Turn on **Match Dynamic Range** or choose **4K HDR** on Apple TV. With only **Match Frame Rate** enabled, Nightjar may report HDR while the TV stays in SDR. Check the TV’s picture mode before calibrating. PyroWave, 4:4:4 and shader upscaling use SDR.
+
+### Fixes
+
+**Starting, switching and reconnecting**
+
+- If another game is running, Nightjar names both games before asking to close one. An automatic start can’t give that permission. On older Rubylight versions, desktop **Quit game** stays available after launch even if Home still shows the PC as idle or starting.
+- If a move to another screen fails, the game keeps running. Choose **Resume** on the first device after 15 seconds. If the new connection has already started, the wait can last up to a minute.
+- With **Auto-reconnect** on, a decoder failure can use one retry to resume the same game with simpler video settings. Nightjar keeps your explicit resolution, frame rate, bitrate and codec choices. Android can also retry without optional video processing after a rendering failure.
+
+**Controllers and keyboards**
+
+- On Android, editing a game’s controls offline or changing its cover keeps the mapping with that game. Another game that gets the same number on the PC won’t inherit it.
+- On Steam Deck, using a grip while Nightjar looks for motion input now keeps the PC’s requested motion reporting rate.
+- On Android with a Spanish physical keyboard, the keys for `<`, `>` and `Ç` now send the correct positions to the PC. Nightjar sends Shift only when you hold it.
+- On Android, an 8BitDo Pro 3 receiver in Xbox mode could appear as a keyboard and leave the controller unresponsive. Nightjar can now use its Xbox interface while Android keeps the keyboard. In **Controller test**, look for **Xbox 360** for analog triggers. **Switch Pro** reports only pressed or released.
+- **Controller test** now sends rumble to the selected USB controller. Moving another device no longer changes that controller’s trigger readings. The page also shows which USB driver is reading the buttons.
+- After a USB permission prompt, you could get stuck on the controller test page. Hold the right face button for a second, then release it to leave the page. That’s B on an Xbox layout or A on a Switch layout.
+
+**Steam Controller (2026)**
+
+- Nightjar now recognizes the Steam Machine’s built-in wireless receiver. For direct access to the gyro, trackpads and back buttons, start Nightjar in Desktop Mode with Steam closed. Flatpak users may need to [allow receiver access on Linux](https://github.com/RamazanKara/nightjar/blob/v8.1.6/docs/controls.md#steam-controller-2026).
+- When Steam Input shares a known Steam Controller ID, Nightjar now sends it with the correct controller type. With Steam running on Windows and the virtual controller driver available, Rubylight can pick the Steam Controller on Automatic. Steam Input may still supply only an Xbox layout.
+- Linux could miss a controller connected by cable. You can now use its trackpads, gyro and back buttons over USB.
+- Steam could switch off gamepad mode or the gyro over USB or the wireless puck. Nightjar keeps both available. Android also filters duplicate mouse and keyboard events from controllers Nightjar is handling.
+- Input could stay held when a controller went to sleep. Nightjar releases it after three seconds of silence and reconnects when the controller wakes. This works on desktop and with the wireless puck on Android. A sleeping Bluetooth controller waits until it wakes to take a player number.
+- After unplugging or reconnecting a controller, Nightjar discards old input and rumble commands so they can’t reach the next controller.
+
+**TV menus and playback**
+
+- On Android TV, the focus frame now clears nearby tabs and the selected icon and label are easier to see.
+- On Android TV and handhelds, Home could open without a visible selection. Nightjar now waits for the Play button to appear and leaves the selection alone if you’ve already moved it.
+- On Apple TV, **A** on a controller or **Select** on the remote now advances HDR calibration. Hold **Select** to reset the current step.
+- On older LG TVs, video could stay frozen while audio continued. If the decoder refuses pictures for five seconds, Nightjar now tries to restart it once. If playback still stalls, Nightjar ends the stream so you can reconnect.
+- On Apple TV, LG TVs, iPhone and computers, the focus ring on Home could overlap nearby covers and text. On Apple TV, scrolling now updates with each screen refresh. On Apple TV and LG TVs, covers behind the button hints no longer respond to clicks.
+
+**Picture and sound**
+
+- **Crackling on Windows.** Nightjar requests 10 ms of sound at a time again for standard playback to prevent crackling on outputs that struggle with shorter buffers. This can add about 5 ms per audio buffer on outputs that handled 5 ms cleanly. To request the shorter period, start Nightjar with `NIGHTJAR_WASAPI_LOW_PERIOD=1`. Native 7.1.4 output still requests short periods by default.
+- Streams can start sooner on longer connections to Rubylight 8.1.6. Nightjar can also start playing live audio sooner and recover short bursts of missing video packets faster.
+- On desktop, switching from host timing to V-Sync at startup could make **Balanced** wait twice for a picture. Nightjar now keeps the timing already set for that picture.
+- On desktop, checking for guests could repeat the last picture between video frames. Nightjar now skips that redraw when the list is unchanged, the menu is closed and nobody is waiting to join.
+- On Windows, looking for controllers could briefly interrupt the first few seconds of video. Nightjar now avoids that delay.
+- On fast connections, a burst of packets arriving out of order could cost several pictures. Nightjar now keeps more of the burst within the same one-millisecond wait.
+- **Capture to display** is back in Statistics when the clocks are synchronized and the screen confirms display times. It shows the median over five seconds, including the wait for the screen, and the timing uncertainty.
+- On Android, a display timestamp could go backward and distort the latency reading. Nightjar now leaves unconfirmed times out of that reading and the feedback it uses to pace pictures.
+- A receiver could stay in stereo when Android reconnected HDMI as a stream started. Nightjar now checks the surround output again during startup and follows the receiver if its device ID changes. Surround sound stays off the USB controller’s audio output while HDMI reconnects.
+- On Intel Macs, brightness could flicker in full screen with HDR off. Nightjar now uses the current display’s color profile for that stream.
+
+<details><summary>Under the hood</summary>
+
+**Starting a stream.** Rubylight 8.1.6 can include media setup in its encrypted session description. Nightjar can also open the playback connection while the PC accepts the stream settings. Nightjar can start playing live sound as soon as it has cleared the audio backlog.
+
+**Timing.** Nightjar separates sending a picture to the renderer from confirming it appeared. It excludes queued Vulkan pictures and asynchronous Linux display updates from confirmed times. Drawing on an external monitor no longer counts as confirmation from the Linux display driver. Debug can still show capture to submission. Android keeps suspect timestamps for diagnosis.
+
+**Input.** Nightjar sends fewer identical reports from idle controllers while continuing to repeat button releases until the PC acknowledges them. Moving the pointer no longer restarts the wait for queued text, and a late wake-up no longer lets a click overtake text that was due.
+
+**HDR.** Apple TV uses an extra rendering pass for HDR10. Switching the TV into or out of HDR can briefly blank the screen.
+
+**Video packets.** Nightjar can repair up to three missing packets directly when enough recovery data arrives. Linux avoids checking the receive queue again after isolated packets. Nightjar skips extra work when packets arrive in order or a PyroWave block is already complete. In our measurements, this step cut processing time by 8.8% for a 30-packet HEVC picture and by 12.3% for early delivery of a PyroWave picture. These figures cover packet handling alone.
+
+**Library and launch.** Desktop reuses the merged library for game details and cover changes. On Android, launching a game no longer builds a second copy of the whole game list in Java. Nightjar can match timing reports that arrive before the picture without searching the entire frame history.
+
+</details>
+
+[Compare all Nightjar changes since 8.1.5](https://github.com/RamazanKara/nightjar/compare/v8.1.5...v8.1.6)
+
 ### Thank you!
 
 Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
@@ -36,81 +139,6 @@ Welcome to our new contributors NickMagic25, Jonathan LoBue and freender!
 - **@galaxychickendog-git** tried [background games from a launcher](https://github.com/RamazanKara/Rubylight/issues/335), **@pissssman** traced [Work startup failures to Store apps](https://github.com/RamazanKara/Rubylight/issues/341) and **@razz2234** reported [games left behind after uninstalling](https://github.com/RamazanKara/Rubylight/issues/387).
 - **@KashifRehmanPK** investigated [flicker and idle GPU activity](https://github.com/RamazanKara/Rubylight/issues/315), **@jun182** reported [missing Linux video encoders](https://github.com/RamazanKara/Rubylight/issues/386) and **@luchoarielramirez** spotted [a graphics card listed twice](https://github.com/RamazanKara/Rubylight/issues/383).
 - **@samiur** reported [lost keyboard input after upgrades](https://github.com/RamazanKara/Rubylight/issues/269). **@J32US** and **@shikkoku** helped track down [missing mouse pointers](https://github.com/RamazanKara/Rubylight/issues/222).
-
-### What's new
-
-- **Keep playing.** Home shows where you’re playing. Choose **Continue here** to move the game to this device. On compatible PCs, **Pause and play** keeps an idle game open while you play another. Both games use memory.
-- **Switch apps on Android** for up to two minutes without reconnecting. The stream still uses data. Audio, microphone and controls stay off until you return.
-- **Split screen on Android TV.** Pick a game on each of two paired PCs and play side by side or one above the other.
-- **Speakers only.** Select it in the PC menu with Rubylight 8.1.6 and **System audio** enabled. Listen without starting a game, streaming a picture or sending input. On Android you can turn the screen off and stop playback from the notification. On desktop you can minimize Nightjar and keep listening.
-- **Change controls for one game.** Open **Controller → Button remapping** in a PC’s or game’s settings. Change individual buttons, paddles, sticks or triggers. On desktop, select a button on the controller picture, then press the button it should send. Everything else follows your existing layout. Start a new stream to use your changes.
-
-### Settings and controls
-
-- To keep a USB receiver on this device for one game, turn off **Automatic USB forwarding** in that game’s stream settings. You can still attach devices manually. Other games keep their saved choices.
-- **Quick settings** groups smoothness, picture, sound and controls. In Bitrate, choose Auto, Adjust sooner or Manual. Work shows what this device can do.
-- **Auto** uses recent measurements from this PC and network to choose a starting bitrate. A lower bitrate can reduce stutter and soften fine detail. You can undo an automatic stream tip on Home. After a playback failure, Nightjar can try reconnecting once with simpler video settings for that stream.
-- New Android installs use **HDR Auto** for brighter highlights when the screen and decoder support HDR. This can use more bandwidth. Updates keep your choice.
-- **Control Center** and the wheel share the same actions. Leave keeps the game running. Pause appears on supported PCs. Quit game ends the game. On older Rubylight versions, the desktop player checks which game is running if Home still shows the PC as idle or starting.
-- **Find what you changed.** In Settings, turn on **Customized only** under the search box. On Android, open **Customized settings** and tap a result to go straight to it.
-- **Capture to display** is back in Statistics when Nightjar can confirm when the picture appeared. The number includes the time spent waiting for the screen.
-
-### Games and clips
-
-- On desktop, Home can load a paired PC’s game library faster. On Android, **Wake and play** can continue as soon as the PC comes online. It keeps the original PC pairing when retrying.
-- Game pages show artwork, time played and clips from your PC. Choose **Get game info from Steam** to send that game’s numeric ID directly to Steam. You don’t need an API key.
-- Choose **Share** on a new clip. Android uses a temporary copy and leaves your Movies library alone. iPhone opens the share sheet. On desktop, paste the copied file into another app.
-- On iPhone and iPad, Auto follows the system text size where space allows. Swipe back through the launcher or hold a game to see its actions. A widget opens the most recent visible game, Games or PCs. On supported devices from iOS 16.2, a Live Activity shows status and elapsed time, hides game and PC names and stays off when you use a Nightjar PIN.
-- On Mac, use **Native touchpad gestures → Exclusive** to send built-in trackpad gestures to a compatible PC while the mouse is captured. Open the stream menu or switch windows to return control to the Mac. macOS can reserve some gestures.
-- **Browse games on TV.** In Games and All games, press Back to jump to the top and again to leave. Apple TV and LG TVs keep the selected row in view, show game names below the covers and scroll the top bar away to make room. On Home you can switch between Grid and List.
-- **HDR on Apple TV.** Turn on **Match Dynamic Range** or choose **4K HDR** on Apple TV. With only **Match Frame Rate** enabled, Nightjar may report HDR while the TV stays in SDR. Check the TV’s picture mode before calibrating. PyroWave, 4:4:4 and shader upscaling use SDR.
-
-### Fixes
-
-**Controllers and keyboards on Android**
-
-- On a Spanish physical keyboard, the keys for `<`, `>` and `Ç` now send the correct positions to the PC. Nightjar keeps the Shift key as you pressed it.
-- An 8BitDo Pro 3 receiver in Xbox mode could appear as a keyboard and leave the controller unresponsive. Nightjar can now use its Xbox interface while Android keeps the keyboard.
-- **Controller test** now sends rumble to the selected USB controller. Moving another device no longer changes that controller’s trigger readings. The page also shows which USB driver is reading the buttons.
-- After a USB permission prompt, you could get stuck on the controller test page. Hold the right face button for a second, then release it to leave the page. That’s B on an Xbox layout or A on a Switch layout.
-
-**Steam Controller (2026)**
-
-- Nightjar now recognizes the Steam Machine’s built-in wireless receiver. For direct access to the gyro, trackpads and back buttons, start Nightjar in Desktop Mode with Steam closed. Flatpak users may need to [allow receiver access on Linux](https://github.com/RamazanKara/nightjar/blob/v8.1.6/docs/controls.md#steam-controller-2026).
-- When Steam Input shares a known Steam Controller ID, Nightjar now sends it with the correct controller type. With Steam running on Windows and the virtual controller driver available, Rubylight can pick the Steam Controller on Automatic. Steam Input may still supply only an Xbox layout.
-- Linux could miss a controller connected by cable. You can now use its trackpads, gyro and back buttons over USB.
-- Steam could switch off gamepad mode or the gyro over USB or the wireless puck. Nightjar keeps both available. Android also filters duplicate mouse and keyboard events from controllers Nightjar is handling.
-- Input could stay held when a controller went to sleep. Nightjar releases it after three seconds of silence and reconnects when the controller wakes. This works on desktop and with the wireless puck on Android.
-
-**TV menus and playback**
-
-- On Android TV, the focus frame now clears nearby tabs and the selected icon and label are easier to see.
-- On Android TV and handhelds, Home could open without a visible selection. Nightjar now waits for the Play button to appear and leaves the selection alone if you’ve already moved it.
-- On Apple TV, **A** on a controller or **Select** on the remote now advances HDR calibration. Hold **Select** to reset the current step.
-- On older LG TVs, video could stay frozen while audio continued. If the decoder refuses pictures for five seconds, Nightjar now tries to restart it once. If playback still stalls, Nightjar ends the stream so you can reconnect.
-- On Apple TV, LG TVs, iPhone and computers, the focus ring on Home could overlap nearby covers and text. On Apple TV, scrolling now updates with each screen refresh.
-
-**Picture and sound**
-
-- **Crackling on Windows.** Nightjar requests 10 ms of sound at a time again for standard playback. This can add about 5 ms per audio buffer on outputs that handled 5 ms cleanly. To request the shorter period, start Nightjar with `NIGHTJAR_WASAPI_LOW_PERIOD=1`.
-- Streams can start sooner on longer connections to Rubylight 8.1.6. Nightjar starts playing live audio sooner and can recover one, two or three missing video packets faster.
-- On desktop, switching from host timing to V-Sync at startup could make **Balanced** wait twice for a picture. Nightjar now keeps the timing already set for that picture.
-- On desktop, checking for guests could repeat the last picture between video frames. Nightjar now skips that redraw when the list is unchanged, the menu is closed and nobody is waiting to join.
-- On Windows, looking for controllers could briefly interrupt the first few seconds of video. Nightjar now avoids that delay.
-- On fast connections, a burst of packets arriving out of order could cost several pictures. Nightjar now keeps more of the burst within the same one-millisecond wait.
-- On Android, a display timestamp could go backward and distort the latency reading. Nightjar now leaves unconfirmed times out of that reading and the feedback it uses to pace pictures.
-- A receiver could stay in stereo when Android reconnected HDMI as a stream started. Nightjar now checks the surround output again during startup and follows the selected output if it changes.
-- On Intel Macs, brightness could flicker in full screen with HDR off. Nightjar now uses the current display’s color profile for that stream.
-
-<details><summary>Under the hood</summary>
-
-Apple TV uses an extra rendering pass for HDR10. Switching the TV into or out of HDR can briefly blank the screen.
-
-Nightjar skips extra work when packets arrive in order or a PyroWave block is already complete. In our measurements, this step cut processing time by 8.8% for a 30-packet HEVC picture and by 12.3% for early delivery of a PyroWave picture. These figures cover packet handling alone.
-
-On Android, launching a game no longer builds a second copy of the whole game list in Java. Nightjar can match timing reports that arrive before the picture without searching the entire frame history.
-
-</details>
 
 ## New in 8.1.5
 
