@@ -34,6 +34,7 @@ fn isolated(check: impl FnOnce(&Path)) {
             .set(if writer { pause_writer } else { || {} })
             .unwrap();
         if let Some(role) = role {
+            NO_HARD_LINKS.store(role == "no-links", Ordering::Relaxed);
             init(root).unwrap();
             set_enabled(true);
             if writer {
@@ -625,8 +626,11 @@ fn interrupted_or_failed_first_save_can_retry_without_overwriting() {
             serde_json::from_slice::<Value>(&original).unwrap()["network"],
             X
         );
-        assert!(publish_new(&dir, &record, |file| file.write_all(b"replacement")).is_err());
-        assert_eq!(fs::read(record).unwrap(), original);
+        for unavailable in [false, true] {
+            NO_HARD_LINKS.store(unavailable, Ordering::Relaxed);
+            assert!(publish_new(&dir, &record, |file| file.write_all(b"replacement")).is_err());
+            assert_eq!(fs::read(&record).unwrap(), original);
+        }
     });
 }
 
@@ -924,16 +928,20 @@ fn generation_survives_replacement_of_the_entire_ownership_pair() {
         let dir = directory(root, X);
         let previous = root.join("original");
         fs::rename(dir.join("node"), &previous).unwrap();
+        let owner = dir.join(".rubylight-node");
+        if owner.exists() {
+            fs::rename(&owner, root.join("original-owner")).unwrap();
+        }
         // A second enrollment of the same network has a valid pair of its own.
         let backup = root.join("backup");
         drop(peer(&backup, "hold"));
         let replacement = directory(&backup, X);
         fs::rename(replacement.join("node"), dir.join("node")).unwrap();
-        fs::hard_link(
-            dir.join("node/.rubylight-node"),
-            dir.join(".rubylight-node"),
-        )
-        .unwrap();
+        if replacement.join(".rubylight-node").exists() {
+            fs::rename(replacement.join(".rubylight-node"), &owner).unwrap();
+        } else {
+            fs::hard_link(dir.join("node/.rubylight-node"), &owner).unwrap();
+        }
         fs::write(dir.join("node/identity"), "replacement").unwrap();
         init(root).unwrap();
         set_enabled(true);
@@ -949,12 +957,48 @@ fn generation_survives_replacement_of_the_entire_ownership_pair() {
             fs::rename(dir.join(name), replacement.join(name)).unwrap();
         }
         fs::rename(previous, dir.join("node")).unwrap();
+        if root.join("original-owner").exists() {
+            fs::rename(root.join("original-owner"), owner).unwrap();
+        }
         assert!(rows().is_empty());
         assert!(!dir.exists());
         assert_eq!(
             fs::read(replacement.join("node/identity")).unwrap(),
             b"replacement"
         );
+    });
+}
+
+#[test]
+fn generation_preserves_a_file_by_file_restore_inside_the_original_directory() {
+    isolated(|root| {
+        leave_removal_pending(root);
+        let node = directory(root, X).join("node");
+        let proof = node.join(".rubylight-node");
+        let original = root.join("original-proof");
+        fs::rename(&proof, &original).unwrap();
+        fs::copy(&original, &proof).unwrap();
+        fs::write(node.join("identity"), "restored").unwrap();
+        init(root).unwrap();
+        assert_eq!(fs::read(node.join("identity")).unwrap(), b"restored");
+        assert_eq!(rows()[0]["detail"], messages::FORGET);
+        fs::rename(node, root.join("safe")).unwrap();
+        assert!(rows().is_empty());
+    });
+}
+
+#[test]
+fn generation_interrupted_before_the_marker_rename_keeps_the_profile_active() {
+    isolated(|root| {
+        leave_removal_pending(root);
+        let dir = directory(root, X);
+        fs::rename(dir.join("removing.json"), dir.join("profile.json")).unwrap();
+        init(root).unwrap();
+        set_enabled(true);
+        assert_recovered(root);
+        remove(&selector("zerotier", X)).unwrap();
+        assert!(rows().is_empty());
+        assert!(!dir.exists());
     });
 }
 
@@ -997,6 +1041,49 @@ fn generation_copied_active_profile_can_open_and_be_explicitly_removed() {
         assert!(!node.exists());
         configure("zerotier", X, true).unwrap();
         assert!(!node.join("identity").exists());
+    });
+}
+
+#[test]
+fn generation_unavailable_proof_keeps_the_lease_and_active_identity() {
+    isolated(|root| {
+        let node = saved(root, "zerotier", X);
+        let dir = directory(root, X);
+        fs::create_dir_all(node.join(".rubylight-node")).unwrap();
+        fs::write(node.join("identity"), "legacy").unwrap();
+        init(root).unwrap();
+        set_enabled(true);
+        let id = selector("zerotier", X);
+        assert_eq!(rows()[0]["state"], "approve");
+        assert!(lifecycle::lease(&root.join("networks"), &id).is_err());
+        assert_eq!(remove(&id).unwrap_err(), messages::REMOVE);
+        assert!(dir.join("profile.json").is_file());
+        assert!(!dir.join("removing.json").exists());
+        assert_eq!(fs::read(node.join("identity")).unwrap(), b"legacy");
+        assert_eq!(rows()[0]["state"], "approve");
+    });
+}
+
+#[test]
+fn generation_removal_resumes_after_restart_without_hard_links() {
+    isolated(|root| {
+        let node = saved(root, "zerotier", X);
+        fs::create_dir(&node).unwrap();
+        fs::write(node.join("identity"), "old").unwrap();
+        let mut owner = peer(root, "no-links");
+        writeln!(owner.0.stdin.as_mut().unwrap(), "interrupt").unwrap();
+        drop(owner);
+        let dir = directory(root, X);
+        assert!(dir.join("removing.json").is_file());
+        assert_eq!(fs::read(node.join("identity")).unwrap(), b"old");
+        NO_HARD_LINKS.store(true, Ordering::Relaxed);
+        init(root).unwrap();
+        assert!(rows().is_empty());
+        assert!(!dir.exists());
+        set_enabled(true);
+        configure("zerotier", X, true).unwrap();
+        assert!(!node.join("identity").exists());
+        assert_eq!(rows()[0]["state"], "approve");
     });
 }
 

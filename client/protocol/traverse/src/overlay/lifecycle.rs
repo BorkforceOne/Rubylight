@@ -59,21 +59,26 @@ fn node_token(dir: &Path) -> io::Result<Option<String>> {
     Ok(Some(token))
 }
 
-// A copied token can occur in a restored backup. Include the physical
-// directory as well, so moving a different enrollment (even with both of
-// the old hard links) under a surviving marker never authorizes its removal.
+// Check both directories and the token file itself. A restored backup can
+// replace one or all three while preserving the original token bytes. Only
+// the token's write time is stable while the SDK updates the node.
 #[cfg(unix)]
-fn directory_id(path: &Path) -> io::Result<String> {
+fn entry_id(path: &Path, directory: bool) -> io::Result<String> {
     use std::os::unix::fs::MetadataExt;
     let meta = path.symlink_metadata()?;
-    if !meta.is_dir() {
+    if directory && !meta.is_dir() || !directory && !meta.is_file() {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok(format!("{:x}-{:x}", meta.dev(), meta.ino()))
+    let id = format!("{:x}-{:x}", meta.dev(), meta.ino());
+    Ok(if directory {
+        id
+    } else {
+        format!("{id}-{:x}-{:x}", meta.mtime(), meta.mtime_nsec())
+    })
 }
 
 #[cfg(target_os = "windows")]
-fn directory_id(path: &Path) -> io::Result<String> {
+fn entry_id(path: &Path, directory: bool) -> io::Result<String> {
     use std::os::windows::{
         fs::OpenOptionsExt,
         io::{AsRawHandle, RawHandle},
@@ -100,23 +105,26 @@ fn directory_id(path: &Path) -> io::Result<String> {
         .custom_flags(0x0220_0000)
         .open(path)?;
     let mut info = Information::default();
-    // SAFETY: the live directory handle and writable BY_HANDLE_FILE_INFORMATION
+    // SAFETY: the live handle and writable BY_HANDLE_FILE_INFORMATION
     // have the lifetime and layout required for this synchronous query.
     if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
         return Err(io::Error::last_os_error());
     }
-    // Require a directory and reject all reparse points, including junctions.
-    if info.attributes & 0x410 != 0x10 || info.index == [0; 2] {
+    // Reject reparse points (including junctions) and unexpected file types.
+    let attributes = if directory { 0x10 } else { 0 };
+    if info.attributes & 0x410 != attributes || info.index == [0; 2] {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok(format!(
-        "{:x}-{:x}{:08x}",
-        info.volume, info.index[0], info.index[1]
-    ))
+    let id = format!("{:x}-{:x}{:08x}", info.volume, info.index[0], info.index[1]);
+    Ok(if directory {
+        id
+    } else {
+        format!("{id}-{:x}{:08x}", info.written[1], info.written[0])
+    })
 }
 
 #[cfg(not(any(unix, target_os = "windows")))]
-fn directory_id(_: &Path) -> io::Result<String> {
+fn entry_id(_: &Path, _: bool) -> io::Result<String> {
     Err(io::ErrorKind::Unsupported.into())
 }
 
@@ -138,8 +146,9 @@ pub(super) fn prepare_fresh_node(dir: &Path) -> io::Result<()> {
 
 fn generation(dir: &Path) -> io::Result<String> {
     let node = dir.join("node");
-    let parent = directory_id(dir)?;
-    let id = directory_id(&node)?;
+    let parent = entry_id(dir, true)?;
+    let id = entry_id(&node, true)?;
+    let proof = entry_id(&node.join(OWNER), false)?;
     let token = node_token(&node)?.ok_or(io::ErrorKind::InvalidData)?;
     // Keep volume and file identifiers local. The persisted marker and cache
     // use the same fixed-size token format on every platform.
@@ -147,6 +156,8 @@ fn generation(dir: &Path) -> io::Result<String> {
         parent.as_bytes(),
         b"/",
         id.as_bytes(),
+        b"/",
+        proof.as_bytes(),
         b"/",
         token.as_bytes(),
     ]);
