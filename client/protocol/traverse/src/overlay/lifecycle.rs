@@ -176,11 +176,28 @@ fn bind_node(dir: &Path) -> io::Result<String> {
     generation(dir)
 }
 
+// A cache carries both halves of its proof. A rename can move them together,
+// so bind the witness to the registry and selector outside that generation.
+// File-backed removals already verify the selector in the removal record.
+fn cache_binding(dir: &Path, generation: &str) -> io::Result<String> {
+    let root = entry_id(dir.parent().ok_or(io::ErrorKind::InvalidInput)?, true)?;
+    let selector = dir.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let digest = crypto::sha256(&[
+        root.as_bytes(),
+        b"/",
+        selector.as_encoded_bytes(),
+        b"/",
+        generation.as_bytes(),
+    ]);
+    let value = u128::from_be_bytes(digest[..16].try_into().unwrap());
+    Ok(format!("{PREFIX}{value:032x}"))
+}
+
 #[cfg(any(target_os = "tvos", test))]
 pub(super) fn bind_cache(dir: &Path) -> io::Result<()> {
     let owner = dir.join(OWNER);
     let previous = node_token(dir)?;
-    let generation = bind_node(dir)?;
+    let generation = cache_binding(dir, &bind_node(dir)?)?;
     if let Some(previous) = previous {
         if previous == generation {
             return Ok(());
@@ -230,8 +247,16 @@ fn erase_files(dir: &Path, marker: Option<PathBuf>, expected: Option<&str>) -> i
     match node.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => (),
         Ok(meta) if meta.is_dir() => {
+            let current = || {
+                let value = generation(dir)?;
+                if marker.is_none() {
+                    cache_binding(dir, &value)
+                } else {
+                    Ok(value)
+                }
+            };
             if let Some(expected) = expected
-                && generation(dir).as_deref().ok() == Some(expected)
+                && current().as_deref().ok() == Some(expected)
             {
                 // Older file-backed enrollments can still have a second copy
                 // of the token beside the node. Only clear a matching pair.
@@ -649,6 +674,27 @@ mod tests {
         fs::remove_dir_all(&reg.root).unwrap();
         assert!(outcome.is_err());
         assert_eq!(contents.unwrap(), b"rubylight-node-v1-user-notes");
+    }
+
+    #[test]
+    fn cache_reset_requires_the_original_registry_and_a_scoped_witness() {
+        let (reg, p) = fixture();
+        let dir = reg.root.join(&p.id);
+        // An older witness has no location. It cannot authorize deletion.
+        fs::write(dir.join(OWNER), generation(&dir).unwrap()).unwrap();
+        assert!(reset_cache(&dir).is_err());
+        bind_cache(&dir).unwrap();
+        let other = reg.root.join("other");
+        private_dir(&other).unwrap();
+        let moved = other.join(&p.id);
+        fs::rename(&dir, &moved).unwrap();
+        assert!(reset_cache(&moved).is_err());
+        assert_eq!(fs::read(moved.join("node/identity")).unwrap(), b"fixture");
+        fs::rename(&moved, &dir).unwrap();
+        reset_cache(&dir).unwrap();
+        assert!(!dir.join("node").exists());
+        drop(p);
+        fs::remove_dir_all(&reg.root).unwrap();
     }
 
     #[test]

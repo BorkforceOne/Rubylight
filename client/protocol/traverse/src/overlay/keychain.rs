@@ -492,6 +492,40 @@ mod tests {
     }
 
     #[test]
+    fn reenrollment_after_restart_preserves_a_relocated_membership() {
+        let root = fixture();
+        let mock = Arc::new(Mock::default());
+        let store = mock.open();
+        let id = selector("tailscale", "");
+        let dir = root.join(&id);
+        let other = root.join(selector("zerotier", "abcd123456781234"));
+        enroll(&store, &dir, "tailscale", "");
+        enroll(&store, &other, "zerotier", "abcd123456781234");
+        fs::write(other.join("node/identity.secret"), "replacement").unwrap();
+        store.erase(&id).unwrap();
+        drop(store);
+
+        // A same-volume rename preserves every identifier inside the tree.
+        let original = root.join("original");
+        fs::rename(&dir, &original).unwrap();
+        fs::rename(&other, &dir).unwrap();
+        fs::create_dir(&other).unwrap();
+        let profile = json!({"provider":"tailscale","network":"","acceptRoutes":true});
+        let result = mock.open().prepare(&dir, &id, Some(profile));
+        let identity = fs::read(dir.join("node/identity.secret"));
+        assert_eq!(result, Err(SAVE));
+        assert_eq!(identity.unwrap(), b"replacement");
+        assert_eq!(mock.open().members().len(), 1);
+
+        fs::remove_dir(&other).unwrap();
+        fs::rename(&dir, &other).unwrap();
+        fs::rename(&original, &dir).unwrap();
+        assert_eq!(enroll(&mock.open(), &dir, "tailscale", ""), id);
+        assert_eq!(mock.open().members().len(), 2);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn unreadable_credentials_never_become_an_empty_index() {
         for result in [
             Err(io::Error::other("locked")),
