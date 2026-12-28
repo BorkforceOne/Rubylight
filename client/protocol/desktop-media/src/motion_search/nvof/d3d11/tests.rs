@@ -260,6 +260,19 @@ fn a_lost_device_is_said() {
 }
 
 #[test]
+fn an_in_flight_luma_slot_is_not_overwritten_even_when_no_search_is_active() {
+    let device = software();
+    let ((seen, _saw), (_open, gate)) = (channel(), channel());
+    let mut flow = flow(&device, seen, gate).unwrap();
+    // Simulate a pending worker copy on the next slot with `searched == 0`.
+    let next_slot = flow.turn.next();
+    flow.slot_fence[next_slot] = 99;
+    assert_eq!(flow.searched, 0);
+    assert_eq!(give(&device, &mut flow, 10), Ok(Fed::Busy));
+    assert_eq!(flow.last, 0, "busy slot must not be overwritten or queued");
+}
+
+#[test]
 #[ignore = "needs a GPU"]
 fn this_driver_finds_the_known_motion() {
     // SAFETY: a live device, used on this thread.

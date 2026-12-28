@@ -19,6 +19,10 @@ pub enum Fault {
     NoSession,
     /// The output grids the driver lists.
     Grids(Vec<u32>),
+    /// `NvOFGetCaps` reports more entries than the client's cap limit on the size query.
+    TooManyGrids,
+    /// `NvOFGetCaps` reports 3 slots on the size query and populates 2 (`[2, 4]`) on read.
+    ShortCaps,
     /// The driver lists no 8-bit input.
     NoLumaInput,
 }
@@ -243,6 +247,30 @@ unsafe extern "system" fn capability(
         let answer = match which {
             0 => match &state.fault {
                 Some(Fault::Grids(grids)) => grids.clone(),
+                Some(Fault::TooManyGrids) => {
+                    // SAFETY: caller passes a live `*mut u32`.
+                    unsafe {
+                        if !values.is_null() {
+                            return Err((5, "must not read into undersized caps buffer".into()));
+                        }
+                        *size = 65;
+                    }
+                    return Ok(());
+                }
+                Some(Fault::ShortCaps) => {
+                    // SAFETY: caller's outputs; only write 2 entries while reporting 3 on query.
+                    unsafe {
+                        if values.is_null() {
+                            *size = 3;
+                        } else {
+                            rule(*size >= 3, 5, "too little room")?;
+                            let short = [2u32, 4u32];
+                            ptr::copy_nonoverlapping(short.as_ptr(), values, short.len());
+                            *size = short.len() as u32;
+                        }
+                    }
+                    return Ok(());
+                }
                 _ => vec![4],
             },
             4 => vec![32],

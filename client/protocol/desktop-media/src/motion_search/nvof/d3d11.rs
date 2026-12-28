@@ -263,6 +263,10 @@ pub struct Flow {
     /// The value of the last ask, and of the last one with a search in it.
     last: u64,
     searched: u64,
+    /// The `found` fence value at which `Bench` has finished copying each shared
+    /// luma slot, so rapid `First -> forget -> First` sequences never overwrite a
+    /// slot while the worker device is still reading it.
+    slot_fence: [u64; 2],
     /// That search's vectors were not handed over yet.
     waiting: bool,
     wakes: Option<Wakes>,
@@ -360,14 +364,15 @@ impl Flow {
                 turn: Turn::default(),
                 last: 0,
                 searched: 0,
+                slot_fence: [0; 2],
                 waiting: false,
                 wakes: None,
             })
         }
     }
 
-    /// Whether the last search is over.
-    fn done(&self) -> Result<bool, String> {
+    /// The `found` fence value reached so far, or why the worker/device failed.
+    fn completed(&self) -> Result<u64, String> {
         if let Some(why) = &*self.failed.lock().unwrap_or_else(PoisonError::into_inner) {
             return Err(why.clone());
         }
@@ -377,7 +382,12 @@ impl Flow {
         if reached == u64::MAX {
             return Err("the Direct3D 11 device is gone".into());
         }
-        Ok(reached >= self.searched)
+        Ok(reached)
+    }
+
+    /// Whether the last search is over.
+    fn done(&self) -> Result<bool, String> {
+        Ok(self.completed()? >= self.searched)
     }
 }
 
@@ -387,15 +397,17 @@ impl DriverSearch for Flow {
     }
 
     unsafe fn feed(&mut self, luma: Luma<'_>) -> Result<Fed, String> {
-        if !self.done()? {
+        let slot = self.turn.next();
+        let reached = self.completed()?;
+        if reached < self.searched || reached < self.slot_fence[slot] {
             self.forget();
             return Ok(Fed::Busy);
         }
         self.waiting = false;
-        let slot = self.turn.next();
         let pair = self.turn.taken().then(|| self.turn.hinted());
         let value = self.last + 1;
-        // SAFETY: the caller's contract. The last search is over, so nothing reads the slot.
+        // SAFETY: the caller's contract. Both the last search and any earlier copy
+        // from `shared.lumas[slot]` have completed (`reached >= slot_fence[slot]`).
         unsafe {
             // The first of the luma's mip levels, all of the texture.
             self.passes.context().CopySubresourceRegion(
@@ -415,6 +427,7 @@ impl DriverSearch for Flow {
             self.signal.Flush();
         }
         self.last = value;
+        self.slot_fence[slot] = value;
         self.asks
             .send(Ask { slot, pair, value })
             .map_err(|_| "optical flow's thread has ended")?;

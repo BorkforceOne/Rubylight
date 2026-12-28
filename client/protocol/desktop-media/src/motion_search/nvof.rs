@@ -314,6 +314,7 @@ impl Session {
 
     /// The values of a capability, asked for their number first.
     fn caps(&self, which: i32) -> Result<Vec<u32>, String> {
+        const MAX_CAPS: usize = 64;
         let mut size = 0;
         // SAFETY: a live session; without a buffer the call only writes the number.
         let status = unsafe {
@@ -323,19 +324,24 @@ impl Session {
             )
         };
         self.checked(status, "NvOFGetCaps")?;
-        let mut values = vec![0; size.min(64) as usize];
-        if values.is_empty() {
-            return Ok(values);
+        let count = size as usize;
+        if count == 0 {
+            return Ok(Vec::new());
         }
-        let mut size = values.len() as u32;
-        // SAFETY: a live session and a buffer of the number just given.
+        if count > MAX_CAPS {
+            return Err(format!("NvOFGetCaps returned too many values ({size})"));
+        }
+        let mut values = vec![0; count];
+        let mut populated = count as u32;
+        // SAFETY: a live session and a buffer of the exact number just given.
         let status = unsafe {
             call!(
                 self.api,
-                caps(self.handle, which, values.as_mut_ptr(), &mut size)
+                caps(self.handle, which, values.as_mut_ptr(), &mut populated)
             )
         };
         self.checked(status, "NvOFGetCaps")?;
+        values.truncate((populated as usize).min(values.len()));
         Ok(values)
     }
 
@@ -492,6 +498,7 @@ mod tests {
             (Fault::At("caps", 9), "not initialized"),
             (Fault::Grids(vec![1, 2]), "no vectors for 4x4"),
             (Fault::Grids(vec![]), "no vectors for 4x4"),
+            (Fault::TooManyGrids, "too many values"),
             (Fault::At("init", 10), "unsupported feature"),
             (Fault::NoLumaInput, "takes no 8-bit luma"),
             (Fault::At("register", 8), "out of memory"),
@@ -510,6 +517,14 @@ mod tests {
         let fake = Fake::with(Fault::At("init", 5));
         let error = play(&fake, (1920, 1080), 1).unwrap_err();
         assert!(error.contains("the fake driver says no"), "{error}");
+    }
+
+    #[test]
+    fn short_populated_caps_are_truncated_to_the_drivers_count() {
+        let fake = Fake::with(Fault::ShortCaps);
+        play(&fake, (1920, 1080), 2).unwrap();
+        assert_eq!(fake.left_open(), (0, 0));
+        assert_eq!(fake.broken(), Vec::<String>::new());
     }
 
     #[test]
