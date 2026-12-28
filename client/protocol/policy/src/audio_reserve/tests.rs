@@ -686,43 +686,46 @@ fn what_long_pauses_needed_goes_a_packet_at_a_time_once_they_stop() {
     assert!(!noted.learned.reserve.long_ebbs);
 }
 
-/// The output stops for 200 ms while the reserve of long pauses is on its way back: what piled up
-/// goes at once, that reserve still a packet at a time.
+/// The output stops for 200 ms while the reserve of long pauses is still needed, or on its way back
+/// (from about 55 s): what piled up goes at once, that reserve still a packet at a time.
 #[test]
 fn what_piles_up_meanwhile_goes_without_what_long_pauses_needed() {
     let pauses: Vec<i64> = (0..120)
         .map(|second| if second < 40 { 75 } else { 0 })
         .collect();
-    let mut noted = Noted {
-        learned: Learned::new(10_000),
-        skipped: Vec::new(),
-        lateness: Vec::new(),
-    };
-    play(
-        &mut noted,
-        &paused_stream(120, &pauses),
-        10_000,
-        0.0,
-        30_000_000,
-        Some((43_000_000, 200_000)),
-    );
-    let after: Vec<i64> = noted
-        .skipped
-        .iter()
-        .copied()
-        .filter(|at| *at > 43_200_000)
-        .collect();
-    // What no longer fits goes as it comes, the rest of the pile once it is seen to stay.
-    let cuts: Vec<usize> = after
-        .chunk_by(|a, b| b - a < 1_000_000)
-        .map(|cut| cut.len())
-        .collect();
-    assert!(cuts[0] >= 15 && cuts[1] <= 3, "{cuts:?}: {after:?}");
-    assert!(cuts.len() >= 8, "{cuts:?}: {after:?}");
-    assert!(
-        cuts[2..].iter().all(|&packets| packets == 1),
-        "sound is cut in one go: {cuts:?}"
-    );
+    let packets = paused_stream(120, &pauses);
+    for stops_at in [43_000_000, 55_000_000, 56_000_000, 57_000_000] {
+        let mut noted = Noted {
+            learned: Learned::new(10_000),
+            skipped: Vec::new(),
+            lateness: Vec::new(),
+        };
+        play(
+            &mut noted,
+            &packets,
+            10_000,
+            0.0,
+            30_000_000,
+            Some((stops_at, 200_000)),
+        );
+        let after: Vec<i64> = noted
+            .skipped
+            .iter()
+            .copied()
+            .filter(|at| *at > stops_at + 200_000)
+            .collect();
+        // What no longer fits goes as it comes, the rest of the pile once it is seen to stay.
+        let cuts: Vec<usize> = after
+            .chunk_by(|a, b| b - a < 1_000_000)
+            .map(|cut| cut.len())
+            .collect();
+        assert!(cuts.len() >= 8, "at {stops_at}: {cuts:?}");
+        assert!(cuts[0] >= 15 && cuts[1] <= 3, "at {stops_at}: {cuts:?}");
+        assert!(
+            cuts[2..].iter().all(|&packets| packets == 1),
+            "at {stops_at} sound is cut in one go: {cuts:?}"
+        );
+    }
 }
 
 #[test]
