@@ -450,6 +450,34 @@ class TestShardPlanner {
     }
 }
 
+// The Facet interface sounds live once, in client/design/sounds; Gradle copies them into raw resources.
+abstract class PackInterfaceSounds extends DefaultTask {
+    @InputFiles @PathSensitive(PathSensitivity.RELATIVE) @IgnoreEmptyDirectories
+    abstract ConfigurableFileCollection getSounds()
+
+    @OutputDirectory
+    abstract DirectoryProperty getResDir()
+
+    @TaskAction
+    void pack() {
+        File raw = new File(resDir.get().asFile, 'raw')
+        raw.deleteDir()
+        if (sounds.files.isEmpty()) {
+            throw new GradleException('No interface sound files in client/design/sounds')
+        }
+        raw.mkdirs()
+        sounds.files.toList().sort { it.name }.each { File source ->
+            java.nio.file.Files.copy(source.toPath(), new File(raw, source.name).toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }
+    }
+}
+
+def packInterfaceSounds = tasks.register('packInterfaceSounds', PackInterfaceSounds) {
+    sounds.from(fileTree(rootProject.file('design/sounds')) { include '*.wav' })
+    resDir.set(layout.buildDirectory.dir('generated/interfaceSoundsRes'))
+}
+
 def unitTestFastTests = project.findProperty('fastTests')?.toString()?.equalsIgnoreCase('true') ?: false
 def unitTestRubylightList = project.findProperty('rubylightTestList')
 def unitTestShardProp = project.findProperty('testShard')
@@ -613,6 +641,7 @@ android {
 
     androidResources {
         localeFilters += ['en', 'de', 'es', 'fr', 'it', 'ja', 'ko', 'pl', 'pt-rBR', 'ru', 'tr', 'uk', 'vi', 'zh-rCN', 'zh-rTW']
+        noCompress += ['wav']
     }
 
     lint {
@@ -1483,6 +1512,7 @@ abstract class VerifyInstallPermission extends DefaultTask {
 androidComponents {
     onVariants(selector().all()) { variant ->
         variant.sources.jniLibs?.addGeneratedSourceDirectory(buildRustEngine) { it.outputDir }
+        variant.sources.res?.addGeneratedSourceDirectory(packInterfaceSounds) { it.resDir }
     }
     onVariants(selector().withBuildType('release')) { variant ->
         def suffix = variant.name.capitalize()

@@ -10,6 +10,7 @@ import android.content.Context;
 import android.media.AudioManager;
 import android.os.Looper;
 import android.os.SystemClock;
+import android.preference.PreferenceManager;
 import android.provider.Settings;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -25,6 +26,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.Shadows;
 import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
@@ -38,6 +40,7 @@ import java.util.concurrent.TimeUnit;
 @Config(sdk = 34)
 public class InterfaceSoundsTest {
     private final BlockingQueue<Haptics.Event> heard = new LinkedBlockingQueue<>();
+    private final SoundPoolProbe.Factory pools = new SoundPoolProbe.Factory();
     private ActivityController<Activity> controller;
     private Activity activity;
     private View first;
@@ -46,19 +49,13 @@ public class InterfaceSoundsTest {
     @Before
     public void openPage() {
         Haptics.resetForTests();
-        // Each sound has a length of its own, so its track's size names it.
-        UiSoundscape.setTrackFactoryForTest(bytes -> new UiSoundscape.TrackHandle() {
-            @Override public boolean usable() { return true; }
-            @Override public void play() {
-                for (Haptics.Event event : Haptics.Event.values()) {
-                    if (UiSoundscape.pcmFor(event).length * 2 == bytes) heard.add(event);
-                }
-            }
-            @Override public int write(short[] pcm, int offset, int length) { return length; }
-            @Override public int reloadStaticData() { return 0; }
-            @Override public void stop() { }
-            @Override public void release() { }
-        });
+        PreferenceManager.getDefaultSharedPreferences(RuntimeEnvironment.getApplication())
+                .edit().clear().commit();
+        UiSoundscape.resetForTest();
+        UiSoundscape.setPoolFactoryForTest(pools);
+        UiSoundscape.preload(RuntimeEnvironment.getApplication());
+        UiSoundscape.flushForTest();
+        pools.only().onPlay = played -> heard.add(played.event);
         controller = Robolectric.buildActivity(Activity.class).setup().visible();
         activity = controller.get();
         LinearLayout page = new LinearLayout(activity);
@@ -94,11 +91,13 @@ public class InterfaceSoundsTest {
 
     private Haptics.Event sound() throws InterruptedException {
         Shadows.shadowOf(Looper.getMainLooper()).idle();
+        UiSoundscape.flushForTest();
         return heard.poll(2, TimeUnit.SECONDS);
     }
 
     private void assertSilent() throws InterruptedException {
         Shadows.shadowOf(Looper.getMainLooper()).idle();
+        UiSoundscape.flushForTest();
         assertNull(heard.poll(300, TimeUnit.MILLISECONDS));
     }
 

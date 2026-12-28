@@ -36,6 +36,9 @@ public class NightjarApplication extends Application {
     public void onCreate() {
         super.onCreate();
         AppStart.install(this);
+        if (WakeRelayHost.isMainProcess(this)) {
+            com.limelight.ui.UiSoundscape.install(this);
+        }
         crashCapture.start(this);
         com.limelight.utils.RecentStreams.keepIn(this);
         com.limelight.pin.PinGate.install(this);
