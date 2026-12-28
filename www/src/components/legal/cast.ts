@@ -43,6 +43,7 @@ export const cast: readonly Group[] = [
       { role: { en: 'Right Joy-Con button mapping', de: 'Tastenbelegung des rechten Joy-Con' }, by: [['eve-ai-dev', github('Heeervas')]] },
       { role: { en: 'Android game shortcuts and launcher favourites', de: 'Spielverknüpfungen und Launcher-Favoriten auf Android' }, by: [['Arshad', github('nisegami')]] },
       { role: { en: 'Right-click with the Magic Remote', de: 'Rechtsklick mit der Magic Remote' }, by: [['Schllek', github('Schllek')]] },
+      { role: { en: 'Direct NDL submission and 5.1 Opus passthrough on LG TVs', de: 'Direkte NDL-Übergabe und 5.1-Opus-Passthrough auf LG-Fernsehern' }, by: [['Kamil Postrożny', github('KamilPostrozny')]] },
       { role: { en: 'Controller layouts by PC and game, Top Shelf prototype, remote mouse controls and decoder details', de: 'Controller-Belegung je PC und Spiel, Top-Shelf-Prototyp, Maus per Fernbedienung und Decoder-Anzeige' }, by: [['NickMagic25', github('NickMagic25')]] },
       { role: { en: 'Nightjar on Apple TV', de: 'Nightjar auf dem Apple TV' }, by: [['Wan Arif', github('zerofltexx')]] },
       { role: { en: 'iPhone Duo and folding screens', de: 'iPhone Duo und faltbare Displays' }, by: [['Cliwen21', github('cliwen21')]] },
