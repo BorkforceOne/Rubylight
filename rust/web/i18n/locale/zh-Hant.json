@@ -4408,6 +4408,7 @@
 "Shared folders": "共用資料夾",
 "Shared folders are not granted for this Work session.": "此工作階段未獲授予共用資料夾的權限。",
 "Shared folders changed. Refresh files and restart affected transfers.": "共用資料夾已變更。請重新整理檔案，並重新開始受影響的傳輸。",
+"Shared folders changed. Refresh files before uploading.": "共用資料夾已變更。請在上傳前重新整理檔案清單。",
 "Sharing desktop": "正在共用桌面",
 "Sharp bilinear": "銳利雙線性",
 "Sharpening": "銳化",

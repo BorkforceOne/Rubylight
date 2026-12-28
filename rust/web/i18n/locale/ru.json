@@ -4408,6 +4408,7 @@
 "Shared folders": "Общие папки",
 "Shared folders are not granted for this Work session.": "В этом сеансе «Работа» общие папки не разрешены.",
 "Shared folders changed. Refresh files and restart affected transfers.": "Общие папки изменились. Обновите файлы и начните прерванные передачи заново.",
+"Shared folders changed. Refresh files before uploading.": "Общие папки изменились. Перед отправкой обновите список файлов.",
 "Sharing desktop": "Показан рабочий стол",
 "Sharp bilinear": "Чёткий билинейный",
 "Sharpening": "Резкость",

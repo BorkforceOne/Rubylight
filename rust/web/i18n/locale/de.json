@@ -4408,6 +4408,7 @@
 "Shared folders": "Freigegebene Ordner",
 "Shared folders are not granted for this Work session.": "Freigegebene Ordner sind für diese Arbeitssitzung nicht erlaubt.",
 "Shared folders changed. Refresh files and restart affected transfers.": "Freigegebene Ordner haben sich geändert. Aktualisiere die Dateien und starte betroffene Übertragungen neu.",
+"Shared folders changed. Refresh files before uploading.": "Freigegebene Ordner haben sich geändert. Aktualisiere vor dem Hochladen die Dateiliste.",
 "Sharing desktop": "Desktop wird geteilt",
 "Sharp bilinear": "Scharf bilinear",
 "Sharpening": "Schärfung",

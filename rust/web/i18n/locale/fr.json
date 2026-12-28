@@ -4408,6 +4408,7 @@
 "Shared folders": "Dossiers partagés",
 "Shared folders are not granted for this Work session.": "Les dossiers partagés ne sont pas autorisés pour cette session de Travail.",
 "Shared folders changed. Refresh files and restart affected transfers.": "Les dossiers partagés ont changé. Actualisez les fichiers et relancez les transferts concernés.",
+"Shared folders changed. Refresh files before uploading.": "Les dossiers partagés ont changé. Actualisez la liste des fichiers avant l’envoi.",
 "Sharing desktop": "Bureau partagé",
 "Sharp bilinear": "Bilinéaire net",
 "Sharpening": "Netteté",

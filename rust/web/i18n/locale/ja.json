@@ -4408,6 +4408,7 @@
 "Shared folders": "共有フォルダー",
 "Shared folders are not granted for this Work session.": "この仕事のセッションでは、共有フォルダーが許可されていません。",
 "Shared folders changed. Refresh files and restart affected transfers.": "共有フォルダーが変更されました。ファイルを更新し、影響を受けた転送をやり直してください。",
+"Shared folders changed. Refresh files before uploading.": "共有フォルダーが変更されました。アップロードする前にファイル一覧を更新してください。",
 "Sharing desktop": "デスクトップを共有中",
 "Sharp bilinear": "シャープバイリニア",
 "Sharpening": "シャープ化",

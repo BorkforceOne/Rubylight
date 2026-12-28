@@ -4408,6 +4408,7 @@
 "Shared folders": "共享文件夹",
 "Shared folders are not granted for this Work session.": "此工作会话未获得使用共享文件夹的授权。",
 "Shared folders changed. Refresh files and restart affected transfers.": "共享文件夹已更改。请刷新文件，并重新开始受影响的传输。",
+"Shared folders changed. Refresh files before uploading.": "共享文件夹已更改。请在上传前刷新文件列表。",
 "Sharing desktop": "正在共享桌面",
 "Sharp bilinear": "锐利双线性",
 "Sharpening": "锐化",

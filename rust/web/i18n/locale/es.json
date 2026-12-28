@@ -4408,6 +4408,7 @@
 "Shared folders": "Carpetas compartidas",
 "Shared folders are not granted for this Work session.": "Esta sesión de Trabajo no tiene permiso para usar carpetas compartidas.",
 "Shared folders changed. Refresh files and restart affected transfers.": "Las carpetas compartidas cambiaron. Actualiza los archivos y reinicia las transferencias afectadas.",
+"Shared folders changed. Refresh files before uploading.": "Las carpetas compartidas cambiaron. Antes de subir archivos, actualiza la lista.",
 "Sharing desktop": "Escritorio compartido",
 "Sharp bilinear": "Bilineal nítido",
 "Sharpening": "Nitidez",

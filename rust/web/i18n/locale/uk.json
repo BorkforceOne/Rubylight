@@ -4408,6 +4408,7 @@
 "Shared folders": "Спільні папки",
 "Shared folders are not granted for this Work session.": "Спільні папки в цьому сеансі «Робота» не дозволено.",
 "Shared folders changed. Refresh files and restart affected transfers.": "Спільні папки змінилися. Оновіть файли й повторіть перервані передавання.",
+"Shared folders changed. Refresh files before uploading.": "Спільні папки змінилися. Перед надсиланням оновіть список файлів.",
 "Sharing desktop": "Видно робочий стіл",
 "Sharp bilinear": "Чіткий білінійний",
 "Sharpening": "Підвищення різкості",
