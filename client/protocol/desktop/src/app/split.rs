@@ -257,6 +257,29 @@ impl SplitScreen {
     }
 }
 
+/// The other side's plan while a split screen side starts (or waits to reconnect): its commands
+/// are shared when the starting side's settings resolve to the same layer and text.
+pub(super) fn other_side_plan<'a>(
+    split: Option<&'a SplitScreen>,
+    current: Option<&'a LaunchPlan>,
+    other: Option<&'a LaunchPlan>,
+) -> Option<&'a LaunchPlan> {
+    let split = split?;
+    let starting = split.starting?;
+    let target = starting.other();
+    if split.current == target {
+        if let Some(plan) = current {
+            return Some(plan);
+        }
+    } else if let Some(plan) = other {
+        return Some(plan);
+    }
+    match &split.ended {
+        Some(EndedWhileStarting::Reconnects(plan)) => Some(plan),
+        None | Some(EndedWhileStarting::Gone) => None,
+    }
+}
+
 /// The controllers that drive the Control Center: the presenting side's (`pads`), or the other
 /// side's where that side opened it.
 pub(crate) fn menu_pads<'a>(split: Option<&'a SplitScreen>, pads: &'a Gamepads) -> &'a Gamepads {
@@ -2919,6 +2942,48 @@ mod tests {
         assert!(matches!(
             takeover_exit(Exit::Reconnect, true),
             Exit::Reconnect
+        ));
+    }
+
+    #[test]
+    fn the_other_split_sides_plan_is_found_for_sharing_commands() {
+        let mut first = launch_plan(alone());
+        first.host_id = 11;
+        let mut second = launch_plan(alone());
+        second.host_id = 22;
+        let mut split = split(false, false);
+        split.current = Side::First;
+        split.starting = Some(Side::First);
+        assert!(other_side_plan(Some(&split), None, None).is_none());
+        // The second side starts beside the first, which is streaming.
+        split.starting = Some(Side::Second);
+        assert!(std::ptr::eq(
+            other_side_plan(Some(&split), Some(&first), None).unwrap(),
+            &first
+        ));
+        // The first side starts again beside the second, which is streaming.
+        split.current = Side::Second;
+        split.starting = Some(Side::First);
+        assert!(std::ptr::eq(
+            other_side_plan(Some(&split), Some(&second), None).unwrap(),
+            &second
+        ));
+        // The first side dropped while the second starts and waits to reconnect.
+        split.current = Side::First;
+        split.starting = Some(Side::Second);
+        split.ended = Some(EndedWhileStarting::Reconnects(Box::new(first.clone())));
+        assert_eq!(
+            other_side_plan(Some(&split), None, None).unwrap().host_id,
+            11
+        );
+        split.ended = None;
+        assert!(other_side_plan(Some(&split), None, None).is_none());
+        // The starting side presents and its other side is beside it.
+        split.current = Side::Second;
+        split.starting = Some(Side::Second);
+        assert!(std::ptr::eq(
+            other_side_plan(Some(&split), None, Some(&first)).unwrap(),
+            &first
         ));
     }
 }

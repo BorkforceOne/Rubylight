@@ -1513,11 +1513,11 @@ impl App {
         #[cfg(target_os = "macos")]
         crate::startup::refresh_mac_vrr_support(self.window, &mut self.launcher);
         let client_commands = match self.pending_client_commands.take() {
+            Some(run) => run,
             // The read-only second screen belongs to the first stream.
             None if self.store.is_read_only() || cfg!(feature = "demo-library") => {
                 Default::default()
             }
-            Some(run) => run,
             None => {
                 let game_has = host
                     .record
@@ -1528,16 +1528,25 @@ impl App {
                     .settings
                     .as_ref()
                     .is_some_and(|overrides| overrides.has_client_command_layer());
-                Arc::new(
-                    nightjar_desktop_media::client_commands::ClientCommandRun::new(
-                        nightjar_policy::client_commands::Commands {
-                            start: settings.client_command_start.clone(),
-                            end: settings.client_command_end.clone(),
-                            wait: settings.client_command_wait,
-                        },
-                        nightjar_policy::client_commands::layer_with_commands(game_has, pc_has),
-                        self.store.dir().to_path_buf(),
-                    ),
+                let commands = nightjar_policy::client_commands::Commands {
+                    start: settings.client_command_start.clone(),
+                    end: settings.client_command_end.clone(),
+                    wait: settings.client_command_wait,
+                };
+                let layer = nightjar_policy::client_commands::layer_with_commands(game_has, pc_has);
+                let current = self.streaming.as_ref().map(|(s, _)| &s.plan);
+                let other = self
+                    .split
+                    .as_ref()
+                    .and_then(|split| split.other())
+                    .map(|s| &s.plan);
+                let previous = split::other_side_plan(self.split.as_ref(), current, other)
+                    .map(|plan| &plan.client_commands);
+                client_commands_for_launch(
+                    previous,
+                    commands,
+                    layer,
+                    self.store.dir().to_path_buf(),
                 )
             }
         };
@@ -1640,6 +1649,28 @@ impl App {
     }
 }
 
+/// The command run a launch uses: a split screen side with the same layer and command text shares
+/// the other side's run; every other start has its own.
+fn client_commands_for_launch(
+    previous: Option<&Arc<nightjar_desktop_media::client_commands::ClientCommandSide>>,
+    commands: nightjar_policy::client_commands::Commands,
+    layer: nightjar_policy::client_commands::Layer,
+    config_dir: std::path::PathBuf,
+) -> Arc<nightjar_desktop_media::client_commands::ClientCommandSide> {
+    if let Some(previous) = previous.filter(|run| run.same_commands(&commands, layer)) {
+        return Arc::new(previous.shared_from());
+    }
+    Arc::new(
+        nightjar_desktop_media::client_commands::ClientCommandSide::new(
+            nightjar_desktop_media::client_commands::ClientCommandRun::new(
+                commands,
+                layer,
+                config_dir,
+            ),
+        ),
+    )
+}
+
 /// The microphone-only screen's title. An unavailable microphone says so rather than "muted";
 /// `busy`: the PC plays another device's microphone for now.
 pub(crate) fn mic_only_title(muted: bool, unavailable: bool, busy: bool) -> &'static str {
@@ -1721,5 +1752,55 @@ pub(crate) fn list_failure(reason: &str) -> String {
         reason.to_owned()
     } else {
         trf("The app list could not be loaded. {}", &[&reason])
+    }
+}
+
+#[cfg(test)]
+mod client_commands_tests {
+    use super::*;
+    use nightjar_policy::client_commands::{Commands, Layer};
+
+    #[test]
+    fn split_sides_share_commands_only_when_layer_and_text_match() {
+        let dir = std::path::PathBuf::from("commands");
+        let commands = Commands {
+            start: "start".into(),
+            end: "end".into(),
+            wait: false,
+        };
+        let first = client_commands_for_launch(None, commands.clone(), Layer::All, dir.clone());
+        let same =
+            client_commands_for_launch(Some(&first), commands.clone(), Layer::All, dir.clone());
+        assert!(first.shares_run_with(&same));
+        let waits = client_commands_for_launch(
+            Some(&first),
+            Commands {
+                wait: true,
+                ..commands.clone()
+            },
+            Layer::All,
+            dir.clone(),
+        );
+        assert!(first.shares_run_with(&waits), "wait only changes the start");
+        for (commands, layer) in [
+            (commands.clone(), Layer::Pc),
+            (
+                Commands {
+                    start: "other".into(),
+                    ..commands.clone()
+                },
+                Layer::All,
+            ),
+            (
+                Commands {
+                    end: "other".into(),
+                    ..commands.clone()
+                },
+                Layer::All,
+            ),
+        ] {
+            let other = client_commands_for_launch(Some(&first), commands, layer, dir.clone());
+            assert!(!first.shares_run_with(&other));
+        }
     }
 }

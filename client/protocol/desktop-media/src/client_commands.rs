@@ -5,7 +5,7 @@ use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 #[cfg(not(windows))]
 use std::process::Child;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -29,8 +29,76 @@ pub struct ClientCommandRun {
     layer: Layer,
     config_dir: PathBuf,
     ended: AtomicBool,
+    started: AtomicBool,
+    // One for each side of a split screen that shares this run.
+    sides: AtomicUsize,
     // Outer Some means armed, inner Some means recovery is available.
     state: Mutex<Option<Option<Note>>>,
+}
+
+/// One side's use of a [`ClientCommandRun`]. Split screen sides with the same command layer and
+/// text share one run: its start command runs once, and its end command runs after the last side
+/// finishes.
+pub struct ClientCommandSide {
+    run: Arc<ClientCommandRun>,
+    ended: AtomicBool,
+}
+
+impl ClientCommandSide {
+    pub fn new(run: ClientCommandRun) -> Self {
+        run.sides.fetch_add(1, Ordering::AcqRel);
+        Self {
+            run: Arc::new(run),
+            ended: AtomicBool::new(false),
+        }
+    }
+
+    /// Another split screen side using the same run.
+    pub fn shared_from(&self) -> Self {
+        self.run.sides.fetch_add(1, Ordering::AcqRel);
+        Self {
+            run: Arc::clone(&self.run),
+            ended: AtomicBool::new(false),
+        }
+    }
+
+    pub fn same_commands(&self, commands: &Commands, layer: Layer) -> bool {
+        !self.ended.load(Ordering::Acquire)
+            && !self.run.ended.load(Ordering::Acquire)
+            && self.run.layer == layer
+            && self.run.commands.start == commands.start
+            && self.run.commands.end == commands.end
+    }
+
+    pub fn shares_run_with(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.run, &other.run)
+    }
+
+    pub fn start_before_launch(
+        &self,
+        shared: &Arc<Shared>,
+        interrupt: &nightjar_core::session::Interrupt,
+    ) {
+        self.run.start_before_launch(shared, interrupt);
+    }
+
+    pub fn end(&self) {
+        if !self.ended.swap(true, Ordering::AcqRel) {
+            self.run.side_ended();
+        }
+    }
+}
+
+impl Default for ClientCommandSide {
+    fn default() -> Self {
+        Self::new(ClientCommandRun::default())
+    }
+}
+
+impl Drop for ClientCommandSide {
+    fn drop(&mut self) {
+        self.end();
+    }
 }
 
 impl Drop for ClientCommandRun {
@@ -46,7 +114,19 @@ impl ClientCommandRun {
             layer,
             config_dir,
             ended: Default::default(),
+            started: Default::default(),
+            sides: Default::default(),
             state: Default::default(),
+        }
+    }
+
+    fn side_ended(&self) {
+        let last = self
+            .sides
+            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+            .is_ok_and(|previous| previous == 1);
+        if last {
+            self.end();
         }
     }
 
@@ -56,6 +136,9 @@ impl ClientCommandRun {
         interrupt: &nightjar_core::session::Interrupt,
     ) {
         if self.commands.is_empty() || !offered() || interrupt.is_interrupted() {
+            return;
+        }
+        if self.started.swap(true, Ordering::AcqRel) {
             return;
         }
         let Ok(mut state) = self.state.lock() else {
@@ -953,6 +1036,274 @@ mod tests {
         assert!(child.wait().unwrap().success());
         drop(reopened.unwrap());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    // sh on Linux and macOS.
+    #[cfg(unix)]
+    fn append_command(path: &Path, word: &str) -> String {
+        format!(
+            "printf '{word}' >> '{}'",
+            path.to_string_lossy().replace('\'', "'\\''")
+        )
+    }
+
+    // sh on Linux and macOS.
+    #[cfg(unix)]
+    fn assert_still(path: &Path, expected: &str) {
+        std::thread::sleep(Duration::from_millis(120));
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        assert_eq!(text, expected, "{} changed too early", path.display());
+    }
+
+    // sh on Linux and macOS.
+    #[cfg(unix)]
+    fn split_side(
+        dir: &Path,
+        marker: &Path,
+        extra_start: &str,
+        wait: bool,
+    ) -> Arc<ClientCommandSide> {
+        let start = format!("{}; {extra_start}", append_command(marker, "S"));
+        Arc::new(ClientCommandSide::new(ClientCommandRun::new(
+            Commands {
+                start,
+                end: append_command(marker, "E"),
+                wait,
+            },
+            Layer::All,
+            dir.to_path_buf(),
+        )))
+    }
+
+    /// Either side can leave first; the end command runs once, after the last side has ended.
+    // sh on Linux and macOS.
+    #[cfg(unix)]
+    #[test]
+    fn shared_split_sides_start_once_and_end_after_the_last_one() {
+        for order in [0, 1] {
+            let dir = temp_dir(&format!("split-order-{order}"));
+            let shared = Shared::new(Arc::new(|| {}), 2);
+            let marker = dir.join("calls");
+            let a = split_side(&dir, &marker, "", true);
+            let b = Arc::new(a.shared_from());
+            a.start_before_launch(&shared, &interrupted());
+            b.start_before_launch(&shared, &interrupted());
+            wait_text(&marker, "S");
+            let first = if order == 0 { &b } else { &a };
+            let last = if order == 0 { &a } else { &b };
+            first.end();
+            assert_still(&marker, "S");
+            last.end();
+            wait_text(&marker, "SE");
+            first.end();
+            last.end();
+            drop((a, b));
+            assert_still(&marker, "SE");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// A side whose start is cancelled or fails after it shares the run does not end it while
+    /// the playing side still uses it.
+    // sh on Linux and macOS.
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_side_leaves_the_shared_run_for_the_playing_side() {
+        for start_before_cancel in [false, true] {
+            let dir = temp_dir(&format!("split-cancel-{start_before_cancel}"));
+            let shared = Shared::new(Arc::new(|| {}), 2);
+            let marker = dir.join("calls");
+            let a = split_side(&dir, &marker, "", true);
+            let b = Arc::new(a.shared_from());
+            a.start_before_launch(&shared, &interrupted());
+            wait_text(&marker, "S");
+            if start_before_cancel {
+                b.start_before_launch(&shared, &interrupted());
+            }
+            b.end();
+            assert_still(&marker, "S");
+            a.end();
+            wait_text(&marker, "SE");
+            drop(b);
+            assert_still(&marker, "SE");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// A waiting reconnect of one side still uses the shared run while the other side leaves.
+    // sh on Linux and macOS.
+    #[cfg(unix)]
+    #[test]
+    fn a_reconnect_keeps_a_shared_run_after_the_other_side_leaves() {
+        let dir = temp_dir("split-reconnect");
+        let shared = Shared::new(Arc::new(|| {}), 2);
+        let marker = dir.join("calls");
+        let a = split_side(&dir, &marker, "", true);
+        let b = Arc::new(a.shared_from());
+        a.start_before_launch(&shared, &interrupted());
+        wait_text(&marker, "S");
+        // The reconnecting side keeps its plan (an Arc clone of the same side guard).
+        let reconnect = Arc::clone(&a);
+        drop(a);
+        b.end();
+        assert_still(&marker, "S");
+        reconnect.end();
+        wait_text(&marker, "SE");
+        drop(reconnect);
+        drop(b);
+        assert_still(&marker, "SE");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Different command layers or text keep separate runs and each runs its own pair.
+    // sh on Linux and macOS.
+    #[cfg(unix)]
+    #[test]
+    fn split_sides_with_different_commands_run_their_own_pair() {
+        let dir = temp_dir("split-different");
+        let shared = Shared::new(Arc::new(|| {}), 2);
+        let marker = dir.join("calls");
+        let a = Arc::new(ClientCommandSide::new(ClientCommandRun::new(
+            Commands {
+                start: append_command(&marker, "A"),
+                end: append_command(&marker, "a"),
+                wait: true,
+            },
+            Layer::All,
+            dir.clone(),
+        )));
+        let commands_b = Commands {
+            start: append_command(&marker, "B"),
+            end: append_command(&marker, "b"),
+            wait: true,
+        };
+        assert!(!a.same_commands(&commands_b, Layer::All));
+        let b = Arc::new(ClientCommandSide::new(ClientCommandRun::new(
+            commands_b,
+            Layer::Pc,
+            dir.clone(),
+        )));
+        assert!(!a.shares_run_with(&b));
+        a.start_before_launch(&shared, &interrupted());
+        b.start_before_launch(&shared, &interrupted());
+        wait_text(&marker, "AB");
+        a.end();
+        wait_text(&marker, "ABa");
+        b.end();
+        wait_text(&marker, "ABab");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A start command still running in the background does not make the shared run end before
+    /// the last side leaves.
+    // sh on Linux and macOS.
+    #[cfg(unix)]
+    #[test]
+    fn a_running_start_command_does_not_end_a_shared_run_early() {
+        let dir = temp_dir("split-running");
+        let shared = Shared::new(Arc::new(|| {}), 2);
+        let marker = dir.join("calls");
+        let a = split_side(&dir, &marker, "sleep 5", false);
+        let b = Arc::new(a.shared_from());
+        a.start_before_launch(&shared, &interrupted());
+        wait_text(&marker, "S");
+        b.start_before_launch(&shared, &interrupted());
+        b.end();
+        assert_still(&marker, "S");
+        let began = Instant::now();
+        a.end();
+        wait_text(&marker, "SE");
+        assert!(began.elapsed() < Duration::from_secs(4));
+        // The background start process still has no second start command.
+        assert_still(&marker, "SE");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Closing the app ends both sides at once, running the shared end command once.
+    // sh on Linux and macOS.
+    #[cfg(unix)]
+    #[test]
+    fn closing_the_app_runs_the_shared_end_command_once() {
+        let dir = temp_dir("split-close");
+        let shared = Shared::new(Arc::new(|| {}), 2);
+        let marker = dir.join("calls");
+        let a = split_side(&dir, &marker, "", true);
+        let b = Arc::new(a.shared_from());
+        a.start_before_launch(&shared, &interrupted());
+        wait_text(&marker, "S");
+        // `App::finish_client_commands` ends every side still held.
+        a.end();
+        b.end();
+        wait_text(&marker, "SE");
+        a.end();
+        b.end();
+        drop((a, b));
+        assert_still(&marker, "SE");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// One side, without split screen, keeps the same start-once and end-once behavior.
+    // sh on Linux and macOS.
+    #[cfg(unix)]
+    #[test]
+    fn a_single_side_runs_its_start_and_end_once() {
+        let dir = temp_dir("single-side");
+        let shared = Shared::new(Arc::new(|| {}), 2);
+        let marker = dir.join("calls");
+        let side = split_side(&dir, &marker, "", true);
+        side.start_before_launch(&shared, &interrupted());
+        side.start_before_launch(&shared, &interrupted());
+        wait_text(&marker, "S");
+        side.end();
+        wait_text(&marker, "SE");
+        side.end();
+        drop(side);
+        assert_still(&marker, "SE");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sharing_requires_the_same_layer_and_command_text() {
+        let dir = PathBuf::from("commands");
+        let commands = Commands {
+            start: "start".into(),
+            end: "end".into(),
+            wait: false,
+        };
+        let first = ClientCommandSide::new(ClientCommandRun::new(
+            commands.clone(),
+            Layer::All,
+            dir,
+        ));
+        assert!(first.same_commands(&commands, Layer::All));
+        assert!(first.same_commands(
+            &Commands {
+                wait: true,
+                ..commands.clone()
+            },
+            Layer::All
+        ));
+        assert!(!first.same_commands(&commands, Layer::Pc));
+        assert!(!first.same_commands(
+            &Commands {
+                start: "other".into(),
+                ..commands.clone()
+            },
+            Layer::All
+        ));
+        assert!(!first.same_commands(
+            &Commands {
+                end: "other".into(),
+                ..commands.clone()
+            },
+            Layer::All
+        ));
+        let second = first.shared_from();
+        assert!(first.shares_run_with(&second));
+        first.end();
+        assert!(!first.same_commands(&commands, Layer::All));
+        assert!(first.shares_run_with(&second));
+        second.end();
     }
 
     #[cfg(windows)]
