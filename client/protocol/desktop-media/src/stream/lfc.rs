@@ -23,7 +23,8 @@
 //!   one that keeps its time is left alone ([`Keeper::choose`]);
 //! - when a picture is overdue, just before the floor, as late as it can be;
 //! - never when a picture that waits is due before the panel's own refresh, and earlier when one
-//!   is due while the repeat would still be scanned.
+//!   is due while the repeat would still be scanned. A picture whose first packet has come counts
+//!   as waiting: its timestamp tells when it is due.
 //!
 //! The floor starts at [`ASSUMED_FLOOR_US`] and is learned from the scan line: a scan the stream
 //! did not start shows how long the panel (or the driver) really waited ([`Keeper::observe`]).
@@ -105,11 +106,15 @@ impl Repeats {
     }
 }
 
+/// How often the wait before a repeat looks whether the next picture's first packet has come. The
+/// main loop takes no input in the last 1.5 ms of a wait, so more often would hold keys back.
+const LOOK_US: u64 = 3_000;
+
 /// No panel is taken to wait longer than this (10 Hz).
 const LONGEST_FLOOR_US: u64 = 100_000;
 
 /// Adapted from Nonary's moonlight-qt, CompositionGapRefresh (GPL-3.0, see NOTICE).
-/// The next frame's first packet can rule out a repeat, never schedule one. The
+/// The next frame's first packet can rule out a repeat here; Keeper also brings one forward. The
 /// composition policy looks for gaps just short of two scans. Longer gaps matter
 /// near the VRR floor too, so check the room left there as well. All times here
 /// are on the display clock, including the target of the last real picture.
@@ -202,8 +207,8 @@ pub struct Keeper {
     intervals: [u64; INTERVALS],
     len: usize,
     next: usize,
-    /// Frame number, 90 kHz timestamp and target time of the last real picture.
-    anchor: Option<((u32, u32), u64)>,
+    /// Frame number and 90 kHz timestamp of the last real picture.
+    anchor: Option<(u32, u32)>,
     ticks: i64,
     shown: [Shown; SHOWN],
     shown_len: usize,
@@ -269,13 +274,13 @@ impl Keeper {
         self.last_start_us = Some(now_us.saturating_sub(since_scan_us.min(self.panel.scan_us)));
     }
 
-    /// A picture with this frame number and 90 kHz RTP timestamp was due at
-    /// target_us and went to the display at at_us. Only real pictures move the anchor.
-    pub fn picture(&mut self, at_us: u64, stamp: (u32, u32), target_us: u64) {
+    /// A picture with this frame number and 90 kHz RTP timestamp went to the display at at_us.
+    /// Only real pictures move the anchor.
+    pub fn picture(&mut self, at_us: u64, stamp: (u32, u32)) {
         let ticks = self
             .anchor
-            .replace((stamp, target_us))
-            .map(|((_, last), _)| i64::from(stamp.1.wrapping_sub(last) as i32));
+            .replace(stamp)
+            .map(|(_, last)| i64::from(stamp.1.wrapping_sub(last) as i32));
         let span = self.picture_us.and_then(|before| at_us.checked_sub(before));
         match (ticks, span) {
             (Some(ticks), Some(span))
@@ -482,19 +487,39 @@ impl Keeper {
         Some(due.max(last + clear))
     }
 
-    /// While decoding, the receiver may already know the next target. Check
-    /// again when waking for a repeat, since a late wake leaves less room.
+    /// When the picture on the display would have gone there had it been as late as they usually
+    /// are. The next one is not late with it.
+    fn on_time_us(&self) -> Option<u64> {
+        self.picture_us?
+            .checked_add_signed(-i64::from(self.late_us))
+    }
+
+    /// When the frame that comes in is due on the display, if it is the one after the picture
+    /// there: that picture's usual time plus what the PC let pass between the two.
+    fn next_target_us(&self, incoming: Option<(u32, u32)>) -> Option<u64> {
+        let (frame, rtp) = self.anchor?;
+        let (next_frame, next_rtp) = incoming?;
+        let ticks = next_rtp.wrapping_sub(rtp);
+        if next_frame != frame.wrapping_add(1) || ticks == 0 || ticks > i32::MAX as u32 {
+            return None;
+        }
+        self.on_time_us()?.checked_add(u64::from(ticks) * 1000 / 90)
+    }
+
+    /// While decoding, the receiver may already know the next target: a repeat goes out sooner
+    /// for it, or not at all. Check again when waking for a repeat, since a late wake leaves less
+    /// room.
     pub fn repeat_due_us(
         &self,
         next_us: Option<u64>,
         incoming: Option<(u32, u32)>,
         now_us: u64,
     ) -> Option<u64> {
-        let due = self.due_us(next_us)?;
-        if let (Some((stamp, target)), Some(next)) = (self.anchor, incoming)
+        let due = self.due_us(next_us.or_else(|| self.next_target_us(incoming)))?;
+        if let (Some(stamp), Some(on_time), Some(next)) = (self.anchor, self.on_time_us(), incoming)
             && !spare_scan(
                 stamp,
-                target,
+                on_time,
                 next,
                 self.last_start_us?,
                 now_us.max(due),
@@ -504,6 +529,17 @@ impl Keeper {
             return None;
         }
         Some(due)
+    }
+
+    /// When the wait for a repeat due at `due_us` looks at it again. The first packet of the next
+    /// picture can still bring the repeat forward, by no more than its scan and the room after it,
+    /// so the wait looks for it that long.
+    pub fn look_us(&self, due_us: u64, incoming: Option<(u32, u32)>, now_us: u64) -> u64 {
+        if self.next_target_us(incoming).is_some() {
+            return due_us;
+        }
+        let from = due_us.saturating_sub(self.panel.clear_us());
+        due_us.min(from.max(now_us + LOOK_US))
     }
 
     /// What the scan line says just before a present at `now_us`: the scan on the display began

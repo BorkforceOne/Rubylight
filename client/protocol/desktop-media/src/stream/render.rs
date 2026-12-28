@@ -1704,11 +1704,9 @@ impl Streaming {
             .filter(|_| self.keeper_on && !flipped.refused && !flipped.present_failed)
         {
             match &picture {
-                Some(p) => keeper.picture(
-                    flipped.issued_us,
-                    (p.decoded.number, p.decoded.rtp),
-                    p.present_us,
-                ),
+                Some(p) => {
+                    keeper.picture(flipped.issued_us, (p.decoded.number, p.decoded.rtp));
+                }
                 None if kept => keeper.repeated(flipped.issued_us),
                 None => keeper.redrawn(flipped.issued_us),
             }

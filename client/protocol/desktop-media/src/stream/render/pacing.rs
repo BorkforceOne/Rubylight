@@ -832,7 +832,16 @@ impl Streaming {
 
     /// When the held picture goes to a VRR panel again. Not with frame generation, whose pictures
     /// fill the same gaps, nor in split screen, where two streams share one present.
-    pub(super) fn lfc_due_us(&self, now_us: u64) -> Option<u64> {
+    fn lfc_due_us(&self, now_us: u64) -> Option<u64> {
+        self.lfc_times_us(now_us).map(|(due, _)| due)
+    }
+
+    /// When the wait before that repeat looks at its time again (`lfc::Keeper::look_us`).
+    pub(super) fn lfc_look_us(&self, now_us: u64) -> Option<u64> {
+        self.lfc_times_us(now_us).map(|(_, look)| look)
+    }
+
+    fn lfc_times_us(&self, now_us: u64) -> Option<(u64, u64)> {
         if !self.keeper_on
             || !self.repeats.by_stream()
             || !self.first_frame
@@ -846,7 +855,13 @@ impl Streaming {
         let incoming = self.session.incoming_video_timestamp();
         #[cfg(not(windows))]
         let incoming = None;
-        keeper.repeat_due_us(self.next_picture_us(), incoming, now_us)
+        let waiting = self.next_picture_us();
+        let due = keeper.repeat_due_us(waiting, incoming, now_us)?;
+        let look = match waiting {
+            Some(_) => due,
+            None => keeper.look_us(due, incoming, now_us),
+        };
+        Some((due, look))
     }
 
     /// Whether the held picture goes to the display again now, so a VRR panel does not refresh
