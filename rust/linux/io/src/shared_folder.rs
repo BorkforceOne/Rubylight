@@ -7,7 +7,7 @@ use butterpollo_session::file_transfer;
 use std::{
     fs::{self, File},
     io,
-    os::unix::fs::MetadataExt,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -38,14 +38,12 @@ impl SharedFolder {
             .into());
         }
         // The root itself may be a link the administrator chose.
-        let handle = File::open(root)?;
-        if !handle.metadata()?.is_dir() {
-            return Err(io::Error::new(
-                io::ErrorKind::NotADirectory,
-                format!("the shared folder {} is not a folder", root.display()),
-            )
-            .into());
-        }
+        // Require a directory at open time. A FIFO in place of the root
+        // must never hold a probe or transfer waiting for a writer.
+        let handle = File::options()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NONBLOCK)
+            .open(root)?;
         Self::from_directory(handle)
     }
     pub fn open_in_context(root: &Path, user: &UserContext) -> Result<Self, UserFolderError> {
@@ -168,6 +166,42 @@ impl SharedFolder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_root_replaced_by_a_pipe_never_waits_for_a_writer() {
+        use rustix::fs::{CWD, Mode, mkfifoat};
+        use std::{sync::mpsc, thread, time::Duration};
+
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("share");
+        let link = temp.path().join("chosen");
+        fs::create_dir(&root).unwrap();
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        SharedFolder::open(&link).unwrap();
+        fs::remove_dir(&root).unwrap();
+        mkfifoat(CWD, &root, Mode::RUSR | Mode::WUSR).unwrap();
+        for path in [&root, &link] {
+            let path = path.clone();
+            let (send, receive) = mpsc::channel();
+            let worker = thread::spawn(move || {
+                let _ = send.send(SharedFolder::open(&path));
+            });
+            let result = receive.recv_timeout(Duration::from_secs(2));
+            // Release a regressed blocking reader before failing the test.
+            let writer = result
+                .is_err()
+                .then(|| File::options().read(true).write(true).open(&root).unwrap());
+            worker.join().unwrap();
+            drop(writer);
+            assert!(matches!(
+                result.expect("opening a shared root waited for a FIFO writer"),
+                Err(UserFolderError::Io(error)) if error.kind() == io::ErrorKind::NotADirectory
+            ));
+        }
+        fs::remove_file(&root).unwrap();
+        fs::create_dir(&root).unwrap();
+        SharedFolder::open(&link).unwrap();
+    }
 
     #[test]
     fn a_link_inside_never_leads_out() {
