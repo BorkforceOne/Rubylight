@@ -464,9 +464,9 @@ SDL (Siri Remote keys on Apple TV in Nightjar)
 
 NickMagic25 adapted src/video/uikit/SDL_uikitview.m and src/events/SDL_touch.c in SDL 3.4.20
 (https://github.com/libsdl-org/SDL, zlib, Copyright (C) 1997-2026 Sam Lantinga) on 2026-12-27
-(#413). NickMagic25 adapted it on 2026-12-28 to follow tvos-back-leaves.patch and retain Back
-ownership in client/protocol/vendor/sdl3-src/patches/tvos-remote-keys.patch. The original notice
-remains in the source and in third-party/licenses/SDL-LICENSE.txt.
+(#413). On 2026-12-28, RamazanKara's Rubylight adapted it to follow tvos-back-leaves.patch and
+retain Back ownership in client/protocol/vendor/sdl3-src/patches/tvos-remote-keys.patch. The
+original notice remains in the source and in third-party/licenses/SDL-LICENSE.txt.
 
 DS4Windows and Foundation Sunshine (DSU motion server)
 
