@@ -24,12 +24,13 @@ import com.limelight.preferences.HostStreamProfile.Field;
 import com.limelight.ui.HostFeatureGate;
 import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.utils.FrontendExportStore;
-import com.limelight.utils.UiHelper;
+import com.limelight.utils.FrontendExporter;
 import com.limelight.utils.FrontendSync;
 import com.limelight.utils.HelpLauncher;
 import com.limelight.utils.HostDetailsDialog;
 import com.limelight.utils.PyroWavePaceStore;
 import com.limelight.utils.ServerHelper;
+import com.limelight.utils.UiHelper;
 
 import java.util.List;
 
@@ -125,13 +126,23 @@ final class HostStreamProfileSummary {
                     Toast.makeText(screen, R.string.frontend_favourites_unreadable, Toast.LENGTH_LONG).show();
                     return false;
                 }
-                if (!ready) {
+                boolean confirm = !ready;
+                if (ready && HostFrontendExporter.hasExport(screen, pc.uuid)) {
+                    FrontendExporter.Selection proposed = new FrontendExporter(screen, pc).selection(true);
+                    if (proposed.error != 0) {
+                        Toast.makeText(screen, proposed.error, Toast.LENGTH_LONG).show();
+                        return false;
+                    }
+                    confirm = proposed.apps.isEmpty();
+                }
+                if (confirm) {
                     UiHelper.showDialog(screen, new NavigationDialogBuilder(screen)
                             .setTitle(R.string.frontend_only_favourites)
                             .setMessage(R.string.frontend_favourites_first)
                             .setNegativeButton(android.R.string.cancel, null)
                             .setPositiveButton(android.R.string.ok, (dialog, which) -> {
-                                if (Boolean.TRUE.equals(ConsoleRepository.prepareFavouritesExport(screen, true))) {
+                                // Only a missing list at first use may be initialized by this prompt.
+                                if (Boolean.TRUE.equals(ConsoleRepository.prepareFavouritesExport(screen, !ready))) {
                                     FrontendExportStore.setOnlyFavourites(screen, pc.uuid, true);
                                     row.setChecked(true);
                                     FrontendSync.appListChanged(screen, pc);

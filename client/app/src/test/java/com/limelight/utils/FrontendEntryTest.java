@@ -230,16 +230,17 @@ public class FrontendEntryTest {
     public void onlyEntriesTheExportWroteCountAsItsOwn() throws IOException {
         String marked = FrontendEntry.serializeExport("host", "PC", "app", "Game", 42);
         assertTrue(FrontendEntry.writtenByExport(marked, parse(marked)));
-        // Exports before the marker: exactly this text, always with a game number.
         String legacy = FrontendEntry.serialize("host", "PC", "app", "Game", 42);
-        assertTrue(FrontendEntry.writtenByExport(legacy, parse(legacy)));
-
+        String plain = legacy + "[nightjar_export] 1\n";
         for (String user : new String[] {
                 FrontendEntry.serialize("host", "PC", null, null, 0),
                 "[host_uuid] host\n[app_name] Game\n",
                 marked + "# edited\n",
                 marked.replace("[app_name] Game", "[app_name] Renamed"),
-                legacy + "[nightjar_export] 1\n# edited\n",
+                legacy, plain,
+                legacy.replace("[app_name] Game", "[app_name] Mine"),
+                plain.replace("[app_name] Game", "[app_name] Mine"),
+                plain + "# edited\n",
                 legacy + "# edited\n",
                 legacy.replace("[app_name] Game", "[app_name]  Game"),
                 legacy.replace("\n", "\r\n"),

@@ -32,6 +32,7 @@ import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -114,8 +115,12 @@ public final class FrontendExporter {
 
     /** Only a readable favourites selection may clear an existing export. */
     public Selection selection() {
+        return selection(FrontendExportStore.onlyFavourites(context, computer.uuid));
+    }
+
+    /** Also used to preview this PC's selection before enabling the filter. */
+    public Selection selection(boolean favourites) {
         List<NvApp> apps = loadVisible();
-        boolean favourites = FrontendExportStore.onlyFavourites(context, computer.uuid);
         if (apps == null || (!favourites && apps.isEmpty())) {
             return new Selection(null, R.string.frontend_export_no_apps);
         }
@@ -161,6 +166,11 @@ public final class FrontendExporter {
         return export(apps, romsTree, esdeTree, new HashMap<String, String>());
     }
 
+    public int export(List<NvApp> apps, Uri romsTree, Uri esdeTree, Map<String, String> ownCovers)
+            throws IOException {
+        return export(apps, romsTree, esdeTree, ownCovers, null);
+    }
+
     /**
      * Makes the folder match the PC's games: entries this export wrote for this PC's games that
      * are gone or hidden are removed with their covers. {@code ownCovers} records the covers
@@ -168,8 +178,8 @@ public final class FrontendExporter {
      * written is replaced when the art changes or removed, and the record is updated in place.
      * Covers the user placed or changed are never touched.
      */
-    public int export(List<NvApp> apps, Uri romsTree, Uri esdeTree, Map<String, String> ownCovers)
-            throws IOException {
+    public int export(List<NvApp> apps, Uri romsTree, Uri esdeTree, Map<String, String> ownCovers,
+                      FrontendExportStore store) throws IOException {
         if (!computer.allowsGameShortcuts()) throw new IOException("PC does not allow game shortcuts");
         Uri romsRoot = treeRoot(romsTree);
         Uri systemDir = directory(romsTree, romsRoot, FrontendEntry.ES_SYSTEM_NAME);
@@ -177,6 +187,7 @@ public final class FrontendExporter {
         existing.putAll(listChildren(romsTree, systemDir));
         Map<String, Map<String, String>> entries = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         Set<String> exported = new HashSet<>();
+        Set<String> legacy = null;
         for (Map.Entry<String, Uri> child : existing.entrySet()) {
             String name = child.getKey();
             if (name.length() >= FrontendEntry.EXTENSION.length() && name.regionMatches(true,
@@ -186,7 +197,12 @@ public final class FrontendExporter {
                 Map<String, String> values = parseEntry(raw);
                 if (values != null) {
                     entries.put(name, values);
-                    if (FrontendEntry.writtenByExport(raw, values)) exported.add(name);
+                    if ("1".equals(values.get(FrontendEntry.KEY_EXPORTED))) {
+                        if (legacy == null) legacy = legacyEntries(store, romsTree, esdeTree);
+                        if (legacy.contains(raw)) exported.add(name);
+                    } else if (FrontendEntry.writtenByExport(raw, values)) {
+                        exported.add(name);
+                    }
                 }
             }
         }
@@ -263,6 +279,24 @@ public final class FrontendExporter {
             }
         }
         return written;
+    }
+
+    /** 8.1.6 saved a fingerprint of all visible games. Verify that catalogue first, then
+     * reconstruct its entries from the PC, never from fields read back from the files. */
+    private Set<String> legacyEntries(FrontendExportStore store, Uri roms, Uri esde) {
+        String previous = store == null ? null : store.legacyFingerprint(roms, esde);
+        if (previous == null) return Collections.emptySet();
+        List<NvApp> visible = loadVisible();
+        if (visible == null || !previous.equals(FrontendSync.fingerprint(computer.name, visible, this::artKey))) {
+            return Collections.emptySet();
+        }
+        Set<String> originals = new HashSet<>();
+        for (NvApp app : visible) {
+            if (app.getAppId() <= 0) continue;
+            originals.add(FrontendEntry.serialize(computer.uuid, computer.name, app.getAppUuid(),
+                    app.getAppName(), app.getAppId()) + "[" + FrontendEntry.KEY_EXPORTED + "] 1\n");
+        }
+        return originals;
     }
 
     private String coverStamp(Uri cover) {
@@ -350,11 +384,11 @@ public final class FrontendExporter {
         }
     }
 
-    /** The entry's text, or null when unreadable or too large to be an entry. */
-    private String readEntry(Uri entry) {
+    /** Oversized files are foreign. A failed read must abort the scan before any cleanup. */
+    private String readEntry(Uri entry) throws IOException {
         try (InputStream in = resolver.openInputStream(entry)) {
             if (in == null) {
-                return null;
+                throw new IOException("Unable to read launcher entry");
             }
             InputStreamReader reader = new InputStreamReader(in, StandardCharsets.UTF_8);
             StringBuilder text = new StringBuilder();
@@ -365,8 +399,6 @@ public final class FrontendExporter {
                 if (text.length() > FrontendEntry.MAX_CHARS) return null;
             }
             return text.toString();
-        } catch (IOException | SecurityException e) {
-            return null;
         }
     }
 

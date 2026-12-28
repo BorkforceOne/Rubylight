@@ -91,8 +91,7 @@ public final class FrontendEntry {
         return hex(sha256().digest(text.getBytes(StandardCharsets.UTF_8)));
     }
 
-    /** Require the exact export, including comments and whitespace. Older entries
-     * used a plain marker or no marker and can only be checked against their template. */
+    /** A plain marker or a matching template cannot show if someone changed a field. */
     static boolean writtenByExport(String raw, Map<String, String> values) {
         String appId = values.get(KEY_APP_ID);
         if (appId == null || !appId.matches("[1-9][0-9]{0,9}")) return false;
@@ -102,12 +101,8 @@ public final class FrontendEntry {
         } catch (NumberFormatException e) {
             return false;
         }
-        String text = serialize(values.get(KEY_HOST_UUID), values.get(KEY_HOST_NAME),
-                values.get(KEY_APP_UUID), values.get(KEY_APP_NAME), id);
-        String marker = values.get(KEY_EXPORTED);
-        if (marker == null) return raw.equals(text);
-        if (!"1".equals(marker) && !digestText(text).equals(marker)) return false;
-        return raw.equals(text + "[" + KEY_EXPORTED + "] " + marker + "\n");
+        return raw.equals(serializeExport(values.get(KEY_HOST_UUID), values.get(KEY_HOST_NAME),
+                values.get(KEY_APP_UUID), values.get(KEY_APP_NAME), id));
     }
 
     private static void appendLine(StringBuilder sb, String key, String value) {

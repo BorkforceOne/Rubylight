@@ -8,6 +8,7 @@ import android.net.Uri;
 import android.provider.DocumentsContract;
 
 import com.limelight.AppView;
+import com.limelight.nativeapi.ConsoleRepository;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
 
@@ -42,11 +43,12 @@ public class FrontendSyncTest {
     private Uri romsTree;
     private Uri esdeTree;
     private FrontendExportStore store;
+    private FrontendExporterTest.TestDocuments provider;
 
     @Before
     public void setup() throws Exception {
         context = RuntimeEnvironment.getApplication();
-        FrontendExporterTest.TestDocuments provider = new FrontendExporterTest.TestDocuments();
+        provider = new FrontendExporterTest.TestDocuments();
         provider.root = temporary.getRoot();
         ProviderInfo info = new ProviderInfo();
         info.authority = AUTHORITY;
@@ -114,9 +116,9 @@ public class FrontendSyncTest {
     /** The export by hand that turns syncing on. */
     private void exported() throws Exception {
         FrontendExporter exporter = new FrontendExporter(context, computer);
-        java.util.List<NvApp> apps = exporter.loadApps();
+        java.util.List<NvApp> apps = exporter.selection().apps;
         java.util.Map<String, String> covers = store.covers(esdeTree);
-        exporter.export(apps, romsTree, esdeTree, covers);
+        exporter.export(apps, romsTree, esdeTree, covers, store);
         store.save(romsTree, esdeTree, FrontendSync.fingerprint(computer.name, apps, exporter::artKey), covers);
     }
 
@@ -124,6 +126,99 @@ public class FrontendSyncTest {
         String[] names = file("roms/butterpollo").list();
         Arrays.sort(names);
         return names;
+    }
+
+    @Test
+    public void aFailedEntryReadStopsCleanupUntilAnExportOfTheSameSelectionSucceeds() throws Exception {
+        hostGames("Game", "Racing", "Chess");
+        exported();
+        String previous = store.fingerprint();
+        File edited = file("roms/butterpollo/Racing.art");
+        String mine = Files.readString(edited.toPath()).replace("[app_name] Racing", "[app_name] Mine");
+        Files.writeString(edited.toPath(), mine);
+        Files.writeString(file("roms/butterpollo/Custom.art").toPath(), "my shortcut");
+        try {
+            assertEquals(Boolean.TRUE, ConsoleRepository.prepareFavouritesExport(context, true));
+            FrontendExportStore.setOnlyFavourites(context, computer.uuid, true);
+            provider.failReadOnce = "Game.art";
+            assertEquals(Collections.singletonList(FrontendLauncher.ES_DE), sync());
+            assertTrue(store.failed());
+            assertEquals(previous, store.fingerprint());
+            assertArrayEquals(new String[] {"Chess.art", "Custom.art", "Game.art", "Racing.art"}, entries());
+
+            exported();
+            assertFalse(store.failed());
+            assertNotEquals(previous, store.fingerprint());
+            assertArrayEquals(new String[] {"Custom.art", "Racing.art"}, entries());
+            assertEquals(mine, Files.readString(edited.toPath()));
+        } finally {
+            ConsoleRepository.closeForTests(context.getFilesDir());
+        }
+    }
+
+    /** The on-disk files and per-destination app fingerprint from 8.1.6. */
+    private void legacyExport() throws Exception {
+        FrontendExporter exporter = new FrontendExporter(context, computer);
+        java.util.List<NvApp> apps = exporter.loadApps();
+        for (NvApp app : apps) {
+            String text = FrontendEntry.serialize(computer.uuid, computer.name, app.getAppUuid(),
+                    app.getAppName(), app.getAppId()) + "[nightjar_export] 1\n";
+            Files.writeString(file("roms/butterpollo/" + app.getAppName() + ".art").toPath(), text);
+        }
+        context.getSharedPreferences(FrontendExportStore.PREFERENCES, Context.MODE_PRIVATE).edit()
+                .putString("host:ES_DE:roms", romsTree.toString())
+                .putString("host:ES_DE:esde", esdeTree.toString())
+                .putString("host:ES_DE:apps", FrontendSync.fingerprint(computer.name, apps, exporter::artKey))
+                .apply();
+    }
+
+    @Test
+    public void anUpgradeChecksEachPlainMarkerAgainstTheLastCatalogueBeforeFiltering() throws Exception {
+        hostGames("Game", "Racing", "Chess");
+        legacyExport();
+        File game = file("roms/butterpollo/Game.art");
+        File racing = file("roms/butterpollo/Racing.art");
+        String mine = Files.readString(game.toPath()).replace("[app_name] Game", "[app_name] Mine");
+        Files.writeString(game.toPath(), mine);
+        String original = Files.readString(racing.toPath());
+        assertTrue(sync().isEmpty());
+        assertEquals("unchanged sync does not migrate files", original, Files.readString(racing.toPath()));
+
+        ConsoleRepository stars = new ConsoleRepository(context.getFilesDir(), null, null, null,
+                System::currentTimeMillis, null);
+        try {
+            stars.setFavourite(computer.uuid, "PC", "", 2, "Racing", true);
+            FrontendExportStore.setOnlyFavourites(context, computer.uuid, true);
+            assertTrue(sync().isEmpty());
+            assertArrayEquals(new String[] {"Game.art", "Racing.art"}, entries());
+            assertEquals(mine, Files.readString(game.toPath()));
+            assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Racing", 2),
+                    Files.readString(racing.toPath()));
+
+            stars.setFavourite(computer.uuid, "PC", "", 2, "Racing", false);
+            assertTrue(sync().isEmpty());
+            assertTrue(sync().isEmpty());
+            assertArrayEquals(new String[] {"Game.art"}, entries());
+            assertEquals(mine, Files.readString(game.toPath()));
+        } finally {
+            ConsoleRepository.closeForTests(context.getFilesDir());
+        }
+    }
+
+    @Test
+    public void manualUpdatesNeverAdoptAnEditedLegacyEntryEvenIfThePcLaterMatchesIt() throws Exception {
+        hostGames("Game", "Racing");
+        legacyExport();
+        File game = file("roms/butterpollo/Game.art");
+        String mine = Files.readString(game.toPath()).replace("[app_name] Game", "[app_name] Mine");
+        Files.writeString(game.toPath(), mine);
+        exported();
+        assertEquals(mine, Files.readString(game.toPath()));
+        hostGames("Mine", "Racing");
+        exported();
+        exported();
+        assertArrayEquals(new String[] {"Game.art", "Racing.art"}, entries());
+        assertEquals(mine, Files.readString(game.toPath()));
     }
 
     @Test

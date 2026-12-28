@@ -99,7 +99,7 @@ public class FrontendExporterTest {
     @Test
     public void renamedAppUpdatesItsExistingEntryWithoutCreatingADuplicate() throws Exception {
         File existing = file("roms/butterpollo/Old name.ART");
-        Files.writeString(existing.toPath(), entry("host", "Old name", 42));
+        Files.writeString(existing.toPath(), exported("host", "Old name", 42));
         cacheCover();
 
         assertEquals(1, exporter.export(Collections.singletonList(app), romsTree, esdeTree));
@@ -115,7 +115,7 @@ public class FrontendExporterTest {
     @Test
     public void stableUuidMatchesEvenWhenNameAndNumericIdChange() throws Exception {
         File existing = file("roms/butterpollo/Original.art");
-        Files.writeString(existing.toPath(), FrontendEntry.serialize("HOST", "PC", "APP-UUID", "Original", 7));
+        Files.writeString(existing.toPath(), FrontendEntry.serializeExport("HOST", "PC", "APP-UUID", "Original", 7));
         app.setAppUuid("app-uuid");
         exporter.export(Collections.singletonList(app), romsTree, null);
         assertArrayEquals(new String[] {"Original.art"}, existing.getParentFile().list());
@@ -123,9 +123,23 @@ public class FrontendExporterTest {
     }
 
     @Test
+    public void aStableIdMatchesButDoesNotAuthorizeChangingAnUnverifiedFile() throws Exception {
+        File existing = file("roms/butterpollo/Original.art");
+        app.setAppUuid("app-uuid");
+        for (String marker : new String[] {"", "[nightjar_export] 1\n"}) {
+            String mine = FrontendEntry.serialize("host", "PC", "APP-UUID", "Mine", 7) + marker;
+            Files.writeString(existing.toPath(), mine);
+            exporter.export(Collections.singletonList(app), romsTree, null);
+            assertArrayEquals(new String[] {"Original.art"}, existing.getParentFile().list());
+            exporter.export(Collections.emptyList(), romsTree, null);
+            assertEquals(mine, Files.readString(existing.toPath()));
+        }
+    }
+
+    @Test
     public void differentUuidDoesNotOverwriteAnAppThatReusedItsNumericId() throws Exception {
         File existing = file("roms/butterpollo/Game.art");
-        Files.writeString(existing.toPath(), FrontendEntry.serialize("host", "PC", "old-uuid", "Game", 42));
+        Files.writeString(existing.toPath(), FrontendEntry.serializeExport("host", "PC", "old-uuid", "Game", 42));
         NvApp old = new NvApp("Game", 7, false);
         old.setAppUuid("old-uuid");
         app.setAppUuid("new-uuid");
@@ -157,7 +171,7 @@ public class FrontendExporterTest {
     @Test
     public void failedExistingEntryIsNotDeleted() throws Exception {
         File existing = file("roms/butterpollo/Game.art");
-        String original = entry("host", "Old name", 42);
+        String original = exported("host", "Old name", 42);
         Files.writeString(existing.toPath(), original);
         provider.failWriteSuffix = ".art";
 
@@ -208,7 +222,7 @@ public class FrontendExporterTest {
     @Test
     public void pruningRemovesOnlyThisPcsStaleEntriesAndTheCoversItWrote() throws Exception {
         temporary.newFolder("esde", "downloaded_media", "butterpollo", "covers");
-        // Written by the export: with its marker, and exactly as an export before the marker.
+        // The unmarked template alone is not proof of ownership.
         Files.writeString(file("roms/butterpollo/Gone.art").toPath(), exported("host", "Gone", 7));
         Files.writeString(file("roms/butterpollo/Gone too.art").toPath(), entry("host", "Gone too", 8));
         Files.writeString(file("roms/butterpollo/Other PC.art").toPath(), exported("another-host", "Other", 7));
@@ -224,7 +238,7 @@ public class FrontendExporterTest {
 
         String[] left = file("roms/butterpollo").list();
         java.util.Arrays.sort(left);
-        assertArrayEquals(new String[] {"Game.art", "Notes.art", "Other PC.art", "readme.txt"}, left);
+        assertArrayEquals(new String[] {"Game.art", "Gone too.art", "Notes.art", "Other PC.art", "readme.txt"}, left);
         assertFalse(ours.exists());
         assertEquals("user's", Files.readString(file("esde/downloaded_media/butterpollo/covers/Gone too.png").toPath()));
         assertFalse(ownCovers.containsKey("Gone.png"));
@@ -268,7 +282,7 @@ public class FrontendExporterTest {
 
     @Test
     public void aRemovedGamesFileNameGoesToTheNewGame() throws Exception {
-        Files.writeString(file("roms/butterpollo/Game.art").toPath(), FrontendEntry.serialize("host", "PC", "old", "Game", 42));
+        Files.writeString(file("roms/butterpollo/Game.art").toPath(), FrontendEntry.serializeExport("host", "PC", "old", "Game", 42));
         app.setAppUuid("new");
         exporter.export(Collections.singletonList(app), romsTree, null);
         assertArrayEquals(new String[] {"Game.art"}, file("roms/butterpollo").list());
@@ -379,6 +393,7 @@ public class FrontendExporterTest {
     public static class TestDocuments extends DocumentsProvider {
         public File root;
         String failWriteSuffix;
+        String failReadOnce;
         boolean noTimestamp;
 
         @Override public boolean onCreate() { return true; }
@@ -452,6 +467,10 @@ public class FrontendExporterTest {
         @Override
         public ParcelFileDescriptor openDocument(String documentId, String mode, CancellationSignal signal)
                 throws FileNotFoundException {
+            if (failReadOnce != null && mode.equals("r") && documentId.endsWith("/" + failReadOnce)) {
+                failReadOnce = null;
+                throw new FileNotFoundException("Simulated provider read failure");
+            }
             if (mode.contains("w") && failWriteSuffix != null && documentId.endsWith(failWriteSuffix)) {
                 throw new FileNotFoundException("Simulated provider write failure");
             }

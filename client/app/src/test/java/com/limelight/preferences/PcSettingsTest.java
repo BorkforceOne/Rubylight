@@ -23,8 +23,12 @@ import com.limelight.nvstream.http.TestHosts;
 import com.limelight.nvstream.wol.WakeTargets;
 import com.limelight.ui.HubProfileSheetTest;
 import com.limelight.utils.CacheHelper;
-import com.limelight.utils.FrontendLauncher;
+import com.limelight.utils.FrontendEntry;
+import com.limelight.utils.FrontendExporter;
+import com.limelight.utils.FrontendExporterTest.TestDocuments;
 import com.limelight.utils.FrontendExportStore;
+import com.limelight.utils.FrontendLauncher;
+import com.limelight.utils.FrontendSync;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -36,10 +40,15 @@ import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowDialog;
 import org.robolectric.shadows.ShadowToast;
 
+import java.io.File;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
 
@@ -524,9 +533,12 @@ public class PcSettingsTest {
         }
     }
 
-    private Uri registerRomsFolder(java.io.File root) {
-        new java.io.File(root, "roms").mkdirs();
-        com.limelight.utils.FrontendExporterTest.TestDocuments provider = new com.limelight.utils.FrontendExporterTest.TestDocuments();
+    private Uri registerRomsFolder(File root) {
+        return registerRomsFolder(root, new TestDocuments());
+    }
+
+    private Uri registerRomsFolder(File root, TestDocuments provider) {
+        new File(root, "roms").mkdirs();
         provider.root = root;
         android.content.pm.ProviderInfo info = new android.content.pm.ProviderInfo();
         info.authority = "com.limelight.test.grants";
@@ -537,6 +549,135 @@ public class PcSettingsTest {
         provider.attachInfo(app, info);
         org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(info.authority, provider);
         return android.provider.DocumentsContract.buildTreeDocumentUri(info.authority, "roms");
+    }
+
+    private File launcherGames(String host) throws Exception {
+        try (OutputStream out = CacheHelper.openCacheFileForOutput(app.getCacheDir(), "applist", host)) {
+            out.write(("<root status_code=\"200\">"
+                    + "<App><AppTitle>Game</AppTitle><ID>1</ID><UUID>game</UUID></App>"
+                    + "<App><AppTitle>Racing</AppTitle><ID>2</ID><UUID>racing</UUID></App></root>")
+                    .getBytes(StandardCharsets.UTF_8));
+        }
+        File stars = new File(app.getFilesDir(), "console/console_favourites.json");
+        Files.createDirectories(stars.getParentFile().toPath());
+        return stars;
+    }
+
+    private void awaitFilteredExport(HostStreamSettings screen, FrontendExportStore store) throws Exception {
+        FrontendExporter exporter = new FrontendExporter(app, screen.computer);
+        String expected = FrontendSync.fingerprint(screen.computer.name, exporter.selection().apps, exporter::artKey);
+        for (int i = 0; i < 1000 && !store.failed() && !expected.equals(store.fingerprint()); i++) {
+            Thread.sleep(10);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+        }
+        assertFalse(store.failed());
+        assertEquals(expected, store.fingerprint());
+    }
+
+    @Test
+    @Config(sdk = 25)
+    public void enablingAnEmptyFilterChecksThisPcAndWaitsForConsent() throws Exception {
+        String id = "filter-pc";
+        File stars = launcherGames(id);
+        String other = "{\"host\":\"other\",\"install_id\":\"game\",\"app_id\":1,\"title\":\"Game\"}";
+        File root = new File(app.getCacheDir(), "filter");
+        Uri roms = registerRomsFolder(root);
+        app.getContentResolver().takePersistableUriPermission(roms,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        FrontendExportStore store = new FrontendExportStore(app, id, FrontendLauncher.BEACON);
+        ActivityController<HostStreamSettings> controller = open(id, TestHosts.rubylight());
+        try {
+            HostStreamSettings screen = controller.get();
+            FrontendExporter exporter = new FrontendExporter(app, screen.computer);
+            assertEquals(2, exporter.export(exporter.loadApps(), roms, null));
+            store.save(roms, null);
+            File dir = new File(root, "roms/butterpollo");
+            String sibling = FrontendEntry.serializeExport("other", "PC", "game", "Game", 1);
+            Files.writeString(new File(dir, "Other.art").toPath(), sibling);
+            MaterialSwitchPreference toggle = (MaterialSwitchPreference) row(screen, "frontend_favourites");
+            Files.writeString(stars.toPath(), "[" + other + ",{}]");
+            toggle.onClick();
+            assertFalse(toggle.isChecked());
+            assertEquals(app.getString(R.string.frontend_favourites_unreadable), ShadowToast.getTextOfLatestToast());
+
+            for (String snapshot : new String[] {"[" + other + "]", "[]"}) {
+                Files.writeString(stars.toPath(), snapshot);
+                toggle.onClick();
+                AlertDialog prompt = (AlertDialog) ShadowDialog.getLatestDialog();
+                assertEquals(app.getString(R.string.frontend_favourites_first),
+                        ((TextView) prompt.findViewById(android.R.id.message)).getText().toString());
+                prompt.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                assertFalse(toggle.isChecked());
+                assertFalse(FrontendExportStore.onlyFavourites(app, id));
+                assertEquals(snapshot, Files.readString(stars.toPath()));
+                assertTrue(new File(dir, "Game.art").isFile());
+                assertTrue(new File(dir, "Racing.art").isFile());
+            }
+
+            toggle.onClick();
+            ((AlertDialog) ShadowDialog.getLatestDialog()).getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(toggle.isChecked());
+            assertTrue(FrontendExportStore.onlyFavourites(app, id));
+            assertFalse(FrontendExportStore.onlyFavourites(app, "other"));
+            awaitFilteredExport(screen, store);
+            assertArrayEquals(new String[] {"Other.art"}, dir.list());
+            assertEquals(sibling, Files.readString(new File(dir, "Other.art").toPath()));
+        } finally {
+            controller.pause().stop().destroy();
+            com.limelight.nativeapi.ConsoleRepository.closeForTests(app.getFilesDir());
+        }
+    }
+
+    @Test
+    @Config(sdk = 25)
+    public void aFilterChangeDuringTheFirstExportCatchesUpWithoutAnotherPcEvent() throws Exception {
+        String id = "busy-pc";
+        File stars = launcherGames(id);
+        // The starred game has a new numeric ID and title. Another game reused its old ID.
+        Files.writeString(stars.toPath(),
+                "[{\"host\":\"busy-pc\",\"install_id\":\"racing\",\"app_id\":1,\"title\":\"Old name\"}]");
+        CountDownLatch writing = new CountDownLatch(1);
+        CompletableFuture<Void> resume = new CompletableFuture<>();
+        File root = new File(app.getCacheDir(), "slow");
+        Uri roms = registerRomsFolder(root, new TestDocuments() {
+            @Override
+            public android.os.ParcelFileDescriptor openDocument(String document, String mode,
+                    android.os.CancellationSignal signal) throws java.io.FileNotFoundException {
+                if (mode.contains("w") && document.endsWith(".art")) {
+                    writing.countDown();
+                    resume.join();
+                }
+                return super.openDocument(document, mode, signal);
+            }
+        });
+        FrontendExportStore store = new FrontendExportStore(app, id, FrontendLauncher.BEACON);
+        ActivityController<HostStreamSettings> controller = open(id, TestHosts.rubylight());
+        try {
+            HostStreamSettings screen = controller.get();
+            click(row(screen, "frontend_export"));
+            ((AlertDialog) ShadowDialog.getLatestDialog()).getListView()
+                    .performItemClick(null, FrontendLauncher.BEACON.ordinal(), 0);
+            ((AlertDialog) ShadowDialog.getLatestDialog()).getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            Intent picker = Shadows.shadowOf(screen).getNextStartedActivityForResult().intent;
+            Shadows.shadowOf(screen).receiveResult(picker, android.app.Activity.RESULT_OK,
+                    new Intent().setData(roms).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_WRITE_URI_PERMISSION));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertTrue(writing.await(10, TimeUnit.SECONDS));
+            assertNull(store.romsTree());
+            ((MaterialSwitchPreference) row(screen, "frontend_favourites")).onClick();
+            assertTrue(FrontendExportStore.onlyFavourites(app, id));
+            resume.complete(null);
+            awaitFilteredExport(screen, store);
+            assertArrayEquals(new String[] {"Racing.art"}, new File(root, "roms/butterpollo").list());
+        } finally {
+            resume.complete(null);
+            controller.pause().stop().destroy();
+            com.limelight.nativeapi.ConsoleRepository.closeForTests(app.getFilesDir());
+        }
     }
 
     @Test

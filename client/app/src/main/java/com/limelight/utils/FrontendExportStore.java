@@ -38,6 +38,13 @@ public final class FrontendExportStore {
     /** The app set of the last export, so an unchanged list exports nothing. */
     public String fingerprint() { return preferences.getString(key + ":apps", null); }
 
+    /** Only the original destination and its pre-digest catalogue can vouch for a plain marker.
+     * Later syncs may have left unverified entries alone, so their app sets cannot stand in. */
+    String legacyFingerprint(Uri roms, Uri esde) {
+        return !preferences.getBoolean(key + ":digests", false) && sameFolders(roms, esde)
+                ? fingerprint() : null;
+    }
+
     /** Syncing stopped because the folder could not be written; a successful export resumes it. */
     public boolean failed() { return preferences.getBoolean(key + ":failed", false); }
 
@@ -79,6 +86,7 @@ public final class FrontendExportStore {
             preferences.edit().putString(key + ":roms", roms.toString())
                     .putString(key + ":esde", esde == null ? null : esde.toString())
                     .putString(key + ":apps", fingerprint)
+                    .putBoolean(key + ":digests", true)
                     .putString(key + ":covers", coverList.toString())
                     .remove(key + ":failed").apply();
         }
@@ -119,7 +127,7 @@ public final class FrontendExportStore {
         Uri esde = esdeTree();
         synchronized (LOCK) {
             preferences.edit().remove(key + ":roms").remove(key + ":esde").remove(key + ":apps")
-                    .remove(key + ":covers").remove(key + ":failed").apply();
+                    .remove(key + ":digests").remove(key + ":covers").remove(key + ":failed").apply();
         }
         releaseUnused(roms);
         releaseUnused(esde);

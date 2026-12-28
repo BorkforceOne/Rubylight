@@ -109,7 +109,7 @@ public final class FrontendSync {
                         throw new IOException("No lasting access to the folder");
                     }
                     Map<String, String> covers = store.covers(esde);
-                    exporter.export(apps, roms, esde, covers);
+                    exporter.export(apps, roms, esde, covers, store);
                     String recordedFingerprint = esde == null || exporter.hasAllCachedCovers(apps) ? fingerprint : null;
                     store.saveIfUnchanged(roms, esde, recordedFingerprint, covers);
                     LimeLog.info("Frontend sync wrote " + apps.size() + " games for " + launcher.label);

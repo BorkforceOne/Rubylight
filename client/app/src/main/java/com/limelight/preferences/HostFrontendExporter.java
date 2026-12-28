@@ -56,6 +56,10 @@ final class HostFrontendExporter {
     private static final Map<String, WeakReference<HostFrontendExporter>> ACTIVE_BY_HOST = new ConcurrentHashMap<>();
     private static final Set<String> RUNNING_HOSTS = ConcurrentHashMap.newKeySet();
 
+    static boolean hasExport(Context context, String hostUuid) {
+        return RUNNING_HOSTS.contains(hostUuid) || !FrontendExportStore.exported(context, hostUuid).isEmpty();
+    }
+
     private final HostStreamSettings activity;
     private final Runnable refreshActions;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -298,12 +302,15 @@ final class HostFrontendExporter {
                     int count;
                     boolean lasting = FrontendSync.hasAccess(appContext, romsTree) &&
                             (esdeTree == null || FrontendSync.hasAccess(appContext, esdeTree));
+                    boolean first = store.romsTree() == null;
                     synchronized (FrontendSync.EXPORT_LOCK) {
                         Map<String, String> covers = store.covers(esdeTree);
-                        count = exporter.export(apps, romsTree, esdeTree, covers);
+                        count = exporter.export(apps, romsTree, esdeTree, covers, store);
                         store.save(romsTree, esdeTree, FrontendSync.fingerprint(target.name, apps, exporter::artKey), covers);
                         if (!lasting) store.markFailed(romsTree, esdeTree);
                     }
+                    // Changes during a first export had no saved destination to notify.
+                    if (first && lasting) FrontendSync.appListChanged(appContext, target);
                     succeeded = true;
                     message = appContext.getResources().getQuantityString(R.plurals.frontend_export_done, count, count) +
                             "\n" + appContext.getString(lasting ? R.string.frontend_sync_note : R.string.frontend_sync_unavailable,
