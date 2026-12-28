@@ -10,7 +10,9 @@ use axum::{
     response::IntoResponse,
 };
 use butterpollo_session::{
+    invites::invited_guest,
     native::{self, LAUNCH, LIST, VIEW},
+    remote,
     state::{App, Client},
 };
 use butterpollo_stream::{
@@ -59,10 +61,19 @@ fn library_of(h: &Shared, client: &Client) -> native_api::library::Library {
         library::tell_collections_cut(&apps, scan);
     }
     let visible = invites::visible_apps(h, client);
+    let join_only = invited_guest(client).is_some();
     let device = butterpollo_stream::stream::device_config(h, client).ok();
     let mut keep =
         butterpollo_stream::nvhttp::game_list_filter(current, device.as_ref().unwrap_or(&config));
-    apps.retain(|app| visible(app.id()) && keep(app));
+    // Apply the Moonlight title policy and omit controls that library_with_artwork
+    // would skip before charging a visible game to the device's limits.
+    apps.retain(|app| {
+        let id = app.id();
+        visible(id)
+            && (join_only || !remote::reserved_title(&app.name))
+            && remote::identify(id, &native::install_id(app)).is_none()
+            && keep(app)
+    });
     // The same directory `/appasset` serves covers and hero art from.
     let assets = h.assets.parent().unwrap_or(&h.assets);
     let mut library = native::library_with_artwork(
@@ -412,6 +423,50 @@ mod library_tests {
         assert_eq!(titles(&playing), ["First", "Second", "Third", "Manual"]);
         assert!(playing.games[1].running);
         assert_eq!(f.host.apps.read().unwrap().len(), 5);
+    }
+
+    #[test]
+    fn reserved_titles_and_control_ids_do_not_consume_the_library_limit() {
+        use butterpollo_session::invites::{InvitedGuest, MARKER, Permission};
+        let f = Fixture::new();
+        library::seed(&f.host, native::Scan::default());
+        let mut client = f.client(u32::MAX);
+        let apps: Vec<App> = serde_json::from_value(serde_json::json!([
+            {"name":" TeRMiNaTE ","synced-by":"steam"},
+            {"name":"Old control","uuid":"9a1c5a25-58fe-40e0-b9aa-7d3f00000005","synced-by":"steam"},
+            {"name":"Old resume","id":remote::tiles()[0].0,"synced-by":"steam"},
+            {"name":"Second","synced-by":"steam"},
+            {"name":"Third","synced-by":"steam"}
+        ]))
+        .unwrap();
+        let running = RunningApp::with_environment(&apps[0], Default::default()).unwrap();
+        let reserved = apps[0].name.clone();
+        *f.host.apps.write().unwrap() = apps;
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("library_limit_total".into(), "1".into());
+        let list = library_of(&f.host, &client);
+        assert_eq!(list.games.len(), 1);
+        assert_eq!(list.games[0].title, "Second");
+
+        // An invited device only gets the actual running game, under its usual name.
+        client.extra.insert(
+            MARKER.into(),
+            InvitedGuest {
+                until: u64::MAX,
+                permission: Permission::View,
+            }
+            .marker(),
+        );
+        assert!(library_of(&f.host, &client).games.is_empty());
+        *f.host.current_app.lock().unwrap() = Some(running);
+        let list = library_of(&f.host, &client);
+        assert_eq!(list.games.len(), 1);
+        assert_eq!(list.games[0].title, reserved);
+        assert!(list.games[0].running);
     }
 
     #[test]

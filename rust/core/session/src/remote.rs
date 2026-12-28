@@ -105,6 +105,20 @@ fn synthetic(control: Control, secondary: bool) -> Entry {
         ..Default::default()
     }
 }
+
+/// Ordinary app lists reserve these names. An invited guest joins the running game by its own name.
+pub fn reserved_title(title: &str) -> bool {
+    let title = title.trim();
+    [
+        "Remote Input",
+        "Remote Monitor",
+        "Virtual Display",
+        "Terminate",
+    ]
+    .iter()
+    .any(|name| title.eq_ignore_ascii_case(name))
+}
+
 pub fn project(
     client: &str,
     owner: Owner,
@@ -118,14 +132,7 @@ pub fn project(
             !matches!(
                 identify(entry.id, &entry.uuid),
                 Some(Control::Monitor | Control::Input)
-            ) && ![
-                "Remote Input",
-                "Remote Monitor",
-                "Virtual Display",
-                "Terminate",
-            ]
-            .iter()
-            .any(|name| entry.title.trim().eq_ignore_ascii_case(name))
+            ) && !reserved_title(&entry.title)
         })
         .collect::<Vec<_>>();
     if owner == Owner::Monitor {
