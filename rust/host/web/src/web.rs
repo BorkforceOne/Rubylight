@@ -196,6 +196,17 @@ async fn guard(State(h): State<Shared>, request: Request, next: Next) -> Respons
     let api_token = token_authenticated(&h, request.headers(), path, method.as_str());
     // Work grants are private console state. Automation scopes must never
     // confer workstation administration, even through a future wildcard.
+    if path == "/api/private-networks"
+        && (api_token
+            || !request.extensions().get::<Connection>().is_some_and(|c| {
+                butterpollo_stream::network::browser_on_this_pc(c.peer, c.local, request.headers())
+            }))
+    {
+        return error(
+            StatusCode::FORBIDDEN,
+            "Manage networks in the console on this PC",
+        );
+    }
     if api_token && path.starts_with(workstations::PATH) {
         return error(
             StatusCode::FORBIDDEN,
@@ -611,6 +622,12 @@ pub(crate) async fn api(
             | ("GET", "/api/clients/display-layout")
             | ("PUT", "/api/clients/display-layout") => {
                 displays::handle(&h, method.as_str(), &uri, &data)?
+            }
+            ("GET" | "POST", "/api/private-networks") => {
+                butterpollo_stream::internet_play::networks(
+                    &h,
+                    (method == Method::POST).then_some(&data),
+                )?
             }
             ("GET", "/api/internet-play") => butterpollo_stream::internet_play::console_status(&h)?,
             ("GET", "/api/wake-relay")

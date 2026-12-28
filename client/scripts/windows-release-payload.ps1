@@ -3,6 +3,7 @@
 function Get-ReleaseBinaries([ValidateSet('x86_64', 'arm64')][string]$Arch) {
     'nightjar.exe', 'SDL3.dll', 'avcodec-63.dll', 'avutil-61.dll', 'libdav1d-7.dll',
     'libiconv-2.dll', 'libopus-0.dll', 'libpyrowave-shared-1.dll'
+    if ($env:RUBYLIGHT_NETWORK_SDKS -eq '1') { 'rltsnet.dll', 'libzt-shared.dll' }
     if ($Arch -eq 'arm64') { 'libc++.dll' }
     else { 'libgcc_s_seh-1.dll', 'libstdc++-6.dll', 'libwinpthread-1.dll' }
 }
@@ -10,6 +11,7 @@ function Get-ReleaseBinaries([ValidateSet('x86_64', 'arm64')][string]$Arch) {
 function Get-ReleaseEntries([string]$Arch) {
     @(
         Get-ReleaseBinaries $Arch
+        if ($env:RUBYLIGHT_NETWORK_SDKS -eq '1') { 'rltsnet.dll.notices.txt', 'libzt-shared.dll.notices.txt' }
         'README.md', 'pyrowave-sdk-build-info.txt', 'licenses-dav1d/COPYING',
         'licenses-ffmpeg/0001-dxva-hevc-rext.patch', 'licenses-ffmpeg/COPYING.LGPLv2.1',
         'licenses-ffmpeg/LICENSE.md', 'licenses-ffmpeg/SOURCE.txt',

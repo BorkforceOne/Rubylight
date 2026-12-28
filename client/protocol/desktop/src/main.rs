@@ -967,6 +967,22 @@ fn init_app_inner(
     let nothing_saved = store.is_new();
     let new_install = cfg!(target_os = "ios") && nothing_saved;
     let settings = store.settings();
+    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
+    if !store.is_read_only() {
+        use nightjar_core::internet::networks;
+        if let Err(error) = networks::init(store.dir()) {
+            eprintln!("nightjar: could not open private networks: {error}");
+        } else {
+            let _ = platform_hooks::PRIVATE_NETWORKS.set(platform_hooks::PrivateNetworks {
+                tailscale: networks::available("tailscale"),
+                zerotier: networks::available("zerotier"),
+                configure: networks::configure,
+                remove: networks::remove,
+                status: networks::status,
+                sign_in: sdl::open_url,
+            });
+        }
+    }
     if !settings.stream_tips
         && let Err(error) = store.disable_tips(std::iter::empty())
     {

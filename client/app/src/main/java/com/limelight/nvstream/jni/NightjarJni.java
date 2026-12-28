@@ -974,6 +974,12 @@ public final class NightjarJni {
 
     private static native String nativeInternetPlayCall(String request);
 
+    // Membership edits return an empty string on success or an error to show locally.
+    public static native String privateNetworksInit(String root);
+    public static native String privateNetworksConfigure(String provider, String network, boolean routes);
+    public static native String privateNetworksRemove(String id);
+    public static native String privateNetworksStatus();
+
     private static native String nativeOpenPlayCall(String request);
 
     private static native String nativeGameInfoCall(String request);

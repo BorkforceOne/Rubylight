@@ -1123,6 +1123,7 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
         "checkbox_internet_play",
         &["away from home", "remote access", "vpn", "port forwarding", "outside network"],
     ),
+    ("private_networks", &["tailscale", "zerotier", "vpn", "subnet routes"]),
     (
         "checkbox_wake_on_lan",
         &["wake up pc", "turn on pc", "magic packet", "start computer", "sleeping pc"],

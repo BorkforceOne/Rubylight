@@ -63,7 +63,9 @@ stage=$work/$name
 
 # The libraries the binaries link that the archive does not carry, and the newest glibc symbol.
 binaries=("$stage/nightjar")
-while IFS= read -r -d '' lib; do binaries+=("$lib"); done < <(find "$stage" -name '*.so*' -type f -print0)
+while IFS= read -r -d '' lib; do binaries+=("$lib"); done < <(
+	find "$stage" -name '*.so*' ! -name '*.so.notices.txt' -type f -print0
+)
 needed=$(for file in "${binaries[@]}"; do readelf -d "$file"; done |
 	sed -n 's/.*(NEEDED).*Shared library: \[\(.*\)\].*/\1/p' | sort -u |
 	while read -r lib; do [[ -e $stage/lib/$lib || -e $stage/$lib ]] || echo "$lib"; done)

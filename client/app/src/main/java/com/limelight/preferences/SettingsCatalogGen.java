@@ -460,6 +460,7 @@ public class SettingsCatalogGen {
             {"jumbo_frames", "mtu", "packet size"},
             {"checkbox_wifi_keepawake", "wifi drops", "lag spikes", "power saving"},
             {"checkbox_internet_play", "away from home", "remote access", "vpn", "port forwarding", "outside network"},
+            {"private_networks", "tailscale", "zerotier", "vpn", "subnet routes"},
             {"checkbox_wake_on_lan", "wake up pc", "turn on pc", "magic packet", "start computer", "sleeping pc"},
             {"checkbox_dual_screen", "second monitor", "multi monitor", "two displays", "extended desktop"},
             {"checkbox_enable_pip", "small window", "pip", "multitasking"},

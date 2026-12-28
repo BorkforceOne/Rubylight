@@ -138,7 +138,13 @@ impl Target {
 
     fn known(info: &HostInfo) -> Option<Self> {
         let session = info.session?;
-        let usable = !info.endpoints.is_empty() && info.ports.http != 0 && info.ports.https != 0;
+        let usable = !info
+            .endpoints
+            .iter()
+            .any(|e| crate::overlay::is_virtual(*e))
+            && !info.endpoints.is_empty()
+            && info.ports.http != 0
+            && info.ports.https != 0;
         usable.then(|| Self {
             session,
             endpoints: info.endpoints.clone(),
@@ -237,6 +243,12 @@ impl ClientTunnel {
     /// Register the handle before the worker can bind ports. Stopping it
     /// between registration and launch prevents a cancelled start.
     pub fn prepare() -> (Self, impl FnOnce(ClientConfig)) {
+        Self::prepare_with_networks(Vec::new())
+    }
+
+    pub fn prepare_with_networks(
+        networks: Vec<crate::overlay::Destination>,
+    ) -> (Self, impl FnOnce(ClientConfig)) {
         let shared = Arc::new(Shared {
             status: Mutex::new(Status::LookingUp),
             tunnel: Mutex::new(None),
@@ -245,10 +257,12 @@ impl ClientTunnel {
             stop: AtomicBool::new(false),
         });
         let tunnel = Self { shared };
-        (tunnel.clone(), move |config| tunnel.launch(config))
+        (tunnel.clone(), move |config| {
+            tunnel.launch(config, networks)
+        })
     }
 
-    fn launch(self, config: ClientConfig) {
+    fn launch(self, config: ClientConfig, networks: Vec<crate::overlay::Destination>) {
         if self.stopped() {
             return;
         }
@@ -256,7 +270,7 @@ impl ClientTunnel {
         let spawned = thread::Builder::new()
             .name("internet play connect".into())
             .spawn(move || {
-                let outcome = working.connect(config);
+                let outcome = working.connect(config, &networks);
                 if let Err(reason) = outcome {
                     working.set(Status::Failed(reason));
                 }
@@ -331,7 +345,11 @@ impl ClientTunnel {
         self.shared.stop.load(Ordering::Acquire)
     }
 
-    fn connect(&self, config: ClientConfig) -> Result<(), String> {
+    fn connect(
+        &self,
+        config: ClientConfig,
+        networks: &[crate::overlay::Destination],
+    ) -> Result<(), String> {
         let begins = Instant::now() + config.head_start;
         while Instant::now() < begins {
             if self.stopped() {
@@ -347,7 +365,42 @@ impl ClientTunnel {
         *self.shared.node.lock().unwrap() = Some(node.clone());
         let keys = Keys::new(config.secret);
         let local = tunnel::bindable_loopback(ClientConfig::loopback_for(&config.host_id));
-        let client_session: [u8; 16] = crate::crypto::random();
+        // A live provider reply names the current host session even if the PC restarted.
+        // Use the ordinary directory only if none of the saved memberships replied.
+        if let Some(found) = crate::overlay::probe(&node, &keys, networks) {
+            let path = self.open_path_retrying(
+                &node,
+                &keys,
+                crate::crypto::random(),
+                local,
+                Target::from_record(found),
+            )?;
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline && !self.stopped() {
+                match path.tunnel.state() {
+                    State::Connected(peer) => {
+                        self.set(Status::Connected {
+                            address: local,
+                            peer,
+                            ports: path.target.ports,
+                        });
+                        path.tunnel.wait_closed();
+                        return Ok(());
+                    }
+                    State::Closed(_) => break,
+                    State::Punching => thread::sleep(Duration::from_millis(20)),
+                }
+            }
+            // A provider can pass the small address query but lose the tunnel punches.
+            // Retire that session before retrying the existing native path.
+            path.tunnel.close("private network unavailable");
+            node.clear_handler();
+            self.shared.tunnel.lock().unwrap().take();
+        }
+        if self.stopped() {
+            return Ok(());
+        }
+        let client_session = crate::crypto::random();
         let mut lookup = Some(look_up(&node, &keys));
         // What the LAN told is punched at once, while STUN and the DHT are asked: the punches
         // open this device's NAT towards the PC early. The PC's record, when it names another

@@ -265,6 +265,14 @@ def main():
         shutil.copytree(prefix / "licenses", notices, dirs_exist_ok=True)
         shutil.copy2(DESKTOP_MEDIA / "macos-deps.sh", notices / "media-sources.sh")
         libs = bundle_libraries(binary, frameworks, prefix)
+        if env.get("RUBYLIGHT_NETWORK_SDKS") == "1":
+            sdk = work / "networks"
+            sdk_env = dict(env, GOARCH="amd64" if arch == "x86_64" else "arm64", CC=f"clang -arch {arch}")
+            subprocess.run([sys.executable, WORKSPACE / "traverse/build_networks.py", sdk],
+                           env=sdk_env, check=True)
+            for name in ("librltsnet.dylib", "libzt.dylib"):
+                libs.append(add_library(sdk / name, frameworks))
+                shutil.copy2(sdk / f"{name}.notices.txt", notices)
         # Loaded at run time, not linked: the PyroWave SDK, the Vulkan loader (macOS 13, so an older
         # Mac starts and decodes on the processor) and KosmicKrisp (macOS 26, Metal 4), which is the
         # one library allowed a newer minimum than the app's: only the loader opens it, on a Mac

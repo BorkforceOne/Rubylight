@@ -1,4 +1,4 @@
-//! On-demand, bounded route diagnosis. Never starts or configures a VPN.
+//! On-demand route diagnosis for an embedded transport or the installed Tailscale service.
 use butterpollo_media_policy::network_path::{
     MAX_STATUS_BYTES, NetworkPath, from_tailscale_status,
 };
@@ -31,7 +31,26 @@ pub async fn inspect(remote: IpAddr) -> NetworkPath {
     report
 }
 
+fn embedded_path(kind: &str) -> NetworkPath {
+    let kind = match kind {
+        "derp" => "relay",
+        "peer-relay" => "peer_relay",
+        "direct" => "direct",
+        _ => return NetworkPath::unknown(),
+    };
+    NetworkPath { version: 1, kind }
+}
+
 async fn query(remote: IpAddr) -> Option<NetworkPath> {
+    if let Some(endpoint) = crate::internet_play::peer_outer_endpoint(remote)
+        && rubylight_traverse::overlay::is_virtual(endpoint)
+    {
+        let (_, kind) =
+            tokio::task::spawn_blocking(move || rubylight_traverse::overlay::route(endpoint))
+                .await
+                .ok()??;
+        return Some(embedded_path(kind));
+    }
     // Unit tests exercise routing/authentication without talking to a local VPN.
     // The status parser is separately covered with captured-shape JSON fixtures.
     if cfg!(test) {
@@ -76,4 +95,27 @@ async fn query(remote: IpAddr) -> Option<NetworkPath> {
     .flatten();
     // kill_on_drop handles timeout, oversized output and early read errors.
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_routes_use_the_existing_path_names() {
+        for (input, expected) in [
+            ("derp", "relay"),
+            ("peer-relay", "peer_relay"),
+            ("direct", "direct"),
+            ("unknown", "unknown"),
+        ] {
+            assert_eq!(embedded_path(input).kind, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn ordinary_addresses_keep_the_native_lookup() {
+        let peer = "192.0.2.12".parse().unwrap();
+        assert!(query(peer).await.is_none());
+    }
 }

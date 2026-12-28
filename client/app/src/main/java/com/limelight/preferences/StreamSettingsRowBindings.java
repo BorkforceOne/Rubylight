@@ -26,6 +26,7 @@ import com.limelight.R;
 import com.limelight.binding.input.touch.TouchMode;
 import com.limelight.binding.video.PyroWaveDecoderRenderer;
 import com.limelight.binding.video.VideoRendererChoice;
+import com.limelight.computers.PrivateNetworks;
 import com.limelight.outside.GamesOutside;
 import com.limelight.pin.PinGate;
 import com.limelight.ui.AppTheme;
@@ -632,6 +633,15 @@ final class StreamSettingsRowBindings {
                 fragment.startActivity(new Intent(fragment.getActivity(), ColorLutSettings.class));
                 return true;
             });
+        }
+        Preference networks = fragment.findPreference("private_networks");
+        if (PrivateNetworks.offered()) {
+            networks.setOnPreferenceClickListener(preference -> {
+                PrivateNetworks.show(activity);
+                return true;
+            });
+        } else {
+            ((PreferenceCategory) fragment.findPreference("category_streaming_connection")).removePreference(networks);
         }
         // Set before the search descriptions are read: the tests' names find the row.
         Preference networkTests = fragment.findPreference(StreamSettings.NETWORK_TESTS_KEY);

@@ -83,3 +83,45 @@ WantedBy=default.target
 - The host keys sessions by the device's source address (127.77.x.y). A host that listens on one address (`bind_address`), not every address, connects every tunnel from that address, so it serves one device over the internet at a time: an invited friend and you both away from home need the default, every address.
 - The host polls each device's record every 15 seconds while the option is on (every ten seconds for a device it heard from lately), and not at all for a device whose path is connected and heard from within 15 s: a few small DHT packets per device. The DHT routers' names are resolved once and kept for 30 minutes (again after a lookup that reached no node).
 - Away from home, a PC that is off is tried over the DHT at most once a minute.
+
+## Private networks
+
+On builds with embedded networking, Tailscale and ZeroTier can carry a paired
+Nightjar stream without a system VPN. These memberships belong to the app.
+The provider can relay the stream, increasing delay and data usage. Existing
+LAN, IPv6 and forwarded connections retain their head start.
+
+1. Enable **Play over the internet** in both apps. On the gaming PC open
+   **Settings → Network → Private networks** in the local, signed-in console.
+2. Add Tailscale and follow its sign-in link, or enter a managed ZeroTier
+   network ID and approve the displayed node in your controller. The device
+   needs an assigned IPv4 address. Leave subnet routes off unless needed.
+3. In Nightjar open **Streaming → Private networks**. Join the same network
+   and complete authorization for this second device. Tailscale and ZeroTier
+   can run together. Only one ZeroTier network can be active per app.
+4. Once both show an address, restart Nightjar at home and connect to the PC
+   so the paired client learns its addresses. Pair locally first if needed.
+   Repeat this step if a provider changes the PC's address.
+
+Removing a profile stops its connections and deletes the local identity.
+Revoke the old device in the provider's administration console as well.
+Tailscale uses one identity per coordination server. A private server needs
+the same HTTPS URL on both devices. A missing SDK, approval, or usable route
+leaves ordinary Internet Play available. A sleeping PC still needs a wake relay.
+
+### For maintainers
+
+The local console's session-only `/api/private-networks` endpoint starts enrollment
+and reports its progress. Never share sign-in URLs, provider identity directories
+or private state in diagnostics. Internet Play v1 carries only the host's available
+network selectors and addresses over paired HTTPS. Invited devices cannot use
+these listeners. The provider UDP port is 47998 inside the membership only.
+A live authenticated reply refreshes the PC's session after a restart. Native
+Internet Play follows if provider negotiation fails. The public directory has no
+provider addresses. ZeroTier's SDK does not identify a peer reliably from its
+assigned IP, so its path indication remains unknown.
+
+Build instructions and dependency records are in [libzt](../client/protocol/traverse/libzt/README.md)
+and [tsnet](../client/protocol/traverse/tsnet/README.md). Desktop packaging
+requires `RUBYLIGHT_NETWORK_SDKS=1`. Android takes the explicit `overlaySdk`
+staging directory. Keep both out of default artifacts pending release review.
