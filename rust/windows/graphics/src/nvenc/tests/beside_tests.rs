@@ -116,7 +116,7 @@ fn picture(gpu: &Device, shade: usize) -> Result<GpuImage> {
             width: 64,
             height: 64,
             stride: 64 * 4,
-            bytes: vec![40 * shade as u8; 64 * 64 * 4],
+            bytes: vec![40u8.wrapping_mul(shade as u8); 64 * 64 * 4],
             captured: Instant::now(),
             pixel: Pixel::Bgra8,
         },
@@ -468,6 +468,38 @@ fn memory_that_nvenc_still_reads_is_not_written() -> Result<()> {
 }
 
 #[test]
+fn async_burst_drains_oldest_before_exhausting_target_pool() -> Result<()> {
+    let _com = ComGuard::new()?;
+    let gpu = Device::warp_for_test()?;
+    let (mut encoder, warnings, counts) = with_stand_in(&gpu, None)?;
+    // Force `nvEncLockBitstream` to report busy on non-blocking collects so pending frames
+    // accumulate until `try_beside`'s bounded overlap drain waits for the oldest frame.
+    let limit = encoder.tuning.d3d12_max_in_flight();
+    let mut encoded = 0;
+    for at in 0..12 {
+        state(|d| d.lock_busy = 2);
+        encoded += encoder
+            .encode_gpu(&picture(&gpu, at)?, at == 0, 20_000)?
+            .len();
+        assert!(
+            encoder.session.pending.len() <= limit,
+            "frame {at}: pending {} exceeded overlap limit {limit}",
+            encoder.session.pending.len()
+        );
+    }
+    state(|d| d.lock_busy = 0);
+    encoder.session.drain_within(COMPLETION_TIMEOUT)?;
+    encoded += encoder.poll()?.len();
+    assert_eq!(encoded, 12);
+    assert_eq!(counts.converted.load(Ordering::SeqCst), 12);
+    assert!(encoder.converts_on_compute(), "{:?}", messages(&warnings));
+    assert!(!encoder.compute_fell_back());
+    drop(encoder);
+    assert_gone(0);
+    Ok(())
+}
+
+#[test]
 #[ignore = "NVIDIA only, isolated GPU with CUDA external memory and HEVC 10-bit 4:4:4 NVENC"]
 fn nvidia_only_compute_planes_reach_nvenc_unchanged() -> Result<()> {
     let _com = ComGuard::new()?;
@@ -540,6 +572,10 @@ fn nvidia_only_compute_planes_reach_nvenc_unchanged() -> Result<()> {
         overlay: None,
     })?;
     let imported = importer.input(converted0.shared, 326, 180)?;
+    assert!(
+        imported.uses_semaphore(),
+        "expected CUDA D3D12 fence semaphore import to succeed on NVIDIA L4"
+    );
     let samples0 = external::readback(&imported)?;
     assert_eq!(samples0.len(), expected0.len());
     assert!(
@@ -594,6 +630,10 @@ fn nvidia_only_compute_planes_reach_nvenc_unchanged() -> Result<()> {
         overlay: None,
     })?;
     let hdr_imported = importer.input(hdr_converted.shared, 326, 180)?;
+    assert!(
+        hdr_imported.uses_semaphore(),
+        "expected HDR CUDA D3D12 fence semaphore import to succeed on NVIDIA L4"
+    );
     let hdr_samples = external::readback(&hdr_imported)?;
     assert_eq!(hdr_samples.len(), hdr_expected.len());
     assert!(

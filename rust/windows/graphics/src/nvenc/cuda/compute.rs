@@ -123,6 +123,12 @@ pub(super) struct Imported {
 }
 
 impl Imported {
+    /// Whether GPU D3D12 external fence semaphore synchronization is active for this mapping.
+    #[cfg(test)]
+    pub(super) fn uses_semaphore(&self) -> bool {
+        self.semaphore.is_some()
+    }
+
     fn wait_last_fence(&self) -> bool {
         let Some((fence, value)) = self.last_fence.borrow().clone() else {
             return true;
@@ -327,7 +333,10 @@ impl Importer {
         let Some(imported) = input.imported.as_ref() else {
             return Ok(());
         };
-        let _guard = self.context.enter()?;
+        if !imported.copied.get() {
+            return Ok(());
+        }
+        let _guard = self.context.enter().context(StillRunning)?;
         imported.finish_copy(self.context.io_stream())
     }
 

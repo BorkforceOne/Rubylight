@@ -497,13 +497,23 @@ impl Input {
             result.and(unmapped)
         }
     }
+    /// Whether this imported input uses a GPU D3D12 external fence semaphore.
+    #[cfg(test)]
+    pub(in crate::nvenc) fn uses_semaphore(&self) -> bool {
+        self.imported
+            .as_ref()
+            .is_some_and(compute::Imported::uses_semaphore)
+    }
 }
 impl Drop for Input {
     fn drop(&mut self) {
         let Ok(_guard) = self.context.enter() else {
             // Without the context current we cannot sync or destroy imported CUDA objects safely;
-            // retain them rather than freeing behind unknown GPU state.
-            std::mem::forget(self.imported.take());
+            // retain them and the context rather than freeing behind unknown GPU state.
+            if self.imported.is_some() {
+                std::mem::forget(self.imported.take());
+                std::mem::forget(self.context.clone());
+            }
             return;
         };
         let stream = self.context.io_stream();
@@ -517,6 +527,7 @@ impl Drop for Input {
                 still_running = compute::still_running(&error);
                 if still_running {
                     std::mem::forget(imported);
+                    std::mem::forget(self.context.clone());
                 }
                 tracing::error!(%error, "CUDA kept an imported 4:4:4 picture");
             }

@@ -345,6 +345,41 @@ impl Session {
         Ok(())
     }
 
+    /// Drain the oldest pending frame(s) until `self.pending.len() < limit`,
+    /// reusing the same non-blocking `collect()` fast path and `wait_oldest()`
+    /// loop as [`Self::ensure_d3d12_overlap_within`]. Keeps async CUDA
+    /// submissions (`nvenc::beside`) within `Planes`' bounded target pool.
+    pub(super) fn ensure_pending_below(&mut self, limit: usize, budget: Duration) -> Result<()> {
+        let limit = limit.max(1);
+        if self.pending.len() < limit {
+            return Ok(());
+        }
+        self.collect()?;
+        if self.pending.len() < limit {
+            return Ok(());
+        }
+        let started = Instant::now();
+        let mut ready_left = None;
+        while self.pending.len() >= limit {
+            let left = self.pending.len();
+            if ready_left == Some(left) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let elapsed = started.elapsed();
+            if elapsed >= budget {
+                bail!("NVENC 4:4:4 compute overlap drain timed out");
+            }
+            ready_left = None;
+            match self.wait_oldest(budget - elapsed)? {
+                drain::DrainWait::Waited => {}
+                drain::DrainWait::Ready => ready_left = Some(left),
+                drain::DrainWait::Unavailable => std::thread::sleep(Duration::from_millis(1)),
+            }
+            self.collect()?;
+        }
+        Ok(())
+    }
+
     /// Finish the frames in flight before the conversion takes pictures of
     /// another size or pixel format. A drain that times out recreates the
     /// encoder, and moves a D3D12 session to the D3D11 graphics queue, so this

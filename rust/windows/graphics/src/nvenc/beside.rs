@@ -199,6 +199,12 @@ impl Encoder {
             crate::compute::shareable(&image.texture),
             nvenc_444::NOT_SHARED
         );
+        // Keep pending async CUDA frames below `d3d12_max_in_flight()` before
+        // acquiring a new `Planes` target so bursts never exhaust `Converter`'s
+        // bounded target pool (`d3d12_max_in_flight() + 2`, leaving room for
+        // `last_converted` and the next target).
+        self.session
+            .ensure_pending_below(self.tuning.d3d12_max_in_flight(), COMPLETION_TIMEOUT)?;
         let config = self.session.conversion_config(&self.config).clone();
         let picture = Picture {
             image,
