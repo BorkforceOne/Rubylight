@@ -73,6 +73,34 @@ impl Drop for SettingsCommit<'_> {
         }
     }
 }
+
+/// A failed acquisition also publishes its settings and drops a lease. Fill
+/// in everything still owed before that drop can clear the journal. Do this
+/// after planning the new mode and HDR so inherited values don't block a
+/// change or overwrite a partial write's readback.
+fn take_over(
+    settings: &mut super::Settings,
+    chosen: &Monitor,
+    left: &Pending,
+    acquire: impl FnOnce(&mut super::Settings) -> Result<bool>,
+) -> Result<bool> {
+    let result = acquire(settings);
+    if settings.mode.is_none() && left.mode.is_some() {
+        settings.mode = left.mode;
+        settings.mode_requested = left.mode_requested;
+        settings.mode_from = left.mode_from;
+        settings.mode_rotation = settings.mode_rotation.or(left.mode_rotation);
+    }
+    settings.rotation = settings.rotation.or(left.rotation);
+    settings.scale = settings.scale.or(left.scale);
+    if settings.color.is_none() {
+        settings.color = left
+            .hdr
+            .map(|(previous, applied)| (chosen.clone(), previous, applied));
+    }
+    result
+}
+
 impl Guard {
     #[allow(clippy::too_many_arguments)] // Native display lease parameters.
     pub fn new(
@@ -180,39 +208,38 @@ impl Guard {
             identity: &guard.identity,
             local,
         };
-        let result = (|| -> Result<bool> {
-            let settings = &mut commit.local;
-            let current_mode = || -> Result<_> {
-                let now = mode(&guard.output)?;
-                let rate = Topology::query()?.refresh(&guard.identity)?;
-                Ok((now.dmPelsWidth, now.dmPelsHeight, rate.0))
-            };
-            // The first user takes over what an earlier stream left pending
-            // on this display, so that its original values come back.
-            let found = if settings.users == 1 {
-                crate::display_recovery::pending(&guard.identity)
-            } else {
-                Default::default()
-            };
-            let found = if guard.virtual_display.is_some() {
-                // Its mode and scale entries are this stream's own by now.
-                Pending {
-                    hdr: found.hdr,
-                    ..Default::default()
-                }
-            } else {
-                Pending {
-                    profile: None,
-                    ..found
-                }
-            };
-            let left = still_left(
-                &found,
-                hdr_switch(&chosen),
-                current_mode,
-                || rotation(&guard.identity),
-                || dpi_scale(&chosen),
-            );
+        let current_mode = || -> Result<_> {
+            let now = mode(&guard.output)?;
+            let rate = Topology::query()?.refresh(&guard.identity)?;
+            Ok((now.dmPelsWidth, now.dmPelsHeight, rate.0))
+        };
+        // The first user takes over what an earlier stream left pending
+        // on this display, so that its original values come back.
+        let found = if commit.local.users == 1 {
+            crate::display_recovery::pending(&guard.identity)
+        } else {
+            Default::default()
+        };
+        let found = if guard.virtual_display.is_some() {
+            // Its mode and scale entries are this stream's own by now.
+            Pending {
+                hdr: found.hdr,
+                ..Default::default()
+            }
+        } else {
+            Pending {
+                profile: None,
+                ..found
+            }
+        };
+        let left = still_left(
+            &found,
+            hdr_switch(&chosen),
+            current_mode,
+            || rotation(&guard.identity),
+            || dpi_scale(&chosen),
+        );
+        let result = take_over(&mut commit.local, &chosen, &left, |settings| {
             if found != Pending::default() {
                 crate::display_recovery::adopt(&guard.identity, &guard.output, &found, &left)?;
             }
@@ -326,18 +353,7 @@ impl Guard {
                     }
                 }
             }
-            // A stream that leaves the mode as it is, or requests none, takes
-            // the earlier stream's change over: its end restores the original
-            // if the display still has that change, as recovery would.
-            if settings.mode.is_none() && left.mode.is_some() {
-                settings.mode = left.mode;
-                settings.mode_requested = left.mode_requested;
-                settings.mode_from = left.mode_from;
-                settings.mode_rotation = settings.mode_rotation.or(left.mode_rotation);
-            }
-            settings.rotation = settings.rotation.or(left.rotation);
-            settings.scale = settings.scale.or(left.scale);
-            let hdr_taken = lease_hdr(
+            lease_hdr(
                 settings,
                 &chosen,
                 effective_hdr,
@@ -350,9 +366,8 @@ impl Guard {
                     Ok(())
                 },
                 |m, enabled| change_hdr(guard.virtual_display.as_ref(), m, enabled),
-            )?;
-            Ok(hdr_taken)
-        })();
+            )
+        });
         drop(commit);
         drop(_display_lock);
         let hdr_taken = result?;
@@ -1102,6 +1117,118 @@ impl Drop for Guard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_rotation_query_keeps_pending_scale_and_hdr() -> Result<()> {
+        failed_takeover(
+            || anyhow::bail!("rotation unavailable"),
+            "rotation unavailable",
+        )
+    }
+
+    #[test]
+    fn rejected_mode_keeps_pending_scale_and_hdr_and_the_partial_readback() -> Result<()> {
+        failed_takeover(|| Ok(1), "mode rejected")
+    }
+
+    fn failed_takeover(rotation: impl FnOnce() -> Result<u32>, expected: &str) -> Result<()> {
+        use super::super::{Settings, finish_journal};
+        use crate::display_recovery::{pending_in, release_in};
+
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("display-recovery.json");
+        let tv = monitor("tv", 1, true);
+        let id = tv.device_id.as_str();
+        let desktop = (1920, 1080, 60000);
+        let current = (2560, 1440, 60000);
+        let requested = (3840, 2160, 120000);
+        let partial = (3840, 2160, 60000);
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "pid": 0, "started": 0,
+                "entries": {"tv": {"output": tv.display_name, "hdr": [false, true],
+                    "scale": [100, 150], "mode_rate": [desktop, current]}},
+            }))?,
+        )?;
+        let found = pending_in(&path, id)?;
+        let left = still_left(
+            &found,
+            hdr_switch(&tv),
+            || Ok(current),
+            || unreachable!(),
+            || Ok(150),
+        );
+        let mut local = Settings {
+            users: 1,
+            ..Default::default()
+        };
+        let mut observed = current;
+        let result = take_over(&mut local, &tv, &left, |settings| {
+            let turn = rotation()?;
+            settings.mode_rotation = Some(turn);
+            settings.held = Some(requested);
+            let (_, applied) = apply_physical_mode(
+                settings,
+                desktop,
+                requested,
+                Some((turn, turn)),
+                |_, _, _| Ok(()),
+                || anyhow::bail!("mode rejected"),
+                || {
+                    observed = partial;
+                    Ok(partial)
+                },
+            )?;
+            applied?;
+            unreachable!()
+        });
+        assert_eq!(result.unwrap_err().to_string(), expected);
+
+        // The mode rolls back, but Windows still refuses both other restores.
+        let map = std::sync::Mutex::new(std::collections::BTreeMap::from([(id.to_owned(), local)]));
+        let mut hdr = None;
+        let mut scale = None;
+        let mut mode = None;
+        drop_guard_with(
+            &map,
+            id,
+            |settings| {
+                let restored = restore_settings(
+                    settings,
+                    id,
+                    &tv.display_name,
+                    false,
+                    Some(std::slice::from_ref(&tv)),
+                    |_, previous| {
+                        hdr = Some(previous);
+                        anyhow::bail!("HDR busy")
+                    },
+                    |before, applied| {
+                        mode = Some((before, applied));
+                        Ok(())
+                    },
+                    |_, _| unreachable!(),
+                    |before, applied| {
+                        scale = Some((before, applied));
+                        anyhow::bail!("scale busy")
+                    },
+                );
+                finish_journal(settings, restored, || release_in(&path, id), |_, _| Ok(()))
+                    .unwrap();
+                None
+            },
+            |_| unreachable!(),
+        );
+        // pending_in opens the file afresh, as a restarted host would.
+        let reopened = pending_in(&path, id)?;
+        assert_eq!(reopened.scale, Some((100, 150)));
+        assert_eq!(reopened.hdr, Some((false, true)));
+        assert_eq!(scale, reopened.scale);
+        assert_eq!(hdr, Some(false));
+        assert_eq!(mode, Some((desktop, observed)));
+        Ok(())
+    }
 
     #[test]
     fn guard_scale_records_the_landed_dpi_scale_and_falls_back_to_requested() {
