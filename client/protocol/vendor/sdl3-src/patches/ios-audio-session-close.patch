@@ -68,7 +68,7 @@ Adapted for SDL 3.4.20 (https://github.com/libsdl-org/SDL, zlib license).
              if (![session setActive:YES error:&err]) {
                  if ([err code] == AVAudioSessionErrorCodeResourceNotAvailable &&
                      category == AVAudioSessionCategoryPlayAndRecord) {
-@@ -497,9 +505,11 @@ static bool UpdateAudioSession(SDL_AudioDevice *device, bool open, bool allow_pl
+@@ -497,10 +505,12 @@ static bool UpdateAudioSession(SDL_AudioDevice *device, bool open, bool allow_pl
              }
              session_active = true;
              ResumeAudioDevices();
@@ -82,3 +82,4 @@ Adapted for SDL 3.4.20 (https://github.com/libsdl-org/SDL, zlib license).
              session_active = false;
          }
  
+         if (open) {
