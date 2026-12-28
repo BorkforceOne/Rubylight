@@ -1,7 +1,8 @@
-//! Regression tests for non-blocking background controller acquisition (`STR-02`) and for what
-//! emulators get from the motion server.
+//! Background controller acquisition (`STR-02`), guest replay and emulator input.
 
 use super::*;
+use butterpollo_session::multiclient::Permission;
+use rubylight_wire::input::magic;
 use std::net::UdpSocket;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
@@ -126,6 +127,171 @@ fn dropping_pads_wait_while_acquire_in_flight_skips_spurious_wake() {
     );
 }
 
+fn packet(magic: u32, len: u32) -> Vec<u8> {
+    let mut packet = [&(len - 4).to_be_bytes()[..], &magic.to_le_bytes()].concat();
+    packet.resize(len as usize, 0);
+    packet
+}
+
+/// The device's first controller, with a button held.
+fn held_button() -> Vec<u8> {
+    let mut state = packet(magic::MULTI_CONTROLLER, 34);
+    (state[12], state[16]) = (1, 1);
+    state
+}
+
+fn peer_for(host: &Shared, session: &Arc<Session>) -> ControlPeer {
+    ControlPeer::new(
+        host,
+        &session.launch,
+        PeerID(0),
+        Some(session.clone()),
+        &ControlSeqMemory::default(),
+    )
+}
+
+/// Pass the packets through the same admission and queue as ENet and direct UDP.
+fn queued(host: &Shared, peer: &mut ControlPeer, packets: &[&[u8]]) -> Vec<input::Input> {
+    let session = peer.session.clone().unwrap();
+    for packet in packets {
+        handle_input_packet(host, 0x30, peer, &session, packet, true, &mut Vec::new());
+    }
+    std::mem::take(&mut peer.inputs)
+}
+
+#[test]
+fn continue_here_gives_the_former_owner_a_new_guest_peer() {
+    use crate::multiclient::{Gate, Join};
+    use butterpollo_session::multiclient::{JOIN_SETTING, LAUNCH_OPTION, PERMISSION_SETTING};
+
+    let f = crate::state::test_support::Fixture::new();
+    let mut config = f.host.config.write().unwrap();
+    config.values.insert(JOIN_SETTING.into(), "allow".into());
+    config
+        .values
+        .insert(PERMISSION_SETTING.into(), "view".into());
+    config.values.insert("controller".into(), "false".into()); // No emulator output.
+    drop(config);
+    let owner = f.client(u32::MAX);
+    let mut phone = owner.clone();
+    phone.uuid = "phone".into();
+    let app = f.host.apps.read().unwrap()[0].clone();
+    let mut running =
+        crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+    running.owner = owner.uuid.clone();
+    *f.host.current_app.lock().unwrap() = Some(running);
+
+    let guests = &f.host.device_guests;
+    let connect = |client| {
+        let mut launch = f.launch(client, Role::Stream);
+        let join = Join {
+            client: &launch.client,
+            joins_game: true,
+            plain: true,
+        };
+        if let Gate::Guest { id, .. } = guests.gate(&f.host, &join).unwrap() {
+            launch.options.insert(LAUNCH_OPTION.into(), id.to_string());
+            assert!(guests.joined(id, &launch));
+        }
+        let s = Session::new(launch, Default::default());
+        f.host
+            .sessions
+            .lock()
+            .unwrap()
+            .active
+            .insert(s.launch.id.clone(), s.clone());
+        peer_for(&f.host, &s)
+    };
+    let [mut first, mut watching] = [owner.clone(), phone.clone()].map(connect);
+    let arrival = packet(magic::CONTROLLER_ARRIVAL, 16);
+    let state = held_button();
+    let packets: [&[u8]; 2] = [&arrival, &state];
+    let expected = packets.map(|packet| input::decode(packet).unwrap());
+    assert!(first.announcements.is_none());
+    assert!(watching.announcements.is_some());
+    assert_eq!(queued(&f.host, &mut first, &packets), expected);
+    assert!(queued(&f.host, &mut watching, &packets).is_empty());
+
+    f.host.continue_here(&phone).unwrap();
+    assert!(first.session.as_ref().unwrap().stopping());
+    assert!(watching.session.as_ref().unwrap().stopping());
+    let [mut promoted, mut returning] = [phone, owner].map(connect);
+    assert!(promoted.announcements.is_none());
+    assert!(returning.announcements.is_some());
+    let id = returning.session.as_ref().unwrap().launch.guest().unwrap();
+    let next = |peer: &mut ControlPeer| queued(&f.host, peer, &[&state]);
+    assert_eq!(next(&mut promoted), expected[1..]);
+    // The former owner replays only the new guest's battery, never its old arrival.
+    let battery = packet(magic::CONTROLLER_BATTERY, 12);
+    assert!(queued(&f.host, &mut returning, &[&battery]).is_empty());
+    guests
+        .set_permission(&f.host, id, Permission::Controller)
+        .unwrap();
+    assert_eq!(
+        next(&mut returning),
+        [input::decode(&battery).unwrap(), expected[1].clone()]
+    );
+}
+
+#[test]
+fn guest_replays_setup_in_order_after_denial_and_each_silent_unplug() {
+    use butterpollo_input_policy::input_policy::CTYPE_STEAM;
+    use butterpollo_input_policy::steam_pad::{LI_CCAP_STEAM_ATTRIBUTES, SteamAttributes};
+    use rubylight_protocol::controller_identity::{
+        ControllerIdentity, STEAM_CONTROLLER_2026_PUCK, VALVE,
+    };
+
+    let f = crate::state::test_support::Fixture::new();
+    let host = &f.host;
+    let mut config = host.config.write().unwrap();
+    config.values.insert("controller".into(), "false".into()); // No emulator output.
+    drop(config);
+    let (id, session) = crate::multiclient::tests::guest_session(&f, "phone", Permission::View);
+    let mut peer = peer_for(host, &session);
+    let guests = &host.device_guests;
+    let permission = |value| guests.set_permission(host, id, value).unwrap();
+    let identity = ControllerIdentity {
+        controller: 0,
+        vendor: VALVE,
+        product: STEAM_CONTROLLER_2026_PUCK,
+    }
+    .encode();
+    let mut arrival = packet(magic::CONTROLLER_ARRIVAL, 16);
+    arrival[9] = CTYPE_STEAM;
+    arrival[10..12].copy_from_slice(&LI_CCAP_STEAM_ATTRIBUTES.to_le_bytes());
+    let attributes = SteamAttributes {
+        valid_mask: 1,
+        firmware_build_time: 123,
+        ..Default::default()
+    }
+    .encode();
+    let mut battery = packet(magic::CONTROLLER_BATTERY, 12);
+    (battery[9], battery[10]) = (2, 80);
+    let state = held_button();
+    let packets: [&[u8]; 5] = [&identity, &arrival, &attributes, &battery, &state];
+    let expected = packets.map(|packet| input::decode(packet).unwrap());
+    let pointer = rubylight_protocol::input_repeat::relative_move(4, -2);
+    let mut send = |packets: &[&[u8]]| queued(host, &mut peer, packets);
+    assert!(send(&packets[..4]).is_empty());
+    for epoch in 0..=2 {
+        if epoch > 0 {
+            // An idle, parked session makes unplug advance the epoch without opening a driver.
+            let pool = &host.controller_sessions;
+            drop(
+                pool.acquire(&session.launch, &Default::default(), false)
+                    .unwrap(),
+            );
+            permission(Permission::View);
+        }
+        assert_eq!(guests.controller_epoch(&session.launch), epoch);
+        permission(Permission::ControllerKeyboardMouse);
+        guests.give_keyboard_mouse(Some(id)).unwrap();
+        assert_eq!(send(&[&pointer]), [input::decode(&pointer).unwrap()]);
+        assert_eq!(send(&[&state]), expected);
+        assert_eq!(send(&[&state]), expected[4..]);
+    }
+}
+
 /// **Controller input** holds for emulators as for games: with it off they lose the controller,
 /// a button held at that moment included. A device's own choice counts before the PC's.
 #[test]
@@ -136,19 +302,10 @@ fn emulators_get_a_controller_only_with_controller_input_on() {
         let mut client = f.client(u32::MAX);
         client.extra.insert("config_overrides".into(), own);
         let session = Session::new(f.launch(client, Role::Stream), Default::default());
-        let peer = ControlPeer::new(
-            &f.host,
-            &session.launch,
-            PeerID(0),
-            Some(session.clone()),
-            &ControlSeqMemory::default(),
-        );
+        let peer = peer_for(&f.host, &session);
         (session, peer)
     };
-    // The device's first controller, with a button held.
-    let mut held = [0; 34];
-    held[..5].copy_from_slice(&[0, 0, 0, 30, 12]);
-    (held[12], held[16]) = (1, 1);
+    let held = held_button();
     let found = |(session, peer): &mut (Arc<Session>, ControlPeer), pc: bool| {
         let mut config = f.host.config.write().unwrap();
         config.values.insert("controller".into(), pc.to_string());
@@ -176,8 +333,7 @@ fn emulators_get_a_controller_only_with_controller_input_on() {
 
 /// A mouse button or a key as a client sends it.
 fn press(magic: u32, code: u8, len: u32) -> Vec<u8> {
-    let mut packet = [&(len - 4).to_be_bytes()[..], &magic.to_le_bytes()].concat();
-    packet.resize(len as usize, 0);
+    let mut packet = packet(magic, len);
     // A key's code follows its flags.
     packet[if len == 9 { 8 } else { 9 }] = code;
     packet
@@ -188,7 +344,6 @@ fn press(magic: u32, code: u8, len: u32) -> Vec<u8> {
 #[test]
 fn a_former_mouse_holders_waiting_input_goes_with_the_handoff() {
     use crate::{multiclient::tests::guest_session, stream::reconnect_harness::Fixture as Seen};
-    use butterpollo_session::multiclient::Permission;
     use input::Input::{Keyboard, MouseButton};
 
     let f = crate::state::test_support::Fixture::new();
@@ -286,13 +441,7 @@ fn steam_stick_touch_follows_saves_on_the_active_worker() {
     use butterpollo_session::session::Role;
     let f = crate::state::test_support::Fixture::new();
     let session = f.session(f.client(u32::MAX), Role::Stream);
-    let mut peer = ControlPeer::new(
-        &f.host,
-        &session.launch,
-        PeerID(0),
-        Some(session.clone()),
-        &ControlSeqMemory::default(),
-    );
+    let mut peer = peer_for(&f.host, &session);
     let _pads = acquire_for(&f.host, &session.launch, &Default::default()).unwrap();
     let threshold = || {
         f.host

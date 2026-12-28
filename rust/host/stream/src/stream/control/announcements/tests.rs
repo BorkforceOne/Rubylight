@@ -152,14 +152,18 @@ fn an_identity_before_its_arrival_survives_an_empty_active_mask() {
 
 #[test]
 fn an_unplug_without_dropped_input_replays_on_the_first_state() {
-    let mut announcements = Announcements::default();
+    let mut announcements = Announcements::new(4);
     let setup = steam_controller(0);
     for event in &setup {
         announcements.observe(event);
     }
     announcements.observe(&state(1));
-    announcements.require_replay(); // Pool::unplug took the pads away while no packet came
+    announcements.observe_epoch(4);
+    assert!(announcements.take_replay(1).is_empty());
+    announcements.observe_epoch(5); // Pool::unplug took the pads away while no packet came
     assert_eq!(announcements.take_replay(1), setup);
+    announcements.observe_epoch(5);
+    assert!(announcements.take_replay(1).is_empty());
 }
 
 #[test]

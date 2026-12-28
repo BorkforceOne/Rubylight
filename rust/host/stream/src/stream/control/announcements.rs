@@ -1,4 +1,4 @@
-//! Controller announcements remembered for one control peer across a view-only gap.
+//! Controller announcements remembered for one guest control peer across a view-only gap.
 //!
 //! A guest sends its controller setup once; while it is view-only the host drops the
 //! packets and unplugs the pads, so these are replayed before its next controller state.
@@ -19,10 +19,26 @@ struct Slot {
 #[derive(Default)]
 pub(super) struct Announcements {
     slots: [Slot; 16],
+    epoch: u64,
     replay: bool,
 }
 
 impl Announcements {
+    pub(super) fn new(epoch: u64) -> Self {
+        Self {
+            epoch,
+            ..Self::default()
+        }
+    }
+
+    /// The pads may have been unplugged and allowed again between states.
+    pub(super) fn observe_epoch(&mut self, epoch: u64) {
+        if self.epoch != epoch {
+            self.epoch = epoch;
+            self.require_replay();
+        }
+    }
+
     /// Notes one decoded controller event, admitted or not.
     pub(super) fn observe(&mut self, event: &Input) {
         match event {

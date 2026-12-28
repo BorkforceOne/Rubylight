@@ -101,12 +101,18 @@ pub(super) fn handle_input_packet(
     match event {
         Ok(event) => {
             let permission = required_permission(&event);
-            // Remember controller setup even while the guest may not send it.
-            p.announcements.observe(&event);
-            let epoch = h.device_guests.controller_epoch(&s.launch);
-            if epoch != p.controller_epoch {
-                p.controller_epoch = epoch;
-                p.announcements.require_replay();
+            // Remember setup even when denied. Read the unplug generation before
+            // admission so a later permission change is still seen on the next state.
+            let mut announcements = p
+                .announcements
+                .as_deref_mut()
+                .filter(|_| permission == input::CONTROLLER_PERMISSION);
+            if let Some(cache) = &mut announcements {
+                cache.observe(&event);
+                if matches!(event, input::Input::Controller { .. }) {
+                    let epoch = h.device_guests.controller_epoch(&s.launch);
+                    cache.observe_epoch(epoch);
+                }
             }
             // Say once per kind that the device may not
             // send it: dropped silently, a phone's
@@ -122,13 +128,15 @@ pub(super) fn handle_input_packet(
             // A guest's input needs its guest permission, and keys and
             // the mouse go only to their one holder (`multiclient`).
             if !h.device_guests.admits(s, permission) {
-                if permission == butterpollo_input_policy::input::CONTROLLER_PERMISSION {
-                    p.announcements.require_replay();
+                if let Some(cache) = announcements {
+                    cache.require_replay();
                 }
                 return None;
             }
-            if let input::Input::Controller { active, .. } = &event {
-                for mut remembered in p.announcements.take_replay(*active) {
+            if let Some(cache) = announcements
+                && let input::Input::Controller { active, .. } = &event
+            {
+                for mut remembered in cache.take_replay(*active) {
                     super::ps_speaker::input(p, &mut remembered, speaker);
                     p.audio_haptics.input(
                         &mut remembered,

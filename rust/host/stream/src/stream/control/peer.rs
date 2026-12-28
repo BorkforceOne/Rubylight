@@ -37,10 +37,9 @@ pub(in crate::stream) struct ControlPeer {
     pub(super) input_released: bool,
     pub(super) session: Option<Arc<Session>>,
     pub(super) inputs: Vec<input::Input>,
-    /// Controller announcements remembered across a guest's view-only gap.
-    pub(super) announcements: Announcements,
-    /// The guest's controller-unplug generation already seen.
-    pub(super) controller_epoch: u64,
+    /// Only guests can lose their pads to a change of permission. Continue Here
+    /// stops the old streams and gives each returning device a new launch.
+    pub(super) announcements: Option<Box<Announcements>>,
     /// How evenly its pointer moves arrive, for the log.
     pub(super) pointer_gaps: butterpollo_media_policy::arrival_gaps::ArrivalGaps,
     /// The longest injection pass since the last "pointer arrivals" line.
@@ -140,8 +139,9 @@ impl ControlPeer {
             input_released: false,
             session,
             inputs: vec![],
-            announcements: Default::default(),
-            controller_epoch: h.device_guests.controller_epoch(launch),
+            announcements: launch
+                .guest()
+                .map(|_| Box::new(Announcements::new(h.device_guests.controller_epoch(launch)))),
             pointer_gaps: Default::default(),
             inject_max: Duration::ZERO,
             denied: 0,
