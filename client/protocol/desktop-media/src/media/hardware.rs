@@ -327,47 +327,91 @@ fn vaapi_device_with(
     log: bool,
 ) -> Result<crate::linux_video::VaapiIdentity, String> {
     use std::collections::BTreeMap;
-    use std::sync::{Arc, Mutex, OnceLock, mpsc};
+    use std::sync::{Arc, Mutex};
 
     // FFmpeg asks the same question after a native timeout. Never hold the cache
     // lock across a driver call, or let fallback wait indefinitely for that call.
-    type Probe = Arc<OnceLock<Result<crate::linux_video::VaapiIdentity, String>>>;
+    type Probe = Arc<IdentityProbe>;
     static KNOWN: Mutex<BTreeMap<Option<u32>, Probe>> = Mutex::new(BTreeMap::new());
-    let probe = KNOWN
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .entry(node)
-        .or_default()
-        .clone();
-    probe
-        .get_or_init(|| {
-            let (send, receive) = mpsc::channel();
-            std::thread::Builder::new()
-                .name("vaapi-identity".into())
-                .spawn(move || {
-                    let _ = send.send(crate::linux_video::vaapi_identity(node));
-                })
-                .map_err(|error| error.to_string())?;
-            let identity = receive
-                .recv_timeout(std::time::Duration::from_secs(2))
-                .map_err(|error| format!("VA-API identity unavailable: {error}"))?;
-            if log {
-                match &identity {
-                    Ok(identity) => crate::linux_video::note(&identity.line()),
-                    Err(error) => {
-                        let node = node.map_or_else(
-                            || "the default device".to_owned(),
-                            |minor| format!("renderD{minor}"),
-                        );
-                        crate::linux_video::note(&format!(
-                            "vaapi: does not open on {node} ({error})"
-                        ));
-                    }
+    let probe = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).entry(node).or_default().clone();
+    probe.get(std::time::Duration::from_secs(2), move || {
+        let identity = crate::linux_video::vaapi_identity(node);
+        if log {
+            match &identity {
+                Ok(identity) => crate::linux_video::note(&identity.line()),
+                Err(error) => {
+                    let node = node.map_or_else(
+                        || "the default device".to_owned(),
+                        |minor| format!("renderD{minor}"),
+                    );
+                    crate::linux_video::note(&format!("vaapi: does not open on {node} ({error})"));
                 }
             }
-            identity
-        })
-        .clone()
+        }
+        identity
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct IdentityProbe {
+    start: std::sync::OnceLock<()>,
+    answer: std::sync::Arc<std::sync::OnceLock<Result<crate::linux_video::VaapiIdentity, String>>>,
+}
+
+#[cfg(target_os = "linux")]
+impl IdentityProbe {
+    fn get(
+        &self,
+        timeout: std::time::Duration,
+        query: impl FnOnce() -> Result<crate::linux_video::VaapiIdentity, String> + Send + 'static,
+    ) -> Result<crate::linux_video::VaapiIdentity, String> {
+        // Only the first lookup waits. A slow driver can still publish its answer
+        // for later streams without blocking FFmpeg or spawning another worker.
+        self.start.get_or_init(|| {
+            let answer = self.answer.clone();
+            let (send, receive) = std::sync::mpsc::channel();
+            if let Err(error) =
+                std::thread::Builder::new().name("vaapi-identity".into()).spawn(move || {
+                    let _ = answer.set(query());
+                    let _ = send.send(());
+                })
+            {
+                let _ = self.answer.set(Err(error.to_string()));
+            } else {
+                let _ = receive.recv_timeout(timeout);
+            }
+        });
+        self.answer
+            .get()
+            .cloned()
+            .unwrap_or_else(|| Err("VA-API identity unavailable: probe timed out".into()))
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn late_vaapi_identity_is_available_after_timeout() {
+    use std::time::Duration;
+    let probe = IdentityProbe::default();
+    let (release, blocked) = std::sync::mpsc::channel();
+    assert!(
+        probe
+            .get(Duration::ZERO, move || {
+                blocked.recv().unwrap();
+                Ok(crate::linux_video::VaapiIdentity {
+                    node: Some(128),
+                    vendor: "slow".into(),
+                    profiles: vec![],
+                })
+            })
+            .is_err()
+    );
+    assert!(probe.get(Duration::ZERO, || panic!("duplicate probe")).is_err());
+    release.send(()).unwrap();
+    let _ = probe.answer.wait();
+    let identity = probe.get(Duration::ZERO, || panic!("duplicate probe")).unwrap();
+    assert_eq!(identity.vendor, "slow");
 }
 
 /// Opens the first backend of `order` that opens; `failed` hears about each one that did not, and
