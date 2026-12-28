@@ -750,7 +750,8 @@ test('approving phase watches both approvalExpiresAtMs and expiresAtMs and trans
   const workSvelteSource = readFileSync(join(workDir, 'Work.svelte'), 'utf8');
   assert.match(workSvelteSource, /checkWorkGrantExpiry\(phase,\s*grant,\s*currentTime\)/);
   assert.match(workSvelteSource, /onApproved:/);
-  assert.match(workSvelteSource, /async function handleFileSelected/);
+  assert.match(workSvelteSource, /onuploadfiles=.*handleUploadFiles\(files, shareId, path\)/);
+  assert.doesNotMatch(workSvelteSource, /type="file"/, 'only the destination-aware Files panel owns a file picker');
   assert.match(workSvelteSource, /activeStream\.sendFile\(/);
 });
 
@@ -1361,6 +1362,7 @@ test('WorkToolbar, WorkClipboardPanel and WorkFilesPanel render complete granted
 
   const filesHtml = render(WorkFilesPanel, {
     props: {
+      sharesReady: true,
       capabilities: fullCaps,
       sharedFolders: [
         { id: 1, name: 'Projects', readOnly: false },
@@ -1747,6 +1749,7 @@ test('Wave 19B-Fix H1, H2, H3, H4, H5, H9, M4, M5, M6 protocol contracts', async
   // M4: Write-only share renders upload-only panel without directory browse controls and rejects browseSharedFolder.
   const writeOnlyHtml = render(WorkFilesPanel, {
     props: {
+      sharesReady: true,
       capabilities: {
         control: true,
         clipboardRead: false,
@@ -2481,6 +2484,7 @@ test('WorkFilesPanel and WorkStream.sendFile enforce destination-specific upload
   assert.equal(readOnlyShare.code, 'share-read-only');
 
   const baseFilesProps = {
+    sharesReady: true,
     onselectshare: () => {},
     onbrowse: () => {},
     onrefresh: () => {},

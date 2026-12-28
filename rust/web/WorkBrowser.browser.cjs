@@ -147,7 +147,7 @@ async function setupWorkMock(page, options = {}) {
           if (parsed.type === 'clipboard_write' || parsed.type === 'clipboard_write_image') {
             setTimeout(() => this.deliver({ type: 'clipboard_written' }), 5);
           } else if (parsed.type === 'clipboard_read') {
-            if (window.__workMock.breakRead) throw new DOMException('Queue full', 'OperationError');
+            if (window.__workMock.breakRead !== undefined) throw new DOMException(window.__workMock.breakRead, 'OperationError');
             if (window.__workMock.holdRead) return;
             if (window.__workMock.refuseNextRead) {
               window.__workMock.refuseNextRead = false;
@@ -169,9 +169,9 @@ async function setupWorkMock(page, options = {}) {
               () =>
                 this.deliver({
                   type: 'files-shares',
-                  policy_revision: 1,
+                  policy_revision: window.__workMock.newRoot ? 2 : 1,
                   shared_folders: [
-                    { id: 1, name: 'Projects', read_only: false },
+                    { id: 1, name: window.__workMock.newRoot ? 'Archive' : 'Projects', read_only: false },
                     { id: 2, name: 'Reports', read_only: true },
                   ],
                 }),
@@ -279,6 +279,11 @@ async function setupWorkMock(page, options = {}) {
             this.uploadBuffers.set(parsed.transfer_id, { size: parsed.size });
           } else if (parsed.type === 'file_transfer_end') {
             const finish = () => {
+              if (window.__workMock.refuseNextUpload || window.__workMock.refuseUploads) {
+                window.__workMock.refuseNextUpload = false;
+                this.deliver({ type: 'work_error', transfer_id: parsed.transfer_id, message: 'Folder full' });
+                return;
+              }
               this.deliver({
                 type: 'file_transfer_complete',
                 transfer_id: parsed.transfer_id,
@@ -1400,19 +1405,215 @@ test('a clipboard refusal after reopening the panel reports once and preserves t
 test('a failed control send offers no clipboard retry on the lost channel', async (t) => {
   const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
   await toolbar.getByRole('button', { name: /Clipboard/ }).click();
-  await page.evaluate(() => { window.__workMock.breakRead = true; });
   const clip = page.getByRole('complementary', { name: 'Clipboard' });
+  await clip.getByRole('button', { name: 'Get text' }).click();
+  await clip.getByText('Workstation copied text').waitFor();
+  await page.evaluate(() => { window.__workMock.breakRead = 'Queue full'; });
   await clip.getByRole('button', { name: 'Get text' }).click();
   const alert = clip.getByRole('alert');
   await alert.getByText('Reconnect to Work to use the clipboard again.').waitFor();
   assert.equal(await alert.getByRole('button').count(), 1);
   await alert.locator('summary').click();
   await alert.getByText('Queue full').waitFor();
+  await clip.getByRole('button', { name: 'Copy text' }).click();
+  assert.deepEqual(await page.evaluate(() => window.__workMock.clipboardWrites), ['Workstation copied text']);
   await alert.getByRole('button', { name: 'Close clipboard' }).click();
   await clip.waitFor({ state: 'detached' });
+  await page.locator('.video-surface').click();
+  assert.equal(await toolbar.getByText('Keyboard on the PC').count(), 0);
+  assert.equal(await page.getByText(/Leave and enter a new code/).isVisible(), true);
+  await toolbar.getByRole('button', { name: /Clipboard/ }).click();
+  await alert.getByText('Reconnect to Work to use the clipboard again.').waitFor();
+  assert.equal(await clip.getByRole('button', { name: /^(Get|Send|Choose)/, disabled: false }).count(), 0);
+  assert.equal(await page.evaluate(() => window.__workMock.clipboardReads), 0);
+  await page.evaluate(() => { delete window.__workMock.breakRead; });
+  await toolbar.getByRole('button', { name: 'Leave' }).click();
+  await page.getByRole('button', { name: 'Enter a code' }).click();
+  await page.getByLabel('Code', { exact: true }).fill(VALID_AUTH_CODE);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await toolbar.getByText('Keyboard on the PC').waitFor();
+  await toolbar.getByRole('button', { name: /Clipboard/ }).click();
+  assert.equal(await clip.getByRole('button', { name: 'Get text' }).isEnabled(), true);
 });
 
-test('opening Files replaces the timeout notice with a single recovery action', async (t) => {
+test('a control failure without detail preserves the local draft and picture but releases input', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
+  await toolbar.getByRole('button', { name: /Clipboard/ }).click();
+  const clip = page.getByRole('complementary', { name: 'Clipboard' });
+  const draft = clip.getByLabel('Text to send');
+  await draft.fill('Still local');
+  await clip.getByRole('button', { name: 'Get picture' }).click();
+  await clip.getByRole('button', { name: 'Save' }).waitFor();
+  await page.evaluate(() => { window.__workMock.breakRead = ''; });
+  await clip.getByRole('button', { name: 'Get text' }).click();
+  const alert = clip.getByRole('alert');
+  await alert.getByText('Reconnect to Work to use the clipboard again.').waitFor();
+  assert.equal(await alert.locator('summary').count(), 0);
+  assert.equal(await draft.inputValue(), 'Still local');
+  assert.equal(await draft.isEditable(), false);
+  assert.equal(await clip.getByRole('button', { name: /^(Get|Send|Choose)/, disabled: false }).count(), 0);
+  const download = page.waitForEvent('download');
+  await clip.getByRole('button', { name: 'Save' }).click();
+  assert.equal((await download).suggestedFilename(), 'work-clipboard.png');
+  await clip.getByText('Saved as work-clipboard.png.').waitFor();
+  await alert.getByRole('button', { name: 'Close clipboard' }).click();
+  const surface = page.getByRole('application', { name: 'Work, view only' });
+  const sent = await page.evaluate(() => window.__workMock.inputSent.length);
+  await surface.click();
+  await surface.press('a');
+  assert.equal(await page.evaluate(() => window.__workMock.inputSent.length), sent);
+  await toolbar.getByRole('button', { name: /Files/ }).click();
+  await page.getByRole('alert').getByText('Reconnect to Work to use files again.').waitFor();
+  assert.equal(await page.locator('.live-notice').count(), 0);
+  assert.equal(await page.evaluate(() => window.__workMock.clipboardReads), 0);
+});
+
+test('changing a share during refresh stops the batch until the destination is known again', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
+  await toolbar.getByRole('button', { name: /Files/ }).click();
+  const files = page.getByRole('complementary', { name: 'Files' });
+  await files.getByText('readme.txt').waitFor();
+  await page.evaluate(() => { window.__workMock.deferUploadComplete = window.__workMock.holdShares = true; });
+  const picker = files.locator('input[type="file"]');
+  await picker.setInputFiles(['first.txt', 'second.txt'].map(name => ({ name, mimeType: 'text/plain', buffer: Buffer.from('abc') })));
+  await page.waitForFunction(() => window.__workMock.pendingUploads.length === 1);
+  await files.getByRole('button', { name: 'Look again' }).click();
+  await page.waitForFunction(() => window.__workMock.controlSent.filter(m => m.type === 'files_list_shares').length === 2);
+  await page.evaluate(() => {
+    window.__workMock.deliverControl({ type: 'work-error', message: 'Shared folders changed. Refresh files and restart affected transfers.' });
+  });
+  const retry = files.getByRole('alert').getByRole('button', { name: 'Look again' });
+  await retry.waitFor();
+  assert.equal(await picker.count(), 0);
+  assert.equal(await files.getByText(/Projects|put them on the private desktop/).count(), 0);
+  assert.equal(await page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'files_list_shares').length), 2);
+  await page.evaluate(() => {
+    window.__workMock.newRoot = true;
+    window.__workMock.deferUploadComplete = window.__workMock.holdShares = false;
+  });
+  await retry.click();
+  await files.getByText('Drop files here to put them in Archive.').waitFor();
+  await picker.setInputFiles({ name: 'selected-again.txt', mimeType: 'text/plain', buffer: Buffer.from('abc') });
+  await files.getByText(/^Saved on the private desktop/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.__workMock.controlSent
+    .filter(m => m.type === 'file_transfer_start').map(m => [m.name, m.share_id])), [['first.txt', 1], ['selected-again.txt', 1]]);
+});
+
+test('a policy change retires a drop still being read and never redirects it to the clipboard', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
+  await toolbar.getByRole('button', { name: /Files/ }).click();
+  const files = page.getByRole('complementary', { name: 'Files' });
+  await files.getByText('readme.txt').waitFor();
+  await files.locator('.dropzone').evaluate(zone => {
+    const mock = window.__workMock;
+    mock.holdShares = true;
+    const picker = zone.querySelector('input');
+    const dataTransfer = new DataTransfer();
+    for (const name of ['reading.txt', 'queued.txt']) dataTransfer.items.add(new File(['abc'], name));
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      File.prototype.arrayBuffer = read;
+      return new Promise(resolve => { mock.finishRead = () => resolve(read.call(this)); });
+    };
+    mock.drop = () => zone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+    mock.pick = () => {
+      picker.files = dataTransfer.files;
+      picker.dispatchEvent(new Event('change', { bubbles: true }));
+    };
+    mock.drop();
+  });
+  await page.waitForFunction(() => !!window.__workMock.finishRead);
+  await page.evaluate(() => window.__workMock.deliverControl({
+    type: 'work-error', message: 'Shared folders changed. Refresh files and restart affected transfers.',
+  }));
+  await files.getByText('Checking shared folders…').waitFor();
+  assert.equal(await files.locator('input[type="file"], .dropzone').count(), 0);
+  await page.evaluate(() => {
+    const mock = window.__workMock;
+    mock.drop();
+    mock.pick();
+    mock.deliverControl({ type: 'files-shares', policy_revision: 2, shared_folders: [] });
+  });
+  await files.getByText(/Drop files here to put them on the private desktop/).waitFor();
+  await page.evaluate(() => {
+    window.__workMock.pick();
+    window.__workMock.finishRead();
+  });
+  await files.getByText('Cancelled').waitFor();
+  await files.locator('input[type="file"]').setInputFiles({ name: 'explicit.txt', mimeType: 'text/plain', buffer: Buffer.from('ok') });
+  await files.getByText(/^Saved on the private desktop/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'file_transfer_start')
+    .map(m => [m.name, 'share_id' in m])), [['explicit.txt', false]]);
+});
+
+test('policy notifications reuse the one share refresh queued behind a clipboard request', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
+  await toolbar.getByRole('button', { name: /Clipboard/ }).click();
+  await page.evaluate(() => { window.__workMock.holdRead = true; });
+  await page.getByRole('button', { name: 'Get text' }).click();
+  const open = toolbar.getByRole('button', { name: /Files/ });
+  await open.click();
+  const files = page.getByRole('complementary', { name: 'Files' });
+  await files.getByText('Checking shared folders…').waitFor();
+  await open.click();
+  await open.click();
+  await page.evaluate(() => {
+    const mock = window.__workMock;
+    mock.newRoot = true;
+    mock.deliverControl({ type: 'work-error', message: 'Shared folders changed' });
+    mock.deliverControl({ type: 'work-error', message: 'Shared folders changed' });
+    mock.deliverControl({ type: 'clipboard-text', text: 'Ready' });
+  });
+  await files.getByText('Drop files here to put them in Archive.').waitFor();
+  await files.getByText('readme.txt').waitFor();
+  assert.equal(await page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'files_list_shares').length), 1);
+});
+
+test('a long upload batch keeps undismissed failures in view', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
+  await toolbar.getByRole('button', { name: /Files/ }).click();
+  const files = page.getByRole('complementary', { name: 'Files' });
+  await files.getByText('readme.txt').waitFor();
+  await page.evaluate(() => { window.__workMock.refuseNextUpload = true; });
+  await files.locator('input[type="file"]').setInputFiles(Array.from({ length: 25 }, (_, i) =>
+    ({ name: `file-${i}.txt`, mimeType: 'text/plain', buffer: Buffer.from('abc') })));
+  await files.getByRole('listitem').filter({ hasText: 'file-24.txt' }).getByText(/^Saved on the private desktop/).waitFor();
+  assert.equal(await files.getByText('"file-0.txt" could not be moved.').isVisible(), true);
+  await files.getByRole('button', { name: 'Show all 24' }).click();
+  await page.evaluate(() => { window.__workMock.refuseUploads = true; });
+  await files.locator('input[type="file"]').setInputFiles(Array.from({ length: 25 }, (_, i) =>
+    ({ name: `failed-${i}.txt`, mimeType: 'text/plain', buffer: Buffer.from('abc') })));
+  await files.getByText('"failed-24.txt" could not be moved.').waitFor();
+  const transfers = files.getByRole('region', { name: 'Transfers' });
+  assert.equal(await transfers.getByRole('listitem').count(), 24);
+  await transfers.getByText('Earlier transfers that failed: 2').waitFor();
+  await transfers.getByRole('button', { name: 'Dismiss earlier failures' }).click();
+  assert.equal(await transfers.getByText(/Earlier transfers/).count(), 0);
+  assert.equal(await transfers.getByRole('listitem').count(), 24);
+});
+
+test('a full transfer history keeps all active files cancellable and bounds simultaneous drops', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
+  await toolbar.getByRole('button', { name: /Files/ }).click();
+  const files = page.getByRole('complementary', { name: 'Files' });
+  await files.getByText('readme.txt').waitFor();
+  await files.locator('.dropzone').evaluate(zone => {
+    window.__workMock.deferUploadComplete = true;
+    for (let i = 0; i < 25; ++i) {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(['abc'], `drop-${i}.txt`));
+      zone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+    }
+  });
+  await page.waitForFunction(() => window.__workMock.pendingUploads.length >= 24);
+  assert.equal(await files.getByRole('progressbar').count(), 24);
+  const picker = files.getByRole('button', { name: 'Choose files…' });
+  assert.equal(await picker.isEnabled(), false);
+  await files.getByRole('button', { name: 'Cancel' }).first().click();
+  assert.equal(await picker.isEnabled(), true);
+});
+
+test('a Files timeout keeps reconnect visible over late notices and offers a single recovery action', async (t) => {
   const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 }, { prepare: p => p.clock.install() });
   const open = toolbar.getByRole('button', { name: /Files/ });
   await open.click();
@@ -1422,9 +1623,11 @@ test('opening Files replaces the timeout notice with a single recovery action', 
   await files.getByRole('button', { name: 'Look again' }).click();
   await files.getByRole('button', { name: 'Close files' }).click();
   await page.clock.fastForward(16_000);
-  await page.locator('.live-notice').getByText('Could not load shared folders.').waitFor();
+  const notice = page.locator('.live-notice');
+  await notice.getByText(/Leave and enter a new code/).waitFor();
   await page.evaluate(() => window.__workMock.deliverControl({ type: 'work_error', message: 'Late folder refusal' }));
-  await page.locator('.live-notice').getByText('Could not load shared folders.').waitFor();
+  await notice.getByRole('button', { name: 'Leave' }).waitFor();
+  assert.equal(await notice.getByRole('button').count(), 1);
   await open.click();
   await files.getByRole('alert').getByText('Reconnect to Work to use files again.').waitFor();
   assert.equal(await page.getByRole('alert').count(), 1);

@@ -39,8 +39,12 @@
     loadingMore = false,
     folderError = '',
     reconnect = false,
+    sharesReady = false,
+    earlierFailures = 0,
+    ondismissearlier,
     offers = [],
     transfers = [],
+    transfersFull = false,
     onselectshare,
     onbrowse,
     onloadmore,
@@ -61,8 +65,12 @@
     loadingMore?: boolean;
     folderError?: string;
     reconnect?: boolean;
+    sharesReady?: boolean;
+    earlierFailures?: number;
+    ondismissearlier: () => void;
     offers?: WorkFileOffer[];
     transfers?: WorkTransferRecord[];
+    transfersFull?: boolean;
     onselectshare: (shareId: number) => void;
     onbrowse: (shareId: number, path: string) => void;
     onloadmore?: (shareId: number, path: string, cursor: string) => void;
@@ -105,7 +113,7 @@
       hasWritableShare,
     }),
   );
-  const canUploadHere = $derived(uploadDestination.allowed);
+  const canUploadHere = $derived(sharesReady && !reconnect && !transfersFull && uploadDestination.allowed);
 
   function percentFor(record: WorkTransferRecord): number {
     if (record.state === 'completed') return 100;
@@ -155,7 +163,7 @@
     const input = event.currentTarget;
     const files = input.files ? Array.from(input.files) : [];
     input.value = '';
-    if (!files.length || !uploadDestination.allowed) return;
+    if (input !== fileInput || !files.length || !canUploadHere || !uploadDestination.allowed) return;
     onuploadfiles(files, uploadDestination.shareId, uploadDestination.path);
   }
 
@@ -172,7 +180,7 @@
   function handleDrop(event: DragEvent) {
     event.preventDefault();
     dragActive = false;
-    if (!uploadDestination.allowed) return;
+    if (!canUploadHere || !uploadDestination.allowed) return;
     const files = event.dataTransfer?.files ? Array.from(event.dataTransfer.files) : [];
     if (files.length) {
       onuploadfiles(files, uploadDestination.shareId, uploadDestination.path);
@@ -196,6 +204,7 @@
             <div class="buttons">
               <WorkButton
                 icon="download"
+                disabled={transfersFull}
                 label={`Download ${offer.files.length === 1 && offer.files[0] ? offer.files[0].name : 'them'}`}
                 onclick={() => onacceptoffer(offer)}
               />
@@ -207,9 +216,15 @@
     </section>
   {/if}
 
-  {#if transfers.length > 0}
+  {#if transfers.length > 0 || earlierFailures > 0}
     <section aria-labelledby="{uid}-transfers">
       <h3 id="{uid}-transfers">Transfers</h3>
+      {#if earlierFailures}
+        <div class="notice danger" role="status">
+          <span>Earlier transfers that failed: {earlierFailures}</span>
+          <WorkButton variant="ghost" icon="x" label="Dismiss earlier failures" onclick={ondismissearlier} />
+        </div>
+      {/if}
       <ul class="rows">
         {#each shownTransfers as item (item.transferId)}
           <li>
@@ -249,7 +264,7 @@
   {/if}
 
   <section aria-label="Shared folders">
-    {#if folderError}
+    {#if reconnect || folderError}
       <div class="notice danger" role="alert" {@attach revealFailure}>
         {#if reconnect}
           <FailureText title="Reconnect to Work to use files again." detail={folderError} />
@@ -260,10 +275,12 @@
         {/if}
       </div>
     {/if}
-    {#if sharedFolders.length === 0 && !folderError}
+    {#if !sharesReady && !folderError && !reconnect}
+      <p class="quiet" role="status">Checking shared folders…</p>
+    {:else if sharesReady && sharedFolders.length === 0 && !folderError && !reconnect}
       <p class="quiet">No folder is shared. On the PC, open Rubylight, go to Work and share one.</p>
       <div class="buttons"><WorkButton icon="refresh" onclick={onrefresh}>Look again</WorkButton></div>
-    {:else if sharedFolders.length && !reconnect}
+    {:else if sharesReady && sharedFolders.length && !reconnect}
       <div class="shares">
         <div class="folders" role="group" aria-label="Choose a folder">
           {#each sharedFolders as folder (folder.id)}
@@ -317,6 +334,7 @@
                     <WorkButton
                       variant="ghost"
                       icon="download"
+                      disabled={transfersFull}
                       label="Download {entry.name}"
                       onclick={() => ondownload(activeShare.id, entry)}
                     />
@@ -344,7 +362,7 @@
     {/if}
   </section>
 
-  {#if capabilities.filesWrite && !reconnect}
+  {#if capabilities.filesWrite && sharesReady && !reconnect}
     <section aria-labelledby="{uid}-upload">
       <h3 id="{uid}-upload">Upload</h3>
       {#if !uploadDestination.allowed}
@@ -375,16 +393,19 @@
               ? `Drop files here to put them in ${uploadDestination.shareName}.`
               : 'Drop files here to put them on the private desktop’s clipboard.'}
           </p>
-          <WorkButton icon="upload" onclick={() => fileInput?.click()}>Choose files…</WorkButton>
-          <input
-            bind:this={fileInput}
-            class="visually-hidden"
-            type="file"
-            multiple
-            tabindex="-1"
-            aria-label="Files to upload"
-            onchange={handlePickedFiles}
-          />
+          <WorkButton icon="upload" disabled={transfersFull} onclick={() => fileInput?.click()}>Choose files…</WorkButton>
+          {#key uploadDestination}
+            <input
+              bind:this={fileInput}
+              class="visually-hidden"
+              type="file"
+              disabled={transfersFull}
+              multiple
+              tabindex="-1"
+              aria-label="Files to upload"
+              onchange={handlePickedFiles}
+            />
+          {/key}
         </div>
       {/if}
     </section>

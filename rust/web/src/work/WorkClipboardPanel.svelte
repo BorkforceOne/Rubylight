@@ -8,7 +8,6 @@
   import WorkPanel, { revealFailure } from './WorkPanel.svelte';
   import FailureText from '../components/FailureText.svelte';
   import { errorMessage } from '../lib/errors';
-  import { SignallingError } from '../lib/webrtc/signalling';
   import {
     ALLOWED_CLIPBOARD_IMAGE_MIMES,
     formatTransferBytes,
@@ -26,6 +25,7 @@
     receivedText = '',
     receivedImage = null,
     statusMessage = '',
+    controlFailure = null,
     onsendtext,
     onsendimage,
     onrequesttext,
@@ -40,6 +40,7 @@
     receivedText?: string;
     receivedImage?: WorkClipboardImage | null;
     statusMessage?: string;
+    controlFailure?: string | null;
     onsendtext: (text: string) => Promise<void> | void;
     onsendimage: (mime: string, bytes: Uint8Array) => Promise<void> | void;
     onrequesttext: () => Promise<void> | void;
@@ -52,7 +53,7 @@
 
   let draftText = $state('');
   let localFeedback = $state('');
-  let localError = $state.raw<{ title: string; detail?: string; label: string; recover: () => void } | null>(null);
+  let localError = $state.raw<{ title: string; detail?: string; label: string; localOnly: boolean; recover: () => void } | null>(null);
   let busy = $state(false);
   let imageInput = $state<HTMLInputElement>();
   let textInput = $state<HTMLTextAreaElement>();
@@ -80,17 +81,12 @@
     const token = attachmentToken;
     const signal = attachmentSignal;
     const detail = error === undefined ? undefined : errorMessage(error);
-    if (error instanceof SignallingError && ['control-timeout', 'control-channel-desynced'].includes(error.code)) {
-      title = 'Reconnect to Work to use the clipboard again.';
-      label = 'Close clipboard';
-      action = onclose;
-    }
     if (closed) {
       onlatefailure(title, detail);
       return;
     }
     localError = {
-      title, detail, label,
+      title, detail, label, localOnly: action === selectText || action === handleSaveReceivedImage,
       recover: () => {
         if (!isTokenActive(token, signal)) return;
         localError = null;
@@ -111,7 +107,7 @@
     if (received) window.getSelection()?.selectAllChildren(received);
   }
 
-  const canWrite = $derived(capabilities.clipboardWrite);
+  const canWrite = $derived(capabilities.clipboardWrite && controlFailure === null);
   const canRead = $derived(capabilities.clipboardRead);
   const canImage = $derived(capabilities.clipboardImage === true);
   const receivedImageUrl = $derived(
@@ -160,7 +156,7 @@
         fail('This browser couldn’t read the clipboard.', 'Edit text', editText, error);
         return;
       }
-      if (closed || !isTokenActive(token, signal)) return;
+      if (closed || !isTokenActive(token, signal) || !canWrite) return;
       draftText = text;
       await onsendtext(text);
       if (!isTokenActive(token, signal)) return;
@@ -180,7 +176,7 @@
     busy = true;
     try {
       const { bytes } = await transcodeClipboardImageToPng(blob);
-      if (closed || !isTokenActive(token, signal)) return;
+      if (closed || !isTokenActive(token, signal) || !canWrite) return;
       await onsendimage('image/png', bytes);
       if (!isTokenActive(token, signal)) return;
       localFeedback = `Sent the picture (${formatTransferBytes(bytes.byteLength)}).`;
@@ -205,7 +201,7 @@
     busy = true;
     try {
       const items = await navigator.clipboard.read();
-      if (closed || !isTokenActive(token, signal)) return;
+      if (closed || !isTokenActive(token, signal) || !canWrite) return;
       for (const item of items) {
         const mime = item.types.find((type) => ALLOWED_CLIPBOARD_IMAGE_MIMES.has(type.toLowerCase()));
         if (mime) {
@@ -254,7 +250,7 @@
   async function handleRequestText() {
     localError = null;
     localFeedback = '';
-    if (!canRead) return;
+    if (!canRead || controlFailure !== null) return;
     const token = attachmentToken;
     const signal = attachmentSignal;
     busy = true;
@@ -271,7 +267,7 @@
   async function handleRequestImage() {
     localError = null;
     localFeedback = '';
-    if (!canRead || !canImage) return;
+    if (!canRead || !canImage || controlFailure !== null) return;
     const token = attachmentToken;
     const signal = attachmentSignal;
     busy = true;
@@ -346,16 +342,22 @@
 </script>
 
 <WorkPanel title="Clipboard" closeLabel="Close clipboard" lead="Nothing is read or sent until you press a button." {onclose}>
-  {#if localError}
+  {#if controlFailure !== null}
+    <div class="notice danger" role="alert" {@attach revealFailure}>
+      <FailureText title="Reconnect to Work to use the clipboard again." detail={controlFailure} />
+      <WorkButton onclick={onclose}>Close clipboard</WorkButton>
+    </div>
+  {/if}
+  {#if localError && (controlFailure === null || localError.localOnly)}
     <div class="notice danger" role="alert" {@attach revealFailure}>
       <FailureText title={localError.title} detail={localError.detail} />
       <WorkButton disabled={busy} onclick={localError.recover}>{localError.label}</WorkButton>
     </div>
-  {:else if localFeedback || statusMessage}
+  {:else if localFeedback || (controlFailure === null && statusMessage)}
     <p class="said" role="status">{localFeedback || statusMessage}</p>
   {/if}
 
-  {#if canWrite}
+  {#if canWrite || draftText}
     <section aria-labelledby="{uid}-send">
       <h3 id="{uid}-send">To the private desktop</h3>
       <textarea
@@ -364,23 +366,25 @@
         rows="3"
         aria-label="Text to send"
         bind:value={draftText}
+        readonly={!canWrite}
         onpaste={handleDraftPaste}
         placeholder={canImage ? 'Type, or paste text or a picture' : 'Type, or paste text'}
       ></textarea>
       <div class="buttons">
-        <WorkButton variant="primary" disabled={busy || !draftText} onclick={() => void handleSendDraftText()}>Send text</WorkButton>
+        <WorkButton variant="primary" disabled={busy || !canWrite || !draftText} onclick={() => void handleSendDraftText()}>Send text</WorkButton>
         {#if browserCaps.clipboardRead}
-          <WorkButton disabled={busy} onclick={() => void handlePasteBrowserText()}>Send copied text</WorkButton>
+          <WorkButton disabled={busy || !canWrite} onclick={() => void handlePasteBrowserText()}>Send copied text</WorkButton>
         {/if}
         {#if canImage}
           {#if browserCaps.clipboardImageRead}
-            <WorkButton disabled={busy} onclick={() => void handlePasteBrowserImage()}>Send copied picture</WorkButton>
+            <WorkButton disabled={busy || !canWrite} onclick={() => void handlePasteBrowserImage()}>Send copied picture</WorkButton>
           {/if}
-          <WorkButton disabled={busy} onclick={choosePicture}>Choose picture…</WorkButton>
+          <WorkButton disabled={busy || !canWrite} onclick={choosePicture}>Choose picture…</WorkButton>
           <input
             bind:this={imageInput}
             class="visually-hidden"
             type="file"
+            disabled={!canWrite}
             accept="image/png,image/jpeg,image/webp"
             tabindex="-1"
             aria-label="Picture for the private desktop’s clipboard"
@@ -395,9 +399,9 @@
     <section aria-labelledby="{uid}-recv">
       <h3 id="{uid}-recv">From the private desktop</h3>
       <div class="buttons">
-        <WorkButton disabled={busy} onclick={() => void handleRequestText()}>Get text</WorkButton>
+        <WorkButton disabled={busy || controlFailure !== null} onclick={() => void handleRequestText()}>Get text</WorkButton>
         {#if canImage}
-          <WorkButton disabled={busy} onclick={() => void handleRequestImage()}>Get picture</WorkButton>
+          <WorkButton disabled={busy || controlFailure !== null} onclick={() => void handleRequestImage()}>Get picture</WorkButton>
         {/if}
       </div>
 

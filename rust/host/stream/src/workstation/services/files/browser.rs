@@ -80,6 +80,7 @@ impl BrowserAccess {
         };
         Ok(BrowserChannel {
             policy_revision,
+            shares_current: true,
             access: self.clone(),
             session,
             encoder,
@@ -189,8 +190,17 @@ enum UploadTarget {
     Clipboard,
 }
 
-fn upload_target(msg: &Value, rights: &wire::CallerStatus, path: &str) -> Result<UploadTarget> {
+fn upload_target(
+    msg: &Value,
+    rights: &wire::CallerStatus,
+    path: &str,
+    shares_current: bool,
+) -> Result<UploadTarget> {
     if msg.get("share_id").is_some_and(|v| !v.is_null()) {
+        ensure!(
+            shares_current,
+            "Shared folders changed. Refresh files before uploading."
+        );
         Ok(UploadTarget::Share)
     } else {
         ensure!(rights.clipboard_write && path.is_empty());
@@ -255,6 +265,9 @@ fn start_download(
 
 pub struct BrowserChannel {
     policy_revision: u64,
+    // The grant contains the initial list. After a change, even an existing ID
+    // can name a different folder. Wait for a new list before accepting uploads.
+    shares_current: bool,
     access: BrowserAccess,
     session: ProviderSession,
     encoder: Option<Opus>,
@@ -342,6 +355,7 @@ impl BrowserChannel {
         self.downloads.clear();
         self.uploads.clear();
         self.policy_revision = revision;
+        self.shares_current = false;
         Ok(true)
     }
     pub fn audio(&mut self) -> Result<Option<Vec<u8>>> {
@@ -499,6 +513,7 @@ impl BrowserChannel {
                     (rights.files_read || rights.files_write)
                         && number(msg, "generation")? == generation
                 );
+                self.shares_current = true;
                 let folders=policy.shared_folders.iter().map(|f|json!({"id":f.id,"name":f.name,"read_only":f.read_only || !rights.files_write})).collect::<Vec<_>>();
                 json!({"type":"files_shares","shared_folders":folders,"policy_revision":revision})
             }
@@ -546,7 +561,7 @@ impl BrowserChannel {
                 let expected_user = p
                     .expected_user(&s)
                     .map_err(|_| anyhow::anyhow!("user identity unavailable"))?;
-                let target = upload_target(msg, &rights, path)?;
+                let target = upload_target(msg, &rights, path, self.shares_current)?;
                 let batch = (target == UploadTarget::Clipboard)
                     .then(|| msg["batch"].as_str().unwrap_or(token).to_owned());
                 let output = match target {
@@ -1023,28 +1038,31 @@ mod tests {
         };
         // Explicit non-null share_id targets a share and does not require clipboard_write.
         assert_eq!(
-            upload_target(&json!({"share_id": 7}), &rights, "docs").unwrap(),
+            upload_target(&json!({"share_id": 7}), &rights, "docs", true).unwrap(),
             UploadTarget::Share
         );
         // Non-null invalid share_id still routes to share validation, never clipboard.
         assert_eq!(
-            upload_target(&json!({"share_id": "bad"}), &rights, "").unwrap(),
+            upload_target(&json!({"share_id": "bad"}), &rights, "", true).unwrap(),
             UploadTarget::Share
         );
-        // Omitted or null share_id targets clipboard and must fail closed without clipboard_write.
-        assert!(upload_target(&json!({}), &rights, "").is_err());
-        assert!(upload_target(&json!({"share_id": null}), &rights, "").is_err());
-
+        // An upload already on its way when the destination changed cannot fall
+        // through to the clipboard or write into a replacement with the same ID.
         rights.clipboard_write = true;
-        assert_eq!(
-            upload_target(&json!({}), &rights, "").unwrap(),
-            UploadTarget::Clipboard
-        );
-        assert_eq!(
-            upload_target(&json!({"share_id": null}), &rights, "").unwrap(),
-            UploadTarget::Clipboard
-        );
-        // Clipboard uploads still forbid non-empty share paths.
-        assert!(upload_target(&json!({"share_id": null}), &rights, "sub").is_err());
+        assert!(upload_target(&json!({"share_id": 7}), &rights, "", false).is_err());
+
+        // Explicit clipboard uploads are independent of the shared folder list.
+        for current in [true, false] {
+            for msg in [json!({}), json!({"share_id": null})] {
+                rights.clipboard_write = false;
+                assert!(upload_target(&msg, &rights, "", current).is_err());
+                rights.clipboard_write = true;
+                assert_eq!(
+                    upload_target(&msg, &rights, "", current).unwrap(),
+                    UploadTarget::Clipboard
+                );
+                assert!(upload_target(&msg, &rights, "sub", current).is_err());
+            }
+        }
     }
 }
