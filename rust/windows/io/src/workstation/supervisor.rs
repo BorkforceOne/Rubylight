@@ -613,7 +613,15 @@ impl Channel for Helper {
             ProviderError::Unavailable
         })?;
         if reply.is_refused() {
-            let refusal = reply.refusal();
+            let mut refusal = reply.refusal();
+            // Keep the original step and status searchable in support logs.
+            let mut extended_reason = None;
+            if let Some(r) = &mut refusal
+                && r.step == Some(RefusalStep::Disconnected2055)
+            {
+                r.step = Some(RefusalStep::Disconnected);
+                extended_reason = r.status.replace(2055);
+            }
             tracing::warn!(
                 stage,
                 role = if self.target.is_worker() {
@@ -624,6 +632,7 @@ impl Channel for Helper {
                 reason = refusal.map_or("unspecified", |r| r.reason.code()),
                 step = refusal.and_then(|r| r.step).map(RefusalStep::code),
                 status = refusal.and_then(|r| r.status),
+                extended_reason,
                 elapsed_ms = started.elapsed().as_millis() as u64,
                 "Workstation helper refused command"
             );

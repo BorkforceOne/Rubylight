@@ -1597,6 +1597,16 @@ fn owner_open_refusal_round_trips_only_fixed_reasons_and_still_allows_cleanup() 
         Some(RefusalReason::OwnerSignIn)
     );
     desktop.end(4).unwrap();
+    // A sign-in failure can retain the extended reason in the same one-number envelope.
+    let extended = Refusal {
+        status: Some(5),
+        ..RefusalReason::OwnerSignIn.at(RefusalStep::Disconnected2055)
+    };
+    let (mut desktop, state) = fixture();
+    state.open_error.set(Some(extended.into_error()));
+    let error = desktop.connect(4).unwrap_err();
+    assert_eq!(Refusal::from_error(&error), Some(extended));
+    desktop.end(4).unwrap();
     // A non-allowlisted error must produce the same reasonless refusal
     // as an older helper, even if its text begins with a valid code.
     let (mut desktop, state) = fixture();

@@ -639,6 +639,11 @@ fn disconnect_step(
     detail: anyhow::Error,
 ) -> anyhow::Error {
     match (event, extended.filter(|&reason| reason != 0)) {
+        // The helper may return only a fixed step and one number. For a failed
+        // sign-in the step can carry the event code without losing the extended reason.
+        (Some(2055), Some(reason)) if step == RefusalStep::Disconnected => detail
+            .context(Number(reason))
+            .context(RefusalStep::Disconnected2055),
         (Some(reason), _) => detail.context(Number(reason)).context(step),
         (None, Some(reason)) => detail
             .context(Number(reason))
@@ -1954,7 +1959,13 @@ mod tests {
             (refusal.step, refusal.status)
         };
         let event = Some(RefusalStep::Disconnected);
-        assert_eq!(refusal(Some(2055), Some(5)), (event, Some(2055)));
+        assert_eq!(
+            refusal(Some(2055), Some(5)),
+            (Some(RefusalStep::Disconnected2055), Some(5))
+        );
+        assert_eq!(refusal(Some(2055), Some(0)), (event, Some(2055)));
+        assert_eq!(refusal(Some(2055), None), (event, Some(2055)));
+        assert_eq!(refusal(Some(3), Some(5)), (event, Some(3)));
         assert_eq!(
             refusal(None, Some(5)),
             (Some(RefusalStep::ExtendedDisconnect), Some(5))

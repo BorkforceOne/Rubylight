@@ -93,6 +93,8 @@ codes! {
         Connect = "connect",
         /// The number is the reason in the control's disconnect event.
         Disconnected = "disconnected",
+        /// Event 2055 before connection. The number is the separate extended reason.
+        Disconnected2055 = "disconnected_2055",
         /// The event never came. The number is the control's extended
         /// disconnect reason, which counts differently.
         ExtendedDisconnect = "extended_disconnect",
