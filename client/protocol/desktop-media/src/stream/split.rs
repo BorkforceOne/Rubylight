@@ -396,13 +396,14 @@ impl Streaming {
     /// The window's focus, for the side that does not present, as the window's own events tell
     /// the one that does: its sound follows it, and its controllers let go without it.
     pub fn split_follow_focus(&mut self, focused: bool, pads: &mut Gamepads) {
-        if std::mem::replace(&mut self.focused, focused) == focused {
-            return;
+        if std::mem::replace(&mut self.focused, focused) != focused {
+            self.audio_follows_focus(focused);
+            if !focused {
+                self.controllers_lost(pads);
+            }
         }
-        self.audio_follows_focus(focused);
-        if !focused {
-            self.controllers_lost(pads);
-        }
+        // As `sync_deck_imu` does for the side that presents, also after a menu or a pause.
+        pads.set_feedback_allowed(self.rumble_allowed());
     }
 
     /// The other side's stream ended on the window both share, and this one plays on beside its
