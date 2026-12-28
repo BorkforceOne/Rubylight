@@ -561,6 +561,13 @@ pub(super) fn rebuild_encoder_now(
     let Some((raw_image, pacing)) = latest.current_with_pacing()? else {
         return Ok(RebuildOutcome::Continue);
     };
+    if !is_rgb(&raw_image) {
+        // A converted picture may have been published while the old
+        // encoder was being retired. The new one starts with RGB.
+        #[cfg(windows)]
+        latest.require_rgb();
+        return Ok(RebuildOutcome::Continue);
+    }
     let (current, enhancement) =
         enhancer.apply(s, runtime_config, runtime_revision, raw_image.clone());
     if enhancement.requires_rebuild || !encoder.as_ref().unwrap().accepts_gpu_device(&current) {

@@ -226,6 +226,13 @@ pub(super) enum Back {
 /// The helper's returned slots, and the capture worker's wake.
 type Notify = (Arc<Mutex<Vec<usize>>>, Arc<crate::timing::Signal>);
 impl Lease {
+    pub(in crate::capture) fn direct_rgb(&self) -> Option<DirectRgb> {
+        match &self.back {
+            Back::Keyed(_) => None,
+            Back::Fenced(lent) => lent.direct_rgb(),
+        }
+    }
+
     /// A fence-ring slot of Rubylight's display driver.
     pub(in crate::capture) fn fenced(slot: usize, lent: super::idd_push::Lent) -> Self {
         Self {

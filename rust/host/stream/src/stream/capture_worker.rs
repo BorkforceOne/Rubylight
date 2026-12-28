@@ -220,6 +220,8 @@ impl Source {
     }
 
     pub(super) fn remove_consumer(&self, consumer: &Arc<capture::Consumer>) {
+        #[cfg(windows)]
+        self.require_rgb();
         self.cursor_policies.remove(consumer);
         self.claim_grids.update(&self.grid, consumer, None);
     }
@@ -917,10 +919,12 @@ impl Media {
                     let captured = (|| {
                         #[cfg(debug_assertions)]
                         crate::soak_fault::check("DXGI_ERROR_ACCESS_LOST")?;
-                        active_capture
-                            .as_mut()
-                            .expect("active capture")
-                            .next_gpu(publication)
+                        let capture = active_capture.as_mut().expect("active capture");
+                        #[cfg(windows)]
+                        if capture.direct_rgb_available() {
+                            capture.set_direct_rgb(worker.direct_rgb())?;
+                        }
+                        capture.next_gpu(publication)
                     })();
                     match captured {
                         Ok(Some(image)) => {
@@ -936,6 +940,11 @@ impl Media {
                                 .as_ref()
                                 .expect("active capture")
                                 .backend();
+                            #[cfg(windows)]
+                            if let Some(conversion) = image.direct_rgb() {
+                                worker.publish_direct(image, captured, focus, desktop_updated, conversion)?;
+                                continue;
+                            }
                             let check = (ten_bit.borrow().wants(&image, backend, last_frame)
                                 && !butterpollo_win_graphics::capture::WindowTarget::parse(
                                     &target.0,

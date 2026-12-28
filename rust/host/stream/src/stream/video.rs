@@ -1,5 +1,7 @@
 //! The stream thread: display preparation, capture admission and pacing, encoding,
 //! encoder recovery and the inline video send.
+#[cfg(windows)]
+mod direct;
 mod run;
 mod setup;
 mod shown_display;
@@ -8,6 +10,17 @@ use super::*;
 use butterpollo_media_policy::{display_swap_chain::Event, reconfigure::Mode};
 use butterpollo_session::session::EncoderFailure;
 pub(super) use shown_display::ShownDisplay;
+
+/// Only an already configured encoder can take a converted picture.
+fn is_rgb(image: &GpuImage) -> bool {
+    #[cfg(windows)]
+    return image.direct_rgb().is_none();
+    #[cfg(not(windows))]
+    {
+        let _ = image;
+        true
+    }
+}
 
 /// How soon the stream looks again when another thread held the running app.
 const QUIT_SCAN_RETRY: Duration = Duration::from_millis(50);

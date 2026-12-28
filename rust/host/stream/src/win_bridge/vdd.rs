@@ -3,7 +3,7 @@ use anyhow::Result;
 use butterpollo_media_policy::display_swap_chain;
 use butterpollo_win_display::display;
 use butterpollo_win_display::display::rubylight_vdd::{
-    self, MonitorStatus, SetFenceRingRequest, SetHardwareCursorRequest,
+    self, MonitorStatus, SetDirectRingRequest, SetFenceRingRequest, SetHardwareCursorRequest,
 };
 use butterpollo_win_graphics::capture::idd_push::{VddBridge, VddControl, VddOwned};
 use std::sync::Arc;
@@ -18,6 +18,9 @@ impl VddControl for HostVddControl {
     }
     fn set_fence_ring(&self, request: &SetFenceRingRequest) -> Result<()> {
         self.0.set_fence_ring(request)
+    }
+    fn set_direct_ring(&self, request: &SetDirectRingRequest) -> Result<()> {
+        self.0.set_direct_ring(request)
     }
     fn clear_frame_ring(&self, session_id: u64) -> Result<()> {
         self.0.clear_frame_ring(session_id)

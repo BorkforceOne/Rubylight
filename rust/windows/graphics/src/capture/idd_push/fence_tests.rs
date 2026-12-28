@@ -213,6 +213,90 @@ fn claim_image(gpu: &Device, ring: &Ring, consumer: &mut Consumer) -> Result<Gpu
     lend_fenced(gpu, &ring.slots[index].texture, index, lent, ready)
 }
 
+/// A real converted ring lease, ready for a test to write its YUV input on
+/// the capture compute queue. No driver installation or display is required.
+pub(crate) fn direct_test_image(
+    gpu: &Device,
+    compute: Arc<crate::compute::Compute>,
+    direct: DirectRgb,
+) -> Result<GpuImage> {
+    Ok(direct_test_slot(gpu, compute, direct)?.0)
+}
+
+fn direct_test_slot(
+    gpu: &Device,
+    compute: Arc<crate::compute::Compute>,
+    direct: DirectRgb,
+) -> Result<(GpuImage, Arc<Section>, usize)> {
+    let layout = Layout {
+        kind: Kind::Fence,
+        slot_count: 2,
+        width: direct.width(),
+        height: direct.height(),
+        format: direct.source_format(),
+        generation: 1,
+    };
+    let ring = Ring::with_conversion(
+        gpu,
+        compute,
+        layout,
+        Access::Simultaneous,
+        true,
+        None,
+        Some(direct),
+    )?;
+    let header = ring.section.header();
+    assert_eq!(header.layout(), Some(layout));
+    let mut picker = ring::Picker::new(ring.slots.len());
+    let index = picker.claim_fenced(&header, 0).unwrap().slot();
+    let seq = picker.next_seq();
+    // SAFETY: no GPU work precedes this test publication.
+    unsafe { ring.fences.written.Signal(u64::from(seq))? };
+    assert!(picker.publish_fenced(&header, index, seq));
+    assert_eq!(
+        Consumer::new(layout.generation, layout.slot_count).claim_slot(&header, index),
+        Some((index, seq))
+    );
+    let (lent, ready) = Lent::new(&ring.fences, index, seq);
+    let image = lend_fenced_slot(gpu, &ring.slots[index], index, lent, ready);
+    Ok((image, ring.section, index))
+}
+
+#[test]
+#[ignore = "requires shared D3D12 NV12 and P010 textures, no installed driver"]
+fn direct_slots_keep_their_format_and_lease_across_generation_changes() -> Result<()> {
+    let _com = ComGuard::new()?;
+    let gpu = Device::new("")?;
+    let compute = crate::compute::Compute::for_device(&gpu.device)?;
+    for hdr in [false, true] {
+        let (layout, direct) = tests::conversion(hdr);
+        let (image, section, index) = direct_test_slot(&gpu, compute.clone(), direct)?;
+        let repeat = image.clone_for_encode(None, false);
+        drop(image);
+        let texture = compute.open(&repeat.texture)?;
+        // SAFETY: the live lease owns the resource. No pixels are read in this test.
+        let desc = unsafe { texture.GetDesc() };
+        assert_eq!(desc.Format.0 as u32, direct.target_format());
+        assert_eq!(repeat.direct_rgb(), Some(direct));
+        assert_eq!(repeat.pixel.dxgi().0 as u32, layout.format);
+        assert!(!TenBitCheck::default().wants(&repeat, "idd-push", Instant::now()));
+        assert!(repeat.read_as_hdr10().is_none());
+        assert!(repeat.order_d3d11().is_err());
+        assert!(repeat.readback(&mut None).is_err());
+        let header = section.header();
+        assert!(matches!(
+            header.slot_state(index),
+            ring::SlotState::Reading { .. }
+        ));
+        drop(repeat);
+        assert_eq!(
+            header.slot_state(index),
+            ring::SlotState::Free { release: 0 }
+        );
+    }
+    Ok(())
+}
+
 #[test]
 #[ignore = "requires native D3D11/D3D12 shared textures; does not install a driver"]
 fn a_fence_slot_waits_for_all_readers_and_survives_ring_replacement() -> Result<()> {

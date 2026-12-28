@@ -1,0 +1,84 @@
+//! Switch a running RGB capture to a driver-converted generation, and back.
+
+use super::*;
+use rubylight_vdisplay_proto::control::CAP_DIRECT_RGB;
+
+pub(super) fn allowed(choice: Choice, zero_copy: bool, d3d12: bool, caps: u32) -> bool {
+    choice == Choice::Automatic && zero_copy && d3d12 && caps & CAP_DIRECT_RGB != 0
+}
+
+pub(super) fn fits(layout: Layout, conversion: DirectRgb) -> bool {
+    layout.width == conversion.width()
+        && layout.height == conversion.height()
+        && layout.format == conversion.source_format()
+}
+
+/// Let device and adapter losses take the usual recovery path. A refusal of
+/// conversion alone must never demote a working RGB transport to D3D11 or WGC.
+pub(super) fn refusal(status: u32, started: bool, elapsed: Duration) -> Option<&'static str> {
+    match status {
+        ring::STATUS_DIRECT_UNAVAILABLE => Some("unsupported conversion"),
+        ring::STATUS_OPEN_FAILED => Some("could not open YUV textures"),
+        ring::STATUS_SIZE_MISMATCH | ring::STATUS_FORMAT_MISMATCH => Some("surface changed"),
+        ring::STATUS_WAITING | ring::STATUS_STREAMING
+            if !started && elapsed >= FENCE_HANDOFF_TIMEOUT =>
+        {
+            Some("no converted picture")
+        }
+        _ => None,
+    }
+}
+
+impl Session {
+    pub(in crate::capture) fn direct_rgb_available(&self) -> bool {
+        self.direct_allowed || self.ring.fences.direct.is_some()
+    }
+
+    pub(in crate::capture) fn set_direct_rgb(
+        &mut self,
+        requested: Option<DirectRgb>,
+    ) -> Result<()> {
+        let requested = requested.filter(|&c| self.direct_allowed && fits(self.ring.layout, c));
+        let current = self.ring.fences.direct;
+        if current == requested || (current.is_none() && !self.started) {
+            return Ok(());
+        }
+        // A policy change can arrive between health checks. Never replace a
+        // failed generation before device recovery has seen the failure.
+        self.check()?;
+        if self.ring.fences.direct.is_some() {
+            // A changed request first gets a new RGB picture. In particular,
+            // never apply old conversion constants after a display change.
+            return self.switch_conversion(None);
+        }
+        if self.started
+            && let Some(conversion) = requested
+            && let Err(error) = self.switch_conversion(Some(conversion))
+        {
+            if crate::device_loss::DeviceLost::from_error(&error).is_some()
+                || self.compute.is_stuck()
+                || self.ring.fences.failed.load(Ordering::Acquire)
+            {
+                return Err(error);
+            }
+            self.direct_allowed = false;
+            tracing::warn!(error = %format!("{error:#}"), "direct conversion unavailable, keeping RGB capture");
+            // Allocation can fail while the original RGB ring is still running.
+            // A refused registration, however, has already retired that ring.
+            if self.ring.fences.direct.is_some() {
+                self.switch_conversion(None)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn switch_conversion(&mut self, direct: Option<DirectRgb>) -> Result<()> {
+        self.replace_ring(self.ring.layout, direct)?;
+        self.startup = self.opened;
+        self.reshapes = 0;
+        // Windows can stop presenting a static desktop. Ask it to compose a
+        // fresh picture even if the driver has no retained RGB image to seed.
+        crate::capture::window::redraw_all();
+        Ok(())
+    }
+}

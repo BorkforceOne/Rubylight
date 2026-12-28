@@ -89,6 +89,7 @@ pub use pool::{DxgiPixel, GpuImage, Image, Pixel, PointerShape, read_texture};
 use pool::{GPU_SNAPSHOT_CAPACITY, snapshot_capacity};
 use pool::{acquire_snapshot_frame, snapshot_publication_deadline};
 pub use rows::Rows;
+pub use rubylight_vdisplay_proto::control::DirectRgb;
 pub use ten_bit::{TEN_BIT_WARNING, TenBitCheck};
 pub use wgc::*;
 pub use window::WindowTarget;
@@ -246,6 +247,19 @@ impl Capture {
         if let Self::IddPush(session) = self {
             session.set_hardware_cursor(enabled);
         }
+    }
+    /// Whether this capture can act on a direct conversion request or withdrawal.
+    pub fn direct_rgb_available(&self) -> bool {
+        matches!(self, Self::IddPush(session) if session.direct_rgb_available())
+    }
+
+    /// Ask an eligible display driver to convert future pictures. A request can be
+    /// declined. Each returned image identifies its own conversion, if any.
+    pub fn set_direct_rgb(&mut self, requested: Option<DirectRgb>) -> Result<()> {
+        if let Self::IddPush(session) = self {
+            session.set_direct_rgb(requested)?;
+        }
+        Ok(())
     }
     pub fn backend(&self) -> &'static str {
         match self {

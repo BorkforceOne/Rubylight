@@ -8,10 +8,10 @@
 //!   ([`crate::copier::Copier`]), beside the 3D queue.
 //! - [`OpenRing11`] opens fenced or keyed-mutex rings on the IddCx 1.10 fallback `ID3D11Device`.
 
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use rubylight_vdisplay_proto::control::SetFrameRingRequest;
+use rubylight_vdisplay_proto::control::{DirectRgb, SetFrameRingRequest};
 use rubylight_vdisplay_proto::ring::{self, Claim, Header, Kind, Picker, SlotMeta, Token};
 use wdk_sys::NTSTATUS;
 use windows::Win32::Foundation::{HANDLE, LUID};
@@ -28,7 +28,7 @@ use windows::Win32::System::Memory::{FILE_MAP_READ, FILE_MAP_WRITE, MapViewOfFil
 use windows::Win32::System::Threading::SetEvent;
 use windows::core::Interface;
 
-use crate::copier::{Copier, CopyError};
+use crate::copier::{Copier, CopyError, direct::Direct};
 use crate::direct_3d_device::{Direct3DDevice, luid_key};
 use crate::worker::{OwnedHandle, OwnedView};
 
@@ -48,6 +48,9 @@ pub struct RingHandles {
     textures: Vec<OwnedHandle>,
     /// A fence ring's written and released fences; `None` for a keyed-mutex ring.
     fences: Option<(OwnedHandle, OwnedHandle)>,
+    /// The IOCTL describes the RGB input. Only this immutable generation can name YUV slots.
+    conversion: Option<DirectRgb>,
+    direct_failed: AtomicBool,
     /// The producer's sequence and which slot carries which publish. Lives with the ring, not
     /// the worker, so a swap chain reassigned onto the same ring continues the sequence the
     /// host's `Consumer` expects.
@@ -62,7 +65,11 @@ impl RingHandles {
     /// Adopt a validated request's handles, plus a fence ring's `(written, released)` fence
     /// handles. The header is mapped first, and only a mapping that succeeds adopts anything:
     /// on `Err` no handle is owned (or closed) here, and the host reaps them all.
-    pub fn adopt(req: &SetFrameRingRequest, fences: Option<(u64, u64)>) -> Result<Self, NTSTATUS> {
+    pub fn adopt(
+        req: &SetFrameRingRequest,
+        fences: Option<(u64, u64)>,
+        conversion: Option<DirectRgb>,
+    ) -> Result<Self, NTSTATUS> {
         let section = handle(req.header_section);
         // SAFETY: `section` is a handle value the host duplicated into this process. A value
         // that is not a section of at least HEADER_BYTES fails the call and maps nothing.
@@ -111,6 +118,8 @@ impl RingHandles {
             event,
             textures,
             fences,
+            conversion,
+            direct_failed: AtomicBool::new(false),
             picker: Mutex::new(Picker::new(slot_count)),
         };
         handles.header().set_status(ring::STATUS_WAITING, 0);
@@ -152,6 +161,28 @@ impl RingHandles {
     fn signal(&self) {
         // SAFETY: our own event handle, open while `self` lives.
         let _ = unsafe { SetEvent(self.event.as_raw()) };
+    }
+
+    pub fn is_direct(&self) -> bool {
+        self.conversion.is_some()
+    }
+
+    /// A later retained snapshot or swap-chain reassignment must not overwrite this
+    /// generation's failure. The host can replace it immediately with an RGB ring.
+    pub fn reject_direct(&self, detail: u32) {
+        if self.is_direct() && !self.direct_failed.swap(true, Ordering::AcqRel) {
+            self.header()
+                .set_status(ring::STATUS_DIRECT_UNAVAILABLE, detail);
+            self.signal();
+        }
+    }
+
+    pub fn open_failed(&self, status: u32, detail: u32) {
+        if self.is_direct() && status != ring::STATUS_DEVICE_LOST {
+            self.reject_direct(detail);
+        } else {
+            self.header().set_status(status, detail);
+        }
     }
 }
 
@@ -197,6 +228,7 @@ struct Fences12 {
 pub struct OpenRing12 {
     slots: Vec<ID3D12Resource>,
     fences: Fences12,
+    direct: Option<Arc<Direct>>,
     handles: Arc<RingHandles>,
 }
 
@@ -206,7 +238,11 @@ impl OpenRing12 {
         handles: Arc<RingHandles>,
         device: &Direct3DDevice,
         d3d12: &ID3D12Device,
+        copier: &Copier,
     ) -> Result<Self, OpenError> {
+        if handles.direct_failed.load(Ordering::Acquire) {
+            return Err((ring::STATUS_DIRECT_UNAVAILABLE, 0));
+        }
         if luid_key(handles.adapter) != luid_key(device.luid) {
             return Err((ring::STATUS_WRONG_ADAPTER, device.luid.LowPart));
         }
@@ -222,6 +258,11 @@ impl OpenRing12 {
             };
             (status, e.code().0 as u32)
         };
+        let direct = handles
+            .conversion
+            .map(|config| copier.prepare_direct(d3d12, config))
+            .transpose()
+            .map_err(failed)?;
         let mut slots = Vec::with_capacity(handles.slot_count);
         for texture in &handles.textures {
             let mut opened: Option<ID3D12Resource> = None;
@@ -231,7 +272,11 @@ impl OpenRing12 {
             let texture = opened.ok_or((ring::STATUS_OPEN_FAILED, 0))?;
             // SAFETY: plain query of the live resource.
             let desc = unsafe { texture.GetDesc() };
-            if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
+            if let Some(conversion) = &direct {
+                if !conversion.supports_target(&desc) {
+                    return Err((ring::STATUS_DIRECT_UNAVAILABLE, desc.Format.0 as u32));
+                }
+            } else if desc.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D
                 || desc.Width > u64::from(u32::MAX)
                 || shape12(&desc) != (handles.width, handles.height, handles.format)
                 || desc.DepthOrArraySize != 1
@@ -255,6 +300,7 @@ impl OpenRing12 {
         Ok(Self {
             slots,
             fences,
+            direct,
             handles,
         })
     }
@@ -268,7 +314,8 @@ impl OpenRing12 {
     }
 
     pub fn fits(&self, desc: &D3D12_RESOURCE_DESC) -> bool {
-        shape12(desc) == (self.handles.width, self.handles.height, self.handles.format)
+        !self.handles.direct_failed.load(Ordering::Acquire)
+            && shape12(desc) == (self.handles.width, self.handles.height, self.handles.format)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -314,6 +361,12 @@ impl OpenRing12 {
         let header = self.handles.header();
         let (width, height, format) = shape12(desc);
         header.set_surface(width, height, format);
+        if let Some(direct) = &self.direct {
+            if !direct.supports_source(desc) {
+                self.handles.reject_direct(format);
+            }
+            return !self.handles.direct_failed.load(Ordering::Acquire);
+        }
         if (width, height) != (self.handles.width, self.handles.height) {
             header.set_status(ring::STATUS_SIZE_MISMATCH, 0);
             return false;
@@ -325,13 +378,14 @@ impl OpenRing12 {
         true
     }
 
-    fn device_failed(device: &Direct3DDevice, d3d12: &ID3D12Device, header: &Header<'_>) -> Pushed {
+    fn device_failed(&self, device: &Direct3DDevice, d3d12: &ID3D12Device, detail: u32) -> Pushed {
         // SAFETY: plain status query on the live device.
         if unsafe { d3d12.GetDeviceRemovedReason() }.is_err() {
             device.mark_removed();
-            header.set_status(ring::STATUS_DEVICE_LOST, 0);
+            self.header().set_status(ring::STATUS_DEVICE_LOST, 0);
             return Pushed::DeviceLost;
         }
+        self.handles.reject_direct(detail);
         Pushed::Dropped
     }
 
@@ -364,7 +418,7 @@ impl OpenRing12 {
         // SAFETY: plain read of the host-released fence opened on this device.
         let released = unsafe { self.fences.released.GetCompletedValue() };
         if released == u64::MAX {
-            return Self::device_failed(device, d3d12, &header);
+            return self.device_failed(device, d3d12, 0);
         }
         let Some(claim) = picker.claim_fenced(&header, released) else {
             if count_drop {
@@ -377,16 +431,13 @@ impl OpenRing12 {
         }
         let index = claim.slot();
         let seq = picker.next_seq();
-        let copy = match snapshot {
-            Some(retained) => copier.copy(
-                &[(&self.slots[index], surface), (retained, surface)],
-                Some((&self.fences.written, u64::from(seq))),
-            ),
-            None => copier.copy(
-                &[(&self.slots[index], surface)],
-                Some((&self.fences.written, u64::from(seq))),
-            ),
-        };
+        let target = &self.slots[index];
+        let pairs = [(target, surface), (snapshot.unwrap_or(target), surface)];
+        let copy = copier.submit(
+            &pairs[..1 + usize::from(snapshot.is_some())],
+            Some((&self.fences.written, u64::from(seq))),
+            self.direct.as_ref(),
+        );
         match copy {
             Ok(()) => {}
             Err(CopyError::Busy) => {
@@ -399,10 +450,12 @@ impl OpenRing12 {
             Err(CopyError::Failed(e)) => {
                 dbglog!("[rlvd] frame ring (D3D12): copy or written fence signal failed: {e:?}");
                 picker.abandon_fenced(&header, index, seq);
-                return Self::device_failed(device, d3d12, &header);
+                return self.device_failed(device, d3d12, e.code().0 as u32);
             }
         }
-        if let Some(run) = copier.run() {
+        if self.direct.is_none()
+            && let Some(run) = copier.run()
+        {
             header.set_copy_run(run);
         }
         header.write_slot(index, make_meta(seq, frame));
@@ -410,6 +463,7 @@ impl OpenRing12 {
             dbglog!(
                 "[rlvd] frame ring (D3D12): slot {index} changed under the driver; frame dropped"
             );
+            handles.reject_direct(seq);
             if count_drop {
                 header.count_dropped();
             }
@@ -465,6 +519,9 @@ impl OpenRing11 {
         d3d11: &ID3D11Device,
         context: &ID3D11DeviceContext,
     ) -> Result<Self, OpenError> {
+        if handles.is_direct() {
+            return Err((ring::STATUS_DIRECT_UNAVAILABLE, 0));
+        }
         if luid_key(handles.adapter) != luid_key(device.luid) {
             return Err((ring::STATUS_WRONG_ADAPTER, device.luid.LowPart));
         }

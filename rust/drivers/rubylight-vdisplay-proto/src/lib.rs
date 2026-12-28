@@ -14,7 +14,8 @@
 //!   with [`control::SetFrameRingRequest`]. Keyed mutexes remain the default transport,
 //!   including for hosts and drivers from before [`control::CAP_FENCE_RING`]. The optional
 //!   [`control::SetFenceRingRequest`] adds written/released fences and per-slot ownership
-//!   words. The driver copies each composed frame into a free texture, stamps its present
+//!   words. [`control::SetDirectRingRequest`] opts a whole generation into NV12 or P010
+//!   output with the same ownership rules. The driver fills a free texture, stamps its present
 //!   QPC and signals the event; the host returns it after all GPU readers finish. Pixels
 //!   never leave the GPU.
 //!

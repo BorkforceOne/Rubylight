@@ -320,6 +320,21 @@ impl Enhancer {
         self.picture.look(h, s, config, image);
     }
 
+    /// A converted virtual display frame cannot be relabelled, sampled as
+    /// RGB or passed to an NVIDIA image filter, even on a live transition.
+    #[cfg(windows)]
+    pub(crate) fn needs_rgb(
+        &mut self,
+        s: &Session,
+        config: &Config,
+        revision: u64,
+        image: &GpuImage,
+    ) -> bool {
+        self.inner.selected != Enhancement::None
+            || self.picture.reads(s, image)
+            || self.resolve_choice(s, config, revision, image) != Enhancement::None
+    }
+
     /// Whether the chosen enhancement differs from the one currently active,
     /// checked without running GPU inference on deferred frames.
     pub(crate) fn will_change(

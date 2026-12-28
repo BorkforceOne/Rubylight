@@ -1,7 +1,7 @@
 //! Shared-memory ring header, texture slots, exclusive monitor locks,
 //! fence transport checks, and failure tracking for `idd_push`.
 
-use super::{Fences, Remote, VddOwned};
+use super::{DirectRgb, Fences, Remote, VddOwned};
 use crate::capture::{Device, Pixel};
 use crate::compute::Access;
 use anyhow::{Result, bail};
@@ -413,12 +413,34 @@ impl Ring {
         gpu: &Device,
         compute: Arc<crate::compute::Compute>,
         layout: Layout,
-        mut access: Access,
+        access: Access,
         read_in_place: bool,
         remote: Option<Arc<Remote>>,
     ) -> Result<Self> {
-        let format = DXGI_FORMAT(layout.format as i32);
-        let pixel = ring_pixel(format)?;
+        Self::with_conversion(gpu, compute, layout, access, read_in_place, remote, None)
+    }
+
+    /// The header and image shape always describe the composed RGB surface. A
+    /// direct generation shares only YUV output textures, all read in place.
+    pub(super) fn with_conversion(
+        gpu: &Device,
+        compute: Arc<crate::compute::Compute>,
+        layout: Layout,
+        mut access: Access,
+        read_in_place: bool,
+        remote: Option<Arc<Remote>>,
+        direct: Option<DirectRgb>,
+    ) -> Result<Self> {
+        if let Some(conversion) = direct {
+            anyhow::ensure!(
+                read_in_place
+                    && access == Access::Simultaneous
+                    && super::direct::fits(layout, conversion),
+                "direct conversion needs a matching in-place YUV ring"
+            );
+        }
+        let pixel = ring_pixel(DXGI_FORMAT(layout.format as i32))?;
+        let format = DXGI_FORMAT(direct.map_or(layout.format, |d| d.target_format()) as i32);
         let shape = (layout.width, layout.height, pixel);
         let section = Arc::new(Section::new()?);
         section.header().init(layout);
@@ -426,7 +448,14 @@ impl Ring {
         // Build the owner before importing textures: a later allocation/open failure must
         // remove every preceding import from Compute's cache as this partially built ring
         // drops, just as a complete ring does.
-        let fences = Fences::new(gpu, compute.clone(), section.clone(), read_in_place, remote)?;
+        let fences = Fences::new(
+            gpu,
+            compute.clone(),
+            section.clone(),
+            read_in_place,
+            remote,
+            direct,
+        )?;
         let mut ring = Self {
             section,
             slots: Vec::with_capacity(layout.slot_count as usize),

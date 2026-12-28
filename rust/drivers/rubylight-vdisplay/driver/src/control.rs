@@ -9,10 +9,10 @@
 
 use rubylight_vdisplay_proto::control::{
     self, AddPairRequest, AddReply, AddRequest, CAP_ADD_PAIR, CAP_COMPUTE_COPY, CAP_COPY_PRIORITY,
-    CAP_D3D12_SWAP_CHAIN, CAP_FENCE_RING, CAP_FRAME_RING, CAP_HARDWARE_CURSOR, CAP_HDR,
-    CAP_SCOPED_CLEAR, CAP_UPDATE_MODES, ClearFrameRingRequest, ClearHardwareCursorRequest,
-    INFO_MAGIC, InfoReply, RenderAdapterRequest, SessionRequest, SetFenceRingRequest,
-    SetFrameRingRequest, SetHardwareCursorRequest, UpdateModesRequest,
+    CAP_D3D12_SWAP_CHAIN, CAP_DIRECT_RGB, CAP_FENCE_RING, CAP_FRAME_RING, CAP_HARDWARE_CURSOR,
+    CAP_HDR, CAP_SCOPED_CLEAR, CAP_UPDATE_MODES, ClearFrameRingRequest, ClearHardwareCursorRequest,
+    DirectRgb, INFO_MAGIC, InfoReply, RenderAdapterRequest, SessionRequest, SetDirectRingRequest,
+    SetFenceRingRequest, SetFrameRingRequest, SetHardwareCursorRequest, UpdateModesRequest,
 };
 use rubylight_vdisplay_proto::{PROTOCOL_VERSION, modes, ring};
 use wdk_sys::{NTSTATUS, WDFREQUEST};
@@ -61,7 +61,7 @@ pub unsafe fn dispatch(request: WDFREQUEST, ioctl_code: u32) {
             if crate::entry::d3d12_available() {
                 caps |= CAP_D3D12_SWAP_CHAIN;
                 if crate::copier::queue() == ring::CopyQueue::Compute {
-                    caps |= CAP_COMPUTE_COPY;
+                    caps |= CAP_COMPUTE_COPY | CAP_DIRECT_RGB;
                 }
             }
             let reply = InfoReply {
@@ -145,6 +145,23 @@ pub unsafe fn dispatch(request: WDFREQUEST, ioctl_code: u32) {
                     request,
                     &r.ring,
                     Some((r.written_fence, r.released_fence)),
+                    None,
+                ),
+                Err(st) => request.complete(st),
+            }
+        }
+        control::IOCTL_SET_DIRECT_RING => {
+            match read(
+                &request,
+                SetDirectRingRequest::SIZE,
+                SetDirectRingRequest::decode,
+            ) {
+                Ok(r) => set_ring(
+                    owner,
+                    request,
+                    &r.fenced.ring,
+                    Some((r.fenced.written_fence, r.fenced.released_fence)),
+                    Some(r.conversion),
                 ),
                 Err(st) => request.complete(st),
             }
@@ -162,7 +179,7 @@ pub unsafe fn dispatch(request: WDFREQUEST, ioctl_code: u32) {
                     {
                         request.complete(STATUS_NOT_SUPPORTED);
                     } else {
-                        set_ring(owner, request, &r, None);
+                        set_ring(owner, request, &r, None, None);
                     }
                 }
                 Err(st) => request.complete(st),
@@ -301,15 +318,28 @@ fn add(owner: u32, request: Request, req: &AddRequest, other: Option<(u32, u32)>
     }
 }
 
-/// `IOCTL_SET_FENCE_RING` and `IOCTL_SET_FRAME_RING`: adopt the ring's handles (with a fence
+/// Adopt a keyed, fenced or direct ring's handles (with a fence
 /// ring's `(written, released)` fences) for the caller's monitor. Success means the driver
 /// owns every handle in the request; any failure means it owns none.
-fn set_ring(owner: u32, request: Request, req: &SetFrameRingRequest, fences: Option<(u64, u64)>) {
+fn set_ring(
+    owner: u32,
+    request: Request,
+    req: &SetFrameRingRequest,
+    fences: Option<(u64, u64)>,
+    conversion: Option<DirectRgb>,
+) {
     let Some(monitor) = crate::monitor::find_session(owner, req.session_id) else {
         request.complete(STATUS_NOT_FOUND);
         return;
     };
-    let handles = match RingHandles::adopt(req, fences) {
+    if conversion.is_some()
+        && (!crate::entry::resolve_d3d12(monitor.wants_d3d12())
+            || crate::copier::queue() != ring::CopyQueue::Compute)
+    {
+        request.complete(STATUS_NOT_SUPPORTED);
+        return;
+    }
+    let handles = match RingHandles::adopt(req, fences, conversion) {
         Ok(h) => h,
         Err(st) => {
             request.complete(st);

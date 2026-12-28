@@ -2,7 +2,7 @@
 use anyhow::{Context, Result};
 use butterpollo_media_policy::display_swap_chain::Event;
 use rubylight_vdisplay_proto::control::{
-    MonitorStatus, SetFenceRingRequest, SetHardwareCursorRequest,
+    MonitorStatus, SetDirectRingRequest, SetFenceRingRequest, SetHardwareCursorRequest,
 };
 use windows::Win32::Foundation::{
     CloseHandle, DUPLICATE_CLOSE_SOURCE, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE,
@@ -29,6 +29,7 @@ pub trait VddControl: Send + Sync {
     fn caps(&self) -> u32;
     fn query(&self, session_id: u64) -> Result<MonitorStatus>;
     fn set_fence_ring(&self, request: &SetFenceRingRequest) -> Result<()>;
+    fn set_direct_ring(&self, request: &SetDirectRingRequest) -> Result<()>;
     fn clear_frame_ring(&self, session_id: u64) -> Result<()>;
     fn clear_frame_ring_generation(&self, session_id: u64, generation: u32) -> Result<()>;
     fn set_hardware_cursor(&self, request: &SetHardwareCursorRequest) -> Result<()>;

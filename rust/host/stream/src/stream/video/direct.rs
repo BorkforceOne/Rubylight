@@ -1,0 +1,41 @@
+//! Keep RGB-only work out of a converted display generation.
+
+use super::*;
+use butterpollo_media_policy::{display_swap_chain::direct_rate, rtsp::Negotiated};
+
+/// Rechecked before consuming any keyframe, repair, cursor or overlay work.
+/// The encoder checks the same immutable contract again at submission.
+pub(super) fn accepts(
+    s: &Session,
+    stream: &Negotiated,
+    image: &GpuImage,
+    leave_pointer_out: bool,
+    encoder: &Encoder,
+    menu: &crate::couch_menu::VideoOverlay,
+    focus: &crate::stream_focus::Focus,
+) -> bool {
+    let Some(tag) = image.direct_rgb() else {
+        return true;
+    };
+    if s.frame_warp.enabled()
+        || menu.has_overlay()
+        || focus.on()
+        || !at_stream_rate(image, stream)
+        || (stream.hdr && (image.gpu.sdr_white_nits() / 80.0).to_bits() != tag.values()[9])
+    {
+        return false;
+    }
+    // The encoder sees a cursor-free clone when the client draws it.
+    let without_pointer;
+    let presented = if leave_pointer_out && image.pointer().is_some() {
+        without_pointer = image.clone_for_encode(None, false);
+        &without_pointer
+    } else {
+        image
+    };
+    encoder.direct_rgb(presented) == Some(tag)
+}
+
+pub(super) fn at_stream_rate(image: &GpuImage, stream: &Negotiated) -> bool {
+    direct_rate(image.gpu.refresh_hz(), stream.fps_millihz())
+}

@@ -1,5 +1,89 @@
 use super::*;
-use rubylight_vdisplay_proto::control::{CAP_COMPUTE_COPY, MONITOR_D3D12, MONITOR_SWAP_CHAIN};
+use rubylight_vdisplay_proto::control::{
+    CAP_COMPUTE_COPY, CAP_DIRECT_RGB, MONITOR_D3D12, MONITOR_SWAP_CHAIN,
+};
+
+pub(super) fn conversion(hdr: bool) -> (Layout, DirectRgb) {
+    let mode = u32::from(hdr);
+    let mut values = [0; 20];
+    values[..9].copy_from_slice(&[64, 64, 64, 64, mode, mode, 1 + mode, 0, mode]);
+    values[9] = 1.25f32.to_bits();
+    values[10] = 1f32.to_bits();
+    values[19] = 10f32.to_bits();
+    let direct = DirectRgb::new(values).unwrap();
+    (
+        Layout {
+            kind: Kind::Fence,
+            slot_count: 2,
+            width: 64,
+            height: 64,
+            format: direct.source_format(),
+            generation: 1,
+        },
+        direct,
+    )
+}
+
+#[test]
+fn direct_rgb_needs_automatic_and_an_in_place_d3d12_ring_of_the_requested_shape() {
+    let old = CAP_COMPUTE_COPY | CAP_FENCE_RING;
+    let caps = old | CAP_DIRECT_RGB;
+    assert!(direct::allowed(Choice::Automatic, true, true, caps));
+    for (choice, in_place, d3d12, caps) in [
+        (Choice::Automatic, true, true, old),
+        (Choice::Automatic, false, true, caps),
+        (Choice::Automatic, true, false, caps),
+        (Choice::On, true, true, caps),
+        (Choice::Off, true, true, caps),
+    ] {
+        assert!(!direct::allowed(choice, in_place, d3d12, caps));
+    }
+    for hdr in [false, true] {
+        let (layout, direct) = conversion(hdr);
+        assert!(direct::fits(layout, direct));
+        assert!(!direct::fits(
+            Layout {
+                width: 128,
+                ..layout
+            },
+            direct
+        ));
+        assert!(!direct::fits(
+            Layout {
+                height: 128,
+                ..layout
+            },
+            direct
+        ));
+        assert!(!direct::fits(layout, conversion(!hdr).1));
+    }
+}
+
+#[test]
+fn direct_refusal_and_timeout_restore_rgb_without_masking_device_loss() {
+    for status in [
+        ring::STATUS_DIRECT_UNAVAILABLE,
+        ring::STATUS_OPEN_FAILED,
+        ring::STATUS_SIZE_MISMATCH,
+        ring::STATUS_FORMAT_MISMATCH,
+    ] {
+        for started in [false, true] {
+            assert!(direct::refusal(status, started, Duration::ZERO).is_some());
+        }
+    }
+    for status in [ring::STATUS_STREAMING, ring::STATUS_WAITING] {
+        assert!(direct::refusal(status, false, Duration::ZERO).is_none());
+        assert!(direct::refusal(status, false, FENCE_HANDOFF_TIMEOUT).is_some());
+        assert!(direct::refusal(status, true, FIRST_FRAME_TIMEOUT).is_none());
+    }
+    for status in [
+        ring::STATUS_DEVICE_LOST,
+        ring::STATUS_WRONG_ADAPTER,
+        ring::STATUS_RENEW_REQUIRED,
+    ] {
+        assert!(direct::refusal(status, false, FIRST_FRAME_TIMEOUT).is_none());
+    }
+}
 
 #[test]
 fn one_capture_per_monitor_registers_a_ring() {

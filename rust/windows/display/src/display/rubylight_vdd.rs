@@ -11,8 +11,8 @@ use rubylight_vdisplay_proto::control::{
     UpdateModesRequest,
 };
 pub use rubylight_vdisplay_proto::control::{
-    CAP_HARDWARE_CURSOR, ClearHardwareCursorRequest, MonitorStatus, SetFenceRingRequest,
-    SetFrameRingRequest, SetHardwareCursorRequest,
+    CAP_HARDWARE_CURSOR, ClearHardwareCursorRequest, MonitorStatus, SetDirectRingRequest,
+    SetFenceRingRequest, SetFrameRingRequest, SetHardwareCursorRequest,
 };
 use rubylight_vdisplay_proto::modes;
 use std::collections::BTreeMap;
@@ -351,6 +351,12 @@ impl Control {
     /// Hand a fence ring over. On error the driver owns none of the request's handles.
     pub fn set_fence_ring(&self, request: &SetFenceRingRequest) -> Result<()> {
         self.ioctl(proto::IOCTL_SET_FENCE_RING, &request.encode(), 0)
+            .map(drop)
+    }
+
+    /// As for a fence ring, with driver-side conversion into the shared textures.
+    pub fn set_direct_ring(&self, request: &SetDirectRingRequest) -> Result<()> {
+        self.ioctl(proto::IOCTL_SET_DIRECT_RING, &request.encode(), 0)
             .map(drop)
     }
 

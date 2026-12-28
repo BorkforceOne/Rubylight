@@ -190,6 +190,8 @@ The private display driver also has `CAP_COPY_PRIORITY = 1 << 8` and the add fla
 
 Design 37 also reserves private display driver `CAP_ADD_PAIR = 1 << 7` and `IOCTL_ADD_PAIR = ctl_code(0xB0F)` for one alternate size at monitor arrival. Keep the existing ADD layout and both protocol versions unchanged. No input magic, native API feature or route.
 
+[Direct RGB](47-direct-rgb.md) reserves private display driver `CAP_DIRECT_RGB = 1 << 10`, `IOCTL_SET_DIRECT_RING = ctl_code(0xB10)` and ring `STATUS_DIRECT_UNAVAILABLE = 8`. Only a host that sees the capability may request a converted generation. The existing fence ring, client features and protocol versions stay unchanged.
+
 ### 10.4 Native API v1 Features & Routes (`client/protocol/native-api/src/`, `rust/host/web/src/native_api/`)
 
 All under `/api/native/v1`, same authentication, permission and error rules as §5.

@@ -1,7 +1,7 @@
 //! Capture pixel formats, CPU [`Image`] and immutable GPU [`GpuImage`] snapshots,
 //! bounded [`GpuPool`] texture allocation/copying, and staging readback.
 
-use super::{Crop, Device, bridge};
+use super::{Crop, Device, DirectRgb, bridge};
 pub use butterpollo_media_policy::capture_policy::picture::{Image, Pixel, PointerShape};
 
 #[cfg(test)]
@@ -59,6 +59,7 @@ pub struct GpuImage {
     pub(crate) separated_cursor: bool,
     pub width: u32,
     pub height: u32,
+    /// Source colour format. See [`Self::direct_rgb`] before reading the texture.
     pub pixel: Pixel,
     /// Capture timestamp used by pacing and encoders. Future, missing or
     /// more than two-second-old stamps fall back to the conversion time.
@@ -103,6 +104,12 @@ pub struct GpuImage {
     pub desktop_updated: bool,
 }
 impl GpuImage {
+    /// For pictures converted in the display driver, `texture` holds the YUV
+    /// output of this conversion. The source RGB pixels are unavailable.
+    pub fn direct_rgb(&self) -> Option<DirectRgb> {
+        self.lease.as_ref()?.direct_rgb()
+    }
+
     /// Whether this picture came from a capture that actively separated the OS pointer from
     /// the desktop surface (`ddx`, or `idd-push` while the virtual display driver reports
     /// hardware cursor active).
@@ -185,7 +192,7 @@ impl GpuImage {
     /// ([`Pixel::RgbaF16Pq`]): the same texture under another label, no copy. `None` for a
     /// format that cannot hold them: 8 bits are too few, and a 10-bit capture already is HDR10.
     pub fn read_as_hdr10(&self) -> Option<Self> {
-        (self.pixel == Pixel::RgbaF16).then(|| Self {
+        (self.pixel == Pixel::RgbaF16 && self.direct_rgb().is_none()).then(|| Self {
             pixel: Pixel::RgbaF16Pq,
             ..self.clone()
         })
@@ -244,6 +251,10 @@ impl GpuImage {
         }
     }
     pub fn readback(&self, staging: &mut Option<ID3D11Texture2D>) -> Result<Image> {
+        anyhow::ensure!(
+            self.direct_rgb().is_none(),
+            "driver-converted pictures have no RGB pixels to read back"
+        );
         // CPU readback needs the completed pixels anyway. Bound the producer wait before
         // queuing D3D11 work: Map otherwise blocks behind a missing external fence signal,
         // preventing capture recovery. GPU-only readers keep their asynchronous waits.

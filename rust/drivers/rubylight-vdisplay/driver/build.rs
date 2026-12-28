@@ -12,7 +12,59 @@ fn main() -> Result<(), wdk_build::ConfigError> {
     wdk_build::configure_wdk_binary_build()?;
     link_iddcx_stub();
     link_version_resource();
+    compile_direct_shaders();
     Ok(())
+}
+
+/// Build the same two native-size variants as windows/abi/build_shaders.rs. The driver
+/// never loads a shader compiler or accepts bytecode from a host process. The shared
+/// GPL-3.0 shader retains its upstream credits in color.hlsl and NOTICE.
+fn compile_direct_shaders() {
+    use windows::Win32::Graphics::Direct3D::Fxc::{D3DCOMPILE_OPTIMIZATION_LEVEL3, D3DCompile};
+    use windows::core::{PCSTR, s};
+
+    const SOURCE: &str = include_str!("../../../windows/abi/src/shaders/color.hlsl");
+    println!("cargo:rerun-if-changed=../../../windows/abi/src/shaders/color.hlsl");
+    let out = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap());
+    for (name, value) in [("sdr_bgra8", 0), ("pq_scrgb", 1)] {
+        let source = format!(
+            "#define FIXED_HDR {value}\n#define FIXED_PIXEL {value}\n#define FIXED_TONE_MAP 0\n#define FIXED_NATIVE\n{SOURCE}"
+        );
+        // SAFETY: the source and nul-terminated names live through the compile. Each blob
+        // owns the buffer of the size reported by the compiler through the write.
+        unsafe {
+            let mut code = None;
+            let mut errors = None;
+            if let Err(error) = D3DCompile(
+                source.as_ptr().cast(),
+                source.len(),
+                PCSTR::null(),
+                None,
+                None,
+                s!("yuv420_cs"),
+                s!("cs_5_0"),
+                D3DCOMPILE_OPTIMIZATION_LEVEL3,
+                0,
+                &mut code,
+                Some(&mut errors),
+            ) {
+                let detail = errors.map(|blob| {
+                    String::from_utf8_lossy(std::slice::from_raw_parts(
+                        blob.GetBufferPointer().cast(),
+                        blob.GetBufferSize(),
+                    ))
+                    .into_owned()
+                });
+                panic!("compile yuv420_{name}: {error} {detail:?}");
+            }
+            let code = code.expect("shader compiler returned no bytecode");
+            let bytes = std::slice::from_raw_parts(
+                code.GetBufferPointer().cast::<u8>(),
+                code.GetBufferSize(),
+            );
+            std::fs::write(out.join(format!("yuv420_{name}.dxbc")), bytes).unwrap();
+        }
+    }
 }
 
 /// Compile the VERSIONINFO with the SDK's rc.exe and hand the .res to the MSVC linker, which

@@ -7,7 +7,7 @@
 //!
 //! Dual-mode:
 //! - On IddCx 1.11 (`DeviceBackend::D3d12`), binds the `ID3D12Device` with
-//!   `IddCxSwapChainSetDevice2` and copies `pD3D12Surface` on a compute queue of its own
+//!   `IddCxSwapChainSetDevice2` and copies or converts `pD3D12Surface` on its own compute queue
 //!   (`Copier`, `GLOBAL_REALTIME` with `HIGH` fallback), beside the 3D queue a game may fill.
 //! - On IddCx 1.10 (`DeviceBackend::D3d11`), binds `IDXGIDevice` with `IddCxSwapChainSetDevice`
 //!   and passes the exact 1.10 `IDARG_IN_RELEASEANDACQUIREBUFFER2` prefix size.
@@ -32,10 +32,14 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC,
-    D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON,
-    D3D12_TEXTURE_LAYOUT_UNKNOWN, ID3D12Device, ID3D12Resource,
+    D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE,
+    D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON, D3D12_TEXTURE_LAYOUT_UNKNOWN,
+    ID3D12Device, ID3D12Resource,
 };
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
+    DXGI_COLOR_SPACE_TYPE, DXGI_FORMAT, DXGI_SAMPLE_DESC,
+};
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIResource};
 use windows::Win32::System::Threading::{SetEvent, WaitForMultipleObjects, WaitForSingleObject};
 use windows::core::Interface;
@@ -305,6 +309,7 @@ impl SwapChainProcessor {
             in_args.AcquireSystemMemoryBuffer = 0;
             in_args.pD3D12CommandQueue = copier.queue().as_raw().cast();
             let mut buffer = IDARG_OUT_RELEASEANDACQUIREBUFFER2::default();
+            buffer.MetaData.Size = size_of_val(&buffer.MetaData) as u32;
             // SAFETY: `swap_chain` is live, in/out point at local storage, and `copier.queue()`
             // outlives every acquire of this worker.
             let hr: NTSTATUS = unsafe {
@@ -384,9 +389,16 @@ impl SwapChainProcessor {
                         d3d12,
                         &mut copier,
                         surface,
+                        (meta.HwProtectedSurface == 0)
+                            .then_some(DXGI_COLOR_SPACE_TYPE(meta.SurfaceColorSpace as i32)),
                         frame,
                         acquire_at,
                     );
+                } else if surface.is_none() {
+                    rings.retained.latest = false;
+                    if let Some(h) = &rings.handles {
+                        h.reject_direct(0);
+                    }
                 }
                 // Release the acquired COM reference before FinishedProcessingFrame.
                 drop(surface);
@@ -676,12 +688,37 @@ struct RingState12 {
 #[derive(Default)]
 struct Retained12 {
     texture: Option<(ID3D12Resource, D3D12_RESOURCE_DESC)>,
+    /// An RGB snapshot loses its original IddCx color space and access flags.
+    direct_eligible: bool,
+    /// Continuous motion deliberately skips snapshots. Such an older image would move
+    /// the desktop backwards on a live switch between RGB and converted output.
+    latest: bool,
     pending: PendingFrame,
     last_published: Option<Instant>,
     last_retained: Option<Instant>,
 }
 
+fn direct_color(format: u32, color: Option<DXGI_COLOR_SPACE_TYPE>) -> bool {
+    matches!(
+        (format, color),
+        (
+            ring::FORMAT_BGRA8,
+            Some(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)
+        ) | (
+            ring::FORMAT_RGBA16F,
+            Some(DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709)
+        )
+    )
+}
+
 impl Retained12 {
+    fn replacing(&mut self, involves_direct: bool) {
+        if involves_direct && !self.latest {
+            self.pending.clear();
+            self.last_retained = None;
+        }
+    }
+
     fn matches_shape(&self, desc: &D3D12_RESOURCE_DESC) -> bool {
         self.texture
             .as_ref()
@@ -771,6 +808,7 @@ impl Retained12 {
         };
         match copier.copy(&[(texture, surface)], None) {
             Ok(()) => {
+                self.latest = true;
                 self.pending.set(frame);
                 self.last_retained = Some(now);
             }
@@ -894,6 +932,9 @@ impl RingState12 {
             monitor.note_ring_settled(worker_id, Some(h.generation), seq);
             return true;
         }
+        // Check both sides. A transition may go through a clear with no active ring.
+        self.retained
+            .replacing(self.handles.iter().chain(&handles).any(|h| h.is_direct()));
         if !self.close_open_ring(monitor, d3d12, copier) {
             self.drain_failed = true;
             if !device.is_hardware_removed() {
@@ -906,8 +947,12 @@ impl RingState12 {
         let Some(h) = &self.handles else {
             return true;
         };
-        match OpenRing12::open(h.clone(), device, d3d12) {
+        match OpenRing12::open(h.clone(), device, d3d12, copier) {
             Ok(mut open) => {
+                // Pipeline creation may have overlapped a host timeout or mode switch.
+                if monitor.ring_gen.load(Ordering::Acquire) != seq {
+                    return true;
+                }
                 dbglog!(
                     "[rlvd] frame ring {} open (D3D12): {} x {}x{} format {} (target={})",
                     h.generation,
@@ -917,11 +962,12 @@ impl RingState12 {
                     h.format,
                     monitor.target_id()
                 );
-                if monitor.ring_gen.load(Ordering::Acquire) == seq {
-                    monitor
-                        .stats
-                        .ring_open_gen
-                        .store(h.generation, Ordering::Release);
+                monitor
+                    .stats
+                    .ring_open_gen
+                    .store(h.generation, Ordering::Release);
+                if self.retained.pending.current().is_some() && !self.retained.direct_eligible {
+                    h.reject_direct(h.format);
                 }
                 self.retained.seed(device, d3d12, copier, &mut open);
                 let generation = h.generation;
@@ -933,7 +979,7 @@ impl RingState12 {
                     "[rlvd] frame ring {} (D3D12) did not open: status {status} detail {detail:#x}",
                     h.generation
                 );
-                h.header().set_status(status, detail);
+                h.open_failed(status, detail);
             }
         }
         true
@@ -952,6 +998,9 @@ impl RingState12 {
         d3d12: &ID3D12Device,
         copier: &mut Copier,
     ) -> bool {
+        if self.seen != Some(monitor.ring_gen.load(Ordering::Acquire)) {
+            return false;
+        }
         let Some(open) = &mut self.open else {
             return false;
         };
@@ -985,6 +1034,7 @@ impl RingState12 {
         d3d12: &ID3D12Device,
         copier: &mut Copier,
         surface: &ID3D12Resource,
+        color: Option<DXGI_COLOR_SPACE_TYPE>,
         frame: Frame,
         now: Instant,
     ) -> bool {
@@ -998,10 +1048,26 @@ impl RingState12 {
         );
         stats.surface_format.store(format, Ordering::Release);
         stats.acquired.fetch_add(1, Ordering::AcqRel);
-        let Some(open) = &mut self.open else {
+        let eligible = direct_color(format, color)
+            && !desc
+                .Flags
+                .contains(D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE);
+        self.retained.latest = false;
+        if !eligible && let Some(h) = self.handles.as_ref().filter(|h| h.is_direct()) {
+            h.reject_direct(format);
+            if color.is_none() {
+                // Never use a hardware-protected image as a shader input or a retry source.
+                self.retained.pending.clear();
+                self.retained.last_retained = None;
+                return false;
+            }
+        }
+        let current = self.seen == Some(monitor.ring_gen.load(Ordering::Acquire));
+        let Some(open) = self.open.as_mut().filter(|_| current) else {
             if let Some(h) = &self.handles {
                 h.header().set_surface(width, height, format);
             }
+            self.retained.direct_eligible = eligible;
             self.retained
                 .keep(d3d12, copier, surface, &desc, frame, now);
             return false;
@@ -1025,6 +1091,8 @@ impl RingState12 {
                 stats.pushed.fetch_add(1, Ordering::AcqRel);
                 self.retained.last_published = Some(now);
                 if snapshot_copied {
+                    self.retained.latest = true;
+                    self.retained.direct_eligible = eligible;
                     self.retained.pending.mark_published(frame);
                     self.retained.last_retained = Some(now);
                 } else if should_retain {
@@ -1034,6 +1102,7 @@ impl RingState12 {
                 false
             }
             Pushed::Dropped | Pushed::Mismatch => {
+                self.retained.direct_eligible = eligible;
                 self.retained
                     .keep(d3d12, copier, surface, &desc, frame, now);
                 false
@@ -1337,7 +1406,7 @@ impl RingState11 {
                     "[rlvd] frame ring {} (D3D11) did not open: status {status} detail {detail:#x}",
                     h.generation
                 );
-                h.header().set_status(status, detail);
+                h.open_failed(status, detail);
             }
         }
         true
@@ -1446,6 +1515,39 @@ impl RingState11 {
 #[cfg(test)]
 mod tests {
     use super::burst_pace_from_knobs;
+
+    #[test]
+    fn direct_replacement_only_seeds_the_last_acquisition() {
+        let frame = super::Frame {
+            present_qpc: 1,
+            acquire_qpc: 2,
+            frame_number: 3,
+        };
+        let mut saved = super::Retained12::default();
+        saved.pending.mark_published(frame);
+        saved.replacing(false);
+        assert_eq!(saved.pending.current(), Some(frame));
+        saved.replacing(true);
+        assert_eq!(saved.pending.current(), None);
+        saved.latest = true;
+        saved.pending.set(frame);
+        saved.replacing(true);
+        assert_eq!(saved.pending.current(), Some(frame));
+        assert!(saved.pending.is_pending());
+    }
+
+    #[test]
+    fn direct_color_requires_the_matching_surface_metadata() {
+        use super::{
+            DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709 as LINEAR,
+            DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709 as SDR, direct_color, ring,
+        };
+        assert!(direct_color(ring::FORMAT_BGRA8, Some(SDR)));
+        assert!(direct_color(ring::FORMAT_RGBA16F, Some(LINEAR)));
+        assert!(!direct_color(ring::FORMAT_BGRA8, Some(LINEAR)));
+        assert!(!direct_color(ring::FORMAT_RGBA16F, Some(SDR)));
+        assert!(!direct_color(ring::FORMAT_BGRA8, None));
+    }
 
     #[test]
     fn burst_pace_is_quarantined_off_by_default_and_requires_explicit_opt_in() {

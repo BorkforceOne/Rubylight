@@ -655,6 +655,18 @@ impl Encoder {
             }
         }
     }
+    pub(crate) fn direct_rgb(&self, image: &GpuImage) -> Option<crate::capture::DirectRgb> {
+        if self.overlay.is_some()
+            || self.focus.settings.is_some()
+            || self.focus.fixed.is_some()
+            || !self.accepts_gpu_device(image)
+        {
+            return None;
+        }
+        self.compute
+            .as_ref()?
+            .direct_rgb(&self.config, image, self.luminance)
+    }
     pub fn accepts_gpu_device(&self, image: &GpuImage) -> bool {
         self.matches_capture_device(image)
             && (self.compute.is_none() || crate::compute::shareable(&image.texture))
@@ -1326,8 +1338,19 @@ mod repeat_dynamic_tests {
             )
             .expect("upload test image")
         };
+        let native = picture(64);
+        assert!(!encoder.direct_rgb(&native).unwrap().ten_bit());
+        encoder.overlay = Some(crate::overlay::Overlay::new(
+            1,
+            [0, 0],
+            [64, 64],
+            1,
+            Arc::from(vec![255; 64 * 64 * 4]),
+        ));
+        assert!(encoder.direct_rgb(&native).is_none());
+        encoder.overlay = None;
         let first = encoder
-            .encode_gpu(&picture(64), true, config.bitrate_kbps)
+            .encode_gpu(&native, true, config.bitrate_kbps)
             .unwrap();
         assert!(first.is_empty());
 
@@ -1337,7 +1360,9 @@ mod repeat_dynamic_tests {
             std::thread::sleep(crate::nvenc::DRAIN_TIMEOUT + std::time::Duration::from_millis(100));
             write_up_to(2);
         });
-        let resized = encoder.encode_gpu(&picture(32), false, config.bitrate_kbps);
+        let smaller = picture(32);
+        assert!(encoder.direct_rgb(&smaller).is_none());
+        let resized = encoder.encode_gpu(&smaller, false, config.bitrate_kbps);
         game.join().unwrap();
         assert_eq!(resized.unwrap().len(), 1, "the first picture");
         assert!(!encoder.compute_fell_back());

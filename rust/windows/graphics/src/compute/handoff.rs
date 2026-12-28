@@ -183,8 +183,14 @@ impl Compute {
             // OpenSharedResource1 fails with E_INVALIDARG (RX 7900 XT, October 16).
             Flags: match access {
                 Access::Simultaneous => {
-                    D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
-                        | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS
+                    let flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+                        | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
+                    // The display driver's compute shader writes both planes of a YUV ring.
+                    if matches!(format, DXGI_FORMAT_NV12 | DXGI_FORMAT_P010) {
+                        flags | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                    } else {
+                        flags
+                    }
                 }
                 Access::InTurns => D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
             },

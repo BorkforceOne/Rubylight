@@ -289,6 +289,23 @@ pub(super) fn encode_frame(
     let fresh = last_image
         .as_ref()
         .is_none_or(|previous| !std::ptr::eq(previous.as_ptr(), Arc::as_ptr(raw_image)));
+    // Keep the preflight and the subsequent pointer decision on the same
+    // snapshot. A concurrent toggle stays pending for the next picture.
+    let cursor_gen = s.client_cursor.toggle_gen();
+    let client_cursor = s.client_cursor.active();
+    #[cfg(windows)]
+    if !direct::accepts(
+        s,
+        stream,
+        image,
+        client_cursor && can_leave_pointer_out(backend, image.cursor_separated()),
+        active,
+        menu,
+        focus,
+    ) {
+        latest.require_rgb();
+        return Ok(EncodeStep::Continue);
+    }
     let invalidation = if s.invalidation_pending.load(Ordering::Acquire) {
         let mut pending = s.invalidation.lock().unwrap();
         let taken = pending.take();
@@ -338,10 +355,7 @@ pub(super) fn encode_frame(
     let keyframe = idr || dvr_keyframe;
     // The device may draw a pointer delivered apart from the desktop.
     // Keep an embedded pointer in the video and hide the device's copy.
-    // Snapshot `toggle_gen` before reading `active()` so any concurrent enable/disable
-    // landing mid-pass stays pending for the next tick.
-    let cursor_gen = s.client_cursor.toggle_gen();
-    let leave_pointer_out = s.client_cursor.active()
+    let leave_pointer_out = client_cursor
         && {
             let separated = can_leave_pointer_out(backend, image.cursor_separated());
             let raw_pointer = image.pointer().filter(|_| separated);
@@ -692,6 +706,20 @@ pub(super) fn encode_frame(
                 }),
                 EncodeOutcome::Shed => Ok(EncodeStep::Shed { output, begin }),
                 EncodeOutcome::Accepted => {
+                    #[cfg(windows)]
+                    if backend == "idd-push" {
+                        latest.offer_direct_rgb(capture_wake, || {
+                            if !Arc::ptr_eq(raw_image, image)
+                                || s.frame_warp.enabled()
+                                || menu.has_overlay()
+                                || focus.on()
+                                || !direct::at_stream_rate(raw_image, stream)
+                            {
+                                return None;
+                            }
+                            active.direct_rgb(presented_image)
+                        });
+                    }
                     share.sent(begin);
                     focus.encoded(begin, || active.focus_stats().map_or(0, |stats| stats.maps));
                     Ok(EncodeStep::Encoded {

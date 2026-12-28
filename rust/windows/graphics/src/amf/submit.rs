@@ -432,6 +432,19 @@ impl Encoder {
         }
         Ok(())
     }
+    pub(crate) fn direct_rgb(&self, image: &GpuImage) -> Option<crate::capture::DirectRgb> {
+        if self.overlay.is_some()
+            || self.focus.settings.is_some()
+            || self.focus.fixed.is_some()
+            || !self.accepts_gpu_device(image)
+        {
+            return None;
+        }
+        self.compute
+            .as_ref()?
+            .converter
+            .direct_rgb(&self.config, image, self.luminance)
+    }
     pub fn accepts_gpu_device(&self, image: &GpuImage) -> bool {
         if self.restart_due && self.in_flight.is_empty() {
             return false;

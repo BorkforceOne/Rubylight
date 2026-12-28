@@ -108,6 +108,7 @@ impl TenBitCheck {
         !self.settled
             && image.desktop_updated
             && image.pixel == Pixel::Bgra8
+            && image.direct_rgb().is_none()
             && matches!(backend, "idd-push" | "wgc")
             && butterpollo_media_policy::encoder_gpu::is_amd(image.gpu.vendor)
             && image.width >= COLUMNS

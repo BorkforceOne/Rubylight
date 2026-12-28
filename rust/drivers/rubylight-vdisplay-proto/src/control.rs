@@ -15,9 +15,11 @@ use crate::modes;
 use crate::ring;
 
 mod add_pair;
+mod direct;
 mod frame_ring;
 mod hardware_cursor;
 pub use add_pair::AddPairRequest;
+pub use direct::{DirectRgb, SetDirectRingRequest};
 pub use frame_ring::{ClearFrameRingRequest, SetFenceRingRequest, SetFrameRingRequest};
 pub use hardware_cursor::{ClearHardwareCursorRequest, SetHardwareCursorRequest};
 
@@ -86,9 +88,11 @@ pub const IOCTL_CLEAR_HARDWARE_CURSOR: u32 = ctl_code(0xB0E);
 /// other screen of a foldable. Input [`AddPairRequest`], output [`AddReply`]. Present when the
 /// driver reports [`CAP_ADD_PAIR`].
 pub const IOCTL_ADD_PAIR: u32 = ctl_code(0xB0F);
+/// Install one converted generation. Requires [`CAP_DIRECT_RGB`].
+pub const IOCTL_SET_DIRECT_RING: u32 = ctl_code(0xB10);
 
 /// Every IOCTL this protocol defines, for the uniqueness test and the driver's dispatch.
-pub const ALL_IOCTLS: [u32; 16] = [
+pub const ALL_IOCTLS: [u32; 17] = [
     IOCTL_GET_INFO,
     IOCTL_ADD,
     IOCTL_REMOVE,
@@ -105,6 +109,7 @@ pub const ALL_IOCTLS: [u32; 16] = [
     IOCTL_SET_HARDWARE_CURSOR,
     IOCTL_CLEAR_HARDWARE_CURSOR,
     IOCTL_ADD_PAIR,
+    IOCTL_SET_DIRECT_RING,
 ];
 
 /// NTSTATUS values the driver completes requests with, and the Win32 error each becomes in
@@ -250,6 +255,8 @@ pub const CAP_COPY_PRIORITY: u32 = 1 << 8;
 /// Without it, as in every driver before 8.1.4 and with `RLVD_COPY_QUEUE=copy`, on the card's copy
 /// engine.
 pub const CAP_COMPUTE_COPY: u32 = 1 << 9;
+/// The driver can accept [`SetDirectRingRequest`] on a D3D12 compute swap chain.
+pub const CAP_DIRECT_RGB: u32 = 1 << 10;
 
 /// [`IOCTL_GET_INFO`] reply.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

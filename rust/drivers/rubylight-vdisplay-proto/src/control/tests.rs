@@ -479,6 +479,97 @@ fn frame_ring_request_refuses_inconsistent_rings() {
     );
 }
 
+fn native_color(hdr: bool) -> [u32; 20] {
+    let mut values = [0; 20];
+    let mode = u32::from(hdr);
+    values[..9].copy_from_slice(&[1920, 1080, 1920, 1080, mode, mode, 1 + mode, 0, mode]);
+    values[9] = 1.25f32.to_bits();
+    values[10] = 1f32.to_bits();
+    values[19] = 10f32.to_bits();
+    values
+}
+
+#[test]
+fn direct_ring_is_explicit_and_backward_compatible() {
+    assert_eq!(function_of(IOCTL_SET_DIRECT_RING), 0xB10);
+    assert_eq!(CAP_DIRECT_RGB, 1 << 10);
+    assert_eq!(ring::STATUS_DIRECT_UNAVAILABLE, 8);
+    for (hdr, source, target) in [
+        (false, ring::FORMAT_BGRA8, 103),
+        (true, ring::FORMAT_RGBA16F, 104),
+    ] {
+        let conversion = DirectRgb::new(native_color(hdr)).unwrap();
+        assert_eq!(conversion.target_format(), target);
+        assert_eq!(conversion.source_format(), source);
+        let fenced = SetFenceRingRequest {
+            ring: SetFrameRingRequest {
+                format: source,
+                ..ring_request()
+            },
+            written_fence: 0x208,
+            released_fence: 0x20c,
+        };
+        let mut request = SetDirectRingRequest { fenced, conversion };
+        let bytes = request.encode();
+        assert_eq!(bytes.len(), 232);
+        assert_eq!(bytes[..152], fenced.encode());
+        assert_eq!(bytes[152..156], 1920u32.to_le_bytes());
+        assert!(request.handles().eq(fenced.handles()));
+        assert_eq!(SetDirectRingRequest::decode(&bytes), Ok(request));
+        assert!(SetFenceRingRequest::decode(&bytes).is_err());
+        assert!(SetDirectRingRequest::decode(&fenced.encode()).is_err());
+        request.fenced.ring.width += 2;
+        assert!(request.validate().is_err());
+        assert!(SetDirectRingRequest::decode(&request.encode()).is_err());
+        request.fenced = fenced;
+        request.fenced.ring.format = if hdr {
+            ring::FORMAT_BGRA8
+        } else {
+            ring::FORMAT_RGBA16F
+        };
+        assert!(SetDirectRingRequest::decode(&request.encode()).is_err());
+        request.fenced = fenced;
+        request.fenced.released_fence = fenced.ring.textures[0];
+        assert!(SetDirectRingRequest::decode(&request.encode()).is_err());
+    }
+}
+
+#[test]
+fn direct_rejects_non_native_color_and_unavailable_inputs() {
+    for hdr in [false, true] {
+        for index in 0..20 {
+            let mut values = native_color(hdr);
+            values[index] = match index {
+                0..=3 => values[index] + 2,
+                4 | 5 | 8 => 1 - values[index],
+                6 => {
+                    if hdr {
+                        1
+                    } else {
+                        3
+                    }
+                }
+                7 | 17 => 2,
+                9 => f32::NAN.to_bits(),
+                10 => 0,
+                19 => f32::INFINITY.to_bits(),
+                _ => 1,
+            };
+            assert!(DirectRgb::new(values).is_err(), "accepted word {index}");
+        }
+        for size in [0, 1, 1079, modes::MAX_DIMENSION + 2] {
+            let mut values = native_color(hdr);
+            values[0] = size;
+            values[2] = size;
+            assert!(DirectRgb::new(values).is_err());
+        }
+        let mut full = native_color(hdr);
+        full[7] = 1;
+        full[17] = 1;
+        assert_eq!(DirectRgb::new(full).unwrap().values(), &full);
+    }
+}
+
 #[test]
 fn fence_ring_request_extends_the_ring_request() {
     let request = SetFenceRingRequest {

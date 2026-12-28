@@ -193,6 +193,8 @@ pub const STATUS_WRONG_ADAPTER: u32 = 5;
 pub const STATUS_DEVICE_LOST: u32 = 6;
 /// The fence ring exhausted its monotonic sequence; the host replaces it with fresh fences.
 pub const STATUS_RENEW_REQUIRED: u32 = 7;
+/// This generation cannot deliver converted pictures. Request a fresh RGB ring.
+pub const STATUS_DIRECT_UNAVAILABLE: u32 = 8;
 /// Leave headroom for a host to observe retirement before any 32-bit sequence could wrap.
 pub const FENCE_SEQUENCE_LIMIT: u32 = u32::MAX - 1024;
 

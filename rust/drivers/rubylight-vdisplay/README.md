@@ -141,6 +141,14 @@ IddCx 1.11 stub (`fetch-iddcx.ps1`, pinned WDK `10.0.28000.2526`) and probes
   instead of 5 with D3D11 (#256), and copies of 28 to 59 ms (#370);
   `RLVD_COPY_QUEUE=copy` (machine environment variable, then restarting `Root\RubylightVDisplay`)
   brings it back for a comparison.
+- **Direct RGB conversion** (28 December 2026). A driver with
+  `CAP_DIRECT_RGB` can accept `IOCTL_SET_DIRECT_RING` on that compute queue.
+  The source dimensions and RGB format still name the compositor surface.
+  The immutable conversion describes NV12 or P010 for all shared slots.
+  Both sides retain the existing written and released fences. The host can
+  replace the generation with ordinary RGB on refusal or when another
+  consumer needs RGB. See [the design and tests](../../../docs/designs/47-direct-rgb.md).
+  Hosts using the previous requests continue to receive RGB.
 - **How long the card works on a copy:** the driver samples D3D12 copies every 100 ms and
   times every copy while the queue backs up or the last sample took at least 4 ms. This keeps
   timestamp readback off most frames. The ring's `W_COPY_RUN` carries a sample's duration and

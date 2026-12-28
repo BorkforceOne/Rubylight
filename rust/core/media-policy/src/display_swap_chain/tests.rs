@@ -4,6 +4,17 @@ use crate::encoder_gpu::{AMD_VENDOR, INTEL_VENDOR, NVIDIA_VENDOR};
 
 const W11_24H2: u32 = 26100;
 
+#[test]
+fn direct_conversion_avoids_pictures_the_stream_cannot_take() {
+    assert!(direct_rate(Some(60), 59_940));
+    assert!(direct_rate(Some(120), 120_000));
+    assert!(direct_rate(Some(60), 120_000));
+    assert!(!direct_rate(Some(240), 60_000));
+    assert!(!direct_rate(Some(60), 0));
+    assert!(!direct_rate(None, 60_000));
+    assert!(!direct_rate(Some(0), 60_000));
+}
+
 fn card(name: &str, vendor: u32, luid: u32) -> Card {
     Card {
         name: name.into(),

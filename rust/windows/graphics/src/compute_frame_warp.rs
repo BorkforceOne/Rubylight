@@ -235,7 +235,8 @@ impl FrameWarpGpu {
     /// takes this queue's fence as the read.
     pub fn can_read(&self, image: &GpuImage) -> bool {
         let device = self.compute.device.as_raw() as usize;
-        shareable(&image.texture)
+        image.direct_rgb().is_none()
+            && shareable(&image.texture)
             && image
                 .ready
                 .as_ref()

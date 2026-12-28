@@ -1,11 +1,11 @@
 //! A swap-chain worker's D3D12 queue: the one queue that reads the swap chain's surfaces,
 //! which IddCx 1.11 must be told about on every acquire (`IDARG_IN_RELEASEANDACQUIREBUFFER2::
 //! pD3D12CommandQueue`) so it orders the OS's writes before these reads. The OS holds back whatever
-//! follows on that queue, so only this worker's copies go to it: those of the surfaces, and those
-//! of the driver's own retained picture, which seeds a new ring or is tried again in a full one.
+//! follows on that queue, so only this worker's copies and direct conversions go to it. The
+//! driver's retained RGB picture seeds a new ring or is tried again in a full one.
 //!
-//! A compute queue, as for the host's colour conversion, rather than a direct/3D queue: the only
-//! work is `CopyResource` between identical-format textures, and a game that fills the card's 3D
+//! A compute queue, as for the host's colour conversion, rather than a direct/3D queue:
+//! it accepts both `CopyResource` and direct conversion, and a game that fills the card's 3D
 //! queue is not in its way. IddCx asks for a queue of no particular type. 7.7.0 to 8.1.3 used a copy
 //! queue (`D3D12_COMMAND_LIST_TYPE_COPY`), the card's copy engine, which AMD and NVIDIA advise
 //! against for copies within the card's own memory and which was far slower on RDNA 4 (issues #256
@@ -25,11 +25,15 @@
 //! for on the hot path: the copy is refused and the frame dropped, because the worker runs
 //! inside the swap chain's window, which DWM waits on.
 
+pub(crate) mod direct;
+
+#[cfg(test)]
 use std::mem::ManuallyDrop;
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use rubylight_vdisplay_proto::control::DirectRgb;
 use rubylight_vdisplay_proto::ring::{CopyQueue, CopyRun};
 use windows::Win32::Foundation::{E_FAIL, WAIT_OBJECT_0};
 use windows::Win32::Graphics::Direct3D12::{
@@ -39,13 +43,11 @@ use windows::Win32::Graphics::Direct3D12::{
     D3D12_FEATURE_D3D12_OPTIONS3, D3D12_FEATURE_DATA_D3D12_OPTIONS3, D3D12_FENCE_FLAG_NONE,
     D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_READBACK, D3D12_QUERY_HEAP_DESC,
     D3D12_QUERY_HEAP_TYPE_COPY_QUEUE_TIMESTAMP, D3D12_QUERY_HEAP_TYPE_TIMESTAMP,
-    D3D12_QUERY_TYPE_TIMESTAMP, D3D12_RESOURCE_BARRIER, D3D12_RESOURCE_BARRIER_0,
-    D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES, D3D12_RESOURCE_BARRIER_FLAG_NONE,
-    D3D12_RESOURCE_BARRIER_TYPE_TRANSITION, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_BUFFER,
+    D3D12_QUERY_TYPE_TIMESTAMP, D3D12_RESOURCE_DESC, D3D12_RESOURCE_DIMENSION_BUFFER,
     D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS, D3D12_RESOURCE_FLAGS,
-    D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_TRANSITION_BARRIER,
-    D3D12_TEXTURE_LAYOUT_ROW_MAJOR, ID3D12CommandAllocator, ID3D12CommandList, ID3D12CommandQueue,
-    ID3D12Device, ID3D12Fence, ID3D12GraphicsCommandList, ID3D12QueryHeap, ID3D12Resource,
+    D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+    ID3D12CommandAllocator, ID3D12CommandList, ID3D12CommandQueue, ID3D12Device, ID3D12Fence,
+    ID3D12GraphicsCommandList, ID3D12QueryHeap, ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 use windows::Win32::System::Threading::{ResetEvent, WaitForSingleObject};
@@ -125,23 +127,14 @@ fn needs_barrier(queue: CopyQueue, flags: D3D12_RESOURCE_FLAGS) -> bool {
 /// # Safety
 /// `list` is open for recording, and `texture` is in `COPY_DEST` on it and lives until it ended.
 unsafe fn back_to_common(list: &ID3D12GraphicsCommandList, texture: &ID3D12Resource) {
-    let mut transition = ManuallyDrop::new(D3D12_RESOURCE_TRANSITION_BARRIER {
-        pResource: ManuallyDrop::new(Some(texture.clone())),
-        Subresource: D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
-        StateBefore: D3D12_RESOURCE_STATE_COPY_DEST,
-        StateAfter: D3D12_RESOURCE_STATE_COMMON,
-    });
-    // SAFETY: a bitwise copy whose one reference is released below, after its last use.
-    let held = unsafe { core::ptr::read(&raw const transition) };
-    let barrier = D3D12_RESOURCE_BARRIER {
-        Type: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
-        Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
-        Anonymous: D3D12_RESOURCE_BARRIER_0 { Transition: held },
-    };
-    // SAFETY: the caller's list and texture; the reference taken above is released once.
+    // SAFETY: the caller guarantees the recording list and COPY_DEST texture.
     unsafe {
-        list.ResourceBarrier(&[barrier]);
-        ManuallyDrop::drop(&mut transition.pResource);
+        direct::transition(
+            list,
+            texture,
+            D3D12_RESOURCE_STATE_COPY_DEST,
+            D3D12_RESOURCE_STATE_COMMON,
+        );
     }
 }
 
@@ -279,14 +272,18 @@ struct List {
     retained: Vec<ID3D12Resource>,
     /// External ring fence signaled after this list, kept alive until `done` completes.
     retained_fence: Option<ID3D12Fence>,
-    /// Its last submission's timestamps have not been read yet.
-    timed: bool,
+    /// Keep the recorded descriptors and pipeline pinned even if a ring teardown is deferred.
+    direct: Option<Arc<direct::Direct>>,
+    /// Ordinal of an RGB copy whose timestamps have not been read yet.
+    timed: Option<u32>,
 }
 
 pub struct Copier {
     kind: CopyQueue,
     queue: ID3D12CommandQueue,
     clock: Option<Clock>,
+    /// Unlike the private fence this counts only copies, including the untimed ones.
+    copies: u32,
     /// The newest finished sample; its `count` is `0` before the first.
     run: CopyRun,
     fence: ID3D12Fence,
@@ -380,7 +377,8 @@ impl Copier {
                     done: 0,
                     retained: Vec::with_capacity(2),
                     retained_fence: None,
-                    timed: false,
+                    direct: None,
+                    timed: None,
                 }
             };
             lists.push(list);
@@ -388,6 +386,7 @@ impl Copier {
         Ok(Self {
             kind,
             clock: Clock::new(device, &queue, kind),
+            copies: 0,
             run: CopyRun {
                 queue: kind,
                 count: 0,
@@ -407,6 +406,25 @@ impl Copier {
         &self.queue
     }
 
+    pub(crate) fn prepare_direct(
+        &self,
+        device: &ID3D12Device,
+        conversion: DirectRgb,
+    ) -> Result<Arc<direct::Direct>, Error> {
+        if self.kind != CopyQueue::Compute {
+            return Err(Error::new(
+                E_FAIL,
+                "direct conversion needs a compute queue",
+            ));
+        }
+        let shader: &[u8] = if conversion.ten_bit() {
+            include_bytes!(concat!(env!("OUT_DIR"), "/yuv420_pq_scrgb.dxbc"))
+        } else {
+            include_bytes!(concat!(env!("OUT_DIR"), "/yuv420_sdr_bgra8.dxbc"))
+        };
+        direct::Direct::new(device, conversion, shader, LISTS).map(Arc::new)
+    }
+
     /// The newest timed copy that ended, by the card's own clock.
     pub fn run(&self) -> Option<CopyRun> {
         (self.run.count != 0).then_some(self.run)
@@ -421,14 +439,12 @@ impl Copier {
         for step in 0..LISTS {
             let index = (self.next + step) % LISTS;
             let list = &mut self.lists[index];
-            if list.timed && completed >= list.done {
-                list.timed = false;
-                if let Some(micros) = clock.micros(index) {
-                    // The private fence advances once per copy. The host estimates busy time
-                    // from the difference, which must include the intervening untimed copies.
-                    self.run.count = (list.done as u32).max(1);
-                    self.run.micros = micros;
-                }
+            if completed >= list.done
+                && let Some(count) = list.timed.take()
+                && let Some(micros) = clock.micros(index)
+            {
+                self.run.count = count;
+                self.run.micros = micros;
             }
         }
     }
@@ -450,6 +466,17 @@ impl Copier {
         pairs: &[(&ID3D12Resource, &ID3D12Resource)],
         signal: Option<(&ID3D12Fence, u64)>,
     ) -> Result<(), CopyError> {
+        self.submit(pairs, signal, None)
+    }
+
+    /// With a direct ring the first pair is the validated YUV target and RGB input.
+    /// Any remaining pair is the usual, sparse RGB snapshot for a static desktop.
+    pub(crate) fn submit(
+        &mut self,
+        pairs: &[(&ID3D12Resource, &ID3D12Resource)],
+        signal: Option<(&ID3D12Fence, u64)>,
+        direct: Option<&Arc<direct::Direct>>,
+    ) -> Result<(), CopyError> {
         // SAFETY: a plain read of this queue's own fence.
         let completed = unsafe { self.fence.GetCompletedValue() };
         if completed == u64::MAX {
@@ -459,12 +486,7 @@ impl Copier {
             )));
         }
         self.read_clock(completed);
-        for slot in &mut self.lists {
-            if completed >= slot.done {
-                slot.retained.clear();
-                slot.retained_fence = None;
-            }
-        }
+        self.release_completed_at(completed);
         let first = 2 * self.next as u32;
         let entry = &mut self.lists[self.next];
         if completed < entry.done {
@@ -472,17 +494,19 @@ impl Copier {
         }
         let now = Instant::now();
         let clock = self.clock.as_mut().filter(|clock| {
-            sample_due(
-                now,
-                clock.next_sample,
-                self.run.micros,
-                completed < self.value,
-            )
+            direct.is_none()
+                && sample_due(
+                    now,
+                    clock.next_sample,
+                    self.run.micros,
+                    completed < self.value,
+                )
         });
         // SAFETY: the allocator's last submission finished (checked above), and only this
         // worker records on it. Every resource is live for the call and in the common state, where
         // each destination is again at the end (module docs). The queries and the buffer they go
-        // to have two places for every list.
+        // to have two places for every list. The direct descriptor table follows this
+        // same list index, and OpenRing12 checked both textures against its conversion.
         unsafe {
             entry.allocator.Reset()?;
             entry.list.Reset(&entry.allocator, None)?;
@@ -491,10 +515,17 @@ impl Copier {
                     .list
                     .EndQuery(&clock.heap, D3D12_QUERY_TYPE_TIMESTAMP, first);
             }
-            for &(destination, source) in pairs {
+            let copies = if let Some(pipeline) = direct {
+                let (target, source) = pairs[0];
+                pipeline.record(&entry.list, self.next, source, target);
+                &pairs[1..]
+            } else {
+                pairs
+            };
+            for &(destination, source) in copies {
                 entry.list.CopyResource(destination, source);
             }
-            for &(destination, _) in pairs {
+            for &(destination, _) in copies {
                 if self.kind != CopyQueue::Copy
                     && needs_barrier(self.kind, destination.GetDesc().Flags)
                 {
@@ -518,11 +549,15 @@ impl Copier {
             entry.retained.push(ID3D12Resource::clone(destination));
             entry.retained.push(ID3D12Resource::clone(source));
         }
-        entry.timed = clock.is_some();
+        if direct.is_none() {
+            self.copies = self.copies.wrapping_add(1).max(1);
+        }
+        entry.timed = clock.is_some().then_some(self.copies);
         if let Some(clock) = clock {
             clock.next_sample = now + Duration::from_millis(100);
         }
         entry.retained_fence = signal.map(|(fence, _)| ID3D12Fence::clone(fence));
+        entry.direct = direct.cloned();
         // Always signal our own fence even if the external ring fence fails, so `entry.done`
         // and `drain_gpu()` never stall waiting on an unsignaled fence value.
         let target = self.value + 1;
@@ -564,10 +599,7 @@ impl Copier {
     }
 
     fn clear_retained(&mut self) {
-        for entry in &mut self.lists {
-            entry.retained.clear();
-            entry.retained_fence = None;
-        }
+        self.release_completed_at(u64::MAX);
     }
 
     fn release_completed_at(&mut self, completed: u64) {
@@ -575,6 +607,7 @@ impl Copier {
             if completed >= entry.done {
                 entry.retained.clear();
                 entry.retained_fence = None;
+                entry.direct = None;
             }
         }
     }

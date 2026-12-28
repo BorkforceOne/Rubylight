@@ -4,7 +4,7 @@
 //! drains the compute queue on drop so a final `Signal` queued by [`Lent::drop`]
 //! completes before the fences, context or imported ring textures are freed.
 
-use super::{Consumer, Device, Remote, Section};
+use super::{Consumer, Device, DirectRgb, Remote, Section};
 use anyhow::{Context, Result};
 use rubylight_vdisplay_proto::ring::{Header, MAX_SLOTS, SlotState};
 use std::{
@@ -27,6 +27,8 @@ use windows::{
 /// the ring hold it, so a slot is freed even after the session closed.
 pub(super) struct Fences {
     section: Arc<Section>,
+    /// What this generation stores, retained until its last lent image drops.
+    pub(super) direct: Option<DirectRgb>,
     pub(super) compute: Arc<crate::compute::Compute>,
     remote: Option<Arc<Remote>>,
     skip_drop_wait: AtomicBool,
@@ -91,6 +93,7 @@ impl Fences {
         section: Arc<Section>,
         read_in_place: bool,
         remote: Option<Arc<Remote>>,
+        direct: Option<DirectRgb>,
     ) -> Result<Self> {
         let device: ID3D11Device5 = gpu.device.cast()?;
         let (written, written11, written_handle) = compute.share_fence(&device)?;
@@ -98,6 +101,7 @@ impl Fences {
         let (bridge, bridge11, _) = compute.share_fence(&device)?;
         Ok(Self {
             section,
+            direct,
             compute,
             remote,
             skip_drop_wait: AtomicBool::new(false),
@@ -325,6 +329,10 @@ pub(crate) struct Lent {
 }
 
 impl Lent {
+    pub(in crate::capture) fn direct_rgb(&self) -> Option<DirectRgb> {
+        self.fences.direct
+    }
+
     pub(super) fn new(
         fences: &Arc<Fences>,
         slot: usize,
@@ -353,6 +361,10 @@ impl Lent {
     /// Make the capture's D3D11 device wait for the driver's copy before any D3D11 read of
     /// the texture. Only readers other than the compute conversion need it.
     pub(crate) fn order_d3d11(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.fences.direct.is_none(),
+            "a driver-converted picture has no RGB texture"
+        );
         let mut waited = self.d3d11.lock().unwrap();
         if !*waited {
             self.fences.order_d3d11(self.seq)?;

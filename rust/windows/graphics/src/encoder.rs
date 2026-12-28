@@ -371,12 +371,30 @@ impl Encoder {
         }
         Ok(created)
     }
+    /// The exact RGB conversion the virtual display driver can do for this encoder.
+    /// The stream also checks for other consumers of the original RGB picture.
+    pub fn direct_rgb(&self, image: &GpuImage) -> Option<crate::capture::DirectRgb> {
+        match self {
+            Self::Amf(e) => e.direct_rgb(image),
+            Self::Nvenc(e) => e.direct_rgb(image),
+            Self::Qsv(_) | Self::Pyrowave(_) => None,
+        }
+    }
+
     pub fn encode_gpu(
         &mut self,
         image: &GpuImage,
         idr: bool,
         bitrate: u32,
     ) -> Result<Vec<Encoded>> {
+        // Check before the repeat caches too. A changed stream must get a fresh RGB
+        // picture, never reinterpret an old YUV ring slot as the original desktop.
+        if let Some(request) = image.direct_rgb() {
+            anyhow::ensure!(
+                self.direct_rgb(image) == Some(request),
+                "the encoder no longer accepts this virtual display conversion"
+            );
+        }
         match self {
             Self::Amf(e) => e.encode_gpu(image, idr, bitrate),
             Self::Nvenc(e) => e.encode_gpu(image, idr, bitrate),

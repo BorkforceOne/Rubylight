@@ -44,6 +44,7 @@ use retained::allow_compute_generation;
 pub use retained::drain_retained;
 mod convert;
 mod device;
+pub(crate) mod direct_yuv;
 mod fixed;
 mod focus;
 mod pipeline;
@@ -439,6 +440,9 @@ pub use planar::Planes;
 mod access_tests;
 #[cfg(test)]
 mod ayuv_tests;
+#[cfg(test)]
+#[path = "compute/tests/direct.rs"]
+mod direct_tests;
 #[cfg(test)]
 pub(crate) mod readback;
 #[cfg(test)]

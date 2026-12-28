@@ -48,6 +48,15 @@ NVENC takes the compute queue's output as AMF does. The session opens on the com
 - **What the D3D12 interface leaves out.** It has no weighted prediction, so `nvenc_weighted_prediction` warns and stays off. Slice delivery returns whole frames there. Both work only on the D3D11 conversion, which a stream takes when D3D12 is refused or fails; no setting chooses it.
 - **Driver floor.** The D3D12 interface needs API 12.0, NVIDIA driver 522.25 or newer. An older driver, a missing D3D12 device or a refused session warns (`encoder_conversion`) and converts on the D3D11 graphics queue, as AMF falls back. 8-bit native 4:4:4 (`AYUV`) uses the D3D12 compute conversion (through an `R8G8B8A8_UINT` UAV, since `DXGI_FORMAT_AYUV` is invalid as a UAV view format) and supports encoder focus, falling back to the D3D11 graphics queue if a driver or GPU refuses it. 10-bit native 4:4:4 (`YUV444_10BIT`) stays on the D3D11 graphics queue with CUDA, because NVENC's D3D12 interface refuses `YUV444_10BIT`, so encoder focus is off for it. A D3D12 session that falls back at creation keeps the graphics queue for the rest of the stream; a running D3D12 path that fails twice within a minute demotes stickily too, so a broken path cannot stall twice every five-minute retry.
 
+The [direct virtual display route](designs/47-direct-rgb.md) copies NV12 or
+P010 into the same private D3D12 targets. Each plane is copied separately
+after the driver's written fence. The queue signals the existing target
+fence before NVENC uses the texture. No shared ring handle is registered
+with NVENC. Mapping, submission, output completion, unmapping and teardown
+keep their existing order. Native 10-bit 4:4:4 keeps its separate CUDA path.
+The fake session covers native size, overlay and resize admission.
+Real NVIDIA interop, timings and driver behaviour still need hardware tests.
+
 ## Encoder focus
 
 Focus works as on AMF: the D3D12 compute conversion builds the importance map from its still-age detector (`compute::Converter::latest_map`), and the same rules pick the frames that carry it ([`amf::focus`](../rust/windows/graphics/src/amf/focus.rs)). No map goes on a keyframe, a recovery picture, the encoder's first frame or the 30 frames after them, or when the map is uniform or not newer than the last one used. Without the D3D12 conversion, focus is off with the same reason as on AMF.

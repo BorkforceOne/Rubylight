@@ -361,7 +361,10 @@ impl SessionThread<'_> {
             loop {
                 // No frame, encoder or filter is owned during startup.
                 latest.release_generation(&capture_wake);
-                if let Some(image) = latest.current()? { break image; }
+                let current = latest.current()?;
+                if let Some(image) = current.as_ref().filter(|image| is_rgb(image)) {
+                    break image.clone();
+                }
                 if s.stopping() || h.stop.load(Ordering::Acquire) {
                     return Ok(None);
                 }
@@ -385,7 +388,16 @@ impl SessionThread<'_> {
                     prepared.drain_display_log();
                     anyhow::bail!("capture produced no GPU frame on {} using {} within 10 seconds; check that the selected display is powered on, or select a virtual display for headless streaming", prepared.output(), prepared.capture());
                 }
-                if let Some(image) = latest.wait_for_frame(&timer, &capture_wake, (Instant::now() + Duration::from_millis(50)).min(deadline))? { break image; }
+                let until = (Instant::now() + Duration::from_millis(50)).min(deadline);
+                if let Some(image) = current {
+                    // This subscriber revoked conversion. Wait for fresh RGB
+                    // without spinning on another encoder's cached YUV frame.
+                    latest.wait_if_current_or(timer, &capture_wake, &image, until, None)?;
+                } else if let Some(image) = latest.wait_for_frame(timer, &capture_wake, until)?
+                    && is_rgb(&image)
+                {
+                    break image;
+                }
             }
         };
         if s.stopping() || h.stop.load(Ordering::Acquire) {

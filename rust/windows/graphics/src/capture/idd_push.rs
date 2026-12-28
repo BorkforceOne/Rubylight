@@ -1,9 +1,9 @@
 //! Capture from Rubylight's own virtual display driver (rust/drivers/rubylight-vdisplay).
 //!
-//! The driver copies every frame Windows composes for its monitor into textures this session
-//! creates and shares with it, stamps the frame's present QPC beside it and sets an event
-//! (`rubylight_vdisplay_proto::ring`). No WGC and no Desktop Duplication run: a frame is one
-//! GPU copy in the driver.
+//! The driver copies each composed frame into a shared RGB texture or, when the
+//! stream can use the result directly, converts it to YUV on the display GPU.
+//! It stamps the frame's present QPC beside it and sets an event
+//! (`rubylight_vdisplay_proto::ring`).
 //!
 //! Direct driver push uses the GPU fence ring (`CAP_FENCE_RING`): its textures and fences
 //! are created on the capture GPU's D3D12 compute device. The compute conversion reads
@@ -19,12 +19,13 @@
 use super::*;
 use crate::compute::Access;
 use butterpollo_media_policy::WarningSink;
-use butterpollo_media_policy::display_swap_chain::Event;
+use butterpollo_media_policy::display_swap_chain::{Choice, Event};
 use butterpollo_media_policy::virtual_output::{PushedFrame, PushedFrames};
 #[cfg(test)]
 use rubylight_vdisplay_proto::control::MonitorStatus;
 use rubylight_vdisplay_proto::control::{
-    CAP_FENCE_RING, CAP_SCOPED_CLEAR, SetFenceRingRequest, SetFrameRingRequest,
+    CAP_FENCE_RING, CAP_SCOPED_CLEAR, SetDirectRingRequest, SetFenceRingRequest,
+    SetFrameRingRequest,
 };
 #[cfg(test)]
 use rubylight_vdisplay_proto::ring::Header;
@@ -43,6 +44,7 @@ pub use vdd::{VddBridge, VddControl, VddOwned};
 
 mod copy_times;
 pub(crate) mod cursor;
+mod direct;
 mod fences;
 mod frame_ring;
 mod transport;
@@ -67,6 +69,8 @@ pub struct Session {
     wants_handoff: bool,
     /// The compute conversion reads ring textures in place (`idd_push_zero_copy`).
     zero_copy: bool,
+    /// Disabled for the session after the driver or host refuses direct conversion.
+    direct_allowed: bool,
     frame: Arc<crate::timing::Signal>,
     /// Always-on hardware cursor channel (`CAP_HARDWARE_CURSOR`), attached in `Session::new`
     /// whenever the driver advertises support (matching Desktop Duplication `ddx`); `None`
@@ -194,7 +198,7 @@ impl Session {
             tracing::info!(output = %name, "the graphics card has no D3D12 for this virtual display, so it uses D3D11");
         }
         tracing::debug!(output = %name, d3d12, ?access, "sharing the frame ring's textures");
-        let ring = Self::make_ring(
+        let ring = Ring::fenced(
             &gpu,
             compute.clone(),
             layout,
@@ -214,6 +218,7 @@ impl Session {
             .lock()
             .unwrap()
             .since(FenceScope::new(&monitor, adapter), now);
+        let direct_allowed = direct::allowed(Choice::of(config), zero_copy, d3d12, control.caps());
         let mut session = Self {
             gpu,
             control,
@@ -226,6 +231,7 @@ impl Session {
             pool,
             wants_handoff,
             zero_copy,
+            direct_allowed,
             frame,
             cursor: None,
             last_desktop: None,
@@ -445,6 +451,13 @@ impl Session {
             .set_consumed(self.consumer.last());
         if !self.started {
             FAILURES.lock().unwrap().delivered(self.monitor.session_id);
+            let direct = self.ring.fences.direct;
+            tracing::info!(
+                generation = self.ring.layout.generation,
+                direct_rgb = direct.is_some(),
+                texture_format = direct.map_or(self.ring.layout.format, |c| c.target_format()),
+                "received the first picture from the virtual display ring"
+            );
             if restored(meta) {
                 tracing::debug!(
                     "the display's kept picture opens the stream; asking Windows for a new one"
@@ -738,3 +751,5 @@ mod tests;
 
 #[cfg(test)]
 mod fence_tests;
+#[cfg(test)]
+pub(crate) use fence_tests::direct_test_image;

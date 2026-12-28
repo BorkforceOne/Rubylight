@@ -30,17 +30,6 @@ impl Session {
         }
     }
 
-    pub(super) fn make_ring(
-        gpu: &Device,
-        compute: Arc<crate::compute::Compute>,
-        layout: Layout,
-        access: Access,
-        zero_copy: bool,
-        remote: Option<Arc<Remote>>,
-    ) -> Result<Ring> {
-        Ring::fenced(gpu, compute, layout, access, zero_copy, remote)
-    }
-
     /// Hand the current fence ring to the driver, importing its textures into the compute
     /// copy handoff when not reading in place.
     pub(super) fn deliver(&mut self) -> Result<()> {
@@ -96,12 +85,25 @@ impl Session {
             written_fence: delivery.send(HANDLE(written.as_raw_handle()))?,
             released_fence: delivery.send(HANDLE(released.as_raw_handle()))?,
         };
-        request
-            .validate()
-            .map_err(|e| anyhow::anyhow!("frame ring request: {e}"))?;
-        self.control
-            .set_fence_ring(&request)
-            .context("the Rubylight display driver refused the frame ring")?;
+        if let Some(conversion) = self.ring.fences.direct {
+            let direct = SetDirectRingRequest {
+                fenced: request,
+                conversion,
+            };
+            direct
+                .validate()
+                .map_err(|e| anyhow::anyhow!("direct ring request: {e}"))?;
+            self.control
+                .set_direct_ring(&direct)
+                .context("the Rubylight display driver refused direct conversion")?;
+        } else {
+            request
+                .validate()
+                .map_err(|e| anyhow::anyhow!("frame ring request: {e}"))?;
+            self.control
+                .set_fence_ring(&request)
+                .context("the Rubylight display driver refused the frame ring")?;
+        }
         delivery.adopted = true;
         Ok(())
     }
@@ -117,23 +119,44 @@ impl Session {
         layout.width = width;
         layout.height = height;
         layout.format = format;
-        layout.generation = next_generation(layout.generation);
         tracing::info!(
             width,
             height,
             format,
             "rebuilding the Rubylight frame ring for the composed surface"
         );
-        // Windows may have assigned another swap chain since the capture opened.
-        let status = self.control.query(self.monitor.session_id);
-        let flags = status.map_or(0, |status| status.flags);
-        let next = Self::make_ring(
+        self.replace_ring(layout, None)
+    }
+
+    /// Old readers keep their own fences, imports and conversion until the last
+    /// clone drops. Never reinterpret or reuse any slot of the old generation.
+    pub(super) fn replace_ring(
+        &mut self,
+        mut layout: Layout,
+        direct: Option<DirectRgb>,
+    ) -> Result<()> {
+        layout.generation = next_generation(layout.generation);
+        let flags = self
+            .control
+            .query(self.monitor.session_id)
+            .map_or(0, |status| status.flags);
+        let access = if direct.is_some() {
+            anyhow::ensure!(
+                flags & rubylight_vdisplay_proto::control::MONITOR_D3D12 != 0,
+                "the current display swap chain is not on D3D12"
+            );
+            Access::Simultaneous
+        } else {
+            ring_access(self.gpu.vendor, self.control.caps(), flags)
+        };
+        let next = Ring::with_conversion(
             &self.gpu,
             self.compute.clone(),
             layout,
-            ring_access(self.gpu.vendor, self.control.caps(), flags),
+            access,
             self.zero_copy,
             Some(self.remote.clone()),
+            direct,
         )?;
         let old_keys: Vec<usize> = self
             .ring
@@ -153,9 +176,12 @@ impl Session {
         self.compute = self.ring.fences.compute.clone();
         self.consumer = Consumer::new(layout.generation, layout.slot_count);
         self.opened = Instant::now();
+        self.next_check = self.opened;
+        self.counted = (self.opened, Counters::default());
         if self.started {
             self.startup = self.opened;
         }
+        self.started = false;
         self.deliver()
     }
 
@@ -168,13 +194,29 @@ impl Session {
         }
         self.sync_stream_rate(false);
         let header = self.ring.section.header();
+        let status = header.status();
+        let ordering_failed = self.ring.fences.failed.load(Ordering::Acquire);
+        let queue_stuck = self.ring.fences.compute.is_stuck();
+        if self.ring.fences.direct.is_some()
+            && !ordering_failed
+            && !queue_stuck
+            && let Some(reason) = direct::refusal(status.0, self.started, self.opened.elapsed())
+        {
+            self.direct_allowed = false;
+            tracing::warn!(
+                reason,
+                detail = status.1,
+                "returning to RGB capture after direct conversion failed"
+            );
+            return self.switch_conversion(None);
+        }
         if let Some(reason) = fence_failure_reason(
-            header.status().0,
+            status.0,
             self.started,
             self.opened.elapsed(),
             header.counters(),
-            self.ring.fences.failed.load(Ordering::Acquire),
-            self.ring.fences.compute.is_stuck(),
+            ordering_failed,
+            queue_stuck,
         ) {
             self.ring.fences.failed.store(true, Ordering::Release);
             if d3d11_may_help(reason) {
@@ -183,18 +225,15 @@ impl Session {
             }
             bail!("GPU fence transport {reason}; reopen capture")
         }
-        match verdict(header.status(), header.surface(), self.started) {
+        match verdict(status, header.surface(), self.started) {
             Verdict::Fine => {}
             Verdict::Renew => {
                 // Same shape, new resources and fences: all old frame readers keep their
                 // own ownership until done. This is not an unstable-shape retry.
-                let reshapes = self.reshapes;
-                self.reshapes = 0;
-                let layout = self.ring.layout;
-                let renewed = self.reshape(layout.width, layout.height, layout.format);
-                self.reshapes = reshapes;
-                self.started = false;
-                return renewed;
+                if self.ring.fences.direct.is_some() {
+                    return self.switch_conversion(None);
+                }
+                return self.replace_ring(self.ring.layout, None);
             }
             Verdict::Reshape(width, height, format) => return self.reshape(width, height, format),
             Verdict::DeviceLost => {

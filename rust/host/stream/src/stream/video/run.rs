@@ -589,6 +589,25 @@ impl SessionThread<'_> {
                 );
                 continue;
             };
+            #[cfg(windows)]
+            if let Some(tag) = raw_image.direct_rgb()
+                && (latest.direct_rgb() != Some(tag)
+                    || encoder.is_none()
+                    || rebuild_encoder
+                    || s.frame_warp.enabled())
+            {
+                latest.require_rgb();
+                // Keep the encoder and pending repairs during the switch.
+                // A stale direct frame is neither an RGB picture nor a GPU reset.
+                latest.wait_if_current_or(
+                    &timer,
+                    &capture_wake,
+                    &raw_image,
+                    Instant::now() + HELD_WAIT,
+                    None,
+                )?;
+                continue;
+            }
             recovery.shown.follow(raw_image.copied_from);
             if raw_image.desktop_updated {
                 progress.picture(raw_image.captured);
@@ -606,7 +625,9 @@ impl SessionThread<'_> {
                     );
             }
             let checks_started = Instant::now();
-            enhancer.look(&h, &s, &runtime_config, &raw_image);
+            if is_rgb(&raw_image) {
+                enhancer.look(&h, &s, &runtime_config, &raw_image);
+            }
             // WebRTC HDR: a transient SDR frame (mode switch, exclusive
             // fullscreen) is held back inside the fallback grace instead of
             // ending the stream; only sustained SDR ends it. The held frame
@@ -743,6 +764,13 @@ impl SessionThread<'_> {
                 runtime_config = tuned;
                 runtime_revision = runtime_revision.wrapping_add(1);
             }
+            #[cfg(windows)]
+            if !is_rgb(&raw_image)
+                && enhancer.needs_rgb(s, &runtime_config, runtime_revision, &raw_image)
+            {
+                latest.require_rgb();
+                continue;
+            }
             if enhancer.will_change(&s, &runtime_config, runtime_revision, &raw_image) {
                 // One-time NGX model/shader initialization can take >150 ms; mark
                 // EncoderCreate so live toggles do not fire a false Phase::Picture stall.
@@ -793,6 +821,13 @@ impl SessionThread<'_> {
             }
             let rebuilt = rebuild_encoder;
             if rebuild_encoder {
+                #[cfg(windows)]
+                {
+                    latest.require_rgb();
+                    if !is_rgb(&raw_image) {
+                        continue;
+                    }
+                }
                 match rebuild_encoder_now(
                     self,
                     encoder,
@@ -1051,7 +1086,7 @@ impl SessionThread<'_> {
             // than RTX-enhanced `image` so Frame Warp does not wait on RTX D3D11 fences or silently
             // skip when RTX Video falls back to a non-shared surface pool. A dropped picture
             // never reached the client, so no warp pass runs for it.
-            if submitted {
+            if submitted && is_rgb(&raw_image) {
                 frame_warp.frame(h, s, &raw_image, fresh, (stream.width, stream.height));
             }
         }
