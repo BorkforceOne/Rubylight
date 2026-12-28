@@ -5275,6 +5275,7 @@
 "The session manager stopped": "工作階段管理員已停止",
 "The setting could not be read": "無法讀取此設定",
 "The settings are not back from {deviceName} yet: {error}": "尚未從 {deviceName} 還原設定：{error}",
+"The settings restore failed and some changes could not be undone: {error}. To go back, restore the newest backups\\before-restore file.": "設定還原失敗，部分變更無法復原：{error}。若要復原，請還原最新的 backups\\before-restore 備份。",
 "The settings restore failed and the previous settings were kept: {error}. The archive was kept as backups\\restore-failed.zip.": "設定還原失敗，已保留先前的設定：{error}。封存檔保留為 backups\\restore-failed.zip。",
 "The settings restore was cut off and could not be finished, so some settings are the backup's and some are the earlier ones: {error}. To go back, restore the newest backups\\before-restore file.": "設定還原遭到中斷且無法完成，因此部分設定來自備份，部分仍是先前的設定：{error}。若要復原，請還原最新的 backups\\before-restore 備份。",
 "The settings were not saved: {why}": "設定未儲存：{why}",

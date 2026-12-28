@@ -5275,6 +5275,7 @@
 "The session manager stopped": "Диспетчер сеансів зупинено",
 "The setting could not be read": "Не вдалося прочитати налаштування",
 "The settings are not back from {deviceName} yet: {error}": "Налаштування ще не повернено (пристрій: {deviceName}): {error}",
+"The settings restore failed and some changes could not be undone: {error}. To go back, restore the newest backups\\before-restore file.": "Не вдалося відновити налаштування та скасувати деякі зміни: {error}. Щоб повернути все назад, відновіть найновішу копію backups\\before-restore.",
 "The settings restore failed and the previous settings were kept: {error}. The archive was kept as backups\\restore-failed.zip.": "Не вдалося відновити налаштування, попередні збережено: {error}. Архів залишено як backups\\restore-failed.zip.",
 "The settings restore was cut off and could not be finished, so some settings are the backup's and some are the earlier ones: {error}. To go back, restore the newest backups\\before-restore file.": "Відновлення налаштувань перервалося і не було завершене, тому частина налаштувань узята з резервної копії, а частина лишилася попередньою: {error}. Щоб повернути все назад, відновіть найновішу копію backups\\before-restore.",
 "The settings were not saved: {why}": "Налаштування не збережено: {why}",

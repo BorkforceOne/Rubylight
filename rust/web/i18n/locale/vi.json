@@ -5275,6 +5275,7 @@
 "The session manager stopped": "Trình quản lý phiên đã dừng",
 "The setting could not be read": "Không đọc được cài đặt",
 "The settings are not back from {deviceName} yet: {error}": "Cài đặt chưa được trả lại từ {deviceName}: {error}",
+"The settings restore failed and some changes could not be undone: {error}. To go back, restore the newest backups\\before-restore file.": "Không khôi phục được cài đặt và không thể hoàn tác một số thay đổi: {error}. Để quay lại, hãy khôi phục bản sao lưu backups\\before-restore mới nhất.",
 "The settings restore failed and the previous settings were kept: {error}. The archive was kept as backups\\restore-failed.zip.": "Không khôi phục được cài đặt và các cài đặt trước đó được giữ nguyên: {error}. Tệp sao lưu được giữ ở backups\\restore-failed.zip.",
 "The settings restore was cut off and could not be finished, so some settings are the backup's and some are the earlier ones: {error}. To go back, restore the newest backups\\before-restore file.": "Việc khôi phục cài đặt bị gián đoạn và không thể hoàn tất, nên một số cài đặt là từ bản sao lưu, một số là cài đặt trước đó: {error}. Để quay lại, hãy khôi phục bản sao lưu backups\\before-restore mới nhất.",
 "The settings were not saved: {why}": "Chưa lưu được cài đặt: {why}",

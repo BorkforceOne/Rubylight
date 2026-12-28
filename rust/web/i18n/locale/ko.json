@@ -5275,6 +5275,7 @@
 "The session manager stopped": "세션 관리자가 중지되었습니다",
 "The setting could not be read": "설정을 읽을 수 없습니다",
 "The settings are not back from {deviceName} yet: {error}": "{deviceName}에서 아직 설정을 되돌리지 못했습니다: {error}",
+"The settings restore failed and some changes could not be undone: {error}. To go back, restore the newest backups\\before-restore file.": "설정 복원에 실패했고 일부 변경 사항을 되돌리지 못했습니다: {error}. 되돌리려면 가장 최근의 backups\\before-restore 백업을 복원하세요.",
 "The settings restore failed and the previous settings were kept: {error}. The archive was kept as backups\\restore-failed.zip.": "설정을 복원하지 못해 이전 설정을 유지했습니다: {error}. 보관 파일은 backups\\restore-failed.zip에 남아 있습니다.",
 "The settings restore was cut off and could not be finished, so some settings are the backup's and some are the earlier ones: {error}. To go back, restore the newest backups\\before-restore file.": "설정 복원이 중단되어 끝내지 못했습니다. 따라서 일부 설정은 백업의 것이고 일부는 이전 것입니다: {error}. 되돌리려면 가장 최근의 backups\\before-restore 백업을 복원하세요.",
 "The settings were not saved: {why}": "설정이 저장되지 않았습니다: {why}",

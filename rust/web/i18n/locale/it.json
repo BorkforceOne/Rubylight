@@ -5275,6 +5275,7 @@
 "The session manager stopped": "Il gestore delle sessioni si è fermato",
 "The setting could not be read": "Impossibile leggere l’impostazione",
 "The settings are not back from {deviceName} yet: {error}": "Le impostazioni non sono ancora tornate da {deviceName}: {error}",
+"The settings restore failed and some changes could not be undone: {error}. To go back, restore the newest backups\\before-restore file.": "Il ripristino delle impostazioni non è riuscito e non è stato possibile annullare alcune modifiche: {error}. Per tornare indietro, ripristina il backup backups\\before-restore più recente.",
 "The settings restore failed and the previous settings were kept: {error}. The archive was kept as backups\\restore-failed.zip.": "Il ripristino delle impostazioni non è riuscito e sono state mantenute quelle precedenti: {error}. L’archivio è stato conservato come backups\\restore-failed.zip.",
 "The settings restore was cut off and could not be finished, so some settings are the backup's and some are the earlier ones: {error}. To go back, restore the newest backups\\before-restore file.": "Il ripristino delle impostazioni è stato interrotto e non è stato possibile completarlo, quindi alcune impostazioni sono quelle del backup e altre quelle precedenti: {error}. Per tornare indietro, ripristina il backup backups\\before-restore più recente.",
 "The settings were not saved: {why}": "Le impostazioni non sono state salvate: {why}",
