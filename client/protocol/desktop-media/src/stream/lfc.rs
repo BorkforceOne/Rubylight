@@ -259,13 +259,20 @@ impl Keeper {
     pub fn set_scan_us(&mut self, scan_us: u64) {
         let scan_us = scan_us.max(1);
         if scan_us.abs_diff(self.panel.scan_us) * 50 > self.panel.scan_us {
-            *self = Self {
-                repeats: self.repeats,
-                met_scan: self.met_scan,
-                pictures: self.pictures,
-                ..Self::new(scan_us)
-            };
+            self.panel.scan_us = scan_us;
+            self.other_panel();
         }
+    }
+
+    /// The window is on another monitor. It may scan as fast as the last one and still wait
+    /// longer or shorter, so what was learned about the panel starts over.
+    pub fn other_panel(&mut self) {
+        *self = Self {
+            repeats: self.repeats,
+            met_scan: self.met_scan,
+            pictures: self.pictures,
+            ..Self::new(self.panel.scan_us)
+        };
     }
 
     /// A repeat that was due found a scan under way, begun `since_scan_us` ago: the panel's wait
@@ -318,7 +325,8 @@ impl Keeper {
     }
 
     /// Any other present went out at `at_us` (the overlay, the menu, Frame Warp): it starts a
-    /// scan as well.
+    /// scan as well. So does a repeat that failed, as far as the next one goes: it is not tried
+    /// again at once.
     pub fn redrawn(&mut self, at_us: u64) {
         self.last_start_us = Some(at_us);
     }
@@ -515,7 +523,16 @@ impl Keeper {
         incoming: Option<(u32, u32)>,
         now_us: u64,
     ) -> Option<u64> {
-        let due = self.due_us(next_us.or_else(|| self.next_target_us(incoming)))?;
+        let next = next_us.or_else(|| self.next_target_us(incoming));
+        let due = self.due_us(next)?;
+        // A late wake: this scan would hold back a picture that comes before the panel's own.
+        // One that comes after it waits less for this scan than for the panel's.
+        if let Some(next) = next
+            && now_us.max(due) + self.panel.scan_us > next
+            && next < self.last_start_us? + self.panel.floor_us
+        {
+            return None;
+        }
         if let (Some(stamp), Some(on_time), Some(next)) = (self.anchor, self.on_time_us(), incoming)
             && !spare_scan(
                 stamp,

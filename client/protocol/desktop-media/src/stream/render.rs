@@ -1698,12 +1698,11 @@ impl Streaming {
             }
         }
         // Every present starts a scan on a display that refreshes on present.
-        if let Some(keeper) = self
-            .keeper
-            .as_mut()
-            .filter(|_| self.keeper_on && !flipped.refused && !flipped.present_failed)
+        let failed = flipped.refused || flipped.present_failed;
+        if let Some(keeper) = (self.keeper.as_mut()).filter(|_| self.keeper_on && (!failed || kept))
         {
             match &picture {
+                _ if failed => keeper.redrawn(flipped.returned_us),
                 Some(p) => {
                     keeper.picture(flipped.issued_us, (p.decoded.number, p.decoded.rtp));
                 }

@@ -603,6 +603,42 @@ fn the_wait_for_a_repeat_looks_for_the_next_first_packet() {
 }
 
 #[test]
+fn a_late_wake_leaves_out_a_repeat_that_only_holds_the_picture_back() {
+    let (keeper, last) = shown(HZ240, 16_667, 6);
+    let (scan, floor) = (keeper.panel.scan_us, keeper.panel.floor_us);
+    // A picture that waits and is due just before the panel's own refresh.
+    let next = last + floor - 500;
+    let due = keeper.repeat_due_us(Some(next), None, last).unwrap();
+    assert!(due + scan <= next);
+    assert_eq!(keeper.repeat_due_us(Some(next), None, due + 100), Some(due));
+    assert_eq!(
+        keeper.repeat_due_us(Some(next), None, next - scan + 100),
+        None
+    );
+    // One that is due after it would wait for that refresh even longer.
+    let next = last + floor + 1_200;
+    assert!(
+        keeper
+            .repeat_due_us(Some(next), None, next - scan + 100)
+            .is_some()
+    );
+}
+
+#[test]
+fn another_monitor_with_the_same_scan_starts_with_the_assumed_floor() {
+    let (mut keeper, _) = shown(HZ240, 16_667, 6);
+    keeper.panel.floor_us = 14_000;
+    keeper.repeats = 7;
+    let scan = keeper.panel.scan_us;
+    // The same monitor measured again keeps what was learned.
+    keeper.set_scan_us(scan + 10);
+    assert_eq!(keeper.panel.floor_us, 14_000);
+    keeper.other_panel();
+    assert_eq!(keeper.panel, Panel::new(scan));
+    assert_eq!((keeper.due_us(None), keeper.repeats), (None, 7));
+}
+
+#[test]
 fn a_late_picture_does_not_put_the_next_one_off() {
     // 60 fps on a panel that waits 20.8 ms. The picture is 3 ms late and the one after it on
     // time, 22 ms after this one's own time: a repeat would hold it up.
