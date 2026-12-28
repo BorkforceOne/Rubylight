@@ -41,6 +41,8 @@ assets=$prefix/share/rubylight/assets
 install -Dm755 -t "$runtime" "$build/bin/"{butterpollo,butterpollo-start,rubylight-encode-worker} "$sdk/lib/libpyrowave-shared.so.1"
 if [[ ${RUBYLIGHT_NETWORK_SDKS:-0} == 1 ]]; then
   python3 client/protocol/traverse/build_networks.py "$runtime"
+  python3 client/protocol/traverse/verify_networks.py linux "$runtime" --linux-arch amd64
+  "$runtime/butterpollo" --check-private-networks
 fi
 install -Dm755 -t "$prefix/bin" "$build/bin/rubylight-mcp"
 ln -s ../lib/rubylight/butterpollo "$prefix/bin/rubylight"

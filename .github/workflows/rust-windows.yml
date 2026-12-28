@@ -561,6 +561,7 @@ jobs:
       contents: read
     env:
       RUBYLIGHT_CARGO_JOBS: 4
+      RUBYLIGHT_NETWORK_SDKS: '1'
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
@@ -596,6 +597,8 @@ jobs:
           RUBYLIGHT_TARGET_POOL: ${{ runner.temp }}/pool
           RUBYLIGHT_PACKAGE_CACHE: ${{ runner.temp }}/package-cache
         run: packaging/linux/package.sh "$PWD/dist"
+      - name: Check both network providers in every Linux package
+        run: packaging/linux/check-networks.sh dist
       - name: Install, start and remove them on clean systems
         run: |
           check() {
@@ -613,7 +616,7 @@ jobs:
             if wait "${jobs[i]}"; then tail -n 1 "$i.log"; else failed=1; echo "::error::${images[i]}"; tail -n 60 "$i.log"; fi
           done
           exit $failed
-      - name: Collect matching SDK sources on Linux for the Windows host
+      - name: Collect matching SDK sources for Windows and Linux hosts
         run: |
           python3 client/protocol/traverse/network_sources.py dist/rubylight-network-sdk-sources.tar.gz
           python3 client/protocol/traverse/test_network_sources.py dist/rubylight-network-sdk-sources.tar.gz
@@ -1095,6 +1098,8 @@ jobs:
           mv build/butterpollo-setup-*.exe "out/rubylight-rc-setup-$VERSION.exe"
           mv build/butterpollo-rust-release.zip "out/rubylight-rc-$VERSION-x64.zip"
           gh run download "$GITHUB_RUN_ID" -n rubylight-linux-x86_64 -D linux
+          command -v bsdtar || sudo apt-get -y install libarchive-tools
+          packaging/linux/check-networks.sh linux
           mv linux/rubylight-network-sdk-sources.tar.gz out/
           python3 client/protocol/traverse/test_network_sources.py out/rubylight-network-sdk-sources.tar.gz
           python3 client/protocol/traverse/verify_networks.py host "out/rubylight-rc-$VERSION-x64.zip"
@@ -1190,6 +1195,8 @@ jobs:
           # The Linux packages with a list of their own: SHA256SUMS is what the signed Windows files were tested with.
           gh run download "$BUILD" -n rubylight-linux-x86_64 -D linux
           for format in deb rpm pkg.tar.zst; do test -f "linux/rubylight-$VERSION-linux-x86_64.$format"; done
+          command -v bsdtar || sudo apt-get -y install libarchive-tools
+          packaging/linux/check-networks.sh linux
           python3 client/protocol/traverse/test_network_sources.py linux/rubylight-network-sdk-sources.tar.gz
           python3 client/protocol/traverse/verify_networks.py host "out/rubylight-$VERSION-windows-x64.zip"
           (cd linux && sha256sum * > SHA256SUMS-linux)

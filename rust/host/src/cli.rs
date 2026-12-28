@@ -12,6 +12,8 @@ use std::{
 #[derive(Parser)]
 #[command(version, about = "Rubylight's Rust Moonlight streaming host")]
 pub struct Args {
+    #[arg(long, hide = true)]
+    pub check_private_networks: bool,
     #[arg(long)]
     pub config_dir: Option<PathBuf>,
     /// Copy a Vibepollo/Apollo profile into an empty --config-dir, then exit.
@@ -142,6 +144,10 @@ pub fn run() -> Result<()> {
         return result;
     }
     let args = Args::parse();
+    if args.check_private_networks {
+        return butterpollo_stream::internet_play::check_libraries()
+            .map_err(|provider| anyhow::anyhow!("Could not load {provider}"));
+    }
     #[cfg(windows)]
     if let Some(request) = &args.split_games {
         return butterpollo_win_io::split_games::run(request);

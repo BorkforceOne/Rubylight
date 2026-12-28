@@ -2,11 +2,12 @@
 
 import hashlib
 from pathlib import Path
+import tarfile
 import tempfile
 import unittest
 from zipfile import ZipFile
 
-from verify_networks import ROOT, TAGS, check_inventory, verify
+from verify_networks import ROOT, TAGS, check_inventory, check_payload, verify, verify_linux, verify_linux_tar
 
 
 class NetworkPayloadTest(unittest.TestCase):
@@ -35,6 +36,33 @@ class NetworkPayloadTest(unittest.TestCase):
             check_inventory("rltsnet.dll", self.pe + b"\ndep\tmissing\tv1\th1:other\n", self.inventory, "amd64")
         with self.assertRaisesRegex(ValueError, "missing"):
             check_inventory("libzt-shared.dll", self.pe, "--- LICENSE", "amd64")
+
+    def test_linux_targets_and_notice_integrity(self):
+        for arch, machine in (("amd64", 62), ("arm64", 183)):
+            elf = b"\x7fELF\x02\x01" + bytes(10) + bytes([3, 0, machine, 0]) + self.pe
+            digest = hashlib.sha256(elf).hexdigest()
+            inventory = self.inventory.replace("windows amd64", f"linux {arch}")
+            name = "librltsnet.so"
+            record = f"{name} SHA256 {digest}\n{inventory}".encode()
+            check_payload(name, elf, record, arch, "linux")
+            with self.assertRaisesRegex(ValueError, "architecture"):
+                check_payload(name, elf, record, "amd64" if arch == "arm64" else "arm64", "linux")
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                check_payload(name, elf + b"changed", record, arch, "linux")
+            with self.assertRaisesRegex(ValueError, "unexpected tsnet build"):
+                check_payload(name, elf, record.replace(b"linux", b"android"), arch, "linux")
+
+    def test_linux_rejects_symlinked_provider(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            (path / "librltsnet.so").symlink_to("elsewhere")
+            with self.assertRaisesRegex(ValueError, "symlinked"):
+                verify_linux(path, "amd64")
+            tar = path / "nightjar.tar.gz"
+            with tarfile.open(tar, "w:gz") as archive:
+                archive.add(path / "librltsnet.so", "nightjar/librltsnet.so")
+            with self.assertRaisesRegex(ValueError, "missing regular file"):
+                verify_linux_tar(tar, "amd64")
 
     def test_signature_changes_need_a_new_digest(self):
         with tempfile.TemporaryDirectory() as temp:

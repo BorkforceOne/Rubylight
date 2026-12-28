@@ -109,6 +109,10 @@ pub fn set_android_libraries(tailscale: bool, zerotier: bool) {
 
 /// Libraries come from the program installation, never a profile or the working directory.
 pub fn available(provider: &str) -> bool {
+    library(provider).is_some_and(|path| installed(provider, &path))
+}
+
+fn installed(provider: &str, path: &Path) -> bool {
     // Cargo tracks option_env!, including across incremental builds. Leftover
     // libraries and profiles must never opt a new executable into either SDK.
     option_env!("RUBYLIGHT_NETWORK_SDKS") == Some("1")
@@ -118,8 +122,27 @@ pub fn available(provider: &str) -> bool {
                 ("tailscale", Some((true, _))) | ("zerotier", Some((_, true)))
             )
         } else {
-            library(provider).is_some_and(|path| path.is_file())
+            path.is_file()
         }
+}
+
+/// Explicit packaging check. Resolve the real ABI without opening profiles or joining networks.
+pub fn check_libraries() -> Result<(), &'static str> {
+    for provider in ["tailscale", "zerotier"] {
+        let path = library(provider).ok_or(provider)?;
+        if !installed(provider, &path) || !usable(provider, &path) {
+            return Err(provider);
+        }
+    }
+    Ok(())
+}
+
+fn usable(provider: &str, path: &Path) -> bool {
+    if provider == "tailscale" {
+        tailscale::available(path)
+    } else {
+        zerotier::available(path)
+    }
 }
 
 fn https(value: &str) -> bool {
@@ -246,7 +269,7 @@ fn add(provider: &str, network: &str, accept_routes: bool, save: bool) -> Result
     let network = validate(provider, network)?;
     let id = selector(provider, &network);
     let library = library(provider).ok_or("Unsupported platform")?;
-    if save && !available(provider) {
+    if save && !installed(provider, &library) {
         return Err("Network component is missing".into());
     }
     let _edit = reg.edits.lock().unwrap();
@@ -322,12 +345,7 @@ impl Profile {
         let report = |s| *self.status.lock().unwrap() = s;
         // Probe the ABI once, only after opt-in and on the worker. A wrong-architecture
         // or incomplete install cannot be repaired by reconnecting every minute.
-        let usable = if self.provider == "tailscale" {
-            tailscale::available(&self.config.library)
-        } else {
-            zerotier::available(&self.config.library)
-        };
-        if !usable {
+        if !usable(&self.provider, &self.config.library) {
             report(Status::Error("Network component is unavailable"));
             return;
         }

@@ -31,6 +31,7 @@ mod reach;
 use reach::{GuestHost, guest_reach_of};
 pub use reach::{GuestReach, guest_reach};
 use reach::{notes, public_ipv4};
+pub use rubylight_traverse::overlay::check_libraries;
 
 /// The paired-device record field holding the device's rendezvous secret (64 hex digits).
 pub const SECRET_FIELD: &str = "internet_play_secret";

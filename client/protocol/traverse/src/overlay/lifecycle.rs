@@ -51,7 +51,7 @@ impl Registry {
             *p.status.lock().unwrap() = Status::Error("Play over the internet is off");
             return;
         }
-        if !available(&p.provider) {
+        if !installed(&p.provider, &p.config.library) {
             *p.status.lock().unwrap() = Status::Error("Network component is unavailable");
             return;
         }
