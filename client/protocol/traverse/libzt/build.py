@@ -77,7 +77,9 @@ extern "C" ZTS_API int ZTCALL rubylight_zt_idle() {
         "-DALLOW_INSTALL_TARGET=OFF", "-DBUILD_STATIC_LIB=OFF",
         "-DBUILD_HOST_SELFTEST=OFF", "-DZTS_DISABLE_CENTRAL_API=ON",
         # The bundled prometheus-cpp-lite needs this header on new compilers.
-        "-DCMAKE_CXX_FLAGS=" + ("/FIstdexcept" if windows else "-include stdexcept"),
+        # Upstream sets OMIT_JSON_SUPPORT only for non-Windows builds. This SDK
+        # omits the controller on all targets and has no nlohmann include path.
+        "-DCMAKE_CXX_FLAGS=" + ("/FIstdexcept /DOMIT_JSON_SUPPORT=1" if windows else "-include stdexcept"),
     ]
     cmake = work / "CMakeLists.txt"
     source = cmake.read_text(encoding="utf-8")
