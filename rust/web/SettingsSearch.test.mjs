@@ -57,6 +57,9 @@ test('every search word belongs to a setting the console shows', () => {
 test('explicit defaults save and can be reset when their presence changes the stream', async () => {
   const { computeChanges, currentValues, explicitSettings, foldStatus } = await server.ssrLoadModule('/src/components/settings/values.ts');
   const { buildRowModel, customizedReviewKeys } = await server.ssrLoadModule('/src/components/settings/settings-page.ts');
+  for (const key of ['fec_percentage', 'dd_config_revert_delay', 'amd_rc', 'amd_enforce_hrd', 'nvenc_preset']) {
+    assert.ok(explicitSettings.has(key), key);
+  }
   for (const key of explicitSettings) {
     const setting = settings.get(key);
     const chosen = { [key]: setting.default };
