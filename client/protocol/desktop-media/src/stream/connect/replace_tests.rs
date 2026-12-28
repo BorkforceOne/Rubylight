@@ -1203,7 +1203,7 @@ fn confirmed_local_playback_failure_can_only_resume_once_and_never_switches_a_co
     failed.plan.settings.hdr = true;
     failed.plan.settings.bitrate_kbps = 17_000;
     failed.plan.settings.prefer_yuv444 = true;
-    failed.plan.settings.native_decoders = true;
+    failed.plan.settings.native_decoding = crate::config::NativeDecoding::On;
     failed.plan.confirm_replace = true;
     failed.plan.start_or_resume = true;
     assert!(failed.failed_video_rejoin(false).is_none());
@@ -1219,9 +1219,14 @@ fn confirmed_local_playback_failure_can_only_resume_once_and_never_switches_a_co
     assert_eq!(retry.settings.codec, failed.plan.settings.codec);
     assert_eq!(retry.settings.bitrate_kbps, 17_000);
     assert!(
-        !retry.settings.hdr && !retry.settings.prefer_yuv444 && !retry.settings.native_decoders
+        !retry.settings.hdr
+            && !retry.settings.prefer_yuv444
+            && retry.settings.native_decoding == crate::config::NativeDecoding::Off
     );
-    assert!(failed.plan.settings.hdr && failed.plan.settings.native_decoders);
+    assert!(
+        failed.plan.settings.hdr
+            && failed.plan.settings.native_decoding == crate::config::NativeDecoding::On
+    );
     let budget = retry.recovery.as_mut().unwrap();
     assert_eq!(budget.take_video_restored(), Some(true));
     assert_eq!(budget.take_video_restored(), None);

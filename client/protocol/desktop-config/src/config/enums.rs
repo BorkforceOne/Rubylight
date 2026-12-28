@@ -224,6 +224,31 @@ impl PyroWaveDecoder {
     }
 }
 
+/// What decodes with Nightjar's own hardware decoders instead of FFmpeg ("Native decoders", the
+/// native rungs in `stream::pipeline`). `Automatic` tests the GPU once per driver version with
+/// built-in clips and uses the decoders that decode them right; `On` tries every native decoder,
+/// and `Off` uses FFmpeg only. FFmpeg decodes everything else and takes over when a stream cannot
+/// use a native decoder.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NativeDecoding {
+    #[default]
+    Automatic,
+    On,
+    Off,
+}
+
+impl NativeDecoding {
+    pub const ALL: [Self; 3] = [Self::Automatic, Self::On, Self::Off];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Automatic => labels::AUTOMATIC,
+            Self::On => labels::ON,
+            Self::Off => labels::OFF,
+        }
+    }
+}
+
 /// What draws the window on Linux (Windows always draws with Direct3D 11). `Auto` starts on OpenGL,
 /// where VAAPI pictures arrive zero-copy (`dmabuf`), unless a saved setting needs SDL's "gpu"
 /// renderer, and moves to it when a stream needs it (`handheld::renderer_switch`); `OpenGl` never

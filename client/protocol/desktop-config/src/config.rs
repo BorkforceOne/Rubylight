@@ -85,9 +85,9 @@ pub struct Settings {
     pub prefer_yuv444: bool,
     /// "10-bit color (SDR)" (Experimental): offers Main10 without asking for HDR.
     pub sdr_10bit: bool,
-    /// "Native decoders": decode with the built-in hardware decoders instead of
-    /// FFmpeg where available (the native rungs in `stream::pipeline`).
-    pub native_decoders: bool,
+    /// "Native decoders": what may decode instead of FFmpeg with Nightjar's own hardware
+    /// decoders (the native rungs in `stream::pipeline`).
+    pub native_decoding: NativeDecoding,
     pub audio: AudioChannels,
     /// Preferred SDL playback device name; empty uses the OS default audio output.
     pub audio_output_device: String,
@@ -404,6 +404,9 @@ pub struct Settings {
     pub moonlight_offer_seen: bool,
     /// The Control Center was opened once on this device: the connecting screen stops saying how.
     pub control_center_opened: bool,
+    /// An update made native decoders the default here, which the first stream that uses them
+    /// says once.
+    pub native_decoders_note: bool,
     /// Frame pacing was Low latency when Balanced became the default (Windows), and nothing says
     /// whether that was a choice: the launcher asks once, and either answer clears this for good.
     pub balanced_pacing_notice: bool,

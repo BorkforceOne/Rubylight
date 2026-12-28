@@ -1,5 +1,5 @@
 //! Native Vulkan Video (H.264/HEVC/AV1) pipeline driver (only when native decoders are
-//! enabled — the `native_decoders` setting, with `NIGHTJAR_NATIVE_DECODER` overriding):
+//! enabled — the `native_decoding` setting, with `NIGHTJAR_NATIVE_DECODER` overriding):
 //! the counterpart of `macos_vt_direct` — access units go through Phase 1's
 //! parser into the Phase 2 `vk_decode`/`vk_decode_hevc`/`vk_decode_av1` session (fully
 //! async submits: `decode_picture` acknowledges, the lease's timeline value is
@@ -32,6 +32,8 @@ use nightjar_core::video::Frame;
 use sdl3_sys::everything::*;
 
 use super::chip_time::ChipClock;
+#[cfg(target_os = "linux")]
+use super::native_check;
 use super::native_common::{
     AllCodecParsers, Losses, ParseErrorCtx, Parsed, arm_stall_since, check_stall_unless_waiting,
     finish_rebuild, frame_pts, handle_parse_error, meta_color_range_for, meta_color_space_for,
@@ -169,8 +171,152 @@ unsafe fn shared_device(
     Err("native Vulkan device sharing is Linux-only (presenter not wired here)".into())
 }
 
+/// The GPU and driver version a Vulkan video check result belongs to.
+#[cfg(target_os = "linux")]
+pub(super) fn check_key(gpu: *mut c_void, codec: Codec) -> native_check::Key {
+    let device = if gpu.is_null() {
+        "vulkan".to_owned()
+    } else {
+        // SAFETY: the renderer keeps its device alive while checks run.
+        let identity = unsafe {
+            crate::linux_video::vulkan_identity(gpu.cast::<sdl3_sys::everything::SDL_GPUDevice>())
+        };
+        match identity {
+            Ok(identity) => format!("{}|{}|{}", identity.device, identity.driver, identity.info),
+            Err(error) => format!("unknown:{error}"),
+        }
+    };
+    native_check::Key::new(LABEL, device, codec)
+}
+
+#[cfg(target_os = "linux")]
+enum CheckSession {
+    H264(Box<H264Session>),
+    Hevc(Box<HevcSession>),
+    Av1(Box<Av1Session>),
+}
+
+/// Decodes the first `pictures` access units of `clip` with Vulkan Video on the renderer's GPU
+/// and returns every shown picture as tight NV12 at the clip's visible size.
+#[cfg(target_os = "linux")]
+fn decode_clips(
+    gpu: *mut c_void,
+    codec: Codec,
+) -> impl FnMut(&crate::mp4::Clip, usize) -> Result<Vec<Vec<u8>>, String> + Send + 'static {
+    let gpu = gpu as usize;
+    move |clip, pictures| {
+        let gpu = gpu as *mut c_void;
+        const CAPACITY: usize = 8 << 20;
+        let mut parsers = AllCodecParsers::new();
+        let mut session: Option<CheckSession> = None;
+        let mut frames = Vec::new();
+        for au in clip.samples.iter().take(pictures) {
+            let parsed_pictures = parsers
+                .parse_access_unit(codec, au)
+                .map_err(|error| error.to_string())?;
+            for parsed in &parsed_pictures {
+                if session.is_none() {
+                    // SAFETY: the renderer keeps its device alive while checks run.
+                    let shared = unsafe { shared_device(gpu, codec, 8) }?;
+                    let opened = match parsed {
+                        Parsed::H264(info) => {
+                            H264Session::open_on_device(&info.params, CAPACITY, shared)
+                                .map(|session| CheckSession::H264(Box::new(session)))
+                                .map_err(|error| error.to_string())
+                        }
+                        Parsed::Hevc(info) => {
+                            HevcSession::open_on_device(&info.params, CAPACITY, shared)
+                                .map(|session| CheckSession::Hevc(Box::new(session)))
+                                .map_err(|error| error.to_string())
+                        }
+                        Parsed::Av1(info) => {
+                            Av1Session::open_on_device(&info.params, CAPACITY, shared)
+                                .map(|session| CheckSession::Av1(Box::new(session)))
+                                .map_err(|error| error.to_string())
+                        }
+                    };
+                    session = Some(opened?);
+                }
+                let current = session.as_mut().expect("opened above");
+                let mut push_picture = |first: Vec<u8>, second: Vec<u8>| {
+                    let mut nv12 = first;
+                    nv12.extend_from_slice(&second);
+                    frames.push(nv12);
+                };
+                match (current, parsed) {
+                    (CheckSession::H264(session), Parsed::H264(info)) => {
+                        let decoded = session
+                            .decode_picture(au, info)
+                            .map_err(|error| error.to_string())?;
+                        let image = decoded.output_image;
+                        let plane0 = session
+                            .copy_plane_to_host(image, 0)
+                            .map_err(|error| error.to_string())?;
+                        let plane1 = session
+                            .copy_plane_to_host(image, 1)
+                            .map_err(|error| error.to_string())?;
+                        drop(decoded);
+                        push_picture(plane0, plane1);
+                    }
+                    (CheckSession::Hevc(session), Parsed::Hevc(info)) => {
+                        let Some(decoded) = session
+                            .decode_picture(au, info)
+                            .map_err(|error| error.to_string())?
+                        else {
+                            continue;
+                        };
+                        let image = decoded.output_image;
+                        let plane0 = session
+                            .copy_plane_to_host(image, 0)
+                            .map_err(|error| error.to_string())?;
+                        let plane1 = session
+                            .copy_plane_to_host(image, 1)
+                            .map_err(|error| error.to_string())?;
+                        drop(decoded);
+                        push_picture(plane0, plane1);
+                    }
+                    (CheckSession::Av1(session), Parsed::Av1(info)) => {
+                        let decoded = session
+                            .decode_picture(au, info)
+                            .map_err(|error| error.to_string())?;
+                        if !(info.frame.show_frame || info.frame.show_existing_frame) {
+                            continue;
+                        }
+                        let image = decoded.output_image;
+                        let plane0 = session
+                            .copy_plane_to_host(image, 0)
+                            .map_err(|error| error.to_string())?;
+                        let plane1 = session
+                            .copy_plane_to_host(image, 1)
+                            .map_err(|error| error.to_string())?;
+                        drop(decoded);
+                        push_picture(plane0, plane1);
+                    }
+                    _ => return Err("the codec changed".into()),
+                }
+            }
+        }
+        Ok(frames)
+    }
+}
+
+/// Whether the GPU decodes the built-in clips right, remembered once for this GPU and driver
+/// version, or why not.
+#[cfg(target_os = "linux")]
+pub(super) fn device_decodes_right(gpu: *mut c_void, codec: Codec) -> Result<(), String> {
+    native_check::passed(check_key(gpu, codec), decode_clips(gpu, codec))
+}
+
+/// Asks in the background for the codecs most streams have.
+#[cfg(target_os = "linux")]
+pub(super) fn check_ahead(gpu: *mut c_void) {
+    for codec in [Codec::Hevc, Codec::H264] {
+        native_check::start(check_key(gpu, codec), decode_clips(gpu, codec));
+    }
+}
+
 /// The native rung's pure gate: native decoders on (the shared resolver's verdict:
-/// the `native_decoders` setting, overridden by `NIGHTJAR_NATIVE_DECODER`), a capable
+/// the `native_decoding` setting, overridden by `NIGHTJAR_NATIVE_DECODER`), a capable
 /// codec (H.264, HEVC or AV1,
 /// at 8 or 10 bits — the presenter samples the two-plane image of the
 /// session's chosen depth and chroma, `native_vk_sampleable`, and the
@@ -495,6 +641,15 @@ impl VkDirect {
             chip: ChipClock::default(),
             shapes: Vec::with_capacity(4),
         }
+    }
+
+    /// Leaves the GPU's decoder out of streams after this one for the rest of this process,
+    /// and returns the key it refused.
+    #[cfg(target_os = "linux")]
+    pub(super) fn leave_out(&self, reason: &str) -> native_check::Key {
+        let key = check_key(self.gpu as *mut c_void, self.codec);
+        native_check::refuse(key.clone(), reason);
+        key
     }
 
     /// Drops the session and the active codec's parser state for an in-rung
@@ -991,10 +1146,13 @@ mod tests {
             );
         }
         // The environment wins over the setting both ways; silence defers to it.
-        assert!(super::super::resolve_native_decoders(Some(true), false));
-        assert!(!super::super::resolve_native_decoders(Some(false), true));
-        assert!(super::super::resolve_native_decoders(None, true));
-        assert!(!super::super::resolve_native_decoders(None, false));
+        use crate::config::NativeDecoding;
+        for setting in NativeDecoding::ALL {
+            let resolved = |env| super::super::resolve_native_decoding(env, setting);
+            assert_eq!(resolved(Some(true)), NativeDecoding::On);
+            assert_eq!(resolved(Some(false)), NativeDecoding::Off);
+            assert_eq!(resolved(None), setting);
+        }
     }
 
     #[test]

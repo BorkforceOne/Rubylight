@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 /// Total Android settings rows documented in `settings.toml`.
 pub const ANDROID_SETTING_COUNT: usize = 231;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 195;
+pub const DESKTOP_SETTING_COUNT: usize = 196;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -138,6 +138,7 @@ pub const DESKTOP_RETIRED_KEYS: &[RetiredKey] = &[
     RetiredKey { key: "adaptive_bitrate", replacement: "lower_bitrate" },
     RetiredKey { key: "client_hint_bitrate", replacement: "lower_bitrate" },
     RetiredKey { key: "keep_bitrate", replacement: "lower_bitrate" },
+    RetiredKey { key: "native_decoders", replacement: "native_decoding" },
     RetiredKey { key: "software_slices", replacement: "" },
     RetiredKey { key: "pyrowave_async_compute", replacement: "" },
     RetiredKey { key: "link_probe", replacement: "" },

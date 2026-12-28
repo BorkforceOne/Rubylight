@@ -315,8 +315,9 @@ pub use types::joined_toast;
 use types::*;
 pub use types::{
     AudioOnly, Display, Exit, Facts, HostDiagnostics, LATENCY_CSV, LaunchPlan, MenuSettings,
-    Overlay, OverlayChange, Sheet, SheetChord, StartBitrate, Teardown, Wait, host_client_for,
-    prune_teardowns, reap_session, sheet_chord, spawn_background, spawn_background_checked,
+    Overlay, OverlayChange, Sheet, SheetChord, StartBitrate, Teardown, ToastAction, Wait,
+    host_client_for, prune_teardowns, reap_session, sheet_chord, spawn_background,
+    spawn_background_checked,
 };
 
 // Kept in `stream/mod.rs` so `desktop-config`'s `strings::tests` scans every marked stream literal.
@@ -605,6 +606,8 @@ pub struct Streaming {
     /// run), so the Control Center offers no way to Settings.
     pub closes_app: bool,
     pub toast: Option<(String, Instant)>,
+    /// The one-click action of the toast, if it has one.
+    pub toast_action: Option<ToastAction>,
     /// The route toward the PC is gone: the lost-network notice stays until one returns.
     pub network_lost: bool,
     /// The network moved under this stream (a roam, or a route its connection cannot follow): a
@@ -1369,6 +1372,14 @@ impl Streaming {
 
     pub fn show_toast(&mut self, text: impl Into<String>) {
         self.toast = Some((text.into(), Instant::now()));
+        self.toast_action = None;
+        self.needs_redraw = true;
+    }
+
+    /// Shows `text` with a one-click button for `action`.
+    pub fn show_toast_with_action(&mut self, text: impl Into<String>, action: ToastAction) {
+        self.toast = Some((text.into(), Instant::now()));
+        self.toast_action = Some(action);
         self.needs_redraw = true;
     }
 

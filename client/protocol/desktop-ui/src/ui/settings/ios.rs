@@ -10,7 +10,7 @@ use super::en;
 /// Desktop-only setting rows hidden on iOS / iPadOS.
 const HIDDEN: &[&str] = &[
     // Video
-    "native_decoders",
+    "native_decoding",
     "hdr_desktop_brightness",
     // Display & image
     "window_mode",
@@ -160,7 +160,7 @@ mod tests {
         assert!(hides("window_mode"));
         assert!(hides("usb_forwarding"));
         assert!(hides("minimize_to_tray"));
-        assert!(hides("native_decoders"));
+        assert!(hides("native_decoding"));
         assert!(!hides("hdr"));
         // A sideloaded copy asks for new versions itself.
         assert!(!hides("check_updates") && !hides("check_updates_now"));

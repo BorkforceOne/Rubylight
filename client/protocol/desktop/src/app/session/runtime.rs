@@ -506,6 +506,13 @@ pub(super) fn save_stream_settings(
         settings.control_center_opened = true;
         discrete_changed = true;
     }
+    // An update made native decoders the default here: said in the first stream that uses them,
+    // with a one-click way back to FFmpeg.
+    let native_note = settings.native_decoders_note && streaming.decodes_natively();
+    if native_note {
+        settings.native_decoders_note = false;
+        discrete_changed = true;
+    }
     let opacity = streaming.take_overlay_opacity_change();
     // Keep my bitrate turned on or off in the stream menu: Lower bitrate's choice in the main
     // settings, stored as Settings stores Never or The PC decides.
@@ -532,6 +539,12 @@ pub(super) fn save_stream_settings(
     }
     if !discrete_changed && opacity.is_none() && !disk_io.has_pending_saves() {
         return;
+    }
+    if native_note {
+        streaming.show_toast_with_action(
+            tr("Native decoders are now on by default. If the picture looks wrong, turn them off."),
+            nightjar_desktop_media::stream::ToastAction::NativeDecodingOff,
+        );
     }
     let pointer_dragging = pointer_dragging();
     if let Some(opacity) = opacity {

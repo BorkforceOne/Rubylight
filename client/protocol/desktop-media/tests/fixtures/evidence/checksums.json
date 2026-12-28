@@ -1,0 +1,44 @@
+{
+  "h264-amf.mp4": {
+    "checksum": "0xeeac919d314cc42b",
+    "frames": 60,
+    "height": 144,
+    "source": "AMD AMF encoder (FFmpeg h264_amf on Radeon RX 7900 XT), 256x144@60, 3 IDRs, CQP",
+    "width": 256
+  },
+  "h264-slices.mp4": {
+    "checksum": "0xd15a61408165c27b",
+    "frames": 60,
+    "height": 144,
+    "source": "libx264 (host software encoder library), 256x144@60, 3 IDRs, 4 slices per picture",
+    "width": 256
+  },
+  "h264-x264.mp4": {
+    "checksum": "0x3c8fe3d0a2b978b1",
+    "frames": 60,
+    "height": 144,
+    "source": "libx264 (host software encoder library), 256x144@60, 3 IDRs, 3 refs, no B-frames",
+    "width": 256
+  },
+  "hevc-amf.mp4": {
+    "checksum": "0xd13a90ad9be848b5",
+    "frames": 60,
+    "height": 144,
+    "source": "AMD AMF encoder (FFmpeg hevc_amf on Radeon RX 7900 XT), 256x144@60, 3 IDRs, CQP",
+    "width": 256
+  },
+  "hevc-qsv.mp4": {
+    "checksum": "0xaed8881c095c30f1",
+    "frames": 59,
+    "height": 360,
+    "source": "Intel Quick Sync recording (rust/core/media-policy intel-hevc-repair.bin), remuxed with -c copy",
+    "width": 640
+  },
+  "hevc-x265.mp4": {
+    "checksum": "0xb7b28e2457a2ee48",
+    "frames": 60,
+    "height": 144,
+    "source": "libx265 (host software encoder library), 256x144@60, 3 IDRs, 3 refs, no B-frames",
+    "width": 256
+  }
+}

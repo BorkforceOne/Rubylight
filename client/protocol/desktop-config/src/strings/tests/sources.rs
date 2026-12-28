@@ -1,7 +1,7 @@
 //! Source inventories for the desktop localization table tests (`SOURCES` and `MARKED_ONLY`).
 
 /// The UI sources, up to their test modules.
-pub(super) const SOURCES: [(&str, &str); 177] = [
+pub(super) const SOURCES: [(&str, &str); 178] = [
     (
         "ui/settings/bitrate.rs",
         include_str!("../../../../desktop-ui/src/ui/settings/bitrate.rs"),
@@ -389,6 +389,10 @@ pub(super) const SOURCES: [(&str, &str); 177] = [
     (
         "app/session.rs",
         include_str!("../../../../desktop/src/app/session.rs"),
+    ),
+    (
+        "app/session/runtime.rs",
+        include_str!("../../../../desktop/src/app/session/runtime.rs"),
     ),
     (
         "app/overlay.rs",

@@ -58,7 +58,11 @@ impl FrameSizes {
     /// 0 when it is not known any more.
     pub fn of(&self, number: u32) -> u32 {
         let value = self.0[number as usize % self.0.len()].load(Ordering::Relaxed);
-        if (value >> 32) as u32 == number { value as u32 } else { 0 }
+        if (value >> 32) as u32 == number {
+            value as u32
+        } else {
+            0
+        }
     }
 }
 
@@ -77,6 +81,8 @@ pub enum Notice {
     DecoderFallback(String),
     /// Hardware still decodes the stream, but another decoder or on a longer way: a toast only.
     DecoderChanged(String),
+    /// Automatic's GPU check left this stream to FFmpeg: a toast, always shown once.
+    NativeFallback(String),
     /// The GPU PyroWave decoder broke, or a decoder kept failing with no picture; the stream
     /// ends with this message (nothing falls back).
     DecoderFailed(String),

@@ -1358,6 +1358,7 @@ impl App {
             && !other.network_lost
         {
             other.toast = None;
+            other.toast_action = None;
             other.needs_redraw = true;
         }
         // Drain deferred Guide presses and join requests on both halves, just as stream_frame does.

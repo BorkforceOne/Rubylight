@@ -231,6 +231,7 @@ pub(in crate::ui) fn value_text_for(
         "graphics_card" => tr(s.graphics_card.label()).to_owned(),
         "display_output" => tr(s.display_output.label()).to_owned(),
         "pyrowave_decoder" => tr(s.pyrowave_decoder.label()).to_owned(),
+        "native_decoding" => tr(s.native_decoding.label()).to_owned(),
         "window_mode" => window_name(s.window_mode).to_owned(),
         "video_scaling" => tr(s.video_scaling.label()).to_owned(),
         "host_display" => tr(display_choice_name(display_choice(s, true))).to_owned(),

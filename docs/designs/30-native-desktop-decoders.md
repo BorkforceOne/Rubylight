@@ -1,16 +1,63 @@
 # Item 30: Native FFmpeg-Free Desktop Decoders (Windows & Linux) and Hot-Path Optimizations
 
-Status: implemented and setting-gated (the desktop `native_decoders` setting, off by default; `NIGHTJAR_NATIVE_DECODER=1`/`=0` still overrides): Track A landed (`c2d8028aaf`); macOS VT-direct was already wired and gained HDR10+/DV extraction (its decode-side 4:4:4 code stays internally, but direct 4:4:4 pictures are refused in `direct_eligible` until a Metal presenter exists, with FFmpeg handling them); Phase 1 bitstream layer (`native_decode/`, cros-codecs H.264/HEVC/AV1 parsers + POC + 0-reorder DPB + HDR extraction); Phase 2 native Vulkan Video sessions (H.264/HEVC/AV1, shared SDL device pool, Linux in-place plane sampling presenter, 8/10-bit 4:2:0) behind the native-decoders switch (setting plus env override) with sticky FFmpeg fallback; Windows D3D12VA sessions (H.264/HEVC/AV1 at 8/10-bit: HEVC Main/Main10, AV1 Profile 0, via matched NV12/P010 presenter formats) + shared-handle presenter copy branch; Linux V4L2 session + dmabuf/EGL presenter rung; Linux native VA-API session (`native_decode/vaapi_decode.rs`, hand-FFI over dlopen'ed `libva.so.2`, no link-time libva/X11 dep) + the first Linux rung (H.264/HEVC/AV1, 8-bit NV12, on the renderer that imports DMA-BUFs, leases exported via the shared dmabuf sync+export helper).
+Status: implemented and defaulting through the three-state desktop `native_decoding` setting: `Automatic` is the default on Linux and Windows and uses Nightjar's own decoders per GPU and driver version after the built-in clip checks pass; `On` tries every native rung and `Off` uses FFmpeg only; `NIGHTJAR_NATIVE_DECODER=1`/`=0` overrides the setting as `On`/`Off`. Track A landed (`c2d8028aaf`); macOS VT-direct was already wired and gained HDR10+/DV extraction (its decode-side 4:4:4 code stays internally, but direct 4:4:4 pictures are refused in `direct_eligible` until a Metal presenter exists, with FFmpeg handling them); Phase 1 bitstream layer (`native_decode/`, cros-codecs H.264/HEVC/AV1 parsers + POC + 0-reorder DPB + HDR extraction); Phase 2 native Vulkan Video sessions (H.264/HEVC/AV1, shared SDL device pool, Linux in-place plane sampling presenter, 8/10-bit 4:2:0) behind the native-decoder switch with sticky FFmpeg fallback; Windows D3D12VA sessions (H.264/HEVC/AV1 at 8/10-bit: HEVC Main/Main10, AV1 Profile 0, via matched NV12/P010 presenter formats) + shared-handle presenter copy branch; Linux V4L2 session + dmabuf/EGL presenter rung; Linux native VA-API session (`native_decode/vaapi_decode.rs`, hand-FFI over dlopen'ed `libva.so.2`, no link-time libva/X11 dep) + the first Linux rung (H.264/HEVC/AV1, 8-bit NV12, on the renderer that imports DMA-BUFs, leases exported via the shared dmabuf sync+export helper).
 
 ## Hardware verification on 13 December 2026
 
-Keep the native decoders opt-in and retain FFmpeg fallback. Run the hardware checks on additional adapters before removing it.
+The native decoders were kept opt-in while their first checks ran. They remain available through `On`, and FFmpeg remains the fallback.
 
 | Client | Evidence |
 | --- | --- |
 | Radeon 780M, D3D12 Video | Windows driver 32.0.32029.2010 passed first-picture readback for H.264, HEVC and AV1 in NV12 plus HEVC Main10 and AV1 Profile 0 in P010. Both planes of each presentation texture matched the decoded source byte for byte. The HEVC fixture also completed five passes of 24 pictures. These checks cover decode and copy. They exclude presentation at display refresh. |
 | Radeon 780M, Vulkan Video | On 11 December the Windows laptop matched FFmpeg luma hashes for the H.264, HEVC and AV1 clips with validation enabled. |
 | Intel NUC, VA-API | Both H.264 and HEVC passed one-minute headless streams with DMA-BUF export, EGL import and zero presentation drops. These runs exclude physical scanout. |
+
+## Hardware verification on 22 December 2026
+
+VA-API on Linux decodes 8-bit H.264 and HEVC right, and level with FFmpeg or faster, on an AMD and an Intel GPU ([numbers](../../rust/PERFORMANCE.md#december-22-nightjars-own-va-api-decoder-against-ffmpegs)). That is the decode half of gate M4 in [the parity plan](30-r71-parity.md); present-to-glass times of a stream are the other.
+
+| Client | Evidence |
+| --- | --- |
+| Radeon 780M, VA-API (Mesa 26.3.2) | 271 streams: the 8-bit 4:2:0 conformance streams of H.264 and HEVC, and generated ones with B-pictures, weighted prediction, scaling lists, long-term references, several slices or lost pictures, AV1 included. 17,911 pictures are those of FFmpeg's software decoder, sample for sample, and in 233 streams all that both show. 22 streams went to FFmpeg, 4 hold back pictures that lack a reference, and 11 stop the test itself (10-bit, an unusual start or a size that changes). One differs in a few chroma samples: `x265 --cu-lossless`, which FFmpeg's VA-API and Vulkan decode wrong on this GPU too. The OpenGL renderer shows pictures of all three codecs as it shows FFmpeg's, pixel for pixel. |
+| Iris Plus 655, VA-API (iHD 25.2.3) | `nightjar --check-decoders`: H.264 and HEVC right and faster than FFmpeg at p50, p95 and p99. |
+
+Found and fixed on the way: Mesa derives the order of long-term references from the slice header and skips that when a start code precedes it, so VA-API gets bare slices as from FFmpeg; Vulkan drivers take an AV1 frame's size from its picture resources and its loop restoration unit as an exponent; AMD's decoder forgets the motion of a reference that is kept but not listed; the presenter has to crop a Vulkan picture out of an image rounded up to the device's granularity.
+
+Linux Vulkan Video was not re-run for this change; it stays eligible through `On` and through Automatic's clip check, without a second-device performance claim here.
+
+## Hardware verification on 28 December 2026
+
+`native_decoding` replaced the `native_decoders` switch. `Automatic` is the default on Linux and
+Windows; `On` tries every eligible native rung without the pre-check, and `Off` uses FFmpeg only.
+An earlier `native_decoders: true` migrates to `On`; its old `false` default becomes `Automatic`
+(except for a PC, game or profile layer, where an explicit false stays `Off`). The first stream
+that decodes natively after the update says so once in a toast with a one-click **Turn off**. The
+environment variable still overrides the setting as On/Off.
+
+### Built-in GPU check
+
+At first start in `Automatic`, Nightjar checks the GPU once per GPU and driver version and codec
+(`stream/pipeline/native_check.rs`) with built-in clips whose tight-NV12 checksums come from
+FFmpeg's software decoder: the 1080p60 benchmark clips of H.264, HEVC and AV1 (six pictures each),
+a 322x182 H.264 clip with B-frames, weighted prediction and cropping (`h264-check.mp4`), a
+322x182 HEVC clip with cropping (`hevc-check.mp4`), and `hevc-two-long-term.mp4` with two
+long-term references each. The checks run on a thread of their own, wait at most 2 seconds, catch
+a panicking check so no stream waits for it again, and remember the result in
+`decoder_checks.json` in the config folder keyed by rung, GPU, driver version and codec. A failed
+check logs why, names FFmpeg in the statistics overlay, and shows a notice; a stream that has to
+leave a native decoder marks that GPU and codec as refused for the rest of the process. `On`
+skips the pre-check.
+
+### Loss evidence clips and checksums
+
+`client/protocol/desktop-media/tests/fixtures/evidence` holds small 256x144, 60-picture clips
+with three IDRs (0, 20, 40) and checksums made from FFmpeg's software decode (`checksums.json`,
+checked by `evidence_clip_checksums_match_software_decode`): H.264 and HEVC from AMD AMF
+(`h264_amf`/`hevc_amf` on the RX 7900 XT), libx264/libx265 (the host's software encoder
+libraries), a four-slice H.264 clip, and the 640x360 Intel Quick Sync recording
+(`intel-hevc-repair.bin`) remuxed without re-encoding. No NVIDIA recording exists in the
+repository, so no NVENC clip is claimed. `tests/fixtures/evidence/README.md` has the commands and
+the remaining gaps.
 
 The initial Windows RX 7900 XT test crashed before the Vulkan fixes. The fixes cover the session profile list on picture images, DPB format and usage, image-view usage, frame field flags, inactive setup bindings, a transient AV1 setup image for pictures without refreshed slots, and HEVC reference handling. The Radeon 780M results do not establish the crash cause on the RX 7900 XT. Windows NVIDIA and Intel adapters, Linux Vulkan Video and macOS require independent verification.
 
@@ -136,8 +183,8 @@ Zero-risk wins that improve current Windows/Linux streaming latency and establis
 - **Native VA-API (`libloading` `libva.so.2`, already loaded in `dmabuf/linux.rs`):**
   - Reuses Phase 1 `nightjar-bitstream` parser + DPB -> `VAPictureParameterBuffer*` / `VASliceParameterBuffer*` -> `vaBeginPicture`/`vaRenderPicture`/`vaEndPicture`.
   - **Key Linux win over FFmpeg VA-API:** Replace CPU-blocking `vaSyncSurface()` with `DMA_BUF_IOCTL_EXPORT_SYNC_FILE` -> `vkImportSemaphoreFdKHR` (async GPU-to-GPU sync between VA-API decode and Vulkan/Wayland scanout, with safe fallback to `vaSyncSurface` on kernels `< 5.20` or drivers lacking implicit fence export).
-  - **Landed (NV12 subset):** `native_decode/vaapi_decode.rs` + `stream/pipeline/vaapi_direct.rs` as the first Linux rung, on the render node FFmpeg's VA-API would use — same native-decoders switch, sticky fallback, lazy open on the first AU, surface-pool leases exported through the existing dmabuf importer (`upload_vaapi`). Before the first stream of a codec the device decodes six pictures of the bundled benchmark clip, and the last one must be FFmpeg's, sample for sample (`stream/pipeline/native_check.rs`); a device that fails stays with FFmpeg. H.264, HEVC and AV1 8-bit 4:2:0; 10-bit, interlaced/separate-colour and HLG streams, AV1 global motion, AV1 film grain, H.264 pictures whose slices use different references and HEVC that allows more than 32 entry points in a slice (cros-codecs' limit, for every native decoder) go to FFmpeg. The fence-export win above is *not* in this wave (sync+export is the `vaSyncSurface` path). The Intel NUC completed headless H.264 and HEVC streams through EGL import. Physical scanout remains unverified.
-- **macOS VideoToolbox is already wired** (`stream/macos_vt.rs` + `stream/pipeline/macos_vt_direct.rs` emit `media::Picture::VtPixelBuffer` directly, no `media::Frame`). **The Linux V4L2 rung has landed** as `stream/pipeline/v4l2_direct.rs` (decode session in `native_decode/v4l2_decode.rs`), replacing the pruned `stream/v4l2_m2m.rs`; it is setting-gated behind the same native-decoders switch (the `native_decoders` setting, off by default, with `NIGHTJAR_NATIVE_DECODER` as override) with sticky FFmpeg fallback on refusal. V4L2 remains unverified on hardware. See the table above for the Windows and Linux paths checked so far.
+  - **Landed (NV12 subset):** `native_decode/vaapi_decode.rs` + `stream/pipeline/vaapi_direct.rs` as the first Linux rung, on the render node FFmpeg's VA-API would use — same native-decoders switch, sticky fallback, lazy open on the first AU, surface-pool leases exported through the existing dmabuf importer (`upload_vaapi`). Before the first stream in `Automatic`, the GPU and driver version is checked once with built-in H.264, HEVC and AV1 clips (picture types, long-term references and cropping; `tests/fixtures/h264-check.mp4`, `hevc-check.mp4`, `hevc-two-long-term.mp4`, plus the benchmark clips) whose pictures must match known FFmpeg software checksums (`stream/pipeline/native_check.rs`); a failed check is remembered in `decoder_checks.json`, logged, shown in the notice and overlay, and that codec stays with FFmpeg. `On` skips the pre-check. A check thread that panics or times out answers with an error instead of leaving streams waiting. H.264, HEVC and AV1 8-bit 4:2:0; 10-bit, interlaced/separate-colour and HLG streams, AV1 global motion, AV1 film grain, H.264 pictures whose slices use different references and HEVC that allows more than 32 entry points in a slice (cros-codecs' limit, for every native decoder) go to FFmpeg. The fence-export win above is *not* in this wave (sync+export is the `vaSyncSurface` path). The Intel NUC completed headless H.264 and HEVC streams through EGL import. Physical scanout remains unverified.
+- **macOS VideoToolbox is already wired** (`stream/macos_vt.rs` + `stream/pipeline/macos_vt_direct.rs` emit `media::Picture::VtPixelBuffer` directly, no `media::Frame`). **The Linux V4L2 rung has landed** as `stream/pipeline/v4l2_direct.rs` (decode session in `native_decode/v4l2_decode.rs`), replacing the pruned `stream/v4l2_m2m.rs`; it uses the same `native_decoding` setting (Automatic checks the H.264 and HEVC clips, On tries every node, Off none; `NIGHTJAR_NATIVE_DECODER` overrides) with sticky FFmpeg fallback on refusal. V4L2 remains unverified on hardware. See the table above for the Windows and Linux paths checked so far.
 - **Software floor & FFmpeg retirement:**
   - Wire `rav1d` (AV1) + `openh264` (H.264) for headless/VM/CI fallback, then move FFmpeg behind an opt-in Cargo feature (`--features ffmpeg-fallback`, default OFF once H.264/HEVC/AV1 pass full hardware + soak matrices), eliminating `avcodec`/`avutil` DLL/SO bundling and `bindgen` from default Nightjar Desktop builds!
 

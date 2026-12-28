@@ -1162,8 +1162,8 @@ impl App {
         let kms_auto = hdr_auto && kms::active();
         // Auto can outlive a TV or mode change. Also keep streams needing the shader renderer
         // playable on Apple TV, where only the plain Metal renderer presents HDR.
-        let tv_sdr = cfg!(target_os = "tvos")
-            && (hdr_auto || sdl::renderer_is(self.renderer, "gpu"));
+        let tv_sdr =
+            cfg!(target_os = "tvos") && (hdr_auto || sdl::renderer_is(self.renderer, "gpu"));
         match handheld::hdr_stream(settings.hdr, hdr_output, gamescope, kms_auto || tv_sdr) {
             handheld::HdrStream::Refuse => {
                 let why = sdl::output_decision().and_then(Result::err).map_or(
@@ -1210,7 +1210,10 @@ impl App {
                 eprintln!("nightjar: HDR asked for, streaming in SDR: {why}");
                 settings.hdr = false;
                 self.hdr_note = Some(if tv_sdr {
-                    trf("HDR is off for this stream. {}", &[&tr("HDR output unavailable")])
+                    trf(
+                        "HDR is off for this stream. {}",
+                        &[&tr("HDR output unavailable")],
+                    )
                 } else if gamescope {
                     tr(HDR_OFF_NOTE).to_owned()
                 } else {
@@ -1304,10 +1307,8 @@ impl App {
         // instead of launching the game and being refused in the handshake.
         let refused_now = self.full_chroma_off == Some(ChromaRetry::HostRefused(host_id));
         let (hardware, size) = (self.hardware(&settings), (settings.width, settings.height));
-        #[cfg(target_os = "linux")]
-        if crate::dmabuf::renderer_imports(self.renderer) {
-            stream::pipeline::check_native_ahead(settings.native_decoders, hardware);
-        }
+        #[cfg(any(target_os = "linux", windows))]
+        stream::pipeline::check_native_ahead(settings.native_decoding, hardware);
         // It tries the codec's own 4:4:4 first: what this device decodes of it, and of the plain
         // formats, as a stream without packing has them. Offers follow what the decoder decodes
         // here, not what it is said to. The checks decode on a worker (`LaunchProbe`): a driver

@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use super::{native_check, vaapi_direct};
+use super::vaapi_direct;
 use crate::media::{self, Hardware, Pictures, Received, VideoDecoder};
 use crate::native_decode::Codec;
 
@@ -41,8 +41,10 @@ fn ffmpeg(codec: media::Codec) -> Result<Decode, String> {
 fn native(codec: Codec) -> Decode {
     let mut decoder = vaapi_direct::Standalone::new(None, codec);
     Box::new(move |data| {
-        let shown = decoder.decode(data)?;
-        shown.map(drop).ok_or_else(|| "it showed no picture".into())
+        if decoder.decode(data)?.is_empty() {
+            return Err("it showed no picture".into());
+        }
+        Ok(())
     })
 }
 
@@ -95,7 +97,7 @@ fn time_in_turn(
 fn summary(times: Result<Vec<u64>, String>) -> String {
     let mut times = match times {
         Ok(times) => times,
-        Err(why) => return format!("failed ({why})"),
+        Err(why) => return format!("failed ({})", public_reason(&why)),
     };
     times.sort_unstable();
     let count = times.len();
@@ -106,13 +108,83 @@ fn summary(times: Result<Vec<u64>, String>) -> String {
 
 /// How both decoders do with `codec`, and whether the native one is right.
 fn check(codec: Codec) -> (String, bool) {
-    let clip = crate::mp4::read(native_check::clip_of(codec).0).expect("bundled clip");
-    let native = vaapi_direct::device_decodes_right(None, codec).map(|()| native(codec));
+    let bytes = match codec {
+        Codec::H264 => crate::latency_bench::H264_CLIP,
+        Codec::Hevc => crate::latency_bench::HEVC_CLIP,
+        Codec::Av1 => crate::latency_bench::AV1_CLIP,
+    };
+    let clip = crate::mp4::read(bytes).expect("bundled clip");
+    let checked = vaapi_direct::device_decodes_right_fresh(None, codec);
+    let right = checked.is_ok();
+    let native = checked.map(|()| native(codec));
     let ffmpeg = ffmpeg(crate::latency_bench::decoder_codec(clip.codec));
     let [ffmpeg, native] = time_in_turn(&clip.samples, INTERVAL, [ffmpeg, native]);
-    let right = native.is_ok();
     let line = format!("native {}; FFmpeg {}", summary(native), summary(ffmpeg));
     (line, right)
+}
+
+/// A driver family and version from libva's vendor string, with no GPU, vendor or machine name,
+/// and no path.
+pub(super) fn public_driver(vendor: &str) -> String {
+    let family = if vendor.contains("radeonsi") || vendor.contains("Mesa") {
+        "Mesa"
+    } else if vendor.contains("iHD") {
+        "Intel iHD"
+    } else if vendor.contains("i965") {
+        "Intel i965"
+    } else {
+        "VA-API"
+    };
+    let version = if let Some(rest) = vendor.split(" - ").nth(1) {
+        rest.split_whitespace().next()
+    } else if let Some(rest) = vendor.split("driver ").nth(1) {
+        rest.split_whitespace().next()
+    } else {
+        None
+    };
+    match version.filter(|v| {
+        v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '+'))
+            && v.chars().any(|c| c.is_ascii_digit())
+            && v.len() <= 32
+    }) {
+        Some(version) => format!("{family} {version}"),
+        None => family.to_owned(),
+    }
+}
+
+/// A failure reason that is safe to post publicly: no paths, addresses or long serial-like
+/// tokens. The detailed reason stays in the log.
+pub(super) fn public_reason(why: &str) -> String {
+    let words: Vec<String> = why
+        .split_whitespace()
+        .map(|word| {
+            let core = word.trim_matches(|c: char| c.is_ascii_punctuation());
+            let path = core.contains('/')
+                || core.contains('\\')
+                || core.contains('@')
+                || core.matches(':').count() >= 2
+                || core.starts_with("\\\\.\\");
+            let serial = core.len() >= 8
+                && core
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-' | '_'))
+                && (core.chars().filter(char::is_ascii_digit).count() >= 4
+                    || (core.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
+                        && core.chars().any(|c| c.is_ascii_digit())));
+            if path || serial {
+                "<redacted>".to_owned()
+            } else {
+                word.to_owned()
+            }
+        })
+        .collect();
+    let text = words.join(" ");
+    if text.chars().count() > 160 {
+        format!("{}...", text.chars().take(157).collect::<String>())
+    } else {
+        text
+    }
 }
 
 /// Checks `codecs` and adds a line for each to `text`, which is saved before and after each one:
@@ -141,19 +213,16 @@ fn report(
 /// Writes the driver and a line for each codec to `path`. Returns the exit code: 0 if the native
 /// decoder gets every codec right that the device decodes, 1 if not, 2 if there was none to check.
 pub fn check_decoders(path: &Path) -> i32 {
-    let mut text = match media::vaapi_device(None) {
-        Ok(device) => format!("driver: {}\n", device.vendor),
-        Err(error) => format!("driver: none ({error})\n"),
+    let text = match media::vaapi_device_quiet(None) {
+        Ok(device) => format!("driver: {}\n", public_driver(&device.vendor)),
+        Err(_) => "driver: none\n".to_owned(),
     };
-    if let Ok(flags) = std::env::var("AMD_DEBUG") {
-        text += &format!("AMD_DEBUG: {flags}\n");
-    }
     let codecs = [Codec::H264, Codec::Hevc, Codec::Av1];
     let codecs = codecs.into_iter();
-    let codecs = codecs.filter(|&codec| vaapi_direct::device_decodes(None, codec));
+    let codecs = codecs.filter(|&codec| vaapi_direct::device_decodes_quiet(None, codec));
     let save = |text: &str| {
         if let Err(error) = std::fs::write(path, text) {
-            eprintln!("nightjar: cannot write {}: {error}", path.display());
+            eprintln!("nightjar: cannot write the decoder report: {error}");
         }
     };
     let (code, text) = report(codecs, text, save, check);
@@ -231,5 +300,36 @@ mod tests {
             |_| ("fine".into(), true),
         );
         assert_eq!(unsaved, (0, "driver: x\nH264: fine\nHevc: fine\n".into()));
+    }
+
+    #[test]
+    fn the_public_report_redacts_device_machine_and_serial_details() {
+        assert_eq!(
+            public_driver(
+                "Mesa Gallium driver 26.3.2-arch3.3 for AMD Radeon 780M Graphics \
+                 (radeonsi, phoenix, ACO, DRM 3.64, 7.3.10-1-cachyos)"
+            ),
+            "Mesa 26.3.2-arch3.3"
+        );
+        assert_eq!(
+            public_driver("Intel iHD driver for Intel(R) Gen Graphics - 25.2.3 ()"),
+            "Intel iHD 25.2.3"
+        );
+        assert_eq!(public_driver("AMD Radeon 780M Graphics"), "VA-API");
+        let reason = public_reason(
+            "native VA-API failed loading /home/rambo/.cache/libva.so from 192.168.4.13 \
+             serial A1B2C3D4E5F6 token user@host and h264-benchmark",
+        );
+        for private in [
+            "rambo",
+            "/home",
+            "192.168.4.13",
+            "A1B2C3D4E5F6",
+            "user@host",
+            "C:\\Users",
+        ] {
+            assert!(!reason.contains(private), "{private} stayed in {reason}");
+        }
+        assert!(reason.contains("h264-benchmark"), "{reason}");
     }
 }

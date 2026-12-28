@@ -77,11 +77,22 @@ impl ProbeHardware {
         #[cfg(windows)]
         if let Hardware::D3d11(raw) = hardware {
             match ProbeVideoDevice::for_renderer(raw) {
-                Ok(dev) => return Self { hardware: Hardware::D3d11(dev.as_raw()), _device: Some(dev) },
-                Err(why) => eprintln!("nightjar: decoder probe: could not open a dedicated D3D11 video device ({why}); probing on the renderer's device"),
+                Ok(dev) => {
+                    return Self {
+                        hardware: Hardware::D3d11(dev.as_raw()),
+                        _device: Some(dev),
+                    };
+                }
+                Err(why) => eprintln!(
+                    "nightjar: decoder probe: could not open a dedicated D3D11 video device ({why}); probing on the renderer's device"
+                ),
             }
         }
-        Self { hardware, #[cfg(windows)] _device: None }
+        Self {
+            hardware,
+            #[cfg(windows)]
+            _device: None,
+        }
     }
 }
 
@@ -108,7 +119,12 @@ impl DeviceRef {
         {
             use windows::core::Interface;
             // SAFETY: `raw` is null or the live renderer's device, just read from it.
-            Self(unsafe { windows::Win32::Graphics::Direct3D11::ID3D11Device::from_raw_borrowed(&raw) }.cloned())
+            Self(
+                unsafe {
+                    windows::Win32::Graphics::Direct3D11::ID3D11Device::from_raw_borrowed(&raw)
+                }
+                .cloned(),
+            )
         }
         #[cfg(not(windows))]
         {
@@ -123,7 +139,10 @@ impl DeviceRef {
         #[cfg(windows)]
         {
             // SAFETY: a device this holds a reference on; the call only reads its state.
-            let removed = self.0.as_ref().and_then(|device| unsafe { device.GetDeviceRemovedReason() }.err());
+            let removed = self
+                .0
+                .as_ref()
+                .and_then(|device| unsafe { device.GetDeviceRemovedReason() }.err());
             removed.map(|e| format!("{:#010X}: {}", e.code().0 as u32, e.message()))
         }
         #[cfg(not(windows))]
@@ -131,11 +150,15 @@ impl DeviceRef {
     }
 
     /// Whether the held Direct3D 11 device is already in a removed or reset state.
-    pub fn is_removed(&self) -> bool { self.removed_reason().is_some() }
+    pub fn is_removed(&self) -> bool {
+        self.removed_reason().is_some()
+    }
 
     /// Whether this holds a Direct3D 11 device reference.
     #[cfg(windows)]
-    pub fn is_some(&self) -> bool { self.0.is_some() }
+    pub fn is_some(&self) -> bool {
+        self.0.is_some()
+    }
 
     /// Has the held device destroy what its users already let go of. Direct3D defers that until
     /// its immediate context is flushed, and a swap chain kept that way stays on its window, which
@@ -161,7 +184,10 @@ impl DeviceRef {
         #[cfg(windows)]
         {
             use windows::core::Interface;
-            self.0.as_ref().map_or(std::ptr::null_mut(), Interface::as_raw) == raw
+            self.0
+                .as_ref()
+                .map_or(std::ptr::null_mut(), Interface::as_raw)
+                == raw
         }
         #[cfg(not(windows))]
         {
@@ -221,14 +247,19 @@ impl Hardware {
                 use crate::linux_video;
                 let vaapi = vaapi_device(vaapi_node(self).minor());
                 let plan = linux_video::vaapi_plan(
-                    vaapi.as_ref().map(|identity| identity.vendor.as_str()).map_err(String::as_str),
+                    vaapi
+                        .as_ref()
+                        .map(|identity| identity.vendor.as_str())
+                        .map_err(String::as_str),
                     crate::stream::env_flag(linux_video::FORCE_VAAPI_ENVIRONMENT) == Some(true),
                 );
                 if !gpu.is_null() {
                     // SAFETY: The renderer keeps its device alive while streams and probes use it.
                     match unsafe { linux_video::vulkan_identity(gpu.cast()) } {
                         Ok(identity) => linux_video::note(&identity.line()),
-                        Err(why) => linux_video::note(&format!("vulkan: the renderer's device is not described: {why}")),
+                        Err(why) => linux_video::note(&format!(
+                            "vulkan: the renderer's device is not described: {why}"
+                        )),
                     }
                 }
                 let (order, why) = Self::linux_order(
@@ -269,15 +300,26 @@ impl Hardware {
     ) -> (Vec<Self>, String) {
         use crate::vulkan_video::Choice;
         let (mut order, why) = match choice {
-            Choice::Default if gpu_first && !gpu.is_null() => {
-                (vec![Self::Vulkan(gpu), Self::Vaapi, Self::V4l2m2m, Self::Cuda], "Vulkan video first, the Debug setting or NIGHTJAR_VULKAN_VIDEO_GPU_FIRST=1")
-            }
-            Choice::Default if gpu.is_null() => {
-                (vec![Self::Vaapi, Self::Vulkan(gpu), Self::V4l2m2m, Self::Cuda], "VA-API first; Vulkan video needs the GPU renderer")
-            }
-            Choice::Default => (vec![Self::Vaapi, Self::Vulkan(gpu), Self::V4l2m2m, Self::Cuda], "VA-API first, its pictures mapped into the renderer's Vulkan images"),
-            Choice::First => (vec![Self::Vulkan(gpu), Self::Vaapi, Self::V4l2m2m, Self::Cuda], "NIGHTJAR_VULKAN_VIDEO=1"),
-            Choice::Off => (vec![Self::Vaapi, Self::V4l2m2m, Self::Cuda], "NIGHTJAR_VULKAN_VIDEO=0"),
+            Choice::Default if gpu_first && !gpu.is_null() => (
+                vec![Self::Vulkan(gpu), Self::Vaapi, Self::V4l2m2m, Self::Cuda],
+                "Vulkan video first, the Debug setting or NIGHTJAR_VULKAN_VIDEO_GPU_FIRST=1",
+            ),
+            Choice::Default if gpu.is_null() => (
+                vec![Self::Vaapi, Self::Vulkan(gpu), Self::V4l2m2m, Self::Cuda],
+                "VA-API first; Vulkan video needs the GPU renderer",
+            ),
+            Choice::Default => (
+                vec![Self::Vaapi, Self::Vulkan(gpu), Self::V4l2m2m, Self::Cuda],
+                "VA-API first, its pictures mapped into the renderer's Vulkan images",
+            ),
+            Choice::First => (
+                vec![Self::Vulkan(gpu), Self::Vaapi, Self::V4l2m2m, Self::Cuda],
+                "NIGHTJAR_VULKAN_VIDEO=1",
+            ),
+            Choice::Off => (
+                vec![Self::Vaapi, Self::V4l2m2m, Self::Cuda],
+                "NIGHTJAR_VULKAN_VIDEO=0",
+            ),
         };
         if vaapi.skip {
             order.retain(|&backend| backend != Self::Vaapi);
@@ -311,18 +353,41 @@ impl Hardware {
 /// goes to the log then.
 #[cfg(target_os = "linux")]
 pub fn vaapi_device(node: Option<u32>) -> Result<crate::linux_video::VaapiIdentity, String> {
-    type Known = Vec<(Option<u32>, Result<crate::linux_video::VaapiIdentity, String>)>;
+    vaapi_device_with(node, true)
+}
+
+/// Like [`vaapi_device`], without writing the device's name to the log: for checks whose output
+/// a person may post publicly.
+#[cfg(target_os = "linux")]
+pub fn vaapi_device_quiet(node: Option<u32>) -> Result<crate::linux_video::VaapiIdentity, String> {
+    vaapi_device_with(node, false)
+}
+
+#[cfg(target_os = "linux")]
+fn vaapi_device_with(
+    node: Option<u32>,
+    log: bool,
+) -> Result<crate::linux_video::VaapiIdentity, String> {
+    type Known = Vec<(
+        Option<u32>,
+        Result<crate::linux_video::VaapiIdentity, String>,
+    )>;
     static KNOWN: std::sync::Mutex<Known> = std::sync::Mutex::new(Vec::new());
     let mut known = KNOWN.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_, identity)) = known.iter().find(|(asked, _)| *asked == node) {
         return identity.clone();
     }
     let identity = crate::linux_video::vaapi_identity(node);
-    match &identity {
-        Ok(identity) => crate::linux_video::note(&identity.line()),
-        Err(error) => {
-            let node = node.map_or_else(|| "the default device".to_owned(), |minor| format!("renderD{minor}"));
-            crate::linux_video::note(&format!("vaapi: does not open on {node} ({error})"));
+    if log {
+        match &identity {
+            Ok(identity) => crate::linux_video::note(&identity.line()),
+            Err(error) => {
+                let node = node.map_or_else(
+                    || "the default device".to_owned(),
+                    |minor| format!("renderD{minor}"),
+                );
+                crate::linux_video::note(&format!("vaapi: does not open on {node} ({error})"));
+            }
         }
     }
     known.push((node, identity.clone()));
@@ -384,11 +449,15 @@ pub fn vaapi_node(hardware: Hardware) -> VaapiNode {
     #[cfg(target_os = "linux")]
     if let Hardware::Auto(gpu, display) = hardware {
         if !gpu.is_null() {
-            let switched_on = crate::vulkan_video::map_switched_on(std::env::var_os(crate::vulkan_video::MAP_ENVIRONMENT).as_deref());
+            let switched_on = crate::vulkan_video::map_switched_on(
+                std::env::var_os(crate::vulkan_video::MAP_ENVIRONMENT).as_deref(),
+            );
             // SAFETY: The renderer keeps its device alive while streams and probes use it.
             match unsafe { crate::vulkan_video::map_node(gpu.cast(), switched_on) } {
                 Ok(minor) => return VaapiNode::Mapped(minor),
-                Err(why) => crate::vulkan_video::note(&format!("VAAPI opens on the default device: {why}")),
+                Err(why) => {
+                    crate::vulkan_video::note(&format!("VAAPI opens on the default device: {why}"))
+                }
             }
         }
         return display.map_or(VaapiNode::Default, VaapiNode::Display);

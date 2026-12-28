@@ -53,6 +53,7 @@ impl Streaming {
             *text == tr(NETWORK_LOST) || *text == tr(NETWORK_LOST_RECONNECTING)
         }) {
             self.toast = None;
+            self.toast_action = None;
             self.needs_redraw = true;
         }
         if change != NetworkChange::CannotContinue || self.exit.is_some() {

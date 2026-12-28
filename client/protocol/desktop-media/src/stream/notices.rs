@@ -39,6 +39,9 @@ impl Streaming {
                         self.show_toast(text);
                     }
                 }
+                Notice::NativeFallback(text) => {
+                    self.show_toast(text);
+                }
                 Notice::EchoCancelOff(text) => {
                     if !self.settings.hide_connection_warnings {
                         self.show_toast(text);

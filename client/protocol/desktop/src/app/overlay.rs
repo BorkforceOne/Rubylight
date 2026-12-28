@@ -649,6 +649,8 @@ pub(crate) struct StreamOverlay {
     pub(crate) radial_wheel_pad_style: Option<nightjar_policy::input_glyphs::Style>,
     /// Pointer interaction from `ui::radial_wheel::draw`, consumed right after `present()`.
     pub(crate) pending_radial_action: Option<ui::radial_wheel::Action>,
+    /// The one-click button of a toast was clicked.
+    pub(crate) pending_toast_action: Option<nightjar_desktop_media::stream::ToastAction>,
     /// Deferred synthetic Start release after a short tap when Hold-Start radial wheel is enabled.
     pub(crate) pending_radial_start_tap: Option<(SDL_JoystickID, Instant)>,
 }
@@ -1599,6 +1601,7 @@ pub(crate) fn draw_overlay(
         .as_ref()
         .map(|(t, _)| t.clone())
         .or_else(|| s.quick_suspend.banner().map(str::to_owned));
+    let toast_action = s.toast_action;
     let input_only = s.facts.role == nightjar_core::http::AppRole::InputOnly;
     let small_stream = s.small_stream_input_only();
     let audio_only = s.audio_only();
@@ -2043,10 +2046,31 @@ pub(crate) fn draw_overlay(
             };
         }
         if let Some(text) = &toast {
-            match half {
-                Some(area) => ui::stream_hud::toast_in(&ctx, area, 0, text),
-                None => ui::stream_hud::toast(&ctx, text),
+            let clicked = match (toast_action, half) {
+                (Some(_), None) => ui::stream_hud::toast_with_action(
+                    &ctx,
+                    text,
+                    tr("Turn off"),
+                ),
+                (Some(_), Some(area)) => {
+                    ui::stream_hud::toast_in(&ctx, area, 0, text);
+                    false
+                }
+                (None, Some(area)) => {
+                    ui::stream_hud::toast_in(&ctx, area, 0, text);
+                    false
+                }
+                (None, None) => {
+                    ui::stream_hud::toast(&ctx, text);
+                    false
+                }
             };
+            if clicked && let Some(action) = toast_action {
+                overlay.pending_toast_action = Some(action);
+                s.toast = None;
+                s.toast_action = None;
+                s.needs_redraw = true;
+            }
         }
         if let Some((area, text)) = &overlay.split_connecting {
             let area = split_half_points(&ctx, *area);

@@ -220,6 +220,12 @@ reason = "Folded into lower_bitrate choice"
 
 [[retired]]
 platform = "desktop"
+key = "native_decoders"
+replacement = "native_decoding"
+reason = "The switch became the choice native_decoding: Automatic, On or Off"
+
+[[retired]]
+platform = "desktop"
 key = "software_slices"
 replacement = ""
 reason = "Software decoding slices comparison toggle measured worse than off and was removed"
@@ -5161,9 +5167,9 @@ scope = "layer"
 override_allowed = true
 
 [[desktop_setting]]
-key = "native_decoders"
-rust_type = "bool"
-default_expr = "false"
+key = "native_decoding"
+rust_type = "NativeDecoding"
+default_expr = "NativeDecoding::Automatic"
 scope = "layer"
 override_allowed = true
 
@@ -5686,6 +5692,13 @@ override_allowed = false
 
 [[desktop_setting]]
 key = "control_center_opened"
+rust_type = "bool"
+default_expr = "false"
+scope = "ui_state"
+override_allowed = false
+
+[[desktop_setting]]
+key = "native_decoders_note"
 rust_type = "bool"
 default_expr = "false"
 scope = "ui_state"

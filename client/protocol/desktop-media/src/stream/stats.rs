@@ -318,6 +318,12 @@ fn decoder_stats(timing: &pipeline::DecodeWindow, decode_ms: Option<f32>) -> Sta
 }
 
 impl Streaming {
+    /// Whether one of Nightjar's own decoders has the stream, not FFmpeg
+    /// (`pipeline::Decoder::install_native`).
+    pub fn decodes_natively(&self) -> bool {
+        lock(&self.shared.decoder_name).ends_with("(direct)")
+    }
+
     /// Recomputes the overlay text once a second. Returns whether it changed.
     pub fn update_overlay(&mut self) -> bool {
         let started = *self.window.started.get_or_insert_with(Instant::now);

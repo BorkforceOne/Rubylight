@@ -1,5 +1,5 @@
 //! Native V4L2 M2M pipeline driver (only when native decoders are enabled — the
-//! `native_decoders` setting, with `NIGHTJAR_NATIVE_DECODER` overriding; Linux): the
+//! `native_decoding` setting, with `NIGHTJAR_NATIVE_DECODER` overriding; Linux): the
 //! synchronous counterpart of `vk_direct`/`d3d12_direct` — access units go through
 //! Phase 1's parser into the Phase 4 `v4l2_decode` session, and each decoded picture is
 //! queued as [`Picture::V4l2Video`] with its output lease. The session opens lazily on
@@ -47,6 +47,8 @@ use nightjar_core::video::FrameType;
 #[cfg(target_os = "linux")]
 use super::Decoded;
 use super::Shared;
+#[cfg(target_os = "linux")]
+use super::native_check;
 #[cfg(target_os = "linux")]
 use super::native_common::{
     DmabufMetaInput, ParseErrorCtx, Parsed, arm_stall_since, build_dmabuf_meta,
@@ -140,6 +142,199 @@ pub(super) fn probe_found(codec: Codec) -> bool {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) fn probe_found(_codec: Codec) -> bool {
     false
+}
+
+/// The GPU node, driver and card a V4L2 check result belongs to.
+#[cfg(target_os = "linux")]
+pub(super) fn check_key_for(codec: Codec) -> native_check::Key {
+    use crate::native_decode::v4l2_decode::{PIX_FMT_NV12, find_device, probe_device};
+    let device = find_device(codec, PIX_FMT_NV12)
+        .ok()
+        .and_then(|path| probe_device(&path).ok())
+        .map(|info| format!("{}|{}|{}", info.driver, info.card, info.path))
+        .unwrap_or_else(|| "none".into());
+    native_check::Key::new(LABEL, device, codec)
+}
+
+#[cfg(target_os = "linux")]
+struct Mapped {
+    ptr: *mut libc::c_void,
+    len: usize,
+}
+
+#[cfg(target_os = "linux")]
+impl Mapped {
+    fn new(fd: std::os::unix::io::RawFd, len: usize) -> Result<Self, String> {
+        if len == 0 {
+            return Err("empty capture buffer".into());
+        }
+        // SAFETY: a fresh read-only mapping of the lease's own DMA-BUF fd.
+        let ptr = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ,
+                libc::MAP_SHARED,
+                fd,
+                0,
+            )
+        };
+        if ptr == libc::MAP_FAILED {
+            return Err(format!(
+                "mapping the capture buffer failed: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        Ok(Self { ptr, len })
+    }
+
+    fn bytes(&self, offset: usize, len: usize) -> Result<&[u8], String> {
+        if offset.checked_add(len).is_none_or(|end| end > self.len) {
+            return Err("the capture buffer is smaller than its layout says".into());
+        }
+        // SAFETY: offset..offset+len is inside the mapping.
+        Ok(unsafe { std::slice::from_raw_parts(self.ptr.cast::<u8>().add(offset), len) })
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Mapped {
+    fn drop(&mut self) {
+        // SAFETY: the mapping was made in `new` and lives only in this guard.
+        unsafe {
+            libc::munmap(self.ptr, self.len);
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn lease_nv12(
+    lease: &crate::native_decode::v4l2_decode::OutputLease,
+    width: usize,
+    height: usize,
+) -> Result<Vec<u8>, String> {
+    if width % 2 != 0 {
+        return Err("odd visible width in an NV12 check clip".into());
+    }
+    let layers = lease
+        .dmabuf_layers()
+        .ok_or("the capture lease has no NV12 layers")?;
+    let planes = lease.planes();
+    let luma = layers[0];
+    let chroma = layers[1];
+    let luma_plane = planes
+        .get(luma.object)
+        .ok_or("the luma layer names no capture plane")?;
+    let chroma_plane = planes
+        .get(chroma.object)
+        .ok_or("the chroma layer names no capture plane")?;
+    let mapped_luma = Mapped::new(luma_plane.fd, luma_plane.layout.size as usize)?;
+    let mapped_chroma = Mapped::new(chroma_plane.fd, chroma_plane.layout.size as usize)?;
+    let mut nv12 = Vec::with_capacity(width * height * 3 / 2);
+    for y in 0..height {
+        let offset = luma.offset as usize + y * luma.pitch as usize;
+        nv12.extend_from_slice(mapped_luma.bytes(offset, width)?);
+    }
+    let chroma_height = height.div_ceil(2);
+    for y in 0..chroma_height {
+        let offset = chroma.offset as usize + y * chroma.pitch as usize;
+        nv12.extend_from_slice(mapped_chroma.bytes(offset, width)?);
+    }
+    Ok(nv12)
+}
+
+/// Decodes the first `pictures` access units of `clip` with the first V4L2 M2M decoder node and
+/// returns every shown picture as tight NV12.
+#[cfg(target_os = "linux")]
+fn decode_clips(
+    codec: Codec,
+) -> impl FnMut(&crate::mp4::Clip, usize) -> Result<Vec<Vec<u8>>, String> + Send + 'static {
+    move |clip, pictures| {
+        use crate::native_decode::v4l2_decode::{Session, SessionParams, V4l2DecodeError};
+        if codec == Codec::Av1 {
+            return Err("V4L2 M2M decodes H.264 and HEVC only".into());
+        }
+        let mut parsers = H264HevcParsers::new();
+        let mut session: Option<Session> = None;
+        let mut frames = Vec::new();
+        let mut expected = 0usize;
+        let timestamp = |index: usize| index as i64 * 16_667;
+        let drain_one = |session: &Session, frames: &mut Vec<Vec<u8>>| -> Result<(), String> {
+            let picture = session.next_picture().map_err(|error| error.to_string())?;
+            frames.push(lease_nv12(
+                &picture.lease,
+                usize::from(clip.width),
+                usize::from(clip.height),
+            )?);
+            Ok(())
+        };
+        for (index, au) in clip.samples.iter().take(pictures).enumerate() {
+            let parsed = parsers
+                .parse_access_unit(codec, au)
+                .map_err(|error| error.to_string())?;
+            let params = match &parsed {
+                Parsed::H264(info) => SessionParams::h264(&info.params),
+                Parsed::Hevc(info) => SessionParams::hevc(&info.params),
+                Parsed::Av1(_) => return Err("V4L2 M2M decodes H.264 and HEVC only".into()),
+            }
+            .map_err(|error| error.to_string())?;
+            if session.is_none() {
+                session = Some(Session::open_first(params).map_err(|error| error.to_string())?);
+            }
+            let shown = !matches!(&parsed, Parsed::Hevc(info) if !info.pic_output_flag);
+            let current = session.as_ref().expect("opened above");
+            let mut queue = current.queue_picture(au, timestamp(index));
+            while matches!(queue, Err(V4l2DecodeError::PipelineFull)) {
+                drain_one(current, &mut frames)?;
+                queue = current.queue_picture(au, timestamp(index));
+            }
+            queue.map_err(|error| error.to_string())?;
+            if shown {
+                expected += 1;
+            }
+            while let Some(picture) = current
+                .try_next_picture()
+                .map_err(|error| error.to_string())?
+            {
+                frames.push(lease_nv12(
+                    &picture.lease,
+                    usize::from(clip.width),
+                    usize::from(clip.height),
+                )?);
+            }
+        }
+        let current = session.as_ref().expect("opened above");
+        while frames.len() < expected {
+            drain_one(current, &mut frames)?;
+            while let Some(picture) = current
+                .try_next_picture()
+                .map_err(|error| error.to_string())?
+            {
+                frames.push(lease_nv12(
+                    &picture.lease,
+                    usize::from(clip.width),
+                    usize::from(clip.height),
+                )?);
+            }
+        }
+        Ok(frames)
+    }
+}
+
+/// Whether the V4L2 decoder gets the clips right, remembered once for this device and codec.
+#[cfg(target_os = "linux")]
+pub(super) fn device_decodes_right(codec: Codec) -> Result<(), String> {
+    native_check::passed(check_key_for(codec), decode_clips(codec))
+}
+
+/// Asks in the background for the codecs V4L2 decodes most streams with.
+#[cfg(target_os = "linux")]
+pub(super) fn check_ahead() {
+    for codec in [Codec::Hevc, Codec::H264] {
+        if probe_found(codec) {
+            native_check::start(check_key_for(codec), decode_clips(codec));
+        }
+    }
 }
 
 /// An access unit queued on the OUTPUT queue and not yet matched by a dequeued
@@ -239,6 +434,15 @@ impl V4l2Direct {
             said_full: false,
             rebuilds: 0,
         }
+    }
+
+    /// Leaves this device's decoder out of streams after this one for the rest of this process,
+    /// and returns the key it refused.
+    #[cfg(target_os = "linux")]
+    pub(super) fn leave_out(&self, reason: &str) -> native_check::Key {
+        let key = check_key_for(self.codec);
+        native_check::refuse(key.clone(), reason);
+        key
     }
 
     /// Submits one access unit. `Err(reason)` means the native path cannot run for
