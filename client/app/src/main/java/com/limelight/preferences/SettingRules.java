@@ -69,7 +69,6 @@ final class SettingRules {
     static final java.util.Set<String> TAGGED_SWITCHES = new java.util.HashSet<>(java.util.Arrays.asList(
             PreferenceConfiguration.THERMAL_PROTECTION_PREF_STRING,
             "checkbox_onscreen_own_player", "checkbox_audio_passthrough", FRACTIONAL_VSYNC, PHASE_LOCK,
-            PreferenceConfiguration.VULKAN_FRONT_BUFFER_PREF_STRING,
             PreferenceConfiguration.HDR_MAX_BRIGHTNESS_PREF_STRING, "checkbox_mute_on_focus_loss"));
 
     /**
@@ -113,7 +112,14 @@ final class SettingRules {
             case "checkbox_audio_passthrough":
                 // NvConnectionAudio.passthrough: muted audio asks for nothing to pass through.
                 return prefs.getBoolean("checkbox_mute_audio", false) ? unusedWith(context, R.string.title_checkbox_mute_audio) : null;
-            case PreferenceConfiguration.VULKAN_FRONT_BUFFER_PREF_STRING:
+            case PreferenceConfiguration.DIRECT_TO_SCREEN_PREF_STRING:
+                DirectToScreen direct = PreferenceConfiguration.readDirectToScreen(prefs);
+                if (direct == DirectToScreen.OFF) return null;
+                if (direct == DirectToScreen.ON) {
+                    // PyroWave's renderer alone has the layer, for the pacings of pyroWaveMode 0 and 1.
+                    if (!pyroWaveChosen(prefs)) return context.getString(R.string.tag_unused_without, PYROWAVE);
+                    return vrrOn(context, prefs) ? unusedWith(context, R.string.title_vrr) : null;
+                }
                 if (android.os.Build.VERSION.SDK_INT < VideoRendererChoice.MIN_SDK) {
                     return context.getString(R.string.vulkan_reason_api);
                 }

@@ -48,6 +48,14 @@ public:
         streamIntervalNs_ = validPeriod(streamIntervalNs) ? streamIntervalNs : 0;
     }
 
+    // Immediate and Balanced: gives each picture a refresh and keeps to it (planHeld()). Immediate
+    // then waits for refreshes too, and Balanced no longer follows the learned lead.
+    void holdRefreshes(bool hold) {
+        if (hold == hold_) return;
+        hold_ = hold;
+        clearTimeline();
+    }
+
     // A stream/swapchain change invalidates the host mapping and old feedback.
     // Keep the selected mode and measured display period.
     void reset() {
@@ -56,6 +64,8 @@ public:
         feedbackPhaseNs_ = 0;
         leadNs_ = std::min(kInitialLeadNs, maximumLeadNs());
         clearLearning();
+        heldMoreNs_ = 0;
+        heldCount_ = heldLate_ = 0;
     }
 
     // Use the display's measured cycle, independently of the stream's FPS.
@@ -88,6 +98,8 @@ public:
     // are cached by host timestamp: waiting/polling the same frame cannot move its
     // deadline or accumulate another frame of latency. Local ptsUs is NOT an input.
     Plan plan(int64_t hostPresentationTimeUs, int64_t readyNs) {
+        if (hold_ && (mode_ == Mode::Immediate || mode_ == Mode::Balanced) && phaseNs_ != 0 &&
+            hostPresentationTimeUs > 0 && validTime(readyNs)) return planHeld(hostPresentationTimeUs, readyNs);
         if (mode_ == Mode::Immediate || hostPresentationTimeUs <= 0 || !validTime(readyNs) ||
             (mode_ == Mode::HostTimes && hostSchedule_ == nullptr)) {
             clearTimeline();
@@ -137,7 +149,7 @@ public:
     void recordPresent(uint32_t id, const Plan &planned, int64_t submittedNs) {
         if (id == 0 || !planned.paced || !validTime(submittedNs)) return;
         for (auto &entry : pending_) if (entry.id == id) entry.id = 0;
-        pending_[nextPending_] = {id, submittedNs, settling_ != 0};
+        pending_[nextPending_] = {id, submittedNs, planned.targetNs, settling_ != 0};
         nextPending_ = (nextPending_ + 1) % pending_.size();
         if (settling_ != 0) --settling_;
     }
@@ -158,10 +170,7 @@ public:
         }
         if (!found || !validTime(actualNs) || actualNs < entry.submittedNs ||
             actualNs - entry.submittedNs > kFeedbackAgeNs) return;
-        if (actualNs > feedbackPhaseNs_) {
-            feedbackPhaseNs_ = actualNs;
-            phaseNs_ = actualNs;
-        }
+        observeShown(entry.targetNs, actualNs);
         // A zero margin supplies no positive slack evidence; keep the phase but
         // do not mistake an unreported margin for a whole refresh of GPU work.
         if (entry.settling || earliestNs < entry.submittedNs || earliestNs > actualNs ||
@@ -188,7 +197,24 @@ public:
         }
     }
 
-    int64_t leadNs() const { return leadNs_; }
+    // When the display showed a picture, from any source, and the refresh it was planned for (0
+    // without a plan).
+    void observeShown(int64_t targetNs, int64_t actualNs) {
+        if (!validTime(actualNs)) return;
+        if (actualNs > feedbackPhaseNs_) {
+            feedbackPhaseNs_ = actualNs;
+            phaseNs_ = actualNs;
+        }
+        if (!hold_ || targetNs <= 0) return;
+        if (actualNs - targetNs > periodNs_ / 2) ++heldLate_;
+        if (++heldCount_ < kHeldWindow) return;
+        // Pictures that keep missing their refresh: this display's compositor or GPU needs longer
+        if (heldLate_ * 8 >= heldCount_) heldMoreNs_ = std::min(heldMoreNs_ + periodNs_ / 4, periodNs_);
+        heldCount_ = heldLate_ = 0;
+    }
+    bool phaseMeasured() const { return feedbackPhaseNs_ != 0; }
+
+    int64_t leadNs() const { return hold_ ? heldLeadNs() : leadNs_; }
     int64_t periodNs() const { return periodNs_; }
     int64_t phaseNs() const { return phaseNs_; }
     // When the last picture planned was wanted, before the display's refreshes; 0 before there is one.
@@ -215,9 +241,19 @@ private:
     // answer further out than twice that cannot be a schedule; bounding it also keeps the
     // conversion back to nanoseconds from overflowing whatever the schedule answers.
     static constexpr int64_t kHostHoldLimitNs = 100'000'000;
+    // planHeld(): the draw's part of the lead; how early a picture is handed over beyond the lead,
+    // which is also how much later than the lead's time one may be for its refresh; how much earlier
+    // beyond two refreshes; and how long all must have been a refresh too early before they are shown
+    // one sooner. Low latency does so with the second in a row.
+    static constexpr int64_t kHeldDrawNs = 4'200'000;
+    static constexpr int64_t kHeldAheadNs = 1'500'000;
+    static constexpr int64_t kHeldEarlyNs = 2'000'000;
+    static constexpr int64_t kHeldSurplusNs = 100'000'000;
+    static constexpr unsigned kHeldWindow = 64;
     struct Entry {
         uint32_t id = 0;
         int64_t submittedNs = 0;
+        int64_t targetNs = 0;
         bool settling = false;
     };
 
@@ -255,6 +291,47 @@ private:
         int64_t remainder = delta % periodNs_;
         if (remainder < 0) remainder += periodNs_;
         return remainder == 0 ? timeNs : timeNs + periodNs_ - remainder;
+    }
+    // From ready to shown: the compositor starts a refresh ahead, and the draw comes before that
+    int64_t heldLeadNs() const { return periodNs_ + std::min(periodNs_ / 2, kHeldDrawNs) + heldMoreNs_; }
+    // Each picture gets the refresh as far after the last picture's as the PC's times are apart, and
+    // keeps it although it was ready somewhat earlier or later: shown evenly, without a delay added
+    // up over the stream. One too late for its refresh, or ready more than two too early, takes the
+    // first it can have, and the next ones follow from there. Once all have been a refresh too early
+    // for a while (kHeldSurplusNs), they move one back: that picture replaces the last, which jitter
+    // alone must not do again and again in Balanced. Low latency gives up some evenness for the delay.
+    // Both also take up the difference between the PC's clock and the display's.
+    Plan planHeld(int64_t hostUs, int64_t readyNs) {
+        if (anchored_ && hostUs == lastHostUs_) return lastPlan_;
+        const int64_t leadNs = heldLeadNs();
+        int64_t targetNs = nextVsync(readyNs + leadNs);
+        if (anchored_ && hostUs > lastHostUs_ && hostUs - lastHostUs_ < pauseGapNs() / 1000 &&
+            readyNs >= lastReadyNs_ && readyNs - lastReadyNs_ < pauseGapNs()) {
+            const int64_t refreshes =
+                    std::max<int64_t>(1, ((hostUs - lastHostUs_) * 1000 + periodNs_ / 2) / periodNs_);
+            // From half a refresh before, so the measured phase may have moved a little since
+            const int64_t keptNs = nextVsync(lastPlan_.targetNs + refreshes * periodNs_ - periodNs_ / 2);
+            const int64_t earlyNs = keptNs - readyNs - leadNs;
+            if (earlyNs >= -kHeldAheadNs && earlyNs <= periodNs_ * 2 + kHeldEarlyNs) {
+                targetNs = keptNs;
+                if (earlyNs < periodNs_) {
+                    surplusSinceNs_ = 0;
+                } else if (surplusSinceNs_ == 0) {
+                    surplusSinceNs_ = readyNs;
+                } else if (mode_ == Mode::Immediate || readyNs - surplusSinceNs_ >= kHeldSurplusNs) {
+                    targetNs -= periodNs_;
+                    surplusSinceNs_ = 0;
+                }
+            } else {
+                surplusSinceNs_ = 0;
+            }
+        }
+        anchored_ = true;
+        lastHostUs_ = hostUs;
+        lastReadyNs_ = readyNs;
+        lastPlan_ = {std::max(readyNs, targetNs - leadNs - kHeldAheadNs), targetNs - periodNs_ / 2, targetNs, true,
+                     targetNs};
+        return lastPlan_;
     }
     // Real VRR: the display refreshes when the frame comes, so the frame asks for the clock's
     // time itself and there is no vsync to round to. It is handed over the learned compositor
@@ -307,6 +384,7 @@ private:
         pending_ = {};
         nextPending_ = 0;
         settling_ = 3;
+        surplusSinceNs_ = 0;
     }
     void clearLearning() {
         needs_ = {};
@@ -329,6 +407,11 @@ private:
     int64_t leadNs_ = kInitialLeadNs;
     int64_t phaseNs_ = 0;
     int64_t feedbackPhaseNs_ = 0;
+    bool hold_ = false;
+    int64_t heldMoreNs_ = 0;
+    unsigned heldCount_ = 0;
+    unsigned heldLate_ = 0;
+    int64_t surplusSinceNs_ = 0;
     bool anchored_ = false;
     int64_t anchorHostUs_ = 0;
     int64_t anchorLocalNs_ = 0;

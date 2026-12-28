@@ -201,7 +201,7 @@ public class SettingsCatalogGen {
     static final String UPSCALING_SHARPNESS_PREF_STRING = "upscaling_sharpness";
     static final String RETIRED_GL_RENDER_PREF_STRING = "checkbox_gl_render";
     static final String VULKAN_RENDER_PREF_STRING = "checkbox_vulkan_render";
-    static final String VULKAN_FRONT_BUFFER_PREF_STRING = "checkbox_vulkan_front_buffer";
+    static final String DIRECT_TO_SCREEN_PREF_STRING = "list_direct_to_screen";
     static final String DEBUG_HDR_HLG_ONLY_PREF_STRING = "debug_hdr_hlg_only";
     static final String DEFAULT_RESOLUTION = "1280x720";
     static final String DEFAULT_FPS = "60";
@@ -316,6 +316,7 @@ public class SettingsCatalogGen {
             "checkbox_enable_post_stream_toast",
             "checkbox_drop_late_frames",
             "checkbox_host_frame_times",
+            "checkbox_vulkan_front_buffer",
             "checkbox_immediate_release",
             "checkbox_fast_vsync",
             "checkbox_real_vrr",
@@ -469,6 +470,7 @@ public class SettingsCatalogGen {
             {"list_ui_scale", "small text", "font size", "text size", "bigger"},
             {"list_reduce_motion", "animations", "motion sickness"},
             {"gpu_driver", "turnip", "adreno", "mesa"},
+            {"list_direct_to_screen", "front buffer", "tearing"},
             {"list_fec_choice", "packet loss", "glitches", "artifacts", "lost packets"},
             {"latency_benchmark", "input lag", "measure delay"},
     };

@@ -35,10 +35,18 @@ public class UnusedSettingTagsTest {
     }
 
     @Test @Config(sdk = 30)
-    public void frontBufferNamesTheSettingThatPreventsDirectDrawing() {
+    public void directToScreenNamesTheSettingThatPreventsIt() {
         com.limelight.binding.video.DisplayFrameRatePolicy.vrrOfferedOverride = true;
         try {
-            String key = PreferenceConfiguration.VULKAN_FRONT_BUFFER_PREF_STRING;
+            String key = PreferenceConfiguration.DIRECT_TO_SCREEN_PREF_STRING;
+            assertEquals("Not used without PyroWave", reason(key));
+            prefs.edit().putString("video_format", "forcepyrowave").commit();
+            assertNull(reason(key));
+            prefs.edit().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, true).commit();
+            assertEquals("Not used with Variable refresh rate", reason(key));
+            prefs.edit().putString(key, "off").commit();
+            assertNull("off", reason(key));
+            prefs.edit().clear().putString("frame_pacing", "latency").putString(key, "fastest").commit();
             assertEquals("Not used without Render through Vulkan", reason(key));
             prefs.edit().putBoolean(PreferenceConfiguration.VULKAN_RENDER_PREF_STRING, true).commit();
             assertNull(reason(key));

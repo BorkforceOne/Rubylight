@@ -10,7 +10,7 @@ namespace pyrowave_renderer {
 bool Renderer::create(ANativeWindow *nativeWindow, int streamWidth, int streamHeight, int frameRate, float displayRefreshRate,
             float topRefreshRate, int pacingMode,
             bool fullChroma, bool tenBitOutput, bool fullRangeOutput, bool stretchOutput, int upscale, float sharpness,
-            bool preacquireSetting, bool requestFrontBuffer, const FrameGenApi *frameGenTable) {
+            bool preacquireSetting, int screen, bool atOnce, const FrameGenApi *frameGenTable) {
     window = nativeWindow;
     frameGenApi = frameGenTable;
     if (frameGenApi != nullptr) schedule.keepShown();
@@ -38,7 +38,9 @@ bool Renderer::create(ANativeWindow *nativeWindow, int streamWidth, int streamHe
     submissionDiagnostics.configure();
     presentationDiagnostics.configure(submissionDiagnostics.isEnabled());
     pacingDiagnostics.configure(submissionDiagnostics.isEnabled());
-    frontBuffer = requestFrontBuffer && pacingMode == 0;
+    frontBuffer = screen == SCREEN_FRONT_BUFFER && pacingMode == 0;
+    directAsked = screen != SCREEN_QUEUED;
+    directAtOnce = atOnce;
     if (!apiVersionSupported() || !createInstanceAndSurface() || !createDevice() || !createSwapchain()) return false;
     configurePreacquire(preacquireSetting);
     if (!checkDecoderLimits() || !createDecoder() || !createPlanes() ||
@@ -252,10 +254,16 @@ bool Renderer::createDevice() {
     // Sampling CLOCK_MONOTONIC after a wait would invent a per-frame presentation time.
     if (tenBit && metadata) deviceExtensions.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     // For a driver's motion search outside Vulkan (framegen::Buffers::Drawn)
-    sharesBuffers = frameGenApi != nullptr &&
-                    hasExtension(extensions, VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME) &&
-                    hasExtension(extensions, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
-    if (sharesBuffers) {
+    const bool hardwareBuffers =
+            hasExtension(extensions, VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME) &&
+            hasExtension(extensions, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
+    sharesBuffers = frameGenApi != nullptr && hardwareBuffers;
+    // The modes that show the newest picture; the others keep several in hand, and Real VRR its own times
+    directScreen.offer(instance, physicalDevice,
+                       directAsked && (framePacingMode == 0 || framePacingMode == BALANCED_MODE) && !frameGenApi,
+                       hardwareBuffers && hasExtension(extensions, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME));
+    if (directScreen.offered()) deviceExtensions.push_back(VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME);
+    if (sharesBuffers || directScreen.offered()) {
         deviceExtensions.push_back(VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME);
         deviceExtensions.push_back(VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
     }
@@ -485,6 +493,7 @@ void Renderer::destroy() {
     }
     bool deviceIdle = true;
     if (generation) generation->engine.stop();
+    directScreen.leave(0);
     if (device != VK_NULL_HANDLE) {
         const VkResult idle = vk.DeviceWaitIdle(device);
         deviceIdle = (idle == VK_SUCCESS || idle == VK_ERROR_DEVICE_LOST);
@@ -510,6 +519,7 @@ void Renderer::destroy() {
             device = VK_NULL_HANDLE;
             instance = VK_NULL_HANDLE;
         } else {
+            directScreen.retire();
             destroySwapchainResources();
             // A fence with an acquire's signal on the way must not be destroyed.
             if (acquireFence != VK_NULL_HANDLE && swapchain != VK_NULL_HANDLE &&

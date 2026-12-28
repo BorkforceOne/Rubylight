@@ -120,6 +120,10 @@ Copyright (c) 2026 unom - Enrico Bühler, under MIT as above.
   adapts 0012 in pyrowave_c.cpp, renderer_slot.hpp and pyrowave_c_test.cpp.
   Android opts in through pyrowave_device.cpp, pyrowave_present.cpp and
   pyrowave_renderer_internal.h in the same renderer.
+- client/app/src/main/jni/pyrowave-renderer/direct_screen.cpp, direct_screen.h
+  and direct_buffers.h give finished pictures to Android's compositor as
+  hardware buffers with a target time, an approach taken from
+  clients/android/native/src/pyro/asc.rs. No code was copied.
 
 On 2026-12-27 RamazanKara/Rubylight adapted the following changes to
 PyroWave, Copyright (c) 2025 Hans-Kristian Arntzen, under MIT.

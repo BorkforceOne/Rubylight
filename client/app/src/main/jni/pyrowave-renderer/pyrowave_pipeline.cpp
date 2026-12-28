@@ -209,6 +209,8 @@ bool Renderer::createSwapchain(bool allowEmpty) {
     }
     swapchain = newSwapchain;
     sharedPresented = false;
+    directScreen.retire();
+    swapchainPictures = 0;
     surfaceEmpty = false;
     swapchainExtent = info.imageExtent;
     displayExtent = logicalExtent;

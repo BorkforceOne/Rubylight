@@ -327,6 +327,13 @@ reason = "Fixed-refresh host-frame-times grid toggle removed"
 
 [[retired]]
 platform = "android"
+key = "checkbox_vulkan_front_buffer"
+replacement = "list_direct_to_screen"
+in_android_retired_set = true
+reason = "Fastest, may tear in list_direct_to_screen"
+
+[[retired]]
+platform = "android"
 key = "checkbox_immediate_release"
 replacement = "list_low_latency_release_mode"
 in_android_retired_set = true
@@ -1774,10 +1781,10 @@ type = "String"
 value = "checkbox_vulkan_render"
 
 [[android_const]]
-name = "VULKAN_FRONT_BUFFER_PREF_STRING"
+name = "DIRECT_TO_SCREEN_PREF_STRING"
 vis = "package"
 type = "String"
-value = "checkbox_vulkan_front_buffer"
+value = "list_direct_to_screen"
 
 [[android_const]]
 name = "DEBUG_HDR_HLG_ONLY_PREF_STRING"
@@ -4418,13 +4425,14 @@ scope = "layer"
 advice = "Enable Vulkan for compatible overlays or front-buffer rendering with H.264, HEVC and AV1 on Android 10 or later with Vulkan 1.1. It disables upscaling and can add latency."
 
 [[android_setting]]
-key = "checkbox_vulkan_front_buffer"
+key = "list_direct_to_screen"
+search = ["front buffer", "tearing"]
 category = "category_advanced_compatibility"
 tier = "more"
-kind = "bool"
-xml_default = "false"
+kind = "list"
+xml_default = "on"
 scope = "global"
-advice = "Choose Low latency or Ultra low latency and turn off VRR to draw straight into the displayed image on supported devices. Enable Render through Vulkan unless you use PyroWave. Leave this off if you see tearing or need an overlay that relies on per-frame presents."
+advice = "On by default: from Android 12 PyroWave gives each picture straight to the screen instead of waiting in Android's queue, in Low latency, Ultra low latency and Balanced with VRR off. Devices without support keep using the queue. Fastest, may tear draws into the picture on screen in Low latency and Ultra low latency; H.264, HEVC and AV1 need Render through Vulkan for it, and other frame pacing acts like On. Choose Off if a frame-generation overlay that needs Vulkan presents stops working. Applies to the next stream."
 
 [[android_setting]]
 key = "list_mtk_low_latency_mode"

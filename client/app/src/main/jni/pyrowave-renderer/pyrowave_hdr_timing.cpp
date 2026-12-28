@@ -149,7 +149,17 @@ void Renderer::drain() {
 // Present thread only: it owns the swapchain. One driver query per call, two only when
 // more times are waiting than pastTimings holds.
 void Renderer::pollRenderedFrames() {
-    presentPoll.polled(nowNs());
+    const int64_t askedNs = nowNs();
+    presentPoll.polled(askedNs);
+    directScreen.collect(askedNs, [this](const DirectScreen::Picture &picture, int64_t shownNs) {
+        presentTiming.observeShown(picture.targetNs, shownNs);
+        if (picture.ptsUs == 0) return;
+        presentationDiagnostics.record(picture.completedNs, picture.releasedNs, uint64_t(shownNs));
+        std::lock_guard<std::mutex> lock(eventsMutex);
+        renderedFrames.push_back(picture.ptsUs);
+        renderedFrames.push_back(shownNs);
+    });
+    presentationDiagnostics.reportIfDue(uint64_t(askedNs) / 1000);
     if (!displayTimingSupported || swapchain == VK_NULL_HANDLE || pendingPresents.empty()) return;
     if (pastTimings.empty()) pastTimings.resize(32);
     for (int round = 0; round < 4; ++round) {

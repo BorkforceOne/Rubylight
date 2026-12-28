@@ -153,6 +153,7 @@ public class SettingsKeysTest {
             "receive_decode_priority_default_on",
             "submit_hint_default_on",
             "codec_low_latency_corruption_off",
+            "checkbox_vulkan_front_buffer",
             "checkbox_immediate_release",
             "checkbox_fast_vsync"));
 
@@ -440,7 +441,7 @@ public class SettingsKeysTest {
         reads.put("checkbox_fractional_vsync", new Read(true, false, c -> c.fractionalVsync));
         reads.put("checkbox_phase_lock", new Read(true, false, c -> c.phaseLock));
         reads.put("checkbox_vulkan_render", new Read(false, true, c -> c.vulkanRender));
-        reads.put("checkbox_vulkan_front_buffer", new Read(false, true, c -> c.vulkanFrontBuffer));
+        reads.put("list_direct_to_screen", new Read("on", "off", c -> c.directToScreen));
         reads.put("checkbox_unlock_fps", new Read(false, true, c -> c.unlockFps));
         reads.put("checkbox_client_roaming", new Read(true, false, c -> c.clientRoaming));
         reads.put("checkbox_roaming_metered", new Read(false, true, c -> c.roamingMetered));

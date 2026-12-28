@@ -113,6 +113,7 @@ pub const ANDROID_RETIRED_KEYS: &[RetiredKey] = &[
     RetiredKey { key: "checkbox_enable_post_stream_toast", replacement: "" },
     RetiredKey { key: "checkbox_drop_late_frames", replacement: "" },
     RetiredKey { key: "checkbox_host_frame_times", replacement: "" },
+    RetiredKey { key: "checkbox_vulkan_front_buffer", replacement: "list_direct_to_screen" },
     RetiredKey { key: "checkbox_immediate_release", replacement: "list_low_latency_release_mode" },
     RetiredKey { key: "checkbox_fast_vsync", replacement: "list_low_latency_release_mode" },
     RetiredKey { key: "checkbox_real_vrr", replacement: "checkbox_vrr" },
@@ -1140,6 +1141,7 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ("list_ui_scale", &["small text", "font size", "text size", "bigger"]),
     ("list_reduce_motion", &["animations", "motion sickness"]),
     ("gpu_driver", &["turnip", "adreno", "mesa"]),
+    ("list_direct_to_screen", &["front buffer", "tearing"]),
     ("list_fec_choice", &["packet loss", "glitches", "artifacts", "lost packets"]),
     ("latency_benchmark", &["input lag", "measure delay"]),
 ];

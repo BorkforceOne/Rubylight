@@ -318,6 +318,16 @@
         <item>off</item>
         <item>tv_full_rate</item>
     </string-array>
+    <string-array name="direct_to_screen_names">
+        <item>@string/direct_to_screen_on</item>
+        <item>@string/direct_to_screen_fastest</item>
+        <item>@string/hevc_low_latency_off</item>
+    </string-array>
+    <string-array name="direct_to_screen_values" translatable="false">
+        <item>on</item>
+        <item>fastest</item>
+        <item>off</item>
+    </string-array>
     <string-array name="low_latency_release_mode_names">
         <item>@string/low_latency_release_standard</item>
         <item>@string/low_latency_release_host_timing</item>

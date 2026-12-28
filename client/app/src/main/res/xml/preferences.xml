@@ -1335,11 +1335,13 @@
             android:title="@string/title_vulkan_render"
             android:dialogMessage="@string/summary_vulkan_render"
             android:defaultValue="false" />
-        <com.limelight.preferences.MaterialSwitchPreference
-            android:key="checkbox_vulkan_front_buffer"
-            android:title="@string/title_vulkan_front_buffer"
-            android:dialogMessage="@string/summary_vulkan_front_buffer"
-            android:defaultValue="false" />
+        <com.limelight.preferences.MaterialListPreference
+            android:key="list_direct_to_screen"
+            android:title="@string/title_direct_to_screen"
+            android:dialogMessage="@string/summary_direct_to_screen"
+            android:entries="@array/direct_to_screen_names"
+            android:entryValues="@array/direct_to_screen_values"
+            android:defaultValue="on" />
         <com.limelight.preferences.MaterialListPreference
             android:key="list_mtk_low_latency_mode"
             android:title="@string/title_mtk_low_latency_mode"

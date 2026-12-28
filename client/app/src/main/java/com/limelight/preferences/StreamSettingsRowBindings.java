@@ -430,7 +430,7 @@ final class StreamSettingsRowBindings {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) fragment.removeSetting("checkbox_phone_performance_hints");
         if (Build.VERSION.SDK_INT < VideoRendererChoice.MIN_SDK) {
             fragment.removeSetting(PreferenceConfiguration.VULKAN_RENDER_PREF_STRING);
-            fragment.removeSetting(PreferenceConfiguration.VULKAN_FRONT_BUFFER_PREF_STRING);
+            fragment.removeSetting(PreferenceConfiguration.DIRECT_TO_SCREEN_PREF_STRING);
         }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             fragment.removeSetting("list_decoder_cpu_warmup");

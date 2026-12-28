@@ -439,7 +439,7 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public UpscalingPolicy.Mode upscalingMode = UpscalingPolicy.Mode.OFF;
     public int upscalingSharpness = 50;
     public boolean vulkanRender;
-    public boolean vulkanFrontBuffer;
+    public DirectToScreen directToScreen = DirectToScreen.ON;
     public boolean debugHdrHlgOnly;
 
     public static boolean isNativeResolution(int width, int height) {
@@ -785,6 +785,10 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     /** Low-latency direct output release method: Standard by default. */
     public static int readLowLatencyReleaseMode(SharedPreferences prefs) {
         return parseLowLatencyReleaseMode(prefs.getString(LOW_LATENCY_RELEASE_MODE_PREF_STRING, "standard"));
+    }
+
+    public static DirectToScreen readDirectToScreen(SharedPreferences prefs) {
+        return DirectToScreen.fromPreference(prefs.getString(DIRECT_TO_SCREEN_PREF_STRING, null));
     }
 
     /** The HEVC low-latency mode the decoder uses: Off whenever {@link #disableHevcLowLatency} says so. */

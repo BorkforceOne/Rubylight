@@ -14,6 +14,7 @@ import android.widget.Toast;
 import com.limelight.LimeLog;
 import com.limelight.R;
 import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.preferences.DirectToScreen;
 import com.limelight.preferences.FrameGenerationChoice;
 import com.limelight.preferences.HdrFormatChoice;
 import com.limelight.preferences.PreferenceConfiguration;
@@ -606,7 +607,7 @@ final class MediaCodecVulkanHelper {
     }
 
     /**
-     * Shown once per stream when the user opted into Vulkan front buffer and the GPU driver did
+     * Shown once per stream when the user chose "Fastest, may tear" and the GPU driver did
      * not confirm disabling framebuffer compression (nightjar#399). Not muted by quiet connection
      * warnings because it guides the user on a hardware-dependent setting they explicitly enabled.
      */
@@ -636,8 +637,15 @@ final class MediaCodecVulkanHelper {
     // range, Frame Warp or a LUT must never opt a stream into tearing.
     static boolean wantsFrontBuffer(PreferenceConfiguration prefs, boolean pyroWave) {
         // PyroWave always draws through Vulkan, independently of the MediaCodec switch.
-        return (pyroWave || prefs.vulkanRender) && prefs.vulkanFrontBuffer && !prefs.vrr &&
+        return (pyroWave || prefs.vulkanRender) && prefs.directToScreen == DirectToScreen.FASTEST && !prefs.vrr &&
                 prefs.framePacing == PreferenceConfiguration.FRAME_PACING_MIN_LATENCY;
+    }
+
+    /** How PyroWave shows its pictures, one of {@link PyroWaveDecoderRenderer}'s SCREEN_*. */
+    static int pyroWaveScreen(PreferenceConfiguration prefs) {
+        if (wantsFrontBuffer(prefs, true)) return PyroWaveDecoderRenderer.SCREEN_FRONT_BUFFER;
+        return prefs.directToScreen == DirectToScreen.OFF ? PyroWaveDecoderRenderer.SCREEN_QUEUED
+                : PyroWaveDecoderRenderer.SCREEN_DIRECT;
     }
 
     void configureVulkanHdr10Plus() {

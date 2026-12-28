@@ -542,7 +542,164 @@ static void testHostTimesUseTheLearnedCompositorLead() {
     assert(timing.plan(1'410'000, ready).targetNs == ready + 8 * ms && clock.calls == calls + 1);
 }
 
+// Balanced and Low latency with a hold: a picture ready somewhat late still gets the refresh its host time gives.
+static void testHeldPicturesKeepTheirRefreshThroughJitter() {
+    for (auto mode : {Timing::Mode::Immediate, Timing::Mode::Balanced}) {
+        Timing timing;
+        timing.configure(mode, 10 * ms);
+        timing.holdRefreshes(true);
+        timing.observeVsync(epoch);
+        // Low latency keeps it while no two in a row are a refresh early
+        const int64_t jitter[] = {0, 7, 1, 8, 3, 5, 6};
+        int64_t last = 0;
+        for (int i = 0; i < 70; ++i) {
+            const int64_t ready = epoch + i * 10 * ms + jitter[i % 7] * ms + ms;
+            const auto planned = timing.plan(1'000'000 + i * 10'000, ready);
+            assert(planned.paced && planned.targetNs % (10 * ms) == 0);
+            assert(planned.submitNs >= ready && planned.desiredPresentNs == planned.targetNs - 5 * ms);
+            assert(planned.targetNs - ready >= timing.leadNs() - 3 * ms / 2);
+            assert(planned.targetNs - ready <= timing.leadNs() + 15 * ms);
+            // The second moves to the refresh the latest of them needs, and all others stay there.
+            assert(i == 0 || planned.targetNs == last + (i == 1 ? 20 : 10) * ms);
+            last = planned.targetNs;
+            const auto again = timing.plan(1'000'000 + i * 10'000, ready + 40 * ms);
+            assert(again.targetNs == last && again.submitNs == planned.submitNs);
+        }
+    }
+}
+
+// 60 fps on 120 Hz: two refreshes each. A lost picture leaves its refreshes to the one before.
+static void testHeldPicturesKeepTheHostsCadence() {
+    Timing timing;
+    timing.configure(Timing::Mode::Balanced, 8'333'333);
+    timing.holdRefreshes(true);
+    timing.observeVsync(epoch);
+    int64_t last = 0;
+    for (int i = 0; i < 30; ++i) {
+        if (i == 12) continue;
+        const auto planned = timing.plan(1'000'000 + i * 16'667, epoch + i * 16'666'667 + ms);
+        const int64_t refreshes = i == 13 ? 4 : 2;
+        if (i > 0) assert(planned.targetNs - last > (refreshes * 8'333'333) - ms &&
+                          planned.targetNs - last < (refreshes * 8'333'333) + ms);
+        last = planned.targetNs;
+    }
+}
+
+static void testAHeldPictureTooLateMovesOnAndAPauseStartsAnew() {
+    Timing timing;
+    timing.configure(Timing::Mode::Balanced, 10 * ms);
+    timing.holdRefreshes(true);
+    timing.observeVsync(epoch);
+    const auto first = timing.plan(1'000'000, epoch + ms);
+    assert(first.targetNs == epoch + 20 * ms);
+    // 25 ms late: the refresh it can still make, and the next follows from there.
+    const auto late = timing.plan(1'010'000, epoch + 36 * ms);
+    assert(late.targetNs == epoch + 60 * ms);
+    const auto next = timing.plan(1'020'000, epoch + 41 * ms);
+    assert(next.targetNs == epoch + 70 * ms);
+    // Three that come at once: up to two refreshes early wait their turn, a third shows the newest at once.
+    assert(timing.plan(1'030'000, epoch + 44 * ms).targetNs == epoch + 80 * ms);
+    assert(timing.plan(1'040'000, epoch + 44 * ms).targetNs == epoch + 60 * ms);
+    const auto after = timing.plan(3'000'000, epoch + 2'001 * ms);
+    assert(after.targetNs == epoch + 2'020 * ms);
+    // Without a host time or a display phase it is shown as it comes.
+    assert(!timing.plan(0, epoch + 2'002 * ms).paced);
+    Timing unknown;
+    unknown.configure(Timing::Mode::Immediate, 10 * ms);
+    unknown.holdRefreshes(true);
+    assert(!unknown.plan(1'000'000, epoch).paced);
+}
+
+// After a hitch the pictures are a refresh later than they need to be, and move back once that is sure.
+static void testHeldPicturesGiveBackTheDelayOfAHitch() {
+    Timing timing;
+    timing.configure(Timing::Mode::Balanced, 10 * ms);
+    timing.holdRefreshes(true);
+    timing.observeVsync(epoch);
+    int64_t last = 0;
+    int doubled = 0;
+    int replaced = 0;
+    for (int i = 0; i < 200; ++i) {
+        const int64_t ready = epoch + i * 10 * ms + 2 * ms + (i == 50 ? 9 * ms : 0);
+        const auto planned = timing.plan(1'000'000 + i * 10'000, ready);
+        if (i > 0 && planned.targetNs == last + 20 * ms) ++doubled;
+        if (i > 0 && planned.targetNs == last) {
+            ++replaced;
+            assert(i == 50 + 11);
+        }
+        last = planned.targetNs;
+    }
+    assert(doubled == 1 && replaced == 1);
+    assert(last == epoch + 199 * 10 * ms + 20 * ms);
+}
+
+// Low latency doesn't wait for that: the second picture in a row that is a refresh early moves back.
+static void testLowLatencyGivesTheDelayBackAtOnce() {
+    for (auto mode : {Timing::Mode::Immediate, Timing::Mode::Balanced}) {
+        Timing timing;
+        timing.configure(mode, 10 * ms);
+        timing.holdRefreshes(true);
+        timing.observeVsync(epoch);
+        int replacedAt = 0;
+        int64_t last = 0;
+        for (int i = 0; i < 40; ++i) {
+            const int64_t ready = epoch + i * 10 * ms + 2 * ms + (i == 10 ? 9 * ms : 0);
+            const auto planned = timing.plan(1'000'000 + i * 10'000, ready);
+            if (i > 0 && planned.targetNs == last) {
+                assert(replacedAt == 0);
+                replacedAt = i;
+            }
+            last = planned.targetNs;
+        }
+        assert(replacedAt == (mode == Timing::Mode::Immediate ? 12 : 21));
+    }
+}
+
+// A slow display's half refresh is more than the draw needs: 60 Hz keeps 4.2 ms for it, not 8.3.
+static void testTheHeldLeadDoesNotGrowWithTheRefresh() {
+    for (int64_t period : {4 * ms, 8 * ms, 16 * ms}) {
+        Timing timing;
+        timing.configure(Timing::Mode::Balanced, period);
+        timing.holdRefreshes(true);
+        assert(timing.leadNs() == period + std::min(period / 2, 42 * ms / 10));
+    }
+}
+
+static void testHoldingLearnsADisplayThatNeedsLonger() {
+    Timing timing;
+    timing.configure(Timing::Mode::Balanced, 8 * ms);
+    timing.holdRefreshes(true);
+    timing.observeVsync(epoch);
+    const int64_t before = timing.leadNs();
+    assert(before == 12 * ms && !timing.phaseMeasured());
+    // One in ten a refresh late changes nothing, one in five does, up to one refresh more.
+    auto window = [&](int every) {
+        for (int i = 0; i < 64; ++i) {
+            const int64_t target = epoch + i * 8 * ms;
+            timing.observeShown(target, i % every == 0 ? target + 8 * ms : target);
+        }
+    };
+    window(10);
+    assert(timing.leadNs() == before && timing.phaseMeasured());
+    window(5);
+    assert(timing.leadNs() == before + 2 * ms);
+    for (int i = 0; i < 10; ++i) window(2);
+    assert(timing.leadNs() == before + 8 * ms);
+    timing.holdRefreshes(false);
+    assert(timing.leadNs() < before);
+    timing.holdRefreshes(true);
+    timing.reset();
+    assert(timing.leadNs() == before);
+}
+
 int main() {
+    testHeldPicturesKeepTheirRefreshThroughJitter();
+    testHeldPicturesKeepTheHostsCadence();
+    testAHeldPictureTooLateMovesOnAndAPauseStartsAnew();
+    testHeldPicturesGiveBackTheDelayOfAHitch();
+    testLowLatencyGivesTheDelayBackAtOnce();
+    testTheHeldLeadDoesNotGrowWithTheRefresh();
+    testHoldingLearnsADisplayThatNeedsLonger();
     testHostTimesShowFramesAtTheClocksTime();
     testHostTimesNeverSubmitBeforeTheFrameIsReady();
     testHostTimesGiveTheClockTheRtpTimestamp();
