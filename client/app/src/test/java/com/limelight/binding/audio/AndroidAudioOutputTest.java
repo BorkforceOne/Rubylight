@@ -133,9 +133,11 @@ public class AndroidAudioOutputTest {
         assertEquals("The equalizer session must follow the replacement track",
                 List.of("open", "close", "open"), effectSessions);
 
-        // A stopped stream does not ask for effects again.
+        // A stopped stream must decline recovery altogether, including the effects session.
         renderer.stop();
-        assertTrue(renderer.recreateAudioTrack());
+        int readsAtStop = renderer.rateReads;
+        assertFalse(renderer.recreateAudioTrack());
+        assertEquals(readsAtStop, renderer.rateReads);
         assertEquals(List.of("open", "close", "open", "close"), effectSessions);
         renderer.cleanup();
     }
@@ -231,6 +233,8 @@ public class AndroidAudioOutputTest {
         boolean refusesSize;
         int playbackHead;
         int writes;
+        Runnable duringWrite, duringHeadRead;
+        Integer writeResult;
         AudioDeviceInfo routed;
         final List<AudioDeviceInfo> requests = new ArrayList<>();
 
@@ -274,6 +278,7 @@ public class AndroidAudioOutputTest {
         }
 
         @Override public int getPlaybackHeadPosition() {
+            if (duringHeadRead != null) duringHeadRead.run();
             return playbackHead;
         }
 
@@ -283,7 +288,8 @@ public class AndroidAudioOutputTest {
 
         @Override public int write(short[] audioData, int offsetInShorts, int sizeInShorts) {
             writes++;
-            return sizeInShorts;
+            if (duringWrite != null) duringWrite.run();
+            return writeResult == null ? sizeInShorts : writeResult;
         }
     }
 
@@ -298,6 +304,7 @@ public class AndroidAudioOutputTest {
         long now = 1000;
         int recreations;
         boolean refusesSize;
+        boolean abortDuringCreate;
 
         AudioDeviceInfo output;
         int[][] attached;
@@ -346,6 +353,7 @@ public class AndroidAudioOutputTest {
             RecordingTrack created = new RecordingTrack(channelConfig, sampleRate, bufferSize, channels);
             created.refusesSize = refusesSize;
             createdTracks.add(created);
+            if (abortDuringCreate) abortPlayback();
             return created;
         }
 
@@ -564,6 +572,49 @@ public class AndroidAudioOutputTest {
         assertTrue(Boolean.TRUE.equals(ReflectionHelpers.getField(renderer, "passthroughPcm")));
         assertTrue(audioReport(), audioReport().contains("passthroughPcm=true"));
         assertTrue(audioReport(), audioReport().contains("lowLatency=false"));
+        renderer.cleanup();
+    }
+
+    @Test public void abortDuringPcmWriteNeverRetriesOrReportsTheWakeupAsAFailure() {
+        short[] packet = new short[240 * 6];
+        for (int result : new int[] {AudioTrack.ERROR_DEAD_OBJECT, 0, 120 * 6}) {
+            MultichannelProbeRenderer renderer = new MultichannelProbeRenderer(RuntimeEnvironment.getApplication());
+            assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+            RecordingTrack track = renderer.createdTracks.get(0);
+            track.writeResult = result;
+            // The fifth unproductive write normally rebuilds a track just like DEAD_OBJECT.
+            int prior = result == 0 ? 4 : 0;
+            for (int i = 0; i < prior; i++) renderer.playDecodedAudio(packet, packet.length);
+            track.duringWrite = renderer::abortPlayback;
+            renderer.playDecodedAudio(packet, packet.length);
+            assertEquals(prior + 1, track.writes);
+            assertEquals(0, renderer.recreations);
+            assertEquals(prior, renderer.droppedWrites);
+            renderer.cleanup();
+        }
+    }
+
+    @Test public void abortWhileCheckingAStalledHeadCannotReopenTheTrack() {
+        MultichannelProbeRenderer renderer = new MultichannelProbeRenderer(RuntimeEnvironment.getApplication());
+        assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+        RecordingTrack track = renderer.createdTracks.get(0);
+        short[] packet = new short[240 * 6];
+        renderer.playDecodedAudio(packet, packet.length);
+        renderer.now += AudioTrackBackend.STALLED_HEAD_RECREATE_MS;
+        track.duringHeadRead = renderer::abortPlayback;
+        renderer.playDecodedAudio(packet, packet.length);
+        assertEquals(0, renderer.recreations);
+        assertEquals(1, track.writes);
+        renderer.cleanup();
+    }
+
+    @Test public void abortDuringRecreationReleasesTheReplacementBeforeItPlays() {
+        MultichannelProbeRenderer renderer = new MultichannelProbeRenderer(RuntimeEnvironment.getApplication());
+        assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+        renderer.abortDuringCreate = true;
+        assertFalse(renderer.recreateAudioTrack());
+        assertEquals(2, renderer.createdTracks.size());
+        assertEquals(AudioTrack.STATE_UNINITIALIZED, renderer.createdTracks.get(1).getState());
         renderer.cleanup();
     }
 

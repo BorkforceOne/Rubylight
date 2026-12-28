@@ -208,6 +208,7 @@ final class AudioTrackBackend {
         // use the recommended larger buffer size.
 
         for (int i = 0; i < 4; i++) {
+            if (renderer.playbackStopping()) return -2;
             // 0/1: low-latency small/large buffer; 2/3: standard small/large buffer.
             boolean lowLatency = i < 2;
             int bufferSize = (i % 2 == 0)
@@ -276,7 +277,15 @@ final class AudioTrackBackend {
                         }
                     }
                 }
+                if (renderer.playbackStopping()) {
+                    release();
+                    return -2;
+                }
                 created.play();
+                if (renderer.playbackStopping()) {
+                    release();
+                    return -2;
+                }
                 beginRouteChecks();
 
                 // Successfully created working AudioTrack. We're done here.
@@ -334,7 +343,10 @@ final class AudioTrackBackend {
         int offset = 0;
         boolean recreated = false;
         while (offset < length) {
+            if (renderer.playbackStopping()) return false;
             int written = renderer.writeAudioTrack(audioData, offset, length - offset);
+            // pause/flush can return a short write, no progress, or even DEAD_OBJECT.
+            if (renderer.playbackStopping()) return false;
             if (written > 0 && written <= length - offset) {
                 if (samplesWritten == 0) {
                     firstWrittenAtMs = renderer.uptimeMillis();
@@ -372,12 +384,13 @@ final class AudioTrackBackend {
     }
 
     boolean recreate() {
+        if (renderer.playbackStopping()) return false;
         release();
         if (renderer.setupAudioTrack() != 0) {
             return false;
         }
         // Also after an earlier attempt failed and closed the session with the old track.
-        if (audioFxWanted) {
+        if (audioFxWanted && !renderer.playbackStopping()) {
             setAudioFxSession(true);
         }
         return true;
@@ -385,7 +398,7 @@ final class AudioTrackBackend {
 
     boolean checkStalledPlaybackHead(long now) {
         AudioTrack current = track;
-        if (headAdvanced || current == null || samplesWritten == 0 || stalledHeadRecreated) {
+        if (headAdvanced || current == null || samplesWritten == 0 || stalledHeadRecreated || renderer.playbackStopping()) {
             return false;
         }
         int head;
@@ -400,7 +413,7 @@ final class AudioTrackBackend {
             return false;
         }
         long stalledMs = now - firstWrittenAtMs;
-        if (stalledMs < STALLED_HEAD_RECREATE_MS || now < nextRecreateAt) {
+        if (stalledMs < STALLED_HEAD_RECREATE_MS || now < nextRecreateAt || renderer.playbackStopping()) {
             return false;
         }
         stalledHeadRecreated = true;

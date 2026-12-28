@@ -182,7 +182,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
     // On the audio thread. Another device can play at another rate, so AAudio opens again on it; a track moves as it plays.
     private synchronized void followPickedOutput() {
         outputPicked = false;
-        if (stopped) return;
+        if (stopped || stopRequested) return;
         LimeLog.info("Audio output: moving to preference " + audioOutputDevice);
         if (nativeAudio != 0) {
             closeNativeAudio();
@@ -615,7 +615,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
     }
 
     private synchronized void playDecodedAudio(short[] audioData, int length, boolean headphones, int pendingMsIn) {
-        if (stopped) return;
+        if (stopped || stopRequested) return;
         if (headphones && sampleRate == 48000 && channels >= 2) {
             short[] sound = audioData;
             int count = length;
@@ -640,6 +640,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
         }
         int pendingFrames = (int)((long)Math.max(0, pendingMs) * sampleRate / 1000);
         audioTrack.checkStalledPlaybackHead(uptimeMillis());
+        if (stopRequested) return;
         int queuedFrames = outputQueuedFrames();
         if (!AudioBufferPolicy.dropLateForTrack(pendingMs, queuedFrames, reserveFrames, sampleRate)) {
             int trimQueued = Math.min(Math.max(0, queuedFrames), Math.max(0, reserveFrames));
@@ -653,14 +654,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
                 crossfade(trimHead, trimHeadSamples, audioData, length, channels);
                 trimHeadSamples = 0;
             }
-            // Blocking write; a failed write drops only this buffer so the session's audio keeps playing.
-            if (writeAudioTrackFully(audioData, length)) {
-                echoReference(audioData, length, queuedFrames);
-                tuneBuffer();
-            } else {
-                droppedWrites++;
-                reportDrops();
-            }
+            playAudioTrack(audioData, length, queuedFrames);
         } else {
             onLateDropped(pendingMs, queuedFrames);
         }
@@ -723,7 +717,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
                 if (finishNativeWrite(status, submitSamples, length, 0, 0, queuedFrames) >= 0) return;
                 break;
         }
-        writeAudioTrackFullyAfterFallback(audioData, length, queuedFrames);
+        playAudioTrack(audioData, length, queuedFrames);
     }
 
     /** Linearly ramps interleaved 16-bit PCM gain per frame to avoid clicks on mute/volume changes. */
@@ -762,11 +756,11 @@ public class AndroidAudioRenderer implements AudioRenderer {
         return (short) scaled;
     }
 
-    private void writeAudioTrackFullyAfterFallback(short[] audioData, int length, int queuedFrames) {
+    private void playAudioTrack(short[] audioData, int length, int queuedFrames) {
         if (writeAudioTrackFully(audioData, length)) {
             echoReference(audioData, length, queuedFrames);
             tuneBuffer();
-        } else {
+        } else if (!stopRequested) {
             droppedWrites++;
             reportDrops();
         }
@@ -1178,6 +1172,11 @@ public class AndroidAudioRenderer implements AudioRenderer {
         abortNativeAudio();
         audioTrack.abortWrite();
         encodedOutput.abortWrite();
+    }
+
+    // abortPlayback wakes writes before stop or cleanup can acquire the renderer monitor.
+    boolean playbackStopping() {
+        return stopRequested;
     }
 
     @Override
