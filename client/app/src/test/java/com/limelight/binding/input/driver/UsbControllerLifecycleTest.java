@@ -1,5 +1,6 @@
 package com.limelight.binding.input.driver;
 
+import android.app.Activity;
 import android.app.Application;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -12,6 +13,12 @@ import android.hardware.usb.UsbManager;
 import android.os.Looper;
 import android.view.InputDevice;
 
+import com.limelight.binding.input.ControllerHandler;
+import com.limelight.nvstream.NvConnection;
+import com.limelight.nvstream.StreamConfiguration;
+import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.nvstream.input.ControllerPacket;
+import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.PreferenceConfiguration;
 
 import org.junit.After;
@@ -21,8 +28,10 @@ import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.LooperMode;
 import org.robolectric.shadow.api.Shadow;
 import org.robolectric.shadows.ShadowInputDevice;
 import org.robolectric.shadows.ShadowUsbManager;
@@ -31,6 +40,7 @@ import org.robolectric.util.ReflectionHelpers;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
@@ -176,6 +186,59 @@ public class UsbControllerLifecycleTest {
         UsbPads.await(() -> listener.has("start failed") && UsbPads.Connection.closes.get() == 1);
         assertEquals("The claimed interface is released", UsbPads.Connection.claims.get(), UsbPads.Connection.releases.get());
         assertFalse("A pad that never started is never announced", listener.has("added"));
+    }
+
+    @Test
+    @LooperMode(LooperMode.Mode.PAUSED)
+    public void firstDualSensePressAndBatteryFollowArrivalWhileTheMainLooperIsPaused() throws Exception {
+        android.preference.PreferenceManager.getDefaultSharedPreferences(app).edit()
+                .putBoolean("checkbox_usb_dualsense_haptics", true).commit();
+        // Audio cannot open on this HID-only pad. Cross is already down at the handoff.
+        byte[] report = UsbPads.dualSenseReport();
+        report[8] = 0x28;
+        report[33] = report[37] = (byte) 0x80;
+        report[53] = 7;
+        UsbPads.Connection.inputReport = report;
+        UsbDriverService.UsbDriverBinder binder = bind(UsbPads.dualSense("/dev/bus/usb/001/016"));
+        List<String> events = new ArrayList<>();
+        CountDownLatch battery = new CountDownLatch(1);
+        NvConnection connection = new NvConnection(null,
+                new ComputerDetails.AddressTuple("127.0.0.1", 47989), 47984, "test",
+                new StreamConfiguration.Builder().build(), null, null) {
+            @Override public boolean canSendInput() { return true; }
+            @Override public int sendControllerIdentityEvent(byte slot, int vendor, int product) { return 0; }
+            @Override public int sendControllerArrivalEvent(byte slot, short mask, byte type, int buttons, short caps) {
+                events.add("arrival " + slot + " " + (caps & MoonBridge.LI_CCAP_HAPTICS_PCM));
+                return 0;
+            }
+            @Override public void sendControllerInput(short slot, short mask, int buttons, byte lt, byte rt,
+                                                      short lx, short ly, short rx, short ry) {
+                if (battery.getCount() != 0) events.add("input " + slot + " " + buttons);
+            }
+            @Override public void sendControllerBatteryEvent(byte slot, byte state, byte percentage) {
+                events.add("battery " + slot + " " + percentage);
+                battery.countDown();
+            }
+        };
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            ControllerHandler handler = new ControllerHandler(activity.get(), connection, null, new PreferenceConfiguration());
+            try {
+                binder.setListener(handler);
+                binder.start();
+                // Deliberately do not idle the main looper before the first full HID report.
+                assertTrue(battery.await(5, TimeUnit.SECONDS));
+                binder.setListener(listener);
+                assertEquals(java.util.Arrays.asList("arrival 0 0", "input 0 " + ControllerPacket.A_FLAG,
+                        "battery 0 75"), events);
+                UsbPads.await(() -> listener.has("state"));
+                assertEquals("added", listener.events.get(0));
+                assertEquals(1, listener.count("added"));
+            } finally {
+                binder.setListener(null);
+                binder.stop();
+                handler.destroy();
+            }
+        }
     }
 
     @Test

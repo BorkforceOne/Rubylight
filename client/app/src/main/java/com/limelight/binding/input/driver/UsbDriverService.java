@@ -172,6 +172,12 @@ public class UsbDriverService extends Service implements UsbDriverListener {
         reportLock.writeLock().lock();
         try {
             listener = next;
+            // A new listener must see each ready pad before its next direct report.
+            if (next != null) {
+                for (AbstractController controller : readyControllers) {
+                    next.deviceAdded(controller);
+                }
+            }
         } finally {
             reportLock.writeLock().unlock();
         }
@@ -202,19 +208,31 @@ public class UsbDriverService extends Service implements UsbDriverListener {
 
     @Override
     public void deviceAdded(AbstractController controller) {
-        // Call through to the client's listener
         LimeLog.info("USB controller attached");
-        handler.post(() -> {
-            UsbDriverListener current = listener;
-            if (started && controllers.contains(controller)
-                    && (!(controller instanceof SteamController2026Driver)
-                            || ((SteamController2026Driver) controller).isLinked())) {
-                readyControllers.add(controller);
-                if (current != null) {
-                    current.deviceAdded(controller);
-                }
+        if (!(controller instanceof DualSenseController)) {
+            handler.post(() -> announceController(controller));
+            return;
+        }
+        // The DualSense reader has completed Android's handoff delay. Register it on
+        // that same thread so its first press cannot overtake a queued attachment.
+        reportLock.readLock().lock();
+        try {
+            announceController(controller);
+        } finally {
+            reportLock.readLock().unlock();
+        }
+    }
+
+    private void announceController(AbstractController controller) {
+        UsbDriverListener current = listener;
+        if (started && controllers.contains(controller)
+                && (!(controller instanceof SteamController2026Driver)
+                        || ((SteamController2026Driver) controller).isLinked())) {
+            readyControllers.add(controller);
+            if (current != null) {
+                current.deviceAdded(controller);
             }
-        });
+        }
     }
 
     public class UsbEventReceiver extends BroadcastReceiver {
@@ -315,13 +333,6 @@ public class UsbDriverService extends Service implements UsbDriverListener {
     public class UsbDriverBinder extends Binder {
         public void setListener(UsbDriverListener listener) {
             setListenerLocked(listener);
-
-            // Report only controllers that finished starting and called deviceAdded().
-            if (listener != null) {
-                for (AbstractController controller : readyControllers) {
-                    listener.deviceAdded(controller);
-                }
-            }
         }
 
         /** Apply the stream's override before the first scan, including any rumble checks. */
