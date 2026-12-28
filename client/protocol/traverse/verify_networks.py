@@ -46,8 +46,12 @@ def check_inventory(library, binary, record, windows_arch):
                   re.findall(rb"(?m)^dep\t([^\n]+)", binary)]
         if sorted(modules) != sorted(linked):
             raise ValueError(f"{library}: license inventory differs from linked modules")
+        roots = {label.rpartition("/")[0] for label in licenses
+                 if label.rpartition("/")[2].upper().startswith(("LICENSE", "LICENCE", "COPYING"))}
+        if "go1.27.5" not in roots:
+            raise ValueError(f"{library}: missing Go runtime license")
         for line in modules:
-            if line not in pins or not any(label.startswith(line.split()[0] + "/") for label in licenses):
+            if line not in pins or line.split()[0] not in roots:
                 raise ValueError(f"{library}: missing module pin or license for {line}")
     else:
         for required_notice in (REVISION, "c53c6bd9c320ea839c525972d8afba448a58606e ext/ZeroTierOne",

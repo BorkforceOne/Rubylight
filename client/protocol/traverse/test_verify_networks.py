@@ -14,7 +14,8 @@ class NetworkPayloadTest(unittest.TestCase):
         pin = next(line for line in (ROOT / "tsnet/go.sum").read_text().splitlines()
                    if line.startswith("tailscale.com v1.106.8 "))
         self.inventory = (f"go1.27.5 windows amd64\nBuild tags {TAGS}\n{pin}\n"
-                          "\n--- tailscale.com/LICENSE ---\nfixture license text\n")
+                          "\n--- tailscale.com/LICENSE ---\nfixture license text\n"
+                          "--- go1.27.5/LICENSE ---\nGo license text\n")
         linked = pin.replace(" ", "\t").encode()
         self.pe = b"MZ" + bytes(58) + b"\x40\0\0\0PE\0\0\x64\x86" + b"\ndep\t" + linked + b"\nsignature"
 
@@ -22,7 +23,9 @@ class NetworkPayloadTest(unittest.TestCase):
         check_inventory("rltsnet.dll", self.pe, self.inventory, "amd64")
         with self.assertRaisesRegex(ValueError, "architecture"):
             check_inventory("rltsnet.dll", self.pe, self.inventory, "arm64")
-        for broken in (self.inventory.replace("h1:", "h1:a"), self.inventory.split("---")[0]):
+        for broken in (self.inventory.replace("h1:", "h1:a"), self.inventory.split("---")[0],
+                       self.inventory.replace("tailscale.com/LICENSE", "tailscale.com/sub/LICENSE"),
+                       self.inventory.replace("go1.27.5/LICENSE", "go1.27.5/PATENTS")):
             with self.assertRaisesRegex(ValueError, "license"):
                 check_inventory("rltsnet.dll", self.pe, broken, "amd64")
         with self.assertRaisesRegex(ValueError, "empty license"):
