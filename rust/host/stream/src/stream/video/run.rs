@@ -462,6 +462,7 @@ impl SessionThread<'_> {
                 }
                 release_capture_resources(
                     encoder,
+                    &mut recovery,
                     &mut last_image,
                     &mut enhancer,
                     &mut frame_warp,
@@ -580,6 +581,7 @@ impl SessionThread<'_> {
                 }
                 release_capture_resources(
                     encoder,
+                    &mut recovery,
                     &mut last_image,
                     &mut enhancer,
                     &mut frame_warp,
@@ -1122,6 +1124,7 @@ fn release_waits<T>(
 #[allow(clippy::too_many_arguments)]
 fn release_capture_resources(
     encoder: &mut Option<Encoder>,
+    recovery: &mut EncoderRecovery,
     last_image: &mut Option<std::sync::Weak<GpuImage>>,
     enhancer: &mut crate::nvidia_enhance::Enhancer,
     frame_warp: &mut crate::stream::frame_warp::VideoFrameWarp,
@@ -1133,6 +1136,7 @@ fn release_capture_resources(
     backend_due: &mut bool,
 ) {
     if let Some(released) = encoder.take() {
+        recovery.compute_fell_back |= released.compute_fell_back();
         tracing::info!(
             client = %s.launch.client.name,
             in_flight = released.backlog(),
