@@ -1,3 +1,4 @@
+- **A stream no longer starts with sound but no picture.** In rare cases the host waited for itself at the start, and every new stream then stayed without a picture until Rubylight was restarted.
 - **The picture comes back sooner after a graphics card reset.** The host no longer starts the capture a second time.
 - A stream you stop while it is still starting ends at once.
 - A busy NVIDIA encoder no longer freezes the picture. The host waits a moment and hands it the same picture again.

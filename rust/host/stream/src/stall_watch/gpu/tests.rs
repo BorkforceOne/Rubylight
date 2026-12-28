@@ -267,3 +267,28 @@ fn a_second_stream_on_another_card_is_told_apart() {
     assert!(!cards.hung());
     drop(busy);
 }
+
+/// The stall watch reads a stream's card while it holds its lists, also while that stream starts.
+#[test]
+fn a_stream_never_waits_for_the_stall_watch_with_its_card_held() {
+    let cards = Cards::default();
+    let probe = GpuProbe::new(&cards, "fixture", || ());
+    let lists = super::super::watched().lists.lock().unwrap();
+    let starting = probe.clone();
+    let start = std::thread::spawn(move || starting.follow((0, 0)));
+    let until = std::time::Instant::now() + Duration::from_secs(5);
+    while locked(&cards.0).is_empty() {
+        assert!(std::time::Instant::now() < until, "the stream has no card");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let (read, state) = mpsc::channel();
+    let watch = std::thread::spawn(move || read.send(probe.state()));
+    let answered = state.recv_timeout(Duration::from_secs(2)).is_ok();
+    drop(lists);
+    start.join().unwrap();
+    let _ = watch.join();
+    assert!(
+        answered,
+        "the stall watch and the start wait for each other"
+    );
+}
