@@ -484,8 +484,104 @@ public class ControllerSlowSystemCallTest {
         SlowDevice.batteryless = absent.inputDevice;
         absent.migrateContext(second);
         drainWorker();
+        assertEquals(3, connection.batteryEvents.size());
         assertEquals(50, connection.batteryEvents.get(2)[2]);
         assertEquals(3, SlowDevice.reads);
+    }
+
+    private enum PendingChange {
+        LOSE_BATTERY, KEEP_BATTERY, REMOVE_PAD, CANCEL_GRIP, CANCEL_UNCHANGED, RECONNECT_GRIP, PHONE
+    }
+
+    @Test public void pendingGripCannotHideTheLastPublishedCharge() throws InterruptedException {
+        checkPendingChanges(PendingChange.LOSE_BATTERY, PendingChange.REMOVE_PAD, PendingChange.CANCEL_GRIP,
+                PendingChange.RECONNECT_GRIP, PendingChange.PHONE);
+    }
+
+    @Test public void aPendingOrCancelledGripCannotRepeatTheSameCharge() throws InterruptedException {
+        checkPendingChanges(PendingChange.KEEP_BATTERY, PendingChange.CANCEL_UNCHANGED);
+    }
+
+    private void checkPendingChanges(PendingChange... changes) throws InterruptedException {
+        handler.prefConfig.multiController = false;
+        handler.prefConfig.reportDeviceBattery = true;
+        handler.connectionStarted = true;
+        phoneBattery(73);
+        for (PendingChange change : changes) {
+            connection.batteryEvents.clear();
+            SlowDevice.present = change != PendingChange.PHONE;
+            SlowDevice.charge = .5f;
+            arrive(pad(40));
+            drainWorker();
+            SlowDevice.present = true;
+            SlowDevice.charge = .25f;
+            ControllerHandler.InputDeviceContext second = pad(41);
+            arrive(second);
+            drainWorker();
+
+            SlowDevice.entered = new CountDownLatch(1);
+            SlowDevice.released = new CountDownLatch(1);
+            SlowDevice.slow = true;
+            boolean unchanged = change == PendingChange.KEEP_BATTERY || change == PendingChange.CANCEL_UNCHANGED;
+            SlowDevice.present = unchanged;
+            ControllerHandler.InputDeviceContext replacement = pad(41);
+            replacement.migrateContext(second);
+            ControllerHandler.InputDeviceContext grip = pad(42);
+            SlowDevice.batteryless = grip.inputDevice;
+            try {
+                assertTrue(SlowDevice.entered.await(5, TimeUnit.SECONDS));
+                arrive(grip);
+                if (change == PendingChange.REMOVE_PAD) handler.onInputDeviceRemoved(41);
+                if (change == PendingChange.CANCEL_GRIP || change == PendingChange.CANCEL_UNCHANGED ||
+                        change == PendingChange.RECONNECT_GRIP) {
+                    handler.onInputDeviceRemoved(42);
+                    if (change == PendingChange.RECONNECT_GRIP) {
+                        grip = pad(42);
+                        arrive(grip);
+                    }
+                }
+            } finally {
+                SlowDevice.slow = false;
+                SlowDevice.released.countDown();
+            }
+            drainWorker();
+            drainWorker();
+            int first = change == PendingChange.PHONE ? 73 : 50;
+            List<Integer> levels = new ArrayList<>();
+            for (byte[] event : connection.batteryEvents) levels.add((int) event[2]);
+            assertEquals(change.name(), unchanged ?
+                    java.util.Arrays.asList(first, 25) : java.util.Arrays.asList(first, 25, first), levels);
+            assertEquals(change.name(), change == PendingChange.PHONE,
+                    handler.backgroundThreadHandler.hasCallbacks(grip.deviceBatteryUpdateRunnable));
+            handler.onInputDeviceRemoved(40);
+            handler.onInputDeviceRemoved(41);
+            handler.onInputDeviceRemoved(42);
+            drainWorker();
+        }
+    }
+
+    @Test public void aUsbPublicationCountsEvenWhenRemovedDuringAnAndroidRead() throws InterruptedException {
+        handler.prefConfig.multiController = false;
+        handler.connectionStarted = true;
+        SlowDevice.present = true;
+        arrive(pad(40));
+        drainWorker();
+        ControllerHandler.UsbDeviceContext usb = arriveUsb(MoonBridge.LI_CCAP_BATTERY_STATE);
+        handler.reportControllerBattery(usb.id, MoonBridge.LI_BATTERY_STATE_DISCHARGING, (byte) 25);
+        SlowDevice.slow = true;
+        SlowDevice.present = false;
+        arrive(pad(41));
+        try {
+            assertTrue(SlowDevice.entered.await(5, TimeUnit.SECONDS));
+            handler.deviceRemoved(usb.device);
+        } finally {
+            SlowDevice.released.countDown();
+        }
+        drainWorker();
+        assertEquals(3, connection.batteryEvents.size());
+        assertEquals(50, connection.batteryEvents.get(0)[2]);
+        assertEquals(25, connection.batteryEvents.get(1)[2]);
+        assertEquals(50, connection.batteryEvents.get(2)[2]);
     }
 
     @Test public void phoneChargeResumesWithAnAndroidGripInEitherOrder() throws InterruptedException {

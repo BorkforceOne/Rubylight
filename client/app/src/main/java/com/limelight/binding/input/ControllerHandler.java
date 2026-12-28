@@ -1021,7 +1021,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public float leftStickDeadzoneRadius, rightStickDeadzoneRadius, stickOuterDeadzone, triggerDeadzone;
         public volatile boolean assignedControllerNumber;
         public volatile short controllerNumber;
-        long batteryOrder; // Guarded by ControllerContextLifecycle.batteryOwners
+        long batteryOrder, batteryReadToken; // Guarded by ControllerContextLifecycle.batteryOwners
         public ControllerAxisMap axisMap = new ControllerAxisMap();
         public final ControllerAxisMap.Report mappedReport = new ControllerAxisMap.Report();
         public GamepadStickCalibration stickCalibration = GamepadStickCalibration.IDENTITY;
@@ -1135,8 +1135,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         public ControllerMotionBridge.MotionListener gyroListener, accelListener;
         public InputDevice inputDevice;
         public LightsManager.LightsSession lightsSession;
-        public int ledArgbValue, lastReportedBatteryStatus;
-        public float lastReportedBatteryCapacity;
+        public int ledArgbValue;
         public int leftStickXAxis = -1, leftStickYAxis = -1, rightStickXAxis = -1, rightStickYAxis = -1;
         public int leftTriggerAxis = -1, rightTriggerAxis = -1, hatXAxis = -1, hatYAxis = -1;
         InputDevice.MotionRange touchpadXRange, touchpadYRange, touchpadPressureRange;
@@ -1201,8 +1200,6 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         final AdaptiveTriggerPlayback adaptiveTriggers = new AdaptiveTriggerPlayback();
         volatile boolean destroyed, reportedOwnBattery;
         byte batteryState, batteryPercentage;
-        int lastReportedBatteryStatus;
-        float lastReportedBatteryCapacity;
         final Runnable batteryStateUpdateRunnable = new Runnable() {
             @Override public void run() { lifecycle.runUsbBatteryStateUpdate(UsbDeviceContext.this, this); }
         };
