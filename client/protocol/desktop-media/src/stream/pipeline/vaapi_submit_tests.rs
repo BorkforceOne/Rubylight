@@ -789,6 +789,7 @@ fn vaapi_damaged_frames_do_not_panic_or_show_wrong_pictures() {
             ffmpeg
                 .setup_with_notice(&pair.native.setup.unwrap(), true)
                 .unwrap();
+            pair.native.hardware = Hardware::Vaapi;
             let mut requests = [0; 2];
             let mut wrong = [0; 2];
             for frame in stream_frames(format_of(codec), &samples, |index| index % 20 == 0) {
@@ -800,10 +801,6 @@ fn vaapi_damaged_frames_do_not_panic_or_show_wrong_pictures() {
                     ffmpeg.decoder.as_ref().unwrap().hardware,
                     Hardware::Vaapi
                 ));
-                assert!(
-                    pair.native.vaapi_direct.is_some(),
-                    "{label}: native fallback"
-                );
                 requests[0] += usize::from(reference == DecodeStatus::NeedIdr);
                 requests[1] += usize::from(native == DecodeStatus::NeedIdr);
                 let baseline = ffmpeg_picture(&shared, number, size);
@@ -812,6 +809,26 @@ fn vaapi_damaged_frames_do_not_panic_or_show_wrong_pictures() {
                 wrong[0] += usize::from(baseline.is_some() && !clean);
                 if reference == DecodeStatus::NeedIdr && native != DecodeStatus::NeedIdr {
                     failures.push(format!("{label}: missed recovery request"));
+                }
+                if pair.native.vaapi_direct.is_none() {
+                    // A missing first slice is provably malformed. The parser refuses it
+                    // before submission and the replacement decoder must resume at the IDR.
+                    assert_eq!(slice, Some(0), "{label}: unexpected fallback");
+                    assert!(matches!(
+                        pair.native.decoder.as_ref().unwrap().hardware,
+                        Hardware::Vaapi
+                    ));
+                    let shown = ffmpeg_picture(&pair.shared, number, size);
+                    if number == 6 {
+                        assert!(
+                            native == DecodeStatus::NeedIdr && shown.is_none(),
+                            "{label}"
+                        );
+                    }
+                    if number >= 21 || shown.is_some() {
+                        assert!(shown.as_ref() == Some(expected), "{label}: failed recovery");
+                    }
+                    continue;
                 }
                 let mut queue = lock(&pair.shared.frames);
                 let Some(decoded) = queue.pop_front() else {

@@ -23,22 +23,23 @@ pub(super) fn clips() -> [(&'static str, Codec, &'static [u8]); 5] {
 /// Simulate the receiver withholding a broken GOP up to the next surviving IDR.
 pub(super) fn patterns() -> impl Iterator<Item = (&'static str, Vec<usize>)> {
     [
-        ("clean", &[][..]),
-        ("one P", &[5..6]),
-        ("five", &[3..8]),
-        ("thirty", &[3..33]),
-        ("two bursts 100 ms apart", &[3..6, 9..12]),
-        ("before IDR", &[19..20]),
-        ("lost IDR", &[20..21]),
-        ("lost first", &[0..1]),
-        ("lost recovery", &[5..6, 20..21]),
+        ("clean", 0..0, None),
+        ("one P", 5..6, None),
+        ("five", 3..8, None),
+        ("thirty", 3..33, None),
+        ("two bursts 100 ms apart", 3..6, Some(9..12)),
+        ("before IDR", 19..20, None),
+        ("lost IDR", 20..21, None),
+        ("lost first", 0..1, None),
+        ("lost recovery", 5..6, Some(20..21)),
     ]
     .into_iter()
-    .map(|(name, gaps)| {
+    .map(|(name, gap, second)| {
         let mut waiting = false;
         let kept = (0..60)
             .filter(|index| {
-                if gaps.iter().any(|gap| gap.contains(index)) {
+                if gap.contains(index) || second.as_ref().is_some_and(|other| other.contains(index))
+                {
                     waiting = true;
                 } else if index % 20 == 0 {
                     waiting = false;
