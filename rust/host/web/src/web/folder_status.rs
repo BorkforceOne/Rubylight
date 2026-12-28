@@ -23,10 +23,16 @@ fn status(result: Result<(), UserFolderError>) -> &'static str {
     }
 }
 
-fn probe(path: &Path) -> Result<(), UserFolderError> {
-    let user = UserContext::current()?;
-    let result = SharedFolder::open_in_context(path, &user);
-    // A user switch must also invalidate an error returned by the old token.
+fn probe(path: &Path, user: &UserContext) -> Result<(), UserFolderError> {
+    // Match native folder access. An administrator may choose a linked
+    // root on Linux. Only names *below* that root must stay confined.
+    #[cfg(target_os = "linux")]
+    let result = {
+        user.verify()?;
+        SharedFolder::open(path)
+    };
+    #[cfg(not(target_os = "linux"))]
+    let result = SharedFolder::open_in_context(path, user);
     user.verify()?;
     result.map(drop)
 }
@@ -34,27 +40,52 @@ fn probe(path: &Path) -> Result<(), UserFolderError> {
 /// The editor's id/path pairs only filter the saved configuration. Never
 /// open a submitted path or return any path, file name or OS diagnostic.
 pub(super) async fn check(h: &Shared, requested: &Value) -> Value {
+    check_with(h, requested, UserContext::verify).await
+}
+
+async fn check_with(
+    h: &Shared,
+    requested: &Value,
+    verify: impl FnOnce(&UserContext) -> Result<(), UserFolderError>,
+) -> Value {
     let saved = h.config.read().unwrap().shared_folders();
     let mut states = serde_json::Map::new();
+    let user = UserContext::current().ok();
     let mut jobs = JoinSet::new();
     for folder in saved {
         if requested.get(&folder.id).and_then(Value::as_str) != folder.path.to_str() {
             continue;
         }
         states.insert(folder.id.clone(), json!("unavailable"));
+        let Some(user) = user.clone() else { continue };
         jobs.spawn(async move {
             let permit = PROBES.acquire().await.expect("folder probes never close");
             tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                (folder.id, status(probe(&folder.path)))
+                (folder.id, probe(&folder.path, &user))
             })
             .await
         });
     }
     let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    let mut switched = false;
     while let Ok(Some(result)) = tokio::time::timeout_at(deadline, jobs.join_next()).await {
-        if let Ok(Ok((id, state))) = result {
-            states.insert(id, json!(state));
+        if let Ok(Ok((id, outcome))) = result {
+            if matches!(
+                outcome,
+                Err(UserFolderError::IdentityChanged | UserFolderError::NoConsoleUser)
+            ) {
+                switched = true;
+                break;
+            }
+            states.insert(id, json!(status(outcome)));
+        }
+    }
+    // A completed probe might predate a switch while another drive
+    // was asleep. Never publish partial results for the previous user.
+    if switched || user.as_ref().is_some_and(|user| verify(user).is_err()) {
+        for state in states.values_mut() {
+            *state = json!("unavailable");
         }
     }
     json!({"status":true,"folders":states})
@@ -100,6 +131,51 @@ mod tests {
             );
         }
         assert_eq!(f.host.config.read().unwrap().shared_folders(), before);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_saved_link_is_as_available_as_its_native_folder_root() {
+        let f = Fixture::new();
+        let link = f.host.directory.join("link");
+        let target = f.host.directory.join("target");
+        fs::create_dir(&target).unwrap();
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        let folders = json!([{"id":"linked","name":"Linked","path":link}]);
+        *f.host.config.write().unwrap() =
+            Config::parse(&format!("shared_folders = {folders}")).unwrap();
+        let request = json!({"linked":link});
+        assert!(SharedFolder::open(&link).is_ok());
+        assert_eq!(check(&f.host, &request).await["folders"]["linked"], "ok");
+        fs::remove_dir(&target).unwrap();
+        assert_eq!(
+            check(&f.host, &request).await["folders"]["linked"],
+            "missing"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_user_switch_before_reply_discards_all_completed_results() {
+        let f = Fixture::new();
+        let first = f.host.directory.join("available");
+        let second = f.host.directory.join("not-present");
+        fs::create_dir(&first).unwrap();
+        let folders = json!([
+            {"id":"one","name":"First","path":first},
+            {"id":"two","name":"Second","path":second}
+        ]);
+        *f.host.config.write().unwrap() =
+            Config::parse(&format!("shared_folders = {folders}")).unwrap();
+        let request = json!({"one":first,"two":second});
+        assert_eq!(
+            check(&f.host, &request).await["folders"],
+            json!({"one":"ok","two":"missing"})
+        );
+        let reply = check_with(&f.host, &request, |_| Err(UserFolderError::IdentityChanged)).await;
+        assert_eq!(
+            reply["folders"],
+            json!({"one":"unavailable","two":"unavailable"})
+        );
     }
 
     #[test]
