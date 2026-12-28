@@ -1,3 +1,3 @@
 ## desktop
-- **Native decoders** are now the default on Linux and Windows. **Automatic** checks your graphics card once with short clips against known checksums and uses Nightjar's own VA-API, Vulkan Video or D3D12VA decoder where it decodes right; FFmpeg stays as the visible fallback. **On** tries every native decoder and **Off** keeps FFmpeg only.
-- When Automatic falls back to FFmpeg for a codec, the performance overlay, log and a notice say so. After an update the first natively decoded stream offers a one-click **Turn off**.
+- On Linux and Windows, **Native decoders** now defaults to **Automatic**. Nightjar checks your GPU with short video clips before using its own hardware decoder. This can reduce decoding delay, though some frames can take longer. The first stream can take a little longer to start.
+- If the check fails, Nightjar uses FFmpeg and shows a notice. The performance overlay names the active decoder. The first natively decoded stream offers **Turn off** in the Control Center. Under **Video**, choose **Off** to keep FFmpeg or **On** to skip the check.

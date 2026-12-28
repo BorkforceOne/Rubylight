@@ -684,9 +684,27 @@ fn main() {
             Some("--check-pyrowave") => Some(stream::pyrowave_mode::package_check),
             #[cfg(target_os = "linux")]
             Some("--check-decoders") => Some(|report| {
-                // Before Mesa loads, as for a stream, whose decode times these are.
+                use std::io::Write;
+                use std::os::fd::{AsFd, AsRawFd};
+
+                // Driver and codec libraries can print device names and paths to either file
+                // descriptor. This one-shot command exits immediately after writing the report.
+                let output = std::io::stderr().as_fd().try_clone_to_owned();
+                let Ok(null) = std::fs::File::options().write(true).open("/dev/null") else {
+                    return 1;
+                };
+                for fd in [libc::STDOUT_FILENO, libc::STDERR_FILENO] {
+                    // SAFETY: null stays open, before spawning workers or loading Mesa.
+                    if unsafe { libc::dup2(null.as_raw_fd(), fd) } < 0 {
+                        return 1;
+                    }
+                }
                 amd_decode::request();
-                stream::pipeline::check_decoders(report)
+                let (code, text) = stream::pipeline::check_decoders(report);
+                if let Ok(output) = output {
+                    let _ = std::fs::File::from(output).write_all(text.as_bytes());
+                }
+                code
             }),
             _ => None,
         };

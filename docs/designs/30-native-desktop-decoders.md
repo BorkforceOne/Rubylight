@@ -31,19 +31,21 @@ Linux Vulkan Video was not re-run for this change; it stays eligible through `On
 Windows; `On` tries every eligible native rung without the pre-check, and `Off` uses FFmpeg only.
 An earlier `native_decoders: true` migrates to `On`; its old `false` default becomes `Automatic`
 (except for a PC, game or profile layer, where an explicit false stays `Off`). The first stream
-that decodes natively after the update says so once in a toast with a one-click **Turn off**. The
+that decodes natively says so once and offers **Turn off** in the Control Center. The
 environment variable still overrides the setting as On/Off.
 
 ### Built-in GPU check
 
-At first start in `Automatic`, Nightjar checks the GPU once per GPU and driver version and codec
+At the first stream launch in `Automatic`, Nightjar checks the GPU once per GPU and driver version and codec
 (`stream/pipeline/native_check.rs`) with built-in clips whose tight-NV12 checksums come from
 FFmpeg's software decoder: the 1080p60 benchmark clips of H.264, HEVC and AV1 (six pictures each),
 a 322x182 H.264 clip with B-frames, weighted prediction and cropping (`h264-check.mp4`), a
 322x182 HEVC clip with cropping (`hevc-check.mp4`), and `hevc-two-long-term.mp4` with two
-long-term references each. The checks run on a thread of their own, wait at most 2 seconds, catch
-a panicking check so no stream waits for it again, and remember the result in
-`decoder_checks.json` in the config folder keyed by rung, GPU, driver version and codec. A failed
+long-term references each. D3D12, VA-API and V4L2 use workers. A stream waits up to two
+seconds for an answer and a timeout refuses that key for the rest of the process. Vulkan checks
+on the stream thread while the SDL device is live. A Rust panic settles a pending answer in
+unwinding builds. Abort builds cannot recover from a panic. Completed checks are stored in
+`decoder_checks.json` in the config folder keyed by backend, GPU, driver version and codec. A failed
 check logs why, names FFmpeg in the statistics overlay, and shows a notice; a stream that has to
 leave a native decoder marks that GPU and codec as refused for the rest of the process. `On`
 skips the pre-check.
@@ -54,10 +56,20 @@ skips the pre-check.
 with three IDRs (0, 20, 40) and checksums made from FFmpeg's software decode (`checksums.json`,
 checked by `evidence_clip_checksums_match_software_decode`): H.264 and HEVC from AMD AMF
 (`h264_amf`/`hevc_amf` on the RX 7900 XT), libx264/libx265 (the host's software encoder
-libraries), a four-slice H.264 clip, and the 640x360 Intel Quick Sync recording
-(`intel-hevc-repair.bin`) remuxed without re-encoding. No NVIDIA recording exists in the
-repository, so no NVENC clip is claimed. `tests/fixtures/evidence/README.md` has the commands and
-the remaining gaps.
+libraries) and a four-slice H.264 clip. Both Windows GPUs (Radeon 780M and RX 7900 XT)
+matched 45 D3D12 decode cases against full software decodes on 28 December. These tests cover
+closed GOPs after receiver holdback. They do not measure live packet loss, presentation or latency.
+
+Separate 64-frame recordings from Rubylight on the RX 7900 XT cover the host's AMF header
+rewrites. FFmpeg matched all 56 surviving pictures of each codec after omitting 5–8 and 17–20.
+The RX 7900 XT with D3D12 and the Linux 780M with VA-API matched every surviving picture
+against software decoding of the complete recordings. VA-API also passed the 45 closed-GOP
+cases, surface exhaustion, resizing with outstanding leases and fallback on repeated missing
+references. On Mesa 26.3.2, a directly submitted truncated H.264 frame produced a wrong
+picture without a driver error. The damaged-frame check remains a release blocker.
+See [fixture instructions](../../client/protocol/desktop-media/tests/fixtures/evidence/README.md).
+The Intel fixture in media-policy contains slice headers only. Full QSV and NVENC recordings,
+the complete repair-distance matrix and live shaped-link comparisons remain unverified.
 
 The initial Windows RX 7900 XT test crashed before the Vulkan fixes. The fixes cover the session profile list on picture images, DPB format and usage, image-view usage, frame field flags, inactive setup bindings, a transient AV1 setup image for pictures without refreshed slots, and HEVC reference handling. The Radeon 780M results do not establish the crash cause on the RX 7900 XT. Windows NVIDIA and Intel adapters, Linux Vulkan Video and macOS require independent verification.
 

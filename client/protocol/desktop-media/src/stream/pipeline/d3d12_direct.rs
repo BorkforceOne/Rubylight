@@ -123,7 +123,7 @@ pub(super) fn check_key(d3d11: *mut c_void, codec: Codec) -> native_check::Key {
                     .ok()
                     .map(|desc| (desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart))
             });
-        format!("{driver}|{luid:?}")
+        luid.map_or_else(|| "unknown".into(), |id| format!("{driver}|{id:?}"))
     };
     native_check::Key::new(LABEL, device, codec)
 }

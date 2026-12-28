@@ -115,10 +115,10 @@ fn check(codec: Codec) -> (String, bool) {
     };
     let clip = crate::mp4::read(bytes).expect("bundled clip");
     let checked = vaapi_direct::device_decodes_right_fresh(None, codec);
-    let right = checked.is_ok();
     let native = checked.map(|()| native(codec));
     let ffmpeg = ffmpeg(crate::latency_bench::decoder_codec(clip.codec));
     let [ffmpeg, native] = time_in_turn(&clip.samples, INTERVAL, [ffmpeg, native]);
+    let right = native.is_ok();
     let line = format!("native {}; FFmpeg {}", summary(native), summary(ffmpeg));
     (line, right)
 }
@@ -162,7 +162,7 @@ fn report(
 
 /// Writes the driver and a line for each codec to `path`. Returns the exit code: 0 if the native
 /// decoder gets every codec right that the device decodes, 1 if not, 2 if there was none to check.
-pub fn check_decoders(path: &Path) -> i32 {
+pub fn check_decoders(path: &Path) -> (i32, String) {
     let text = match media::vaapi_device_quiet(None) {
         Ok(device) => format!("driver: {}\n", public_driver(&device.vendor)),
         Err(_) => "driver: none\n".to_owned(),
@@ -170,14 +170,13 @@ pub fn check_decoders(path: &Path) -> i32 {
     let codecs = [Codec::H264, Codec::Hevc, Codec::Av1];
     let codecs = codecs.into_iter();
     let codecs = codecs.filter(|&codec| vaapi_direct::device_decodes_quiet(None, codec));
-    let save = |text: &str| {
-        if let Err(error) = std::fs::write(path, text) {
-            eprintln!("nightjar: cannot write the decoder report: {error}");
-        }
-    };
-    let (code, text) = report(codecs, text, save, check);
-    eprint!("{text}");
-    code
+    let saved = std::cell::Cell::new(false);
+    let save = |text: &str| saved.set(std::fs::write(path, text).is_ok());
+    let (code, mut text) = report(codecs, text, save, check);
+    if !saved.get() {
+        text.push_str("nightjar: cannot write the decoder report\n");
+    }
+    (code, text)
 }
 
 #[cfg(test)]
