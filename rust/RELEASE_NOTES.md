@@ -39,6 +39,7 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 - On Linux, a game runs only once when Rubylight has to switch to the system Gamescope at startup.
 - On Linux, ending a stream no longer hangs if the graphics driver stops responding. The PC gets its sound back even if the sound server restarted between streams.
 - On older Radeon cards, motion no longer smears after a long stretch with little movement.
+- On Linux systems with x264 164, moving parts of a software H.264 picture no longer freeze for a frame. This takes a little more CPU time.
 
 #### Games and controls
 
@@ -47,6 +48,11 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 - Rubylight recognises a Switch 2 Pro Controller even when its details arrive late.
 - Touchpad gestures survive bursts of input, and the mouse wheel stays steady after a resolution change. A guest who switches to View only and back keeps the selected controller type.
 - If Windows refuses a Work sign-in with status 2055, the host log includes the extra reason when available.
+
+#### Console and Work
+
+- If the console loses your PC during a restart or a settings restore, **Check again** looks for it without repeating the restart or restore.
+- In Work, a failed clipboard or file transfer stays visible and tells you what to do next. If the browser blocks the clipboard, you can still edit your draft, select received text or save a picture.
 
 <details><summary>Under the hood</summary>
 
