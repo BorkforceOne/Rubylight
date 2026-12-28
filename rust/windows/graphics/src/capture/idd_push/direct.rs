@@ -151,7 +151,7 @@ impl Session {
         let (gpu, compute) = (self.gpu.clone(), self.compute.clone());
         let remote = self.remote.clone();
         let made = match self.next_ring.poll((layout, conversion), move || {
-            let access = Access::Simultaneous;
+            let access = Access::SimultaneousUav;
             let direct = Some(conversion);
             Ring::with_conversion(&gpu, compute, layout, access, true, Some(remote), direct)
         }) {

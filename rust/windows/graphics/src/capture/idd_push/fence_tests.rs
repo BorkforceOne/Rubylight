@@ -240,7 +240,7 @@ fn direct_test_slot(
         gpu,
         compute,
         layout,
-        Access::Simultaneous,
+        Access::SimultaneousUav,
         true,
         None,
         Some(direct),

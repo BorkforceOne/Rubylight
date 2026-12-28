@@ -120,11 +120,58 @@ pub(crate) enum Access {
     /// Any of them at any time. The texture stays in the common layout, which can keep the card
     /// from compressing it.
     Simultaneous,
+    /// Like [`Access::Simultaneous`], plus unordered-access writes so a compute shader (such as
+    /// the virtual display driver's direct YUV converter) can write both planes of a YUV ring.
+    SimultaneousUav,
     /// The one that writes brings it back to `COMMON` before the fence that hands it over, and has
     /// it to itself until then. Readers may overlap, on several queues and devices, as long as they
     /// record no transition of it: reading promotes from `COMMON` without a change of the layout,
     /// and ends there again. Cheaper to write and to read in HDR.
     InTurns,
+}
+
+impl Access {
+    /// D3D12 resource flags for a shared texture opened on both D3D12 and D3D11.
+    ///
+    /// D3D11 opens a D3D12 texture only if it may be a render target: without the flag
+    /// `OpenSharedResource1` fails with `E_INVALIDARG` (RX 7900 XT, October 16).
+    pub(crate) fn resource_flags(self) -> D3D12_RESOURCE_FLAGS {
+        match self {
+            Self::Simultaneous => {
+                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+                    | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS
+            }
+            Self::SimultaneousUav => {
+                D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+                    | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS
+                    | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+            }
+            Self::InTurns => D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
+        }
+    }
+}
+
+fn shared_texture_desc(
+    width: u32,
+    height: u32,
+    format: DXGI_FORMAT,
+    access: Access,
+) -> D3D12_RESOURCE_DESC {
+    D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        Width: u64::from(width),
+        Height: height,
+        DepthOrArraySize: 1,
+        MipLevels: 1,
+        Format: format,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
+        Flags: access.resource_flags(),
+        Alignment: 0,
+    }
 }
 
 impl Compute {
@@ -167,35 +214,7 @@ impl Compute {
         access: Access,
     ) -> Result<(ID3D11Texture2D, std::os::windows::io::OwnedHandle)> {
         use std::os::windows::io::{AsRawHandle, FromRawHandle};
-        let desc = D3D12_RESOURCE_DESC {
-            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-            Width: u64::from(width),
-            Height: height,
-            DepthOrArraySize: 1,
-            MipLevels: 1,
-            Format: format,
-            SampleDesc: DXGI_SAMPLE_DESC {
-                Count: 1,
-                Quality: 0,
-            },
-            Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
-            // D3D11 opens a D3D12 texture only if it may be a render target: without the flag
-            // OpenSharedResource1 fails with E_INVALIDARG (RX 7900 XT, October 16).
-            Flags: match access {
-                Access::Simultaneous => {
-                    let flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
-                        | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
-                    // The display driver's compute shader writes both planes of a YUV ring.
-                    if matches!(format, DXGI_FORMAT_NV12 | DXGI_FORMAT_P010) {
-                        flags | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
-                    } else {
-                        flags
-                    }
-                }
-                Access::InTurns => D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET,
-            },
-            Alignment: 0,
-        };
+        let desc = shared_texture_desc(width, height, format, access);
         // SAFETY: `desc` describes a plain single-sample 2D texture on the live `self.device`; the
         // NT handle is owned at once and `device` only borrows it.
         unsafe {
@@ -1007,12 +1026,23 @@ mod beside_tests;
 #[cfg(test)]
 mod tests {
     use super::{
-        OPENED_KEYS_PRUNE_BOUND, OpenedCache, forget_local_key, prune_opened_keys, take_opened_keys,
+        Access, OPENED_KEYS_PRUNE_BOUND, OpenedCache, forget_local_key, prune_opened_keys,
+        shared_texture_desc, take_opened_keys,
     };
     use std::collections::{HashMap, HashSet};
     use std::sync::{
         Arc, Mutex,
         atomic::{AtomicU64, AtomicUsize, Ordering},
+    };
+    use windows::Win32::Graphics::{
+        Direct3D12::{
+            D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS,
+            D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+        },
+        Dxgi::Common::{
+            DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_NV12, DXGI_FORMAT_P010,
+            DXGI_FORMAT_R16G16B16A16_FLOAT,
+        },
     };
 
     #[test]
@@ -1108,5 +1138,54 @@ mod tests {
         assert_eq!(rest.len(), 1);
         drop(rest);
         assert_eq!(drops.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn shared_texture_uav_flag_is_explicit_opt_in() {
+        for format in [
+            DXGI_FORMAT_NV12,
+            DXGI_FORMAT_P010,
+            DXGI_FORMAT_B8G8R8A8_UNORM,
+            DXGI_FORMAT_R16G16B16A16_FLOAT,
+        ] {
+            let simultaneous = shared_texture_desc(1920, 1080, format, Access::Simultaneous);
+            assert!(
+                simultaneous
+                    .Flags
+                    .contains(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)
+            );
+            assert!(
+                simultaneous
+                    .Flags
+                    .contains(D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)
+            );
+            assert!(
+                !simultaneous
+                    .Flags
+                    .contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+                "Access::Simultaneous must omit ALLOW_UNORDERED_ACCESS for {format:?}"
+            );
+
+            let simultaneous_uav = shared_texture_desc(1920, 1080, format, Access::SimultaneousUav);
+            assert!(
+                simultaneous_uav
+                    .Flags
+                    .contains(D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET)
+            );
+            assert!(
+                simultaneous_uav
+                    .Flags
+                    .contains(D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)
+            );
+            assert!(
+                simultaneous_uav
+                    .Flags
+                    .contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+                "Access::SimultaneousUav must set ALLOW_UNORDERED_ACCESS for {format:?}"
+            );
+
+            let in_turns = shared_texture_desc(1920, 1080, format, Access::InTurns);
+            assert_eq!(in_turns.Flags, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+        }
     }
 }

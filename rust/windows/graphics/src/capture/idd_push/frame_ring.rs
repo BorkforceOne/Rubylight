@@ -434,7 +434,7 @@ impl Ring {
         if let Some(conversion) = direct {
             anyhow::ensure!(
                 read_in_place
-                    && access == Access::Simultaneous
+                    && access == Access::SimultaneousUav
                     && super::direct::fits(layout, conversion),
                 "direct conversion needs a matching in-place YUV ring"
             );

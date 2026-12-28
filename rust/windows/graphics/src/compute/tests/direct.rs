@@ -109,7 +109,7 @@ fn compare(gpu: &Device, queue: &Arc<Compute>, image: &GpuImage) -> Result<()> {
         width,
         height,
         DXGI_FORMAT(tag.target_format() as i32),
-        Access::Simultaneous,
+        Access::SimultaneousUav,
     )?;
     let (written, _w11, _w) = queue.share_fence(&gpu.device.cast()?)?;
     let (released, _r11, _r) = queue.share_fence(&gpu.device.cast()?)?;
