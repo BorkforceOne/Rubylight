@@ -600,16 +600,48 @@ pub fn set_hint(name: *const c_char, value: &CStr) {
     unsafe { SDL_SetHint(name, value.as_ptr()) };
 }
 
-/// Serializes mutations of SDL's process-global `SDL_HINT_AUDIO_CATEGORY` across open calls.
+/// Serializes mutations of SDL's process-global `SDL_HINT_AUDIO_CATEGORY` across open calls
+/// and stream `AVAudioSession` ownership changes.
 static AUDIO_CATEGORY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// True while `ios_bridge` owns `AVAudioSession` for an active stream on iOS/tvOS, keeping
+/// `SDL_HINT_AUDIO_CATEGORY = "external"` so SDL CoreAudio (`ios-audio-session-close.patch`)
+/// leaves `nj_ios_audio_configure`'s category, mode, and Bluetooth options untouched.
+static EXTERNAL_AUDIO_SESSION: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// Applies the baseline non-interface `SDL_HINT_AUDIO_CATEGORY` (`"external"` while `ios_bridge`
+/// owns the stream `AVAudioSession`, otherwise unset). Caller must hold `AUDIO_CATEGORY_LOCK`.
+unsafe fn apply_non_interface_audio_category() {
+    if EXTERNAL_AUDIO_SESSION.load(std::sync::atomic::Ordering::Acquire) {
+        // SAFETY: caller holds `AUDIO_CATEGORY_LOCK`; both strings are static and NUL-terminated.
+        unsafe { SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, c"external".as_ptr()) };
+    } else {
+        // SAFETY: caller holds `AUDIO_CATEGORY_LOCK`; the key is a static C string.
+        unsafe { SDL_ResetHint(SDL_HINT_AUDIO_CATEGORY) };
+    }
+}
+
+/// Marks whether `ios_bridge` currently owns `AVAudioSession` on iOS/tvOS. While `owned` is true,
+/// `SDL_HINT_AUDIO_CATEGORY` stays `"external"` across stream playback, microphone, and controller
+/// device opens and closes so SDL never overwrites the app's session configuration or re-enables
+/// Bluetooth HFP (`0x4`).
+pub fn set_external_audio_session(owned: bool) {
+    let _guard = AUDIO_CATEGORY_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    EXTERNAL_AUDIO_SESSION.store(owned, std::sync::atomic::Ordering::Release);
+    // SAFETY: `AUDIO_CATEGORY_LOCK` is held.
+    unsafe { apply_non_interface_audio_category() };
+}
 
 /// SDL's CoreAudio backend reads `SDL_HINT_AUDIO_CATEGORY` inside `UpdateAudioSession` when a
 /// physical device opens or closes (`src/audio/coreaudio/SDL_coreaudio.m`; the vendored
-/// `ios-audio-session-close.patch` keeps closing the last device from switching categories).
-/// Below, the interface's own device opens with `ambient`: it follows the silent switch and mixes
-/// with other apps' audio without ducking it. A mutex serializes category changes with
-/// [`with_default_audio_category`] across threads, and the hint is restored before releasing the
-/// lock so no other open inherits it.
+/// `ios-audio-session-close.patch` keeps closing the last device from switching categories and
+/// respects `"external"` while `ios_bridge` owns a stream session). Below, the interface's own
+/// device opens with `ambient`: it follows the silent switch and mixes with other apps' audio
+/// without ducking it. A mutex serializes category changes with [`with_default_audio_category`]
+/// and [`set_external_audio_session`] across threads, and the baseline hint is restored before
+/// releasing the lock so no other open inherits `"ambient"`.
 pub fn with_interface_audio_category<T>(open: impl FnOnce() -> T) -> T {
     let _guard = AUDIO_CATEGORY_LOCK
         .lock()
@@ -619,8 +651,8 @@ pub fn with_interface_audio_category<T>(open: impl FnOnce() -> T) -> T {
         struct RestoreAudioCategory;
         impl Drop for RestoreAudioCategory {
             fn drop(&mut self) {
-                // SAFETY: serialized by `AUDIO_CATEGORY_LOCK`; the key is a static C string.
-                unsafe { SDL_ResetHint(SDL_HINT_AUDIO_CATEGORY) };
+                // SAFETY: `AUDIO_CATEGORY_LOCK` is still held (dropped after `_restore`).
+                unsafe { apply_non_interface_audio_category() };
             }
         }
         // SAFETY: serialized by `AUDIO_CATEGORY_LOCK`; both strings are static and NUL-terminated.
@@ -630,18 +662,17 @@ pub fn with_interface_audio_category<T>(open: impl FnOnce() -> T) -> T {
     open()
 }
 
-/// Resets the ambient interface category before a stream, microphone, controller or Work audio
-/// device opens, so SDL chooses its normal playback/play-and-record category for that sound.
-/// Serialized with [`with_interface_audio_category`] so concurrent opens cannot race on the
-/// process-global `SDL_HINT_AUDIO_CATEGORY` hint.
+/// Applies the non-interface `SDL_HINT_AUDIO_CATEGORY` before a stream, microphone, controller or
+/// Work audio device opens: `"external"` while `ios_bridge` owns an active stream `AVAudioSession`,
+/// or unset so SDL chooses its normal playback/play-and-record category outside a stream.
+/// Serialized with [`with_interface_audio_category`] and [`set_external_audio_session`] so
+/// concurrent opens cannot race on the process-global `SDL_HINT_AUDIO_CATEGORY` hint.
 pub fn with_default_audio_category<T>(open: impl FnOnce() -> T) -> T {
     let _guard = AUDIO_CATEGORY_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
-    // SAFETY: serialized by `AUDIO_CATEGORY_LOCK`; the key is a static C string.
-    unsafe {
-        SDL_ResetHint(SDL_HINT_AUDIO_CATEGORY);
-    }
+    // SAFETY: `AUDIO_CATEGORY_LOCK` is held.
+    unsafe { apply_non_interface_audio_category() };
     open()
 }
 

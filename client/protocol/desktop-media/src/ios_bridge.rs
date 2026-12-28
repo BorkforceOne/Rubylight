@@ -548,6 +548,9 @@ pub fn request_orientation(
 pub fn configure_audio_session(with_mic: bool, allow_bluetooth: bool) -> bool {
     #[cfg(any(target_os = "ios", target_os = "tvos"))]
     {
+        // Tell SDL CoreAudio (`ios-audio-session-close.patch`) that `ios_bridge` owns
+        // `AVAudioSession` before any stream playback/mic device opens or closes.
+        crate::sdl::set_external_audio_session(true);
         // SAFETY: `AVAudioSession` singleton configuration.
         unsafe { ffi::nj_ios_audio_configure(with_mic, allow_bluetooth) }
     }
@@ -561,9 +564,12 @@ pub fn configure_audio_session(with_mic: bool, allow_bluetooth: bool) -> bool {
 /// Deactivates `AVAudioSession` after a stream ends so background music can resume.
 pub fn deactivate_audio_session() {
     #[cfg(any(target_os = "ios", target_os = "tvos"))]
-    // SAFETY: `AVAudioSession` singleton deactivation.
-    unsafe {
-        ffi::nj_ios_audio_deactivate();
+    {
+        // SAFETY: `AVAudioSession` singleton deactivation.
+        unsafe {
+            ffi::nj_ios_audio_deactivate();
+        }
+        crate::sdl::set_external_audio_session(false);
     }
 }
 
@@ -1412,8 +1418,10 @@ mod tests {
             bridge.contains("(with_mic && allow_bluetooth)\n            ? AVAudioSessionModeVoiceChat\n            : AVAudioSessionModeDefault"),
             "ModeVoiceChat implicitly enables Bluetooth HFP and must only be used when allow_bluetooth is true"
         );
+        assert!(bridge.contains("AVAudioSessionPortHeadsetMic"));
+        assert!(bridge.contains("AVAudioSessionPortUSBAudio"));
         assert!(bridge.contains("AVAudioSessionPortBuiltInMic"));
-        assert!(bridge.contains("[session setPreferredInput:port error:&err]"));
+        assert!(bridge.contains("[session setPreferredInput:builtin_mic error:&err]"));
         assert!(bridge.contains("[session setPreferredInput:nil error:&err]"));
         assert!(bridge.contains("AVAudioSessionRouteChangeNotification"));
         assert!(bridge.contains("g_audio_prefer_builtin_mic"));

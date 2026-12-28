@@ -888,11 +888,46 @@ fn audio_category_wrappers_serialize_concurrent_opens() {
 }
 
 #[test]
+fn external_audio_session_keeps_external_hint_across_default_and_interface_opens() {
+    let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    struct ResetExternal;
+    impl Drop for ResetExternal {
+        fn drop(&mut self) {
+            set_external_audio_session(false);
+        }
+    }
+    let _reset = ResetExternal;
+
+    set_external_audio_session(true);
+    assert_eq!(audio_category_hint().as_deref(), Some("external"));
+
+    // Stream playback, microphone, and controller opens must keep "external" while `ios_bridge`
+    // owns AVAudioSession so SDL CoreAudio never overwrites category/mode/AllowBluetooth.
+    let stream_seen = with_default_audio_category(audio_category_hint);
+    assert_eq!(stream_seen.as_deref(), Some("external"));
+    assert_eq!(audio_category_hint().as_deref(), Some("external"));
+
+    // Even if an interface open ran defensively, dropping its guard restores "external".
+    let interface_seen = with_interface_audio_category(audio_category_hint);
+    assert_eq!(interface_seen.as_deref(), Some("ambient"));
+    assert_eq!(audio_category_hint().as_deref(), Some("external"));
+
+    // Once the stream session deactivates, non-interface opens return to SDL's default category.
+    set_external_audio_session(false);
+    assert_eq!(audio_category_hint(), None);
+    let work_seen = with_default_audio_category(audio_category_hint);
+    assert_eq!(work_seen, None);
+    assert_eq!(audio_category_hint(), None);
+}
+
+#[test]
 fn ios_audio_session_close_patch_is_wired_for_ios_and_tvos_only() {
     let patch = include_str!("../../../vendor/sdl3-src/patches/ios-audio-session-close.patch");
     assert!(patch.contains("a/src/audio/coreaudio/SDL_coreaudio.m"));
     assert!(patch.contains("data.closing = open ? NULL : device;"));
     assert!(patch.contains("device != data->closing"));
+    assert!(patch.contains("SDL_strcasecmp(hint, \"external\") == 0"));
+    assert!(patch.contains("open || session_active"));
     assert!(patch.contains("AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation"));
     assert!(include_str!("../../ios-deps.sh").contains("ios-audio-session-close.patch"));
     assert!(!include_str!("../../macos-deps.sh").contains("ios-audio-session-close.patch"));

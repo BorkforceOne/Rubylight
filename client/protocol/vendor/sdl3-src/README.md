@@ -68,10 +68,13 @@ either (libsdl-org/SDL issue 10876; pull request 14157 adds no Vulkan path).
   on the framework's own object (`desktop-media/src/ios_bridge.m`).
 - `patches/ios-audio-session-close.patch` (CoreAudio, iOS and tvOS via `desktop-media/ios-deps.sh`;
   dated 2026-12-28, by Nightjar) excludes the closing physical device from `CountOpenAudioDevices`
-  in `UpdateAudioSession` and skips `setCategory` when no devices remain open, deactivating
-  `AVAudioSession` with `NotifyOthersOnDeactivation`. SDL 3.4.20 calls `UpdateAudioSession` before
-  freeing `device->hidden`, so closing the last device still counted it as open, switched an
-  ambient launcher session to `Playback | DuckOthers`, and reactivated it.
+  in `UpdateAudioSession`, skips `setCategory` when no devices remain open, deactivates
+  `AVAudioSession` with `NotifyOthersOnDeactivation`, and leaves `AVAudioSession` untouched
+  (managing `SDLInterruptionListener` only) when `SDL_HINT_AUDIO_CATEGORY` is `"external"` or a
+  device closes while SDL's session is already inactive. SDL 3.4.20 called `UpdateAudioSession`
+  before freeing `device->hidden` (switching a closing ambient launcher session to
+  `Playback | DuckOthers` and reactivating it) and unconditionally ORed `AllowBluetooth` (`0x4`) on
+  record/play-and-record opens, clobbering `ios_bridge.m`'s stream `AVAudioSession`.
 - `patches/mfi-back-buttons.patch` (Apple's GameController driver; iOS and tvOS via
   `desktop-media/ios-deps.sh`, macOS via `desktop-media/macos-deps.sh`; dated 2026-12-26, by
   Nightjar) gives a controller without Xbox paddles its back buttons as SDL's paddles. SDL 3.4.20

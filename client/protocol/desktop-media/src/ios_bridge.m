@@ -698,8 +698,18 @@ static _Atomic bool g_audio_session_wanted = false;
 static _Atomic unsigned g_audio_session_gen = 0;
 #if !TARGET_OS_TV
 // True while the active stream uses the microphone with Bluetooth HFP disabled, so route changes
-// and interruption recovery keep the built-in microphone pinned while stereo audio stays on A2DP.
+// and interruption recovery keep the built-in microphone pinned whenever no wired headset or USB
+// microphone is connected, while stereo audio stays on A2DP.
 static _Atomic bool g_audio_prefer_builtin_mic = false;
+
+static void nj_ios_audio_clear_preferred_input(AVAudioSession *session) {
+    if (session.preferredInput != nil) {
+        NSError *err = nil;
+        if (![session setPreferredInput:nil error:&err]) {
+            NSLog(@"Nightjar AVAudioSession setPreferredInput(nil) failed: %@", err);
+        }
+    }
+}
 
 static void nj_ios_audio_apply_preferred_input(
     AVAudioSession *session,
@@ -707,32 +717,38 @@ static void nj_ios_audio_apply_preferred_input(
     bool skip_if_preferred
 ) {
     if (!prefer_builtin) {
-        if (session.preferredInput != nil) {
-            NSError *err = nil;
-            if (![session setPreferredInput:nil error:&err]) {
-                NSLog(@"Nightjar AVAudioSession setPreferredInput(nil) failed: %@", err);
-            }
-        }
+        nj_ios_audio_clear_preferred_input(session);
         return;
     }
+    AVAudioSessionPortDescription *builtin_mic = nil;
     for (AVAudioSessionPortDescription *port in session.availableInputs) {
-        if ([port.portType isEqualToString:AVAudioSessionPortBuiltInMic]) {
-            bool already_preferred = [session.preferredInput.UID isEqualToString:port.UID];
-            AVAudioSessionPortDescription *current_input =
-                session.currentRoute.inputs.firstObject;
-            bool active_is_builtin =
-                [current_input.portType isEqualToString:AVAudioSessionPortBuiltInMic];
-            // Avoid re-triggering AVAudioSessionRouteChangeNotification when the built-in mic
-            // is already preferred and active (or on our own override notification).
-            if (already_preferred && (active_is_builtin || skip_if_preferred)) {
-                return;
-            }
-            NSError *err = nil;
-            if (![session setPreferredInput:port error:&err]) {
-                NSLog(@"Nightjar AVAudioSession setPreferredInput(built-in mic) failed: %@", err);
-            }
+        AVAudioSessionPort type = port.portType;
+        if ([type isEqualToString:AVAudioSessionPortHeadsetMic] ||
+            [type isEqualToString:AVAudioSessionPortUSBAudio]) {
+            // Preserve plugged-in wired headset and USB-C microphones by clearing any built-in
+            // override so iOS routes input to the external wired/USB microphone normally.
+            nj_ios_audio_clear_preferred_input(session);
             return;
         }
+        if (builtin_mic == nil && [type isEqualToString:AVAudioSessionPortBuiltInMic]) {
+            builtin_mic = port;
+        }
+    }
+    if (builtin_mic == nil) {
+        return;
+    }
+    bool already_preferred = [session.preferredInput.UID isEqualToString:builtin_mic.UID];
+    AVAudioSessionPortDescription *current_input = session.currentRoute.inputs.firstObject;
+    bool active_is_builtin =
+        [current_input.portType isEqualToString:AVAudioSessionPortBuiltInMic];
+    // Avoid re-triggering AVAudioSessionRouteChangeNotification when the built-in mic
+    // is already preferred and active (or on our own override notification).
+    if (already_preferred && (active_is_builtin || skip_if_preferred)) {
+        return;
+    }
+    NSError *err = nil;
+    if (![session setPreferredInput:builtin_mic error:&err]) {
+        NSLog(@"Nightjar AVAudioSession setPreferredInput(built-in mic) failed: %@", err);
     }
 }
 #endif

@@ -478,14 +478,15 @@ NickMagic25 adapted src/video/uikit/SDL_uikitview.m and src/events/SDL_touch.c i
 retain Back ownership in client/protocol/vendor/sdl3-src/patches/tvos-remote-keys.patch. The
 original notice remains in the source and in third-party/licenses/SDL-LICENSE.txt.
 
-SDL (iOS/tvOS CoreAudio session deactivation on close in Nightjar)
+SDL (iOS/tvOS CoreAudio session ownership and close in Nightjar)
 
 On 2026-12-28, RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight) adapted
 src/audio/coreaudio/SDL_coreaudio.m in SDL 3.4.20 (https://github.com/libsdl-org/SDL, zlib,
 Copyright (C) 1997-2026 Sam Lantinga) in
 client/protocol/vendor/sdl3-src/patches/ios-audio-session-close.patch so closing the last audio
-device excludes itself from the open-device count and deactivates AVAudioSession cleanly. The
-original notice remains in the source and in third-party/licenses/SDL-LICENSE.txt.
+device excludes itself from the open-device count and deactivates AVAudioSession cleanly, and so
+SDL_HINT_AUDIO_CATEGORY="external" leaves an app-managed AVAudioSession untouched. The original
+notice remains in the source and in third-party/licenses/SDL-LICENSE.txt.
 
 DS4Windows and Foundation Sunshine (DSU motion server)
 
