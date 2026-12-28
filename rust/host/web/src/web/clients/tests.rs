@@ -812,6 +812,13 @@ fn grip_chords_follow_saved_app_and_device_overrides_through_launch_and_reset() 
         )
     };
     let launch = || {
+        // A fresh profile forces both parsers to read the saved files, with no
+        // live app or pairing cache to hide a lost or stale override.
+        let directory = Fixture::profile();
+        for path in [&f.host.paired_path, &f.host.apps_path] {
+            std::fs::copy(path, directory.join(path.file_name().unwrap())).unwrap();
+        }
+        let f = Fixture::load(directory);
         let saved = f.host.paired.read().unwrap().clients[0].clone();
         let mut launch = f.launch(saved, Role::Stream);
         launch.app_id = f
@@ -835,6 +842,8 @@ fn grip_chords_follow_saved_app_and_device_overrides_through_launch_and_reset() 
     assert!(game(json!({"back_grip_l4":"a+none"})).is_err());
     assert_eq!(launch(), (0x2100, 12, 255));
     game(json!({})).unwrap();
+    assert_eq!(launch(), (0x1000, 255, 34));
+    assert!(device(json!({"back_grip_l4":"rt+unknown"})).is_err());
     assert_eq!(launch(), (0x1000, 255, 34));
     device(json!({})).unwrap();
     assert_eq!(launch(), (PADDLES[1], 12, 34));

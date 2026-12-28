@@ -282,7 +282,11 @@ fn first_baseline(
         None if virtual_target => {
             original_layout(original.unwrap_or_else(|| current.clone()), target)
         }
-        None => current.clone(),
+        None => {
+            let mut before = current.clone();
+            before.physical_lease_modes(false);
+            before
+        }
     }
 }
 fn connected() -> Result<Vec<String>> {
