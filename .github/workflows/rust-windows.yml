@@ -734,13 +734,7 @@ jobs:
         env:
           MSYS_ROOT: ${{ steps.msys.outputs.msys2-location }}
           NETWORK_CC: ucrt64\bin\gcc.exe
-        run: |
-          $bin = Join-Path $env:MSYS_ROOT $env:NETWORK_CC
-          if (!(Test-Path -LiteralPath $bin -PathType Leaf)) { throw "Missing cgo compiler: $bin" }
-          $cmake = Join-Path $env:ProgramFiles 'CMake\bin\cmake.exe'
-          if (!(Test-Path -LiteralPath $cmake -PathType Leaf)) { throw "Missing native CMake: $cmake" }
-          "NETWORK_CMAKE=$cmake" >> $env:GITHUB_ENV
-          "NETWORK_CC=$bin" >> $env:GITHUB_ENV
+        run: python client/scripts/windows_network_tools.py
       - name: Build and package Rust
         # Any build of main, by a push or by hand, can be signed and promoted by tag. Only disposable
         # packages can use parallel codegen. Set it after restoring main's dependency cache.

@@ -746,13 +746,7 @@ jobs:
         shell: pwsh
         env:
           NETWORK_CC: ${{ matrix.arch == 'arm64' && 'clangarm64\bin\clang.exe' || 'ucrt64\bin\gcc.exe' }}
-        run: |
-          $bin = Join-Path $env:MSYS_ROOT $env:NETWORK_CC
-          if (!(Test-Path -LiteralPath $bin -PathType Leaf)) { throw "Missing cgo compiler: $bin" }
-          $cmake = Join-Path $env:ProgramFiles 'CMake\bin\cmake.exe'
-          if (!(Test-Path -LiteralPath $cmake -PathType Leaf)) { throw "Missing native CMake: $cmake" }
-          "NETWORK_CMAKE=$cmake" >> $env:GITHUB_ENV
-          "NETWORK_CC=$bin" >> $env:GITHUB_ENV
+        run: python scripts/windows_network_tools.py
       - uses: ./.github/actions/windows-package
         with:
           arch: ${{ matrix.arch }}
