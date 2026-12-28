@@ -35,6 +35,37 @@ fn value(extras: &BTreeMap<String, String>, key: &str) -> Option<OsString> {
         .or_else(|| env::var_os(key))
 }
 
+/// The first Vulkan loader release that reads VK_ADD_IMPLICIT_LAYER_PATH.
+const LAYER_LOADER: u32 = (1 << 22) | (3 << 12) | 296;
+
+fn loader_warning(version: Option<u32>) -> Option<String> {
+    match version {
+        Some(version) if version >= LAYER_LOADER => None,
+        Some(version) => Some(format!(
+            "Vulkan loader {}.{}.{} is older than 1.3.296; the Rubylight Gamescope layer cannot provide HDR and frame pacing",
+            version >> 22,
+            (version >> 12) & 0x3ff,
+            version & 0xfff
+        )),
+        None => Some(
+            "Vulkan loader not found; the Rubylight Gamescope layer cannot provide HDR and frame pacing"
+                .into(),
+        ),
+    }
+}
+
+fn loader_version() -> Option<u32> {
+    // SAFETY: the loader's vkEnumerateInstanceVersion writes one u32 on success and
+    // needs no instance; the library stays loaded through the call.
+    unsafe {
+        let loader = libloading::Library::new("libvulkan.so.1").ok()?;
+        let enumerate: libloading::Symbol<unsafe extern "C" fn(*mut u32) -> i32> =
+            loader.get(b"vkEnumerateInstanceVersion\0").ok()?;
+        let mut version = 0;
+        (enumerate(&mut version) == 0).then_some(version)
+    }
+}
+
 /// Apply after the game's environment. Gamescope finds its reaper by name and
 /// its children need the matching implicit layer instead of the distro copy.
 pub(in crate::process::spawn) fn private_environment(
@@ -42,6 +73,9 @@ pub(in crate::process::spawn) fn private_environment(
     dir: &Path,
     extras: &BTreeMap<String, String>,
 ) -> Result<()> {
+    if let Some(warning) = loader_warning(loader_version()) {
+        tracing::warn!("{warning}");
+    }
     for key in ["PATH", "VK_ADD_IMPLICIT_LAYER_PATH"] {
         let current = value(extras, key);
         let paths =
@@ -244,6 +278,18 @@ fn gamescope_requires_the_matching_helper_and_layer() {
     )
     .unwrap();
     assert_eq!(package(binary.clone()), Some(binary));
+}
+
+#[test]
+fn old_vulkan_loaders_warn_that_the_layer_cannot_be_used() {
+    let version = |major: u32, minor: u32, patch: u32| (major << 22) | (minor << 12) | patch;
+    assert!(
+        loader_warning(Some(version(1, 3, 275)))
+            .unwrap()
+            .contains("1.3.275")
+    );
+    assert!(loader_warning(Some(version(1, 3, 296))).is_none());
+    assert!(loader_warning(None).is_some());
 }
 
 #[test]

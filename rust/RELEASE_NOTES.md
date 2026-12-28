@@ -31,7 +31,7 @@ Thanks to [@himynameismate](https://github.com/RamazanKara/Rubylight/issues/332)
 - **Shorter game lists.** Under **Settings → Games → Game list limits**, set a limit for each source and a total for Nightjar Home and Moonlight. You can override the total for a paired device. Manual entries and the running game don’t count. Your library and permissions stay the same.
 - **Automatic settings.** Adjust individual choices in each group and see which ones you’ve overridden. Reset error correction or the display restore delay to let Rubylight adapt again.
 - **Larger menus in older games.** On a virtual display, choose a lower resolution in games that support fullscreen mode switching while your desktop stays at native resolution. Rubylight offers 75% and 50% sizes where they fit, including 1512×945 on 3024×1964 displays.
-- **Private games on Linux.** The optional [Rubylight Gamescope package](../docs/linux.md#gamescope) is a separate download on the release page and adds HDR and fractional refresh rates. In our measurements, a game using V-Sync at 120 fps reached the stream in 2.8 ms instead of 23.4 ms.
+- **Private games on Linux.** The optional [Rubylight Gamescope package](../docs/linux.md#gamescope) is a separate download on the release page and adds HDR and fractional refresh rates. HDR and frame pacing need Vulkan loader 1.3.296 or newer, which Ubuntu 24.04 does not include. In our measurements, a game using V-Sync at 120 fps reached the stream in 2.8 ms instead of 23.4 ms.
 
 #### Picture and sound
 

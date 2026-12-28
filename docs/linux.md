@@ -58,10 +58,12 @@ If the game is silent, desktop audio should stay out of the stream.
 The optional Rubylight Gamescope package is attached to each
 [release](https://github.com/RamazanKara/Rubylight/releases/latest) for Ubuntu,
 Debian, Fedora, openSUSE Tumbleweed and Arch; `SHA256SUMS-linux` lists the five
-files. It can follow the game's frame timing and keep fractional rates such as
-59.94 Hz. [Build and package details](../packaging/gamescope/README.md).
-Rubylight uses it automatically when installed. Keep system Gamescope installed
-for fallback where available.
+files. HDR and frame pacing need Vulkan loader 1.3.296 or newer; Ubuntu 24.04's
+1.3.275 loader is older, so Vulkan games there get neither. It can follow the
+game's frame timing and keep fractional rates such as 59.94 Hz. [Build and
+package details](../packaging/gamescope/README.md). Rubylight uses it
+automatically when installed. Keep system Gamescope installed for fallback
+where available.
 If the package is incomplete or does not get as far as opening its display
 within 6 seconds, Rubylight logs the reason and tries system Gamescope once if
 installed. To use
