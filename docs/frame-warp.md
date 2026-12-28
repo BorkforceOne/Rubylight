@@ -69,7 +69,8 @@ Windows only) they run on a normal-priority queue beside it instead:
   no thumbnail, and the next measured move spans both. A stream offers each captured picture once.
 - When that queue cannot be made, fails or does not finish within 500 ms, the stream shows a warning
   and the passes return to the shared queue until it ends. Work still running keeps its capture until
-  the card has finished with it.
+  the card has finished with it. Nothing waits for it on the CPU, no second queue is made meanwhile,
+  and it does not keep a new conversion queue from starting.
 
 The HUD found so far ([the HUD mask](#the-hud-mask)) is left out of the profiles, since a wide
 static bar would pull every vertical shift toward zero, and a picture whose textured cells are

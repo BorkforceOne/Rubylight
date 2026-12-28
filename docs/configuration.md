@@ -69,7 +69,7 @@ These keys are read from the configuration file (`sunshine.conf` in the profile 
 | `wgc_helper_zero_copy` | `true` | The conversion reads the capture helper's shared texture in place on AMD with compute copies, instead of copying it first. |
 | `wgc_user_helper` | `false` | Runs the capture helper in the signed-in user's session even when the host runs as the system service. Leave it off unless the service's helper cannot start. |
 | `idd_push_zero_copy` | `true` | On a Rubylight virtual display, the compute conversion reads the display driver's shared textures in place instead of copying each frame (see [Capture and video](#capture-and-video)). |
-| `frame_warp_separate_analysis` | `false` | Windows. While a device uses Frame Warp, the graphics card looks at each picture for it apart from colour conversion instead of in line with it. If that fails, the stream shows a warning and goes on as with `false`. Takes effect when the next stream starts. |
+| `frame_warp_separate_analysis` | `false` | Windows. While a device uses Frame Warp, the graphics card looks at each picture for it apart from colour conversion instead of in line with it. If that fails, the stream shows a warning and goes on as with `false`. Takes effect the next time a stream starts to use Frame Warp or reopens its capture. |
 | `frame_pacing_predictive` | `true` | Predictive frame pacing for variable-refresh streams. Leave it on. |
 | `video_send_thread` | `true` | Send video from its own thread when pacing needs it. `false` sends on the stream thread. |
 | `packetsize` | — | Ignored when set: video packets always use the size the device asks for, and a saved value is reported at stream start. Remove it from the file. |
