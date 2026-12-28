@@ -103,6 +103,28 @@ class TestPaths(unittest.TestCase):
         self.assertFalse((self.target / dev.STAMP).exists())
         self.assertFalse(slot.path.with_suffix('.owner').exists())
 
+    def assert_cleanup_rejects_link(self, folder, marker):
+        link = self.target / folder
+        (link / marker).mkdir(parents=True)
+        outside = self.link_directory(link)
+        with mock.patch.object(dev, 'sys', platform='win32'), mock.patch.object(dev.shutil, 'rmtree') as remove, \
+                mock.patch.object(dev.os, 'scandir', wraps=dev.os.scandir) as scan:
+            with self.assertRaisesRegex(OSError, 'Linked path'):
+                dev.invalidate(self.target, {'nightjar-core'})
+            remove.assert_not_called()
+            self.assertFalse(any(pathlib.Path(call.args[0]).is_relative_to(link) for call in scan.call_args_list))
+        self.assertTrue((outside / marker).is_dir())
+
+    def test_cleanup_rejects_a_linked_release_profile(self):
+        self.assert_cleanup_rejects_link('release', '.fingerprint/nightjar-core-0123456789abcdef')
+
+    def test_cleanup_rejects_a_linked_cargo_build_package(self):
+        self.assert_cleanup_rejects_link('debug/build/nightjar-core', '0123456789abcdef/fingerprint')
+
+    def test_cleanup_rejects_a_linked_build_unit_under_a_nested_triple(self):
+        self.assert_cleanup_rejects_link('nested/x86_64-pc-windows-msvc/release/build/nightjar-core/0123456789abcdef',
+                                         'fingerprint')
+
     def execute_local(self, fast=False):
         with mock.patch.object(dev, 'sys', platform='win32'), mock.patch.object(dev, 'client_env', return_value={}), \
                 mock.patch.object(dev.shutil, 'which', return_value='cargo'), mock.patch.object(dev.build_lock, 'cargo_jobs', return_value=1):

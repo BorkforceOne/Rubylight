@@ -861,6 +861,14 @@ def local_packages(root=ROOT):
     return names
 
 
+def checked_build_dir(path):
+    """Validate each Windows build directory before scanning it or removing a unit."""
+    if sys.platform == 'win32':
+        import windows_test_paths
+        windows_test_paths.check_path(path)
+    return path
+
+
 def fingerprint_dirs(target):
     """Where Cargo keeps its build records in a target dir, two layouts: the .fingerprint
     folders (<profile>, <triple>/<profile>, and the same below a nested target such as the
@@ -869,9 +877,20 @@ def fingerprint_dirs(target):
     and outputs inside (the 2026-11-20 CI failure: no .fingerprint exists there)."""
     target = pathlib.Path(target)
     found = []
-    for pattern in ('*/.fingerprint', '*/*/.fingerprint', '*/*/*/.fingerprint',
-                    '*/build', '*/*/build', '*/*/*/build'):
-        found += [p for p in target.glob(pattern) if p.is_dir()]
+
+    def visit(parent, depth):
+        # A multi-level glob can follow a linked profile before we see the result.
+        with os.scandir(checked_build_dir(parent)) as entries:
+            for entry in entries:
+                if not entry.is_dir():
+                    continue
+                if depth and entry.name in ('.fingerprint', 'build'):
+                    found.append(checked_build_dir(pathlib.Path(entry.path)))
+                elif depth < 3:
+                    visit(pathlib.Path(entry.path), depth + 1)
+
+    if target.is_dir():
+        visit(target, 0)
     return found
 
 
@@ -882,8 +901,8 @@ def stale_entries(directory, names):
         return [e for e in directory.iterdir() if e.is_dir() and pattern.match(e.name)]
     # build/<name>/<16 hex>; the older layout's build/<name>-<16 hex> script folders match
     # neither part and stay (Cargo reruns them by their own fingerprints).
-    return [unit for package in directory.iterdir() if package.is_dir() and package.name in names
-            for unit in package.iterdir() if unit.is_dir() and re.fullmatch('[0-9a-f]{16}', unit.name)]
+    return [unit for package in directory.iterdir() if package.name in names and package.is_dir()
+            for unit in checked_build_dir(package).iterdir() if unit.is_dir() and re.fullmatch('[0-9a-f]{16}', unit.name)]
 
 
 def invalidate(target, names):
@@ -895,7 +914,7 @@ def invalidate(target, names):
     removed, left = 0, []
     for directory in fingerprint_dirs(target):
         for entry in stale_entries(directory, names):
-            shutil.rmtree(entry, ignore_errors=True)
+            shutil.rmtree(checked_build_dir(entry), ignore_errors=True)
             if entry.exists():
                 left.append(str(entry))
             else:
