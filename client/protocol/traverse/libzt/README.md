@@ -29,7 +29,12 @@ Install the library and its adjacent notices file beside the executable.
 For macOS application bundles, use `Contents/Frameworks` for the library.
 The build emits `libzt.so`, `libzt-shared.dll` or `libzt.dylib`. For macOS
 set `GOARCH=amd64` or `GOARCH=arm64` to select an architecture. On Windows,
-`GOARCH=arm64` selects the Visual Studio ARM64 target. The build pins the SDK
+`GOARCH=arm64` selects the Visual Studio ARM64 target. Both Windows targets
+use C++17 to convert UTF-8 state paths for the wide Windows APIs. The MSVC
+DLL returns signed 32-bit socket results to all Windows clients. The package
+check verifies both socket errors before the service starts.
+
+The build pins the SDK
 and its Git submodules, adapts the toolchain flags and adds a locked query
 for service shutdown. A stock binary lacks this query. The process keeps the
 library loaded because libzt's TCP/IP thread survives a service restart.

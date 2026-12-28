@@ -133,6 +133,10 @@ pub fn check_libraries() -> Result<(), &'static str> {
         if !installed(provider, &path) || !usable(provider, &path) {
             return Err(provider);
         }
+        #[cfg(target_os = "windows")]
+        if provider == "zerotier" {
+            zerotier::check_socket_abi(&path).map_err(|_| provider)?;
+        }
     }
     Ok(())
 }
