@@ -2,20 +2,35 @@
 
 use super::*;
 
-pub(super) fn lease(root: &Path, id: &str) -> Result<fs::File, String> {
+pub(super) fn lock_file(root: &Path, id: &str) -> Result<fs::File, &'static str> {
     // Keep the lock outside the directory being deleted. Never unlink the lock
     // while a second instance might already have opened the same file.
-    let file = fs::File::options()
+    fs::File::options()
         .create(true)
         .read(true) // Windows cannot lock an append-only handle.
         .append(true)
         .open(root.join(format!("{id}.lock")))
-        .map_err(|_| messages::LOCK)?;
+        .map_err(|_| messages::LOCK)
+}
+
+pub(super) fn lease(root: &Path, id: &str) -> Result<fs::File, &'static str> {
+    let file = lock_file(root, id)?;
     file.try_lock().map_err(|_| messages::IN_USE)?;
     Ok(file)
 }
 
 impl Profile {
+    // A profile restored without its lease only reports why it is unavailable.
+    pub(super) fn check_lease(&self) -> Result<(), &'static str> {
+        if self._lease.is_some() {
+            return Ok(());
+        }
+        Err(match *self.status.lock().unwrap() {
+            Status::Error(reason) => reason,
+            _ => messages::IN_USE,
+        })
+    }
+
     pub(super) fn display_status(&self) -> Status {
         if self.config.stop.load(Ordering::Acquire) {
             return Status::Error(messages::STOPPING);
@@ -27,6 +42,10 @@ impl Profile {
 impl Registry {
     pub(super) fn set_enabled(&'static self, enabled: bool) {
         let _edit = self.edits.lock().unwrap();
+        #[cfg(not(target_os = "tvos"))]
+        if enabled {
+            let _ = self.refresh();
+        }
         if self.enabled.swap(enabled, Ordering::AcqRel) == enabled {
             return;
         }
@@ -34,7 +53,7 @@ impl Registry {
         for p in list {
             if enabled {
                 self.resume(&p);
-            } else {
+            } else if p.check_lease().is_ok() {
                 self.stop(&p);
             }
         }
@@ -43,15 +62,36 @@ impl Registry {
     // All transitions are serialized by edits. A retiring worker owns the
     // profile until its final callback, even across a quick off/on toggle.
     pub(super) fn resume(&self, p: &Arc<Profile>) {
-        if p.config.stop.load(Ordering::Acquire) || p.removing.load(Ordering::Acquire) {
+        if p.check_lease().is_err()
+            || p.config.stop.load(Ordering::Acquire)
+            || p.removing.load(Ordering::Acquire)
+        {
             return;
         }
         if !self.enabled.load(Ordering::Acquire) {
             *p.status.lock().unwrap() = Status::Error(messages::OFF);
             return;
         }
+        // An older build could save competing networks. Never choose an
+        // identity based on directory iteration order.
+        if p.provider == "zerotier"
+            && self
+                .profiles
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|other| other.provider == "zerotier" && other.id != p.id)
+        {
+            *p.status.lock().unwrap() = Status::Error(messages::ZEROTIER_LIMIT);
+            return;
+        }
         if !installed(&p.provider, &p.config.library) {
             *p.status.lock().unwrap() = Status::Error(messages::COMPONENT);
+            return;
+        }
+        #[cfg(test)]
+        if FAKE_PROVIDERS.get().is_some() {
+            *p.status.lock().unwrap() = Status::ApprovalPending;
             return;
         }
         let worker = p.clone();
@@ -124,25 +164,38 @@ impl Registry {
     pub(super) fn finish(&self, p: &Arc<Profile>) {
         p.config.stop.store(false, Ordering::Release);
         if p.removing.load(Ordering::Acquire) {
-            // Keep the marker until the identity is gone. An open Windows file
-            // can prevent deletion, and must not interrupt unrelated restores.
-            let state = fs::remove_dir_all(&p.config.state);
-            if (state.is_ok() || state.is_err_and(|e| e.kind() == io::ErrorKind::NotFound))
-                && match fs::remove_dir_all(self.root.join(&p.id)) {
-                    Ok(()) => true,
-                    // The Keychain removal is durable even if tvOS purged the cache.
-                    Err(e) => cfg!(target_os = "tvos") && e.kind() == io::ErrorKind::NotFound,
-                }
-            {
+            #[cfg(not(target_os = "tvos"))]
+            let Ok(_inventory) = self.lock_inventory() else {
+                *p.status.lock().unwrap() = Status::Error(messages::LOCK);
+                return;
+            };
+            if self.erase_identity(p) {
                 self.profiles
                     .lock()
                     .unwrap()
                     .retain(|other| !Arc::ptr_eq(other, p));
-            } else {
-                *p.status.lock().unwrap() = Status::Error(messages::FORGET);
             }
         } else {
             self.resume(p);
+        }
+    }
+
+    pub(super) fn erase_identity(&self, p: &Profile) -> bool {
+        debug_assert!(p.check_lease().is_ok() && p.removing.load(Ordering::Acquire));
+        // Keep the marker until the identity is gone. An open Windows file
+        // can prevent deletion, and must not interrupt unrelated restores.
+        let state = fs::remove_dir_all(&p.config.state);
+        if (state.is_ok() || state.is_err_and(|e| e.kind() == io::ErrorKind::NotFound))
+            && match fs::remove_dir_all(self.root.join(&p.id)) {
+                Ok(()) => true,
+                // The Keychain removal is durable even if tvOS purged the cache.
+                Err(e) => cfg!(target_os = "tvos") && e.kind() == io::ErrorKind::NotFound,
+            }
+        {
+            true
+        } else {
+            *p.status.lock().unwrap() = Status::Error(messages::FORGET);
+            false
         }
     }
 
@@ -157,11 +210,13 @@ impl Registry {
                 .find(|p| p.id == id)
                 .cloned()
                 .ok_or(messages::UNKNOWN)?;
+            p.check_lease()?;
             if !p.removing.load(Ordering::Acquire) {
                 #[cfg(target_os = "tvos")]
                 keychain::get()?.erase(id)?;
                 #[cfg(not(target_os = "tvos"))]
                 {
+                    let _inventory = self.lock_inventory()?;
                     let dir = self.root.join(id);
                     fs::rename(dir.join("profile.json"), dir.join("removing.json"))
                         .map_err(|_| messages::REMOVE)?;

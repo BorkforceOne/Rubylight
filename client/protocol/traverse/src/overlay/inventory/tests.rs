@@ -1,0 +1,290 @@
+//! Exercise two independent registries with fake providers. Pipes synchronize
+//! startup, concurrent writes and exit without sleeps or network traffic.
+
+use super::*;
+use std::{
+    env,
+    io::{BufRead, BufReader, Write},
+    process::{Child, Command, Stdio},
+};
+
+const X: &str = "1122334455667788";
+const Y: &str = "2233445566778899";
+const ROOT: &str = "RUBYLIGHT_TEST_MEMBERSHIPS";
+const PEER: &str = "RUBYLIGHT_TEST_MEMBERSHIP_PEER";
+
+fn directory(root: &Path, network: &str) -> PathBuf {
+    root.join("networks").join(selector("zerotier", network))
+}
+
+fn process(root: &Path) -> Command {
+    let mut command = Command::new(env::current_exe().unwrap());
+    command
+        .args(["--exact", thread::current().name().unwrap(), "--nocapture"])
+        .env(ROOT, root);
+    command
+}
+
+fn isolated(check: impl FnOnce(&Path)) {
+    if let Some(root) = env::var_os(ROOT) {
+        let root = Path::new(&root);
+        FAKE_PROVIDERS.set(()).unwrap();
+        if let Ok(role) = env::var(PEER) {
+            init(root).unwrap();
+            set_enabled(true);
+            if role == "hold" {
+                configure("zerotier", X, true).unwrap();
+                fs::write(directory(root, X).join("node/identity"), "original").unwrap();
+                set_enabled(false);
+                assert_eq!(rows()[0]["detail"], messages::OFF);
+            }
+            println!("peer ready");
+            let mut action = String::new();
+            io::stdin().read_line(&mut action).unwrap();
+            match action.trim() {
+                "remove" => remove(&selector("zerotier", X)).unwrap(),
+                "add" => {
+                    if let Err(error) = configure("zerotier", X, false) {
+                        assert_eq!(error, messages::ZEROTIER_LIMIT);
+                    }
+                }
+                "" => (),
+                _ => panic!("unexpected action"),
+            }
+        } else {
+            check(root);
+        }
+        return;
+    }
+
+    let root = env::temp_dir().join(format!(
+        "memberships-{:x}",
+        u64::from_ne_bytes(crypto::random())
+    ));
+    fs::create_dir(&root).unwrap();
+    let root = root.canonicalize().unwrap();
+    let result = process(&root).output().unwrap();
+    let ran = root.join("networks").is_dir();
+    fs::remove_dir_all(root).unwrap();
+    assert!(
+        result.status.success() && ran,
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+struct Peer(Child);
+
+impl Drop for Peer {
+    fn drop(&mut self) {
+        // wait() closes stdin before joining, even when the other role panics.
+        assert!(self.0.wait().unwrap().success());
+    }
+}
+
+fn peer(root: &Path, role: &str) -> Peer {
+    let mut child = process(root)
+        .env(PEER, role)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let stdout = BufReader::new(child.stdout.as_mut().unwrap());
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.unwrap().ends_with("peer ready"))
+    );
+    Peer(child)
+}
+
+fn rows() -> Vec<Value> {
+    serde_json::from_str(&status()).unwrap()
+}
+
+fn assert_y_rejected(root: &Path) {
+    assert_eq!(
+        configure("zerotier", Y, false).unwrap_err(),
+        messages::ZEROTIER_LIMIT
+    );
+    assert!(!directory(root, Y).exists());
+}
+
+fn assert_recovered(root: &Path) {
+    assert_eq!(
+        rows(),
+        [json!({
+            "id": selector("zerotier", X), "provider":"zerotier", "network":X,
+            "acceptRoutes":true, "state":"approve", "detail":""
+        })]
+    );
+    assert_eq!(
+        fs::read(directory(root, X).join("node/identity")).unwrap(),
+        b"original"
+    );
+    assert!(lifecycle::lease(&root.join("networks"), &selector("zerotier", X)).is_err());
+}
+
+#[test]
+fn busy_membership_is_visible_and_refresh_can_take_ownership() {
+    isolated(|root| {
+        let owner = peer(root, "hold");
+        init(root).unwrap();
+        let busy = rows();
+        assert_eq!(busy.len(), 1);
+        assert_eq!(busy[0]["network"], X);
+        assert_eq!(busy[0]["detail"], messages::IN_USE);
+        set_enabled(true);
+        assert_eq!(rows(), busy);
+        assert_eq!(
+            remove(&selector("zerotier", X)).unwrap_err(),
+            messages::IN_USE
+        );
+        assert_eq!(destinations(), json!([]));
+        drop(owner);
+        assert_recovered(root);
+    });
+}
+
+#[test]
+fn busy_zerotier_blocks_another_network_and_reenable_recovers_without_refresh() {
+    isolated(|root| {
+        let owner = peer(root, "hold");
+        init(root).unwrap();
+        set_enabled(true);
+        assert_y_rejected(root);
+        set_enabled(false);
+        drop(owner);
+        set_enabled(true);
+        assert!(lifecycle::lease(&root.join("networks"), &selector("zerotier", X)).is_err());
+        assert_recovered(root);
+    });
+}
+
+#[test]
+fn an_already_open_profile_checks_later_saves_before_adding() {
+    isolated(|root| {
+        init(root).unwrap();
+        set_enabled(true);
+        // The holder picks up a legacy default selector after we opened the store.
+        let legacy = saved(root, "tailscale", DEFAULT_CONTROL);
+        fs::create_dir(&legacy).unwrap();
+        fs::write(legacy.join("identity"), "legacy").unwrap();
+        let owner = peer(root, "hold");
+        assert_y_rejected(root);
+        assert_eq!(
+            configure("tailscale", "", false).unwrap_err(),
+            messages::DUPLICATE
+        );
+        for i in 2..LIMIT {
+            configure("tailscale", &format!("https://{i}.invalid"), true).unwrap();
+        }
+        assert_eq!(
+            configure("tailscale", "https://extra.invalid", false).unwrap_err(),
+            messages::LIMIT
+        );
+        assert_eq!(rows().len(), LIMIT);
+        drop(owner);
+        assert_eq!(
+            rows().iter().filter(|v| v["state"] == "approve").count(),
+            LIMIT
+        );
+        assert_eq!(fs::read(legacy.join("identity")).unwrap(), b"legacy");
+    });
+}
+
+#[test]
+fn competing_adds_to_an_empty_inventory_save_exactly_one_network() {
+    isolated(|root| {
+        init(root).unwrap();
+        set_enabled(true);
+        let mut writer = peer(root, "wait");
+        writeln!(writer.0.stdin.as_mut().unwrap(), "add").unwrap();
+        let result = configure("zerotier", Y, false);
+        drop(writer);
+        assert_ne!(directory(root, X).exists(), directory(root, Y).exists());
+        assert_eq!(rows().len(), 1);
+        if directory(root, X).exists() {
+            assert_eq!(result.unwrap_err(), messages::ZEROTIER_LIMIT);
+        } else {
+            result.unwrap();
+        }
+    });
+}
+
+#[test]
+fn owner_removal_does_not_resurrect_a_stale_busy_record() {
+    isolated(|root| {
+        let mut owner = peer(root, "hold");
+        init(root).unwrap();
+        set_enabled(true);
+        assert_eq!(rows()[0]["detail"], messages::IN_USE);
+        writeln!(owner.0.stdin.as_mut().unwrap(), "remove").unwrap();
+        drop(owner);
+        configure("zerotier", Y, false).unwrap();
+        assert_eq!(rows().len(), 1);
+        assert_eq!(rows()[0]["network"], Y);
+        assert!(!directory(root, X).exists());
+    });
+}
+
+fn saved(root: &Path, provider: &str, network: &str) -> PathBuf {
+    let dir = root.join("networks").join(selector(provider, network));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("profile.json"),
+        json!({"provider":provider, "network":network}).to_string(),
+    )
+    .unwrap();
+    dir.join("node")
+}
+
+#[test]
+fn conflicting_old_memberships_require_an_explicit_choice() {
+    isolated(|root| {
+        drop(peer(root, "hold"));
+        let node = saved(root, "zerotier", Y);
+        fs::create_dir(&node).unwrap();
+        fs::write(node.join("identity"), "other").unwrap();
+        init(root).unwrap();
+        set_enabled(true);
+        let conflicts = rows();
+        assert_eq!(conflicts.len(), 2);
+        assert!(
+            conflicts
+                .iter()
+                .all(|v| v["detail"] == messages::ZEROTIER_LIMIT)
+        );
+        assert_eq!(fs::read(node.join("identity")).unwrap(), b"other");
+        remove(&selector("zerotier", Y)).unwrap();
+        assert_recovered(root);
+    });
+}
+
+#[test]
+fn failure_to_open_the_saved_node_cannot_bypass_the_limit() {
+    isolated(|root| {
+        let node = saved(root, "zerotier", X);
+        fs::write(&node, "occupied").unwrap();
+        init(root).unwrap();
+        set_enabled(true);
+        assert_y_rejected(root);
+        assert_eq!(rows()[0]["detail"], messages::DIRECTORY);
+        assert_eq!(fs::read(node).unwrap(), b"occupied");
+    });
+}
+
+#[test]
+fn malformed_metadata_is_not_replaced_by_another_save() {
+    isolated(|root| {
+        let dir = directory(root, X);
+        fs::create_dir_all(dir.join("node")).unwrap();
+        fs::write(dir.join("profile.json"), "unreadable").unwrap();
+        fs::write(dir.join("node/identity"), "original").unwrap();
+        init(root).unwrap();
+        set_enabled(true);
+        assert!(configure("zerotier", X, false).is_err());
+        assert_eq!(fs::read(dir.join("profile.json")).unwrap(), b"unreadable");
+        assert_eq!(fs::read(dir.join("node/identity")).unwrap(), b"original");
+    });
+}

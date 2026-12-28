@@ -15,6 +15,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(not(target_os = "tvos"))]
+mod inventory;
 #[cfg(any(target_os = "tvos", test))]
 mod keychain;
 mod lifecycle;
@@ -30,6 +32,8 @@ pub(crate) use routing::{LOST, Probes, RETRY, Receiver, answer, listen, send, wa
 const PORT: u16 = 47998;
 const LIMIT: usize = 8;
 static REGISTRY: OnceLock<Registry> = OnceLock::new();
+#[cfg(test)]
+static FAKE_PROVIDERS: OnceLock<()> = OnceLock::new();
 
 pub struct Config {
     pub library: PathBuf,
@@ -79,6 +83,7 @@ struct Profile {
     socket: RwLock<Option<Arc<dyn PacketSocket>>>,
     routes: routing::Routes,
     removing: AtomicBool,
+    // Only the process with a lease may run, prepare or remove this identity.
     _lease: Option<fs::File>,
     worker: Mutex<Option<thread::JoinHandle<()>>>,
 }
@@ -128,6 +133,10 @@ pub fn available(provider: &str) -> bool {
 }
 
 fn installed(provider: &str, path: &Path) -> bool {
+    #[cfg(test)]
+    if FAKE_PROVIDERS.get().is_some() {
+        return true;
+    }
     // Cargo tracks option_env!, including across incremental builds. Leftover
     // libraries and profiles must never opt a new executable into either SDK.
     option_env!("RUBYLIGHT_NETWORK_SDKS") == Some("1")
@@ -277,48 +286,9 @@ fn initialize(root: &Path, host: bool) -> Result<(), String> {
         add(&reg, &provider, &network, routes, false)?;
     }
     #[cfg(not(target_os = "tvos"))]
-    restore(&reg)?;
+    reg.refresh()?;
     if REGISTRY.set(reg).is_err() {
         return initialize(root.parent().unwrap(), host);
-    }
-    Ok(())
-}
-
-#[cfg(not(target_os = "tvos"))]
-fn restore(reg: &Registry) -> Result<(), String> {
-    let root = &reg.root;
-    if !root.exists() {
-        return Ok(());
-    }
-    private_dir(root).map_err(|_| "Cannot read network directory")?;
-    for entry in fs::read_dir(root)
-        .map_err(|_| "Cannot read networks")?
-        .flatten()
-    {
-        if !entry.file_type().is_ok_and(|t| t.is_dir()) {
-            continue;
-        }
-        let dir = entry.path();
-        // A previous process may have exited during shutdown. Recover the
-        // removal under the same exclusive lease as an ordinary profile.
-        let record = if dir.join("removing.json").is_file() {
-            "removing.json"
-        } else {
-            "profile.json"
-        };
-        let Ok(bytes) = fs::read(dir.join(record)) else {
-            continue;
-        };
-        let Ok(data) = serde_json::from_slice::<Value>(&bytes) else {
-            continue;
-        };
-        let (Some(provider), Some(network)) = (data["provider"].as_str(), data["network"].as_str())
-        else {
-            continue;
-        };
-        if entry.file_name().to_str() == Some(&selector(provider, network)) {
-            let _ = add(reg, provider, network, data["acceptRoutes"] == true, false);
-        }
     }
     Ok(())
 }
@@ -332,26 +302,37 @@ pub fn set_enabled(enabled: bool) {
 
 pub fn configure(provider: &str, network: &str, accept_routes: bool) -> Result<(), String> {
     let reg = REGISTRY.get().ok_or(messages::UNAVAILABLE)?;
+    let _edit = reg.edits.lock().unwrap();
+    if !reg.enabled.load(Ordering::Acquire) {
+        return Err(messages::ENABLE.into());
+    }
+    #[cfg(not(target_os = "tvos"))]
+    let _inventory = reg.lock_inventory()?;
+    #[cfg(not(target_os = "tvos"))]
+    reg.restore()?;
     add(reg, provider, network.trim(), accept_routes, true)
 }
 
 #[cfg(not(target_os = "tvos"))]
-fn prepare(dir: &Path, new: Option<Value>) -> Result<bool, String> {
+fn prepare(dir: &Path, new: Option<Value>) -> Result<bool, &'static str> {
     let removing = dir.join("removing.json").is_file();
     if removing && (new.is_some() || dir.join("profile.json").exists()) {
-        return Err(messages::REMOVING.into());
+        return Err(messages::REMOVING);
     }
     if !removing {
         if new.is_none() && !dir.join("profile.json").is_file() {
-            return Err(messages::REMOVED.into());
+            return Err(messages::REMOVED);
         }
         for d in [dir, &dir.join("node")] {
             private_dir(d).map_err(|_| messages::DIRECTORY)?;
         }
     }
     if let Some(data) = new {
-        let file = dir.join("profile.json");
-        fs::write(&file, data.to_string()).map_err(|_| messages::SAVE)?;
+        use io::Write as _;
+        // Even a record we could not parse must never be overwritten.
+        fs::File::create_new(dir.join("profile.json"))
+            .and_then(|mut file| file.write_all(data.to_string().as_bytes()))
+            .map_err(|_| messages::SAVE)?;
     }
     Ok(removing)
 }
@@ -363,6 +344,19 @@ fn add(
     accept_routes: bool,
     save: bool,
 ) -> Result<(), String> {
+    let p = open_profile(reg, provider, network, accept_routes, save)?;
+    reg.profiles.lock().unwrap().push(p.clone());
+    reg.resume(&p);
+    Ok(())
+}
+
+fn open_profile(
+    reg: &Registry,
+    provider: &str,
+    network: &str,
+    accept_routes: bool,
+    save: bool,
+) -> Result<Arc<Profile>, String> {
     let original = network;
     let network = validate(provider, network)?;
     // Reopen the original identity in place, including the old explicit default.
@@ -371,11 +365,7 @@ fn add(
     if save && !installed(provider, &library) {
         return Err(messages::MISSING.into());
     }
-    let _edit = reg.edits.lock().unwrap();
-    if save && !reg.enabled.load(Ordering::Acquire) {
-        return Err(messages::ENABLE.into());
-    }
-    {
+    if save || cfg!(target_os = "tvos") {
         let list = reg.profiles.lock().unwrap();
         if list.len() >= LIMIT {
             return Err(messages::LIMIT.into());
@@ -394,16 +384,22 @@ fn add(
     let dir = reg.root.join(&id);
     let state = dir.join("node");
     private_dir(&reg.root).map_err(|_| messages::DIRECTORY)?;
-    let lease = lifecycle::lease(&reg.root, &id)?;
     let new =
         save.then(|| json!({"provider":provider,"network":network,"acceptRoutes":accept_routes}));
+    let lease = lifecycle::lease(&reg.root, &id);
     #[cfg(target_os = "tvos")]
-    let removing = {
+    let (lease, removing, status) = {
+        let file = lease?;
         keychain::get()?.prepare(&dir, &id, new)?;
-        false
+        (Some(file), false, Status::Connecting)
     };
     #[cfg(not(target_os = "tvos"))]
-    let removing = prepare(&dir, new)?;
+    let (lease, removing, status) = match lease.and_then(|file| Ok((file, prepare(&dir, new)?))) {
+        Ok((file, removing)) => (Some(file), removing, Status::Connecting),
+        Err(error) if save => return Err(error.into()),
+        // A saved record counts even when we cannot open its identity.
+        Err(error) => (None, false, Status::Error(error)),
+    };
     let planet = dir.join("planet");
     let planet = (provider == "zerotier" && planet.is_file()).then_some(planet);
     let config = Config {
@@ -415,24 +411,17 @@ fn add(
         accept_routes,
         stop: Arc::new(AtomicBool::new(false)),
     };
-    let profile = Arc::new(Profile {
+    Ok(Arc::new(Profile {
         id,
         provider: provider.into(),
         config,
-        status: Mutex::new(Status::Connecting),
+        status: Mutex::new(status),
         socket: RwLock::new(None),
         routes: routing::Routes::new(),
         removing: AtomicBool::new(removing),
-        _lease: Some(lease),
+        _lease: lease,
         worker: Mutex::new(None),
-    });
-    reg.profiles.lock().unwrap().push(profile.clone());
-    if removing {
-        reg.finish(&profile);
-    } else {
-        reg.resume(&profile);
-    }
-    Ok(())
+    }))
 }
 
 impl Profile {
@@ -582,6 +571,10 @@ pub fn awaiting_login() -> bool {
 
 /// Only show these fields to the local user. A pending sign-in link may authorize this device.
 pub fn status() -> String {
+    #[cfg(not(target_os = "tvos"))]
+    if let Some(reg) = REGISTRY.get() {
+        reg.refresh_if_idle();
+    }
     let list = profiles()
         .iter()
         .map(|p| {
