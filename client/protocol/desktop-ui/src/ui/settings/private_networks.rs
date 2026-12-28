@@ -154,6 +154,7 @@ fn panel(ui: &mut Ui, hooks: &PrivateNetworks, form: &mut Form, tv: bool) {
             let result = result.clone();
             let ctx = ui.ctx().clone();
             form.sign_in = None;
+            form.refresh_at = 0.0;
             match result {
                 Ok(url) if tv => {
                     form.code = LoginCode::new(&ctx, &profile, &url);
@@ -481,6 +482,78 @@ mod tests {
         assert!(LoginCode::new(&ctx, "a", "http://example.invalid").is_none());
         let long = format!("https://example.invalid/{}", "a".repeat(8192));
         assert!(LoginCode::new(&ctx, "a", &long).is_none());
+    }
+
+    #[test]
+    fn a_tv_keeps_the_fresh_code_when_login_again_replaces_an_expired_link() {
+        static DETAIL: std::sync::Mutex<&'static str> = std::sync::Mutex::new("");
+        *DETAIL.lock().unwrap() = "";
+        let hooks = PrivateNetworks {
+            tailscale: false,
+            zerotier: false,
+            status: || {
+                let detail = *DETAIL.lock().unwrap();
+                format!(
+                    r#"[{{"provider":"tailscale","state":"login","again":true,"detail":"{detail}","id":"a"}}]"#
+                )
+            },
+            sign_in: |_| panic!(),
+            login_again: |id| {
+                assert_eq!(id, "a");
+                *DETAIL.lock().unwrap() = "https://example.invalid/fresh";
+                Ok("https://example.invalid/fresh".into())
+            },
+            configure: |_, _, _| panic!(),
+            remove: |_| panic!(),
+        };
+        let ctx = egui::Context::default();
+        let mut form = Form::default();
+        let draw = |form: &mut Form, time: f64, events| {
+            let input = egui::RawInput {
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            let mut frame = ctx.run_ui(input, |ui| panel(ui, &hooks, form, true));
+            frame.textures_delta.clear();
+            frame
+        };
+        // Initial draw polls status at t = 0.0 (sets refresh_at = 1.0) with an empty expired detail.
+        let frame = draw(&mut form, 0.0, vec![]);
+        assert!(form.code.is_none());
+        let pos = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == tr("Sign in again") => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        draw(
+            &mut form,
+            0.05,
+            vec![egui::Event::PointerMoved(pos), button(true), button(false)],
+        );
+        // Poll within the 1.0 s refresh window (now < form.refresh_at) until the background sign-in finishes.
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while form.sign_in.is_some() && std::time::Instant::now() < until {
+            draw(&mut form, 0.1, vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(form.sign_in.is_none());
+        assert_eq!(
+            form.code.as_ref().map(|code| code.link.as_str()),
+            Some("https://example.invalid/fresh")
+        );
+        assert_eq!(form.error, None);
     }
 
     #[test]

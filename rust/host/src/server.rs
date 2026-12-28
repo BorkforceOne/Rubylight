@@ -1154,6 +1154,20 @@ async fn run_logged(
     tracing::info!(reason, exit_code = 0u32, "host exiting");
     Ok(ExitAction::Return)
 }
+fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
 /// Locks the profile's private folders to administrators and ensures the installed service's
 /// networks folder exists before any provider can open it. Returns why networks must stay closed.
 fn secure_private_profile(
@@ -1189,31 +1203,51 @@ fn secure_private_profile(
     }
     paths.sort();
     paths.dedup();
-    for path in paths.into_iter().filter(|path| path.exists()) {
-        if installed && path == networks {
-            match std::fs::symlink_metadata(&path) {
-                Ok(meta) if meta.is_dir() => {}
-                Ok(_) => {
+    for path in paths {
+        let is_networks = installed && path == networks;
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                if is_networks && networks_error.is_none() {
+                    tracing::warn!(%error, path = %path.display(), "the private networks folder could not be inspected");
+                    networks_error = Some(format!(
+                        "The private networks folder could not be inspected: {error}"
+                    ));
+                }
+                continue;
+            }
+            Err(error) if is_networks => {
+                tracing::warn!(%error, path = %path.display(), "the private networks folder could not be inspected");
+                if networks_error.is_none() {
+                    networks_error = Some(format!(
+                        "The private networks folder could not be inspected: {error}"
+                    ));
+                }
+                continue;
+            }
+            Err(error) => {
+                tracing::warn!(%error, path = %path.display(), "the private path could not be inspected");
+            }
+            Ok(meta) if is_networks => {
+                if meta.file_type().is_symlink() || is_reparse_point(&meta) || !meta.is_dir() {
                     let reason = format!(
                         "The private networks folder {} is not a plain folder",
                         path.display()
                     );
                     tracing::warn!(path = %path.display(), "the private networks folder is not a plain folder");
-                    networks_error = Some(reason);
-                    continue;
-                }
-                Err(error) => {
-                    tracing::warn!(%error, path = %path.display(), "the private networks folder could not be inspected");
-                    networks_error = Some(format!(
-                        "The private networks folder could not be inspected: {error}"
-                    ));
+                    if networks_error.is_none() {
+                        networks_error = Some(reason);
+                    }
                     continue;
                 }
             }
+            Ok(_) => {}
+        }
+        if is_networks && networks_error.is_some() {
+            continue;
         }
         if let Err(error) = restrict(&path) {
             tracing::warn!(%error, path = %path.display(), "the permissions could not be repaired");
-            if installed && path == networks {
+            if is_networks && networks_error.is_none() {
                 networks_error = Some(format!(
                     "The private networks folder could not be locked: {error:#}"
                 ));
@@ -1752,6 +1786,43 @@ mod private_profile_tests {
         );
         assert_eq!(result, None);
         assert!(!networks.exists());
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_installed_host_refuses_networks_when_it_is_a_dangling_symlink() {
+        let directory = profile();
+        let networks = directory.join("networks");
+        std::os::unix::fs::symlink(directory.join("missing-target"), &networks).unwrap();
+        let result = secure(
+            &directory,
+            true,
+            |path| {
+                assert_ne!(path, networks, "must not lock through a dangling symlink");
+                Ok(())
+            },
+            |path| std::fs::create_dir(path),
+        );
+        assert!(
+            result
+                .as_deref()
+                .is_some_and(|reason| reason.contains("not a plain folder")),
+            "{result:?}"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn an_installed_host_refuses_networks_when_missing_after_create() {
+        let directory = profile();
+        let result = secure(&directory, true, |_| Ok(()), |_| Ok(()));
+        assert!(
+            result
+                .as_deref()
+                .is_some_and(|reason| reason.contains("could not be inspected")),
+            "{result:?}"
+        );
         let _ = std::fs::remove_dir_all(&directory);
     }
 }

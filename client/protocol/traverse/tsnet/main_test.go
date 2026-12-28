@@ -140,6 +140,10 @@ func TestNeedsLoginAgain(t *testing.T) {
 	if needsLoginAgain(&ipnstate.Status{Self: &ipnstate.PeerStatus{KeyExpiry: &future}}) {
 		t.Fatal("future key expiry treated as expired")
 	}
+	var zero time.Time
+	if needsLoginAgain(&ipnstate.Status{Self: &ipnstate.PeerStatus{KeyExpiry: &zero}}) {
+		t.Fatal("zero key expiry treated as expired")
+	}
 }
 
 func TestHostname(t *testing.T) {

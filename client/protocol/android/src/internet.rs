@@ -76,16 +76,20 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_privateNetwor
         .map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
 
+fn network_login(id: Option<String>, login: impl FnOnce(&str) -> Result<String, String>) -> String {
+    id.ok_or_else(|| "Missing membership ID".to_owned())
+        .and_then(|id| login(&id))
+        .unwrap_or_else(|error| error)
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_privateNetworksLogin(
     mut env: JNIEnv,
     _: JClass,
     id: JString,
 ) -> jstring {
-    let result = native_api::string(&mut env, &id)
-        .ok_or_else(|| "Missing membership ID".to_owned())
-        .and_then(|id| networks::login_again(&id));
-    env.new_string(result.unwrap_or_default())
+    let reply = network_login(native_api::string(&mut env, &id), networks::login_again);
+    env.new_string(reply)
         .map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
 
@@ -195,5 +199,24 @@ mod tests {
         assert!(answer["ok"]["mapped"].is_null());
         let missing: serde_json::Value = serde_json::from_str(&call(None)).unwrap();
         assert!(missing["error"].is_string());
+    }
+
+    #[test]
+    fn private_network_login_propagates_errors_instead_of_returning_empty() {
+        assert_eq!(
+            network_login(Some("a".into()), |id| {
+                assert_eq!(id, "a");
+                Ok("https://example.invalid/fresh".into())
+            }),
+            "https://example.invalid/fresh"
+        );
+        assert_eq!(
+            network_login(Some("a".into()), |_| Err("Invalid sign-in address".into())),
+            "Invalid sign-in address"
+        );
+        assert_eq!(
+            network_login(None, |_| panic!("should not invoke login without id")),
+            "Missing membership ID"
+        );
     }
 }

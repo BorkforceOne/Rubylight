@@ -345,11 +345,11 @@ public final class PrivateNetworks {
                 if (!dialog.isShowing()) return;
                 if (fresh != null && fresh.startsWith("https://")) {
                     openUrl(profileId, fresh);
-                } else if (fresh != null && !fresh.isEmpty()) {
-                    problem.setText(message(fresh));
-                    problem.setVisibility(View.VISIBLE);
                 } else {
-                    openUrl(profileId, url);
+                    problem.setText(fresh != null && !fresh.isEmpty()
+                            ? message(fresh)
+                            : activity.getString(R.string.private_networks_browser));
+                    problem.setVisibility(View.VISIBLE);
                 }
             });
         });

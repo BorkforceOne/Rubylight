@@ -96,12 +96,41 @@ func validHostname(s string) bool {
 	return true
 }
 
+// StartLoginInteractive does not clear a previously cached expired AuthURL while
+// controlclient mints a new one asynchronously. Wait for the IPN bus BrowseToURL
+// notification (without initial state) so rlts_poll reads the fresh URL.
+func (n *node) login(ctx context.Context) error {
+	watcher, err := n.client.WatchIPNBus(ctx, 0)
+	if err != nil {
+		return err
+	}
+	defer watcher.Close()
+	if err := n.client.StartLoginInteractive(ctx); err != nil {
+		return err
+	}
+	for {
+		notify, err := watcher.Next()
+		if err != nil {
+			return err
+		}
+		if notify.BrowseToURL != nil && *notify.BrowseToURL != "" {
+			return nil
+		}
+		if notify.State != nil &&
+			*notify.State != ipn.NeedsLogin &&
+			*notify.State != ipn.Starting &&
+			*notify.State != ipn.NoState {
+			return errors.New("not awaiting login")
+		}
+	}
+}
+
 //export rlts_login
 func rlts_login(handle uintptr) int32 {
 	n := cgo.Handle(handle).Value().(*node)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
 	defer cancel()
-	if err := n.client.StartLoginInteractive(ctx); err != nil {
+	if err := n.login(ctx); err != nil {
 		return -1
 	}
 	return 0
@@ -121,7 +150,7 @@ func rlts_close(handle uintptr) {
 
 func needsLoginAgain(status *ipnstate.Status) bool {
 	return status.Self != nil && (status.Self.Expired ||
-		(status.Self.KeyExpiry != nil && status.Self.KeyExpiry.Before(time.Now())))
+		(status.Self.KeyExpiry != nil && !status.Self.KeyExpiry.IsZero() && status.Self.KeyExpiry.Before(time.Now())))
 }
 
 // Poll only at startup. A running node binds one IPv4 socket on its own

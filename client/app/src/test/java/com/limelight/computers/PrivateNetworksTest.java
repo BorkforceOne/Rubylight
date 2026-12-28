@@ -454,4 +454,39 @@ public class PrivateNetworksTest {
             dialog.dismiss();
         }
     }
+
+    @Test public void signingInAgainShowsErrorsInsteadOfOpeningAnExpiredLink() throws Exception {
+        for (String reply : new String[] {"Invalid sign-in address", ""}) {
+            try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
+                Screen screen = controller.get();
+                new PrivateNetworks(screen, false, false, () ->
+                        "[{\"id\":\"a\",\"provider\":\"tailscale\",\"state\":\"login\",\"again\":true,"
+                        + "\"detail\":\"https://example.invalid/expired\"}]", id -> {
+                    assertEquals("a", id);
+                    return reply;
+                });
+                Dialog dialog = ShadowDialog.getLatestDialog();
+                LinearLayout rows = dialog.findViewById(R.id.network_memberships);
+                TextView problem = dialog.findViewById(R.id.network_problem);
+                rows.getChildAt(1).performClick();
+                long deadline = System.currentTimeMillis() + 3000;
+                while (problem.getVisibility() != View.VISIBLE
+                        && shadowOf(screen).getNextStartedActivity() == null
+                        && System.currentTimeMillis() < deadline) {
+                    shadowOf(Looper.getMainLooper()).idle();
+                    Thread.sleep(10);
+                }
+                shadowOf(Looper.getMainLooper()).idle();
+                assertNull("must not open stale link for reply: " + reply,
+                        shadowOf(screen).getNextStartedActivity());
+                assertEquals(View.VISIBLE, problem.getVisibility());
+                assertEquals(
+                        reply.isEmpty()
+                                ? screen.getString(R.string.private_networks_browser)
+                                : screen.getString(R.string.private_networks_error_login),
+                        problem.getText().toString());
+                dialog.dismiss();
+            }
+        }
+    }
 }

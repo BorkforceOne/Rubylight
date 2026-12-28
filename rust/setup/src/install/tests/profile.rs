@@ -1080,3 +1080,21 @@ fn inherit_contents_sets_admin_owner_before_resetting_permissions() -> Result<()
     assert_eq!(std::fs::read(&child)?, b"secret");
     Ok(())
 }
+#[test]
+fn moved_folders_includes_linked_networks_folder() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let profile = temp.path().join("Butterpollo").join("config");
+    let moved_networks = temp.path().join("drive").join("Networks");
+    std::fs::create_dir_all(&profile)?;
+    std::fs::create_dir_all(&moved_networks)?;
+    let networks = profile.join("networks");
+    let moved = moved_folders_with(&profile, |folder| {
+        if folder == networks {
+            Ok(moved_networks.clone())
+        } else {
+            Ok(folder.to_owned())
+        }
+    })?;
+    assert_eq!(moved, vec![moved_networks]);
+    Ok(())
+}
