@@ -481,8 +481,8 @@ public class MoonBridge implements MoonBridgeConstants {
     }
 
     public static native long openUsbHaptics(int fd, int endpoint, int interval);
-    /** False on Linux before 4.13, which has no call for it. */
-    public static native boolean isUsbSpeedKnown(int fd);
+    /** True only when the kernel reported a supported speed when opening this handle. */
+    public static native boolean isUsbSpeedKnown(long handle);
     public static native boolean writeUsbHaptics(long handle, byte[] samples);
     public static native void closeUsbHaptics(long handle);
     public static native void restoreUsbAudio(int fd, int controlInterface);

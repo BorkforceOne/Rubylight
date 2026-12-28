@@ -28,7 +28,7 @@ typedef struct {
     struct usbdevfs_urb* urbs[2];
     uint8_t samples[2][USB_AUDIO_BYTES];
     bool submitted[2];
-    bool unproven_interval; // The kernel can't report the speed: time silent transfers first.
+    enum { SPEED_REPORTED, PROBE_REQUIRED, PLAYBACK_TIMED } timing;
 } USB_AUDIO;
 
 static void usb_audio_close(USB_AUDIO* audio) {
@@ -54,7 +54,7 @@ static USB_AUDIO* usb_audio_prepare(int fd, int endpoint, int interval, bool pla
     }
     USB_AUDIO* audio = calloc(1, sizeof(*audio));
     if (!audio) return NULL;
-    audio->unproven_interval = unproven;
+    audio->timing = unproven ? PROBE_REQUIRED : SPEED_REPORTED;
     audio->fd = fcntl(fd, F_DUPFD_CLOEXEC, 0);
     if (audio->fd < 0) {
         free(audio);
@@ -82,6 +82,10 @@ static USB_AUDIO* usb_audio_open(int fd, int endpoint, int interval) {
     return usb_audio_prepare(fd, endpoint, interval, true);
 }
 
+static bool usb_audio_speed_known(const USB_AUDIO* audio) {
+    return audio && audio->timing == SPEED_REPORTED;
+}
+
 static bool usb_audio_submit(USB_AUDIO* audio, int index) {
     struct usbdevfs_urb* urb = audio->urbs[index];
     urb->status = urb->error_count = urb->actual_length = 0;
@@ -103,6 +107,16 @@ static int64_t usb_audio_millis(void) {
     return usb_audio_micros() / 1000;
 }
 
+static int usb_audio_poll(const USB_AUDIO* audio, int timeout) {
+    struct pollfd wait = {.fd = audio->fd, .events = POLLOUT};
+    int result = poll(&wait, 1, timeout);
+    if (result > 0 && (wait.revents & (POLLERR | POLLHUP | POLLNVAL))) {
+        errno = ENODEV;
+        return -1;
+    }
+    return result;
+}
+
 // On failure errno tells why.
 static bool usb_audio_exchange(USB_AUDIO* audio, const uint8_t* samples) {
     // Prime with silence, then replace completed transfers. Even the initial call
@@ -115,11 +129,15 @@ static bool usb_audio_exchange(USB_AUDIO* audio, const uint8_t* samples) {
         struct usbdevfs_urb* completed = NULL;
         if (ioctl(audio->fd, USBDEVFS_REAPURBNDELAY, &completed) == 0) {
             int index = completed == audio->urbs[0] ? 0 : completed == audio->urbs[1] ? 1 : -1;
-            errno = EIO;
-            if (index < 0) return false; // This fd belongs exclusively to this audio writer.
+            if (index < 0) { // This fd belongs exclusively to this audio writer.
+                errno = EIO;
+                return false;
+            }
             audio->submitted[index] = false;
-            if (completed->status) errno = abs(completed->status);
-            if (completed->status || completed->error_count) return false;
+            if (completed->status || completed->error_count) {
+                errno = completed->status ? abs(completed->status) : EIO;
+                return false;
+            }
             for (int p = 0; p < USB_AUDIO_PACKETS; p++) {
                 int status = (int)completed->iso_frame_desc[p].status;
                 if (status) {
@@ -132,15 +150,12 @@ static bool usb_audio_exchange(USB_AUDIO* audio, const uint8_t* samples) {
         }
         if (errno != EAGAIN && errno != EINTR) return false;
         int timeout = (int)(deadline - usb_audio_millis());
-        errno = ETIMEDOUT;
-        if (timeout <= 0) return false;
-        struct pollfd wait = {.fd = audio->fd, .events = POLLOUT};
-        int result = poll(&wait, 1, timeout);
-        if (result > 0 && (wait.revents & (POLLERR | POLLHUP | POLLNVAL))) {
-            errno = ENODEV;
+        int result = timeout > 0 ? usb_audio_poll(audio, timeout) : 0;
+        if (result == 0) {
+            errno = ETIMEDOUT;
             return false;
         }
-        if ((result < 0 && errno != EINTR) || result == 0) return false;
+        if (result < 0 && errno != EINTR) return false;
     }
 }
 
@@ -151,13 +166,12 @@ static bool usb_audio_transfer(USB_AUDIO* audio, const uint8_t* samples) {
 }
 
 // A transfer of four 1 ms packets completes every 4 ms. With the wrong interval it would take 0.5 ms
-// (interval 1 at high speed) or 32 ms (interval 4 at full speed). Most gaps decide, not their sum:
-// a busy device reads some completions late.
-// The two queued transfers can complete together, so a wrong interval can give at most every other
-// gap the right length. A check that a stall spoiled is repeated.
+// (interval 1 at high speed) or 32 ms (interval 4 at full speed). Allow one packet of jitter per
+// gap and one transfer over the whole window. Retry a spoiled window at most twice.
 static bool usb_audio_prove_interval(USB_AUDIO* audio) {
     static const uint8_t silence[USB_AUDIO_BYTES];
     const int attempts = 3, gaps = 8, needed = 5;
+    const int transfer_us = USB_AUDIO_PACKETS * 1000;
     if (!usb_audio_transfer(audio, silence)) return false; // Leaves out the start-up time.
     for (int attempt = 0; attempt < attempts; attempt++) {
         int64_t start = usb_audio_micros(), previous = start;
@@ -165,14 +179,27 @@ static bool usb_audio_prove_interval(USB_AUDIO* audio) {
         while (seen < gaps && seen - regular <= gaps - needed) {
             if (!usb_audio_transfer(audio, silence)) return false;
             int64_t now = usb_audio_micros();
-            if (now - previous >= 2000 && now - previous <= 8000) regular++;
+            if (now - previous >= transfer_us - 1000 && now - previous <= transfer_us + 1000) {
+                // If both transfers already finished, this may be the worker's scheduling
+                // interval. Only count a gap when the next transfer is still in flight.
+                int queued = usb_audio_poll(audio, 0);
+                if (queued < 0 && errno != EINTR) {
+                    USB_AUDIO_LOG("DualSense USB audio timing poll failed: error %d", errno);
+                    return false;
+                }
+                if (queued == 0) regular++;
+            }
             previous = now;
             seen++;
+            if (now - start > (gaps + 1) * transfer_us) break;
         }
+        int64_t elapsed = previous - start;
         USB_AUDIO_LOG("DualSense USB audio timing: %d of %d transfers near 4 ms, %lld us in total",
-                regular, seen, (long long)(previous - start));
-        if (regular >= needed) return true;
+                regular, seen, (long long)elapsed);
+        if (seen == gaps && regular >= needed &&
+                elapsed >= (gaps - 1) * transfer_us && elapsed <= (gaps + 1) * transfer_us) return true;
     }
+    errno = EPROTO;
     return false;
 }
 
@@ -180,9 +207,9 @@ static bool usb_audio_prove_interval(USB_AUDIO* audio) {
 // UsbDeviceConnection before usb_audio_close() frees the buffers.
 static bool usb_audio_write(USB_AUDIO* audio, const uint8_t* samples) {
     if (!audio || !samples) return false;
-    if (audio->unproven_interval) {
+    if (audio->timing == PROBE_REQUIRED) {
         if (!usb_audio_prove_interval(audio)) return false;
-        audio->unproven_interval = false;
+        audio->timing = PLAYBACK_TIMED;
     }
     return usb_audio_transfer(audio, samples);
 }
@@ -239,9 +266,9 @@ Java_com_limelight_nvstream_jni_MoonBridge_openUsbHaptics(JNIEnv* env, jclass cl
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_limelight_nvstream_jni_MoonBridge_isUsbSpeedKnown(JNIEnv* env, jclass clazz, jint fd) {
+Java_com_limelight_nvstream_jni_MoonBridge_isUsbSpeedKnown(JNIEnv* env, jclass clazz, jlong handle) {
     (void)env; (void)clazz;
-    return ioctl(fd, USBDEVFS_GET_SPEED, NULL) >= 0 ? JNI_TRUE : JNI_FALSE;
+    return usb_audio_speed_known((USB_AUDIO*)(intptr_t)handle) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jboolean JNICALL

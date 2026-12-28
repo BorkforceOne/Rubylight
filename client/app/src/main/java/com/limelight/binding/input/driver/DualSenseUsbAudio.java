@@ -65,10 +65,13 @@ final class DualSenseUsbAudio implements AutoCloseable {
                     descriptor.endpoint, descriptor.interval);
             if (audio.handle == 0) return unavailable("opening isochronous audio transport");
             // Probe real isochronous output with silence before advertising the capability.
-            ready = audio.write(new byte[DualSenseHapticsQueue.USB_BYTES]);
-            audio.speedUnknown = ready && !MoonBridge.isUsbSpeedKnown(connection.getFileDescriptor());
+            if (!audio.write(new byte[DualSenseHapticsQueue.USB_BYTES])) {
+                return unavailable("probing isochronous audio transfer");
+            }
+            audio.speedUnknown = !MoonBridge.isUsbSpeedKnown(audio.handle);
             if (audio.speedUnknown) LimeLog.info("DualSense USB microphone unavailable: the kernel can't report the USB speed");
-            return ready ? audio : unavailable("probing isochronous audio transfer");
+            ready = true;
+            return audio;
         }
         finally {
             if (!ready) audio.close();
@@ -86,6 +89,7 @@ final class DualSenseUsbAudio implements AutoCloseable {
     }
 
     DualSenseUsbMicrophone openMicrophone() {
+        if (speedUnknown) return null;
         DualSenseAudioDescriptor descriptor = DualSenseAudioDescriptor.findMicrophone(connection.getRawDescriptors());
         if (descriptor == null) return null;
         micFeatureIndex = (descriptor.featureUnit << 8) | descriptor.controlInterface;
@@ -109,8 +113,7 @@ final class DualSenseUsbAudio implements AutoCloseable {
                 selector << 8, featureIndex, data, data.length, 100);
     }
 
-    @Override
-    public void close() {
+    private void releaseInterfaces() {
         if (streamClaimed) {
             connection.setInterface(idle);
             if (savedMute != null) audioControl(false, 1, savedMute);
@@ -122,11 +125,23 @@ final class DualSenseUsbAudio implements AutoCloseable {
             if (savedMicVolume != null) connection.controlTransfer(0x21, 1, 0x200, micFeatureIndex, savedMicVolume, 2, 100);
             connection.releaseInterface(control);
         }
-        connection.close();
-        // This closes the final descriptor, cancelling all URBs before their buffers are freed.
-        if (handle != 0) {
-            MoonBridge.closeUsbHaptics(handle);
-            handle = 0;
+    }
+
+    @Override
+    public void close() {
+        try {
+            releaseInterfaces();
+        } catch (SecurityException e) {
+            // Permission can disappear during the silent probe. Do not try to reopen the device.
+            controlClaimed = streamClaimed = false;
+            LimeLog.warning("Reconnect DualSense to restore Android USB audio");
+        } finally {
+            connection.close();
+            // Close the final descriptor and cancel all URBs before freeing their buffers.
+            if (handle != 0) {
+                MoonBridge.closeUsbHaptics(handle);
+                handle = 0;
+            }
         }
         if (controlClaimed) {
             UsbDeviceConnection restore = null;
