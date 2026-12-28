@@ -8,11 +8,87 @@ use std::time::{Duration, Instant};
 /// extra full-frame GPU copy during active gaming presentation.
 pub const RETAINED_IDLE_GAP: Duration = Duration::from_millis(50);
 
+/// How long a ring that follows or precedes a converting one waits for a new picture before it is
+/// seeded with a snapshot older than the last picture of the ring before it.
+pub const OLDER_SEED_DELAY: Duration = Duration::from_millis(100);
+
+/// The oldest a snapshot gets in continuous motion while a ring converts, so a sudden return to RGB
+/// on a desktop that just became still shows a recent picture.
+pub const CONVERTING_SNAPSHOT_AGE: Duration = Duration::from_millis(250);
+
+/// When a new ring may be seeded with the retained snapshot. Continuous motion skips snapshots, so
+/// a live switch between RGB and converted output can find an older one. It is published only if the
+/// desktop stays still, and never after a picture acquired since the ring changed.
+#[derive(Default, Debug)]
+pub struct SeedGate {
+    /// A converting ring was involved since the last ring opened, also through a clear.
+    crossed: bool,
+    due: Option<Instant>,
+}
+
+impl SeedGate {
+    pub fn replacing(&mut self, involves_direct: bool) {
+        self.crossed |= involves_direct;
+        self.due = None;
+    }
+
+    /// The new ring is open. True to seed it at once; otherwise [`Self::take_due`] says when.
+    pub fn opened(&mut self, latest: bool, now: Instant) -> bool {
+        let wait = std::mem::take(&mut self.crossed) && !latest;
+        self.due = wait.then(|| now + OLDER_SEED_DELAY);
+        !wait
+    }
+
+    /// Windows handed over a newer picture, readable or not.
+    pub fn acquired(&mut self) {
+        self.due = None;
+    }
+
+    pub fn is_waiting(&self) -> bool {
+        self.due.is_some()
+    }
+
+    /// True once, when the wait is over.
+    pub fn take_due(&mut self, now: Instant) -> bool {
+        let due = self.due.is_some_and(|due| now >= due);
+        if due {
+            self.due = None;
+        }
+        due
+    }
+
+    /// The idle wait, shortened so that the seed is not late.
+    pub fn wait_ms(&self, now: Instant, idle: u32) -> u32 {
+        self.due.map_or(idle, |due| {
+            let left = due
+                .saturating_duration_since(now)
+                .as_micros()
+                .div_ceil(1000);
+            u32::try_from(left).unwrap_or(idle).clamp(1, idle.max(1))
+        })
+    }
+}
+
 /// Policy deciding whether a `Pushed::Published` frame should also update the driver-owned
 /// retained snapshot texture used to seed replacement and reconnect rings.
 pub struct RetainedSnapshotPolicy;
 
 impl RetainedSnapshotPolicy {
+    /// The extra snapshots of a stream that converts: every picture while a switch to conversion is
+    /// being prepared, and one each [`CONVERTING_SNAPSHOT_AGE`] afterwards. RGB alone takes none.
+    pub fn converting(
+        preparing: bool,
+        direct: bool,
+        now: Instant,
+        last_retained: Option<Instant>,
+    ) -> bool {
+        preparing
+            || direct
+                && last_retained.is_none_or(|retained| {
+                    now.saturating_duration_since(retained) >= CONVERTING_SNAPSHOT_AGE
+                })
+    }
+
     pub fn should_snapshot(
         shape_matches: bool,
         had_pending: bool,
@@ -198,6 +274,54 @@ mod tests {
         acquire_qpc: 110,
         frame_number: 7,
     };
+
+    #[test]
+    fn an_older_snapshot_seeds_only_a_desktop_that_stays_still_after_a_switch() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut gate = SeedGate::default();
+        // Between RGB rings nothing changes: any snapshot seeds at once.
+        gate.replacing(false);
+        assert!(gate.opened(false, start));
+        assert_eq!(gate.wait_ms(start, 16), 16);
+        // The last picture itself is never held back.
+        gate.replacing(true);
+        assert!(gate.opened(true, start));
+        assert!(!gate.is_waiting());
+        // An older one waits, and is used once.
+        gate.replacing(true);
+        assert!(!gate.opened(false, start));
+        assert!(!gate.take_due(at(99)));
+        assert_eq!(gate.wait_ms(at(50), 16), 16);
+        assert_eq!(gate.wait_ms(at(97), 16), 3);
+        assert!(gate.take_due(at(100)));
+        assert!(!gate.take_due(at(200)));
+        // A newer picture ends the wait for good, and so does another ring.
+        gate.replacing(true);
+        assert!(!gate.opened(false, start));
+        gate.acquired();
+        assert!(!gate.take_due(at(500)));
+        // A clear between the two rings does not hide that one of them converted.
+        gate.replacing(true);
+        gate.replacing(false);
+        assert!(!gate.opened(false, start));
+        gate.replacing(false);
+        assert!(gate.opened(false, start));
+        assert!(!gate.is_waiting());
+    }
+
+    #[test]
+    fn only_a_converting_stream_takes_extra_snapshots() {
+        let start = Instant::now();
+        let later = |ms| start + Duration::from_millis(ms);
+        let extra = RetainedSnapshotPolicy::converting;
+        assert!(!extra(false, false, later(60_000), Some(start)));
+        assert!(!extra(false, false, start, None));
+        assert!(extra(true, false, start, Some(start)));
+        assert!(!extra(false, true, later(249), Some(start)));
+        assert!(extra(false, true, later(250), Some(start)));
+        assert!(extra(false, true, start, None));
+    }
 
     #[test]
     fn final_static_image_is_published_once_when_a_slot_becomes_free() {

@@ -45,7 +45,9 @@ use windows::core::Interface;
 
 use crate::copier::{Copier, CopyError};
 use crate::direct_3d_device::{DeviceBackend, Direct3DDevice};
-use crate::frame_retry::{BurstPacer, PendingFrame, RetainedSnapshotPolicy, burst_min_interval};
+use crate::frame_retry::{
+    BurstPacer, PendingFrame, RetainedSnapshotPolicy, SeedGate, burst_min_interval,
+};
 use crate::frame_ring::{Frame, OpenRing11, OpenRing12, Pushed, RingHandles, qpc_now, shape12};
 use crate::monitor::Monitor;
 use crate::worker::{Mmcss, OwnedHandle, Sendable, wait_pace};
@@ -396,9 +398,13 @@ impl SwapChainProcessor {
                 } else if surface.is_none() {
                     rings.readable_source = None;
                     rings.retained.latest = false;
+                    rings.retained.gate.acquired();
                     if let Some(h) = &rings.handles {
                         h.cancel_preparation();
-                        h.reject_direct(0);
+                        if h.is_direct() {
+                            h.reject_direct(0);
+                            rings.retained.forget();
+                        }
                     }
                 }
                 // Release the acquired COM reference before FinishedProcessingFrame.
@@ -694,9 +700,10 @@ struct Retained12 {
     texture: Option<(ID3D12Resource, D3D12_RESOURCE_DESC)>,
     /// An RGB snapshot loses its original IddCx color space and access flags.
     direct_eligible: bool,
-    /// Continuous motion deliberately skips snapshots. Such an older image would move
-    /// the desktop backwards on a live switch between RGB and converted output.
+    /// The snapshot is the last acquisition. Continuous motion deliberately skips snapshots, and
+    /// an older one waits at a live switch between RGB and converted output (`gate`).
     latest: bool,
+    gate: SeedGate,
     pending: PendingFrame,
     last_published: Option<Instant>,
     last_retained: Option<Instant>,
@@ -716,11 +723,18 @@ fn direct_color(format: u32, color: Option<DXGI_COLOR_SPACE_TYPE>) -> bool {
 }
 
 impl Retained12 {
-    fn replacing(&mut self, involves_direct: bool) {
-        if involves_direct && !self.latest {
-            self.pending.clear();
-            self.last_retained = None;
-        }
+    /// Whether a snapshot may go into a ring: a converting one takes only what the shader may read,
+    /// and nothing after a newer picture it could not read.
+    fn may_seed(&self, direct: bool, readable: bool) -> bool {
+        !direct || (self.direct_eligible && readable)
+    }
+
+    /// Windows' newest picture can't be read, so an older one must not follow it.
+    fn forget(&mut self) {
+        self.pending.clear();
+        self.last_retained = None;
+        self.latest = false;
+        self.gate.acquired();
     }
 
     fn matches_shape(&self, desc: &D3D12_RESOURCE_DESC) -> bool {
@@ -849,7 +863,8 @@ impl Retained12 {
     }
 
     fn fits(&self, ring: &OpenRing12) -> bool {
-        self.pending.is_pending()
+        !self.gate.is_waiting()
+            && self.pending.is_pending()
             && self
                 .texture
                 .as_ref()
@@ -957,6 +972,7 @@ impl RingState12 {
         }
         // Check both sides. A transition may go through a clear with no active ring.
         self.retained
+            .gate
             .replacing(self.handles.iter().chain(&handles).any(|h| h.is_direct()));
         if !self.close_open_ring(monitor, d3d12, copier) {
             self.drain_failed = true;
@@ -989,10 +1005,18 @@ impl RingState12 {
                     .stats
                     .ring_open_gen
                     .store(h.generation, Ordering::Release);
-                if self.retained.pending.current().is_some() && !self.retained.direct_eligible {
+                let readable = self.readable_source == Some((h.width, h.height, h.format));
+                let seeds = self.retained.may_seed(h.is_direct(), readable);
+                if !seeds && self.retained.pending.current().is_some() {
                     h.reject_direct(h.format);
                 }
-                self.retained.seed(device, d3d12, copier, &mut open);
+                let at_once = self
+                    .retained
+                    .gate
+                    .opened(self.retained.latest, Instant::now());
+                if at_once && seeds {
+                    self.retained.seed(device, d3d12, copier, &mut open);
+                }
                 let generation = h.generation;
                 self.open = Some(open);
                 monitor.note_ring_settled(worker_id, Some(generation), seq);
@@ -1027,6 +1051,10 @@ impl RingState12 {
         let Some(open) = &mut self.open else {
             return false;
         };
+        if self.retained.gate.take_due(Instant::now()) {
+            // The desktop stayed still since the ring changed, so nothing newer is lost.
+            self.retained.seed(device, d3d12, copier, open);
+        }
         match self.retained.retry(device, d3d12, copier, open) {
             Some(Pushed::Published) => {
                 monitor.stats.pushed.fetch_add(1, Ordering::AcqRel);
@@ -1038,6 +1066,9 @@ impl RingState12 {
     }
 
     fn wait_ms(&self) -> u32 {
+        if self.retained.gate.is_waiting() {
+            return self.retained.gate.wait_ms(Instant::now(), IDLE_WAIT_MS);
+        }
         if self
             .open
             .as_ref()
@@ -1080,12 +1111,12 @@ impl RingState12 {
             h.cancel_preparation();
         }
         self.retained.latest = false;
+        self.retained.gate.acquired();
         if !eligible && let Some(h) = self.handles.as_ref().filter(|h| h.is_direct()) {
             h.reject_direct(format);
             if color.is_none() {
                 // Never use a hardware-protected image as a shader input or a retry source.
-                self.retained.pending.clear();
-                self.retained.last_retained = None;
+                self.retained.forget();
                 return false;
             }
         }
@@ -1104,6 +1135,14 @@ impl RingState12 {
             self.retained.pending.is_pending(),
             now,
             self.retained.last_published,
+            self.retained.last_retained,
+        ) || RetainedSnapshotPolicy::converting(
+            matches!(
+                open.header().direct_setup(),
+                ring::DirectSetup::Requested | ring::DirectSetup::Ready
+            ),
+            self.handles.as_ref().is_some_and(|h| h.is_direct()),
+            now,
             self.retained.last_retained,
         );
         let snapshot = if should_retain && open.fits(&desc) && Retained12::can_retain(&desc) {
@@ -1550,7 +1589,7 @@ mod tests {
     use super::burst_pace_from_knobs;
 
     #[test]
-    fn direct_replacement_only_seeds_the_last_acquisition() {
+    fn a_switch_keeps_the_snapshot_and_a_converting_ring_takes_only_a_readable_one() {
         let frame = super::Frame {
             present_qpc: 1,
             acquire_qpc: 2,
@@ -1558,15 +1597,17 @@ mod tests {
         };
         let mut saved = super::Retained12::default();
         saved.pending.mark_published(frame);
-        saved.replacing(false);
+        saved.gate.replacing(true);
+        assert!(!saved.gate.opened(saved.latest, super::Instant::now()));
         assert_eq!(saved.pending.current(), Some(frame));
-        saved.replacing(true);
+        assert!(saved.may_seed(false, false));
+        assert!(!saved.may_seed(true, true), "unknown color");
+        saved.direct_eligible = true;
+        assert!(saved.may_seed(true, true));
+        assert!(!saved.may_seed(true, false), "protected since then");
+        saved.forget();
         assert_eq!(saved.pending.current(), None);
-        saved.latest = true;
-        saved.pending.set(frame);
-        saved.replacing(true);
-        assert_eq!(saved.pending.current(), Some(frame));
-        assert!(saved.pending.is_pending());
+        assert!(!saved.gate.is_waiting());
     }
 
     #[test]
