@@ -1655,3 +1655,152 @@ fn failed_capture_still_removes_and_does_not_suppress_the_next_guard() {
     );
     assert!(verified);
 }
+
+fn saved_layout(ids: &[&str]) -> Snapshot {
+    let topology: Vec<Vec<String>> = ids.iter().map(|id| vec![(*id).to_string()]).collect();
+    let modes: serde_json::Map<String, serde_json::Value> = ids
+        .iter()
+        .map(|id| {
+            (
+                (*id).to_string(),
+                serde_json::json!({"w": 1920, "h": 1080, "num": 60, "den": 1}),
+            )
+        })
+        .collect();
+    Snapshot::decode(&serde_json::json!({
+        "topology": topology,
+        "primary": ids[0],
+        "modes": modes,
+    }))
+    .unwrap()
+}
+
+fn listing(ids: &[&str], complete: bool) -> crate::display::RecoveryListing {
+    crate::display::RecoveryListing {
+        monitors: ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| monitor(*id, i as u32 + 1, false))
+            .collect(),
+        complete,
+    }
+}
+
+#[test]
+fn an_unknown_connected_display_does_not_stop_the_saved_layout() -> Result<()> {
+    let saved = saved_layout(&["a"]);
+    let active = listing(&["a"], true);
+    let available = crate::display::RecoveryListing {
+        monitors: vec![monitor("a", 1, false), monitor("unknown", 2, false)],
+        complete: false,
+    };
+    let mut restored = false;
+    saved.restore_excluding_with(
+        &[],
+        &active,
+        &available,
+        |_| panic!("not an incomplete missing layout"),
+        |_, _| panic!("must use the complete path"),
+        |ids| {
+            assert_eq!(ids, ["a"]);
+            restored = true;
+            Ok(())
+        },
+    )?;
+    assert!(restored);
+    Ok(())
+}
+
+#[test]
+fn an_incomplete_list_with_a_missing_saved_display_restores_the_rest_and_reports_an_error() {
+    let saved = saved_layout(&["a", "b"]);
+    let active = listing(&["a"], false);
+    let available = listing(&["a"], false);
+    let mut applied = None;
+    let error = saved
+        .restore_excluding_with(
+            &[],
+            &active,
+            &available,
+            |_| false,
+            |ids, activate| {
+                applied = Some((ids.to_vec(), activate));
+                bail!("display layout restored except b mode refused")
+            },
+            |_| panic!("must not take the complete path"),
+        )
+        .unwrap_err();
+    assert_eq!(applied, Some((vec!["a".to_string()], true)));
+    assert!(!crate::display::restore_was_refused(&error));
+    assert!(format!("{error:#}").contains("incomplete"));
+}
+
+#[test]
+fn an_incomplete_list_without_any_saved_display_is_not_nothing_to_restore() -> Result<()> {
+    let saved = saved_layout(&["a"]);
+    let incomplete = listing(&[], false);
+    let error = saved
+        .restore_excluding_with(
+            &[],
+            &incomplete,
+            &incomplete,
+            |_| panic!("no known display to compare"),
+            |_, _| panic!("nothing to write"),
+            |_| panic!("nothing to restore"),
+        )
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("incomplete"));
+
+    let empty = listing(&[], true);
+    saved.restore_excluding_with(
+        &[],
+        &empty,
+        &empty,
+        |_| panic!("nothing to compare"),
+        |_, _| panic!("nothing to write"),
+        |_| panic!("nothing to restore"),
+    )?;
+    Ok(())
+}
+
+#[test]
+fn an_unknown_active_display_is_not_switched_off() {
+    use crate::display::topology::keep_unidentified_active;
+    let path = |adapter: u32, source: u32, target: u32| {
+        let luid = LUID {
+            LowPart: adapter,
+            HighPart: 0,
+        };
+        let mut path = DISPLAYCONFIG_PATH_INFO::default();
+        path.sourceInfo.adapterId = luid;
+        path.sourceInfo.id = source;
+        path.targetInfo.adapterId = luid;
+        path.targetInfo.id = target;
+        path.flags = DISPLAYCONFIG_PATH_ACTIVE;
+        path
+    };
+    let known = path(0x100, 0, 10);
+    let unknown = path(0x200, 1, 20);
+    let extra = path(0x300, 2, 30);
+    let mut identified = [
+        monitor("known", 0x100, false),
+        monitor("extra", 0x300, false),
+    ];
+    identified[0].target = 10;
+    identified[1].target = 30;
+    identified[1].source = 2;
+    let mut chosen = vec![known];
+    keep_unidentified_active(&[known, unknown, extra], &identified, &mut chosen);
+    assert!(
+        chosen
+            .iter()
+            .any(|p| p.targetInfo.adapterId == unknown.targetInfo.adapterId
+                && p.targetInfo.id == unknown.targetInfo.id)
+    );
+    assert!(
+        !chosen
+            .iter()
+            .any(|p| p.targetInfo.adapterId == extra.targetInfo.adapterId
+                && p.targetInfo.id == extra.targetInfo.id)
+    );
+}

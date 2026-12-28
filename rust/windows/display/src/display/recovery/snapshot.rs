@@ -166,14 +166,45 @@ impl Snapshot {
     /// an exclusive layout can change any of them.
     pub(crate) fn capture_for_recovery() -> Result<Self> {
         let topology = Topology::query()?;
-        Self::capture_from(&topology, topology.recovery_monitors()?)
+        let listing = topology.recovery_monitors();
+        Ok(Self::capture_recovery_with(
+            &topology,
+            listing.monitors,
+            |m, listed| topology.node_of_monitor(m, listed),
+        ))
+    }
+
+    pub(super) fn capture_recovery_with(
+        topology: &Topology,
+        monitors: Vec<Monitor>,
+        mut node: impl FnMut(&Monitor, &[Monitor]) -> Result<butterpollo_media_policy::topology::Node>,
+    ) -> Self {
+        let listed = monitors.clone();
+        let mut kept = Vec::new();
+        let mut nodes = Vec::new();
+        for m in monitors {
+            if let Ok(found) = node(&m, &listed) {
+                nodes.push(found);
+                kept.push(m);
+            }
+        }
+        Self::from_parts(topology, kept, nodes)
     }
 
     fn capture_from(topology: &Topology, monitors: Vec<Monitor>) -> Result<Self> {
+        let nodes = topology.nodes_of(monitors.clone())?;
+        Ok(Self::from_parts(topology, monitors, nodes))
+    }
+
+    fn from_parts(
+        topology: &Topology,
+        monitors: Vec<Monitor>,
+        nodes: Vec<butterpollo_media_policy::topology::Node>,
+    ) -> Self {
         // One listing for every part: each costs a DXGI enumeration and the colour queries.
-        Ok(Self {
+        Self {
             version: 1,
-            nodes: topology.nodes_of(monitors.clone())?,
+            nodes,
             hdr: hdr_switches(&monitors),
             rotation: topology.rotations_of(&monitors),
             sources: monitors
@@ -189,7 +220,7 @@ impl Snapshot {
                         .map(|percent| (m.device_id.clone(), percent))
                 })
                 .collect(),
-        })
+        }
     }
     pub fn restore(&self) -> Result<()> {
         self.restore_excluding(&[])
@@ -276,16 +307,131 @@ impl Snapshot {
             bail!("unsupported Rust display snapshot version");
         }
         let current = Topology::query()?;
-        let available = Topology::query_all()?.available_for_recovery()?;
+        let active = current.identified_monitors(false);
+        let available = Topology::query_all()?.available_for_recovery();
         let preserve = |id: &str| excluded.iter().any(|e| id.eq_ignore_ascii_case(e));
-        let current_basic = current.active_monitors_strict()?;
-        let ids = self.active_ids(&current_basic, &available, excluded);
+        self.restore_excluding_with(
+            excluded,
+            &active,
+            &available,
+            |ids| {
+                self.known_displays_right(
+                    ids,
+                    &current,
+                    &active.monitors,
+                    &preserve as &dyn Fn(&str) -> bool,
+                )
+            },
+            |ids, activate| self.apply_restore(excluded, &active.monitors, ids, activate),
+            |ids| {
+                let preserve = |id: &str| excluded.iter().any(|e| id.eq_ignore_ascii_case(e));
+                let primary = self
+                    .nodes
+                    .iter()
+                    .find(|n| {
+                        n.active
+                            && n.primary
+                            && !preserve(&n.device_id)
+                            && ids.contains(&n.device_id)
+                    })
+                    .map(|n| n.device_id.as_str());
+                // The stream's virtual display is still connected until the lease drops.
+                // SDC_ALLOW_CHANGES can retime an unchanged 120 Hz screen to 60 Hz even
+                // with its mode supplied. Keep the active timings when only pruning it.
+                let apply = |ids: &[String], activate| {
+                    self.apply_restore(excluded, &active.monitors, ids, activate)
+                };
+                if !excluded.is_empty()
+                    || !self.clone_groups.is_empty()
+                    || self.nodes.iter().filter(|n| n.active).count() != ids.len()
+                {
+                    return apply(ids, true);
+                }
+                self.restore_checked(
+                    ids,
+                    || {
+                        let current = Topology::query()?;
+                        let active = current.active_monitors_strict()?;
+                        let wanted: Vec<_> = active
+                            .iter()
+                            .filter(|m| ids.contains(&m.device_id))
+                            .cloned()
+                            .collect();
+                        if !self.matches_desktop(&current.nodes_of(wanted)?) {
+                            return Ok(false);
+                        }
+                        Ok(current.keep_desktop(
+                            &active,
+                            ids,
+                            &self.sources,
+                            primary,
+                            |paths, modes, flags| {
+                                // SAFETY: The compacted paths and referenced modes live through this call.
+                                unsafe { SetDisplayConfig(Some(paths), Some(modes), flags) }
+                            },
+                        ))
+                    },
+                    || {
+                        let shown = Topology::query()?;
+                        shown.nodes_of(shown.active_monitors_strict()?)
+                    },
+                    apply,
+                )
+            },
+        )
+    }
+
+    pub(crate) fn restore_excluding_with(
+        &self,
+        excluded: &[String],
+        active: &RecoveryListing,
+        available: &RecoveryListing,
+        known_right: impl FnOnce(&[String]) -> bool,
+        apply: impl FnOnce(&[String], bool) -> Result<()>,
+        restore_complete: impl FnOnce(&[String]) -> Result<()>,
+    ) -> Result<()> {
+        let ids = self.active_ids(&active.monitors, &available.monitors, excluded);
+        let complete = active.complete && available.complete;
         if ids.is_empty() {
+            if !complete {
+                bail!(
+                    "display listing is incomplete and no saved display was identified; keeping the restore record"
+                );
+            }
             // A headless host whose only display was the virtual one, now
             // gone: there is nothing left to turn on, so retrying cannot help.
             tracing::warn!("no display of the saved layout is connected; nothing to restore");
             return Ok(());
         }
+        let preserve = |id: &str| excluded.iter().any(|e| id.eq_ignore_ascii_case(e));
+        let missing = self
+            .nodes
+            .iter()
+            .any(|n| n.active && !preserve(&n.device_id) && !ids.contains(&n.device_id));
+        if !complete && missing {
+            if !known_right(&ids)
+                && let Err(error) = apply(&ids, true)
+            {
+                tracing::warn!(
+                    error = %format!("{error:#}"),
+                    "could not restore all identified displays while another saved display is missing"
+                );
+            }
+            bail!(
+                "display listing is incomplete and a saved display is missing; keeping the restore record"
+            );
+        }
+        restore_complete(&ids)
+    }
+
+    fn apply_restore(
+        &self,
+        excluded: &[String],
+        current_basic: &[Monitor],
+        ids: &[String],
+        activate: bool,
+    ) -> Result<()> {
+        let preserve = |id: &str| excluded.iter().any(|e| id.eq_ignore_ascii_case(e));
         let primary = self
             .nodes
             .iter()
@@ -293,52 +439,121 @@ impl Snapshot {
                 n.active && n.primary && !preserve(&n.device_id) && ids.contains(&n.device_id)
             })
             .map(|n| n.device_id.as_str());
-        // The stream's virtual display is still connected until the lease drops.
-        // SDC_ALLOW_CHANGES can retime an unchanged 120 Hz screen to 60 Hz even
-        // with its mode supplied. Keep the active timings when only pruning it.
-        let apply = |ids: &[String], activate| {
-            if activate {
-                Topology::set_active_preferred(ids, &self.sources, &self.rotation, primary)
-                    .context("cannot activate the saved displays")?;
-            }
-            self.restore_settings(excluded, &current_basic, ids)
-        };
-        if !excluded.is_empty()
-            || !self.clone_groups.is_empty()
-            || self.nodes.iter().filter(|n| n.active).count() != ids.len()
-        {
-            return apply(&ids, true);
+        if activate {
+            Topology::set_active_preferred(ids, &self.sources, &self.rotation, primary)
+                .context("cannot activate the saved displays")?;
         }
-        self.restore_checked(
-            &ids,
-            || {
-                let current = Topology::query()?;
-                let active = current.active_monitors_strict()?;
-                let wanted: Vec<_> = active
-                    .iter()
-                    .filter(|m| ids.contains(&m.device_id))
-                    .cloned()
-                    .collect();
-                if !self.matches_desktop(&current.nodes_of(wanted)?) {
-                    return Ok(false);
+        self.restore_settings(excluded, current_basic, ids)
+    }
+
+    /// Whether the displays this restore identified already match what is
+    /// wanted for them, so a retry while another display is missing writes nothing.
+    fn known_displays_right(
+        &self,
+        ids: &[String],
+        current: &Topology,
+        active_monitors: &[Monitor],
+        preserve: &dyn Fn(&str) -> bool,
+    ) -> bool {
+        let Ok(shown) = current.nodes_of(active_monitors.to_vec()) else {
+            return false;
+        };
+        if !self.matches_desktop_part(ids, &shown, preserve) {
+            return false;
+        }
+        let rotations = current.rotations_of(active_monitors);
+        if self.rotation.iter().any(|(id, rotation)| {
+            ids.contains(id) && !preserve(id) && rotations.get(id) != Some(rotation)
+        }) {
+            return false;
+        }
+        let Ok(monitors) = monitors() else {
+            return false;
+        };
+        for (id, enabled) in &self.hdr {
+            if ids.contains(id) && !preserve(id) {
+                let Some(m) = monitors.iter().find(|m| &m.device_id == id) else {
+                    return false;
+                };
+                if hdr_switch(m) != *enabled {
+                    return false;
                 }
-                Ok(current.keep_desktop(
-                    &active,
-                    &ids,
-                    &self.sources,
-                    primary,
-                    |paths, modes, flags| {
-                        // SAFETY: The compacted paths and referenced modes live through this call.
-                        unsafe { SetDisplayConfig(Some(paths), Some(modes), flags) }
-                    },
-                ))
-            },
-            || {
-                let shown = Topology::query()?;
-                shown.nodes_of(shown.active_monitors_strict()?)
-            },
-            apply,
-        )
+            }
+        }
+        for (id, percent) in &self.scale {
+            if ids.contains(id) && !preserve(id) {
+                let Some(m) = monitors.iter().find(|m| &m.device_id == id) else {
+                    return false;
+                };
+                if dpi_scale(m).ok() != Some(*percent) {
+                    return false;
+                }
+            }
+        }
+        for (id, source) in &self.sources {
+            if ids.contains(id) && !preserve(id) {
+                let Some(m) = active_monitors.iter().find(|m| &m.device_id == id) else {
+                    return false;
+                };
+                if m.source != *source {
+                    return false;
+                }
+            }
+        }
+        let wanted_groups = self
+            .clone_groups
+            .iter()
+            .map(|group| {
+                group
+                    .iter()
+                    .filter(|id| ids.contains(*id) && !preserve(id.as_str()))
+                    .cloned()
+                    .collect::<std::collections::BTreeSet<_>>()
+            })
+            .filter(|group| group.len() > 1)
+            .collect::<std::collections::BTreeSet<_>>();
+        let current_groups = Topology::clone_groups_of(active_monitors)
+            .into_iter()
+            .map(|group| {
+                group
+                    .into_iter()
+                    .filter(|id| ids.contains(id) && !preserve(id.as_str()))
+                    .collect::<std::collections::BTreeSet<_>>()
+            })
+            .filter(|group| group.len() > 1)
+            .collect::<std::collections::BTreeSet<_>>();
+        wanted_groups == current_groups
+    }
+
+    fn matches_desktop_part(
+        &self,
+        ids: &[String],
+        shown: &[butterpollo_media_policy::topology::Node],
+        preserve: &dyn Fn(&str) -> bool,
+    ) -> bool {
+        if shown
+            .iter()
+            .any(|n| !n.active || !ids.iter().any(|id| id == &n.device_id))
+        {
+            return false;
+        }
+        let saved: Vec<_> = self
+            .nodes
+            .iter()
+            .filter(|n| n.active && ids.contains(&n.device_id) && !preserve(&n.device_id))
+            .collect();
+        let has_primary = saved.iter().any(|n| n.primary);
+        saved.iter().all(|want| {
+            let Some(now) = shown.iter().find(|now| now.device_id == want.device_id) else {
+                return false;
+            };
+            now.active
+                && (!has_primary || now.primary == want.primary)
+                && now.desired_position == want.desired_position
+                && now.mode.width == want.mode.width
+                && now.mode.height == want.mode.height
+                && (now.mode.refresh_hz * 1000.0).round() == (want.mode.refresh_hz * 1000.0).round()
+        })
     }
 
     fn restore_settings(

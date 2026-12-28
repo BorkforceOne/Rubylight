@@ -1,7 +1,7 @@
 //! Journal replay and per-display restoration after a host crash or interrupted session.
 
 use super::{Entry, Journal, ManualDisplay, Mode, RecoveryHooks, dpi, hooks};
-use crate::display::{Monitor, Snapshot, Topology};
+use crate::display::{Monitor, RecoveryListing, Snapshot, Topology};
 use anyhow::{Context, Result, bail};
 use butterpollo_media_policy::topology::Node;
 use std::{
@@ -133,11 +133,14 @@ pub(super) struct Replay<'a> {
     pub hooks: RecoveryHooks,
     pub capture: &'a dyn Fn() -> Result<Snapshot>,
     pub arrange: &'a dyn Fn(&Snapshot, &[Node]) -> Result<()>,
-    pub active: &'a dyn Fn() -> Result<Vec<Monitor>>,
-    pub available: &'a dyn Fn() -> Result<Vec<Monitor>>,
+    pub active: &'a dyn Fn() -> Result<RecoveryListing>,
+    pub available: &'a dyn Fn() -> Result<RecoveryListing>,
     pub rotation: &'a dyn Fn(&str) -> Result<u32>,
     pub set_rotation: &'a dyn Fn(&str, u32) -> Result<()>,
     pub timing: &'a RestoreTiming<'a>,
+    pub hdr: &'a dyn Fn(&Monitor, bool) -> Result<()>,
+    pub scale: &'a dyn Fn(&Monitor) -> Result<u32>,
+    pub set_scale: &'a dyn Fn(&Monitor, u32) -> Result<()>,
 }
 
 type RestoreTiming<'a> =
@@ -155,11 +158,14 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
             },
             capture: &Snapshot::capture_for_recovery,
             arrange: &crate::display_arrangement::restore_arrangement,
-            active: &|| Topology::query()?.recovery_monitors(),
-            available: &|| Topology::query_all()?.available_for_recovery(),
+            active: &|| Ok(Topology::query()?.recovery_monitors()),
+            available: &|| Ok(Topology::query_all()?.available_for_recovery()),
             rotation: &crate::display::rotation,
             set_rotation: &crate::display::set_rotation,
             timing: &crate::display::restore_recorded_mode,
+            hdr: &crate::display::set_hdr,
+            scale: &crate::display::dpi_scale,
+            set_scale: &crate::display::set_dpi_scale,
         },
     )
 }
@@ -274,21 +280,28 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
         butterpollo_session::state::write_json(path, &journal)?;
     }
     let mut kept = journal.clone();
-    // A failed active list is not evidence that any display is absent.
-    // A failed available-target query still lets known active displays recover.
-    let (monitors, available_ids) = match (desktop.active)() {
-        Ok(monitors) => {
-            let available = (desktop.available)().ok().map(|all| {
-                all.into_iter()
-                    .map(|m| m.device_id)
-                    .collect::<BTreeSet<_>>()
-            });
-            (monitors, available)
-        }
+    // A failed or incomplete active list is not evidence that any display is
+    // absent. A failed available-target query still lets known active displays recover.
+    let (monitors, active_complete) = match (desktop.active)() {
+        Ok(listing) => (listing.monitors, listing.complete),
         Err(error) => {
             step("display list", Err(error));
-            (Vec::new(), None)
+            (Vec::new(), false)
         }
+    };
+    let available_ids = if active_complete {
+        match (desktop.available)() {
+            Ok(listing) if listing.complete => Some(
+                listing
+                    .monitors
+                    .into_iter()
+                    .map(|m| m.device_id)
+                    .collect::<BTreeSet<_>>(),
+            ),
+            _ => None,
+        }
+    } else {
+        None
     };
     // Entries expired this round, quarantined aside below instead of
     // silently vanishing from the rewritten journal.
@@ -371,7 +384,7 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
                     requested = m.hdr_requested,
                     "restoring HDR after a stream"
                 );
-                crate::display::set_hdr(m, previous)
+                (desktop.hdr)(m, previous)
             } else {
                 tracing::info!(
                     output = %m.display_name,
@@ -430,12 +443,12 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
                 &what("scale"),
                 restored(
                     &mut pending.scale,
-                    crate::display::dpi_scale(m).and_then(|current| {
+                    (desktop.scale)(m).and_then(|current| {
                         if !restore_scale_needed(entry.scale_requested, current, applied, previous)
                         {
                             return Ok(());
                         }
-                        crate::display::set_dpi_scale(m, previous)?;
+                        (desktop.set_scale)(m, previous)?;
                         scales.insert(id.clone(), previous);
                         Ok(())
                     }),

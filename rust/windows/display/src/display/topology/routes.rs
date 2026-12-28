@@ -179,6 +179,33 @@ pub(super) fn keep_active_modes(
         })
         .collect()
 }
+/// Keep active paths whose identity could not be read: one may be the missing
+/// saved display. Identified active paths not asked for are still switched off.
+pub(crate) fn keep_unidentified_active(
+    all: &[DISPLAYCONFIG_PATH_INFO],
+    identified: &[Monitor],
+    paths: &mut Vec<DISPLAYCONFIG_PATH_INFO>,
+) {
+    for path in all
+        .iter()
+        .filter(|p| p.flags & DISPLAYCONFIG_PATH_ACTIVE != 0)
+    {
+        let known = identified.iter().any(|m| {
+            m.adapter == path.targetInfo.adapterId
+                && m.target == path.targetInfo.id
+                && m.source == path.sourceInfo.id
+        });
+        let already = paths.iter().any(|p| {
+            p.targetInfo.adapterId == path.targetInfo.adapterId
+                && p.targetInfo.id == path.targetInfo.id
+                && p.sourceInfo.id == path.sourceInfo.id
+        });
+        if !known && !already {
+            paths.push(*path);
+        }
+    }
+}
+
 /// The active paths plus one route that switches `target` on, or None while
 /// the target is not connected. Active paths keep their mode indices, so the
 /// other displays keep their timings, positions and clone groups; Windows
@@ -559,10 +586,12 @@ impl Topology {
                 }
             },
         );
-        let paths = extended_paths_preferred(&candidates_by_target)?;
+        let mut paths = extended_paths_preferred(&candidates_by_target)?;
         if paths.is_empty() {
             bail!("no saved display targets are currently connected");
         }
+        let identified = topology.identified_monitors(false).monitors;
+        keep_unidentified_active(&topology.paths, &identified, &mut paths);
         let flags = SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES;
         // Displays that stay on their current source keep their timing and
         // position, such as a retained remote monitor that a restore must

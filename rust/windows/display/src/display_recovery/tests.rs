@@ -1,5 +1,6 @@
 use super::*;
 use crate::display::hdr_matches_applied as restore_hdr_needed;
+use crate::display::monitor;
 
 /// Exercise the real adoption and recording rules in a private journal, without
 /// installing a process-wide recovery path or spawning a watcher.
@@ -983,6 +984,61 @@ fn a_reset_leaves_nothing_of_the_displays_to_restore() -> Result<()> {
 }
 
 #[test]
+fn an_incomplete_list_never_expires_an_entry() -> Result<()> {
+    let listing = |monitors: Vec<crate::display::Monitor>, complete: bool| {
+        crate::display::RecoveryListing { monitors, complete }
+    };
+    for (active, available) in [
+        (listing(Vec::new(), false), listing(Vec::new(), true)),
+        (
+            listing(vec![monitor("other", 1, false)], true),
+            listing(Vec::new(), false),
+        ),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("display-recovery.json");
+        let mut journal = Journal::default();
+        journal.entries.insert(
+            "tv".into(),
+            Entry {
+                output: r"\\.\DISPLAY2".into(),
+                hdr: Some((false, true)),
+                virtual_display: true,
+                absent_since_unix_ms: Some(1),
+                ..Default::default()
+            },
+        );
+        butterpollo_session::state::write_json(&path, &journal)?;
+        restore::replay(
+            &path,
+            RecoverScope::StaleOnlyIfOwned,
+            restore::Replay {
+                hooks: RecoveryHooks {
+                    limiter: |_| unreachable!(),
+                    audio: |_| unreachable!(),
+                    microphone: |_| unreachable!(),
+                },
+                capture: &|| unreachable!(),
+                arrange: &|_, _| unreachable!(),
+                active: &|| Ok(active.clone()),
+                available: &|| Ok(available.clone()),
+                rotation: &|_| unreachable!(),
+                set_rotation: &|_, _| unreachable!(),
+                timing: &|_, _, _, _, _, _| unreachable!(),
+                hdr: &|_, _| unreachable!(),
+                scale: &|_| unreachable!(),
+                set_scale: &|_, _| unreachable!(),
+            },
+        )?;
+        let saved = read_journal(&path)?;
+        assert_eq!(saved.entries["tv"].absent_since_unix_ms, Some(1));
+        assert!(saved.entries["tv"].hdr.is_some());
+        assert!(!dir.path().join("display-recovery.expired.json").exists());
+    }
+    Ok(())
+}
+
+#[test]
 fn an_absent_virtual_entry_expires_on_its_second_absence_and_a_physical_one_after_the_grace() {
     let grace_ms = u64::try_from(ABSENT_EXPIRY_GRACE.as_millis()).unwrap();
     let now = 100 * grace_ms;
@@ -1458,8 +1514,18 @@ fn partial_layout_tracks_the_rate_windows_chose_until_restore_or_manual_override
                     unreadable.set(missed_reads);
                     bail!("display layout restored except TV refresh")
                 },
-                active: &|| Ok(vec![monitor("tv", 1, false)]),
-                available: &|| Ok(vec![monitor("tv", 1, false)]),
+                active: &|| {
+                    Ok(crate::display::RecoveryListing {
+                        monitors: vec![monitor("tv", 1, false)],
+                        complete: true,
+                    })
+                },
+                available: &|| {
+                    Ok(crate::display::RecoveryListing {
+                        monitors: vec![monitor("tv", 1, false)],
+                        complete: true,
+                    })
+                },
                 rotation: &|_| unreachable!(),
                 set_rotation: &|_, _| unreachable!(),
                 timing: &|id, previous, applied, requested, from, turn| {
@@ -1470,6 +1536,9 @@ fn partial_layout_tracks_the_rate_windows_chose_until_restore_or_manual_override
                     current.set(previous);
                     Ok(None)
                 },
+                hdr: &|_, _| unreachable!(),
+                scale: &|_| unreachable!(),
+                set_scale: &|_, _| unreachable!(),
             },
         );
         assert!(result.is_err());
@@ -1500,7 +1569,7 @@ fn partial_layout_tracks_the_rate_windows_chose_until_restore_or_manual_override
 
 mod startup_replay {
     use super::*;
-    use crate::display::{Topology, monitor};
+    use crate::display::{Monitor, Topology, monitor};
     use std::cell::{Cell, RefCell};
 
     #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1530,13 +1599,29 @@ mod startup_replay {
         Ok(())
     }
 
+    fn listing(monitors: Vec<Monitor>, complete: bool) -> crate::display::RecoveryListing {
+        crate::display::RecoveryListing { monitors, complete }
+    }
+
+    fn empty_snapshot() -> crate::display::Snapshot {
+        crate::display::Snapshot {
+            version: 1,
+            nodes: Vec::new(),
+            hdr: Default::default(),
+            clone_groups: Vec::new(),
+            scale: Default::default(),
+            rotation: Default::default(),
+            sources: Default::default(),
+        }
+    }
+
     impl Desktop {
         fn replay(&self, path: &Path, turn: u32, size: (u32, u32), fault: Fault) -> Result<()> {
             let current = Cell::new(turn);
             let size = Cell::new(size);
             let capture = || {
                 if matches!(fault, Fault::Source | Fault::Target) {
-                    Topology::failed_active_name(fault == Fault::Source)?;
+                    return Ok(empty_snapshot());
                 }
                 if fault == Fault::WakeOnRefusal && self.checkpoint.borrow().is_empty() {
                     return crate::display::Snapshot::decode(&serde_json::json!({
@@ -1562,6 +1647,18 @@ mod startup_replay {
                             applied
                         ));
                         self.checkpoint.replace(std::fs::read(path)?);
+                        if matches!(fault, Fault::Source | Fault::Target) {
+                            let active = listing(Vec::new(), false);
+                            let available = listing(Vec::new(), false);
+                            before.restore_excluding_with(
+                                &[],
+                                &active,
+                                &available,
+                                |_| false,
+                                |_, _| panic!("no display identified"),
+                                |_| panic!("no display identified"),
+                            )?;
+                        }
                         if matches!(
                             fault,
                             Fault::Refused
@@ -1582,14 +1679,17 @@ mod startup_replay {
                         Ok(())
                     },
                     active: &|| match fault {
-                        Fault::AfterLayout => Topology::failed_active_name(true),
-                        Fault::Available | Fault::Absent => Ok(vec![]),
-                        _ => Ok(vec![monitor("tv", 1, false)]),
+                        Fault::Source | Fault::Target | Fault::AfterLayout => {
+                            Ok(listing(Vec::new(), false))
+                        }
+                        Fault::Available | Fault::Absent => Ok(listing(Vec::new(), true)),
+                        _ => Ok(listing(vec![monitor("tv", 1, false)], true)),
                     },
                     available: &|| match fault {
-                        Fault::Available => Topology::failed_active_name(false),
-                        Fault::Absent => Ok(vec![]),
-                        _ => Ok(vec![monitor("tv", 1, false)]),
+                        Fault::Available => anyhow::bail!("display list unavailable"),
+                        Fault::Source | Fault::Target => Ok(listing(Vec::new(), false)),
+                        Fault::Absent => Ok(listing(Vec::new(), true)),
+                        _ => Ok(listing(vec![monitor("tv", 1, false)], true)),
                     },
                     rotation: &|_| Ok(current.get()),
                     set_rotation: &|id, rotation| {
@@ -1619,6 +1719,9 @@ mod startup_replay {
                         });
                         Ok(None)
                     },
+                    hdr: &|_, _| unreachable!(),
+                    scale: &|_| unreachable!(),
+                    set_scale: &|_, _| unreachable!(),
                 },
             )
         }
@@ -1643,16 +1746,19 @@ mod startup_replay {
             let saved = read_journal(&path)?;
             assert_eq!(saved.entries["tv"].rotation, Some((1, 2)));
             assert_eq!(saved.entries["tv"].mode_rate, Some(MODES));
-            assert!(saved.entries["display-arrangement"].passes.none());
+            assert!(saved.entries.contains_key("display-arrangement"));
+            assert!(!saved.entries["display-arrangement"].passes.none());
             assert!(!saved.entries.contains_key("other"));
             for name in ["limiter", "audio", "microphone"] {
                 assert!(dir.path().join(name).exists());
             }
             assert!(desktop.writes.borrow().is_empty());
             assert_eq!(desktop.readbacks.get(), 0);
-            let before = std::fs::read(&path)?;
             assert!(recover_pending_at_with(&path, &pending, |p| replay(p, fault)).is_err());
-            assert_eq!(std::fs::read(&path)?, before);
+            let after = read_journal(&path)?;
+            assert_eq!(after.entries["tv"].rotation, Some((1, 2)));
+            assert_eq!(after.entries["tv"].mode_rate, Some(MODES));
+            assert!(after.entries.contains_key("display-arrangement"));
             assert!(recover_pending_at_with(&path, &pending, |p| replay(
                 p,
                 Fault::None
@@ -1662,6 +1768,233 @@ mod startup_replay {
             assert_eq!(desktop.readbacks.get(), 1);
             assert!(read_journal(&path)?.entries.is_empty());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn an_unknown_display_at_startup_does_not_hold_back_layout_hdr_mode_and_scale() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("display-recovery.json");
+        let before = crate::display::Snapshot::decode(&serde_json::json!({
+            "topology": [["tv"]], "primary": "tv",
+            "modes": {"tv": {"w": 1920, "h": 1080, "num": 60, "den": 1}}
+        }))?;
+        let mut journal = Journal::default();
+        journal.entries.insert(
+            "tv".into(),
+            Entry {
+                output: "TV".into(),
+                mode_rate: Some(MODES),
+                hdr: Some((false, true)),
+                scale: Some((100, 150)),
+                ..Default::default()
+            },
+        );
+        journal.entries.insert(
+            "display-arrangement".into(),
+            Entry {
+                arrangement: Some((before.clone(), before.nodes.clone())),
+                ..Default::default()
+            },
+        );
+        butterpollo_session::state::write_json(&path, &journal)?;
+        let arranged = Cell::new(false);
+        let readbacks = Cell::new(0);
+        let hdr_set = RefCell::new(None);
+        let scale_reads = Cell::new(0);
+        let set_scales = Cell::new(0);
+        let live = shown(1, (2560, 1440))?;
+        let mut tv = monitor("tv", 1, false);
+        tv.hdr_enabled = true;
+        tv.hdr_requested = true;
+        let active = listing(vec![tv.clone()], false);
+        let available = listing(vec![tv], false);
+        let capture = || Ok(live.clone());
+        restore::replay(
+            &path,
+            RecoverScope::StaleOnlyIfOwned,
+            restore::Replay {
+                hooks: RecoveryHooks {
+                    limiter: |_| unreachable!(),
+                    audio: |_| unreachable!(),
+                    microphone: |_| unreachable!(),
+                },
+                capture: &capture,
+                arrange: &|_, _| {
+                    arranged.set(true);
+                    Ok(())
+                },
+                active: &|| Ok(active.clone()),
+                available: &|| Ok(available.clone()),
+                rotation: &|_| unreachable!(),
+                set_rotation: &|_, _| unreachable!(),
+                timing: &|id, previous, applied, requested, from, reference| {
+                    assert_eq!((id, previous, applied), ("tv", MODES.0, MODES.1));
+                    assert_eq!((requested, from, reference), (false, None, None));
+                    readbacks.set(readbacks.get() + 1);
+                    Ok(None)
+                },
+                hdr: &|_, enabled| {
+                    *hdr_set.borrow_mut() = Some(enabled);
+                    Ok(())
+                },
+                scale: &|_| {
+                    scale_reads.set(scale_reads.get() + 1);
+                    Ok(100)
+                },
+                set_scale: &|_, _| {
+                    set_scales.set(set_scales.get() + 1);
+                    Ok(())
+                },
+            },
+        )?;
+        assert!(arranged.get());
+        assert_eq!(readbacks.get(), 1);
+        assert_eq!(*hdr_set.borrow(), Some(false));
+        assert_eq!(scale_reads.get(), 1);
+        assert_eq!(set_scales.get(), 0);
+        assert!(read_journal(&path)?.entries.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_layout_with_an_unidentified_saved_display_stays_pending() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("display-recovery.json");
+        let before = crate::display::Snapshot::decode(&serde_json::json!({
+            "topology": [["a"], ["b"]], "primary": "a",
+            "modes": {
+                "a": {"w": 1920, "h": 1080, "num": 60, "den": 1},
+                "b": {"w": 1920, "h": 1080, "num": 60, "den": 1}
+            }
+        }))?;
+        let mut journal = Journal::default();
+        journal.entries.insert(
+            "display-arrangement".into(),
+            Entry {
+                arrangement: Some((before.clone(), before.nodes.clone())),
+                ..Default::default()
+            },
+        );
+        butterpollo_session::state::write_json(&path, &journal)?;
+        let live = crate::display::Snapshot::decode(&serde_json::json!({
+            "topology": [["a"]], "primary": "a",
+            "layouts": {"a": {"rotation": 0}},
+            "modes": {"a": {"w": 1920, "h": 1080, "num": 60, "den": 1}}
+        }))?;
+        let active = listing(vec![monitor("a", 1, false)], false);
+        let available = listing(vec![monitor("a", 1, false)], false);
+        let capture = || Ok(live.clone());
+        let result = restore::replay(
+            &path,
+            RecoverScope::StaleOnlyIfOwned,
+            restore::Replay {
+                hooks: RecoveryHooks {
+                    limiter: |_| unreachable!(),
+                    audio: |_| unreachable!(),
+                    microphone: |_| unreachable!(),
+                },
+                capture: &capture,
+                arrange: &|before, _applied| {
+                    before.restore_excluding_with(
+                        &[],
+                        &active,
+                        &available,
+                        |_| false,
+                        |_, _| Ok(()),
+                        |_| Ok(()),
+                    )
+                },
+                active: &|| Ok(active.clone()),
+                available: &|| Ok(available.clone()),
+                rotation: &|_| unreachable!(),
+                set_rotation: &|_, _| unreachable!(),
+                timing: &|_, _, _, _, _, _| unreachable!(),
+                hdr: &|_, _| unreachable!(),
+                scale: &|_| unreachable!(),
+                set_scale: &|_, _| unreachable!(),
+            },
+        );
+        let error = result.unwrap_err();
+        assert!(!crate::display::restore_was_refused(&error));
+        let saved = read_journal(&path)?;
+        assert!(saved.entries["display-arrangement"].arrangement.is_some());
+        assert!(!saved.entries["display-arrangement"].passes.none());
+        assert!(!dir.path().join("display-recovery.expired.json").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn a_retry_with_the_known_displays_already_right_writes_nothing() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("display-recovery.json");
+        let before = crate::display::Snapshot::decode(&serde_json::json!({
+            "topology": [["a"], ["b"]], "primary": "a",
+            "modes": {
+                "a": {"w": 1920, "h": 1080, "num": 60, "den": 1},
+                "b": {"w": 1920, "h": 1080, "num": 60, "den": 1}
+            }
+        }))?;
+        let mut journal = Journal::default();
+        journal.entries.insert(
+            "display-arrangement".into(),
+            Entry {
+                arrangement: Some((before.clone(), before.nodes.clone())),
+                ..Default::default()
+            },
+        );
+        butterpollo_session::state::write_json(&path, &journal)?;
+        let live = crate::display::Snapshot::decode(&serde_json::json!({
+            "topology": [["a"]], "primary": "a",
+            "layouts": {"a": {"rotation": 0}},
+            "modes": {"a": {"w": 1920, "h": 1080, "num": 60, "den": 1}}
+        }))?;
+        let active = listing(vec![monitor("a", 1, false)], false);
+        let available = listing(vec![monitor("a", 1, false)], false);
+        let known_right = Cell::new(false);
+        let writes = Cell::new(0);
+        let run = || {
+            let capture = || Ok(live.clone());
+            restore::replay(
+                &path,
+                RecoverScope::StaleOnlyIfOwned,
+                restore::Replay {
+                    hooks: RecoveryHooks {
+                        limiter: |_| unreachable!(),
+                        audio: |_| unreachable!(),
+                        microphone: |_| unreachable!(),
+                    },
+                    capture: &capture,
+                    arrange: &|before, _applied| {
+                        let right = known_right.get();
+                        before.restore_excluding_with(
+                            &[],
+                            &active,
+                            &available,
+                            |_| right,
+                            |_, _| {
+                                writes.set(writes.get() + 1);
+                                Ok(())
+                            },
+                            |_| Ok(()),
+                        )
+                    },
+                    active: &|| Ok(active.clone()),
+                    available: &|| Ok(available.clone()),
+                    rotation: &|_| unreachable!(),
+                    set_rotation: &|_, _| unreachable!(),
+                    timing: &|_, _, _, _, _, _| unreachable!(),
+                    hdr: &|_, _| unreachable!(),
+                    scale: &|_| unreachable!(),
+                    set_scale: &|_, _| unreachable!(),
+                },
+            )
+        };
+        assert!(run().is_err());
+        assert_eq!(writes.get(), 1);
+        known_right.set(true);
+        assert!(run().is_err());
+        assert_eq!(writes.get(), 1);
         Ok(())
     }
 
@@ -1766,7 +2099,11 @@ mod startup_replay {
                 desktop.replay(p, 2, (1440, 2560), fault)
             })?
             .unwrap();
-            assert!(first.to_string().contains("name query failed"));
+            assert!(
+                first
+                    .to_string()
+                    .contains("display unavailable for rotation")
+            );
             let journal = read_journal(&path)?;
             assert_eq!(journal.entries["tv"].rotation, Some((1, 2)));
             assert_eq!(journal.entries["tv"].mode_rate, Some(MODES));

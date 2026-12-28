@@ -38,25 +38,21 @@ impl Topology {
         topology
     }
 
-    /// Fail exactly one CCD source or target name packet on an active route.
-    pub(crate) fn failed_active_name(source: bool) -> Result<Vec<Monitor>> {
-        Self::active_tv().fail_name_packet(source)
-    }
-
-    fn fail_name_packet(&self, source: bool) -> Result<Vec<Monitor>> {
+    fn fail_name_packet_listing(&self, source: bool) -> super::RecoveryListing {
         let mut packets = [if source { ERROR_BUSY.0 } else { 0 }, ERROR_BUSY.0].into_iter();
-        self.active_monitors_strict_with(
+        self.recovery_monitors_with(
             None,
             false,
             |_| packets.next().unwrap() as i32,
             str::to_owned,
+            |_| true,
         )
     }
 
     pub(crate) fn failed_rotation_write(id: &str, rotation: u32, source: bool) -> Result<()> {
         Self::active_tv().apply_rotations(
             &std::collections::BTreeMap::from([(id.into(), rotation)]),
-            |t| t.fail_name_packet(source),
+            |t| Ok(t.fail_name_packet_listing(source).monitors),
             |_| panic!("incomplete route reached CCD"),
             |_, _| panic!("incomplete route reached GDI"),
         )
@@ -1104,6 +1100,439 @@ fn ending_an_extended_stream_keeps_the_second_screens_exact_timing() {
         Some("main"),
         |_, _, _| panic!("already back")
     ));
+}
+
+fn test_path(
+    adapter: u32,
+    source: u32,
+    target: u32,
+    active: bool,
+    available: bool,
+) -> DISPLAYCONFIG_PATH_INFO {
+    let luid = LUID {
+        LowPart: adapter,
+        HighPart: 0,
+    };
+    let mut path = DISPLAYCONFIG_PATH_INFO::default();
+    path.sourceInfo.adapterId = luid;
+    path.sourceInfo.id = source;
+    path.targetInfo.adapterId = luid;
+    path.targetInfo.id = target;
+    path.targetInfo.targetAvailable = available.into();
+    path.flags = if active { DISPLAYCONFIG_PATH_ACTIVE } else { 0 };
+    path
+}
+
+fn write_name(dst: &mut [u16], name: &str) {
+    for (slot, unit) in dst.iter_mut().zip(name.encode_utf16()) {
+        *slot = unit;
+    }
+}
+
+#[test]
+fn one_failed_target_name_leaves_the_other_displays_listed_and_the_list_incomplete() {
+    let topology = Topology {
+        paths: vec![
+            test_path(0x100, 0, 258, true, true),
+            test_path(0x200, 1, 1, true, true),
+        ],
+        modes: Vec::new(),
+    };
+    let listing = topology.recovery_monitors_with(
+        None,
+        false,
+        |header_ptr| {
+            // SAFETY: `query_monitor_path` passes a pointer to a complete, live
+            // source- or target-name packet with its header at offset 0.
+            let header = unsafe { *header_ptr };
+            match header.r#type {
+                DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME => {
+                    // SAFETY: The header came from a live `DISPLAYCONFIG_SOURCE_DEVICE_NAME`.
+                    let source =
+                        unsafe { &mut *header_ptr.cast::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() };
+                    let name = match (header.adapterId.LowPart, header.id) {
+                        (0x100, 0) => r"\\.\DISPLAY9",
+                        (0x200, 1) => r"\\.\DISPLAY1",
+                        other => panic!("unexpected source query {other:?}"),
+                    };
+                    write_name(&mut source.viewGdiDeviceName, name);
+                    0
+                }
+                DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME => {
+                    if header.adapterId.LowPart == 0x200 {
+                        return ERROR_GEN_FAILURE.0 as i32;
+                    }
+                    // SAFETY: The header came from a live `DISPLAYCONFIG_TARGET_DEVICE_NAME`.
+                    let target =
+                        unsafe { &mut *header_ptr.cast::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() };
+                    write_name(
+                        &mut target.monitorDevicePath,
+                        r"\\?\DISPLAY#RBY0001#1&28a6823a&0&UID258#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}",
+                    );
+                    write_name(&mut target.monitorFriendlyDeviceName, "Known");
+                    0
+                }
+                other => panic!("unexpected device info type {other:?}"),
+            }
+        },
+        |path| format!("id:{path}"),
+        |_| true,
+    );
+    assert_eq!(listing.monitors.len(), 1);
+    assert_eq!(listing.monitors[0].display_name, r"\\.\DISPLAY9");
+    assert!(!listing.complete);
+}
+
+#[test]
+fn one_display_without_a_path_keeps_its_id_and_two_are_both_skipped() {
+    let one = Topology {
+        paths: vec![
+            test_path(0x100, 0, 258, true, true),
+            test_path(0x200, 1, 1, true, true),
+        ],
+        modes: Vec::new(),
+    };
+    let info = |header_ptr: *mut DISPLAYCONFIG_DEVICE_INFO_HEADER| {
+        // SAFETY: `query_monitor_path` passes a pointer to a complete, live
+        // source- or target-name packet with its header at offset 0.
+        let header = unsafe { *header_ptr };
+        match header.r#type {
+            DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME => {
+                // SAFETY: The header came from a live `DISPLAYCONFIG_SOURCE_DEVICE_NAME`.
+                let source = unsafe { &mut *header_ptr.cast::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() };
+                write_name(
+                    &mut source.viewGdiDeviceName,
+                    if header.adapterId.LowPart == 0x100 {
+                        DISPLAY1
+                    } else {
+                        DISPLAY2
+                    },
+                );
+                0
+            }
+            DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME => {
+                // SAFETY: The header came from a live `DISPLAYCONFIG_TARGET_DEVICE_NAME`.
+                let target = unsafe { &mut *header_ptr.cast::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() };
+                if header.adapterId.LowPart == 0x100 {
+                    write_name(&mut target.monitorDevicePath, "path-good");
+                    write_name(&mut target.monitorFriendlyDeviceName, "Good");
+                } else {
+                    // Empty monitor path stays empty; only a source name is required.
+                    write_name(&mut target.monitorFriendlyDeviceName, "No path");
+                }
+                0
+            }
+            other => panic!("unexpected device info type {other:?}"),
+        }
+    };
+    let listing = one.recovery_monitors_with(None, false, info, super::monitor_id, |_| true);
+    assert_eq!(listing.monitors.len(), 2);
+    assert_eq!(
+        listing
+            .monitors
+            .iter()
+            .map(|m| m.device_id.clone())
+            .collect::<std::collections::BTreeSet<_>>(),
+        [super::monitor_id(""), super::monitor_id("path-good")]
+            .into_iter()
+            .collect()
+    );
+    assert!(listing.complete);
+
+    let two = Topology {
+        paths: vec![
+            test_path(0x100, 0, 258, true, true),
+            test_path(0x200, 1, 1, true, true),
+        ],
+        modes: Vec::new(),
+    };
+    let listing = two.recovery_monitors_with(
+        None,
+        false,
+        |header_ptr| {
+            // SAFETY: `query_monitor_path` passes a pointer to a complete, live
+            // source- or target-name packet with its header at offset 0.
+            let header = unsafe { *header_ptr };
+            match header.r#type {
+                DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME => {
+                    // SAFETY: The header came from a live `DISPLAYCONFIG_SOURCE_DEVICE_NAME`.
+                    let source =
+                        unsafe { &mut *header_ptr.cast::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() };
+                    let name = if header.adapterId.LowPart == 0x100 {
+                        DISPLAY1
+                    } else {
+                        DISPLAY2
+                    };
+                    write_name(&mut source.viewGdiDeviceName, name);
+                    0
+                }
+                DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME => {
+                    // SAFETY: The header came from a live `DISPLAYCONFIG_TARGET_DEVICE_NAME`.
+                    // Both empty paths resolve to the same constant identity.
+                    0
+                }
+                other => panic!("unexpected device info type {other:?}"),
+            }
+        },
+        super::monitor_id,
+        |_| true,
+    );
+    assert!(listing.monitors.is_empty());
+    assert!(!listing.complete);
+}
+
+#[test]
+fn a_forced_target_without_a_monitor_is_kept_beside_a_good_display() {
+    let topology = Topology {
+        paths: vec![
+            test_path(0x100, 0, 10, true, true),
+            test_path(0x200, 1, 20, true, true),
+        ],
+        modes: Vec::new(),
+    };
+    let listing = topology.recovery_monitors_with(
+        None,
+        false,
+        |header_ptr| {
+            // SAFETY: `query_monitor_path` passes a pointer to a complete, live
+            // source- or target-name packet with its header at offset 0.
+            let header = unsafe { *header_ptr };
+            match header.r#type {
+                DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME => {
+                    // SAFETY: The header came from a live `DISPLAYCONFIG_SOURCE_DEVICE_NAME`.
+                    let source =
+                        unsafe { &mut *header_ptr.cast::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() };
+                    write_name(
+                        &mut source.viewGdiDeviceName,
+                        if header.adapterId.LowPart == 0x100 {
+                            DISPLAY1
+                        } else {
+                            DISPLAY2
+                        },
+                    );
+                    0
+                }
+                DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME => {
+                    // SAFETY: The header came from a live `DISPLAYCONFIG_TARGET_DEVICE_NAME`.
+                    let target =
+                        unsafe { &mut *header_ptr.cast::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() };
+                    if header.adapterId.LowPart == 0x100 {
+                        write_name(&mut target.monitorDevicePath, "path-good");
+                        write_name(&mut target.monitorFriendlyDeviceName, "Good");
+                    } else {
+                        // A forced target without a monitor has no friendly name.
+                        write_name(&mut target.monitorDevicePath, "path-forced");
+                    }
+                    0
+                }
+                other => panic!("unexpected device info type {other:?}"),
+            }
+        },
+        str::to_owned,
+        |_| true,
+    );
+    assert_eq!(listing.monitors.len(), 2);
+    assert_eq!(
+        listing
+            .monitors
+            .iter()
+            .map(|m| m.device_id.as_str())
+            .collect::<std::collections::BTreeSet<_>>(),
+        ["path-forced", "path-good"].into_iter().collect()
+    );
+    assert!(listing.complete);
+}
+
+#[test]
+fn a_display_whose_mode_cannot_be_read_is_skipped_and_clears_complete() {
+    let topology = Topology {
+        paths: vec![
+            test_path(0x100, 0, 10, true, true),
+            test_path(0x200, 1, 20, true, true),
+        ],
+        modes: Vec::new(),
+    };
+    let listing = topology.recovery_monitors_with(
+        None,
+        false,
+        |header_ptr| {
+            // SAFETY: `query_monitor_path` passes a pointer to a complete, live
+            // source- or target-name packet with its header at offset 0.
+            let header = unsafe { *header_ptr };
+            match header.r#type {
+                DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME => {
+                    // SAFETY: The header came from a live `DISPLAYCONFIG_SOURCE_DEVICE_NAME`.
+                    let source =
+                        unsafe { &mut *header_ptr.cast::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() };
+                    write_name(
+                        &mut source.viewGdiDeviceName,
+                        if header.adapterId.LowPart == 0x100 {
+                            DISPLAY1
+                        } else {
+                            DISPLAY2
+                        },
+                    );
+                    0
+                }
+                DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME => {
+                    // SAFETY: The header came from a live `DISPLAYCONFIG_TARGET_DEVICE_NAME`.
+                    let target =
+                        unsafe { &mut *header_ptr.cast::<DISPLAYCONFIG_TARGET_DEVICE_NAME>() };
+                    write_name(
+                        &mut target.monitorDevicePath,
+                        if header.adapterId.LowPart == 0x100 {
+                            "path1"
+                        } else {
+                            "path2"
+                        },
+                    );
+                    0
+                }
+                other => panic!("unexpected device info type {other:?}"),
+            }
+        },
+        str::to_owned,
+        |m| m.adapter.LowPart == 0x100,
+    );
+    assert_eq!(listing.monitors.len(), 1);
+    assert_eq!(listing.monitors[0].device_id, "path1");
+    assert!(!listing.complete);
+}
+
+#[test]
+fn an_unknown_active_display_does_not_block_a_rotation_of_another() {
+    let mut topology = Topology {
+        paths: vec![
+            test_path(0x100, 0, 10, true, true),
+            test_path(0x200, 1, 20, true, true),
+        ],
+        modes: Vec::new(),
+    };
+    topology.paths[0].targetInfo.rotation = DISPLAYCONFIG_ROTATION_IDENTITY;
+    let ccd = std::cell::Cell::new(false);
+    let committed = std::cell::RefCell::new(Vec::new());
+    topology
+        .apply_rotations(
+            &std::collections::BTreeMap::from([("known".to_string(), 2)]),
+            |t| {
+                Ok(t.identified_monitors_with(
+                    None,
+                    false,
+                    |header_ptr| {
+                        // SAFETY: `query_monitor_path` passes a pointer to a complete, live
+                        // source- or target-name packet with its header at offset 0.
+                        let header = unsafe { *header_ptr };
+                        match header.r#type {
+                            DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME => {
+                                // SAFETY: The header came from a live `DISPLAYCONFIG_SOURCE_DEVICE_NAME`.
+                                let source = unsafe {
+                                    &mut *header_ptr.cast::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>()
+                                };
+                                write_name(&mut source.viewGdiDeviceName, DISPLAY1);
+                                0
+                            }
+                            DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME => {
+                                if header.adapterId.LowPart == 0x200 {
+                                    return ERROR_GEN_FAILURE.0 as i32;
+                                }
+                                // SAFETY: The header came from a live `DISPLAYCONFIG_TARGET_DEVICE_NAME`.
+                                let target = unsafe {
+                                    &mut *header_ptr.cast::<DISPLAYCONFIG_TARGET_DEVICE_NAME>()
+                                };
+                                write_name(&mut target.monitorDevicePath, "path-known");
+                                0
+                            }
+                            other => panic!("unexpected device info type {other:?}"),
+                        }
+                    },
+                    |path| {
+                        if path == "path-known" {
+                            "known".to_string()
+                        } else {
+                            "other".to_string()
+                        }
+                    },
+                )
+                .monitors)
+            },
+            |_| {
+                ccd.set(true);
+                Ok(())
+            },
+            |id, rotation| committed.borrow_mut().push((id.to_string(), rotation)),
+        )
+        .unwrap();
+    assert!(ccd.get());
+    assert_eq!(*committed.borrow(), [("known".to_string(), 2)]);
+    assert_eq!(
+        topology.paths[0].targetInfo.rotation,
+        DISPLAYCONFIG_ROTATION_ROTATE90
+    );
+}
+
+#[test]
+fn a_requested_display_that_is_unknown_still_stops_the_rotation_before_ccd() {
+    let mut topology = Topology {
+        paths: vec![
+            test_path(0x100, 0, 10, true, true),
+            test_path(0x200, 1, 20, true, true),
+        ],
+        modes: Vec::new(),
+    };
+    topology.paths[0].targetInfo.rotation = DISPLAYCONFIG_ROTATION_IDENTITY;
+    let error = topology
+        .apply_rotations(
+            &std::collections::BTreeMap::from([("unknown".to_string(), 2)]),
+            |t| {
+                Ok(t.identified_monitors_with(
+                    None,
+                    false,
+                    |header_ptr| {
+                        // SAFETY: `query_monitor_path` passes a pointer to a complete, live
+                        // source- or target-name packet with its header at offset 0.
+                        let header = unsafe { *header_ptr };
+                        match header.r#type {
+                            DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME => {
+                                // SAFETY: The header came from a live `DISPLAYCONFIG_SOURCE_DEVICE_NAME`.
+                                let source = unsafe {
+                                    &mut *header_ptr.cast::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>()
+                                };
+                                write_name(&mut source.viewGdiDeviceName, DISPLAY1);
+                                0
+                            }
+                            DISPLAYCONFIG_DEVICE_INFO_GET_TARGET_NAME => {
+                                if header.adapterId.LowPart == 0x200 {
+                                    return ERROR_GEN_FAILURE.0 as i32;
+                                }
+                                // SAFETY: The header came from a live `DISPLAYCONFIG_TARGET_DEVICE_NAME`.
+                                let target = unsafe {
+                                    &mut *header_ptr.cast::<DISPLAYCONFIG_TARGET_DEVICE_NAME>()
+                                };
+                                write_name(&mut target.monitorDevicePath, "path-known");
+                                0
+                            }
+                            other => panic!("unexpected device info type {other:?}"),
+                        }
+                    },
+                    |path| {
+                        if path == "path-known" {
+                            "known".to_string()
+                        } else {
+                            "other".to_string()
+                        }
+                    },
+                )
+                .monitors)
+            },
+            |_| panic!("incomplete route reached CCD"),
+            |_, _| panic!("incomplete route reached GDI"),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("unknown"));
+    assert_eq!(
+        topology.paths[0].targetInfo.rotation,
+        DISPLAYCONFIG_ROTATION_IDENTITY
+    );
 }
 
 #[test]
