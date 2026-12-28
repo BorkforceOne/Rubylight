@@ -3628,3 +3628,6 @@
 ["In Automatic mode, hold the right mouse button to turn the camera, then release it to put the pointer back. Turn this on if the camera spins too fast in games that keep the pointer visible.", "在自動模式下，按住滑鼠右鍵轉動視角，放開後指標會回到原位。如果遊戲一直顯示指標且視角轉動過快，請開啟此選項。"]
 ["To use two controllers, choose {0} under {1}. Then select a different controller in each game.", "如要使用兩個控制器，請在「{1}」中選擇「{0}」。接著在兩個遊戲中分別選擇不同的控制器。"]
 ["Sign in again", "重新登入"]
+["This Apple TV has no web browser.", "此 Apple TV 沒有網頁瀏覽器。"]
+["Select", "選取"]
+["Buttons", "按鍵"]

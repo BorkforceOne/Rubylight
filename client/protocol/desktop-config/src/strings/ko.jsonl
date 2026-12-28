@@ -3628,3 +3628,6 @@
 ["In Automatic mode, hold the right mouse button to turn the camera, then release it to put the pointer back. Turn this on if the camera spins too fast in games that keep the pointer visible.", "자동 모드에서 마우스 오른쪽 버튼을 누른 채 카메라를 돌리고 버튼을 놓으면 포인터가 원래 위치로 돌아갑니다. 포인터가 계속 표시되는 게임에서 카메라가 너무 빨리 회전하면 이 옵션을 켜세요."]
 ["To use two controllers, choose {0} under {1}. Then select a different controller in each game.", "컨트롤러 두 개를 사용하려면 ‘{1}’에서 ‘{0}’를 선택하세요. 그런 다음 각 게임에서 서로 다른 컨트롤러를 선택하세요."]
 ["Sign in again", "다시 로그인"]
+["This Apple TV has no web browser.", "이 Apple TV에는 웹 브라우저가 없습니다."]
+["Select", "선택"]
+["Buttons", "버튼"]

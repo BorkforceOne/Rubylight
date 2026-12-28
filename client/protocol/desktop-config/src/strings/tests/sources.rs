@@ -1,7 +1,7 @@
 //! Source inventories for the desktop localization table tests (`SOURCES` and `MARKED_ONLY`).
 
 /// The UI sources, up to their test modules.
-pub(super) const SOURCES: [(&str, &str); 182] = [
+pub(super) const SOURCES: [(&str, &str); 184] = [
     (
         "ui/settings/private_networks.rs",
         include_str!("../../../../desktop-ui/src/ui/settings/private_networks.rs"),
@@ -251,6 +251,10 @@ pub(super) const SOURCES: [(&str, &str); 182] = [
     (
         "ui/controller_studio.rs",
         include_str!("../../../../desktop-ui/src/ui/controller_studio.rs"),
+    ),
+    (
+        "ui/controller_studio/input.rs",
+        include_str!("../../../../desktop-ui/src/ui/controller_studio/input.rs"),
     ),
     (
         "ui/controller_studio/test_mode.rs",
@@ -667,6 +671,10 @@ pub(super) const SOURCES: [(&str, &str); 182] = [
         include_str!("../../../../desktop-ui/src/glyphs.rs"),
     ),
     (
+        "input_source.rs",
+        include_str!("../../../../desktop-ui/src/input_source.rs"),
+    ),
+    (
         "network_test.rs",
         include_str!("../../../../desktop-ui/src/network_test.rs"),
     ),
@@ -694,7 +702,11 @@ pub(super) const SOURCES: [(&str, &str); 182] = [
 ];
 
 /// Read for its marked texts and its toasts only. The desktop HUD belongs in SOURCES.
-pub(super) const MARKED_ONLY: [(&str, &str); 83] = [
+pub(super) const MARKED_ONLY: [(&str, &str); 84] = [
+    (
+        "sdl.rs",
+        include_str!("../../../../desktop-media/src/sdl.rs"),
+    ),
     (
         "traverse/overlay/messages.rs",
         include_str!("../../../../traverse/src/overlay/messages.rs"),
