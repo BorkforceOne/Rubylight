@@ -2,6 +2,13 @@
 
 use super::super::*;
 
+pub(crate) fn input_only_launch(
+    audio: Option<stream::AudioOnly>,
+    role: nightjar_core::http::AppRole,
+) -> bool {
+    audio.is_some() || role == nightjar_core::http::AppRole::InputOnly
+}
+
 /// A session whose picture nobody sees (input only, microphone only): the plainest stream, and
 /// nothing that needs the GPU renderer (Linux would switch to it, or refuse with OpenGL set).
 pub(crate) fn input_only_settings(settings: &mut config::Settings) {
@@ -55,6 +62,59 @@ pub(crate) fn plain_planes(
 ) -> bool {
     request.prefer_yuv444 = false;
     planned(&request)
+}
+
+/// Formats to check on a launch that will actually set up a video decoder.
+#[cfg(target_os = "linux")]
+pub(crate) fn native_probe_formats(
+    input_only: bool,
+    settings: &config::Settings,
+    host_modes: u32,
+    decodable: u32,
+) -> Option<u32> {
+    (!input_only)
+        .then(|| stream::plain_formats(settings.codec, settings.hdr, host_modes, decodable))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn only_video_launches_request_an_automatic_h264_check() {
+    use nightjar_core::http::AppControl;
+    use nightjar_core::sdp::VIDEO_FORMAT_H264;
+    use stream::AudioOnly::{Microphone, Speakers};
+
+    let mut app = super::audio_only_app(Microphone);
+    for (audio, control, small, expected) in [
+        (Some(Microphone), AppControl::None, false, None),
+        (Some(Speakers), AppControl::None, false, None),
+        (None, AppControl::Input, false, None),
+        (None, AppControl::None, true, None),
+        (None, AppControl::None, false, Some(VIDEO_FORMAT_H264)),
+        (None, AppControl::Monitor, false, Some(VIDEO_FORMAT_H264)),
+    ] {
+        app.control = control;
+        let mut settings = config::Settings {
+            codec: config::CodecPreference::H264,
+            native_decoding: config::NativeDecoding::Automatic,
+            ..Default::default()
+        };
+        let input_only = input_only_launch(audio, app.role(small));
+        if input_only {
+            input_only_settings(&mut settings);
+        }
+        if small {
+            small_stream(&mut settings);
+        }
+        if let Some(direction) = audio {
+            audio_only_settings(&mut settings, direction);
+        }
+        assert_eq!(settings.native_decoding, config::NativeDecoding::Automatic);
+        assert_eq!(
+            native_probe_formats(input_only, &settings, 0, u32::MAX),
+            expected,
+            "{audio:?}, {control:?}, small={small}",
+        );
+    }
 }
 
 /// The decoder, formats and whether HEVC Main can try KMS planes.

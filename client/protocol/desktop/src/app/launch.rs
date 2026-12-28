@@ -982,7 +982,8 @@ impl App {
             ],
             cli_options.is_some_and(|options| options.hdr.is_some()),
         );
-        if audio_only.is_some() || app.role(small) == nightjar_core::http::AppRole::InputOnly {
+        let input_only = input_only_launch(audio_only, app.role(small));
+        if input_only {
             input_only_settings(&mut settings);
         }
         if small {
@@ -1332,17 +1333,19 @@ impl App {
         // Keep the native check parallel with the first hardware probe. On later starts
         // narrow the candidates to the formats that probe actually decoded.
         #[cfg(target_os = "linux")]
-        stream::pipeline::check_native_ahead(
-            settings.native_decoding,
-            hardware,
-            stream::plain_formats(
-                settings.codec,
-                settings.hdr,
-                info.trusted_codec_mode_support(),
-                cached_base.map_or(base_wanted, |entry| entry.result.decodable),
-            ),
-            || !kms_planes && self.dmabuf_import(),
-        );
+        if let Some(formats) = native_probe_formats(
+            input_only,
+            &settings,
+            info.trusted_codec_mode_support(),
+            cached_base.map_or(base_wanted, |entry| entry.result.decodable),
+        ) {
+            stream::pipeline::check_native_ahead(
+                settings.native_decoding,
+                hardware,
+                formats,
+                || !kms_planes && self.dmabuf_import(),
+            );
+        }
         let color_missing = color_asked && cached_color.is_none();
         let base_missing = hardware != Hardware::None && cached_base.is_none();
         if color_missing || base_missing {
