@@ -94,7 +94,13 @@ impl<'a> App<'a> {
                 .map(|id| WakingView::new(self.host_name(id))),
         };
         self.launcher.reconnecting = self.connecting.as_ref().is_some_and(|c| c.recovering);
+        self.launcher
+            .set_pointer_context(ui.ctx(), Default::default());
         let commands = self.launcher.ui(ui, view);
+        if self.launcher.clicked {
+            // The stream's Control Center uses this same egui context.
+            nightjar_desktop_ui::ui::safe_area::set_mobile_context(ui.ctx(), Default::default());
+        }
         self.commands.extend(commands);
     }
 

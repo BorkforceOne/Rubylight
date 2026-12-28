@@ -664,6 +664,45 @@ fn click_last(f: &mut Frames, text: &str) -> Vec<Command> {
     f.click_at(at, egui::PointerButton::Primary)
 }
 
+/// Selecting the current scope gives focus back to its trigger. On webOS
+/// the Magic Remote pointer hides the ring, the remote arrows and D-pad restore it.
+#[test]
+fn webos_pointer_click_hides_the_scope_ring_until_navigation() {
+    use crate::input_source::InputSource;
+    let mut f = fresh_settings(1280.0);
+    f.l.tv = true;
+    f.size = vec2(1280.0, 720.0);
+    let scope = "All PCs and games";
+    let ring = |f: &Frames| !meshes_holding(&f.shapes, shade::FOCUS_RING_COLOR.get()).is_empty();
+    for nav in [
+        InputSource::Remote,
+        InputSource::Pad(crate::glyphs::Style::Xbox),
+    ] {
+        f.l.input_source = InputSource::None;
+        f.l.clicked = true;
+        f.l.set_pointer_context(&f.ctx, Default::default());
+        f.settle();
+        click_text(&mut f, scope);
+        assert!(shows(&f, "Manage profiles"));
+        click_last(&mut f, scope);
+        assert!(!shows(&f, "Manage profiles"));
+        assert_eq!(
+            f.ctx.memory(|m| m.focused()),
+            Some(Id::unique("settings-scope"))
+        );
+        assert!(!ring(&f));
+
+        f.l.input_source = nav;
+        f.l.set_pointer_context(&f.ctx, Default::default());
+        f.press(Key::ArrowDown);
+        assert!(ring(&f), "{nav:?}");
+        f.l.input_source = InputSource::None;
+        f.l.set_pointer_context(&f.ctx, Default::default());
+        f.frame(vec![egui::Event::PointerMoved(pos2(5.0, 5.0))]);
+        assert!(ring(&f), "motion after {nav:?}");
+    }
+}
+
 /// Presses `key` until focus lands on the widget drawn with `text`. False when it never does.
 fn focus_to(f: &mut Frames, key: Key, text: &str) -> bool {
     for _ in 0..16 {

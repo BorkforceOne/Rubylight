@@ -333,6 +333,18 @@ fn mobile_context_id() -> Id {
 /// finger from its first move either way.
 const DUO_TAP_SLOP: f32 = 10.0;
 
+impl super::Launcher {
+    /// A click hides the ring until the next key or controller press. Merely
+    /// moving the pointer changes the hints but leaves the ring alone.
+    pub fn set_pointer_context(&mut self, ctx: &Context, mut mobile: MobileContext) {
+        let pointer = self.input_source == crate::input_source::InputSource::None;
+        self.clicked &= pointer;
+        mobile.finger = mobile.touch_device && pointer;
+        mobile.clicked = self.clicked;
+        set_mobile_context(ctx, mobile);
+    }
+}
+
 /// Stores `ctx_meta` in `ctx`'s temporary per-frame data.
 pub fn set_mobile_context(ctx: &Context, meta: MobileContext) {
     if meta.duo.is_some() {

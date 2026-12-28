@@ -49,9 +49,18 @@ const NAME_MIN: f32 = 200.0;
 /// so moving through them never unhides the hints of the rows the open list covers (the ring stays
 /// on the list; without this check the rows it sits over would light up their hints behind it).
 fn focus_in_row(ui: &Ui, row: Rect) -> bool {
-    ui.memory(|m| m.focused())
-        .and_then(|id| ui.ctx().read_response(id))
-        .is_some_and(|r| r.layer_id == ui.layer_id() && row.contains(r.rect.center()))
+    let Some(id) = ui.memory(|m| m.focused()) else {
+        return false;
+    };
+    // read_response processes the click again and can surrender the focus
+    // a closing popover just returned to its trigger. Only inspect the bounds.
+    ui.ctx().viewport(|v| {
+        v.this_pass
+            .widgets
+            .get(id)
+            .or_else(|| v.prev_pass.widgets.get(id))
+            .is_some_and(|r| r.layer_id == ui.layer_id() && row.contains(r.rect.center()))
+    })
 }
 
 /// "Show details" under a row with a picture, and "Hide details" while it is open.

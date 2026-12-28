@@ -89,6 +89,8 @@ impl<'a> App<'a> {
         self.just_started &= source == InputSource::None;
         self.input_source = source;
         self.launcher.input_source = source;
+        // A remote press and a pointer move may arrive before the same draw.
+        self.launcher.clicked &= source == InputSource::None;
     }
 
     fn pad_input_source(&self, instance_id: i32) -> InputSource {
@@ -259,6 +261,10 @@ impl<'a> App<'a> {
                     let pos = self.point(x, y);
                     if !down {
                         self.keyboard.clicked(pos);
+                    } else if !self.streaming() {
+                        // The Magic Remote can click without sending motion first.
+                        self.set_input_source(InputSource::None);
+                        self.launcher.clicked = true;
                     }
                     self.input.push(egui::Event::PointerButton {
                         pos,
