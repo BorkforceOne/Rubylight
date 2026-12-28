@@ -477,13 +477,21 @@ pub fn reconcile(
     let mut by_dir = HashMap::new();
     let mut by_name: HashMap<String, Option<&Game>> = HashMap::new();
     let mut epic_by_name: HashMap<String, Option<&Game>> = HashMap::new();
-    for game in &selected {
+    for game in &installed {
         if library::Source::of_playnite_plugin(&game.plugin_name) == Some(library::Source::Epic) {
             epic_by_name
                 .entry(library::name_key(&game.name))
                 .and_modify(|found| *found = None)
                 .or_insert(Some(*game));
         }
+    }
+    let mut epic_apps = HashSet::new();
+    for title in apps.iter().filter_map(library::launcher_epic_title) {
+        if !epic_apps.insert(title.clone()) {
+            epic_by_name.remove(&title);
+        }
+    }
+    for game in &selected {
         if game.steam_id.is_some() {
             continue;
         }
@@ -539,19 +547,12 @@ pub fn reconcile(
             // An Epic import keeps its original store title after a console rename.
             // Match that title only within Epic so a late export cannot duplicate it.
             .or_else(|| {
-                if field(app, "launcher-source") != "epic" {
-                    return None;
-                }
-                let title = field(app, library::LAUNCHER_NAME);
-                let title = if title.is_empty() {
-                    field(app, "name")
-                } else {
-                    title
-                };
+                let title = library::launcher_epic_title(app)?;
                 epic_by_name
-                    .get(&library::name_key(title))
+                    .get(&title)
                     .copied()
                     .flatten()
+                    .filter(|game| flags.contains_key(&key(&game.id)))
             })
             .or_else(|| {
                 Some(field(app, "cmd"))

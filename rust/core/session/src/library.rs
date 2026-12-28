@@ -378,7 +378,7 @@ impl Settings {
 }
 
 /// Letters and digits only, in lower case: "DOOM Eternal™" and "Doom Eternal" are one name.
-pub(crate) fn name_key(name: &str) -> String {
+pub fn name_key(name: &str) -> String {
     name.chars()
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)
@@ -500,6 +500,19 @@ pub fn playnite_epic_title(app: &Value) -> Option<String> {
         return None;
     }
     let title = app["playnite-name"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .or_else(|| app["name"].as_str())?;
+    let key = name_key(title);
+    (!key.is_empty()).then_some(key)
+}
+
+/// Match a launcher tile by its original Epic title after a console rename.
+pub fn launcher_epic_title(app: &Value) -> Option<String> {
+    if app["launcher-source"] != "epic" {
+        return None;
+    }
+    let title = app[LAUNCHER_NAME]
         .as_str()
         .filter(|s| !s.is_empty())
         .or_else(|| app["name"].as_str())?;

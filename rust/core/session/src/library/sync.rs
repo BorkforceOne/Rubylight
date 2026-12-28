@@ -795,6 +795,12 @@ impl AppIndex {
                 .into_iter()
                 .filter_map(|(name, id)| id.is_none().then_some(name))
                 .collect();
+            let mut playnite = FastSet::default();
+            for title in apps.iter().filter_map(super::playnite_epic_title) {
+                if !playnite.insert(title.clone()) {
+                    index.ambiguous_epic.insert(title);
+                }
+            }
         }
         index
     }

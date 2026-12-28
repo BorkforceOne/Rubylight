@@ -931,3 +931,51 @@ fn the_same_title_without_a_steam_id_is_not_a_match() {
     assert_eq!(apps.len(), 2);
     assert_eq!(apps[1]["playnite-id"], "p1");
 }
+
+#[test]
+fn ambiguous_epic_titles_do_not_merge_in_either_sync_order() {
+    let first = library::epic(include_bytes!("../library/fixtures/epic.item"))
+        .unwrap()
+        .unwrap();
+    let mut second = first.clone();
+    second.id = "other:item:artifact".into();
+    let records = [first, second];
+    let copies = ["a", "b"].map(|id| Game {
+        plugin_name: "Epic Library".into(),
+        ..game(id, &records[0].name, None)
+    });
+    for (launcher_count, playnite_count) in [(1, 2), (2, 1)] {
+        for launcher_first in [true, false] {
+            let mut apps = vec![];
+            let launcher_pass = |apps: &mut Vec<Value>| {
+                library::reconcile_with_playnite(
+                    apps,
+                    &records[..launcher_count],
+                    &Default::default(),
+                    &[library::Source::Epic],
+                    &[],
+                    false,
+                )
+            };
+            let playnite_pass = |apps: &mut Vec<Value>| {
+                reconcile(
+                    apps,
+                    &copies[..playnite_count],
+                    &Settings::from_config(&Config::default()),
+                    0,
+                    &Artwork::new(),
+                    SyncMode::Full,
+                    &[],
+                )
+            };
+            if launcher_first {
+                launcher_pass(&mut apps);
+            }
+            playnite_pass(&mut apps);
+            launcher_pass(&mut apps);
+            assert_eq!(apps.len(), 3);
+            assert!(!playnite_pass(&mut apps));
+            assert!(!launcher_pass(&mut apps).changed());
+        }
+    }
+}
