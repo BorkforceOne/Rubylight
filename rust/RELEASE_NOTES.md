@@ -27,7 +27,7 @@ Thanks to [@himynameismate](https://github.com/RamazanKara/Rubylight/issues/332)
 #### What’s new
 
 - **Tailscale and ZeroTier built in.** On Windows x64 and Linux x64, turn on **Play over the internet** in both apps. Join a network under **Settings → Network → Private networks** in the local console and the same one in Nightjar. Restart Nightjar and connect at home first. No system VPN is needed. A relay can add delay and use more data.
-- **Two games on one TV.** In **Games → Add games**, save two games side by side or one above the other. Start the pair from Nightjar to share the picture and sound. Both games need resizable windows and separate controls that work in the background.
+- **Two games on one TV.** In **Games → Add games**, save two games side by side or one above the other. Start the pair from Nightjar. Players share the picture and sound in one Windows session. Both games need resizable windows and separate controls that work in the background.
 - **Shorter game lists.** Under **Settings → Games → Game list limits**, set a limit for each source and a total for Nightjar Home and Moonlight. You can override the total for a paired device. Manual entries and the running game don’t count. Your library and permissions stay the same.
 - **Automatic settings.** Adjust individual choices in each group and see which ones you’ve overridden. Reset error correction or the display restore delay to let Rubylight adapt again.
 - **Larger menus in older games.** On a virtual display, choose a lower resolution in games that support fullscreen mode switching while your desktop stays at native resolution. Rubylight offers 75% and 50% sizes where they fit, including 1512×945 on 3024×1964 displays.
@@ -49,7 +49,7 @@ Thanks to [@himynameismate](https://github.com/RamazanKara/Rubylight/issues/332)
 
 #### Games and controls
 
-- **Sync now** picks up new and reinstalled Steam and Epic games before Playnite refreshes its library. With **Remove uninstalled games** on, it clears stale Steam, Epic and Playnite entries but keeps games that are running, still installing or on a disconnected drive. Epic games you remove now stay removed, and renamed Playnite tiles no longer appear twice.
+- **Sync now** picks up new and reinstalled Steam and Epic games before Playnite refreshes its library. With **Remove uninstalled games** on, it clears stale Steam, Epic and Playnite entries but keeps games that are running, still installing or on a disconnected drive. Steam and Epic games you remove stay hidden. Switching between Playnite and the store keeps your edited covers and titles.
 - **Quit game** can close the Playnite game you started from its tile.
 - A back grip can press several buttons and triggers together. **Stick touch from movement** sets how far a stick moves before it counts as touched. The default is 10%, and 0 turns simulated touch off. Set either option for one game or all games.
 - A controller shared over USB could fail to connect if it reported its model late.
@@ -62,8 +62,11 @@ Thanks to [@himynameismate](https://github.com/RamazanKara/Rubylight/issues/332)
 - On Linux, the console hides game list limits for sources it can’t sync.
 - Shared folder settings show which folders are missing or unreadable and which paths are now files. Choose **Refresh** to check again.
 - If the console loses your PC during a restart or a settings restore, **Check again** looks for it without repeating the restart or restore.
+- If a settings restore fails, open **Details** for file errors. If Rubylight also can’t undo the changes, it shows where to find the backup it made before restoring.
+- **Workstation** game and device settings warn when changing speakers can end a background game. Save before starting or stopping another stream. Workstation supports one device and one controller at a time, with Work closed.
 - If Windows refuses a Work sign-in with status 2055, the host log includes the extra reason when available.
 - In Work, a failed clipboard or file transfer stays visible and tells you what to do next. If the browser blocks the clipboard, you can still edit your draft, select received text or save a picture.
+- If shared folders change in Work, refresh the list and choose the destination again before uploading. If the picture stays live but controls stop responding, reconnect to Work.
 
 <details><summary>Under the hood</summary>
 
