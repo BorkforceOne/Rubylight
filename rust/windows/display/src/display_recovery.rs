@@ -43,12 +43,12 @@ struct Entry {
     mode: Option<(Mode, Mode)>,
     #[serde(default)]
     mode_rate: Option<(Mode, Mode)>,
-    /// The recorded `mode_rate` applied value is the mode requested before the
-    /// apply, not the one the display actually took. Recovery restores the
-    /// original regardless for such an entry: after a crash it cannot tell
-    /// which mode actually landed.
+    /// Before readback, only combinations of the source and requested timing
+    /// belong to this transition. Older journals start at the desktop timing.
     #[serde(default)]
     mode_rate_requested: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mode_from: Option<Mode>,
     hdr: Option<(bool, bool)>,
     #[serde(default)]
     position: Option<(
@@ -136,6 +136,7 @@ impl Entry {
             mode: self.mode,
             mode_rate: self.mode_rate,
             mode_rate_requested: self.mode_rate_requested,
+            mode_from: self.mode_from,
             position: self.position,
             external: self.external,
             audio: self.audio,
@@ -442,6 +443,7 @@ fn forget_changed(e: &mut Entry, found: &Pending, left: &Pending) {
     if found.mode != left.mode {
         e.mode_rate = None;
         e.mode_rate_requested = false;
+        e.mode_from = None;
     }
     if found.rotation != left.rotation {
         e.rotation = None;
@@ -549,6 +551,7 @@ pub fn mode_rate(id: &str, output: &str, before: Mode, applied: Mode) -> Result<
             applied,
         ));
         e.mode_rate_requested = false;
+        e.mode_from = None;
     })
 }
 
@@ -556,13 +559,20 @@ pub fn mode_rate(id: &str, output: &str, before: Mode, applied: Mode) -> Result<
 /// after this but before the mode the display actually took is recorded
 /// leaves this requested value behind; recovery restores the original then
 /// rather than requiring an exact match, which it cannot.
-pub fn mode_rate_requested(id: &str, output: &str, before: Mode, requested: Mode) -> Result<()> {
+pub fn mode_rate_requested(
+    id: &str,
+    output: &str,
+    before: Mode,
+    requested: Mode,
+    from: Mode,
+) -> Result<()> {
     change(id, output, |e| {
         e.mode_rate = Some((
             e.mode_rate.map_or(before, |(original, _)| original),
             requested,
         ));
         e.mode_rate_requested = true;
+        e.mode_from = (from != before).then_some(from);
     })
 }
 
@@ -588,6 +598,7 @@ fn note_virtual_mode(e: &mut Entry, before: Mode, applied: Mode, requested: bool
         applied,
     ));
     e.mode_rate_requested = requested;
+    e.mode_from = None;
 }
 
 pub fn hdr(id: &str, output: &str, before: bool, applied: bool) -> Result<()> {
@@ -743,6 +754,8 @@ pub struct Pending {
     pub mode: Option<(Mode, Mode)>,
     /// Whether `mode`'s applied value was recorded before `set_mode_rate` finished.
     pub mode_requested: bool,
+    /// A repair can start at a mode Windows recalled, distinct from the original desktop.
+    pub mode_from: Option<Mode>,
     pub profile: Option<(Option<String>, String)>,
     /// `DISPLAYCONFIG_ROTATION`s.
     pub rotation: Option<(u32, u32)>,
@@ -777,6 +790,7 @@ pub(crate) fn pending_in(path: &Path, id: &str) -> Result<Pending> {
             hdr: entry.hdr,
             mode: entry.mode_rate,
             mode_requested: entry.mode_rate_requested,
+            mode_from: entry.mode_from,
             profile: entry
                 .profile
                 .as_ref()
@@ -817,6 +831,7 @@ fn release_in_journal(path: &Path, id: &str) -> Result<Journal> {
         entry.mode = None;
         entry.mode_rate = None;
         entry.mode_rate_requested = false;
+        entry.mode_from = None;
         entry.hdr = None;
         entry.rotation = None;
         entry.scale = None;

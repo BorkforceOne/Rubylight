@@ -673,7 +673,7 @@ fn reapplied_timing_controls_teardown() -> Result<()> {
             ..Default::default()
         };
         let mut journal = Vec::new();
-        let mut record = |original, mode, pending| {
+        let mut record = |original, mode, pending: Option<Timing>| {
             journal.push((original, mode, pending));
             Ok(())
         };
@@ -690,6 +690,7 @@ fn reapplied_timing_controls_teardown() -> Result<()> {
         // The layout is captured after acquisition, before turning the other displays off.
         let baseline = arrangement_mode(&settings, initial, None, None);
         let wanted = recalled(settings.held, None, tablet).unwrap();
+        note_recalled_mode(&mut settings, stream, tablet, None);
         let (_, applied) = apply_physical_mode(
             &mut settings,
             stream,
@@ -731,10 +732,10 @@ fn reapplied_timing_controls_teardown() -> Result<()> {
         assert_eq!(
             journal,
             [
-                (desktop, stream, true),
-                (desktop, initial, false),
-                (desktop, stream, true),
-                (desktop, landed, false)
+                (desktop, stream, Some(desktop)),
+                (desktop, initial, None),
+                (desktop, stream, Some(tablet)),
+                (desktop, landed, None)
             ]
         );
     }
@@ -823,7 +824,11 @@ fn failed_mode_recording_keeps_the_best_teardown_evidence() {
             stream,
             stream,
             None,
-            |_, _, pending| if pending { Ok(()) } else { Err(refused()) },
+            |_, _, pending| if pending.is_some() {
+                Ok(())
+            } else {
+                Err(refused())
+            },
             || Err(anyhow::anyhow!("refresh refused")),
             || Ok(partial)
         )
@@ -866,5 +871,143 @@ fn an_unchanged_desktop_can_be_retimed_by_the_layout_alone() -> Result<()> {
         arrangement_mode(&settings, baseline, Some(recalled_rate), Some(2)),
         portrait
     );
+    Ok(())
+}
+
+#[test]
+fn failed_repairs_keep_the_desktop_through_arrangement_and_guard_teardown() -> Result<()> {
+    use crate::display_recovery::{pending_in, release_in, restore_mode_needed};
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("display-recovery.json");
+    let desktop = (1920, 1080, 60000);
+    let initial = (3840, 2160, 59940);
+    let stream = (3840, 2160, 60000);
+    let recalled = (2420, 1668, 30000);
+    let partial = (3840, 2160, 30000);
+    for turn in [None, Some((1, 2))] {
+        let shown = |mode| before_turn(mode, turn);
+        let rotation = turn.map(|(_, current)| current);
+        for refused_journal in [true, false] {
+            let mut settings = Settings {
+                held: Some(stream),
+                mode: Some((desktop, initial)),
+                rotation: turn,
+                ..Default::default()
+            };
+            let baseline = arrangement_mode(&settings, shown(initial), None, rotation);
+            let write = |target: Timing, from: Option<Timing>| -> Result<()> {
+                std::fs::write(
+                    &path,
+                    serde_json::to_vec(&serde_json::json!({
+                        "pid": 0, "started": 0, "entries": {"tv": {
+                            "output":"TV", "mode_rate":[desktop, target],
+                            "mode_rate_requested":from.is_some(), "mode_from":from,
+                            "rotation":turn
+                        }}
+                    }))?,
+                )?;
+                Ok(())
+            };
+            write(initial, None)?;
+            note_recalled_mode(&mut settings, stream, shown(recalled), turn);
+            assert!(
+                apply_physical_mode(
+                    &mut settings,
+                    stream,
+                    shown(stream),
+                    turn,
+                    |previous, wanted, from| {
+                        assert_eq!((previous, wanted, from), (desktop, stream, Some(recalled)));
+                        anyhow::ensure!(!refused_journal, "journal refused");
+                        write(wanted, from)
+                    },
+                    || {
+                        assert!(!refused_journal);
+                        anyhow::bail!("rate refused")
+                    },
+                    || anyhow::bail!("readback unavailable"),
+                )
+                .is_err()
+            );
+            let landed = if refused_journal { recalled } else { partial };
+            let pending = pending_in(&path, "tv")?;
+            if !refused_journal {
+                assert_eq!(pending.mode_from, Some(recalled));
+                let adopted = still_left(
+                    &pending,
+                    false,
+                    || Ok(shown(landed)),
+                    || Ok(rotation.unwrap_or(1)),
+                    || unreachable!(),
+                );
+                assert_eq!(adopted.mode, Some((desktop, stream)));
+            }
+            let end = |live| arrangement_mode(&settings, baseline, Some(shown(live)), rotation);
+            assert_eq!(end(landed), shown(desktop));
+            assert_eq!(end(initial), shown(initial), "later manual 59.94 Hz");
+            // If arrangement replay failed, an absent TV keeps its entry. A
+            // successful retry turns it back before comparing the actual timing.
+            let mut current = shown(landed);
+            let mut finish = |present: &[Monitor]| {
+                let mode = std::cell::Cell::new(current);
+                let ok = restore_settings(
+                    &settings,
+                    "tv",
+                    "TV",
+                    false,
+                    Some(present),
+                    |_, _| unreachable!(),
+                    |previous, applied| {
+                        if restore_mode_needed(
+                            settings.mode_requested,
+                            mode.get(),
+                            applied,
+                            settings.mode_from.unwrap_or(previous),
+                        ) {
+                            mode.set(previous);
+                        }
+                        Ok(())
+                    },
+                    |_, _| {
+                        mode.set(shown(mode.get()));
+                        Ok(())
+                    },
+                    |_, _| unreachable!(),
+                );
+                current = mode.get();
+                finish_journal(
+                    &settings,
+                    ok,
+                    || release_in(&path, "tv"),
+                    |before, actual| {
+                        assert_eq!(before, desktop);
+                        write(actual, None)
+                    },
+                )?;
+                Ok::<_, anyhow::Error>(ok)
+            };
+            assert!(!finish(&[])?);
+            let retry = pending_in(&path, "tv")?;
+            if refused_journal {
+                assert_eq!(retry.mode, Some((desktop, recalled)));
+            } else {
+                assert_eq!(retry, pending);
+            }
+            assert!(
+                still_left(
+                    &retry,
+                    false,
+                    || Ok(shown(landed)),
+                    || Ok(rotation.unwrap_or(1)),
+                    || unreachable!()
+                )
+                .mode
+                .is_some()
+            );
+            assert!(finish(&[monitor("tv", 2, false)])?);
+            assert_eq!(current, desktop);
+            assert_eq!(pending_in(&path, "tv")?, Pending::default());
+        }
+    }
     Ok(())
 }

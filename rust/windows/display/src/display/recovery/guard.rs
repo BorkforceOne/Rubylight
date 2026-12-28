@@ -62,6 +62,7 @@ pub(super) fn clone_settings(settings: &super::Settings) -> super::Settings {
         users: settings.users,
         mode: settings.mode,
         mode_requested: settings.mode_requested,
+        mode_from: settings.mode_from,
         held: settings.held,
         color: settings.color.clone(),
         rotation: settings.rotation,
@@ -80,6 +81,7 @@ impl Drop for SettingsCommit<'_> {
         if let Some(target) = all.get_mut(self.identity) {
             target.mode = self.local.mode;
             target.mode_requested = self.local.mode_requested;
+            target.mode_from = self.local.mode_from;
             target.held = self.local.held;
             target.color = self.local.color.clone();
             target.rotation = self.local.rotation;
@@ -92,14 +94,15 @@ impl Guard {
         &self,
         original: super::Timing,
         mode: super::Timing,
-        pending: bool,
+        pending_from: Option<super::Timing>,
     ) -> Result<()> {
-        if pending {
+        if let Some(from) = pending_from {
             crate::display_recovery::mode_rate_requested(
                 &self.identity,
                 &self.output,
                 original,
                 mode,
+                from,
             )
         } else {
             crate::display_recovery::mode_rate(&self.identity, &self.output, original, mode)
@@ -343,6 +346,7 @@ impl Guard {
             if settings.mode.is_none() && left.mode.is_some() {
                 settings.mode = left.mode;
                 settings.mode_requested = left.mode_requested;
+                settings.mode_from = left.mode_from;
             }
             settings.rotation = settings.rotation.or(left.rotation);
             settings.scale = settings.scale.or(left.scale);
@@ -587,7 +591,7 @@ impl Guard {
                     held,
                     now,
                     turn,
-                    |before, actual| self.record_mode(before, actual, false),
+                    |before, actual| self.record_mode(before, actual, None),
                 );
             };
             tracing::info!(
@@ -597,6 +601,7 @@ impl Guard {
                 stream = %format_timing(wanted),
                 "Windows gave the display another mode; setting the stream's again"
             );
+            super::note_recalled_mode(&mut commit.local, held, now, turn);
             let (_, applied) = apply_physical_mode(
                 &mut commit.local,
                 held,
@@ -1028,6 +1033,7 @@ impl Drop for Guard {
                             previous,
                             applied,
                             mode_requested,
+                            settings.mode_from,
                         )
                     },
                     |previous, applied| {
@@ -1063,7 +1069,12 @@ impl Drop for Guard {
                         )
                     },
                 );
-                if restored && let Err(e) = crate::display_recovery::release(&self.identity) {
+                if let Err(e) = super::finish_journal(
+                    settings,
+                    restored,
+                    || crate::display_recovery::release(&self.identity),
+                    |before, actual| self.record_mode(before, actual, None),
+                ) {
                     tracing::warn!(error=%e,"display recovery journal cleanup failed");
                 }
                 scale_put_back.get()

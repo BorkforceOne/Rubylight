@@ -149,6 +149,8 @@ struct Settings {
     mode: Option<(Timing, Timing)>,
     /// Whether `mode`'s applied value was recorded before `set_mode_rate` finished.
     mode_requested: bool,
+    /// The exact timing a pending layout repair started from, before rotation.
+    mode_from: Option<Timing>,
     /// The mode a physical display's first stream got, also when the display had it
     /// already: a layout can recall another. In the shape `mode` is recorded in.
     held: Option<Timing>,
@@ -202,10 +204,15 @@ fn still_left(
             .hdr
             .filter(|(original, applied)| original != applied && hdr == *applied),
         mode: found.mode.filter(|(original, applied)| {
-            original != applied
+            (original != applied || found.mode_requested)
                 && mode().map_or(true, |now| {
                     let now = before_turn(now, turned);
-                    restore_mode_needed(found.mode_requested, now, *applied, *original)
+                    restore_mode_needed(
+                        found.mode_requested,
+                        now,
+                        *applied,
+                        found.mode_from.unwrap_or(*original),
+                    )
                 })
         }),
         rotation: turned,
@@ -249,6 +256,7 @@ fn observe_layout_mode(
     }
     settings.mode = Some((original, actual));
     settings.mode_requested = false;
+    settings.mode_from = None;
     journal(original, actual)
 }
 
@@ -276,7 +284,7 @@ fn arrangement_mode(
         settings.mode_requested,
         observed,
         applied,
-        original,
+        settings.mode_from.unwrap_or(original),
     ) {
         if live.is_some() {
             saved
@@ -328,6 +336,20 @@ impl Snapshot {
     }
 }
 
+/// Windows already changed the timing during the layout. Even if the next
+/// journal write fails and forbids a repair, that change is ours to undo.
+fn note_recalled_mode(
+    settings: &mut Settings,
+    held: Timing,
+    now: Timing,
+    turn: Option<(u32, u32)>,
+) {
+    let original = settings.mode.map_or(held, |(previous, _)| previous);
+    settings.mode = Some((original, before_turn(now, turn)));
+    settings.mode_requested = false;
+    settings.mode_from = None;
+}
+
 /// Acquisition and layout repair both journal before the write and read back even
 /// on failure. Windows can accept the resolution alone or substitute another rate.
 /// The stream target stays fixed, but teardown must compare against the latest result.
@@ -336,13 +358,15 @@ fn apply_physical_mode(
     original: Timing,
     wanted: Timing,
     turn: Option<(u32, u32)>,
-    mut journal: impl FnMut(Timing, Timing, bool) -> Result<()>,
+    mut journal: impl FnMut(Timing, Timing, Option<Timing>) -> Result<()>,
     set: impl FnOnce() -> Result<()>,
     read: impl FnOnce() -> Result<Timing>,
 ) -> Result<(Timing, Result<()>)> {
     let original = settings.mode.map_or(original, |(previous, _)| previous);
     let requested = before_turn(wanted, turn);
-    journal(original, requested, true)?;
+    let from = settings.mode.map_or(original, |(_, applied)| applied);
+    journal(original, requested, Some(from))?;
+    settings.mode_from = (from != original).then_some(from);
     settings.mode = Some((original, requested));
     settings.mode_requested = true;
     let applied = set();
@@ -350,7 +374,8 @@ fn apply_physical_mode(
     let upright = before_turn(actual, turn);
     settings.mode = Some((original, upright));
     settings.mode_requested = false;
-    journal(original, upright, false)?;
+    settings.mode_from = None;
+    journal(original, upright, None)?;
     Ok((actual, applied))
 }
 /// Take a stream's part in a physical display's rotation or scale: change it
@@ -534,6 +559,26 @@ fn switch_hdr(
         }
     }
 }
+/// A disappearing display can prevent teardown after a journal error. Retry
+/// the last observation while we still have it. An unresolved write already
+/// has its source and target on disk and must not become an observation.
+fn finish_journal(
+    settings: &Settings,
+    restored: bool,
+    release: impl FnOnce() -> Result<()>,
+    record: impl FnOnce(Timing, Timing) -> Result<()>,
+) -> Result<()> {
+    if restored {
+        release()
+    } else if settings.held.is_some()
+        && !settings.mode_requested
+        && let Some((original, actual)) = settings.mode
+    {
+        record(original, actual)
+    } else {
+        Ok(())
+    }
+}
 /// Undo what a display's streams changed. False when its journal entry must
 /// stay: a physical display that is gone gets its settings back when it
 /// returns (Windows remembers them per display), and recovery retries a
@@ -601,6 +646,7 @@ fn restore_mode_rate_with(
     previous: Timing,
     applied: Timing,
     requested: bool,
+    from: Option<Timing>,
 ) -> Result<()> {
     let monitor = current_monitors
         .iter()
@@ -609,7 +655,12 @@ fn restore_mode_rate_with(
     let current = mode(&monitor.display_name)?;
     let refresh = Topology::query()?.refresh(identity)?;
     let now = (current.dmPelsWidth, current.dmPelsHeight, refresh.0);
-    if crate::display_recovery::restore_mode_needed(requested, now, applied, previous) {
+    if crate::display_recovery::restore_mode_needed(
+        requested,
+        now,
+        applied,
+        from.unwrap_or(previous),
+    ) {
         Topology::set_mode_rate_exact(
             identity,
             previous.0,
