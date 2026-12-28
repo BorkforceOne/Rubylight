@@ -272,7 +272,7 @@ impl Compute {
             },
             Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
             Flags: match access {
-                Access::Simultaneous => {
+                Access::Simultaneous | Access::SimultaneousUav => {
                     D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
                         | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
                         | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS
