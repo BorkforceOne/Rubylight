@@ -222,11 +222,11 @@ impl SessionThread<'_> {
         let mut converting_on_compute = encoder
             .as_ref()
             .is_some_and(|encoder| encoder.converts_on_compute());
-        // Whether that compute conversion was NVENC's D3D12 session, the
-        // unverified path that a failed session leaves for good.
-        let mut nvenc_on_compute = encoder
-            .as_ref()
-            .is_some_and(|encoder| encoder.converts_on_compute() && encoder.backend() == "nvenc");
+        // Whether that compute conversion was a backend whose demotion lasts
+        // for the rest of the stream (NVENC D3D12 or Intel Quick Sync).
+        let mut sticky_compute = encoder.as_ref().is_some_and(|encoder| {
+            encoder.converts_on_compute() && sticky_compute_backend(encoder.backend())
+        });
         let mut base_config = c.clone();
         let mut runtime_config = c.clone();
         s.phase_sync
@@ -342,6 +342,9 @@ impl SessionThread<'_> {
                 latest
                     .latest
                     .device_lost(loss, &latest.warnings, Instant::now())?;
+                if let Some(active) = encoder.as_ref() {
+                    recovery.compute_fell_back |= active.compute_fell_back();
+                }
                 *encoder = None;
             }
             #[cfg(target_os = "linux")]
@@ -841,7 +844,7 @@ impl SessionThread<'_> {
                     &mut counted_failures,
                     &mut compute_demotion,
                     &mut converting_on_compute,
-                    &mut nvenc_on_compute,
+                    &mut sticky_compute,
                     &inline_sender,
                     &mut focus,
                     &mut enhancer,

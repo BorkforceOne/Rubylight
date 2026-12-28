@@ -361,6 +361,27 @@ fn apply_runtime_compute_fallback(
     }
 }
 
+/// Refreshes compute bookkeeping from the outgoing encoder (if still present)
+/// and any latched fallback before `*encoder = None` drops it.
+fn take_outgoing_compute_state(
+    converting_on_compute: &mut bool,
+    sticky_compute: &mut bool,
+    active_state: Option<(bool, &str, bool)>,
+    latched_fell_back: bool,
+) -> bool {
+    let mut fell_back = latched_fell_back;
+    if let Some((converts, backend, active_fell_back)) = active_state {
+        *converting_on_compute = converts;
+        *sticky_compute = converts && sticky_compute_backend(backend);
+        fell_back |= active_fell_back;
+    }
+    if fell_back {
+        *converting_on_compute = false;
+        *sticky_compute = false;
+    }
+    fell_back
+}
+
 /// Pause before retrying a failed encoder recreation in one recovery
 /// episode: 100 ms initially, doubling each second of the episode and
 /// capped at 1 s, so a 20 s [`ENCODER_RECOVERY`] window asks for the
@@ -390,7 +411,7 @@ pub(super) fn rebuild_encoder_now(
     counted_failures: &mut CountedFailures,
     compute_demotion: &mut ComputeDemotion,
     converting_on_compute: &mut bool,
-    nvenc_on_compute: &mut bool,
+    sticky_compute: &mut bool,
     inline_sender: &InlineSender,
     focus: &mut crate::stream_focus::Focus,
     enhancer: &mut crate::nvidia_enhance::Enhancer,
@@ -423,8 +444,19 @@ pub(super) fn rebuild_encoder_now(
         );
         return Ok(RebuildOutcome::Continue);
     }
-    let fell_back_from_compute = recovery.take_compute_fell_back()
-        || encoder.as_ref().is_some_and(Encoder::compute_fell_back);
+    let active_state = encoder.as_ref().map(|active| {
+        (
+            active.converts_on_compute(),
+            active.backend(),
+            active.compute_fell_back(),
+        )
+    });
+    let fell_back_from_compute = take_outgoing_compute_state(
+        converting_on_compute,
+        sticky_compute,
+        active_state,
+        recovery.take_compute_fell_back(),
+    );
     *encoder = None;
     // An encoder on Linux opens its codec with the first picture, so one that cannot open is
     // created without an error every time.
@@ -437,34 +469,35 @@ pub(super) fn rebuild_encoder_now(
     if apply_runtime_compute_fallback(fell_back_from_compute, compute_demotion, Instant::now()) {
         tracing::warn!(
             client = %s.launch.client.name,
-            "NVENC's D3D12 compute path fell back during encoding; keeping the graphics queue for this stream"
+            "encoder compute conversion fell back during encoding; keeping the graphics queue for this stream"
         );
     }
     // Failures while compute converted can move conversion
     // to the graphics queue for a while ([`ComputeDemotion`]).
     // Each failure event counts once, not each rebuild: a
     // failure whose first rebuild yields no frame yet, or an
-    // enhancement change, must not count twice. An NVENC
-    // D3D12 path that fails, rebuilds on D3D12 and fails again
-    // counts both failures.
+    // enhancement change, must not count twice. A sticky
+    // compute backend (NVENC or Quick Sync) that fails,
+    // rebuilds on compute and fails again counts both failures
+    // and keeps the graphics queue until the stream ends.
     if count_rebuild_failure(
         recovery,
         counted_failures,
         compute_demotion,
         Instant::now(),
-        *converting_on_compute || *nvenc_on_compute,
-        *nvenc_on_compute,
+        *converting_on_compute || *sticky_compute,
+        *sticky_compute,
     ) {
         tracing::warn!(
             client = %s.launch.client.name,
             window_secs = COMPUTE_FAILURE_WINDOW.as_secs(),
             retry_quiet_secs = COMPUTE_RETRY_QUIET.as_secs(),
-            sticky = *nvenc_on_compute,
+            sticky = *sticky_compute,
             "encoder conversion moves to the graphics queue: a second encoder failure within the window while the compute queue converted"
         );
     }
     let allow_compute = !compute_demotion.demoted();
-    if compute_demotion.demoted() {
+    if compute_demotion.demoted_by_failures() {
         let retry = if compute_demotion.sticky() {
             "Compute is not tried again for this stream."
         } else {
@@ -490,11 +523,12 @@ pub(super) fn rebuild_encoder_now(
                 compute_demotion.demote_sticky(Instant::now());
                 tracing::warn!(
                     client = %s.launch.client.name,
-                    "NVENC's D3D12 session failed at creation; keeping the graphics queue for this stream"
+                    backend = created.backend(),
+                    "encoder compute conversion fell back at creation; keeping the graphics queue for this stream"
                 );
             }
             *converting_on_compute = created.converts_on_compute();
-            *nvenc_on_compute = *converting_on_compute && created.backend() == "nvenc";
+            *sticky_compute = *converting_on_compute && sticky_compute_backend(created.backend());
             *s.encoder.write().unwrap() = created.backend().into();
             created.set_hdr_target(s.hdr_target_nits());
             // A mode switch can turn `auto` slices on or off.
@@ -908,7 +942,45 @@ mod runtime_config_tests {
         assert!(apply_runtime_compute_fallback(true, &mut demotion, now));
         assert!(demotion.demoted());
         assert!(demotion.sticky());
+        assert!(!demotion.demoted_by_failures());
         assert!(!apply_runtime_compute_fallback(true, &mut demotion, now));
+
+        // When Quick Sync stops its compute path mid-stream (`converts_on_compute() == false`,
+        // `compute_fell_back() == true`), outgoing state refreshes both flags so later rebuilds
+        // neither retry compute nor misattribute unrelated failures to compute.
+        let mut converting = true;
+        let mut sticky = true;
+        let fell_back = take_outgoing_compute_state(
+            &mut converting,
+            &mut sticky,
+            Some((false, "qsv", true)),
+            false,
+        );
+        assert!(fell_back);
+        assert!(!converting);
+        assert!(!sticky);
+
+        // Even after the encoder was already dropped (e.g. poll/collect failure), a latched
+        // fallback clears stale bookkeeping as well.
+        let mut converting = true;
+        let mut sticky = true;
+        let fell_back = take_outgoing_compute_state(&mut converting, &mut sticky, None, true);
+        assert!(fell_back);
+        assert!(!converting);
+        assert!(!sticky);
+
+        // An active QSV encoder on compute stays sticky for repeated-failure demotion.
+        let mut converting = false;
+        let mut sticky = false;
+        let fell_back = take_outgoing_compute_state(
+            &mut converting,
+            &mut sticky,
+            Some((true, "qsv", false)),
+            false,
+        );
+        assert!(!fell_back);
+        assert!(converting);
+        assert!(sticky);
 
         let rebuild_src = include_str!("rebuild.rs").replace("\r\n", "\n");
         let fn_start = rebuild_src

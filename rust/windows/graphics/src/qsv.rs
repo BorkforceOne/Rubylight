@@ -493,6 +493,11 @@ impl Encoder {
         self.beside.wanted()
     }
 
+    /// Whether this encoder fell back from compute conversion to the graphics queue.
+    pub fn compute_fell_back(&self) -> bool {
+        self.beside.fell_back()
+    }
+
     pub fn log_stall(&self) {
         self.session.log_stall();
     }

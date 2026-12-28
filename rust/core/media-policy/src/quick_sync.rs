@@ -16,6 +16,7 @@ pub const NOT_SHARED: &str = "the captured picture cannot be shared for it";
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Beside {
     wanted: bool,
+    fell_back: bool,
 }
 
 impl Beside {
@@ -24,11 +25,17 @@ impl Beside {
     pub fn new(config: &Config, allowed: bool) -> Self {
         Self {
             wanted: allowed && config.boolean(SETTING, false),
+            fell_back: false,
         }
     }
 
     pub fn wanted(&self) -> bool {
         self.wanted
+    }
+
+    /// Whether a wanted compute conversion stopped and fell back to the graphics queue.
+    pub fn fell_back(&self) -> bool {
+        self.fell_back
     }
 
     /// What rules a picture out: where the encoder wants it, and whether its texture is shared.
@@ -43,9 +50,13 @@ impl Beside {
 
     /// Back to the usual way for good. The sentence is there the first time only.
     pub fn stop(&mut self, reason: &str) -> Option<String> {
-        std::mem::take(&mut self.wanted).then(|| {
-            format!("Intel Quick Sync went back to the usual way of preparing pictures for this stream ({reason}). The stream goes on. If this repeats, update the Intel graphics driver or turn off “Prepare Intel pictures beside the game” in Settings.")
-        })
+        if !std::mem::take(&mut self.wanted) {
+            return None;
+        }
+        self.fell_back = true;
+        Some(format!(
+            "Intel Quick Sync went back to the usual way of preparing pictures for this stream ({reason}). The stream goes on. If this repeats, update the Intel graphics driver or turn off “Prepare Intel pictures beside the game” in Settings."
+        ))
     }
 }
 
@@ -74,6 +85,7 @@ mod tests {
             assert_eq!(off.refusal(on_card, shared), None);
         }
         assert_eq!(off.stop("anything"), None);
+        assert!(!off.fell_back());
     }
 
     #[test]
@@ -88,11 +100,14 @@ mod tests {
     #[test]
     fn it_stops_once_for_good_and_names_the_reason_and_the_setting() {
         let mut on = asked("true");
+        assert!(!on.fell_back());
         let said = on.stop("the driver refused P010").unwrap();
         assert!(said.contains("(the driver refused P010)"));
         assert!(said.contains(&label()), "{said}");
         assert!(!on.wanted());
+        assert!(on.fell_back());
         assert_eq!(on.stop("again"), None);
+        assert!(on.fell_back());
         assert_eq!(on.refusal(true, false), None);
     }
 

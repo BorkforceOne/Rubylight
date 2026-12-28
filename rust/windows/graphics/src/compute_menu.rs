@@ -271,6 +271,13 @@ impl Converter {
             self.menu.overlay = overlay.cloned();
         }
     }
+    /// Compile the couch menu's compute pass now on the caller's thread so opening the menu
+    /// never compiles or blocks on the encode thread.
+    pub(crate) fn prepare_menu(&mut self) -> Result<()> {
+        let (entry, _) = self.layout.menu_entry(self.packs_chroma, 0);
+        let device = self.compute.device.clone();
+        self.menu.made(&device, entry, 0, self.layout.uav_count())
+    }
     /// Whether the closed menu's pass was asked for and is there, waiting for
     /// one still being made.
     #[cfg(test)]

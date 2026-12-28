@@ -83,6 +83,7 @@ struct Run {
     opened: Vec<Memory>,
     warnings: Vec<String>,
     wanted: bool,
+    fell_back: bool,
 }
 
 fn run(gpu: &Device, mode: Mode, make: Option<Make>) -> Result<Run> {
@@ -117,6 +118,7 @@ fn run_with(
     Ok(Run {
         warnings: warnings.collect(),
         wanted: encoder.converts_on_compute(),
+        fell_back: encoder.compute_fell_back(),
         seen: seen(),
         keyframes,
         beside,
@@ -161,6 +163,7 @@ fn off_is_the_usual_conversion_and_prepares_nothing() -> Result<()> {
             assert!(encoder.converter.is_some() && !encoder.beside.made_last());
         }
         assert!(!encoder.converts_on_compute());
+        assert!(!encoder.compute_fell_back());
         assert!(same_pictures(&seen(), &before.seen));
     }
     assert_eq!(CALLS_WHILE_OFF.load(Ordering::SeqCst), 0);
@@ -176,7 +179,7 @@ fn the_first_picture_does_not_wait_for_it() -> Result<()> {
     assert_eq!(on.beside, [false, true, true, true]);
     assert_eq!(on.keyframes, [true, false, false, false]);
     assert_eq!(on.opened, [Memory::Card]);
-    assert!(on.warnings.is_empty() && on.wanted);
+    assert!(on.warnings.is_empty() && on.wanted && !on.fell_back);
     assert!(same_pictures(&on.seen, &usual.seen));
     Ok(())
 }
@@ -199,7 +202,7 @@ fn every_failure_goes_on_in_the_usual_way_and_says_why() -> Result<()> {
         assert!(same_pictures(&run.seen, &usual.seen), "{why}");
         assert_eq!(run.warnings.len(), 1, "{why}: {:?}", run.warnings);
         assert!(run.warnings[0].contains(why), "{:?}", run.warnings);
-        assert!(!run.wanted, "{why}");
+        assert!(!run.wanted && run.fell_back, "{why}");
     }
     Ok(())
 }
@@ -216,6 +219,7 @@ fn an_encoder_that_fails_tries_the_usual_conversion_before_main_memory() -> Resu
     assert!(same_pictures(&run.seen, &usual.seen));
     assert_eq!(run.warnings.len(), 1);
     assert!(run.warnings[0].contains("MFX_ERR_DEVICE_FAILED"));
+    assert!(!run.wanted && run.fell_back);
     let kind = kind(&gpu, &config::coded_config(&stream(1, false))?);
     assert_eq!(refused(&kind), None);
     assert!(!failed_keeping(&kind));
@@ -229,6 +233,7 @@ fn pictures_in_main_memory_and_unshared_ones_are_not_tried() -> Result<()> {
     assert_eq!(run_main.beside, [false; 4]);
     assert_eq!(run_main.warnings.len(), 1);
     assert!(run_main.warnings[0].contains(quick_sync::MAIN_MEMORY));
+    assert!(!run_main.wanted && run_main.fell_back);
 
     let gpu = intel(&Device::warp_for_test()?, "beside unshared");
     let usual = run(&gpu, Mode::Plain, None)?;
@@ -242,6 +247,7 @@ fn pictures_in_main_memory_and_unshared_ones_are_not_tried() -> Result<()> {
     assert!(same_pictures(&run.seen, &usual.seen));
     assert_eq!(run.warnings.len(), 1);
     assert!(run.warnings[0].contains(quick_sync::NOT_SHARED));
+    assert!(!run.wanted && run.fell_back);
     Ok(())
 }
 
@@ -388,6 +394,26 @@ fn gpu_compute_conversion_matches_the_usual_one() -> Result<()> {
     Ok(())
 }
 
+/// Signals `fence` to `value` on drop so an early `?` or panic never leaves a shared GPU
+/// queue or retained-work fence blocked for the rest of the test process.
+struct ReleaseGate {
+    fence: ID3D12Fence,
+    value: u64,
+}
+
+impl ReleaseGate {
+    fn release(&self) {
+        // SAFETY: the fence is live; signalling `value` is idempotent.
+        let _ = unsafe { self.fence.Signal(self.value) };
+    }
+}
+
+impl Drop for ReleaseGate {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 /// A compute queue that stands still costs one late picture, never the stream.
 #[test]
 #[ignore = "requires D3D12 compute and NV12 textures shared with D3D11; holds up the compute queue"]
@@ -405,19 +431,23 @@ fn gpu_a_compute_queue_that_hangs_leaves_the_stream_running() -> Result<()> {
     assert!(encoder.beside.made_last());
 
     let compute = Compute::for_device(&gpu.device)?;
-    // SAFETY: the fence and queue belong to one live device, and the fence is signalled below.
-    let gate: ID3D12Fence = unsafe {
+    // SAFETY: the fence and queue belong to one live device, and `ReleaseGate` signals it on
+    // every exit path.
+    let gate_fence: ID3D12Fence = unsafe {
         let gate = compute.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
         compute.queue.Wait(&gate, 1)?;
         gate
+    };
+    let gate = ReleaseGate {
+        fence: gate_fence,
+        value: 1,
     };
     let began = Instant::now();
     let encoded = encode(&mut encoder, &picture(&gpu, 2)?);
     let took = began.elapsed();
     let after = encode(&mut encoder, &picture(&gpu, 3)?);
     let encoded_after = began.elapsed() - took;
-    // SAFETY: the fence is live. This lets the queue go on.
-    unsafe { gate.Signal(1)? };
+    gate.release();
     assert!(!encoded?.idr && !after?.idr);
     assert!(took < Duration::from_millis(1_500), "{took:?}");
     assert!(
@@ -425,6 +455,7 @@ fn gpu_a_compute_queue_that_hangs_leaves_the_stream_running() -> Result<()> {
         "{encoded_after:?}"
     );
     assert!(recorded.snapshot()[0].message.contains("did not finish"));
+    assert!(!encoder.converts_on_compute() && encoder.compute_fell_back());
     assert_eq!(opened(), [Memory::Card]);
     compute.wait_idle();
     drop(encoder);
@@ -434,5 +465,105 @@ fn gpu_a_compute_queue_that_hangs_leaves_the_stream_running() -> Result<()> {
     );
     crate::compute::drain_retained();
     assert!(Arc::ptr_eq(&compute, &Compute::for_device(&gpu.device)?));
+    Ok(())
+}
+
+/// An unfinished D3D11 read fence fails `Path::convert` after its 500 ms limit without advancing
+/// `reads`, and dropping `Path` retains its interop resources until that fence finishes without
+/// falsely retiring the healthy compute queue.
+#[test]
+#[ignore = "requires D3D12 compute and NV12 textures shared with D3D11"]
+fn gpu_path_read_fence_timeout_and_drop_retain_without_retiring_compute() -> Result<()> {
+    let _com = ComGuard::new()?;
+    let gpu = intel(&Device::new("")?, "beside read fence");
+    let config = stream(1, false);
+    let coded = config::coded_config(&config)?;
+    let mut path = d3d12::Path::new(&gpu, &config, &coded)?;
+    let compute = path.compute();
+    let read_fence = path.read_fence();
+    let mut destination = None;
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: coded.width.next_multiple_of(16),
+        Height: coded.height.next_multiple_of(16),
+        MipLevels: 1,
+        ArraySize: 1,
+        Format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12,
+        SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        Usage: windows::Win32::Graphics::Direct3D11::D3D11_USAGE_DEFAULT,
+        BindFlags: windows::Win32::Graphics::Direct3D11::D3D11_BIND_RENDER_TARGET.0 as u32,
+        ..Default::default()
+    };
+    // SAFETY: `gpu.device` is live and `desc`/`destination` outlive the call.
+    unsafe {
+        gpu.device
+            .CreateTexture2D(&desc, None, Some(&mut destination))?;
+    }
+    let destination = destination.context("no NV12 destination texture")?;
+
+    let first = picture(&gpu, 0)?;
+    path.convert(
+        &Picture {
+            image: &first,
+            config: &config,
+            luminance: [100., 1.],
+            overlay: None,
+        },
+        &destination,
+    )?;
+    assert_eq!(path.reads(), 1);
+    assert!(path.has_last_destination());
+
+    // Simulate an in-flight D3D11 copy whose shared fence has not yet reached 2.
+    let gate = ReleaseGate {
+        fence: read_fence,
+        value: 2,
+    };
+    path.set_reads_for_test(2);
+    let second = picture(&gpu, 1)?;
+    let started = Instant::now();
+    let error = path
+        .convert(
+            &Picture {
+                image: &second,
+                config: &config,
+                luminance: [100., 1.],
+                overlay: None,
+            },
+            &destination,
+        )
+        .expect_err("pending D3D11 read fence must time out");
+    assert!(started.elapsed() < Duration::from_millis(1_500));
+    assert!(
+        format!("{error:#}").contains("waiting for Quick Sync to take the last picture"),
+        "{error:#}"
+    );
+    assert_eq!(path.reads(), 2, "failed convert must not advance reads");
+
+    // Dropping `Path` waits up to 2 s and retains resources for the unfinished external D3D11
+    // fence without retiring the healthy D3D12 compute queue.
+    let adapter = gpu.luid()?;
+    crate::compute::drain_retained();
+    assert_eq!(crate::compute::retained_count(adapter), 0);
+    drop(path);
+    assert_eq!(
+        crate::compute::retained_count(adapter),
+        1,
+        "Path::drop must retain interop resources while the D3D11 read fence is unfinished"
+    );
+    let reused = Compute::for_device(&gpu.device)?;
+    assert!(
+        Arc::ptr_eq(&compute, &reused),
+        "external D3D11 read fence must not falsely retire a healthy compute queue"
+    );
+    gate.release();
+    crate::compute::drain_retained();
+    assert_eq!(
+        crate::compute::retained_count(adapter),
+        0,
+        "drain_retained must release Path resources once the D3D11 read fence completes"
+    );
     Ok(())
 }

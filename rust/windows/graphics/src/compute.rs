@@ -42,6 +42,8 @@ use retained::RETAINED;
 pub(crate) use retained::RetainedWork;
 pub use retained::drain_retained;
 use retained::{allow_compute_generation, beside_unfinished_for};
+#[cfg(test)]
+pub(crate) use retained::retained_count;
 mod convert;
 mod device;
 pub(crate) mod direct_yuv;
@@ -180,6 +182,22 @@ impl Converter {
             InitialPipeline::Yuv,
         )
     }
+    /// A compute converter for packed 4:4:4 on NV12/P010: compiles only
+    /// `chroma_pack_cs` upfront instead of compiling and discarding `yuv420_cs`.
+    pub fn new_packed(
+        compute: Arc<Compute>,
+        width: u32,
+        height: u32,
+        ten_bit: bool,
+    ) -> Result<Self> {
+        Self::new_with_pipeline(
+            compute,
+            width,
+            height,
+            OutputLayout::for_420(ten_bit),
+            InitialPipeline::PackedYuv,
+        )
+    }
     fn new_with_pipeline(
         compute: Arc<Compute>,
         width: u32,
@@ -199,7 +217,9 @@ impl Converter {
             let root = root_signature(device, first_uav, uav_count)?;
             let pso = pipeline(device, &root, initial.shader_entry())?;
             let (yuv, planar) = match initial {
-                InitialPipeline::Yuv | InitialPipeline::Ayuv => (Some((root, pso)), None),
+                InitialPipeline::Yuv | InitialPipeline::PackedYuv | InitialPipeline::Ayuv => {
+                    (Some((root, pso)), None)
+                }
                 InitialPipeline::Planar => (None, Some((root, pso))),
             };
             let heap: ID3D12DescriptorHeap =
@@ -275,7 +295,7 @@ impl Converter {
                 pointer_uploads: UploadRing::default(),
                 pending_pointers: Vec::new(),
                 focus: None,
-                packs_chroma: false,
+                packs_chroma: initial == InitialPipeline::PackedYuv,
                 menu: Default::default(),
                 hdr_stats: None,
                 hdr_stats_stopped: false,

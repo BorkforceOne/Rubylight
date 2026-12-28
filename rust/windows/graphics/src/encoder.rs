@@ -211,7 +211,11 @@ impl Encoder {
         warnings: &std::sync::Arc<dyn WarningSink>,
         allow_compute: bool,
     ) -> Result<Self> {
-        warnings.clear("encoder_conversion");
+        // Keep the existing conversion-fallback reason when compute was already demoted for
+        // this stream; clear it only when this encoder is allowed to try compute fresh.
+        if allow_compute {
+            warnings.clear("encoder_conversion");
+        }
         warnings.clear("encoder_frame_size");
         // A replacement encoder establishes its own refresh policy. Discard
         // the previous AMF fallback before merging fresh startup warnings,
@@ -436,10 +440,14 @@ impl Encoder {
             Self::Qsv(_) | Self::Pyrowave(_) => None,
         }
     }
-    /// Whether NVENC fell back from its D3D12 session to the graphics queue
-    /// on this creation.
+    /// Whether this encoder fell back from compute conversion to the graphics queue
+    /// (at creation or during encoding).
     pub fn compute_fell_back(&self) -> bool {
-        matches!(self, Self::Nvenc(e) if e.compute_fell_back())
+        match self {
+            Self::Nvenc(e) => e.compute_fell_back(),
+            Self::Qsv(e) => e.compute_fell_back(),
+            _ => false,
+        }
     }
     pub fn accepts_gpu_device(&self, image: &GpuImage) -> bool {
         match self {

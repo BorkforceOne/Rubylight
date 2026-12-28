@@ -86,6 +86,16 @@ pub(super) fn beside_unfinished_for(luid: LUID) -> Option<Duration> {
         .max()
 }
 
+#[cfg(test)]
+pub(crate) fn retained_count(adapter: (u32, i32)) -> usize {
+    RETAINED
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|work| work.adapter == adapter)
+        .count()
+}
+
 impl RetainedWork {
     pub(crate) fn new(compute: &Compute, queue: &ID3D12CommandQueue) -> Self {
         // SAFETY: Both objects are live and on the same device. This final

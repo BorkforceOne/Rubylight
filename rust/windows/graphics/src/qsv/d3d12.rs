@@ -72,7 +72,7 @@ pub(super) struct Beside {
     choice: quick_sync::Beside,
     state: State,
     pub(super) make: Make,
-    warnings: Arc<dyn WarningSink>,
+    warnings: Option<Arc<dyn WarningSink>>,
     /// Whether the last picture that was converted came from here.
     made_last: bool,
 }
@@ -83,7 +83,7 @@ impl Beside {
             choice: Default::default(),
             state: State::Idle,
             make: Path::open,
-            warnings: butterpollo_media_policy::recorded_warnings(),
+            warnings: None,
             made_last: false,
         }
     }
@@ -91,8 +91,10 @@ impl Beside {
     pub(super) fn new(tuning: &Config, allowed: bool, warnings: &Arc<dyn WarningSink>) -> Self {
         Self {
             choice: quick_sync::Beside::new(tuning, allowed),
-            warnings: warnings.clone(),
-            ..Self::off()
+            state: State::Idle,
+            make: Path::open,
+            warnings: Some(warnings.clone()),
+            made_last: false,
         }
     }
 
@@ -107,6 +109,10 @@ impl Beside {
 
     pub(super) fn wanted(&self) -> bool {
         self.choice.wanted()
+    }
+
+    pub(super) fn fell_back(&self) -> bool {
+        self.choice.fell_back()
     }
 
     pub(super) fn made_last(&self) -> bool {
@@ -195,7 +201,9 @@ impl Beside {
                 error = %reason,
                 "Intel Quick Sync's compute conversion stopped; this encoder goes on with D3D11 conversion"
             );
-            self.warnings.set("encoder_conversion", &message);
+            if let Some(warnings) = &self.warnings {
+                warnings.set("encoder_conversion", &message);
+            }
         }
     }
 
@@ -204,10 +212,15 @@ impl Beside {
         let State::Preparing(made) = &self.state else {
             return;
         };
-        let result = made.recv_timeout(Duration::from_secs(60)).unwrap();
-        let (send, made) = sync_channel(1);
-        send.send(result).unwrap();
-        self.state = State::Preparing(made);
+        let (send, next) = sync_channel(1);
+        match made.recv_timeout(Duration::from_secs(60)) {
+            Ok(result) => send.send(result).unwrap(),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => drop(send),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                panic!("quick-sync-compute preparation did not finish in time");
+            }
+        }
+        self.state = State::Preparing(next);
     }
 }
 
@@ -230,21 +243,26 @@ impl Drop for ContextLock<'_> {
 }
 
 pub(super) struct Path {
-    compute: Arc<Compute>,
-    converter: Converter,
+    // Drop `list` before `allocator` and keep `compute` last so child D3D12 objects release
+    // before their owning device wrapper.
+    list: ID3D12GraphicsCommandList,
+    allocator: ID3D12CommandAllocator,
     width: u32,
     height: u32,
+    /// The last Quick Sync input texture queued as the destination of a D3D11 copy out of
+    /// `shared`, retained across teardown until `read` confirms that copy completed.
+    last_destination: Option<ID3D11Texture2D>,
     /// The texture both devices share, as D3D11 reads and as D3D12 writes it.
     shared: ID3D11Texture2D,
     target: ID3D12Resource,
     /// Signalled by D3D11 after each copy out of `shared`, and by nobody else.
     read: (ID3D12Fence, ID3D11Fence),
-    /// The value of the last such copy.
+    /// The value of the last such copy whose `Signal` succeeded.
     reads: u64,
     context: ID3D11DeviceContext4,
     lock: ID3D11Multithread,
-    allocator: ID3D12CommandAllocator,
-    list: ID3D12GraphicsCommandList,
+    converter: Converter,
+    compute: Arc<Compute>,
 }
 // SAFETY: the D3D12 objects are free-threaded, the D3D11 device is multithread-protected and its
 // context used only under `lock`, and the allocator and list are used only through `&mut self`.
@@ -259,19 +277,21 @@ impl Path {
         Ok(Box::new(Self::new(gpu, config, coded)?))
     }
 
-    fn new(gpu: &Device, config: &Negotiated, coded: &Negotiated) -> Result<Self> {
+    pub(super) fn new(gpu: &Device, config: &Negotiated, coded: &Negotiated) -> Result<Self> {
         let compute = Compute::for_device(&gpu.device).context("opening the compute queue")?;
-        let mut converter =
+        let mut converter = if config.chroma_packing != 0 {
+            Converter::new_packed(compute.clone(), coded.width, coded.height, coded.ten_bit())
+                .context("preparing the compute conversion for packed 4:4:4")?
+        } else {
             Converter::new(compute.clone(), coded.width, coded.height, coded.ten_bit())
-                .context("preparing the compute conversion")?;
-        if config.chroma_packing != 0 {
-            converter
-                .pack_chroma()
-                .context("preparing the compute conversion for packed 4:4:4")?;
-        }
+                .context("preparing the compute conversion")?
+        };
         converter
             .prepare_yuv()
             .context("making the compute conversion's textures")?;
+        converter
+            .prepare_menu()
+            .context("preparing the couch menu on the compute queue")?;
         let format = if coded.ten_bit() {
             DXGI_FORMAT_P010
         } else {
@@ -306,28 +326,55 @@ impl Path {
             (allocator, list)
         };
         Ok(Self {
-            converter,
+            list,
+            allocator,
             width: coded.width,
             height: coded.height,
+            last_destination: None,
             shared,
             target: target.context("opening the shared picture on the compute queue")?,
             read: (read, read11),
             reads: 0,
             context: gpu.context.cast()?,
             lock: gpu.context.cast()?,
-            allocator,
-            list,
+            converter,
             compute,
         })
+    }
+
+    #[cfg(test)]
+    pub(super) fn read_fence(&self) -> ID3D12Fence {
+        self.read.0.clone()
+    }
+
+    #[cfg(test)]
+    pub(super) fn reads(&self) -> u64 {
+        self.reads
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_reads_for_test(&mut self, reads: u64) {
+        self.reads = reads;
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_last_destination(&self) -> bool {
+        self.last_destination.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn compute(&self) -> Arc<Compute> {
+        self.compute.clone()
     }
 }
 
 impl Convert for Path {
     fn convert(&mut self, picture: &Picture<'_>, destination: &ID3D11Texture2D) -> Result<()> {
-        let deadline = Instant::now() + LIMIT;
-        // Passed long ago, unless the encoder failed with the last picture.
-        wait_fence_until(&self.read.0, self.reads, deadline)
-            .context("waiting for Quick Sync to take the last picture")?;
+        if self.reads > 0 {
+            // Passed long ago, unless the encoder failed with the last picture.
+            wait_fence_until(&self.read.0, self.reads, Instant::now() + LIMIT)
+                .context("waiting for Quick Sync to take the last picture")?;
+        }
         let image = picture.image;
         let source = self
             .compute
@@ -360,7 +407,8 @@ impl Convert for Path {
             .compute
             .execute(&self.list)
             .context("copying the converted picture")?;
-        wait_fence_until(&self.compute.fence, copied, deadline)
+        // Fresh post-submit GPU wait budget so CPU setup never triggers a spurious timeout.
+        wait_fence_until(&self.compute.fence, copied, Instant::now() + LIMIT)
             .context("waiting for the compute conversion")?;
 
         let visible = D3D11_BOX {
@@ -369,37 +417,54 @@ impl Convert for Path {
             back: 1,
             ..Default::default()
         };
-        let _locked = ContextLock::enter(&self.lock);
-        self.reads += 1;
-        // SAFETY: both textures belong to this device and have the same format, the box lies in
-        // both, and the lock is held. D3D12 is done with the shared texture.
-        unsafe {
-            self.context.CopySubresourceRegion(
-                destination,
-                0,
-                0,
-                0,
-                0,
-                &self.shared,
-                0,
-                Some(&visible),
-            );
-            let signalled = self.context.Signal(&self.read.1, self.reads);
-            self.context.Flush();
-            signalled.context("handing the converted picture to Quick Sync")
-        }
+        let next = self.reads + 1;
+        let signalled = {
+            let _locked = ContextLock::enter(&self.lock);
+            // SAFETY: both textures belong to this device and have the same format, the box lies
+            // in both, and the lock is held. D3D12 is done with the shared texture.
+            unsafe {
+                self.context.CopySubresourceRegion(
+                    destination,
+                    0,
+                    0,
+                    0,
+                    0,
+                    &self.shared,
+                    0,
+                    Some(&visible),
+                );
+                let signalled = self.context.Signal(&self.read.1, next);
+                self.context.Flush();
+                signalled
+            }
+        };
+        self.last_destination = Some(destination.clone());
+        signalled.context("handing the converted picture to Quick Sync")?;
+        self.reads = next;
+        Ok(())
     }
 }
 
 impl Drop for Path {
     fn drop(&mut self) {
-        // D3D11 keeps its own side of `shared` until its copies are over. Only the compute queue
-        // may still use the rest, after a wait ran out. The converter does the same for its own.
+        // Keep both D3D12 and D3D11 interop objects, the shared texture, and the last copied
+        // destination surface alive until both the compute queue tail and the D3D11 read fence
+        // complete (or the device is lost). Because `read.0` is an external wait, an unfinished
+        // D3D11 copy retains these resources without falsely retiring a healthy compute queue.
         let mut work = RetainedWork::new(&self.compute, &self.compute.queue);
+        if self.reads > 0 {
+            work.waits.push((self.read.0.clone(), self.reads));
+        }
         work.keep(&self.allocator);
         work.keep(&self.list);
         work.keep(&self.target);
         work.keep(&self.shared);
+        work.keep(&self.read.0);
+        work.keep(&self.read.1);
+        work.keep(&self.context);
+        if let Some(destination) = &self.last_destination {
+            work.keep(destination);
+        }
         work.finish(&self.compute);
     }
 }

@@ -250,9 +250,19 @@ fn a_creation_fallback_keeps_the_graphics_queue_sticky() {
     let mut demotion = ComputeDemotion::default();
     demotion.demote_sticky(start);
     assert!(demotion.demoted() && demotion.sticky());
+    assert!(!demotion.demoted_by_failures());
     assert!(!demotion.retry_due(start + COMPUTE_RETRY_QUIET * 10));
-    // A later failure keeps the graphics queue without a second move.
+    // A later failure keeps the graphics queue without a second move or failure blame.
     assert!(!demotion.failed(start + Duration::from_secs(1), false, true));
+    assert!(!demotion.demoted_by_failures());
+}
+
+#[test]
+fn sticky_compute_backends_include_nvenc_and_qsv_only() {
+    assert!(sticky_compute_backend("nvenc"));
+    assert!(sticky_compute_backend("qsv"));
+    assert!(!sticky_compute_backend("amf"));
+    assert!(!sticky_compute_backend("pyrowave"));
 }
 
 #[test]
@@ -262,7 +272,7 @@ fn a_running_nvenc_d3d12_failure_demotes_on_its_second_failure_and_sticks() {
     // A failure, a rebuild on D3D12, then a second failure in the window.
     assert!(!demotion.failed(start, true, true));
     assert!(demotion.failed(start + Duration::from_secs(1), true, true));
-    assert!(demotion.demoted() && demotion.sticky());
+    assert!(demotion.demoted() && demotion.sticky() && demotion.demoted_by_failures());
     assert!(!demotion.retry_due(start + COMPUTE_RETRY_QUIET * 10));
 }
 

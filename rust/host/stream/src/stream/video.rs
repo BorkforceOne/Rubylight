@@ -192,6 +192,13 @@ pub(super) const COMPUTE_FAILURE_WINDOW: Duration = Duration::from_secs(60);
 /// again once this long has passed without an encoder failure.
 pub(super) const COMPUTE_RETRY_QUIET: Duration = Duration::from_secs(5 * 60);
 
+/// Whether `backend` keeps the graphics queue for the rest of the stream
+/// after repeated encoder failures on the compute queue (NVENC's D3D12 path
+/// and Intel Quick Sync's optional compute conversion).
+pub(super) fn sticky_compute_backend(backend: &str) -> bool {
+    matches!(backend, "nvenc" | "qsv")
+}
+
 /// Whether encoder failures have moved a session's colour conversion from the
 /// compute queue to the graphics queue. Some drivers accept the compute path
 /// at creation and fail on it later, every time; a single failure (a game
@@ -199,9 +206,9 @@ pub(super) const COMPUTE_RETRY_QUIET: Duration = Duration::from_secs(5 * 60);
 /// path, 6-9 ms a frame beside a GPU-bound game. Only failures while compute
 /// was converting count, two within [`COMPUTE_FAILURE_WINDOW`] move it, and
 /// [`COMPUTE_RETRY_QUIET`] without a failure moves it back. NVENC's D3D12 path
-/// is the unverified one: a creation fallback keeps the graphics queue for the
-/// session, and a running D3D12 failure demotes stickily on its second failure
-/// in the window rather than stalling twice every retry window.
+/// and Intel Quick Sync's optional compute conversion are sticky: a creation
+/// or runtime fallback keeps the graphics queue for the session, and a second
+/// encoder failure in the window demotes stickily until the stream ends.
 #[derive(Debug, Default)]
 pub(super) struct ComputeDemotion {
     /// The last failure that counted against compute and has no pair yet.
@@ -210,6 +217,9 @@ pub(super) struct ComputeDemotion {
     quiet_since: Option<Instant>,
     /// No retry for the rest of this session.
     sticky: bool,
+    /// True when demoted by repeated encoder failures (rather than a backend's
+    /// own compute fallback, which already emits `encoder_conversion`).
+    by_failures: bool,
 }
 
 impl ComputeDemotion {
@@ -220,8 +230,13 @@ impl ComputeDemotion {
     pub(super) fn sticky(&self) -> bool {
         self.sticky
     }
+    /// Whether the current demotion was triggered by repeated encoder failures
+    /// on the compute path (as opposed to a backend's own compute fallback).
+    pub(super) fn demoted_by_failures(&self) -> bool {
+        self.demoted() && self.by_failures
+    }
     /// Keep the graphics queue for the rest of the session without another
-    /// failure: used when NVENC's D3D12 attempt already fell back at creation.
+    /// failure: used when NVENC or Quick Sync already fell back from compute.
     pub(super) fn demote_sticky(&mut self, at: Instant) {
         self.last_failure = None;
         self.quiet_since = Some(at);
@@ -243,6 +258,7 @@ impl ComputeDemotion {
                 self.last_failure = None;
                 self.quiet_since = Some(at);
                 self.sticky = sticky;
+                self.by_failures = true;
                 true
             }
             _ => false,
@@ -258,6 +274,7 @@ impl ComputeDemotion {
         match self.quiet_since {
             Some(since) if now.saturating_duration_since(since) >= COMPUTE_RETRY_QUIET => {
                 self.quiet_since = None;
+                self.by_failures = false;
                 true
             }
             _ => false,

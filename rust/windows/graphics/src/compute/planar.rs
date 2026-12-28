@@ -7,8 +7,10 @@ use super::*;
 /// Which conversion pipeline [`Converter`] compiles upfront.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InitialPipeline {
-    /// NV12/P010 (or packed 4:4:4 after [`Converter::pack_chroma`]): `yuv420_cs` on `u0..u2`.
+    /// NV12/P010: `yuv420_cs` on `u0..u2`.
     Yuv,
+    /// Packed 4:4:4 on NV12/P010: `chroma_pack_cs` on `u0..u2` without compiling `yuv420_cs`.
+    PackedYuv,
     /// 8-bit native 4:4:4 AYUV: `yuv444_ayuv_cs` on `u0` without compiling `yuv420_cs`.
     Ayuv,
     /// PyroWave's three separate planes: `pyro_cs` on `u2..u5` without compiling `yuv420_cs`.
@@ -19,6 +21,7 @@ impl InitialPipeline {
     pub(super) const fn shader_entry(self) -> &'static [u8] {
         match self {
             Self::Yuv => b"yuv420_cs\0",
+            Self::PackedYuv => b"chroma_pack_cs\0",
             Self::Ayuv => b"yuv444_ayuv_cs\0",
             Self::Planar => b"pyro_cs\0",
         }
@@ -26,7 +29,7 @@ impl InitialPipeline {
 
     pub(super) const fn uav_range(self) -> (u32, u32) {
         match self {
-            Self::Yuv => (0, 2),
+            Self::Yuv | Self::PackedYuv => (0, 2),
             Self::Ayuv => (0, 1),
             Self::Planar => (2, 3),
         }
