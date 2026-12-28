@@ -15,6 +15,7 @@ import android.content.Intent;
 import android.os.Looper;
 import android.preference.PreferenceManager;
 
+import com.limelight.R;
 import com.limelight.preferences.SettingsCatalogGen;
 
 import org.junit.After;
