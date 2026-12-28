@@ -304,6 +304,7 @@ fn text_waits_then_goes_one_code_point_per_packet() {
 fn text_leaves_on_the_keyboard_channel_and_is_numbered_with_keys() {
     let caps = HostCapabilities {
         control_messages: vec![rubylight_protocol::input_repeat::INPUT_REPEAT_MESSAGE_TYPE],
+        direct_input: true,
         ..sunshine()
     };
     let mut q = queue(&caps);

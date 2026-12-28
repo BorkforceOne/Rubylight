@@ -366,7 +366,7 @@ fn a_pen_tool_change_goes_reliably_and_is_not_collapsed() {
     let mut out = Vec::new();
     q.poll(t0, false, &mut out);
     q.poll(t0 + MOTION_BATCHING_INTERVAL, false, &mut out);
-    let moves: Vec<(u8, f32, Delivery)> = out
+    let sent: Vec<(u8, f32, Delivery)> = out
         .iter()
         .filter_map(|p| match decode(&p.data).unwrap() {
             Input::Pen { tool, x, .. } => Some((tool, x, p.delivery)),
@@ -374,10 +374,11 @@ fn a_pen_tool_change_goes_reliably_and_is_not_collapsed() {
         })
         .collect();
     assert_eq!(
-        moves,
+        sent,
         [
+            (1, 0.1, Delivery::Reliable),
             (1, 0.3, Delivery::Unreliable),
-            (2, 0.5, Delivery::Reliable)
+            (2, 0.5, Delivery::Reliable),
         ]
     );
 }
