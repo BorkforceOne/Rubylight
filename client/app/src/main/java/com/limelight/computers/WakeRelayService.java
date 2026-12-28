@@ -48,6 +48,8 @@ public final class WakeRelayService extends Service {
     static final String EXTRA_TOKEN = "token";
     private static final String CHANNEL = "wake_relay";
     private static final int NOTIFICATION = 0x5752;
+    /** How often a paused relay looks whether the streams it waits for still run. */
+    static final long STREAM_CHECK_MS = 60_000;
 
     /** The JNI worker calls, replaceable in Robolectric tests. */
     interface Engine {
@@ -81,6 +83,7 @@ public final class WakeRelayService extends Service {
     private volatile boolean running;
     private volatile int latestStart;
     private volatile boolean closed;
+    private final Runnable checkStreams = this::checkStreams;
     private boolean foregroundStarted;
     private ExecutorService worker;
     private ConnectivityManager connMgr;
@@ -130,6 +133,7 @@ public final class WakeRelayService extends Service {
             String token = intent.getStringExtra(EXTRA_TOKEN);
             if (token != null) streams.remove(token);
         }
+        streams.removeIf(token -> !WakeRelayHost.streamRuns(token));
         boolean streaming = !streams.isEmpty();
         // Every startForegroundService must be answered with startForeground before any stop.
         if (!enterForeground(streaming)) {
@@ -150,6 +154,13 @@ public final class WakeRelayService extends Service {
             return START_NOT_STICKY;
         }
         running = true;
+        serve(startId, streaming);
+        return START_STICKY;
+    }
+
+    private void serve(int startId, boolean streaming) {
+        main.removeCallbacks(checkStreams);
+        if (streaming) main.postDelayed(checkStreams, STREAM_CHECK_MS);
         worker.execute(() -> {
             if (closed || !running || latestStart != startId) return;
             try {
@@ -165,7 +176,14 @@ public final class WakeRelayService extends Service {
                 main.post(() -> relayFailed(startId));
             }
         });
-        return START_STICKY;
+    }
+
+    /** A stream whose process was killed never says that it ended: the relay would wait for it for good. */
+    private void checkStreams() {
+        if (closed || !running) return;
+        streams.removeIf(token -> !WakeRelayHost.streamRuns(token));
+        if (streams.isEmpty()) enterForeground(false);
+        serve(latestStart, !streams.isEmpty());
     }
 
     private void relayFailed(int startId) {

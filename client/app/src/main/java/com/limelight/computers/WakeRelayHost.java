@@ -17,6 +17,9 @@ import com.limelight.BuildConfig;
 import com.limelight.LimeLog;
 import com.limelight.preferences.SettingsCatalogGen;
 
+import java.io.File;
+import java.util.UUID;
+
 /**
  * Whether this TV can act as the away wake relay (docs/remote-setup.md, "Wake the PC from
  * away") and starts or stops {@link WakeRelayService}. The switch and service exist only in the
@@ -25,6 +28,8 @@ import com.limelight.preferences.SettingsCatalogGen;
 public final class WakeRelayHost {
     @VisibleForTesting
     static String processNameForTest;
+    @VisibleForTesting
+    static File processes = new File("/proc");
     /** A start was asked and the service may not have reached onCreate yet. */
     static volatile boolean serviceWanted;
 
@@ -110,6 +115,17 @@ public final class WakeRelayHost {
         } else {
             stop(context);
         }
+    }
+
+    /** Names one stream and its process, which the relay stops waiting for once it is gone. */
+    public static String newStreamToken() {
+        return Process.myPid() + ":" + UUID.randomUUID();
+    }
+
+    /** Whether the process of a stream still runs: /proc shows an app its own processes. */
+    static boolean streamRuns(String token) {
+        int end = token.indexOf(':');
+        return end > 0 && new File(processes, token.substring(0, end)).isDirectory();
     }
 
     /** Tells a running relay that a stream started or ended, so it pauses while streaming. */

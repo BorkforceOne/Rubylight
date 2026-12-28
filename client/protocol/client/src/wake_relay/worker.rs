@@ -19,7 +19,8 @@ pub type Waker = Arc<dyn Fn() + Send + Sync>;
 
 const POLL_TICK: Duration = Duration::from_millis(500);
 const CONFLICT_RETRY: Duration = Duration::from_secs(2);
-const HOSTS_REFRESH: Duration = Duration::from_secs(15);
+/// How often the paired PCs are read again: one that was removed is not woken any more.
+pub const HOSTS_REFRESH: Duration = Duration::from_secs(15);
 /// The most [`WakeRelayController::stop_and_join`] waits for the worker.
 const STOP_WAIT: Duration = Duration::from_millis(500);
 

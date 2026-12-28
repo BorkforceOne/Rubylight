@@ -67,7 +67,7 @@ final class GameConnection {
     // and a second screen can end while the first streams on.
     private static final Set<GameConnection> videoActive = Collections.newSetFromMap(new WeakHashMap<>());
     private final Game game;
-    private final String wakeRelayToken = java.util.UUID.randomUUID().toString();
+    private final String wakeRelayToken = com.limelight.computers.WakeRelayHost.newStreamToken();
     private boolean wakeRelayStreaming;
     AlertDialog launchConfirmationDialog;
     private boolean streamNetworkLost;

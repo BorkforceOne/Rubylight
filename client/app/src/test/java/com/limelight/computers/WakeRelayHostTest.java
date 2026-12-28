@@ -24,7 +24,9 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowLooper;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -36,6 +38,7 @@ import java.util.concurrent.TimeUnit;
 @Config(sdk = 28, application = Application.class, qualifiers = "w400dp-h800dp-port")
 public class WakeRelayHostTest {
     private final Application app = RuntimeEnvironment.getApplication();
+    private final File processes = new File(app.getCacheDir(), "processes");
     private WakeRelayService.Engine originalEngine;
 
     private static class FakeEngine implements WakeRelayService.Engine {
@@ -89,6 +92,7 @@ public class WakeRelayHostTest {
     public void setUp() {
         PreferenceManager.getDefaultSharedPreferences(app).edit().clear().commit();
         originalEngine = WakeRelayService.engine;
+        WakeRelayHost.processes = processes;
         WakeRelayHost.processNameForTest = null;
         WakeRelayHost.serviceWanted = false;
         WakeRelayService.alive = false;
@@ -97,6 +101,7 @@ public class WakeRelayHostTest {
     @After
     public void tearDown() {
         WakeRelayService.engine = originalEngine;
+        WakeRelayHost.processes = new File("/proc");
         WakeRelayHost.processNameForTest = null;
         WakeRelayHost.serviceWanted = false;
         WakeRelayService.alive = false;
@@ -226,18 +231,57 @@ public class WakeRelayHostTest {
         assertEquals(List.of("open", "sync"), fake.eventLog());
 
         service.onStartCommand(action(WakeRelayService.ACTION_STREAM_STARTED)
-                .putExtra(WakeRelayService.EXTRA_TOKEN, "a"), 0, 2);
+                .putExtra(WakeRelayService.EXTRA_TOKEN, streamOf("71")), 0, 2);
         waitUntil("paused", () -> fake.streamingNow().equals(List.of(false, true)));
         assertEquals(List.of("open", "sync", "sync"), fake.eventLog());
 
         service.onStartCommand(action(WakeRelayService.ACTION_STREAM_ENDED)
-                .putExtra(WakeRelayService.EXTRA_TOKEN, "a"), 0, 3);
+                .putExtra(WakeRelayService.EXTRA_TOKEN, streamOf("71")), 0, 3);
         waitUntil("resumed", () -> fake.streamingNow().equals(List.of(false, true, false)));
 
         service.onDestroy();
         waitUntil("stopped", () -> fake.stopped == 1);
         assertFalse("stop stays off the main thread", fake.onMainThread);
         assertEquals("stop", fake.eventLog().get(fake.eventLog().size() - 1));
+    }
+
+    /** A stream of its own process, which the stand-in for /proc lists until the test removes it. */
+    private String streamOf(String process) {
+        new File(processes, process).mkdirs();
+        return process + ":stream";
+    }
+
+    @Test
+    @Config(qualifiers = "television")
+    public void aStreamWhoseProcessDiedNoLongerPausesTheRelay() {
+        PreferenceManager.getDefaultSharedPreferences(app).edit()
+                .putBoolean(SettingsCatalogGen.WAKE_RELAY_PREF_STRING, true).commit();
+        FakeEngine fake = new FakeEngine();
+        WakeRelayService.engine = fake;
+        WakeRelayService service = Robolectric.buildService(WakeRelayService.class).create().get();
+        service.onStartCommand(action(WakeRelayService.ACTION_STREAM_STARTED)
+                .putExtra(WakeRelayService.EXTRA_TOKEN, streamOf("71")), 0, 1);
+        waitUntil("paused", () -> fake.streamingNow().equals(List.of(true)));
+        service.onStartCommand(action(WakeRelayService.ACTION_STREAM_STARTED)
+                .putExtra(WakeRelayService.EXTRA_TOKEN, streamOf("72")), 0, 2);
+        waitUntil("paused for both", () -> fake.streamingNow().equals(List.of(true, true)));
+
+        // The second one is killed and says nothing; the first ends as it should.
+        assertTrue(new File(processes, "72").delete());
+        service.onStartCommand(action(WakeRelayService.ACTION_STREAM_ENDED)
+                .putExtra(WakeRelayService.EXTRA_TOKEN, streamOf("71")), 0, 3);
+        waitUntil("resumed", () -> fake.streamingNow().equals(List.of(true, true, false)));
+
+        // The only stream is killed: noticed at the next look.
+        service.onStartCommand(action(WakeRelayService.ACTION_STREAM_STARTED)
+                .putExtra(WakeRelayService.EXTRA_TOKEN, streamOf("73")), 0, 4);
+        waitUntil("paused again", () -> fake.streamingNow().equals(List.of(true, true, false, true)));
+        ShadowLooper.idleMainLooper(WakeRelayService.STREAM_CHECK_MS, TimeUnit.MILLISECONDS);
+        waitUntil("still paused", () -> fake.streamingNow().equals(List.of(true, true, false, true, true)));
+        assertTrue(new File(processes, "73").delete());
+        ShadowLooper.idleMainLooper(WakeRelayService.STREAM_CHECK_MS, TimeUnit.MILLISECONDS);
+        waitUntil("resumed again", () -> fake.streamingNow().equals(List.of(true, true, false, true, true, false)));
+        service.onDestroy();
     }
 
     @Test

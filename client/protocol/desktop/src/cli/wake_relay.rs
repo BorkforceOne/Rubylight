@@ -13,7 +13,7 @@
 use std::io::Write;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 use std::net::Ipv4Addr;
@@ -31,7 +31,7 @@ use nightjar_core::wake_relay::relay::{
     self, LeaveStep, ask, display_name, interfaces, leave_saved,
 };
 use nightjar_core::wake_relay::saved;
-use nightjar_core::wake_relay::worker::try_acquire_process_lock;
+use nightjar_core::wake_relay::worker::{HOSTS_REFRESH, try_acquire_process_lock};
 
 use crate::config::Store;
 #[cfg(test)]
@@ -288,8 +288,11 @@ pub fn run(relay: &WakeRelay, store: &Store) -> i32 {
     }
     peer.set_enrollments(driver.enrollments());
     let mut shown = RelayStatus::default();
+    let mut read = Instant::now();
     while !stopped() {
-        if !driver.due(driver::unix_now()).is_empty() {
+        // Also in between, so a PC that is no longer paired here is not woken any more.
+        if read.elapsed() >= HOSTS_REFRESH || !driver.due(driver::unix_now()).is_empty() {
+            read = Instant::now();
             records = relay::paired_entries(store.dir(), store.is_read_only());
             for (name, note) in driver.set_hosts(&listed(&records)) {
                 say(&note_line(&name, &note));
