@@ -46,6 +46,8 @@ struct Picture {
     usage: vk::ImageUsageFlags,
     flow: Option<vk::OpticalFlowUsageFlagsNV>,
     families: Vec<u32>,
+    /// Queue family that owns an EXCLUSIVE image once accessed (`families.is_empty()`).
+    owner: Option<u32>,
     layout: vk::ImageLayout,
     bound: bool,
     /// The number of the picture in it; 0 for none.
@@ -382,6 +384,11 @@ impl Fake {
         self.with(|state| state.broken.clone())
     }
 
+    /// Queue families listed for `image` (empty for `VK_SHARING_MODE_EXCLUSIVE`).
+    pub fn image_families(&self, image: vk::Image) -> Vec<u32> {
+        self.with(|state| state.pictures[&image.as_raw()].families.clone())
+    }
+
     /// Handles nobody gave back.
     pub fn left_open(&self) -> usize {
         self.with(|state| {
@@ -675,6 +682,7 @@ unsafe extern "system" fn create_image(
                     usage: info.usage,
                     flow,
                     families,
+                    owner: None,
                     layout: info.initial_layout,
                     bound: false,
                     holds: 0,
@@ -978,8 +986,12 @@ unsafe extern "system" fn submit(
             .any(|one| one.images.iter().any(|image| used.contains(image)));
         state.rule(!busy, "an image used while the engine has it");
         let shared = used.iter().all(|image| {
-            let families = &state.pictures[image].families;
-            families.contains(&family)
+            let picture = state.pictures.get_mut(image).unwrap();
+            if picture.families.is_empty() {
+                *picture.owner.get_or_insert(family) == family
+            } else {
+                picture.families.contains(&family)
+            }
         });
         state.rule(shared, "an image of another family");
         if searched {

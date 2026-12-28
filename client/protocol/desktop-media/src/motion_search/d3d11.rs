@@ -601,4 +601,14 @@ pub(crate) mod tests {
             assert_eq!(half(bits), value);
         }
     }
+
+    #[test]
+    fn reduce_motion_compiles_for_d3d11_fxc() {
+        // SAFETY: static NUL-terminated entry and profile names; D3DCompile runs on the CPU.
+        unsafe {
+            assert!(!code(s!("reduce"), s!("cs_5_0")).unwrap().is_empty());
+            assert!(!code(s!("corner"), s!("vs_5_0")).unwrap().is_empty());
+            assert!(!code(s!("plane"), s!("ps_5_0")).unwrap().is_empty());
+        }
+    }
 }

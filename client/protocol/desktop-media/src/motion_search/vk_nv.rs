@@ -805,7 +805,8 @@ const WHOLE: vk::ImageSubresourceRange = vk::ImageSubresourceRange {
 type Use = (vk::ImageLayout, vk::PipelineStageFlags2, vk::AccessFlags2);
 
 impl Image {
-    /// Fills this with an image for both `families`, for the engine's `flow` if it has a part there.
+    /// Fills this with an image for both `families` when `flow` is set, or exclusive to the
+    /// presenter queue otherwise.
     #[allow(clippy::too_many_arguments)]
     unsafe fn make(
         &mut self,
@@ -834,8 +835,10 @@ impl Image {
             .tiling(vk::ImageTiling::OPTIMAL)
             .usage(usage)
             .initial_layout(vk::ImageLayout::UNDEFINED);
-        // One family twice is not a list the specification allows.
-        if families[0] != families[1] {
+        // Only images accessed by the optical flow queue need cross-family sharing;
+        // presenter-only images (`luma` COLOR_ATTACHMENT and `found`) stay EXCLUSIVE
+        // so the driver preserves framebuffer compression and avoids cross-queue overhead.
+        if flow.is_some() && families[0] != families[1] {
             info = info
                 .sharing_mode(vk::SharingMode::CONCURRENT)
                 .queue_family_indices(families);

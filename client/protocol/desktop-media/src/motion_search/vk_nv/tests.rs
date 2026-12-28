@@ -202,3 +202,33 @@ fn an_engine_that_hangs_keeps_its_memory() {
     );
     assert_eq!(fake.broken(), Vec::<String>::new());
 }
+
+#[test]
+fn presenter_only_images_stay_exclusive_while_flow_images_share_queues() {
+    let fake = Fake::new(Fault::None);
+    let flow = made(&fake).unwrap();
+    assert_eq!(
+        fake.image_families(flow.luma()),
+        Vec::<u32>::new(),
+        "luma is only used on the presenter queue and should stay EXCLUSIVE"
+    );
+    assert_eq!(
+        fake.image_families(flow.found()),
+        Vec::<u32>::new(),
+        "found is only used on the presenter queue and should stay EXCLUSIVE"
+    );
+    for shared in [
+        flow.inputs[0].image,
+        flow.inputs[1].image,
+        flow.output.image,
+    ] {
+        assert_eq!(
+            fake.image_families(shared),
+            vec![fake::MAIN_FAMILY, fake::FLOW_FAMILY],
+            "optical flow images are shared between presenter and optical flow queues"
+        );
+    }
+    drop(flow);
+    assert_eq!(fake.broken(), Vec::<String>::new());
+    assert_eq!(fake.left_open(), 0);
+}

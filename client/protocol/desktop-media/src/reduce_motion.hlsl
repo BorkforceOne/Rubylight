@@ -28,20 +28,59 @@ void reduce(uint3 id : SV_DispatchThreadID) {
     uint width, height;
     vectors.GetDimensions(width, height);
     if (id.x >= width || id.y >= height) return;
-    int2 all[16];
-    uint count = ratio * ratio;
-    uint i, j;
-    for (i = 0; i < count; i++)
-        all[i] = vectorAt(min(id.xy * ratio + uint2(i % ratio, i / ratio), foundSize - 1));
-    int2 best = all[0];
-    int least = 0x7fffffff;
-    for (i = 0; i < count; i++) {
-        int sum = 0;
-        for (j = 0; j < count; j++) {
-            int2 apart = abs(all[i] - all[j]);
-            sum += apart.x + apart.y;
+    int2 best;
+    if (ratio == 1) {
+        best = vectorAt(min(id.xy, foundSize - 1));
+    } else if (ratio == 4) {
+        // Common 4x4 grid path (VK_NV_optical_flow / NVOF): unrolled symmetric
+        // L1 median keeps all 16 vectors in registers without local-memory spills
+        // and halves pairwise distance work (120 vs 256).
+        int2 all[16];
+        uint2 base = id.xy * 4;
+        uint2 limit = foundSize - 1;
+        uint x, y, i, j;
+        [unroll]
+        for (y = 0; y < 4; y++) {
+            uint ry = min(base.y + y, limit.y);
+            [unroll]
+            for (x = 0; x < 4; x++)
+                all[y * 4 + x] = vectorAt(uint2(min(base.x + x, limit.x), ry));
         }
-        if (sum < least) { least = sum; best = all[i]; }
+        int sums[16];
+        [unroll]
+        for (i = 0; i < 16; i++) sums[i] = 0;
+        [unroll]
+        for (i = 0; i < 15; i++) {
+            [unroll]
+            for (j = i + 1; j < 16; j++) {
+                int2 apart = abs(all[i] - all[j]);
+                int d = apart.x + apart.y;
+                sums[i] += d;
+                sums[j] += d;
+            }
+        }
+        best = all[0];
+        int least = sums[0];
+        [unroll]
+        for (i = 1; i < 16; i++) {
+            if (sums[i] < least) { least = sums[i]; best = all[i]; }
+        }
+    } else {
+        int2 all[16];
+        uint count = ratio * ratio;
+        uint i, j;
+        for (i = 0; i < count; i++)
+            all[i] = vectorAt(min(id.xy * ratio + uint2(i % ratio, i / ratio), foundSize - 1));
+        best = all[0];
+        int least = 0x7fffffff;
+        for (i = 0; i < count; i++) {
+            int sum = 0;
+            for (j = 0; j < count; j++) {
+                int2 apart = abs(all[i] - all[j]);
+                sum += apart.x + apart.y;
+            }
+            if (sum < least) { least = sum; best = all[i]; }
+        }
     }
 #ifdef FOR_SDL
     vectors[id.xy] = float4(float2(best) * unitScale, 0, 0);
