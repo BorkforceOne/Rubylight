@@ -49,7 +49,7 @@ public final class ConsoleRepository {
     private static final Set<String> MIGRATED_DIRS = ConcurrentHashMap.newKeySet();
 
     private final long handle;
-    private final File baseDir;
+    private final Context app;
     private final NativeApiTransport transport;
     private final EndpointFactory endpoints;
     private final ClassicAppSource classic;
@@ -62,14 +62,14 @@ public final class ConsoleRepository {
 
     public ConsoleRepository(File baseDir, NativeApiTransport transport, EndpointFactory endpoints,
                              ClassicAppSource classic, Clock clock, WakeTargets wakeTargets) {
-        this(handleFor(baseDir), baseDir, transport, endpoints, classic, clock, wakeTargets, null, null, "", false);
+        this(handleFor(baseDir), null, transport, endpoints, classic, clock, wakeTargets, null, null, "", false);
     }
 
-    private ConsoleRepository(long handle, File baseDir, NativeApiTransport transport, EndpointFactory endpoints,
+    private ConsoleRepository(long handle, Context app, NativeApiTransport transport, EndpointFactory endpoints,
                               ClassicAppSource classic, Clock clock, WakeTargets wakeTargets,
                               byte[] certDer, byte[] keyPkcs8, String uniqueId, boolean useRustTransport) {
         this.handle = handle;
-        this.baseDir = baseDir;
+        this.app = app;
         this.transport = transport;
         this.endpoints = endpoints;
         this.classic = classic;
@@ -127,7 +127,7 @@ public final class ConsoleRepository {
         com.limelight.nvstream.http.LimelightCryptoProvider crypto = PlatformBinding.getCryptoProvider(app);
         byte[] cert = crypto.getClientCertificate() != null ? derCert(crypto) : null;
         byte[] key = crypto.getClientPrivateKey() != null ? crypto.getClientPrivateKey().getEncoded() : null;
-        return new ConsoleRepository(h, app.getFilesDir(), new JniNativeApiTransport(),
+        return new ConsoleRepository(h, app, new JniNativeApiTransport(),
                 computer -> HostEndpoint.of(computer, uniqueId, crypto),
                 new CachedAppListSource(app.getCacheDir()), System::currentTimeMillis,
                 new WakeTargets(app), cert, key, uniqueId, cert != null && key != null);
@@ -136,7 +136,7 @@ public final class ConsoleRepository {
     /** The saved games of {@code computers}, for a reader that talks to no PC. */
     public static ConsoleSnapshot saved(Context context, List<ComputerDetails> computers) {
         Context app = context.getApplicationContext();
-        return new ConsoleRepository(openAndMigrate(app), app.getFilesDir(), null, null,
+        return new ConsoleRepository(openAndMigrate(app), app, null, null,
                 new CachedAppListSource(app.getCacheDir()), System::currentTimeMillis, null, null, null, "", false)
                 .cached(computers);
     }
@@ -573,19 +573,20 @@ public final class ConsoleRepository {
     public void setHidden(List<ConsoleSnapshot.Source> copies, boolean hide) {
         if (handle == 0L) return;
         Json.Arr keys = Json.arr();
-        for (ConsoleSnapshot.Source copy : copies) {
-            if (copy != null && copy.hostUuid != null) {
-                Set<Integer> hidden = HiddenStore.Preferences.parseIntSet(
-                        NightjarConsoleJni.repoHiddenOf(handle, copy.hostUuid));
-                FrontendExportStore.rememberLegacyHidden(baseDir, copy.hostUuid, hidden);
-            }
-            keys.add(Json.obj()
-                    .put("host", copy.hostUuid)
-                    .put("install_id", copy.stableId())
-                    .put("app_id", copy.appId)
-                    .put("title", copy.title));
-        }
         try {
+            for (ConsoleSnapshot.Source copy : copies) {
+                if (app != null && copy != null && copy.hostUuid != null
+                        && FrontendExportStore.hasPendingLegacy(app, copy.hostUuid)) {
+                    Set<Integer> hidden = HiddenStore.Preferences.parseIntSet(
+                            NightjarConsoleJni.repoHiddenOf(handle, copy.hostUuid));
+                    FrontendExportStore.rememberLegacyHidden(app, copy.hostUuid, hidden);
+                }
+                keys.add(Json.obj()
+                        .put("host", copy.hostUuid)
+                        .put("install_id", copy.stableId())
+                        .put("app_id", copy.appId)
+                        .put("title", copy.title));
+            }
             NightjarConsoleJni.repoSetHidden(handle, keys.toString(), hide);
         } catch (RuntimeException | UnsatisfiedLinkError e) {
             LimeLog.warning("Console setHidden failed: " + e.getMessage());

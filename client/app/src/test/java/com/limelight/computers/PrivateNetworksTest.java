@@ -3,11 +3,14 @@ package com.limelight.computers;
 
 import android.app.Application;
 import android.app.Dialog;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.BitmapDrawable;
+import android.preference.PreferenceManager;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
@@ -22,6 +25,7 @@ import com.google.zxing.PlanarYUVLuminanceSource;
 import com.google.zxing.common.HybridBinarizer;
 import com.google.zxing.qrcode.QRCodeReader;
 import com.limelight.R;
+import com.limelight.ui.AppTheme;
 import com.limelight.ui.ToolbarIconTintTest.Screen;
 
 import org.junit.Test;
@@ -43,6 +47,12 @@ import static org.robolectric.Shadows.shadowOf;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 30, application = Application.class)
 public class PrivateNetworksTest {
+    public static class ScaledScreen extends Screen {
+        @Override protected void attachBaseContext(Context base) {
+            super.attachBaseContext(AppTheme.scaled(base));
+        }
+    }
+
     @Test @Config(qualifiers = "de")
     public void translatesValidationAndStoppedNetworkWithoutChangingProviderDetails() {
         try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
@@ -283,6 +293,63 @@ public class PrivateNetworksTest {
             Bitmap bitmap = ((BitmapDrawable) picture.getDrawable()).getBitmap();
             assertEquals(url, decode(bitmap));
             main.dismiss();
+        }
+    }
+
+    @Test
+    public void tvLayoutOnAPhoneStillOpensTheSignInLinkInTheBrowser() {
+        Application app = RuntimeEnvironment.getApplication();
+        PreferenceManager.getDefaultSharedPreferences(app).edit()
+                .putString(AppTheme.UI_MODE, AppTheme.UI_MODE_TV).commit();
+        try (var controller = Robolectric.buildActivity(ScaledScreen.class).setup()) {
+            ScaledScreen screen = controller.get();
+            assertEquals(Configuration.UI_MODE_TYPE_TELEVISION,
+                    screen.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK);
+            assertEquals(Configuration.UI_MODE_TYPE_NORMAL,
+                    app.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK);
+            String url = "https://example.invalid/phone-tv-layout";
+            new PrivateNetworks(screen, false, false, () -> login(url));
+            Dialog main = ShadowDialog.getLatestDialog();
+            LinearLayout rows = main.findViewById(R.id.network_memberships);
+            rows.getChildAt(1).performClick();
+            Intent opened = shadowOf(screen).getNextStartedActivity();
+            assertNotNull("TV layout override on a phone must still open the browser", opened);
+            assertEquals(url, opened.getDataString());
+            assertSame("TV layout override on a phone must not show a QR dialog", main, ShadowDialog.getLatestDialog());
+            main.dismiss();
+        } finally {
+            PreferenceManager.getDefaultSharedPreferences(app).edit().remove(AppTheme.UI_MODE).commit();
+        }
+    }
+
+    @Test @Config(qualifiers = "television")
+    public void handheldLayoutOnATelevisionStillShowsTheSignInCode() throws Exception {
+        Application app = RuntimeEnvironment.getApplication();
+        PreferenceManager.getDefaultSharedPreferences(app).edit()
+                .putString(AppTheme.UI_MODE, AppTheme.UI_MODE_HANDHELD).commit();
+        try (var controller = Robolectric.buildActivity(ScaledScreen.class).setup()) {
+            ScaledScreen screen = controller.get();
+            assertEquals(Configuration.UI_MODE_TYPE_NORMAL,
+                    screen.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK);
+            assertEquals(Configuration.UI_MODE_TYPE_TELEVISION,
+                    app.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK);
+            String url = "https://example.invalid/tv-handheld-layout";
+            new PrivateNetworks(screen, false, false, () -> login(url));
+            Dialog main = ShadowDialog.getLatestDialog();
+            LinearLayout rows = main.findViewById(R.id.network_memberships);
+            rows.getChildAt(1).performClick();
+            assertNull("handheld layout override on a TV must still skip the stub browser",
+                    shadowOf(screen).getNextStartedActivity());
+            Dialog code = ShadowDialog.getLatestDialog();
+            assertNotSame(main, code);
+            assertTrue(code.isShowing());
+            ImageView picture = code.findViewById(R.id.network_login_code);
+            assertNotNull(picture);
+            Bitmap bitmap = ((BitmapDrawable) picture.getDrawable()).getBitmap();
+            assertEquals(url, decode(bitmap));
+            main.dismiss();
+        } finally {
+            PreferenceManager.getDefaultSharedPreferences(app).edit().remove(AppTheme.UI_MODE).commit();
         }
     }
 

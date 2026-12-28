@@ -263,7 +263,8 @@ public final class FrontendExporter {
             if (!saved.art.isEmpty()) {
                 legacyArt = app -> {
                     String old = saved.art.get(app.getAppId());
-                    return old != null ? old : artKey(app);
+                    if (old == null) return artKey(app);
+                    return old.isEmpty() ? app.getAssetCacheKey() : old;
                 };
             }
         }

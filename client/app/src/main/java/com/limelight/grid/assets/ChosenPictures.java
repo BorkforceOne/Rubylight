@@ -28,11 +28,22 @@ public final class ChosenPictures {
         return artKey(context.getFilesDir(), hostUuid, app);
     }
 
-    static String artKey(File filesDir, String hostUuid, NvApp app) {
-        String name = filesDir == null || hostUuid == null || app.showsAutomaticPicture() ? null
+    private static String chosenKey(File filesDir, String hostUuid, NvApp app) {
+        String name = filesDir == null || hostUuid == null ? null
                 : NightjarConsoleJni.pictureOf(filesDir.getAbsolutePath(), hostUuid, app.getStableId(), app.getAppUuid(),
                 app.getAppId(), app.getAppName());
-        return name == null ? app.getAssetCacheKey() : app.getAppId() + "-" + (name.isEmpty() ? OWN_TILE : name);
+        return name == null ? null : app.getAppId() + "-" + (name.isEmpty() ? OWN_TILE : name);
+    }
+
+    static String artKey(File filesDir, String hostUuid, NvApp app) {
+        String chosen = app.showsAutomaticPicture() ? null : chosenKey(filesDir, hostUuid, app);
+        return chosen != null ? chosen : app.getAssetCacheKey();
+    }
+
+    /** Chosen key before a change, or {@code ""} when the game was showing automatic art. */
+    private static String legacyArtKey(Context context, String hostUuid, NvApp app) {
+        String chosen = chosenKey(context.getFilesDir(), hostUuid, app);
+        return chosen != null ? chosen : "";
     }
 
     /** True for the key of something chosen: the PC and the lookup have no say in it. */
@@ -53,14 +64,14 @@ public final class ChosenPictures {
 
     /** Shows {@code picture}, an image file's bytes, for the app from now on, or Nightjar's own tile for null. */
     public static boolean choose(Context context, String hostUuid, NvApp app, byte[] picture) {
-        FrontendExportStore.rememberLegacyArt(context, hostUuid, app.getAppId(), artKey(context, hostUuid, app));
+        FrontendExportStore.rememberLegacyArt(context, hostUuid, app.getAppId(), legacyArtKey(context, hostUuid, app));
         return NightjarConsoleJni.pictureChoose(context.getFilesDir().getAbsolutePath(), hostUuid, app.getStableId(),
                 app.getAppUuid(), app.getAppId(), app.getAppName(), picture) != null;
     }
 
     /** Leaves the app's picture to the PC and the lookup again. */
     public static boolean automatic(Context context, String hostUuid, NvApp app) {
-        FrontendExportStore.rememberLegacyArt(context, hostUuid, app.getAppId(), artKey(context, hostUuid, app));
+        FrontendExportStore.rememberLegacyArt(context, hostUuid, app.getAppId(), legacyArtKey(context, hostUuid, app));
         return NightjarConsoleJni.pictureAutomatic(context.getFilesDir().getAbsolutePath(), hostUuid, app.getStableId(),
                 app.getAppUuid(), app.getAppId(), app.getAppName());
     }

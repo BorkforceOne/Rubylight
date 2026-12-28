@@ -69,7 +69,8 @@ public final class FrontendExportStore {
                 && !preferences.getBoolean(key + ":digests", false);
     }
 
-    private static boolean hasPendingLegacy(Context context, String hostUuid) {
+    public static boolean hasPendingLegacy(Context context, String hostUuid) {
+        if (context == null || hostUuid == null) return false;
         SharedPreferences preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
         for (FrontendLauncher launcher : FrontendLauncher.values()) {
             if (pendingLegacy(preferences, hostUuid + ":" + launcher.name())) return true;
@@ -136,13 +137,7 @@ public final class FrontendExportStore {
     /** Keeps the hidden set this PC had before a local change while an 8.1.6 check is pending. */
     public static void rememberLegacyHidden(Context context, String hostUuid, Set<Integer> hidden) {
         if (context == null || hostUuid == null || !hasPendingLegacy(context, hostUuid)) return;
-        rememberLegacyHidden(context.getFilesDir(), hostUuid, hidden);
-    }
-
-    /** Same for a caller that only knows the repository's files directory. */
-    public static void rememberLegacyHidden(File filesDir, String hostUuid, Set<Integer> hidden) {
-        if (filesDir == null || hostUuid == null) return;
-        File file = legacyStateFile(filesDir, hostUuid);
+        File file = legacyStateFile(context.getFilesDir(), hostUuid);
         synchronized (LEGACY_LOCK) {
             JSONObject state = readLegacyState(file);
             if (state == null) state = new JSONObject();
@@ -155,7 +150,7 @@ public final class FrontendExportStore {
         }
     }
 
-    /** Keeps a cover's key before it changes while an 8.1.6 check is pending. */
+    /** Keeps a cover's key before it changes while an 8.1.6 check is pending; empty means automatic art. */
     public static void rememberLegacyArt(Context context, String hostUuid, int appId, String artKey) {
         if (context == null || hostUuid == null || artKey == null || !hasPendingLegacy(context, hostUuid)) return;
         File file = legacyStateFile(context.getFilesDir(), hostUuid);

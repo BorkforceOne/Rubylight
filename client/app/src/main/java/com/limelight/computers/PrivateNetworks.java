@@ -310,7 +310,9 @@ public final class PrivateNetworks {
 
     private boolean television() {
         PackageManager pm = activity.getPackageManager();
-        int uiMode = activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;
+        // Use the device's own configuration, not the activity's AppTheme-overridden layout mode.
+        int uiMode = activity.getApplicationContext().getResources().getConfiguration().uiMode
+                & Configuration.UI_MODE_TYPE_MASK;
         return uiMode == Configuration.UI_MODE_TYPE_TELEVISION
                 || pm.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
                 || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)

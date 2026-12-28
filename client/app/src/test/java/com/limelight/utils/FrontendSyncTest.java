@@ -13,6 +13,7 @@ import android.provider.DocumentsContract;
 import com.limelight.AppView;
 import com.limelight.grid.assets.ChosenPictures;
 import com.limelight.nativeapi.ConsoleRepository;
+import com.limelight.nativeapi.ConsoleSnapshot;
 import com.limelight.nativeapi.HiddenStore;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
@@ -1001,6 +1002,78 @@ public class FrontendSyncTest {
         assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Chess", 2),
                 Files.readString(file("roms/butterpollo/Chess.art").toPath()));
         assertFalse(FrontendExportStore.needsRetry(context, computer.uuid));
+    }
+
+    @Test
+    public void changingACoverFromHomeOnANativeHostStillVerifiesLegacyShortcuts() throws Exception {
+        String xml = "<root status_code=\"200\">"
+                + "<App><AppTitle>Racing</AppTitle><ID>1</ID><UUID>racing-uuid</UUID><ArtVersion>1</ArtVersion></App>"
+                + "<App><AppTitle>Chess</AppTitle><ID>2</ID><UUID>chess-uuid</UUID><ArtVersion>2</ArtVersion></App>"
+                + "</root>";
+        try (OutputStream out = CacheHelper.openCacheFileForOutput(context.getCacheDir(), "applist", computer.uuid)) {
+            out.write(xml.getBytes(StandardCharsets.UTF_8));
+        }
+        legacyExport();
+        NvApp applistRacing = new FrontendExporter(context, computer).loadApps().get(0);
+        // Home builds NvApp from a native ConsoleSnapshot.Source (empty appUuid, native artwork hash as artVersion).
+        NvApp homeRacing = new NvApp("Racing", 1, false);
+        homeRacing.setStableId("racing-install");
+        homeRacing.setArtVersion("native-cover-hash");
+        assertNotEquals(applistRacing.getAssetCacheKey(), homeRacing.getAssetCacheKey());
+        assertTrue(ChosenPictures.choose(context, computer.uuid, homeRacing, new byte[] {7}));
+        NvApp homeChess = new NvApp("Chess", 2, false);
+        homeChess.setStableId("chess-install");
+        homeChess.setArtVersion("other-native-hash");
+        ChosenPictures.automatic(context, computer.uuid, homeChess);
+
+        FrontendSync.appListChanged(context, computer);
+        awaitPendingSync();
+
+        assertArrayEquals(new String[] {"Chess.art", "Racing.art"}, entries());
+        assertEquals(FrontendEntry.serializeExport("host", "PC", "racing-uuid", "Racing", 1),
+                Files.readString(file("roms/butterpollo/Racing.art").toPath()));
+        assertEquals(FrontendEntry.serializeExport("host", "PC", "chess-uuid", "Chess", 2),
+                Files.readString(file("roms/butterpollo/Chess.art").toPath()));
+        assertFalse(FrontendExportStore.needsRetry(context, computer.uuid));
+    }
+
+    @Test
+    public void hidingFromConsoleRepositoryOnlyWritesLegacyStateWhenALegacyExportIsPending() throws Exception {
+        hostGames("Racing", "Chess");
+        computer.pairState = PairingManager.PairState.PAIRED;
+        File legacyFile = new File(new File(context.getFilesDir(), "frontend_legacy"), Uri.encode(computer.uuid));
+        ConsoleRepository repo = ConsoleRepository.create(context, "unique");
+        try {
+            ConsoleSnapshot initial = repo.cached(Collections.singletonList(computer));
+            ConsoleSnapshot.Source chess = null;
+            for (ConsoleSnapshot.Title title : initial.titles) {
+                if ("Chess".equals(title.title)) chess = title.sources.get(0);
+            }
+            assertNotNull(chess);
+
+            // Without a pending 8.1.6 export, hiding must not leave an orphan frontend_legacy file.
+            repo.setHidden(Collections.singletonList(chess), true);
+            assertFalse("no pending legacy export must create no frontend_legacy file", legacyFile.exists());
+            repo.setHidden(Collections.singletonList(chess), false);
+            assertFalse("unhiding with no pending legacy export must create no frontend_legacy file",
+                    legacyFile.exists());
+
+            // With a pending 8.1.6 export, hiding records the pre-change hidden set so verification still succeeds.
+            legacyExport();
+            repo.setHidden(Collections.singletonList(chess), true);
+            assertTrue("pending legacy export must record pre-change hidden snapshot", legacyFile.isFile());
+
+            FrontendSync.appListChanged(context, computer);
+            awaitPendingSync();
+
+            assertArrayEquals(new String[] {"Racing.art"}, entries());
+            assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Racing", 1),
+                    Files.readString(file("roms/butterpollo/Racing.art").toPath()));
+            assertFalse(FrontendExportStore.needsRetry(context, computer.uuid));
+            assertFalse("saved sync must remove the legacy state file", legacyFile.exists());
+        } finally {
+            ConsoleRepository.closeForTests(context.getFilesDir());
+        }
     }
 
     @Test

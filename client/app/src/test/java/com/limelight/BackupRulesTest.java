@@ -26,6 +26,7 @@ public class BackupRulesTest {
         boolean foundDatabaseExclude = false;
         boolean foundSharedPrefExclude = false;
         int relayDirectories = 0;
+        int frontendLegacyDirectories = 0;
         boolean foundRelay = false;
         boolean foundRelayLock = false;
         try (XmlResourceParser parser = RuntimeEnvironment.getApplication().getResources().getXml(xmlRes)) {
@@ -37,6 +38,7 @@ public class BackupRulesTest {
                     if ("database".equals(domain)) foundDatabaseExclude = true;
                     if ("sharedpref".equals(domain)) foundSharedPrefExclude = true;
                     if ("file".equals(domain) && "wake-relay".equals(path)) relayDirectories++;
+                    if ("file".equals(domain) && "frontend_legacy".equals(path)) frontendLegacyDirectories++;
                     if ("file".equals(domain) && "wake-relay.json".equals(path)) foundRelay = true;
                     if ("file".equals(domain) && "wake-relay.lock".equals(path)) foundRelayLock = true;
                 }
@@ -47,6 +49,8 @@ public class BackupRulesTest {
         assertTrue("sharedpref domain must be excluded from backup", foundSharedPrefExclude);
         org.junit.Assert.assertEquals("Including temporary relay files in every section",
                 xmlRes == R.xml.backup_rules_s ? 2 : 1, relayDirectories);
+        org.junit.Assert.assertEquals("Excluding frontend_legacy in every section",
+                xmlRes == R.xml.backup_rules_s ? 2 : 1, frontendLegacyDirectories);
         assertTrue("wake-relay.json secrets must be excluded from backup", foundRelay);
         assertTrue("wake-relay.lock must be excluded from backup", foundRelayLock);
     }
