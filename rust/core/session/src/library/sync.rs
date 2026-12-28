@@ -343,7 +343,8 @@ fn chosen_with_hasher<'a, S: std::hash::BuildHasher + Default>(
 /// ([`SYNCED_BY`]) leaves when its game is left out (`<launcher>_exclude_games`), and, after a
 /// clean read of its launcher (`read`), when the game is no longer installed (with
 /// `remove_uninstalled`) or no longer among the recent games. An app of a launcher's game with
-/// no cover gets the launcher's, the one thing filled in on an app the user owns. An owned app
+/// no cover gets the launcher's. A handed-over Epic import can still follow an
+/// artifact change while its original launch command is untouched. An owned app
 /// still installed gets its launch fields (and its name, while untouched) refreshed from its
 /// game; an owned app edited outside the console is handed over to the user instead. Apps
 /// added by hand or imported are never otherwise changed. Steam keeps its own sync and is
@@ -467,6 +468,16 @@ fn installed_games(games: &[Game]) -> FastMap<(Source, Cow<'_, str>), &Game> {
     installed
 }
 
+/// A title or cover edit does not replace the original Epic launch action.
+fn can_repair_epic(app: &Value) -> bool {
+    app.get(PLAYNITE_FILL).is_some()
+        && app["launcher-source"] == "epic"
+        && app["cmd"] == app[LAUNCHER_COMMAND]
+        && app[LAUNCHER_COMMAND]
+            .as_str()
+            .is_some_and(|cmd| !cmd.is_empty())
+}
+
 /// Playnite supplies new games, but it does not own apps an earlier launcher
 /// sync created. Only retire those proved absent by their own store.
 pub fn prune_uninstalled(
@@ -486,20 +497,20 @@ pub fn prune_uninstalled(
             return true;
         };
         let id = app["launcher-id"].as_str().unwrap_or("");
+        let managed = synced_by(app, "launcher") && !edited_outside(app);
         if source == Source::Local
             || id.is_empty()
             || !read.contains(&source)
-            || !synced_by(app, "launcher")
-            || edited_outside(app)
+            || (!managed && !can_repair_epic(app))
         {
             return true;
         }
         let Some(game) = installed.get(&(source, source.install_key(id))) else {
-            return !options.remove_uninstalled
+            return !managed
+                || !options.remove_uninstalled
                 || (app.get(PLAYNITE_FILL).is_some() && custom_cover(app));
         };
-        // Playnite owns imports, but a change of Epic artifact can invalidate
-        // the URI on an existing launcher-owned tile.
+        // A new Epic artifact can invalidate the launch URI even after handover.
         if source == Source::Epic
             && !game.deferred
             && game
@@ -510,7 +521,7 @@ pub fn prune_uninstalled(
                 .as_str()
                 .is_some_and(|c| !c.is_empty())
         {
-            updated += usize::from(refresh(app, game));
+            updated += usize::from(refresh(app, game, managed));
         }
         true
     });
@@ -591,11 +602,12 @@ pub fn reconcile_at(
     // carries the command the sync gave it ([`LAUNCHER_COMMAND`]). An app edited
     // outside the console — its command, or its name against the name the sync gave it
     // ([`LAUNCHER_NAME`]) — is the user's from that moment ([`hand_over`], as a console
-    // save does), so nothing here overwrites or later removes it. The name follows the
+    // save does). Only an untouched Epic action may follow a new artifact. The name follows the
     // launcher only while it is still the synced one; an app made before the name
     // baseline existed keeps its name. Custom fields and a cover the user set stay.
     for app in apps.iter_mut() {
-        if !synced_by(app, "launcher") {
+        let managed = synced_by(app, "launcher");
+        if !managed && !can_repair_epic(app) {
             continue;
         }
         let Some(source) = source_of(app) else {
@@ -611,7 +623,7 @@ pub fn reconcile_at(
                 .as_str()
                 .is_some_and(|c| !c.is_empty())
         {
-            change.updated += usize::from(refresh(app, game));
+            change.updated += usize::from(refresh(app, game, managed));
         }
     }
     change.covered = repair_covers(apps, games.iter(), settings);
@@ -686,7 +698,7 @@ fn launch_matches_value(value: &Value, launch: &Launch) -> bool {
 }
 
 /// Refresh a launcher's own fields once, leaving a name without a baseline alone.
-fn refresh(app: &mut Value, game: &Game) -> bool {
+fn refresh(app: &mut Value, game: &Game, managed: bool) -> bool {
     let Ok((launch, command)) = game.launch_command() else {
         return false;
     };
@@ -700,11 +712,14 @@ fn refresh(app: &mut Value, game: &Game) -> bool {
     let mut edit = AppEdit::new(app);
     edit.set("cmd", command.as_str());
     edit.set(LAUNCHER_COMMAND, command);
-    edit.set("working-dir", game.working_dir.to_string_lossy().as_ref());
-    edit.set("launcher-install-dir", game.install_dir.as_str());
     if !launch_same {
         edit.set("launcher-launch", json!(launch));
     }
+    if !managed {
+        return edit.changed();
+    }
+    edit.set("working-dir", game.working_dir.to_string_lossy().as_ref());
+    edit.set("launcher-install-dir", game.install_dir.as_str());
     if has_baseline {
         edit.set("name", game.name.as_str());
         edit.set(LAUNCHER_NAME, game.name.as_str());

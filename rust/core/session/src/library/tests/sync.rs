@@ -877,10 +877,7 @@ fn inaccessible_epic_folder_preserves_existing_apps_without_importing() {
     }
 }
 
-#[test]
-fn epic_manifest_transition_keeps_the_tile_and_legacy_dismissal() {
-    let settings = Settings::default();
-    let read = [Source::Epic];
+fn epic_transition() -> (Game, Game) {
     let mut record: Value = serde_json::from_slice(EPIC_ITEM).unwrap();
     record["CatalogNamespace"] = json!("ns-1");
     record["CatalogItemId"] = json!("item-2");
@@ -901,7 +898,79 @@ fn epic_manifest_transition_keeps_the_tile_and_legacy_dismissal() {
     )
     .unwrap();
     assert!(errors.is_empty());
-    let current = games.pop().unwrap();
+    (legacy, games.pop().unwrap())
+}
+
+#[test]
+fn late_alias_epic_replacement_repairs_only_the_original_launch_action() {
+    let (legacy, current) = epic_transition();
+    let read = [Source::Epic];
+    let mut settings = Settings::default();
+    let mut imported = vec![];
+    reconcile_with_playnite(
+        &mut imported,
+        std::slice::from_ref(&legacy),
+        &settings,
+        &read,
+        &[],
+        false,
+    );
+    for edit in [
+        json!({"name":"My title"}),
+        json!({"image-path":"mine.png"}),
+        json!({"cmd":"mine.exe"}),
+        json!({"cmd":"mine.exe","image-path":"mine.png","name":"My title"}),
+    ] {
+        for active in [false, true] {
+            for running in [false, true] {
+                // The host defers removals while the game runs.
+                settings
+                    .sources
+                    .get_mut(&Source::Epic)
+                    .unwrap()
+                    .remove_uninstalled = !running;
+                let mut apps = imported.clone();
+                apps[0]
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(edit.as_object().unwrap().clone());
+                let original = apps[0].clone();
+                for (enabled, game) in [(active, &current), (!active, &legacy), (active, &current)]
+                {
+                    let pass = |apps: &mut Vec<Value>| {
+                        let games = std::slice::from_ref(game);
+                        if enabled {
+                            reconcile_with_playnite(apps, games, &settings, &read, &[], false)
+                        } else {
+                            reconcile(apps, games, &settings, &read, &[])
+                        }
+                    };
+                    pass(&mut apps);
+                    assert!(!pass(&mut apps).changed());
+                    assert_eq!(apps.len(), 1);
+                    for key in ["name", "image-path", "uuid", "launcher-id"] {
+                        assert_eq!(apps[0][key], original[key]);
+                    }
+                    if edit.get("cmd").is_some() {
+                        assert_eq!(apps[0]["cmd"], "mine.exe");
+                        assert_ne!(apps[0]["cmd"], apps[0][LAUNCHER_COMMAND]);
+                    } else {
+                        let (launch, cmd) = game.launch_command().unwrap();
+                        assert_eq!(apps[0]["cmd"], cmd, "{edit} active={enabled}");
+                        assert_eq!(apps[0][LAUNCHER_COMMAND], cmd);
+                        assert_eq!(apps[0]["launcher-launch"], json!(launch));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn epic_manifest_transition_keeps_the_tile_and_legacy_dismissal() {
+    let settings = Settings::default();
+    let read = [Source::Epic];
+    let (legacy, current) = epic_transition();
     for playnite in [false, true] {
         let sync = |apps: &mut Vec<Value>, games: &[Game], deleted: &[String]| {
             if playnite {

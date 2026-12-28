@@ -545,11 +545,12 @@ pub fn reconcile_checked(
             }
         }
     }
-    // The games the user's own apps already have.
+    // A Playnite link prevents another import, but only a complete Playnite
+    // export can confirm its GUID still launches and retire a Steam copy.
     let users: BTreeSet<u32> = apps
         .iter()
         .filter(|app| !library::synced_by(app, "steam"))
-        .filter_map(library_id)
+        .filter_map(game_of)
         .collect();
     let source = settings.source();
     let remove_missing = settings.removes_missing();
@@ -615,10 +616,9 @@ pub fn reconcile_checked(
         }
         true
     });
-    let existing_ids: HashSet<String> = apps.iter().map(id_of).collect();
+    let existing = represented(apps, &[]);
     for game in games {
-        let key = game.appid.to_string();
-        if seen.contains(&key) || users.contains(&game.appid) || existing_ids.contains(&key) {
+        if seen.contains(&game.appid.to_string()) || existing.contains(&game.appid) {
             continue;
         }
         let mut app = json!({});

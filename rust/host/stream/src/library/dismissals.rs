@@ -103,7 +103,14 @@ pub(crate) fn steam_exclusions(document: &Value, apps: &[Value]) -> Vec<String> 
     // A previous connector may have left a Playnite GUID without its
     // store ID. Use the complete cached snapshot even if Steam runs first.
     let mut missing = unresolved(document, &keys);
-    missing.extend(apps.iter().filter_map(unlinked_tile));
+    // A saved Playnite identity blocks an import, not an existing Steam
+    // launch. Leave explicit removals in the list regardless.
+    let native: HashSet<_> = apps.iter().filter_map(steam::game_of).collect();
+    missing.extend(
+        apps.iter()
+            .filter_map(unlinked_tile)
+            .filter(|key| saved_steam(document, key).is_none_or(|id| !native.contains(&id))),
+    );
     missing.retain(|key| {
         if let Some(id) = saved_steam(document, key) {
             keys.push(format!("steam:{id}"));

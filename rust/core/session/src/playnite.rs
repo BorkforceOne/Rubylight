@@ -376,10 +376,27 @@ pub fn installed_epic_titles(games: &[Game]) -> HashMap<String, Vec<&Game>> {
     titles
 }
 
+/// A missing Playnite launch target can only be repaired from a unique
+/// installed game with the exact same Steam app ID.
+fn steam_targets<'a>(installed: &[&'a Game]) -> HashMap<u32, Option<&'a Game>> {
+    let mut targets = HashMap::new();
+    for &game in installed {
+        if let Some(id) = game.steam_id
+            && !game.id.trim().is_empty()
+        {
+            targets
+                .entry(id)
+                .and_modify(|target| *target = None)
+                .or_insert(Some(game));
+        }
+    }
+    targets
+}
+
 /// Bring the library in line with Playnite's games. With automatic sync off,
 /// only the owned apps get their game's current name and artwork. An app the
-/// user made or edited only keeps its game from being added twice, and gets a
-/// cover when it has none. Games in `dismissed` (`playnite:<id>`, deleted
+/// user made or edited keeps its game from being added twice, gets a cover
+/// when it has none, and can follow a replacement GUID for the same Steam app. Games in `dismissed` (`playnite:<id>`, deleted
 /// from the library) are not added. Returns whether anything changed.
 pub fn reconcile(
     apps: &mut Vec<Value>,
@@ -608,13 +625,18 @@ pub fn reconcile_with_profile(
     // Use the same evidence for selection and for retiring temporary tiles.
     let playnite_steam = |app: &Value| {
         let id = app["playnite-id"].as_str().filter(|id| !id.is_empty())?;
-        by_id
-            .get(&key(id))
+        let current = by_id.get(&key(id));
+        let store = current
             .and_then(|game| game.steam_id)
             .or_else(|| app["playnite-steam-id"].as_str()?.parse().ok())
-            .or_else(|| saved_steam(app))
+            .or_else(|| saved_steam(app))?;
+        let launches =
+            !field(app, "cmd").trim().is_empty() || current.is_some_and(|game| game.installed);
+        Some((store, launches))
     };
-    let steam_id = |app: &Value| crate::steam::game_of(app).or_else(|| playnite_steam(app));
+    let mut targets = None;
+    let steam_id =
+        |app: &Value| crate::steam::game_of(app).or_else(|| playnite_steam(app).map(|(id, _)| id));
     let mut steam_ids: HashSet<_> = apps.iter().filter_map(steam_id).collect();
     let mut matched: HashSet<_> = selected
         .iter()
@@ -623,13 +645,27 @@ pub fn reconcile_with_profile(
         .collect();
     for app in apps.iter_mut() {
         let id = field(app, "playnite-id");
-        let exact = (!id.is_empty())
+        let mut exact = (!id.is_empty())
             .then(|| by_id.get(&key(id)).copied())
             .flatten();
         // Another store may sell a game with the same name or executable. Never
         // change a managed ID because a batch was lost or cleanup was disabled.
         if owned(app) && !id.is_empty() && exact.is_none_or(|game| !game.installed) {
             continue;
+        }
+        // An empty command launches the GUID itself. Preserve the manual
+        // tile's identity and edits, changing only a defunct launch target.
+        if mode == SyncMode::Full
+            && exact.is_none_or(|game| !game.installed)
+            && let Some((store, false)) = playnite_steam(app)
+            && let Some(&Some(game)) = targets
+                .get_or_insert_with(|| steam_targets(&installed))
+                .get(&store)
+            && !excluded(game, &ids, &categories, &plugins)
+        {
+            app["playnite-id"] = json!(game.id);
+            exact = Some(game);
+            changed = true;
         }
         if exact.is_none() && steam_id(app).is_some() {
             continue;
@@ -759,7 +795,7 @@ fn retire_duplicate_imports(
     apps: &mut Vec<Value>,
     dismissed: &[String],
     mut steam: HashSet<u32>,
-    playnite_steam: impl Fn(&Value) -> Option<u32>,
+    playnite_steam: impl Fn(&Value) -> Option<(u32, bool)>,
     epic_by_name: &HashMap<String, Vec<&Game>>,
 ) -> bool {
     if !apps
@@ -777,7 +813,8 @@ fn retire_duplicate_imports(
             continue;
         };
         let id = key(id);
-        if let Some(store) = playnite_steam(app) {
+        // A stale or ambiguous GUID cannot replace a working Steam command.
+        if let Some((store, true)) = playnite_steam(app) {
             steam.insert(store);
         }
         linked.insert(id);

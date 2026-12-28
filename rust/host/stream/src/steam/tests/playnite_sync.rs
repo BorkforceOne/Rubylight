@@ -228,6 +228,120 @@ fn older_steam_exports_need_a_unique_manifest_directory() {
 }
 
 #[test]
+fn late_alias_steam_replacement_preserves_a_working_launch_after_exit() {
+    use butterpollo_session::playnite::{self, Artwork};
+    for edit in [
+        json!({"name":"My title"}),
+        json!({"image-path":"mine.png"}),
+        json!({"cmd":"mine.exe"}),
+    ] {
+        for running in [false, true] {
+            let f = Fixture::new();
+            let host = &f.host;
+            let root = host.directory.join("Steam");
+            installed_manifest(&root, 21690);
+            let mut discovery = steam::discover_checked(&[root]);
+            discovery.games[0].portrait_path = Some(portrait(&f));
+            let desktop = host.apps.read().unwrap()[0].clone();
+            let before = host.apps.read().unwrap().len();
+            let sync = |active| {
+                sync_beside(
+                    host,
+                    &Settings::from_config(&Config::default()),
+                    &discovery,
+                    active,
+                    Sync::Now,
+                )
+                .unwrap()
+                .changed
+            };
+            assert!(sync(true));
+            let mut manual =
+                json!({"name":"Old","cmd":"","playnite-id":"old","playnite-managed":"manual"});
+            manual
+                .as_object_mut()
+                .unwrap()
+                .extend(edit.as_object().unwrap().clone());
+            update_library(host, |apps, doc| {
+                if running {
+                    manual["playnite-steam-id"] = json!("21690");
+                } else {
+                    doc["playnite-steam-ids"] = json!({"playnite:old":21690});
+                }
+                apps.push(manual);
+                true
+            })
+            .unwrap();
+            let mut manual = host.app_document.read().unwrap()["apps"][before + 1].clone();
+            let mut settings = playnite::Settings::from_config(&Config::default());
+            settings.fullscreen_entry = false;
+            let export = |ids: &[&str], complete| {
+                let mut games: Vec<_> = ids
+                    .iter()
+                    .map(|id| playnite::Game {
+                        id: (*id).into(),
+                        name: "Other name".into(),
+                        steam_id: Some(21690),
+                        installed: true,
+                        ..Default::default()
+                    })
+                    .collect();
+                crate::playnite::apply_catalog(
+                    host,
+                    &mut games,
+                    complete,
+                    &settings,
+                    &Artwork::new(),
+                )
+                .unwrap()
+            };
+            let native_stays = || {
+                let apps = host.apps.read().unwrap();
+                assert_eq!(apps.len(), before + 2);
+                assert_eq!(apps[before].cmd, steam::launch_command(21690));
+                assert_eq!(apps[before + 1].extra["playnite-id"], "old");
+            };
+            export(&["new"], false);
+            native_stays();
+            if running {
+                let mut current =
+                    crate::process::RunningApp::with_environment(&desktop, Default::default())
+                        .unwrap();
+                current.id = host.apps.read().unwrap()[before].id();
+                *host.current_app.lock().unwrap() = Some(current);
+                export(&["new"], true);
+                native_stays();
+                host.current_app.lock().unwrap().take();
+            }
+            if edit.get("cmd").is_none() {
+                for ids in [&[][..], &["new", "ambiguous"]] {
+                    export(ids, true);
+                    native_stays();
+                    // A normal Steam pass has no proof either GUID can launch.
+                    sync(false);
+                    native_stays();
+                }
+                manual["playnite-id"] = json!("new");
+            }
+            export(&["new"], true);
+            for active in [false, true] {
+                assert!(!sync(active));
+                assert!(!export(&["new"], true));
+                let apps = host.apps.read().unwrap();
+                assert_eq!(apps.len(), before + 1);
+                let app = &apps[before];
+                if app.cmd.trim().is_empty() {
+                    assert_eq!(app.extra["playnite-id"], "new", "{edit}");
+                } else {
+                    assert_eq!(app.cmd, "mine.exe");
+                }
+                assert_eq!(host.app_document.read().unwrap()["apps"][before], manual);
+            }
+        }
+    }
+}
+
+#[test]
 fn late_alias_toggle_preserves_external_edits_before_refresh_or_deduplication() {
     let f = Fixture::new();
     let root = f.host.directory.join("Steam");
