@@ -439,7 +439,7 @@ fn verify_timing(
     note_recalled_mode(settings, held, now, turn);
     let (_, applied) = apply_physical_mode(
         settings,
-        held,
+        (held, before_turn(now, turn)),
         wanted,
         turn,
         journal,
@@ -471,18 +471,19 @@ fn note_recalled_mode(
 /// Acquisition and layout repair both journal before the write and read back even
 /// on failure. Windows can accept the resolution alone or substitute another rate.
 /// The stream target stays fixed, but teardown must compare against the latest result.
+/// On takeover, the desktop to restore and the mode just observed can differ.
+/// Keep both in the recorded orientation in case the write loses the display.
 fn apply_physical_mode(
     settings: &mut Settings,
-    original: Timing,
+    before: (Timing, Timing),
     wanted: Timing,
     turn: Option<(u32, u32)>,
     mut journal: impl FnMut(Timing, Timing, Option<Timing>) -> Result<()>,
     set: impl FnOnce() -> Result<()>,
     read: impl FnOnce() -> Result<Timing>,
 ) -> Result<(Timing, Result<()>)> {
-    let original = settings.mode.map_or(original, |(previous, _)| previous);
+    let (original, from) = settings.mode.unwrap_or(before);
     let requested = before_turn(wanted, turn);
-    let from = settings.mode.map_or(original, |(_, applied)| applied);
     journal(original, requested, Some(from))?;
     settings.mode_from = (from != original).then_some(from);
     settings.mode = Some((original, requested));

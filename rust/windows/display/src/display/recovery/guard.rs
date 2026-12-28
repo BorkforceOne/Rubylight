@@ -307,7 +307,7 @@ impl Guard {
                     let original = left.mode.map_or(upright(current), |(original, _)| original);
                     let (actual_mode, applied) = apply_physical_mode(
                         settings,
-                        original,
+                        (original, upright(current)),
                         requested,
                         turn,
                         |before, mode, pending| {
@@ -1170,7 +1170,7 @@ mod tests {
             settings.held = Some(requested);
             let (_, applied) = apply_physical_mode(
                 settings,
-                desktop,
+                (desktop, current),
                 requested,
                 Some((turn, turn)),
                 |_, _, _| Ok(()),
