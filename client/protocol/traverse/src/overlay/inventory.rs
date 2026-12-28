@@ -39,6 +39,19 @@ pub(super) fn record_exists(path: &Path) -> Result<bool, &'static str> {
     }
 }
 
+// Neither a failed read nor a link in place of a directory proves removal.
+pub(super) fn records_absent(dir: &Path) -> bool {
+    match dir.symlink_metadata() {
+        Err(error) => error.kind() == io::ErrorKind::NotFound,
+        Ok(meta) => {
+            meta.is_dir()
+                && ["profile.json", "removing.json"]
+                    .iter()
+                    .all(|name| matches!(record_exists(&dir.join(name)), Ok(false)))
+        }
+    }
+}
+
 struct Record {
     provider: String,
     network: String,
@@ -180,11 +193,16 @@ impl Registry {
                 Err(_) => complete = false,
             }
         }
-        // An unreadable record is not proof another process removed it.
+        // An incomplete scan can miss a busy record. Check each missing
+        // identity separately so a broken neighbor cannot keep it alive.
         if !complete {
-            for p in self.profiles.lock().unwrap().iter() {
-                if p.check_lease().is_err() && !next.iter().any(|row| row.id == p.id) {
-                    next.push(p.clone());
+            let previous = self.profiles.lock().unwrap().clone();
+            for p in previous {
+                if p._lease.is_none()
+                    && !next.iter().any(|row| row.id == p.id)
+                    && !records_absent(&self.root.join(&p.id))
+                {
+                    next.push(p);
                 }
             }
         }

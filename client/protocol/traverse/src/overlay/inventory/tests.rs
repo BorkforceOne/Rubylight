@@ -230,6 +230,43 @@ fn owner_removal_does_not_resurrect_a_stale_busy_record() {
     });
 }
 
+#[test]
+fn confirmed_removal_clears_a_busy_conflict_despite_an_unreadable_neighbor() {
+    isolated(|root| {
+        let mut owner = peer(root, "hold");
+        saved(root, "zerotier", Y);
+        saved(root, "tailscale", "");
+        let broken =
+            saved(root, "tailscale", "https://broken.invalid").with_file_name("profile.json");
+        fs::write(&broken, "{").unwrap();
+        init(root).unwrap();
+        set_enabled(true);
+        let before = rows();
+        assert!(
+            before
+                .iter()
+                .any(|v| v["network"] == X && v["detail"] == messages::IN_USE)
+        );
+        assert!(
+            before
+                .iter()
+                .any(|v| v["network"] == Y && v["detail"] == messages::ZEROTIER_LIMIT)
+        );
+        writeln!(owner.0.stdin.as_mut().unwrap(), "remove").unwrap();
+        drop(owner);
+        assert!(!directory(root, X).exists());
+        let after = rows();
+        assert_eq!(after.len(), 2);
+        assert!(after.iter().any(|v| v["network"] == Y));
+        assert!(after.iter().all(|v| v["state"] == "approve"));
+        assert_eq!(
+            configure("tailscale", "https://new.invalid", false).unwrap_err(),
+            messages::SAVE
+        );
+        assert_eq!(fs::read(broken).unwrap(), b"{");
+    });
+}
+
 fn saved(root: &Path, provider: &str, network: &str) -> PathBuf {
     let dir = root.join("networks").join(selector(provider, network));
     fs::create_dir_all(&dir).unwrap();
