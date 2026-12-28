@@ -798,3 +798,41 @@ fn an_absent_playnite_id_is_never_reassigned_to_a_same_named_game() {
         assert_eq!(apps, original);
     }
 }
+
+#[test]
+fn playnite_catches_up_to_a_renamed_epic_import_without_replacing_it() {
+    let epic = library::epic(include_bytes!("../library/fixtures/epic.item"))
+        .unwrap()
+        .unwrap();
+    let mut apps = vec![];
+    library::reconcile_with_playnite(
+        &mut apps,
+        std::slice::from_ref(&epic),
+        &library::Settings::default(),
+        &[library::Source::Epic],
+        &[],
+        false,
+    );
+    assert_eq!(apps.len(), 1);
+    let mut copy = game("aa", &epic.name, None);
+    copy.plugin_name = "Epic Library".into();
+    let sync = |apps: &mut Vec<Value>| {
+        reconcile(
+            apps,
+            std::slice::from_ref(&copy),
+            &Settings::from_config(&Config::default()),
+            0,
+            &Artwork::new(),
+            SyncMode::Full,
+            &[],
+        )
+    };
+    assert!(!sync(&mut apps));
+    library::hand_over(&mut apps[0], "launcher");
+    apps[0]["name"] = json!("My game");
+    apps[0]["image-path"] = json!("custom.png");
+    apps[0]["cmd"] = json!("custom.exe");
+    let edited = apps.clone();
+    assert!(!sync(&mut apps));
+    assert_eq!(apps, edited);
+}
