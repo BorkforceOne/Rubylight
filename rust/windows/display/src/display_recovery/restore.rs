@@ -61,6 +61,7 @@ fn is_display_entry(entry: &Entry) -> bool {
     entry.profile.is_some()
         || entry.hdr.is_some()
         || entry.mode.is_some()
+        || entry.unverified.is_some()
         || entry.mode_rate.is_some()
         || entry.position.is_some()
         || entry.rotation.is_some()
@@ -169,17 +170,14 @@ pub(super) fn after_partial_layout(
     writes: u64,
     result: &Result<()>,
     capture: impl Fn() -> Result<Snapshot>,
-) -> Option<Snapshot> {
+) -> Option<Result<Snapshot>> {
     let error = result.as_ref().err()?;
     if Topology::layout_writes() == writes && !crate::display::restore_was_refused(error) {
         return None;
     }
-    capture()
-        .or_else(|_| capture())
-        .inspect_err(|error| {
-            tracing::warn!(%error, "could not verify the desktop after a partial layout");
-        })
-        .ok()
+    Some(capture().or_else(|_| capture()).inspect_err(|error| {
+        tracing::warn!(%error, "could not verify the desktop after a partial layout");
+    }))
 }
 
 pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> Result<()> {
@@ -246,7 +244,7 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
         if let Some(live) = &shown
             && let Some(after) = after_partial_layout(writes, result, desktop.capture)
         {
-            entry.fallbacks(target, live, &after)
+            entry.fallbacks(target, live, after.as_ref().ok())
         } else {
             Vec::new()
         }
@@ -590,6 +588,9 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
         for entry in pending_layouts {
             entry.passes.note_left(left.clone());
         }
+        if let Some(live) = left {
+            kept.verify_fallbacks(&live, stale_only);
+        }
     }
     // Quarantine expired entries beside the journal, as corrupt journals
     // are, instead of losing them with the rewrite. If the copy cannot be
@@ -683,7 +684,7 @@ pub(super) fn before_layout_replay(
     if !journal
         .entries
         .values()
-        .any(|e| (!stale_only || e.stale) && e.layout_pending())
+        .any(|e| (!stale_only || e.stale) && (e.layout_pending() || e.unverified.is_some()))
     {
         return Ok(None);
     }
@@ -709,7 +710,7 @@ pub(super) fn protect_layout(
     {
         bail!("active display rotation unavailable");
     }
-    let mut changed = false;
+    let mut changed = journal.verify_fallbacks(live, stale_only);
     for (id, &turn) in &live.rotation {
         changed |= protect_display(journal, stale_only, live, id, turn, held(id));
     }
@@ -759,6 +760,9 @@ pub(super) fn restore_turned(
     mode_rate_back: impl FnOnce(Mode, Mode, Option<u32>) -> Result<()>,
     mut step: impl FnMut(&str, Result<()>),
 ) {
+    if entry.unverified.is_some() {
+        return;
+    }
     // Older journals recorded the mode's orientation only in the turn.
     // A manual turn ends that lease even if the mode read needs a retry.
     if entry.mode_rate.is_some() {

@@ -128,6 +128,9 @@ struct Entry {
     manual_turns: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     manual_timings: BTreeSet<String>,
+    /// A partial layout committed, but its effect on this display is still unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unverified: Option<LayoutTarget>,
     /// How the passes over this entry's saved layout went, so that they end.
     #[serde(default, skip_serializing_if = "passes::Passes::none")]
     passes: passes::Passes,
@@ -179,7 +182,8 @@ impl Entry {
         self.arrangement.is_some() || self.baseline.is_some() || self.activation.is_some()
     }
     fn guard_pending(&self) -> bool {
-        self.mode.is_some()
+        self.unverified.is_some()
+            || self.mode.is_some()
             || self.hdr.is_some()
             || self.mode_rate.is_some()
             || self.external
@@ -521,6 +525,18 @@ impl ManualDisplay {
         let mut turn = self.turn;
         let mut timing = self.timing;
         if let Some(entry) = journal.entries.get_mut(id) {
+            // A guard can finish a setting while layout verification waits.
+            if let Some(target) = &mut entry.unverified {
+                if self.turn.is_some() {
+                    changed |= target.rotation.take().is_some();
+                }
+                if self.timing.is_some() {
+                    changed |= target.timing.take().is_some();
+                }
+                if target.rotation.is_none() && target.timing.is_none() {
+                    entry.unverified = None;
+                }
+            }
             if let Some((original, _)) = self.turn {
                 if entry.mode_rate.is_some() {
                     changed |= entry.mode_rotation.is_none();
@@ -867,7 +883,7 @@ pub(crate) fn restore_arrangement_with(
             let Some(layout) = journal.entries.get("display-arrangement") else {
                 return;
             };
-            let changes = layout.fallbacks(&before, &shown, &after);
+            let changes = layout.fallbacks(&before, &shown, after.as_ref().ok());
             journal.record_fallbacks(changes, false);
             journal.sync_guards();
         })?;
@@ -895,6 +911,41 @@ fn prepare_arrangement_at(
         .map(|(before, _)| before))
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize)]
+struct LayoutTarget {
+    rotation: Option<u32>,
+    timing: Option<Mode>,
+    reference: Option<u32>,
+}
+
+enum Fallback {
+    Unverified(LayoutTarget),
+    Observed(Pending),
+}
+
+impl LayoutTarget {
+    fn observe(self, id: &str, after: Option<&Snapshot>) -> Fallback {
+        let Some(after) = after.filter(|s| matches!(s.rotation.get(id), Some(1..=4))) else {
+            return Fallback::Unverified(self);
+        };
+        let Some(actual) = after.timing_in(id, self.reference) else {
+            return Fallback::Unverified(self);
+        };
+        Fallback::Observed(Pending {
+            rotation: self
+                .rotation
+                .zip(after.rotation.get(id).copied())
+                .filter(|(wanted, actual)| wanted != actual),
+            mode: self
+                .timing
+                .map(|wanted| (wanted, actual))
+                .filter(|(wanted, actual)| !timing_matches_exact(*wanted, *actual)),
+            mode_rotation: self.reference,
+            ..Default::default()
+        })
+    }
+}
+
 impl Entry {
     /// The preflight decided which settings this layout owns. After a
     /// confirmed partial write, what still differs from its target remains
@@ -903,8 +954,8 @@ impl Entry {
         &self,
         target: &Snapshot,
         shown: &Snapshot,
-        after: &Snapshot,
-    ) -> Vec<(String, Pending)> {
+        after: Option<&Snapshot>,
+    ) -> Vec<(String, Fallback)> {
         let mut changes = Vec::new();
         for id in self.manual_turns.union(&self.manual_timings) {
             if !shown.rotation.contains_key(id)
@@ -912,21 +963,20 @@ impl Entry {
             {
                 continue;
             }
-            let mut change = Pending::default();
             let reference = target.rotation.get(id).copied();
-            if self.manual_turns.contains(id) {
-                change.rotation = reference
-                    .zip(after.rotation.get(id).copied())
-                    .filter(|(wanted, actual)| wanted != actual);
-            }
-            if self.manual_timings.contains(id) {
-                change.mode = target
+            let wanted = LayoutTarget {
+                rotation: reference.filter(|_| self.manual_turns.contains(id)),
+                timing: target
                     .timing_in(id, reference)
-                    .zip(after.timing_in(id, reference))
-                    .filter(|(wanted, actual)| !timing_matches_exact(*wanted, *actual));
-                change.mode_rotation = reference;
+                    .filter(|_| self.manual_timings.contains(id)),
+                reference,
+            };
+            if wanted.rotation.is_none() && wanted.timing.is_none() {
+                continue;
             }
-            if change.mode.is_some() || change.rotation.is_some() {
+            let change = wanted.observe(id, after);
+            if !matches!(&change, Fallback::Observed(p) if p.mode.is_none() && p.rotation.is_none())
+            {
                 changes.push((id.clone(), change));
             }
         }
@@ -936,8 +986,9 @@ impl Entry {
 
 impl Journal {
     fn finish_arrangement(&mut self, shown: Option<&Snapshot>) -> Option<Snapshot> {
-        let layout = self.entries.get("display-arrangement")?;
         if let Some(shown) = shown {
+            self.verify_fallbacks(shown, false);
+            let layout = self.entries.get("display-arrangement")?;
             let ids: Vec<_> = layout
                 .manual_turns
                 .union(&layout.manual_timings)
@@ -971,7 +1022,7 @@ impl Journal {
         }
     }
 
-    fn record_fallbacks(&mut self, changes: Vec<(String, Pending)>, stale_only: bool) {
+    fn record_fallbacks(&mut self, changes: Vec<(String, Fallback)>, stale_only: bool) {
         for (id, change) in changes {
             let entry = self.entries.entry(id).or_insert_with(|| Entry {
                 stale: stale_only,
@@ -980,12 +1031,40 @@ impl Journal {
             if entry.virtual_display || (stale_only && !entry.stale) {
                 continue;
             }
-            if let Some(mode) = change.mode {
-                entry.clear_timing();
-                entry.mode_rate = Some(mode);
-                entry.mode_rotation = change.mode_rotation;
+            entry.record_fallback(change);
+        }
+    }
+
+    // The first readable desktop is our only evidence of what Windows applied.
+    // An edit before that read is indistinguishable from a driver fallback.
+    fn verify_fallbacks(&mut self, live: &Snapshot, stale_only: bool) -> bool {
+        let mut changed = false;
+        for (id, entry) in &mut self.entries {
+            if (!stale_only || entry.stale)
+                && !entry.virtual_display
+                && let Some(target) = entry.unverified
+            {
+                entry.record_fallback(target.observe(id, Some(live)));
+                changed |= entry.unverified.is_none();
             }
-            entry.rotation = change.rotation.or(entry.rotation);
+        }
+        changed
+    }
+}
+
+impl Entry {
+    fn record_fallback(&mut self, change: Fallback) {
+        match change {
+            Fallback::Unverified(target) => self.unverified = Some(target),
+            Fallback::Observed(change) => {
+                self.unverified = None;
+                if let Some(mode) = change.mode {
+                    self.clear_timing();
+                    self.mode_rate = Some(mode);
+                    self.mode_rotation = change.mode_rotation;
+                }
+                self.rotation = change.rotation.or(self.rotation);
+            }
         }
     }
 }

@@ -1316,16 +1316,68 @@ fn finishing_a_watch_only_releases_confirmed_display_settings() -> Result<()> {
 }
 
 #[test]
+fn partial_layout_verifies_the_first_readable_rate_after_guard_release() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("display-recovery.json");
+    std::fs::write(&path, exclusive_tv()?)?;
+    let original = (1920, 1080, 120000);
+    let fallback = (1920, 1080, 60000);
+    release_in_journal(
+        &path,
+        "tv",
+        &ManualDisplay {
+            turn: Some((1, 1)),
+            timing: Some((original, Some(1))),
+        },
+    )?;
+    let mut live = shown(1, (1920, 1080))?;
+    live.remember_timing("tv", original, Some(1));
+    let before = prepare_arrangement_at(&path, &live, |_| false)?.unwrap();
+    let mut journal = read_journal(&path)?;
+    let reads = std::cell::Cell::new(0);
+    let result = Err(anyhow::anyhow!("display layout restored except TV refresh"));
+    if let Some(after) = restore::after_partial_layout(Topology::layout_writes(), &result, || {
+        reads.set(reads.get() + 1);
+        bail!("desktop temporarily unavailable")
+    }) {
+        let changes =
+            journal.entries["display-arrangement"].fallbacks(&before, &live, after.as_ref().ok());
+        journal.record_fallbacks(changes, false);
+    }
+    assert_eq!(reads.get(), 2);
+    butterpollo_session::state::write_json(&path, &journal)?;
+    let mut restarted = read_journal(&path)?;
+    assert!(
+        restore::before_layout_replay(&path, &mut restarted, false, || bail!("still busy"))
+            .is_err()
+    );
+    live.remember_timing("tv", fallback, Some(1));
+    let retry = prepare_arrangement_at(&path, &live, |_| false)?.unwrap();
+    assert_eq!(retry.timing_in("tv", Some(1)), Some(original));
+    assert_eq!(pending_in(&path, "tv")?.mode, Some((original, fallback)));
+
+    let edited = (1920, 1080, 75000);
+    live.remember_timing("tv", edited, Some(1));
+    let retry = prepare_arrangement_at(&path, &live, |_| false)?.unwrap();
+    assert_eq!(retry.timing_in("tv", Some(1)), Some(edited));
+    assert_eq!(pending_in(&path, "tv")?.mode, None);
+    Ok(())
+}
+
+#[test]
 fn partial_layout_tracks_the_rate_windows_chose_until_restore_or_manual_override() -> Result<()> {
     use crate::display::monitor;
     use std::cell::Cell;
     let original = (1920, 1080, 120000);
     let stream = (1920, 1080, 144000);
     let fallback = (1920, 1080, 60000);
-    for (refused, next) in [
-        (false, original),
-        (true, fallback),
-        (true, (1600, 900, 59940)),
+    for (refused, missed_reads, next) in [
+        (false, 0, original),
+        (true, 0, fallback),
+        (true, 0, (1600, 900, 59940)),
+        // Only the final snapshot of the pass sees the fallback. A later
+        // change must still win, even before another write is attempted.
+        (true, 2, (1920, 1080, 75000)),
     ] {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("display-recovery.json");
@@ -1339,7 +1391,12 @@ fn partial_layout_tracks_the_rate_windows_chose_until_restore_or_manual_override
         before.remember_timing("tv", original, Some(1));
         butterpollo_session::state::write_json(&path, &journal)?;
         let current = Cell::new(stream);
+        let unreadable = Cell::new(0);
         let capture = || {
+            if unreadable.get() > 0 {
+                unreadable.set(unreadable.get() - 1);
+                bail!("desktop temporarily unavailable");
+            }
             let mut shown = shown(1, (1920, 1080))?;
             shown.remember_timing("tv", current.get(), Some(1));
             Ok(shown)
@@ -1357,6 +1414,7 @@ fn partial_layout_tracks_the_rate_windows_chose_until_restore_or_manual_override
                 arrange: &|before, _| {
                     assert_eq!(before.timing_in("tv", Some(1)), Some(original));
                     current.set(fallback);
+                    unreadable.set(missed_reads);
                     bail!("display layout restored except TV refresh")
                 },
                 active: &|| Ok(vec![monitor("tv", 1, false)]),
@@ -1364,6 +1422,7 @@ fn partial_layout_tracks_the_rate_windows_chose_until_restore_or_manual_override
                 rotation: &|_| unreachable!(),
                 set_rotation: &|_, _| unreachable!(),
                 timing: &|id, previous, applied, requested, from, turn| {
+                    assert_eq!(missed_reads, 0);
                     assert_eq!((id, previous, applied), ("tv", original, fallback));
                     assert_eq!((requested, from, turn), (false, None, Some(1)));
                     anyhow::ensure!(!refused, "exact rate refused");
