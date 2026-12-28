@@ -29,6 +29,8 @@ public class AndroidAudioRenderer implements AudioRenderer {
     private volatile boolean outputPicked;
     // "Play sound as media": AudioOutputSupport.pcmAttributes.
     private final boolean asMedia;
+    // "Sound buffer" fixed floor in ms; 0 for Automatic.
+    final int soundBufferMs;
     public interface HeadphoneSink {
         boolean write(short[] pcm, int length, float volume);
         // Lets the audio thread skip AudioService volume reads while no headset route exists.
@@ -153,10 +155,16 @@ public class AndroidAudioRenderer implements AudioRenderer {
 
     public AndroidAudioRenderer(Context context, boolean enableAudioFx, HeadphoneSink headphoneSink, String audioOutputDevice,
                                 boolean asMedia) {
+        this(context, enableAudioFx, headphoneSink, audioOutputDevice, asMedia, 0);
+    }
+
+    public AndroidAudioRenderer(Context context, boolean enableAudioFx, HeadphoneSink headphoneSink, String audioOutputDevice,
+                                boolean asMedia, int soundBufferMs) {
         this.context = context;
         this.enableAudioFx = enableAudioFx;
         this.audioOutputDevice = AudioOutputSupport.normalizeOutputPreference(audioOutputDevice);
         this.asMedia = asMedia;
+        this.soundBufferMs = soundBufferMs;
         this.headphoneSink = headphoneSink;
         this.audioTrack = new AudioTrackBackend(this, context, enableAudioFx);
         this.encodedOutput = new AudioEncodedOutput(this);
@@ -337,7 +345,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
         // floor) only delays that.
         reservePolicy = AudioBufferPolicy.forReserve(stats[0], stats[1],
                 AudioBufferPolicy.reserveStartFrames(stats[0], sampleRate),
-                reserveStarvations(stats), now, sampleRate);
+                reserveStarvations(stats), now, sampleRate, soundBufferMs);
         int start = nativeAudioReserve(nativeAudio, reservePolicy.frames());
         reservePolicy.applied(start);
         appliedReserveLimit = reservePolicy.limit();

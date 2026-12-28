@@ -46,7 +46,7 @@ public class SettingsRowCountTest {
     }
 
     /** Count a shared quick control once. SteamGridDB setup and the IGDB ID no longer show on a first visit. */
-    static final int ROWS_AT_DEFAULTS = 134;
+    static final int ROWS_AT_DEFAULTS = 135;
 
     @Test
     public void rowCountsAtTheDefaults() {

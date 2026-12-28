@@ -1535,6 +1535,12 @@ type = "String"
 value = "checkbox_mute_audio"
 
 [[android_const]]
+name = "SOUND_BUFFER_PREF_STRING"
+vis = "package"
+type = "String"
+value = "list_sound_buffer"
+
+[[android_const]]
 name = "MUTE_ON_FOCUS_LOSS_PREF_STRING"
 vis = "package"
 type = "String"
@@ -3871,6 +3877,18 @@ picker = { array = "@array/audio_passthrough_format_names", default_index = 0 }
 advice = "Automatic prefers PCM, then E-AC3, then AC3. Choose one Dolby format for stereo or 5.1 on the next stream. If the output or PC cannot use it, Nightjar keeps Opus."
 
 [[android_setting]]
+key = "list_sound_buffer"
+search = ["sound buffer", "crackle", "stutter", "audio delay"]
+desktop_key = "sound_buffer"
+category = "category_audio_settings"
+tier = "more"
+kind = "list"
+xml_default = "auto"
+scope = "global"
+picker = { array = "@array/sound_buffer_names", default_index = 0 }
+advice = "Choose Automatic to hold only the sound late packets need, or a fixed least buffer if sound still crackles on a busy Wi-Fi. A larger buffer covers longer pauses, but sound then comes later than the picture by that much; applies to the next stream."
+
+[[android_setting]]
 key = "checkbox_audio_haptics"
 desktop_key = "audio_haptics"
 category = "category_audio_settings"
@@ -4743,6 +4761,7 @@ rust_type = "nightjar_policy::audio_reserve::SoundBuffer"
 default_expr = "nightjar_policy::audio_reserve::SoundBuffer::Automatic"
 scope = "global"
 override_allowed = false
+android_key = "list_sound_buffer"
 
 [[desktop_setting]]
 key = "window_mode"

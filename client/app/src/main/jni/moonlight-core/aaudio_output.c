@@ -682,11 +682,14 @@ Java_com_limelight_binding_audio_AndroidAudioRenderer_nativeOpenAudio(JNIEnv* en
     int burst = output->AAudioStream_getFramesPerBurst(output->stream);
     int capacity = output->AAudioStream_getBufferCapacityInFrames(output->stream);
     if (burst <= 0 || burst > rate / 10 || capacity < burst) goto failed;
-    // Size the ring for at least 16 bursts and 100 ms so the 40 ms reserve + 40 ms late bound fit
-    // without blocking on small-burst HALs, as a power of two so 32-bit counters wrap cleanly.
+    // Size the ring for at least 16 bursts, 100 ms, and the largest fixed Sound buffer (120 ms)
+    // plus one device period (AudioBufferPolicy.MAX_SOUND_BUFFER_MS), so a floor is never clamped
+    // by the ring, as a power of two so 32-bit counters wrap cleanly.
     uint32_t minCapacity = (uint32_t)burst * 16;
     uint32_t rateCapacity = (uint32_t)rate / 10;
     if (minCapacity < rateCapacity) minCapacity = rateCapacity;
+    uint32_t bufferCapacity = (uint32_t)rate / 1000u * 120u + (uint32_t)burst;
+    if (minCapacity < bufferCapacity) minCapacity = bufferCapacity;
     uint32_t ringCapacity = 1;
     while (ringCapacity < minCapacity) ringCapacity *= 2;
     output->queue.samples = calloc((size_t)ringCapacity * (size_t)channels, sizeof(int16_t));

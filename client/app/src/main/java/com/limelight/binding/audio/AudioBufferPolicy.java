@@ -22,6 +22,8 @@ final class AudioBufferPolicy {
     static final int LONG_RESERVE_MS = 80;
     static final long LONG_WINDOW_MS = 20_000;
     static final int LONG_GAPS = 3;
+    // The largest fixed Sound buffer (SoundBuffer::Fixed120 in audio_reserve.rs).
+    static final int MAX_SOUND_BUFFER_MS = 120;
     private static final long CLEAN_MS = 30_000;
     // How often a host sends audio: Windows hands its loopback capture over every 10 ms, and the
     // packets of that period go out at once (Sunshine and Rubylight alike).
@@ -83,17 +85,34 @@ final class AudioBufferPolicy {
      * The network reserve is separate from the hardware buffer. Its growth budget is time based:
      * eight 2 ms callbacks allowed only 4 ms of growth beyond the 12 ms start. Count only gaps the
      * ring can cover within MAX_RESERVE_MS; three longer pauses within 20 s let it grow to
-     * LONG_RESERVE_MS.
+     * LONG_RESERVE_MS, and a fixed Sound buffer is a floor from the first packet.
      */
     static AudioBufferPolicy forReserve(int burst, int capacity, int initial, int underruns, long nowMs,
                                         int sampleRate) {
+        return forReserve(burst, capacity, initial, underruns, nowMs, sampleRate, 0);
+    }
+
+    static AudioBufferPolicy forReserve(int burst, int capacity, int initial, int underruns, long nowMs,
+                                        int sampleRate, int floorMs) {
         int start = Math.max(2 * burst, initial);
         int limit = Math.max(start, maxReserveFrames(sampleRate) / burst * burst);
-        int maximum = Math.min(capacity / burst * burst, limit);
+        int baseMaximum = Math.min(capacity / burst * burst, limit);
+        int floorFrames = Math.min(capacity, soundBufferFrames(sampleRate, floorMs, burst));
+        int minimum = Math.min(capacity, Math.max(2 * burst, floorFrames));
+        int maximum = Math.max(baseMaximum, floorFrames);
         int longMaximum = Math.min(capacity,
                 Math.max(0, sampleRate) / 1000 * LONG_RESERVE_MS + Math.max(0, burst));
-        return new AudioBufferPolicy(burst, Math.min(capacity, 2 * burst), start, underruns,
-                nowMs, maximum, true, longMaximum, maxReserveFrames(sampleRate));
+        return new AudioBufferPolicy(burst, minimum, start, underruns, nowMs,
+                maximum, true, longMaximum, maxReserveFrames(sampleRate));
+    }
+
+    /**
+     * Sound held for the fixed Sound buffer value in ms, plus one device period so the queue
+     * always holds the chosen value even across a callback. Zero for Automatic.
+     */
+    static int soundBufferFrames(int sampleRate, int floorMs, int devicePeriodFrames) {
+        if (floorMs <= 0) return 0;
+        return Math.max(0, sampleRate) / 1000 * floorMs + Math.max(0, devicePeriodFrames);
     }
 
     /**

@@ -315,6 +315,8 @@ final class PreferenceReader {
             config.audioConfiguration = MoonBridge.AUDIO_CONFIGURATION_STEREO;
         }
         config.audioOutputDevice = prefs.getString(AUDIO_OUTPUT_DEVICE_PREF_STRING, "auto");
+        config.soundBufferMs = PreferenceConfiguration.parseSoundBufferMs(
+                prefs.getString(SOUND_BUFFER_PREF_STRING, "auto"));
     }
 
     private static void readStreamAndControlPrefs(Context context, SharedPreferences prefs, PreferenceConfiguration config) {

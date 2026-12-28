@@ -160,6 +160,7 @@ public class SettingsCatalogGen {
     static final String AUDIO_PASSTHROUGH_PREF_STRING = "checkbox_audio_passthrough";
     static final String AUDIO_PASSTHROUGH_FORMAT_PREF_STRING = "list_audio_passthrough_format";
     static final String MUTE_AUDIO_PREF_STRING = "checkbox_mute_audio";
+    static final String SOUND_BUFFER_PREF_STRING = "list_sound_buffer";
     static final String MUTE_ON_FOCUS_LOSS_PREF_STRING = "checkbox_mute_on_focus_loss";
     static final String DURING_CALLS_PREF_STRING = "list_during_calls";
     static final String DUAL_SCREEN_PREF_STRING = "checkbox_dual_screen";
@@ -449,6 +450,7 @@ public class SettingsCatalogGen {
             {"checkbox_mic_noise_suppression", "background noise", "fan noise", "keyboard noise"},
             {"audio_output_device", "headphones", "speakers", "wrong speaker", "bluetooth audio"},
             {"checkbox_audio_passthrough", "dolby", "dts", "atmos", "av receiver", "soundbar"},
+            {"list_sound_buffer", "sound buffer", "crackle", "stutter", "audio delay"},
             {"checkbox_enable_perf_overlay", "fps counter", "ping", "stats", "latency", "frame time"},
             {"performance_overlay_size", "smaller overlay", "overlay too large", "text size"},
             {"performance_overlay_panel_opacity", "solid overlay", "transparent overlay", "game shines through"},

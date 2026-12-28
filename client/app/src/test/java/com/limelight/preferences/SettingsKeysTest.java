@@ -202,6 +202,19 @@ public class SettingsKeysTest {
         assertEquals("top_left", PreferenceConfiguration.readPreferences(RuntimeEnvironment.getApplication()).overlayPosition);
     }
 
+    @Test
+    public void soundBufferChoicesDefaultToAutomaticAndAcceptEveryFixedValue() {
+        Application app = RuntimeEnvironment.getApplication();
+        assertEquals(0, PreferenceConfiguration.readPreferences(app).soundBufferMs);
+        for (String value : app.getResources().getStringArray(R.array.sound_buffer_values)) {
+            prefs().edit().putString(PreferenceConfiguration.SOUND_BUFFER_PREF_STRING, value).commit();
+            int expected = "auto".equals(value) ? 0 : Integer.parseInt(value);
+            assertEquals(value, expected, PreferenceConfiguration.readPreferences(app).soundBufferMs);
+        }
+        prefs().edit().putString(PreferenceConfiguration.SOUND_BUFFER_PREF_STRING, "future").commit();
+        assertEquals(0, PreferenceConfiguration.readPreferences(app).soundBufferMs);
+    }
+
     @Test public void tapGestureActionsPersistIndependentlyAndMatchThePickerValues() {
         String[] actions = RuntimeEnvironment.getApplication().getResources()
                 .getStringArray(R.array.three_finger_tap_values);
@@ -411,6 +424,7 @@ public class SettingsKeysTest {
         reads.put("seekbar_audio_haptics_intensity", new Read(100, 150, c -> c.audioHapticsIntensity));
         reads.put("seekbar_audio_haptics_noise_gate", new Read(15, 40, c -> c.audioHapticsNoiseGate));
         reads.put("audio_output_device", new Read("auto", "hdmi", c -> c.audioOutputDevice));
+        reads.put("list_sound_buffer", new Read("auto", "20", c -> c.soundBufferMs));
         reads.put("checkbox_mute_audio", new Read(false, true, c -> c.muteAudio));
         reads.put("checkbox_mute_on_focus_loss", new Read(false, true, c -> c.muteOnFocusLoss));
         reads.put("list_during_calls", new Read("pause", "keep", c -> c.keepPlayingDuringCalls));

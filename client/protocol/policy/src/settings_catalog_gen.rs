@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 231;
+pub const ANDROID_SETTING_COUNT: usize = 232;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
 pub const DESKTOP_SETTING_COUNT: usize = 196;
 
@@ -739,6 +739,12 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
         scope: "global",
     },
     SharedSetting {
+        android_key: "list_sound_buffer",
+        desktop_key: "sound_buffer",
+        tier: "more",
+        scope: "global",
+    },
+    SharedSetting {
         android_key: "checkbox_audio_haptics",
         desktop_key: "audio_haptics",
         tier: "more",
@@ -1108,6 +1114,7 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ("checkbox_mic_noise_suppression", &["background noise", "fan noise", "keyboard noise"]),
     ("audio_output_device", &["headphones", "speakers", "wrong speaker", "bluetooth audio"]),
     ("checkbox_audio_passthrough", &["dolby", "dts", "atmos", "av receiver", "soundbar"]),
+    ("list_sound_buffer", &["sound buffer", "crackle", "stutter", "audio delay"]),
     ("checkbox_enable_perf_overlay", &["fps counter", "ping", "stats", "latency", "frame time"]),
     ("performance_overlay_size", &["smaller overlay", "overlay too large", "text size"]),
     (

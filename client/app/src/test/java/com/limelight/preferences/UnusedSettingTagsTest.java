@@ -158,6 +158,21 @@ public class UnusedSettingTagsTest {
         assertTrue(reason("checkbox_mute_on_focus_loss").startsWith("Not used with "));
     }
 
+    @Test
+    public void soundBufferSaysWhyWhenMutedOrPassedThroughUndecoded() {
+        String key = PreferenceConfiguration.SOUND_BUFFER_PREF_STRING;
+        assertNull(reason(key));
+        prefs.edit().putBoolean(PreferenceConfiguration.MUTE_AUDIO_PREF_STRING, true).commit();
+        assertEquals("Not used with Mute audio", reason(key));
+        prefs.edit().putBoolean(PreferenceConfiguration.MUTE_AUDIO_PREF_STRING, false)
+                .putBoolean(PreferenceConfiguration.AUDIO_PASSTHROUGH_PREF_STRING, true)
+                .putString(PreferenceConfiguration.AUDIO_PASSTHROUGH_FORMAT_PREF_STRING, "ac3").commit();
+        assertEquals("Not used with Audio passthrough", reason(key));
+        // PCM passthrough is decoded by the renderer, so the Sound buffer still applies.
+        prefs.edit().putString(PreferenceConfiguration.AUDIO_PASSTHROUGH_FORMAT_PREF_STRING, "auto").commit();
+        assertNull(reason(key));
+    }
+
     /**
      * The default screen's mode now at {@code hz}, and its other modes at {@code others}, all of its size:
      * fractional V-Sync's row names the refresh of the mode the stream switches to (DisplayModeChoice).

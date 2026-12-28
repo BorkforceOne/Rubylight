@@ -112,6 +112,17 @@ final class SettingRules {
             case "checkbox_audio_passthrough":
                 // NvConnectionAudio.passthrough: muted audio asks for nothing to pass through.
                 return prefs.getBoolean("checkbox_mute_audio", false) ? unusedWith(context, R.string.title_checkbox_mute_audio) : null;
+            case PreferenceConfiguration.SOUND_BUFFER_PREF_STRING:
+                if (prefs.getBoolean(PreferenceConfiguration.MUTE_AUDIO_PREF_STRING, false)) {
+                    return unusedWith(context, R.string.title_checkbox_mute_audio);
+                }
+                // AC3/E-AC3 passthrough sends undecoded frames straight to the output, past the buffer policy.
+                if (prefs.getBoolean(PreferenceConfiguration.AUDIO_PASSTHROUGH_PREF_STRING, false)
+                        && com.limelight.binding.audio.AudioPassthrough.selectedCodec(prefs.getString(
+                                PreferenceConfiguration.AUDIO_PASSTHROUGH_FORMAT_PREF_STRING, "auto")) != 0) {
+                    return unusedWith(context, R.string.title_checkbox_audio_passthrough);
+                }
+                return null;
             case PreferenceConfiguration.DIRECT_TO_SCREEN_PREF_STRING:
                 DirectToScreen direct = PreferenceConfiguration.readDirectToScreen(prefs);
                 if (direct == DirectToScreen.OFF) return null;

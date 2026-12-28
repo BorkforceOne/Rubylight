@@ -517,16 +517,16 @@ public class AudioBufferPolicyTest {
         assertTrue(AudioBufferPolicy.dropLateForTrack(40, 4800, 0, 48000));
     }
 
-    private static AudioBufferPolicy reserve() {
+    private static AudioBufferPolicy reserve(int floorMs) {
         int burst = 192; // 4 ms at 48 kHz
         int start = AudioBufferPolicy.reserveStartFrames(burst, 48000);
-        return AudioBufferPolicy.forReserve(burst, 16384, start, 0, 0, 48000);
+        return AudioBufferPolicy.forReserve(burst, 16384, start, 0, 0, 48000, floorMs);
     }
 
     private static final int LONG_60_MS = 2880; // 60 ms at 48 kHz
 
     @Test public void recurringLongPausesGrowPastFortyMillisecondsToEightyAndShrinkStepByStep() {
-        AudioBufferPolicy policy = reserve();
+        AudioBufferPolicy policy = reserve(0);
         int initial = policy.frames();
         assertEquals(672, initial);
         assertEquals(1920, policy.limit());
@@ -535,8 +535,8 @@ public class AudioBufferPolicyTest {
         assertEquals("two long pauses cost today's reserve", initial, policy.frames());
         assertEquals(2880, policy.sample(0, 3000, 0, 3, LONG_60_MS));
         assertTrue(policy.frames() > 1920);
-        assertTrue(policy.frames() <= 4032);
-        assertTrue(policy.limit() <= 4032);
+        assertTrue(policy.frames() <= AudioBufferPolicy.soundBufferFrames(48000, 80, 192));
+        assertTrue(policy.limit() <= AudioBufferPolicy.soundBufferFrames(48000, 80, 192));
         // Stopping: no 20 s pause means long mode ends, and the extra goes a burst at a time.
         int before = policy.frames();
         int after = policy.sample(0, 43000, 0, 3, LONG_60_MS);
@@ -548,7 +548,7 @@ public class AudioBufferPolicyTest {
     }
 
     @Test public void longPausesEightSecondsApartKeepLongModeOn() {
-        AudioBufferPolicy policy = reserve();
+        AudioBufferPolicy policy = reserve(0);
         policy.sample(0, 1000, 0, 1, LONG_60_MS);
         policy.sample(0, 9000, 0, 2, LONG_60_MS);
         assertEquals(2880, policy.sample(0, 17000, 0, 3, LONG_60_MS));
@@ -568,7 +568,7 @@ public class AudioBufferPolicyTest {
     }
 
     @Test public void aSingleLongStallAndPausesMinutesApartCostWhatTheyDidToday() {
-        AudioBufferPolicy policy = reserve();
+        AudioBufferPolicy policy = reserve(0);
         int initial = policy.frames();
         assertEquals(initial, policy.sample(0, 1000, 0, 1, 9600)); // one 200 ms stall
         assertEquals(initial, policy.sample(0, 2000, 0, 2, 9600));
@@ -576,7 +576,7 @@ public class AudioBufferPolicyTest {
         assertEquals(initial, policy.sample(0, 4000, 0, 4, 9600));
         assertEquals(1920, policy.limit());
 
-        policy = reserve();
+        policy = reserve(0);
         for (int i = 1; i <= 4; i++) {
             long at = i * 180_000L;
             int before = policy.frames();
@@ -585,6 +585,48 @@ public class AudioBufferPolicyTest {
             assertEquals(1920, policy.limit());
         }
         assertTrue(policy.frames() <= initial);
+    }
+
+    @Test public void fixedSoundBufferFloorsFromTheFirstPacketAndGrowsOnlyAboveTheFloor() {
+        for (int ms : new int[] {20, 40, 60, 80, 120}) {
+            AudioBufferPolicy policy = reserve(ms);
+            int floor = AudioBufferPolicy.soundBufferFrames(48000, ms, 192);
+            assertEquals("floor applies from the first packet: " + ms, Math.min(16384, floor), policy.frames());
+            assertTrue(policy.limit() >= policy.frames());
+            // A first pause shorter than the chosen value is covered by the initial reserve.
+            int shorter = 48000 / 1000 * Math.max(0, ms - 5);
+            assertTrue(ms == 20 || policy.frames() > shorter);
+            // Clean time never shrinks below the fixed floor.
+            for (long t = 30000; t < 600000; t += 30000) policy.sample(0, t);
+            assertEquals(Math.min(16384, floor), policy.frames());
+        }
+        // A floor still grows when Automatic would, up to the long-pause limit.
+        AudioBufferPolicy fixed60 = reserve(60);
+        int floor60 = AudioBufferPolicy.soundBufferFrames(48000, 60, 192);
+        assertEquals(floor60, fixed60.frames());
+        for (int i = 1; i <= 3; i++) fixed60.sample(0, 1000L * i, 0, i, LONG_60_MS + 480);
+        assertTrue(fixed60.frames() > floor60);
+        assertTrue(fixed60.frames() <= AudioBufferPolicy.soundBufferFrames(48000, 80, 192));
+        // A floor of 120 ms is already above the 80 ms long-pause cap: never cut below it.
+        AudioBufferPolicy fixed120 = reserve(120);
+        int floor120 = AudioBufferPolicy.soundBufferFrames(48000, 120, 192);
+        for (int i = 1; i <= 4; i++) fixed120.sample(0, 1000L * i, 0, i, 5760);
+        assertTrue(fixed120.frames() >= floor120);
+        assertTrue(fixed120.limit() >= floor120);
+        // The late-packet bound is measured beyond the reserve, so the floor is not dropped.
+        assertFalse(AudioBufferPolicy.dropLate(39, floor120, floor120, 48000));
+        assertFalse(AudioBufferPolicy.dropLate(0, floor120, floor120, 48000));
+    }
+
+    @Test public void forReserveMaximumHoldsTheLargestBufferAndOneDevicePeriod() {
+        int burst = 192;
+        int floor = AudioBufferPolicy.soundBufferFrames(48000, 120, burst);
+        AudioBufferPolicy policy = reserve(120);
+        assertTrue(policy.frames() >= floor);
+        assertTrue(policy.limit() >= floor);
+        // A small-burst ring still reports the whole floor plus its period after clamps.
+        assertEquals(floor, AudioBufferPolicy.forReserve(burst, 16384, 672, 0, 0, 48000, 120).frames());
+        assertEquals(1920, AudioBufferPolicy.maxReserveFrames(48000));
     }
 
     @Test public void amlogicDetectionCoversHardwareBoardAndSocManufacturer() {

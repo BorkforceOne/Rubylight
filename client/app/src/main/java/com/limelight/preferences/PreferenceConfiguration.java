@@ -266,8 +266,20 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
     public MoonBridge.AudioConfiguration audioConfiguration;
     /** Preferred Android audio output route: auto, hdmi, speaker, bluetooth, or usb (nightjar#285). */
     public String audioOutputDevice = "auto";
+    /** "Sound buffer" floor in ms: 0 Automatic, or the fixed 20, 40, 60, 80, 120 ms floor. */
+    public int soundBufferMs;
     /** The stream's sound plays as media instead of as a game, for LE Audio earbuds (nightjar#441). */
     public boolean soundAsMedia;
+
+    /** A stored Sound buffer choice: Automatic for unknown or auto, else the selected milliseconds. */
+    static int parseSoundBufferMs(String value) {
+        if ("20".equals(value)) return 20;
+        if ("40".equals(value)) return 40;
+        if ("60".equals(value)) return 60;
+        if ("80".equals(value)) return 80;
+        if ("120".equals(value)) return 120;
+        return 0;
+    }
     public int framePacing;
     /**
      * Ultra low latency: {@link #framePacing} is FRAME_PACING_MIN_LATENCY, and no picture is held for a turn of
