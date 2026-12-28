@@ -15,14 +15,14 @@ pub(super) use identity::{
     Route, is_physical_monitor, is_rubylight_monitor, is_virtual_monitor, monitor_edid,
     monitor_port,
 };
-#[cfg(test)]
-pub(super) use routes::keep_unidentified_active;
 pub(super) use routes::{Recall, activate_target};
 #[cfg(test)]
 use routes::{
     activation_paths, extended_paths, extended_paths_preferred, keep_active_modes, moving_targets,
     switch_on,
 };
+#[cfg(test)]
+pub(super) use routes::{active_paths_with_unidentified, keep_unidentified_active};
 
 pub struct Topology {
     pub(super) paths: Vec<DISPLAYCONFIG_PATH_INFO>,
@@ -735,6 +735,112 @@ impl Topology {
             monitors.retain(|m| counts.get(&m.device_id) == Some(&1));
         }
         RecoveryListing { monitors, complete }
+    }
+
+    /// Source keys `(adapter.LowPart, adapter.HighPart, source_id)` held by active
+    /// paths not covered by `listed` (and not sharing a source with a `listed` display).
+    pub(super) fn unidentified_active_sources(
+        &self,
+        listed: &[Monitor],
+    ) -> std::collections::BTreeSet<(u32, i32, u32)> {
+        let covered_sources: std::collections::BTreeSet<(u32, i32, u32)> = self
+            .paths
+            .iter()
+            .filter(|p| {
+                p.flags & DISPLAYCONFIG_PATH_ACTIVE != 0
+                    && listed
+                        .iter()
+                        .any(|m| m.adapter == p.targetInfo.adapterId && m.target == p.targetInfo.id)
+            })
+            .map(|p| {
+                (
+                    p.sourceInfo.adapterId.LowPart,
+                    p.sourceInfo.adapterId.HighPart,
+                    p.sourceInfo.id,
+                )
+            })
+            .collect();
+        self.paths
+            .iter()
+            .filter(|p| {
+                p.flags & DISPLAYCONFIG_PATH_ACTIVE != 0
+                    && !listed
+                        .iter()
+                        .any(|m| m.adapter == p.targetInfo.adapterId && m.target == p.targetInfo.id)
+            })
+            .map(|p| {
+                (
+                    p.sourceInfo.adapterId.LowPart,
+                    p.sourceInfo.adapterId.HighPart,
+                    p.sourceInfo.id,
+                )
+            })
+            .filter(|key| !covered_sources.contains(key))
+            .collect()
+    }
+
+    /// Active paths not covered by `listed`, represented as live desktop rectangles
+    /// from their CCD `sourceMode` so position adjustment never shifts a restored
+    /// display onto them (in particular `(0, 0)`).
+    pub(super) fn unidentified_active_nodes(
+        &self,
+        listed: &[Monitor],
+    ) -> Vec<butterpollo_media_policy::topology::Node> {
+        use butterpollo_media_policy::topology::{Kind, Mode, Node, Position};
+        let mut remaining = self.unidentified_active_sources(listed);
+        let mut nodes = Vec::new();
+        for path in self
+            .paths
+            .iter()
+            .filter(|p| p.flags & DISPLAYCONFIG_PATH_ACTIVE != 0)
+        {
+            let source_key = (
+                path.sourceInfo.adapterId.LowPart,
+                path.sourceInfo.adapterId.HighPart,
+                path.sourceInfo.id,
+            );
+            if !remaining.contains(&source_key) {
+                continue;
+            }
+            // SAFETY: Active paths returned by QueryDisplayConfig without virtual-mode
+            // awareness store the source mode index in `sourceInfo.Anonymous.modeInfoIdx`.
+            let index = unsafe { path.sourceInfo.Anonymous.modeInfoIdx };
+            let Some(mode) = self.modes.get(index as usize) else {
+                continue;
+            };
+            if mode.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE {
+                continue;
+            }
+            // SAFETY: `mode.infoType` was checked as `DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE`
+            // before reading `sourceMode`.
+            let (position, width, height) = unsafe {
+                let source = &mode.Anonymous.sourceMode;
+                (source.position, source.width, source.height)
+            };
+            remaining.remove(&source_key);
+            let id = format!(
+                "unidentified:{:x}:{}:{}",
+                source_key.0, source_key.1, source_key.2
+            );
+            nodes.push(Node {
+                id: id.clone(),
+                device_id: id,
+                label: String::new(),
+                kind: Kind::Physical,
+                active: true,
+                primary: position.x == 0 && position.y == 0,
+                desired_position: Position {
+                    x: position.x,
+                    y: position.y,
+                },
+                mode: Mode {
+                    width: width.max(1),
+                    height: height.max(1),
+                    refresh_hz: 60.0,
+                },
+            });
+        }
+        nodes
     }
 
     fn active_monitors_with_color(&self, with_color: bool) -> Result<Vec<Monitor>> {

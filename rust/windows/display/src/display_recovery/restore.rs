@@ -257,6 +257,7 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
     };
     let mut changes = Vec::new();
     let mut has_pending_arrangements = false;
+    let mut attempted_display_restore = false;
     for entry in journal
         .entries
         .values_mut()
@@ -264,9 +265,18 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
     {
         if let Some((before, applied)) = &entry.arrangement {
             let writes = Topology::layout_writes();
-            let result = entry
-                .passes
-                .run(before, forget, found, || (desktop.arrange)(before, applied));
+            let mut ran = false;
+            let result = entry.passes.run(before, forget, found, || {
+                ran = true;
+                (desktop.arrange)(before, applied)
+            });
+            attempted_display_restore |= match &result {
+                Ok(()) => ran,
+                Err(error) => {
+                    Topology::layout_writes() != writes
+                        || crate::display::restore_was_refused(error)
+                }
+            };
             has_pending_arrangements |= result.is_err();
             changes.extend(fallbacks(entry, before, writes, &result));
             step(
@@ -282,13 +292,14 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
     let mut kept = journal.clone();
     // A failed or incomplete active list is not evidence that any display is
     // absent. A failed available-target query still lets known active displays recover.
-    let (monitors, active_complete) = match (desktop.active)() {
-        Ok(listing) => (listing.monitors, listing.complete),
+    let (monitors, active_complete, active_failed) = match (desktop.active)() {
+        Ok(listing) => (listing.monitors, listing.complete, false),
         Err(error) => {
             step("display list", Err(error));
-            (Vec::new(), false)
+            (Vec::new(), false, true)
         }
     };
+    let active_unreadable = active_failed || (monitors.is_empty() && !active_complete);
     let available_ids = if active_complete {
         match (desktop.available)() {
             Ok(listing) if listing.complete => Some(
@@ -353,6 +364,7 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
             continue;
         };
         let pending = kept.entries.get_mut(id).expect("copied display entry");
+        attempted_display_restore = true;
         pending.absent_since_unix_ms = None;
         let what = |setting: &str| format!("{} {setting}", m.display_name);
         if (!stale_only || entry.is_profile_stale())
@@ -464,10 +476,10 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
     step(
         "display positions",
         (|| {
-            if !journal
-                .entries
-                .values()
-                .any(|entry| entry.position.is_some() && (!stale_only || entry.is_position_stale()))
+            if active_unreadable
+                || !journal.entries.values().any(|entry| {
+                    entry.position.is_some() && (!stale_only || entry.is_position_stale())
+                })
             {
                 return Ok(());
             }
@@ -486,6 +498,7 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
                 })
                 .collect::<BTreeMap<_, _>>();
             if !positions.is_empty() {
+                attempted_display_restore = true;
                 topology.set_positions(&positions)?;
             }
             for (id, pending) in &mut kept.entries {
@@ -503,12 +516,21 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
     for pending in kept.entries.values_mut().filter(|e| !stale_only || e.stale) {
         if let Some((before, applied)) = &pending.activation {
             let writes = Topology::layout_writes();
+            let mut ran = false;
             let result = pending.passes.run(before, forget, found, || {
+                ran = true;
                 if applied.is_empty() || crate::display_arrangement::unchanged(applied)? {
                     before.restore()?;
                 }
                 Ok(())
             });
+            attempted_display_restore |= match &result {
+                Ok(()) => ran,
+                Err(error) => {
+                    Topology::layout_writes() != writes
+                        || crate::display::restore_was_refused(error)
+                }
+            };
             changes.extend(fallbacks(pending, before, writes, &result));
             step(
                 "display activation",
@@ -517,9 +539,18 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
         }
         if let Some((snapshot, excluded)) = &pending.baseline {
             let writes = Topology::layout_writes();
+            let mut ran = false;
             let result = pending.passes.run(snapshot, forget, found, || {
+                ran = true;
                 snapshot.restore_excluding(excluded)
             });
+            attempted_display_restore |= match &result {
+                Ok(()) => ran,
+                Err(error) => {
+                    Topology::layout_writes() != writes
+                        || crate::display::restore_was_refused(error)
+                }
+            };
             changes.extend(fallbacks(pending, snapshot, writes, &result));
             step(
                 "saved display layout",
@@ -537,7 +568,7 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
             }
         }
     }
-    if !scales.is_empty() {
+    if !scales.is_empty() && !active_unreadable {
         if !stale_only {
             // The dead host's virtual display can still be listed for a few
             // seconds, and Windows can move a scale again as it leaves.
@@ -625,7 +656,18 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
             }
         }
     }
-    finish(path, kept, stale_only, forget, failures)
+    // A reset that could neither read any active display nor attempt a restore
+    // must keep the recovery journal intact and report an error.
+    let keep_unreadable = forget && active_unreadable && !attempted_display_restore;
+    if keep_unreadable && failures.is_empty() {
+        step(
+            "display list",
+            Err(anyhow::anyhow!(
+                "display listing is incomplete and no active display was identified"
+            )),
+        );
+    }
+    finish(path, kept, stale_only, forget && !keep_unreadable, failures)
 }
 
 fn finish(

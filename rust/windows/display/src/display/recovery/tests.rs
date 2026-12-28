@@ -1804,3 +1804,71 @@ fn an_unknown_active_display_is_not_switched_off() {
                 && p.targetInfo.id == extra.targetInfo.id)
     );
 }
+
+#[test]
+fn unidentified_active_display_reserves_its_source_on_same_adapter() {
+    use crate::display::topology::active_paths_with_unidentified;
+    let luid = LUID {
+        LowPart: 0x100,
+        HighPart: 0,
+    };
+    let path = |source: u32, target: u32, active: bool| {
+        let mut path = DISPLAYCONFIG_PATH_INFO::default();
+        path.sourceInfo.adapterId = luid;
+        path.sourceInfo.id = source;
+        path.targetInfo.adapterId = luid;
+        path.targetInfo.id = target;
+        path.targetInfo.targetAvailable = true.into();
+        path.flags = if active { DISPLAYCONFIG_PATH_ACTIVE } else { 0 };
+        path
+    };
+    // Single-GPU PC: unidentified active display (target 20) holds source 0;
+    // saved primary (target 10) prefers source 0 and also has source 1 available.
+    let primary_src0 = path(0, 10, false);
+    let primary_src1 = path(1, 10, false);
+    let unidentified_src0 = path(0, 20, true);
+    let all = [primary_src0, primary_src1, unidentified_src0];
+    let candidates = [(vec![primary_src0, primary_src1], Some(0), true)];
+    let chosen = active_paths_with_unidentified(&all, &[], &candidates).unwrap();
+    assert_eq!(chosen.len(), 2);
+    let restored = chosen.iter().find(|p| p.targetInfo.id == 10).unwrap();
+    let kept = chosen.iter().find(|p| p.targetInfo.id == 20).unwrap();
+    assert_eq!(restored.sourceInfo.id, 1);
+    assert_eq!(kept.sourceInfo.id, 0);
+}
+
+#[test]
+fn keep_unidentified_active_does_not_duplicate_target_moved_to_another_source() {
+    use crate::display::topology::{active_paths_with_unidentified, keep_unidentified_active};
+    let luid = LUID {
+        LowPart: 0x100,
+        HighPart: 0,
+    };
+    let path = |source: u32, target: u32, active: bool| {
+        let mut path = DISPLAYCONFIG_PATH_INFO::default();
+        path.sourceInfo.adapterId = luid;
+        path.sourceInfo.id = source;
+        path.targetInfo.adapterId = luid;
+        path.targetInfo.id = target;
+        path.targetInfo.targetAvailable = true.into();
+        path.flags = if active { DISPLAYCONFIG_PATH_ACTIVE } else { 0 };
+        path
+    };
+    // Target 10 is active on source 0, missed by `identified_monitors` (e.g. failed
+    // GET_SOURCE_NAME), but matched by target name and assigned source 1.
+    let active_src0 = path(0, 10, true);
+    let assigned_src1 = path(1, 10, false);
+    let mut chosen = vec![assigned_src1];
+    keep_unidentified_active(&[active_src0], &[], &mut chosen);
+    assert_eq!(chosen.len(), 1);
+    assert_eq!((chosen[0].targetInfo.id, chosen[0].sourceInfo.id), (10, 1));
+
+    let all = [active_src0, assigned_src1];
+    let candidates = [(vec![active_src0, assigned_src1], Some(1), true)];
+    let resolved = active_paths_with_unidentified(&all, &[], &candidates).unwrap();
+    assert_eq!(resolved.len(), 1);
+    assert_eq!(
+        (resolved[0].targetInfo.id, resolved[0].sourceInfo.id),
+        (10, 1)
+    );
+}

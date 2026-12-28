@@ -458,7 +458,13 @@ impl Snapshot {
         let Ok(shown) = current.nodes_of(active_monitors.to_vec()) else {
             return false;
         };
-        if !self.matches_desktop_part(ids, &shown, preserve) {
+        let mut preserved_live: Vec<_> = shown
+            .iter()
+            .filter(|n| preserve(&n.device_id))
+            .cloned()
+            .collect();
+        preserved_live.extend(current.unidentified_active_nodes(active_monitors));
+        if !self.matches_desktop_part(ids, &shown, &preserved_live, preserve) {
             return false;
         }
         let rotations = current.rotations_of(active_monitors);
@@ -490,15 +496,8 @@ impl Snapshot {
                 }
             }
         }
-        for (id, source) in &self.sources {
-            if ids.contains(id) && !preserve(id) {
-                let Some(m) = active_monitors.iter().find(|m| &m.device_id == id) else {
-                    return false;
-                };
-                if m.source != *source {
-                    return false;
-                }
-            }
+        if !self.sources_match(ids, current, active_monitors, preserve) {
+            return false;
         }
         let wanted_groups = self
             .clone_groups
@@ -525,10 +524,63 @@ impl Snapshot {
         wanted_groups == current_groups
     }
 
+    /// Whether every identified saved display is on its saved desktop source,
+    /// allowing a displaced source when the preferred one is already occupied
+    /// by a preserved display or by an unidentified active path on the adapter.
+    fn sources_match(
+        &self,
+        ids: &[String],
+        current: &Topology,
+        active_monitors: &[Monitor],
+        preserve: &dyn Fn(&str) -> bool,
+    ) -> bool {
+        let unidentified_adapters: std::collections::BTreeSet<(u32, i32)> = current
+            .unidentified_active_sources(active_monitors)
+            .into_iter()
+            .map(|(low, high, _)| (low, high))
+            .collect();
+        let active_sources: std::collections::BTreeSet<(u32, i32, u32)> = current
+            .paths
+            .iter()
+            .filter(|p| p.flags & DISPLAYCONFIG_PATH_ACTIVE != 0)
+            .map(|p| {
+                (
+                    p.sourceInfo.adapterId.LowPart,
+                    p.sourceInfo.adapterId.HighPart,
+                    p.sourceInfo.id,
+                )
+            })
+            .collect();
+        let preserved_sources: std::collections::BTreeSet<(u32, i32, u32)> = active_monitors
+            .iter()
+            .filter(|m| preserve(&m.device_id))
+            .map(|m| (m.adapter.LowPart, m.adapter.HighPart, m.source))
+            .collect();
+        for (id, source) in &self.sources {
+            if ids.contains(id) && !preserve(id) {
+                let Some(m) = active_monitors.iter().find(|m| &m.device_id == id) else {
+                    return false;
+                };
+                if m.source != *source {
+                    let adapter = (m.adapter.LowPart, m.adapter.HighPart);
+                    let preferred = (adapter.0, adapter.1, *source);
+                    let blocked = preserved_sources.contains(&preferred)
+                        || (unidentified_adapters.contains(&adapter)
+                            && active_sources.contains(&preferred));
+                    if !blocked {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
     fn matches_desktop_part(
         &self,
         ids: &[String],
         shown: &[butterpollo_media_policy::topology::Node],
+        preserved_live: &[butterpollo_media_policy::topology::Node],
         preserve: &dyn Fn(&str) -> bool,
     ) -> bool {
         if shown
@@ -537,23 +589,89 @@ impl Snapshot {
         {
             return false;
         }
-        let saved: Vec<_> = self
+        let mut all_preserved = preserved_live.to_vec();
+        for node in shown.iter().filter(|n| preserve(&n.device_id)) {
+            if !all_preserved
+                .iter()
+                .any(|p| p.device_id.eq_ignore_ascii_case(&node.device_id))
+            {
+                all_preserved.push(node.clone());
+            }
+        }
+        let mut present = ids.to_vec();
+        for node in &all_preserved {
+            if !present
+                .iter()
+                .any(|id| id.eq_ignore_ascii_case(&node.device_id))
+            {
+                present.push(node.device_id.clone());
+            }
+        }
+        let is_preserved = |id: &str| {
+            preserve(id)
+                || all_preserved
+                    .iter()
+                    .any(|p| p.device_id.eq_ignore_ascii_case(id))
+        };
+        let adjusted = adjust_positions_for_restore(self, &present, &all_preserved, is_preserved);
+        let saved: Vec<_> = adjusted
             .nodes
             .iter()
-            .filter(|n| n.active && ids.contains(&n.device_id) && !preserve(&n.device_id))
+            .filter(|n| n.active && ids.contains(&n.device_id) && !is_preserved(&n.device_id))
             .collect();
-        let has_primary = saved.iter().any(|n| n.primary);
         saved.iter().all(|want| {
             let Some(now) = shown.iter().find(|now| now.device_id == want.device_id) else {
                 return false;
             };
+            let want_primary = want.desired_position
+                == butterpollo_media_policy::topology::Position { x: 0, y: 0 };
             now.active
-                && (!has_primary || now.primary == want.primary)
+                && now.primary == want_primary
                 && now.desired_position == want.desired_position
                 && now.mode.width == want.mode.width
                 && now.mode.height == want.mode.height
                 && (now.mode.refresh_hz * 1000.0).round() == (want.mode.refresh_hz * 1000.0).round()
         })
+    }
+
+    /// Compute target positions for `restore_settings`, feeding both excluded
+    /// live displays and any active unidentified paths in `topology` as
+    /// preserved rectangles so no restored display is shifted onto `(0, 0)`
+    /// over an active unidentified display.
+    fn restore_positions(
+        &self,
+        present: &[String],
+        topology: &Topology,
+        live_monitors: &[Monitor],
+        mut preserved_live: Vec<butterpollo_media_policy::topology::Node>,
+        excluded: &[String],
+    ) -> std::collections::BTreeMap<String, butterpollo_media_policy::topology::Position> {
+        let preserve = |id: &str| excluded.iter().any(|e| id.eq_ignore_ascii_case(e));
+        let unidentified_live = topology.unidentified_active_nodes(live_monitors);
+        let unidentified_ids: std::collections::BTreeSet<String> = unidentified_live
+            .iter()
+            .map(|n| n.device_id.clone())
+            .collect();
+        preserved_live.extend(unidentified_live);
+        let adjusted = adjust_positions_for_restore(self, present, &preserved_live, |id| {
+            preserve(id) || unidentified_ids.contains(id)
+        });
+        let preserved_positions: std::collections::BTreeMap<String, _> = preserved_live
+            .iter()
+            .map(|p| (p.device_id.to_ascii_lowercase(), p.desired_position))
+            .collect();
+        adjusted
+            .nodes
+            .iter()
+            .filter(|n| {
+                !unidentified_ids.contains(&n.device_id)
+                    && (!preserve(&n.device_id)
+                        || preserved_positions
+                            .get(&n.device_id.to_ascii_lowercase())
+                            .is_some_and(|orig| *orig != n.desired_position))
+            })
+            .map(|n| (n.device_id.clone(), n.desired_position))
+            .collect()
     }
 
     fn restore_settings(
@@ -669,13 +787,14 @@ impl Snapshot {
             }
         }
         let mut topology = Topology::query()?;
+        let live_monitors = topology.identified_monitors(false).monitors;
         let preserved_live = if excluded.is_empty() {
             Vec::new()
         } else {
-            let preserved_monitors: Vec<_> = topology
-                .basic_monitors()
-                .into_iter()
+            let preserved_monitors: Vec<_> = live_monitors
+                .iter()
                 .filter(|m| preserve(&m.device_id))
+                .cloned()
                 .collect();
             if preserved_monitors.is_empty() {
                 Vec::new()
@@ -683,25 +802,15 @@ impl Snapshot {
                 topology.nodes_of_monitors(&preserved_monitors)?
             }
         };
-        let adjusted = adjust_positions_for_restore(self, &present, &preserved_live, preserve);
-        let preserved_positions: std::collections::BTreeMap<String, _> = preserved_live
-            .iter()
-            .map(|p| (p.device_id.to_ascii_lowercase(), p.desired_position))
-            .collect();
+        let positions = self.restore_positions(
+            &present,
+            &topology,
+            &live_monitors,
+            preserved_live,
+            excluded,
+        );
         topology
-            .set_positions(
-                &adjusted
-                    .nodes
-                    .iter()
-                    .filter(|n| {
-                        !preserve(&n.device_id)
-                            || preserved_positions
-                                .get(&n.device_id.to_ascii_lowercase())
-                                .is_some_and(|orig| *orig != n.desired_position)
-                    })
-                    .map(|n| (n.device_id.clone(), n.desired_position))
-                    .collect(),
-            )
+            .set_positions(&positions)
             .context("cannot restore the display positions")?;
         // Moving displays can renegotiate a display's timing (a TV at 120 Hz
         // came back at 60 Hz), so check every rate again. A clone member's
@@ -1253,5 +1362,190 @@ mod w25_tests {
         assert_eq!(a_multi.desired_position, Position { x: 3200, y: 0 });
         assert_eq!(r_multi.desired_position, Position { x: 1920, y: 0 });
         assert_valid_active_layout(&adjusted_multi.nodes);
+    }
+
+    #[test]
+    fn matches_desktop_part_uses_adjusted_positions_for_missing_origin_and_preserved_origin() {
+        let saved = Snapshot {
+            version: 1,
+            nodes: vec![node("A", 0, 0, 1920, 1080), node("B", 1920, 0, 1920, 1080)],
+            hdr: Default::default(),
+            clone_groups: vec![],
+            scale: Default::default(),
+            rotation: Default::default(),
+            sources: Default::default(),
+        };
+        // Saved origin A is missing/unidentified; restore_settings shifted B to (0, 0).
+        let live_b_at_origin = node("B", 0, 0, 1920, 1080);
+        assert!(saved.matches_desktop_part(
+            &["B".into()],
+            std::slice::from_ref(&live_b_at_origin),
+            &[],
+            &|_| false,
+        ));
+        // Wrong position or wrong rate still forces a restore.
+        let mut wrong_rate = live_b_at_origin.clone();
+        wrong_rate.mode.refresh_hz = 120.0;
+        assert!(!saved.matches_desktop_part(&["B".into()], &[wrong_rate], &[], &|_| false));
+        let wrong_pos = node("B", 1920, 0, 1920, 1080);
+        assert!(!saved.matches_desktop_part(&["B".into()], &[wrong_pos], &[], &|_| false));
+
+        // Preserved display R sits at (0, 0), shifting saved primary B to (1280, 0).
+        let saved_b_primary = Snapshot {
+            version: 1,
+            nodes: vec![node("B", 0, 0, 1920, 1080), node("A", 1920, 0, 1920, 1080)],
+            hdr: Default::default(),
+            clone_groups: vec![],
+            scale: Default::default(),
+            rotation: Default::default(),
+            sources: Default::default(),
+        };
+        let live_r = node("R", 0, 0, 1280, 720);
+        let live_b_shifted = node("B", 1280, 0, 1920, 1080);
+        assert!(saved_b_primary.matches_desktop_part(
+            &["B".into(), "R".into()],
+            &[live_b_shifted, live_r.clone()],
+            &[live_r],
+            &|id| id == "R",
+        ));
+    }
+
+    #[test]
+    fn sources_match_allows_displaced_source_when_unidentified_active_path_holds_preferred_source()
+    {
+        let luid = LUID {
+            LowPart: 0x100,
+            HighPart: 0,
+        };
+        let path = |source: u32, target: u32| {
+            let mut p = DISPLAYCONFIG_PATH_INFO::default();
+            p.sourceInfo.adapterId = luid;
+            p.sourceInfo.id = source;
+            p.targetInfo.adapterId = luid;
+            p.targetInfo.id = target;
+            p.flags = DISPLAYCONFIG_PATH_ACTIVE;
+            p
+        };
+        let mut b = monitor("B", 0x100, false);
+        b.target = 20;
+        b.source = 1;
+        let mut c = monitor("C", 0x100, false);
+        c.target = 30;
+        c.source = 2;
+        let saved = Snapshot {
+            version: 1,
+            nodes: vec![node("B", 0, 0, 1920, 1080), node("C", 1920, 0, 1920, 1080)],
+            hdr: Default::default(),
+            clone_groups: vec![],
+            scale: Default::default(),
+            rotation: Default::default(),
+            sources: std::collections::BTreeMap::from([("B".into(), 0), ("C".into(), 1)]),
+        };
+        let ids = ["B".to_string(), "C".to_string()];
+        // Unidentified active path (target 10) holds source 0, displacing B -> 1 and C -> 2.
+        let with_unidentified = Topology {
+            paths: vec![path(0, 10), path(1, 20), path(2, 30)],
+            modes: Vec::new(),
+        };
+        assert!(
+            saved.sources_match(&ids, &with_unidentified, &[b.clone(), c.clone()], &|_| {
+                false
+            })
+        );
+
+        // Once source 0 is free (no unidentified active path holding it), retry moves them back.
+        let free_source0 = Topology {
+            paths: vec![path(1, 20), path(2, 30)],
+            modes: Vec::new(),
+        };
+        assert!(!saved.sources_match(&ids, &free_source0, &[b, c], &|_| false));
+    }
+
+    #[test]
+    fn restore_positions_keeps_surviving_display_off_unidentified_active_origin() {
+        let luid = LUID {
+            LowPart: 0x100,
+            HighPart: 0,
+        };
+        let make_source_mode = |x: i32, y: i32, width: u32, height: u32| {
+            let mut m = DISPLAYCONFIG_MODE_INFO {
+                infoType: DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
+                ..Default::default()
+            };
+            m.Anonymous.sourceMode.position = POINTL { x, y };
+            m.Anonymous.sourceMode.width = width;
+            m.Anonymous.sourceMode.height = height;
+            m
+        };
+        let make_active_path = |source: u32, target: u32, mode_idx: u32| {
+            let mut p = DISPLAYCONFIG_PATH_INFO::default();
+            p.sourceInfo.adapterId = luid;
+            p.sourceInfo.id = source;
+            p.sourceInfo.Anonymous.modeInfoIdx = mode_idx;
+            p.targetInfo.adapterId = luid;
+            p.targetInfo.id = target;
+            p.flags = DISPLAYCONFIG_PATH_ACTIVE;
+            p
+        };
+        // Unidentified display A stays active at (0, 0, 1920x1080); identified display B
+        // is active on source 1, target 20.
+        let topology = Topology {
+            paths: vec![make_active_path(0, 10, 0), make_active_path(1, 20, 1)],
+            modes: vec![
+                make_source_mode(0, 0, 1920, 1080),
+                make_source_mode(1920, 0, 1920, 1080),
+            ],
+        };
+        let mut live_b_mon = monitor("B", 0x100, false);
+        live_b_mon.target = 20;
+        live_b_mon.source = 1;
+        let live_monitors = [live_b_mon];
+
+        // Case 1: Saved layout had A at (0, 0) and B at (1920, 0). B must stay at (1920, 0).
+        let saved_a_origin = Snapshot {
+            version: 1,
+            nodes: vec![node("A", 0, 0, 1920, 1080), node("B", 1920, 0, 1920, 1080)],
+            hdr: Default::default(),
+            clone_groups: vec![],
+            scale: Default::default(),
+            rotation: Default::default(),
+            sources: Default::default(),
+        };
+        let positions =
+            saved_a_origin.restore_positions(&["B".into()], &topology, &live_monitors, vec![], &[]);
+        assert_eq!(positions.len(), 1);
+        assert_eq!(positions.get("B"), Some(&Position { x: 1920, y: 0 }));
+
+        // Case 2: Saved layout had B at (0, 0), while unidentified A currently sits at (0, 0).
+        // B must be shifted right past A instead of colliding at (0, 0).
+        let saved_b_origin = Snapshot {
+            version: 1,
+            nodes: vec![node("B", 0, 0, 1920, 1080), node("A", 1920, 0, 1920, 1080)],
+            hdr: Default::default(),
+            clone_groups: vec![],
+            scale: Default::default(),
+            rotation: Default::default(),
+            sources: Default::default(),
+        };
+        let positions_b =
+            saved_b_origin.restore_positions(&["B".into()], &topology, &live_monitors, vec![], &[]);
+        assert_eq!(positions_b.len(), 1);
+        assert_eq!(positions_b.get("B"), Some(&Position { x: 1920, y: 0 }));
+
+        // Both cases also agree with matches_desktop_part so subsequent retries write nothing.
+        let unidentified = topology.unidentified_active_nodes(&live_monitors);
+        let live_b_node = node("B", 1920, 0, 1920, 1080);
+        assert!(saved_a_origin.matches_desktop_part(
+            &["B".into()],
+            std::slice::from_ref(&live_b_node),
+            &unidentified,
+            &|_| false,
+        ));
+        assert!(saved_b_origin.matches_desktop_part(
+            &["B".into()],
+            &[live_b_node],
+            &unidentified,
+            &|_| false,
+        ));
     }
 }

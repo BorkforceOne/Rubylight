@@ -1022,6 +1022,124 @@ fn a_reset_that_tried_nothing_keeps_the_record() -> Result<()> {
 }
 
 #[test]
+fn a_reset_of_per_display_entries_keeps_the_record_when_active_displays_are_unreadable()
+-> Result<()> {
+    for active_err in [true, false] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("display-recovery.json");
+        let mut journal = Journal::default();
+        journal.entries.insert(
+            "tv".into(),
+            Entry {
+                output: r"\\.\DISPLAY2".into(),
+                hdr: Some((false, true)),
+                scale: Some((100, 150)),
+                ..Default::default()
+            },
+        );
+        butterpollo_session::state::write_json(&path, &journal)?;
+        let active = || {
+            if active_err {
+                bail!("Windows display list unavailable")
+            } else {
+                Ok(crate::display::RecoveryListing {
+                    monitors: Vec::new(),
+                    complete: false,
+                })
+            }
+        };
+        let error = restore::replay(
+            &path,
+            RecoverScope::All,
+            restore::Replay {
+                hooks: RecoveryHooks {
+                    limiter: |_| unreachable!(),
+                    audio: |_| unreachable!(),
+                    microphone: |_| unreachable!(),
+                },
+                capture: &|| unreachable!(),
+                arrange: &|_, _| unreachable!(),
+                active: &active,
+                available: &|| unreachable!(),
+                rotation: &|_| unreachable!(),
+                set_rotation: &|_, _| unreachable!(),
+                timing: &|_, _, _, _, _, _| unreachable!(),
+                hdr: &|_, _| unreachable!(),
+                scale: &|_| unreachable!(),
+                set_scale: &|_, _| unreachable!(),
+            },
+        )
+        .unwrap_err();
+        assert!(!crate::display::restore_was_refused(&error));
+        let saved = read_journal(&path)?;
+        assert_eq!(saved.entries["tv"].hdr, Some((false, true)));
+        assert_eq!(saved.entries["tv"].scale, Some((100, 150)));
+        assert!(!dir.path().join("display-recovery.expired.json").exists());
+    }
+    Ok(())
+}
+
+#[test]
+fn a_reset_of_a_layout_keeps_the_record_when_incomplete_listing_hides_all_displays() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("display-recovery.json");
+    std::fs::write(&path, exclusive_tv()?)?;
+    let empty_snapshot = crate::display::Snapshot {
+        version: 1,
+        nodes: Vec::new(),
+        hdr: Default::default(),
+        clone_groups: Vec::new(),
+        scale: Default::default(),
+        rotation: Default::default(),
+        sources: Default::default(),
+    };
+    let empty_incomplete = crate::display::RecoveryListing {
+        monitors: Vec::new(),
+        complete: false,
+    };
+    let capture = || Ok(empty_snapshot.clone());
+    let error = restore::replay(
+        &path,
+        RecoverScope::All,
+        restore::Replay {
+            hooks: RecoveryHooks {
+                limiter: |_| unreachable!(),
+                audio: |_| unreachable!(),
+                microphone: |_| unreachable!(),
+            },
+            capture: &capture,
+            arrange: &|before, _| {
+                before.restore_excluding_with(
+                    &[],
+                    &empty_incomplete,
+                    &empty_incomplete,
+                    |_| panic!("no known display to compare"),
+                    |_, _| panic!("must not write when no saved display was identified"),
+                    |_| panic!("must not take the complete path"),
+                )
+            },
+            active: &|| Ok(empty_incomplete.clone()),
+            available: &|| Ok(empty_incomplete.clone()),
+            rotation: &|_| unreachable!(),
+            set_rotation: &|_, _| unreachable!(),
+            timing: &|_, _, _, _, _, _| unreachable!(),
+            hdr: &|_, _| unreachable!(),
+            scale: &|_| unreachable!(),
+            set_scale: &|_, _| unreachable!(),
+        },
+    )
+    .unwrap_err();
+    assert!(format!("{error:#}").contains("incomplete"));
+    assert!(!crate::display::restore_was_refused(&error));
+    let saved = read_journal(&path)?;
+    assert!(saved.entries["display-arrangement"].arrangement.is_some());
+    assert!(saved.entries["tv"].rotation.is_some());
+    assert!(saved.entries["tv"].mode_rate.is_some());
+    assert!(!dir.path().join("display-recovery.expired.json").exists());
+    Ok(())
+}
+
+#[test]
 fn an_incomplete_list_never_expires_an_entry() -> Result<()> {
     let listing = |monitors: Vec<crate::display::Monitor>, complete: bool| {
         crate::display::RecoveryListing { monitors, complete }
