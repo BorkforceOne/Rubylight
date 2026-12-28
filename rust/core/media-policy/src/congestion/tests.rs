@@ -481,16 +481,33 @@ fn the_target_does_not_run_ahead_of_a_bitrate_something_else_holds() {
 /// three, of which the encoder's share is still two.
 #[test]
 fn a_busy_stream_of_two_packets_a_frame_can_still_grow() {
-    let mut cc = Congestion::new(2_000_000, 100_000_000);
-    cc.set_frame_period(Duration::from_micros(8_333));
-    cc.delay_bps = 2_000_000.;
-    let two_packets = 2 * 1_400 * 8 * 120;
-    let mut now = 0;
-    for _ in 0..600 {
-        report_at(&mut cc, &mut now, 10, Some(1.), two_packets, |_| false);
+    for packet in [1_400, 8_192] {
+        let mut cc = Congestion::new(2_000_000, 100_000_000);
+        cc.set_frame_period(Duration::from_micros(8_333));
+        cc.set_packet_bytes(packet);
+        let a_packet = (packet * 8 * 120) as u64;
+        cc.delay_bps = (2 * a_packet) as f64;
+        let mut now = 0;
+        for _ in 0..600 {
+            report_at(&mut cc, &mut now, 100, Some(1.), 2 * a_packet, |_| false);
+        }
+        let encoder = cc.target_bps() as f64 * ENCODER_SHARE;
+        assert!(encoder >= (3 * a_packet) as f64, "{packet}: {encoder}");
     }
-    let encoder = cc.target_bps() as f64 * ENCODER_SHARE;
-    assert!(encoder >= (4 * 1_400 * 8 * 120) as f64, "{encoder}");
+}
+
+/// The same for loss: cut from the bitrate that runs, not from a target far above it.
+#[test]
+fn a_loss_cut_reaches_under_a_bitrate_held_far_below_the_target() {
+    let mut cc = Congestion::new(2_000_000, 100_000_000);
+    cc.delay_bps = 100_000_000.;
+    let mut now = 0;
+    while cc.counters.loss_cuts == 0 {
+        assert!(now < 5_000_000, "no cut");
+        report_at(&mut cc, &mut now, 89, Some(1.), 20_000_000, |i| i % 5 == 0);
+    }
+    let target = cc.target_bps();
+    assert!(target < 22_000_000, "{target}");
 }
 
 /// Link-rate control may drop the encoder far below this target: a queue then still has to bring
@@ -547,8 +564,8 @@ fn a_late_tick_counts_for_as_long_as_its_rate_ran() {
     }
     cc.acked_received_sum = 1_500_000;
     cc.acked_sent_sum = 1_500_000;
-    cc.set_applied(200_000, 40_000_000);
-    for tick in 11..=20 {
+    cc.set_applied(0, 40_000_000);
+    for tick in 10..=19 {
         cc.set_applied(tick * 20_000, 20_000_000);
     }
     let sent = cc.sent_bps().expect("a full window") as f64;

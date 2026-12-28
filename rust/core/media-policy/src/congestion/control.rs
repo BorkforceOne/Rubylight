@@ -268,6 +268,7 @@ impl Control {
         let mut cc = Congestion::new(min, max);
         cc.set_constant_fill(budget.pyrowave_records.is_some());
         cc.set_frame_period(period);
+        cc.set_packet_bytes(budget.packet_size);
         Self {
             cc: Some(cc),
             shadow,

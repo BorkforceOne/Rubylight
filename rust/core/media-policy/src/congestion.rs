@@ -98,9 +98,12 @@ const NEAR_CAPACITY: f64 = 0.75;
 /// runs at for a busy source, which link-rate control may hold far below this controller's. A
 /// busy source is not held to what it sends: a PyroWave game fills 58 % of its budget at any rate.
 const APP_LIMITED: f64 = 1.5;
-/// Growth may always pass the applied bitrate by this much a frame. At a few packets a frame the
-/// encoder's share of the target, less its headroom, rounds down to the packets it already sends.
-const GROWTH_SLACK_BYTES: u64 = 3 * 1500;
+/// Growth may always pass the applied bitrate by this many packets a frame. At a few packets a
+/// frame the encoder's share of the target, less its headroom, rounds down to the packets it
+/// already sends.
+const GROWTH_SLACK_PACKETS: u64 = 3;
+/// The packet size assumed until [`Congestion::set_packet_bytes`].
+const PACKET_BYTES: u64 = 1500;
 /// The encoder's wire rate is this share of the target it was set from
 /// ([`WireBudget::encoder_kbps`](crate::adaptive_bitrate::WireBudget::encoder_kbps)).
 const ENCODER_SHARE: f64 = 0.9;
@@ -320,6 +323,7 @@ pub struct Congestion {
     /// See [`Congestion::set_constant_fill`].
     constant_fill: bool,
     frame_us: u64,
+    packet_bytes: u64,
     last_loss_cut: Option<u64>,
     /// The last held loss cut: when, and the rate it would have left.
     held_loss: Option<(u64, f64)>,
@@ -374,6 +378,7 @@ impl Congestion {
             applied: VecDeque::new(),
             constant_fill: false,
             frame_us: 0,
+            packet_bytes: PACKET_BYTES,
             last_loss_cut: None,
             held_loss: None,
             loss_fence_us: None,
@@ -694,6 +699,20 @@ impl Congestion {
         }
     }
 
+    /// The bytes of a video packet on the wire, or close to it.
+    pub fn set_packet_bytes(&mut self, bytes: usize) {
+        self.packet_bytes = bytes as u64;
+    }
+
+    /// The target that would set the bitrate the encoder runs at, at most `target`: something
+    /// else may hold the encoder far below this controller, and a cut counted from the target
+    /// would then change nothing.
+    fn running_bps(&self, target: f64) -> f64 {
+        self.applied
+            .back()
+            .map_or(target, |&(_, bps)| target.min(bps as f64 / ENCODER_SHARE))
+    }
+
     /// The encoder fills the same share of its bitrate at any bitrate, as PyroWave does. Others
     /// fill more of a lower one.
     pub fn set_constant_fill(&mut self, constant: bool) {
@@ -709,16 +728,19 @@ impl Congestion {
         let measured = || {
             let sent_in = self.acked.front()?.last_send..=self.acked.back()?.last_send;
             let (start, end) = (*sent_in.start(), *sent_in.end());
-            // Each applied rate held since the tick before it, the last one still holds: weigh
-            // by time, so a late tick counts for as long as its rate ran.
-            let mut from = 0;
+            // Each applied rate runs from its tick to the next, the first one also before it:
+            // weigh by time, so a late tick counts for as long as its rate ran. Link-rate
+            // control changes the rate just before a tick, so that one starts there.
             let (mut covered, mut allowed) = (0u64, 0f64);
             for (i, &(at, bps)) in self.applied.iter().enumerate() {
-                let to = if i + 1 == self.applied.len() { end } else { at };
-                let held = to.min(end).saturating_sub(from.max(start));
+                let from = if i == 0 { start } else { at.max(start) };
+                let to = self
+                    .applied
+                    .get(i + 1)
+                    .map_or(end, |&(next, _)| next.min(end));
+                let held = to.saturating_sub(from);
                 covered += held;
                 allowed += bps as f64 * held as f64;
-                from = at;
             }
             let sent = self.sent_bps()? as f64;
             (allowed > 0.).then(|| sent * covered as f64 / allowed)

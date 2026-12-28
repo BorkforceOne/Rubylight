@@ -11,11 +11,11 @@ wan_wg_12	10701	13219	0	2	19	3	460	38	5	2c79a23a
 lte_variable	13796	13071	0	6	19	1	8453	263	24	8add5c79
 shallow_wall	15354	18421	0	7	63	6	885	8	0	67afbbe7
 deep_buffer	34573	41758	0	2	19	3	650	89	6	ebfa22cc
-cross_traffic_congestion	40545	49085	0	10	14	0	300	22	0	38601bac
+cross_traffic_congestion	42222	51145	0	8	9	0	240	25	0	b923038f
 static_then_motion	29743	16329	0	2	13	1	470	30	5	20c8f974
 half_rate_blip	28961	17926	24	2	22	1	265	10	2	87dda817
-half_rate_blip_congestion	32064	19844	25	10	10	0	165	16	1	56da4cf3
+half_rate_blip_congestion	32051	19842	25	10	10	0	145	16	0	f379730d
 light_stalls_congestion	40000	4679	0	0	0	0	60	0	0	811c9dc5
 wifi_wall	22346	27397	0	1	11	4	210	54	6	8d171893
 wifi_wall_congestion	19736	24354	0	9	17	0	15	25	2	649ee13d
-raised_wall_congestion	20077	24772	0	11	16	0	15	26	1	4a610f61
+raised_wall_congestion	20045	24734	0	11	16	0	15	25	0	311548f5

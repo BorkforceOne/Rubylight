@@ -4,11 +4,11 @@ use std::time::Duration;
 
 use super::{
     ADDITIVE_INCREASE, APP_LIMITED, BaseDelay, Change, ChangeKind, Congestion, DECREASE_FACTOR,
-    Decision, ENCODER_SHARE, FEC_ABSORBS, FORGET_CAPACITY, GROWTH_SLACK_BYTES, LOSS_CUT_GAP_US,
-    LOSS_HELD_US, LOSS_HIGH, LOSS_LOW, MAX_CUT, MIN_ADDITIVE_BPS, MIN_SOURCE_SHARE,
-    MULTIPLICATIVE_INCREASE, NEAR_CAPACITY, OVERUSE_PENDING_US, PACE_FRACTION, PACE_HEADROOM,
-    PACE_PROBE_FACTOR, PACE_PROBE_US, PACE_SAMPLES, PACE_WINDOW_US, RECOVERED_FRACTION, RECOVERIES,
-    RECOVERY_CAP_US, RateState, STALE_US, Trendline,
+    Decision, FEC_ABSORBS, FORGET_CAPACITY, GROWTH_SLACK_PACKETS, LOSS_CUT_GAP_US, LOSS_HELD_US,
+    LOSS_HIGH, LOSS_LOW, MAX_CUT, MIN_ADDITIVE_BPS, MIN_SOURCE_SHARE, MULTIPLICATIVE_INCREASE,
+    NEAR_CAPACITY, OVERUSE_PENDING_US, PACE_FRACTION, PACE_HEADROOM, PACE_PROBE_FACTOR,
+    PACE_PROBE_US, PACE_SAMPLES, PACE_WINDOW_US, RECOVERED_FRACTION, RECOVERIES, RECOVERY_CAP_US,
+    RateState, STALE_US, Trendline,
 };
 
 impl Congestion {
@@ -118,7 +118,7 @@ impl Congestion {
             RateState::Increase => {
                 let limit = if self.source.is_some() {
                     self.applied.back().map(|&(_, bps)| {
-                        let slack = (GROWTH_SLACK_BYTES * 8_000_000)
+                        let slack = (GROWTH_SLACK_PACKETS * self.packet_bytes * 8_000_000)
                             .checked_div(self.frame_us)
                             .unwrap_or(0);
                         (APP_LIMITED * bps as f64).max((bps + slack) as f64)
@@ -157,11 +157,8 @@ impl Congestion {
                     let share = self.source_share().unwrap_or(1.);
                     let aimed = DECREASE_FACTOR * acked as f64 / share;
                     if aimed < self.delay_bps {
-                        // Something else may hold the encoder far below this target: the most one
-                        // cut takes is counted from what runs, or cuts would change nothing.
-                        let running = self.applied.back().map_or(self.delay_bps, |&(_, bps)| {
-                            self.delay_bps.min(bps as f64 / ENCODER_SHARE)
-                        });
+                        // The most one cut takes is counted from what runs.
+                        let running = self.running_bps(self.delay_bps);
                         self.delay_bps = aimed.max(running * (1. - MAX_CUT));
                         self.delay_bps = self.delay_bps.max(self.min_bps as f64);
                         self.counters.overuse_cuts += 1;
@@ -217,6 +214,7 @@ impl Congestion {
                         let since = now_us.saturating_sub(at) as f64 / 1e6;
                         (level * (1. + MULTIPLICATIVE_INCREASE).powf(since)).min(before as f64)
                     });
+                let from = self.running_bps(from);
                 let cut = (from * (1. - 0.5 * loss)).max(self.min_bps as f64);
                 // A light picture sends less than the cut would allow: the loss is not the
                 // rate's doing, and the rate could not grow back while so little is sent.
