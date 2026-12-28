@@ -22,6 +22,7 @@ import com.limelight.ui.NavigationDialogBuilder;
 import org.xmlpull.v1.XmlPullParserException;
 
 import java.io.IOException;
+import java.util.function.BooleanSupplier;
 
 /** The stream menu and what it runs: sheet lifecycle, options, controller navigation, leaving or ending the session, and server commands; host-side actions delegate to {@link GameHostActions}. */
 final class GameMenuActions {
@@ -279,11 +280,12 @@ final class GameMenuActions {
         MediaCodecDecoderRenderer renderer = game.decoderRenderer;
         String appLabel = game.appName != null ? game.appName : (game.app != null ? game.app.getAppName() : null);
         int generation = game.foregroundGeneration;
+        // The copy thread reads only volatile state. Activity and view queries stay here.
+        BooleanSupplier current = () -> game.foreground && game.connected && generation == game.foregroundGeneration;
         game.magnifier.withoutLens(restoreLens -> {
             // Hiding the lens can take several frames. Never pair an old surface with a new stream.
-            if (!game.foreground || !game.connected || game.isFinishing() || game.isDestroyed()
-                    || generation != game.foregroundGeneration || source != game.videoSurface
-                    || renderer != game.decoderRenderer) {
+            if (!current.getAsBoolean() || game.isFinishing() || game.isDestroyed()
+                    || source != game.videoSurface || renderer != game.decoderRenderer) {
                 restoreLens.run();
                 return;
             }
@@ -292,7 +294,7 @@ final class GameMenuActions {
             android.view.Surface target = fallback != null && source != fallback && (source == null || !source.isValid())
                     ? fallback : source;
             android.view.TextureView textureView = renderView != null ? renderView.getTextureView() : null;
-            StreamScreenshot.capture(game, target, renderer, textureView, size[0], size[1], appLabel,
+            StreamScreenshot.capture(game, target, renderer, textureView, size[0], size[1], appLabel, current,
                 new StreamScreenshot.Callback() {
                     private boolean captured;
 

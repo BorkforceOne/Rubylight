@@ -129,15 +129,16 @@ public class StreamScreenshotTest {
     }
 
     @Test
-    public void captureWithSurfaceWritesValidPngToMediaStorePicturesNightjarAndPublishes() throws Exception {
+    public void aCompletedCopyPublishesItsPixelsEvenIfTheSurfaceGoesAwayBeforeTheReply() throws Exception {
         Application app = RuntimeEnvironment.getApplication();
         File outFile = File.createTempFile("shot-test-", ".png", app.getCacheDir());
         FakeMediaStoreProvider.reset(outFile);
         Robolectric.buildContentProvider(FakeMediaStoreProvider.class).create(MediaStore.AUTHORITY);
 
         SurfaceTexture texture = new SurfaceTexture(0);
+        boolean[] valid = {true};
         Surface surface = new Surface(texture) {
-            @Override public boolean isValid() { return true; }
+            @Override public boolean isValid() { return valid[0]; }
         };
         AtomicReference<String> savedName = new AtomicReference<>();
         AtomicReference<String> failure = new AtomicReference<>();
@@ -147,6 +148,8 @@ public class StreamScreenshotTest {
             StreamScreenshot.captureWithSurface(app, surface, 64, 36, "Nightjar_Test.png",
                     (src, dest, listener, handler) -> {
                         dest.eraseColor(Color.rgb(220, 20, 60));
+                        src.release();
+                        valid[0] = false;
                         listener.onPixelCopyFinished(PixelCopy.SUCCESS);
                     },
                     main, main, () -> cleanedUp.set(true),
@@ -183,6 +186,9 @@ public class StreamScreenshotTest {
             assertEquals(8, in.read(header));
         }
         assertArrayEquals(new byte[] {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}, header);
+        Bitmap saved = android.graphics.BitmapFactory.decodeFile(outFile.getPath());
+        assertEquals(Color.rgb(220, 20, 60), saved.getPixel(0, 0));
+        saved.recycle();
         outFile.delete();
     }
 
@@ -203,6 +209,7 @@ public class StreamScreenshotTest {
     static final class LayerRenderer extends MediaCodecDecoderRenderer {
         final boolean drawsIt;
         int asked;
+        Runnable drawing;
 
         LayerRenderer(Activity activity, boolean drawsIt) {
             super(activity, new PreferenceConfiguration(), null, 0, false, false, "", null);
@@ -211,6 +218,7 @@ public class StreamScreenshotTest {
 
         @Override public boolean pictureInSurface() {
             asked++;
+            if (drawing != null) drawing.run();
             return drawsIt;
         }
     }
@@ -288,6 +296,62 @@ public class StreamScreenshotTest {
         assertEquals(1, restored.get());
         ShadowLooper.idleMainLooper();
         assertEquals(1, restored.get());
+    }
+
+    @Test
+    @Config(sdk = {33, 34}, shadows = {DelayedLens.class, SurfaceCopy.class})
+    public void aRetainedSurfaceDoesNotLetAnOldRequestCaptureAfterResume() throws Exception {
+        Game game = Robolectric.buildActivity(Game.class).get();
+        MediaCodecHelper.initialize(game, "");
+        game.foreground = game.connected = true;
+        game.streamWidth = game.streamHeight = 8;
+        List<Integer> draws = new ArrayList<>();
+        SurfaceCopy.copies = 0;
+        for (boolean duringDraw : new boolean[] {false, true}) {
+            CountDownLatch blocked = new CountDownLatch(1), resume = new CountDownLatch(1);
+            AtomicReference<Thread> worker = new AtomicReference<>();
+            Runnable hold = () -> {
+                if (!worker.compareAndSet(null, Thread.currentThread())) return;
+                blocked.countDown();
+                try {
+                    if (!resume.await(5, TimeUnit.SECONDS)) throw new IllegalStateException("UI never ran");
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            };
+            SurfaceTexture texture = new SurfaceTexture(0);
+            game.videoSurface = new Surface(texture) {
+                @Override public boolean isValid() {
+                    if (!duringDraw) hold.run();
+                    return true;
+                }
+            };
+            LayerRenderer renderer = new LayerRenderer(game, true);
+            if (duringDraw) renderer.drawing = hold;
+            game.decoderRenderer = renderer;
+            AtomicInteger restored = new AtomicInteger();
+            try {
+                game.menuActions.captureStreamScreenshot();
+                DelayedLens.pending.accept(restored::incrementAndGet);
+                assertTrue(blocked.await(5, TimeUnit.SECONDS));
+                // Android 14 can keep this same valid surface across a pause and resume.
+                game.foreground = false;
+                game.foregroundGeneration++;
+                game.foreground = true;
+                resume.countDown();
+                worker.get().join(5000);
+                assertFalse(worker.get().isAlive());
+                ShadowLooper.idleMainLooper();
+                assertEquals(1, restored.get());
+                draws.add(renderer.asked);
+            } finally {
+                resume.countDown();
+                game.videoSurface.release();
+                texture.release();
+            }
+        }
+        assertEquals(java.util.Arrays.asList(0, 1), draws);
+        assertEquals(0, SurfaceCopy.copies);
     }
 
     @Test
@@ -417,17 +481,6 @@ public class StreamScreenshotTest {
             assertEquals(2, failures.size());
             assertEquals(2, cleanups.get());
 
-            // Or after the request but before its reply.
-            valid[0] = true;
-            StreamScreenshot.captureWithSurface(app, surface, 8, 8, "late.png", (src, dest, listener, handler) -> {
-                valid[0] = false;
-                listener.onPixelCopyFinished(PixelCopy.SUCCESS);
-                assertTrue(dest.isRecycled());
-            }, main, main, cleanups::incrementAndGet, callback);
-            ShadowLooper.idleMainLooper();
-            assertEquals(3, failures.size());
-            assertEquals(3, cleanups.get());
-
             HandlerThread stopped = new HandlerThread("CancelledScreenshot");
             stopped.start();
             Handler cancelled = new Handler(stopped.getLooper());
@@ -438,8 +491,8 @@ public class StreamScreenshotTest {
                     (src, dest, listener, handler) -> { throw new AssertionError("cancelled"); },
                     cancelled, main, cleanups::incrementAndGet, callback);
             ShadowLooper.idleMainLooper();
-            assertEquals(4, failures.size());
-            assertEquals(4, cleanups.get());
+            assertEquals(3, failures.size());
+            assertEquals(3, cleanups.get());
         } finally {
             surface.release();
             texture.release();

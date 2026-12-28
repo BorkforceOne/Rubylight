@@ -255,7 +255,8 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     // handling that request, often without an end message, so any termination is expected.
     volatile boolean hostExitRequested;
     volatile boolean foreground;
-    int foregroundGeneration;
+    // A screenshot worker can outlast a pause even when Android retains the same surface.
+    volatile int foregroundGeneration;
     boolean restoreInputAfterMenu;
     final WindowFocusActionQueue windowFocusActions = new WindowFocusActionQueue();
     final Runnable runWindowFocusActions = streamLoops::runWindowFocusActions;

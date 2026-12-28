@@ -31,6 +31,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
 /** Captures a clean stream video frame into {@code Pictures/Nightjar} as a PNG. */
 public final class StreamScreenshot {
@@ -108,6 +109,11 @@ public final class StreamScreenshot {
      */
     public static void capture(Context context, Surface surface, MediaCodecDecoderRenderer renderer,
                                TextureView textureView, int width, int height, String appName, Callback callback) {
+        capture(context, surface, renderer, textureView, width, height, appName, () -> true, callback);
+    }
+
+    static void capture(Context context, Surface surface, MediaCodecDecoderRenderer renderer, TextureView textureView,
+                        int width, int height, String appName, BooleanSupplier current, Callback callback) {
         Handler mainHandler = new Handler(Looper.getMainLooper());
         if (!isSupported()) {
             deliverFailure(mainHandler, callback, "Requires Android 8.0 or newer");
@@ -124,7 +130,7 @@ public final class StreamScreenshot {
             thread.start();
             Handler copyHandler = new Handler(thread.getLooper());
             captureWithSurface(appContext, surface, width, height, filename,
-                    copierFor(renderer), copyHandler, mainHandler, thread::quitSafely, callback);
+                    copierFor(renderer, current), copyHandler, mainHandler, thread::quitSafely, callback);
             return;
         }
         if (textureView != null && textureView.isAvailable()) {
@@ -184,7 +190,6 @@ public final class StreamScreenshot {
         try {
             copier.copy(surface, bitmap, copyResult -> {
                 if (finished.getAndSet(true)) return;
-                if (copyResult == PixelCopy.SUCCESS && !surface.isValid()) copyResult = PixelCopy.ERROR_SOURCE_INVALID;
                 if (copyResult != PixelCopy.SUCCESS) {
                     bitmap.recycle();
                     if (cleanup != null) cleanup.run();
@@ -192,6 +197,7 @@ public final class StreamScreenshot {
                     deliverFailure(resultHandler, callback, "PixelCopy error " + copyResult);
                     return;
                 }
+                // The destination owns the pixels now, even if the source has since gone away.
                 deliverCaptured(resultHandler, callback);
                 saveAndDeliver(context, bitmap, filename, resultHandler, cleanup, callback);
             }, copyHandler);
@@ -209,11 +215,16 @@ public final class StreamScreenshot {
      * layer above the surface, and PixelCopy would report a black picture as copied.
      */
     static PixelCopier copierFor(MediaCodecDecoderRenderer renderer) {
+        return copierFor(renderer, () -> true);
+    }
+
+    private static PixelCopier copierFor(MediaCodecDecoderRenderer renderer, BooleanSupplier current) {
         return (surface, dest, listener, handler) -> {
-            if (renderer != null && !renderer.pictureInSurface()) {
+            boolean active = current.getAsBoolean();
+            if (active && renderer != null && !renderer.pictureInSurface()) {
                 handler.post(() -> listener.onPixelCopyFinished(PixelCopy.ERROR_SOURCE_NO_DATA));
-            } else if (!surface.isValid()) {
-                // The window can go away while the renderer waits for its draw.
+            } else if (!active || !surface.isValid() || !current.getAsBoolean()) {
+                // The renderer can wait through a pause and resume with the same valid surface.
                 handler.post(() -> listener.onPixelCopyFinished(PixelCopy.ERROR_SOURCE_INVALID));
             } else {
                 requestPixelCopy(surface, dest, listener, handler);
