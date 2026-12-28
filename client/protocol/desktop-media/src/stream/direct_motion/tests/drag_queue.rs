@@ -30,6 +30,17 @@ fn batch(events: Vec<SDL_Event>, raw: bool, relative: &[(i16, i16)]) -> Vec<f32>
     dispatch(events, raw, relative, false)
 }
 
+fn restore(shared: &Shared<TestInput>, press: CameraPress, now: Instant) -> f32 {
+    shared.active.store(false, Ordering::Release);
+    shared.camera_drag.store(false, Ordering::Release);
+    let local = press.origin;
+    camera_switch(Some(local), || {
+        shared.pending_warps.record(local.0, local.1, now);
+        flush()
+    });
+    local.0
+}
+
 fn dispatch(
     mut events: Vec<SDL_Event>,
     raw: bool,
@@ -75,6 +86,7 @@ fn dispatch(
     let mut clicks = Vec::new();
     let mut movements = Vec::new();
     let mut x = 0.0;
+    let mut local = 0.0;
     let mut owns = true;
     // SAFETY: this test owns the event subsystem and uses complete SDL
     // events. The buffer passed to SDL_ADDEVENT covers the entire batch.
@@ -93,37 +105,39 @@ fn dispatch(
             match SDL_EventType(e.r#type) {
                 SDL_EVENT_MOUSE_BUTTON_DOWN | SDL_EVENT_MOUSE_BUTTON_UP => {
                     let b = e.button;
-                    if b.button == SDL_BUTTON_RIGHT as u8 {
+                    if !owns {
+                        if b.down {
+                            // The click takes input back at its own position.
+                            owns = true;
+                            x = b.x;
+                            assert_eq!(local, b.x, "recapture must not jump");
+                        }
+                    } else if b.button == SDL_BUTTON_RIGHT as u8 {
                         if b.down {
                             auto.press_right(CameraPress {
                                 window: b.windowID.0,
                                 origin: (b.x, b.y),
                             });
                         } else if let Some(press) = auto.finish_drag(3) {
-                            shared.active.store(false, Ordering::Release);
-                            camera_switch(Some(press.origin), |target| {
-                                let (x, y) = target.unwrap();
-                                if captured {
-                                    assert_eq!(
-                                        (x, y),
-                                        (105.0, 20.0),
-                                        "the local pointer follows the same move"
-                                    );
-                                }
-                                shared.pending_warps.record(x, y, now);
-                                flush()
-                            });
+                            local = restore(&shared, press, now);
                             x = press.origin.0;
                         }
                         auto.policy.set_buttons_held(3, b.down);
                     } else if b.down {
+                        if captured {
+                            assert_eq!(local, x, "local and PC pointers at the click");
+                            assert_eq!(b.x, x, "button position at dispatch");
+                        }
                         clicks.push(x);
                     }
+                }
+                SDL_EVENT_MOUSE_MOTION if !owns && preserved_motion(&e.motion) => {
+                    local = e.motion.x;
                 }
                 SDL_EVENT_MOUSE_MOTION if owns => {
                     let m = e.motion;
                     if let Some((dx, dy)) =
-                        auto.start_drag(2, (m.xrel, m.yrel), || camera_switch(None, |_| flush()))
+                        auto.start_drag(2, (m.xrel, m.yrel), || camera_switch(None, flush))
                     {
                         shared.pending_warps.clear();
                         shared.send(dx, dy, 1.0);
@@ -131,10 +145,33 @@ fn dispatch(
                     } else if shared.active.load(Ordering::Acquire) {
                         shared.send_queued(&m, 100);
                     } else {
+                        if preserved_motion(&m) {
+                            local = m.x;
+                            shared.pending_warps.record(m.x, m.y, now);
+                        }
                         x = m.x;
                     }
                 }
-                SDL_EVENT_KEY_DOWN => owns = false,
+                SDL_EVENT_KEY_DOWN if !e.key.repeat => {
+                    use crate::shortcuts::{Action, Scope};
+                    let action = crate::shortcuts_runtime::key_action(
+                        Scope::Stream,
+                        e.key.scancode,
+                        e.key.r#mod,
+                    );
+                    if matches!(action, Some(Action::Capture | Action::SystemKeys)) {
+                        if let Some(press) = auto.release_buttons(3) {
+                            local = restore(&shared, press, now);
+                        }
+                        if action == Some(Action::Capture) {
+                            owns = !owns;
+                        }
+                        // Reapplying capture calls pointer_to_pc before later clicks.
+                        if owns {
+                            x = local;
+                        }
+                    }
+                }
                 _ => {}
             }
             // Drain at each step so the input queue cannot combine motion
@@ -274,4 +311,107 @@ fn camera_drag_only_queued_motion_can_pass_the_warp_guard() {
     assert!(!warps.consume_event_echo(&earlier, now));
     assert!(warps.consume_event_echo(&motion(100.0, 0.0), now));
     assert!(!warps.consume_event_echo(&motion(100.0, 0.0), now));
+}
+
+fn at(mut button: SDL_Event, x: f32) -> SDL_Event {
+    button.button.x = x;
+    button.button.y = 20.0;
+    button
+}
+
+#[test]
+fn camera_drag_clicks_stay_in_order_across_keys_and_recapture() {
+    let walk = |repeat| {
+        let mut key = event(SDL_EVENT_KEY_DOWN);
+        key.key.scancode = SDL_SCANCODE_W;
+        key.key.down = true;
+        key.key.repeat = repeat;
+        key
+    };
+    let mut system = shortcut();
+    system.key.scancode = SDL_SCANCODE_G;
+    let up = right(false);
+    let moved = motion(405.0, 5.0);
+    let press = at(left(true), 405.0);
+    let lift = at(left(false), 405.0);
+    let cases = [
+        ("repeat", vec![up, walk(true), moved, press], vec![105.0]),
+        ("ordinary", vec![up, walk(false), moved, press], vec![105.0]),
+        (
+            "recapture",
+            vec![shortcut(), moved, press, lift, press],
+            vec![105.0],
+        ),
+        (
+            "system keys",
+            vec![
+                system,
+                at(left(true), 400.0),
+                at(left(false), 400.0),
+                moved,
+                press,
+            ],
+            vec![100.0, 105.0],
+        ),
+    ];
+    for (name, events, expected) in cases {
+        assert_eq!(dispatch(events, false, &[], true), expected, "{name}");
+    }
+}
+
+#[test]
+fn camera_drag_subsequent_moves_follow_each_new_release_in_order() {
+    // All events were generated while still captured from x = 100. The
+    // second camera movement must not shift the point of either click.
+    let clicks = dispatch(
+        vec![
+            right(false),
+            motion(405.0, 5.0),
+            at(right(true), 405.0),
+            motion(409.0, 4.0),
+            at(right(false), 409.0),
+            at(left(true), 409.0),
+            at(left(false), 409.0),
+            motion(416.0, 7.0),
+            at(left(true), 416.0),
+            at(left(false), 416.0),
+            motion(413.0, -3.0),
+            at(left(true), 413.0),
+        ],
+        false,
+        &[(4, 0)],
+        true,
+    );
+    assert_eq!(clicks, [105.0, 112.0, 109.0]);
+}
+
+#[test]
+fn camera_drag_does_not_replay_local_moves_after_focus_loss() {
+    let _guard = crate::sdl::TEST_LOCK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let mut batch = [
+        event(SDL_EVENT_WINDOW_FOCUS_LOST),
+        event(SDL_EVENT_WINDOW_FOCUS_GAINED),
+        motion(405.0, 5.0),
+    ];
+    // SAFETY: this test owns the event subsystem and the three-event buffer.
+    unsafe {
+        assert!(SDL_InitSubSystem(SDL_INIT_EVENTS));
+        assert_eq!(SDL_PeepEvents(batch.as_mut_ptr(), 3, SDL_ADDEVENT, 0, 0), 3);
+        camera_switch(Some((100.0, 20.0)), flush);
+        assert_eq!(
+            SDL_PeepEvents(
+                batch.as_mut_ptr(),
+                3,
+                SDL_GETEVENT,
+                SDL_EVENT_FIRST.0,
+                SDL_EVENT_LAST.0
+            ),
+            3
+        );
+        SDL_QuitSubSystem(SDL_INIT_EVENTS);
+        assert_eq!(batch[2].motion.x, 405.0);
+        assert!(!preserved_motion(&batch[2].motion));
+    }
 }

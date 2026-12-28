@@ -534,22 +534,38 @@ impl Streaming {
                         SDL_ShowCursor();
                     }
                     // The filter sent a marked one (`direct_motion`): its position is out already.
-                    if !pointer_goes_out(self.captured, self.focused) || direct_motion::sent(event)
+                    if direct_motion::sent(event) {
+                        return;
+                    }
+                    let to_pc = pointer_goes_out(self.captured, self.focused);
+                    if to_pc {
+                        self.direct_motion.note_human_motion();
+                        if self.absolute {
+                            if self.start_camera_drag(window, &m) {
+                                return;
+                            }
+                            if self.motion_switches_to_relative(m.which) {
+                                self.switch_on_motion(window, (m.xrel, m.yrel));
+                                return;
+                            }
+                        }
+                    }
+                    // Replay a saved movement only at its turn. A shortcut can
+                    // read the pointer before an earlier click. After release,
+                    // the move stays local and only in this focused window.
+                    if direct_motion::preserved_motion(&m)
+                        && self.absolute
+                        && self.focused
+                        && !self.menu_visible
+                        && !self.agent_approval_holds_cursor
+                        && (self.captured || SDL_GetMouseFocus() == window)
                     {
+                        self.warp_pointer(window, m.x, m.y);
+                    }
+                    if !to_pc {
                         return;
                     }
                     if self.absolute {
-                        self.direct_motion.note_human_motion();
-                        // The PC hid, locked or keeps re-centring its cursor: relative input
-                        // starts before this motion goes, and it goes as relative motion, with
-                        // what SDL had queued (relative mode flushes that).
-                        if self.start_camera_drag(window, &m) {
-                            return;
-                        }
-                        if self.motion_switches_to_relative(m.which) {
-                            self.switch_on_motion(window, (m.xrel, m.yrel));
-                            return;
-                        }
                         let map = self.pointer_map(window, renderer);
                         #[cfg(target_os = "ios")]
                         if self.follows_pointer() {
@@ -557,7 +573,6 @@ impl Streaming {
                         }
                         self.send_absolute_position(map.reference(m.x, m.y));
                     } else {
-                        self.direct_motion.note_human_motion();
                         self.direct_motion
                             .send_motion(&m, self.settings.mouse_speed);
                     }

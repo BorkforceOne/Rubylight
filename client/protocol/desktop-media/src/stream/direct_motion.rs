@@ -66,6 +66,14 @@ const BARRIER: u32 = 0x4E4A_4252;
 /// SDL motion already waiting at a camera-mode switch. It predates both
 /// raw activation and any pointer warp made by that switch.
 pub(super) const PRESERVED_MOTION: u32 = 0x4E4A_4243;
+/// The same ordering guarantee for motion originally recorded in relative
+/// mode. Another release in this batch needs to apply its deltas again.
+pub(super) const REBASED_MOTION: u32 = 0x4E4A_524D;
+
+pub(super) fn preserved_motion(m: &SDL_MouseMotionEvent) -> bool {
+    matches!(m.reserved, PRESERVED_MOTION | REBASED_MOTION)
+}
+
 /// Marks a key, click, wheel turn or pointer position the filter sent: the main loop keeps its
 /// state, sends nothing.
 const SENT: u32 = 0x4E4A_534E;
@@ -583,7 +591,7 @@ impl PendingWarps {
                 return false;
             }
             let m = event.motion;
-            m.reserved != PRESERVED_MOTION && self.consume_motion_echo(m.which, m.x, m.y, || now)
+            !preserved_motion(&m) && self.consume_motion_echo(m.which, m.x, m.y, || now)
         }
     }
 }
@@ -807,7 +815,7 @@ impl<I: InputSink> Shared<I> {
     /// SDL motion waiting at camera capture predates raw input activation.
     /// No raw report could have been recorded for it.
     fn send_queued(&self, m: &SDL_MouseMotionEvent, mouse_speed: u32) {
-        if m.reserved != PRESERVED_MOTION && self.raw_now() && !lock(&self.other_pointer).moving {
+        if !preserved_motion(m) && self.raw_now() && !lock(&self.other_pointer).moving {
             self.send_raw_pending();
             return;
         }
