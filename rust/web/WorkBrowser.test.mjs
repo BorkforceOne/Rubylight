@@ -1900,25 +1900,102 @@ test('Wave 19B-Fix2 H1: late mismatched file_transfer_complete and generic updat
   });
 });
 
-test('a policy change drops a pending clipboard reply, never replays it and releases the queued share list', async () => {
+test('a policy notice sent before a clipboard write reaches the host cannot advance the next write or listing', async () => {
+  await withMockWebRtc(async () => {
+    for (const legacy of [false, true]) {
+      for (const listing of [false, true]) {
+        const failures = [];
+        const { live, control } = await connectAuthenticatedWorkStream({
+          controlReady: false, callbacks: { onWorkError: e => failures.push(e) },
+        });
+        try {
+          control.deliver(legacy ? { type: 'work-ready' } : { type: 'work-ready', policy_request_ids: true });
+          const first = live.sendClipboardText('A');
+          const second = listing ? live.listSharedFolders() : live.sendClipboardText('B');
+          const replies = Promise.allSettled([first, second]);
+          const notice = { type: 'work-error', message: 'Shared folders changed' };
+          control.deliver(notice);
+          assert.equal(control.sent.length, 1, 'a crossed notice does not release B');
+          assert.equal(failures[0].request, undefined);
+          if (legacy) assert.deepEqual(control.sent[0], { type: 'clipboard_write', text: 'A' });
+          control.deliver(listing ? { type: 'work-error', message: 'A refused' } : { type: 'clipboard_written' });
+          assert.equal(control.sent[1].type, listing ? 'files_list_shares' : 'clipboard_write');
+          if (!legacy) {
+            assert.notEqual(control.sent[0].rpc_id, control.sent[1].rpc_id);
+            // A's reply was already on the ordered channel when this notice was generated.
+            control.deliver({ ...notice, last_rpc_id: control.sent[0].rpc_id });
+            assert.equal(failures.at(-1).request, undefined);
+          }
+          control.deliver(listing
+            ? { type: 'files_shares', policy_revision: 2, shared_folders: [] }
+            : { type: 'work-error', message: 'B refused' });
+          const [a, b] = await replies;
+          if (listing) {
+            assert.equal(a.reason.message, 'A refused');
+            assert.equal(b.value.policyRevision, 2);
+          } else {
+            assert.equal(a.value, true);
+            assert.equal(b.reason.message, 'B refused');
+          }
+          assert.equal(live.isControlReady(), true);
+        } finally {
+          live.teardown();
+        }
+      }
+    }
+  });
+});
+
+test('an older host dropping a reply without a receipt times out without sending the next write', async () => {
   await withMockWebRtc(async () => {
     const { live, control } = await connectAuthenticatedWorkStream();
+    try {
+      const replies = Promise.allSettled([live.requestClipboardText({ timeoutMs: 25 }), live.sendClipboardText('B')]);
+      control.deliver({ type: 'work-error', message: 'Shared folders changed' });
+      const [a, b] = await replies;
+      assert.equal(a.reason.code, 'control-timeout');
+      assert.equal(b.reason.code, 'control-channel-desynced');
+      assert.deepEqual(control.sent, [{ type: 'clipboard_read' }]);
+      assert.equal(live.isControlReady(), false);
+    } finally {
+      live.teardown();
+    }
+  });
+});
+
+test('a policy change drops a pending clipboard reply, never replays it and releases the queued share list', async () => {
+  await withMockWebRtc(async () => {
+    const { live, control } = await connectAuthenticatedWorkStream({ controlReady: false });
+    control.deliver({ type: 'work-ready', policy_request_ids: true });
     try {
       for (const request of [
         () => live.requestClipboardText(),
         () => live.requestClipboardImage(),
         () => live.sendClipboardText('draft'),
         () => live.sendClipboardImage('image/png', work.base64ToBytes(VALID_PNG_B64)),
+        () => live.sendClipboardText('A'.repeat(70 * 1024)),
       ]) {
         const start = control.sent.length;
         const replies = Promise.allSettled([request(), live.listSharedFolders()]);
-        control.deliver({ type: 'work-error', message: 'Shared folders changed. Refresh files and restart affected transfers.' });
+        const first = control.sent[start];
+        if (first.type === 'clipboard_read') {
+          control.deliver({ type: 'work_fragment', id: '1', seq: 0, total: 2, data: 'YWJj' });
+          assert.equal(live.getPendingFragmentBytes(), 3);
+        }
+        const notice = {
+          type: 'work-error', message: 'Shared folders changed. Refresh files and restart affected transfers.',
+          last_rpc_id: first.rpc_id,
+        };
+        assert.ok(Number.isSafeInteger(notice.last_rpc_id));
+        control.deliver(notice);
+        assert.equal(live.getPendingFragmentBytes(), 0);
         assert.equal(control.sent.at(-1).type, 'files_list_shares');
+        control.deliver(notice);
         control.deliver({ type: 'files-shares', policy_revision: 2, shared_folders: [] });
         const [interrupted, shares] = await replies;
         assert.equal(interrupted.reason.code, 'policy-changed');
         assert.equal(shares.value.policyRevision, 2);
-        assert.equal(control.sent.length, start + 2);
+        assert.equal(control.sent.length, start + (first.total ?? 1) + 1);
         assert.equal(live.isControlReady(), true);
       }
     } finally {

@@ -1937,6 +1937,7 @@ export class WorkStream implements SurfaceInputStream {
   private uploadErrors = new Map<string, string>();
   private activeControlRpc: PendingControlRpc | null = null;
   private queuedControlRpcs: PendingControlRpc[] = [];
+  private nextControlRpcId?: number;
   private drainWaiters = new Set<() => void>();
   private incomingFragments = new Map<string, IncomingFragmentState>();
   private incomingFragmentBytes = 0;
@@ -2331,6 +2332,7 @@ export class WorkStream implements SurfaceInputStream {
         JSON.stringify({
           type: 'work_fragment',
           id,
+          rpc_id: seq === 0 ? payload.rpc_id : undefined,
           seq,
           total,
           data: bytesToBase64(slice),
@@ -2456,6 +2458,7 @@ export class WorkStream implements SurfaceInputStream {
       });
     }, entry.timeoutMs);
     try {
+      if (this.nextControlRpcId !== undefined) entry.payload.rpc_id = this.nextControlRpcId++;
       this.sendControlJson(channel, entry.payload);
     } catch (error) {
       this.desyncControlChannel(
@@ -2635,6 +2638,7 @@ export class WorkStream implements SurfaceInputStream {
 
     if (type === 'work-ready' || type === 'work_ready') {
       if (!this.controlReady && !this.controlDesynced) {
+        if (msg.policy_request_ids === true) this.nextControlRpcId = 1;
         this.controlReady = true;
         this.callbacks.onControlReady?.(true);
       }
@@ -2755,8 +2759,9 @@ export class WorkStream implements SurfaceInputStream {
       }
 
       if (policyChanged) {
-        // Host invalidated staging, offers, downloads, and cursors (`workstation.rs:439-443`).
+        // The host invalidated staging, offers, downloads, cursors and any unsent reply fragments.
         const err = new SignallingError(message, 'policy-changed');
+        for (const id of this.incomingFragments.keys()) this.deleteFragmentState(id);
         this.pendingOffers.clear();
         for (const [id, pending] of this.pendingUploads) {
           clearTimeout(pending.timer);
@@ -2771,10 +2776,13 @@ export class WorkStream implements SurfaceInputStream {
             this.failDownload(id, slot.name, message, false);
           }
         }
-        // The host clears both the pending clipboard read and all queued replies.
-        // Release the next request without replaying the interrupted operation.
-        const request = this.activeControlRpc?.kind;
-        this.settleActiveControlRpc(undefined, err);
+        // A notice can cross a request still on its way to the host. Only a matching
+        // receipt proves the host discarded the reply. Otherwise keep FIFO order,
+        // including on older hosts that don't send receipts.
+        const active = this.activeControlRpc;
+        const request = active && typeof active.payload.rpc_id === 'number' && msg.last_rpc_id === active.payload.rpc_id
+          ? active.kind : undefined;
+        if (request) this.settleActiveControlRpc(undefined, err);
         this.callbacks.onWorkError?.({ message, policyChanged: true, request });
         return;
       }

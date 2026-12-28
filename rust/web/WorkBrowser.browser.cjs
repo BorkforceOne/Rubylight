@@ -138,6 +138,7 @@ async function setupWorkMock(page, options = {}) {
         }
         if (this.label === 'work-control') {
           const parsed = JSON.parse(data);
+          if (parsed.rpc_id !== undefined) this.lastRpcId = parsed.rpc_id;
           window.__workMock.controlSent.push(parsed);
           if (!window.__workMock.controlSentByGen[this.gen]) {
             window.__workMock.controlSentByGen[this.gen] = [];
@@ -180,7 +181,7 @@ async function setupWorkMock(page, options = {}) {
           } else if (parsed.type === 'files_list') {
             if (window.__workMock.policyChanged) {
               window.__workMock.policyChanged = false;
-              setTimeout(() => this.deliver({ type: 'work_error', message: 'Shared folders changed' }), 5);
+              setTimeout(() => this.deliver({ type: 'work_error', message: 'Shared folders changed', last_rpc_id: parsed.rpc_id }), 5);
               return;
             }
             let entries;
@@ -456,8 +457,12 @@ async function setupWorkMock(page, options = {}) {
         // Host opens single ordered work-control datachannel and sends work-ready.
         const hostControl = new MockDataChannel('work-control', { ordered: true }, window.__workMock.currentGen);
         window.__workMock.deliverControl = (msg) => hostControl.deliver(msg);
+        window.__workMock.policyNotice = () => ({
+          type: 'work-error', message: 'Shared folders changed. Refresh files and restart affected transfers.',
+          last_rpc_id: hostControl.lastRpcId,
+        });
         this.ondatachannel?.({ channel: hostControl });
-        hostControl.deliver({ type: 'work-ready' });
+        hostControl.deliver({ type: 'work-ready', policy_request_ids: true });
       }
       async createAnswer() {
         return { type: 'answer', sdp: 'v=0\r\ns=mock-answer\r\n' };
@@ -1480,7 +1485,7 @@ test('changing a share during refresh stops the batch until the destination is k
   await files.getByRole('button', { name: 'Look again' }).click();
   await page.waitForFunction(() => window.__workMock.controlSent.filter(m => m.type === 'files_list_shares').length === 2);
   await page.evaluate(() => {
-    window.__workMock.deliverControl({ type: 'work-error', message: 'Shared folders changed. Refresh files and restart affected transfers.' });
+    window.__workMock.deliverControl(window.__workMock.policyNotice());
   });
   const retry = files.getByRole('alert').getByRole('button', { name: 'Look again' });
   await retry.waitFor();
@@ -1531,7 +1536,7 @@ test('a share refresh retires the old read before the host can reply about a rep
   assert.deepEqual(await starts(), []);
   await page.evaluate(() => {
     const mock = window.__workMock;
-    const changed = { type: 'work-error', message: 'Shared folders changed. Refresh files and restart affected transfers.' };
+    const changed = mock.policyNotice();
     mock.deliverControl(changed);
     mock.deliverControl(changed);
     mock.deliverControl({ type: 'files-shares', policy_revision: 2, shared_folders: [{ id: 1, name: 'Archive', read_only: false }] });
@@ -1598,9 +1603,7 @@ test('a policy change retires a drop still being read and never redirects it to 
     mock.drop();
   });
   await page.waitForFunction(() => !!window.__workMock.finishRead);
-  await page.evaluate(() => window.__workMock.deliverControl({
-    type: 'work-error', message: 'Shared folders changed. Refresh files and restart affected transfers.',
-  }));
+  await page.evaluate(() => window.__workMock.deliverControl(window.__workMock.policyNotice()));
   await files.getByText('Checking shared folders…').waitFor();
   assert.equal(await files.locator('input[type="file"], .dropzone').count(), 0);
   await page.evaluate(() => {
@@ -1621,6 +1624,29 @@ test('a policy change retires a drop still being read and never redirects it to 
     .map(m => [m.name, 'share_id' in m])), [['explicit.txt', false]]);
 });
 
+test('a policy notice crossing a share refresh keeps the one arriving list and its new destination', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
+  await toolbar.getByRole('button', { name: /Files/ }).click();
+  const files = page.getByRole('complementary', { name: 'Files' });
+  await files.getByText('readme.txt').waitFor();
+  const before = await page.evaluate(() => {
+    const mock = window.__workMock;
+    mock.holdShares = true;
+    return mock.policyNotice();
+  });
+  await files.getByRole('button', { name: 'Look again' }).click();
+  await page.waitForFunction(() => window.__workMock.controlSent.filter(m => m.type === 'files_list_shares').length === 2);
+  await page.evaluate(notice => window.__workMock.deliverControl(notice), before);
+  await files.getByText('Checking shared folders…').waitFor();
+  await page.evaluate(() => window.__workMock.deliverControl({
+    type: 'files_shares', policy_revision: 2, shared_folders: [{ id: 1, name: 'Archive', read_only: false }],
+  }));
+  await files.getByText('Drop files here to put them in Archive.').waitFor();
+  await files.getByText('readme.txt').waitFor();
+  assert.equal(await files.getByRole('alert').count(), 0);
+  assert.equal(await page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'files_list_shares').length), 2);
+});
+
 test('a policy notification frees the one queued share refresh when the host discards a clipboard read', async (t) => {
   const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 }, { prepare: p => p.clock.install() });
   await toolbar.getByRole('button', { name: /Clipboard/ }).click();
@@ -1635,7 +1661,7 @@ test('a policy notification frees the one queued share refresh when the host dis
   await page.evaluate(() => {
     const mock = window.__workMock;
     mock.newRoot = true;
-    mock.deliverControl({ type: 'work-error', message: 'Shared folders changed. Refresh files and restart affected transfers.' });
+    mock.deliverControl(mock.policyNotice());
   });
   assert.equal(await page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'files_list_shares').length), 1);
   await files.getByText('Drop files here to put them in Archive.').waitFor();

@@ -347,6 +347,7 @@ struct Partial {
     next: u64,
     total: u64,
     bytes: PrivateBytes,
+    discarded: bool,
 }
 #[derive(Default)]
 struct WorkMessages {
@@ -354,8 +355,28 @@ struct WorkMessages {
     partial: Option<Partial>,
     outgoing: VecDeque<PrivateBytes>,
     serial: u64,
+    last_rpc_id: Option<u64>,
 }
 impl WorkMessages {
+    fn policy_changed(&mut self) -> Result<()> {
+        self.outgoing.clear();
+        if let Some(partial) = &mut self.partial {
+            // Wipe the old request, then drain its remaining ordered fragments.
+            partial.bytes = PrivateBytes(Vec::new());
+            partial.discarded = true;
+        }
+        let mut notice = json!({
+            "type": "work-error",
+            "message": "Shared folders changed. Refresh files and restart affected transfers.",
+        });
+        // A reply already written to the ordered channel arrives before this notice.
+        // The browser can therefore retire just the matching, still unanswered RPC.
+        if let Some(id) = self.last_rpc_id {
+            notice["last_rpc_id"] = json!(id);
+        }
+        self.reply(notice, vec![])
+    }
+
     fn expire(&mut self, now: Instant) {
         if self
             .partial
@@ -368,6 +389,10 @@ impl WorkMessages {
     fn decode(&mut self, channel: ChannelId, text: &str) -> Result<Option<Value>> {
         self.expire(Instant::now());
         let msg: Value = serde_json::from_str(text)?;
+        // Only browser RPCs carry an ID, on the first frame for a fragmented request.
+        if let Some(id) = msg["rpc_id"].as_u64() {
+            self.last_rpc_id = Some(id);
+        }
         if msg["type"] != "work_fragment" {
             if !matches!(
                 msg["type"].as_str(),
@@ -399,6 +424,7 @@ impl WorkMessages {
             total,
             next: 0,
             bytes: PrivateBytes(Vec::with_capacity(FRAGMENT)),
+            discarded: false,
         });
         ensure!(
             pending.id == id
@@ -406,18 +432,25 @@ impl WorkMessages {
                 && pending.next == seq
                 && pending.bytes.0.len() + data.len() <= MAX_JSON
         );
+        let data = PrivateBytes(data);
+        pending.next += 1;
+        if pending.discarded {
+            if pending.next == total {
+                self.partial = None;
+            }
+            return Ok(None);
+        }
         let bytes = &mut pending.bytes.0;
-        if bytes.len() + data.len() > bytes.capacity() {
+        if bytes.len() + data.0.len() > bytes.capacity() {
             let capacity = (bytes.capacity() * 2)
-                .max(bytes.len() + data.len())
+                .max(bytes.len() + data.0.len())
                 .min(MAX_JSON);
             let mut grown = Vec::with_capacity(capacity);
             grown.extend_from_slice(bytes);
             let mut old = std::mem::replace(bytes, grown);
             butterpollo_win_io::workstation::supervisor::service::bulk::wipe(&mut old);
         }
-        pending.bytes.0.extend_from_slice(&PrivateBytes(data).0);
-        pending.next += 1;
+        bytes.extend_from_slice(&data.0);
         if pending.next < total {
             return Ok(None);
         }
@@ -677,9 +710,7 @@ impl Driver {
                     }
                 }
                 if self.messages.active.is_some() && work.refresh_policy()? {
-                    self.messages.outgoing.clear();
-                    self.messages.partial = None;
-                    self.messages.reply(json!({"type":"work-error","message":"Shared folders changed. Refresh files and restart affected transfers."}),vec![])?;
+                    self.messages.policy_changed()?;
                 }
                 if let Some(id) = self.messages.active {
                     let mut ch = self.rtc.channel(id).context("missing Work control")?;
@@ -768,7 +799,10 @@ impl Driver {
                                 if s.control {
                                     self.messages.active.get_or_insert(id);
                                 }
-                                ensure!(channel.write(false, br#"{"type":"work-ready"}"#)?);
+                                ensure!(channel.write(
+                                    false,
+                                    br#"{"type":"work-ready","policy_request_ids":true}"#
+                                )?);
                             }
                             "input" if s.control && self.input.is_none() => self.input = Some(id),
                             _ => bail!("unapproved Work channel"),
@@ -1138,15 +1172,80 @@ mod tests {
             assert!(viewer_keyframe(&json!({"type":kind}).to_string()).is_err());
         }
     }
-    #[test]
-    fn fragments_grow_on_receipt_and_expire_even_when_idle() {
+    fn work_control_channel() -> ChannelId {
         let mut rtc = sdp::testing::client(
             &sdp::testing::spec(sdp::VideoCodec::H264, false),
             "127.0.0.1:56003".parse().unwrap(),
         );
-        let id = rtc
-            .sdp_api()
-            .add_channel_with_config(ChannelConfig::default());
+        rtc.sdp_api()
+            .add_channel_with_config(ChannelConfig::default())
+    }
+
+    #[test]
+    fn policy_notices_identify_only_requests_already_received_on_the_control_channel() {
+        let id = work_control_channel();
+        let mut messages = WorkMessages::default();
+        let notice = |messages: &mut WorkMessages| {
+            messages.policy_changed().unwrap();
+            assert_eq!(messages.outgoing.len(), 1);
+            serde_json::from_slice::<Value>(&messages.outgoing.front().unwrap().0).unwrap()
+        };
+        let legacy = json!({"type":"clipboard_read"});
+        assert_eq!(
+            messages.decode(id, &legacy.to_string()).unwrap(),
+            Some(legacy)
+        );
+        let text = json!({"type":"clipboard_text","text":"old client"});
+        messages.reply(text.clone(), vec![]).unwrap();
+        let reply = messages.outgoing.pop_front().unwrap();
+        assert_eq!(serde_json::from_slice::<Value>(&reply.0).unwrap(), text);
+        assert!(notice(&mut messages).get("last_rpc_id").is_none());
+        let write = json!({"type":"clipboard_write","text":"A","rpc_id":1});
+        assert_eq!(
+            messages.decode(id, &write.to_string()).unwrap(),
+            Some(write)
+        );
+        // The queued notice predates A even if the host writes it after receiving A.
+        let before: Value =
+            serde_json::from_slice(&messages.outgoing.pop_front().unwrap().0).unwrap();
+        assert!(before.get("last_rpc_id").is_none());
+        messages
+            .reply(json!({"type":"clipboard_written"}), vec![])
+            .unwrap();
+        messages.decode(id, r#"{"type":"release-input"}"#).unwrap();
+        assert_eq!(notice(&mut messages)["last_rpc_id"], 1);
+        assert_eq!(notice(&mut messages)["last_rpc_id"], 1);
+        messages
+            .decode(id, r#"{"type":"clipboard_read","rpc_id":2}"#)
+            .unwrap();
+        // A pending asynchronous read has no queued reply yet.
+        assert_eq!(notice(&mut messages)["last_rpc_id"], 2);
+    }
+
+    #[test]
+    fn a_policy_change_wipes_and_drains_a_fragmented_request_before_the_next_listing() {
+        let id = work_control_channel();
+        let mut messages = WorkMessages::default();
+        let first = json!({"type":"work_fragment","id":"a","total":2,"seq":0,"rpc_id":7,
+            "data":B64.encode(r#"{"type":"clipboard_write","text":""#)});
+        let last = json!({"type":"work_fragment","id":"a","total":2,"seq":1,
+            "data":B64.encode(r#"draft"}"#)});
+        assert!(messages.decode(id, &first.to_string()).unwrap().is_none());
+        messages.policy_changed().unwrap();
+        let notice: Value =
+            serde_json::from_slice(&messages.outgoing.pop_front().unwrap().0).unwrap();
+        assert_eq!(notice["last_rpc_id"], 7);
+        assert!(messages.partial.as_ref().unwrap().bytes.0.is_empty());
+        assert!(messages.decode(id, &last.to_string()).unwrap().is_none());
+        assert!(messages.partial.is_none());
+        let next = json!({"type":"files_list_shares","generation":5,"rpc_id":8});
+        assert_eq!(messages.decode(id, &next.to_string()).unwrap(), Some(next));
+        assert_eq!(messages.last_rpc_id, Some(8));
+    }
+
+    #[test]
+    fn fragments_grow_on_receipt_and_expire_even_when_idle() {
+        let id = work_control_channel();
         let mut messages = WorkMessages::default();
         let fragment = |seq| {
             json!({"type":"work_fragment","id":"a","total":MAX_JSON.div_ceil(FRAGMENT),
@@ -1170,13 +1269,7 @@ mod tests {
     }
     #[test]
     fn work_control_reassembles_large_utf8_and_rejects_reordered_parts() {
-        let mut rtc = sdp::testing::client(
-            &sdp::testing::spec(sdp::VideoCodec::H264, false),
-            "127.0.0.1:56003".parse().unwrap(),
-        );
-        let id = rtc
-            .sdp_api()
-            .add_channel_with_config(ChannelConfig::default());
+        let id = work_control_channel();
         let mut sender = WorkMessages::default();
         let mut receiver = WorkMessages::default();
         let msg = json!({"type":"clipboard_text","text":"中".repeat(90_000)});

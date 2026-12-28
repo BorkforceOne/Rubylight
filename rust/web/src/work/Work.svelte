@@ -667,8 +667,8 @@
     retireUploads();
     ++folderRequestSeq;
     sharedFolders = [];
-    // A request queued behind another operation will read the new policy.
-    // The transport rejects the request if it was already on the wire.
+    // Queued or still arriving requests will read the new policy. The transport
+    // rejects a pending request only when the host discarded its reply.
     if (shareList !== 'pending') shareList = 'idle';
     activePolicyRevision = undefined;
     fileOffers = [];
