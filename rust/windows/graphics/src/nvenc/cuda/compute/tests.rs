@@ -1,23 +1,46 @@
-//! A driver double for the external-memory calls, beside the one for the rest of CUDA.
+//! A driver double for the external-memory and external-semaphore calls, beside the one for the
+//! rest of CUDA.
 
 use super::*;
 use crate::nvenc::cuda::tests as fake;
 
 const NT: usize = 0xd312;
-/// A picture the driver double takes, of any size up to 16 MiB.
-pub(in crate::nvenc) const SHARED: Shared = Shared {
-    handle: HANDLE(NT as _),
-    bytes: 16 << 20,
-};
+const FENCE_NT: usize = 0xf312;
+const FENCE_VALUE: u64 = 7;
+
+/// A picture the driver double takes, of any size up to 16 MiB, with a shared fence.
+pub(in crate::nvenc) fn shared_with_fence(value: u64) -> Shared {
+    Shared {
+        handle: HANDLE(NT as _),
+        _owner: None,
+        bytes: 16 << 20,
+        fence: Some(SharedFence {
+            handle: Some(HANDLE(FENCE_NT as _)),
+            _owner: None,
+            d3d12: None,
+            value,
+        }),
+    }
+}
+
+pub(in crate::nvenc) fn shared() -> Shared {
+    shared_with_fence(FENCE_VALUE)
+}
 
 thread_local! {
     static REFUSE: Cell<&'static str> = const { Cell::new("") };
     static SHAPE: Cell<CUDA_ARRAY3D_DESCRIPTOR> = Cell::default();
+    static ALLOW_SEMAPHORE: Cell<bool> = const { Cell::new(true) };
 }
 
 /// Has the call named `stage` fail on this thread, or none for "".
 pub(in crate::nvenc) fn refuse(stage: &'static str) {
     REFUSE.set(stage);
+}
+
+/// Toggle whether the driver double exposes external-semaphore entry points.
+pub(in crate::nvenc) fn set_semaphores(enabled: bool) {
+    ALLOW_SEMAPHORE.set(enabled);
 }
 
 /// Every call needs the context current.
@@ -27,7 +50,7 @@ fn call(name: &'static str) -> CUresult {
         u32::from(
             f.pushes <= f.pops
                 || REFUSE.get() == name
-                || (REFUSE.get() == "drain" && name == "sync"),
+                || (REFUSE.get() == "drain" && matches!(name, "copy" | "sync")),
         )
     })
 }
@@ -39,7 +62,7 @@ unsafe extern "C" fn import(
     // SAFETY: the caller supplies live locals and initialized the Win32 union member.
     unsafe {
         let desc = &*desc;
-        assert_eq!((desc.type_, desc.flags, desc.size), (5, 1, SHARED.bytes));
+        assert_eq!((desc.type_, desc.flags, desc.size), (5, 1, 16 << 20));
         assert_eq!(desc.handle.win32.handle as usize, NT);
         assert!(desc.handle.win32.name.is_null());
         assert_eq!(desc.reserved, [0; 16]);
@@ -83,6 +106,43 @@ unsafe extern "C" fn describe(out: *mut CUDA_ARRAY3D_DESCRIPTOR, array: CUarray)
     unsafe { *out = desc };
     call("describe")
 }
+unsafe extern "C" fn import_sem(
+    out: *mut CUexternalSemaphore,
+    desc: *const CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC,
+) -> CUresult {
+    // SAFETY: the caller supplies live locals and initialized the Win32 union member.
+    unsafe {
+        let desc = &*desc;
+        assert_eq!((desc.type_, desc.flags), (4, 0));
+        assert_eq!(desc.handle.win32.handle as usize, FENCE_NT);
+        assert!(desc.handle.win32.name.is_null());
+        assert_eq!(desc.reserved, [0; 16]);
+        *out = ptr::without_provenance_mut(5);
+    }
+    call("import_sem")
+}
+unsafe extern "C" fn wait_sem(
+    sems: *const CUexternalSemaphore,
+    params: *const CUDA_EXTERNAL_SEMAPHORE_WAIT_PARAMS,
+    count: u32,
+    stream: CUstream,
+) -> CUresult {
+    assert_eq!((count, stream as usize), (1, fake::FAKE_STREAM));
+    // SAFETY: the caller supplies live locals for 1 semaphore.
+    unsafe {
+        assert_eq!(*sems as usize, 5);
+        let params = &*params;
+        assert!(params.params.fence.value > 0);
+        assert_eq!(params.params.reserved, [0; 16]);
+        assert_eq!(params.flags, 0);
+        assert_eq!(params.reserved, [0; 16]);
+    }
+    call("wait_sem")
+}
+unsafe extern "C" fn destroy_sem(sem: CUexternalSemaphore) -> CUresult {
+    assert_eq!(sem as usize, 5);
+    call("destroy_sem")
+}
 unsafe extern "C" fn sync(stream: CUstream) -> CUresult {
     assert_eq!(stream as usize, fake::FAKE_STREAM);
     call("sync")
@@ -98,16 +158,24 @@ unsafe extern "C" fn destroy(memory: CUexternalMemory) -> CUresult {
     assert_eq!(memory as usize, 1);
     call("destroy")
 }
-pub(super) const DRIVER: Driver = Driver {
-    import,
-    map,
-    level,
-    describe,
-    sync,
-    drain,
-    unmap,
-    destroy,
-};
+
+pub(super) fn driver() -> Driver {
+    Driver {
+        import,
+        map,
+        level,
+        describe,
+        sync,
+        drain,
+        unmap,
+        destroy,
+        semaphores: ALLOW_SEMAPHORE.get().then_some(SemaphoreApi {
+            import: import_sem,
+            wait: wait_sem,
+            destroy: destroy_sem,
+        }),
+    }
+}
 
 /// CUDA memory for a picture of 17x2, and the copy into it.
 unsafe extern "C" fn allocate(
@@ -140,6 +208,7 @@ unsafe extern "C" fn copy(desc: *const CUDA_MEMCPY2D, stream: CUstream) -> CUres
 fn importer() -> Importer {
     fake::reset();
     refuse("");
+    set_semaphores(true);
     let mut context = fake::fake_context(true);
     let api = Arc::get_mut(&mut Rc::get_mut(&mut context).unwrap().api).unwrap();
     api.allocate = allocate;
@@ -171,6 +240,10 @@ pub(in crate::nvenc) fn readback(input: &Input) -> Result<Vec<u16>> {
         ..Default::default()
     };
     let _guard = input.context.enter()?;
+    if let Some(imported) = input.imported.as_ref() {
+        // `io_stream` is `CU_STREAM_NON_BLOCKING`; synchronize it before reading back on stream 0.
+        imported.finish_copy(input.context.io_stream())?;
+    }
     // SAFETY: the context is current, and `samples` holds every row until the call returns.
     let copied = unsafe { (input.context.api.copy)(&transfer) };
     check(copied, "read an input back")?;
@@ -178,19 +251,21 @@ pub(in crate::nvenc) fn readback(input: &Input) -> Result<Vec<u16>> {
 }
 
 #[test]
-fn a_picture_is_copied_on_the_sessions_stream_and_again_into_the_same_memory() -> Result<()> {
+fn a_picture_is_imported_once_and_refreshed_without_per_frame_sync_or_reimport() -> Result<()> {
     let importer = importer();
-    let input = importer.input(SHARED, 17, 2)?;
+    let input = importer.input(shared(), 17, 2)?;
     assert!(input.resource.is_null() && !input.mapped);
     assert_eq!((input.pointer, input.pitch), (4, 128));
     assert_eq!(
         calls(),
-        "allocate import map level describe copy sync unmap destroy"
+        "allocate import map level describe import_sem wait_sem copy"
     );
-    importer.refresh(&input, SHARED)?;
-    assert_eq!(calls(), "import map level describe copy sync unmap destroy");
+    importer.refresh(&input, shared_with_fence(8))?;
+    assert_eq!(calls(), "wait_sem copy");
+    importer.refresh(&input, shared_with_fence(9))?;
+    assert_eq!(calls(), "wait_sem copy");
     drop(input);
-    assert_eq!(calls(), "free");
+    assert_eq!(calls(), "sync destroy_sem unmap destroy free");
     Ok(())
 }
 
@@ -203,40 +278,80 @@ fn every_refusal_gives_back_what_was_taken_so_far() {
         ("describe", "import map level describe unmap destroy"),
         ("shape", "import map level describe unmap destroy"),
         ("format", "import map level describe unmap destroy"),
-        ("copy", "import map level describe copy sync unmap destroy"),
         (
-            "sync",
-            "import map level describe copy sync drain unmap destroy",
+            "import_sem",
+            "import map level describe import_sem unmap destroy",
+        ),
+        (
+            "wait_sem",
+            "import map level describe import_sem wait_sem sync destroy_sem unmap destroy",
+        ),
+        (
+            "copy",
+            "import map level describe import_sem wait_sem copy sync destroy_sem unmap destroy",
         ),
         // CUDA may still use both sides, so neither goes.
-        ("drain", "import map level describe copy sync drain"),
-        ("unmap", "import map level describe copy sync unmap"),
         (
-            "destroy",
-            "import map level describe copy sync unmap destroy",
+            "drain",
+            "import map level describe import_sem wait_sem copy sync drain",
         ),
     ] {
         let importer = importer();
-        let input = importer.input(SHARED, 17, 2).unwrap();
-        calls();
         refuse(stage);
-        let error = importer.refresh(&input, SHARED).unwrap_err();
-        assert_eq!(still_running(&error), stage == "drain", "{stage}");
-        assert_eq!(calls(), expected, "{stage}");
-        // The first picture of a texture: its new memory goes too.
-        let error = importer.input(SHARED, 17, 2).err().expect(stage);
+        let error = importer.input(shared(), 17, 2).err().expect(stage);
         assert_eq!(still_running(&error), stage == "drain", "{stage}");
         let freed = if stage == "drain" { "" } else { " free" };
         assert_eq!(calls(), format!("allocate {expected}{freed}"), "{stage}");
         refuse("");
     }
+    for (stage, expected) in [
+        ("wait_sem", "wait_sem sync"),
+        ("copy", "wait_sem copy sync"),
+        ("drain", "wait_sem copy sync drain"),
+    ] {
+        let importer = importer();
+        let input = importer.input(shared(), 17, 2).unwrap();
+        calls();
+        refuse(stage);
+        let error = importer.refresh(&input, shared_with_fence(8)).unwrap_err();
+        assert_eq!(still_running(&error), stage == "drain", "{stage}");
+        assert_eq!(calls(), expected, "{stage}");
+        refuse("");
+        if stage == "drain" {
+            std::mem::forget(input);
+        } else {
+            drop(input);
+            assert_eq!(calls(), "destroy_sem unmap destroy free", "{stage}");
+        }
+    }
     for (stage, expected) in [("allocate", "allocate"), ("pitch", "allocate free")] {
         let importer = importer();
         refuse(stage);
-        assert!(importer.input(SHARED, 17, 2).is_err(), "{stage}");
+        assert!(importer.input(shared(), 17, 2).is_err(), "{stage}");
         assert_eq!(calls(), expected, "{stage}");
         refuse("");
     }
+}
+
+#[test]
+fn missing_semaphore_symbols_still_cache_the_mapping_and_copy_async() -> Result<()> {
+    fake::reset();
+    refuse("");
+    set_semaphores(false);
+    let mut context = fake::fake_context(true);
+    let api = Arc::get_mut(&mut Rc::get_mut(&mut context).unwrap().api).unwrap();
+    api.allocate = allocate;
+    api.copy_async = Some(copy);
+    context.mark_stream_bound();
+    let importer = Importer::new(&context)?;
+    let input = importer.input(shared(), 17, 2)?;
+    assert_eq!(calls(), "allocate import map level describe copy");
+    importer.refresh(&input, shared_with_fence(8))?;
+    assert_eq!(calls(), "copy");
+    drop(input);
+    assert_eq!(calls(), "sync unmap destroy free");
+    set_semaphores(true);
+    Ok(())
 }
 
 #[test]
@@ -247,27 +362,27 @@ fn nonsense_never_reaches_the_driver() {
     assert!(Importer::new(&fake::fake_context(false)).is_err());
     let importer = importer();
     for (width, height) in [(0, 2), (17, 0), (u32::MAX, 2), (17, u32::MAX)] {
-        assert!(importer.input(SHARED, width, height).is_err());
+        assert!(importer.input(shared(), width, height).is_err());
     }
     assert_eq!(calls(), "");
-    let input = importer.input(SHARED, 17, 2).unwrap();
+    let input = importer.input(shared(), 17, 2).unwrap();
     calls();
-    for shared in [
+    for bad in [
         Shared {
             handle: HANDLE::default(),
-            ..SHARED
+            ..shared()
         },
         // One byte short of 34 bytes in 6 rows, and D3D12's answer for a refused description.
         Shared {
             bytes: 203,
-            ..SHARED
+            ..shared()
         },
         Shared {
             bytes: u64::MAX,
-            ..SHARED
+            ..shared()
         },
     ] {
-        assert!(importer.refresh(&input, shared).is_err());
+        assert!(importer.refresh(&input, bad).is_err());
     }
     assert_eq!(calls(), "");
 }
@@ -278,6 +393,11 @@ fn the_descriptors_match_the_windows_cuda_abi() {
     assert_eq!(size_of::<CUDA_EXTERNAL_MEMORY_HANDLE_DESC>(), 104);
     assert_eq!(offset_of!(CUDA_EXTERNAL_MEMORY_HANDLE_DESC, handle), 8);
     assert_eq!(offset_of!(CUDA_EXTERNAL_MEMORY_HANDLE_DESC, size), 24);
+    assert_eq!(size_of::<CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC>(), 96);
+    assert_eq!(offset_of!(CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC, handle), 8);
+    assert_eq!(offset_of!(CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC, flags), 24);
+    assert_eq!(size_of::<CUDA_EXTERNAL_SEMAPHORE_WAIT_PARAMS>(), 144);
+    assert_eq!(offset_of!(CUDA_EXTERNAL_SEMAPHORE_WAIT_PARAMS, flags), 72);
     assert_eq!(size_of::<CUDA_ARRAY3D_DESCRIPTOR>(), 40);
     assert_eq!(size_of::<CUDA_EXTERNAL_MEMORY_MIPMAPPED_ARRAY_DESC>(), 120);
     assert_eq!(

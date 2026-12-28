@@ -268,7 +268,10 @@ impl Converter {
             let index = self.targets.len();
             self.targets.push(Target {
                 texture: Arc::new(texture),
-                fence: self.compute.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?,
+                fence: self
+                    .compute
+                    .device
+                    .CreateFence(0, self.layout.fence_flags())?,
                 value: 0,
             });
             self.create_target_uavs(index);

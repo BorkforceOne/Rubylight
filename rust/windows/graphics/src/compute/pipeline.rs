@@ -430,6 +430,12 @@ impl OutputLayout {
             Self::Nv12 | Self::P010 | Self::Ayuv => D3D12_HEAP_FLAG_NONE,
         }
     }
+    pub(super) const fn fence_flags(self) -> D3D12_FENCE_FLAGS {
+        match self {
+            Self::Planes444 => D3D12_FENCE_FLAG_SHARED,
+            Self::Nv12 | Self::P010 | Self::Ayuv => D3D12_FENCE_FLAG_NONE,
+        }
+    }
     /// View formats for `CreateUnorderedAccessView` on plane 0 (and plane 1 for
     /// semi-planar 4:2:0). Never returns `DXGI_FORMAT_AYUV` as a UAV format.
     pub(crate) const fn uav_formats(self) -> &'static [DXGI_FORMAT] {

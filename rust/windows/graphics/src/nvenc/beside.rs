@@ -2,20 +2,21 @@
 //! (`nvenc_cuda_444_compute`).
 //!
 //! NVENC's D3D12 interface refuses `YUV444_10BIT`, so the session is the same CUDA one either way.
-//! Only its input differs: the converter writes the three planes into a shared texture, the encode
-//! thread waits for that, and CUDA imports the texture and copies it into the memory NVENC reads
+//! Only its input differs: the converter writes the three planes into a pooled shared `R16_UINT`
+//! texture, CUDA imports each pooled texture and its shared D3D12 fence once, and every frame
+//! orders `cuWaitExternalSemaphoresAsync` + `cuMemcpy2DAsync_v2` directly on NVENC's IO stream
 //! ([`cuda::compute`]). A picture that fails anywhere is converted on the graphics queue instead, in
 //! the same session, and so are all that follow.
 
 use super::*;
-use crate::compute::{Compute, Converter, wait_fence_until};
+use crate::compute::{Compute, Converter};
 use butterpollo_media_policy::nvenc_444;
-use cuda::compute::{Importer, Shared, still_running};
+use cuda::compute::{Importer, Shared, SharedFence, still_running};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use windows::Win32::Foundation::{GENERIC_ALL, HANDLE};
-
-/// How long one conversion may take before the picture is converted in the usual way.
-const LIMIT: Duration = Duration::from_millis(500);
+use windows::Win32::{
+    Foundation::{GENERIC_ALL, HANDLE},
+    Graphics::Direct3D12::ID3D12Fence,
+};
 
 pub(super) struct Picture<'a> {
     pub image: &'a GpuImage,
@@ -30,7 +31,7 @@ pub(super) struct Converted {
     pub texture: Option<Arc<ID3D12Resource>>,
     /// The same for the same texture, which lives as long as the converter.
     pub key: usize,
-    /// The handle is the converter's.
+    /// Shared texture handle (and completion fence) kept alive for CUDA import.
     pub shared: Shared,
     /// The conversion's constants, for the HDR statistics.
     pub values: [u32; 20],
@@ -70,7 +71,15 @@ impl Beside {
         self.path = Some((path, importer));
     }
 
-    /// `picture` converted and in one of the session's inputs.
+    /// Retain the compute converter until host exit when NVENC teardown could not prove GPU work
+    /// finished.
+    pub(super) fn retain(&mut self) {
+        if let Some(path) = self.path.take() {
+            std::mem::forget(path);
+        }
+    }
+
+    /// `picture` converted and queued into one of the session's inputs.
     fn input(
         &mut self,
         session: &mut Session,
@@ -78,8 +87,16 @@ impl Beside {
     ) -> Result<(usize, Converted)> {
         let (path, importer) = self.path.as_mut().context("no compute conversion")?;
         let converted = path.convert(picture)?;
-        let slot = session.imported_slot(importer, converted.key, converted.shared)?;
+        let slot = session.imported_slot(importer, converted.key, converted.shared.clone())?;
         Ok((slot, converted))
+    }
+
+    /// Wait for the queued copy of `slot` when `submit_frame` failed after [`Self::input`].
+    fn finish_failed_submit(&mut self, session: &mut Session, slot: usize) -> Result<()> {
+        if let Some((_, importer)) = self.path.as_ref() {
+            session.finish_imported_slot(importer, slot)?;
+        }
+        Ok(())
     }
 }
 
@@ -194,15 +211,18 @@ impl Encoder {
             _texture: converted.texture,
         };
         self.attach_focus(idr, None);
-        self.session.submit_frame(
+        if let Err(error) = self.session.submit_frame(
             slot,
             Some(kept.clone()),
             idr,
             image.captured,
             None,
-            // `imported_slot` has filled the input.
+            // `imported_slot` has queued the GPU wait and copy into the input.
             true,
-        )?;
+        ) {
+            self.beside.finish_failed_submit(&mut self.session, slot)?;
+            return Err(error);
+        }
         if let Some(encoder::HdrStatsBox::Gpu(stats)) = self.stats.as_mut() {
             // The statistics stay a D3D11 pass, which must find the capture finished.
             // The picture is with NVENC already, so it must not go there again for their sake.
@@ -229,12 +249,19 @@ impl Encoder {
     }
 }
 
+struct CachedHandles {
+    key: usize,
+    texture: Arc<OwnedHandle>,
+    bytes: u64,
+    fence: Option<Arc<OwnedHandle>>,
+}
+
 /// The real conversion.
 pub(super) struct Planes {
     /// By texture, which the converter keeps for its life. Dropped after the converter, whose
     /// textures they name.
     converter: Converter,
-    handles: Vec<(usize, OwnedHandle, u64)>,
+    handles: Vec<CachedHandles>,
 }
 
 impl Planes {
@@ -259,18 +286,33 @@ impl Planes {
         })
     }
 
-    fn shared(&mut self, texture: &ID3D12Resource) -> Result<Shared> {
+    fn shared(
+        &mut self,
+        texture: &ID3D12Resource,
+        fence: &ID3D12Fence,
+        value: u64,
+    ) -> Result<Shared> {
         let key = texture.as_raw() as usize;
-        if let Some((_, handle, bytes)) = self.handles.iter().find(|(known, ..)| *known == key) {
+        if let Some(cached) = self.handles.iter().find(|known| known.key == key) {
             return Ok(Shared {
-                handle: HANDLE(handle.as_raw_handle()),
-                bytes: *bytes,
+                handle: HANDLE(cached.texture.as_raw_handle()),
+                _owner: Some(cached.texture.clone()),
+                bytes: cached.bytes,
+                fence: Some(SharedFence {
+                    handle: cached
+                        .fence
+                        .as_ref()
+                        .map(|owner| HANDLE(owner.as_raw_handle())),
+                    _owner: cached.fence.clone(),
+                    d3d12: Some(fence.clone()),
+                    value,
+                }),
             });
         }
         let device = &self.converter.compute().device;
-        // SAFETY: both objects are live, and the texture was committed as shared on this device.
-        // The new NT handle is owned at once.
-        let (handle, bytes) = unsafe {
+        // SAFETY: both objects are live, and the texture and fence were created shared on this
+        // device. Each new NT handle is owned at once.
+        let (tex_owner, bytes, fence_owner) = unsafe {
             anyhow::ensure!(
                 device.GetNodeCount() == 1,
                 "CUDA can only import a single-node graphics device's texture"
@@ -287,13 +329,41 @@ impl Planes {
                 !handle.is_invalid(),
                 "D3D12 returned an invalid shared handle for the converted picture"
             );
-            (OwnedHandle::from_raw_handle(handle.0), bytes)
+            let tex_owner = Arc::new(OwnedHandle::from_raw_handle(handle.0));
+            let fence_owner = match device.CreateSharedHandle(fence, None, GENERIC_ALL.0, None) {
+                Ok(handle) if !handle.is_invalid() => {
+                    Some(Arc::new(OwnedHandle::from_raw_handle(handle.0)))
+                }
+                Ok(_) => None,
+                Err(error) => {
+                    tracing::debug!(
+                        %error,
+                        "D3D12 fence handle sharing unavailable; falling back to CPU fence wait"
+                    );
+                    None
+                }
+            };
+            (tex_owner, bytes, fence_owner)
         };
         let shared = Shared {
-            handle: HANDLE(handle.as_raw_handle()),
+            handle: HANDLE(tex_owner.as_raw_handle()),
+            _owner: Some(tex_owner.clone()),
             bytes,
+            fence: Some(SharedFence {
+                handle: fence_owner
+                    .as_ref()
+                    .map(|owner| HANDLE(owner.as_raw_handle())),
+                _owner: fence_owner.clone(),
+                d3d12: Some(fence.clone()),
+                value,
+            }),
         };
-        self.handles.push((key, handle, bytes));
+        self.handles.push(CachedHandles {
+            key,
+            texture: tex_owner,
+            bytes,
+            fence: fence_owner,
+        });
         Ok(shared)
     }
 }
@@ -320,15 +390,9 @@ impl Convert for Planes {
             .converter
             .convert(&source, format, pointer.as_ref(), image)
             .context("converting on the compute queue")?;
-        // CUDA knows nothing of D3D12's fences here. Start the deadline after
-        // submission so one-time shader setup (such as a cold couch menu open)
-        // does not eat the GPU wait budget.
-        let deadline = Instant::now() + LIMIT;
-        wait_fence_until(&converted.fence, converted.value, deadline)
-            .context("waiting for the compute conversion")?;
         self.converter.release_completed();
         let shared = self
-            .shared(&converted.texture)
+            .shared(&converted.texture, &converted.fence, converted.value)
             .context("sharing the converted picture")?;
         Ok(Converted {
             key: converted.texture.as_raw() as usize,

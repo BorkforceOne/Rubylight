@@ -342,6 +342,8 @@ pub(crate) struct Input {
     _texture: Option<ID3D11Texture2D>,
     /// Present for inputs registered from a D3D11 texture.
     lock: Option<TextureLock>,
+    /// Present for inputs imported from a shared D3D12 texture.
+    imported: Option<compute::Imported>,
     resource: CUgraphicsResource,
     pub pointer: CUdeviceptr,
     pub pitch: u32,
@@ -379,6 +381,7 @@ impl Input {
             context: context.clone(),
             _texture: texture,
             lock,
+            imported: None,
             resource: ptr::null_mut(),
             pointer: 0,
             pitch: 0,
@@ -498,12 +501,25 @@ impl Input {
 impl Drop for Input {
     fn drop(&mut self) {
         let Ok(_guard) = self.context.enter() else {
+            // Without the context current we cannot sync or destroy imported CUDA objects safely;
+            // retain them rather than freeing behind unknown GPU state.
+            std::mem::forget(self.imported.take());
             return;
         };
         let stream = self.context.io_stream();
         // SAFETY: The context is current; each resource is released only if acquired, before the
         // texture drops.
         unsafe {
+            let mut still_running = false;
+            if let Some(mut imported) = self.imported.take()
+                && let Err(error) = imported.close(stream)
+            {
+                still_running = compute::still_running(&error);
+                if still_running {
+                    std::mem::forget(imported);
+                }
+                tracing::error!(%error, "CUDA kept an imported 4:4:4 picture");
+            }
             let _lock = if self.mapped || !self.resource.is_null() {
                 self.lock.as_ref().map(TextureLock::enter)
             } else {
@@ -516,7 +532,7 @@ impl Drop for Input {
                 let _ = (self.context.api.unregister)(self.resource);
             }
             drop(_lock);
-            if self.pointer != 0 {
+            if !still_running && self.pointer != 0 {
                 let _ = (self.context.api.free)(self.pointer);
             }
         }
@@ -683,10 +699,12 @@ pub(super) mod tests {
             0
         })
     }
-    unsafe extern "C" fn copy_async(_: *const CUDA_MEMCPY2D, stream: CUstream) -> CUresult {
+    unsafe extern "C" fn copy_async(desc: *const CUDA_MEMCPY2D, stream: CUstream) -> CUresult {
+        // SAFETY: Caller passes a live local descriptor.
+        let src_array = unsafe { (*desc).srcArray as usize };
         with_fake(|f| {
             f.events.push("copy");
-            if f.refuse == "copy" {
+            if f.refuse == "copy" || (f.refuse == "imported_copy" && src_array != FAKE_ARR) {
                 return 1;
             }
             f.async_copy_streams.push(stream as usize);

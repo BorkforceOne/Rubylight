@@ -418,10 +418,11 @@ impl Encoder {
         if let Some(converter) = &self.compute {
             converter.wait_idle();
         }
-        if !self.session.close()
-            && let Some(event) = self.output_event.take_d3d12()
-        {
-            std::mem::forget(event);
+        if !self.session.close() {
+            self.beside.retain();
+            if let Some(event) = self.output_event.take_d3d12() {
+                std::mem::forget(event);
+            }
         }
     }
 }

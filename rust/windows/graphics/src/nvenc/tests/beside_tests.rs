@@ -45,7 +45,7 @@ impl Convert for StandIn {
         Ok(Converted {
             texture: None,
             key: 0x700 + at % TEXTURES,
-            shared: external::SHARED,
+            shared: external::shared_with_fence(at as u64 + 1),
             values: [0; 20],
         })
     }
@@ -71,6 +71,7 @@ fn encoder(gpu: &Device) -> Result<(Encoder, Arc<RecordedWarnings>)> {
     reset();
     cuda::tests::reset();
     external::refuse("");
+    external::set_semaphores(true);
     let recorded = Arc::new(RecordedWarnings::default());
     let warnings: Arc<dyn WarningSink> = recorded.clone();
     let config = stream();
@@ -217,8 +218,14 @@ fn pictures_reach_nvenc_through_cuda_memory_and_never_through_d3d11() -> Result<
     assert_eq!(counts.converted.load(Ordering::SeqCst), PICTURES);
     assert!(encoder.converts_on_compute() && !encoder.compute_fell_back());
     assert!(messages(&warnings).is_empty());
-    // Memory and registration once for each texture, a copy for each picture.
+    // Memory, external-memory import, semaphore import and NVENC registration once per texture;
+    // GPU semaphore wait + async copy once per picture, with zero per-frame CPU sync.
     assert_eq!(encoder.session.slots.len(), TEXTURES);
+    assert_eq!(count("import"), TEXTURES);
+    assert_eq!(count("import_sem"), TEXTURES);
+    assert_eq!(count("wait_sem"), PICTURES);
+    assert_eq!(count("sync"), 0);
+    assert_eq!(count("destroy"), 0);
     state(|d| {
         assert_eq!(d.resources.len(), TEXTURES);
         assert!(
@@ -239,11 +246,15 @@ fn pictures_reach_nvenc_through_cuda_memory_and_never_through_d3d11() -> Result<
     encoder.set_repeat(true);
     encoder.encode_gpu(&still, false, 20_000)?;
     assert_eq!(counts.converted.load(Ordering::SeqCst), PICTURES + 1);
-    assert_eq!(count("import"), PICTURES + 1);
+    assert_eq!(count("import"), TEXTURES);
+    assert_eq!(count("wait_sem"), PICTURES + 1);
     // One picture is still with NVENC.
     assert!(!encoder.session.pending.is_empty());
     drop(encoder);
     assert_eq!(counts.dropped.load(Ordering::SeqCst), 1);
+    assert_eq!(count("destroy_sem"), TEXTURES);
+    assert_eq!(count("unmap"), TEXTURES);
+    assert_eq!(count("destroy"), TEXTURES);
     assert_gone(0);
     Ok(())
 }
@@ -253,20 +264,40 @@ fn a_failure_anywhere_goes_on_in_the_usual_way_with_that_very_picture() -> Resul
     let _com = ComGuard::new()?;
     let gpu = Device::warp_for_test()?;
     let stages = [
-        "convert", "import", "map", "level", "describe", "shape", "sync", "unmap", "destroy",
+        "convert",
+        "import",
+        "map",
+        "level",
+        "describe",
+        "shape",
+        "import_sem",
+        "wait_sem",
+        "copy",
     ];
     for stage in stages {
-        // At the first picture, at one with new memory, and at one that refreshes.
-        for fails_at in [0, 1, TEXTURES] {
+        // Import stages only run on a texture's first use; per-frame stages also run on refresh.
+        let attempts: &[usize] = match stage {
+            "convert" | "wait_sem" | "copy" => &[0, 1, TEXTURES],
+            _ => &[0, 1],
+        };
+        for &fails_at in attempts {
             let what = format!("{stage} at {fails_at}");
             let in_convert = (stage == "convert").then_some(fails_at);
             let (mut encoder, warnings, counts) = with_stand_in(&gpu, in_convert)?;
             let encoded = run(&mut encoder, &gpu, |at| {
                 if at == fails_at && in_convert.is_none() {
-                    external::refuse(stage);
+                    if stage == "copy" {
+                        with_fake(|f| f.refuse = "imported_copy");
+                    } else {
+                        external::refuse(stage);
+                    }
+                } else {
+                    external::refuse("");
+                    with_fake(|f| f.refuse = "");
                 }
             })?;
             external::refuse("");
+            with_fake(|f| f.refuse = "");
             assert_eq!(encoded, PICTURES, "{what}");
             assert_eq!(counts.converted.load(Ordering::SeqCst), fails_at + 1);
             assert!(!encoder.converts_on_compute() && encoder.compute_fell_back());
@@ -293,9 +324,16 @@ fn a_copy_that_does_not_end_keeps_its_memory_and_asks_for_a_new_encoder() -> Res
     for fails_at in [0, TEXTURES] {
         let (mut encoder, warnings, counts) = with_stand_in(&gpu, None)?;
         let result = run(&mut encoder, &gpu, |at| {
-            external::refuse(if at == fails_at { "drain" } else { "" });
+            if at == fails_at {
+                external::refuse("drain");
+                with_fake(|f| f.refuse = "imported_copy");
+            } else {
+                external::refuse("");
+                with_fake(|f| f.refuse = "");
+            }
         });
         external::refuse("");
+        with_fake(|f| f.refuse = "");
         let error = result.unwrap_err();
         assert!(cuda::compute::still_running(&error), "{error:#}");
         // The next encoder of this stream keeps the usual conversion.
@@ -399,23 +437,25 @@ fn memory_that_nvenc_still_reads_is_not_written() -> Result<()> {
     reset();
     cuda::tests::reset();
     external::refuse("");
+    external::set_semaphores(true);
     let context = fake_context(true);
     let mut session = opt_tests::open_cuda(&stream(), context.clone())?;
     let importer = Importer::new(&context)?;
-    let slot = session.imported_slot(&importer, 0x700, external::SHARED)?;
+    let slot = session.imported_slot(&importer, 0x700, external::shared())?;
     session.submit_frame(slot, None, true, Instant::now(), None, true)?;
     let error = session
-        .imported_slot(&importer, 0x700, external::SHARED)
+        .imported_slot(&importer, 0x700, external::shared())
         .unwrap_err();
     assert!(error.to_string().contains("still in flight"), "{error:#}");
     assert_eq!(count("import"), 1);
+    assert_eq!(count("wait_sem"), 1);
     session.drain_within(COMPLETION_TIMEOUT)?;
     assert_eq!(session.poll()?.len(), 1);
-    let again = session.imported_slot(&importer, 0x700, external::SHARED)?;
-    assert_eq!((again, count("import")), (slot, 2));
+    let again = session.imported_slot(&importer, 0x700, external::shared_with_fence(8))?;
+    assert_eq!((again, count("import"), count("wait_sem")), (slot, 1, 2));
     assert!(
         session
-            .imported_slot(&importer, 0, external::SHARED)
+            .imported_slot(&importer, 0, external::shared())
             .is_err()
     );
     // Neither the memory nor the context goes while a session that will not end may use them.
@@ -423,6 +463,7 @@ fn memory_that_nvenc_still_reads_is_not_written() -> Result<()> {
     assert!(!session.close());
     drop(session);
     assert_eq!(count("free"), 0);
+    assert_eq!(count("destroy"), 0);
     Ok(())
 }
 
@@ -433,53 +474,148 @@ fn nvidia_only_compute_planes_reach_nvenc_unchanged() -> Result<()> {
     let gpu = Device::new("")?;
     anyhow::ensure!(gpu.vendor == 0x10de, "requires an NVIDIA card");
     let on = Config::parse(&format!("{SETTING} = true\n"))?;
-    let config = Negotiated {
+    let sdr_config = Negotiated {
         width: 326,
         height: 180,
         csc_mode: 2,
         ..stream()
     };
-    let bytes = (0..326 * 180 * 4).map(|at| (at * 7 / 5) as u8).collect();
-    let image = GpuImage::upload_settled(
-        &gpu,
-        &Image {
-            width: 326,
-            height: 180,
-            stride: 326 * 4,
-            bytes,
-            captured: Instant::now(),
-            pixel: Pixel::Bgra8,
-        },
-    )?;
+    let make_sdr = |phase: usize| -> Result<GpuImage> {
+        let bytes = (0..326 * 180 * 4)
+            .map(|at| ((at * 7 / 5) + phase * 37) as u8)
+            .collect();
+        GpuImage::upload_settled(
+            &gpu,
+            &Image {
+                width: 326,
+                height: 180,
+                stride: 326 * 4,
+                bytes,
+                captured: Instant::now(),
+                pixel: Pixel::Bgra8,
+            },
+        )
+    };
+    let make_hdr = || -> Result<GpuImage> {
+        let mut bytes = Vec::with_capacity(326 * 180 * 8);
+        for y in 0..180u32 {
+            for x in 0..326u32 {
+                for ch in [x % 256, y, (x + 3 * y) % 256] {
+                    bytes.extend(((ch * 0x4a40 / 255) as u16).to_le_bytes());
+                }
+                bytes.extend(0x3c00u16.to_le_bytes());
+            }
+        }
+        GpuImage::upload_settled(
+            &gpu,
+            &Image {
+                width: 326,
+                height: 180,
+                stride: 326 * 8,
+                bytes,
+                captured: Instant::now(),
+                pixel: Pixel::RgbaF16,
+            },
+        )
+    };
+    let image = make_sdr(0)?;
+    let image_second = make_sdr(1)?;
     let recorded = Arc::new(RecordedWarnings::default());
     let warnings: Arc<dyn WarningSink> = recorded.clone();
-    let mut encoder = Encoder::new_device_reported(&config, gpu.clone(), &on, &warnings)?;
+    let mut encoder = Encoder::new_device_reported(&sdr_config, gpu.clone(), &on, &warnings)?;
     encoder.convert_beside(&on, true);
     let luminance = encoder.luminance;
+    let importer = Importer::new(encoder.session.cuda.as_ref().context("no CUDA session")?)?;
+
+    // Verify SDR first frame + cached-mapping second frame reuse on the same pooled D3D12 texture.
+    let mut planes = Planes::new(&gpu, &on, 326, 180, 1)?;
     let source = (image.width, image.height, image.pixel);
-    let mut reference = crate::gpu_color::Converter::new(&gpu, &config, source)?;
+    let mut reference = crate::gpu_color::Converter::new(&gpu, &sdr_config, source)?;
     reference.set_luminance(luminance);
-    let expected = crate::gpu_color::readback(&gpu, reference.convert(&image)?.as_ref())?;
-    let converted = Planes::new(&gpu, &on, 326, 180, 4)?.convert(&Picture {
+    let expected0 = crate::gpu_color::readback(&gpu, reference.convert(&image)?.as_ref())?;
+    let converted0 = planes.convert(&Picture {
         image: &image,
-        config: &config,
+        config: &sdr_config,
         luminance,
         overlay: None,
     })?;
-    let importer = Importer::new(encoder.session.cuda.as_ref().context("no CUDA session")?)?;
-    let samples = external::readback(&importer.input(converted.shared, 326, 180)?)?;
-    assert_eq!(samples.len(), expected.len());
+    let imported = importer.input(converted0.shared, 326, 180)?;
+    let samples0 = external::readback(&imported)?;
+    assert_eq!(samples0.len(), expected0.len());
     assert!(
-        samples
+        samples0
             .iter()
-            .zip(expected)
-            .all(|(one, other)| *one == other << 6)
+            .zip(expected0)
+            .all(|(one, other)| *one == other << 6),
+        "SDR frame 0 samples differed from D3D11 reference"
     );
+    drop(converted0.texture);
+    let expected1 = crate::gpu_color::readback(&gpu, reference.convert(&image_second)?.as_ref())?;
+    let converted1 = planes.convert(&Picture {
+        image: &image_second,
+        config: &sdr_config,
+        luminance,
+        overlay: None,
+    })?;
+    assert_eq!(converted1.key, converted0.key);
+    importer.refresh(&imported, converted1.shared)?;
+    let samples1 = external::readback(&imported)?;
+    assert_eq!(samples1.len(), expected1.len());
+    assert!(
+        samples1
+            .iter()
+            .zip(expected1)
+            .all(|(one, other)| *one == other << 6),
+        "SDR frame 1 cached-mapping refresh differed from D3D11 reference"
+    );
+    drop(imported);
+    drop(converted1.texture);
+    drop(planes);
+
+    // Verify HDR (RgbaF16 -> PQ 10-bit 4:4:4) bit-exact match as well.
+    let hdr_config = Negotiated {
+        hdr: true,
+        sdr_10bit: false,
+        ..sdr_config.clone()
+    };
+    let hdr_image = make_hdr()?;
+    let mut hdr_ref = crate::gpu_color::Converter::new(
+        &gpu,
+        &hdr_config,
+        (hdr_image.width, hdr_image.height, hdr_image.pixel),
+    )?;
+    hdr_ref.set_luminance(luminance);
+    let hdr_expected = crate::gpu_color::readback(&gpu, hdr_ref.convert(&hdr_image)?.as_ref())?;
+    let mut hdr_planes = Planes::new(&gpu, &on, 326, 180, 1)?;
+    let hdr_converted = hdr_planes.convert(&Picture {
+        image: &hdr_image,
+        config: &hdr_config,
+        luminance,
+        overlay: None,
+    })?;
+    let hdr_imported = importer.input(hdr_converted.shared, 326, 180)?;
+    let hdr_samples = external::readback(&hdr_imported)?;
+    assert_eq!(hdr_samples.len(), hdr_expected.len());
+    assert!(
+        hdr_samples
+            .iter()
+            .zip(hdr_expected)
+            .all(|(one, other)| *one == other << 6),
+        "HDR samples differed from D3D11 reference"
+    );
+    drop(hdr_imported);
+    drop(hdr_converted.texture);
+    drop(hdr_planes);
+
     let mut frames = 0;
     for at in 0..30 {
-        let mut image = image.clone();
-        image.desktop_updated = true;
-        frames += encoder.encode_gpu(&image, at == 0, 20_000)?.len();
+        let mut frame = if at % 2 == 0 {
+            image.clone()
+        } else {
+            image_second.clone()
+        };
+        frame.desktop_updated = true;
+        frames += encoder.encode_gpu(&frame, at == 0, 20_000)?.len();
     }
     encoder.session.drain_within(COMPLETION_TIMEOUT)?;
     frames += encoder.poll()?.len();

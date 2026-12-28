@@ -19,6 +19,7 @@ fn the_planes_are_stacked_in_one_shared_texture() {
     assert_eq!(layout.uav_count(), 1);
     assert_eq!(layout.rows(1080), 3240);
     assert_eq!(layout.heap_flags(), D3D12_HEAP_FLAG_SHARED);
+    assert_eq!(layout.fence_flags(), D3D12_FENCE_FLAG_SHARED);
     assert_eq!(layout.shader_entry(), b"yuv444_planes_cs\0");
     assert_eq!(
         layout.menu_entry(false, 0),
@@ -34,6 +35,7 @@ fn the_planes_are_stacked_in_one_shared_texture() {
     for other in [OutputLayout::Nv12, OutputLayout::P010, OutputLayout::Ayuv] {
         assert_eq!(other.rows(1080), 1080);
         assert_eq!(other.heap_flags(), D3D12_HEAP_FLAG_NONE);
+        assert_eq!(other.fence_flags(), D3D12_FENCE_FLAG_NONE);
     }
 }
 

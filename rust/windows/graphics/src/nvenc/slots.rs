@@ -333,6 +333,28 @@ impl Session {
         self.surfaces_444.record_hit(key);
         Ok(index)
     }
+    /// Wait for an imported slot's queued CUDA copy after a failed `submit_frame`, forgetting the
+    /// slot's CUDA memory if completion cannot be proved.
+    pub(super) fn finish_imported_slot(
+        &mut self,
+        importer: &cuda::compute::Importer,
+        slot: usize,
+    ) -> Result<()> {
+        let Some(input) = self
+            .slots
+            .get(slot)
+            .and_then(|entry| entry.input.cuda.as_ref())
+        else {
+            return Ok(());
+        };
+        if let Err(error) = importer.finish_copy(input) {
+            if cuda::compute::still_running(&error) {
+                std::mem::forget(self.slots[slot].input.cuda.take());
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
     pub(super) fn slot_pending(&self, slot: usize) -> bool {
         self.pending.iter().any(|pending| pending.slot == slot)
     }
