@@ -102,6 +102,8 @@ pub struct RunningApp {
     pub id: u32,
     pub name: String,
     pub child: Option<Process>,
+    /// Whether this app is a "Two games on one TV" split-games pair.
+    pair: bool,
     #[cfg(windows)]
     pub(crate) pair_notices: Option<butterpollo_win_io::split_games::Notices>,
     pub owner: String,
@@ -325,14 +327,32 @@ impl RunningApp {
         );
         Ok(owned)
     }
+    /// Whether this app is a "Two games on one TV" split-games pair.
+    pub(crate) fn is_pair(&self) -> bool {
+        #[cfg(windows)]
+        {
+            self.pair || self.pair_notices.is_some()
+        }
+        #[cfg(not(windows))]
+        {
+            self.pair
+        }
+    }
+
     pub(super) fn can_keep_paused(&self) -> bool {
         self.has_game_process()
+            && !self.is_pair()
             && !self.background
             && self.settings_swap.is_none()
             && self.deferred.is_none()
             && self.lossless.is_none()
             && !self.adopted
             && !self.terminate_on_pause
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_pair_for_test(&mut self) {
+        self.pair = true;
     }
 
     pub(crate) fn has_game_process(&self) -> bool {
@@ -397,6 +417,7 @@ impl RunningApp {
             id: app.id(),
             name: app.name.clone(),
             child: None,
+            pair: false,
             #[cfg(windows)]
             pair_notices: None,
             owner: environment

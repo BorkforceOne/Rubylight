@@ -348,6 +348,14 @@ fn pending_live(launch: &crate::state::Launch) -> bool {
 
 /// Guests or a co-op session share the game: pausing it would pause theirs.
 fn shared(h: &Host) -> Option<Reason> {
+    if h.current_app
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .is_some_and(crate::process::RunningApp::is_pair)
+    {
+        return Some(Reason::CoopSession);
+    }
     let session_reason = {
         let sessions = h.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         let active = sessions.active.values().map(|session| &session.launch);

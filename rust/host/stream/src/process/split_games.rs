@@ -56,6 +56,7 @@ impl super::RunningApp {
             cancel,
         )?;
         self.child = Some(child);
+        self.pair = true;
         self.pair_notices = Some(notices);
         // The helper waits for both games. Never adopt another program, or
         // detach to a desktop if either launch fails.

@@ -582,3 +582,72 @@ fn filter_session_processes_keeps_only_matching_session_pids_from_single_snapsho
     assert_eq!(filtered.len(), 1);
     assert_eq!(filtered[0].pid, 100);
 }
+
+#[test]
+fn split_games_pair_is_refused_as_coop_and_hides_pause() {
+    use butterpollo_session::state::App;
+    use std::collections::BTreeMap;
+
+    let f = Fixture::new();
+    turn_on(&f);
+    let owner = f.client(LAUNCH_APPS);
+
+    let mut app_cfg = App::desktop();
+    app_cfg.name = "Split Pair".into();
+    #[cfg(windows)]
+    {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
+        app_cfg.cmd = format!(r#""{root}\System32\PING.EXE" -n 30 127.0.0.1"#);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        app_cfg.cmd = "exec sleep 30".into();
+    }
+    let mut pair_app =
+        crate::process::RunningApp::with_environment(&app_cfg, BTreeMap::new()).unwrap();
+    pair_app.owner = owner.uuid.clone();
+    pair_app.set_pair_for_test();
+    assert!(pair_app.has_game_process());
+    let can_keep = pair_app.can_keep_paused();
+    *f.host.current_app.lock().unwrap() = Some(pair_app);
+
+    let cleanup = || {
+        if let Some(mut app) = f.host.current_app.lock().unwrap().take() {
+            app.stop();
+        }
+    };
+
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        assert!(
+            !can_keep,
+            "a split-games pair must not be eligible for pause-and-play"
+        );
+        assert_eq!(shared(&f.host), Some(Reason::CoopSession));
+        assert_eq!(
+            menu_paused(&f.host, &owner),
+            None,
+            "Pause must be hidden in the stream menu for a split-games pair"
+        );
+        for who in [Who::Device(&owner), Who::Console] {
+            let refused = suspend(&f.host, who);
+            assert_eq!(
+                (refused.state, refused.reason),
+                (State::Refused, Reason::CoopSession)
+            );
+            assert_ne!(refused.reason, Reason::DenylistedProcess);
+            for text in [
+                refused.message.as_deref().unwrap_or_default(),
+                refused.device_message.as_deref().unwrap_or_default(),
+            ] {
+                assert!(
+                    !text.to_ascii_lowercase().contains("butterpollo"),
+                    "user-facing message must never leak internal executable name: {text}"
+                );
+            }
+        }
+    }));
+    cleanup();
+    if let Err(payload) = result {
+        std::panic::resume_unwind(payload);
+    }
+}
