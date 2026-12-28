@@ -65,6 +65,43 @@ pub(super) fn lay_out_after_departure(
     Ok(())
 }
 
+/// Verify before the watch declares the repair complete or reads the primary again.
+fn verified_repair(
+    layout: impl FnOnce() -> Result<()>,
+    physical: Option<impl FnOnce()>,
+) -> Result<()> {
+    layout()?;
+    if let Some(verify) = physical {
+        verify();
+    }
+    Ok(())
+}
+
+#[test]
+fn primary_and_active_set_repairs_verify_the_physical_timing_before_returning() {
+    use std::cell::Cell;
+    let rate = Cell::new(60000);
+    verified_repair(
+        || {
+            rate.set(30000);
+            Ok(())
+        },
+        Some(|| {
+            assert_eq!(rate.get(), 30000);
+            rate.set(60000);
+        }),
+    )
+    .unwrap();
+    assert_eq!(rate.get(), 60000);
+    assert!(
+        verified_repair(
+            || anyhow::bail!("layout refused"),
+            Some(|| panic!("no committed layout"))
+        )
+        .is_err()
+    );
+}
+
 impl Prepared {
     /// Log what the display layer and Windows report, with the console state
     /// and idle time that explain a display Windows switched off.
@@ -357,6 +394,20 @@ impl Prepared {
             .unwrap_or_default()
     }
 
+    /// Both primary and active-set repairs can recall another physical timing.
+    /// Virtual displays already save their timing with the layout.
+    fn repair_layout(&self, arrangement: &display_arrangement::Lease, stage: &str) -> Result<()> {
+        let mut retained = self.remote_monitors();
+        retained.extend(self.machine.layout_watch.kept().iter().cloned());
+        verified_repair(
+            || arrangement.reapply(&self.output, &retained),
+            self.display
+                .as_ref()
+                .filter(|d| !d.is_virtual())
+                .map(|display| move || display.apply_stream_mode(stage)),
+        )
+    }
+
     fn keep_layout(&mut self, active: bool) -> Result<()> {
         let now = std::time::Instant::now();
         if !self.machine.layout_check_due(now) {
@@ -432,16 +483,8 @@ impl Prepared {
         if displays.is_empty() {
             return Ok(());
         }
-        let mut retained = self.remote_monitors();
-        retained.extend(self.machine.layout_watch.kept().iter().cloned());
         tracing::info!(displays = ?displays, kept_on = ?self.machine.layout_watch.kept(), "displays the stream layout switched off came back on; reapplying it");
-        let result = arrangement.reapply(&self.output, &retained);
-        // Only a virtual display's layout is saved with its mode for Windows to recall.
-        if result.is_ok()
-            && let Some(display) = self.display.as_ref().filter(|d| !d.is_virtual())
-        {
-            display.apply_stream_mode("after displays came back on");
-        }
+        let result = self.repair_layout(arrangement, "after displays came back on");
         match &result {
             Ok(()) if !save_device_failed => self.machine.layout_watch.reapplied(&displays, now),
             Ok(()) => {}
@@ -533,9 +576,7 @@ impl Prepared {
             return;
         }
         tracing::info!(output = %self.output, "the stream's display lost the primary one; laying the display out as primary again");
-        let mut retained = self.remote_monitors();
-        retained.extend(self.machine.layout_watch.kept().iter().cloned());
-        match arrangement.reapply(&self.output, &retained) {
+        match self.repair_layout(arrangement, "after primary repair") {
             Ok(()) => {
                 let after = display::shown_primary(&self.output);
                 if Self::primary_taken_back(&after) {
