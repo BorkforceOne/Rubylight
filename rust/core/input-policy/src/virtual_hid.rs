@@ -332,13 +332,16 @@ impl Device for HidMouse {
                 (0x21, 0x09, value) if value == 0x0300 | u16::from(MULTIPLIER_ID) => {
                     let bits = data.get(1).copied().unwrap_or(0);
                     for (axis, shift) in [(0, 0), (1, 2)] {
-                        self.multiplier[axis] = if (bits >> shift) & 0x03 >= 1 {
+                        let multiplier = if (bits >> shift) & 0x03 >= 1 {
                             WHEEL_MULTIPLIER
                         } else {
                             1
                         };
+                        if self.multiplier[axis] != multiplier {
+                            self.multiplier[axis] = multiplier;
+                            self.scroll[axis] = 0;
+                        }
                     }
-                    self.scroll = [0; 2];
                     vec![]
                 }
                 (0x21, 0x09, _) => return None,
