@@ -2034,6 +2034,14 @@ impl HostMcpBackend for StreamMcpBackend {
             let rate = butterpollo_media_policy::framegen::Rate(fps.checked_mul(1000).ok_or_else(
                 || McpIpcError::new(McpErrorCode::Invalid, "spectator display refresh overflow"),
             )?);
+            let arrival =
+                butterpollo_win_display::display_arrangement::virtual_arrival(Some(&original))
+                    .map_err(|err| {
+                        McpIpcError::new(
+                            McpErrorCode::Internal,
+                            format!("failed to preserve physical display timing: {err}"),
+                        )
+                    })?;
             let retained = Arc::new(
                 butterpollo_win_display::display::Retained::create_options(
                     &lease_id,
@@ -2132,6 +2140,7 @@ impl HostMcpBackend for StreamMcpBackend {
                     )
                 })?,
             );
+            drop(arrival);
             let (display_id, retained_gen) = retained.capture_target();
             let retained_outputs = crate::remote_display::outputs(&self.host);
             let arrangement_lease =

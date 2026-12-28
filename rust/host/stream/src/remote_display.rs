@@ -310,6 +310,8 @@ pub fn activate(
         })
         .ok();
     let host = Arc::downgrade(h);
+    #[cfg(windows)]
+    let _arrival = display_arrangement::virtual_arrival(before.as_ref())?;
     let lease = Arc::new(Retained::create_options(
         client,
         display_width,

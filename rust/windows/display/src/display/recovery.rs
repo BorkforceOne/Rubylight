@@ -300,6 +300,32 @@ fn arrangement_mode(
 }
 
 impl Snapshot {
+    fn observed_mode(&self, id: &str, reference: Option<u32>) -> Result<Observation> {
+        let node = self
+            .nodes
+            .iter()
+            .find(|n| n.active && n.device_id == id)
+            .context("display missing from pre-arrival layout")?;
+        let turn = match reference {
+            Some(original) => Some((
+                original,
+                *self
+                    .rotation
+                    .get(id)
+                    .context("pre-arrival rotation unavailable")?,
+            )),
+            None => None,
+        };
+        Ok((
+            turn,
+            (
+                node.mode.width,
+                node.mode.height,
+                (node.mode.refresh_hz * 1000.).round() as u32,
+            ),
+        ))
+    }
+
     pub(crate) fn remember_timing(&mut self, id: &str, timing: Timing, reference: Option<u32>) {
         if let Some(node) = self.nodes.iter_mut().find(|n| n.device_id == id) {
             let (width, height, rate) =
