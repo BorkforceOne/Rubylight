@@ -178,6 +178,7 @@ public class FrontendSyncTest {
             assertArrayEquals(new byte[] {7}, Files.readAllBytes(picture.toPath()));
             assertTrue(store.sameFolders(romsTree, esdeTree));
             assertEquals(previous, store.fingerprint());
+            assertTrue("No files changed during the denied scan", store.isCurrent(previous));
             assertFalse(store.failed());
 
             reply.permission = -1;
@@ -185,6 +186,105 @@ public class FrontendSyncTest {
             assertTrue(sync().isEmpty());
             assertArrayEquals(new String[] {"Game.art"}, entries());
             assertFalse(picture.exists());
+        } finally {
+            GamesOutside.forgetHost(computer.uuid);
+        }
+    }
+
+    private void answer(int permission) {
+        ComputerDetails reply = new ComputerDetails(computer);
+        reply.state = ComputerDetails.State.ONLINE;
+        reply.pairState = PairingManager.PairState.PAIRED;
+        reply.permission = permission;
+        GamesOutside.hostAnswered(reply);
+    }
+
+    @Test
+    public void anInterruptedAdditionIsRepairedWhenTheOriginalCatalogueReturns() throws Exception {
+        hostGames("Game");
+        cover(1, (byte) 1);
+        exported();
+        String original = store.fingerprint();
+        hostGames("Game", "Racing");
+        cover(2, (byte) 2);
+        provider.afterCreate = id -> {
+            if (id.endsWith("/Racing.png")) answer(ComputerDetails.PERMISSION_VIEW);
+        };
+        try {
+            assertTrue(sync().isEmpty());
+            assertArrayEquals(new String[] {"Game.art", "Racing.art"}, entries());
+            assertFalse(file("esde/downloaded_media/butterpollo/covers/Racing.png").exists());
+            assertFalse(store.failed());
+            assertEquals(original, store.fingerprint());
+            assertFalse(store.isCurrent(original));
+
+            hostGames("Game");
+            assertTrue(sync().isEmpty());
+            assertTrue("Still denied", file("roms/butterpollo/Racing.art").exists());
+            answer(-1);
+            assertTrue(sync().isEmpty());
+            assertArrayEquals(new String[] {"Game.art"}, entries());
+            assertTrue(store.isCurrent(original));
+            provider.beforeReadOnce = () -> fail("An ordinary unchanged sync should skip the folder");
+            assertTrue(sync().isEmpty());
+        } finally {
+            GamesOutside.forgetHost(computer.uuid);
+        }
+    }
+
+    @Test
+    public void anInterruptionFollowsTheRomFolderWithoutMovingTheCoverRecords() {
+        Uri other = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "other");
+        store.save(romsTree, esdeTree, "original", Collections.singletonMap("Game.png", "original cover"));
+        store.interrupted(other, esdeTree, Collections.emptyMap());
+        assertTrue(store.isCurrent("original"));
+
+        store.interrupted(romsTree, other, Collections.singletonMap("Game.png", "other cover"));
+        assertFalse(store.isCurrent("original"));
+        assertTrue(store.sameFolders(romsTree, esdeTree));
+        assertEquals("original cover", store.covers(esdeTree).get("Game.png"));
+        store.forget();
+        store.interrupted(romsTree, esdeTree, Collections.emptyMap());
+        assertFalse(context.getSharedPreferences(FrontendExportStore.PREFERENCES, Context.MODE_PRIVATE)
+                .contains("host:ES_DE:interrupted"));
+    }
+
+    @Test
+    public void anInterruptedManualUpgradeKeepsLegacyEvidenceAndOnlyReclaimsVerifiedFiles() throws Exception {
+        hostGames("Game");
+        legacyExport();
+        String original = store.legacyFingerprint(romsTree, esdeTree);
+        assertNotNull(original);
+        File covers = temporary.newFolder("esde", "downloaded_media", "butterpollo", "covers");
+        File mine = new File(covers, "Mine.png");
+        Files.writeString(mine.toPath(), "my artwork");
+        hostGames("Game", "Racing", "Edited", "Mine", "Other", "Late");
+        for (int id = 1; id <= 3; id++) cover(id, (byte) id);
+        provider.afterCreate = id -> {
+            if (id.endsWith("/Late.art")) answer(ComputerDetails.PERMISSION_VIEW);
+        };
+        try {
+            assertThrows(FrontendExporter.ShortcutsDeniedException.class, this::exported);
+            assertEquals(original, store.legacyFingerprint(romsTree, esdeTree));
+            File racing = new File(covers, "Racing.png");
+            File edited = new File(covers, "Edited.png");
+            assertTrue(racing.isFile());
+            assertTrue(edited.isFile());
+            Files.writeString(edited.toPath(), "changed by hand");
+            File other = file("roms/butterpollo/Other.art");
+            Files.writeString(other.toPath(), "my shortcut");
+
+            hostGames("Game");
+            answer(ComputerDetails.PERMISSION_LAUNCH);
+            assertTrue(sync().isEmpty());
+            assertArrayEquals(new String[] {"Game.art", "Other.art"}, entries());
+            assertEquals("my shortcut", Files.readString(other.toPath()));
+            assertFalse(racing.exists());
+            assertEquals("changed by hand", Files.readString(edited.toPath()));
+            assertEquals("my artwork", Files.readString(mine.toPath()));
+            assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Game", 1),
+                    Files.readString(file("roms/butterpollo/Game.art").toPath()));
+            assertNull(store.legacyFingerprint(romsTree, esdeTree));
         } finally {
             GamesOutside.forgetHost(computer.uuid);
         }

@@ -105,7 +105,7 @@ public final class FrontendSync {
                 try {
                     roms = store.romsTree();
                     esde = store.esdeTree();
-                    if (roms == null || store.failed() || fingerprint.equals(store.fingerprint())) continue;
+                    if (roms == null || store.failed() || store.isCurrent(fingerprint)) continue;
                     if (!hasAccess(context, roms) || (esde != null && !hasAccess(context, esde))) {
                         throw new IOException("No lasting access to the folder");
                     }

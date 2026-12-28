@@ -172,9 +172,16 @@ public final class FrontendExporter {
         }
     }
 
+    // A worker can reuse this exporter for several launchers. Track changes for just one
+    // destination through its last access check, including the one immediately before save.
+    private boolean changed;
+    private Runnable onInterrupted;
+
     /** A poll can finish during a provider read, cover download or fingerprint calculation. */
     public void checkShortcutAccess() throws IOException {
-        if (!GamesOutside.canPublishShortcuts(computer)) throw new ShortcutsDeniedException();
+        if (GamesOutside.canPublishShortcuts(computer)) return;
+        if (changed && onInterrupted != null) onInterrupted.run();
+        throw new ShortcutsDeniedException();
     }
 
     /** Returns the number of entries written. Either tree may be null except the ROMs one. */
@@ -196,6 +203,8 @@ public final class FrontendExporter {
      */
     public int export(Selection selection, Uri romsTree, Uri esdeTree, Map<String, String> ownCovers,
                       FrontendExportStore store) throws IOException {
+        changed = false;
+        onInterrupted = store == null ? null : () -> store.interrupted(romsTree, esdeTree, ownCovers);
         checkShortcutAccess();
         List<NvApp> apps = selection.apps;
         String previous = store == null ? null : store.legacyFingerprint(romsTree, esdeTree);
@@ -433,6 +442,7 @@ public final class FrontendExporter {
             if (!DocumentsContract.deleteDocument(resolver, document)) {
                 throw new IOException("Unable to remove " + document);
             }
+            changed = true;
         } catch (RuntimeException e) {
             throw new IOException("Unable to remove " + document, e);
         }
@@ -595,6 +605,7 @@ public final class FrontendExporter {
         checkShortcutAccess();
         OutputStream out = resolver.openOutputStream(file, "wt");
         if (out == null) throw new IOException("Unable to write " + file);
+        changed = true;
         return out;
     }
 

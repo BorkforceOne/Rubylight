@@ -38,6 +38,10 @@ public final class FrontendExportStore {
     /** The app set of the last export, so an unchanged list exports nothing. */
     public String fingerprint() { return preferences.getString(key + ":apps", null); }
 
+    boolean isCurrent(String expected) {
+        return expected.equals(fingerprint()) && !preferences.getBoolean(key + ":interrupted", false);
+    }
+
     /** Only the original destination and its pre-digest catalogue can vouch for a plain marker.
      * Later syncs may have left unverified entries alone, so their app sets cannot stand in. */
     String legacyFingerprint(Uri roms, Uri esde) {
@@ -73,11 +77,29 @@ public final class FrontendExportStore {
         save(roms, esde, null, new HashMap<String, String>());
     }
 
-    public void save(Uri roms, Uri esde, String fingerprint, Map<String, String> covers) {
+    private static String encodeCovers(Map<String, String> covers) {
         StringBuilder coverList = new StringBuilder();
         for (Map.Entry<String, String> cover : covers.entrySet()) {
             coverList.append(cover.getKey()).append('\t').append(cover.getValue()).append('\n');
         }
+        return coverList.toString();
+    }
+
+    /** Completed writes outlive the process. Keep their cover proofs and force a fresh scan,
+     * without replacing the last successful catalogue or consuming its 8.1.6 ownership evidence. */
+    void interrupted(Uri roms, Uri esde, Map<String, String> covers) {
+        String records = encodeCovers(covers);
+        synchronized (LOCK) {
+            if (!roms.equals(romsTree())) return;
+            SharedPreferences.Editor update = preferences.edit().putBoolean(key + ":interrupted", true);
+            // A manual export can reuse the ROMs folder but pick or skip a different media folder.
+            if (esde != null && esde.equals(esdeTree())) update.putString(key + ":covers", records);
+            update.apply();
+        }
+    }
+
+    public void save(Uri roms, Uri esde, String fingerprint, Map<String, String> covers) {
+        String records = encodeCovers(covers);
         Uri oldRoms;
         Uri oldEsde;
         synchronized (LOCK) {
@@ -87,7 +109,8 @@ public final class FrontendExportStore {
                     .putString(key + ":esde", esde == null ? null : esde.toString())
                     .putString(key + ":apps", fingerprint)
                     .putBoolean(key + ":digests", true)
-                    .putString(key + ":covers", coverList.toString())
+                    .putString(key + ":covers", records)
+                    .remove(key + ":interrupted")
                     .remove(key + ":failed").apply();
         }
         releaseUnused(oldRoms);
@@ -127,6 +150,7 @@ public final class FrontendExportStore {
         Uri esde = esdeTree();
         synchronized (LOCK) {
             preferences.edit().remove(key + ":roms").remove(key + ":esde").remove(key + ":apps")
+                    .remove(key + ":interrupted")
                     .remove(key + ":digests").remove(key + ":covers").remove(key + ":failed").apply();
         }
         releaseUnused(roms);
