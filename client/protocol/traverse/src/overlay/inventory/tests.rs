@@ -629,3 +629,66 @@ fn cleanup_retries_after_both_worker_shutdown_and_inventory_release() {
         assert!(!dir.exists());
     });
 }
+
+#[test]
+fn interrupted_removal_finishes_on_retry_or_refresh_once_the_identity_is_gone() {
+    isolated(|root| {
+        for network in [X, Y] {
+            let node = saved(root, "zerotier", network);
+            let dir = directory(root, network);
+            fs::rename(dir.join("profile.json"), dir.join("removing.json")).unwrap();
+            // Hold cleanup at the node step, including on privileged test runs.
+            fs::write(node, "busy").unwrap();
+        }
+        saved(root, "tailscale", "");
+        init(root).unwrap();
+        set_enabled(true);
+        assert_eq!(rows().len(), 3);
+        for network in [X, Y] {
+            let dir = directory(root, network);
+            assert!(
+                lifecycle::lease(&root.join("networks"), &selector("zerotier", network)).is_err()
+            );
+            // Simulate recursive removal stopping after it unlinked the marker.
+            fs::remove_file(dir.join("node")).unwrap();
+            fs::remove_file(dir.join("removing.json")).unwrap();
+        }
+        let leftover = directory(root, Y).join("unrelated");
+        fs::write(&leftover, "keep").unwrap();
+        remove(&selector("zerotier", X)).unwrap();
+        assert!(!directory(root, X).exists());
+        let remaining = rows();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0]["provider"], "tailscale");
+        assert_eq!(remaining[0]["state"], "approve");
+        assert_eq!(fs::read(leftover).unwrap(), b"keep");
+        for network in [X, Y] {
+            assert!(
+                lifecycle::lease(&root.join("networks"), &selector("zerotier", network)).is_ok()
+            );
+        }
+    });
+}
+
+#[test]
+fn interrupted_removal_preserves_an_unverified_node_or_reappearing_record() {
+    isolated(|root| {
+        let node = saved(root, "zerotier", X);
+        let dir = directory(root, X);
+        let marker = dir.join("removing.json");
+        fs::rename(dir.join("profile.json"), &marker).unwrap();
+        fs::write(&node, "original").unwrap();
+        init(root).unwrap();
+        fs::remove_file(marker).unwrap();
+        assert_eq!(rows()[0]["detail"], messages::FORGET);
+        assert_eq!(fs::read(&node).unwrap(), b"original");
+        assert!(lifecycle::lease(&root.join("networks"), &selector("zerotier", X)).is_err());
+        fs::remove_file(node).unwrap();
+        saved(root, "zerotier", X);
+        let record = dir.join("profile.json");
+        let original = fs::read(&record).unwrap();
+        assert_eq!(rows()[0]["detail"], messages::FORGET);
+        assert_eq!(fs::read(record).unwrap(), original);
+        assert!(lifecycle::lease(&root.join("networks"), &selector("zerotier", X)).is_err());
+    });
+}

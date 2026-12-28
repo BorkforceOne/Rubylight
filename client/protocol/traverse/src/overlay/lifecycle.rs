@@ -230,8 +230,21 @@ impl Registry {
 
     pub(super) fn erase_identity(&self, p: &Profile) -> bool {
         debug_assert!(p.check_lease().is_ok() && p.removing.load(Ordering::Acquire));
+        let dir = self.root.join(&p.id);
         #[cfg(not(target_os = "tvos"))]
-        if !inventory::verified(&self.root.join(&p.id), &p.id, true) {
+        if !inventory::verified(&dir, &p.id, true) {
+            // A previous deletion can unlink the marker before failing to
+            // remove its parent. Without a marker, only unlink an empty
+            // directory after confirming the identity is already gone.
+            if inventory::records_absent(&dir)
+                && p.config
+                    .state
+                    .symlink_metadata()
+                    .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+            {
+                let _ = fs::remove_dir(&dir);
+                return true;
+            }
             *p.status.lock().unwrap() = Status::Error(messages::FORGET);
             return false;
         }
@@ -239,7 +252,7 @@ impl Registry {
         // can prevent deletion, and must not interrupt unrelated restores.
         let state = fs::remove_dir_all(&p.config.state);
         if (state.is_ok() || state.is_err_and(|e| e.kind() == io::ErrorKind::NotFound))
-            && match fs::remove_dir_all(self.root.join(&p.id)) {
+            && match fs::remove_dir_all(&dir) {
                 Ok(()) => true,
                 // The Keychain removal is durable even if tvOS purged the cache.
                 Err(e) => cfg!(target_os = "tvos") && e.kind() == io::ErrorKind::NotFound,
