@@ -1,12 +1,13 @@
 //! Linux VA-API integration through the stream's real frame receiver, decoder and presentation
 //! queue. Every picture is compared with what FFmpeg's software decoder makes of the same frames.
 
+use super::loss_clips::stream_frames;
 use super::*;
 use crate::native_decode::vaapi_decode::read_nv12;
 use nightjar_core::sdp::{
     COLORSPACE_REC_709, VIDEO_FORMAT_AV1_MAIN8, VIDEO_FORMAT_H264, VIDEO_FORMAT_H265,
 };
-use nightjar_core::video::{FrameType, VideoConfig, VideoEvent, VideoReceiver};
+use nightjar_core::video::FrameType;
 use sdl3_sys::everything::*;
 
 use crate::stream::present::VideoTexture;
@@ -28,59 +29,6 @@ fn clip_frames(format: u32, bytes: &[u8]) -> Vec<Frame> {
                 .all(|frame| frame.frame_type == FrameType::P)
         );
     }
-    frames
-}
-
-/// Feeds `samples` as single-block host packets without parity. This builds genuine padded
-/// Frames, with the same parameter-set handling as a live stream.
-fn stream_frames(format: u32, samples: &[&Vec<u8>], is_idr: impl Fn(usize) -> bool) -> Vec<Frame> {
-    // The bundled HEVC prefix SEI spans packets, so the IDR arrives in a later packet.
-    const PAYLOAD: usize = 1024 - 16;
-    let mut receiver = VideoReceiver::new(VideoConfig {
-        format,
-        packet_size: PAYLOAD + 16,
-        app_version: [7, 1, 431, -1],
-        rfi: false,
-        pyrowave_records: false,
-        colorspace: nightjar_core::video::COLORSPACE_REC_709,
-        encryption_key: None,
-        early_chunks: false,
-        capture_timing: false,
-    });
-    let mut sequence = 0u32;
-    let mut events = Vec::new();
-    for (index, sample) in samples.iter().enumerate() {
-        let number = index as u32 + 1;
-        let mut data = vec![1, 0, 0, if is_idr(index) { 2 } else { 1 }];
-        let last = (sample.len() + 7) % PAYLOAD + 1;
-        data.extend_from_slice(&(last as u16).to_le_bytes());
-        data.extend_from_slice(&[0, 0]);
-        data.extend_from_slice(sample);
-        let count = data.len().div_ceil(PAYLOAD);
-        for (i, chunk) in data.chunks(PAYLOAD).enumerate() {
-            let mut packet = [0u8; PAYLOAD + 32];
-            packet[0] = 0x90;
-            packet[2..4].copy_from_slice(&(sequence as u16).to_be_bytes());
-            packet[4..8].copy_from_slice(&(number * 1500).to_be_bytes());
-            packet[16..20].copy_from_slice(&(sequence << 8).to_le_bytes());
-            packet[20..24].copy_from_slice(&number.to_le_bytes());
-            packet[24] = 1 | if i == 0 { 4 } else { 0 } | if i + 1 == count { 2 } else { 0 };
-            packet[26] = 0x10;
-            let fec = ((i as u32) << 12) | ((count as u32) << 22);
-            packet[28..32].copy_from_slice(&fec.to_le_bytes());
-            packet[32..32 + chunk.len()].copy_from_slice(chunk);
-            receiver.receive(&packet, 1_000_000 + u64::from(number) * 16_667, &mut events);
-            sequence += 1;
-        }
-    }
-    let frames: Vec<_> = events
-        .into_iter()
-        .filter_map(|event| match event {
-            VideoEvent::Frame(frame) => Some(frame),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(frames.len(), samples.len());
     frames
 }
 

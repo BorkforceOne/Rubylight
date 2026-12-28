@@ -39,6 +39,8 @@ mod native_check;
 mod native_common;
 #[cfg(target_os = "linux")]
 mod native_report;
+#[cfg(any(windows, test))]
+mod preparation;
 mod shared;
 mod v4l2_direct;
 #[cfg(target_os = "linux")]
