@@ -1372,25 +1372,28 @@ impl DeadlineSocket {
     }
 }
 
-/// A socket timeout can fire before the monotonic deadline on Windows. Retry only
-/// the read, with the unused part of its budget, never the launch request.
+/// Windows can report SO_RCVTIMEO early and leave the socket indeterminate.
+/// Keep that error until the deadline without touching the socket again.
 fn read_launch_response(
     limit: Duration,
+    aborted: &AtomicBool,
+    read: impl FnOnce() -> std::io::Result<usize>,
     elapsed: impl Fn() -> Duration,
-    mut read: impl FnMut(Duration) -> std::io::Result<usize>,
+    mut sleep: impl FnMut(Duration),
 ) -> std::io::Result<usize> {
-    let mut remaining = limit;
-    loop {
-        match read(remaining) {
-            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
-                remaining = limit.saturating_sub(elapsed());
-                if remaining.is_zero() {
-                    return Err(e);
-                }
+    let result = read();
+    if matches!(&result, Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock))
+    {
+        while !aborted.load(Ordering::SeqCst) {
+            let remaining = limit.saturating_sub(elapsed());
+            if remaining.is_zero() {
+                break;
             }
-            result => return result,
+            // Poll cancellation at the same interval as a pending connect.
+            sleep(remaining.min(Duration::from_millis(15)));
         }
     }
+    result
 }
 
 impl Read for DeadlineSocket {
@@ -1408,14 +1411,14 @@ impl Read for DeadlineSocket {
         if self.launch_response
             && let Some(limit) = limit
         {
+            self.socket.set_read_timeout(Some(limit))?;
             let started = std::time::Instant::now();
             return read_launch_response(
                 limit,
+                &self.abort.aborted,
+                || self.abort.guard(|| self.socket.read(bytes)),
                 || started.elapsed(),
-                |remaining| {
-                    self.socket.set_read_timeout(Some(remaining))?;
-                    self.abort.guard(|| self.socket.read(bytes))
-                },
+                std::thread::sleep,
             );
         }
         let capped = wait.filter(|wait| limit.is_none_or(|limit| *wait < limit));
