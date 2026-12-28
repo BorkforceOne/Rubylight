@@ -153,6 +153,9 @@ fn ordinary_and_recovery_pictures_share_the_fixed_receive_window() {
         (13, 320, false, 33, FIXED),
         (14, 328, false, 91, CAP),
         (15, 337, false, 42, FIXED),
+        (16, 370, false, 33, FIXED),
+        (17, 378, false, 91, CAP),
+        (18, 387, true, 42, FIXED), // A small IDR can also fit after the wait.
     ] {
         let pace = if idr {
             recovery_pace_with(&session, pacing, &packetizer, period, peer, route)
@@ -194,7 +197,7 @@ fn ordinary_and_recovery_pictures_share_the_fixed_receive_window() {
             small_packets.after_batch(&mut receiver, &pacer, 1024, 66, 8, 8);
             assert!(small_packets.tail.is_none());
         }
-        if frame == 15 {
+        if matches!(frame, 15 | 18) {
             assert!(
                 pacer.due() > ready,
                 "the faster finish still owes pacing time"
@@ -213,7 +216,7 @@ fn ordinary_and_recovery_pictures_share_the_fixed_receive_window() {
             left -= n;
         }
         assert_eq!(picture.opening_bps(), expected);
-        if matches!(frame, 10 | 14) {
+        if matches!(frame, 10 | 14 | 17) {
             assert_eq!(picture.bps, FIXED);
             assert!(pacer.due() < ready + Duration::from_millis(9));
         } else {

@@ -557,8 +557,7 @@ pub(crate) fn picture_pace(
         recv_burst.hold(pacer);
         // When the preceding picture finished early, waiting its turn can
         // free enough of the receive window for this one to fit (#291).
-        if !recovery_frame
-            && pace.fixed_cap_bps.is_some()
+        if pace.fixed_cap_bps.is_some()
             && pacer.due() > start
             && wire_bytes.is_some_and(|wire| recv_burst.admit(now, pacer, wire))
         {
