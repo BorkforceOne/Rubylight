@@ -173,6 +173,10 @@ pub struct Compute {
     pub(super) stuck: std::sync::atomic::AtomicBool,
 }
 
+/// Shared compute queues by `(adapter LUID, GLOBAL_REALTIME requested)`.
+type Shared = Vec<((u32, i32, bool), std::sync::Weak<Compute>)>;
+static SHARED: Mutex<Shared> = Mutex::new(Vec::new());
+
 /// How long a compute queue made after a GPU reset waits for a fresh D3D12 device. D3D12 hands
 /// out one device per adapter while anything holds it, so until the reset device's last
 /// references are gone (an encoder or capture being released, retained work) it returns the
@@ -399,8 +403,6 @@ impl Compute {
         device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
         amd_realtime: bool,
     ) -> Result<Arc<Self>> {
-        type Shared = Vec<((u32, i32, bool), std::sync::Weak<Compute>)>;
-        static SHARED: Mutex<Shared> = Mutex::new(Vec::new());
         // SAFETY: `device` is a live D3D11 device, and GetAdapter and GetDesc only return owned
         // values.
         let (luid, vendor) = unsafe {
@@ -421,6 +423,35 @@ impl Compute {
             },
             || Self::new_with_realtime(luid, wants_realtime),
         )
+    }
+    /// The existing healthy compute queue whose fence is `fence`, on the adapter of
+    /// `device`, else the default queue for `device`. A capture reader uses this so it
+    /// stays on the queue that tracks its texture's reads and release, even when
+    /// config made a separate realtime queue.
+    pub(crate) fn for_fence(
+        device: &windows::Win32::Graphics::Direct3D11::ID3D11Device,
+        fence: &ID3D12Fence,
+    ) -> Result<Arc<Self>> {
+        // SAFETY: `device` is a live D3D11 device, and GetAdapter and GetDesc only return owned
+        // values.
+        let luid = unsafe {
+            let dxgi: IDXGIDevice = device.cast()?;
+            dxgi.GetAdapter()?.GetDesc()?.AdapterLuid
+        };
+        // Dropping the last reference drains the queue, so the lock is gone by then.
+        let queues: Vec<Arc<Self>> = SHARED
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|((low, high, _), _)| *low == luid.LowPart && *high == luid.HighPart)
+            .filter_map(|(_, entry)| entry.upgrade())
+            .collect();
+        for compute in queues {
+            if &compute.fence == fence && !compute.is_stuck() && compute.completed(0) {
+                return Ok(compute);
+            }
+        }
+        Self::for_device(device)
     }
     /// Signal the fence after the work submitted so far; returns its value.
     #[cfg(test)]
@@ -730,19 +761,18 @@ fn get_or_create_shared<K: Copy + Eq, T>(
     let created = create()?;
     let mut shared = cache.lock().unwrap();
     shared.retain(|(_, entry)| entry.strong_count() > 0);
-    for (owner, weak) in shared.iter() {
-        if *owner != key {
-            continue;
-        }
-        if let Some(existing) = weak.upgrade()
-            && is_healthy(&existing)
-        {
-            drop(shared);
-            return Ok(existing);
-        }
+    // Held until the lock is gone: dropping the last reference drains the queue.
+    let others: Vec<Arc<T>> = shared
+        .iter()
+        .filter(|(owner, _)| *owner == key)
+        .filter_map(|(_, entry)| entry.upgrade())
+        .collect();
+    let existing = others.iter().find(|entry| is_healthy(entry)).cloned();
+    if existing.is_none() {
+        shared.push((key, Arc::downgrade(&created)));
     }
-    shared.push((key, Arc::downgrade(&created)));
-    Ok(created)
+    drop(shared);
+    Ok(existing.unwrap_or(created))
 }
 
 #[cfg(test)]

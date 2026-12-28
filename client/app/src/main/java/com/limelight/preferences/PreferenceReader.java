@@ -179,6 +179,7 @@ final class PreferenceReader {
         PreferenceMigrations.retireOscStyle(context, prefs);
         PreferenceMigrations.migratePacked444ToYuv444(prefs);
         PreferenceMigrations.migrateLowLatencyReleaseMode(prefs);
+        PreferenceMigrations.migrateVulkanFrontBuffer(prefs);
         PreferenceMigrations.migrateAv1LowLatencyOff(prefs);
         if (prefs.contains(LEGACY_ENABLE_51_SURROUND_PREF_STRING)) {
             if (prefs.getBoolean(LEGACY_ENABLE_51_SURROUND_PREF_STRING, false)) {
@@ -314,6 +315,8 @@ final class PreferenceReader {
             config.audioConfiguration = MoonBridge.AUDIO_CONFIGURATION_STEREO;
         }
         config.audioOutputDevice = prefs.getString(AUDIO_OUTPUT_DEVICE_PREF_STRING, "auto");
+        config.soundBufferMs = PreferenceConfiguration.parseSoundBufferMs(
+                prefs.getString(SOUND_BUFFER_PREF_STRING, "auto"));
     }
 
     private static void readStreamAndControlPrefs(Context context, SharedPreferences prefs, PreferenceConfiguration config) {
@@ -534,7 +537,7 @@ final class PreferenceReader {
         config.upscalingMode = UpscalingPolicy.Mode.fromPreference(prefs.getString(UPSCALING_PREF_STRING, "off"));
         config.upscalingSharpness = Math.max(0, Math.min(100, prefs.getInt(UPSCALING_SHARPNESS_PREF_STRING, 50)));
         config.vulkanRender = prefs.getBoolean(VULKAN_RENDER_PREF_STRING, false);
-        config.vulkanFrontBuffer = prefs.getBoolean(VULKAN_FRONT_BUFFER_PREF_STRING, false);
+        config.directToScreen = PreferenceConfiguration.readDirectToScreen(prefs);
         config.debugHdrHlgOnly = prefs.getBoolean(DEBUG_HDR_HLG_ONLY_PREF_STRING, false);
         config.applyVrrAvailability(com.limelight.binding.video.DisplayFrameRatePolicy.vrrOffered(context));
     }

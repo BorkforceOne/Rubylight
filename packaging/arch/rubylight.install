@@ -1,4 +1,5 @@
 post_install() {
+	setcap cap_sys_nice=ep /usr/lib/rubylight/rubylight-encode-worker 2>/dev/null || echo "Rubylight GPU worker unavailable. Normal GPU priority remains available."
 	cat <<-'MSG'
 	  Open Rubylight from the applications menu to start the host and pair a device.
 	  It then starts with your desktop. See /usr/share/doc/rubylight/linux-install.md.
@@ -6,6 +7,7 @@ post_install() {
 }
 
 post_upgrade() {
+	setcap cap_sys_nice=ep /usr/lib/rubylight/rubylight-encode-worker 2>/dev/null || echo "Rubylight GPU worker unavailable. Normal GPU priority remains available."
 	echo "  When idle, run systemctl --user try-restart rubylight.service to use the new version."
 }
 

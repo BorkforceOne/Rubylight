@@ -327,6 +327,13 @@ reason = "Fixed-refresh host-frame-times grid toggle removed"
 
 [[retired]]
 platform = "android"
+key = "checkbox_vulkan_front_buffer"
+replacement = "list_direct_to_screen"
+in_android_retired_set = true
+reason = "Fastest, may tear in list_direct_to_screen"
+
+[[retired]]
+platform = "android"
 key = "checkbox_immediate_release"
 replacement = "list_low_latency_release_mode"
 in_android_retired_set = true
@@ -1534,6 +1541,12 @@ type = "String"
 value = "checkbox_mute_audio"
 
 [[android_const]]
+name = "SOUND_BUFFER_PREF_STRING"
+vis = "package"
+type = "String"
+value = "list_sound_buffer"
+
+[[android_const]]
 name = "MUTE_ON_FOCUS_LOSS_PREF_STRING"
 vis = "package"
 type = "String"
@@ -1714,6 +1727,12 @@ type = "String"
 value = "checkbox_internet_play"
 
 [[android_const]]
+name = "WAKE_RELAY_PREF_STRING"
+vis = "public"
+type = "String"
+value = "checkbox_wake_relay"
+
+[[android_const]]
 name = "WAKE_ON_LAN_PREF_STRING"
 vis = "public"
 type = "String"
@@ -1780,10 +1799,10 @@ type = "String"
 value = "checkbox_vulkan_render"
 
 [[android_const]]
-name = "VULKAN_FRONT_BUFFER_PREF_STRING"
+name = "DIRECT_TO_SCREEN_PREF_STRING"
 vis = "package"
 type = "String"
-value = "checkbox_vulkan_front_buffer"
+value = "list_direct_to_screen"
 
 [[android_const]]
 name = "DEBUG_HDR_HLG_ONLY_PREF_STRING"
@@ -3887,6 +3906,18 @@ picker = { array = "@array/audio_passthrough_format_names", default_index = 0 }
 advice = "Automatic prefers PCM, then E-AC3, then AC3. Choose one Dolby format for stereo or 5.1 on the next stream. If the output or PC cannot use it, Nightjar keeps Opus."
 
 [[android_setting]]
+key = "list_sound_buffer"
+search = ["sound buffer", "crackle", "stutter", "audio delay"]
+desktop_key = "sound_buffer"
+category = "category_audio_settings"
+tier = "more"
+kind = "list"
+xml_default = "auto"
+scope = "global"
+picker = { array = "@array/sound_buffer_names", default_index = 0 }
+advice = "Choose Automatic to hold only the sound late packets need, or a fixed least buffer if sound still crackles on a busy Wi-Fi. A larger buffer covers longer pauses, but sound then comes later than the picture by that much; applies to the next stream."
+
+[[android_setting]]
 key = "checkbox_audio_haptics"
 desktop_key = "audio_haptics"
 category = "category_audio_settings"
@@ -4084,6 +4115,17 @@ tier = "more"
 kind = "action"
 scope = "global"
 advice = "Join the same Tailscale or managed ZeroTier network as your PC for Nightjar only, on builds with the provider installed. Turn on Play over the internet on both devices and pair at home. A relay may add delay. Removing a membership here stops Nightjar using it on this device."
+
+[[android_setting]]
+key = "checkbox_wake_relay"
+search = ["relay", "wake from away"]
+category = "category_streaming_connection"
+tier = "more"
+kind = "bool"
+xml_default = "false"
+scope = "global"
+desktop_key = "wake_relay"
+advice = "Lets paired devices wake sleeping PCs on this local network through this TV without port forwarding. Runs in the background with a quiet notification and pauses while streaming; Android TV in the GitHub build only."
 
 [[android_setting]]
 key = "conntest_auto"
@@ -4450,13 +4492,14 @@ scope = "layer"
 advice = "Enable Vulkan for compatible overlays or front-buffer rendering with H.264, HEVC and AV1 on Android 10 or later with Vulkan 1.1. It disables upscaling and can add latency."
 
 [[android_setting]]
-key = "checkbox_vulkan_front_buffer"
+key = "list_direct_to_screen"
+search = ["front buffer", "tearing"]
 category = "category_advanced_compatibility"
 tier = "more"
-kind = "bool"
-xml_default = "false"
+kind = "list"
+xml_default = "on"
 scope = "global"
-advice = "Choose Low latency or Ultra low latency and turn off VRR to draw straight into the displayed image on supported devices. Enable Render through Vulkan unless you use PyroWave. Leave this off if you see tearing or need an overlay that relies on per-frame presents."
+advice = "On by default: from Android 12 PyroWave gives each picture straight to the screen instead of waiting in Android's queue, in Balanced and Ultra low latency with VRR off. Low latency and devices without support keep using the queue. Fastest, may tear draws into the picture on screen in Low latency and Ultra low latency; H.264, HEVC and AV1 need Render through Vulkan for it, and other frame pacing acts like On. Choose Off if a frame-generation overlay that needs Vulkan presents stops working. Applies to the next stream."
 
 [[android_setting]]
 key = "list_mtk_low_latency_mode"
@@ -4759,6 +4802,15 @@ default_expr = "false"
 scope = "layer"
 override_allowed = true
 android_key = "checkbox_audio_passthrough"
+
+[[desktop_setting]]
+key = "sound_buffer"
+search = ["sound buffer", "crackle", "stutter", "audio delay"]
+rust_type = "nightjar_policy::audio_reserve::SoundBuffer"
+default_expr = "nightjar_policy::audio_reserve::SoundBuffer::Automatic"
+scope = "global"
+override_allowed = false
+android_key = "list_sound_buffer"
 
 [[desktop_setting]]
 key = "window_mode"
@@ -5294,6 +5346,30 @@ override_allowed = true
 android_key = "list_network_grace"
 
 [[desktop_setting]]
+key = "client_command_start"
+search = ["start command", "run before launch"]
+rust_type = "String"
+default_expr = "String::new()"
+scope = "layer"
+override_allowed = true
+
+[[desktop_setting]]
+key = "client_command_end"
+search = ["end command", "run after stream"]
+rust_type = "String"
+default_expr = "String::new()"
+scope = "layer"
+override_allowed = true
+
+[[desktop_setting]]
+key = "client_command_wait"
+search = ["wait for command"]
+rust_type = "bool"
+default_expr = "false"
+scope = "layer"
+override_allowed = true
+
+[[desktop_setting]]
 key = "hide_connection_warnings"
 rust_type = "bool"
 default_expr = "true"
@@ -5816,6 +5892,7 @@ rust_type = "bool"
 default_expr = "false"
 scope = "global"
 override_allowed = false
+android_key = "checkbox_wake_relay"
 
 [[desktop_setting]]
 key = "minimize_to_tray"

@@ -55,6 +55,19 @@ running on the desktop. Launch it from the client. Rubylight gives the game a he
 display at the requested size and rate, and routes its sound and input to that session.
 If the game is silent, desktop audio should stay out of the stream.
 
+The [optional Rubylight Gamescope package](../packaging/gamescope/README.md)
+can follow the game's frame timing and keep fractional rates such as 59.94 Hz.
+Rubylight uses it automatically when installed. Keep system Gamescope installed
+for fallback where available.
+If the package is incomplete or does not get as far as opening its display
+within 6 seconds, Rubylight logs the reason and tries system Gamescope once if
+installed. To use
+system Gamescope directly, set `RUBYLIGHT_GAMESCOPE=0` in the host's environment
+and restart the host.
+For HDR, enable HDR on the client before starting
+the game. The game needs a compatible Vulkan layer and the capture path must
+negotiate 10-bit BT.2020 PQ buffers.
+
 A Steam game from the library starts there with Steam's desktop client, whose own questions
 show in the stream too. For Steam’s controller interface choose the built-in Steam Big Picture entry.
 The picture is black until the first window opens. Without the controller interface, a window
@@ -180,6 +193,16 @@ Work opens all the same, and Rubylight's start page says why:
   the card was reset, Work ends with its programs. Until Rubylight restarts, the processor then draws.
 
 ## Picture and latency
+
+- PyroWave keeps up when a game fills the card: the system package encodes it in
+  a small worker of its own, whose GPU work goes before the game's. The game then
+  draws fewer frames, because the stream really gets its pictures. Only that worker
+  gets `CAP_SYS_NICE`, and it drops the capability once the GPU is open. It takes
+  the pictures the desktop hands over on the graphics card (DMA-BUF). Where it
+  cannot start or the pictures come another way, the host encodes as before. Start the host with
+  `RUBYLIGHT_GPU_PRIORITY=normal` to switch it off. `high` also asks for the
+  higher priority inside the host itself, for drivers that give it to everybody.
+  VA-API and NVENC keep their own priorities.
 
 - Choose a GPU with VA-API on AMD or Intel, or NVENC on NVIDIA. For CPU encoding,
   choose **Software** explicitly. Automatic reports an unavailable hardware encoder.

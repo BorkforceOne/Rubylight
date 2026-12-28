@@ -660,7 +660,9 @@ impl Streaming {
             client.cancel_pending_requests();
         }
         self.raise_all_keys_with_pad_mask(pads.active_mask());
-        self.session.input(|q| pads.release(q));
+        if !self.audio_only() {
+            self.session.input(|q| pads.release(q));
+        }
         self.text_field.stop(window);
         self.set_capture(window, false);
         self.ime_guard.restore();
@@ -679,12 +681,14 @@ impl Streaming {
         self.cursor.clear();
         crate::sdl::alt_f4_to_host(false);
         crate::sdl::keep_screen_awake(false);
-        for controller in 0..16 {
-            if self.audio_status.0[usize::from(controller)] != 0 {
-                let _ = self.session.send(ClientMessage::ControllerAudioStatus {
-                    controller,
-                    flags: 0,
-                });
+        if self.sends_controllers() {
+            for controller in 0..16 {
+                if self.audio_status.0[usize::from(controller)] != 0 {
+                    let _ = self.session.send(ClientMessage::ControllerAudioStatus {
+                        controller,
+                        flags: 0,
+                    });
+                }
             }
         }
         // SAFETY: a live window.
@@ -863,7 +867,7 @@ impl Streaming {
         let onscreen_motion = crate::gamepad::device_motion(&self.settings)
             && !physical_pad_has_gyro
             && self.onscreen_pad_shown(pads);
-        let device_gyro = !physical_pad_has_gyro && !self.menu_visible;
+        let device_gyro = !physical_pad_has_gyro && !self.menu_visible && self.sends_controllers();
         let host_touch = self.facts.touch;
         let rumble_allowed = self.rumble_allowed();
         let settings = &self.settings;
@@ -901,7 +905,9 @@ impl Streaming {
         self.mobile.ios_audio_mic_state = None;
         pads.stop_rumble();
         self.raise_all_keys_with_pad_mask(pads.active_mask());
-        self.session.input(|q| pads.release(q));
+        if !self.audio_only() {
+            self.session.input(|q| pads.release(q));
+        }
         self.text_field.stop(window);
         self.shared.background_muted.store(true, Ordering::Relaxed);
         let ui_window = crate::ios_bridge::uikit_window(window);

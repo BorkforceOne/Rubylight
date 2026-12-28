@@ -220,7 +220,6 @@ impl Compute {
     /// Order this queue after `ready` and record that compute work is reading its
     /// capture texture.
     pub(crate) fn wait_ready(&self, ready: &Ready) -> Result<()> {
-        ready.mark_compute_read();
         if ready.device == self.device.as_raw() as usize {
             if matches!(ready.compute_read, Some(ComputeRead::Ring(_))) {
                 // The driver publishes increasing sequences on one written fence. A
@@ -229,6 +228,7 @@ impl Compute {
                 let done = completed_value(unsafe { ready.fence.GetCompletedValue() })
                     .inspect_err(|_| self.retire())?;
                 if done >= ready.value {
+                    ready.mark_compute_read();
                     return Ok(());
                 }
             }
@@ -242,6 +242,8 @@ impl Compute {
         } else {
             ready.wait()?;
         }
+        // A failed wait queues no read, so only a successful wait marks the read pending.
+        ready.mark_compute_read();
         Ok(())
     }
 }
@@ -347,6 +349,15 @@ impl Ready {
                 // handing ownership back instead of publishing a false value.
                 compute.wait(value)?;
             }
+        } else if matches!(self.compute_read, Some(ComputeRead::Keyed(_)))
+            && self
+                .reader_fence
+                .as_ref()
+                .is_some_and(|fence| fence != &compute.fence)
+        {
+            // The keyed hand-back drains only the queue that created this
+            // lease, so a read on another queue must finish before that return.
+            compute.wait(value)?;
         }
         if let Some(ComputeRead::Ring(reads)) = &self.compute_read {
             reads.pending.fetch_sub(1, Ordering::Release);
@@ -469,7 +480,7 @@ impl Returns {
                 value: self.value,
                 device: self.compute.device.as_raw() as usize,
                 readers: None,
-                reader_fence: None,
+                reader_fence: Some(self.compute.fence.clone()),
                 compute_read: Some(ComputeRead::Keyed(compute_read.clone())),
             },
             compute_read,

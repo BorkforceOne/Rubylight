@@ -1528,6 +1528,7 @@ struct TouchpadInner {
     users: usize,
     handle: Option<OwnedHandle>,
     epoch: Option<Instant>,
+    last_tick: Option<u64>,
     failed_at: Option<Instant>,
     lost_at: Option<Instant>,
     confirmed_active: bool,
@@ -1535,6 +1536,21 @@ struct TouchpadInner {
     size: (u16, u16),
     /// As [`KeyboardInner::idle_since`].
     idle_since: Option<Instant>,
+}
+
+impl TouchpadInner {
+    /// Scan time in 100 us units from `epoch`, strictly advancing and wrapping modulo 65536.
+    fn next_scan_time(&mut self, now: Instant) -> u16 {
+        let epoch = *self.epoch.get_or_insert(now);
+        let ticks = u64::try_from(now.saturating_duration_since(epoch).as_micros() / 100)
+            .unwrap_or(u64::MAX);
+        let monotonic = match self.last_tick {
+            Some(last) if ticks <= last => last.wrapping_add(1),
+            _ => ticks,
+        };
+        self.last_tick = Some(monotonic);
+        (monotonic % 65536) as u16
+    }
 }
 
 pub struct VhfTouchpadSlot {
@@ -1547,6 +1563,7 @@ pub static VHF_TOUCHPAD: VhfTouchpadSlot = VhfTouchpadSlot {
         users: 0,
         handle: None,
         epoch: None,
+        last_tick: None,
         failed_at: None,
         lost_at: None,
         confirmed_active: false,
@@ -1692,16 +1709,16 @@ impl VhfTouchpadSlot {
             return;
         }
         self.ready.store(false, Ordering::Release);
-        inner.epoch = None;
         inner.failed_at = None;
         inner.lost_at = None;
         inner.confirmed_active = false;
-        let Some(handle) = &inner.handle else {
+        let Some(handle) = inner.handle.as_ref().map(|handle| handle.0) else {
             return;
         };
-        let rel = VhidTouchpadSubmitRequest::release_all(0).to_bytes();
-        let _ = ioctl(handle.0, IOCTL_VHID_SUBMIT_TOUCHPAD, &rel, 0);
-        inner.idle_since = Some(Instant::now());
+        let now = Instant::now();
+        let rel = VhidTouchpadSubmitRequest::release_all(inner.next_scan_time(now)).to_bytes();
+        let _ = ioctl(handle, IOCTL_VHID_SUBMIT_TOUCHPAD, &rel, 0);
+        inner.idle_since = Some(now);
         drop(inner);
         super::device_removal::device_left();
     }
@@ -1800,6 +1817,7 @@ impl VhfTouchpadSlot {
                 inner.handle = Some(handle);
                 inner.size = (width_mm, height_mm);
                 inner.epoch = Some(now);
+                inner.last_tick = None;
                 inner.failed_at = None;
                 inner.lost_at = None;
                 inner.confirmed_active = false;
@@ -1821,8 +1839,7 @@ impl VhfTouchpadSlot {
         }
         let mut inner = self.inner.lock().unwrap();
         let raw_handle = inner.handle.as_ref()?.0;
-        let epoch = *inner.epoch.get_or_insert(now);
-        let scan_time = ((now.saturating_duration_since(epoch).as_micros() / 100) % 65536) as u16;
+        let scan_time = inner.next_scan_time(now);
         let mut req = VhidTouchpadSubmitRequest {
             header: rubylight_vgamepad_proto::protocol::RequestHeader::new(
                 VhidTouchpadSubmitRequest::WIRE_SIZE as u32,
@@ -1901,15 +1918,13 @@ impl VhfTouchpadSlot {
         if !self.ready.load(Ordering::Acquire) {
             return;
         }
-        let inner = self.inner.lock().unwrap();
-        let Some(handle) = inner.handle.as_ref() else {
+        let mut inner = self.inner.lock().unwrap();
+        let Some(handle) = inner.handle.as_ref().map(|handle| handle.0) else {
             return;
         };
-        let scan_time = inner.epoch.map_or(0, |e| {
-            ((now.saturating_duration_since(e).as_micros() / 100) % 65536) as u16
-        });
+        let scan_time = inner.next_scan_time(now);
         let bytes = VhidTouchpadSubmitRequest::release_all(scan_time).to_bytes();
-        let _ = ioctl(handle.0, IOCTL_VHID_SUBMIT_TOUCHPAD, &bytes, 0);
+        let _ = ioctl(handle, IOCTL_VHID_SUBMIT_TOUCHPAD, &bytes, 0);
     }
 
     fn drop_dead_handle(&self) -> bool {
@@ -2537,6 +2552,52 @@ mod tests {
 
         let big_scroll = [Op::Scroll(i16::MAX, false), Op::Scroll(1, false)];
         assert_eq!(next_mouse_request(&big_scroll).unwrap().1, 1);
+    }
+
+    #[test]
+    fn vhf_touchpad_scan_time_strictly_advances_across_bursts_and_wrap() {
+        let epoch = Instant::now();
+        let mut inner = TouchpadInner {
+            users: 1,
+            handle: None,
+            epoch: Some(epoch),
+            last_tick: None,
+            failed_at: None,
+            lost_at: None,
+            confirmed_active: false,
+            size: (0, 0),
+            idle_since: None,
+        };
+        let at = |us: u64| epoch + Duration::from_micros(us);
+        // Several packets inside one 100 us tick must not repeat or oscillate.
+        assert_eq!(
+            [
+                inner.next_scan_time(at(150)),
+                inner.next_scan_time(at(150)),
+                inner.next_scan_time(at(150)),
+                inner.next_scan_time(at(150)),
+            ],
+            [1, 2, 3, 4]
+        );
+        // A pause catches up to wall time instead of lagging.
+        assert_eq!(inner.next_scan_time(at(1_000)), 10);
+        // Wrapping at 65536 ticks still advances by one.
+        let mut inner = TouchpadInner {
+            users: 1,
+            handle: None,
+            epoch: Some(epoch),
+            last_tick: None,
+            failed_at: None,
+            lost_at: None,
+            confirmed_active: false,
+            size: (0, 0),
+            idle_since: None,
+        };
+        assert_eq!(inner.next_scan_time(at(65_536 * 100)), 0);
+        assert_eq!(inner.next_scan_time(at(65_536 * 100)), 1);
+        // A release uses the same monotonic timeline as the next session.
+        assert_eq!(inner.next_scan_time(at(65_536 * 100)), 2);
+        assert_eq!(inner.next_scan_time(at(65_536 * 100 + 100)), 3);
     }
 
     #[test]

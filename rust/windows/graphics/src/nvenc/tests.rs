@@ -51,6 +51,8 @@ struct Driver {
     reject_register_event: bool,
     reject_invalidate: Option<u64>,
     reject_submit: bool,
+    /// Submit pictures answered with `NV_ENC_ERR_ENCODER_BUSY` before encoding one.
+    encoder_busy: usize,
     /// Fail `nvEncUnmapInputResource` once `reject_unmap_skip` unmaps have succeeded.
     reject_unmap: bool,
     reject_unmap_skip: usize,

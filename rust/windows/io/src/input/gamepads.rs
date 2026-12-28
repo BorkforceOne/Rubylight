@@ -857,7 +857,15 @@ impl Gamepads {
                 // chooses its pad again.
                 let prev = self.identities.insert(id, new);
                 let changed = prev != Some(new);
-                if prev.is_some_and(|old| old != new) {
+                if (self.switch2s.contains_key(&id)
+                    || self
+                        .attaching
+                        .contains_key(&(attach::AttachKind::Switch2, id)))
+                    && !butterpollo_input_policy::input_policy::wants_switch2(
+                        self.profile,
+                        Some(new),
+                    )
+                {
                     if let Some(pad) = self.switch2s.remove(&id) {
                         self.detach_usb_pad(id, pad);
                     }
@@ -906,9 +914,12 @@ impl Gamepads {
                     && !self.switch2s.contains_key(&id)
                     && !self.dualsenses.contains_key(&id)
                 {
-                    // Reconcile an already-plugged VHF pad if ControllerIdentity arrived late or
+                    // Reconcile an already-plugged pad if ControllerIdentity arrived late or
                     // changed (e.g. Joy-Con combining/uncombining), seeding held inputs onto it.
-                    self.ensure_and_seed(id)?;
+                    // A new Switch 2 identity starts its USB/IP attach first, as Arrival does.
+                    if !self.ensure_switch2(id)? {
+                        self.ensure_and_seed(id)?;
+                    }
                 }
             }
             _ => {}

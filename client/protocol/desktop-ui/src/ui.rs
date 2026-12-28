@@ -216,6 +216,9 @@ pub struct Launcher {
     pub game_shortcuts: bool,
     /// Whether links to a game can be copied here: a system clipboard, and links that open Nightjar.
     pub play_links: bool,
+    /// Whether the desktop-only client commands rows are offered here (not in a Flatpak, on a
+    /// phone or on a TV).
+    pub client_commands: bool,
     /// What "Choose picture" gets covers with; None hides it.
     pub covers: Option<crate::cover_choice::CoverService>,
     /// The last such dialog's number.
@@ -525,6 +528,7 @@ impl Launcher {
             sign_in: None,
             game_shortcuts: false,
             play_links: false,
+            client_commands: true,
             covers: None,
             picture_asks: 0,
             picture_waits: None,

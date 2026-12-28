@@ -270,6 +270,11 @@ impl<T> Latest<T> {
         state.check()?;
         Ok(std::mem::take(&mut state.recovery.restart))
     }
+    /// The capture opened anew and has shown nothing yet, so a loss reported until now, such as
+    /// the encoder's late one, was the old device's and asks for no other restart.
+    pub(super) fn reopened(&self) {
+        self.state.lock().unwrap().recovery.restart = false;
+    }
     /// The GPU was lost, and no picture was encoded on the new device yet.
     pub(super) fn recovering(&self) -> bool {
         self.recovering.load(Ordering::Acquire)

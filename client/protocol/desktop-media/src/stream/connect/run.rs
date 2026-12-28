@@ -481,6 +481,12 @@ pub(crate) fn connect(
             if interrupt.is_interrupted() {
                 return Err(HttpError::Cancelled);
             }
+            if !plan.reconnecting {
+                plan.client_commands.start_before_launch(&shared, interrupt);
+            }
+            if interrupt.is_interrupted() {
+                return Err(HttpError::Cancelled);
+            }
             let told = shared.clone();
             timeline.step("launch request", || {
                 nightjar_core::connect::join_wait::saying_a_wait(
@@ -643,10 +649,12 @@ pub(crate) fn connect(
             settings.mute_audio,
         ),
         haptics_pcm: !cfg!(any(target_os = "ios", target_os = "tvos"))
+            && plan.audio_only.is_none()
             && settings.controllers
             && settings.controller_audio
             && role != AppRole::RemoteMonitor,
         ps_speaker_pcm: !cfg!(any(target_os = "ios", target_os = "tvos"))
+            && plan.audio_only.is_none()
             && settings.controllers
             && settings.controller_audio
             && role != AppRole::RemoteMonitor,
@@ -747,6 +755,7 @@ pub(crate) fn connect(
             settings.mute_audio,
             settings.audio_output_device.clone(),
             spatial_sound.on_device(),
+            settings.sound_buffer.floor_us(),
         ),
         Arc::new(pipeline::Events::new(shared.clone())),
         interrupt,

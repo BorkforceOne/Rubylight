@@ -120,6 +120,35 @@ header extension, capture-clock probes (0x5510/0x5511), <HostPlatform> serverinf
 field, and client-selected Dolby AC-3 / E-AC-3 quality negotiation follow
 Nonary/Vibepollo, Nonary/vibeshine (PR #430), and Nonary/moonlight-qt (GPLv3).
 
+Rubylight and Nightjar changes dated 2026-12-27 to PyroWave and Granite by
+Hans-Kristian Arntzen (MIT), adapted from Punktfunk by Enrico Bühler (unom),
+Copyright (c) 2026 unom - Enrico Bühler, under MIT as above.
+- client/app/src/main/jni/pyrowave-renderer/patches/0007-decoder-bound-packet-storage.patch
+  adapts 0015, 0018 and 0019 for pyrowave_decoder.cpp and pyrowave_c.cpp,
+  and adds malformed record tests in pyrowave_c_test.cpp.
+- rust/codec-patches/pyrowave/linux/0022-bound-encode-waits.patch adapts
+  0022 for Linux encode readback in pyrowave_c.cpp.
+- rust/codec-patches/pyrowave/0007-encoder-slot-views.patch adapts 0010
+  and 0023 in pyrowave_c.cpp for Windows D3D11 plane imports.
+- client/app/src/main/jni/pyrowave-renderer/patches/0008-renderer-fragment-views.patch
+  adapts 0012 in pyrowave_c.cpp, renderer_slot.hpp and pyrowave_c_test.cpp.
+  Android opts in through pyrowave_device.cpp, pyrowave_present.cpp and
+  pyrowave_renderer_internal.h in the same renderer.
+- client/app/src/main/jni/pyrowave-renderer/direct_screen.cpp, direct_screen.h
+  and direct_buffers.h give finished pictures to Android's compositor as
+  hardware buffers with a target time, an approach taken from
+  clients/android/native/src/pyro/asc.rs. No code was copied.
+
+On 2026-12-27 RamazanKara/Rubylight adapted the following changes to
+PyroWave, Copyright (c) 2025 Hans-Kristian Arntzen, under MIT.
+- client/app/src/main/jni/pyrowave-renderer/patches/0009-decoder-atomic-linear-images.patch
+  adapts PR 39 by KafuuChino657 in pyrowave_decoder.cpp.
+- rust/codec-patches/pyrowave/0008-encoder-quant-scratch.patch adapts
+  PR 37 by gleb64 in pyrowave_encoder.cpp.
+- rust/codec-patches/pyrowave/0009-check-encoder-completion.patch and
+  client/app/src/main/jni/pyrowave-renderer/patches/0010-check-decoder-completion.patch
+  adapt karsyboy's 4c614063 in pyrowave_c.cpp.
+
 PyroWave protocol
 -----------------
 The PyroWave Moonlight protocol and clients are joemossjr16's work
@@ -693,6 +722,10 @@ land in:
   (crates/core/punktfunk-core/src/reanchor.rs, crates/client/punktfunk-ffi/src/reanchor.rs
   and the acknowledged-reference model of crates/host/pf-encode-core):
   client/protocol/policy/src/reanchor_gate.rs and rust/core/media-policy/src/ltr.rs.
+- Reopening an AMD encoder before the rate budget its firmware counts as unspent overflows
+  (crates/host/pf-encode-core/src/unspent.rs and crates/host/pf-encode-win/src/windows/amf.rs,
+  adapted 2026-12-28): rust/windows/graphics/src/amf/unspent.rs, with its calls in amf.rs,
+  amf/create.rs, amf/output.rs and amf/submit.rs.
 
 rusty_enet and ENet
 
@@ -1037,6 +1070,28 @@ time unit and how a frame is written are facts documented by these projects:
 - G9 Control documentation by JRobertoMA (https://github.com/JRobertoMA/g9-control-center, commit
   f280a2e, docs/, CC BY-SA 4.0): frames are written without a report ID or padding.
 
+TCL televisions and trigger motors (Nightjar Android)
+
+These files in client/app/src/main/java/com/limelight/binding/ port or adapt parts of moonlight-tcl
+(https://github.com/pabragin/moonlight-tcl) by Pavel Bragin, a fork of Moonlight Android, GPL-3.0.
+Added and changed for Nightjar on 2026-12-28:
+- video/TclTvPolicy.java, used by GameStreamUiSetup.java, GameVideoOutput.java and
+  GameConnection.java: which TCL firmware needs a layer above the video, no request for game mode, and
+  the video stopped before that layer goes on (commits 55163275, 1a94a069, fb46b35c and 278c6881).
+- input/AdaptiveTriggerEffect.java and its test: DualSense adaptive trigger effects played on a
+  controller's trigger motors (commit 6d254ff0). AdaptiveTriggerPlayback.java and
+  AdaptiveTriggerQueue.java, which play them, were written for Nightjar.
+- input/InputRumbleThrottle.java: at most ten vibration calls a second on TCL televisions with
+  Android 14 (ControllerHandler.java, commits 5027a64c, e76cfde4 and 185125cd).
+- input/driver/XboxOneController.java: alternate setting 0 on the audio interface for PowerA
+  controllers (commit a0ba2068, upstream Moonlight Android pull request 1621), and the LED and
+  authentication packets sent to every controller (commit 6d254ff0).
+Its moonlight-common-c (https://github.com/moonlight-stream/moonlight-common-c, GPL-3.0) brought
+three fixes by Cameron Gutman, adapted in client/protocol/client/src/ on the same day: text on the
+keyboard channel (17d684d, input/packets.rs and input/queue.rs), reliable changes of the pen's tool
+(1f82657, input/queue/send.rs and poll.rs) and no sound packets without content (412c37d and
+4757559, audio/queue.rs and audio/mod.rs).
+
 Share on wired Xbox controllers (Nightjar Android)
 
 SHARE_FROM_END in XboxOneController.java (client/app/src/main/java/com/limelight/binding/input/driver/)
@@ -1093,3 +1148,22 @@ client/protocol/desktop-media/src/motion_search/nvof.rs (2026-12-25) declares th
 functions of nvOpticalFlowCommon.h and nvOpticalFlowD3D11.h, interface 5.0, in Rust: Copyright (c)
 2018-2024 NVIDIA CORPORATION & AFFILIATES, MIT; the notice is in rust/THIRD_PARTY.md. No NVIDIA
 file is shipped; the library is the installed graphics driver's.
+
+Private Linux games, 2026-12-27. RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight, GPL-3.0-only) adapted Punktfunk's
+packaging/gamescope/patches, https://github.com/punktfunk/punktfunk at b8dac8a8,
+under MIT. The matching numbers in packaging/gamescope/patches/ credit Enrico
+Bühler (unom, 0001, 0003, 0011, 0012, 0014, 0016, 0018, 0019, 0041, 0059,
+0061), and in its session/ directory Enrico Bühler (0007, 0021), luxus (0009)
+and Maxime Imperatori (0068). Changes adapt pacing, HDR and reconnect to one
+packed-RGB stream. The separate package builds ValveSoftware/gamescope 3.17.3
+(Valve Corporation and NVIDIA Corporation, BSD-2-Clause). It ships Gamescope's
+licence and Punktfunk's MIT notice. See rust/THIRD_PARTY.md.
+
+On 2026-12-27 RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) adapted the stream-scoped amdgpu
+context idea from Nonary's moonlight-qt, Chase Payne and contributors, GPL-3.0,
+app/streaming/gpuperformancehold.{cpp,h} at bf826108c032e478c5e6724e370e18e8cfec4180.
+Nightjar's client/protocol/desktop-media/src/stream/gpu_clocks/hold.rs uses
+STANDARD on the mapped VA-API render node for selected HEVC streams, opt-in.
+https://github.com/Nonary/moonlight-qt

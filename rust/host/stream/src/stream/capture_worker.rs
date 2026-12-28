@@ -594,6 +594,7 @@ impl Media {
                                     tracing::warn!(%error, "the pointer appears once it moves or changes");
                                 }
                                 *worker_active_output.write().unwrap() = opened_output;
+                                worker.reopened();
                                 tracing::info!(release_ms, elapsed_ms=recovery_started.elapsed().as_millis(), backend=recovered.backend(), "capture reopened after resource release");
                                 return Ok((recovered, on == ReopenOn::Primary, next, rev));
                             }

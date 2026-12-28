@@ -301,10 +301,33 @@ impl App {
         self.window_changed = true;
     }
 
+    /// Runs the end command of every stream, launch or pending replacement this process still
+    /// holds, so a graceful exit counts as an end; a killed process leaves its note instead.
+    fn finish_client_commands(&mut self) {
+        if let Some((streaming, _)) = self.streaming.as_ref() {
+            streaming.plan.client_commands.end();
+        }
+        if let Some(split) = &self.split {
+            split.finish_client_commands();
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(plan) = &self.recovery.pending_reconnect {
+            plan.client_commands.end();
+        }
+        if let Some(plan) = self.pending_replace.as_ref() {
+            plan.client_commands.end();
+        }
+        if let Some(commands) = self.pending_client_commands.as_ref() {
+            commands.end();
+        }
+        self.attempts.finish_client_commands();
+    }
+
     pub(crate) fn shutdown(&mut self) {
         // Remove the tray icon, stop any active controller test rumble, and release the UI
         // feedback audio stream immediately before shutdown/SDL_Quit so no orphan icon, stuck
         // rumble motor, or dangling SDL audio stream stays behind.
+        self.finish_client_commands();
         self.pads.stop_rumble();
         self.work.shutdown();
         self.tray.destroy();

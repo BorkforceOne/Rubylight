@@ -56,7 +56,7 @@ A still desktop may send nothing. A moved lens then needs a redraw of the pictur
 | OpenGL: SGSR, FSR, packed 4:4:4, Frame Warp, 3D LUT | Yes | Second draw to the window. FSR enlarges its finished, sharpened output without filtering |
 | PyroWave (own Vulkan renderer, with or without SGSR) | Yes | Second draw in the same render pass |
 | Direct (MediaCodec into the SurfaceView) | No | The picture is never a texture. The tile names **Render through Vulkan** |
-| Front buffer (either Vulkan renderer) | No | The display scans the image while it is drawn, a second draw would tear inside the lens. The tile names the front-buffer setting |
+| Front buffer (either Vulkan renderer) | No | The display scans the image while it is drawn, a second draw would tear inside the lens. The tile names **Direct to screen** |
 | Tunneled playback | No | Nightjar has no such path today. If one comes, it counts as Direct |
 | Picture on an external display | No | Touch happens on another screen. The tile is not offered |
 

@@ -756,3 +756,13 @@ impl Drop for Encoder {
         }
     }
 }
+
+/// Entry point for the packaged Linux worker, which owns its Vulkan device.
+#[doc(hidden)]
+pub fn run_worker() -> ! {
+    unsafe extern "C" {
+        fn rl_worker_main() -> i32;
+    }
+    // SAFETY: the C entry point validates the inherited socket and its peer.
+    std::process::exit(unsafe { rl_worker_main() })
+}

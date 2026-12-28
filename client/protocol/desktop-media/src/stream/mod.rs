@@ -1168,6 +1168,7 @@ impl Streaming {
     /// Stops direct Steam Deck HID IMU/grip emission while a local input overlay (such as the
     /// built-in PC keyboard) owns controller input.
     pub fn pause_deck_imu(&self, pads: &mut Gamepads) {
+        pads.set_feedback_allowed(self.rumble_allowed());
         pads.set_deck_imu_sending(false);
     }
 

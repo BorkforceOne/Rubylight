@@ -26,7 +26,9 @@ impl WireBudget {
         // Audio plus 4:2 audio FEC, encryption/framing and control traffic.
         // Reserve the negotiated maximum even when audio is muted/quiet.
         let audio_kbps = match stream.audio_codec {
-            rubylight_protocol::audio_ext::CODEC_PCM => u64::from(stream.audio_channels) * 768,
+            rubylight_protocol::audio_ext::CODEC_PCM => {
+                u64::from(crate::audio_passthrough::negotiated_audio_kbps(stream))
+            }
             rubylight_protocol::audio_ext::CODEC_AC3 => {
                 u64::from(
                     crate::audio_passthrough::Codec::Ac3

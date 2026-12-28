@@ -252,10 +252,12 @@ if (!$PyrowaveRoot) { throw 'Provide the PyroWave SDK path, or use -FetchDepende
 $pyrowaveInfo = Join-Path $PyrowaveRoot 'share\pyrowave-shared\build-info.txt'
 if (!(Test-Path -LiteralPath $pyrowaveInfo)) { throw 'PyroWave SDK build-info.txt is missing; rebuild using -FetchDependencies' }
 $pyrowaveIdentity = Get-Content -LiteralPath $pyrowaveInfo -Raw
+# build_pyrowave.sh applies every patch of this folder, in this order.
+$pyrowavePatches = (Get-ChildItem -LiteralPath (Join-Path $repo 'rust\codec-patches\pyrowave') -Filter '*.patch' | Sort-Object Name).BaseName -join ','
 foreach ($identity in @(
     'pyrowave_commit=a32b05e03d70826b19d4d11ff74fe166ed74371b',
     'granite_commit=53090429539bf3404250d18fe58db971f0907c04',
-    'patches=0002-payload-data-444-sizing,0003-decoder-reject-short-block,0006-encoder-rate-allocation-and-detail-shaders'
+    "patches=$pyrowavePatches"
 )) {
     if ($pyrowaveIdentity -notmatch ('(?m)^' + [regex]::Escape($identity) + '\r?$')) {
         throw "PyroWave SDK does not match the pinned build: expected $identity. Rebuild using -FetchDependencies without -PyrowaveRoot."

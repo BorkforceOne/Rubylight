@@ -32,6 +32,10 @@ const HIDDEN: &[&str] = &[
     "dual_screen",
     "second_screen_width",
     "wake_relay",
+    // Client commands are for desktop Nightjar only.
+    "client_command_start",
+    "client_command_end",
+    "client_command_wait",
     // App: a backup's restore needs Nightjar to close by itself, which an iPhone app may not.
     "backup_and_sync",
     "backup_restore",

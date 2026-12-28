@@ -25,6 +25,20 @@ fn the_packed_probe_gets_the_encoder_settings_of_every_backend() {
     assert_eq!(options["encoder"], "qsv");
 }
 #[test]
+fn the_selected_stream_preset_reaches_probe_and_card_check_encoders() {
+    let config = Config::parse("stream_preset = reference\nnvenc_preset = 3\n").unwrap();
+    let options = encoder_options(&config);
+    assert_eq!(
+        options.get("stream_preset").map(String::as_str),
+        Some("reference")
+    );
+    let probe = Config { values: options };
+    let tuning =
+        butterpollo_media_policy::nvenc::Tuning::new(&probe, &Negotiated::default()).unwrap();
+    assert_eq!(tuning.vbv_increase, 400);
+    assert_eq!(tuning.preset, 3);
+}
+#[test]
 fn optional_codec_worker_exit_and_stall_end_the_probe_with_an_error() {
     let start = Instant::now();
     let deadline = start + TIMEOUT;

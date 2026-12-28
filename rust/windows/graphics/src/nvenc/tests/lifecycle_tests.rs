@@ -155,6 +155,49 @@ fn completed_output_retains_inputs_and_async_event_survives_a_busy_lock() -> Res
     Ok(())
 }
 #[test]
+fn a_busy_encoder_is_retried_before_the_picture_is_rejected() -> Result<()> {
+    reset();
+    state(|d| d.encoder_busy = 3);
+    let mut encoder = session(&Negotiated::default(), ApiVersion(13, 0))?;
+    let slot = input(&mut encoder, 17)?;
+    encoder.submit(slot, None, true, Instant::now())?;
+    state(|d| {
+        assert_eq!(d.pictures.len(), 4, "three busy answers then the picture");
+        assert_eq!(d.mapped.len(), 1, "the mapping stays across retries");
+    });
+    assert_eq!(encoder.poll()?[0].bytes, 1u64.to_le_bytes());
+    drop(encoder);
+    assert_clean();
+
+    // Three waits are all; a still-busy picture fails and its mapping is released.
+    reset();
+    state(|d| d.encoder_busy = 4);
+    let mut encoder = session(&Negotiated::default(), ApiVersion(13, 0))?;
+    let slot = input(&mut encoder, 18)?;
+    let error = encoder
+        .submit(slot, None, true, Instant::now())
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("submit picture"), "{error:#}");
+    state(|d| {
+        assert_eq!(d.pictures.len(), 4, "only busy answers are retried");
+        assert!(d.mapped.is_empty());
+    });
+    drop(encoder);
+    assert_clean();
+
+    // Another submission error is not retried.
+    reset();
+    state(|d| d.reject_submit = true);
+    let mut encoder = session(&Negotiated::default(), ApiVersion(13, 0))?;
+    let slot = input(&mut encoder, 19)?;
+    assert!(encoder.submit(slot, None, true, Instant::now()).is_err());
+    state(|d| assert_eq!(d.pictures.len(), 1));
+    drop(encoder);
+    assert_clean();
+    Ok(())
+}
+
+#[test]
 fn timed_out_submission_retains_resources_until_native_session_destruction() -> Result<()> {
     reset();
     state(|d| {

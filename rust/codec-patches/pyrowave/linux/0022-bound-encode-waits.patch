@@ -1,0 +1,33 @@
+Bound the Linux CPU upload path's encode wait before mapping GPU output.
+Adapted 2026-12-27 from Punktfunk pyrowave-sys 0022, Copyright (c) 2026
+unom - Enrico Bühler (MIT). PyroWave and Granite by Hans-Kristian Arntzen
+(MIT). Rubylight uses Granite's existing timed fence and the same one-second
+deadline as the Linux GPU conversion path. No new public API.
+
+diff --git a/pyrowave_c.cpp b/pyrowave_c.cpp
+--- a/pyrowave_c.cpp
++++ b/pyrowave_c.cpp
+@@ -18,2 +18,4 @@
+ #include "thread_id.hpp"
++#include <cstdio>
++#include <cstdlib>
+ 
+@@ -1257,6 +1259,12 @@
+ {
+-	if (!fence)
+-		return true;
+-	fence->wait();
+-	return fence->wait_timeout(0);
++	if (!fence)
++		return true;
++	static const uint64_t timeout = []() -> uint64_t {
++		if (!std::getenv("RUBYLIGHT_PYROWAVE_UNBOUNDED_WAIT"))
++			return 1000000000;
++		std::fprintf(stderr, "PyroWave: encode deadline disabled by RUBYLIGHT_PYROWAVE_UNBOUNDED_WAIT.\n");
++		return UINT64_MAX;
++	}();
++	// Granite returns false for both a timeout and a Vulkan error.
++	return fence->wait_timeout(timeout);
+ }
+--
+Rubylight

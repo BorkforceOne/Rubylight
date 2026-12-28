@@ -3,6 +3,11 @@
 
 use super::*;
 
+/// NVENC answers `NV_ENC_ERR_ENCODER_BUSY` while the hardware encoder is
+/// occupied and asks for the same picture again after a few milliseconds.
+const ENCODER_BUSY_RETRIES: u8 = 3;
+const ENCODER_BUSY_WAIT: Duration = Duration::from_millis(2);
+
 /// Whether `slot` currently holds a live NVENC input or D3D12 output mapping.
 fn slot_mapped(slot: &Slot) -> bool {
     !slot.mapped.is_null()
@@ -263,10 +268,24 @@ impl Session {
             std::mem::take(&mut self.measure_next) && self.block_stats && again.is_none();
         let submitted = Instant::now();
         let started = again.map_or(submitted, |again| again.started);
-        // SAFETY: `self.picture` points at the slot's mapped input, output buffer, boxed metadata
-        // and delta map, which all stay alive while the slot is in `pending`.
-        let status =
-            unsafe { (self.functions.nvEncEncodePicture.unwrap())(self.raw, &mut self.picture) };
+        // NVENC answers `NV_ENC_ERR_ENCODER_BUSY` while the hardware encoder is
+        // occupied and asks for the same picture again a few milliseconds later
+        // (`nvEncodeAPI.h`: NvEncEncodePicture). The mappings stay in place across
+        // these waits; only a busy answer is retried.
+        let mut status = SUCCESS;
+        for attempt in 0..=ENCODER_BUSY_RETRIES {
+            if attempt > 0 {
+                crate::timing::wait(ENCODER_BUSY_WAIT);
+            }
+            // SAFETY: `self.picture` points at the slot's mapped input, output buffer, boxed metadata
+            // and delta map, which all stay alive while the slot is in `pending`.
+            status = unsafe {
+                (self.functions.nvEncEncodePicture.unwrap())(self.raw, &mut self.picture)
+            };
+            if status != _NVENCSTATUS_NV_ENC_ERR_ENCODER_BUSY {
+                break;
+            }
+        }
         if status != SUCCESS && status != _NVENCSTATUS_NV_ENC_ERR_NEED_MORE_INPUT {
             self.force_idr |= idr;
             // The input stays registered; only this frame's mapping goes.

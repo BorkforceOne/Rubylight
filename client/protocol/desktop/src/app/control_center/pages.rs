@@ -1216,7 +1216,11 @@ impl Host<'_> {
                         }
                         for (index, device) in selections {
                             match pads.set_audio(index, device) {
-                                Ok(()) => s.session.input(|q| pads.announce_new(q)),
+                                Ok(()) => {
+                                    if s.sends_controllers() {
+                                        s.session.input(|q| pads.announce_new(q));
+                                    }
+                                }
                                 Err(error) => {
                                     s.show_toast(trf("Controller audio unavailable: {}", &[&error]))
                                 }

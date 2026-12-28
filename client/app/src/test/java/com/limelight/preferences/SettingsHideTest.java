@@ -475,7 +475,7 @@ public class SettingsHideTest {
                 {"display", SettingRules.FRACTIONAL_VSYNC, set("frame_pacing", "ultra").andThen(off(SettingRules.FRACTIONAL_VSYNC))},
                 {"video", PreferenceConfiguration.HDR_MAX_BRIGHTNESS_PREF_STRING, off("checkbox_enable_hdr")},
                 {"display", SettingRules.PHASE_LOCK, set("upscaling_mode", "fsr1").andThen(off(SettingRules.PHASE_LOCK))},
-                {"advanced", PreferenceConfiguration.VULKAN_FRONT_BUFFER_PREF_STRING, NOTHING},
+                {"advanced", PreferenceConfiguration.DIRECT_TO_SCREEN_PREF_STRING, NOTHING},
                 {"audio", "checkbox_mute_on_focus_loss", on("checkbox_mute_audio")}};
         try (ActivityController<StreamSettings> controller = start()) {
             StreamSettings screen = controller.get();

@@ -1,0 +1,133 @@
+Retain sampled views with the D3D11 plane imports in each Windows encoder slot.
+Adapted 2026-12-27 for RamazanKara/Rubylight from Punktfunk pyrowave-sys
+0010 and 0023 by unom - Enrico Bühler (MIT), PyroWave and Granite by
+Hans-Kristian Arntzen (MIT). No cache of caller-owned image handles.
+
+diff --git a/pyrowave_c.cpp b/pyrowave_c.cpp
+--- a/pyrowave_c.cpp
++++ b/pyrowave_c.cpp
+@@ -7,2 +7,6 @@
+ #include "buffer.hpp"
++#ifdef _WIN32
++#include <cstdio>
++#include <cstdlib>
++#endif
+ #include "pyrowave.h"
+@@ -569,2 +571,12 @@
+ 
++#ifdef _WIN32
++static constexpr bool slot_format(VkFormat format)
++{
++	return format == VK_FORMAT_R8_UNORM || format == VK_FORMAT_R16_UNORM;
++}
++
++static_assert(slot_format(VK_FORMAT_R8_UNORM) && slot_format(VK_FORMAT_R16_UNORM), "SDR and HDR");
++static_assert(!slot_format(VK_FORMAT_R8G8_UNORM), "never cache a shared chroma plane");
++#endif
++
+ struct pyrowave_image_opaque
+@@ -571,4 +583,42 @@
+ {
+-	Device *device = nullptr;
+-	ImageHandle img;
++	Device *device = nullptr;
++	ImageHandle img;
++#ifdef _WIN32
++	// The D3D11 plane import is owned by the encoder slot. Destroy the view
++	// first, including on resize or device loss. Never key by VkImage alone.
++	ImageViewHandle sampled;
++
++	void init_sampled_view()
++	{
++		if (std::getenv("RUBYLIGHT_PYROWAVE_DISABLE_VIEW_CACHE"))
++		{
++			static const int logged = std::fprintf(stderr, "PyroWave: slot views disabled by environment.\n");
++			(void)logged;
++			return;
++		}
++
++		ImageViewCreateInfo info = {};
++		info.image = img.get();
++		info.format = img->get_format();
++		info.view_type = VK_IMAGE_VIEW_TYPE_2D;
++		info.layers = 1;
++		info.levels = 1;
++		info.aspect = VK_IMAGE_ASPECT_COLOR_BIT;
++		sampled = device->create_image_view(info);
++		if (!sampled)
++		{
++			static const int logged = std::fprintf(stderr, "PyroWave: no slot view, wrapping each frame.\n");
++			(void)logged;
++		}
++	}
++
++	bool matches(const pyrowave_image_view &view) const
++	{
++		return sampled && view.image == img->get_image() &&
++		       view.width == img->get_width() && view.height == img->get_height() &&
++		       view.image_format == img->get_format() && view.view_format == view.image_format &&
++		       !view.layer && !view.mip_level && view.aspect == VK_IMAGE_ASPECT_COLOR_BIT &&
++		       view.swizzle == VK_COMPONENT_SWIZZLE_IDENTITY && view.layout == VK_IMAGE_LAYOUT_GENERAL;
++	}
++#endif
+ };
+@@ -640,5 +690,10 @@
+ 
+-	auto *image = new pyrowave_image_opaque();
+-	image->device = &device;
+-	image->img = std::move(img);
++	auto *image = new pyrowave_image_opaque();
++	image->device = &device;
++	image->img = std::move(img);
++#ifdef _WIN32
++	if (info->handle_type == VK_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_TEXTURE_BIT &&
++	    slot_format(image_create_info.format) && (image_create_info.usage & VK_IMAGE_USAGE_SAMPLED_BIT))
++		image->init_sampled_view();
++#endif
+ 
+@@ -1157,2 +1212,19 @@
+ 
++#ifdef _WIN32
++static bool use_slot_views(Device *device, const pyrowave_gpu_sync_operation *acquire,
++                           const pyrowave_gpu_buffers *buffers, ViewBuffers &views)
++{
++	if (!acquire || acquire->num_images != 3)
++		return false;
++	for (unsigned i = 0; i < 3; i++)
++	{
++		auto *owner = acquire->images[i].image;
++		if (!owner || owner->device != device || !owner->matches(buffers->planes[i]))
++			return false;
++		views.planes[i] = owner->sampled.get();
++	}
++	return true;
++}
++#endif
++
+ pyrowave_result
+@@ -1164,10 +1236,15 @@
+ {
+-	auto *device = encoder->device;
+-	WrappedViewBuffers views = {};
+-	if (!views.wrap(device, buffers, VK_IMAGE_USAGE_SAMPLED_BIT))
+-		return PYROWAVE_ERROR_OUT_OF_HOST_MEMORY;
+-	views.range_scale = encoder->ycbcr_scaling_factor;
+-	device->next_frame_context();
+-	pyrowave_device_wait_semaphore(device, encoder->pyro_device->queue_type, acquire, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
+-	return pyrowave_encoder_encode_gpu_inner(encoder, acquire, release, views, rate_control);
++	auto *device = encoder->device;
++	WrappedViewBuffers views = {};
++#ifdef _WIN32
++	if (!use_slot_views(device, acquire, buffers, views) &&
++	    !views.wrap(device, buffers, VK_IMAGE_USAGE_SAMPLED_BIT))
++#else
++	if (!views.wrap(device, buffers, VK_IMAGE_USAGE_SAMPLED_BIT))
++#endif
++		return PYROWAVE_ERROR_OUT_OF_HOST_MEMORY;
++	views.range_scale = encoder->ycbcr_scaling_factor;
++	device->next_frame_context();
++	pyrowave_device_wait_semaphore(device, encoder->pyro_device->queue_type, acquire, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
++	return pyrowave_encoder_encode_gpu_inner(encoder, acquire, release, views, rate_control);
+ }
+--
+Rubylight

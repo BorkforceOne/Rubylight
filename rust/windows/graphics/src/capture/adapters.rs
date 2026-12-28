@@ -107,12 +107,18 @@ pub fn display_present(name: &str) -> bool {
 /// of that name), so a stream of it fails with the reason instead of
 /// freezing, showing another window or using the wrong GPU and colour space.
 pub fn check_window(target: &WindowTarget) -> Result<()> {
+    check_owned_window(target)?;
+    let shown_on = window::display_of(target.handle())?;
+    window::on_display(target.handle(), &shown_on, &target.display)
+}
+/// [`check_window`] without the display: a window moved to another one while it streams stays in
+/// the picture when its capture opens again.
+pub(super) fn check_owned_window(target: &WindowTarget) -> Result<()> {
     window::check(target.handle())?;
     if let Some(process) = target.process {
         window::owned_by(target.handle(), window::owner_of(target.handle()), process)?;
     }
-    let shown_on = window::display_of(target.handle())?;
-    window::on_display(target.handle(), &shown_on, &target.display)
+    Ok(())
 }
 /// Whether a window's capture draws the pointer: an app's window streamed in
 /// place of a display (`capture_window = window`) takes the device's mouse.

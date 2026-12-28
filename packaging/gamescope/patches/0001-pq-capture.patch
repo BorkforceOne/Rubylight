@@ -1,0 +1,171 @@
+Punktfunk 0001 by Enrico Bühler (unom), MIT, Copyright (c) 2026 unom - Enrico Bühler.
+Adapted 2026-12-27 for RamazanKara’s Rubylight (formerly Butterpollo), Gamescope 3.17.3,
+single PipeWire stream and packed RGB capture. See ../README.md for licensing.
+
+Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
+https://github.com/RamazanKara/Rubylight
+
+diff --git a/src/pipewire.cpp b/src/pipewire.cpp
+index 76b3ea8cc8ff01c6635498cbafe38130e33215f2..c84b19c2f4a8cc6db5217360e5f31cf741f9cf55 100644
+--- a/src/pipewire.cpp
++++ b/src/pipewire.cpp
+@@ -20,0 +21,34 @@ static LogScope pwr_log("pipewire");
++// 10-bit HDR capture.
++//
++// The packed 10-bit RGB SPA formats (xRGB_210LE / xBGR_210LE) predate PipeWire 1.0; the guard
++// only exists so this file still compiles against an ancient libspa, in which case the stream
++// offers exactly the 8-bit formats it always did.
++#if PW_CHECK_VERSION(1, 0, 0)
++#define GAMESCOPE_PIPEWIRE_HDR 1
++#else
++#define GAMESCOPE_PIPEWIRE_HDR 0
++#endif
++
++#if GAMESCOPE_PIPEWIRE_HDR
++// The colorimetry VALUES, spelled out rather than taken from the enums, because the headers that
++// name them are much newer than the ones that name the formats above: SPA grew
++// BT2020_10 / SMPTE2084 / ARIB_STD_B67 as one block, and a libspa without it stops at ADOBERGB —
++// PipeWire 1.4.11 (Fedora 43 / Bazzite) does exactly that, so `SPA_VIDEO_TRANSFER_SMPTE2084`
++// fails to compile there even though the library parses the value perfectly well.
++//
++// Spelling them out is safe because the enum is WIRE ABI, not a private detail: SPA mirrors
++// GStreamer's GstVideoTransferFunction / GstVideoColorPrimaries, where these landed together, so
++// the numbers are identical on every implementation that has them at all. On one that does not,
++// a consumer simply fails to intersect this pod and negotiates 8-bit — the same outcome as not
++// offering HDR. (punktfunk's own consumer spells out the same 14 for the same reason.)
++static constexpr uint32_t kSpaVideoTransferSmpte2084 = 14;
++static constexpr uint32_t kSpaVideoColorPrimariesBt2020 = 7;
++#endif
++
++#if GAMESCOPE_PIPEWIRE_HDR
++static bool is_hdr_video_format(uint32_t format)
++{
++	return format == SPA_VIDEO_FORMAT_xRGB_210LE || format == SPA_VIDEO_FORMAT_xBGR_210LE;
++}
++#endif
++
+@@ -96,0 +131,31 @@ static void calculate_capture_size()
++// The colorimetry properties that go with `format`, appended into an already-open EnumFormat
++// object. NV12 keeps offering the BT.601/BT.709 matrix+range choice it always did; the 10-bit
++// packed-RGB formats carry a FIXED, MANDATORY BT.2020 + SMPTE ST.2084 (PQ) description, because
++// that is exactly what paint_pipewire() encodes into them (the HDR screenshot LUT set — a fixed
++// PQ container, independent of what the focused app renders). MANDATORY means a consumer that
++// does not speak PQ/BT.2020 cannot land on these formats by accident: it fails to intersect this
++// pod and falls back to the 8-bit ones listed before it.
++static void add_format_color_params(struct spa_pod_builder *builder, spa_video_format format)
++{
++	if (format == SPA_VIDEO_FORMAT_NV12) {
++		spa_pod_builder_add(builder,
++			SPA_FORMAT_VIDEO_colorMatrix, SPA_POD_CHOICE_ENUM_Id(3,
++							SPA_VIDEO_COLOR_MATRIX_BT601,
++							SPA_VIDEO_COLOR_MATRIX_BT601,
++							SPA_VIDEO_COLOR_MATRIX_BT709),
++			SPA_FORMAT_VIDEO_colorRange, SPA_POD_CHOICE_ENUM_Id(3,
++							SPA_VIDEO_COLOR_RANGE_16_235,
++							SPA_VIDEO_COLOR_RANGE_16_235,
++							SPA_VIDEO_COLOR_RANGE_0_255),
++			0);
++	}
++#if GAMESCOPE_PIPEWIRE_HDR
++	else if (is_hdr_video_format(format)) {
++		spa_pod_builder_prop(builder, SPA_FORMAT_VIDEO_transferFunction, SPA_POD_PROP_FLAG_MANDATORY);
++		spa_pod_builder_id(builder, kSpaVideoTransferSmpte2084);
++		spa_pod_builder_prop(builder, SPA_FORMAT_VIDEO_colorPrimaries, SPA_POD_PROP_FLAG_MANDATORY);
++		spa_pod_builder_id(builder, kSpaVideoColorPrimariesBt2020);
++	}
++#endif
++}
++
+@@ -115,12 +180 @@ static void build_format_params(struct spa_pod_builder *builder, spa_video_forma
+-	if (format == SPA_VIDEO_FORMAT_NV12) {
+-		spa_pod_builder_add(builder,
+-			SPA_FORMAT_VIDEO_colorMatrix, SPA_POD_CHOICE_ENUM_Id(3,
+-							SPA_VIDEO_COLOR_MATRIX_BT601,
+-							SPA_VIDEO_COLOR_MATRIX_BT601,
+-							SPA_VIDEO_COLOR_MATRIX_BT709),
+-			SPA_FORMAT_VIDEO_colorRange, SPA_POD_CHOICE_ENUM_Id(3,
+-							SPA_VIDEO_COLOR_RANGE_16_235,
+-							SPA_VIDEO_COLOR_RANGE_16_235,
+-							SPA_VIDEO_COLOR_RANGE_0_255),
+-			0);
+-	}
++	add_format_color_params(builder, format);
+@@ -144,12 +198 @@ static void build_format_params(struct spa_pod_builder *builder, spa_video_forma
+-	if (format == SPA_VIDEO_FORMAT_NV12) {
+-		spa_pod_builder_add(builder,
+-			SPA_FORMAT_VIDEO_colorMatrix, SPA_POD_CHOICE_ENUM_Id(3,
+-							SPA_VIDEO_COLOR_MATRIX_BT601,
+-							SPA_VIDEO_COLOR_MATRIX_BT601,
+-							SPA_VIDEO_COLOR_MATRIX_BT709),
+-			SPA_FORMAT_VIDEO_colorRange, SPA_POD_CHOICE_ENUM_Id(3,
+-							SPA_VIDEO_COLOR_RANGE_16_235,
+-							SPA_VIDEO_COLOR_RANGE_16_235,
+-							SPA_VIDEO_COLOR_RANGE_0_255),
+-			0);
+-	}
++	add_format_color_params(builder, format);
+@@ -168,0 +212,17 @@ static std::vector<const struct spa_pod *> build_format_params(struct spa_pod_bu
++#if GAMESCOPE_PIPEWIRE_HDR
++	// Listed LAST, on purpose: PipeWire intersects in offer order, so every consumer that
++	// negotiates today's 8-bit stream keeps negotiating it bit-for-bit. Only a consumer that
++	// asks for a 10-bit format by name — and accepts the MANDATORY BT.2020 + PQ colorimetry
++	// above — ever reaches these.
++	//
++	// xBGR_210LE FIRST, and that order is correctness, not style. A consumer takes the first pod
++	// it can use, and xBGR is the only one every vendor fills correctly: capture textures are
++	// mappable, hence linear-tiled, and linear STORAGE for A2R10G10B10 is an optional Vulkan
++	// feature NVIDIA does not implement — there the composite's `imageStore` lands in XBGR order,
++	// so a consumer that took xRGB_210LE gets a buffer LABELLED XRGB2101010 and FILLED as XBGR,
++	// i.e. red and blue swapped, with every format mapping on both ends individually correct.
++	// A2B10G10R10 is the universally supported packed-10 format, so leading with it costs nothing
++	// on AMD or Intel. xRGB_210LE stays as the second pod for a consumer that only speaks it.
++	build_format_params(builder, SPA_VIDEO_FORMAT_xBGR_210LE, params);
++	build_format_params(builder, SPA_VIDEO_FORMAT_xRGB_210LE, params);
++#endif
+@@ -291 +351 @@ static void dispatch_nudge(struct pipewire_state *state, int fd)
+-		uint8_t buf[4096];
++		uint8_t buf[8192];
+@@ -414,0 +475,6 @@ static void stream_handle_param_changed(void *data, uint32_t id, const struct sp
++
++#if GAMESCOPE_PIPEWIRE_HDR
++	if (is_hdr_video_format(state->video_info.format)) {
++		pwr_log.infof("negotiated a 10-bit stream — the composite is encoded as BT.2020 + PQ (HDR10)");
++	}
++#endif
+@@ -452,0 +519,5 @@ uint32_t spa_format_to_drm(uint32_t spa_format)
++#if GAMESCOPE_PIPEWIRE_HDR
++		// Same texture machinery the HDR AVIF screenshot path already uses.
++		case SPA_VIDEO_FORMAT_xRGB_210LE: return DRM_FORMAT_XRGB2101010;
++		case SPA_VIDEO_FORMAT_xBGR_210LE: return DRM_FORMAT_XBGR2101010;
++#endif
+@@ -718 +789 @@ bool init_pipewire(void)
+-	uint8_t buf[4096];
++	uint8_t buf[8192];
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index b863d19c62d9d638cf018fe498726e7050d5a317..a8ffb287e2dafdd168403901c55cf9bd0e2832f4 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -3101,0 +3102,14 @@ static void paint_pipewire()
++	// The negotiated stream format decides the composite's colorimetry. A 10-bit target (the
++	// xRGB_210LE / xBGR_210LE offer, whose SPA props say BT.2020 + PQ) gets the same fixed
++	// BT.2020/PQ container the HDR AVIF screenshot path uses; everything else keeps the SDR
++	// Gamma-2.2 composite it always had.
++	//
++	// Deliberately NOT conditional on the focused app being HDR, unlike bHDRScreenshot: the
++	// stream's colorimetry is fixed for the lifetime of the negotiation, so it must not follow
++	// what the app happens to render. g_ScreenshotColorMgmtLutsHDR is built for EVERY input EOTF
++	// (see update_screenshot_color_mgmt), so SDR content lands in the PQ container at
++	// --hdr-sdr-content-nits, HDR content passes through, and mixed scenes composite correctly.
++	const uint32_t uStreamDrmFormat = s_pPipewireBuffer->texture->drmFormat();
++	const bool bHDRStream = uStreamDrmFormat == DRM_FORMAT_XRGB2101010 ||
++	                        uStreamDrmFormat == DRM_FORMAT_XBGR2101010;
++
+@@ -3104 +3118 @@ static void paint_pipewire()
+-	frameInfo.outputEncodingEOTF   = EOTF_Gamma22;
++	frameInfo.outputEncodingEOTF   = bHDRStream ? EOTF_PQ : EOTF_Gamma22;
+@@ -3120,2 +3134,3 @@ static void paint_pipewire()
+-		frameInfo.lut3D[nInputEOTF]     = g_ScreenshotColorMgmtLuts[nInputEOTF].vk_lut3d;
+-		frameInfo.shaperLut[nInputEOTF] = g_ScreenshotColorMgmtLuts[nInputEOTF].vk_lut1d;
++		auto& luts = bHDRStream ? g_ScreenshotColorMgmtLutsHDR : g_ScreenshotColorMgmtLuts;
++		frameInfo.lut3D[nInputEOTF]     = luts[nInputEOTF].vk_lut3d;
++		frameInfo.shaperLut[nInputEOTF] = luts[nInputEOTF].vk_lut1d;

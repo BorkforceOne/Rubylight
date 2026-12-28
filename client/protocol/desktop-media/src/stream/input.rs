@@ -125,6 +125,9 @@ pub(super) fn audio_only_handles(kind: SDL_EventType) -> bool {
             | SDL_EVENT_AUDIO_DEVICE_ADDED
             | SDL_EVENT_AUDIO_DEVICE_REMOVED
             | SDL_EVENT_AUDIO_DEVICE_FORMAT_CHANGED
+            // Controllers still stay on this device, but their shared list must follow hotplug.
+            | SDL_EVENT_GAMEPAD_ADDED
+            | SDL_EVENT_GAMEPAD_REMOVED
             // For Nightjar's own chords only (audio_only_chord); no key goes to the PC.
             | SDL_EVENT_KEY_DOWN
             | SDL_EVENT_KEY_UP
@@ -299,6 +302,7 @@ impl Streaming {
     /// starts the hidraw reader on Steam Deck announce independently of motion settings,
     /// and flushes any pending back-grip/pad-click button transitions.
     pub fn sync_deck_imu(&self, window: *mut SDL_Window, pads: &mut Gamepads) {
+        pads.set_feedback_allowed(self.rumble_allowed());
         let sending = self.direct_rules(window).pads && !self.quick_suspend.paused();
         pads.set_deck_imu_sending(sending);
         if sending {
@@ -981,6 +985,9 @@ impl Streaming {
                     if let Err(why) = pads.added(event.gdevice.which) {
                         self.show_toast(why.message());
                     }
+                    if self.audio_only() {
+                        return;
+                    }
                     if self.controller_audio_available() {
                         pads.auto_audio();
                     }
@@ -996,8 +1003,10 @@ impl Streaming {
                 SDL_EVENT_GAMEPAD_REMOVED => {
                     // Release simulated mouse/touchpad state under the input lock, then close the
                     // gamepad outside it so joining the Deck IMU worker cannot deadlock on `input`.
-                    self.session
-                        .input(|q| pads.release_mouse(event.gdevice.which, q));
+                    if !self.audio_only() {
+                        self.session
+                            .input(|q| pads.release_mouse(event.gdevice.which, q));
+                    }
                     let removed = pads.removed(event.gdevice.which);
                     if let Some(index) = removed
                         && self.sends_controllers()
@@ -1563,6 +1572,30 @@ mod mic_only_tests {
         assert!(
             audio_only_handles(SDL_EVENT_KEY_DOWN) && !audio_only_handles(SDL_EVENT_MOUSE_MOTION)
         );
+        assert!(
+            audio_only_handles(SDL_EVENT_GAMEPAD_ADDED)
+                && audio_only_handles(SDL_EVENT_GAMEPAD_REMOVED)
+                && audio_only_handles(SDL_EVENT_AUDIO_DEVICE_ADDED)
+                && audio_only_handles(SDL_EVENT_AUDIO_DEVICE_REMOVED),
+            "hotplug keeps the local controller list and audio routing current"
+        );
+    }
+
+    #[test]
+    fn audio_only_sends_no_controller_input_or_feedback_to_the_pc() {
+        let settings = crate::config::Settings {
+            controllers: true,
+            controller_audio: true,
+            ..Default::default()
+        };
+        for role in [AppRole::Stream, AppRole::InputOnly] {
+            assert!(!super::super::controls::sends_controllers_to_host(
+                true, &settings, role
+            ));
+            assert!(super::super::controls::sends_controllers_to_host(
+                false, &settings, role
+            ));
+        }
     }
 
     #[test]

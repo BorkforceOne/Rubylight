@@ -25,7 +25,7 @@ for entry in "$web/dist/"{,guest/,play/,work/}index.html; do
   [[ -s $entry ]] || { echo "Missing console page $entry" >&2; exit 1; }
 done
 commit=$(sed -n 's/^PINNED_COMMIT=//p' rust/tools/build_pyrowave.sh)
-patches=$(cat rust/codec-patches/pyrowave/*.patch | git -C "$build" hash-object --stdin)
+patches=$(cat rust/codec-patches/pyrowave/*.patch rust/codec-patches/pyrowave/linux/*.patch | git -C "$build" hash-object --stdin)
 if ! grep -qxF "pyrowave_commit=$commit" "$info" ||
    ! grep -qxF 'platform=linux' "$info" ||
    ! grep -qxF "patch_sha256=$patches" "$info" ||
@@ -38,7 +38,7 @@ prefix=$dest/usr
 runtime=$prefix/lib/rubylight
 licenses=$prefix/share/licenses/rubylight
 assets=$prefix/share/rubylight/assets
-install -Dm755 -t "$runtime" "$build/bin/"{butterpollo,butterpollo-start} "$sdk/lib/libpyrowave-shared.so.1"
+install -Dm755 -t "$runtime" "$build/bin/"{butterpollo,butterpollo-start,rubylight-encode-worker} "$sdk/lib/libpyrowave-shared.so.1"
 if [[ ${RUBYLIGHT_NETWORK_SDKS:-0} == 1 ]]; then
   python3 client/protocol/traverse/build_networks.py "$runtime"
 fi

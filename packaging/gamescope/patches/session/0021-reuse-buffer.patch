@@ -1,0 +1,40 @@
+Punktfunk 0021 by Enrico Bühler (unom), MIT, Copyright (c) 2026 unom - Enrico Bühler.
+Adapted 2026-12-27 for RamazanKara’s Rubylight (formerly Butterpollo), Gamescope 3.17.3,
+single PipeWire stream. See ../../README.md for licensing.
+
+Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
+https://github.com/RamazanKara/Rubylight
+
+diff --git a/src/pipewire.cpp b/src/pipewire.cpp
+index 63518e37ac1604efbf977d1c8df4852c18d31a35..115a114b979f874e5e5e2ff1db91bf50f4c57020 100644
+--- a/src/pipewire.cpp
++++ b/src/pipewire.cpp
+@@ -893 +893 @@ struct pipewire_buffer *dequeue_pipewire_buffer(void)
+-void push_pipewire_buffer(struct pipewire_buffer *buffer)
++struct pipewire_buffer *push_pipewire_buffer(struct pipewire_buffer *buffer)
+@@ -894,0 +895,2 @@ void push_pipewire_buffer(struct pipewire_buffer *buffer)
++	// A displaced buffer is still dequeued and still `copying`: dropping it would take it out of
++	// the pool until the stream renegotiates.
+@@ -898 +900 @@ void push_pipewire_buffer(struct pipewire_buffer *buffer)
+-		pwr_log.errorf_errno("push_pipewire_buffer: Already had a buffer?!");
++		pwr_log.debugf("push_pipewire_buffer: recycling a buffer the PipeWire thread had not taken");
+@@ -900,0 +903 @@ void push_pipewire_buffer(struct pipewire_buffer *buffer)
++	return old;
+diff --git a/src/pipewire.hpp b/src/pipewire.hpp
+index d0b510cae20ce5cd798a499a4e945ab544246085..378b33a7635d6514e81147480f4a44bce2f05e0d 100644
+--- a/src/pipewire.hpp
++++ b/src/pipewire.hpp
+@@ -66 +66,3 @@ void pipewire_reap_dead_buffers(void);
+-void push_pipewire_buffer(struct pipewire_buffer *buffer);
++// Returns the buffer this push displaced, which the PipeWire thread never took; the caller owns
++// it again. nullptr when the slot was empty.
++struct pipewire_buffer *push_pipewire_buffer(struct pipewire_buffer *buffer);
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 672271afceaa591c7f3400a48cc5d7bff98ff869..008cf4619969ee0ce666a881e72c9e2fc1a9fda4 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -3398,2 +3398,2 @@ static void paint_pipewire()
+-		push_pipewire_buffer( s_pPipewireBuffer );
+-		s_pPipewireBuffer = nullptr;
++		// A buffer this push displaced never reached the stream; it is the next paint's target.
++		s_pPipewireBuffer = push_pipewire_buffer( s_pPipewireBuffer );

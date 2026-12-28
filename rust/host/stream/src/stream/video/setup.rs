@@ -346,6 +346,9 @@ impl SessionThread<'_> {
     ) -> Result<Option<Captured<'a>>> {
         let SessionThread { m, h, s } = *self;
         let _prepared_gpu = crate::stream::first_picture::ReleaseGpu;
+        if s.stopping() || h.stop.load(Ordering::Acquire) {
+            return Ok(None);
+        }
         let first_wait = Instant::now();
         let (latest, capture_wake) = m.open_session_capture(&h, &s, &c, &prepared, latest)?;
         s.launch.timeline.took("capture", first_wait, first_wait.elapsed());
@@ -385,6 +388,9 @@ impl SessionThread<'_> {
                 if let Some(image) = latest.wait_for_frame(&timer, &capture_wake, (Instant::now() + Duration::from_millis(50)).min(deadline))? { break image; }
             }
         };
+        if s.stopping() || h.stop.load(Ordering::Acquire) {
+            return Ok(None);
+        }
         s.launch.timeline.mark("first frame");
         tracing::info!(ms = first_wait.elapsed().as_millis() as u64, "first frame timing");
         require_hdr_source(&s, || first.gpu.display_in_hdr(), false)?;
@@ -531,5 +537,40 @@ impl SessionThread<'_> {
         } else { None };
         workers.pyrowave_sender = if s.config.codec == 3 { Some(crate::pyrowave_send::Sender::new(m.video.clone(),s.clone(),c.clone(),h.clone(),start,present_stamper.take())?) } else { None };
         Ok(Started { present_stamper, start, claims, next_wire_frame, packetizer, automatic_pacing })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::test_support::Fixture;
+    use butterpollo_session::session::Role;
+
+    #[test]
+    fn a_stream_stopped_before_capture_opens_starts_no_capture() -> Result<()> {
+        let fixture = Fixture::new();
+        let session = fixture.session(fixture.client(u32::MAX), Role::Stream);
+        session.stop();
+        let media = Media::loopback()?;
+        let config = Config::default();
+        let timer = butterpollo_win_graphics::timing::Timer::new()?;
+        let prepared = crate::display_session::test_support::retained_output(
+            &fixture.host,
+            &config,
+            r"\\.\DISPLAY1",
+        );
+        let mut latest = None;
+        let mut encoder = None;
+        assert!(
+            SessionThread {
+                m: &media,
+                h: &fixture.host,
+                s: &session,
+            }
+            .start_capture(&config, &timer, &prepared, &mut latest, &mut encoder,)?
+            .is_none()
+        );
+        assert!(latest.is_none());
+        Ok(())
     }
 }

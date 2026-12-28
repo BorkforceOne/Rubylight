@@ -240,6 +240,21 @@ The gamepad driver's XInput pad (`rust/drivers/rubylight-vgamepad-proto/src/xinp
 
 The PyroWave SDK patches `0002-payload-data-444-sizing` and `0003-decoder-reject-short-block` in `rust/codec-patches/pyrowave` are adapted from patches 0001 and 0008 of [Punktfunk](https://git.unom.io/unom/punktfunk) (MIT OR Apache-2.0), used here under the MIT License. They are compiled into the shipped `libpyrowave-shared-1.dll`.
 
+On 2026-12-27 Rubylight adapted Punktfunk (Copyright © 2026 unom - Enrico Bühler, MIT) for the same PyroWave and Granite revisions by Hans-Kristian Arntzen (MIT).
+
+- `client/app/src/main/jni/pyrowave-renderer/patches/0007-decoder-bound-packet-storage.patch` adapts 0015, 0018 and 0019 for packet bounds and exception handling in `pyrowave_decoder.cpp` and `pyrowave_c.cpp`, with new tests in `pyrowave_c_test.cpp`.
+- `rust/codec-patches/pyrowave/linux/0022-bound-encode-waits.patch` adapts 0022 for bounded Linux GPU readback in `pyrowave_c.cpp`.
+- `rust/codec-patches/pyrowave/0007-encoder-slot-views.patch` adapts 0010 and 0023 in `pyrowave_c.cpp` for Windows D3D11 imports.
+- `client/app/src/main/jni/pyrowave-renderer/patches/0008-renderer-fragment-views.patch` adapts 0012 for renderer-owned views in `pyrowave_c.cpp`, `renderer_slot.hpp` and `pyrowave_c_test.cpp`. The renderer integration is in `pyrowave_device.cpp`, `pyrowave_present.cpp` and `pyrowave_renderer_internal.h`.
+
+## PyroWave allocation and completion fixes
+
+On 2026-12-27 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) adapted the following [PyroWave](https://github.com/Themaister/pyrowave) changes, Copyright (c) 2025 Hans-Kristian Arntzen, under MIT.
+
+- `client/app/src/main/jni/pyrowave-renderer/patches/0009-decoder-atomic-linear-images.patch` adapts [KafuuChino657's PR 39](https://github.com/Themaister/pyrowave/pull/39) in `pyrowave_decoder.cpp`.
+- `rust/codec-patches/pyrowave/0008-encoder-quant-scratch.patch` adapts [gleb64's PR 37](https://github.com/Themaister/pyrowave/pull/37) in `pyrowave_encoder.cpp` to count rounded wavelet blocks.
+- `rust/codec-patches/pyrowave/0009-check-encoder-completion.patch` and `client/app/src/main/jni/pyrowave-renderer/patches/0010-check-decoder-completion.patch` adapt [karsyboy's 4c614063](https://github.com/karsyboy/pyrowave/commit/4c614063) in `pyrowave_c.cpp` for submitted work and failed scaler calls.
+
 ## Nightjar's Android PyroWave renderer from artemis-android-pyrowave
 
 Nightjar's Android PyroWave renderer is adapted from [joemossjr16/artemis-android-pyrowave](https://github.com/joemossjr16/artemis-android-pyrowave) at commit `387d3a5c` (GPL-3.0): `client/app/src/main/jni/pyrowave-renderer/pyrowave_device.cpp`, `pyrowave_hdr_timing.cpp`, `pyrowave_pipeline.cpp`, `pyrowave_present.cpp`, `pyrowave_probe.cpp`, `pyrowave_renderer.cpp` and `pyrowave_warp.cpp`, `pyrowave_renderer_internal.h` and `pyrowave_vulkan.h` in the same folder, and `PyroWaveDecoderRenderer.java` (`client/app/src/main/java/com/limelight/binding/video/PyroWaveDecoderRenderer.java`). The shipped notice is in `client/app/src/main/assets/pyrowave_notices.txt`.
@@ -287,6 +302,7 @@ Rubylight 7.4's parity work ([design](../docs/designs/30-r71-parity.md)) ports o
 | Certificate-bound SPAKE2 PIN pairing, ChaCha20-Poly1305 session cipher | `crates/core/punktfunk-core/src/quic/pake.rs`, `quic/pairing.rs`, `crypto.rs` | `rust/core/crypto/src/spake2.rs`, `rust/core/crypto/src/aead_media.rs`, `client/protocol/wire/src/spake2.rs`, `client/protocol/wire/src/aead_media.rs` |
 | Deterministic bitrate and pacing simulator | `crates/core/punktfunk-core/src/abr/sim/` | `rust/core/media-policy/src/abr_sim/` |
 | Post-loss recovery gate, client-acknowledged long-term references | `crates/core/punktfunk-core/src/reanchor.rs`, `crates/client/punktfunk-ffi/src/reanchor.rs`, `crates/host/pf-encode-core` | `client/protocol/policy/src/reanchor_gate.rs`, `rust/core/media-policy/src/ltr.rs` |
+| Reopening an AMD encoder before its unspent rate budget overflows (2026-12-28) | `crates/host/pf-encode-core/src/unspent.rs`, `crates/host/pf-encode-win/src/windows/amf.rs` | `rust/windows/graphics/src/amf/unspent.rs`, `amf.rs`, `amf/create.rs`, `amf/output.rs`, `amf/submit.rs` |
 
 Dependencies these ports bring are recorded in `rust-dependencies.json` and `Cargo.lock`, not ported: `reed-solomon-simd` 3.1 (MIT, Anders Trier Olesen; a port of Christopher A. Taylor's Leopard-RS, BSD-3-Clause) for GF(2^16) in `rubylight-wire` (the `video-fec` feature used by `butterpollo-media-policy` and `nightjar-core`), `spake2` (MIT OR Apache-2.0) and `chacha20poly1305` (Apache-2.0 OR MIT). Punktfunk's vendored `fec-rs` (BSD-2-Clause, Hans Gaiser) is not used; Rubylight keeps its own GF(2^8) Reed-Solomon. The MIT notice under which Rubylight uses Punktfunk:
 
@@ -604,3 +620,22 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Optional Linux Gamescope package
+
+On 2026-12-27 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight)
+(formerly Butterpollo, GPL-3.0-only) adapted [Punktfunk](https://github.com/punktfunk/punktfunk)
+b8dac8a8, packaging/gamescope/patches. The [numbered patches](../packaging/gamescope/README.md)
+credit Enrico Bühler (unom), luxus (0009) and Maxime Imperatori (0068).
+The single-stream adaptations use the [MIT licence](../third-party/licenses/punktfunk-LICENSE-MIT.txt),
+Copyright (c) 2026 unom - Enrico Bühler.
+
+The optional package builds [Gamescope 3.17.3](https://github.com/ValveSoftware/gamescope/tree/87b52b06af91aaf5339264a437ea97f070793c7e),
+Copyright (c) 2013-2022 Valve Corporation and (c) 2022 NVIDIA Corporation,
+under [BSD-2-Clause](https://github.com/ValveSoftware/gamescope/blob/87b52b06af91aaf5339264a437ea97f070793c7e/LICENSE).
+The staged package carries both notices and bundled dependency licences in
+`share/licenses/rubylight-gamescope`.
+
+## Nightjar's optional Radeon clock profile
+
+On 2026-12-27 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) adapted the lifetime of an amdgpu context from [Nonary's moonlight-qt](https://github.com/Nonary/moonlight-qt/tree/bf826108c032e478c5e6724e370e18e8cfec4180/app/streaming) (`gpuperformancehold.cpp` and `.h`, Chase Payne and contributors, GPL-3.0). Nightjar's Rust implementation in `client/protocol/desktop-media/src/stream/gpu_clocks/hold.rs` opts into STANDARD on the mapped render node for 60 fps HEVC on battery-free desktops. See [NOTICE](../NOTICE) and [LICENSE](../LICENSE).

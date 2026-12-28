@@ -1,0 +1,31 @@
+Punktfunk 0016 by Enrico Bühler (unom), MIT, Copyright (c) 2026 unom - Enrico Bühler.
+Adapted 2026-12-27 for RamazanKara’s Rubylight (formerly Butterpollo), Gamescope 3.17.3,
+single PipeWire stream and packed RGB capture. See ../README.md for licensing.
+
+Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
+https://github.com/RamazanKara/Rubylight
+
+diff --git a/src/Backends/HeadlessBackend.cpp b/src/Backends/HeadlessBackend.cpp
+index 1de15403ba0a03071fcdc39003259470dd66f1a8..48af2e99b83ec4df76ae8717e9c336848f17ef99 100644
+--- a/src/Backends/HeadlessBackend.cpp
++++ b/src/Backends/HeadlessBackend.cpp
+@@ -14,0 +15,2 @@ extern gamescope::ConVar<bool> cv_adaptive_sync;
++// `--hdr-debug-force-support` (steamcompmgr.cpp). Parsed after Init(), so read it live.
++extern bool g_bForceHDRSupportDebug;
+@@ -22,0 +25,2 @@ namespace gamescope
++            m_ForcedHDRInfo.bExposeHDRSupport = true;
++            m_ForcedHDRInfo.eOutputEncodingEOTF = EOTF_PQ;
+@@ -42,0 +47,5 @@ namespace gamescope
++        // Steam enables its HDR setting only on a display that reports HDR: the
++        // GAMESCOPE_DISPLAY_SUPPORTS_HDR atom (SupportsHDR) and the gamescope_control
++        // SUPPORTS_HDR flag (bExposeHDRSupport). With `--hdr-debug-force-support` this
++        // virtual display reports HDR10. Headless GetNativeColorimetry ignores bHDR10, so
++        // the composite itself is unchanged.
+@@ -45 +54 @@ namespace gamescope
+-            return false;
++            return GetHDRInfo().IsHDR10();
+@@ -53 +62 @@ namespace gamescope
+-            return m_HDRInfo;
++            return g_bForceHDRSupportDebug ? m_ForcedHDRInfo : m_HDRInfo;
+@@ -158,0 +168 @@ namespace gamescope
++        BackendConnectorHDRInfo m_ForcedHDRInfo{};

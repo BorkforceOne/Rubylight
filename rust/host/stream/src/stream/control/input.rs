@@ -99,22 +99,49 @@ pub(super) fn handle_input_packet(
         apply_guest_release(p, kind);
     }
     match event {
-        // Say once per kind that the device may not
-        // send it: dropped silently, a phone's
-        // controller looked undetected.
-        Ok(event) if !s.launch.client.allows(required_permission(&event)) => {
+        Ok(event) => {
             let permission = required_permission(&event);
-            if p.denied & permission == 0 {
-                p.denied |= permission;
-                let (code, message) = input::denied_warning(&event, &s.launch.client.name);
-                s.launch.warnings.set(&code, message);
+            // Remember controller setup even while the guest may not send it.
+            p.announcements.observe(&event);
+            let epoch = h.device_guests.controller_epoch(&s.launch);
+            if epoch != p.controller_epoch {
+                p.controller_epoch = epoch;
+                p.announcements.require_replay();
             }
-            None
-        }
-        // A guest's input needs its guest permission, and keys and
-        // the mouse go only to their one holder (`multiclient`).
-        Ok(event) if !h.device_guests.admits(s, required_permission(&event)) => None,
-        Ok(mut event) => {
+            // Say once per kind that the device may not
+            // send it: dropped silently, a phone's
+            // controller looked undetected.
+            if !s.launch.client.allows(permission) {
+                if p.denied & permission == 0 {
+                    p.denied |= permission;
+                    let (code, message) = input::denied_warning(&event, &s.launch.client.name);
+                    s.launch.warnings.set(&code, message);
+                }
+                return None;
+            }
+            // A guest's input needs its guest permission, and keys and
+            // the mouse go only to their one holder (`multiclient`).
+            if !h.device_guests.admits(s, permission) {
+                if permission == butterpollo_input_policy::input::CONTROLLER_PERMISSION {
+                    p.announcements.require_replay();
+                }
+                return None;
+            }
+            if let input::Input::Controller { active, .. } = &event {
+                for mut remembered in p.announcements.take_replay(*active) {
+                    super::ps_speaker::input(p, &mut remembered, speaker);
+                    p.audio_haptics.input(
+                        &mut remembered,
+                        haptics_negotiated(&s.config, peer_channels),
+                    );
+                    if !p.queue(remembered) {
+                        s.launch.warnings.set("input_overflow", INPUT_OVERFLOW);
+                        s.stop();
+                        return None;
+                    }
+                }
+            }
+            let mut event = event;
             s.note_input(&event, p.seen);
             let notice = reliable_direct_input_notice(&event);
             super::ps_speaker::input(p, &mut event, speaker);

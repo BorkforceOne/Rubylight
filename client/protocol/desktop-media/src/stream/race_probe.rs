@@ -660,15 +660,19 @@ mod win {
             }
         }
 
-        /// Whether the beam is that of the monitor the window is on: a move is only followed every
-        /// `FOLLOW_EVERY` presents.
+        /// Whether the beam is that of the monitor the window is on: a move is only followed after
+        /// the next present.
         pub fn at_window(&self) -> bool {
             self.scan.as_ref().is_some_and(Scanline::at_window)
         }
 
-        /// The beam just before a present is issued.
+        /// The beam just before a present is issued, while the window is still on the monitor
+        /// whose scan it reads.
         pub fn before(&self) -> Option<Sample> {
-            self.scan.as_ref().and_then(Scanline::sample)
+            self.scan
+                .as_ref()
+                .filter(|scan| scan.at_window())
+                .and_then(Scanline::sample)
         }
 
         /// Takes what the helper found out of its queue into the check.
@@ -696,7 +700,10 @@ mod win {
         pub fn after(&mut self, window: HWND, before: Option<Sample>, around: Surroundings) {
             self.presents += 1;
             let mut follow = Follow::Same;
-            if self.presents.is_multiple_of(FOLLOW_EVERY) {
+            // Follow a move as soon as the window is on another monitor, not only at the next
+            // periodic check: the old display's beam and verdict say nothing about the new one.
+            let moved = self.scan.as_ref().is_some_and(|scan| !scan.at_window());
+            if moved || self.presents.is_multiple_of(FOLLOW_EVERY) {
                 follow = self
                     .scan
                     .as_mut()

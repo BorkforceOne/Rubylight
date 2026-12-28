@@ -24,7 +24,7 @@ struct Second {
 }
 
 #[derive(Default)]
-pub(super) struct Blur {
+pub(crate) struct Blur {
     current: Second,
     pictures: u32,
     seconds: [Second; SECONDS],
@@ -34,7 +34,7 @@ pub(super) struct Blur {
 impl Blur {
     /// `real` is the encoded picture's length without padding, `quantizer` 0 (all but exact, or not
     /// told) to 51. A `repeat` of the picture before doesn't count: it needs next to nothing.
-    pub(super) fn picture(
+    pub(crate) fn picture(
         &mut self,
         real: usize,
         quantizer: u16,
@@ -57,7 +57,7 @@ impl Blur {
 
     /// Whether the last seconds were blurred, at a bitrate of `applied_kbps`. Each of them: a coarse
     /// keyframe with next to nothing behind it is a page nobody touches.
-    pub(super) fn lasts(&self, applied_kbps: u32) -> bool {
+    pub(crate) fn lasts(&self, applied_kbps: u32) -> bool {
         if self.full < SECONDS {
             return false;
         }

@@ -1,0 +1,41 @@
+Punktfunk 0068 by Maxime Imperatori, MIT, Copyright (c) 2026 unom - Enrico Bühler.
+Adapted 2026-12-27 for RamazanKara’s Rubylight (formerly Butterpollo), Gamescope 3.17.3,
+single PipeWire stream. See ../../README.md for licensing.
+
+Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
+https://github.com/RamazanKara/Rubylight
+
+diff --git a/src/pipewire.cpp b/src/pipewire.cpp
+index 115a114b979f874e5e5e2ff1db91bf50f4c57020..702b6131ed0b4b01bd65e36fed55be5daac2d38a 100644
+--- a/src/pipewire.cpp
++++ b/src/pipewire.cpp
+@@ -430,0 +431 @@ static void stream_handle_state_changed(void *data, enum pw_stream_state old_str
++		++state->starts;
+@@ -877,0 +879,5 @@ uint32_t get_pipewire_stream_node_id(void)
++uint64_t pipewire_stream_starts()
++{
++	return pipewire_state.starts;
++}
++
+diff --git a/src/pipewire.hpp b/src/pipewire.hpp
+index 378b33a7635d6514e81147480f4a44bce2f05e0d..b2323e17b96e3b740e3b7617b1338944ee646518 100644
+--- a/src/pipewire.hpp
++++ b/src/pipewire.hpp
+@@ -18,0 +19 @@ struct pipewire_state {
++	std::atomic<uint64_t> starts{0};
+@@ -61,0 +63 @@ bool pipewire_is_streaming();
++uint64_t pipewire_stream_starts();
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 008cf4619969ee0ce666a881e72c9e2fc1a9fda4..d92719df18dad735aba7822b2eab67cf0f44b042 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -3110,0 +3111,2 @@ static void paint_pipewire()
++	static uint64_t lastStart = 0;
++	const uint64_t start = pipewire_stream_starts();
+@@ -3253 +3255,3 @@ static void paint_pipewire()
+-	if ( ulFocusCommitId == s_ulLastFocusCommitId &&
++	// Even a still window needs a first picture on reconnect.
++	if ( ( start == lastStart || !ulFocusCommitId ) &&
++	     ulFocusCommitId == s_ulLastFocusCommitId &&
+@@ -3398,0 +3403 @@ static void paint_pipewire()
++		lastStart = start;

@@ -765,6 +765,25 @@ pub(super) fn draw_controls_sections(
         "Receive uncompressed PCM audio from the PC (~1.5 Mbps stereo, up to 6 Mbps for 7.1). Leave off on slow networks; requires PC support.",
         |ui, s| toggle(ui, &mut s.audio_passthrough),
     );
+    rows.applies(!s.mute_audio, || not_used_with(tr("Mute audio")));
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["sound_buffer"],
+        "Sound buffer",
+        "Choose Automatic to hold only the sound late packets need, or a fixed least buffer if sound still crackles on a busy Wi-Fi. A larger buffer covers longer pauses, but sound then comes later than the picture by that much; applies to the next stream.",
+        |ui, s| {
+            use nightjar_policy::audio_reserve::SoundBuffer;
+            widgets::choice(
+                ui,
+                "sound-buffer",
+                &mut s.sound_buffer,
+                SoundBuffer::ALL,
+                super::rows::sound_buffer_name,
+            )
+        },
+    );
 
     rows.section(ui, en("Streaming"));
     let modes = super::tv::overlay_modes(tv);
@@ -839,6 +858,62 @@ pub(super) fn draw_controls_sections(
                 }
                 action
             },
+        );
+    }
+    if rows.commands_offered {
+        rows.group(en("Commands"));
+        let command_field = |ui: &mut Ui, id: Id, value: &mut String| {
+            ui.scope(|ui| {
+                ui.visuals_mut().widgets.inactive.bg_stroke = Stroke::new(1.0, *OUTLINE_VARIANT);
+                ui.add(
+                    egui::TextEdit::singleline(value)
+                        .id(id)
+                        .desired_width(320.0)
+                        .char_limit(nightjar_policy::client_commands::MAX_COMMAND_CHARS)
+                        .font(regular(text::BODY))
+                        .hint_text(tr("Not set")),
+                )
+            })
+            .inner
+        };
+        setting_row(
+            ui,
+            s,
+            rows,
+            &["client_command_start"],
+            "Start command",
+            "Runs on this computer just before the stream starts, as typed, with your own rights. It only delays the launch when Wait until finished is on, and a failure never stops the stream.",
+            |ui, s| {
+                command_field(
+                    ui,
+                    Id::unique("client command start"),
+                    &mut s.client_command_start,
+                )
+            },
+        );
+        setting_row(
+            ui,
+            s,
+            rows,
+            &["client_command_end"],
+            "End command",
+            "Runs on this computer when the stream ends for good, including after a failed start. Reconnects and resolution changes do not run it; if Nightjar crashes, it runs at the next start.",
+            |ui, s| {
+                command_field(
+                    ui,
+                    Id::unique("client command end"),
+                    &mut s.client_command_end,
+                )
+            },
+        );
+        setting_row(
+            ui,
+            s,
+            rows,
+            &["client_command_wait"],
+            "Wait until finished",
+            "Waits up to 10 seconds for the start command before starting the game, off by default. A command still running after that keeps running.",
+            |ui, s| toggle(ui, &mut s.client_command_wait),
         );
     }
     rows.group(en("Connection"));

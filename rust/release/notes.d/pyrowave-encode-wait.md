@@ -1,0 +1,1 @@
+- On Linux, PyroWave reports an error if the GPU takes longer than a second to finish encoding a frame uploaded from system memory.

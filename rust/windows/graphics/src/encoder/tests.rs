@@ -82,6 +82,21 @@ fn a_codec_the_gpu_lacks_says_so_once_and_not_to_update_the_driver() {
     );
 }
 #[test]
+fn a_codec_the_nvidia_gpu_lacks_stays_apart_from_a_driver_at_fault() {
+    let error = nvenc_failed(
+        anyhow::Error::new(NotOnThisGpu(
+            "this NVIDIA GPU's NVENC cannot encode AV1. Select another codec on the device".into(),
+        ))
+        .context("configure NVENC"),
+        "NVIDIA GeForce RTX 2070 SUPER",
+    );
+    assert!(error.is::<NotOnThisGpu>(), "{error:#}");
+    assert_eq!(
+        format!("{error:#}"),
+        "NVENC could not start on NVIDIA GeForce RTX 2070 SUPER: this NVIDIA GPU's NVENC cannot encode AV1. Select another codec on the device"
+    );
+}
+#[test]
 fn a_codec_quick_sync_lacks_stays_apart_from_a_driver_at_fault() {
     let adapter = "Intel(R) UHD Graphics 620";
     let lacking = qsv_failed(

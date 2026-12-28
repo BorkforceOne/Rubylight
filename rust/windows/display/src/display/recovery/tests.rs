@@ -472,6 +472,83 @@ fn a_running_stream_switches_hdr_and_teardown_still_restores_the_state_before_it
     assert_eq!(*journal.borrow(), [(false, true), (false, false)]);
 }
 #[test]
+fn a_refused_hdr_change_keeps_the_earlier_streams_original() -> Result<()> {
+    let mut settings = Settings {
+        users: 1,
+        ..Default::default()
+    };
+    let mut journal = Vec::new();
+    let taken = lease_hdr(
+        &mut settings,
+        &monitor("tv", 1, true),
+        Some(false),
+        Some((false, true)),
+        |before, applied| {
+            journal.push((before, applied));
+            Ok(())
+        },
+        |_, _| anyhow::bail!("refused"),
+    )?;
+    assert!(!taken);
+    assert_eq!(journal, vec![(true, false), (true, true)]);
+    let (_, previous, applied) = settings.color.clone().unwrap();
+    assert_eq!((previous, applied), (false, true));
+    let mut restored = None;
+    assert!(restore_settings(
+        &settings,
+        "tv",
+        "TV",
+        false,
+        Some(&[monitor("tv", 2, true)]),
+        |_, enabled| {
+            restored = Some(enabled);
+            Ok(())
+        },
+        |_, _| panic!("no mode recorded"),
+        |_, _| panic!("no rotation recorded"),
+        |_, _| panic!("no scale recorded"),
+    ));
+    assert_eq!(restored, Some(false));
+    Ok(())
+}
+#[test]
+fn a_refused_later_turn_keeps_the_original_and_records_what_stayed_on() -> Result<()> {
+    let mut slot = Some((1, 2));
+    let mut journal = Vec::new();
+    let failed = lease_setting(
+        1,
+        &mut slot,
+        2,
+        3,
+        |before, applied| {
+            journal.push((before, applied));
+            Ok(())
+        },
+        |_| anyhow::bail!("refused"),
+    );
+    assert!(failed.is_err());
+    assert_eq!(slot, Some((1, 2)));
+    assert_eq!(journal, vec![(2, 3), (2, 2)]);
+    // A later scale over an earlier stream's pending one behaves the same.
+    let mut slot = Some((100, 125));
+    let mut journal = Vec::new();
+    let failed = lease_setting(
+        1,
+        &mut slot,
+        125,
+        150,
+        |before, applied| {
+            journal.push((before, applied));
+            Ok(())
+        },
+        |_| anyhow::bail!("refused"),
+    );
+    assert!(failed.is_err());
+    assert_eq!(slot, Some((100, 125)));
+    assert_eq!(journal, vec![(125, 150), (125, 125)]);
+    Ok(())
+}
+#[test]
 fn a_displays_sole_stream_turns_and_scales_it_and_teardown_turns_it_back_first() -> Result<()> {
     let mut settings = Settings {
         users: 1,

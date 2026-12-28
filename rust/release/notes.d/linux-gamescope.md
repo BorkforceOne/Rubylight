@@ -1,0 +1,1 @@
+- **Less delay for private games on Linux.** With the optional Rubylight Gamescope package, a game that waits for V-Sync at 120 fps reaches the stream after 2.8 ms instead of 23.4 ms in our measurements. It also brings HDR and refresh rates such as 59.94. If it can't start, the host takes the system's Gamescope. Set `RUBYLIGHT_GAMESCOPE=0` to always use that one.

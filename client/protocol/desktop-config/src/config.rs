@@ -103,6 +103,8 @@ pub struct Settings {
     pub mute_on_focus_loss: bool,
     /// Ask the PC for PCM audio instead of Opus (`pipeline::passthrough_codecs`).
     pub audio_passthrough: bool,
+    /// "Sound buffer": the least sound waits for late packets (`audio_reserve::SoundBuffer`).
+    pub sound_buffer: nightjar_policy::audio_reserve::SoundBuffer,
     pub window_mode: WindowMode,
     /// Keep the desktop launcher in an ordinary window even when `window_mode` is Fullscreen or
     /// Borderless; streams still use `window_mode`. Ignored under gamescope and KMS.
@@ -257,6 +259,14 @@ pub struct Settings {
     /// hints, and stutter popups (Android's `checkbox_disable_warnings`). On by default; manual
     /// Stream Doctor in the Control Center remains available on demand.
     pub hide_connection_warnings: bool,
+    /// Desktop-only: the command line run on this computer just before a stream starts, as typed
+    /// with the player's own rights. Empty means none. Per-PC and per-game layers win as a whole.
+    pub client_command_start: String,
+    /// Desktop-only: the command line run on this computer when a stream ends for good. Empty
+    /// means none; reconnects and resolution changes do not run it.
+    pub client_command_end: String,
+    /// Desktop-only: whether the launch waits up to 10 seconds for `client_command_start`.
+    pub client_command_wait: bool,
     /// "Stream tips": keeps a small summary of each stream on this device and suggests a setting
     /// that did better here (`crate::tips`). Off deletes the summaries.
     pub stream_tips: bool,

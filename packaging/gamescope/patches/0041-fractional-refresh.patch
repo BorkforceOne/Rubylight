@@ -1,0 +1,32 @@
+Punktfunk 0041 by Enrico Bühler (unom), MIT, Copyright (c) 2026 unom - Enrico Bühler.
+Adapted 2026-12-27 for RamazanKara’s Rubylight (formerly Butterpollo), Gamescope 3.17.3,
+single PipeWire stream and packed RGB capture. See ../README.md for licensing.
+
+Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
+https://github.com/RamazanKara/Rubylight
+
+diff --git a/src/main.cpp b/src/main.cpp
+index 2d528af2a7d1749b8d6eb2c4fd685300fd9b965a..7b6638f8bb911e93a482c4b5f727185f4e32768d 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -2,0 +3 @@
++#include <cmath>
+@@ -177 +178 @@ const char usage[] =
+-	"  -r, --nested-refresh           game refresh rate (frames per second)\n"
++	"  -r, --nested-refresh           game refresh rate (frames per second, may have a fraction)\n"
+@@ -786 +787,2 @@ int main(int argc, char **argv)
+-				g_nNestedRefresh = gamescope::ConvertHztomHz( parse_integer( optarg, "nested-refresh" ) );
++				// A refresh with a fraction (59.94) stays one: every clock below counts in mHz.
++				g_nNestedRefresh = int( lroundf( parse_float( optarg, "nested-refresh" ) * 1000.0f ) );
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index b908d9b5b2893481a67d06529edcb08545106d4b..2abf53ff3ed8f9dbd742fe3faf2f86985ed1d427 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -11619 +11619,6 @@ steamcompmgr_main(int argc, char **argv)
+-					g_SteamCompMgrLimitedAppRefreshCycle = gamescope::mHzToRefreshCycle( gamescope::ConvertHztomHz( nTargetFPS ) );
++					// A target that divides the refresh keeps the refresh's fraction: 59.94 fps
++					// under a 59.94 Hz display, 29.97 under half of it. Any other is whole.
++					if ( nTargetFPS > 0 && nRealRefreshHz % nTargetFPS == 0 )
++						g_SteamCompMgrLimitedAppRefreshCycle = g_SteamCompMgrAppRefreshCycle * ( nRealRefreshHz / nTargetFPS );
++					else
++						g_SteamCompMgrLimitedAppRefreshCycle = gamescope::mHzToRefreshCycle( gamescope::ConvertHztomHz( nTargetFPS ) );

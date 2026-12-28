@@ -1051,6 +1051,9 @@ impl Media {
                     else {
                         return Ok(());
                     };
+                    if s.stopping() || h.stop.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
                     let started = session.start_media(&config.c, &display.prepared, &mut workers)?;
                     session.run(
                         &mut leases.encoder,

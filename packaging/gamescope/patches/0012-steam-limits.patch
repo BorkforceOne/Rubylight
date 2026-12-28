@@ -1,0 +1,21 @@
+Punktfunk 0012 by Enrico Bühler (unom), MIT, Copyright (c) 2026 unom - Enrico Bühler.
+Adapted 2026-12-27 for RamazanKara’s Rubylight (formerly Butterpollo), Gamescope 3.17.3,
+single PipeWire stream and packed RGB capture. See ../README.md for licensing.
+
+Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
+https://github.com/RamazanKara/Rubylight
+
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 0e894cc8da66500ef07a439d544b6fab94ef8761..6ccced04c7e78c8e507687841d279a0b54abfe39 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -1255,0 +1256,5 @@ static void _update_app_target_refresh_cycle()
++	// A request that only changes refresh (Steam's "Disable Frame Limiter") stays uncapped as
++	// asked. Any other request for 0 keeps the `--framerate-limit` cap: on a headless output
++	// the limiter is the focused app's only pace.
++	if ( !g_nCombinedAppRefreshCycleChangeFPS[ type ] )
++		g_nSteamCompMgrTargetFPS = 0;
+@@ -8182,0 +8188,3 @@ handle_property_notify(xwayland_ctx_t *ctx, XPropertyEvent *ev)
++		// The legacy atom's 0 falls back to the CLI limit as well.
++		if ( !g_nSteamCompMgrTargetFPS )
++			g_nSteamCompMgrTargetFPS = g_nSteamCompMgrBaseTargetFPS;

@@ -139,6 +139,9 @@ struct App {
     /// The launch the PC refused until the user confirms closing the app it runs, while the
     /// launcher asks (`Dialog::ConfirmReplace`).
     pending_replace: Option<Box<LaunchPlan>>,
+    /// The client command run of a start restarted automatically after a full-chroma refusal: its
+    /// start command already ran and its end command stays with the retried stream.
+    pending_client_commands: Option<Arc<nightjar_desktop_media::client_commands::ClientCommandRun>>,
     /// The PC and game being quit because the player chose quit on leave for it.
     quitting_on_leave: Option<(u64, String)>,
     /// How many PCs had answered when the start's stream tip was last looked for (`tip_step`).
@@ -961,6 +964,9 @@ fn init_app_inner(
     } else {
         store
     };
+    if !second_screen::this_process() && !store.is_read_only() && !cfg!(feature = "demo-library") {
+        nightjar_desktop_media::client_commands::run_pending_notes(&store);
+    }
     let identity_store =
         nightjar_core::hosts::IdentityStore::open(store.dir()).with_read_only(store.is_read_only());
     // Asked before anything here saves them.
@@ -1118,6 +1124,7 @@ fn init_app_inner(
     });
     launcher.game_shortcuts = game_shortcut::offered();
     launcher.play_links = play_link::offered();
+    launcher.client_commands = nightjar_desktop_media::client_commands::offered();
     launcher.favourites = store.favourites();
     launcher.hidden_games = store.hidden_games();
     launcher.system_languages = sdl::preferred_languages();
@@ -1378,6 +1385,7 @@ fn init_app_inner(
         teardowns: Vec::new(),
         pending_launch: None,
         pending_replace: None,
+        pending_client_commands: None,
         quitting_on_leave: None,
         pending_end: None,
         added: None,

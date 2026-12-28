@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build and install the PyroWave C API (libpyrowave-shared.so.1) on Linux, from the same
-# pinned commit and patch set as build_pyrowave.sh uses for Windows.
+# pin and common patches as Windows, plus Linux-only SDK patches.
 #
 # Usage: rust/tools/build_pyrowave_linux.sh [prefix]    (default: $PWD/pyrowave-install)
 # Environment: PYROWAVE_WORKDIR, PYROWAVE_REPO, PYROWAVE_JOBS as in build_pyrowave.sh.
@@ -27,7 +27,8 @@ git -C "$SRC" fetch -q --depth 1 origin "$COMMIT"
 git -C "$SRC" -c advice.detachedHead=false checkout -q --force FETCH_HEAD
 [[ "$(git -C "$SRC" rev-parse HEAD)" == "$COMMIT" ]] || { echo "error: wrong PyroWave commit" >&2; exit 1; }
 (cd "$SRC" && bash ./checkout_granite.sh)
-for patch in "$PATCH_DIR"/*.patch; do
+patches=("$PATCH_DIR"/*.patch "$PATCH_DIR"/linux/*.patch)
+for patch in "${patches[@]}"; do
 	git -C "$SRC" apply "$patch"
 done
 cmake -S "$SRC" -B "$WORKDIR/build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
@@ -40,4 +41,4 @@ cp "$SRC/LICENSE" "$PREFIX/share/licenses/pyrowave/LICENSE"
 cp "$SRC/Granite/LICENSE" "$PREFIX/share/licenses/pyrowave/LICENSE.Granite"
 cp "$SRC/Granite/third_party/volk/LICENSE.md" "$PREFIX/share/licenses/pyrowave/LICENSE.volk.md"
 printf 'pyrowave_commit=%s\npatch_sha256=%s\nplatform=linux\n' "$COMMIT" \
-	"$(cat "$PATCH_DIR"/*.patch | git hash-object --stdin)" > "$PREFIX/share/pyrowave-shared/build-info.txt"
+	"$(cat "${patches[@]}" | git hash-object --stdin)" > "$PREFIX/share/pyrowave-shared/build-info.txt"

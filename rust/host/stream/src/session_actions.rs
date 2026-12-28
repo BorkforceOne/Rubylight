@@ -282,9 +282,15 @@ pub fn session_action_at(
             } else {
                 h.end_session_locked(Some(device))
             };
-            if matches!(done, Err(Refusal::NotOwner))
-                && device.ends_with(butterpollo_session::state::SECOND_SCREEN_SUFFIX)
-            {
+            // The screen launched last owns the session: the device's other one ends its own part.
+            let own_part = matches!(done, Err(Refusal::NotOwner))
+                && (device.ends_with(butterpollo_session::state::SECOND_SCREEN_SUFFIX)
+                    || h.with_session(|machine, _, _| {
+                        machine
+                            .owner()
+                            .is_some_and(|owner| crate::nvhttp::same_device(owner, device))
+                    }));
+            if own_part {
                 end_second_screen(
                     h,
                     device,
@@ -382,5 +388,36 @@ mod tests {
         assert_eq!(body.code, ErrorCode::HostInUse);
         assert_eq!(body.message, butterpollo_session::multiclient::REVOKED);
         assert_eq!(body.next_step, None, "waiting does not help");
+    }
+
+    #[test]
+    fn the_first_screen_can_disconnect_or_end_when_its_second_screen_owns_the_session() {
+        use crate::state::test_support::Fixture;
+        use butterpollo_session::{
+            native::{LAUNCH, VIEW},
+            session::Role,
+        };
+
+        for action in [Action::Disconnect, Action::End] {
+            let f = Fixture::new();
+            let device = f.client(VIEW | LAUNCH);
+            let first = f.session(device.clone(), Role::Stream);
+            let second = device.clone().second_screen();
+            let second_stream = f.session(second.clone(), Role::Stream);
+            let mut launch = f.host.session_begin(&second.uuid, None);
+            launch.succeed();
+            drop(launch);
+            assert_eq!(
+                f.host.session_snapshot().owner.as_deref(),
+                Some(second.uuid.as_str())
+            );
+            let target = crate::nvhttp::QuitTarget::capture(&f.host)
+                .expect("a quit target")
+                .on_stream(&first);
+            let result = session_action_at(&f.host, &device, action, Some(target));
+            assert!(result.is_ok(), "{action:?}: {result:?}");
+            assert!(first.stopping(), "{action:?}");
+            assert!(!second_stream.stopping(), "{action:?}");
+        }
     }
 }

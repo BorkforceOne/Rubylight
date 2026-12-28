@@ -1,0 +1,1 @@
+- On Windows, PyroWave reuses image views to reduce CPU work when encoding each frame.

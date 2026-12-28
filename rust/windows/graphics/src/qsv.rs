@@ -25,6 +25,8 @@ mod usage;
 mod card_tests;
 
 pub(crate) use adapter::driver_version;
+pub(crate) use blur::Blur;
+pub(crate) use stall::Stall;
 
 use crate::capture::{Device, GpuImage, Image, Pixel};
 use crate::encoder::{Encoded, Unit};

@@ -1,0 +1,30 @@
+Punktfunk 0014 by Enrico Bühler (unom), MIT, Copyright (c) 2026 unom - Enrico Bühler.
+Adapted 2026-12-27 for RamazanKara’s Rubylight (formerly Butterpollo), Gamescope 3.17.3,
+single PipeWire stream and packed RGB capture. See ../README.md for licensing.
+
+Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
+https://github.com/RamazanKara/Rubylight
+
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 6ccced04c7e78c8e507687841d279a0b54abfe39..31777c499217969c5e1f61defd75e7c6053628fd 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -3240,0 +3241,18 @@ static void paint_pipewire()
++	// Rubylight sets -r to the exact client rate; with adaptive sync every game commit
++	// would otherwise composite and push a frame the consumer throws away. Returning before the
++	// statics update leaves the change pending, so the next vblank pushes the newest content.
++	// Half an interval of slack keeps a game at exactly that rate from losing every other frame
++	// to jitter; the clamp stops a burst after a quiet stretch.
++	{
++		const struct spa_fraction maxFramerate = { uint32_t( g_nOutputRefresh ), 1000 };
++		if ( maxFramerate.num > 0 && maxFramerate.denom > 0 )
++		{
++			static uint64_t s_ulNextPushNs = 0;
++			const uint64_t ulIntervalNs = ( 1'000'000'000ull * maxFramerate.denom ) / maxFramerate.num;
++			const uint64_t ulNow = get_time_in_nanos();
++			if ( ulNow + ulIntervalNs / 2 < s_ulNextPushNs )
++				return;
++			s_ulNextPushNs = std::max( s_ulNextPushNs, ulNow - std::min( ulNow, ulIntervalNs ) ) + ulIntervalNs;
++		}
++	}
++

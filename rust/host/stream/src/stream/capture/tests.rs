@@ -462,6 +462,29 @@ fn a_stream_nobody_watches_ends_a_gpu_recovery_with_its_new_capture() -> Result<
 }
 
 #[test]
+fn a_late_report_of_the_old_devices_loss_does_not_reopen_the_new_capture() -> Result<()> {
+    let latest = Arc::new(Latest::new());
+    let warnings = Arc::new(butterpollo_session::session::Warnings::default());
+    let loss = DeviceLost(0x887a0005_u32 as i32);
+    let encoder = latest.subscribe(Weak::new())?;
+    latest.publish_captured(Arc::new(1u8), Instant::now())?;
+    // The capture finds the loss first and reopens; the encoder reports it before it lets go.
+    latest.device_lost(loss, &warnings, Instant::now())?;
+    assert!(latest.take_device_restart()?);
+    latest.begin_recovery()?;
+    latest.device_lost(loss, &warnings, Instant::now())?;
+    latest.release_generation(&encoder);
+    latest.reopened();
+    assert!(!latest.take_device_restart()?);
+    latest.publish_captured(Arc::new(2), Instant::now())?;
+    assert!(latest.current()?.is_some(), "the first new picture is kept");
+    // The new device lost before its first encoded picture still restarts the capture.
+    latest.device_lost(loss, &warnings, Instant::now())?;
+    assert!(latest.take_device_restart()?);
+    Ok(())
+}
+
+#[test]
 fn reset_wakes_each_waiter_and_skips_waiting_until_resources_are_released() -> Result<()> {
     let latest = Arc::new(Latest::<u8>::new());
     let consumer = latest.subscribe(Weak::new())?;

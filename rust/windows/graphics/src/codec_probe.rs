@@ -395,7 +395,9 @@ fn encoder_options(config: &Config) -> BTreeMap<String, String> {
         .values
         .iter()
         .filter(|(key, _)| {
-            key.starts_with("amd_") || key.starts_with("nvenc_") || key.as_str() == "encoder"
+            key.starts_with("amd_")
+                || key.starts_with("nvenc_")
+                || matches!(key.as_str(), "encoder" | "stream_preset")
         })
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect()

@@ -60,8 +60,8 @@ pub use adapters::{
 };
 pub(crate) use adapters::{adapter_pnp_id, display_rect, window_client, window_cursor};
 use adapters::{
-    hardware_adapter, headless_candidate, preference_orders, require_encoding_duplication,
-    select_display,
+    check_owned_window, hardware_adapter, headless_candidate, preference_orders,
+    require_encoding_duplication, select_display,
 };
 #[cfg(test)]
 use adapters::{headless_gpu, next_switch, orders_by_luid, pinned_choice};
@@ -373,7 +373,7 @@ impl Capture {
             window::refuse_backend(kind)?;
             window::require_capture(crate::process_info::windows_build())?;
             // Refused before a helper starts; the capture checks again.
-            window::check(target.handle())?;
+            check_owned_window(target)?;
         }
         let window = target.as_ref().map(WindowTarget::handle);
         let client = target.as_ref().is_some_and(|target| target.client);

@@ -1,0 +1,45 @@
+Punktfunk 0018 by Enrico Bühler (unom), MIT, Copyright (c) 2026 unom - Enrico Bühler.
+Adapted 2026-12-27 for RamazanKara’s Rubylight (formerly Butterpollo), Gamescope 3.17.3,
+single PipeWire stream and packed RGB capture. See ../README.md for licensing.
+
+Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
+https://github.com/RamazanKara/Rubylight
+
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 31777c499217969c5e1f61defd75e7c6053628fd..b908d9b5b2893481a67d06529edcb08545106d4b 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -677,0 +678,4 @@ update_color_mgmt()
++// Screenshot and capture LUTs follow the live SDR-on-HDR luminance and rebuild when it changes.
++// SDR maps into the BT.2020 container colorimetrically (wideness 0): the container is not a
++// panel, so widening SDR toward its primaries only oversaturates. PQ into an SDR target rolls
++// onto SDR white with BT.2390, so HDR reference white lands just below it.
+@@ -681,2 +685,18 @@ update_screenshot_color_mgmt()
+-	create_color_mgmt_luts(k_ScreenshotColorMgmt, g_ScreenshotColorMgmtLuts);
+-	create_color_mgmt_luts(k_ScreenshotColorMgmtHDR, g_ScreenshotColorMgmtLutsHDR);
++	static float s_flBuiltSDRNits = 0.f;
++	const float flSDRNits = g_ColorMgmt.pending.flSDROnHDRBrightness;
++	if ( flSDRNits == s_flBuiltSDRNits )
++		return;
++	s_flBuiltSDRNits = flSDRNits;
++
++	gamescope_color_mgmt_t sdr = k_ScreenshotColorMgmt;
++	sdr.flInternalDisplayBrightness = flSDRNits;
++	sdr.hdrTonemapOperator = ETonemapOperator_EETF2390_MaxChan;
++	// A fixed 1000-nit source: content mastered brighter clips above it.
++	sdr.hdrTonemapSourceMetadata = { 0.f, 1000.f };
++	sdr.hdrTonemapDisplayMetadata = { 0.f, flSDRNits };
++	create_color_mgmt_luts(sdr, g_ScreenshotColorMgmtLuts);
++
++	gamescope_color_mgmt_t hdr = k_ScreenshotColorMgmtHDR;
++	hdr.sdrGamutWideness = 0.f;
++	hdr.flSDROnHDRBrightness = flSDRNits;
++	create_color_mgmt_luts(hdr, g_ScreenshotColorMgmtLutsHDR);
+@@ -3115,2 +3135,3 @@ static void paint_pipewire()
+-	// (see update_screenshot_color_mgmt), so SDR content lands in the PQ container at
+-	// --hdr-sdr-content-nits, HDR content passes through, and mixed scenes composite correctly.
++	// (see update_screenshot_color_mgmt), so SDR content lands in the PQ container at the live
++	// SDR-on-HDR luminance, HDR content passes through, and mixed scenes composite correctly.
++	update_screenshot_color_mgmt();
+@@ -3919,0 +3941 @@ paint_all( global_focus_t *pFocus, bool async, bool bRepeatFrame )
++			update_screenshot_color_mgmt();

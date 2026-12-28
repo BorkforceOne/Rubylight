@@ -1,0 +1,4 @@
+[wrap-git]
+url = https://gitlab.freedesktop.org/wayland/wayland-protocols.git
+revision = ee78491a237eaff9389a0ccf8680521d074407d3
+depth = 1

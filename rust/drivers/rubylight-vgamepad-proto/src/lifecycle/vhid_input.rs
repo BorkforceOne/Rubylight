@@ -571,7 +571,13 @@ impl VhidMouseState {
             return DriverStatus::InvalidParameter;
         };
         let multi = |v: u8| if v != 0 { MOUSE_WHEEL_MULTIPLIER } else { 1 };
-        self.multiplier = [multi(bits & 0x03), multi((bits >> 2) & 0x03)];
+        let multiplier = [multi(bits & 0x03), multi((bits >> 2) & 0x03)];
+        for (axis, value) in multiplier.into_iter().enumerate() {
+            if self.multiplier[axis] != value {
+                self.multiplier[axis] = value;
+                self.scroll[axis] = 0;
+            }
+        }
         DriverStatus::Success
     }
 }

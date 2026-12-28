@@ -8,7 +8,8 @@
 //! audio decrypt failure for Opus PLC, recovering audio when data follows parity, validating
 //! GF8 repair widths, draining reordered shards across multiple video blocks and frames
 //! before committing a loss, and asking early for a lost frame although a packet arrived out of
-//! order before: only a request that proved needless pauses the next ones).
+//! order before: only a request that proved needless pauses the next ones, and refusing an audio
+//! packet that ends after its header).
 //! The fixture is keyed by a digest of each run's inputs.
 //!
 //! The test hosts follow the Rubylight host's packetizers (`rust/core/src/packet.rs`).

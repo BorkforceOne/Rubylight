@@ -1,0 +1,70 @@
+Punktfunk 0009 by luxus, MIT, Copyright (c) 2026 unom - Enrico Bühler.
+Adapted 2026-12-27 for RamazanKara’s Rubylight (formerly Butterpollo), Gamescope 3.17.3,
+single PipeWire stream. See ../../README.md for licensing.
+
+Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
+https://github.com/RamazanKara/Rubylight
+
+diff --git a/src/pipewire.cpp b/src/pipewire.cpp
+index c683b3a5f2c8df35a9e8f31123123ffc323aaaf6..63518e37ac1604efbf977d1c8df4852c18d31a35 100644
+--- a/src/pipewire.cpp
++++ b/src/pipewire.cpp
+@@ -9,0 +10 @@
++#include <mutex>
+@@ -105,0 +107,23 @@ static void destroy_buffer(struct pipewire_buffer *buffer) {
++// The PipeWire thread must not destroy CVulkanTextures: steamcompmgr may be
++// inside vulkan_screenshot on another buffer of the same device. Queue the
++// corpse and let steamcompmgr delete it on the next vblank.
++static std::mutex s_deadBuffersMutex;
++static std::vector<struct pipewire_buffer *> s_deadBuffers;
++
++static void bury_buffer(struct pipewire_buffer *buffer)
++{
++	std::lock_guard<std::mutex> lock(s_deadBuffersMutex);
++	s_deadBuffers.push_back(buffer);
++}
++
++void pipewire_reap_dead_buffers(void)
++{
++	std::vector<struct pipewire_buffer *> dead;
++	{
++		std::lock_guard<std::mutex> lock(s_deadBuffersMutex);
++		dead.swap(s_deadBuffers);
++	}
++	for (struct pipewire_buffer *buffer : dead)
++		destroy_buffer(buffer);
++}
++
+@@ -387 +411 @@ static void dispatch_nudge(struct pipewire_state *state, int fd)
+-			destroy_buffer(buffer);
++			bury_buffer(buffer);
+@@ -677 +701,2 @@ error:
+-	delete buffer;
++	buffer->buffer = nullptr;
++	bury_buffer(buffer);
+@@ -697 +722 @@ static void stream_handle_remove_buffer(void *data, struct pw_buffer *pw_buffer)
+-		destroy_buffer(buffer);
++		bury_buffer(buffer);
+diff --git a/src/pipewire.hpp b/src/pipewire.hpp
+index b4d7e296d0340a364e575deb6a99738f28f93305..d0b510cae20ce5cd798a499a4e945ab544246085 100644
+--- a/src/pipewire.hpp
++++ b/src/pipewire.hpp
+@@ -62,0 +63,3 @@ void pipewire_destroy_buffer(struct pipewire_buffer *buffer);
++// Destroy textures queued by the PipeWire thread. Must run on steamcompmgr —
++// CVulkanTexture's dtor talks to the Vulkan device.
++void pipewire_reap_dead_buffers(void);
+diff --git a/src/steamcompmgr.cpp b/src/steamcompmgr.cpp
+index 9cc7a14a3fa8f5e1392332733eff55677eefe0ff..672271afceaa591c7f3400a48cc5d7bff98ff869 100644
+--- a/src/steamcompmgr.cpp
++++ b/src/steamcompmgr.cpp
+@@ -12069,2 +12069,8 @@ steamcompmgr_main(int argc, char **argv)
+-		if ( vblank && pipewire_is_streaming() )
+-			paint_pipewire();
++		// Reap even when the consumer is gone: linger keeps us alive, and textures
++		// queued by remove_buffer must die on this thread, not PipeWire's.
++		if ( vblank )
++		{
++			pipewire_reap_dead_buffers();
++			if ( pipewire_is_streaming() )
++				paint_pipewire();
++		}

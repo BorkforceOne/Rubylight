@@ -294,6 +294,7 @@ impl Streaming {
                     }
                 }
                 Notice::Doctor(answer) => self.doctor_answer(answer),
+                Notice::ClientCommand(text) => self.show_toast(text),
                 Notice::HardwareMetrics { generation, result } => {
                     let answer = hardware_answer(&result);
                     match &result {
@@ -340,15 +341,17 @@ impl Streaming {
                 self.show_toast(why.message());
             }
         }
-        let sc26_input = (self.settings.controllers && self.facts.role != AppRole::RemoteMonitor)
+        let sc26_input = self
+            .sends_controllers()
             .then(|| self.session.input_handle());
-        let sc26_send_live = sc26_live_forwarding_allowed(
-            (self.menu_visible && !self.split_pads_play()) || self.split_input_held(),
-            self.curtain_down(),
-            virtual_keyboard_open || self.radial_wheel_visible,
-            self.pads_focused(),
-            self.settings.background_controllers,
-        );
+        let sc26_send_live = self.sends_controllers()
+            && sc26_live_forwarding_allowed(
+                (self.menu_visible && !self.split_pads_play()) || self.split_input_held(),
+                self.curtain_down(),
+                virtual_keyboard_open || self.radial_wheel_visible,
+                self.pads_focused(),
+                self.settings.background_controllers,
+            );
         let sc26_action = pads.poll_sc26_handle_with_local_actions(
             sc26_input.as_ref(),
             sc26_send_live,
@@ -398,8 +401,7 @@ impl Streaming {
             self.tick_controller_mouse(pads);
         }
         if !virtual_keyboard_open
-            && self.settings.controllers
-            && self.facts.role != AppRole::RemoteMonitor
+            && self.sends_controllers()
             && !self.menu_visible
             && (self.pads_focused()
                 || (self.settings.background_controllers && !self.curtain_down()))
@@ -417,29 +419,32 @@ impl Streaming {
         } else {
             self.guide_waiting = false;
         }
-        let mut status = [0u8; 16];
-        if self.controller_audio_available() {
-            for pad in &pads.pads {
-                if let (Some(slot), Some(audio)) = (pad.slot(), &pad.audio) {
-                    status[usize::from(slot)] =
-                        audio.status(self.settings.microphone, self.microphone_muted);
-                } else if let Some(slot) = pad.slot().filter(|_| pad.plays_pcm()) {
-                    // Bluetooth: playback, no microphone.
-                    status[usize::from(slot)] = 1;
+        if self.sends_controllers() {
+            let mut status = [0u8; 16];
+            if self.controller_audio_available() {
+                for pad in &pads.pads {
+                    if let (Some(slot), Some(audio)) = (pad.slot(), &pad.audio) {
+                        status[usize::from(slot)] =
+                            audio.status(self.settings.microphone, self.microphone_muted);
+                    } else if let Some(slot) = pad.slot().filter(|_| pad.plays_pcm()) {
+                        // Bluetooth: playback, no microphone.
+                        status[usize::from(slot)] = 1;
+                    }
                 }
             }
-        }
-        if status != self.audio_status.0 || self.audio_status.1.elapsed() >= Duration::from_secs(1)
-        {
-            for (index, &flags) in status.iter().enumerate() {
-                if flags != 0 || self.audio_status.0[index] != 0 {
-                    let _ = self.session.send(ClientMessage::ControllerAudioStatus {
-                        controller: index as u16,
-                        flags,
-                    });
+            if status != self.audio_status.0
+                || self.audio_status.1.elapsed() >= Duration::from_secs(1)
+            {
+                for (index, &flags) in status.iter().enumerate() {
+                    if flags != 0 || self.audio_status.0[index] != 0 {
+                        let _ = self.session.send(ClientMessage::ControllerAudioStatus {
+                            controller: index as u16,
+                            flags,
+                        });
+                    }
                 }
+                self.audio_status = (status, Instant::now());
             }
-            self.audio_status = (status, Instant::now());
         }
     }
 
@@ -449,8 +454,7 @@ impl Streaming {
     pub fn tick_controller_mouse(&mut self, pads: &mut Gamepads) {
         self.controller_mouse_active = false;
         self.controller_mouse_next_tick = None;
-        if self.settings.controllers
-            && self.facts.role != AppRole::RemoteMonitor
+        if self.sends_controllers()
             && !self.menu_visible
             && (self.pads_focused() || self.settings.background_controllers)
             && pads.mouse_active()
@@ -551,7 +555,7 @@ impl Streaming {
                 controller,
                 motion_type,
                 report_rate_hz,
-            } => {
+            } if self.sends_controllers() => {
                 let input = self.session.input_handle();
                 pads.set_motion(controller, motion_type, report_rate_hz, Some(&input));
             }
