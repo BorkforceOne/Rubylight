@@ -44,6 +44,15 @@ test('Linux keeps shared encoder IDs and window matching, with a private close d
   assert.equal(linux.has('capture_window_frame'), false);
 });
 
+test('Linux offers limits only for sources it can sync', async () => {
+  const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
+  const limits = linuxSettings(parts).map(setting => setting.key).filter(key => key.startsWith('library_limit_'));
+  assert.deepEqual(limits.sort(), ['epic', 'gog', 'local', 'rom', 'steam', 'total'].map(source => 'library_limit_' + source));
+  for (const source of ['battlenet', 'ea', 'microsoft', 'playnite', 'ubisoft']) {
+    assert.ok(settings.has('library_limit_' + source), source);
+  }
+});
+
 test('Linux offers static HDR controls without promising dynamic metadata', async () => {
   const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
   const keys = new Set(linuxSettings(parts).map(setting => setting.key));

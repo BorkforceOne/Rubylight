@@ -11,6 +11,7 @@ const windowsOnly = new Set([
   'rtss_install_path', 'rtss_frame_limit_type', 'capture_gpu_priority',
   'keyboard_mode', 'mouse_mode', 'ds4_back_as_touchpad_click', 'sdl_gamepad_compatibility',
   'background_mode', 'nucleus_path', 'nucleus_coop_players', 'lossless_scaling_path',
+  'library_limit_battlenet', 'library_limit_ea', 'library_limit_microsoft', 'library_limit_playnite', 'library_limit_ubisoft',
   'library_microsoft_enabled', 'microsoft_exclude_games', 'library_battlenet_enabled', 'battlenet_exclude_games',
   'library_ea_enabled', 'ea_exclude_games', 'library_ubisoft_enabled', 'ubisoft_exclude_games',
 ]);
