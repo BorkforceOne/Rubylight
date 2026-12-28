@@ -475,7 +475,9 @@ pub(crate) fn log_display(window: *mut SDL_Window, display: Display) {
         (true, None) => ", no native mode listed".to_owned(),
     };
     // Own Space's Native stops below a MacBook's notch (`space_notch_rows`).
-    let notch = match panel_pixels(id).map(|(_, h)| space_notch_rows(window, id, h)) {
+    let notch = match panel_pixels(id)
+        .filter(|&(_, h)| space_notch_rows(window, id, h) > 0)
+        .map(|(_, h)| h.saturating_sub(display.height)) {
         Some(rows) if rows > 0 => format!(", {rows} rows beside the notch left out for Own Space"),
         _ => String::new(),
     };

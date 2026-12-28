@@ -124,11 +124,11 @@ fn native_in_a_space_stops_below_a_macbooks_notch() {
         refresh_hz: 120.0,
         refresh_reported: true,
     };
-    // Own Space: a fullscreen Space stops below the notch's 64 rows (32 points at 2x).
+    // Own Space: the 64-row camera inset excludes the gap below the camera.
     let space = below_notch(mbp, 64);
     assert_eq!(
         (space.width, space.height),
-        (3024, 1900),
+        (3024, 1890),
         "the area below the notch"
     );
     assert_eq!(
@@ -138,7 +138,7 @@ fn native_in_a_space_stops_below_a_macbooks_notch() {
     let (w, h, fps, _) = stream_mode(&Settings::default(), space);
     assert_eq!(
         (w, h, fps),
-        (3024, 1900, 120),
+        (3024, 1890, 120),
         "Native streams the window's own size"
     );
     let (w, h, _, _) = stream_mode(
@@ -150,7 +150,7 @@ fn native_in_a_space_stops_below_a_macbooks_notch() {
     );
     assert_eq!(
         (w, h),
-        (1512, 950),
+        (1512, 946),
         "a Native step scales the area below the notch"
     );
     let fixed = Settings {
@@ -164,11 +164,14 @@ fn native_in_a_space_stops_below_a_macbooks_notch() {
         "a chosen size stays as chosen"
     );
     // Borderless covers the notch, and a display without one has nothing to leave out.
+    assert_eq!(below_notch(mbp, 74).height, 1890);
+    let other = Display { width: 3200, ..mbp };
+    assert_eq!(below_notch(other, 64).height, 1900);
     let whole = below_notch(mbp, 0);
     assert_eq!((whole.width, whole.height), (3024, 1964));
     assert_eq!(
-        below_notch(mbp, 65).height,
-        1898,
+        below_notch(mbp, 75).height,
+        1888,
         "an odd count keeps the height even, inside the area"
     );
     assert_eq!(
