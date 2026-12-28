@@ -446,18 +446,23 @@ impl MediaShared {
             self.frame_taken();
         } else if now_us() >= self.load_again_at_us.load(Ordering::Relaxed) {
             *recovery = LegacyRecovery::Failed;
-            let message = trf(
-                "The video decoder stopped working: no picture for {} s.",
-                &[&(LOAD_AGAIN_US / 1_000_000)],
-            );
-            if let Some(Err(error)) = played {
-                self.fail(MediaFailure::Video(Self::detail(&message, error)));
-            } else {
-                self.fail(MediaFailure::Video(message));
-            }
-            crate::sdl::wake();
+            self.legacy_stopped(played.and_then(|result| result.as_ref().err()));
         }
         *recovery
+    }
+
+    /// The decoder already played this size. Retrying smaller after a mid-stream stall
+    /// starts the same cycle again on webOS 4.4 (Nightjar #472).
+    fn legacy_stopped(&self, error: Option<&String>) {
+        let message = trf(
+            "The video decoder stopped working: no picture for {} s.",
+            &[&(LOAD_AGAIN_US / 1_000_000)],
+        );
+        self.fail(MediaFailure::Other(match error {
+            Some(error) => Self::detail(&message, error),
+            None => message,
+        }));
+        crate::sdl::wake();
     }
 
     pub fn take_failure(&self) -> Option<MediaFailure> {
@@ -993,6 +998,8 @@ impl AudioRenderer for NdlAudio {
 struct LegacyVideo {
     shared: Arc<MediaShared>,
     owner: Option<u64>,
+    /// A single picture from the replacement must not buy another restart.
+    reopened: bool,
     /// A stream above 1080p60, watched until its first picture.
     watched: Option<(Mode, PictureWatch)>,
     /// The bitrate the stream was started with.
@@ -1071,7 +1078,9 @@ impl LegacyVideo {
             setup.width,
             setup.height,
             area,
-            large.is_some(),
+            // Use the callback feed from the first frame, as on Moonlight TV. Plain
+            // play can stop taking pictures around frame 290 even at 720p on webOS 4.
+            true,
         );
         match (opened, large) {
             (Ok(owner), _) => {
@@ -1185,8 +1194,15 @@ impl LegacyVideo {
                 && self.shared.frame_refused(start)
                 && self.shared.frames.load(Ordering::Relaxed) != 0
             {
+                if self.reopened {
+                    self.owner = None;
+                    legacy.close_video_if_owner(owner);
+                    self.shared.legacy_stopped(played.as_ref().err());
+                    return DecodeStatus::Ok;
+                }
                 match legacy.reopen_video(owner, crate::APP_ID) {
                     Ok(Some(next)) => {
+                        self.reopened = true;
                         self.owner = Some(next);
                         self.watched = None;
                         self.shared
@@ -1196,8 +1212,7 @@ impl LegacyVideo {
                     Ok(None) => {}
                     Err(e) => {
                         self.owner = None;
-                        self.shared.fail_video(e);
-                        crate::sdl::wake();
+                        self.shared.legacy_stopped(Some(&e));
                     }
                 }
             }
@@ -1631,6 +1646,7 @@ pub fn video_decoder(shared: Arc<MediaShared>, kbps: u32) -> Box<dyn VideoDecode
         Box::new(LegacyVideo {
             shared,
             owner: None,
+            reopened: false,
             watched: None,
             kbps,
             refuse: decoder_limit::refuse,
@@ -2081,6 +2097,7 @@ mod tests {
         let video = LegacyVideo {
             shared: MediaShared::new(AudioConfiguration::STEREO, false),
             owner: None,
+            reopened: false,
             watched: None,
             kbps,
             refuse: |what| REFUSED.lock().unwrap_or_else(|p| p.into_inner()).push(what),
@@ -2199,7 +2216,7 @@ mod tests {
     }
 
     #[test]
-    fn legacy_play_failure_reopens_once_per_stall_and_waits_for_a_key_frame() {
+    fn legacy_play_failure_reopens_once_per_stream_and_waits_for_a_key_frame() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let legacy = fake_legacy(1920);
         let mut video = legacy_1080p_stream(&legacy);
@@ -2214,7 +2231,8 @@ mod tests {
             frame.frame_type = FrameType::P;
         }
 
-        // Nightjar #472: plain play starts refusing every frame, including requested IDRs.
+        assert_eq!(legacy.shows_pictures(first), Some(false));
+        // Nightjar #472: the decoder starts refusing every frame, including requested IDRs.
         LEGACY_PLAY_FAIL.store(true, Ordering::SeqCst);
         frame.number = 288;
         assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::NeedIdr);
@@ -2245,21 +2263,42 @@ mod tests {
         assert!(!shared.stalled());
         assert_eq!(shared.frames.load(Ordering::Relaxed), 288);
 
-        // If even a fresh decoder refuses every IDR, stop instead of reopening forever.
+        // A brief recovery followed by another stall must not reopen or relaunch at 720p.
         LEGACY_PLAY_FAIL.store(true, Ordering::SeqCst);
         assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::NeedIdr);
         five_seconds_pass();
-        assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::NeedIdr);
-        let third = video.owner.unwrap();
-        assert_ne!(third, second);
-        assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::NeedIdr);
-        assert_eq!(video.owner, Some(third));
-        five_seconds_pass();
-        video.submit_with(&legacy, &frame);
+        assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
         assert!(video.owner.is_none());
-        assert!(legacy.play_video(third, &[1]).is_err());
-        assert!(shared.take_error().contains("fake error"));
+        assert!(legacy.play_video(second, &[1]).is_err());
+        assert!(matches!(
+            shared.take_failure(),
+            Some(MediaFailure::Other(message)) if message.contains("fake error")
+        ));
+        assert!(shared.take_failure().is_none());
         assert!(refused().is_empty());
+    }
+
+    #[test]
+    fn legacy_replacement_refusing_every_key_frame_closes_once() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let legacy = fake_legacy(1920);
+        let mut video = legacy_1080p_stream(&legacy);
+        let mut frame = Frame::default();
+        frame.frame_type = FrameType::Idr;
+        assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+        let owner = reopen_stalled(&mut video, &legacy);
+        LEGACY_PLAY_FAIL.store(true, Ordering::SeqCst);
+        assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::NeedIdr);
+        assert_eq!(video.owner, Some(owner));
+        video.shared.load_again_at_us.store(1, Ordering::Relaxed);
+        assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+        assert!(video.owner.is_none());
+        assert!(legacy.play_video(owner, &[1]).is_err());
+        assert!(matches!(
+            video.shared.take_failure(),
+            Some(MediaFailure::Other(message)) if message.contains("fake error")
+        ));
+        assert!(video.shared.take_failure().is_none());
     }
 
     #[test]
@@ -2284,7 +2323,10 @@ mod tests {
             assert_eq!(video.owner, Some(owner));
             assert!(video.shared.take_error().is_empty());
             video.shared.load_again_at_us.store(1, Ordering::Relaxed);
-            assert!(!video.shared.take_error().is_empty());
+            assert!(matches!(
+                video.shared.take_failure(),
+                Some(MediaFailure::Other(_))
+            ));
             assert!(video.shared.take_error().is_empty());
             assert!(refused().is_empty());
             legacy.close_video();
