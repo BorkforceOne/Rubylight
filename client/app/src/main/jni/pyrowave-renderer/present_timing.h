@@ -100,6 +100,9 @@ public:
     // are cached by host timestamp: waiting/polling the same frame cannot move its
     // deadline or accumulate another frame of latency. Local ptsUs is NOT an input.
     Plan plan(int64_t hostPresentationTimeUs, int64_t readyNs) {
+        // Also while the window shows them, for layerBetter()
+        if ((mode_ == Mode::Immediate || mode_ == Mode::Balanced) && hostPresentationTimeUs > 0 &&
+            validTime(readyNs)) learnNetwork(hostPresentationTimeUs, readyNs);
         if (hold_ && (mode_ == Mode::Immediate || mode_ == Mode::Balanced) && phaseNs_ != 0 &&
             hostPresentationTimeUs > 0 && validTime(readyNs)) return planHeld(hostPresentationTimeUs, readyNs);
         if (mode_ == Mode::Immediate || hostPresentationTimeUs <= 0 || !validTime(readyNs) ||
@@ -230,6 +233,15 @@ public:
     int64_t leadNs() const { return hold_ ? heldLeadNs() : leadNs_; }
     // planHeld(): how much longer than they need pictures are kept for the network's sake
     int64_t networkHoldNs() const { return networkHoldNs_; }
+    // Whether planHeld() on the layer is better than the window's queue. Only Low latency with a picture
+    // for every refresh can be better off with the queue: once full it stays full, three refreshes deep
+    // at 120 Hz. On a network that pauses often that costs no more than the layer has to hold and shows
+    // them more evenly; on a calm one the layer is 4 to 8 ms faster and about as even. At 60 Hz the queue is a refresh
+    // shorter and never the slower one.
+    bool layerBetter() const {
+        if (mode_ != Mode::Immediate || heldForDelay()) return true;
+        return periodNs_ < kShortQueueNs && networkEven_;
+    }
     int64_t periodNs() const { return periodNs_; }
     int64_t phaseNs() const { return phaseNs_; }
     // When the last picture planned was wanted, before the display's refreshes; 0 before there is one.
@@ -274,6 +286,10 @@ private:
     static constexpr size_t kNetworkEvery = 64;
     static constexpr size_t kNetworkLatePercent = 3;
     static constexpr unsigned kNetworkCalm = 4;
+    // layerBetter(): how many answers in a row must say that the network is calm (all but a few pictures
+    // within two refreshes), about 9 s at 120 fps after the last pauses are forgotten; and the refresh from which the window's queue is a short one
+    static constexpr unsigned kNetworkEven = 16;
+    static constexpr int64_t kShortQueueNs = 12'000'000;
     static constexpr int64_t kNetworkJumpNs = 1'000'000'000;
     static constexpr int64_t kNetworkHostLimitUs = 1'000'000'000'000'000;
     struct Entry {
@@ -335,11 +351,10 @@ private:
     // shows at that one instead of the last.
     //
     // On a network that brings pictures unevenly a first refresh is chosen later by networkHoldNs_, so
-    // the late ones still make theirs. The pictures wait at the compositor, a refresh ahead: here the
-    // next one ready would take the place of one still waiting.
+    // the late ones still make theirs. The pictures wait at the compositor, up to two refreshes ahead:
+    // here the next ones ready, all at once after a pause, would take the place of one still waiting.
     Plan planHeld(int64_t hostUs, int64_t readyNs) {
         if (anchored_ && hostUs == lastHostUs_) return lastPlan_;
-        learnNetwork(hostUs, readyNs);
         const int64_t leadNs = heldLeadNs();
         int64_t targetNs = nextVsync(readyNs + leadNs + networkHoldNs_);
         if (anchored_ && hostUs > lastHostUs_ && hostUs - lastHostUs_ < pauseGapNs() / 1000 &&
@@ -367,7 +382,7 @@ private:
         anchored_ = true;
         lastHostUs_ = hostUs;
         lastReadyNs_ = readyNs;
-        lastPlan_ = {std::max(readyNs, targetNs - leadNs - kHeldLateNs - periodNs_), targetNs - periodNs_ / 2, targetNs,
+        lastPlan_ = {std::max(readyNs, targetNs - leadNs - kHeldLateNs - periodNs_ * 2), targetNs - periodNs_ / 2, targetNs,
                      true, targetNs};
         return lastPlan_;
     }
@@ -377,7 +392,8 @@ private:
     // there. More at once, less only after a while, so the hold does not go up and down.
     // Low latency counts on more being spare and holds half a refresh at most, Balanced three quarters.
     void learnNetwork(int64_t hostUs, int64_t readyNs) {
-        if (hostUs > kNetworkHostLimitUs) return;
+        if (hostUs > kNetworkHostLimitUs || hostUs == learnedUs_) return;
+        learnedUs_ = hostUs;
         const int64_t late = readyNs - hostUs * 1000;
         // The PC's times start anew, or a long stall: what was seen before says nothing about now
         if (arrivals_ != 0 && std::abs(late - arrivedLate_[(arrivals_ - 1) % kNetworkPictures]) > kNetworkJumpNs) {
@@ -391,9 +407,16 @@ private:
         const auto usual = sorted.begin() + count * (100 - kNetworkLatePercent) / 100;
         std::nth_element(sorted.begin(), usual, sorted.begin() + count);
         const int64_t earliest = *std::min_element(sorted.begin(), usual + 1);
+        const int64_t spreadNs = *usual - earliest;
+        if (spreadNs > periodNs_ * 2) {
+            evenAnswers_ = 0;
+            if (spreadNs > periodNs_ * 5 / 2) networkEven_ = false;
+        } else if (++evenAnswers_ >= kNetworkEven || arrivals_ == kNetworkFirst) {
+            networkEven_ = true;
+        }
         const bool low = mode_ == Mode::Immediate;
         const int64_t quarterNs = periodNs_ / 4;
-        const int64_t uncoveredNs = *usual - earliest - quarterNs * (low ? 2 : 1);
+        const int64_t uncoveredNs = spreadNs - quarterNs * (low ? 2 : 1);
         const int64_t most = low ? 2 : 3;
         const int64_t wantedNs =
                 quarterNs * std::clamp<int64_t>((uncoveredNs + quarterNs - 1) / quarterNs, 0, most);
@@ -470,6 +493,8 @@ private:
         heldTried_ = false;
         networkHoldNs_ = 0;
         networkCalm_ = 0;
+        networkEven_ = false;
+        evenAnswers_ = 0;
     }
     void anchor(int64_t hostUs, int64_t readyNs) {
         clearTimeline();
@@ -499,6 +524,9 @@ private:
     size_t arrivals_ = 0;
     int64_t networkHoldNs_ = 0;
     unsigned networkCalm_ = 0;
+    int64_t learnedUs_ = 0;
+    bool networkEven_ = false;
+    unsigned evenAnswers_ = 0;
     bool anchored_ = false;
     int64_t anchorHostUs_ = 0;
     int64_t anchorLocalNs_ = 0;

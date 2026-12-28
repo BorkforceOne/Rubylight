@@ -506,10 +506,11 @@ bool Renderer::submitDraw(Slot &slot, uint32_t imageIndex, VkPresentTimeGOOGLE &
     return true;
 }
 
-// Predicted and shifted pictures stay with the swapchain.
+// Predicted and shifted pictures stay with the swapchain, and Low latency's while its queue is the
+// better way. Present thread only.
 bool Renderer::directAllowed() const {
     return directScreen.offered() && !frontBuffer && generation == nullptr &&
-           warpApi.load(std::memory_order_acquire) == nullptr;
+           warpApi.load(std::memory_order_acquire) == nullptr && (directAtOnce || presentTiming.layerBetter());
 }
 
 // The layer takes over once the swapchain has shown a few pictures.
