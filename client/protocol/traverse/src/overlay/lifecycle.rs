@@ -88,12 +88,37 @@ impl Registry {
                 if profile.provider == "zerotier" {
                     zerotier::wait_idle();
                 }
-                let _edit = self.edits.lock().unwrap();
-                self.finish(&profile);
+                #[cfg(target_os = "tvos")]
+                self.after_join(&profile, || keychain::snapshot(&profile, true));
+                #[cfg(not(target_os = "tvos"))]
+                {
+                    let _edit = self.edits.lock().unwrap();
+                    self.finish(&profile);
+                }
             });
         if result.is_err() {
             // Keep the stop request and identity in place until process exit.
             *p.status.lock().unwrap() = Status::Error("Restart to finish stopping the network");
+        }
+    }
+
+    // Retry once on the shutdown thread without holding the registry lock.
+    // Removal erases the Keychain entry first, so a late save cannot revive it.
+    #[cfg(any(target_os = "tvos", test))]
+    fn after_join(&self, p: &Arc<Profile>, mut save: impl FnMut() -> Result<(), &'static str>) {
+        let saved = save().or_else(|_| {
+            thread::sleep(Duration::from_millis(100));
+            save()
+        });
+        let _edit = self.edits.lock().unwrap();
+        // Re-read the current preference and removal flag. When re-enabled,
+        // the new worker retries persistence from its still-live cache.
+        self.finish(p);
+        if let Err(error) = saved
+            && !p.removing.load(Ordering::Acquire)
+            && !self.enabled.load(Ordering::Acquire)
+        {
+            *p.status.lock().unwrap() = Status::Error(error);
         }
     }
 
@@ -104,7 +129,11 @@ impl Registry {
             // can prevent deletion, and must not interrupt unrelated restores.
             let state = fs::remove_dir_all(&p.config.state);
             if (state.is_ok() || state.is_err_and(|e| e.kind() == io::ErrorKind::NotFound))
-                && fs::remove_dir_all(self.root.join(&p.id)).is_ok()
+                && match fs::remove_dir_all(self.root.join(&p.id)) {
+                    Ok(()) => true,
+                    // The Keychain removal is durable even if tvOS purged the cache.
+                    Err(e) => cfg!(target_os = "tvos") && e.kind() == io::ErrorKind::NotFound,
+                }
             {
                 self.profiles
                     .lock()
@@ -130,9 +159,14 @@ impl Registry {
                 .cloned()
                 .ok_or("Unknown network")?;
             if !p.removing.load(Ordering::Acquire) {
-                let dir = self.root.join(id);
-                fs::rename(dir.join("profile.json"), dir.join("removing.json"))
-                    .map_err(|_| "Cannot remove saved network")?;
+                #[cfg(target_os = "tvos")]
+                keychain::get()?.erase(id)?;
+                #[cfg(not(target_os = "tvos"))]
+                {
+                    let dir = self.root.join(id);
+                    fs::rename(dir.join("profile.json"), dir.join("removing.json"))
+                        .map_err(|_| "Cannot remove saved network")?;
+                }
                 p.removing.store(true, Ordering::Release);
             }
             self.stop(&p);
@@ -200,6 +234,29 @@ mod tests {
             profiles: Mutex::new(vec![p.clone()]),
         }));
         (reg, p)
+    }
+
+    #[test]
+    fn foreground_during_shutdown_resumes_after_a_transient_snapshot_failure() {
+        let (reg, p) = fixture();
+        p.config.stop.store(true, Ordering::Release);
+        reg.set_enabled(true);
+        assert!(p.config.stop.load(Ordering::Acquire));
+        let mut writes = 0;
+        reg.after_join(&p, || {
+            writes += 1;
+            if writes == 1 { Err("busy") } else { Ok(()) }
+        });
+        assert_eq!(writes, 2);
+        assert!(!p.config.stop.load(Ordering::Acquire));
+        // The fixture has no SDK, so resume reaches the component check.
+        assert!(matches!(
+            p.display_status(),
+            Status::Error("Network component is unavailable")
+        ));
+        reg.remove(&p.id, Duration::ZERO).unwrap();
+        drop(p);
+        fs::remove_dir_all(&reg.root).unwrap();
     }
 
     #[test]

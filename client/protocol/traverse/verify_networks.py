@@ -38,6 +38,10 @@ def check_inventory(library, binary, record, arch, platform=None):
         if arch != "arm" or binary[:6] != b"\x7fELF\x01\x01" or binary[16:20] != struct.pack("<HH", 3, 40):
             raise ValueError(f"{library}: expected a 32-bit ARM shared library")
         platform, tags = "linux", WEBOS_TAGS
+    elif platform == "ios":
+        cpu = {"arm64": 0x0100000C, "amd64": 0x01000007}[arch]
+        if len(binary) < 32 or struct.unpack_from("<II4xI", binary) != (0xFEEDFACF, cpu, 6):
+            raise ValueError(f"{library}: expected an Apple {arch} framework")
     elif platform != "darwin":
         platform = "android"
         arch, machine = {"arm64-v8a": ("arm64", 183), "armeabi-v7a": ("arm", 40),

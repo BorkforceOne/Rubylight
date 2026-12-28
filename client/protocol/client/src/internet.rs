@@ -800,6 +800,10 @@ pub mod json {
 
 /// Managed networks for the local Nightjar application.
 pub mod networks {
+    #[cfg(any(target_os = "ios", target_os = "tvos"))]
+    pub use rubylight_traverse::overlay::awaiting_login;
+    #[cfg(target_os = "tvos")]
+    pub use rubylight_traverse::overlay::register_keychain;
     pub use rubylight_traverse::overlay::{
         available, check_libraries, configure, init, remove, set_enabled, status,
     };

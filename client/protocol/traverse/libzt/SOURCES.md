@@ -40,3 +40,10 @@ binary metadata. See `tsnet/go.sum` for the upstream checksums.
 For the 32-bit ARM webOS build, install Zig 0.15.2 and run
 `python3 webos_networks.py ../sdk`. The 2026-12-28 TV build uses the Go DNS
 resolver and glibc 2.24 with the ARM soft-float calling convention.
+
+On macOS with Xcode, run
+`python3 apple_networks.py ../sdk --sdk iphoneos --deploy 16.0` for iPhone
+and iPad or use `--sdk appletvos --deploy 17.0` for Apple TV. The 2026-12-28
+Apple build wraps the Go C archive and libzt in separate frameworks and
+omits UPnP and NAT-PMP. The simulator SDKs are `iphonesimulator` and
+`appletvsimulator`. Use `--arch x86_64` for an Intel simulator.

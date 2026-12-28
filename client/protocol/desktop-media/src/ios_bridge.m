@@ -122,6 +122,33 @@ UIWindow *nj_ios_active_window(void *ui_window) {
     return nil;
 }
 
+#if TARGET_OS_TV
+// UIKit takes the app switcher snapshot before SDL can draw another frame.
+// Keep the sign-in code covered until the foreground launcher has redrawn.
+void nj_tv_cover_login(bool hide) {
+    static UIView *cover;
+    if (!hide) {
+        [cover removeFromSuperview];
+        cover = nil;
+    } else if (!cover) {
+        UIWindow *window = nj_ios_active_window(NULL);
+        if (!window) return;
+        cover = [[UIView alloc] initWithFrame:window.bounds];
+        cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        cover.backgroundColor = UIColor.blackColor;
+        cover.userInteractionEnabled = NO;
+        [window addSubview:cover];
+    }
+}
+#else
+bool nj_ios_exclude_backup(const char *path) {
+    @autoreleasepool {
+        NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:YES relativeToURL:nil];
+        return [url setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
+    }
+}
+#endif
+
 bool nj_ios_display_info(void *ui_window, NJIosDisplayInfo *out) {
     if (!out) {
         return false;

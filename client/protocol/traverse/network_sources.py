@@ -28,7 +28,7 @@ def collect_go(sdk):
     shutil.rmtree(vendor / "github.com/tailscale/web-client-prebuilt")
     shutil.rmtree(vendor / "tailscale.com/util/eventbus/assets")
     (vendor / "github.com/go-json-experiment/json/api.png").unlink()
-    for system in ("windows", "darwin", "linux", "android"):
+    for system in ("windows", "darwin", "ios", "linux", "android"):
         archs = ("amd64", "arm64", "arm", "386") if system == "android" else ("amd64", "arm64")
         if system == "linux":
             archs += ("arm",)
@@ -91,7 +91,7 @@ def bundle(output):
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         sdk = Path(temp) / "network-sdk-sources"
         for name in (
-            "build_networks.py", "build_android.py", "webos_networks.py",
+            "build_networks.py", "build_android.py", "webos_networks.py", "apple_networks.py",
             "libzt/build.py", "libzt/rubylight.patch",
             "libzt/README.md", "tsnet/README.md", "tsnet/notices.py", "tsnet/go.mod",
             "tsnet/go.sum", "tsnet/main.go", "tsnet/interfaces_android.go", "tsnet/main_test.go",

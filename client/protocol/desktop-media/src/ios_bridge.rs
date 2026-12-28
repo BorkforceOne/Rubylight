@@ -71,6 +71,10 @@ mod ffi {
     unsafe extern "C" {
         pub fn nj_ios_on_main(work: extern "C" fn());
         pub fn nj_ios_watch_pads(moved: extern "C" fn());
+        #[cfg(target_os = "ios")]
+        pub fn nj_ios_exclude_backup(path: *const c_char) -> bool;
+        #[cfg(target_os = "tvos")]
+        pub fn nj_tv_cover_login(hide: bool);
         pub fn nj_ios_display_info(ui_window: *mut c_void, out: *mut DisplayInfo) -> bool;
         pub fn nj_ios_reduces_motion() -> bool;
         #[cfg(target_os = "ios")]
@@ -144,6 +148,23 @@ mod ffi {
         pub fn nj_ios_bonjour_stop();
         pub fn nj_ios_bonjour_poll(buf: *mut c_char, cap: usize) -> usize;
     }
+}
+
+/// Keep provider identities local to this installation, including after device migration.
+#[cfg(target_os = "ios")]
+pub fn exclude_backup(path: &std::path::Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    std::ffi::CString::new(path.as_os_str().as_bytes()).is_ok_and(|path| {
+        // SAFETY: Foundation consumes this NUL-terminated filesystem path synchronously.
+        unsafe { ffi::nj_ios_exclude_backup(path.as_ptr()) }
+    })
+}
+
+/// Cover the Apple TV launcher for the system snapshot.
+#[cfg(target_os = "tvos")]
+pub fn cover_login(hide: bool) {
+    // SAFETY: Called on the UIKit main thread by the SDL app lifecycle callbacks.
+    unsafe { ffi::nj_tv_cover_login(hide) }
 }
 
 /// Extracts the native `UIWindow*` from an `SDL_Window*` via `SDL_PROP_WINDOW_UIKIT_WINDOW_POINTER`.

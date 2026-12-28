@@ -708,7 +708,7 @@ pub(crate) fn register_hooks() {
         });
         nightjar_core::hosts::io::set_backup_on_save(config::back_up_copy);
     }
-    nightjar_desktop_config::register_internet_hook(nightjar_core::internet::set_enabled);
+    nightjar_desktop_config::register_internet_hook(private_networks::setting_changed);
     shortcuts_runtime::register_hooks();
     platform_hooks::register(platform_hooks::PlatformHooks {
         pyrowave_probe: |device, ten_bit, auto_renderer| {

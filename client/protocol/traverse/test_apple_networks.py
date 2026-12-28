@@ -12,6 +12,33 @@ import apple_networks as apple
 
 
 class AppleNetworksTest(unittest.TestCase):
+    def test_resigned_app_requires_both_frameworks_on_the_same_team(self):
+        target = apple.Target("iphoneos", "arm64", "16.0")
+        with tempfile.TemporaryDirectory() as work:
+            app = Path(work)
+            (app / "Licenses").mkdir()
+            for name in apple.PROVIDERS.values():
+                folder = app / "Frameworks" / f"{name}.framework"
+                folder.mkdir(parents=True)
+                (folder / "Info.plist").write_bytes(plistlib.dumps({
+                    "CFBundleExecutable": name, "CFBundlePackageType": "FMWK",
+                    "CFBundleSupportedPlatforms": ["iPhoneOS"], "MinimumOSVersion": "16.0",
+                }))
+                (folder / name).write_bytes(b"signed")
+                (app / "Licenses" / f"{name}.notices.txt").write_text("inventory")
+            with (patch.object(apple, "check_binary"), patch.object(apple, "signing_team") as team,
+                  patch("verify_networks.check_inventory") as inventory,
+                  patch("verify_networks.check_payload") as payload):
+                apple.verify(app, target)
+                self.assertEqual(payload.call_count, 2)
+                team.assert_not_called()
+                team.return_value = "ABC"
+                apple.verify(app, target, resigned=True)
+                self.assertEqual(inventory.call_count, 2)
+                team.side_effect = ["ABC", "ABC", "XYZ"]
+                with self.assertRaisesRegex(ValueError, "signing team"):
+                    apple.verify(app, target, resigned=True)
+
     def test_mobile_targets(self):
         for sdk, triple in (
             ("iphoneos", "arm64-apple-ios16.0"),

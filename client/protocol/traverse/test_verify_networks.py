@@ -1,6 +1,7 @@
 """Verify final package handling without signing or loading binaries."""
 
 import hashlib
+import struct
 from pathlib import Path
 import tarfile
 import tempfile
@@ -67,6 +68,18 @@ class NetworkPayloadTest(unittest.TestCase):
                 check_payload(name, elf + b"changed", record, arch, "linux")
             with self.assertRaisesRegex(ValueError, "unexpected tsnet build"):
                 check_payload(name, elf, record.replace(b"linux", b"android"), arch, "linux")
+
+    def test_mobile_apple_checks_the_signed_framework_and_go_target(self):
+        for arch, cpu in (("arm64", 0x0100000C), ("amd64", 0x01000007)):
+            binary = struct.pack("<II4xI", 0xFEEDFACF, cpu, 6) + self.pe
+            inventory = self.inventory.replace("windows amd64", f"ios {arch}")
+            digest = hashlib.sha256(binary).hexdigest()
+            notice = f"rltsnet SHA256 {digest}\n{inventory}".encode()
+            check_payload("rltsnet", binary, notice, arch, "ios")
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                check_payload("rltsnet", binary + b"changed", notice, arch, "ios")
+            with self.assertRaisesRegex(ValueError, "framework"):
+                check_inventory("rltsnet", binary, inventory, "amd64" if arch == "arm64" else "arm64", "ios")
 
     def test_webos_requires_arm32_and_the_go_resolver(self):
         elf = b"\x7fELF\x01\x01" + bytes(10) + b"\x03\0\x28\0" + self.pe

@@ -222,6 +222,13 @@ class TopShelfTests(unittest.TestCase):
                 verify_ios_bundle.main()
                 self.assertEqual(check.call_args.kwargs["top_shelf"], required)
 
+    def test_resigned_phone_supports_a_new_bundle_identifier(self):
+        argv = ["verify", "Nightjar.ipa", "--platform", "device", "--resigned", "--bundle-id", "org.test.phone"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(verify_ios_bundle, "verify_ipa") as check:
+            verify_ios_bundle.main()
+            self.assertTrue(check.call_args.kwargs["resigned"])
+            self.assertEqual(check.call_args.kwargs["bundle_id"], "org.test.phone")
+
     def test_top_shelf_flags_need_apple_tv(self):
         for module, argv in ((package_ios, ["package-ios.py", "--top-shelf"]),
                              (verify_ios_bundle, ["verify", "Nightjar.app", "--top-shelf"])):
@@ -251,8 +258,10 @@ class TopShelfTests(unittest.TestCase):
 
                 argv = ["package-ios.py", "--tvos", "--ipa"] + ([] if top_shelf else ["--no-top-shelf"])
                 metadata = json.dumps({"target_directory": str(root)})
+                sdk = mock.Mock()
                 with mock.patch.object(sys, "argv", argv), \
-                        mock.patch.dict(package_ios.os.environ), \
+                        mock.patch.dict(package_ios.os.environ, {"RUBYLIGHT_NETWORK_SDKS": "1" if top_shelf else "0"}), \
+                        mock.patch.dict(sys.modules, {"apple_networks": sdk}), \
                         mock.patch.object(package_ios.subprocess, "run", side_effect=run), \
                         mock.patch.object(package_ios, "output", return_value=metadata), \
                         mock.patch.object(package_ios, "check_binary"), \
@@ -265,6 +274,10 @@ class TopShelfTests(unittest.TestCase):
                     warnings.simplefilter("ignore", ResourceWarning)
                     package_ios.main()
                 self.assertEqual(build.call_count, int(top_shelf))
+                self.assertEqual(sdk.stage.call_count, int(top_shelf))
+                if top_shelf:
+                    sdk.Target.assert_called_once_with("appletvos", "arm64", "17.0")
+                    self.assertFalse(sdk.stage.call_args.kwargs["smoke_test"])
                 app, ipa = package_ios.output_paths(target, "8.1.6", "tvos", "arm64", top_shelf)
                 self.assertTrue(app.is_dir() and ipa.is_file())
                 self.assertFalse((app / "PlugIns").exists())

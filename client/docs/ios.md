@@ -81,12 +81,29 @@ If the signing tool asks about app extensions, keep **NightjarWidget** to use th
 
 On first launch, allow **Local Network** access when iOS prompts so Nightjar can discover and stream from your PC.
 
+### Private networks
+
+Turn on **Play over the internet** and open **Streaming → Private networks**.
+Nightjar runs Tailscale and ZeroTier inside the app. It pauses idle memberships
+in the background and resumes them on return if the setting is still on.
+A stream or a pending Tailscale sign-in keeps its session until the OS suspends
+or terminates the app. Return to Nightjar after signing in through the browser.
+
+Release builds include two frameworks. When re-signing, sign both inside
+`Nightjar.app/Frameworks` with the app’s identity before signing the app.
+Verify the original release before re-signing. After re-signing, add
+`--resigned` to the verifier command to check the new team and inventory.
+No VPN extension is required. Omit `RUBYLIGHT_NETWORK_SDKS` to build without
+these providers.
+
 ## Build the .ipa and Simulator .app
 
 On macOS with Xcode 27.1 or later (iOS 27.1 SDK for iPhone Duo; `IPHONEOS_DEPLOYMENT_TARGET` stays 16.0 so the app still supports iOS 16+), Rust stable and Python 3.10+:
 
 ```sh
 brew install cmake meson ninja pkg-config
+# Use Go 1.27.5 to match the release frameworks.
+export RUBYLIGHT_NETWORK_SDKS=1
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 cd protocol
 

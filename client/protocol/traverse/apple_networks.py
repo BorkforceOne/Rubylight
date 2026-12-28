@@ -202,19 +202,55 @@ def smoke_source(names):
     return source + "return 0;\n}\n"
 
 
-def stage(dest, target, provider):
+def stage(dest, target, provider="both", *, smoke_test=True):
     sysroot = output("xcrun", "--sdk", target.sdk, "--show-sdk-path")
     names = PROVIDERS.values() if provider == "both" else [PROVIDERS[provider]]
     (dest / "Licenses").mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest) as work:
         for name in names:
             framework(Path(work), dest, target, sysroot, name)
-        if target.simulator:
+        if target.simulator and smoke_test:
             smoke = dest / "network-smoke"
             subprocess.run(["xcrun", "--sdk", target.sdk, "clang", *target.flags(sysroot), "-x", "c", "-",
                             "-o", smoke], input=smoke_source(names), text=True, check=True)
             sign(smoke)
             check_binary(smoke, target)
+
+
+def signing_team(bundle):
+    info = subprocess.check_output(["codesign", "-dv", "--verbose=2", bundle],
+                                   stderr=subprocess.STDOUT, text=True)
+    team = re.search(r"^TeamIdentifier=([A-Z0-9]+)$", info, re.MULTILINE)
+    if not team:
+        raise ValueError(f"{bundle.name}: missing signing team")
+    return team[1]
+
+
+def verify(app, target, *, resigned=False):
+    """Check the final signed frameworks, including those unpacked from a release IPA."""
+    from verify_networks import check_payload, check_inventory
+
+    team = signing_team(app) if resigned else None
+
+    arch = "amd64" if target.arch == "x86_64" else target.arch
+    for name in PROVIDERS.values():
+        folder = app / "Frameworks" / f"{name}.framework"
+        binary = folder / name
+        notice = app / "Licenses" / f"{name}.notices.txt"
+        info = plistlib.loads((folder / "Info.plist").read_bytes())
+        if (info.get("CFBundleExecutable") != name or info.get("CFBundlePackageType") != "FMWK"
+                or info.get("CFBundleSupportedPlatforms") != [SDKS[target.sdk][1]]
+                or version(info["MinimumOSVersion"]) != version(target.deploy)):
+            raise ValueError(f"{name}: wrong framework metadata for {target.sdk}")
+        check_binary(binary, target)
+        if resigned:
+            # The original release hash covers the old signature. The bundle
+            # verifier checks the new signature recursively before this step.
+            if signing_team(folder) != team:
+                raise ValueError(f"{name}: framework signing team differs from app")
+            check_inventory(name, binary.read_bytes(), notice.read_text(encoding="utf-8"), arch, "ios")
+        else:
+            check_payload(name, binary.read_bytes(), notice.read_bytes(), arch, "ios")
 
 
 if __name__ == "__main__":

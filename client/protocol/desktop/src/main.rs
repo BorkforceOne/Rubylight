@@ -50,6 +50,7 @@ mod pictures;
 mod pin_clock;
 mod play_link;
 mod power;
+mod private_networks;
 #[cfg(any(target_os = "ios", target_os = "tvos", test))]
 mod queued_event;
 mod self_update;
@@ -402,6 +403,7 @@ mod ios_main {
                 let window = app.window;
                 #[cfg(target_os = "ios")]
                 app.phone_away(false);
+                private_networks::background(app.streaming.is_some() || app.attempts.is_busy());
                 app.ui_feedback.suspend_for_stream();
                 if let Some((streaming, _)) = app.streaming.as_mut() {
                     streaming.suspend_for_background(window, &mut app.pads);
@@ -508,6 +510,9 @@ mod ios_main {
             SDL_EVENT_WILL_ENTER_BACKGROUND => {
                 PASS.close();
                 if !state.backgrounded.swap(true, Ordering::SeqCst) {
+                    #[cfg(target_os = "tvos")]
+                    ios_bridge::cover_login(true);
+                    platform_hooks::hide_network_login();
                     ios_bridge::stop_haptics();
                     state.need_suspend.store(true, Ordering::SeqCst);
                     state.suspend_if_pending();
@@ -574,7 +579,9 @@ mod ios_main {
             PASS.missed();
             return SDL_APP_CONTINUE;
         };
-        if state.need_resume.swap(false, Ordering::SeqCst) {
+        let resuming = state.need_resume.swap(false, Ordering::SeqCst);
+        if resuming {
+            private_networks::foreground();
             app.window_changed = true;
             let window = app.window;
             if let Some((streaming, _)) = app.streaming.as_mut() {
@@ -598,6 +605,10 @@ mod ios_main {
                 .retain(|event| !event.is_apple_page_link());
         }
         app.step();
+        #[cfg(target_os = "tvos")]
+        if resuming && !state.backgrounded.load(Ordering::SeqCst) {
+            ios_bridge::cover_login(false);
+        }
         #[cfg(target_os = "tvos")]
         ios_bridge::back_leaves(
             app.window,
@@ -666,6 +677,9 @@ mod ios_main {
 
 #[cfg(any(target_os = "ios", target_os = "tvos"))]
 fn main() {
+    if private_networks::check_requested() {
+        return;
+    }
     ios_main::enter();
 }
 
@@ -682,13 +696,7 @@ fn default_screenshot_dir(store: &Store) -> PathBuf {
 
 #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
 fn main() {
-    if std::env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new("--check-private-networks"))
-    {
-        if let Err(provider) = nightjar_core::internet::networks::check_libraries() {
-            eprintln!("nightjar: could not load {provider}");
-            std::process::exit(1);
-        }
+    if private_networks::check_requested() {
         return;
     }
     // Before any thread starts and anything loads Vulkan: the loader sees the bundled driver only.
@@ -1008,23 +1016,7 @@ fn init_app_inner(
     let nothing_saved = store.is_new();
     let new_install = cfg!(target_os = "ios") && nothing_saved;
     let settings = store.settings();
-    #[cfg(any(target_os = "linux", target_os = "windows", target_os = "macos"))]
-    if !store.is_read_only() {
-        use nightjar_core::internet::networks;
-        if let Err(error) = networks::init(store.dir()) {
-            eprintln!("nightjar: could not open private networks: {error}");
-        } else {
-            networks::set_enabled(settings.internet_play);
-            let _ = platform_hooks::PRIVATE_NETWORKS.set(platform_hooks::PrivateNetworks {
-                tailscale: networks::available("tailscale"),
-                zerotier: networks::available("zerotier"),
-                configure: networks::configure,
-                remove: networks::remove,
-                status: networks::status,
-                sign_in: sdl::open_url,
-            });
-        }
-    }
+    private_networks::open(&store, settings.internet_play);
     if !settings.stream_tips
         && let Err(error) = store.disable_tips(std::iter::empty())
     {

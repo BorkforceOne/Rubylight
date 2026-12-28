@@ -88,7 +88,7 @@ WantedBy=default.target
 
 Rubylight on Windows x64 and Linux x64 includes Tailscale and ZeroTier.
 Nightjar includes both providers on Windows, Linux and macOS (x64 and ARM64),
-Android and LG webOS. Memberships belong to the app. A paired stream can use either
+Android, iPhone, iPad, Apple TV and LG webOS. Memberships belong to the app. A paired stream can use either
 provider without a system VPN.
 The provider can relay the stream, increasing delay and data usage. Existing
 LAN, IPv6 and forwarded connections retain their head start.
@@ -135,6 +135,6 @@ provider addresses. ZeroTier's SDK does not identify a peer reliably from its
 assigned IP, so its path indication remains unknown.
 
 Build instructions and dependency records are in [libzt](../client/protocol/traverse/libzt/README.md)
-and [tsnet](../client/protocol/traverse/tsnet/README.md). Desktop and webOS packaging
+and [tsnet](../client/protocol/traverse/tsnet/README.md). Desktop, Apple mobile and webOS packaging
 requires `RUBYLIGHT_NETWORK_SDKS=1`. Android takes the explicit `overlaySdk`
 staging directory. Other targets require separate validation builds.

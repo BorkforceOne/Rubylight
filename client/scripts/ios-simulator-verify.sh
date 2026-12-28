@@ -8,6 +8,10 @@ echo "$(date -u +%H:%M:%S) Waiting for Simulator boot ($udid)..."
 xcrun simctl bootstatus "$udid" -b
 echo "$(date -u +%H:%M:%S) Installing Nightjar.app..."
 xcrun simctl install "$udid" "target/$SIM_TRIPLE/debug/Nightjar.app"
+if [[ ${RUBYLIGHT_NETWORK_SDKS:-0} == 1 ]]; then
+  app=$(xcrun simctl get_app_container "$udid" io.github.ramazankara.nightjar.ios app)
+  xcrun simctl spawn "$udid" "$app/nightjar" --check-private-networks
+fi
 echo "$(date -u +%H:%M:%S) Launching io.github.ramazankara.nightjar.ios..."
 xcrun simctl launch "$udid" io.github.ramazankara.nightjar.ios >"$RUNNER_TEMP/launch.txt" </dev/null
 launch_out=$(cat "$RUNNER_TEMP/launch.txt")

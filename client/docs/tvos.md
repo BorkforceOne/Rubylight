@@ -43,12 +43,31 @@ In HDR calibration, adjust with the clickpad, press **Select** to advance or **M
 
 tvOS can clear `Library/Caches/Nightjar` when storage runs low. Nightjar keeps copies of the pairing identity and paired PC list in the Keychain and backs up small preference files in the app’s defaults. At startup it restores missing files. **Anyone using Nightjar on the same Apple TV can use its paired PCs**, including after switching Apple TV profiles.
 
+### Private networks
+
+Turn on **Play over the internet** and open **Streaming → Private networks**.
+Nightjar runs Tailscale and ZeroTier inside the app. It pauses idle memberships
+in the background and resumes them on return if the setting is still on.
+A stream or a pending Tailscale sign-in keeps its session until the OS suspends
+or terminates the app. Scan the sign-in code privately on your phone.
+Nightjar keeps network memberships and identities in the device Keychain so it
+can restore them if tvOS clears the cache. Remove them before sharing the TV.
+
+Release builds include two frameworks. When re-signing, sign both inside
+`Nightjar.app/Frameworks` with the app’s identity before signing the app.
+Verify the original release before re-signing. After re-signing, add
+`--resigned` to the verifier command to check the new team and inventory.
+No VPN extension is required. Omit `RUBYLIGHT_NETWORK_SDKS` to build without
+these providers.
+
 ## Build the IPA
 
 On macOS, install Xcode, Python 3.10 or later and Rust via rustup. Run these commands from the Nightjar directory (`client/` in Rubylight).
 
 ```sh
 brew install cmake meson ninja pkg-config
+# Use Go 1.27.5 to match the release frameworks.
+export RUBYLIGHT_NETWORK_SDKS=1
 xcodebuild -downloadPlatform tvOS
 export NIGHTJAR_TVOS_TOOLCHAIN=nightly-2026-12-12
 rustup toolchain install "$NIGHTJAR_TVOS_TOOLCHAIN" --profile minimal --component rust-src

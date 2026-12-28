@@ -857,6 +857,10 @@ def main():
         else:
             extra_icon_plist, has_asset_catalog = compile_assets_and_storyboard(app, work, deploy, sdk)
         copy_licenses(app / "Licenses", prefix)
+        if os.environ.get("RUBYLIGHT_NETWORK_SDKS") == "1":
+            sys.path.insert(0, str(WORKSPACE / "traverse"))
+            import apple_networks
+            apple_networks.stage(app, apple_networks.Target(sdk, args.arch, deploy), smoke_test=False)
 
         info = build_info_plist(
             version,

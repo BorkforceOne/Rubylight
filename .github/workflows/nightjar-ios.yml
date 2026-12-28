@@ -76,6 +76,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 75
     env:
+      RUBYLIGHT_NETWORK_SDKS: '1'
       IPHONEOS_DEPLOYMENT_TARGET: '16.0'
       # Pinned to the host's compiler (rust-toolchain.toml), as in the mirror.
       RUSTUP_TOOLCHAIN: '1.98.1'
@@ -90,6 +91,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Install Go for the private network SDKs
+        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
       - name: Install build tools
         run: |
           bash ../scripts/install-apple-build-tools.sh nasm
@@ -141,6 +147,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 75
     env:
+      RUBYLIGHT_NETWORK_SDKS: '1'
       IPHONEOS_DEPLOYMENT_TARGET: '16.0'
       # Pinned to the host's compiler (rust-toolchain.toml), as in the mirror.
       RUSTUP_TOOLCHAIN: '1.98.1'
@@ -153,6 +160,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Install Go for the private network SDKs
+        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
       - name: Install build tools
         run: |
           bash ../scripts/install-apple-build-tools.sh nasm
@@ -216,6 +228,7 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 120
     env:
+      RUBYLIGHT_NETWORK_SDKS: '1'
       TVOS_DEPLOYMENT_TARGET: '17.0'
       # aarch64-apple-tvos is a tier 3 Rust target with no prebuilt standard library, so
       # package-ios.py builds it with -Zbuild-std, which needs a nightly toolchain.
@@ -230,6 +243,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - name: Install Go for the private network SDKs
+        uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version: '1.27.5'
+          cache: false
       - name: Install build tools, the tvOS SDK and nightly Rust
         run: |
           bash ../scripts/install-apple-build-tools.sh

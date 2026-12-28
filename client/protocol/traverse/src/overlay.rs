@@ -15,10 +15,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[cfg(any(target_os = "tvos", test))]
+mod keychain;
 mod lifecycle;
 mod routing;
 mod tailscale;
 mod zerotier;
+#[cfg(target_os = "tvos")]
+pub use keychain::register_keychain;
 pub use routing::{Destination, is_virtual, provider, route};
 pub(crate) use routing::{LOST, Probes, RETRY, Receiver, answer, listen, send, watch};
 
@@ -82,6 +86,8 @@ fn library(provider: &str) -> Option<PathBuf> {
     let name = match (provider, std::env::consts::OS) {
         ("tailscale", "windows") => "rltsnet.dll",
         ("zerotier", "windows") => "libzt-shared.dll",
+        ("tailscale", "ios" | "tvos") => "Frameworks/rltsnet.framework/rltsnet",
+        ("zerotier", "ios" | "tvos") => "Frameworks/zt.framework/zt",
         ("tailscale", "macos") => "librltsnet.dylib",
         ("zerotier", "macos") => "libzt.dylib",
         ("tailscale", "linux" | "android") => "librltsnet.so",
@@ -97,7 +103,11 @@ fn library(provider: &str) -> Option<PathBuf> {
         return Some(dir.parent()?.join("Frameworks").join(name));
     }
     // The 32-bit ARM webOS package keeps its shared libraries under lib/.
-    if cfg!(all(target_os = "linux", target_arch = "arm", target_abi = "eabi")) {
+    if cfg!(all(
+        target_os = "linux",
+        target_arch = "arm",
+        target_abi = "eabi"
+    )) {
         return Some(dir.join("lib").join(name));
     }
     Some(dir.join(name))
@@ -252,6 +262,8 @@ fn initialize(root: &Path, host: bool) -> Result<(), String> {
             Err("Network profile directory changed".into())
         };
     }
+    #[cfg(target_os = "tvos")]
+    let saved = keychain::get()?.members();
     let reg = Registry {
         root: root.clone(),
         host,
@@ -259,14 +271,28 @@ fn initialize(root: &Path, host: bool) -> Result<(), String> {
         edits: Mutex::new(()),
         profiles: Mutex::new(Vec::new()),
     };
+    // Keep the registry private until restore succeeds. A failed initialization
+    // must not expose a partial list to foreground or settings callbacks.
+    #[cfg(target_os = "tvos")]
+    for (provider, network, routes) in saved {
+        add(&reg, &provider, &network, routes, false)?;
+    }
+    #[cfg(not(target_os = "tvos"))]
+    restore(&reg)?;
     if REGISTRY.set(reg).is_err() {
         return initialize(root.parent().unwrap(), host);
     }
+    Ok(())
+}
+
+#[cfg(not(target_os = "tvos"))]
+fn restore(reg: &Registry) -> Result<(), String> {
+    let root = &reg.root;
     if !root.exists() {
         return Ok(());
     }
-    private_dir(&root).map_err(|_| "Cannot read network directory")?;
-    for entry in fs::read_dir(&root)
+    private_dir(root).map_err(|_| "Cannot read network directory")?;
+    for entry in fs::read_dir(root)
         .map_err(|_| "Cannot read networks")?
         .flatten()
     {
@@ -292,7 +318,7 @@ fn initialize(root: &Path, host: bool) -> Result<(), String> {
             continue;
         };
         if entry.file_name().to_str() == Some(&selector(provider, network)) {
-            let _ = add(provider, network, data["acceptRoutes"] == true, false);
+            let _ = add(reg, provider, network, data["acceptRoutes"] == true, false);
         }
     }
     Ok(())
@@ -306,11 +332,38 @@ pub fn set_enabled(enabled: bool) {
 }
 
 pub fn configure(provider: &str, network: &str, accept_routes: bool) -> Result<(), String> {
-    add(provider, network.trim(), accept_routes, true)
+    let reg = REGISTRY.get().ok_or("Networks are unavailable")?;
+    add(reg, provider, network.trim(), accept_routes, true)
 }
 
-fn add(provider: &str, network: &str, accept_routes: bool, save: bool) -> Result<(), String> {
-    let reg = REGISTRY.get().ok_or("Networks are unavailable")?;
+#[cfg(not(target_os = "tvos"))]
+fn prepare(dir: &Path, new: Option<Value>) -> Result<bool, String> {
+    let removing = dir.join("removing.json").is_file();
+    if removing && (new.is_some() || dir.join("profile.json").exists()) {
+        return Err("Network is being removed".into());
+    }
+    if !removing {
+        if new.is_none() && !dir.join("profile.json").is_file() {
+            return Err("Network was removed".into());
+        }
+        for d in [dir, &dir.join("node")] {
+            private_dir(d).map_err(|_| "Cannot create network directory")?;
+        }
+    }
+    if let Some(data) = new {
+        let file = dir.join("profile.json");
+        fs::write(&file, data.to_string()).map_err(|_| "Cannot save network")?;
+    }
+    Ok(removing)
+}
+
+fn add(
+    reg: &Registry,
+    provider: &str,
+    network: &str,
+    accept_routes: bool,
+    save: bool,
+) -> Result<(), String> {
     let original = network;
     let network = validate(provider, network)?;
     // Reopen the original identity in place, including the old explicit default.
@@ -343,23 +396,15 @@ fn add(provider: &str, network: &str, accept_routes: bool, save: bool) -> Result
     let state = dir.join("node");
     private_dir(&reg.root).map_err(|_| "Cannot create network directory")?;
     let lease = lifecycle::lease(&reg.root, &id)?;
-    let removing = dir.join("removing.json").is_file();
-    if removing && (save || dir.join("profile.json").exists()) {
-        return Err("Network is being removed".into());
-    }
-    if !removing {
-        if !save && !dir.join("profile.json").is_file() {
-            return Err("Network was removed".into());
-        }
-        for d in [&dir, &state] {
-            private_dir(d).map_err(|_| "Cannot create network directory")?;
-        }
-    }
-    if save {
-        let data = json!({"provider":provider,"network":network,"acceptRoutes":accept_routes});
-        let file = dir.join("profile.json");
-        fs::write(&file, data.to_string()).map_err(|_| "Cannot save network")?;
-    }
+    let new =
+        save.then(|| json!({"provider":provider,"network":network,"acceptRoutes":accept_routes}));
+    #[cfg(target_os = "tvos")]
+    let removing = {
+        keychain::get()?.prepare(&dir, &id, new)?;
+        false
+    };
+    #[cfg(not(target_os = "tvos"))]
+    let removing = prepare(&dir, new)?;
     let planet = dir.join("planet");
     let planet = (provider == "zerotier" && planet.is_file()).then_some(planet);
     let config = Config {
@@ -392,8 +437,33 @@ fn add(provider: &str, network: &str, accept_routes: bool, save: bool) -> Result
 }
 
 impl Profile {
+    fn report(&self, status: Status) {
+        #[cfg(target_os = "tvos")]
+        if matches!(
+            status,
+            Status::Login(_) | Status::Approve(_) | Status::ApprovalPending
+        ) {
+            if !keychain::save_prompt(
+                || keychain::snapshot(self, false),
+                |error| {
+                    *self.status.lock().unwrap() = Status::Error(error);
+                    thread::sleep(Duration::from_millis(250));
+                    !self.config.stop.load(Ordering::Acquire)
+                },
+            ) {
+                return;
+            }
+        } else if matches!(status, Status::Online(_))
+            && let Err(error) = keychain::snapshot(self, false)
+        {
+            *self.status.lock().unwrap() = Status::Error(error);
+            return;
+        }
+        *self.status.lock().unwrap() = status;
+    }
+
     fn run(&self) {
-        let report = |s| *self.status.lock().unwrap() = s;
+        let report = |s| self.report(s);
         // Probe the ABI once, only after opt-in and on the worker. A wrong-architecture
         // or incomplete install cannot be repaired by reconnecting every minute.
         if !usable(&self.provider, &self.config.library) {
@@ -434,7 +504,7 @@ impl Profile {
             return;
         };
         *self.socket.write().unwrap() = Some(socket.clone());
-        *self.status.lock().unwrap() = Status::Online(addr);
+        self.report(Status::Online(addr));
         let healthy = AtomicBool::new(true);
         thread::scope(|scope| {
             let (done, wait) = std::sync::mpsc::channel::<()>();
@@ -452,6 +522,8 @@ impl Profile {
                                 healthy.store(false, Ordering::Release);
                                 break;
                             }
+                            #[cfg(target_os = "tvos")]
+                            self.report(Status::Online(addr));
                         }
                     }
                 });
@@ -500,6 +572,15 @@ fn profiles() -> Vec<Arc<Profile>> {
         .get()
         .map(|reg| reg.profiles.lock().unwrap().clone())
         .unwrap_or_default()
+}
+
+#[cfg(any(target_os = "ios", target_os = "tvos"))]
+pub fn awaiting_login() -> bool {
+    profiles().iter().any(|p| {
+        !p.config.stop.load(Ordering::Acquire)
+            && !p.removing.load(Ordering::Acquire)
+            && matches!(*p.status.lock().unwrap(), Status::Login(_))
+    })
 }
 
 /// Only show these fields to the local user. A pending sign-in link may authorize this device.

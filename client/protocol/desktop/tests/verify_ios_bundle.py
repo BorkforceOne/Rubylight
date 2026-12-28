@@ -3,6 +3,8 @@
 import argparse
 from datetime import datetime, timezone
 import json
+import os
+import sys
 from pathlib import Path
 import plistlib
 import re
@@ -314,7 +316,7 @@ def check_tvos_extensions(app, info, *, top_shelf, platform, arch, max_minos):
         raise ValueError("App and Top Shelf must be provisioned together by the same team")
 
 
-def verify_app(app_path, *, platform, arch, max_minos=(16, 0, 0), top_shelf=False, bundle_id=None):
+def verify_app(app_path, *, platform, arch, max_minos=(16, 0, 0), top_shelf=False, bundle_id=None, resigned=False):
     if top_shelf and platform != "tvos":
         raise ValueError("The Top Shelf extension is only for Apple TV")
     app = Path(app_path)
@@ -330,6 +332,13 @@ def verify_app(app_path, *, platform, arch, max_minos=(16, 0, 0), top_shelf=Fals
         raise ValueError(f"{app} is missing Info.plist")
     info = plistlib.loads(info_path.read_bytes())
     check_info_plist(info, platform=platform, bundle_id=bundle_id)
+    if (resigned or os.environ.get("RUBYLIGHT_NETWORK_SDKS") == "1"
+            or any((app / "Frameworks" / f"{name}.framework").exists() for name in ("rltsnet", "zt"))):
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "traverse"))
+        import apple_networks
+        sdk = {"device": "iphoneos", "simulator": "iphonesimulator", "tvos": "appletvos"}[platform]
+        apple_networks.verify(app, apple_networks.Target(sdk, arch, info["MinimumOSVersion"]),
+                              resigned=resigned)
 
     check_binary(app / info["CFBundleExecutable"], platform=platform, arch=arch, max_minos=max_minos)
 
@@ -376,7 +385,7 @@ def verify_app(app_path, *, platform, arch, max_minos=(16, 0, 0), top_shelf=Fals
     )
 
 
-def verify_ipa(ipa_path, *, platform, arch, max_minos=(16, 0, 0), top_shelf=False, bundle_id=None):
+def verify_ipa(ipa_path, *, platform, arch, max_minos=(16, 0, 0), top_shelf=False, bundle_id=None, resigned=False):
     ipa = Path(ipa_path)
     if not ipa.is_file():
         raise ValueError(f"{ipa} does not exist")
@@ -392,7 +401,7 @@ def verify_ipa(ipa_path, *, platform, arch, max_minos=(16, 0, 0), top_shelf=Fals
             platform=platform,
             arch=arch,
             max_minos=max_minos,
-            top_shelf=top_shelf, bundle_id=bundle_id,
+            top_shelf=top_shelf, bundle_id=bundle_id, resigned=resigned,
         )
 
 
@@ -410,10 +419,12 @@ def main():
     parser.add_argument(
         "--top-shelf", action=argparse.BooleanOptionalAction,
         help="require the Top Shelf extension on Apple TV (default on, disable for single-profile builds)")
-    parser.add_argument("--bundle-id", help="expected Apple TV app identifier after re-signing")
+    parser.add_argument("--resigned", action="store_true",
+                        help="check the new signing team and SDK inventory after re-signing a verified release")
+    parser.add_argument("--bundle-id", help="expected app identifier after re-signing")
     args = parser.parse_args()
-    if args.bundle_id and args.platform != "tvos":
-        parser.error("--bundle-id needs --platform tvos")
+    if args.bundle_id and args.platform != "tvos" and not args.resigned:
+        parser.error("--bundle-id needs --resigned or --platform tvos")
     if args.top_shelf is not None and args.platform != "tvos":
         parser.error("--top-shelf needs --platform tvos")
     if args.top_shelf is None:
@@ -421,10 +432,10 @@ def main():
     max_minos = parse_version_tuple(args.max_minos)
     if args.target.suffix.lower() == ".ipa":
         verify_ipa(args.target, platform=args.platform, arch=args.arch, max_minos=max_minos,
-                   top_shelf=args.top_shelf, bundle_id=args.bundle_id)
+                   top_shelf=args.top_shelf, bundle_id=args.bundle_id, resigned=args.resigned)
     else:
         verify_app(args.target, platform=args.platform, arch=args.arch, max_minos=max_minos,
-                   top_shelf=args.top_shelf, bundle_id=args.bundle_id)
+                   top_shelf=args.top_shelf, bundle_id=args.bundle_id, resigned=args.resigned)
 
 
 if __name__ == "__main__":
