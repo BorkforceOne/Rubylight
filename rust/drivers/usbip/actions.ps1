@@ -19,6 +19,12 @@ function Install-UsbIpTransport([string]$Installer, [string]$Log, [switch]$Repai
         '/COMPONENTS="main,client"', '/TASKS="vcredist"',
         ('/DIR="{0}"' -f $installDir), ('/LOG="{0}"' -f $Log))
     $process = Start-Process -FilePath $Installer -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+    # A negative code is a crash of the installer itself, not its answer. Windows gets one more try.
+    if ($process.ExitCode -lt 0) {
+        Write-Host "The USB/IP installer crashed ($($process.ExitCode)). Trying once more."
+        if ([IO.File]::Exists($Log)) { [IO.File]::Copy($Log, "$Log.first.log", $true) }
+        $process = Start-Process -FilePath $Installer -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
+    }
     if ($process.ExitCode -notin @(0, 3010)) { throw "USB/IP installer failed with exit code $($process.ExitCode). See $Log" }
     if ($process.ExitCode -eq 3010) { Write-Host 'RESTART_REQUIRED' }
     if (!(Get-UsbIpState).Ready) { throw "USB/IP setup did not register its controller driver and client. Restart Windows or repair USBip; see $Log" }

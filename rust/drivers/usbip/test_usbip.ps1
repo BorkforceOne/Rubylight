@@ -65,7 +65,7 @@ function Start-Process($FilePath, $ArgumentList, $WindowStyle, [switch]$Wait, [s
     foreach ($argument in @('/NORESTART', '/RESTARTEXITCODE=3010', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/COMPONENTS="main,client"', '/TASKS="vcredist"', '/LOG="C:\test only\setup.log"')) {
         Assert ($ArgumentList -contains $argument) "Missing installer argument: $argument"
     }
-    [pscustomobject]@{ ExitCode = $script:ExitCode }
+    [pscustomobject]@{ ExitCode = $(if ($script:Calls -le $script:Crashes) { -1073740940 } else { $script:ExitCode }) }
 }
 foreach ($case in @(
     @{ Name = 'existing'; Existing = $true; Ready = $true; Repair = $false; After = $true; Code = 0; Calls = 0; Error = $false },
@@ -76,6 +76,8 @@ foreach ($case in @(
     @{ Name = 'fresh'; Existing = $false; Ready = $false; Repair = $false; After = $true; Code = 0; Calls = 1; Error = $false },
     @{ Name = 'restart'; Existing = $false; Ready = $false; Repair = $false; After = $true; Code = 3010; Calls = 1; Error = $false },
     @{ Name = 'failed installer'; Existing = $false; Ready = $false; Repair = $false; After = $false; Code = 5; Calls = 1; Error = $true },
+    @{ Name = 'crash, then installed'; Existing = $false; Ready = $false; Repair = $false; After = $true; Code = 3010; Calls = 2; Error = $false; Crashes = 1 },
+    @{ Name = 'two crashes'; Existing = $false; Ready = $false; Repair = $false; After = $true; Code = 0; Calls = 2; Error = $true; Crashes = 2 },
     @{ Name = 'missing driver after success'; Existing = $false; Ready = $false; Repair = $false; After = $false; Code = 0; Calls = 1; Error = $true }
 )) {
     $script:Calls = 0
@@ -83,13 +85,14 @@ foreach ($case in @(
     $script:Ready = $case.Ready
     $script:ReadyAfter = $case.After
     $script:ExitCode = $case.Code
+    $script:Crashes = [int]$case.Crashes
     $failed = $false
     try { $code = Install-UsbIpTransport 'C:\test only\USBip.exe' 'C:\test only\setup.log' -Repair:([bool]$case.Repair) } catch { $failed = $true }
     Assert ($failed -eq $case.Error) "Unexpected result: $($case.Name)"
     Assert ($script:Calls -eq $case.Calls) "Unexpected installer launch: $($case.Name)"
     if (!$failed) { Assert ($code -eq $case.Code) "Wrong exit code: $($case.Name)" }
 }
-Write-Output "Nine USB/IP installer scenarios and the PATH search passed without running an installer (PowerShell $($PSVersionTable.PSVersion))."
+Write-Output "Eleven USB/IP installer scenarios and the PATH search passed without running an installer (PowerShell $($PSVersionTable.PSVersion))."
 
 # Setup runs these scripts in Windows PowerShell 5.1, whose path cmdlets end a
 # script on entries PowerShell 7 answers false for, so run there as well.

@@ -235,7 +235,13 @@ function Install-UsbDriver {
     $script = Join-Path $install 'drivers\usbip\install.ps1'
     $run = (Invoke-AsSystem -runs @(@{ Program = 'powershell.exe'; Arguments = @('-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $script) })).Runs[0]
     $run.Output
-    if ($run.ExitCode -notin 0, 3010) { throw "the USB driver was not installed ($($run.ExitCode))" }
+    if ($run.ExitCode -notin 0, 3010) {
+        Get-ChildItem "$env:ProgramData\Butterpollo\config\logs\Rubylight-usbip-install-*.log" | ForEach-Object {
+            "== end of $($_.Name)"
+            Get-Content -LiteralPath $_.FullName -Tail 60
+        }
+        throw "the USB driver was not installed ($($run.ExitCode))"
+    }
     # What setup goes by to know its own copy.
     Get-ItemProperty -LiteralPath $usbEntry | Format-List 'DisplayVersion', 'InstallLocation', 'Inno Setup:*' | Out-String
 }
