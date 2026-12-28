@@ -390,6 +390,39 @@ pub fn reconcile(
     mode: SyncMode,
     dismissed: &[String],
 ) -> bool {
+    reconcile_with_profile(
+        apps,
+        games,
+        settings,
+        now,
+        artwork,
+        mode,
+        Profile {
+            dismissed,
+            saved_steam: &|_| None,
+        },
+    )
+}
+
+/// Store matches kept outside the app so a manual tile is never rewritten.
+pub struct Profile<'a> {
+    pub dismissed: &'a [String],
+    pub saved_steam: &'a dyn Fn(&Value) -> Option<u32>,
+}
+
+pub fn reconcile_with_profile(
+    apps: &mut Vec<Value>,
+    games: &[Game],
+    settings: &Settings,
+    now: i64,
+    artwork: &Artwork,
+    mode: SyncMode,
+    profile: Profile<'_>,
+) -> bool {
+    let Profile {
+        dismissed,
+        saved_steam,
+    } = profile;
     let mut changed = false;
     let installed: Vec<&Game> = games.iter().filter(|g| g.installed).collect();
     let uninstalled: HashSet<String> = games
@@ -571,7 +604,18 @@ pub fn reconcile(
     }
     // A Playnite GUID and a Steam app ID are different identities. Do not
     // let a Steam command or its display name consume a different game.
-    let mut steam_ids: HashSet<_> = apps.iter().filter_map(crate::steam::library_id).collect();
+    // A replacement GUID may arrive after the old GUID has left the export.
+    // Use the same evidence for selection and for retiring temporary tiles.
+    let playnite_steam = |app: &Value| {
+        let id = app["playnite-id"].as_str().filter(|id| !id.is_empty())?;
+        by_id
+            .get(&key(id))
+            .and_then(|game| game.steam_id)
+            .or_else(|| app["playnite-steam-id"].as_str()?.parse().ok())
+            .or_else(|| saved_steam(app))
+    };
+    let steam_id = |app: &Value| crate::steam::game_of(app).or_else(|| playnite_steam(app));
+    let mut steam_ids: HashSet<_> = apps.iter().filter_map(steam_id).collect();
     let mut matched: HashSet<_> = selected
         .iter()
         .filter(|game| game.steam_id.is_some_and(|id| steam_ids.contains(&id)))
@@ -587,7 +631,7 @@ pub fn reconcile(
         if owned(app) && !id.is_empty() && exact.is_none_or(|game| !game.installed) {
             continue;
         }
-        if exact.is_none() && crate::steam::game_of(app).is_some() {
+        if exact.is_none() && steam_id(app).is_some() {
             continue;
         }
         let game = exact
@@ -703,7 +747,8 @@ pub fn reconcile(
         }
     }
     if mode == SyncMode::Full {
-        changed |= retire_duplicate_imports(apps, dismissed, removed, &by_id, &epic_by_name);
+        changed |=
+            retire_duplicate_imports(apps, dismissed, removed, playnite_steam, &epic_by_name);
     }
     changed
 }
@@ -714,7 +759,7 @@ fn retire_duplicate_imports(
     apps: &mut Vec<Value>,
     dismissed: &[String],
     mut steam: HashSet<u32>,
-    by_id: &HashMap<String, &Game>,
+    playnite_steam: impl Fn(&Value) -> Option<u32>,
     epic_by_name: &HashMap<String, Vec<&Game>>,
 ) -> bool {
     if !apps
@@ -732,11 +777,7 @@ fn retire_duplicate_imports(
             continue;
         };
         let id = key(id);
-        if let Some(store) = by_id
-            .get(&id)
-            .and_then(|game| game.steam_id)
-            .or_else(|| app["playnite-steam-id"].as_str()?.parse().ok())
-        {
+        if let Some(store) = playnite_steam(app) {
             steam.insert(store);
         }
         linked.insert(id);

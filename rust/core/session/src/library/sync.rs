@@ -539,7 +539,8 @@ pub fn reconcile_at(
         if source_of(app).is_none_or(|source| !read.contains(&source)) {
             continue;
         }
-        if edited_outside(app) {
+        // An Epic import retains its cover baseline when Playnite is disabled.
+        if edited_outside(app) || (app.get(PLAYNITE_FILL).is_some() && custom_cover(app)) {
             hand_over(app, "launcher");
             change.handed_over += 1;
         }

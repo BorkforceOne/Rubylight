@@ -49,7 +49,7 @@ Thanks to [@himynameismate](https://github.com/RamazanKara/Rubylight/issues/332)
 
 #### Games and controls
 
-- **Sync now** picks up new and reinstalled Steam and Epic games before Playnite refreshes its library, and uninstalled games leave the list. Games stay while they’re running, still installing or on a disconnected drive. Epic games you remove now stay removed, and renamed Playnite tiles no longer appear twice.
+- **Sync now** picks up new and reinstalled Steam and Epic games before Playnite refreshes its library. With **Remove uninstalled games** on, it clears stale Steam, Epic and Playnite entries but keeps games that are running, still installing or on a disconnected drive. Epic games you remove now stay removed, and renamed Playnite tiles no longer appear twice.
 - **Quit game** can close the Playnite game you started from its tile.
 - A back grip can press several buttons and triggers together. **Stick touch from movement** sets how far a stick moves before it counts as touched. The default is 10%, and 0 turns simulated touch off. Set either option for one game or all games.
 - A controller shared over USB could fail to connect if it reported its model late.

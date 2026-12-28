@@ -17,7 +17,11 @@ pub(crate) fn resolve_steam(
     games: &mut [playnite::Game],
     complete: bool,
 ) -> bool {
-    let stores: HashSet<_> = apps.iter().filter_map(steam::game_of).collect();
+    let stores: HashSet<_> = apps
+        .iter()
+        .filter(|app| !library::synced_by(app, "playnite"))
+        .filter_map(|app| steam::library_id(app).or_else(|| saved_tile_steam(document, app)))
+        .collect();
     let tiles: HashSet<_> = apps.iter().filter_map(unlinked_tile).collect();
     let mut changed = false;
     for game in games {
@@ -47,6 +51,10 @@ fn unlinked_tile(app: &Value) -> Option<String> {
         .as_str()
         .is_none_or(str::is_empty)
         .then(|| library::playnite_dismissed_key(id))
+}
+
+pub(crate) fn saved_tile_steam(document: &Value, app: &Value) -> Option<u32> {
+    saved_steam(document, &unlinked_tile(app)?)
 }
 
 fn saved_steam(document: &Value, key: &str) -> Option<u32> {

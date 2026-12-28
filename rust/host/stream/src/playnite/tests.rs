@@ -819,6 +819,7 @@ fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
     for legacy in [
         "owned",
         "edited",
+        "replacement",
         "dismissed",
         "manual",
         "external",
@@ -852,7 +853,7 @@ fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
                 "owned" => {
                     apps.push(json!({"name":"Old","synced-by":"playnite","playnite-id":"cold"}))
                 }
-                "edited" => apps.push(edited),
+                "edited" | "replacement" => apps.push(edited),
                 _ => doc["launcher-dismissed"] = json!(["playnite:cold"]),
             }
             true
@@ -917,10 +918,22 @@ fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
         export(true);
         assert_eq!(host.apps.read().unwrap().len(), count);
         host.current_app.lock().unwrap().take();
-        let mut no_id = games.clone();
-        no_id[0].steam_id = None;
-        let stopped =
-            || apply_catalog(host, &mut no_id.clone(), true, &settings, &Artwork::new()).unwrap();
+        let mut after_exit = games.clone();
+        if legacy == "replacement" {
+            after_exit[0].id = "replacement".into();
+        } else {
+            after_exit[0].steam_id = None;
+        }
+        let stopped = || {
+            apply_catalog(
+                host,
+                &mut after_exit.clone(),
+                true,
+                &settings,
+                &Artwork::new(),
+            )
+            .unwrap()
+        };
         stopped();
         assert!(!stopped());
         let saved = host.app_document.read().unwrap().clone();
@@ -930,19 +943,48 @@ fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
             before + usize::from(legacy != "dismissed"),
             "{legacy}"
         );
-        if legacy == "edited" {
+        if matches!(legacy, "edited" | "replacement") {
             assert_eq!(apps.last().unwrap(), &original);
         }
         if user_copy {
             assert_eq!(apps.last().unwrap(), &saved_copy);
         }
-        // The last full catalogue no longer has the store ID. Even a
-        // new Steam pass before Playnite retries must honour the link.
+        // Both stores honour the link even if Playnite omits the ID later.
+        after_exit[0].steam_id = None;
+        assert!(!apply_catalog(host, &mut after_exit, true, &settings, &Artwork::new()).unwrap());
         assert!(!steam_pass(), "{legacy}");
         for _ in 0..2 {
             assert!(!export(false));
             assert!(!export(true));
             assert_eq!(*host.app_document.read().unwrap(), saved);
+        }
+        if legacy == "replacement" {
+            // With only the manual tile left, a new exact GUID still matches
+            // across ID-less retries. A name alone proves nothing.
+            for (id, steam_id, extra) in [
+                ("again", Some(21690), 0),
+                ("again", None, 0),
+                ("other", Some(570), 1),
+                ("unidentified", None, 1),
+            ] {
+                let game = Game {
+                    id: id.into(),
+                    name: "My edit".into(),
+                    steam_id,
+                    ..games[0].clone()
+                };
+                for _ in 0..2 {
+                    apply_catalog(host, &mut [game.clone()], true, &settings, &Artwork::new())
+                        .unwrap();
+                    let doc = host.app_document.read().unwrap();
+                    assert_eq!(doc["apps"][before], original);
+                    assert_eq!(
+                        doc["apps"].as_array().unwrap().len(),
+                        before + 1 + extra,
+                        "{id}"
+                    );
+                }
+            }
         }
     }
 }

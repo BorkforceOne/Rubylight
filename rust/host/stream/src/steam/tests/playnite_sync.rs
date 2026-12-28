@@ -263,40 +263,137 @@ fn late_alias_toggle_preserves_external_edits_before_refresh_or_deduplication() 
         assert_eq!(untouched[0]["name"], renamed.name);
         assert_eq!(untouched[0]["synced-by"], "steam");
     }
-    for edit in [
-        json!({"name":"My edit"}),
-        json!({"cmd":"custom.exe"}),
-        json!({"image-path":"user.png","steam-artwork-client-path":"old.png"}),
-        json!({"image-path":"mine.png"}),
-    ] {
-        for duplicate in [true, false] {
-            let mut apps = imported.clone();
-            apps[0]
-                .as_object_mut()
-                .unwrap()
-                .extend(edit.as_object().unwrap().clone());
-            if duplicate {
-                apps.push(json!({"playnite-id":"P","playnite-steam-id":"570","name":"P"}));
+    let mut uninstalled = discovery.clone();
+    uninstalled.games.clear();
+    assert!(uninstalled.allows_removal(&imported[0], Some(570)));
+    let mut epic = butterpollo_session::library::epic(include_bytes!(
+        "../../../../../core/session/src/library/fixtures/epic.item"
+    ))
+    .unwrap()
+    .unwrap();
+    epic.cover = None;
+    for store in ["steam", "launcher"] {
+        let sync = |apps: &mut Vec<Value>, active: bool, installed: bool| {
+            use butterpollo_session::library;
+            if store == "steam" {
+                let scan = if installed { &discovery } else { &uninstalled };
+                let games: &[&steam::Game] = if installed { &selected } else { &[] };
+                return if active {
+                    steam::prune_uninstalled(apps, scan)
+                        | steam::add_missing(apps, games, &settings, &Default::default(), &[])
+                } else {
+                    steam::reconcile_checked(apps, games, &settings, &Default::default(), &[], scan)
+                };
             }
-            let mut expected = apps.clone();
-            butterpollo_session::library::hand_over(&mut expected[0], "steam");
-            // Playnite active, then disabled, then active again.
-            let offline = steam::Discovery::default();
-            assert!(!steam::prune_uninstalled(&mut apps, &offline));
-            for first in [true, false] {
-                assert_eq!(
-                    steam::reconcile_checked(
-                        &mut apps,
-                        &selected,
-                        &settings,
-                        &Default::default(),
-                        &[],
-                        &discovery
-                    ),
-                    first
-                );
-                assert_eq!(apps, expected, "{edit} duplicate={duplicate}");
-                assert!(!steam::prune_uninstalled(&mut apps, &offline));
+            let games = if installed {
+                std::slice::from_ref(&epic)
+            } else {
+                &[]
+            };
+            let read = [library::Source::Epic];
+            if active {
+                library::reconcile_with_playnite(
+                    apps,
+                    games,
+                    &Default::default(),
+                    &read,
+                    &[],
+                    false,
+                )
+            } else {
+                library::reconcile(apps, games, &Default::default(), &read, &[])
+            }
+            .changed()
+        };
+        let mut tiles = if store == "steam" {
+            imported.clone()
+        } else {
+            vec![]
+        };
+        sync(&mut tiles, true, true);
+        assert_eq!(tiles.len(), 1);
+        let mut removed = tiles.clone();
+        assert!(sync(&mut removed, false, false));
+        assert!(removed.is_empty(), "{store} uninstall");
+        for edit in [
+            json!({"name":"My edit"}),
+            json!({"cmd":"custom.exe"}),
+            json!({"image-path":"user.png","steam-artwork-client-path":"old.png","playnite-cover":"old.png"}),
+            json!({"image-path":"mine.png"}),
+        ] {
+            for duplicate in [true, false] {
+                let mut apps = tiles.clone();
+                apps[0]
+                    .as_object_mut()
+                    .unwrap()
+                    .extend(edit.as_object().unwrap().clone());
+                if duplicate {
+                    apps.push(if store == "steam" {
+                        json!({"playnite-id":"P","playnite-steam-id":"570","name":"P"})
+                    } else {
+                        json!({"playnite-id":"P","playnite-plugin-name":"Epic","name":epic.name})
+                    });
+                }
+                check_store_handover(apps, store, &sync);
+            }
+        }
+    }
+}
+
+fn check_store_handover(
+    mut apps: Vec<Value>,
+    store: &str,
+    sync: &impl Fn(&mut Vec<Value>, bool, bool) -> bool,
+) {
+    use butterpollo_session::{
+        library,
+        playnite::{self, Artwork, SyncMode},
+    };
+    let steam = store == "steam";
+    let game = playnite::Game {
+        id: "original".into(),
+        name: apps[0]["launcher-name"]
+            .as_str()
+            .unwrap_or("Different")
+            .into(),
+        installed: true,
+        steam_id: steam.then_some(570),
+        plugin_name: if steam { "Steam" } else { "Epic" }.into(),
+        ..Default::default()
+    };
+    let mut dismissed = library::dismissal_keys(&apps[0]);
+    dismissed.push("playnite:original".into());
+    let export = |apps: &mut Vec<Value>, id: &str, mode| {
+        let mut game = game.clone();
+        game.id = id.into();
+        playnite::reconcile(
+            apps,
+            &[game],
+            &playnite::Settings::from_config(&Default::default()),
+            0,
+            &Artwork::new(),
+            mode,
+            &dismissed,
+        )
+    };
+    let original = apps.clone();
+    export(&mut apps, "original", SyncMode::AddOnly);
+    export(&mut apps, "replacement", SyncMode::Full);
+    assert_eq!(apps, original);
+    assert!(!sync(&mut apps, true, false));
+    let mut expected = original.clone();
+    library::hand_over(&mut expected[0], store);
+    for installed in [false, true] {
+        let mut apps = original.clone();
+        assert!(
+            sync(&mut apps, false, installed),
+            "{store} installed={installed}"
+        );
+        assert_eq!(apps, expected);
+        for active in [true, false, true] {
+            for present in [true, false] {
+                assert!(!sync(&mut apps, active, present));
+                assert_eq!(apps, expected);
             }
         }
     }

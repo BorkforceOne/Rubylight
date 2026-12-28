@@ -448,7 +448,12 @@ pub(crate) fn apply_catalog(
         } else {
             playnite::SyncMode::AddOnly
         };
-        let synced = playnite::reconcile(apps, games, settings, now(), artwork, mode, &dismissed);
+        let profile = playnite::Profile {
+            dismissed: &dismissed,
+            saved_steam: &|app| crate::library::saved_tile_steam(document, app),
+        };
+        let synced =
+            playnite::reconcile_with_profile(apps, games, settings, now(), artwork, mode, profile);
         playnite::fullscreen_entry(apps, settings.fullscreen_entry) | synced | resolved | linked
     })
 }

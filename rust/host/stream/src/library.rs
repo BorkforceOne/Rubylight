@@ -517,7 +517,7 @@ pub fn dismissed(document: &Value) -> Vec<String> {
 mod dismissals;
 pub use dismissals::dismiss;
 pub(crate) use dismissals::{
-    epic_exclusions, playnite_dismissals, resolve_steam, steam_exclusions,
+    epic_exclusions, playnite_dismissals, resolve_steam, saved_tile_steam, steam_exclusions,
 };
 use dismissals::{launcher_dismissals, undismiss};
 
