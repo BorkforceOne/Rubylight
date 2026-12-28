@@ -239,10 +239,10 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
         Ok(found) => found,
         Err(error) => {
             step("display snapshot", Err(error));
-            if !recovered_hook && !forget {
+            if !forget && !recovered_hook {
                 bail!("display recovery incomplete: {}", failures.join("; "));
             }
-            return finish(path, journal, stale_only, forget, failures);
+            return finish(path, journal, stale_only, false, failures);
         }
     };
     let found = || shown.clone();

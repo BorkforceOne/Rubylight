@@ -582,4 +582,17 @@ mod tests {
         // The launch gate is free again afterwards.
         assert!(f.host.launch_transition.try_lock().is_ok());
     }
+
+    #[test]
+    fn the_console_reports_a_reset_that_could_not_read_the_displays() {
+        let f = Fixture::new();
+        let error = reset_persistence(&f.host, || {
+            Err(anyhow::anyhow!(
+                "display recovery incomplete: display snapshot: Windows display list unavailable"
+            ))
+        })
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("display snapshot"));
+        assert!(f.host.launch_transition.try_lock().is_ok());
+    }
 }

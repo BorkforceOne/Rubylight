@@ -984,6 +984,44 @@ fn a_reset_leaves_nothing_of_the_displays_to_restore() -> Result<()> {
 }
 
 #[test]
+fn a_reset_that_tried_nothing_keeps_the_record() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("display-recovery.json");
+    std::fs::write(&path, exclusive_tv()?)?;
+    let capture = || -> Result<crate::display::Snapshot> { bail!("display snapshot unavailable") };
+    let error = restore::replay(
+        &path,
+        RecoverScope::All,
+        restore::Replay {
+            hooks: RecoveryHooks {
+                limiter: |_| unreachable!(),
+                audio: |_| unreachable!(),
+                microphone: |_| unreachable!(),
+            },
+            capture: &capture,
+            arrange: &|_, _| panic!("the layout must not be tried without a snapshot"),
+            active: &|| panic!("the display list must not be read"),
+            available: &|| panic!("the available list must not be read"),
+            rotation: &|_| unreachable!(),
+            set_rotation: &|_, _| unreachable!(),
+            timing: &|_, _, _, _, _, _| unreachable!(),
+            hdr: &|_, _| unreachable!(),
+            scale: &|_| unreachable!(),
+            set_scale: &|_, _| unreachable!(),
+        },
+    )
+    .unwrap_err();
+    assert!(format!("{error:#}").contains("display snapshot unavailable"));
+    assert!(!crate::display::restore_was_refused(&error));
+    let saved = read_journal(&path)?;
+    assert!(saved.entries["tv"].rotation.is_some());
+    assert!(saved.entries["tv"].mode_rate.is_some());
+    assert!(saved.entries["display-arrangement"].arrangement.is_some());
+    assert!(!dir.path().join("display-recovery.expired.json").exists());
+    Ok(())
+}
+
+#[test]
 fn an_incomplete_list_never_expires_an_entry() -> Result<()> {
     let listing = |monitors: Vec<crate::display::Monitor>, complete: bool| {
         crate::display::RecoveryListing { monitors, complete }
