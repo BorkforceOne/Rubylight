@@ -383,7 +383,7 @@ void Renderer::logPresentStatsIfDue(uint64_t now) {
     if (directScreen.shown()) {
         LOGI("Direct to screen: %.1f ms from ready to shown at least, %.1f ms more for the network",
              presentTiming.leadNs() / 1e6, presentTiming.networkHoldNs() / 1e6);
-    } else if (directScreen.offered() && !directAtOnce && !presentTiming.layerBetter()) {
+    } else if (directPossible() && !directAtOnce && !presentTiming.layerBetter()) {
         LOGI("Direct to screen: the window's queue is the better way for now");
     }
     lastWaitImageMs = imageWaitMs;

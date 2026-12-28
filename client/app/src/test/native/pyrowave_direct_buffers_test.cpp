@@ -75,6 +75,31 @@ static void aBufferIsHeldForGoodOnlyUntilTheLayerIsGivenUp() {
     assert(buffers.take(11 * ms) >= 0 && !buffers.stuck(11 * ms + Buffers::STUCK_NS));
 }
 
+// After a pause of the network four pictures wait for their refresh. The next still finds a buffer, beside
+// the one on the display and the one it is just letting go of.
+static void aBunchOfPicturesFindsRoom() {
+    Fences::State state;
+    Buffers buffers(Fences{&state});
+    const auto take = [&] {
+        const int index = buffers.take(ms);
+        if (index >= 0 || !buffers.canGrow()) return index;
+        buffers.add();
+        return buffers.take(ms);
+    };
+    for (int i = 0; i < 6; ++i) {
+        const int index = take();
+        assert(index >= 0 && buffers.count() == i + 1);
+        const auto handed = buffers.handOver(index, picture(i + 1), ms);
+        if (i < 2) buffers.answered(handed, i == 0 ? -1 : 20, -1);
+    }
+    const int seventh = take();
+    assert(seventh >= 0);
+    buffers.handOver(seventh, picture(7), ms);
+    assert(take() == -1);
+    state.signalled[20] = 0;
+    assert(take() == 0 && buffers.count() == 7);
+}
+
 static void picturesAreReportedInTurnWithTheTimeTheyWereSeen() {
     Fences::State state;
     Buffers buffers(Fences{&state});
@@ -146,6 +171,7 @@ int main() {
     itGoesOnWithTheBuffersItGot();
     buffersGoRoundOnceTheDisplayLetGo();
     aBufferIsHeldForGoodOnlyUntilTheLayerIsGivenUp();
+    aBunchOfPicturesFindsRoom();
     picturesAreReportedInTurnWithTheTimeTheyWereSeen();
     aFenceWithoutATimeCountsAsNotMeasured();
     whatIsLeftIsClosedWithIt();

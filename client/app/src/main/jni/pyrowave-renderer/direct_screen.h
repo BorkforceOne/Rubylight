@@ -36,6 +36,8 @@ public:
     // Before the device is made: whether it is wanted and can be had, with the device's extensions.
     void offer(VkInstance instance, VkPhysicalDevice physical, bool wanted, bool extensions);
     bool offered() const { return isOffered; }
+    // Offered, and not given up since
+    bool usable() const { return isOffered && !refused; }
 
     // Makes the layer and its first buffers, one with each call, so that no picture waits for all of
     // them. True once pictures can go there. `pass` describes the renderer's render pass.

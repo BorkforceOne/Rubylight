@@ -20,10 +20,11 @@
 template <class Fences>
 class PyroDirectBuffers {
 public:
-    // One on the display, one or two waiting for their refresh and one drawn into; made in turn so
-    // a stream that never needs the last ones does not hold their memory.
+    // One on the display, one it is just letting go of, one drawn into, and up to four waiting for their
+    // refresh after a pause of the network: with five in all Balanced lost 360 pictures a minute at 120 fps
+    // for want of a buffer. Made in turn, so a stream that never needs the last ones does not hold their memory.
     static constexpr int FIRST = 3;
-    static constexpr int MAX = 5;
+    static constexpr int MAX = 7;
     static constexpr int64_t STUCK_NS = 500'000'000;
     static constexpr int64_t FORGET_NS = 500'000'000;
 

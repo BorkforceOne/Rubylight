@@ -175,6 +175,7 @@ private:
     void presentLoop();
     bool presentSlot(int index);
     PyroAcquire takeDrawImage(uint32_t *imageIndex, uint64_t timeoutNs);
+    bool directPossible() const;
     bool directAllowed() const;
     bool directWanted() const;
     bool holdsRefreshes() const;

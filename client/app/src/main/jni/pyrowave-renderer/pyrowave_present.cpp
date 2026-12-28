@@ -506,11 +506,15 @@ bool Renderer::submitDraw(Slot &slot, uint32_t imageIndex, VkPresentTimeGOOGLE &
     return true;
 }
 
-// Predicted and shifted pictures stay with the swapchain, and Low latency's while its queue is the
-// better way. Present thread only.
+// Predicted and shifted pictures stay with the swapchain, paced as with the setting off. Present thread only.
+bool Renderer::directPossible() const {
+    return directScreen.usable() && !frontBuffer && generation == nullptr &&
+           warpApi.load(std::memory_order_acquire) == nullptr;
+}
+
+// Not while the swapchain's queue is the better way.
 bool Renderer::directAllowed() const {
-    return directScreen.offered() && !frontBuffer && generation == nullptr &&
-           warpApi.load(std::memory_order_acquire) == nullptr && (directAtOnce || presentTiming.layerBetter());
+    return directPossible() && (directAtOnce || presentTiming.layerBetter());
 }
 
 // The layer takes over once the swapchain has shown a few pictures.
@@ -607,6 +611,7 @@ bool Renderer::presentSlot(int index) {
     const bool direct = directScreen.drawing();
     // A picture for the window below the layer keeps its turn among the layer's
     if (!belowNow) presentTiming.holdRefreshes(holdsRefreshes());
+    presentTiming.queuePlainly(!direct && directPossible());
 
     // Immediate and Balanced modes keep the freshest output (Balanced then paces it on the vsync
     // grid with zero cushion). In-order paced modes (CapFps, Smoothness, HostTimes) retain the

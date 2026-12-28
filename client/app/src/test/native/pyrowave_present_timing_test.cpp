@@ -834,14 +834,15 @@ static void testLowLatencyHoldsLessOnAFastScreen() {
     }
 }
 
-// Low latency with a picture for every refresh: the layer only on a calm network and a fast screen, else the
-// window's queue. Learned while either shows them. All others always the layer.
-static void testLowLatencyLeavesARestlessNetworkToTheWindow() {
+// With a picture for every refresh: the layer only on a calm network and a fast screen, else the window's
+// queue. Learned while either shows them.
+static void testARestlessNetworkIsLeftToTheWindow() {
     const auto pausesOf = [](double late) { return [late](int i) { return i % 50 == 0 ? late : calm(i); }; };
     const auto pauses = pausesOf(40);
-    for (bool held : {false, true}) {
+    for (const auto &[mode, held] : {std::pair{Timing::Mode::Immediate, false}, std::pair{Timing::Mode::Immediate, true},
+                                     std::pair{Timing::Mode::Balanced, false}, std::pair{Timing::Mode::Balanced, true}}) {
         Timing timing;
-        timing.configure(Timing::Mode::Immediate, 8 * ms);
+        timing.configure(mode, 8 * ms);
         timing.setStreamInterval(8 * ms);
         timing.holdRefreshes(held);
         timing.observeVsync(epoch + 5 * ms);
@@ -883,26 +884,58 @@ static void testLowLatencyLeavesARestlessNetworkToTheWindow() {
         timing.reset();
         assert(!timing.layerBetter());
     }
-    // 60 fps on 60 Hz, 60 fps on 120 Hz, and Balanced
-    for (const auto &[mode, period, interval, better] : {
-             std::tuple{Timing::Mode::Immediate, 16 * ms, 16 * ms, false},
-             std::tuple{Timing::Mode::Immediate, 8 * ms, 16 * ms, true},
-             std::tuple{Timing::Mode::Immediate, 8 * ms, 0 * ms, true},
-             std::tuple{Timing::Mode::Balanced, 16 * ms, 16 * ms, true},
-             std::tuple{Timing::Mode::Balanced, 8 * ms, 8 * ms, true}}) {
+    // The stream's interval against the screen's: whether a calm and a restless network get the layer
+    const auto Low = Timing::Mode::Immediate, Balanced = Timing::Mode::Balanced;
+    const int64_t fast = 8 * ms, slow = 16 * ms;
+    for (const auto &[mode, period, interval, onCalm, onRestless] : {
+             std::tuple{Low, slow, slow, false, false}, std::tuple{Balanced, slow, slow, false, false},
+             std::tuple{Low, fast, int64_t(0), true, false}, std::tuple{Balanced, fast, fast, true, false},
+             // Clocks that differ a little: still one for every refresh
+             std::tuple{Low, fast, fast + 30'000, true, false}, std::tuple{Balanced, fast, fast - 30'000, true, false},
+             // 116 on 120, then 108 on 120: the queue runs empty by itself
+             std::tuple{Low, fast, fast * 103 / 100, false, false}, std::tuple{Balanced, fast, fast * 103 / 100, false, false},
+             std::tuple{Low, fast, fast * 111 / 100, false, false}, std::tuple{Balanced, fast, fast * 111 / 100, true, true},
+             // 60 on 120
+             std::tuple{Low, fast, slow, true, true}, std::tuple{Balanced, fast, slow, true, true}}) {
         Timing timing;
         timing.configure(mode, period);
         timing.setStreamInterval(interval);
         timing.holdRefreshes(true);
         timing.observeVsync(epoch + 5 * ms);
-        const int64_t streamUs = (interval != 0 ? interval : 8 * ms) / 1000;
+        const int64_t streamUs = (interval != 0 ? interval : fast) / 1000;
         int frame = 0;
-        if (interval > period) assert(timing.layerBetter());
         receive(timing, frame, 300, streamUs, calm);
-        assert(timing.layerBetter() == better);
+        assert(timing.layerBetter() == onCalm);
         receive(timing, frame, 1100, streamUs, pauses);
-        assert(timing.layerBetter() == (better && (mode == Timing::Mode::Balanced || interval > period)));
+        assert(timing.layerBetter() == onRestless);
     }
+}
+
+// Balanced in the window's queue though the layer could: as they come. Without the layer, and on it, paced as ever.
+static void testBalancedPicturesGoToThePlainQueueAsTheyCome() {
+    Timing timing;
+    timing.configure(Timing::Mode::Balanced, 8 * ms);
+    timing.setStreamInterval(8 * ms);
+    timing.observeVsync(epoch + 5 * ms);
+    const auto plan = [&](int i) { return timing.plan(1'000'000 + i * 8'000, epoch + i * 8 * ms + ms); };
+    for (int i = 0; i < 20; ++i) assert(plan(i).paced);
+    timing.queuePlainly(true);
+    for (int i = 20; i < 40; ++i) {
+        const auto planned = plan(i);
+        assert(!planned.paced && planned.submitNs == epoch + i * 8 * ms + ms && planned.desiredPresentNs == 0);
+    }
+    timing.holdRefreshes(true);
+    assert(plan(40).paced);
+    timing.holdRefreshes(false);
+    assert(!plan(41).paced);
+    timing.queuePlainly(false);
+    assert(plan(42).paced);
+
+    // Only Balanced: the others keep their own times
+    timing.configure(Timing::Mode::Smoothness, 8 * ms);
+    timing.observeVsync(epoch + 5 * ms);
+    timing.queuePlainly(true);
+    assert(plan(43).paced);
 }
 
 // The PC's times jump: no picture was late for that.
@@ -972,7 +1005,8 @@ int main() {
     testHeldPicturesWaitForARestlessNetwork();
     testLowLatencyStaysEvenOnARestlessNetwork();
     testLowLatencyHoldsLessOnAFastScreen();
-    testLowLatencyLeavesARestlessNetworkToTheWindow();
+    testARestlessNetworkIsLeftToTheWindow();
+    testBalancedPicturesGoToThePlainQueueAsTheyCome();
     testAJumpOfTheHostClockIsNoLatePicture();
     testANeedLongPastDoesNotSlowTheNextTry();
     testHoldingGivesTheAddedDelayBack();

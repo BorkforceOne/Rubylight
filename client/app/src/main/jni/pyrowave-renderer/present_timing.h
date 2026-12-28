@@ -57,6 +57,10 @@ public:
         clearTimeline();
     }
 
+    // Balanced while the window's queue shows the pictures though the layer could: they go there as they
+    // come, as with Immediate, and the queue keeps them even (layerBetter()). Without it Balanced paces them.
+    void queuePlainly(bool plain) { plainQueue_ = plain; }
+
     // A stream/swapchain change invalidates the host mapping and old feedback.
     // Keep the selected mode and measured display period.
     void reset() {
@@ -105,7 +109,8 @@ public:
             validTime(readyNs)) learnNetwork(hostPresentationTimeUs, readyNs);
         if (hold_ && (mode_ == Mode::Immediate || mode_ == Mode::Balanced) && phaseNs_ != 0 &&
             hostPresentationTimeUs > 0 && validTime(readyNs)) return planHeld(hostPresentationTimeUs, readyNs);
-        if (mode_ == Mode::Immediate || hostPresentationTimeUs <= 0 || !validTime(readyNs) ||
+        if (mode_ == Mode::Immediate || (mode_ == Mode::Balanced && plainQueue_) ||
+            hostPresentationTimeUs <= 0 || !validTime(readyNs) ||
             (mode_ == Mode::HostTimes && hostSchedule_ == nullptr)) {
             clearTimeline();
             return {readyNs, 0, 0, false};
@@ -233,14 +238,16 @@ public:
     int64_t leadNs() const { return hold_ ? heldLeadNs() : leadNs_; }
     // planHeld(): how much longer than they need pictures are kept for the network's sake
     int64_t networkHoldNs() const { return networkHoldNs_; }
-    // Whether planHeld() on the layer is better than the window's queue. Only Low latency with a picture
-    // for every refresh can be better off with the queue: once full it stays full, three refreshes deep
-    // at 120 Hz. On a network that pauses often that costs no more than the layer has to hold and shows
-    // them more evenly; on a calm one the layer is 4 to 8 ms faster and about as even. At 60 Hz the queue is a refresh
-    // shorter and never the slower one.
+    // Whether planHeld() on the layer is better than the window's queue. With a picture for every refresh
+    // the queue, once full, stays full, three refreshes deep at 120 Hz. On a network that pauses often that
+    // costs no more than the layer has to hold and shows them more evenly; on a calm one the layer is 4 to
+    // 8 ms faster and about as even. At 60 Hz the queue is a refresh shorter and never the slower one.
+    // With a stream a little slower the queue runs empty by itself and is the faster one, about as even at
+    // 116 pictures on 120 refreshes; at 108 and fewer the layer is more even, which counts for Balanced.
     bool layerBetter() const {
-        if (mode_ != Mode::Immediate || heldForDelay()) return true;
-        return periodNs_ < kShortQueueNs && networkEven_;
+        if (mode_ != Mode::Immediate && mode_ != Mode::Balanced) return true;
+        if (streamIntervalNs_ <= periodNs_ + periodNs_ / 200) return periodNs_ < kShortQueueNs && networkEven_;
+        return mode_ == Mode::Balanced ? streamIntervalNs_ > periodNs_ + periodNs_ / 20 : heldForDelay();
     }
     int64_t periodNs() const { return periodNs_; }
     int64_t phaseNs() const { return phaseNs_; }
@@ -513,6 +520,7 @@ private:
     int64_t phaseNs_ = 0;
     int64_t feedbackPhaseNs_ = 0;
     bool hold_ = false;
+    bool plainQueue_ = false;
     int64_t heldMoreNs_ = 0;
     unsigned heldCount_ = 0;
     unsigned heldLate_ = 0;
