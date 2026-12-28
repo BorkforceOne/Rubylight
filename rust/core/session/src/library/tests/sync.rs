@@ -805,8 +805,8 @@ fn stale_store_records_keep_only_offline_or_incomplete_installs() {
                 }
             };
             let offline = game.clone().installed_on(|root| {
-                assert_eq!(root, folder.ancestors().last().unwrap());
-                false
+                assert!(root == folder || root == folder.ancestors().last().unwrap());
+                Err(std::io::ErrorKind::NotFound.into())
             });
             assert!(!sync(&mut vec![], offline.clone(), false).changed());
             assert!(!sync(&mut apps, offline, true).changed());
@@ -823,6 +823,56 @@ fn stale_store_records_keep_only_offline_or_incomplete_installs() {
             assert!(apps.is_empty());
             let mut gone = original;
             assert_eq!(sync(&mut gone, None, true).removed, 1);
+        }
+    }
+}
+
+#[test]
+fn inaccessible_epic_folder_preserves_existing_apps_without_importing() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().canonicalize().unwrap().join("Game");
+    let mut game = epic_game();
+    game.install_dir = folder.to_string_lossy().into_owned();
+    let settings = Settings::default();
+    let read = [Source::Epic];
+    let mut original = vec![];
+    reconcile(
+        &mut original,
+        std::slice::from_ref(&game),
+        &settings,
+        &read,
+        &[],
+    );
+    assert_eq!(original.len(), 1);
+    std::fs::create_dir(&folder).unwrap();
+    let recovered = [game.clone().installed_with_cover().unwrap()];
+    for error in [
+        std::io::ErrorKind::PermissionDenied,
+        std::io::ErrorKind::Other,
+    ] {
+        let blocked = [game
+            .clone()
+            .installed_on(|path| {
+                if path == folder {
+                    Err(error.into())
+                } else {
+                    Ok(true)
+                }
+            })
+            .unwrap()];
+        for playnite in [false, true] {
+            let sync = |apps: &mut Vec<Value>, games: &[Game]| {
+                if playnite {
+                    reconcile_with_playnite(apps, games, &settings, &read, &[], false)
+                } else {
+                    reconcile(apps, games, &settings, &read, &[])
+                }
+            };
+            let mut apps = original.clone();
+            assert!(!sync(&mut apps, &blocked).changed());
+            assert!(!sync(&mut vec![], &blocked).changed());
+            assert!(!sync(&mut apps, &recovered).changed());
+            assert_eq!(apps, original);
         }
     }
 }

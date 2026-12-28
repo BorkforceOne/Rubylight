@@ -53,24 +53,33 @@ impl Game {
     /// Keep store manifests through an offline drive. Folder scans have no
     /// independent record, and Steam has its own installation checks.
     pub fn installed_with_cover(self) -> Option<Self> {
-        self.installed_on(Path::is_dir)
+        self.installed_on(|path| path.metadata().map(|m| m.is_dir()))
     }
 
-    pub(super) fn installed_on(mut self, drive_ready: impl FnOnce(&Path) -> bool) -> Option<Self> {
+    pub(super) fn installed_on(
+        mut self,
+        is_dir: impl Fn(&Path) -> io::Result<bool>,
+    ) -> Option<Self> {
         if self.deferred {
             return Some(self);
         }
         let folder = Path::new(&self.install_dir);
-        if !folder.is_dir() {
-            // A stale manifest or registry key can outlive an uninstall. Only
-            // an inaccessible volume makes a missing folder inconclusive.
-            return (!matches!(self.source, Source::Local | Source::Steam)
-                && folder.is_absolute()
-                && folder
-                    .ancestors()
-                    .last()
-                    .is_some_and(|root| !drive_ready(root)))
-            .then(|| self.defer());
+        match is_dir(folder) {
+            Ok(true) => {}
+            _ if matches!(self.source, Source::Local | Source::Steam) => return None,
+            // A stale manifest proves nothing if the folder could not be
+            // inspected. Even NotFound can mean the drive is disconnected.
+            Err(error)
+                if error.kind() == io::ErrorKind::NotFound
+                    && folder.is_absolute()
+                    && folder
+                        .ancestors()
+                        .last()
+                        .is_some_and(|root| matches!(is_dir(root), Ok(true))) =>
+            {
+                return None;
+            }
+            _ => return Some(self.defer()),
         }
         if self.cover.is_none() {
             self.cover = ["cover.png", "cover.jpg", "folder.jpg"]
