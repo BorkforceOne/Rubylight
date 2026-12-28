@@ -1,1 +1,0 @@
-- **A stream no longer starts with sound but no picture.** In rare cases the host waited for itself at the start, and every new stream then stayed without a picture until Rubylight was restarted.

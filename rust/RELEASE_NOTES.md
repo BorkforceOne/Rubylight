@@ -1,10 +1,52 @@
-# Rubylight 8.1.6 for Windows and Linux
+# Rubylight 8.1.7 for Windows and Linux
 
 [Documentation](../docs/README.md) · [Install and migrate](../docs/getting-started.md) · [Configuration](../docs/configuration.md) · [Features](../docs/features.md)
 
-**Release history:** [8.1.6](#new-in-816) · [8.1.5](#new-in-815) · [8.1.4](#new-in-814) · [8.1.3](#new-in-813) · [8.1.2](#new-in-812) · [8.1.1](#new-in-811) · [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
+**Release history:** [8.1.7](#new-in-817) · [8.1.6](#new-in-816) · [8.1.5](#new-in-815) · [8.1.4](#new-in-814) · [8.1.3](#new-in-813) · [8.1.2](#new-in-812) · [8.1.1](#new-in-811) · [8.1.0](#new-in-810) · [8.0.2](#new-in-802) · [8.0.1](#new-in-801) · [8.0.0](#new-in-800) · [7.9.6](#new-in-796) · [7.9.5](#new-in-795) · [7.9.4](#new-in-794) · [7.9.3](#new-in-793) · [7.9.2](#new-in-792) · [7.9.1](#new-in-791) · [7.9.0](#new-in-790) · [7.8.10](#new-in-7810) · [7.8.9](#new-in-789) · [7.8.8](#new-in-788) · [7.8.7](#new-in-787) · [7.8.6](#new-in-786) · [7.8.5](#new-in-785) · [7.8.4](#new-in-784) · [7.8.3](#new-in-783) · [7.8.2](#new-in-782) · [7.8.1](#new-in-781) · [7.8.0](#new-in-780) · [7.7.1](#new-in-771) · [7.7.0](#new-in-770) · [7.6.0](#new-in-760) · [7.5.1](#new-in-751) · [7.5.0](#new-in-750) · [7.4.2](#new-in-742) · [7.4.1](#new-in-741) · [7.4.0](#new-in-740) · [7.3.2](#new-in-732) · [7.3.1](#new-in-731) · [7.3.0](#new-in-730) · [7.2.0](#new-in-720) · [7.1.2](#new-in-712) · [7.1.1](#new-in-711) · [7.1.0](#new-in-710) · [7.0.4](#new-in-704) · [7.0.3](#new-in-703) · [7.0.2](#new-in-702) · [7.0.1](#new-in-701) · [7.0.0](#new-in-700) · [older versions](RELEASE_NOTES_OLD.md)
 
-Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.1.6 installer is named `rubylight-setup-8.1.6.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+Rubylight, called Butterpollo until rc.29, is written in Rust: host, native helpers, service and setup, with a Svelte web console. The 8.1.7 installer is named `rubylight-setup-8.1.7.exe` and upgrades an existing Vibepollo or Butterpollo installation in place, keeping settings, paired devices, the app library and covers. Codec SDKs and Windows drivers remain external components; the setup installs the drivers.
+
+## New in 8.1.7
+
+**Play two Windows games on one TV, choose which games each device sees and fine-tune automatic settings.** This update also tackles streams that start with sound and a blank screen, uneven playback and monitors that return at the wrong refresh rate.
+
+#### Thank you!
+
+- Thanks to **Randy Kim** (@rhkim1292, [#417](https://github.com/RamazanKara/Rubylight/pull/417)). Welcome, Randy! His first contribution helps a physical display keep its resolution and refresh rate.
+- Thanks to **Don** (@donny110, [#385](https://github.com/RamazanKara/Rubylight/pull/385)). You can now limit game lists by source and device.
+- Thanks to [@what9000](https://github.com/RamazanKara/Rubylight/issues/291) for pinpointing hitches with fixed packet pacing, [@str8spir](https://github.com/RamazanKara/Rubylight/issues/410) for requesting button combinations on back grips and [@himynameismate](https://github.com/RamazanKara/Rubylight/issues/332) for the Work sign-in report that led to clearer diagnostics.
+
+#### What’s new
+
+- On Windows x64, open **Settings → Network → Private networks** to join Tailscale or ZeroTier for streaming without a system VPN. Turn on internet play, join the same network in Nightjar on Android or Windows x64, and pair at home. A relay can add delay.
+- **Two games on one TV.** In **Games → Add games**, save two games side by side or one above the other. Start the pair from Nightjar to share the picture and sound. Both games need resizable windows and separate controls that work in the background.
+- **Shorter game lists.** Set a limit for each source and for the whole list, then override the total for a paired device. Your library stays intact.
+- **Automatic settings.** Adjust individual choices in each group and see which ones you’ve overridden. Reset error correction or the display restore delay to let Rubylight adapt again.
+- **Back grip combinations.** Make one grip press several buttons and triggers together. Set it for one game or all games.
+- **Private games on Linux.** The optional Rubylight Gamescope package adds HDR and fractional refresh rates. In our measurements, a game using V-Sync at 120 fps reached the stream in 2.8 ms instead of 23.4 ms.
+
+#### Picture and sound
+
+- A startup deadlock could leave you hearing the game without seeing it. Stopping a stream during startup also responds sooner.
+- With fixed packet pacing, larger pictures can finish sending sooner to clients with small receive buffers. **Auto · Favor low delay** handles brief Wi-Fi pauses without cutting quality as aggressively. It remains off by default.
+- Capture recovers sooner after a graphics reset. A busy encoder gets another try with the same picture. A window stream stops when its window closes instead of showing a different application.
+- Physical displays keep the first stream’s mode when other screens turn off. Rubylight also restores display settings after Windows refuses a change to HDR, scaling or rotation.
+- Guest voice chat recovers after a brief network dropout. Automatic bitrate accounts for the full cost of high-resolution PCM audio.
+- On Linux, ending a stream no longer hangs if the graphics driver stops responding. The PC gets its sound back even if the sound server restarted between streams.
+- On older Radeon cards, motion no longer smears after a long stretch with little movement.
+
+#### Games and controls
+
+- **Quit game** can close the Playnite game you started from its tile. Disconnect and End work on the first screen while the second is open.
+- Rubylight recognises a Switch 2 Pro Controller even when its details arrive late.
+- Touchpad gestures survive bursts of input, and the mouse wheel stays steady after a resolution change. A guest who switches to View only and back keeps the selected controller type.
+- If Windows refuses a Work sign-in with status 2055, the host log includes the extra reason when available.
+
+<details><summary>Under the hood</summary>
+
+PyroWave reuses image views on Windows and reserves about 6.5 MiB more memory at 4K to handle fine noise. The Linux system package can run PyroWave encoding in a separate helper. A stalled upload now produces an error instead of waiting indefinitely.
+
+</details>
 
 ## New in 8.1.6
 

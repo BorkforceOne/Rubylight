@@ -1,1 +1,0 @@
-- PyroWave reserves more GPU memory to prevent encoding failures on pictures with fine noise. At 4K this uses about 6.5 MiB more for 4:2:0 and 13 MiB more for 4:4:4.

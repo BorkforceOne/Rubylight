@@ -1,1 +1,0 @@
-- **Shorter game lists on connection.** Limit synced games by source and in total, or set a different total for each paired device. Your host library stays intact. Thanks to **Don** (@donny110, #385).

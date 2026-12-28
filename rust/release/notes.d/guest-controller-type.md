@@ -1,1 +1,0 @@
-- A guest switched to View only and back keeps its controller type, with gyro, touchpad and triggers.

@@ -1,3 +1,0 @@
-- Touchpad gestures from a tablet or laptop no longer get lost when their packets arrive in a burst.
-- The mouse wheel no longer jumps after Windows changes its resolution.
-- A Switch 2 Pro Controller is recognised even when its details arrive late.

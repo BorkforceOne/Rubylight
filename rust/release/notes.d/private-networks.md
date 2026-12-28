@@ -1,1 +1,0 @@
-- On Windows x64, open **Settings → Network → Private networks** to join Tailscale or ZeroTier for streaming without a system VPN. Turn on internet play, join the same network in Nightjar on Android or Windows x64, and pair at home. A relay can add delay.

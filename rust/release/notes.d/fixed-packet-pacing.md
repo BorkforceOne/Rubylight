@@ -1,1 +1,0 @@
-- With **Packet pacing** set manually, some larger pictures can finish sending sooner to devices with small receive buffers. The host checks how much room is left before speeding up. Keyframes and repairs keep their existing limits.
