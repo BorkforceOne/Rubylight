@@ -27,6 +27,7 @@ pub mod mdns;
 pub mod pin_lock;
 pub mod priority;
 pub mod report;
+pub mod reprojection;
 pub mod roaming;
 pub mod route;
 pub mod rtsp;

@@ -508,6 +508,13 @@ impl Schedule {
         self.spacings.clear();
     }
 
+    /// The host step into the displayed frame describes the GPU pair only
+    /// if no decoded picture was skipped or held as a repeat between them.
+    pub fn adjacent_pair(&self) -> bool {
+        matches!((self.before, self.held, self.last), (Some(before), Some(held), Some(last))
+            if held.ready && before.number.wrapping_add(1) == held.number && held.number == last.number)
+    }
+
     /// The picture whose motion the draws move on: the held one.
     pub fn moving(&self) -> Option<u32> {
         self.held.map(|held| held.number)

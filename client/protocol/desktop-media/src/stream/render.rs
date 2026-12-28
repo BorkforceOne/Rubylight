@@ -1594,16 +1594,6 @@ impl Streaming {
             self.hold_for_turn_lending(renderer, window);
         }
         let draw_begin_us = session::now_us();
-        // Frame Warp's shift for the picture, predicted forward to mid-scanout (half a refresh,
-        // capped at 8 ms) so right-stick and gyro turns align with photons on screen.
-        let refresh_hz = self.active_refresh_hz();
-        if let Some(warp) = self.frame_warp.as_mut() {
-            if let Some(p) = &picture {
-                warp.picture(p.decoded.number, p.decoded.ready_us);
-            }
-            warp.set_refresh_hz(refresh_hz);
-            self.texture.warp = warp.draw();
-        }
         if self.kms_engaged() != kms_was_engaged {
             // Re-apply full capture state (not just `sync_cursor_mode`) so ending or re-entering
             // automatic mouse mode updates relative mouse mode, hides/shows SDL's cursor, and
@@ -1612,6 +1602,17 @@ impl Streaming {
         }
         let had_redraw = std::mem::replace(&mut self.needs_redraw, false);
         self.monitor.redraw = had_redraw;
+        // Latch the held picture's input after display setup and all pacing waits.
+        let display = self.active_display();
+        if let Some(warp) = self.frame_warp.as_mut() {
+            if let Some(p) = &picture {
+                warp.picture(p.decoded.number, p.decoded.ready_us);
+            }
+            warp.set_refresh_hz(display.refresh_hz);
+            // SAFETY: the live renderer's window on the presenting thread.
+            unsafe { warp.set_display(window, display.refresh_reported) };
+            self.texture.warp = warp.draw();
+        }
         let (flipped, by_kms) = match self.kms_flip(window, &mut draw_overlay, has_picture) {
             Some(flipped) => {
                 if scanned_out && let Some(p) = &mut picture {

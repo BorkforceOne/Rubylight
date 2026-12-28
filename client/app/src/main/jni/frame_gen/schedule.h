@@ -109,6 +109,12 @@ public:
     // The picture whose motion the draws are moved on by, 0 before there is one.
     int64_t held() const { return held_.number; }
 
+    // A repeat keeps an older pair. Motion Cover also checks the actual stream
+    // numbers for dropped frames before using the step into the current picture.
+    bool adjacentPair() const {
+        return before_.number != 0 && held_.number == last_.number && held_.number - before_.number == 1;
+    }
+
     // Whether the game is slower than the stream.
     bool repeats() const { return repeats_ && api_->repeats_any(repeats_.get()) != 0; }
 
@@ -138,11 +144,14 @@ public:
     }
 
     // Whether that refresh, which has no real picture of its own, gets a draw.
-    bool fills(int64_t shownNs, int64_t refreshNs) const {
+    bool fills(int64_t shownNs, int64_t refreshNs, bool warp = false) const {
         // Not in place of the picture itself
         if (shownNs < last_.shownNs + refreshNs / 2) return false;
         const float phase = phaseAt(shownNs);
-        if (std::fabs(phase - drawn_) < kSmallestStep) return false;
+        // A fill may win PyroWave's wake over a warp redraw. At a fixed phase
+        // the independent motion can still fade while the camera stands still.
+        if (std::fabs(phase - drawn_) < kSmallestStep &&
+            !(warp && phase > 0.0f && adjacentPair() && api_->cover_changed())) return false;
         // Back to the real picture, at whatever rate
         return phase == 0.0f || worthIt(refreshNs);
     }

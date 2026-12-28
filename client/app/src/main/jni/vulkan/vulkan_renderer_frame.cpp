@@ -1,6 +1,7 @@
 // VulkanRenderer frame draw/present submission, VK_GOOGLE_display_timing collection,
 // and capture/present latency reporting.
 // Adapted from MoreOrLessSoftware/moonlight-android (see SOURCE).
+// Modified 2026-12-28 for RamazanKara/Rubylight to sample Frame Warp input just before drawing.
 // Modified 2026-12-26 for RamazanKara/Rubylight to count a picture at its first successful present.
 // Modified 2026-12-21 for RamazanKara/Rubylight to share HDR10+ metadata, 2026-12-22 to draw the magnifier.
 
@@ -247,26 +248,6 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
     pc.params2[1] = static_cast<float>(std::max(quarterTurns(preTransform_), 0));
     pc.params2[2] = (hdrActive_ && outputHdr_) ? (hlg ? 2.0f : 1.0f) : 0.0f;
 
-    // Frame Warp: the picture's shift as of now, as fractions of the picture, and the lens terms
-    // the rest of it is turned through. The input count is read first, so input sent while the
-    // shift is worked out shows as new at the next refresh.
-    int32_t warpCode = FRAME_WARP_INACTIVE;
-    float warpOut[FRAME_WARP_FLOATS];
-    frameWarpStill(warpOut);
-    uint32_t warpSeq = 0;
-    if (warpApi_) {
-        warpCells_.poll(warpApi_);
-        warpSeq = warpApi_->input_seq();
-        warpCode = warpApi_->warp(frame->frameNumber, warpOut);
-        if (warpCode == FRAME_WARP_INACTIVE) {
-            frameWarpStill(warpOut);
-        }
-        pc.warp[0] = warpOut[0];
-        pc.warp[1] = warpOut[1];
-    }
-    memcpy(pc.warpLens, warpOut + 4, sizeof(pc.warpLens));
-    frameWarpV2Row(warpOut, pc.warpV2);
-
     VkCommandBuffer cmd = commandBuffers_[slot];
     vk_.vkResetCommandBuffer(cmd, 0);
     VkCommandBufferBeginInfo beginInfo {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
@@ -324,10 +305,10 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
         vk_.vkCmdWriteTimestamp(cmd, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, timestampPool_, kTimestampsPerFrame * slot + 1);
     }
 
+    int32_t warpMask = FRAME_WARP_INACTIVE;
     if (warpApi_) {
-        // The HUD stays put only with the mask the host drew this picture's HUD for
-        const int32_t held = recordWarpMask(slot, cmd);
-        pc.warp[2] = warpCode >= 0 && warpCode == held ? 1.0f : 0.0f;
+        warpCells_.poll(warpApi_);
+        warpMask = recordWarpMask(slot, cmd);
     }
 
     beginWholePass(cmd, linear ? linear_.renderPass : renderPass_,
@@ -356,6 +337,32 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
         vk_.vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, activeLayout, gen->set, 1, &genSet, 0,
                                     nullptr);
     }
+    // Latch after motion search, mask upload and descriptor setup. Read the input count first,
+    // so input sent during the prediction still wakes the next refresh.
+    int32_t warpCode = FRAME_WARP_INACTIVE;
+    float warpOut[FRAME_WARP_FLOATS];
+    frameWarpStill(warpOut);
+    uint32_t warpSeq = 0;
+    if (warpApi_) {
+        warpSeq = warpApi_->input_seq();
+        warpCode = warpApi_->warp(frame->frameNumber, warpOut);
+        if (warpCode == FRAME_WARP_INACTIVE) {
+            frameWarpStill(warpOut);
+        }
+        // The schedule counts elapsed periods. Only the shader sees the
+        // residual-vector selector, after latching this draw's camera.
+        if (gen) {
+            const float scale = config_.frameGen->cover_scale();
+            if (scale < 0.0f || (scale > 0.0f && (!again || !genSchedule_.adjacentPair()))) pc.params2[3] = 0.0f;
+            else if (scale > 0.0f) pc.params2[3] = 2.0f + genPhase * scale;
+        }
+        pc.warp[0] = warpOut[0];
+        pc.warp[1] = warpOut[1];
+        // A mask that arrived during setup waits for the next draw.
+        pc.warp[2] = warpCode >= 0 && warpCode == warpMask ? 1.0f : 0.0f;
+    }
+    memcpy(pc.warpLens, warpOut + 4, sizeof(pc.warpLens));
+    frameWarpV2Row(warpOut, pc.warpV2);
     vk_.vkCmdPushConstants(cmd, activeLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT,
                            0, sizeof(pc), &pc);
     vk_.vkCmdDraw(cmd, 3, 1, 0, 0);

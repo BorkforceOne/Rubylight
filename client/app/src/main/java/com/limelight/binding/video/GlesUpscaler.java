@@ -125,7 +125,7 @@ final class GlesUpscaler implements AutoCloseable, SurfaceTexture.OnFrameAvailab
     // The decoder time of the picture on screen (-1 before one), and the shift & homography cross terms it was last drawn with.
     private long shownPtsUs = -1;
     private float drawnShiftX, drawnShiftY;
-    private float drawnCrossH01, drawnCrossH10;
+    private float drawnCrossH01, drawnCrossH10, drawnH00 = 1f, drawnH11 = 1f;
     // Whether that draw's shift was active (the host's model locked, or fading out after it unlocked), and the input
     // count it reflected (MoonBridge.frameWarpInputState(), read before the shift): frame_warp_mask.h's FrameWarpDrawn.
     private boolean drawnActive;
@@ -763,7 +763,7 @@ final class GlesUpscaler implements AutoCloseable, SurfaceTexture.OnFrameAvailab
      * Sets the shift for the picture with decoder time ptsUs, drawn now, and the lens terms the rest of it is turned
      * through; the program is in use.
      */
-    private void applyWarp(long ptsUs) {
+    private void applyWarp(long ptsUs, int warpUniform, int lensUniform, GlesFrameWarpV2 warpV2) {
         // Read before the shift, so input sent while it is worked out shows as new at the next refresh
         int inputSeq = (int) MoonBridge.frameWarpInputState();
         int code = MoonBridge.frameWarpForPts(ptsUs, warpOut);
@@ -772,6 +772,8 @@ final class GlesUpscaler implements AutoCloseable, SurfaceTexture.OnFrameAvailab
         if (code >= 0 && code != maskGeneration) refreshMask();
         drawnShiftX = active ? warpOut[2] : 0f;
         drawnShiftY = active ? warpOut[3] : 0f;
+        drawnH00 = active ? warpOut[6] : 1f;
+        drawnH11 = active ? warpOut[7] : 1f;
         drawnCrossH01 = GlesFrameWarpV2.value(active, warpOut, 2);
         drawnCrossH10 = GlesFrameWarpV2.value(active, warpOut, 3);
         drawnActive = active;
@@ -783,26 +785,6 @@ final class GlesUpscaler implements AutoCloseable, SurfaceTexture.OnFrameAvailab
                 active ? warpOut[6] : 1f, active ? warpOut[7] : 1f);
         warpV2.apply(active, warpOut);
         // Redraws between pictures follow a locked model only: one refresh is looked at after each such draw
-        if (active) postRefresh();
-    }
-
-    /** Same as applyWarp(ptsUs), targeting the lazily compiled LUT variant of warp.frag. */
-    private void applyWarpToLutProgram(long ptsUs) {
-        int inputSeq = (int) MoonBridge.frameWarpInputState();
-        int code = MoonBridge.frameWarpForPts(ptsUs, warpOut);
-        boolean active = code != MoonBridge.FRAME_WARP_INACTIVE;
-        if (code >= 0 && code != maskGeneration) refreshMask();
-        drawnShiftX = active ? warpOut[2] : 0f;
-        drawnShiftY = active ? warpOut[3] : 0f;
-        drawnCrossH01 = GlesFrameWarpV2.value(active, warpOut, 2);
-        drawnCrossH10 = GlesFrameWarpV2.value(active, warpOut, 3);
-        drawnActive = active;
-        drawnInputSeq = inputSeq;
-        GLES30.glUniform3f(lutWarpUniform, active ? warpOut[0] : 0f, active ? warpOut[1] : 0f,
-                active && code >= 0 && code == maskGeneration ? 1f : 0f);
-        GLES30.glUniform4f(lutLensUniform, active ? warpOut[4] : 0f, active ? warpOut[5] : 0f,
-                active ? warpOut[6] : 1f, active ? warpOut[7] : 1f);
-        lutWarpV2.apply(active, warpOut);
         if (active) postRefresh();
     }
 
@@ -885,7 +867,9 @@ final class GlesUpscaler implements AutoCloseable, SurfaceTexture.OnFrameAvailab
             boolean active = code != MoonBridge.FRAME_WARP_INACTIVE;
             if (!needsRedraw(drawnShiftX, drawnShiftY, drawnCrossH01, drawnCrossH10,
                     active ? warpOut[2] : 0f, active ? warpOut[3] : 0f,
-                    GlesFrameWarpV2.value(active, warpOut, 2), GlesFrameWarpV2.value(active, warpOut, 3))) {
+                    GlesFrameWarpV2.value(active, warpOut, 2), GlesFrameWarpV2.value(active, warpOut, 3))
+                    && Math.abs((active ? warpOut[6] : 1f) - drawnH00) < REDRAW_CROSS
+                    && Math.abs((active ? warpOut[7] : 1f) - drawnH11) < REDRAW_CROSS) {
                 if (!active && shouldDisarmZeroShift(drawnShiftX, drawnShiftY, drawnCrossH01, drawnCrossH10)) {
                     drawnActive = false;
                     refreshFollowsNs = 0;
@@ -1121,16 +1105,19 @@ final class GlesUpscaler implements AutoCloseable, SurfaceTexture.OnFrameAvailab
         } else if (useLut) {
             GLES30.glUseProgram(lutFinalProgram);
             GLES30.glUniformMatrix4fv(lutTransformUniform, 1, false, transform, 0);
-            if (frameWarp) applyWarpToLutProgram(ptsUs);
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer);
         } else {
             GLES30.glUseProgram(upscaleProgram);
             GLES30.glUniformMatrix4fv(transformUniform, 1, false, transform, 0);
-            if (frameWarp) applyWarp(ptsUs);
             GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, framebuffer);
         }
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT);
         GLES30.glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
+        // Sample input after preparing the output surface, immediately before the picture draw.
+        if (frameWarp && mode != UpscalingPolicy.Mode.FSR1) {
+            if (useLut) applyWarp(ptsUs, lutWarpUniform, lutLensUniform, lutWarpV2);
+            else applyWarp(ptsUs, warpUniform, lensUniform, warpV2);
+        }
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3);
         lensChanged = false;
         if (lens.open()) drawLens(useLut);

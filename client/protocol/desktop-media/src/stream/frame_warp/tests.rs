@@ -899,6 +899,7 @@ fn the_warp_row_is_zero_without_a_shift_and_names_the_mask_only_when_bound() {
 }
 
 const TIMING: Timing = Timing {
+    object_motion: false,
     refresh_us: 10_000,
     vsync: false,
     next_picture_us: None,
@@ -938,6 +939,7 @@ fn a_repeat_never_takes_the_next_pictures_refresh() {
     let mut repeat = Repeat::default();
     repeat.presented(0, [0.0, 0.0]);
     let vsync = |next: u64| Timing {
+        object_motion: false,
         refresh_us: 10_000,
         vsync: true,
         next_picture_us: Some(next),
@@ -1067,6 +1069,29 @@ fn a_repeat_draws_the_shift_it_checked_and_records_it() {
         presenter.repeat_at(38_501, later, TIMING, 100_000),
         "the 5 px it moved go out once no picture is that close"
     );
+}
+
+#[test]
+fn repeat_latches_input_after_the_decision_and_only_counts_the_draw() {
+    let warp = moving();
+    let mut presenter = Presenter::new(warp.clone());
+    presenter.model(&locked_mouse());
+    presenter.picture(5, 1_000);
+    let start = Instant::now();
+    presenter.draw_at(start);
+    presenter.presented(1_000);
+    warp.note_mouse(2, 0);
+    let later = start + Duration::from_secs(1);
+    let before = warp.status().warped;
+    assert!(presenter.repeat_at(11_000, later, TIMING, 100_000));
+    assert_eq!(warp.status().warped, before);
+    // Arrived while waiting to draw the repeat.
+    warp.note_mouse(10, 0);
+    let drawn = presenter.draw_at(later + Duration::from_millis(1));
+    assert!((drawn.shift[0] + 0.026).abs() < 1e-6);
+    assert_eq!(warp.status().warped, before + 1);
+    presenter.presented(11_500);
+    assert_eq!(presenter.presented_seq, warp.input_seq());
 }
 
 #[test]
@@ -1346,6 +1371,22 @@ fn the_hlsl_include_is_pasted_in_place_and_other_sources_stay_borrowed() {
 }
 
 #[test]
+fn panel_orientation_is_relative_to_the_natural_direction() {
+    use sdl3_sys::everything::SDL_DisplayOrientation as O;
+    assert_eq!(rotation(O::PORTRAIT, O::LANDSCAPE), Some(1));
+    assert_eq!(rotation(O::LANDSCAPE, O::PORTRAIT), Some(3));
+    assert_eq!(rotation(O::LANDSCAPE, O::LANDSCAPE_FLIPPED), Some(2));
+    assert_eq!(rotation(O::LANDSCAPE, O::LANDSCAPE), Some(0));
+    assert_eq!(rotation(O::UNKNOWN, O::LANDSCAPE), None);
+    assert_eq!(rotation(O::PORTRAIT, O::UNKNOWN), None);
+    assert_eq!(
+        Presenter::scanout_lead_for_refresh(f32::NAN),
+        Duration::ZERO
+    );
+    assert_eq!(Presenter::scanout_lead_for_refresh(0.0), Duration::ZERO);
+}
+
+#[test]
 fn presenter_applies_consistent_scanout_lead_across_draw_repeat_and_raced_slices() {
     // 60 Hz display -> half refresh is 8.33 ms, capped at 8 ms; 120 Hz -> 4.166 ms.
     assert_eq!(
@@ -1394,11 +1435,13 @@ fn presenter_applies_consistent_scanout_lead_across_draw_repeat_and_raced_slices
     let mut presenter = Presenter::new(warp.clone());
     presenter.model(&stick_model);
     presenter.set_refresh_hz(60.0);
+    presenter.scanout.rotation = Some(0);
     assert_eq!(presenter.scanout_lead(), Duration::from_millis(8));
     presenter.picture(5, 1_000);
 
     // Normal draw predicts forward by 8 ms (~ -8 px => uv.x <= -0.007).
     let drawn = presenter.draw();
+    assert!((drawn.v2[2] - 0.008).abs() < 1e-5, "edge timing {drawn:?}");
     assert!(
         drawn.shift[0] <= -0.007,
         "normal draw must include 8 ms scanout lead: {drawn:?}"
@@ -1416,6 +1459,17 @@ fn presenter_applies_consistent_scanout_lead_across_draw_repeat_and_raced_slices
 }
 
 #[test]
+fn a_turn_stopping_along_the_panel_scan_redraws_with_the_same_centre() {
+    let mut repeat = Repeat::default();
+    repeat.presented(0, [0.0, 4.0]);
+    repeat.last_diagonal = [0.0, 0.008];
+    assert_eq!(
+        repeat.decide_outcome(10_000, [0.0, 4.0], [0.0; 2], [0.0; 2], false, TIMING),
+        RepeatDecision::Redraw
+    );
+}
+
+#[test]
 fn repeat_tracks_homography_cross_terms_and_clears_stale_deferral_on_fresh_present() {
     let mut repeat = Repeat::default();
     repeat.presented_with_cross(0, [0.0, 0.0], [0.0, 0.0]);
@@ -1426,6 +1480,7 @@ fn repeat_tracks_homography_cross_terms_and_clears_stale_deferral_on_fresh_prese
     // A late-picture guard deferred checks to 25_001; a fresh present at 12_000 must clear that
     // stale deferral so the new picture is eligible at 12_000 + refresh (22_000), not 25_001.
     let vsync_next = Timing {
+        object_motion: false,
         refresh_us: 10_000,
         vsync: true,
         next_picture_us: Some(20_000),
@@ -1518,4 +1573,59 @@ fn a_held_picture_moves_on_while_the_next_ones_are_missing() {
         format!("{} covered in 1 gaps", cover.pictures)
     );
     assert_eq!(cover_line(Wording::English, None), "not offered by the PC");
+}
+
+#[test]
+fn a_stationary_camera_can_redraw_for_object_motion_and_then_settle() {
+    use nightjar_core::reprojection::Plan;
+    use rubylight_protocol::motion_cover::{Moves, Step};
+
+    const PERIOD: u64 = 16_666;
+    let warp = FrameWarp::asking(None, MASK_EDGE, false, true);
+    warp.set_fps(60.0);
+    warp.set_picture(1000, 500);
+    let epoch = Instant::now();
+    let at = |us| epoch + Duration::from_micros(us);
+    let mut presenter = Presenter::new(warp.clone());
+    for frame in 1..=24 {
+        let sent = u64::from(frame) * PERIOD;
+        warp.on_moves_at(
+            &Moves {
+                frame,
+                skip: 0,
+                steps: vec![Step::Still; 6],
+            },
+            at(sent),
+        );
+        if frame <= 20 {
+            presenter.picture(frame, sent + 10_000);
+            presenter.draw_at(at(sent + 10_000));
+            presenter.presented(sent + 10_000);
+        }
+    }
+    let timing = Timing {
+        object_motion: true,
+        ..TIMING
+    };
+    let last = 20 * PERIOD + 10_000;
+    let waiting = Timing {
+        next_picture_us: Some(last + 28_000),
+        ..timing
+    };
+    assert!(!presenter.repeat_at(last + 27_000, at(last + 27_000), waiting, PERIOD));
+    assert_eq!(presenter.reprojection(), Plan::Ordinary);
+    for elapsed in [34_000, 45_000, 56_000, 70_000] {
+        let now = last + elapsed;
+        assert!(
+            presenter.repeat_at(now, at(now), timing, PERIOD),
+            "{elapsed}"
+        );
+        assert!(presenter.draw_at(at(now)).is_identity());
+        assert_eq!(
+            matches!(presenter.reprojection(), Plan::Residual(_)),
+            elapsed < 67_000
+        );
+        presenter.presented(now);
+    }
+    assert!(!presenter.repeat_at(last + 82_000, at(last + 82_000), timing, PERIOD));
 }

@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-#define FRAME_GEN_API_VERSION 4
+#define FRAME_GEN_API_VERSION 5
 
 // The searches, as choose() and search_name() know them
 #define FRAME_GEN_SEARCH_NONE (-1)
@@ -80,6 +80,10 @@ typedef struct FrameGenApi {
     int32_t (*repeats_any)(const FrameGenRepeats* repeats);
     // 1 when a picture shows something new, from what the `compare` pass wrote.
     int32_t (*is_new)(float differ, float moved);
+    // After warp(): 0 ordinary, -1 camera alone, positive for the residual motion's weight.
+    float (*cover_scale)(void);
+    // 1 on a change of object motion even with a stationary camera.
+    int32_t (*cover_changed)(void);
 } FrameGenApi;
 
 // The table at `address` when it is one this build understands, else null.

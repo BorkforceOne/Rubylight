@@ -108,7 +108,7 @@ void repeatsTold(FrameGenRepeats*, uint32_t number, int32_t again) {
 int32_t repeatsAre(const FrameGenRepeats*) { return 1; }
 int32_t isNew(float differ, float moved) { return differ > 0.002f || moved > 0.002f; }
 const FrameGenApi kApi {FRAME_GEN_API_VERSION, searchSizes, phase, worthIt, testPictures, testSize, score, choose, wants, name, repeatsNew,
-                        repeatsFree, repeatsExpects, repeatsCame, repeatsTold, repeatsAre, repeatsAre, isNew};
+                        repeatsFree, repeatsExpects, repeatsCame, repeatsTold, repeatsAre, repeatsAre, isNew, nullptr, nullptr};
 
 int64_t nowNs() {
     timespec t {};

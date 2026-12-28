@@ -38,6 +38,9 @@ float directOrderedDither(float2 position) {
 }
 // `fade` is Frame Warp's edge fill (`directAt`), 1 inside the picture.
 float4 directFinish(float3 samples, float fade, float2 position) {
+#ifdef FRAME_GEN
+    samples.x += historyCorrection;
+#endif
     float3 rgb = rgbCode(samples);
     bool srgb = (directFlags & 1) != 0;
     [branch] if (!(srgb && srgbInput() && outputScale == 1 && tonemap2 <= 0)) {

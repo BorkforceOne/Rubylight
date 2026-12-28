@@ -58,6 +58,8 @@ vec2 frameWarpProbe(vec2 uv, vec2 p, out float fade) {
 #ifdef FRAME_GEN_SET
 // The mask keeps this pixel in place, so frame generation leaves it there too
 bool frameWarpHud = false;
+float historyLuma(vec2 p, vec2 reflected);
+float historyCorrection = 0.0;
 #endif
 
 // The position to sample for `uv`, and in `fade` what to multiply the colour by
@@ -87,6 +89,9 @@ vec2 frameWarpUv(vec2 uv, out float fade) {
     // probe looks for it a few cells back along the shift, and without it this pixel stays where it
     // is rather than drawing the HUD a second time beside itself.
     if (frameWarp.shift.z > 0.5 && texture(u_hud, source).r > 0.5) return frameWarpProbe(uv, p, fade);
+#ifdef FRAME_GEN_SET
+    historyCorrection = historyLuma(p, source);
+#endif
     fade = edgeFade;
     return source;
 }

@@ -253,6 +253,8 @@ What to expect:
 - A HUD element that moves or fades can be shifted for a moment, and a scene that hardly changes can keep a few cells unshifted.
 - Turning the in-game sensitivity refits within a few seconds. Mouse acceleration in the game makes the fit worse and can keep it from locking.
 
+Nightjar reads the latest turn close to drawing. When it knows the screen orientation and refresh timing, it can adjust a steady stick or gyro turn across the picture as the panel scans it out. A panel that scans in a different direction can show a slight skew during a turn.
+
 The Statistics and Debug overlays show its state: not offered by the PC, needs the current version on the PC, learning, or locked with the learned gain, the game's delay and the current and largest shift.
 
 On Android it draws through Vulkan where the device has it (Android 10 and newer), even if the renderer was not set to Vulkan, or else through OpenGL ES without upscaling; PyroWave streams draw it in PyroWave's own renderer, with its upscaling and HDR. It is off for a stream with Full chroma, and for HDR on a device without Vulkan, with a message saying why. On the desktop every presenter draws it; with beam racing on, the shift is set once per frame and the picture is not drawn again between frames.
@@ -266,7 +268,8 @@ The protocol is described in [Frame Warp](protocol/frame-warp.md).
 What to expect:
 
 - A turn or a sidestep of a few frames looks close to the real thing. Running past near walls gains little, because every distance moves differently.
-- Whatever moves on its own, such as a walking figure, keeps its pose until the next frame. What comes into view at the edges is the picture's edge stretched and darkened, as with Frame Warp.
+- A walking character usually holds their pose. With **Frame generation on this device** active too, Nightjar can move them a little farther using the last two pictures. It eases that prediction out within about 67 ms. A character who changes direction during the gap can briefly appear in the wrong place.
+- Newly exposed edges stretch and darken. When you turn back, Android Vulkan and Windows Direct3D 11 can recover some brightness detail from the preceding picture on generated frames. They keep the usual fill where that picture does not match.
 - It stops at a change of scene, after a quarter of a second, or when more than a third of the picture would be missing. Then the picture stands still as before.
 - A frame that arrives on time is never touched, and nothing is delayed. A game that stops drawing, such as in a menu, stands still as ever.
 
@@ -280,7 +283,8 @@ What to expect:
 
 - The stream's own frames are shown as before, at the same time. Nothing is held back to look ahead, so there is no added delay. Input does not show earlier either: a camera turn that shows sooner is what [Frame Warp](#frame-warp) does, and both work together.
 - A predicted frame is a guess. Fast or busy scenes, thin edges, fading text and what comes into view from behind something can show small errors for one refresh. Where the guess is no better than the last frame, that part stands still, and the game's HUD stays in place.
-- At a change of scene, in a still picture and when a frame is late, nothing is predicted.
+- At a change of scene or in a still picture the prediction stops. During a short gap [Smooth over lost frames](#smooth-over-lost-frames) can supply the camera move while frame generation adds motion relative to the camera.
+- When you move past a nearby wall, Nightjar uses how fast each side of its edge moves to help keep the wall separate from the background. It can still mistake a moving object for a close surface.
 - The graphics chip has more to do and the battery empties faster. When it takes too long, Nightjar switches frame generation off for the stream and says so.
 
 Four choices:
