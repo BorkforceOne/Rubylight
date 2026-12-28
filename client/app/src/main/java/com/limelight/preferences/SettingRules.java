@@ -462,8 +462,7 @@ final class SettingRules {
     /** Rows hidden while the microphone is not sent. */
     static final String[] MIC_ROWS = {"checkbox_mic_button", PreferenceConfiguration.MIC_ECHO_PREF_STRING,
             PreferenceConfiguration.MIC_NOISE_PREF_STRING, PreferenceConfiguration.MIC_AUTO_GAIN_PREF_STRING,
-            "seekbar_mic_gain", PreferenceConfiguration.MIC_INPUT_DEVICE_PREF_STRING,
-            PreferenceConfiguration.MIC_ALLOW_BLUETOOTH_PREF_STRING};
+            "seekbar_mic_gain", PreferenceConfiguration.MIC_ALLOW_BLUETOOTH_PREF_STRING};
     /** Rows hidden while client-side audio-to-haptics is off. */
     static final String[] AUDIO_HAPTICS_ROWS = {
             PreferenceConfiguration.AUDIO_HAPTICS_SCENE_PREF_STRING,

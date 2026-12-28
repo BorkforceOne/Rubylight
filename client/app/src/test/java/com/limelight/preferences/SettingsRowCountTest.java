@@ -46,7 +46,7 @@ public class SettingsRowCountTest {
     }
 
     /** Count a shared quick control once. SteamGridDB setup and the IGDB ID no longer show on a first visit. */
-    static final int ROWS_AT_DEFAULTS = 135;
+    static final int ROWS_AT_DEFAULTS = 136;
 
     @Test
     @Config(qualifiers = "en-television")
@@ -87,6 +87,7 @@ public class SettingsRowCountTest {
             org.junit.Assert.assertFalse(unique.contains(SettingRules.STEAMGRIDDB));
             org.junit.Assert.assertFalse(unique.contains(SettingRules.IGDB_ID));
             org.junit.Assert.assertFalse(unique.contains(SettingRules.IGDB_SECRET));
+            org.junit.Assert.assertTrue(unique.contains(PreferenceConfiguration.MIC_INPUT_DEVICE_PREF_STRING));
             int total = unique.size();
             if (print) System.out.println("ROWS total " + total);
             org.junit.Assert.assertEquals("rows shown at the defaults", ROWS_AT_DEFAULTS, total);
