@@ -660,11 +660,9 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
     // must keep the recovery journal intact and report an error.
     let keep_unreadable = forget && active_unreadable && !attempted_display_restore;
     if keep_unreadable && failures.is_empty() {
-        step(
-            "display list",
-            Err(anyhow::anyhow!(
-                "display listing is incomplete and no active display was identified"
-            )),
+        failures.push(
+            "display list: display listing is incomplete and no active display was identified"
+                .to_string(),
         );
     }
     finish(path, kept, stale_only, forget && !keep_unreadable, failures)
