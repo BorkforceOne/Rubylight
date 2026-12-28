@@ -95,6 +95,11 @@ public class MaterialListPreference extends ListPreference {
         if (getDialogMessage() != null) {
             builder.setNeutralButton(R.string.help, null);
         }
+        if (PreferenceConfiguration.MIC_INPUT_DEVICE_PREF_STRING.equals(getKey())
+                && getContext() instanceof StreamSettings settings) {
+            builder.setPositiveButton(R.string.mic_test_title, (dialog, which) ->
+                    new MicrophoneTestDialog(settings, PreferenceConfiguration.readPreferences(settings)).show());
+        }
         customizePicker(builder);
         AlertDialog picker = builder.create();
         UiHelper.showDialog(getContext(), picker);

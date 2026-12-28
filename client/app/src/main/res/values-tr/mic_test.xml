@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mic_test_title">Mikrofonu test et</string>
+    <string name="mic_test_help">Yalnızca bu cihazda en fazla 5 saniye kayıt yapabilirsiniz. Kayıt, oynatıldığında veya test kapatıldığında silinir.</string>
+    <string name="mic_test_input">Giriş: %1$s</string>
+    <string name="mic_test_level">Seviye: %%%1$d</string>
+    <string name="mic_test_hold">Kaydetmek için basılı tutun</string>
+    <string name="mic_test_recording">Kaydediliyor… Durdurmak için bırakın</string>
+    <string name="mic_test_play">Kaydı oynat</string>
+    <string name="mic_test_allow">Mikrofon erişimine izin ver</string>
+</resources>

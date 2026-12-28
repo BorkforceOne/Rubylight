@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mic_test_title">测试麦克风</string>
+    <string name="mic_test_help">仅在此设备上录制，最长 5 秒。播放录音或关闭测试时会删除录音。</string>
+    <string name="mic_test_input">输入：%1$s</string>
+    <string name="mic_test_level">电平：%1$d%%</string>
+    <string name="mic_test_hold">按住录音</string>
+    <string name="mic_test_recording">正在录音…松开即可停止</string>
+    <string name="mic_test_play">播放录音</string>
+    <string name="mic_test_allow">允许访问麦克风</string>
+</resources>

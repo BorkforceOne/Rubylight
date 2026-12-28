@@ -29,7 +29,7 @@
     <string name="mic_effect_not_on_device">No disponible en este dispositivo</string>
     <string name="mic_failed">El micrófono dejó de funcionar y ahora está silenciado. Actívalo para volver a intentarlo.</string>
     <string name="title_list_mic_input_device">Entrada de micrófono</string>
-    <string name="summary_list_mic_input_device">Elige qué micrófono de Android enviar. Automático mantiene los auriculares Bluetooth clásicos en estéreo usando el micrófono integrado.</string>
+    <string name="summary_list_mic_input_device">Elige o prueba una entrada en este dispositivo sin activar el reenvío del micrófono. La opción Automático suele usar el micrófono integrado para mantener el sonido estéreo de los auriculares Bluetooth clásicos.</string>
     <string name="mic_input_auto">Automático</string>
     <string name="mic_input_builtin">Micrófono integrado</string>
     <string name="mic_input_wired">Auriculares con cable</string>

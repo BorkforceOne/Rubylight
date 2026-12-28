@@ -29,7 +29,7 @@
     <string name="mic_effect_not_on_device">Auf diesem Gerät nicht vorhanden</string>
     <string name="mic_failed">Das Mikrofon funktioniert nicht mehr und ist jetzt stumm. Heb die Stummschaltung auf, um es erneut zu versuchen.</string>
     <string name="title_list_mic_input_device">Mikrofoneingang</string>
-    <string name="summary_list_mic_input_device">Wählt den Android-Mikrofoneingang für den Stream. „Automatisch“ hält klassische Bluetooth-Kopfhörer in Stereo, indem das integrierte Mikrofon verwendet wird.</string>
+    <string name="summary_list_mic_input_device">Wähle oder teste einen Eingang auf diesem Gerät, ohne die Mikrofonweiterleitung einzuschalten. Automatisch nutzt in der Regel das eingebaute Mikrofon, damit klassische Bluetooth-Kopfhörer in Stereo bleiben.</string>
     <string name="mic_input_auto">Automatisch</string>
     <string name="mic_input_builtin">Integriertes Mikrofon</string>
     <string name="mic_input_wired">Kabelgebundenes Headset</string>

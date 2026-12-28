@@ -3825,8 +3825,7 @@ tier = "more"
 kind = "list"
 xml_default = "auto"
 scope = "global"
-shown_while = { parent = "checkbox_enable_mic", on = true }
-advice = "Choose which Android microphone input to send (Automatic, Built-in, Wired headset, USB microphone, or Bluetooth headset). Automatic preserves stereo game audio on classic Bluetooth A2DP headphones by recording from the built-in microphone; can also be switched mid-stream in the Control Center."
+advice = "Choose an input or use Test microphone to record up to five seconds and listen once on this device without turning on forwarding. Automatic normally uses the built-in microphone to keep classic Bluetooth headphones in stereo. You can also switch inputs in the Control Center while playing."
 
 [[android_setting]]
 key = "checkbox_mic_allow_bluetooth"

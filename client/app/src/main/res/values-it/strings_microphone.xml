@@ -29,7 +29,7 @@
     <string name="mic_effect_not_on_device">Non disponibile su questo dispositivo</string>
     <string name="mic_failed">Il microfono ha smesso di funzionare ed è ora disattivato. Riattivalo per riprovare.</string>
     <string name="title_list_mic_input_device">Ingresso microfono</string>
-    <string name="summary_list_mic_input_device">Scegli quale microfono Android inviare. Automatico mantiene le cuffie Bluetooth classiche in stereo usando il microfono integrato.</string>
+    <string name="summary_list_mic_input_device">Scegli o prova un ingresso su questo dispositivo senza attivare l’inoltro del microfono. La modalità Automatica di solito usa il microfono integrato per mantenere l’audio stereo sulle cuffie Bluetooth classiche.</string>
     <string name="mic_input_auto">Automatico</string>
     <string name="mic_input_builtin">Microfono integrato</string>
     <string name="mic_input_wired">Cuffie cablate</string>

@@ -29,7 +29,7 @@
     <string name="mic_effect_not_on_device">Không có trên thiết bị này</string>
     <string name="mic_failed">Micrô đã ngừng hoạt động nên hiện đang bị tắt tiếng. Bật tiếng để thử lại.</string>
     <string name="title_list_mic_input_device">Đầu vào micrô</string>
-    <string name="summary_list_mic_input_device">Chọn đầu vào micrô Android để gửi. Tự động giữ tai nghe Bluetooth cổ điển ở chế độ stereo bằng cách dùng micrô tích hợp.</string>
+    <string name="summary_list_mic_input_device">Chọn hoặc kiểm tra đầu vào trên thiết bị này mà không cần bật chuyển tiếp micrô. Chế độ Tự động thường dùng micrô tích hợp để giữ âm thanh nổi cho tai nghe Bluetooth cổ điển.</string>
     <string name="mic_input_auto">Tự động</string>
     <string name="mic_input_builtin">Micrô tích hợp</string>
     <string name="mic_input_wired">Tai nghe có dây</string>

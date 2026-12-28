@@ -29,7 +29,7 @@
     <string name="mic_effect_not_on_device">このデバイスにはありません</string>
     <string name="mic_failed">マイクが動作しなくなったため、ミュートしました。もう一度試すにはミュートを解除してください。</string>
     <string name="title_list_mic_input_device">マイク入力</string>
-    <string name="summary_list_mic_input_device">送信するAndroidマイク入力を選択します。自動では内蔵マイクを使い、従来のBluetoothヘッドホンのステレオ音質を維持します。</string>
+    <string name="summary_list_mic_input_device">マイク転送をオンにせずに、このデバイスで入力を選択したりテストしたりできます。自動では通常、内蔵マイクを使って従来の Bluetooth ヘッドホンのステレオ音声を維持します。</string>
     <string name="mic_input_auto">自動</string>
     <string name="mic_input_builtin">内蔵マイク</string>
     <string name="mic_input_wired">有線ヘッドセット</string>

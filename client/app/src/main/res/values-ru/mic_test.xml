@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mic_test_title">Проверить микрофон</string>
+    <string name="mic_test_help">Только на этом устройстве. Запишите до 5 секунд. Запись удалится при воспроизведении или закрытии теста.</string>
+    <string name="mic_test_input">Вход: %1$s</string>
+    <string name="mic_test_level">Уровень: %1$d %%</string>
+    <string name="mic_test_hold">Удерживайте для записи</string>
+    <string name="mic_test_recording">Идёт запись… Отпустите для остановки</string>
+    <string name="mic_test_play">Воспроизвести запись</string>
+    <string name="mic_test_allow">Разрешить доступ к микрофону</string>
+</resources>

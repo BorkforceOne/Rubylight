@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mic_test_title">Mikrofon testen</string>
+    <string name="mic_test_help">Nur auf diesem Gerät. Nimm bis zu 5 Sekunden auf. Beim Abspielen oder Schließen des Tests wird die Aufnahme gelöscht.</string>
+    <string name="mic_test_input">Eingang: %1$s</string>
+    <string name="mic_test_level">Pegel: %1$d %%</string>
+    <string name="mic_test_hold">Zum Aufnehmen gedrückt halten</string>
+    <string name="mic_test_recording">Aufnahme läuft… Zum Beenden loslassen</string>
+    <string name="mic_test_play">Aufnahme abspielen</string>
+    <string name="mic_test_allow">Mikrofonzugriff erlauben</string>
+</resources>

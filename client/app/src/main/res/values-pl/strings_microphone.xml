@@ -29,7 +29,7 @@
     <string name="mic_effect_not_on_device">Brak na tym urządzeniu</string>
     <string name="mic_failed">Mikrofon przestał działać, więc został wyciszony. Wyłącz wyciszenie, aby spróbować ponownie.</string>
     <string name="title_list_mic_input_device">Wejście mikrofonu</string>
-    <string name="summary_list_mic_input_device">Wybierz wejście mikrofonu Androida do przesyłania. Tryb automatyczny zachowuje dźwięk stereo w klasycznych słuchawkach Bluetooth, używając wbudowanego mikrofonu.</string>
+    <string name="summary_list_mic_input_device">Wybierz lub przetestuj wejście na tym urządzeniu bez włączania przekazywania mikrofonu. Tryb automatyczny zwykle używa wbudowanego mikrofonu, aby zachować dźwięk stereo w klasycznych słuchawkach Bluetooth.</string>
     <string name="mic_input_auto">Automatycznie</string>
     <string name="mic_input_builtin">Wbudowany mikrofon</string>
     <string name="mic_input_wired">Zestaw przewodowy</string>

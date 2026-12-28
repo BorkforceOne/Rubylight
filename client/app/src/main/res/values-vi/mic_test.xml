@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mic_test_title">Kiểm tra micrô</string>
+    <string name="mic_test_help">Chỉ trên thiết bị này. Ghi âm tối đa 5 giây. Bản ghi sẽ bị xóa khi bạn phát hoặc đóng màn hình kiểm tra.</string>
+    <string name="mic_test_input">Đầu vào: %1$s</string>
+    <string name="mic_test_level">Mức âm: %1$d%%</string>
+    <string name="mic_test_hold">Nhấn giữ để ghi âm</string>
+    <string name="mic_test_recording">Đang ghi âm… Thả để dừng</string>
+    <string name="mic_test_play">Phát bản ghi</string>
+    <string name="mic_test_allow">Cho phép truy cập micrô</string>
+</resources>

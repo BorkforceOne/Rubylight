@@ -29,7 +29,7 @@
     <string name="mic_effect_not_on_device">此设备不支持</string>
     <string name="mic_failed">麦克风已停止工作，因此已静音。取消静音即可重试。</string>
     <string name="title_list_mic_input_device">麦克风输入</string>
-    <string name="summary_list_mic_input_device">选择要发送的 Android 麦克风输入。自动模式会使用内置麦克风，让经典蓝牙耳机保持立体声音质。</string>
+    <string name="summary_list_mic_input_device">无需开启麦克风转发，即可在此设备上选择或测试输入。自动模式通常使用内置麦克风，使经典蓝牙耳机保持立体声。</string>
     <string name="mic_input_auto">自动</string>
     <string name="mic_input_builtin">内置麦克风</string>
     <string name="mic_input_wired">有线耳麦</string>

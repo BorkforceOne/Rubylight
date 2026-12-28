@@ -29,7 +29,7 @@
     <string name="mic_effect_not_on_device">Absent de cet appareil</string>
     <string name="mic_failed">Le micro ne fonctionne plus, il est donc coupé. Réactivez-le pour réessayer.</string>
     <string name="title_list_mic_input_device">Entrée micro</string>
-    <string name="summary_list_mic_input_device">Choisissez l\'entrée micro Android à envoyer. Automatique garde les casques Bluetooth classiques en stéréo en utilisant le micro intégré.</string>
+    <string name="summary_list_mic_input_device">Choisissez ou testez une entrée sur cet appareil sans activer la transmission du microphone. Le mode Automatique utilise en général le microphone intégré pour préserver la stéréo des casques Bluetooth classiques.</string>
     <string name="mic_input_auto">Automatique</string>
     <string name="mic_input_builtin">Micro intégré</string>
     <string name="mic_input_wired">Casque filaire</string>

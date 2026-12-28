@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mic_test_title">Tester le microphone</string>
+    <string name="mic_test_help">Sur cet appareil uniquement. Enregistrez jusqu’à 5 secondes. La lecture ou la fermeture du test efface l’enregistrement.</string>
+    <string name="mic_test_input">Entrée : %1$s</string>
+    <string name="mic_test_level">Niveau : %1$d %%</string>
+    <string name="mic_test_hold">Maintenez pour enregistrer</string>
+    <string name="mic_test_recording">Enregistrement… Relâchez pour arrêter</string>
+    <string name="mic_test_play">Écouter l’enregistrement</string>
+    <string name="mic_test_allow">Autoriser l’accès au microphone</string>
+</resources>

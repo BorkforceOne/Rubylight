@@ -29,7 +29,7 @@
     <string name="mic_effect_not_on_device">Нет на этом устройстве</string>
     <string name="mic_failed">Микрофон перестал работать, поэтому он выключен. Включите его, чтобы попробовать снова.</string>
     <string name="title_list_mic_input_device">Микрофонный вход</string>
-    <string name="summary_list_mic_input_device">Выберите микрофонный вход Android для передачи. Автоматически сохраняет стереозвук в классических наушниках Bluetooth за счёт встроенного микрофона.</string>
+    <string name="summary_list_mic_input_device">Выберите или проверьте вход на этом устройстве, не включая передачу звука с микрофона. В автоматическом режиме обычно используется встроенный микрофон, чтобы сохранить стереозвук в классических наушниках Bluetooth.</string>
     <string name="mic_input_auto">Автоматически</string>
     <string name="mic_input_builtin">Встроенный микрофон</string>
     <string name="mic_input_wired">Проводная гарнитура</string>

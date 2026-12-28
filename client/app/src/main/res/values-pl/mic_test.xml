@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mic_test_title">Sprawdź mikrofon</string>
+    <string name="mic_test_help">Tylko na tym urządzeniu. Nagraj do 5 sekund. Odtworzenie nagrania lub zamknięcie testu usuwa nagranie.</string>
+    <string name="mic_test_input">Wejście: %1$s</string>
+    <string name="mic_test_level">Poziom: %1$d%%</string>
+    <string name="mic_test_hold">Przytrzymaj, aby nagrać</string>
+    <string name="mic_test_recording">Nagrywanie… Puść, aby zatrzymać</string>
+    <string name="mic_test_play">Odtwórz nagranie</string>
+    <string name="mic_test_allow">Zezwól na dostęp do mikrofonu</string>
+</resources>

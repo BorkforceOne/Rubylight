@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mic_test_title">マイクをテスト</string>
+    <string name="mic_test_help">このデバイス内でのみ、最大5秒間録音できます。再生するかテストを閉じると録音は消去されます。</string>
+    <string name="mic_test_input">入力：%1$s</string>
+    <string name="mic_test_level">レベル：%1$d%%</string>
+    <string name="mic_test_hold">長押しして録音</string>
+    <string name="mic_test_recording">録音中… 離すと停止します</string>
+    <string name="mic_test_play">録音を再生</string>
+    <string name="mic_test_allow">マイクへのアクセスを許可</string>
+</resources>

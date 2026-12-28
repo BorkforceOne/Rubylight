@@ -33,7 +33,7 @@
     <string name="mic_effect_not_on_device">Not on this device</string>
     <string name="mic_failed">The microphone stopped working, so it is muted now. Unmute it to try again.</string>
     <string name="title_list_mic_input_device">Microphone input</string>
-    <string name="summary_list_mic_input_device">Choose which Android microphone input to send. Automatic keeps classic Bluetooth headphones in stereo by using the built-in microphone.</string>
+    <string name="summary_list_mic_input_device">Choose or test an input on this device without turning on microphone forwarding. Automatic normally uses the built-in microphone to keep classic Bluetooth headphones in stereo.</string>
     <string name="mic_input_auto">Automatic</string>
     <string name="mic_input_builtin">Built-in microphone</string>
     <string name="mic_input_wired">Wired headset</string>

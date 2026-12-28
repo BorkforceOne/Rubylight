@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mic_test_title">마이크 테스트</string>
+    <string name="mic_test_help">이 기기에서만 최대 5초 동안 녹음합니다. 녹음을 재생하거나 테스트를 닫으면 녹음이 삭제됩니다.</string>
+    <string name="mic_test_input">입력: %1$s</string>
+    <string name="mic_test_level">레벨: %1$d%%</string>
+    <string name="mic_test_hold">길게 눌러 녹음</string>
+    <string name="mic_test_recording">녹음 중… 놓으면 중지됩니다</string>
+    <string name="mic_test_play">녹음 재생</string>
+    <string name="mic_test_allow">마이크 액세스 허용</string>
+</resources>

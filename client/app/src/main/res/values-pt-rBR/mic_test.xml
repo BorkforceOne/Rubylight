@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mic_test_title">Testar microfone</string>
+    <string name="mic_test_help">Somente neste dispositivo. Grave até 5 segundos. A gravação é apagada ao reproduzi-la ou fechar o teste.</string>
+    <string name="mic_test_input">Entrada: %1$s</string>
+    <string name="mic_test_level">Nível: %1$d%%</string>
+    <string name="mic_test_hold">Segure para gravar</string>
+    <string name="mic_test_recording">Gravando… Solte para parar</string>
+    <string name="mic_test_play">Reproduzir gravação</string>
+    <string name="mic_test_allow">Permitir acesso ao microfone</string>
+</resources>

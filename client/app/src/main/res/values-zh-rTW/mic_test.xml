@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mic_test_title">測試麥克風</string>
+    <string name="mic_test_help">僅在此裝置上錄音，最長 5 秒。播放錄音或關閉測試時會刪除錄音。</string>
+    <string name="mic_test_input">輸入：%1$s</string>
+    <string name="mic_test_level">音量：%1$d%%</string>
+    <string name="mic_test_hold">按住錄音</string>
+    <string name="mic_test_recording">錄音中…放開即可停止</string>
+    <string name="mic_test_play">播放錄音</string>
+    <string name="mic_test_allow">允許存取麥克風</string>
+</resources>

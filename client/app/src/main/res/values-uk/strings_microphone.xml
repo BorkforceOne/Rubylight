@@ -29,7 +29,7 @@
     <string name="mic_effect_not_on_device">Немає на цьому пристрої</string>
     <string name="mic_failed">Мікрофон перестав працювати, тому звук вимкнено. Увімкніть його, щоб спробувати знову.</string>
     <string name="title_list_mic_input_device">Мікрофонний вхід</string>
-    <string name="summary_list_mic_input_device">Виберіть мікрофонний вхід Android для передачі. Автоматично зберігає стереозвук у класичних Bluetooth-навушниках завдяки вбудованому мікрофону.</string>
+    <string name="summary_list_mic_input_device">Виберіть або перевірте вхід на цьому пристрої, не вмикаючи передавання звуку з мікрофона. В автоматичному режимі зазвичай використовується вбудований мікрофон, щоб зберегти стереозвук у класичних навушниках Bluetooth.</string>
     <string name="mic_input_auto">Автоматично</string>
     <string name="mic_input_builtin">Вбудований мікрофон</string>
     <string name="mic_input_wired">Дротова гарнітура</string>

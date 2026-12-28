@@ -29,7 +29,7 @@
     <string name="mic_effect_not_on_device">此裝置不支援</string>
     <string name="mic_failed">麥克風已停止運作，因此已靜音。取消靜音即可重試。</string>
     <string name="title_list_mic_input_device">麥克風輸入</string>
-    <string name="summary_list_mic_input_device">選擇要傳送的 Android 麥克風輸入。自動模式會使用內建麥克風，讓經典藍牙耳機維持立體聲音質。</string>
+    <string name="summary_list_mic_input_device">不必開啟麥克風轉送，即可在此裝置上選擇或測試輸入。自動模式通常會使用內建麥克風，讓傳統藍牙耳機維持立體聲。</string>
     <string name="mic_input_auto">自動</string>
     <string name="mic_input_builtin">內建麥克風</string>
     <string name="mic_input_wired">有線耳機麥克風</string>

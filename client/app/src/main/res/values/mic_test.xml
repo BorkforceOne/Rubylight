@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mic_test_title">Test microphone</string>
+    <string name="mic_test_help">Only on this device. Record up to 5 seconds. Playing the clip or closing this test erases it.</string>
+    <string name="mic_test_input">Input: %1$s</string>
+    <string name="mic_test_level">Level: %1$d%%</string>
+    <string name="mic_test_hold">Hold to record</string>
+    <string name="mic_test_recording">Recording… Release to stop</string>
+    <string name="mic_test_play">Play recording</string>
+    <string name="mic_test_allow">Allow microphone access</string>
+</resources>

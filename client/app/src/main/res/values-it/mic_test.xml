@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="mic_test_title">Prova microfono</string>
+    <string name="mic_test_help">Solo su questo dispositivo. Registra fino a 5 secondi. La registrazione viene eliminata quando la ascolti o chiudi la prova.</string>
+    <string name="mic_test_input">Ingresso: %1$s</string>
+    <string name="mic_test_level">Livello: %1$d%%</string>
+    <string name="mic_test_hold">Tieni premuto per registrare</string>
+    <string name="mic_test_recording">Registrazione… Rilascia per interrompere</string>
+    <string name="mic_test_play">Ascolta registrazione</string>
+    <string name="mic_test_allow">Consenti accesso al microfono</string>
+</resources>
