@@ -3,6 +3,7 @@ import argparse, concurrent.futures, ctypes, json, os, pathlib, re
 import socket, subprocess, sys, time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
+from subprocess import CalledProcessError
 from types import SimpleNamespace
 import requests, urllib3
 import soak_manifest as ownership
@@ -148,9 +149,29 @@ def create_job():
 
 def check_ports():
     for service, port in ownership.derive_host_ports(PORT).items():
-        kind = socket.SOCK_DGRAM if service in ('video', 'audio', 'control', 'mic') else socket.SOCK_STREAM
+        kind = socket.SOCK_DGRAM if service in ownership.UDP_SERVICES else socket.SOCK_STREAM
         with socket.socket(socket.AF_INET, kind) as check:
             check.bind(('127.0.0.1', port))
+
+
+def assign_job(kernel, job, process):
+    """A child outside the job cannot rely on kill-on-close. Only use its original handle."""
+    try:
+        if kernel.AssignProcessToJobObject(job, int(process._handle)):
+            return
+        reason = f'Windows error {ctypes.get_last_error()}' if os.name == 'nt' else 'refused'
+    except Exception as error:
+        reason = str(error)
+    try:
+        if process.poll() is None:
+            process.kill()
+    except Exception as error:
+        reason += f', kill failed: {error}'
+    try:
+        process.wait(timeout=10)
+    except Exception as error:
+        reason += f', wait failed: {error}'
+    raise ownership.OwnershipError(f'job assignment failed for {process.pid}: {reason}')
 
 
 def check_drained(kernel, job):
@@ -275,14 +296,21 @@ def main():
         # A shared-slot debug executable can change during the release cases.
         faults = any(c.get('fault') and c['fault'] != 'wgc-helper' for c in selected)
         debug_digest = ownership.sha256(debug_host) if faults and debug_host.is_file() else None
-    except (OSError, ValueError) as error:
+        fixture = SimpleNamespace(package=args.package, client=args.client, mode='1920x1080x60', codec='hevc',
+                                  config=['wgc_user_helper=true', 'pyrowave=true', 'lan_encryption_mode=2', *args.config])
+        env, display, sink = prepare(fixture, run, PORT)
+    except (OSError, ValueError, CalledProcessError) as error:
         report.update(passed=False, fatal=f'{type(error).__name__}: {error}')
-        write(run / 'result.json', report)
+        if isinstance(error, CalledProcessError) and error.returncode == EXIT_GPU_HANG:
+            report['gpu_hang'] = 'isolated diagnostic exited with GPU hang code 3'
+        try:
+            write(run / 'result.json', report)
+        except Exception as failure:
+            if not report.get('gpu_hang'):
+                raise
+            _safe_print(f"Cannot save GPU hang report: {failure}", file=sys.stderr)
         _safe_print(report['fatal'], file=sys.stderr)
-        return 1
-    fixture = SimpleNamespace(package=args.package, client=args.client, mode='1920x1080x60', codec='hevc',
-                              config=['wgc_user_helper=true', 'pyrowave=true', 'lan_encryption_mode=2', *args.config])
-    env, display, sink = prepare(fixture, run, PORT)
+        return soak_status(report)[1]
     env['RUBYLIGHT_RUN_ID'] = manifest.plan.run_id
     write(run / 'display.json', display)
     report.update(audio_sink=sink, warnings=[sink['warning']] if sink['warning'] else [])
@@ -302,9 +330,7 @@ def main():
             output.close()
             raise
         owned.append((process, output))
-        if not kernel.AssignProcessToJobObject(job, int(process._handle)):
-            process.kill(); process.wait(timeout=10)
-            raise ctypes.WinError(ctypes.get_last_error())
+        assign_job(kernel, job, process)
         return process
 
     def stop(process, must_exit=False):
@@ -351,6 +377,7 @@ def main():
             ownership.exited(manifest.path.parent, manifest.bound, host, 'host')
             host = None
         check_drained(kernel, job)
+        manifest.reserved()
 
     pending_error = None
     try:
@@ -361,10 +388,18 @@ def main():
             process = spawn(command, run / name, environment)
             manifest.bind(process, command, digest)
             deadline = time.monotonic() + 90
-            while not (host_log.exists() and b'encoder capability probe completed' in host_log.read_bytes()[offset:]):
+            # Media::new starts audio, video, mic and the asynchronous control
+            # worker. The HTTP, guest and RTSP tasks bind separately at startup.
+            while True:
                 watch()
-                if process.poll() is not None or time.monotonic() >= deadline:
+                if process.poll() is not None:
                     raise RuntimeError('isolated host did not become ready within 90 seconds')
+                pending = manifest.pending()
+                if not pending and host_log.exists() and b'encoder capability probe completed' in host_log.read_bytes()[offset:]:
+                    break
+                if time.monotonic() >= deadline:
+                    detail = ', '.join(sorted(pending)) or 'encoder capability probe'
+                    raise ownership.OwnershipError(f'isolated host not ready within 90 seconds, missing {detail}')
                 time.sleep(.2)
             watch()
             manifest.live()
@@ -373,6 +408,7 @@ def main():
 
         host = start_host(args.package / 'butterpollo.exe', env, 'host.stdout.log', report['host_sha256'])
         # The driver's frame caps (Frame Rate Target, Chill) change every rate this soak measures.
+        manifest.live()
         try:
             radeon = admin.get(web + '/api/radeon', timeout=30)
             write(run / 'radeon.json', radeon.json() if radeon.ok else dict(status=radeon.status_code, text=radeon.text))
@@ -382,6 +418,7 @@ def main():
         write(run / 'baseline.json', baseline)
 
         def probes(folder, seconds, fps):
+            manifest.live()
             tone = spawn([args.client.parent / 'audio_probe.exe', seconds + 60, sink['id'], '--render-only'], folder / 'tone.log')
             motion = spawn([args.client.parent / 'motion_probe.exe', display['display_name'], seconds + 60,
                             folder / 'motion.json', fps * 2, 128], folder / 'motion.log')
@@ -510,6 +547,7 @@ def main():
             log_start = host_log.stat().st_size
             watch()
             try:
+                manifest.live()
                 response = admin.patch(web + '/api/config', json={'minimum_fps_target': str(fps)}, timeout=10)
                 response.raise_for_status()
                 tone, motion = probes(folder, case['seconds'], fps)
@@ -535,8 +573,10 @@ def main():
                     result['resume_dispatch_seconds'] = (launched_ms - last_disconnect) / 1000
                 url = launch.findtext('sessionUrl0')
                 ownership.check_url(url)
+                manifest.live()
                 if case.get('load'):
                     load = spawn(gpu_load_command(args.gpu_load, case['seconds']), folder / 'gpu-load.log')
+                    manifest.live()
                 started = time.monotonic()
                 spawned_ms = time.perf_counter() * 1000
                 command = [str(x) for x in (executable, url, codec, width, height, fps, case['seconds'],
@@ -552,6 +592,7 @@ def main():
                             raise TimeoutError('receiver exceeded its stream and teardown deadline')
                         if elapsed >= next_idle:
                             installed_idle(); next_idle = elapsed + 2
+                        manifest.live()
                         stats = admin.get(web + '/api/rtsp/sessions', timeout=3)
                         stats.raise_for_status()
                         sample = dict(elapsed_seconds=elapsed, **stats.json())
@@ -566,6 +607,7 @@ def main():
                             installed_idle()
                             manifest.live()
                             state = snapshot(host.pid)
+                            manifest.live()
                             if case['fault'] == 'wgc-helper':
                                 helpers = [p for p in state['processes'] if p['ParentProcessId'] == host.pid and '--wgc-worker' in (p['CommandLine'] or '')]
                                 if len(helpers) != 1:
@@ -656,6 +698,7 @@ def main():
             except Exception as error:
                 result['passed'] = False; result['failures'].append(f'{type(error).__name__}: {error}')
                 if isinstance(error, ownership.OwnershipError) or (receiver is not None and child is None):
+                    paired = None  # Skip all HTTP cleanup even if stopping another fixture fails.
                     raise
             finally:
                 stop(receiver); stop(load); stop(motion); stop(tone)
@@ -673,20 +716,22 @@ def main():
                         if not hung:
                             raise
                         report['cleanup_error'] = str(error)
-                if not hung:
-                    manifest.live()
+                can_control = not hung and paired is not None
                 keep_running = result['passed'] and case['name'] in disconnects
-                if not hung and not keep_running:
+                if can_control and not keep_running:
                     cancel(result)
                 try:
                     deadline = time.monotonic() + 10
-                    while not hung and admin.get(web + '/api/rtsp/sessions', timeout=3).json().get('sessions'):
+                    while can_control:
+                        manifest.live()
+                        if not admin.get(web + '/api/rtsp/sessions', timeout=3).json().get('sessions'):
+                            break
                         if time.monotonic() > deadline:
                             raise TimeoutError('session did not drain within 10 seconds')
                         time.sleep(.1)
                     # Do not put inventory queries between disconnect and the
                     # immediate resume; those queries can take several seconds.
-                    if not hung and (not case.get('churn') or case.get('resume')):
+                    if can_control and (not case.get('churn') or case.get('resume')):
                         state = snapshot(host.pid, gpu_indices=gpu_indices if case.get('churn') else None)
                         result['settled'] = state
                         if case.get('churn'):
@@ -699,6 +744,8 @@ def main():
                             result['passed'] = False; result['failures'].append('devices or capture helpers remained after teardown')
                             result['leftover_devices'] = extra; result['leftover_helpers'] = helpers
                             result['orphaned_slots'] = orphaned_slots
+                except ownership.OwnershipError:
+                    raise
                 except Exception as error:
                     result['passed'] = False; result['failures'].append(f'teardown: {error}')
                 if keep_running:
@@ -727,6 +774,8 @@ def main():
                                          measurement='receiver disconnect to first decoded motion on resume',
                                          first_picture_measured=bool(reconnects) and len(reconnects) == expected)
     except BaseException as error:
+        if isinstance(error, ownership.OwnershipError):
+            paired = None  # Do not send further requests after an ownership failure.
         report['fatal'] = f'{type(error).__name__}: {error}'
         _safe_print(report['fatal'], flush=True)
     finally:
@@ -736,6 +785,7 @@ def main():
                     try:
                         manifest.live()
                         client.get(https + '/cancel', timeout=5)
+                        manifest.live()
                         admin.post(web + '/api/clients/unpair', json={'uuid': paired['uuid']}, timeout=5).raise_for_status()
                     except Exception as error:
                         report['cleanup_error'] = str(error)

@@ -1,5 +1,5 @@
 """Short launch/resume evidence and the isolated runner's dependency handling."""
-import json, pathlib, tempfile, unittest
+import json, pathlib, socket, tempfile, unittest
 from unittest.mock import Mock, patch
 
 from e2e_result import evaluate
@@ -97,7 +97,7 @@ class ChurnRunner(unittest.TestCase):
         cls.soak = soak
 
     def run_cases(self, names, *, failed=False, freeze=False, audio_tail=False, drain_error=False, hang=False,
-                  receiver_hang=False, orphan=False,
+                  receiver_hang=False, orphan=False, job_failure=None, binding_failure=None,
                   extra_idle=0, resume_delays=(), hide_first=False, stall_startup=False, resume_capture=CAPTURE):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
@@ -106,6 +106,11 @@ class ChurnRunner(unittest.TestCase):
                 (root / name).touch()
             argv = ['soak.py', '--package', directory, '--client', str(root / 'client.exe'),
                     '--gpu-load', str(root / 'gpu_load.exe'), '--work', str(root / 'work'), '--only', names]
+            if 'fault-' in names:
+                debug = root / 'debug/butterpollo.exe'
+                debug.parent.mkdir()
+                debug.write_bytes(b'debug')
+                argv.extend(['--debug-host', str(debug)])
             now = 0
             delays = iter(resume_delays)
 
@@ -121,14 +126,30 @@ class ChurnRunner(unittest.TestCase):
 
             url = 'rtsp://127.0.0.1:48744'
             pids = iter(range(42, 1000))
+            rejected = []
+            host_pid = ready_at = None
+
+            def rows(udp):
+                stage = 'release' if host_pid == 42 else 'debug'
+                ports = [48732, 48733, 48734, 48736] if udp else [48718, 48723, 48724, 48725, 48744]
+                if udp and (now < ready_at or binding_failure == (stage, 'missing')):
+                    ports.remove(48736)
+                if binding_failure == (stage, 'denied'):
+                    raise PermissionError('denied')
+                foreign = binding_failure == (stage, 'foreign') or (binding_failure == 'after-launch' and endpoints)
+                return [(p, socket.htonl(0x7f000001), 999 if foreign and p == 48725 else host_pid) for p in ports]
 
             def spawn(command, *, cwd, stdout, **kwargs):
+                nonlocal host_pid, ready_at
                 folder = pathlib.Path(stdout.name).parent
                 process = Mock(_handle=1, pid=next(pids), returncode=0, args=command)
                 process.poll.return_value = None
                 process.wait.return_value = 0
                 if command[0].endswith('butterpollo.exe'):
-                    (cwd / 'config/logs/butterpollo.log').write_text('encoder capability probe completed')
+                    host_pid, ready_at = process.pid, now + .2
+                    process.terminate.side_effect = lambda: setattr(process.poll, 'return_value', 0)
+                    with (cwd / 'config/logs/butterpollo.log').open('a') as log:
+                        log.write('encoder capability probe completed\n')
                 elif command[1].endswith('interop.py'):
                     api = self.soak.ownership
                     host = api.pairing_host(folder, kwargs['env'])
@@ -139,6 +160,18 @@ class ChurnRunner(unittest.TestCase):
                     process.poll.return_value = 0
                     (folder / 'pairing.json').write_text('{"uuid":"test","appid":1}')
                 elif command[0].endswith('client.exe'):
+                    if job_failure:
+                        rejected.append((process, processes.Popen.call_count))
+                        kernel.AssignProcessToJobObject.return_value = False
+                        if job_failure == 'assign':
+                            kernel.AssignProcessToJobObject.side_effect = OSError('assignment error')
+                        if job_failure == 'kill':
+                            process.kill.side_effect = OSError('kill error')
+                        if job_failure == 'wait':
+                            process.wait.side_effect = [OSError('wait error'), 0]
+                        if job_failure == 'hang':
+                            process.poll.return_value = process.wait.return_value = process.returncode = 3
+                        return process
                     with (cwd / 'config/logs/butterpollo.log').open('a') as host_log:
                         host_log.write(resume_capture if folder.name == 'churn-02' else CAPTURE)
                     bad = failed and folder.name == 'churn-01'
@@ -196,9 +229,10 @@ class ChurnRunner(unittest.TestCase):
             with (patch('sys.argv', argv), patch('soak.wait_idle'), patch('soak.installed_idle', lambda: tick(extra_idle)),
                   patch('soak.INSTALLED_LOG', root / 'installed.log'), patch('soak.socket.socket'),
                   patch('soak.prepare', side_effect=prepare), patch('soak.ownership.started', return_value=12345),
+                  patch('soak.ownership.owner_rows', side_effect=rows),
                   patch('soak.ownership.is_pid_alive', return_value=True),
                   patch('soak.ownership.probe_process_started_unix_ms', return_value=12345),
-                  patch('soak.create_job', return_value=(kernel, 1)), patch('soak.login_host'),
+                  patch('soak.create_job', return_value=(kernel, 1)), patch('soak.login_host') as login,
                   patch('soak.snapshot', return_value=state), patch('soak.subprocess') as processes,
                   patch('soak.requests.Session', side_effect=[admin, client]), patch('soak.time') as clock,
                   patch('soak.Guard') as guard, patch('builtins.print')):
@@ -208,12 +242,28 @@ class ChurnRunner(unittest.TestCase):
                 clock.perf_counter.side_effect = lambda: now
                 clock.sleep.side_effect = tick
                 code = self.soak.main()
+            if job_failure:
+                [(child, count)] = rejected
+                self.assertEqual(processes.Popen.call_count, count)
+                self.assertEqual(child.kill.call_count, int(job_failure != 'hang'))
+                child.wait.assert_any_call(timeout=10)
+            if binding_failure:
+                debug = 'fault-' in names
+                self.assertEqual(login.call_count, int(debug or binding_failure == 'after-launch'))
+                self.assertEqual(processes.Popen.call_count, 6 if binding_failure == 'after-launch' else 5 if debug else 1)
+                admin.post.assert_not_called()
+                if binding_failure != 'after-launch':
+                    admin.patch.assert_not_called()
+                    self.assertLess(now, 92 if binding_failure[1] == 'missing' else 2)
             kernel.CloseHandle.assert_called_once_with(1)
             path = next((root / 'work').glob('*/result.json'))
             report = json.loads(path.read_text())
             self.assertEqual(code, self.soak.soak_status(report)[1])
-            if hang or receiver_hang:
+            if hang or receiver_hang or job_failure == 'hang':
                 self.assertEqual(code, 3)
+            elif job_failure or binding_failure:
+                self.assertEqual(code, 1)
+                self.assertIn('OwnershipError', report['fatal'])
             else:
                 self.assertNotIn('fatal', report)
             for case in report['results']:
@@ -326,6 +376,29 @@ class ChurnRunner(unittest.TestCase):
         self.assertEqual(calls, ['launch', 'cancel'])  # Final pairing cleanup only.
         self.assertEqual(report['gpu_hang'], 'encoder stalled')
         self.assertEqual(len(report['results']), 1)
+
+    def test_job_failure_on_receiver_is_fatal_even_if_kill_or_wait_fails(self):
+        for failure in ('refused', 'assign', 'kill', 'wait', 'hang'):
+            with self.subTest(failure=failure):
+                report, calls = self.run_cases('churn-01,churn-02,churn-03', job_failure=failure)
+                self.assertEqual(calls, ['launch'])
+                self.assertIn('job assignment failed', report['fatal'])
+                if failure in ('kill', 'wait'):
+                    self.assertIn(f'{failure} error', report['fatal'])
+                self.assertFalse(report['passed'])
+
+    def test_each_stage_requires_all_bindings_before_login(self):
+        for stage, names in [('release', 'churn-01'), ('debug', 'fault-DXGI_ERROR_ACCESS_LOST')]:
+            for failure, detail in [('missing', 'mic'), ('foreign', 'guest'), ('denied', 'denied')]:
+                with self.subTest(stage=stage, failure=failure):
+                    report, calls = self.run_cases(names, binding_failure=(stage, failure))
+                    self.assertIn(detail, report['fatal'])
+                    self.assertEqual(calls, [])
+
+    def test_ownership_loss_during_launch_blocks_receiver_and_further_requests(self):
+        report, calls = self.run_cases('churn-01,churn-02,churn-03', binding_failure='after-launch')
+        self.assertIn('guest', report['fatal'])
+        self.assertEqual(calls, ['launch'])
 
     def test_receiver_exit_three_stops_before_the_next_case_even_when_recording_fails(self):
         exited = self.soak.ownership.exited

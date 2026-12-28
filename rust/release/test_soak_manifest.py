@@ -23,9 +23,16 @@ class SoakOwnership(unittest.TestCase):
         self.client.touch()
         self.digest = hashlib.sha256(self.release.read_bytes()).hexdigest()
         self.run = ownership.Run(self.root, self.root, self.client, self.digest)
+        bindings = patch.object(ownership, 'owner_rows', side_effect=self.rows)
+        bindings.start()
+        self.addCleanup(bindings.stop)
         self.profile = self.root / 'config'
         self.profile.mkdir()
         (self.profile / 'sunshine.conf').write_text('port = 48723\n')
+
+    def rows(self, udp):
+        return [(port, socket.htonl(0x7f000001), self.run.host.pid)
+                for port in ([48732, 48733, 48734, 48736] if udp else [48718, 48723, 48724, 48725, 48744])]
 
     def launch(self, exe, digest, pid):
         command = self.run.command(exe)
@@ -89,9 +96,38 @@ class SoakOwnership(unittest.TestCase):
                          (str(debug), digest, 42, 420))
         self.assertEqual(ownership.load(self.root / ownership.NAME), release)
         self.assertEqual(ownership.load(debug.parent / ownership.NAME), fault)
+        reservation = self.root / 'reservation.json'
+        original_plan = reservation.read_bytes()
+        reservation.unlink()
+        with self.assertRaisesRegex(ownership.OwnershipError, 'cannot read reservation'):
+            self.run.live()
+        reservation.write_text(json.dumps(dict(self.run.plan.to_dict(), run_id='other')))
+        with self.assertRaisesRegex(ownership.OwnershipError, 'reservation changed'):
+            self.run.live()
+        reservation.write_bytes(original_plan)
         replacement.poll.return_value = 1
         with self.assertRaisesRegex(ownership.OwnershipError, 'exited'):
             self.run.live()
+
+    def test_only_missing_bindings_can_wait_at_startup(self):
+        self.launch(self.release, self.digest, 41)
+        for service, port in self.run.plan.ports.items():
+            with self.subTest(service=service):
+                def missing(udp):
+                    return [row for row in self.rows(udp) if row[0] != port]
+                with patch.object(ownership, 'owner_rows', side_effect=missing):
+                    self.assertEqual(self.run.pending(), {service})
+                    with self.assertRaisesRegex(ownership.OwnershipError, service):
+                        self.run.live()
+                for address, pid in [(0, 41), (socket.htonl(0x7f000001), 98)]:
+                    # A second listener does not become safe because the expected one is present.
+                    with (patch.object(ownership, 'owner_rows',
+                                       side_effect=lambda udp: self.rows(udp) + [(port, address, pid)]),
+                          self.assertRaisesRegex(ownership.OwnershipError, service)):
+                        self.run.pending()
+        with (patch.object(ownership, 'owner_rows', side_effect=PermissionError('denied')),
+              self.assertRaisesRegex(ownership.OwnershipError, 'denied')):
+            self.run.pending()
 
     def test_wrong_build_cannot_authorize_control(self):
         with self.assertRaisesRegex(ownership.OwnershipError, 'selected build'):
@@ -114,6 +150,11 @@ class SoakOwnership(unittest.TestCase):
                 with self.subTest(key=key), self.assertRaises(ownership.OwnershipError):
                     ownership.pairing_host(pair, {**env, key: 'other'})
             host = ownership.pairing_host(pair, env)
+            with self.assertRaisesRegex(ownership.OwnershipError, 'pairing host changed'):
+                ownership.pairing_host(pair, env, self.run.plan)
+            with (patch.object(ownership, 'owner_rows', return_value=[]),
+                  self.assertRaisesRegex(ownership.OwnershipError, 'missing listeners')):
+                ownership.pairing_host(pair, env, host)
         command = [str(self.client), 'rtspenc://127.0.0.1:48744', 'hevc', '1920', '1080', '60', '8', '20000', '4']
         receiver = Mock(pid=99, args=command, returncode=0)
         with patch.object(ownership, 'started', return_value=411):
@@ -176,6 +217,40 @@ class SoakOwnership(unittest.TestCase):
 
 
 class SoakPorts(unittest.TestCase):
+    def test_windows_ipv4_owner_tables_decode_listener_addresses_ports_and_pids(self):
+        address = socket.htonl(0x7f000001)
+        with patch('ctypes.windll', create=True) as dll:
+            for udp, table, kind, row in (
+                    (False, dll.iphlpapi.GetExtendedTcpTable, 3, [2, address, socket.htons(48725), 0, 0, 42]),
+                    (True, dll.iphlpapi.GetExtendedUdpTable, 1, [address, socket.htons(48736), 42])):
+                def query(data, size, ordered, family, table_class, reserved):
+                    self.assertEqual((ordered, family, table_class, reserved), (False, socket.AF_INET, kind, 0))
+                    if data is None or size._obj.value == 4:
+                        size._obj.value = 4 if data is None else 4 * (1 + 2 * len(row))
+                        return 122
+                    data[:] = [2, *row, *row[:-1], 97]
+                    return 0
+                table.side_effect = query
+                port = 48736 if udp else 48725
+                self.assertEqual(list(ownership.owner_rows(udp)), [(port, address, 42), (port, address, 97)])
+                self.assertEqual(table.call_count, 3)
+
+    def test_windows_owner_table_errors_never_return_partial_evidence(self):
+        with patch('ctypes.windll', create=True) as dll:
+            for error in (0, 5, 122):
+                def query(data, size, *_):
+                    size._obj.value = 4
+                    if data is None:
+                        return 122
+                    data[0] = 1
+                    return error
+                table = dll.iphlpapi.GetExtendedUdpTable
+                table.reset_mock()
+                table.side_effect = query
+                with self.subTest(error=error), self.assertRaises(ownership.OwnershipError):
+                    list(ownership.owner_rows(True))
+                self.assertLessEqual(table.call_count, 4)
+
     def test_checks_every_tcp_and_udp_port_and_refuses_a_collision(self):
         try:
             import soak

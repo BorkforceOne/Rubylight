@@ -4,6 +4,7 @@ from dataclasses import fields, replace
 import hashlib
 import json
 from pathlib import Path
+import socket
 import sys
 import uuid
 
@@ -13,6 +14,7 @@ from mcp_e2e import (MANIFEST_SCHEMA_VERSION, RunManifest, derive_host_ports, is
 
 PORT = 48723
 NAME = 'run-manifest.json'
+UDP_SERVICES = {'video', 'audio', 'control', 'mic'}
 
 
 class OwnershipError(ValueError):
@@ -105,6 +107,48 @@ def started(process, executable):
     return stamp
 
 
+def owner_rows(udp):
+    """Windows IP Helper IPv4 listener/endpoint rows, as in windows/io/src/workstation/rdp.rs."""
+    api = ctypes.windll.iphlpapi
+    # MIB_UDPROW_OWNER_PID and MIB_TCPROW_OWNER_PID consist of DWORDs.
+    # TCP_TABLE_OWNER_PID_LISTENER excludes accepted connections and TIME_WAIT.
+    if udp:
+        query, kind, width, addr = api.GetExtendedUdpTable, 1, 3, 0
+    else:
+        query, kind, width, addr = api.GetExtendedTcpTable, 3, 6, 1
+    size = ctypes.c_uint32()
+    data = None
+    for _ in range(4):
+        error = query(data, ctypes.byref(size), False, socket.AF_INET, kind, 0)
+        if error == 122:  # ERROR_INSUFFICIENT_BUFFER, including the initial size query.
+            require(4 <= size.value <= 64 << 20, 'invalid Windows IP table size')
+            data = (ctypes.c_uint32 * ((size.value + 3) // 4))()
+            continue
+        require(not error and data is not None and 4 <= size.value <= ctypes.sizeof(data),
+                f'cannot read Windows port owners (error {error})')
+        require(data[0] <= (size.value - 4) // (width * 4), 'truncated Windows IP table')
+        for i in range(1, 1 + width * data[0], width):
+            yield (socket.ntohs(data[i + addr + 1] & 0xffff), data[i + addr], data[i + width - 1])
+        return
+    raise OwnershipError('Windows IP table changed during the ownership check')
+
+
+def missing_bindings(host):
+    """Only absence during startup can be transient. A conflicting row always stops the run."""
+    missing = set(host.ports)
+    for udp in (False, True):
+        names = {port: name for name, port in host.ports.items() if (name in UDP_SERVICES) == udp}
+        try:
+            for port, address, pid in owner_rows(udp):
+                if port in names:
+                    require(pid == host.host_pid and address == socket.htonl(0x7f000001),
+                            f'{names[port]} port {port} is not exclusively bound by the loopback host')
+                    missing.discard(names[port])
+        except (OSError, AttributeError, ctypes.ArgumentError) as error:
+            raise OwnershipError(f'cannot inspect Windows port owners: {error}') from error
+    return missing
+
+
 class Run:
     """Keep immutable release and debug snapshots under one run ID and profile."""
 
@@ -120,8 +164,11 @@ class Run:
             host_launch_args=host_args(profile, package / 'assets/web'))
         save(run / 'reservation.json', self.plan)
 
-    def command(self, binary):
+    def reserved(self):
         require(load(self.root / 'reservation.json') == self.plan, 'reservation changed')
+
+    def command(self, binary):
+        self.reserved()
         require(self.host is None or self.host.poll() is not None, 'previous host still live')
         config = Path(self.plan.profile_dir) / 'sunshine.conf'
         require(config.resolve(strict=True) == config, 'redirected profile')
@@ -143,8 +190,16 @@ class Run:
         require(sha256(Path(command[0])) == digest, 'host executable differs from the selected build')
         save(self.path, self.bound)
 
-    def live(self):
+    def pending(self):
+        self.reserved()
         require(self.host.poll() is None and load(self.path) == self.bound, 'host exited or manifest changed')
+        missing = missing_bindings(self.bound)
+        require(self.host.poll() is None, 'host exited during the ownership check')
+        return missing
+
+    def live(self):
+        missing = self.pending()
+        require(not missing, 'missing host bindings: ' + ', '.join(sorted(missing)))
         return self.bound
 
     def paired(self, folder):
@@ -158,15 +213,17 @@ class Run:
                 'unconfirmed pairing receiver exit')
 
 
-def pairing_host(folder, env):
-    """Called inside interop before it contacts the host, using its inherited run ID."""
+def pairing_host(folder, env, expected=None):
+    """Interop must keep the original host throughout pairing and receiver startup."""
     host = load(folder.parent / NAME)
+    require(expected is None or host == expected, 'pairing host changed')
     require(folder.name == 'pair' and
             Path(host.profile_dir) == folder.parent / 'config' and host.host_pid and host.host_started_unix_ms and
             replace(host, host_pid=None, host_started_unix_ms=None) == load(folder.parent / 'reservation.json') and
             is_pid_alive(host.host_pid) and probe_process_started_unix_ms(host.host_pid) == host.host_started_unix_ms,
             'stale pairing host')
     check_route(env, host.client_exe, host.run_id)
+    require(not missing_bindings(host), 'pairing host is missing listeners')
     return host
 
 
