@@ -12,6 +12,7 @@ import android.content.Intent;
 import android.content.IntentSender;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
+import android.widget.ListView;
 
 import com.limelight.AppView;
 import com.limelight.Game;
@@ -32,6 +33,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.shadows.ShadowDialog;
 import org.robolectric.shadows.ShadowShortcutManager;
 import org.robolectric.shadows.ShadowToast;
 
@@ -58,6 +60,48 @@ public class GameShortcutTest {
 
     private Activity activity;
     private final ComputerDetails pc = new ComputerDetails();
+
+    /** Both card menus can stay open while a poll replaces the PC. */
+    static void checkOpenMenu(Activity screen, HostFeed feed, ComputerDetails pc, Runnable open,
+                              String title, int appId) {
+        Launcher.takes = true;
+        Launcher.refuses = false;
+        Launcher.asked = null;
+        Runnable click = shortcutAction(screen, open);
+        ComputerDetails denied = new ComputerDetails(pc);
+        denied.permission = ComputerDetails.PERMISSION_VIEW;
+        feed.update(denied);
+        click.run();
+        org.junit.Assert.assertNull(Launcher.asked);
+        assertEquals(screen.getString(R.string.unable_to_pin_shortcut), ShadowToast.getTextOfLatestToast());
+
+        feed.update(pc);
+        click = shortcutAction(screen, open);
+        ComputerDetails offline = new ComputerDetails(pc);
+        offline.state = ComputerDetails.State.OFFLINE;
+        offline.permission = -1;
+        offline.name = "Renamed";
+        feed.update(offline);
+        click.run();
+        assertNotNull(Launcher.asked);
+        Intent launch = Launcher.asked.getIntent();
+        assertEquals("Renamed", launch.getStringExtra(AppView.NAME_EXTRA));
+        assertEquals(pc.uuid, launch.getStringExtra(AppView.UUID_EXTRA));
+        assertEquals(title, Launcher.asked.getShortLabel().toString());
+        assertEquals(Integer.toString(appId), launch.getStringExtra(Game.EXTRA_APP_ID));
+    }
+
+    private static Runnable shortcutAction(Activity screen, Runnable open) {
+        open.run();
+        ListView items = ((androidx.appcompat.app.AlertDialog) ShadowDialog.getLatestDialog()).getListView();
+        for (int i = 0; i < items.getCount(); i++) {
+            if (screen.getString(R.string.applist_menu_scut).equals(items.getItemAtPosition(i).toString())) {
+                int row = i;
+                return () -> assertTrue(items.performItemClick(null, row, row));
+            }
+        }
+        throw new AssertionError("Missing Create shortcut action");
+    }
 
     @Before
     public void open() {

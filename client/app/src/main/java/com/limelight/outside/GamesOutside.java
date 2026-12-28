@@ -16,10 +16,15 @@ import android.preference.PreferenceManager;
 
 import com.limelight.LimeLog;
 import com.limelight.console.KnownGames;
+import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.pin.PinGate;
 import com.limelight.utils.ContinueChannel;
 import com.limelight.utils.TvChannelHelper;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -27,6 +32,9 @@ public final class GamesOutside {
     public static final String PREF = "checkbox_games_outside";
     /** After the start's own work; only entries from before an update or a restore can be out of date then. */
     private static final long START_DELAY_MS = 8_000;
+
+    // Saved PCs have no live permission mask. Keep explicit denials only in this process.
+    private static final Set<String> denied = ConcurrentHashMap.newKeySet();
 
     private static final ExecutorService worker = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "games-outside");
@@ -36,6 +44,17 @@ public final class GamesOutside {
     });
 
     private GamesOutside() {
+    }
+
+    /** A live poll or connection answered for this local PC key. Saved offline copies cannot clear a denial. */
+    public static void hostAnswered(ComputerDetails pc) {
+        if (pc.uuid == null || pc.uuid.isEmpty()) return;
+        if (pc.allowsGameShortcuts()) denied.remove(pc.uuid);
+        else denied.add(pc.uuid);
+    }
+
+    public static void forgetHost(String uuid) {
+        denied.remove(uuid);
     }
 
     /** Whether names of games may show outside the app now. */
@@ -122,10 +141,13 @@ public final class GamesOutside {
         }
         carryOut("games", () -> {
             KnownGames known = KnownGames.read(context);
+            // Filter before ranking so another PC can fill the slot. Keep history and search intact.
+            List<KnownGames.Game> recents = new ArrayList<>(known.recents);
+            recents.removeIf(game -> denied.contains(game.pc.uuid));
             carryOut("icon", () -> IconGames.show(context,
-                    OutsideRules.lastPlayed(known, OutsideRules.Place.ICON)));
+                    OutsideRules.lastPlayed(known, recents, OutsideRules.Place.ICON)));
             carryOut("channel", () -> ContinueChannel.show(context,
-                    OutsideRules.lastPlayed(known, OutsideRules.Place.CHANNEL)));
+                    OutsideRules.lastPlayed(known, recents, OutsideRules.Place.CHANNEL)));
         });
     }
 

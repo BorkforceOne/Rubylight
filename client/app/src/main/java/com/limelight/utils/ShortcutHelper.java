@@ -115,6 +115,7 @@ public class ShortcutHelper {
 
     /** {@code artKey}: the launch's cover key ({@code Game.EXTRA_APP_ART_KEY}), or null. */
     public void reportGameLaunched(ComputerDetails computer, NvApp app, String artKey) {
+        GamesOutside.hostAnswered(computer);
         if (!computer.allowsGameShortcuts()) return;
         tvChannelHelper.createTvChannel(computer);
         String resolvedArtKey = tvChannelHelper.addGameToChannel(computer, app, artKey);

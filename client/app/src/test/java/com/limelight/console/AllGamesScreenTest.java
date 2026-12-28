@@ -168,6 +168,16 @@ public class AllGamesScreenTest {
         return grid.findViewById(R.id.all_games_grid);
     }
 
+    @Test
+    @Config(shadows = {PcViewLifecycleTest.NoNativeMoonBridge.class, GameShortcutTest.Launcher.class})
+    public void allGamesChecksTheCurrentPcWhenCreateShortcutIsPressed() {
+        tower(PORTAL);
+        Grid grid = open(null);
+        HostFeed feed = ReflectionHelpers.getField(grid, "feed");
+        GameShortcutTest.checkOpenMenu(grid, feed, tower,
+                () -> assertTrue(list(grid).getChildAt(0).performLongClick()), "Portal", 3);
+    }
+
     private static String focusedTitle(Grid grid) {
         RecyclerView list = list(grid);
         View focused = list.getFocusedChild();

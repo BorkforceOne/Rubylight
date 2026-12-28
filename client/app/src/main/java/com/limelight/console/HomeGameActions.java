@@ -284,7 +284,7 @@ final class HomeGameActions {
         }
         if (GameShortcut.offered(activity, linked, CoverLoaders.appOf(card.title, card.appId, card.source), card.source)) {
             labels.add(activity.getString(R.string.applist_menu_scut));
-            actions.add(() -> GameShortcut.create(activity, linked,
+            actions.add(() -> GameShortcut.create(activity, host.feed().host(card.hostUuid),
                     CoverLoaders.appOf(card.title, card.appId, card.source), card.source));
         }
         if (!copies.isEmpty()) {

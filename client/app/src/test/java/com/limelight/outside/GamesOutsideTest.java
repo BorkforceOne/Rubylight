@@ -87,6 +87,7 @@ public class GamesOutsideTest {
 
     @After
     public void forget() {
+        GamesOutside.forgetHost(PC);
         PinGate.resetForTests();
         PinStore.clearForTests(RuntimeEnvironment.getApplication());
         ConsoleRepository.resetForTests();
@@ -183,6 +184,28 @@ public class GamesOutsideTest {
         pc.pairState = PairingManager.PairState.PAIRED;
         pc.state = ComputerDetails.State.OFFLINE;
         return pc;
+    }
+
+    @Test
+    public void aPollCanWithholdCardsWithoutLosingTheOptInOrHistory() {
+        wanted(true);
+        ConsoleRepository.recordLaunch(app, PC, 7, "Hades", HADES, 1_700_000_000_000L);
+        GamesOutside.sync(app);
+        assertEquals(1, iconGames().size());
+
+        ComputerDetails answer = paired();
+        answer.state = ComputerDetails.State.ONLINE;
+        answer.permission = ComputerDetails.PERMISSION_VIEW;
+        GamesOutside.hostAnswered(answer);
+        GamesOutside.sync(app);
+        assertTrue(iconGames().isEmpty());
+        assertTrue(GamesOutside.allowed(app));
+        assertEquals(1, ConsoleRepository.loadRecents(app).size());
+
+        answer.permission = ComputerDetails.PERMISSION_LAUNCH;
+        GamesOutside.hostAnswered(answer);
+        GamesOutside.sync(app);
+        assertEquals("Hades", iconGames().get(0).getShortLabel().toString());
     }
 
     @Test

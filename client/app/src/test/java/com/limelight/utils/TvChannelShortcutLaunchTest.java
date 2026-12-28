@@ -32,6 +32,7 @@ import com.limelight.grid.assets.ChosenPictures;
 import com.limelight.grid.assets.DiskAssetLoader;
 import com.limelight.nativeapi.ConsoleRepository;
 import com.limelight.nativeapi.HiddenStore;
+import com.limelight.nativeapi.NativeApiFixtures;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.StreamConfiguration;
 import com.limelight.nvstream.http.ComputerDetails;
@@ -255,6 +256,7 @@ public class TvChannelShortcutLaunchTest {
 
     @After
     public void tearDown() {
+        GamesOutside.forgetHost(PC_UUID);
         ConsoleRepository.resetForTests();
         ComputerDatabaseManager.resetForTests();
     }
@@ -264,7 +266,18 @@ public class TvChannelShortcutLaunchTest {
     }
 
     @Test
-    public void connectedGameUsesLivePermissionsForContinueAndTvCards() {
+    public void connectedGameUsesLivePermissionsForContinueAndTvCards() throws Exception {
+        ComputerDetails saved = onlineComputer();
+        saved.serverCert = NativeApiFixtures.certificate();
+        saved.manualAddress = saved.activeAddress;
+        ComputerDatabaseManager database = new ComputerDatabaseManager(application);
+        try {
+            assertTrue(database.updateComputer(saved));
+        } finally {
+            database.close();
+        }
+        storeClassicAppList(APP_ID, APP_NAME, APP_UUID, COVER_VERSION_V1);
+        ConsoleRepository.recordLaunch(application, PC_UUID, APP_ID, APP_NAME, APP_UUID);
         Game game = Robolectric.buildActivity(Game.class, new Intent().putExtra(Game.EXTRA_PC_UUID, PC_UUID)).get();
         NvConnection connection = new NvConnection(application, onlineComputer().activeAddress, 47984, "device",
                 new StreamConfiguration.Builder().build(), null, null);
@@ -284,12 +297,17 @@ public class TvChannelShortcutLaunchTest {
         assertTrue(manager.getDynamicShortcuts().isEmpty());
         namesOutside(true);
         game.connectionStarted();
+        // The saved PC has its certificate but no permission mask. Sync must respect the live answer.
+        GamesOutside.sync(application);
+        assertTrue(manager.getDynamicShortcuts().isEmpty());
         assertTrue(tvProvider.programs.isEmpty());
         assertTrue(tvProvider.channels.isEmpty());
 
         live.permission = -1;
         live.pairState = PairingManager.PairState.NOT_PAIRED;
         game.connectionStarted();
+        GamesOutside.sync(application);
+        assertTrue(manager.getDynamicShortcuts().isEmpty());
         assertTrue(tvProvider.programs.isEmpty());
         live.pairState = PairingManager.PairState.PAIRED;
         game.connectionStarted();
@@ -298,6 +316,10 @@ public class TvChannelShortcutLaunchTest {
         game.connectionStarted();
         assertEquals(PC_UUID + ShortcutHelper.CONTINUE_SUFFIX, manager.getDynamicShortcuts().get(0).getId());
         assertEquals("server-id", live.uuid);
+        namesOutside(true);
+        GamesOutside.sync(application);
+        assertEquals(APP_NAME, manager.getDynamicShortcuts().get(0).getShortLabel().toString());
+        assertNotNull(ContinueChannel.id(application));
     }
 
     private void play(int appId, String title) {

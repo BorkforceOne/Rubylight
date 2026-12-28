@@ -30,6 +30,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.limelight.PcViewLifecycleTest;
 import com.limelight.R;
 import com.limelight.nativeapi.NativeApiFixtures;
+import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.ui.GlassForm;
 import com.limelight.ui.ShellBar;
 import com.limelight.ui.TvAudit;
@@ -85,6 +86,27 @@ public class HomeShellNavigationTest extends HomeShellCase {
             View above = walkUp(home, first, 6);
             assertTrue("and then a button of the bar, not " + above, isInside(home.findViewById(R.id.shell_bar), above));
         } finally {
+            controller.pause().stop().destroy();
+        }
+    }
+
+    @Test
+    @Config(shadows = {PcViewLifecycleTest.NoNativeMoonBridge.class, GameShortcutTest.Launcher.class})
+    public void homeChecksTheCurrentPcWhenCreateShortcutIsPressed() throws Exception {
+        ActivityController<HomeShellTest.Home> controller = home();
+        ConsoleRig rig = new ConsoleRig(temporary.newFolder());
+        try {
+            HomeShellTest.Home home = controller.get();
+            ReflectionHelpers.setField(home, "repository", rig.repository);
+            ComputerDetails pc = nativeHost("tower", "Tower", true);
+            pc.rawAppList = "<root status_code=\"200\"><App><AppTitle>Portal</AppTitle><ID>1</ID></App></root>";
+            HostFeed feed = ReflectionHelpers.getField(home, "feed");
+            feed.update(pc);
+            HomeModel.GameCard portal = new HomeModel.GameCard("portal", "Portal", pc.uuid, pc.name, 1,
+                    HomeModel.Badge.NONE, null, 1, false);
+            GameShortcutTest.checkOpenMenu(home, feed, pc, () -> home.askFavourite(portal), "Portal", 1);
+        } finally {
+            rig.close();
             controller.pause().stop().destroy();
         }
     }

@@ -617,7 +617,7 @@ public class AllGamesActivity extends LibraryActivity {
         }
         if (GameShortcut.offered(this, linked, CoverLoaders.appOf(card.title, card.appId, card.source), card.source)) {
             labels.add(getString(R.string.applist_menu_scut));
-            actions.add(() -> GameShortcut.create(this, linked,
+            actions.add(() -> GameShortcut.create(this, feed.host(card.hostUuid),
                     CoverLoaders.appOf(card.title, card.appId, card.source), card.source));
         }
         if (!copies.isEmpty()) {

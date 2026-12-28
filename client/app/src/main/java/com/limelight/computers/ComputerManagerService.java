@@ -41,6 +41,7 @@ import com.limelight.nvstream.mdns.MdnsDiscoveryListener;
 import com.limelight.nvstream.wol.WakeRelayKeys;
 import com.limelight.nvstream.wol.WakeTargets;
 import com.limelight.nvstream.wol.WakeTargetsPoll;
+import com.limelight.outside.GamesOutside;
 import com.limelight.preferences.AppQuitOnLeave;
 import com.limelight.preferences.AppStreamSettings;
 import com.limelight.preferences.AutoBitrateChoice;
@@ -553,6 +554,7 @@ public class ComputerManagerService extends Service {
         getSharedPreferences(AppView.HIDDEN_APPS_PREF_FILENAME, Context.MODE_PRIVATE).edit()
                 .remove(computer.uuid).remove(HiddenStore.Preferences.idsKey(computer.uuid)).apply();
         FrontendExportStore.forgetHost(this, computer.uuid);
+        GamesOutside.forgetHost(computer.uuid);
         CacheHelper.deleteCacheFile(getCacheDir(), "applist", computer.uuid);
         new DiskAssetLoader(this).deleteAssetsForComputer(computer.uuid);
         DiscoveryService.DiscoveryBinder discovery = discoveryBinder;
@@ -860,6 +862,7 @@ public class ComputerManagerService extends Service {
                 Json.Obj snap = Json.parseObject(raw);
                 ComputerDetails details = snapshotToDetails(snap);
                 if (details == null) continue;
+                if (details.state == ComputerDetails.State.ONLINE) GamesOutside.hostAnswered(details);
                 noteAway(details);
                 RedactedLog.addComputerSecrets(details);
                 if (details.uuid != null && details.caps != null) HostCapabilityCache.save(this, details.uuid, details.caps);

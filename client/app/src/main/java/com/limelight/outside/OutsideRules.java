@@ -28,12 +28,12 @@ final class OutsideRules {
                 .put("limit", Math.max(0, limit))));
     }
 
-    static List<KnownGames.Game> lastPlayed(KnownGames known, Place place) {
+    static List<KnownGames.Game> lastPlayed(KnownGames known, List<KnownGames.Game> recents, Place place) {
         Json.Arr unread = Json.arr();
         for (String pc : known.unread) unread.add(pc);
-        return pick(known.recents, call(Json.obj().put("op", "last_played")
+        return pick(recents, call(Json.obj().put("op", "last_played")
                 .put("place", place == Place.ICON ? "icon" : "channel")
-                .put("recents", describe(known.recents)).put("known", describe(known.games)).put("unread", unread)));
+                .put("recents", describe(recents)).put("known", describe(known.games)).put("unread", unread)));
     }
 
     private static Json.Arr describe(List<KnownGames.Game> games) {
