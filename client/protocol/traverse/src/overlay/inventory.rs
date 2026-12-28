@@ -39,6 +39,7 @@ struct Record {
     provider: String,
     network: String,
     routes: bool,
+    data: Value,
 }
 
 fn read_record(path: &Path, id: &str) -> Result<Option<Record>, &'static str> {
@@ -56,20 +57,25 @@ fn read_record(path: &Path, id: &str) -> Result<Option<Record>, &'static str> {
         provider: provider.into(),
         network: network.into(),
         routes: data["acceptRoutes"] == true,
+        data,
     }))
 }
 
 // Check both names before a rename or a deletion. Never let a stale in-memory
 // row replace an unknown marker or remove a different record.
-pub(super) fn verified(dir: &Path, id: &str, removing: bool) -> bool {
+pub(super) fn verified(dir: &Path, id: &str, removing: bool) -> Option<Value> {
     let (present, absent) = if removing {
         ("removing.json", "profile.json")
     } else {
         ("profile.json", "removing.json")
     };
-    dir.symlink_metadata().is_ok_and(|meta| meta.is_dir())
-        && matches!(record_exists(&dir.join(absent)), Ok(false))
-        && matches!(read_record(&dir.join(present), id), Ok(Some(_)))
+    if !dir.symlink_metadata().ok()?.is_dir() || record_exists(&dir.join(absent)).ok()? {
+        return None;
+    }
+    read_record(&dir.join(present), id)
+        .ok()
+        .flatten()
+        .map(|record| record.data)
 }
 
 impl Registry {

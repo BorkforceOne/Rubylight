@@ -34,6 +34,8 @@ const LIMIT: usize = 8;
 static REGISTRY: OnceLock<Registry> = OnceLock::new();
 #[cfg(test)]
 static FAKE_PROVIDERS: OnceLock<fn()> = OnceLock::new();
+#[cfg(test)]
+static NO_HARD_LINKS: AtomicBool = AtomicBool::new(false);
 
 pub struct Config {
     pub library: PathBuf,
@@ -84,7 +86,7 @@ struct Profile {
     routes: routing::Routes,
     removing: AtomicBool,
     // Only the process with a lease may run, prepare or remove this identity.
-    _lease: Option<fs::File>,
+    _lease: Option<lifecycle::Lease>,
     worker: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
@@ -239,22 +241,50 @@ fn default_tailscale_server_matches_saved_selectors_only() {
     assert!(!matches_selector(&legacy, &custom));
 }
 
-fn publish_new(
+fn link_file(source: &Path, target: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if NO_HARD_LINKS.load(Ordering::Relaxed) {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    fs::hard_link(source, target)
+}
+
+fn staged_write(
     dir: &Path,
-    target: &Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+    commit: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
-    // A crash can strand a scratch file. Never reuse that name or replace
-    // an existing record, even one we could not parse.
+    // A crash can strand a scratch file. Never reuse its name.
     let nonce = u64::from_ne_bytes(crypto::random());
     let scratch = dir.join(format!("profile-{nonce:016x}.tmp"));
     let mut file = fs::File::create_new(&scratch)?;
     let written = write(&mut file).and_then(|()| file.sync_all());
     drop(file);
-    // A hard link on the same filesystem publishes all bytes in one no-replace step.
-    let published = written.and_then(|()| fs::hard_link(&scratch, target));
+    let published = written.and_then(|()| commit(&scratch));
     let _ = fs::remove_file(scratch);
     published
+}
+
+fn publish_new(
+    dir: &Path,
+    target: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    staged_write(dir, write, |scratch| {
+        match link_file(scratch, target) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Err(error),
+            Err(_) => {
+                // Both the inventory and the identity lease exclude competing
+                // writers on volumes without hard links. Recheck after sync.
+                match target.symlink_metadata() {
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => fs::rename(scratch, target),
+                    Err(e) => Err(e),
+                    Ok(_) => Err(io::ErrorKind::AlreadyExists.into()),
+                }
+            }
+        }
+    })
 }
 
 fn private_dir(root: &Path) -> io::Result<()> {
@@ -358,7 +388,9 @@ fn prepare(dir: &Path, new: Option<Value>) -> Result<bool, &'static str> {
         for d in [dir, &dir.join("node")] {
             private_dir(d).map_err(|_| messages::DIRECTORY)?;
         }
-        lifecycle::bind_node(dir, new.is_some()).map_err(|_| messages::DIRECTORY)?;
+        if new.is_some() {
+            lifecycle::prepare_fresh_node(dir).map_err(|_| messages::DIRECTORY)?;
+        }
     }
     if let Some(data) = new {
         use io::Write as _;
@@ -455,7 +487,7 @@ fn open_profile(
         socket: RwLock::new(None),
         routes: routing::Routes::new(),
         removing: AtomicBool::new(removing),
-        _lease: lease,
+        _lease: lease.map(|file| lifecycle::Lease::new(file, &dir, removing)),
         worker: Mutex::new(None),
     }))
 }
