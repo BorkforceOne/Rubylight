@@ -53,12 +53,14 @@ amf_names! {
     "HevcBlockQpFeedback", "HevcBlockQpMap", "HevcForceLTRReferenceBitfield", "HevcForcePictureType",
     "HevcInsertHeader", "HevcLTRMode", "HevcMarkCurrentWithLTRIndex", "HevcMaxAUSize",
     "HevcMaxOfLTRFrames", "HevcOutputBufferType", "HevcOutputDataType", "HevcROIData", "HevcROIMap",
+    "HevcStatisticsFeedback", "HevcStatisticsFeedbackAvgQP",
     "InputColorMatrixCoeff", "InputColorPrimaries", "InputColorRange", "InputHdrMetadata",
     "InputTonemapping", "InputTransferChar", "InsertPPS", "InsertSPS", "LTRMode",
     "MarkCurrentWithLTRIndex", "MaxAUSize", "MaxOfLTRFrames", "MemoryType", "MonitorIndex",
     "OutputBufferType", "OutputColorMatrixCoeff", "OutputColorPrimaries", "OutputColorRange",
     "OutputDataType", "OutputFormat", "OutputHdrMetadata", "OutputRect", "OutputSize",
-    "OutputTransferChar", "ROIMap", "ROIData", "ScaleType", "UseDecoderHDRMetadata", "VPEAvailability",
+    "OutputTransferChar", "ROIMap", "ROIData", "ScaleType", "StatisticsFeedback", "StatisticsFeedbackAvgQP",
+    "UseDecoderHDRMetadata", "VPEAvailability",
 }
 
 /// [`to_wide`] of a fixed name, such as an AMF property set on every frame:
@@ -114,6 +116,18 @@ mod tests {
             static_wide("OutputDataType"),
             &to_wide("OutputDataType")[..]
         );
+    }
+
+    #[test]
+    fn statistics_feedback_names_bypass_the_shared_cache() {
+        for name in [
+            "StatisticsFeedback",
+            "HevcStatisticsFeedback",
+            "StatisticsFeedbackAvgQP",
+            "HevcStatisticsFeedbackAvgQP",
+        ] {
+            assert_eq!(known(name), Some(to_wide(name).as_slice()), "{name}");
+        }
     }
 
     #[test]
