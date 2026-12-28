@@ -13,6 +13,8 @@ import java.util.Locale;
 final class InputRumbleThrottle {
     static final int TCL_ANDROID_14_SDK = 34;
     static final long MIN_INTERVAL_MS = 100;
+    static final long ONE_SHOT_MS = 60_000;
+    private static final long REFRESH_MS = ONE_SHOT_MS - 1_000;
     static final int MIN_DELTA = 0x1000;
 
     private static final long NEVER = Long.MIN_VALUE / 4;
@@ -68,7 +70,10 @@ final class InputRumbleThrottle {
                 || changeWorthSending(pendingHigh, sentHigh)
                 || (pendingTriggersMatter && (changeWorthSending(pendingLeft, sentLeft)
                         || changeWorthSending(pendingRight, sentRight)));
-        if (!worth) {
+        // Renew only on a continuing request. Never schedule a restart after the host goes quiet.
+        boolean running = pendingLow != 0 || pendingHigh != 0
+                || (pendingTriggersMatter && (pendingLeft != 0 || pendingRight != 0));
+        if (!worth && !(running && nowMs - sentAtMs >= REFRESH_MS)) {
             return -1;
         }
         long wait = MIN_INTERVAL_MS - (nowMs - sentAtMs);

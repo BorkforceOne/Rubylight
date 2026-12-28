@@ -311,7 +311,7 @@ final class ControllerRumbleRouter {
         int effectiveAmplitude = (motor != null && motor.hasAmplitudeControl())
                 ? amplitude
                 : VibrationEffect.DEFAULT_AMPLITUDE;
-        return VibrationEffect.createOneShot(60000, effectiveAmplitude);
+        return VibrationEffect.createOneShot(InputRumbleThrottle.ONE_SHOT_MS, effectiveAmplitude);
     }
 
     @TargetApi(31)

@@ -20,6 +20,24 @@ public class InputRumbleThrottleTest {
     }
 
     @Test
+    public void continuingRequestsRenewAOneShotButStoppingCancelsTheRenewal() {
+        InputRumbleThrottle throttle = new InputRumbleThrottle();
+        short level = 0x4040;
+        throttle.offer(level, (short) 0, (short) 0, (short) 0, false);
+        throttle.markSent(0);
+        for (int second = 1; second <= 59; second++) {
+            throttle.offer((short) (second % 2 == 0 ? level : 0x4141), (short) 0, (short) 0, (short) 0, false);
+            assertEquals(second == 59 ? 0 : -1, throttle.readyAt(second * 1000L));
+        }
+        throttle.markSent(59_000);
+        throttle.offer((short) 0, (short) 0, (short) 0, (short) 0, false);
+        assertEquals(50, throttle.readyAt(59_050));
+        throttle.markSent(59_100);
+        throttle.offer((short) 0, (short) 0, (short) 0, (short) 0, false);
+        assertEquals(-1, throttle.readyAt(120_000));
+    }
+
+    @Test
     public void repeatedAndTinyChangesAreNotWorthASeparateCall() {
         assertFalse(InputRumbleThrottle.changeWorthSending((short) 0, (short) 0));
         assertFalse(InputRumbleThrottle.changeWorthSending((short) 0x4000, (short) 0x4000));
