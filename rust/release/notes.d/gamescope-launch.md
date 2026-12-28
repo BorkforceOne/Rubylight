@@ -1,1 +1,0 @@
-- **Linux game launches.** Games and launch scripts now run only once when Rubylight switches to the system Gamescope after a startup failure.

@@ -36,6 +36,7 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 - Physical displays keep the first stream’s mode when other screens turn off. Rubylight also restores display settings after Windows refuses a change to HDR, scaling or rotation, and remembers your originals if the next stream fails to start.
 - If Windows uses a custom scale such as 110%, a virtual display can start at that scale. Rubylight explains how to turn on separate scaling for each display.
 - Guest voice chat recovers after a brief network dropout. Automatic bitrate accounts for the full cost of high-resolution PCM audio.
+- On Linux, a game runs only once when Rubylight has to switch to the system Gamescope at startup.
 - On Linux, ending a stream no longer hangs if the graphics driver stops responding. The PC gets its sound back even if the sound server restarted between streams.
 - On older Radeon cards, motion no longer smears after a long stretch with little movement.
 
