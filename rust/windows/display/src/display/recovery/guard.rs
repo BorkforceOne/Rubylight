@@ -1,6 +1,9 @@
 //! Per-stream display settings guard for physical and virtual displays.
 
-use super::super::modes::{format_timing, observed_timing, supported_modes};
+use super::super::modes::{
+    Observation, Timing, current_timing, format_timing, observed_timing, supported_modes,
+    timing_and_rotation,
+};
 use super::super::virtual_display::{
     DisplayLease, SharedDisplay, display_lease, joined_monitor, raise_lease, reserve_lease,
     retime_lease_exclusive,
@@ -8,8 +11,8 @@ use super::super::virtual_display::{
 use super::super::*;
 use super::{
     Pending, Plan, SETTINGS, apply_physical_mode, before_turn, choose, hdr_switch, lease_hdr,
-    lease_setting, plan, restore_recorded_mode, restore_settings, rotation, set_rotation,
-    still_left,
+    lease_setting, plan, restore_recorded_mode, restore_settings, retain_timing, rotation,
+    set_rotation, still_left,
 };
 
 /// The driver's view of a virtual display while a stream waits for its first
@@ -74,23 +77,35 @@ impl Drop for SettingsCommit<'_> {
     }
 }
 
-/// A failed acquisition also publishes its settings and drops a lease. Fill
-/// in everything still owed before that drop can clear the journal. Do this
-/// after planning the new mode and HDR so inherited values don't block a
-/// change or overwrite a partial write's readback.
+/// Use the same observation to decide what to adopt and what to change.
+/// A manual mode supersedes the earlier desktop even if no write is needed.
+fn acquisition_timing(left: &mut Pending, rotation: Option<u32>, current: Timing) -> Observation {
+    retain_timing(left, rotation, || Ok(current));
+    let reference = left
+        .mode
+        .and(left.mode_rotation)
+        .or(left.rotation.map(|r| r.0))
+        .or(rotation);
+    (reference.zip(rotation), current)
+}
+
+/// A failed acquisition drops its lease too. Inherit the desktop before any
+/// mode write, but only a live lease's applied mode can block a new request.
+/// Leave HDR planning to lease_hdr and fill in any remaining debts on error.
 fn take_over(
     settings: &mut super::Settings,
     chosen: &Monitor,
     left: &Pending,
-    acquire: impl FnOnce(&mut super::Settings) -> Result<bool>,
+    acquire: impl FnOnce(&mut super::Settings, Option<&Timing>) -> Result<bool>,
 ) -> Result<bool> {
-    let result = acquire(settings);
+    let recorded = settings.mode.map(|(_, applied)| applied);
     if settings.mode.is_none() && left.mode.is_some() {
         settings.mode = left.mode;
         settings.mode_requested = left.mode_requested;
         settings.mode_from = left.mode_from;
         settings.mode_rotation = settings.mode_rotation.or(left.mode_rotation);
     }
+    let result = acquire(settings, recorded.as_ref());
     settings.rotation = settings.rotation.or(left.rotation);
     settings.scale = settings.scale.or(left.scale);
     if settings.color.is_none() {
@@ -208,11 +223,6 @@ impl Guard {
             identity: &guard.identity,
             local,
         };
-        let current_mode = || -> Result<_> {
-            let now = mode(&guard.output)?;
-            let rate = Topology::query()?.refresh(&guard.identity)?;
-            Ok((now.dmPelsWidth, now.dmPelsHeight, rate.0))
-        };
         // The first user takes over what an earlier stream left pending
         // on this display, so that its original values come back.
         let found = if commit.local.users == 1 {
@@ -232,21 +242,28 @@ impl Guard {
                 ..found
             }
         };
-        let left = still_left(
+        let mut left = still_left(
             &found,
             hdr_switch(&chosen),
-            current_mode,
+            || current_timing(&guard.identity),
             || rotation(&guard.identity),
             || dpi_scale(&chosen),
         );
-        let result = take_over(&mut commit.local, &chosen, &left, |settings| {
+        // Resolve ownership before adopt can carry an old original into the
+        // next journal write. Propagate probe errors inside take_over so the
+        // failed guard still inherits any settings it owes.
+        let timing = (guard.virtual_display.is_none()
+            && (physical_resolution.is_some() || physical_refresh.is_some()))
+        .then(|| {
+            timing_and_rotation(&guard.identity, commit.local.users == 1)
+                .map(|(rotation, now)| acquisition_timing(&mut left, rotation, now))
+        });
+        let result = take_over(&mut commit.local, &chosen, &left, |settings, applied| {
             if found != Pending::default() {
                 crate::display_recovery::adopt(&guard.identity, &guard.output, &found, &left)?;
             }
-            if (physical_resolution.is_some() || physical_refresh.is_some())
-                && guard.virtual_display.is_none()
-            {
-                let current = current_mode()?;
+            if let Some(timing) = timing {
+                let (turn, current) = timing?;
                 let supported = supported_modes(&guard.output);
                 let requested = if supported.is_empty() {
                     let (width, height) = physical_resolution.unwrap_or((current.0, current.1));
@@ -273,24 +290,11 @@ impl Guard {
                     );
                 }
                 let (width, height, fps) = requested;
-                // A display an earlier stream left turned is turned back before its mode.
-                let mut turn = left.rotation;
-                if settings.users == 1 {
-                    let current_rotation = rotation(&guard.identity)?;
-                    let reference = left
-                        .mode
-                        .and(left.mode_rotation)
-                        .or(left.rotation.map(|r| r.0))
-                        .unwrap_or(current_rotation);
-                    settings.mode_rotation = Some(reference);
-                    turn = Some((reference, current_rotation));
-                }
                 let upright = |mode| before_turn(mode, turn);
-                let reference = settings.mode_rotation;
-                if settings.users == 1 {
+                if let Some((reference, _)) = turn {
+                    settings.mode_rotation = Some(reference);
                     settings.held = Some(upright(requested));
                 }
-                let applied = settings.mode.as_ref().map(|(_, applied)| applied);
                 if plan(settings.users, applied, &current, &requested) == Plan::Keep {
                     // Another stream uses this display; keep its mode and let
                     // the encoder scale, rather than refuse the second stream.
@@ -304,12 +308,11 @@ impl Guard {
                         );
                     }
                 } else {
-                    let original = left.mode.map_or(upright(current), |(original, _)| original);
+                    let reference = settings.mode_rotation;
                     let (actual_mode, applied) = apply_physical_mode(
                         settings,
-                        (original, upright(current)),
+                        (turn, current),
                         requested,
-                        turn,
                         |before, mode, pending| {
                             crate::display_recovery::record_mode(
                                 &guard.identity,
@@ -328,7 +331,7 @@ impl Guard {
                                 butterpollo_media_policy::framegen::Rate(fps),
                             )
                         },
-                        current_mode,
+                        || observed_timing(&guard.identity, reference),
                     )?;
                     if let Err(error) = applied {
                         // A physical monitor that only exposes nominal 60.00/120.00 Hz
@@ -1118,6 +1121,205 @@ impl Drop for Guard {
 mod tests {
     use super::*;
 
+    use super::super::{Settings, restore_target};
+    use crate::display_recovery::{adopt_mode_in, pending_in};
+
+    const DESKTOP: Timing = (1920, 1080, 60000);
+    const PRIOR: Timing = (2560, 1440, 60000);
+    const MANUAL: Timing = (1600, 900, 60000);
+    const WANTED: Timing = (3840, 2160, 120000);
+
+    /// The TV was unreachable on the first probe. The acquisition probe and
+    /// readback can each find it in a different orientation.
+    fn takeover_after_probe_loss(
+        rotation: u32,
+        current: Timing,
+        wanted: Timing,
+        readback: Option<(u32, Timing)>,
+    ) -> Result<Pending> {
+        let directory = tempfile::tempdir()?;
+        let path = directory.path().join("display-recovery.json");
+        std::fs::write(
+            &path,
+            serde_json::to_vec(&serde_json::json!({
+                "pid": 0, "started": 0, "entries": {"tv": {
+                    "output": "TV", "mode_rate": [DESKTOP, PRIOR], "mode_rotation": 1,
+                    "scale": [100, 150],
+                }}
+            }))?,
+        )?;
+        let found = pending_in(&path, "tv")?;
+        let mut left = still_left(&found, false, || bail!("TV asleep"), || Ok(1), || Ok(150));
+        assert_eq!(left, found);
+        let (turn, current) = acquisition_timing(&mut left, Some(rotation), current);
+        let reference = turn.map(|(start, _)| start);
+        let mut local = Settings {
+            users: 1,
+            ..Default::default()
+        };
+        let result = take_over(
+            &mut local,
+            &monitor("tv", 1, false),
+            &left,
+            |settings, recorded| {
+                let journal = adopt_mode_in(&path, "tv", &found, &left, reference)?;
+                settings.mode_rotation = reference;
+                settings.held = Some(before_turn(wanted, turn));
+                if plan(settings.users, recorded, &current, &wanted) == Plan::Keep {
+                    return Ok(false);
+                }
+                let (actual, applied) = apply_physical_mode(
+                    settings,
+                    (turn, current),
+                    wanted,
+                    journal,
+                    || bail!("mode refused"),
+                    || {
+                        let (after, mode) = readback.context("readback unavailable")?;
+                        Ok((reference.zip(Some(after)), mode))
+                    },
+                )?;
+                let (after, mode) = readback.unwrap();
+                assert_eq!(actual, before_turn(mode, Some((rotation, after))));
+                applied?;
+                unreachable!()
+            },
+        );
+        if current == wanted {
+            assert!(!result?);
+        } else {
+            let error = if readback.is_some() {
+                "mode refused"
+            } else {
+                "readback unavailable"
+            };
+            assert_eq!(result.unwrap_err().to_string(), error);
+        }
+        let saved = pending_in(&path, "tv")?;
+        assert_eq!(local.mode, saved.mode);
+        assert_eq!(local.mode_from, saved.mode_from);
+        assert_eq!(local.mode_requested, saved.mode_requested);
+        if saved.mode.is_some() {
+            assert_eq!(local.mode_rotation, saved.mode_rotation);
+        }
+        assert_eq!(local.rotation, None);
+        assert_eq!(saved.rotation, None);
+        assert_eq!(local.scale, Some((100, 150)));
+        assert_eq!(local.scale, saved.scale);
+        Ok(saved)
+    }
+
+    fn target(saved: &Pending, rotation: u32, now: Timing) -> Option<Timing> {
+        let (original, applied) = saved.mode?;
+        restore_target(
+            (saved.mode_rotation.zip(Some(rotation)), now),
+            original,
+            applied,
+            saved.mode_requested,
+            saved.mode_from,
+        )
+    }
+
+    #[test]
+    fn manual_mode_after_a_failed_probe_becomes_the_desktop() -> Result<()> {
+        for rotation in [1, 2] {
+            let shown = |mode| before_turn(mode, Some((1, rotation)));
+            let manual = shown(MANUAL);
+            let wanted = shown(WANTED);
+            let saved = takeover_after_probe_loss(rotation, manual, wanted, None)?;
+            assert_eq!(saved.mode, Some((manual, wanted)));
+            assert_eq!(saved.mode_rotation, Some(rotation));
+            assert!(saved.mode_requested);
+            assert_eq!(saved.mode_from, None);
+            assert_eq!(target(&saved, 1, MANUAL), Some(MANUAL));
+            assert_eq!(target(&saved, 1, WANTED), Some(MANUAL));
+            assert_eq!(target(&saved, 1, PRIOR), None);
+            let unchanged = takeover_after_probe_loss(rotation, manual, manual, None)?;
+            assert_eq!(unchanged.mode, None);
+            assert_eq!(unchanged.mode_rotation, None);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn failed_takeover_readback_preserves_the_mode_before_the_write() -> Result<()> {
+        let saved = takeover_after_probe_loss(1, PRIOR, WANTED, None)?;
+        assert_eq!(saved.mode_from, Some(PRIOR));
+        assert_eq!(target(&saved, 1, PRIOR), Some(DESKTOP));
+        assert_eq!(target(&saved, 1, WANTED), Some(DESKTOP));
+        assert_eq!(target(&saved, 1, MANUAL), None);
+        Ok(())
+    }
+
+    #[test]
+    fn rotation_during_a_refused_mode_write_preserves_the_desktop() -> Result<()> {
+        let portrait = (1440, 2560, 60000);
+        for (current, wanted) in [(PRIOR, WANTED), (DESKTOP, PRIOR)] {
+            let saved = takeover_after_probe_loss(1, current, wanted, Some((2, portrait)))?;
+            assert_eq!(saved.mode, Some((DESKTOP, PRIOR)));
+            assert_eq!(saved.mode_rotation, Some(1));
+            assert!(!saved.mode_requested);
+            assert_eq!(saved.mode_from, None);
+            assert_eq!(target(&saved, 2, portrait), Some((1080, 1920, 60000)));
+            assert_eq!(target(&saved, 1, PRIOR), Some(DESKTOP));
+            assert_eq!(target(&saved, 1, MANUAL), None);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_rotated_partial_write_stays_owned_across_a_shared_lease() -> Result<()> {
+        let tv = monitor("tv", 1, false);
+        let found = Pending {
+            mode: Some((DESKTOP, WANTED)),
+            mode_requested: true,
+            mode_from: Some(PRIOR),
+            mode_rotation: Some(1),
+            rotation: Some((1, 2)),
+            scale: Some((100, 150)),
+            ..Default::default()
+        };
+        let mut left = still_left(
+            &found,
+            false,
+            || bail!("TV asleep"),
+            || bail!("rotation lost"),
+            || Ok(100),
+        );
+        // Windows took only the refresh. The user turned the screen and put
+        // the scale back, so neither of those belongs to the new stream.
+        let now = (1440, 2560, 120000);
+        let (turn, _) = acquisition_timing(&mut left, Some(4), now);
+        assert_eq!(turn, Some((1, 4)));
+        assert_eq!(left.rotation, None);
+        assert_eq!(left.scale, None);
+        assert_eq!(target(&left, 4, now), Some((1080, 1920, 60000)));
+        let mut local = Settings {
+            users: 1,
+            ..Default::default()
+        };
+        take_over(&mut local, &tv, &left, |settings, recorded| {
+            assert_eq!(plan(settings.users, recorded, &now, &now), Plan::Keep);
+            Ok(false)
+        })?;
+        local.users += 1;
+        take_over(
+            &mut local,
+            &tv,
+            &Pending::default(),
+            |settings, recorded| {
+                assert_eq!(recorded, Some(&WANTED));
+                assert_eq!(plan(settings.users, recorded, &now, &MANUAL), Plan::Keep);
+                Ok(false)
+            },
+        )?;
+        assert_eq!(local.mode, found.mode);
+        assert_eq!(local.mode_from, found.mode_from);
+        assert!(local.mode_requested);
+        assert_eq!((local.rotation, local.scale), (None, None));
+        Ok(())
+    }
+
     #[test]
     fn failed_rotation_query_keeps_pending_scale_and_hdr() -> Result<()> {
         failed_takeover(
@@ -1132,8 +1334,8 @@ mod tests {
     }
 
     fn failed_takeover(rotation: impl FnOnce() -> Result<u32>, expected: &str) -> Result<()> {
-        use super::super::{Settings, finish_journal};
-        use crate::display_recovery::{pending_in, release_in};
+        use super::super::finish_journal;
+        use crate::display_recovery::release_in;
 
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("display-recovery.json");
@@ -1164,20 +1366,20 @@ mod tests {
             ..Default::default()
         };
         let mut observed = current;
-        let result = take_over(&mut local, &tv, &left, |settings| {
+        let result = take_over(&mut local, &tv, &left, |settings, recorded| {
+            assert_eq!(recorded, None);
             let turn = rotation()?;
             settings.mode_rotation = Some(turn);
             settings.held = Some(requested);
             let (_, applied) = apply_physical_mode(
                 settings,
-                (desktop, current),
+                (Some((turn, turn)), current),
                 requested,
-                Some((turn, turn)),
                 |_, _, _| Ok(()),
                 || anyhow::bail!("mode rejected"),
                 || {
                     observed = partial;
-                    Ok(partial)
+                    Ok((Some((turn, turn)), partial))
                 },
             )?;
             applied?;

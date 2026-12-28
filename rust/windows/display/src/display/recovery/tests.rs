@@ -756,12 +756,11 @@ fn reapplied_timing_controls_teardown() -> Result<()> {
         };
         let (_, applied) = apply_physical_mode(
             &mut settings,
-            (desktop, desktop),
+            (None, desktop),
             stream,
-            None,
             &mut record,
             || Ok(()),
-            || Ok(initial),
+            || Ok((None, initial)),
         )?;
         applied?;
         // The layout is captured after acquisition, before turning the other displays off.
@@ -770,15 +769,14 @@ fn reapplied_timing_controls_teardown() -> Result<()> {
         note_recalled_mode(&mut settings, stream, tablet, None);
         let (_, applied) = apply_physical_mode(
             &mut settings,
-            (stream, tablet),
+            (None, tablet),
             wanted,
-            None,
             &mut record,
             || {
                 anyhow::ensure!(landed == stream, "refresh refused");
                 Ok(())
             },
-            || Ok(landed),
+            || Ok((None, landed)),
         )?;
         assert_eq!(applied.is_ok(), landed == stream);
         let (previous, applied) = settings.mode.unwrap();
@@ -857,52 +855,6 @@ fn nominal_layout_readback_is_owned_without_a_mode_write() -> Result<()> {
 }
 
 #[test]
-fn failed_takeover_readback_preserves_the_mode_before_the_write() -> Result<()> {
-    let desktop = (1920, 1080, 60000);
-    let current = (2560, 1440, 60000);
-    let wanted = (3840, 2160, 120000);
-    let other = (1280, 720, 60000);
-    let directory = tempfile::tempdir()?;
-    let path = directory.path().join("display-recovery.json");
-    let mut settings = Settings::default();
-    let error = apply_physical_mode(
-        &mut settings,
-        (desktop, current),
-        wanted,
-        None,
-        |previous, mode, from| {
-            std::fs::write(
-                &path,
-                serde_json::to_vec(&serde_json::json!({
-                    "pid": 0, "started": 0, "entries": {"tv": {
-                        "output": "TV", "mode_rate": [previous, mode],
-                        "mode_rate_requested": from.is_some(), "mode_from": from,
-                    }}
-                }))?,
-            )?;
-            Ok(())
-        },
-        || anyhow::bail!("mode refused"),
-        || anyhow::bail!("readback unavailable"),
-    )
-    .unwrap_err();
-    assert_eq!(error.to_string(), "readback unavailable");
-    let saved = crate::display_recovery::pending_in(&path, "tv")?;
-    for (mode, requested, from) in [
-        (settings.mode, settings.mode_requested, settings.mode_from),
-        (saved.mode, saved.mode_requested, saved.mode_from),
-    ] {
-        let (previous, applied) = mode.unwrap();
-        let target = |now| restore_target((None, now), previous, applied, requested, from);
-        assert_eq!(from, Some(current));
-        assert_eq!(target(current), Some(desktop));
-        assert_eq!(target(wanted), Some(desktop));
-        assert_eq!(target(other), None);
-    }
-    Ok(())
-}
-
-#[test]
 fn failed_mode_recording_keeps_the_best_teardown_evidence() {
     let desktop = (1920, 1080, 60000);
     let initial = (3840, 2160, 59940);
@@ -916,9 +868,8 @@ fn failed_mode_recording_keeps_the_best_teardown_evidence() {
     assert!(
         apply_physical_mode(
             &mut settings,
-            (stream, stream),
+            (None, initial),
             stream,
-            None,
             |_, _, _| Err(refused()),
             || panic!("write without journal"),
             || unreachable!()
@@ -929,9 +880,8 @@ fn failed_mode_recording_keeps_the_best_teardown_evidence() {
     assert!(
         apply_physical_mode(
             &mut settings,
-            (stream, stream),
+            (None, initial),
             stream,
-            None,
             |_, _, _| Ok(()),
             || Ok(()),
             || Err(anyhow::anyhow!("display gone"))
@@ -944,16 +894,15 @@ fn failed_mode_recording_keeps_the_best_teardown_evidence() {
     assert!(
         apply_physical_mode(
             &mut settings,
-            (stream, stream),
+            (None, initial),
             stream,
-            None,
             |_, _, pending| if pending.is_some() {
                 Ok(())
             } else {
                 Err(refused())
             },
             || Err(anyhow::anyhow!("refresh refused")),
-            || Ok(partial)
+            || Ok((None, partial))
         )
         .is_err()
     );
@@ -1036,9 +985,8 @@ fn failed_repairs_keep_the_desktop_through_arrangement_and_guard_teardown() -> R
             assert!(
                 apply_physical_mode(
                     &mut settings,
-                    (stream, recalled),
+                    (turn, shown(recalled)),
                     shown(stream),
-                    turn,
                     |previous, wanted, from| {
                         assert_eq!((previous, wanted, from), (desktop, stream, Some(recalled)));
                         anyhow::ensure!(!refused_journal, "journal refused");
@@ -1496,12 +1444,11 @@ fn virtual_join_remembers_the_manual_timing_before_driver_arrival() -> Result<()
         baseline.rotation.insert("a".into(), 1);
         let (_, applied) = apply_physical_mode(
             &mut settings,
-            (desktop, desktop),
+            (None, desktop),
             stream,
-            None,
             |_, _, _| Ok(()),
             || Ok(()),
-            || Ok(stream),
+            || Ok((None, stream)),
         )?;
         applied?;
         baseline.remember_timing("a", desktop, Some(1));

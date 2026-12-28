@@ -149,7 +149,7 @@ struct Settings {
     mode: Option<(Timing, Timing)>,
     /// Whether `mode`'s applied value was recorded before `set_mode_rate` finished.
     mode_requested: bool,
-    /// The exact timing a pending layout repair started from, before rotation.
+    /// The exact timing a pending write started from, before rotation.
     mode_from: Option<Timing>,
     /// The first stream's mode, superseded by a user's later selection.
     held: Option<Timing>,
@@ -196,40 +196,53 @@ fn still_left(
     rotation: impl FnOnce() -> Result<u32>,
     scale: impl FnOnce() -> Result<u32>,
 ) -> Pending {
-    use crate::display_recovery::{restore_mode_needed, restore_scale_needed};
+    use crate::display_recovery::restore_scale_needed;
     let current = (found.rotation.is_some() || found.mode_rotation.is_some())
         .then(rotation)
         .and_then(Result::ok);
-    let turned = found.rotation.filter(|(original, applied)| {
-        original != applied && current.is_none_or(|now| now == *applied)
-    });
-    Pending {
+    let mut left = Pending {
         hdr: found
             .hdr
             .filter(|(original, applied)| original != applied && hdr == *applied),
-        mode: found.mode.filter(|(original, applied)| {
-            (original != applied || found.mode_requested)
-                && mode().map_or(true, |now| {
-                    if found.mode_rotation.is_some() && current.is_none() {
-                        return true;
-                    }
-                    let now = before_turn(now, found.mode_rotation.zip(current).or(turned));
-                    restore_mode_needed(
-                        found.mode_requested,
-                        now,
-                        *applied,
-                        found.mode_from.unwrap_or(*original),
-                    )
-                })
-        }),
-        rotation: turned,
         scale: found.scale.and_then(|(original, applied)| match scale() {
             Ok(now) => restore_scale_needed(found.scale_requested, now, applied, original)
                 .then_some((original, now)),
             Err(_) => Some((original, applied)),
         }),
         ..found.clone()
+    };
+    retain_timing(&mut left, current, mode);
+    left
+}
+
+/// Recheck ownership whenever a probe succeeds, including the one used to
+/// plan a new stream. A failed earlier probe can leave a manual edit unresolved.
+fn retain_timing(left: &mut Pending, rotation: Option<u32>, mode: impl FnOnce() -> Result<Timing>) {
+    left.rotation = left.rotation.filter(|(original, applied)| {
+        original != applied && rotation.is_none_or(|now| now == *applied)
+    });
+    let Some((original, applied)) = left.mode else {
+        return;
+    };
+    if original != applied || left.mode_requested {
+        if left.mode_rotation.is_some() && rotation.is_none() {
+            return;
+        }
+        let Ok(now) = mode() else { return };
+        let turn = left.mode_rotation.zip(rotation).or(left.rotation);
+        if crate::display_recovery::restore_mode_needed(
+            left.mode_requested,
+            before_turn(now, turn),
+            applied,
+            left.mode_from.unwrap_or(original),
+        ) {
+            return;
+        }
     }
+    left.mode = None;
+    left.mode_requested = false;
+    left.mode_from = None;
+    left.mode_rotation = None;
 }
 /// `mode` in the shape the display had before `turn` (original, applied), in which a lease
 /// records its modes: teardown turns the display back first.
@@ -439,17 +452,11 @@ fn verify_timing(
     note_recalled_mode(settings, held, now, turn);
     let (_, applied) = apply_physical_mode(
         settings,
-        (held, before_turn(now, turn)),
+        (turn, now),
         wanted,
-        turn,
         journal,
         || set(now, wanted),
-        || {
-            // The write itself can turn the display. Express the readback
-            // in the request's orientation for apply_physical_mode.
-            let (after, mode) = probe()?;
-            Ok(before_turn(before_turn(mode, after), turn))
-        },
+        probe,
     )?;
     applied
 }
@@ -475,27 +482,29 @@ fn note_recalled_mode(
 /// Keep both in the recorded orientation in case the write loses the display.
 fn apply_physical_mode(
     settings: &mut Settings,
-    before: (Timing, Timing),
+    (turn, current): Observation,
     wanted: Timing,
-    turn: Option<(u32, u32)>,
     mut journal: impl FnMut(Timing, Timing, Option<Timing>) -> Result<()>,
     set: impl FnOnce() -> Result<()>,
-    read: impl FnOnce() -> Result<Timing>,
+    read: impl FnOnce() -> Result<Observation>,
 ) -> Result<(Timing, Result<()>)> {
-    let (original, from) = settings.mode.unwrap_or(before);
+    let from = before_turn(current, turn);
+    let original = settings.mode.map_or(from, |(previous, _)| previous);
     let requested = before_turn(wanted, turn);
     journal(original, requested, Some(from))?;
     settings.mode_from = (from != original).then_some(from);
     settings.mode = Some((original, requested));
     settings.mode_requested = true;
     let applied = set();
-    let actual = read()?;
-    let upright = before_turn(actual, turn);
+    // The write itself can turn the display. Record in the lease's orientation
+    // and report in the request's orientation for nominal refresh matching.
+    let (after, actual) = read()?;
+    let upright = before_turn(actual, after);
     settings.mode = Some((original, upright));
     settings.mode_requested = false;
     settings.mode_from = None;
     journal(original, upright, None)?;
-    Ok((actual, applied))
+    Ok((before_turn(upright, turn), applied))
 }
 /// Take a stream's part in a physical display's rotation or scale: change it
 /// when the stream is its sole user, and record (original, applied) for

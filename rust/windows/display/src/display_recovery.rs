@@ -779,7 +779,7 @@ pub struct Pending {
     pub mode: Option<(Mode, Mode)>,
     /// Whether `mode`'s applied value was recorded before `set_mode_rate` finished.
     pub mode_requested: bool,
-    /// A repair can start at a mode Windows recalled, distinct from the original desktop.
+    /// A takeover or repair can start at a different timing from the original desktop.
     pub mode_from: Option<Mode>,
     pub mode_rotation: Option<u32>,
     pub profile: Option<(Option<String>, String)>,
@@ -974,3 +974,5 @@ pub fn release_profile(id: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(crate) use tests::adopt_mode_in;

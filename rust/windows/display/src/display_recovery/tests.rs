@@ -1,6 +1,27 @@
 use super::*;
 use crate::display::hdr_matches_applied as restore_hdr_needed;
 
+/// Exercise the real adoption and recording rules in a private journal, without
+/// installing a process-wide recovery path or spawning a watcher.
+pub(crate) fn adopt_mode_in<'a>(
+    path: &'a Path,
+    id: &'a str,
+    found: &Pending,
+    left: &Pending,
+    reference: Option<u32>,
+) -> Result<impl FnMut(Mode, Mode, Option<Mode>) -> Result<()> + 'a> {
+    update_journal_at(path, 0, 0, |journal| {
+        forget_changed(journal.entries.get_mut(id).unwrap(), found, left);
+    })?;
+    Ok(move |before, applied, pending| {
+        update_journal_at(path, 0, 0, |journal| {
+            let entry = journal.entries.entry(id.into()).or_default();
+            note_mode(entry, before, applied, pending, reference);
+        })?;
+        Ok(())
+    })
+}
+
 #[test]
 fn hdr_is_restored_only_while_the_display_has_the_applied_value() {
     assert!(restore_hdr_needed(true, true, true));
