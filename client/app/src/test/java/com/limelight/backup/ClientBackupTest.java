@@ -78,9 +78,12 @@ public class ClientBackupTest {
     }
 
     @Test
-    public void automaticTelemetryBackupLeavesTheWakeRelaySecretOut() throws Exception {
+    public void manualBackupLeavesTheWakeRelaySecretAndOptInOut() throws Exception {
         String secret = "ab".repeat(32);
-        File relay = new File(context.getFilesDir(), "wake-relay.json");
+        PreferenceManager.getDefaultSharedPreferences(context).edit()
+                .putBoolean("checkbox_wake_relay", true).commit();
+        File relay = new File(context.getFilesDir(), "wake-relay/wake-relay.json");
+        Files.createDirectories(relay.getParentFile().toPath());
         Files.write(relay.toPath(),
                 ("{\"hosts\":[{\"host\":\"pc\",\"name\":\"Desk\",\"assignment\":{\"secret\":\""
                         + secret + "\"}}]}").getBytes(StandardCharsets.UTF_8));
@@ -88,6 +91,7 @@ public class ClientBackupTest {
             String encrypted = manager.exportEncrypted("backup-pass".toCharArray(), true, FAST_TEST_ITERATIONS);
             String payload = new String(BackupCrypto.decrypt(encrypted,
                     "backup-pass".toCharArray()), StandardCharsets.UTF_8);
+            assertFalse("relay opt-in stays on this TV", payload.contains("checkbox_wake_relay"));
             assertFalse("wake-relay.json is never in the manual backup", payload.contains("wake-relay"));
             assertFalse("relay assignment secrets never reach a backup", payload.contains(secret));
         } finally {
