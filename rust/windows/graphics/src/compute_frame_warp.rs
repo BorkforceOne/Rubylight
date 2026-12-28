@@ -95,6 +95,13 @@ fn finish_slot_submit(
     }
 }
 
+fn stalled_text() -> String {
+    format!(
+        "the graphics card did not finish within {} ms",
+        STALLED_BESIDE.as_millis()
+    )
+}
+
 /// The queue whose timeline releases `image`, else its GPU's default one.
 fn capture_queue(image: &GpuImage) -> Result<Arc<Compute>> {
     match image
@@ -142,8 +149,6 @@ pub struct FrameWarpGpu {
     /// Captures offered while the passes could read them, and those skipped as every slot was busy.
     offered: u64,
     skipped: u64,
-    /// Set by [`Self::leave`]: work in flight is retained instead of waited for.
-    left: bool,
 }
 // SAFETY: The D3D12 objects are free-threaded; the mapped pointers are only
 // read through `&mut self`, by whichever thread owns the passes.
@@ -230,7 +235,6 @@ impl FrameWarpGpu {
                 last: 0,
                 offered: 0,
                 skipped: 0,
-                left: false,
             })
         }
     }
@@ -242,9 +246,21 @@ impl FrameWarpGpu {
 
     /// The passes on a normal-priority queue of their own beside [`Self::for_image`]'s, so no
     /// conversion waits for them. An error from [`Self::poll`] or [`Self::submit`] then means
-    /// that queue is not to be used again: [`Self::leave`] it for the shared one.
-    pub fn for_image_beside(image: &GpuImage) -> Result<Self> {
-        Self::on(Compute::beside(&capture_queue(image)?)?, image)
+    /// that queue is not to be used again: [`Self::leave`] it for the shared one. `Ok(None)`
+    /// while passes left earlier still run on this card, to be asked again with a later
+    /// capture; an error once they take too long, so that a hung card is given no more work.
+    pub fn for_image_beside(image: &GpuImage) -> Result<Option<Self>> {
+        Self::beside(&capture_queue(image)?, image)
+    }
+
+    fn beside(queue: &Arc<Compute>, image: &GpuImage) -> Result<Option<Self>> {
+        // SAFETY: Reads the live device.
+        let luid = unsafe { queue.device.GetAdapterLuid() };
+        if let Some(unfinished) = beside_unfinished_for(luid) {
+            anyhow::ensure!(unfinished < STALLED_BESIDE, stalled_text());
+            return Ok(None);
+        }
+        Self::on(Compute::beside(queue)?, image).map(Some)
     }
 
     fn on(compute: Arc<Compute>, image: &GpuImage) -> Result<Self> {
@@ -253,17 +269,25 @@ impl FrameWarpGpu {
         Ok(passes)
     }
 
-    /// Whether the passes have a queue of their own ([`Self::for_image_beside`]) on a card that
-    /// still answers, so the shared queue can take over from it.
+    /// Whether the passes have a queue of their own ([`Self::for_image_beside`]) and the capture's
+    /// still works, so that one can take over. If it broke too, or the card is lost, the capture
+    /// has to recover first and the passes' queue is not to blame.
     pub fn runs_beside(&self) -> bool {
-        self.compute.parent.is_some()
+        self.compute
+            .parent
+            .as_ref()
+            .is_some_and(|parent| !parent.is_stuck())
             && crate::device_loss::DeviceLost::d3d12(&self.compute.device).is_none()
     }
 
-    /// Drop the passes while pictures keep coming. What a queue of their own still runs is
-    /// retained with its capture until it has finished, without a wait on this thread.
-    pub fn leave(mut self) {
-        self.left = self.compute.parent.is_some();
+    /// Drop the passes, and say whether a queue of their own had failed by then, which
+    /// [`Self::poll`] may not have reported yet. What such a queue still runs is retained with its
+    /// capture until it has finished; the thread never waits for it.
+    pub fn leave(self) -> Result<()> {
+        if self.runs_beside() {
+            self.check_beside()?;
+        }
+        Ok(())
     }
 
     /// Fail once the passes' own queue broke or holds a capture for too long.
@@ -274,16 +298,14 @@ impl FrameWarpGpu {
         self.compute.ensure_active()?;
         let stalled = self.slots.iter().any(|slot| {
             slot.capture.is_some()
+                && !self.compute.completed(slot.fence)
                 && slot
                     .submitted
                     .is_some_and(|at| at.elapsed() >= STALLED_BESIDE)
         });
         if stalled {
             self.compute.retire();
-            bail!(
-                "the graphics card did not finish within {} ms",
-                STALLED_BESIDE.as_millis()
-            );
+            bail!(stalled_text());
         }
         Ok(())
     }
@@ -711,15 +733,49 @@ impl FrameWarpGpu {
 impl Drop for FrameWarpGpu {
     fn drop(&mut self) {
         if self.offered > 0 {
-            tracing::info!(
-                separate = self.compute.parent.is_some(),
-                offered = self.offered,
-                skipped = self.skipped,
-                "frame warp picture analysis ended"
-            );
+            if self.compute.parent.is_some() {
+                tracing::info!(
+                    separate = true,
+                    offered = self.offered,
+                    skipped = self.skipped,
+                    "frame warp picture analysis ended"
+                );
+            } else {
+                tracing::debug!(
+                    separate = false,
+                    offered = self.offered,
+                    skipped = self.skipped,
+                    "frame warp picture analysis ended"
+                );
+            }
         }
+        // Known without a marker, which would itself still be on its way: the thread does not wait
+        // for a queue beside the conversions', and must not take a finished one for a stuck one.
+        let finished = self.compute.parent.is_some()
+            && !self.compute.is_stuck()
+            && self
+                .slots
+                .iter()
+                .all(|slot| slot.fence == 0 || self.compute.completed(slot.fence));
+        if !finished {
+            self.retain_unfinished();
+        }
+        for slot in &self.slots {
+            // SAFETY: Each buffer was mapped once in `new`; nothing reads it after this. Unmap
+            // ends CPU access only; retained GPU work still owns the resource.
+            unsafe { slot.readback.Unmap(0, None) };
+        }
+        if let Some(readback) = &self.mask_readback {
+            // SAFETY: Mapped once in `prepare_mask_readback`; as above.
+            unsafe { readback.buffer.Unmap(0, None) };
+        }
+    }
+}
+
+impl FrameWarpGpu {
+    /// Wait for the shared queue, or not at all for one beside it, and keep what is unfinished.
+    fn retain_unfinished(&mut self) {
         let mut work = RetainedWork::new(&self.compute, &self.compute.queue);
-        work.skip_drop_wait = self.left;
         work.keep(&self.root);
         work.keep(&self.thumb);
         work.keep(&self.hud);
@@ -746,15 +802,6 @@ impl Drop for FrameWarpGpu {
             }
         }
         work.finish(&self.compute);
-        for slot in &self.slots {
-            // SAFETY: Each buffer was mapped once in `new`; nothing reads it after this. Unmap
-            // ends CPU access only; retained GPU work still owns the resource.
-            unsafe { slot.readback.Unmap(0, None) };
-        }
-        if let Some(readback) = &self.mask_readback {
-            // SAFETY: Mapped once in `prepare_mask_readback`; as above.
-            unsafe { readback.buffer.Unmap(0, None) };
-        }
     }
 }
 

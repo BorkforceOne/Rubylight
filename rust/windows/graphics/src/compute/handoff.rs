@@ -356,11 +356,11 @@ pub struct Ready {
     /// queued, so dropping an unread frame skips the compute release Signal.
     pub(crate) compute_read: Option<ComputeRead>,
 }
-// Fences are free-threaded.
-// SAFETY: `fence` is a free-threaded ID3D12Fence, and `device` is an address compared, never
-// dereferenced.
+// SAFETY: Every fence here, those in the read records included, is a free-threaded ID3D12Fence, and
+// `device` is an address compared, never dereferenced.
 unsafe impl Send for Ready {}
-// SAFETY: Shared use only reads `value` and calls free-threaded methods on the fence.
+// SAFETY: Shared use reads `value` and `device`, calls free-threaded methods on the fences, and
+// changes the read records only through atomics and `ReadsBeside`'s mutex.
 unsafe impl Sync for Ready {}
 impl Ready {
     /// Work on `compute`'s queues waits for `fence`, one of its device's, to reach `value`.

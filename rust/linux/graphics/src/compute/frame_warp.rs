@@ -88,13 +88,15 @@ impl FrameWarpGpu {
         })
     }
     /// The same: the passes have a worker of their own here.
-    pub fn for_image_beside(image: &GpuImage) -> Result<Self> {
-        Self::for_image(image)
+    pub fn for_image_beside(image: &GpuImage) -> Result<Option<Self>> {
+        Self::for_image(image).map(Some)
     }
     pub fn runs_beside(&self) -> bool {
         false
     }
-    pub fn leave(self) {}
+    pub fn leave(self) -> Result<()> {
+        Ok(())
+    }
     pub fn accepts(&self, image: &GpuImage) -> bool {
         self.device == image.gpu.key()
     }

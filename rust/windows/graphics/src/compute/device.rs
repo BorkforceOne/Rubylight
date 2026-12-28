@@ -746,15 +746,15 @@ impl Compute {
 
 impl Drop for Compute {
     fn drop(&mut self) {
-        if crate::device_loss::DeviceLost::d3d12(&self.device).is_some() {
+        // In a stream only `FrameWarpGpu` submits to a queue beside another, and its drop has kept
+        // the queue with whatever still runs there. A marker queued now would only look unfinished.
+        if self.parent.is_some() || crate::device_loss::DeviceLost::d3d12(&self.device).is_some() {
             return;
         }
         // Drain every queued Wait/Signal and keep cached shared resources alive
         // until the queue finishes, so destroying the last `Compute` never frees
         // the queue, device or imported textures behind in-flight GPU work.
         let mut work = RetainedWork::new(self, &self.queue);
-        // Whoever submitted here has waited for its work or retained it (`FrameWarpGpu`'s drop).
-        work.skip_drop_wait = self.parent.is_some();
         for (_, (d3d11, d3d12)) in self.opened.get_mut().unwrap().drain() {
             work.keep(&d3d11);
             work.keep(&d3d12);

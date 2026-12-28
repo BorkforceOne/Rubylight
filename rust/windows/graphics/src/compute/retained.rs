@@ -40,6 +40,10 @@ pub(crate) struct RetainedWork {
     /// ONLY once `driver_gone()` confirms the driver process exited.
     pub(crate) driver_waits: Vec<(ID3D12Fence, u64, DriverGoneCheck)>,
     pub(crate) skip_drop_wait: bool,
+    /// Since when, for work of a queue beside the conversions' ([`Compute::beside`]). Nothing
+    /// waits for it on the CPU, and it never holds back a new conversion queue: what it can pile
+    /// up is bounded by [`beside_unfinished_for`] instead.
+    beside_since: Option<Instant>,
     objects: Vec<IUnknown>,
     pub(super) captures: Vec<crate::capture::GpuImage>,
 }
@@ -65,7 +69,21 @@ fn has_retained(adapter: (u32, i32)) -> bool {
         .lock()
         .unwrap()
         .iter()
-        .any(|work| work.adapter == adapter)
+        .any(|work| work.holds_conversions(adapter))
+}
+
+/// How long the oldest work of a queue beside the conversions' has been left unfinished on this
+/// adapter. No second such queue is made meanwhile.
+pub(super) fn beside_unfinished_for(luid: LUID) -> Option<Duration> {
+    drain_retained();
+    RETAINED
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|work| work.adapter == (luid.LowPart, luid.HighPart))
+        .filter_map(|work| work.beside_since)
+        .map(|since| since.elapsed())
+        .max()
 }
 
 impl RetainedWork {
@@ -89,6 +107,7 @@ impl RetainedWork {
             waits: Vec::new(),
             driver_waits: Vec::new(),
             skip_drop_wait: false,
+            beside_since: compute.parent.is_some().then(Instant::now),
             objects: Vec::new(),
             captures: Vec::new(),
         };
@@ -104,6 +123,11 @@ impl RetainedWork {
         // reference is only retained and released, never used as a GPU object.
         self.objects
             .push(unsafe { IUnknown::from_raw(object.clone().into_raw()) });
+    }
+
+    /// Whether this is work of `adapter`'s conversions, not of a queue beside them.
+    fn holds_conversions(&self, adapter: (u32, i32)) -> bool {
+        self.adapter == adapter && self.beside_since.is_none()
     }
 
     fn tail_complete(&self) -> bool {
@@ -158,6 +182,7 @@ impl RetainedWork {
 
     pub(crate) fn finish(self, compute: &Compute) {
         if !self.skip_drop_wait
+            && self.beside_since.is_none()
             && should_wait_tail(
                 self.complete(),
                 compute.is_stuck(),
@@ -184,11 +209,18 @@ impl RetainedWork {
             compute.retire();
         }
         if decision.retain {
-            tracing::warn!(
-                retained_objects = self.objects.len(),
-                compute_retired = decision.retire_compute,
-                "retaining unfinished GPU resources; compute recovery waits for this adapter to drain"
-            );
+            if self.beside_since.is_some() {
+                tracing::debug!(
+                    retained_objects = self.objects.len(),
+                    "keeping what a queue beside the conversions still uses until it has finished"
+                );
+            } else {
+                tracing::warn!(
+                    retained_objects = self.objects.len(),
+                    compute_retired = decision.retire_compute,
+                    "retaining unfinished GPU resources; compute recovery waits for this adapter to drain"
+                );
+            }
             let mut retained = RETAINED.lock().unwrap();
             retained.push(self);
             RETAINED_NONEMPTY.store(true, Ordering::Release);
@@ -263,7 +295,7 @@ pub(super) fn allow_compute_generation(luid: LUID) -> Result<()> {
         }
         let blocked = retained
             .iter()
-            .any(|work| work.adapter == (luid.LowPart, luid.HighPart));
+            .any(|work| work.holds_conversions((luid.LowPart, luid.HighPart)));
         (complete, blocked)
     };
     // Releasing a capture lease can run its own teardown; never do it under

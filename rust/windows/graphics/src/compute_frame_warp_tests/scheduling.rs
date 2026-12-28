@@ -37,6 +37,11 @@ impl Capture {
     fn beside(&self) -> Result<FrameWarpGpu> {
         FrameWarpGpu::on(Compute::beside(&self.queue)?, &self.source)
     }
+    /// What the queues beside this card's conversions left unfinished.
+    fn left_beside(&self) -> Option<Duration> {
+        // SAFETY: Reads the live device.
+        beside_unfinished_for(unsafe { self.queue.device.GetAdapterLuid() })
+    }
     fn holders(&self) -> usize {
         Arc::strong_count(&self.source.texture)
     }
@@ -124,7 +129,7 @@ fn a_stalled_queue_beside_is_left_at_once_and_its_capture_returns_later() -> Res
     assert!(format!("{error:#}").contains("500 ms"), "{error:#}");
     assert!(passes.runs_beside(), "the shared queue can take over");
     let before = Instant::now();
-    passes.leave();
+    assert!(passes.leave().is_err(), "it had failed");
     assert!(before.elapsed() < Duration::from_millis(250));
     assert_eq!(capture.holders(), free + 1, "still read by the card");
     // The next capture goes on beside the conversions.
@@ -157,7 +162,8 @@ fn a_broken_queue_beside_fails_alone() -> Result<()> {
     assert!(passes.submit(&capture.source, &PASS, 2).is_err());
     assert!(passes.poll().is_err());
     assert_eq!(capture.holders(), free);
-    passes.leave();
+    assert!(passes.runs_beside());
+    assert!(passes.leave().is_err());
     assert!(!capture.queue.is_stuck());
     capture.converts()?;
     // A retired capture queue has none beside it.
@@ -168,22 +174,97 @@ fn a_broken_queue_beside_fails_alone() -> Result<()> {
 
 #[test]
 #[ignore = "requires D3D12 compute"]
-fn closing_the_stream_waits_for_the_passes_in_flight() -> Result<()> {
+fn finished_passes_leave_nothing_behind() -> Result<()> {
     let capture = Capture::new()?;
-    let mut passes = capture.beside()?;
     let free = capture.holders();
+    // The marker a drop used to queue finished in time only by luck, so one round proves little.
+    for at in 0..64 {
+        let mut passes = capture.beside()?;
+        if at % 4 != 0 {
+            assert!(passes.submit(&capture.source, &PASS, at)?.is_some());
+            passes.compute.wait(passes.last)?;
+        }
+        if at % 2 == 0 {
+            passes.leave()?;
+        } else {
+            drop(passes);
+        }
+        assert!(RETAINED.lock().unwrap().is_empty(), "round {at}");
+        assert_eq!(capture.holders(), free);
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires D3D12 compute"]
+fn passes_dropped_in_flight_are_kept_without_a_wait_and_hold_back_only_their_like() -> Result<()> {
+    let capture = Capture::new()?;
+    let free = capture.holders();
+    let mut passes = capture.beside()?;
+    let fence = Arc::downgrade(&passes.compute);
     let gate = Gate::before(&passes.compute)?;
     assert!(passes.submit(&capture.source, &PASS, 1)?.is_some());
-    std::thread::scope(|scope| {
-        scope.spawn(move || {
-            std::thread::sleep(Duration::from_millis(50));
-            drop(gate);
-        });
-        drop(passes);
-    });
-    assert_eq!(capture.holders(), free);
+    let before = Instant::now();
+    drop(passes);
+    assert!(
+        before.elapsed() < Duration::from_millis(250),
+        "the video thread waited"
+    );
+    assert!(fence.upgrade().is_none());
+    assert_eq!(capture.holders(), free + 1, "still read by the card");
+    assert!(capture.left_beside().is_some());
+    // The conversions go on, on a queue made now too.
+    capture.converts()?;
+    // SAFETY: Reads the live device.
+    let luid = unsafe { capture.queue.device.GetAdapterLuid() };
+    drop(Compute::new(luid)?);
+    // A second queue is made neither while the pass may still finish nor once it is overdue.
+    assert!(FrameWarpGpu::beside(&capture.queue, &capture.source)?.is_none());
+    std::thread::sleep(STALLED_BESIDE + Duration::from_millis(50));
+    let error = FrameWarpGpu::beside(&capture.queue, &capture.source)
+        .err()
+        .context("a stall must be reported")?;
+    assert!(format!("{error:#}").contains("500 ms"), "{error:#}");
+    assert_eq!(capture.holders(), free + 1, "a second capture was taken");
+    drop(gate);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while capture.left_beside().is_some() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(capture.holders(), free, "a captured picture leaked");
     assert!(capture.reads.beside.pending().is_empty());
+    assert!(FrameWarpGpu::beside(&capture.queue, &capture.source)?.is_some());
     Ok(())
+}
+
+#[test]
+#[ignore = "requires D3D12 compute"]
+fn a_stall_nobody_polled_is_reported_when_the_passes_are_left() -> Result<()> {
+    let capture = Capture::new()?;
+    let mut passes = capture.beside()?;
+    let gate = Gate::before(&passes.compute)?;
+    assert!(passes.submit(&capture.source, &PASS, 1)?.is_some());
+    std::thread::sleep(STALLED_BESIDE + Duration::from_millis(50));
+    let error = passes.leave().err().context("a stall must be reported")?;
+    assert!(format!("{error:#}").contains("500 ms"), "{error:#}");
+    drop(gate);
+    // Late to be asked, but finished in time.
+    let mut passes = capture.beside()?;
+    assert!(passes.submit(&capture.source, &PASS, 1)?.is_some());
+    std::thread::sleep(STALLED_BESIDE + Duration::from_millis(50));
+    passes.leave()
+}
+
+#[test]
+#[ignore = "requires D3D12 compute"]
+fn a_broken_conversion_queue_is_not_the_queue_besides_fault() -> Result<()> {
+    let capture = Capture::new()?;
+    let mut passes = capture.beside()?;
+    assert!(passes.runs_beside());
+    capture.queue.retire();
+    assert!(passes.submit(&capture.source, &PASS, 1).is_err());
+    assert!(!passes.runs_beside());
+    passes.leave()
 }
 
 /// How long the next 4K conversion takes when Frame Warp was submitted just before it, and how many

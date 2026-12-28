@@ -40,8 +40,8 @@ pub use handoff::*;
 #[cfg(test)]
 use retained::RETAINED;
 pub(crate) use retained::RetainedWork;
-use retained::allow_compute_generation;
 pub use retained::drain_retained;
+use retained::{allow_compute_generation, beside_unfinished_for};
 mod convert;
 mod device;
 pub(crate) mod direct_yuv;

@@ -19,7 +19,9 @@ use std::time::{Duration, Instant};
 use butterpollo_config::config::Config;
 use butterpollo_media_policy::frame_warp::{Mask, Measurer, Model, Thumbnail};
 use butterpollo_win_graphics::capture::GpuImage;
-use butterpollo_win_graphics::compute::frame_warp::{FrameWarpGpu, Hud, Pass, hud_grid};
+use butterpollo_win_graphics::compute::frame_warp::{
+    FrameWarpGpu, Hud, MaskReadout, Pass, ThumbnailReadout, hud_grid,
+};
 
 use anyhow::Result;
 use butterpollo_session::session::Warnings;
@@ -37,7 +39,7 @@ const NOT_BESIDE: &str = "frame_warp_separate_analysis";
 /// The video thread's part: the stream's size, the GPU passes and their readbacks.
 #[derive(Default)]
 pub(crate) struct VideoFrameWarp {
-    passes: Option<FrameWarpGpu>,
+    analysis: Analysis<FrameWarpGpu>,
     /// Identity (`Device::key`) of the graphics device the passes last failed on; tried again only on another.
     failed_on: Option<usize>,
     worker: Option<Worker>,
@@ -49,27 +51,146 @@ pub(crate) struct VideoFrameWarp {
     /// Logged once when `FrameWarpGpu::can_read` rejects a capture surface so silent non-engagement
     /// is visible in host logs.
     unreadable_logged: bool,
-    beside: Beside,
 }
 
-/// Whether the passes run apart from colour conversion (`frame_warp_separate_analysis`). Once
-/// that failed they stay with it for the rest of this video thread.
-#[derive(Default)]
-struct Beside {
-    failed: bool,
+/// What [`Analysis`] needs of the GPU passes, so its decisions run without a graphics card.
+trait Passes: Sized {
+    type Image;
+    /// On a queue of their own; `None` while earlier ones still run.
+    fn apart(image: &Self::Image) -> Result<Option<Self>>;
+    fn shared(image: &Self::Image) -> Result<Self>;
+    fn poll(&mut self) -> Result<Readouts>;
+    fn submit(&mut self, image: &Self::Image, pass: &Pass, at: u64) -> Result<Option<bool>>;
+    /// On a queue of their own while the shared one can take over.
+    fn runs_beside(&self) -> bool;
+    fn leave(self) -> Result<()>;
+}
+type Readouts = (Vec<ThumbnailReadout>, Option<MaskReadout>);
+
+impl Passes for FrameWarpGpu {
+    type Image = GpuImage;
+    fn apart(image: &GpuImage) -> Result<Option<Self>> {
+        Self::for_image_beside(image)
+    }
+    fn shared(image: &GpuImage) -> Result<Self> {
+        Self::for_image(image)
+    }
+    fn poll(&mut self) -> Result<Readouts> {
+        Self::poll(self)
+    }
+    fn submit(&mut self, image: &GpuImage, pass: &Pass, at: u64) -> Result<Option<bool>> {
+        Self::submit(self, image, pass, at)
+    }
+    fn runs_beside(&self) -> bool {
+        Self::runs_beside(self)
+    }
+    fn leave(self) -> Result<()> {
+        Self::leave(self)
+    }
 }
 
-impl Beside {
-    fn wanted(&self, config: &Config) -> bool {
-        config.frame_warp_separate_analysis() && !self.failed
+/// The GPU passes, and whether they run apart from colour conversion
+/// (`frame_warp_separate_analysis`). Once that failed they share its queue for the rest of this
+/// video thread, and the stream shows why.
+struct Analysis<P> {
+    passes: Option<P>,
+    /// Why the passes may no longer run apart.
+    failed: Option<String>,
+    warned: bool,
+}
+
+impl<P> Default for Analysis<P> {
+    fn default() -> Self {
+        Self {
+            passes: None,
+            failed: None,
+            warned: false,
+        }
+    }
+}
+
+impl<P: Passes> Analysis<P> {
+    /// Makes the passes if there are none. `false` while earlier ones still run apart.
+    fn make(&mut self, warnings: &Warnings, config: &Config, image: &P::Image) -> Result<bool> {
+        if self.passes.is_some() {
+            return Ok(true);
+        }
+        if !config.frame_warp_separate_analysis() || self.failed.is_some() {
+            self.passes = Some(P::shared(image)?);
+            return Ok(true);
+        }
+        match P::apart(image) {
+            Ok(passes) => self.passes = passes,
+            Err(error) => {
+                // A card that makes neither has another problem, which the caller reports.
+                self.passes = Some(P::shared(image)?);
+                self.give_up(&error);
+                self.warn(warnings, true);
+            }
+        }
+        Ok(self.passes.is_some())
     }
 
-    fn give_up(&mut self, warnings: &Warnings, error: &anyhow::Error) {
-        self.failed = true;
-        warnings.set(
-            NOT_BESIDE,
-            format!("Frame Warp could not analyse the picture apart from colour conversion ({error:#}), so both share the graphics card's time again for the rest of this stream. The stream and Frame Warp go on. If this comes back, remove {NOT_BESIDE} from the configuration file or update the graphics driver."),
-        );
+    /// The finished readbacks. An error is one the shared queue cannot help with.
+    fn poll(&mut self, warnings: &Warnings) -> Result<Readouts> {
+        let polled = self.passes.as_mut().map(P::poll);
+        self.or_share(warnings, polled.unwrap_or_else(|| Ok(Readouts::default())))
+    }
+
+    /// Whether a mask copy started; errors as [`Self::poll`]'s.
+    fn submit(
+        &mut self,
+        warnings: &Warnings,
+        image: &P::Image,
+        pass: &Pass,
+        at: u64,
+    ) -> Result<bool> {
+        let submitted = self
+            .passes
+            .as_mut()
+            .map_or(Ok(None), |passes| passes.submit(image, pass, at));
+        Ok(self.or_share(warnings, submitted)?.unwrap_or(false))
+    }
+
+    /// After an error of passes that ran apart, the next capture makes them on the shared queue.
+    fn or_share<T: Default>(&mut self, warnings: &Warnings, result: Result<T>) -> Result<T> {
+        match result {
+            Err(error) if self.passes.as_ref().is_some_and(P::runs_beside) => {
+                self.give_up(&error);
+                self.leave();
+                self.warn(warnings, true);
+                Ok(T::default())
+            }
+            result => result,
+        }
+    }
+
+    /// Drops the passes. A queue of their own that had failed unnoticed is not tried again.
+    fn leave(&mut self) {
+        if let Some(Err(error)) = self.passes.take().map(P::leave) {
+            self.give_up(&error);
+        }
+    }
+
+    fn give_up(&mut self, error: &anyhow::Error) {
+        self.failed.get_or_insert_with(|| {
+            format!("Frame Warp could not analyse the picture apart from colour conversion ({error:#}), so both share the graphics card's time again for the rest of this stream. The stream and Frame Warp go on. If this comes back, remove {NOT_BESIDE} from the configuration file or update the graphics driver.")
+        });
+    }
+
+    /// Shows why the passes share the queue, while they are used and were asked not to.
+    fn warn(&mut self, warnings: &Warnings, used: bool) {
+        match &self.failed {
+            Some(_) if used && self.warned => {}
+            Some(message) if used => {
+                warnings.set(NOT_BESIDE, message);
+                self.warned = true;
+            }
+            _ => {
+                warnings.clear(NOT_BESIDE);
+                self.warned = false;
+            }
+        }
     }
 }
 
@@ -97,9 +218,13 @@ impl VideoFrameWarp {
                 (edge(x), edge(y), edge(w), edge(h)),
             );
         }
-        if !s.frame_warp.measures() || self.stopped {
+        let measures = s.frame_warp.measures() && !self.stopped;
+        let warnings = &s.launch.warnings;
+        self.analysis
+            .warn(warnings, measures && config.frame_warp_separate_analysis());
+        if !measures {
             // Turned off: the passes' buffers go; the worker stays to save at the end.
-            self.leave_passes();
+            self.analysis.leave();
             return;
         }
         if self.worker.is_none() {
@@ -116,8 +241,8 @@ impl VideoFrameWarp {
                 }
             }
         }
-        match self.passes.as_mut().map(FrameWarpGpu::poll) {
-            Some(Ok((thumbnails, mask))) => {
+        match self.analysis.poll(warnings) {
+            Ok((thumbnails, mask)) => {
                 if let Some(worker) = &self.worker {
                     for thumbnail in thumbnails {
                         worker.send(Work::Thumbnail(Thumbnail {
@@ -137,11 +262,10 @@ impl VideoFrameWarp {
                     }
                 }
             }
-            Some(Err(error)) if !self.share_again(s, &error) => {
+            Err(error) => {
                 self.fail(s, image, &error);
                 return;
             }
-            Some(Err(_)) | None => {}
         }
         if !fresh {
             return;
@@ -157,28 +281,27 @@ impl VideoFrameWarp {
             return;
         }
         if self
+            .analysis
             .passes
             .as_ref()
             .is_some_and(|passes| !passes.accepts(image))
         {
-            self.leave_passes();
+            self.analysis.leave();
         }
-        if self.passes.is_none() {
+        if self.analysis.passes.is_none() {
             if self.failed_on == Some(image.gpu.key()) {
                 return;
             }
-            match self.make(s, config, image) {
-                Ok(passes) => {
-                    self.passes = Some(passes);
-                    self.failed_on = None;
-                }
+            match self.analysis.make(warnings, config, image) {
+                Ok(true) => self.failed_on = None,
+                Ok(false) => return,
                 Err(error) => {
                     self.fail(s, image, &error);
                     return;
                 }
             }
         }
-        let Some(passes) = self.passes.as_mut() else {
+        let Some(passes) = self.analysis.passes.as_ref() else {
             return;
         };
         let params = s.frame_warp.params();
@@ -213,48 +336,12 @@ impl VideoFrameWarp {
             return;
         }
         self.unreadable_logged = false;
-        match passes.submit(image, &pass, s.frame_warp.us(image.captured)) {
-            Ok(Some(true)) => self.mask_due = Some(now + MASK_EVERY),
-            Ok(_) => {}
-            Err(error) => {
-                if !self.share_again(s, &error) {
-                    self.fail(s, image, &error);
-                }
-            }
+        let at = s.frame_warp.us(image.captured);
+        match self.analysis.submit(warnings, image, &pass, at) {
+            Ok(true) => self.mask_due = Some(now + MASK_EVERY),
+            Ok(false) => {}
+            Err(error) => self.fail(s, image, &error),
         }
-    }
-
-    fn make(&mut self, s: &Session, config: &Config, image: &GpuImage) -> Result<FrameWarpGpu> {
-        if !self.beside.wanted(config) {
-            return FrameWarpGpu::for_image(image);
-        }
-        match FrameWarpGpu::for_image_beside(image) {
-            Ok(passes) => Ok(passes),
-            Err(error) => {
-                // A card that makes neither has another problem, which the caller reports.
-                let passes = FrameWarpGpu::for_image(image)?;
-                self.beside.give_up(&s.launch.warnings, &error);
-                Ok(passes)
-            }
-        }
-    }
-
-    /// Drops the passes while pictures keep coming.
-    fn leave_passes(&mut self) {
-        if let Some(passes) = self.passes.take() {
-            passes.leave();
-        }
-    }
-
-    /// After `error`: whether the passes ran apart from colour conversion, so they start again
-    /// beside it with the next capture. A lost card is not theirs to answer for.
-    fn share_again(&mut self, s: &Session, error: &anyhow::Error) -> bool {
-        let beside = self.passes.as_ref().is_some_and(FrameWarpGpu::runs_beside);
-        if beside {
-            self.leave_passes();
-            self.beside.give_up(&s.launch.warnings, error);
-        }
-        beside
     }
 
     /// Releases GPU passes on capture generation reset so no dead
@@ -262,7 +349,7 @@ impl VideoFrameWarp {
     /// while preserving the off-thread learning worker. `failed_on` goes too: it is the address
     /// of a device this release lets go, and the next one can be made at the same address.
     pub(crate) fn reset(&mut self) {
-        self.passes = None;
+        self.analysis.leave();
         self.failed_on = None;
         self.mask_due = None;
     }
@@ -274,7 +361,7 @@ impl VideoFrameWarp {
             error = %format!("{error:#}"),
             "frame warp stopped measuring the picture on this graphics device"
         );
-        self.passes = None;
+        self.analysis.passes = None;
         self.failed_on = Some(image.gpu.key());
     }
 }
@@ -435,22 +522,228 @@ fn game_key(h: &Shared, launch: &Launch) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::{Cell, RefCell};
+    use std::rc::Rc;
+
+    const PASS: Pass = Pass {
+        thumbnail: (32, 32),
+        hud: None,
+    };
+
+    /// A graphics card that does what a test says, and what it was asked for.
+    #[derive(Default)]
+    struct Card {
+        no_second_queue: Cell<bool>,
+        no_shared_passes: Cell<bool>,
+        earlier_unfinished: Cell<bool>,
+        /// The passes' own queue broke.
+        broken: Cell<bool>,
+        /// The card is lost or the conversions' queue broke too.
+        lost: Cell<bool>,
+        made: RefCell<Vec<&'static str>>,
+        left: Cell<usize>,
+    }
+    struct Fake {
+        card: Rc<Card>,
+        apart: bool,
+    }
+    impl Fake {
+        fn ask(&self) -> Result<()> {
+            let broken = self.card.lost.get() || self.apart && self.card.broken.get();
+            anyhow::ensure!(!broken, "the queue broke");
+            Ok(())
+        }
+    }
+    impl Passes for Fake {
+        type Image = Rc<Card>;
+        fn apart(card: &Rc<Card>) -> Result<Option<Self>> {
+            anyhow::ensure!(!card.no_second_queue.get(), "no second queue");
+            if card.earlier_unfinished.get() {
+                return Ok(None);
+            }
+            card.made.borrow_mut().push("apart");
+            Ok(Some(Self {
+                card: card.clone(),
+                apart: true,
+            }))
+        }
+        fn shared(card: &Rc<Card>) -> Result<Self> {
+            anyhow::ensure!(!card.no_shared_passes.get(), "no passes at all");
+            card.made.borrow_mut().push("shared");
+            Ok(Self {
+                card: card.clone(),
+                apart: false,
+            })
+        }
+        fn poll(&mut self) -> Result<Readouts> {
+            self.ask()?;
+            Ok(Readouts::default())
+        }
+        fn submit(&mut self, _: &Rc<Card>, _: &Pass, _: u64) -> Result<Option<bool>> {
+            self.ask()?;
+            Ok(Some(true))
+        }
+        fn runs_beside(&self) -> bool {
+            self.apart && !self.card.lost.get()
+        }
+        fn leave(self) -> Result<()> {
+            self.card.left.set(self.card.left.get() + 1);
+            if self.runs_beside() {
+                self.ask()?;
+            }
+            Ok(())
+        }
+    }
+
+    /// One stream's analysis on a [`Card`].
+    struct Rig {
+        card: Rc<Card>,
+        analysis: Analysis<Fake>,
+        warnings: Warnings,
+        config: Config,
+    }
+    impl Rig {
+        fn new(config: &str) -> Self {
+            Self {
+                card: Rc::default(),
+                analysis: Analysis::default(),
+                warnings: Warnings::default(),
+                config: Config::parse(config).unwrap(),
+            }
+        }
+        fn asked() -> Self {
+            Self::new("frame_warp_separate_analysis = true\n")
+        }
+        fn make(&mut self) -> Result<bool> {
+            self.analysis.make(&self.warnings, &self.config, &self.card)
+        }
+        fn poll(&mut self) -> Result<()> {
+            self.analysis.poll(&self.warnings).map(drop)
+        }
+        fn submit(&mut self) -> Result<bool> {
+            self.analysis.submit(&self.warnings, &self.card, &PASS, 1)
+        }
+        fn made(&self) -> Vec<&'static str> {
+            self.card.made.borrow().clone()
+        }
+        /// The one warning a stream may show here.
+        fn warned(&self) -> Option<String> {
+            let shown = self.warnings.snapshot();
+            assert!(shown.len() <= 1);
+            assert!(shown.iter().all(|warning| warning.code == NOT_BESIDE));
+            shown.first().map(|warning| warning.message.clone())
+        }
+    }
 
     #[test]
-    fn the_analysis_stays_with_colour_conversion_unless_asked_and_after_a_failure() {
-        let warnings = Warnings::default();
-        let mut beside = Beside::default();
-        let asked = Config::parse("frame_warp_separate_analysis = true\n").unwrap();
-        assert!(!beside.wanted(&Config::default()));
-        assert!(!beside.wanted(&Config::parse("frame_warp_separate_analysis = false\n").unwrap()));
-        assert!(beside.wanted(&asked));
-        assert!(warnings.snapshot().is_empty());
-        beside.give_up(&warnings, &anyhow::anyhow!("no second queue"));
-        assert!(!beside.wanted(&asked));
-        let shown = warnings.snapshot();
-        assert_eq!(shown.len(), 1);
-        assert_eq!(shown[0].code, NOT_BESIDE);
-        assert!(shown[0].message.contains("no second queue"));
+    fn the_analysis_shares_the_conversions_queue_unless_asked() {
+        for config in ["", "frame_warp_separate_analysis = false\n"] {
+            let mut rig = Rig::new(config);
+            assert!(rig.make().unwrap() && rig.submit().unwrap());
+            rig.poll().unwrap();
+            assert_eq!(rig.made(), ["shared"]);
+            assert_eq!(rig.warned(), None);
+        }
+        let mut rig = Rig::asked();
+        assert!(rig.make().unwrap() && rig.make().unwrap() && rig.submit().unwrap());
+        assert_eq!(rig.made(), ["apart"]);
+        assert_eq!(rig.warned(), None);
+    }
+
+    #[test]
+    fn a_card_without_a_second_queue_shares_with_a_warning() {
+        let mut rig = Rig::asked();
+        rig.card.no_second_queue.set(true);
+        assert!(rig.make().unwrap() && rig.submit().unwrap());
+        assert_eq!(rig.made(), ["shared"]);
+        assert!(rig.warned().unwrap().contains("no second queue"));
+        // One that makes neither has another problem.
+        let mut rig = Rig::asked();
+        rig.card.no_second_queue.set(true);
+        rig.card.no_shared_passes.set(true);
+        assert!(rig.make().is_err());
+        assert_eq!(rig.warned(), None);
+    }
+
+    #[test]
+    fn a_queue_that_fails_in_a_stream_is_left_for_the_shared_one_for_good() {
+        for poll in [true, false] {
+            let mut rig = Rig::asked();
+            rig.make().unwrap();
+            rig.card.broken.set(true);
+            if poll {
+                rig.poll().unwrap();
+            } else {
+                assert!(!rig.submit().unwrap());
+            }
+            assert!(rig.analysis.passes.is_none());
+            assert_eq!(rig.card.left.get(), 1);
+            assert!(rig.warned().unwrap().contains("the queue broke"));
+            // It works again, but is not trusted again, after a reopened capture neither.
+            rig.card.broken.set(false);
+            for _ in 0..2 {
+                assert!(rig.make().unwrap() && rig.submit().unwrap());
+                rig.analysis.leave();
+            }
+            assert_eq!(rig.made(), ["apart", "shared", "shared"]);
+            // Whatever fails next is no longer the second queue's.
+            rig.make().unwrap();
+            rig.card.lost.set(true);
+            assert!(rig.poll().is_err() && rig.submit().is_err());
+        }
+    }
+
+    #[test]
+    fn a_failure_found_only_when_the_passes_are_dropped_counts() {
+        let mut rig = Rig::asked();
+        rig.make().unwrap();
+        rig.card.broken.set(true);
+        rig.analysis.leave();
+        rig.card.broken.set(false);
+        rig.analysis.warn(&rig.warnings, true);
+        assert!(rig.warned().unwrap().contains("the queue broke"));
+        rig.make().unwrap();
+        assert_eq!(rig.made(), ["apart", "shared"]);
+    }
+
+    #[test]
+    fn passes_still_running_after_a_reset_are_waited_for_without_a_warning() {
+        let mut rig = Rig::asked();
+        rig.make().unwrap();
+        rig.analysis.leave();
+        rig.card.earlier_unfinished.set(true);
+        assert!(!rig.make().unwrap());
+        assert!(!rig.submit().unwrap());
+        rig.card.earlier_unfinished.set(false);
+        assert!(rig.make().unwrap());
+        assert_eq!(rig.made(), ["apart", "apart"]);
+        assert_eq!(rig.warned(), None);
+    }
+
+    #[test]
+    fn a_lost_card_or_a_broken_conversion_queue_is_not_blamed_on_the_analysis() {
+        let mut rig = Rig::asked();
+        rig.make().unwrap();
+        rig.card.lost.set(true);
+        assert!(rig.poll().is_err() && rig.submit().is_err());
+        rig.analysis.leave();
+        rig.card.lost.set(false);
+        rig.make().unwrap();
+        assert_eq!(rig.made(), ["apart", "apart"]);
+        assert_eq!(rig.warned(), None);
+    }
+
+    #[test]
+    fn the_warning_goes_while_the_analysis_is_not_used_or_not_asked_for() {
+        let mut rig = Rig::asked();
+        rig.card.no_second_queue.set(true);
+        rig.make().unwrap();
+        for _ in 0..2 {
+            assert!(rig.warned().is_some());
+            rig.analysis.warn(&rig.warnings, false);
+            assert_eq!(rig.warned(), None);
+            rig.analysis.warn(&rig.warnings, true);
+        }
     }
 
     #[test]
@@ -463,7 +756,7 @@ mod tests {
             ..VideoFrameWarp::default()
         };
         warp.reset();
-        assert!(warp.passes.is_none());
+        assert!(warp.analysis.passes.is_none());
         // After a GPU reset the new device may sit at the lost one's address.
         assert_eq!(warp.failed_on, None);
         assert!(warp.mask_due.is_none());
