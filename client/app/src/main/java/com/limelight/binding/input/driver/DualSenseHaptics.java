@@ -49,7 +49,7 @@ final class DualSenseHaptics implements AutoCloseable {
     }
 
     boolean hasMicrophone() {
-        return audio.hasMicrophone();
+        return !stopped && audio.hasMicrophone();
     }
 
     boolean isPlaybackActive() {

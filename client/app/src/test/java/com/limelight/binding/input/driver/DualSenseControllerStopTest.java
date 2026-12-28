@@ -1,19 +1,28 @@
 package com.limelight.binding.input.driver;
 
 import android.app.Application;
+import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
+import android.hardware.usb.UsbManager;
 
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.StreamConfiguration;
 import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.nvstream.jni.MoonBridge;
 
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowSystemClock;
+import org.robolectric.shadows.ShadowUsbManager;
 import org.robolectric.util.ReflectionHelpers;
+
+import java.time.Duration;
 
 import static org.junit.Assert.*;
 
@@ -37,18 +46,57 @@ public class DualSenseControllerStopTest {
     @Test
     public void waveformOutputThatCannotOpenCountsAsFailedAndLeavesInputWorking() throws Exception {
         UsbPads.Connection.inputReport = UsbPads.dualSenseReport();
-        android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
         // This pad has no audio interfaces, so its waveform output can't open.
         DualSenseController controller = new DualSenseController(UsbPads.dualSense("/dev/bus/usb/001/006"),
                 Shadow.newInstanceOf(UsbDeviceConnection.class), 42, listener,
-                (android.hardware.usb.UsbManager) context.getSystemService(android.content.Context.USB_SERVICE));
+                org.robolectric.RuntimeEnvironment.getApplication().getSystemService(UsbManager.class));
         assertFalse("not tried yet", controller.isWaveformFailed());
-        assertTrue(controller.start());
-        assertFalse(controller.isWaveformReady());
-        assertTrue(controller.isWaveformFailed());
-        UsbPads.await(() -> listener.has("added") && listener.has("state"));
-        controller.stop();
+        try {
+            assertTrue(controller.start());
+            assertFalse(controller.isWaveformReady());
+            assertTrue(controller.isWaveformFailed());
+            assertEquals(0, controller.getCapabilities() & MoonBridge.LI_CCAP_HAPTICS_PCM);
+            assertNotEquals(0, controller.getCapabilities() & MoonBridge.LI_CCAP_RUMBLE);
+            UsbPads.await(() -> listener.has("state"));
+            assertEquals("added", listener.events.get(0));
+            assertEquals(1, listener.count("added"));
+        } finally {
+            controller.stop();
+        }
         assertFalse("a pad that is going away has not failed", controller.isWaveformFailed());
+    }
+
+    @Implements(UsbManager.class)
+    public static class SlowAudioManager extends ShadowUsbManager {
+        static long elapsedMs;
+
+        @Override @Implementation
+        protected UsbDeviceConnection openDevice(UsbDevice device) {
+            ShadowSystemClock.advanceBy(Duration.ofMillis(elapsedMs));
+            return null;
+        }
+    }
+
+    @Test
+    @Config(shadows = SlowAudioManager.class)
+    public void audioSetupUsesTheExistingAndroidInputHandoffWait() throws Exception {
+        for (long setupMs : new long[] {40, 1200}) {
+            SlowAudioManager.elapsedMs = setupMs;
+            long[] delay = {-1};
+            DualSenseController controller = new DualSenseController(UsbPads.dualSense("/dev/bus/usb/001/007"),
+                    Shadow.newInstanceOf(UsbDeviceConnection.class), 42, listener,
+                    Shadow.newInstanceOf(UsbManager.class)) {
+                @Override void startInput(long handoffDelayMs) { delay[0] = handoffDelayMs; }
+            };
+            try {
+                assertTrue(controller.start());
+                assertEquals(Math.max(0, 1000 - setupMs), delay[0]);
+            } finally {
+                controller.stop();
+            }
+            UsbPads.await(() -> listener.has("removed"));
+            listener.events.clear();
+        }
     }
 
     @Test

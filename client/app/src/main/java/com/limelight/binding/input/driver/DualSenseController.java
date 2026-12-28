@@ -22,7 +22,7 @@ public class DualSenseController extends AbstractController {
     private final boolean edge;
     private final UsbManager waveformUsbManager;
     private volatile DualSenseHaptics haptics;
-    private volatile boolean waveformOpened; // The one attempt to open waveform output is over.
+    private volatile boolean waveformOpenFinished;
     private final DualSenseReport.Calibration calibration = new DualSenseReport.Calibration();
     private DualSenseReport.Input input = new DualSenseReport.Input();
     private DualSenseReport.Input previous = new DualSenseReport.Input();
@@ -112,7 +112,7 @@ public class DualSenseController extends AbstractController {
 
     /** Whether waveform output was asked for and could not be opened, or has ended since. */
     public boolean isWaveformFailed() {
-        return !stopped && waveformOpened && !isWaveformReady();
+        return !stopped && waveformOpenFinished && !isWaveformReady();
     }
 
     public boolean isWaveformActive() {
@@ -204,10 +204,17 @@ public class DualSenseController extends AbstractController {
         LimeLog.info("DualSense USB HID ready: firmware=0x" + Integer.toHexString(firmware) +
                 ", waveform requested=" + (waveformUsbManager != null));
 
+        // Android needs time to release the detached InputDevice's controller number.
+        // Use that same second for audio setup, including any silent timing probe.
+        long handoffAt = SystemClock.uptimeMillis() + 1000;
         if (waveformUsbManager != null) {
             try {
                 DualSenseUsbAudio audio = DualSenseUsbAudio.open(waveformUsbManager, device);
                 if (audio != null) {
+                    if (stopped) {
+                        audio.close();
+                        return false;
+                    }
                     haptics = new DualSenseHaptics(audio, this::setWaveformMode);
                     haptics.setOnTestStateChanged(waveformUiListener);
                     capabilities |= MoonBridge.LI_CCAP_HAPTICS_PCM;
@@ -219,16 +226,20 @@ public class DualSenseController extends AbstractController {
             catch (SecurityException e) {
                 LimeLog.warning("DualSense USB waveform access denied; ordinary feedback remains enabled");
             }
-            waveformOpened = true;
+            waveformOpenFinished = true;
         }
 
         if (stopped) {
             return false;
         }
         startOutput();
-        inputThread = reportThread(this::readInput, "DualSense USB input");
-        inputThread.start();
+        startInput(Math.max(0, handoffAt - SystemClock.uptimeMillis()));
         return true;
+    }
+
+    void startInput(long handoffDelayMs) {
+        inputThread = reportThread(() -> readInput(handoffDelayMs), "DualSense USB input");
+        inputThread.start();
     }
 
     void startOutput() {
@@ -308,10 +319,9 @@ public class DualSenseController extends AbstractController {
         return output.rumbleInto(rumbleLow, rumbleHigh, out);
     }
 
-    private void readInput() {
+    private void readInput(long handoffDelayMs) {
         try {
-            // Allow Android's detached InputDevice to release its controller number first.
-            Thread.sleep(1000);
+            if (handoffDelayMs > 0) Thread.sleep(handoffDelayMs);
             synchronized (this) {
                 if (stopped) {
                     return;
@@ -401,8 +411,7 @@ public class DualSenseController extends AbstractController {
 
     @Override
     public short getCapabilities() {
-        DualSenseHaptics playback = haptics;
-        return playback != null && playback.isReady() ? capabilities :
+        return isWaveformReady() ? capabilities :
                 (short)(capabilities & ~MoonBridge.LI_CCAP_HAPTICS_PCM);
     }
 
@@ -526,9 +535,11 @@ public class DualSenseController extends AbstractController {
         lastAudioPollAt = now;
         DualSenseHaptics playback = haptics;
         boolean micPermitted = conn.controllerMicrophonePermitted();
-        boolean controllerMic = micPermitted && (playback == null || playback.hasMicrophone());
+        boolean canPlay = playback != null && playback.isReady();
+        boolean controllerMic = micPermitted && canPlay && playback.hasMicrophone();
         boolean hostOrLocalMuted = conn.isMicrophoneMuted() || hostMicMuted;
-        int flags = 1 | (controllerMic ? 2 : 0) | (headphones ? 4 : 0) | (hostOrLocalMuted ? 8 : 0);
+        int flags = (canPlay ? 1 : 0) | (controllerMic ? 2 : 0) |
+                (headphones ? 4 : 0) | (hostOrLocalMuted ? 8 : 0);
         if (flags != lastAudioFlags || now - audioStatusAt >= 1000) {
             if (MoonBridge.sendControllerAudio(DualSenseAudioPacket.CONTROL, DualSenseAudioPacket.status(audioNumber, flags))) {
                 lastAudioFlags = flags; audioStatusAt = now;
@@ -553,7 +564,7 @@ public class DualSenseController extends AbstractController {
         } else if (kind == DualSenseAudioPacket.CONTROL && DualSenseAudioPacket.validControl(payload)) {
             if (payload[1] == 3) {
                 audioNegotiated = (payload[4] & 1) != 0;
-                microphoneAccepted = (payload[4] & 2) != 0;
+                microphoneAccepted = (payload[4] & 2) != 0 && playback != null && playback.hasMicrophone();
                 refreshHeadphoneAudioActive();
             } else {
                 if ((payload[5] & 2) != 0) hostMicMuted = (payload[11] & 0x10) != 0;
@@ -578,7 +589,7 @@ public class DualSenseController extends AbstractController {
     public boolean isHeadphoneAudioActive() {
         if (!headphoneAudioActive) return false;
         com.limelight.nvstream.NvConnection conn = audioConnection;
-        return conn != null && conn.canSendControllerInput();
+        return conn != null && conn.canSendControllerInput() && isWaveformReady();
     }
 
     @Override
