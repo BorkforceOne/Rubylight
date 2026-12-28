@@ -131,6 +131,11 @@ fn start_worker(profile: &Arc<Profile>, link: Arc<Link>) {
 #[test]
 fn revoked_or_failed_socket_withdraws_address_and_recovery_uses_a_fresh_slot() {
     let p = profile("tailscale");
+    let remote = Destination {
+        id: selector("tailscale", super::super::DEFAULT_CONTROL),
+        addr: "192.0.2.1:47998".parse().unwrap(),
+    };
+    let mut tried = Vec::new();
     for fatal in [true, false] {
         let local = if fatal {
             "192.0.2.3:12"
@@ -150,6 +155,13 @@ fn revoked_or_failed_socket_withdraws_address_and_recovery_uses_a_fresh_slot() {
         assert!(
             matches!(*p.status.lock().unwrap(),super::super::Status::Online(addr) if addr==local)
         );
+        // The default selector also matches its legacy spelling. Reopening
+        // the same identity at a new address grants no second challenge.
+        if fatal {
+            tried.push(remote.ready(&p, &tried).unwrap());
+        } else {
+            assert!(remote.ready(&p, &tried).is_none());
+        }
         if fatal {
             link.fatal.store(true, Ordering::Release)
         } else {
@@ -197,16 +209,19 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     let server = "192.0.2.1:47998".parse().unwrap();
     let device = "192.0.2.2:52000".parse().unwrap();
     let (tx, rx) = mpsc::channel::<(SocketAddr, Vec<u8>)>();
-    let p = profile("tailscale");
-    let other = profile("zerotier");
+    let mut p = profile("tailscale");
+    let mut other = profile("zerotier");
     let root = std::env::temp_dir().join(format!(
         "network-test-{:x}",
         u64::from_ne_bytes(crypto::random())
     ));
-    for active in [&p, &other] {
+    for active in [&mut p, &mut other] {
+        let active = Arc::get_mut(active).unwrap();
         let dir = root.join(&active.id);
-        std::fs::create_dir_all(&dir).unwrap();
+        active.config.state = dir.join("node");
+        std::fs::create_dir_all(&active.config.state).unwrap();
         std::fs::write(dir.join("profile.json"), "{}").unwrap();
+        active._lease = Some(super::super::lifecycle::lease(&root, &active.id).unwrap());
     }
     assert!(
         REGISTRY
@@ -296,6 +311,39 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     let connected = |client: &ClientTunnel, expected: SocketAddr| {
         wait_for(|| matches!(client.status(), Status::Connected {peer,..} if peer == expected));
     };
+    // No saved native endpoint, directory or STUN server. Discovery can finish
+    // before either provider has received its address.
+    let private = || ClientConfig {
+        host_id: "late-membership".into(),
+        secret,
+        known: None,
+        stun_servers: vec![],
+        bootstrap: vec![],
+        head_start: Duration::ZERO,
+    };
+    let before_address = |targets: &[Destination]| {
+        let (early, launch) = ClientTunnel::prepare_with_networks(targets.to_vec());
+        launch(private());
+        wait_for(|| !early.is_active());
+        assert_eq!(
+            early.status(),
+            Status::Failed(crate::client::UDP_BLOCKED.into())
+        );
+        assert_eq!(early.lookup_count(), 1);
+        assert!(!early.published());
+        early
+    };
+    let advertised = std::slice::from_ref(&target);
+    let early = before_address(advertised);
+    let unanswered = [Destination {
+        id: other.id.clone(),
+        addr: server,
+    }];
+    let waiting = before_address(&unanswered);
+    let flapping = before_address(&unanswered);
+    let retry = || ClientTunnel::prepare_for_poll(advertised, Some(&early));
+    assert!(retry().is_none());
+    *p.status.lock().unwrap() = super::super::Status::ApprovalPending;
     let received = |socket: &std::net::UdpSocket| {
         let mut packet = [0; 1024];
         socket
@@ -321,6 +369,7 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
         }),
     );
     let query = ignored.recv_timeout(Duration::from_secs(2)).unwrap().1;
+    assert!(retry().is_none(), "only the unrelated membership is online");
     let mut reply = answer(&query, &Keys::new(secret), host.session(), ports).unwrap();
     // The silent provider has not exhausted its five challenge rounds.
     // The public announcement must already have started by the third.
@@ -350,6 +399,55 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     assert_eq!(late.lookup_count(), 1);
     late.stop();
     wait_for(|| host.status().paths.is_empty());
+
+    // The next poll can use the newly online destination without repeating
+    // public discovery. A removed or changed destination cannot authorize it.
+    let mut changed = target.clone();
+    changed.addr = "192.0.2.9:47998".parse().unwrap();
+    assert!(ClientTunnel::prepare_for_poll(&[], Some(&early)).is_none());
+    assert!(ClientTunnel::prepare_for_poll(&[changed], Some(&early)).is_none());
+    let (resumed, launch) = retry().expect("ready after discovery failed");
+    launch(private());
+    connected(&resumed, address(slot, server));
+    assert_eq!(resumed.lookup_count(), 0);
+    assert!(!resumed.published());
+    host.expire_peer_for_test();
+    wait_for(|| !resumed.is_active());
+    assert_eq!(
+        resumed.lookup_count(),
+        1,
+        "an established path still recovers normally"
+    );
+    resumed.stop();
+    early.stop();
+    wait_for(|| host.status().paths.is_empty());
+
+    // The other membership is online but silent. Its real probe must count
+    // even if the socket acquires a new slot before the next poll.
+    let (silent, launch) = ClientTunnel::prepare_for_poll(&unanswered, Some(&waiting)).unwrap();
+    launch(private());
+    wait_for(|| !silent.is_active());
+    assert_eq!(
+        silent.status(),
+        Status::Failed(crate::client::UDP_BLOCKED.into())
+    );
+    assert_eq!(silent.lookup_count(), 0);
+    assert_eq!(silent.retry_since(), waiting.retry_since());
+    other.routes.retire();
+    assert!(ClientTunnel::prepare_for_poll(&unanswered, Some(&silent)).is_none());
+    silent.stop();
+    waiting.stop();
+
+    // A provider can disappear between the reservation and the end of the
+    // direct addresses' head start. Flapping must not keep starting workers.
+    let (lost, launch) = ClientTunnel::prepare_for_poll(&unanswered, Some(&flapping)).unwrap();
+    *other.status.lock().unwrap() = super::super::Status::Connecting;
+    launch(private());
+    wait_for(|| !lost.is_active());
+    *other.status.lock().unwrap() = super::super::Status::Online(device);
+    assert!(ClientTunnel::prepare_for_poll(&unanswered, Some(&lost)).is_none());
+    lost.stop();
+    flapping.stop();
 
     // A restored explicit-default node should never hide the other identity.
     let mut legacy = profile("tailscale");
@@ -499,5 +597,12 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     gate.stop();
     host.stop();
     link.join().unwrap();
+    drop((p, other));
+    // Both identities must be gone. Their lock files live outside the directories.
+    for file in std::fs::read_dir(&root).unwrap() {
+        let path = file.unwrap().path();
+        assert_eq!(path.extension().unwrap(), "lock");
+        std::fs::remove_file(path).unwrap();
+    }
     std::fs::remove_dir(root).unwrap();
 }

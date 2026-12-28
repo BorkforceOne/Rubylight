@@ -130,7 +130,8 @@ fn tunnel_with(
 /// once: nobody waits for it, and the addresses get [`PATH_HEAD_START_MS`] before it sends
 /// anything. Does nothing without this device's key, while a path is up or on its way, or for
 /// [`RETRY_AFTER`] after the last one failed or was started here: opening and closing the app over
-/// and over asks no server more often than waiting for the path does. One that ended within its head
+/// and over asks no server more often than waiting for the path does. A private destination that
+/// came online after discovery failed can still be tried once. One that ended within its head
 /// start asked nobody and does not count: Android names the network once more right after a start,
 /// which ends every path.
 pub fn start_beside(host_id: &str, info: &InternetPlay, poll: &PollCancel) {
@@ -197,18 +198,16 @@ fn reserve_tunnel(
         if !enabled() {
             return Err(INTERNET_PLAY_OFF.into());
         }
+        let mut retry = None;
         if let Some(entry) = tunnels.get_mut(host_id).filter(|entry| !entry.retired) {
             if entry.tunnel.is_active() {
                 // Whoever waits for it keeps it.
                 entry.beside &= beside;
                 return Ok(entry.tunnel.clone());
             }
-            let cooldown_since = entry.tunnel.ended_at().unwrap_or(entry.started);
+            let cooldown_since = entry.tunnel.retry_since().unwrap_or(entry.started);
             if cooldown_since.elapsed() < RETRY_AFTER {
-                return Err(match entry.tunnel.status() {
-                    Status::Failed(reason) => reason,
-                    _ => "stopped".into(),
-                });
+                retry = Some(&entry.tunnel);
             }
         }
         let mut started = STARTED_BESIDE.lock().unwrap();
@@ -216,11 +215,23 @@ fn reserve_tunnel(
             let sent = |ended: Instant| ended.duration_since(*at) >= HEAD_START;
             at.elapsed() < RETRY_AFTER && last.ended_at().is_none_or(sent)
         };
-        if beside && started.get(host_id).is_some_and(asked_lately) {
+        let public_beside = beside && retry.is_none();
+        if public_beside && started.get(host_id).is_some_and(asked_lately) {
             return Err(NOT_TRIED_YET.into());
         }
-        let (tunnel, launch) = ClientTunnel::prepare_with_networks(info.networks.clone());
-        if beside {
+        let networks = if info.enabled {
+            info.networks.as_slice()
+        } else {
+            &[]
+        };
+        let (tunnel, launch) =
+            ClientTunnel::prepare_for_poll(networks, retry).ok_or_else(|| {
+                match retry.map(ClientTunnel::status) {
+                    Some(Status::Failed(reason)) => reason,
+                    _ => "stopped".into(),
+                }
+            })?;
+        if public_beside {
             started.insert(host_id.to_owned(), (Instant::now(), tunnel.clone()));
         }
         let expired = tunnels.insert(
@@ -1012,6 +1023,38 @@ mod tests {
         cfg.stun_servers.clear();
         cfg.bootstrap.clear();
         cfg
+    }
+
+    #[test]
+    fn a_failed_poll_keeps_its_reason_without_a_new_route() {
+        let _restore = test_lock_enabled(true);
+        let id = "unavailable-membership";
+        let mut info = InternetPlay {
+            enabled: true,
+            secret: Some([8; 32]),
+            ..Default::default()
+        };
+        let first = tunnel_with(id, &info, offline).unwrap();
+        assert_eq!(
+            wait(&first, Duration::from_secs(5)).unwrap_err(),
+            UDP_BLOCKED
+        );
+        let poll = PollCancel::new();
+        let still_blocked = |info: &InternetPlay| {
+            start_beside(id, info, &poll);
+            assert_eq!(so_far(id).as_deref(), Some(UDP_BLOCKED));
+            let blocked = tunnel_with(id, info, |_| panic!("restarted public discovery"));
+            assert_eq!(blocked.err().as_deref(), Some(UDP_BLOCKED));
+            assert!(TUNNELS.lock().unwrap()[id].tunnel.same_attempt(&first));
+        };
+        still_blocked(&info);
+        info.networks = rubylight_traverse::overlay::Destination::parse(&serde_json::json!([{
+            "id": "11111111111111111111111111111111", "address": "192.0.2.1:47998"
+        }]));
+        still_blocked(&info);
+        info.enabled = false;
+        still_blocked(&info);
+        stop(id);
     }
 
     fn loopback_info(id: &str, peer: &std::net::UdpSocket) -> InternetPlay {

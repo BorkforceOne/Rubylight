@@ -5,6 +5,7 @@ use crate::{
     Millis,
     crypto::Key,
     node::{LOOKUP_DEADLINE, Node, STUN_WAIT, any_dual_stack, unix_now},
+    overlay::Destination,
     punch,
     record::{self, Keys, Nat, Ports, Record, Role},
     stun,
@@ -13,7 +14,7 @@ use crate::{
 use std::{
     net::{IpAddr, SocketAddr},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, OnceLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -245,6 +246,14 @@ fn poll_lookup(
     found
 }
 
+#[derive(Clone, Default)]
+struct Discovery {
+    targets: Vec<Destination>,
+    tried: Vec<Destination>,
+    reserved: Option<Destination>,
+    public_failure: Option<(Instant, String)>,
+}
+
 struct Shared {
     #[cfg(test)]
     lookups: std::sync::atomic::AtomicUsize,
@@ -254,6 +263,8 @@ struct Shared {
     tunnel: Mutex<Option<Tunnel>>,
     node: Mutex<Option<Node>>,
     ended_at: Mutex<Option<Instant>>,
+    // Recorded only when discovery exhausted its paths, before publishing Failed.
+    remaining: OnceLock<Box<Discovery>>,
     stop: AtomicBool,
 }
 
@@ -282,9 +293,39 @@ impl ClientTunnel {
         Self::prepare_with_networks(Vec::new())
     }
 
-    pub fn prepare_with_networks(
-        networks: Vec<crate::overlay::Destination>,
-    ) -> (Self, impl FnOnce(ClientConfig)) {
+    pub fn prepare_with_networks(networks: Vec<Destination>) -> (Self, impl FnOnce(ClientConfig)) {
+        Self::prepare_discovery(Discovery {
+            targets: networks,
+            ..Default::default()
+        })
+    }
+
+    /// During a failed attempt's cooldown, continue only with private destinations
+    /// still advertised by the paired host that have not yet been challenged.
+    pub fn prepare_for_poll(
+        networks: &[Destination],
+        previous: Option<&Self>,
+    ) -> Option<(Self, impl FnOnce(ClientConfig) + use<>)> {
+        let discovery = if let Some(previous) = previous {
+            if previous.stopped() || networks.is_empty() {
+                return None;
+            }
+            let failed = previous.shared.remaining.get()?.as_ref();
+            let route = Destination::first_ready(&failed.targets, networks, &failed.tried)?;
+            let mut pending = failed.clone();
+            pending.targets.retain(|d| networks.contains(d));
+            pending.reserved = Some(route);
+            pending
+        } else {
+            Discovery {
+                targets: networks.to_vec(),
+                ..Default::default()
+            }
+        };
+        Some(Self::prepare_discovery(discovery))
+    }
+
+    fn prepare_discovery(discovery: Discovery) -> (Self, impl FnOnce(ClientConfig)) {
         let shared = Arc::new(Shared {
             #[cfg(test)]
             lookups: Default::default(),
@@ -294,15 +335,16 @@ impl ClientTunnel {
             tunnel: Mutex::new(None),
             node: Mutex::new(None),
             ended_at: Mutex::new(None),
+            remaining: OnceLock::new(),
             stop: AtomicBool::new(false),
         });
         let tunnel = Self { shared };
         (tunnel.clone(), move |config| {
-            tunnel.launch(config, networks)
+            tunnel.launch(config, discovery)
         })
     }
 
-    fn launch(self, config: ClientConfig, networks: Vec<crate::overlay::Destination>) {
+    fn launch(self, config: ClientConfig, discovery: Discovery) {
         if self.stopped() {
             return;
         }
@@ -310,7 +352,7 @@ impl ClientTunnel {
         let spawned = thread::Builder::new()
             .name("internet play connect".into())
             .spawn(move || {
-                let outcome = working.connect(config, &networks);
+                let outcome = working.connect(config, discovery);
                 if let Err(reason) = outcome {
                     working.set(Status::Failed(reason));
                 }
@@ -369,6 +411,16 @@ impl ClientTunnel {
 
     pub fn ended_at(&self) -> Option<Instant> {
         *self.shared.ended_at.lock().unwrap()
+    }
+
+    /// Challenging a late private link leaves the public retry time alone.
+    pub fn retry_since(&self) -> Option<Instant> {
+        self.shared
+            .remaining
+            .get()
+            .and_then(|d| d.public_failure.as_ref())
+            .map(|(at, _)| *at)
+            .or_else(|| self.ended_at())
     }
 
     fn set(&self, status: Status) {
@@ -435,11 +487,7 @@ impl ClientTunnel {
         receiver
     }
 
-    fn connect(
-        &self,
-        mut config: ClientConfig,
-        networks: &[crate::overlay::Destination],
-    ) -> Result<(), String> {
+    fn connect(&self, mut config: ClientConfig, discovery: Discovery) -> Result<(), String> {
         let begins = Instant::now() + config.head_start;
         while Instant::now() < begins {
             if self.stopped() {
@@ -455,7 +503,7 @@ impl ClientTunnel {
         *self.shared.node.lock().unwrap() = Some(node.clone());
         let keys = Keys::new(config.secret);
         let local = tunnel::bindable_loopback(ClientConfig::loopback_for(&config.host_id));
-        self.discover(&node, &keys, local, &mut config, networks)
+        self.discover(&node, &keys, local, &mut config, discovery)
     }
 
     fn wait_connected(&self, path: &Path, local: IpAddr, peer: SocketAddr) {

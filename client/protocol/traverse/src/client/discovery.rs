@@ -129,16 +129,21 @@ impl ClientTunnel {
         keys: &Keys,
         local: IpAddr,
         config: &mut ClientConfig,
-        networks: &[crate::overlay::Destination],
+        mut discovery: Discovery,
     ) -> Result<(), String> {
-        let mut probes = (!networks.is_empty()).then(|| Probes::new(node, keys, networks));
+        let mut probes = (!discovery.targets.is_empty())
+            .then(|| Probes::new(node, keys, &discovery.targets, &mut discovery.tried));
         let mut live = None;
         while !self.stopped() {
+            // A late provider continues the same discovery. It does not get
+            // another public lookup, STUN request, publication or native punch.
+            let public_allowed = discovery.public_failure.is_none();
             let client_session = crate::crypto::random();
-            let lookup = Some(self.look_up(node, keys, live));
+            let lookup = public_allowed.then(|| self.look_up(node, keys, live));
             let known = config
                 .known
                 .as_ref()
+                .filter(|_| public_allowed)
                 .and_then(Target::known)
                 .map(|target| self.open_path_retrying(node, keys, client_session, local, target))
                 .transpose()?;
@@ -167,7 +172,7 @@ impl ClientTunnel {
             };
             // Neither STUN nor a provider SDK may hold up a connected path.
             let (send, stun) = mpsc::channel();
-            if probes.is_some() {
+            if public_allowed && probes.is_some() {
                 let asking = node.clone();
                 let servers = config.stun_servers.clone();
                 let _ = thread::Builder::new()
@@ -175,12 +180,15 @@ impl ClientTunnel {
                     .spawn(move || {
                         let _ = send.send(asking.stun(&servers));
                     });
-            } else {
+            } else if public_allowed {
                 let _ = send.send(node.stun(&config.stun_servers));
             }
 
             let mut public: Option<Public> = None;
-            let mut failure = None;
+            let mut failure = discovery
+                .public_failure
+                .as_ref()
+                .map(|(_, reason)| reason.clone());
             let mut started = Instant::now();
             let mut provider = None;
             let mut directory = None;
@@ -219,7 +227,8 @@ impl ClientTunnel {
                     // A restart invalidates the cached session, not necessarily
                     // the address. Give fresh native punches the same chance.
                     live = Some(LiveSession::learn(&reply, config.known.as_mut()));
-                    if let Some(target) = config.known.as_ref().and_then(Target::known)
+                    if public_allowed
+                        && let Some(target) = config.known.as_ref().and_then(Target::known)
                         && native.known.as_ref().is_none_or(|path| {
                             path.target.session != target.session
                                 || path.target.ports != target.ports
@@ -278,6 +287,20 @@ impl ClientTunnel {
                         if let Some(active) = &native.known {
                             active.tunnel.close("no path");
                         }
+                        if !discovery.targets.is_empty() {
+                            drop(probes);
+                            // A link lost during the head start has still used
+                            // its one reservation. Keep other identities eligible.
+                            if let Some(route) = discovery.reserved.take()
+                                && !discovery.tried.contains(&route)
+                            {
+                                discovery.tried.push(route);
+                            }
+                            discovery
+                                .public_failure
+                                .get_or_insert_with(|| (Instant::now(), reason.clone()));
+                            let _ = self.shared.remaining.set(Box::new(discovery));
+                        }
                         return Err(reason.clone());
                     }
                 }
@@ -289,6 +312,14 @@ impl ClientTunnel {
             let path = add_target(native.known, Target::from_record(reply))?;
             if !self.wait_for_fallback(&path, local, probes.take())? {
                 break;
+            }
+            // Losing an established connection starts normal native recovery.
+            // A private challenge that never connected cannot restart it.
+            if matches!(
+                *self.shared.status.lock().unwrap(),
+                Status::Connected { .. }
+            ) {
+                discovery.public_failure = None;
             }
             self.set(Status::LookingUp);
             node.clear_handler();

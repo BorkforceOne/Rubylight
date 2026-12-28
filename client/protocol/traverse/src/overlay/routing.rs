@@ -37,6 +37,29 @@ pub struct Destination {
 }
 
 impl Destination {
+    // Key attempts by the actual local identity and the paired destination.
+    // A replacement socket or a different address on this device is the same attempt.
+    fn ready(&self, profile: &Profile, tried: &[Self]) -> Option<Self> {
+        (super::matches_selector(&profile.id, &self.id)
+            && !profile.config.stop.load(Ordering::Acquire)
+            && matches!(*profile.status.lock().unwrap(), super::Status::Online(_))
+            && !tried
+                .iter()
+                .any(|d| d.id == profile.id && d.addr == self.addr))
+        .then(|| Self {
+            id: profile.id.clone(),
+            addr: self.addr,
+        })
+    }
+
+    pub(crate) fn first_ready(targets: &[Self], current: &[Self], tried: &[Self]) -> Option<Self> {
+        let profiles = profiles();
+        targets
+            .iter()
+            .filter(|target| current.contains(target))
+            .find_map(|target| profiles.iter().find_map(|p| target.ready(p, tried)))
+    }
+
     pub fn parse(value: &Value) -> Vec<Self> {
         value
             .as_array()
@@ -268,17 +291,22 @@ pub(crate) struct Probes<'a> {
     node: &'a Node,
     keys: &'a Keys,
     targets: &'a [Destination],
-    tried: Vec<(String, SocketAddr)>,
+    tried: &'a mut Vec<Destination>,
     pending: Vec<Probe>,
 }
 
 impl<'a> Probes<'a> {
-    pub(crate) fn new(node: &'a Node, keys: &'a Keys, targets: &'a [Destination]) -> Self {
+    pub(crate) fn new(
+        node: &'a Node,
+        keys: &'a Keys,
+        targets: &'a [Destination],
+        tried: &'a mut Vec<Destination>,
+    ) -> Self {
         Self {
             node,
             keys,
             targets,
-            tried: Vec::new(),
+            tried,
             pending: Vec::new(),
         }
     }
@@ -289,7 +317,7 @@ impl<'a> Probes<'a> {
 
     pub(crate) fn next_reply(&mut self) -> Option<Record> {
         self.pending
-            .extend(probe(self.node, self.keys, self.targets, &mut self.tried));
+            .extend(probe(self.node, self.keys, self.targets, self.tried));
         let mut answer = None;
         self.pending.retain(|probe| {
             if answer.is_some() {
@@ -313,7 +341,7 @@ fn probe(
     node: &Node,
     keys: &Keys,
     targets: &[Destination],
-    tried: &mut Vec<(String, SocketAddr)>,
+    tried: &mut Vec<Destination>,
 ) -> Option<Probe> {
     if targets.is_empty() {
         return None;
@@ -321,17 +349,9 @@ fn probe(
     let profiles = profiles();
     let mut ready = vec![];
     for target in targets {
-        for profile in profiles.iter().filter(|p| {
-            super::matches_selector(&p.id, &target.id)
-                && !p.config.stop.load(Ordering::Acquire)
-                && matches!(*p.status.lock().unwrap(), super::Status::Online(_))
-        }) {
-            // One challenge per local identity and destination, even if a link flaps.
-            if !tried
-                .iter()
-                .any(|(id, addr)| id == &profile.id && *addr == target.addr)
-            {
-                tried.push((profile.id.clone(), target.addr));
+        for profile in &profiles {
+            if let Some(route) = target.ready(profile, tried) {
+                tried.push(route);
                 ready.push((
                     profile,
                     target.addr,
