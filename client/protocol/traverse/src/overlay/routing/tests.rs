@@ -226,7 +226,8 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
             "acceptRoutes": active.config.accept_routes,
         });
         std::fs::write(dir.join("profile.json"), saved.to_string()).unwrap();
-        active._lease = Some(super::super::lifecycle::lease(&root, &active.id).unwrap());
+        let file = super::super::lifecycle::lease(&root, &active.id).unwrap();
+        active._lease = Some(super::super::lifecycle::Lease::new(file, &dir, false));
     }
     assert!(
         REGISTRY
