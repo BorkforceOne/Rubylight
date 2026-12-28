@@ -29,6 +29,11 @@ pub const SMALLER_SEARCH_EDGES: [u32; 2] = [1280, 960];
 /// does nothing else and runs at its full clock. In a stream it saves power between pictures and takes two
 /// or three times as long: what counts there is that the work is done in time.
 pub const MOST_OF_REFRESH: u32 = 4;
+/// Qualcomm's driver search (`GL_QCOM_motion_estimation`) is timed by wall clock during an active stream
+/// rather than on an idle full-clock GPU, so steady-state stays close to the probe time instead of
+/// scaling 2-3x slower. A third of the refresh (80 % = 26.7 % for Automatic/stand-in, 33.3 % by hand)
+/// still leaves wide headroom under `CostGuard` while rejecting genuinely slow GPUs.
+pub const QUALCOMM_MOST_OF_REFRESH: u32 = 3;
 /// A picture is moved on by at most this many picture periods, then it stands still.
 pub const MAX_PHASE: f32 = 1.0;
 /// Below this phase the picture is drawn as it came.
@@ -58,6 +63,16 @@ impl Search {
             Self::VideoToolbox => "VideoToolbox",
             Self::Direct3D12 => "Direct3D 12 motion estimation",
             Self::Shader => "shader",
+        }
+    }
+
+    /// Share divisor of `refresh` allowed during the start-of-stream probe ([`fits`]).
+    pub const fn most_of_refresh(self) -> u32 {
+        match self {
+            Self::Qualcomm => QUALCOMM_MOST_OF_REFRESH,
+            Self::NvidiaOpticalFlow | Self::VideoToolbox | Self::Direct3D12 | Self::Shader => {
+                MOST_OF_REFRESH
+            }
         }
     }
 }
@@ -123,9 +138,9 @@ pub struct Trial {
 }
 
 /// Whether a trial is right and fast enough to begin with. Automatic, and what stands in for a choice,
-/// leave a margin: 80 % of the most ([`MOST_OF_REFRESH`]). What is just under the limit in one stream would
-/// be over it in the next, and frame generation on and off by turns. A search chosen by hand may take
-/// all of it.
+/// leave a margin: 80 % of the search's probe budget ([`Search::most_of_refresh`], [`MOST_OF_REFRESH`]
+/// or [`QUALCOMM_MOST_OF_REFRESH`]). What is just under the limit in one stream would be over it in the
+/// next, and frame generation on and off by turns. A search chosen by hand may take all of it.
 ///
 /// `refresh`, here and in [`choose`] and [`try_sizes`], is the time the work is measured against: the
 /// screen's refresh, or half of the time between two pictures of the stream where that is longer and the
@@ -133,7 +148,8 @@ pub struct Trial {
 pub fn fits(trial: &Trial, refresh: Duration, method: Method) -> bool {
     let by_hand = method != Method::Automatic && method.wants(trial.search);
     let percent = if by_hand { 100 } else { 80 };
-    trial.right >= MIN_RIGHT && trial.took * MOST_OF_REFRESH * 100 <= refresh * percent
+    trial.right >= MIN_RIGHT
+        && trial.took * trial.search.most_of_refresh() * 100 <= refresh * percent
 }
 
 /// The search to use: of those that find the known motion and are fast enough what `method` asks for, then
@@ -474,6 +490,85 @@ mod tests {
         assert!(fits(1666, Method::Automatic) && !fits(1667, Method::Automatic));
         assert!(fits(2083, Method::Own) && !fits(2084, Method::Own));
         assert!(!fits(1667, Method::Chip), "it stands in, with the margin");
+    }
+
+    #[test]
+    fn qualcomm_wall_clock_probe_allows_live_stream_headroom_while_rejecting_slow_gpus() {
+        let us = Duration::from_micros;
+        let trial = |search, took| Trial {
+            search,
+            size: (960, 864),
+            right: 1.0,
+            took: us(took),
+        };
+        let refresh_120 = us(8_333);
+        // Fold 7 measured 1.73 ms wall-clock during a live PyroWave stream while steady-state
+        // settled at ~2.11 ms vs a 5.83 ms CostGuard budget. Automatic and Own stand-in both accept
+        // up to 80 % of a third of the refresh (2222 us at 120 Hz); Chip by hand takes up to a third
+        // (2777 us), still well under CostGuard.
+        for method in Method::ALL {
+            assert!(
+                fits(&trial(Search::Qualcomm, 1_730), refresh_120, method),
+                "1.73 ms Qualcomm probe should fit under {method:?}"
+            );
+        }
+        assert!(fits(
+            &trial(Search::Qualcomm, 2_222),
+            refresh_120,
+            Method::Automatic
+        ));
+        assert!(!fits(
+            &trial(Search::Qualcomm, 2_223),
+            refresh_120,
+            Method::Automatic
+        ));
+        assert!(fits(
+            &trial(Search::Qualcomm, 2_222),
+            refresh_120,
+            Method::Own
+        ));
+        assert!(!fits(
+            &trial(Search::Qualcomm, 2_223),
+            refresh_120,
+            Method::Own
+        ));
+        assert!(fits(
+            &trial(Search::Qualcomm, 2_777),
+            refresh_120,
+            Method::Chip
+        ));
+        assert!(
+            !fits(&trial(Search::Qualcomm, 2_778), refresh_120, Method::Chip),
+            "slow GPU must still be rejected"
+        );
+        // At 240 Hz (4167 us refresh, 2083 us CostGuard budget), Qualcomm stays well below CostGuard.
+        let refresh_240 = us(4_167);
+        assert!(fits(
+            &trial(Search::Qualcomm, 1_111),
+            refresh_240,
+            Method::Automatic
+        ));
+        assert!(!fits(
+            &trial(Search::Qualcomm, 1_112),
+            refresh_240,
+            Method::Automatic
+        ));
+        assert!(fits(
+            &trial(Search::Qualcomm, 1_389),
+            refresh_240,
+            Method::Chip
+        ));
+        assert!(!fits(
+            &trial(Search::Qualcomm, 1_390),
+            refresh_240,
+            Method::Chip
+        ));
+        // Shader search keeps its stricter quarter-of-refresh idle-clock ceiling.
+        assert!(!fits(
+            &trial(Search::Shader, 1_730),
+            refresh_120,
+            Method::Automatic
+        ));
     }
 
     #[test]

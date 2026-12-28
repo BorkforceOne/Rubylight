@@ -37,6 +37,50 @@ struct Gpu {
     std::map<uint64_t, std::vector<char>> memory;
 } gpu;
 
+// Optional fake Qualcomm driver for testing tryQualcomm() warmup, forward-only pair order,
+// lower-quartile spike rejection, and asynchronous waitMoves() wakeup.
+struct FakeQcom {
+    bool enabled = false;
+    std::mutex mutex;
+    std::condition_variable wake;
+    AHardwareBuffer* prevBuf = reinterpret_cast<AHardwareBuffer*>(uintptr_t(0x101));
+    AHardwareBuffer* newestBuf = reinterpret_cast<AHardwareBuffer*>(uintptr_t(0x102));
+    AHardwareBuffer* answerBuf = reinterpret_cast<AHardwareBuffer*>(uintptr_t(0x201));
+    bool havePrev = false;
+    AHardwareBuffer* lastBuf = nullptr;
+    int64_t lastId = 0;
+    int64_t completedId = 0;
+    bool pending = false;
+    int overwrotePending = 0;
+    int reversedPairs = 0;
+    int forwardPairs = 0;
+    size_t probePairIndex = 0;
+    std::vector<int64_t> probeTimesNs;
+    int64_t lastChosenTookNs = 0;
+    framegen::SearchAnswer latestAnswer;
+    bool asyncDelay = false;
+    std::thread asyncWorker;
+
+    void reset() {
+        if (asyncWorker.joinable()) asyncWorker.join();
+        std::lock_guard<std::mutex> lock(mutex);
+        enabled = false;
+        havePrev = false;
+        lastBuf = nullptr;
+        lastId = 0;
+        completedId = 0;
+        pending = false;
+        overwrotePending = 0;
+        reversedPairs = 0;
+        forwardPairs = 0;
+        probePairIndex = 0;
+        probeTimesNs.clear();
+        lastChosenTookNs = 0;
+        latestAnswer = {};
+        asyncDelay = false;
+    }
+} fakeQcom;
+
 template <typename T> T handle(uint64_t value) { return reinterpret_cast<T>(uintptr_t(value)); }
 template <typename T> uint64_t number(T value) { return uint64_t(reinterpret_cast<uintptr_t>(value)); }
 
@@ -187,6 +231,14 @@ PFN_vkVoidFunction deviceFunction(VkDevice, const char* asked) {
     FAKE(vkCmdSetViewport)([](VkCommandBuffer, uint32_t, uint32_t, const VkViewport*) {}));
     FAKE(vkCmdWriteTimestamp)([](VkCommandBuffer, VkPipelineStageFlagBits, VkQueryPool, uint32_t) {}));
     FAKE(vkUpdateDescriptorSets)([](VkDevice, uint32_t, const VkWriteDescriptorSet*, uint32_t, const VkCopyDescriptorSet*) {}));
+    if (fakeQcom.enabled && strcmp(asked, "vkGetAndroidHardwareBufferPropertiesANDROID") == 0) {
+        return reinterpret_cast<PFN_vkVoidFunction>(+static_cast<PFN_vkGetAndroidHardwareBufferPropertiesANDROID>(
+                [](VkDevice, const AHardwareBuffer*, VkAndroidHardwareBufferPropertiesANDROID* props) {
+                    props->allocationSize = 4096;
+                    props->memoryTypeBits = 1;
+                    return VK_SUCCESS;
+                }));
+    }
     return nullptr;  // vkGetAndroidHardwareBufferPropertiesANDROID, which a device may lack
 }
 
@@ -194,6 +246,7 @@ PFN_vkVoidFunction instanceFunction(VkInstance, const char* asked) {
     FAKE(vkGetDeviceProcAddr)(deviceFunction));
     FAKE(vkGetPhysicalDeviceProperties)([](VkPhysicalDevice, VkPhysicalDeviceProperties* out) {
         *out = {};
+        out->vendorID = fakeQcom.enabled ? 0x5143u : 0u;
         out->limits.timestampPeriod = 1.0f;
         out->limits.minUniformBufferOffsetAlignment = 64;
     }));
@@ -221,6 +274,10 @@ FrameGenApi contract() {
     };
     api.choose = [](const FrameGenTrial* trials, size_t count, int64_t ns, int32_t) {
         for (size_t i = 0; i < count; ++i) {
+            if (trials[i].search == FRAME_GEN_SEARCH_QUALCOMM) {
+                std::lock_guard<std::mutex> lock(fakeQcom.mutex);
+                fakeQcom.lastChosenTookNs = trials[i].took_ns;
+            }
             if (trials[i].right > 0.5f && trials[i].took_ns <= ns / 5 * 4) return trials[i].search;
         }
         return FRAME_GEN_SEARCH_NONE;
@@ -352,18 +409,147 @@ void slowWorkIsNoticedWithoutTimeStamps() {
     CHECK(stream.until(framegen::State::On, milliseconds(3000)).searched.width == 960);
 }
 
+// Qualcomm probe warms up deterministically with forward-only pairs, resists one-sided contention
+// spikes via lower-quartile sampling, and waitMoves() wakes as soon as an async answer lands.
+void qualcommProbeWarmsUpForwardOnlyAndWaitMovesWakes() {
+    fakeQcom.reset();
+    fakeQcom.enabled = true;
+    // 2 cold warmup rounds (9 ms, 8 ms) + 6 timed rounds with 3 contention spikes (3.8-4.1 ms).
+    // Lower quartile of the 6 timed rounds [1.50, 1.55, 1.60, 3.80, 3.90, 4.10] is 1.55 ms.
+    fakeQcom.probeTimesNs = {9'000'000, 8'000'000, 1'500'000, 3'800'000, 1'550'000, 4'100'000, 1'600'000, 3'900'000};
+    gpu.workMs = 0;
+    {
+        std::mutex queue;
+        framegen::FillSchedule schedule {&api};
+        framegen::VulkanContext context;
+        context.lookUp = instanceFunction;
+        context.device = handle<VkDevice>(1);
+        context.queueMutex = &queue;
+        auto gen = std::make_unique<framegen::VulkanFrameGen>(context, &api, kWidth, kHeight,
+                                                              framegen::Buffers::Decoder);
+        gen->begin(kTimeNs, VK_NULL_HANDLE, [](const framegen::DrawSource&) { return true; });
+        const auto end = Clock::now() + milliseconds(3000);
+        while (gen->status().state != framegen::State::On && Clock::now() < end) {
+            std::this_thread::sleep_for(milliseconds(1));
+        }
+        const framegen::Status status = gen->status();
+        CHECK(status.state == framegen::State::On);
+        CHECK(status.search == FRAME_GEN_SEARCH_QUALCOMM);
+        {
+            std::lock_guard<std::mutex> lock(fakeQcom.mutex);
+            CHECK(fakeQcom.overwrotePending == 0);
+            CHECK(fakeQcom.reversedPairs == 0);
+            CHECK(fakeQcom.forwardPairs == 8);
+            // Lower quartile is 1.55 ms (plus ~0 ms fake timeCheck); far below the 3.8-4.1 ms spikes
+            CHECK(fakeQcom.lastChosenTookNs >= 1'550'000);
+            CHECK(fakeQcom.lastChosenTookNs < 2'000'000);
+        }
+        // Now verify asynchronous waitMoves() during live streaming.
+        fakeQcom.asyncDelay = true;
+        auto pushReal = [&](int64_t id) {
+            gen->collect(&schedule);
+            framegen::VulkanPicture pic;
+            pic.layout = handle<VkDescriptorSetLayout>(2);
+            pic.width = kWidth;
+            pic.height = kHeight;
+            pic.searchTimeNs = kTimeNs;
+            pic.decoded.id = id;
+            pic.decoded.buffer = id == 1 ? fakeQcom.prevBuf : fakeQcom.newestBuf;
+            gen->picture(pic);
+        };
+        pushReal(1);
+        // Wait for picture 1 to settle in fakeQcom so picture 2 forms a pair
+        std::this_thread::sleep_for(milliseconds(10));
+        pushReal(2);
+        CHECK(!gen->moves(2));
+        CHECK(gen->waitMoves(2, 50'000'000) == framegen::MoveWait::Ready);
+        CHECK(gen->moves(2));
+        // Unknown id returns Unavailable immediately without hanging
+        CHECK(gen->waitMoves(999, 50'000'000) == framegen::MoveWait::Unavailable);
+        gen->stop();
+    }
+    fakeQcom.reset();
+    gpu.workMs = 1;
+}
+
 }  // namespace
 
 namespace framegen {
 
-// The device's own search and the pictures of the self-test are not what is tried here
+// The device's own search and the pictures of the self-test are not what is tried here, except
+// when fakeQcom.enabled is set for the Qualcomm probe & async-wait test.
 struct QcomMotion::State {};
 QcomMotion::QcomMotion(std::unique_ptr<State> state) : state_(std::move(state)) {}
-QcomMotion::~QcomMotion() = default;
-std::unique_ptr<QcomMotion> QcomMotion::create(uint32_t, uint32_t, PictureKind, std::string*) { return nullptr; }
-void QcomMotion::push(SearchPicture) {}
-void QcomMotion::restart() {}
-bool QcomMotion::latest(SearchAnswer*) { return false; }
+QcomMotion::~QcomMotion() {
+    if (fakeQcom.asyncWorker.joinable()) fakeQcom.asyncWorker.join();
+}
+std::unique_ptr<QcomMotion> QcomMotion::create(uint32_t, uint32_t, PictureKind, std::string*) {
+    if (!fakeQcom.enabled) return nullptr;
+    return std::unique_ptr<QcomMotion>(new QcomMotion(std::make_unique<State>()));
+}
+void QcomMotion::push(SearchPicture picture) {
+    if (!fakeQcom.enabled) return;
+    auto finish = [picture]() {
+        std::lock_guard<std::mutex> lock(fakeQcom.mutex);
+        if (fakeQcom.havePrev) {
+            if (fakeQcom.lastBuf == fakeQcom.prevBuf && picture.buffer == fakeQcom.newestBuf) {
+                ++fakeQcom.forwardPairs;
+            } else if (fakeQcom.lastBuf == fakeQcom.newestBuf && picture.buffer == fakeQcom.prevBuf) {
+                ++fakeQcom.reversedPairs;
+            }
+            SearchAnswer answer;
+            answer.buffer = fakeQcom.answerBuf;
+            answer.columns = kWidth / 16;
+            answer.rows = kHeight / 16;
+            answer.previousId = fakeQcom.lastId;
+            answer.newestId = picture.id;
+            answer.tookNs = fakeQcom.probePairIndex < fakeQcom.probeTimesNs.size()
+                                    ? fakeQcom.probeTimesNs[fakeQcom.probePairIndex++]
+                                    : 1'500'000;
+            answer.keep = std::make_shared<int>(0);
+            fakeQcom.latestAnswer = std::move(answer);
+        }
+        fakeQcom.havePrev = true;
+        fakeQcom.lastBuf = picture.buffer;
+        fakeQcom.lastId = picture.id;
+        fakeQcom.completedId = picture.id;
+        fakeQcom.pending = false;
+        fakeQcom.wake.notify_all();
+    };
+    {
+        std::lock_guard<std::mutex> lock(fakeQcom.mutex);
+        if (fakeQcom.pending) ++fakeQcom.overwrotePending;
+        fakeQcom.pending = true;
+    }
+    if (fakeQcom.asyncDelay) {
+        if (fakeQcom.asyncWorker.joinable()) fakeQcom.asyncWorker.join();
+        fakeQcom.asyncWorker = std::thread([finish] {
+            std::this_thread::sleep_for(milliseconds(3));
+            finish();
+        });
+    } else {
+        finish();
+    }
+}
+void QcomMotion::restart() {
+    if (!fakeQcom.enabled) return;
+    std::lock_guard<std::mutex> lock(fakeQcom.mutex);
+    fakeQcom.havePrev = false;
+    fakeQcom.latestAnswer = {};
+}
+bool QcomMotion::latest(SearchAnswer* out) {
+    if (!fakeQcom.enabled) return false;
+    std::lock_guard<std::mutex> lock(fakeQcom.mutex);
+    if (!fakeQcom.latestAnswer.buffer) return false;
+    *out = fakeQcom.latestAnswer;
+    return true;
+}
+bool QcomMotion::waitFinished(int64_t id, int64_t timeoutNs) {
+    if (!fakeQcom.enabled) return false;
+    std::unique_lock<std::mutex> lock(fakeQcom.mutex);
+    const auto matched = [id] { return id > 0 ? fakeQcom.completedId >= id : fakeQcom.completedId == id; };
+    return fakeQcom.wake.wait_for(lock, std::chrono::nanoseconds(std::max<int64_t>(timeoutNs, 0)), matched);
+}
 std::string QcomMotion::failure() { return {}; }
 
 bool tileTestPictures(const FrameGenApi*, Size size, Size, TestPictures* out) {
@@ -371,9 +557,17 @@ bool tileTestPictures(const FrameGenApi*, Size size, Size, TestPictures* out) {
     out->newest = out->previous;
     return true;
 }
-bool tileDriverPictures(const FrameGenApi*, Size, Size, TestPictures*) { return false; }
+bool tileDriverPictures(const FrameGenApi* api, Size size, Size first, TestPictures* out) {
+    return fakeQcom.enabled && tileTestPictures(api, size, first, out);
+}
 float scoreTiled(const FrameGenApi*, const std::vector<float>&, const TestPictures&) { return 1.0f; }
-std::shared_ptr<AHardwareBuffer> decodedPicture(const std::vector<uint8_t>&, uint32_t, uint32_t) { return nullptr; }
+std::shared_ptr<AHardwareBuffer> decodedPicture(const std::vector<uint8_t>& luma, uint32_t, uint32_t) {
+    if (!fakeQcom.enabled) return nullptr;
+    static int call = 0;
+    (void)luma;
+    AHardwareBuffer* ptr = (call++ % 2 == 0) ? fakeQcom.prevBuf : fakeQcom.newestBuf;
+    return std::shared_ptr<AHardwareBuffer>(ptr, [](AHardwareBuffer*) {});
+}
 std::shared_ptr<AHardwareBuffer> drawnPicture(uint32_t, uint32_t) { return nullptr; }
 float halfToFloat(uint16_t) { return 0.0f; }
 
@@ -383,5 +577,6 @@ int main() {
     aStallInTheSelfTest();
     drawsUnderWayKeepWhatTheyRead();
     slowWorkIsNoticedWithoutTimeStamps();
+    qualcommProbeWarmsUpForwardOnlyAndWaitMovesWakes();
     return 0;
 }

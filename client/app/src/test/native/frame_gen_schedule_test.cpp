@@ -289,6 +289,19 @@ void aStampBeforeTheOneItFollowsIsNoTime() {
     assert(framegen::ticksBetween(1, 0, ~uint64_t(0)) == 0);
 }
 
+void lowerQuartileIgnoresContentionSpikesWithoutHidingSlowGpus() {
+    assert(framegen::lowerQuartileNs({}) == 0);
+    assert(framegen::lowerQuartileNs({1'500'000}) == 1'500'000);
+    // Six samples with one low outlier and three decode-contention spikes: 25th percentile picks
+    // the second fastest, avoiding both a freak low sample and one-sided preemption inflation.
+    assert(framegen::lowerQuartileNs({2'400'000, 1'520'000, 2'100'000, 1'480'000, 1'750'000, 1'550'000}) == 1'520'000);
+    // Four samples (e.g. timeCheck / shader): picks the second fastest (lower median), resisting
+    // up to two contention spikes while still ignoring a single low outlier.
+    assert(framegen::lowerQuartileNs({460'000, 1'200'000, 440'000, 900'000}) == 460'000);
+    // Uniformly slow GPU still reports its real slow cost.
+    assert(framegen::lowerQuartileNs({3'900'000, 4'050'000, 4'000'000, 4'100'000, 4'200'000, 4'500'000}) == 4'000'000);
+}
+
 }  // namespace
 
 int main() {
@@ -317,6 +330,7 @@ int main() {
     onlySecondsOfTooMuchWorkCount();
     aFasterScreenLeavesASearchNoLessTime();
     aStampBeforeTheOneItFollowsIsNoTime();
+    lowerQuartileIgnoresContentionSpikesWithoutHidingSlowGpus();
     assert(gRepeats == 0);
     return 0;
 }

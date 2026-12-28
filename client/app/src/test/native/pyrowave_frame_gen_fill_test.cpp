@@ -81,6 +81,26 @@ void halfTheTopRateHasNoRoom() {
     assert(pyroVrrParts(0, kPeriod) == 0 && pyroVrrParts(kTypical, 0) == 0);
 }
 
+// Asynchronous motion search may finish shortly after wakeNs: allow a bounded wait without ever
+// crossing a waiting real picture's latest start time.
+void fillMoveWaitIsBoundedAndNeverDelaysARealPicture() {
+    PyroWaveFill fill = pyroNextFill(kShown, kPeriod, kLead, kShown - 2 * kMs, kLater);
+    // 120 Hz: bounded by kPyroWaveFillWaitNs (1.5 ms < period / 4 = 2.083 ms)
+    assert(pyroFillMoveDeadlineNs(fill, kPeriod) == fill.wakeNs + kPyroWaveFillWaitNs);
+    // 240 Hz: bounded by period / 4 (1.041 ms < 1.5 ms)
+    constexpr int64_t kPeriod240 = kPeriod / 2;
+    assert(pyroFillMoveDeadlineNs(fill, kPeriod240) == fill.wakeNs + kPeriod240 / 4);
+    // A waiting real picture's submitNs - kDrawNs clamps the wait strictly
+    fill.latestStartNs = fill.wakeNs + 400'000;
+    assert(pyroFillMoveDeadlineNs(fill, kPeriod) == fill.wakeNs + 400'000);
+    // If latestStartNs is already past wakeNs, no positive wait budget remains
+    fill.latestStartNs = fill.wakeNs - 100'000;
+    assert(pyroFillMoveDeadlineNs(fill, kPeriod) == fill.wakeNs - 100'000);
+    // Invalid fill or period yields 0
+    assert(pyroFillMoveDeadlineNs({}, kPeriod) == 0);
+    assert(pyroFillMoveDeadlineNs(fill, 0) == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -91,4 +111,5 @@ int main() {
     dividesTheTimeOnARealVrrDisplay();
     leavesARealVrrDisplayWithoutRoomAlone();
     halfTheTopRateHasNoRoom();
+    fillMoveWaitIsBoundedAndNeverDelaysARealPicture();
 }

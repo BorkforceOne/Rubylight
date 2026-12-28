@@ -45,11 +45,13 @@ int64_t nowNs() {
     return int64_t(t.tv_sec) * 1'000'000'000 + t.tv_nsec;
 }
 
+#ifdef FRAME_GEN_DEVICE_TEST
 int64_t middleOf(std::vector<int64_t> times) {
     if (times.empty()) return 0;
     std::sort(times.begin(), times.end());
     return times[times.size() / 2];
 }
+#endif
 
 }  // namespace
 
@@ -986,7 +988,7 @@ int64_t VulkanFrameGen::timeCheck() {
         const int64_t gpu = stamped(0);
         if (round >= kTestRounds / 2) times.push_back(gpu >= 0 ? gpu : nowNs() - before);
     }
-    return middleOf(times);
+    return lowerQuartileNs(std::move(times));
 }
 
 // The two test pictures as the first two lumas. `upload` is the caller's until the GPU is done.
@@ -1047,7 +1049,7 @@ FrameGenTrial VulkanFrameGen::tryShader(const TestPictures& pictures, int64_t ti
     discard(&back);
     if (works) {
         trial.right = scoreTiled(api_, vectors, pictures);
-        trial.took_ns = middleOf(times) + timeCheck();
+        trial.took_ns = lowerQuartileNs(std::move(times)) + timeCheck();
     }
     FG_LOGI("Frame generation: %s at %ux%u: %.1f %% right, %.2f ms with the check%s", api_->search_name(trial.search), width_, height_,
             double(trial.right) * 100, double(trial.took_ns) / 1e6, works ? "" : " (failed)");
@@ -1075,26 +1077,36 @@ FrameGenTrial VulkanFrameGen::tryQualcomm(const TestPictures& pictures) {
         qualcomm_.reset();
         return trial;
     }
+    constexpr int kWarmupRounds = 2;
+    constexpr int64_t kStepTimeoutNs = 300'000'000;
+    constexpr int64_t kWaitSliceNs = 20'000'000;
     std::vector<int64_t> times;
     SearchAnswer answer;
     int64_t id = 0;
     bool works = true;
-    for (int round = 0; works && round < kTestRounds; ++round) {
-        for (const std::shared_ptr<AHardwareBuffer>& buffer : buffers) {
-            SearchPicture picture;
-            picture.buffer = buffer.get();
-            picture.keep = buffer;
-            picture.id = --id;  // apart from the pictures' own
-            qualcomm_->push(picture);
-            const int64_t before = nowNs();
-            // The first picture alone has no answer
-            while (id != -1 && !(qualcomm_->latest(&answer) && answer.newestId == id) && works) {
-                usleep(300);
-                works = nowNs() - before < 300'000'000 && !quit_ && qualcomm_->failure().empty();
-            }
-            if (id == -1) usleep(20'000);
-            if (id != -1 && round >= kTestRounds / 2) times.push_back(answer.tookNs);
+    const auto runPicture = [&](const std::shared_ptr<AHardwareBuffer>& buffer, SearchAnswer* out) -> bool {
+        SearchPicture picture;
+        picture.buffer = buffer.get();
+        picture.keep = buffer;
+        picture.id = --id;  // apart from the pictures' own
+        qualcomm_->push(std::move(picture));
+        const int64_t deadline = nowNs() + kStepTimeoutNs;
+        bool finished = false;
+        while (!finished && !quit_ && qualcomm_->failure().empty()) {
+            const int64_t left = deadline - nowNs();
+            if (left <= 0) break;
+            finished = qualcomm_->waitFinished(id, std::min(left, kWaitSliceNs));
         }
+        if (!finished || quit_ || !qualcomm_->failure().empty()) return false;
+        return !out || (qualcomm_->latest(out) && out->newestId == id);
+    };
+    // Deterministic forward-only pairs: warmup primes cold GLES/ME state, then timed rounds measure
+    // previous -> newest without alternating reversed searches or blind sleeps.
+    for (int round = 0; works && round < kTestRounds; ++round) {
+        if (round > 0) usleep(2'000);
+        qualcomm_->restart();
+        works = runPicture(buffers[0], nullptr) && runPicture(buffers[1], &answer);
+        if (works && round >= kWarmupRounds) times.push_back(answer.tookNs);
     }
     Buffer back;
     std::vector<float> vectors;
@@ -1109,7 +1121,7 @@ FrameGenTrial VulkanFrameGen::tryQualcomm(const TestPictures& pictures) {
     discard(&back);
     if (works) {
         trial.right = scoreTiled(api_, vectors, pictures);
-        trial.took_ns = middleOf(times) + timeCheck();
+        trial.took_ns = lowerQuartileNs(std::move(times)) + timeCheck();
     }
     why = qualcomm_->failure();
     FG_LOGI("Frame generation: %s at %ux%u: %.1f %% right, %.2f ms with the check%s%s", name, width_, height_,

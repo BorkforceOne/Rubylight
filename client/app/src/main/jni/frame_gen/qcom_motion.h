@@ -3,7 +3,7 @@
 //
 // It takes the decoder's own buffers, or the luma a renderer drew, shrinks them to half the
 // searched size and has the driver compare that with the picture before, all on a thread and a
-// low-priority context of its own. A renderer hands pictures over and asks for the newest finished answer; neither waits.
+// medium-priority context of its own. A renderer hands pictures over and asks for the newest finished answer; neither waits.
 //
 // What the driver does, measured on an Adreno 740 with the contract's test pictures:
 // - with the newest picture as `ref`, a block's answer is where it was: the contract's vector
@@ -72,6 +72,9 @@ public:
     void restart();
     // The newest answer, if there is one.
     bool latest(SearchAnswer* out);
+    // Waits up to `timeoutNs` for picture `id` to finish (or be superseded for positive stream ids).
+    // True when `id` is no longer in flight without error; false on timeout, error or shutdown.
+    bool waitFinished(int64_t id, int64_t timeoutNs);
     // Why the search stopped for good, empty while it works.
     std::string failure();
 

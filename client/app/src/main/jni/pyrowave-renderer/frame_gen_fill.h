@@ -1,18 +1,32 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 
 // When a predicted picture between two of the PC's is drawn (docs/designs/42-frame-generation.md),
 // with paced presents. Free of Vulkan types for the host tests.
 struct PyroWaveFill {
-    int64_t shownNs = 0;    // the refresh it is for, 0 for none
-    int64_t wakeNs = 0;     // when its draw starts
-    int64_t desiredNs = 0;  // what its present asks for
-    int64_t waitNs = 0;     // until when it waits for a real picture that is being decoded, 0 for not at all
+    int64_t shownNs = 0;        // the refresh it is for, 0 for none
+    int64_t wakeNs = 0;         // when its draw starts
+    int64_t desiredNs = 0;      // what its present asks for
+    int64_t waitNs = 0;         // until when it waits for a real picture that is being decoded, 0 for not at all
+    int64_t latestStartNs = 0;  // latest time this fill may start before a waiting real picture, 0 for unbounded
 };
 
 // Recording and submitting a draw, ahead of the time it has to be handed over.
 constexpr int64_t kPyroWaveFillRecordNs = 700'000;
+// Bounded wait past wakeNs for an asynchronous motion search (e.g. QcomMotion) to finish, when no
+// real picture is waiting.
+constexpr int64_t kPyroWaveFillWaitNs = 1'500'000;
+
+// Latest time a fill may still wait for an asynchronous motion search before drawing: bounded by
+// kPyroWaveFillWaitNs, a quarter of periodNs, and fill.latestStartNs (when a real picture is queued).
+inline int64_t pyroFillMoveDeadlineNs(const PyroWaveFill &fill, int64_t periodNs) {
+    if (fill.shownNs <= 0 || periodNs <= 0) return 0;
+    int64_t deadlineNs = fill.wakeNs + std::min(kPyroWaveFillWaitNs, periodNs / 4);
+    if (fill.latestStartNs > 0 && fill.latestStartNs < deadlineNs) deadlineNs = fill.latestStartNs;
+    return deadlineNs;
+}
 
 // The next refresh after `lastNs`, which has a picture, that a draw begun at `nowNs` still
 // reaches; handed over the compositor's `leadNs` before it, as a real picture is. The pacer wants

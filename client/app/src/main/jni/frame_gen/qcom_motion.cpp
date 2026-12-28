@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstring>
 #include <mutex>
@@ -187,7 +188,8 @@ struct QcomMotion::State {
     std::thread thread;
     std::mutex mutex;
     std::condition_variable wake;
-    bool quit = false, ready = false, restart = false, waiting = false;
+    bool quit = false, ready = false, restart = false, waiting = false, finished = false;
+    int64_t completedId = 0;
     std::string error;
     SearchPicture next;
     SearchAnswer done;
@@ -227,12 +229,18 @@ bool QcomMotion::State::setUpContext() {
     EGLConfig config = nullptr;
     EGLint count = 0;
     if (!eglChooseConfig(display, wanted, &config, 1, &count) || count == 0) return fail("no EGL config");
-    // Below the renderers: a search never comes before a real picture's draw
-    const bool priority = hasWord(extensions, "EGL_IMG_context_priority");
-    const EGLint attributes[] = {EGL_CONTEXT_CLIENT_VERSION, 3,
-                                 priority ? EGL_CONTEXT_PRIORITY_LEVEL_IMG : EGL_NONE,
-                                 EGL_CONTEXT_PRIORITY_LOW_IMG, EGL_NONE};
-    context = eglCreateContext(display, config, EGL_NO_CONTEXT, attributes);
+    // Below high-priority renderers so a real picture's draw still comes first, without starving
+    // the search behind async decode. Fall back to a plain context if the extension is absent or rejected.
+    const EGLint plainAttributes[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    if (hasWord(extensions, "EGL_IMG_context_priority")) {
+        const EGLint mediumAttributes[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_CONTEXT_PRIORITY_LEVEL_IMG,
+                                           EGL_CONTEXT_PRIORITY_MEDIUM_IMG, EGL_NONE};
+        context = eglCreateContext(display, config, EGL_NO_CONTEXT, mediumAttributes);
+        if (context == EGL_NO_CONTEXT) eglGetError();
+    }
+    if (context == EGL_NO_CONTEXT) {
+        context = eglCreateContext(display, config, EGL_NO_CONTEXT, plainAttributes);
+    }
     const EGLint tiny[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
     surface = eglCreatePbufferSurface(display, config, tiny);
     if (context == EGL_NO_CONTEXT || surface == EGL_NO_SURFACE || !eglMakeCurrent(display, surface, surface, context)) {
@@ -465,15 +473,20 @@ void QcomMotion::State::run() {
         waiting = false;
         if (restart) havePrevious = false;
         restart = false;
+        const int64_t pictureId = picture.id;
         lock.unlock();
         search(picture);
         if (picture.fence >= 0) close(picture.fence);
         picture = {};  // back to the decoder before waiting for the next
         lock.lock();
+        completedId = pictureId;
+        wake.notify_all();
     }
     if (next.fence >= 0) close(next.fence);
     next = {};
     done = {};
+    finished = true;
+    wake.notify_all();
     lock.unlock();
     tearDown();
 }
@@ -558,6 +571,17 @@ bool QcomMotion::latest(SearchAnswer* out) {
     if (!state_->done.buffer) return false;
     *out = state_->done;
     return true;
+}
+
+bool QcomMotion::waitFinished(int64_t id, int64_t timeoutNs) {
+    std::unique_lock<std::mutex> lock(state_->mutex);
+    const auto matched = [this, id] {
+        return id > 0 ? state_->completedId >= id : state_->completedId == id;
+    };
+    const bool reached = state_->wake.wait_for(
+            lock, std::chrono::nanoseconds(std::max<int64_t>(timeoutNs, 0)),
+            [this, &matched] { return matched() || state_->quit || state_->finished || !state_->error.empty(); });
+    return reached && matched() && state_->error.empty() && !state_->quit;
 }
 
 std::string QcomMotion::failure() {

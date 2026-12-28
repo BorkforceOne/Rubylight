@@ -98,6 +98,13 @@ enum class Buffers {
     Drawn,    // the luma drawn here, in hardware buffers of its own
 };
 
+// Outcome of waiting for a picture's asynchronous motion search.
+enum class MoveWait {
+    Ready,        // motion is available now
+    Pending,      // still running after the requested wait slice
+    Unavailable,  // no asynchronous search is pending for this picture (or it failed)
+};
+
 class VulkanFrameGen {
 public:
     // Makes that pipeline, on the thread of begin(); false when it cannot.
@@ -135,6 +142,8 @@ public:
     void collect(FillSchedule* schedule);
     // Whether motion() has what it takes for picture `id`.
     bool moves(int64_t id);
+    // Waits up to `timeoutNs` for an asynchronous search of picture `id` to finish.
+    MoveWait waitMoves(int64_t id, int64_t timeoutNs);
     // Whether picture `id` can be moved on, by the motion that led to it. Records what is still
     // missing for that, outside a render pass.
     bool motion(VkCommandBuffer commands, int64_t id);

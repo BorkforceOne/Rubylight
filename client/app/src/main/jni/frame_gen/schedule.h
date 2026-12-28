@@ -226,6 +226,14 @@ inline uint64_t ticksBetween(uint64_t from, uint64_t to, uint64_t mask) {
     return ticks > mask / 2 ? 0 : ticks;
 }
 
+// Lower-quartile sample of probe timings: ignores a single abnormally short sample while resisting
+// one-sided positive spikes from concurrent decode or GPU preemption during a live stream.
+inline int64_t lowerQuartileNs(std::vector<int64_t> times) {
+    if (times.empty()) return 0;
+    std::sort(times.begin(), times.end());
+    return times[times.size() / 4];
+}
+
 // Notices when the search, the check and the draws take more of their time than there is beside the
 // real picture's own draw, for several seconds on end. The self-test's limit is a lower one: it
 // times neither the draws nor the clock a stream leaves the GPU at.

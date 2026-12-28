@@ -380,6 +380,46 @@ mod tests {
     }
 
     #[test]
+    fn qualcomm_probe_fits_fold_wall_clock_and_rejects_slow() {
+        let trial = |search, right, took_ns| FrameGenTrial {
+            search,
+            right,
+            took_ns,
+        };
+        let choose_by = |by, trials: &[FrameGenTrial]| {
+            // SAFETY: a slice's own pointer and length.
+            unsafe { (API.choose)(trials.as_ptr(), trials.len(), 8_333_333, by) }
+        };
+        let fold_qcom = [trial(1, 1.0, 1_730_000)];
+        assert_eq!(
+            choose_by(0, &fold_qcom),
+            1,
+            "Automatic accepts 1.73 ms Qcom"
+        );
+        assert_eq!(
+            choose_by(1, &fold_qcom),
+            1,
+            "Own stand-in accepts 1.73 ms Qcom"
+        );
+        assert_eq!(choose_by(2, &fold_qcom), 1, "Chip accepts 1.73 ms Qcom");
+        assert_eq!(
+            choose_by(0, &[trial(1, 1.0, 2_230_000)]),
+            -1,
+            "Automatic rejects > 2.22 ms Qcom"
+        );
+        assert_eq!(
+            choose_by(2, &[trial(1, 1.0, 2_780_000)]),
+            -1,
+            "Chip rejects > 2.78 ms Qcom"
+        );
+        assert_eq!(
+            choose_by(0, &[trial(0, 1.0, 1_730_000)]),
+            -1,
+            "Shader keeps 1.67 ms limit"
+        );
+    }
+
+    #[test]
     fn a_game_at_half_the_streams_rate_is_expected_to_go_on() {
         assert_eq!(((API.is_new)(0.2, 0.0), (API.is_new)(0.0, 0.0)), (1, 0));
         let repeats = (API.repeats_new)();

@@ -466,6 +466,17 @@ bool VulkanFrameGen::moves(int64_t id) {
     return picture && (picture->moved || answered(picture));
 }
 
+MoveWait VulkanFrameGen::waitMoves(int64_t id, int64_t timeoutNs) {
+    if (!on()) return MoveWait::Unavailable;
+    Known* const picture = known(id);
+    if (!picture) return MoveWait::Unavailable;
+    if (picture->moved || answered(picture)) return MoveWait::Ready;
+    if (!qualcomm_ || !picture->pushed || !qualcomm_->failure().empty()) return MoveWait::Unavailable;
+    const bool finished = qualcomm_->waitFinished(picture->id, timeoutNs);
+    if (answered(picture)) return MoveWait::Ready;
+    return finished || !qualcomm_->failure().empty() ? MoveWait::Unavailable : MoveWait::Pending;
+}
+
 bool VulkanFrameGen::motion(VkCommandBuffer commands, int64_t id) {
     if (!moves(id)) return false;
     Known* const picture = known(id);

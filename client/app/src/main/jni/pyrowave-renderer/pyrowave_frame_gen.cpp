@@ -200,8 +200,24 @@ bool Renderer::genFill(int index, const PyroWaveFill &fill, bool *stale) {
     gen.lastShownNs = shownNs;
     if (index != gen.slot || !genRuns()) return true;
     const FrameWarpApi *warp = warpApi.load(std::memory_order_acquire);
-    if (!gen.schedule.fills(shownNs, presentTiming.periodNs(), warp != nullptr) ||
-        (gen.schedule.phaseAt(shownNs) > 0.0f && !gen.engine.moves(gen.schedule.held()))) return true;
+    const int64_t periodNs = presentTiming.periodNs();
+    if (!gen.schedule.fills(shownNs, periodNs, warp != nullptr)) return true;
+    if (gen.schedule.phaseAt(shownNs) > 0.0f && !gen.engine.moves(gen.schedule.held())) {
+        const int64_t held = gen.schedule.held();
+        const int64_t deadlineNs = pyroFillMoveDeadlineNs(fill, periodNs);
+        constexpr int64_t kWaitSliceNs = 300'000;
+        framegen::MoveWait wait = framegen::MoveWait::Pending;
+        while (wait == framegen::MoveWait::Pending) {
+            const int64_t remainingNs = deadlineNs - nowNs();
+            if (remainingNs <= 0) break;
+            {
+                std::lock_guard<std::mutex> lock(slotMutex);
+                if (stopPresenter || failed || (stale == nullptr && schedule.ready() >= 0)) return true;
+            }
+            wait = gen.engine.waitMoves(held, std::min(remainingNs, kWaitSliceNs));
+        }
+        if (wait != framegen::MoveWait::Ready) return true;
+    }
     return presentAgain(index, warp, shownNs, fill.desiredNs, stale);
 }
 
@@ -211,9 +227,10 @@ bool Renderer::genFill(int index, const PyroWaveFill &fill, bool *stale) {
 bool Renderer::genFillBefore(int64_t targetNs, int64_t submitNs) {
     bool stale = false;
     while (true) {
-        const PyroWaveFill fill = genNext(nowNs());
+        PyroWaveFill fill = genNext(nowNs());
         if (fill.shownNs == 0 || fill.shownNs > targetNs - presentTiming.periodNs() / 2 ||
             fill.wakeNs + framegen::kDrawNs > submitNs) return true;
+        fill.latestStartNs = submitNs - framegen::kDrawNs;
         int index;
         {
             std::unique_lock<std::mutex> lock(slotMutex);
