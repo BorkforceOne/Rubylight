@@ -351,14 +351,15 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
                 )
             },
             |previous, applied| {
-                let current = crate::display::mode(&m.display_name)?;
+                let name = crate::display::Topology::current_name(id)?;
+                let current = crate::display::mode(&name)?;
                 if (
                     current.dmPelsWidth,
                     current.dmPelsHeight,
                     current.dmDisplayFrequency,
                 ) == applied
                 {
-                    crate::display::set_mode(&m.display_name, previous.0, previous.1, previous.2)?;
+                    crate::display::set_mode(&name, previous.0, previous.1, previous.2)?;
                 }
                 Ok(())
             },

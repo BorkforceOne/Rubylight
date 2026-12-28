@@ -75,6 +75,38 @@ fn successful_ccd_verifies_both_size_and_rate_on_the_tv_after_renumbering() -> R
 }
 
 #[test]
+fn orientation_commits_follow_the_tv_after_ccd_or_skip_a_missing_identity() -> Result<()> {
+    for present in [true, false] {
+        let (mut topology, monitors) = tv_and_desk(false);
+        topology.paths[0].targetInfo.rotation = DISPLAYCONFIG_ROTATION_IDENTITY;
+        let swapped = std::cell::Cell::new(false);
+        let mut writes = Vec::new();
+        topology.apply_rotations(
+            &std::collections::BTreeMap::from([("tv".into(), 2)]),
+            monitors,
+            |_| {
+                swapped.set(true);
+                Ok(())
+            },
+            |id, rotation| {
+                assert!(swapped.get());
+                let (_, mut current) = tv_and_desk(true);
+                current.retain(|m| present || m.device_id != "tv");
+                if let Ok(target) = Topology::device(current, id) {
+                    writes.push((target.display_name, rotation));
+                }
+            },
+        )?;
+        if present {
+            assert_eq!(writes, [(DISPLAY2.to_owned(), 2)]);
+        } else {
+            assert!(writes.is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn each_fractional_gdi_candidate_follows_the_original_device() {
     let swapped = std::cell::Cell::new(false);
     let mut writes = Vec::new();

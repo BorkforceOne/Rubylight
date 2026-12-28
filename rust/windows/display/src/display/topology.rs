@@ -110,7 +110,21 @@ impl Topology {
         &mut self,
         rotations: &std::collections::BTreeMap<String, u32>,
     ) -> Result<()> {
-        let monitors = self.basic_monitors();
+        self.apply_rotations(
+            rotations,
+            self.basic_monitors(),
+            Self::restore,
+            Self::commit_rotation,
+        )
+    }
+
+    fn apply_rotations(
+        &mut self,
+        rotations: &std::collections::BTreeMap<String, u32>,
+        monitors: Vec<Monitor>,
+        apply_ccd: impl FnOnce(&Self) -> Result<()>,
+        mut commit: impl FnMut(&str, u32),
+    ) -> Result<()> {
         let mut changed = Vec::new();
         for monitor in monitors {
             if let Some(rotation) = rotations.get(&monitor.device_id) {
@@ -139,25 +153,42 @@ impl Topology {
                     }
                     path.targetInfo.rotation = DISPLAYCONFIG_ROTATION(*rotation as i32);
                     path.targetInfo.Anonymous.modeInfoIdx = DISPLAYCONFIG_PATH_MODE_IDX_INVALID;
-                    changed.push((monitor.display_name, *rotation));
+                    changed.push((monitor.device_id, *rotation));
                 }
             }
         }
         if !changed.is_empty() {
-            self.restore()?;
+            apply_ccd(self)?;
             super::end_trace::committed("rotation", false);
-            for (display_name, rotation) in changed {
-                if let Err(error) = super::modes::commit_rotated_mode(&display_name, rotation) {
-                    tracing::warn!(
-                        output = %display_name,
-                        rotation,
-                        error = %format!("{error:#}"),
-                        "GDI orientation commit after SetDisplayConfig rotation failed"
-                    );
-                }
+            for (id, rotation) in changed {
+                commit(&id, rotation);
             }
         }
         Ok(())
+    }
+
+    fn device(monitors: Vec<Monitor>, id: &str) -> Result<Monitor> {
+        anyhow::ensure!(!id.is_empty(), "display identity unavailable");
+        monitors
+            .into_iter()
+            .find(|m| m.device_id == id && !m.display_name.is_empty())
+            .context("display unavailable")
+    }
+
+    pub(crate) fn current_name(id: &str) -> Result<String> {
+        Ok(Self::device(basic_monitors()?, id)?.display_name)
+    }
+
+    /// A CCD commit or a previous GDI commit can reassign a display name.
+    pub(super) fn commit_rotation(id: &str, rotation: u32) {
+        if let Err(error) = Self::current_name(id)
+            .and_then(|name| super::modes::commit_rotated_mode(&name, rotation))
+        {
+            tracing::warn!(
+                id, rotation, error = %format!("{error:#}"),
+                "GDI orientation commit failed"
+            );
+        }
     }
     pub fn nodes(&self) -> Result<Vec<butterpollo_media_policy::topology::Node>> {
         self.nodes_of(self.basic_monitors())
@@ -451,10 +482,7 @@ impl Topology {
         // original device for each subsequent read and fallback write.
         let target = || -> Result<_> {
             let (topology, monitors) = query()?;
-            let current = monitors
-                .into_iter()
-                .find(|m| m.device_id == monitor.device_id)
-                .context("display unavailable")?;
+            let current = Self::device(monitors, &monitor.device_id)?;
             Ok((topology, current))
         };
         let applied = || {
