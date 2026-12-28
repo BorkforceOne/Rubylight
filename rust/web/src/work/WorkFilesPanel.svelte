@@ -86,6 +86,7 @@
 
   const uid = $props.id();
   let fileInput = $state<HTMLInputElement>();
+  let foldersSection = $state<HTMLElement>();
   let dragActive = $state(false);
   let allTransfers = $state(false);
   /** Active transfers and undismissed failures stay in view when more files arrive. */
@@ -157,6 +158,12 @@
 
   function troubled(state: WorkFileTransferState) {
     return state === 'failed' || state === 'rejected';
+  }
+
+  function refresh() {
+    // The focused button goes away while the list loads. Keep Escape in this panel.
+    foldersSection?.focus({ preventScroll: true });
+    onrefresh();
   }
 
   function handlePickedFiles(event: Event & { currentTarget: HTMLInputElement }) {
@@ -263,7 +270,7 @@
     </section>
   {/if}
 
-  <section aria-label="Shared folders">
+  <section bind:this={foldersSection} tabindex="-1" aria-label="Shared folders">
     {#if reconnect || folderError}
       <div class="notice danger" role="alert" {@attach revealFailure}>
         {#if reconnect}
@@ -271,7 +278,7 @@
           <WorkButton onclick={onclose}>Close files</WorkButton>
         {:else}
           <FailureText title="Could not load shared folders." detail={folderError} />
-          <WorkButton icon="refresh" onclick={onrefresh}>Look again</WorkButton>
+          <WorkButton icon="refresh" onclick={refresh}>Look again</WorkButton>
         {/if}
       </div>
     {/if}
@@ -279,7 +286,7 @@
       <p class="quiet" role="status">Checking shared folders…</p>
     {:else if sharesReady && sharedFolders.length === 0 && !folderError && !reconnect}
       <p class="quiet">No folder is shared. On the PC, open Rubylight, go to Work and share one.</p>
-      <div class="buttons"><WorkButton icon="refresh" onclick={onrefresh}>Look again</WorkButton></div>
+      <div class="buttons"><WorkButton icon="refresh" onclick={refresh}>Look again</WorkButton></div>
     {:else if sharesReady && sharedFolders.length && !reconnect}
       <div class="shares">
         <div class="folders" role="group" aria-label="Choose a folder">
@@ -291,7 +298,7 @@
           {/each}
         </div>
         {#if !folderError}
-          <WorkButton variant="ghost" icon="refresh" label="Look again" onclick={onrefresh} />
+          <WorkButton variant="ghost" icon="refresh" label="Look again" onclick={refresh} />
         {/if}
       </div>
 

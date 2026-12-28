@@ -1900,6 +1900,33 @@ test('Wave 19B-Fix2 H1: late mismatched file_transfer_complete and generic updat
   });
 });
 
+test('a policy change drops a pending clipboard reply, never replays it and releases the queued share list', async () => {
+  await withMockWebRtc(async () => {
+    const { live, control } = await connectAuthenticatedWorkStream();
+    try {
+      for (const request of [
+        () => live.requestClipboardText(),
+        () => live.requestClipboardImage(),
+        () => live.sendClipboardText('draft'),
+        () => live.sendClipboardImage('image/png', work.base64ToBytes(VALID_PNG_B64)),
+      ]) {
+        const start = control.sent.length;
+        const replies = Promise.allSettled([request(), live.listSharedFolders()]);
+        control.deliver({ type: 'work-error', message: 'Shared folders changed. Refresh files and restart affected transfers.' });
+        assert.equal(control.sent.at(-1).type, 'files_list_shares');
+        control.deliver({ type: 'files-shares', policy_revision: 2, shared_folders: [] });
+        const [interrupted, shares] = await replies;
+        assert.equal(interrupted.reason.code, 'policy-changed');
+        assert.equal(shares.value.policyRevision, 2);
+        assert.equal(control.sent.length, start + 2);
+        assert.equal(live.isControlReady(), true);
+      }
+    } finally {
+      live.teardown();
+    }
+  });
+});
+
 test('Wave 19B-Fix2 H2: uncorrelated RPC A timeout desyncs control pipe so late A reply can never complete RPC B', async () => {
   await withMockWebRtc(async () => {
     const controlReadyEvents = [];

@@ -1499,22 +1499,97 @@ test('changing a share during refresh stops the batch until the destination is k
     .filter(m => m.type === 'file_transfer_start').map(m => [m.name, m.share_id])), [['first.txt', 1], ['selected-again.txt', 1]]);
 });
 
+async function holdFirstUploadRead(page) {
+  await page.evaluate(() => {
+    const read = File.prototype.arrayBuffer;
+    File.prototype.arrayBuffer = function () {
+      File.prototype.arrayBuffer = read;
+      return new Promise(resolve => { window.__workMock.finishRead = () => resolve(read.call(this)); });
+    };
+  });
+}
+
+test('a share refresh retires the old read before the host can reply about a replacement with the same ID', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
+  await toolbar.getByRole('button', { name: /Files/ }).click();
+  const files = page.getByRole('complementary', { name: 'Files' });
+  await files.getByText('Drop files here to put them in Projects.').waitFor();
+  await holdFirstUploadRead(page);
+  const picker = files.locator('input[type="file"]');
+  await picker.setInputFiles(['reading.txt', 'queued.txt'].map(name => ({ name, mimeType: 'text/plain', buffer: Buffer.from('abc') })));
+  await page.waitForFunction(() => !!window.__workMock.finishRead);
+  await page.evaluate(() => {
+    // The host changes the root before it handles the list request. Delay every reply.
+    const mock = window.__workMock;
+    mock.newRoot = mock.holdShares = mock.deferUploadComplete = true;
+  });
+  await files.getByRole('button', { name: 'Look again' }).click();
+  await page.waitForFunction(() => window.__workMock.controlSent.filter(m => m.type === 'files_list_shares').length === 2);
+  await page.evaluate(() => window.__workMock.finishRead());
+  await page.waitForFunction(() => window.__workMock.pendingUploads.length || document.body.innerText.includes('Cancelled'));
+  const starts = () => page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'file_transfer_start').map(m => m.name));
+  assert.deepEqual(await starts(), []);
+  await page.evaluate(() => {
+    const mock = window.__workMock;
+    const changed = { type: 'work-error', message: 'Shared folders changed. Refresh files and restart affected transfers.' };
+    mock.deliverControl(changed);
+    mock.deliverControl(changed);
+    mock.deliverControl({ type: 'files-shares', policy_revision: 2, shared_folders: [{ id: 1, name: 'Archive', read_only: false }] });
+    mock.holdShares = mock.deferUploadComplete = false;
+  });
+  const retry = files.getByRole('alert').getByRole('button', { name: 'Look again' });
+  await retry.waitFor();
+  assert.equal(await picker.count(), 0);
+  assert.equal(await page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'files_list_shares').length), 2);
+  await retry.click();
+  await files.getByText('Drop files here to put them in Archive.').waitFor();
+  await picker.setInputFiles({ name: 'explicit.txt', mimeType: 'text/plain', buffer: Buffer.from('ok') });
+  await files.getByText(/^Saved on the private desktop/).waitFor();
+  assert.deepEqual(await starts(), ['explicit.txt']);
+});
+
+test('looking again leaves an explicit clipboard batch and an already sent share transfer alone', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
+  await toolbar.getByRole('button', { name: /Files/ }).click();
+  const files = page.getByRole('complementary', { name: 'Files' });
+  await files.getByText('readme.txt').waitFor();
+  const picker = files.locator('input[type="file"]');
+  const file = name => ({ name, mimeType: 'text/plain', buffer: Buffer.from('abc') });
+  await page.evaluate(() => { window.__workMock.deferUploadComplete = window.__workMock.holdShares = true; });
+  await picker.setInputFiles([file('sent.txt'), file('later.txt')]);
+  await page.waitForFunction(() => window.__workMock.pendingUploads.length === 1);
+  await files.getByRole('button', { name: 'Look again' }).click();
+  await page.evaluate(() => {
+    const mock = window.__workMock;
+    mock.pendingUploads[0].finish();
+    mock.deferUploadComplete = false;
+  });
+  await files.getByText(/^Saved on the private desktop/).waitFor();
+  await page.evaluate(() => window.__workMock.deliverControl({ type: 'files-shares', policy_revision: 2, shared_folders: [] }));
+  await files.getByText(/Drop files here to put them on the private desktop/).waitFor();
+  await holdFirstUploadRead(page);
+  await picker.setInputFiles([file('copy.txt'), file('more.txt')]);
+  await page.waitForFunction(() => !!window.__workMock.finishRead);
+  await files.getByRole('button', { name: 'Look again' }).click();
+  await page.evaluate(() => window.__workMock.finishRead());
+  await files.getByRole('listitem').filter({ hasText: 'more.txt' }).getByText(/^Saved on the private desktop/).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'file_transfer_cancel')), []);
+  assert.deepEqual(await page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'file_transfer_start')
+    .map(m => [m.name, m.share_id ?? null])), [['sent.txt', 1], ['copy.txt', null], ['more.txt', null]]);
+});
+
 test('a policy change retires a drop still being read and never redirects it to the clipboard', async (t) => {
   const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
   await toolbar.getByRole('button', { name: /Files/ }).click();
   const files = page.getByRole('complementary', { name: 'Files' });
   await files.getByText('readme.txt').waitFor();
+  await holdFirstUploadRead(page);
   await files.locator('.dropzone').evaluate(zone => {
     const mock = window.__workMock;
     mock.holdShares = true;
     const picker = zone.querySelector('input');
     const dataTransfer = new DataTransfer();
     for (const name of ['reading.txt', 'queued.txt']) dataTransfer.items.add(new File(['abc'], name));
-    const read = File.prototype.arrayBuffer;
-    File.prototype.arrayBuffer = function () {
-      File.prototype.arrayBuffer = read;
-      return new Promise(resolve => { mock.finishRead = () => resolve(read.call(this)); });
-    };
     mock.drop = () => zone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
     mock.pick = () => {
       picker.files = dataTransfer.files;
@@ -1546,8 +1621,8 @@ test('a policy change retires a drop still being read and never redirects it to 
     .map(m => [m.name, 'share_id' in m])), [['explicit.txt', false]]);
 });
 
-test('policy notifications reuse the one share refresh queued behind a clipboard request', async (t) => {
-  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
+test('a policy notification frees the one queued share refresh when the host discards a clipboard read', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 }, { prepare: p => p.clock.install() });
   await toolbar.getByRole('button', { name: /Clipboard/ }).click();
   await page.evaluate(() => { window.__workMock.holdRead = true; });
   await page.getByRole('button', { name: 'Get text' }).click();
@@ -1560,13 +1635,33 @@ test('policy notifications reuse the one share refresh queued behind a clipboard
   await page.evaluate(() => {
     const mock = window.__workMock;
     mock.newRoot = true;
-    mock.deliverControl({ type: 'work-error', message: 'Shared folders changed' });
-    mock.deliverControl({ type: 'work-error', message: 'Shared folders changed' });
-    mock.deliverControl({ type: 'clipboard-text', text: 'Ready' });
+    mock.deliverControl({ type: 'work-error', message: 'Shared folders changed. Refresh files and restart affected transfers.' });
   });
+  assert.equal(await page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'files_list_shares').length), 1);
   await files.getByText('Drop files here to put them in Archive.').waitFor();
   await files.getByText('readme.txt').waitFor();
+  await page.clock.fastForward(16_000);
+  assert.equal(await files.getByRole('alert').count(), 0);
   assert.equal(await page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'files_list_shares').length), 1);
+  assert.equal(await page.evaluate(() => window.__workMock.controlSent.filter(m => m.type === 'clipboard_read').length), 1);
+  await files.getByRole('button', { name: 'Close files' }).click();
+  await page.locator('.video-surface').click();
+  await toolbar.getByText('Keyboard on the PC').waitFor();
+});
+
+test('Enter on Look again keeps focus in Files so Escape works while the list is pending', async (t) => {
+  const { page, toolbar } = await openDesktop(t, { width: 1280, height: 800 });
+  const open = toolbar.getByRole('button', { name: /Files/ });
+  await open.click();
+  const files = page.getByRole('complementary', { name: 'Files' });
+  await files.getByText('readme.txt').waitFor();
+  await page.evaluate(() => { window.__workMock.holdShares = true; });
+  await files.getByRole('button', { name: 'Look again' }).press('Enter');
+  await files.getByText('Checking shared folders…').waitFor();
+  assert.equal(await files.evaluate(el => el.contains(document.activeElement)), true);
+  await page.keyboard.press('Escape');
+  await files.waitFor({ state: 'detached' });
+  assert.equal(await open.evaluate(el => el === document.activeElement), true);
 });
 
 test('a long upload batch keeps undismissed failures in view', async (t) => {

@@ -191,6 +191,8 @@ export interface WorkFileDownloaded {
 export interface WorkFileSendOptions {
   shareId?: number;
   path?: string;
+  /** A refresh can retire a selection while its file is being read, before the first frame. */
+  startSignal?: AbortSignal;
   /** For the clipboard: files with the same batch are on it together. */
   batch?: string;
   transferId?: string;
@@ -2769,12 +2771,11 @@ export class WorkStream implements SurfaceInputStream {
             this.failDownload(id, slot.name, message, false);
           }
         }
+        // The host clears both the pending clipboard read and all queued replies.
+        // Release the next request without replaying the interrupted operation.
         const request = this.activeControlRpc?.kind;
-        const listing = request === 'files_list' || request === 'files_list_shares';
-        if (listing) {
-          this.settleActiveControlRpc(undefined, err);
-        }
-        this.callbacks.onWorkError?.({ message, policyChanged: true, request: listing ? request : undefined });
+        this.settleActiveControlRpc(undefined, err);
+        this.callbacks.onWorkError?.({ message, policyChanged: true, request });
         return;
       }
 
@@ -4267,7 +4268,7 @@ export class WorkStream implements SurfaceInputStream {
       }
     };
 
-    if (isCancelled()) {
+    if (isCancelled() || options?.startSignal?.aborted) {
       throw new SignallingError('File transfer was cancelled.', 'transfer-cancelled');
     }
 
@@ -4276,7 +4277,7 @@ export class WorkStream implements SurfaceInputStream {
     if (bytes.byteLength > WORK_FILE_MAX_BYTES) {
       throw new SignallingError('Selected file exceeds the file size limit.', 'file-too-large');
     }
-    if (isCancelled()) {
+    if (isCancelled() || options?.startSignal?.aborted) {
       throw new SignallingError('File transfer was cancelled.', 'transfer-cancelled');
     }
     this.assertNotExpired();

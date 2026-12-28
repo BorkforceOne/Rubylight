@@ -130,6 +130,7 @@
   let sharedFolders = $state<WorkSharedFolder[]>([]);
   let shareList = $state<'idle' | 'pending' | 'ready'>('idle');
   let shareGeneration = 0;
+  let shareSelection = new AbortController();
   let activeShareId = $state<number | null>(null);
   let folderListing = $state.raw<WorkFolderListing | null>(null);
   let loadingFolder = $state(false);
@@ -683,6 +684,10 @@
     const canWrite = Boolean(effectiveCaps?.filesWrite);
     if (!canRead && !canWrite) return;
 
+    // The host can resolve the next start against a replacement folder as soon
+    // as it sees our list request, before we see its policy notification.
+    shareSelection.abort();
+    shareSelection = new AbortController();
     ++folderRequestSeq;
     shareList = 'pending';
     folderListing = null;
@@ -1632,6 +1637,7 @@
     shareId: number | null,
     path: string,
     batch: string,
+    startSignal: AbortSignal | undefined,
   ): Promise<boolean> {
     if (!isAttachmentCurrent(myId, mySignal) || stream !== activeStream || !effectiveCaps?.filesWrite || !grant) {
       return false;
@@ -1676,7 +1682,7 @@
         {
           transferId,
           signal: controller.signal,
-          ...(shareId !== null ? { shareId, path } : { batch }),
+          ...(shareId !== null ? { shareId, path, startSignal } : { batch }),
         },
       );
       if (!isAttachmentCurrent(myId, mySignal) || stream !== activeStream) return false;
@@ -1740,8 +1746,9 @@
       return;
     }
     const batch = `drop-${localTransferSeq + 1}`;
+    const startSignal = destination.shareId === null ? undefined : shareSelection.signal;
     for (const file of files) {
-      if (generation !== shareGeneration || controlLost || transfersFull ||
+      if (startSignal?.aborted || generation !== shareGeneration || controlLost || transfersFull ||
           !isAttachmentCurrent(myId, mySignal) || stream !== activeStream || phase !== 'streaming') {
         break;
       }
@@ -1753,6 +1760,7 @@
         destination.shareId,
         destination.path,
         batch,
+        startSignal,
       );
       if (!keepGoing) break;
     }
