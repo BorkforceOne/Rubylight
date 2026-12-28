@@ -4,7 +4,7 @@
    * switch is on and none can, the host refuses every start it covers (rubylight#335): this says so, where to
    * change it and how to go back.
    */
-  import { backgroundPlace, readBackgroundStart } from '../lib/background-start';
+  import { backgroundPlace, readBackgroundStart, WORKSTATION_GAME_LIMITS } from '../lib/background-start';
   import { poll } from '../lib/format';
   import { settingLink } from '../lib/quick-switch';
   import { link } from '../lib/router.svelte';
@@ -53,14 +53,15 @@
     The co-op helper runs these games. It works with the games it supports, with controllers only, and blocks games
     with anti-cheat. Everything else stays closed while this is on.
   </p>
-{:else if start}
-  <p class="note">
-    Work runs these games, each in a Windows session of its own. The device alone gets the game’s picture, its
-    stereo sound and one controller; keyboard, mouse and touch don’t reach the game. One device can play at a time, with
-    Nightjar, and not while Work is in use. A controller that is connected to this PC or used in another
-    stream keeps the game from starting, and connecting one later ends it. The library entry has to start the game’s own
-    .exe without extra options, and games with anti-cheat stay closed. So does everything else while this is on.
-  </p>
+{:else if start && host?.background_mode === 'workstation'}
+  <div class="note">
+    <p>
+      Work runs these games in a separate Windows session. Only the device running Nightjar gets the game’s picture,
+      sound and controller. Keyboard, mouse and touch don’t reach the game. The library entry has to start the game’s
+      own .exe without extra options, and games with anti-cheat stay closed. So does everything else while this is on.
+    </p>
+    <p>{WORKSTATION_GAME_LIMITS}</p>
+  </div>
 {:else}
   <p class="note">
     {@render mode()} decides how these games run. Work gives a game a Windows session of its own, with its own
@@ -76,6 +77,9 @@
     color: var(--muted);
     font-size: var(--text-xs);
     line-height: 1.45;
+  }
+  .note p + p {
+    margin-block-start: var(--space-2);
   }
   .guide {
     display: inline-flex;

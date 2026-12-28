@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
-import { createTestServer } from './test-server.mjs';
+import { createTestServer, visible } from './test-server.mjs';
 
 globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
@@ -175,12 +175,25 @@ test('a background switch says what the host says: how games run, or why none ca
   }
 });
 
-test('what a background game in Workstation can’t do stays said', async () => {
+test('the Workstation game hint keeps the setup warning once, alongside the editor restrictions', async () => {
+  const { DEFAULT_WORKSTATION_PROVISIONING: saved, cloneProvisioning } = await server.ssrLoadModule('/src/lib/workstations.ts');
+  const setup = visible(await body('workstations/SetupPanel', {
+    saved, draft: cloneProvisioning(saved), checks: [], open: true, onsave() {}, onreset() {},
+  })).replace(/\s+/g, ' ');
+  const limits = setup.match(/<p [^>]*id="[^"]+-background-games-limits"[^>]*>([^<]+)<\/p>/)?.[1].trim();
+  assert.match(limits, /change of this PC’s speakers.*ordinary stream.*starts and ends.*Progress the game has not saved is lost/);
   const { offer, mode } = OFFERS.find((one) => one.offer.open && one.mode === 'workstation');
-  const text = (await body('BackgroundGameHint', { host: { background_mode: mode, background_start: offer }, on: true })).replace(/\s+/g, ' ');
-  for (const limit of ['stereo sound and one controller', 'keyboard, mouse and touch don’t reach the game', 'One device can play at a time',
-    'not while Work is in use', 'connected to this PC or used in another stream', 'connecting one later ends it', 'games with anti-cheat stay closed', 'So does everything else']) {
-    assert.ok(text.includes(limit), limit);
+  const hint = async host => visible(await body('BackgroundGameHint', { host, on: true })).replace(/\s+/g, ' ');
+  const text = await hint({ background_mode: mode, background_start: offer });
+  assert.equal(text.split(limits).length, 2, 'show the same warning exactly once');
+  for (const limit of ['one controller and stereo sound', 'keyboard, mouse and touch don’t reach the game', 'One device at a time',
+    'not while Work is in use', 'connected to this PC or used in another stream', 'Connecting one later ends the game', 'Nightjar',
+    'game’s own .exe without extra options', 'games with anti-cheat stay closed', 'So does everything else']) {
+    assert.ok(text.toLowerCase().includes(limit.toLowerCase()), limit);
+  }
+  for (const host of [null, { background_start: offer }, { background_mode: 'coop_helper', background_start: offer },
+    { background_mode: mode, background_start: OFFERS.find(one => one.offer.closed === 'checking').offer }]) {
+    assert.doesNotMatch(await hint(host), /change of this PC’s speakers|Progress the game has not saved/);
   }
 });
 
