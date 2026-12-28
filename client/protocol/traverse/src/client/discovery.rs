@@ -301,23 +301,27 @@ impl ClientTunnel {
             // Keep the authenticated session for a native retry, never the
             // process-local provider addresses. Retry with a fresh device nonce.
             let path = add_target(native.known, Target::from_record(reply))?;
-            if !self.wait_for_fallback(&path, local, probes.take())? {
+            if !self.wait_for_fallback(&path, local, probes)? {
                 break;
             }
-            // Losing an established connection starts normal native recovery.
-            // A private challenge that never connected cannot restart it.
-            if matches!(
-                *self.shared.status.lock().unwrap(),
-                Status::Connected { .. }
-            ) {
-                discovery.public_failure = None;
-                discovery.reserved = None;
-            }
-            self.set(Status::LookingUp);
-            node.clear_handler();
-            self.shared.tunnel.lock().unwrap().take();
+            probes = None;
+            self.resume_discovery(node, &path, &mut discovery);
         }
         Ok(())
+    }
+
+    pub(super) fn resume_discovery(&self, node: &Node, path: &Path, discovery: &mut Discovery) {
+        // Each client tunnel starts at revision zero. Only a connected peer
+        // advances it, even if the acknowledgement and close arrived between
+        // polls and the client still says Punching.
+        if path.tunnel.outer_revision() != 0 {
+            self.shared.remaining.lock().unwrap().take();
+            discovery.public_failure = None;
+            discovery.reserved = None;
+        }
+        self.set(Status::LookingUp);
+        node.clear_handler();
+        self.shared.tunnel.lock().unwrap().take();
     }
 }
 

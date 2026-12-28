@@ -220,12 +220,37 @@ fn fallback_keeps_the_live_session_against_a_stale_signed_directory() {
 
 #[test]
 fn authenticated_close_before_first_connected_poll_does_not_retry_native() {
+    let reason = close_before_poll(true, &[]).unwrap_err();
+    assert!(reason.contains("the other side ended the connection"));
+}
+
+#[test]
+fn private_retry_close_before_first_poll_recovers_only_an_established_path() {
+    assert_eq!(close_before_poll(false, crate::overlay::RETRY).unwrap(), 0);
+    assert_eq!(close_before_poll(true, crate::overlay::RETRY).unwrap(), 1);
+}
+
+fn close_before_poll(acknowledge: bool, close: &[u8]) -> Result<usize, String> {
     use crate::wire::{Kind, Sealer};
     let slot = "close-before-poll";
     let local = tunnel::bindable_loopback(ClientConfig::loopback_for(slot));
-    let (_held, ports) = held(8);
+    let retry_close = close == crate::overlay::RETRY;
+    let (_held, ports) = held(if retry_close { 9 } else { 8 });
     let node = Node::bind("127.0.0.1:0".parse().unwrap(), vec![]).unwrap();
-    let (client, _launch) = ClientTunnel::prepare();
+    let mut discovery = Discovery::default();
+    let failed_at = Instant::now();
+    if retry_close {
+        // The late provider already answered the challenge. Public discovery
+        // failed earlier and stays in cooldown until a path connects.
+        let targets = Destination::parse(&serde_json::json!([{
+            "id": "11111111111111111111111111111111", "address": "192.0.2.1:47998"
+        }]));
+        discovery.reserved = Some(targets[0].clone());
+        discovery.tried.lock().unwrap().push(targets[0].clone());
+        discovery.targets = targets;
+        discovery.public_failure = Some((failed_at, UDP_BLOCKED.into()));
+    }
+    let (client, _launch) = ClientTunnel::prepare_discovery(discovery.clone());
     let keys = Keys::new([0x5a; 32]);
     let session = [1; 16];
     let peer = "[100::abcd]:47998".parse().unwrap();
@@ -240,14 +265,27 @@ fn authenticated_close_before_first_connected_poll_does_not_retry_native() {
     let path = client
         .open_path_retrying(&node, &keys, session, local, target)
         .unwrap();
+    if acknowledge {
+        path.tunnel
+            .receive(&mut sealer.seal(Kind::PunchAck, 0, &[]), peer);
+        assert!(matches!(path.tunnel.state(), State::Connected(_)));
+    }
     path.tunnel
-        .receive(&mut sealer.seal(Kind::PunchAck, 0, &[]), peer);
-    assert!(matches!(path.tunnel.state(), State::Connected(_)));
-    path.tunnel
-        .receive(&mut sealer.seal(Kind::Close, 0, &[]), peer);
+        .receive(&mut sealer.seal(Kind::Close, 0, close), peer);
     assert_eq!(client.status(), Status::Punching);
-    let reason = client.wait_for_fallback(&path, local, None).unwrap_err();
-    assert!(reason.contains("the other side ended the connection"));
+    let retry = client.wait_for_fallback(&path, local, None);
+    if retry_close {
+        assert_eq!(retry, Ok(true));
+        client.resume_discovery(&node, &path, &mut discovery);
+        assert_eq!(client.retry_since(), (!acknowledge).then_some(failed_at));
+        let mut offline = config(slot, ports);
+        offline.known = None;
+        assert_eq!(
+            client.discover(&node, &keys, local, &mut offline, discovery),
+            Err(UDP_BLOCKED.to_owned())
+        );
+    }
     client.stop();
     node.stop();
+    retry.map(|_| client.lookup_count())
 }
