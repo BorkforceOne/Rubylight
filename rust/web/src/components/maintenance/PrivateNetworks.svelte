@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { api, type PrivateNetworks } from '../../lib/api';
+  import { poll } from '../../lib/format';
   import Panel from '../Panel.svelte';
   import { reason } from './util';
 
@@ -42,10 +43,9 @@
 
   onMount(() => {
     void refresh();
-    const timer = setInterval(() => {
-      if (!busy && snapshot?.profiles.some((p) => !['online', 'error'].includes(p.state))) void refresh();
+    return poll(() => {
+      if (!busy && snapshot?.profiles.some((p) => !['online', 'error'].includes(p.state))) return refresh();
     }, 2000);
-    return () => clearInterval(timer);
   });
 </script>
 
