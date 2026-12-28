@@ -274,6 +274,16 @@ fn drop_retired_keys(values: &mut serde_json::Map<String, serde_json::Value>) {
     }
 }
 
+/// Removes the desktop-only client command keys from a layer where they must never be kept
+/// (named profiles and shared files).
+pub(super) fn strip_client_commands(layer: &mut serde_json::Value) {
+    if let Some(values) = layer.as_object_mut() {
+        for key in nightjar_policy::client_commands::KEYS {
+            values.remove(key);
+        }
+    }
+}
+
 /// A settings layer's values, main or not, for [`normalize_values`].
 pub(super) trait Values {
     fn u32(&self, key: &str) -> Option<u32>;

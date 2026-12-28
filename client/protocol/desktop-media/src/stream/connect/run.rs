@@ -468,6 +468,12 @@ pub(crate) fn connect(
             if interrupt.is_interrupted() {
                 return Err(HttpError::Cancelled);
             }
+            if !plan.reconnecting {
+                plan.client_commands.start_before_launch(&shared, interrupt);
+            }
+            if interrupt.is_interrupted() {
+                return Err(HttpError::Cancelled);
+            }
             let told = shared.clone();
             timeline.step("launch request", || {
                 nightjar_core::connect::join_wait::saying_a_wait(

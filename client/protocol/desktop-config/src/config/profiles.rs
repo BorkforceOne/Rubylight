@@ -64,13 +64,47 @@ impl Overrides {
         };
     }
 
+    /// Drops the desktop-only client commands from a layer where they must never come from
+    /// (named profiles, restored backups and shared files).
+    pub fn clear_client_commands(&mut self) {
+        for key in nightjar_policy::client_commands::KEYS {
+            self.0.remove(key);
+        }
+    }
+
+    /// Whether this layer sets either command, which makes it win as a whole over lower layers.
+    pub fn has_client_command_layer(&self) -> bool {
+        ["client_command_start", "client_command_end"]
+            .iter()
+            .any(|key| self.0.contains_key(*key))
+    }
+
     pub fn apply(&self, base: &Settings) -> Settings {
         if self.0.is_empty() {
             return base.clone();
         }
         let mut applied = base.clone();
         let mut applied_width_or_height = false;
+        let mut command_start: Option<String> = None;
+        let mut command_end: Option<String> = None;
+        let mut command_wait: Option<bool> = None;
         for (key, value) in &self.0 {
+            if nightjar_policy::client_commands::is_key(key) {
+                let parsed = match key.as_str() {
+                    "client_command_start" => serde_json::from_value::<String>(value.clone())
+                        .map(|text| command_start = Some(text)),
+                    "client_command_end" => serde_json::from_value::<String>(value.clone())
+                        .map(|text| command_end = Some(text)),
+                    _ => serde_json::from_value::<bool>(value.clone())
+                        .map(|wait| command_wait = Some(wait)),
+                };
+                if let Err(e) = parsed {
+                    eprintln!(
+                        "nightjar: ignoring settings override '{key}' this version cannot read: {e}"
+                    );
+                }
+                continue;
+            }
             match super::override_fields::apply_field(&mut applied, key, value) {
                 Ok(()) => {
                     if key == "width" || key == "height" {
@@ -88,6 +122,24 @@ impl Overrides {
                 }
             }
         }
+        if command_start.is_some() || command_end.is_some() || command_wait.is_some() {
+            let base_commands = nightjar_policy::client_commands::Commands {
+                start: applied.client_command_start.clone(),
+                end: applied.client_command_end.clone(),
+                wait: applied.client_command_wait,
+            };
+            let resolved = nightjar_policy::client_commands::resolve_layer(
+                &base_commands,
+                &nightjar_policy::client_commands::LayerUpdate {
+                    start: command_start.as_deref(),
+                    end: command_end.as_deref(),
+                    wait: command_wait,
+                },
+            );
+            applied.client_command_start = resolved.start;
+            applied.client_command_end = resolved.end;
+            applied.client_command_wait = resolved.wait;
+        }
         // Resolution spans `width`, `height`, and `native_scale`: pre-6.4.1 layers that set pixel
         // dimensions without `native_scale` must keep full 100% scale rather than inheriting main's.
         if applied_width_or_height && !self.0.contains_key("native_scale") {
@@ -101,10 +153,21 @@ impl Overrides {
     }
 }
 
+/// A profile's settings as read: client commands are desktop-only per PC and game, never part of a
+/// named or shared profile.
+fn profile_settings<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Overrides, D::Error> {
+    let mut settings = Overrides::deserialize(deserializer)?;
+    settings.clear_client_commands();
+    Ok(settings)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
     pub id: u64,
     pub name: String,
+    #[serde(deserialize_with = "profile_settings")]
     pub settings: Overrides,
     /// The resolution scale in percent this profile keeps, plain data for the stream settings'
     /// scale control; None (every profile saved before 7.0) leaves the resolution to `settings`.
@@ -116,7 +179,8 @@ pub struct Profile {
 }
 
 impl Profile {
-    pub fn new(id: u64, name: impl Into<String>, settings: Overrides) -> Self {
+    pub fn new(id: u64, name: impl Into<String>, mut settings: Overrides) -> Self {
+        settings.clear_client_commands();
         Self {
             id,
             name: name.into(),
@@ -317,5 +381,57 @@ mod tests {
             "valid bitrate override must survive"
         );
         assert!(applied.hdr, "valid hdr override must survive");
+    }
+
+    #[test]
+    fn a_named_profile_never_carries_client_commands() {
+        use crate::network_types::Kind;
+        let saved = r#"{"entries":[{"id":1,"name":"Couch","settings":{"fps":90,"client_command_start":"taskkill /im steam.exe","client_command_end":"steam.exe","client_command_wait":true}}]}"#;
+        let mut profiles: Profiles = serde_json::from_str(saved).unwrap();
+        assert_eq!(
+            profiles.entries[0].settings.keys().collect::<Vec<_>>(),
+            ["fps"]
+        );
+        let base = Settings {
+            client_command_start: "keep".into(),
+            client_command_end: "cleanup".into(),
+            client_command_wait: true,
+            ..Settings::default()
+        };
+        let applied = profiles.settings(&base, Kind::Other);
+        assert_eq!(
+            (
+                applied.client_command_start.as_str(),
+                applied.client_command_end.as_str(),
+                applied.client_command_wait
+            ),
+            ("keep", "cleanup", true)
+        );
+
+        let forged: Overrides =
+            serde_json::from_str(r#"{"client_command_start":"forged"}"#).unwrap();
+        let id = profiles.create("Forged", forged).unwrap();
+        assert!(
+            !profiles
+                .entries
+                .iter()
+                .find(|profile| profile.id == id)
+                .unwrap()
+                .settings
+                .has_client_command_layer()
+        );
+
+        let dir =
+            std::env::temp_dir().join(format!("nightjar-profile-commands-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = super::super::Store::at(dir.clone()).unwrap();
+        let mut dirty = profiles.clone();
+        dirty.entries[0]
+            .settings
+            .set("client_command_end", Some(serde_json::json!("sneaky")));
+        store.save_profiles(&dirty).unwrap();
+        let text = std::fs::read_to_string(dir.join("profiles.json")).unwrap();
+        assert!(!text.contains("client_command"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

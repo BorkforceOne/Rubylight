@@ -5297,6 +5297,30 @@ override_allowed = true
 android_key = "list_network_grace"
 
 [[desktop_setting]]
+key = "client_command_start"
+search = ["start command", "run before launch"]
+rust_type = "String"
+default_expr = "String::new()"
+scope = "layer"
+override_allowed = true
+
+[[desktop_setting]]
+key = "client_command_end"
+search = ["end command", "run after stream"]
+rust_type = "String"
+default_expr = "String::new()"
+scope = "layer"
+override_allowed = true
+
+[[desktop_setting]]
+key = "client_command_wait"
+search = ["wait for command"]
+rust_type = "bool"
+default_expr = "false"
+scope = "layer"
+override_allowed = true
+
+[[desktop_setting]]
 key = "hide_connection_warnings"
 rust_type = "bool"
 default_expr = "true"

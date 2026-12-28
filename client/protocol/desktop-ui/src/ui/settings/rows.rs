@@ -255,6 +255,20 @@ pub(in crate::ui) fn value_text_for(
         "gamepad_menu_combo" => menu_combo_name(s.gamepad_menu_combo, style),
         "gyro_button" => gyro_button_name(s.gyro_button).to_owned(),
         "disable_rumble" | "rumble_feel" => vibration_name(vibration_choice(s)).to_owned(),
+        "client_command_start" => {
+            if s.client_command_start.trim().is_empty() {
+                tr("Not set").to_owned()
+            } else {
+                s.client_command_start.clone()
+            }
+        }
+        "client_command_end" => {
+            if s.client_command_end.trim().is_empty() {
+                tr("Not set").to_owned()
+            } else {
+                s.client_command_end.clone()
+            }
+        }
         "stream_menu_buttons" if s.stream_menu_buttons.is_empty() => tr("Default").to_owned(),
         "stream_menu_buttons" => s
             .stream_menu_buttons
@@ -619,11 +633,14 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
 /// Main rows Android has no match for: the desktop's window (and the Mac's Restart now under it
 /// after a change to or from Own Space), and the graphics card and renderer beside Android's own
 /// Advanced main rows.
-pub(in crate::ui) const DESKTOP_MAIN: [&str; 4] = [
+pub(in crate::ui) const DESKTOP_MAIN: [&str; 7] = [
     "window_mode",
     "restart_nightjar",
     "graphics_card",
     "renderer",
+    "client_command_start",
+    "client_command_end",
+    "client_command_wait",
 ];
 
 /// The action rows: they open a page or run a test and store nothing, so no setting key names them.
@@ -685,6 +702,10 @@ pub(super) fn page_offers(screen: Screen, key: &str) -> bool {
         screen,
         Screen::HostSettings(_) | Screen::AppSettings(_) | Screen::ProfileSettings(_)
     );
+    if nightjar_policy::client_commands::is_key(key) && matches!(screen, Screen::ProfileSettings(_))
+    {
+        return false;
+    }
     let there = match key {
         // The PC is reached and woken before a game of it is chosen, and the background check that
         // reaches it over the internet knows the PC but no profile.
@@ -695,12 +716,26 @@ pub(super) fn page_offers(screen: Screen, key: &str) -> bool {
     !layered || there || !DESKTOP_SETTING_KEYS.contains(&key)
 }
 
+/// The keys that make up one layered choice: a client command row edits the whole command layer.
+pub(super) fn scope_keys<'a>(keys: &'a [&'static str]) -> &'a [&'static str] {
+    if keys
+        .first()
+        .is_some_and(|key| nightjar_policy::client_commands::is_key(key))
+    {
+        &nightjar_policy::client_commands::KEYS
+    } else {
+        keys
+    }
+}
+
 /// The settings page's rows as it draws them: the open section's while browsing, every row the
 /// search finds while searching, each section's and group's heading over its first row drawn.
 pub(in crate::ui) struct Rows<'a> {
     pub(super) layer: Option<(&'a Settings, &'a mut Overrides)>,
     /// The page the rows are on, which leaves out what holds only elsewhere ([`page_offers`]).
     pub(super) screen: Screen,
+    /// Whether this page offers the desktop-only client commands.
+    pub(super) commands_offered: bool,
     /// Keep and Reset share a focus target for this scope only, even when the row moves.
     pub(super) layer_id: Id,
     /// A PC without display modes shows only its physical/virtual choice.
@@ -960,6 +995,7 @@ impl Rows<'_> {
     pub(super) fn accepts(&self, id: &'static str) -> bool {
         self.shown
             && page_offers(self.screen, id)
+            && !(nightjar_policy::client_commands::is_key(id) && !self.commands_offered)
             // A section the TV leaves out of its list has no rows for the search to find either.
             && !(self.tv && (super::tv::hides(id) || super::tv::hides_section(self.section)))
             && !(self.ios && super::ios::hides(id))
@@ -1394,6 +1430,21 @@ pub(in crate::ui) fn vibration_name(choice: Vibration) -> &'static str {
 mod tests {
     use super::*;
 
+    #[test]
+    fn client_commands_are_offered_on_pc_and_game_pages_but_never_in_profiles() {
+        for key in nightjar_policy::client_commands::KEYS {
+            assert!(page_offers(Screen::Settings, key), "{key}");
+            assert!(page_offers(Screen::HostSettings(1), key), "{key}");
+            assert!(page_offers(Screen::AppSettings(1), key), "{key}");
+            assert!(!page_offers(Screen::ProfileSettings(1), key), "{key}");
+        }
+        assert_eq!(
+            scope_keys(&["client_command_start"]),
+            &nightjar_policy::client_commands::KEYS
+        );
+        assert_eq!(scope_keys(&["fps"]), &["fps"]);
+    }
+
     /// Regression test (`nightjar#422`): in a section with zero structural main rows (such as
     /// Advanced on macOS or single-GPU Windows), a customized middle row (`pinned = true`) must
     /// never increment `mains` and hide subsequent default rows without a fold button.
@@ -1413,6 +1464,7 @@ mod tests {
                 found: [0; SECTION_COUNT],
                 layer: None,
                 screen: Screen::Settings,
+                commands_offered: true,
                 layer_id: Id::unique("test"),
                 display_modes: true,
                 sources: &[],

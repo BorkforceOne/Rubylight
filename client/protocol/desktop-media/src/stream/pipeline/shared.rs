@@ -134,6 +134,8 @@ pub enum Notice {
         generation: u32,
         result: Result<nightjar_core::http::HardwareMetrics, nightjar_core::http::HostApiError>,
     },
+    /// A client start or end command failed or did not finish; the text is the short notice.
+    ClientCommand(String),
 }
 
 #[derive(Default)]

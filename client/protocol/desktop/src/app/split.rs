@@ -735,17 +735,24 @@ impl App {
         match (answer, question.quits) {
             (Answer::Cancel, _) | (Answer::PauseAndPlay, Some(_)) => {
                 eprintln!("nightjar: split screen: the side's start was cancelled");
-                self.pending_replace = None;
+                if let Some(plan) = self.pending_replace.take() {
+                    plan.client_commands.end();
+                }
                 self.split_side_gone(None);
             }
             (Answer::Resume(app), _) => {
-                self.pending_replace = None;
+                if let Some(plan) = self.pending_replace.take() {
+                    plan.client_commands.end();
+                }
                 split.setup.sides[side.index()].app = app;
                 self.start_split_side(side);
             }
             (Answer::PauseAndPlay, None) => self.command(Command::PauseAndPlay),
             (Answer::Replace, None) => self.command(Command::ConfirmReplace),
             (Answer::Replace, Some((named, target))) => {
+                if let Some(plan) = self.pending_replace.take() {
+                    plan.client_commands.end();
+                }
                 let (host, app) = (split.side(side).host, split.side(side).app);
                 if self.hosts.get(host).and_then(|h| h.running_app()) == Some(named) {
                     self.pending_launch = Some((host, app));
@@ -2193,7 +2200,9 @@ impl App {
         let mut split = self.split.take()?;
         if split.question.is_some() {
             // What its starting side asked is asked no more.
-            self.pending_replace = None;
+            if let Some(plan) = self.pending_replace.take() {
+                plan.client_commands.end();
+            }
         }
         let others = std::mem::take(&mut split.other_pads);
         if let Some((s, _)) = self.streaming.as_mut() {
@@ -2229,6 +2238,7 @@ impl App {
             return;
         };
         let host = ended.host_id;
+        let client_commands = ended.plan.client_commands.clone();
         let quits = self.disconnect_quits(&ended);
         let left_for = left_for(
             exit,
@@ -2242,6 +2252,7 @@ impl App {
         }
         let split = self.split.as_mut().expect("split screen");
         let (stop, teardown) = ended.finish(window, &mut split.other_pads);
+        client_commands.end();
         self.abr_stops.extend(stop.map(|stop| (host, stop)));
         self.push_teardown(teardown);
         self.hosts.refresh_after_exit(host);

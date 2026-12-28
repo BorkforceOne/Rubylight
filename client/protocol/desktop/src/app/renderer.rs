@@ -1941,6 +1941,7 @@ pub(crate) fn release_pending_replace(
     lost_devices: Option<&mut Vec<media::DeviceRef>>,
 ) -> Option<((u64, i32, bool, LaunchKind), String)> {
     let plan = pending_replace.take()?;
+    plan.client_commands.end();
     if matches!(dialog, Dialog::ConfirmReplace { .. }) {
         *dialog = Dialog::None;
     }
@@ -2031,6 +2032,7 @@ mod device_loss_tests {
             start_or_resume: false,
             resume_bitrate_kbps: None,
             resume_quality: None,
+            client_commands: Default::default(),
         };
         let mut pending = Some(Box::new(plan));
         let mut dialog = Dialog::ConfirmReplace {

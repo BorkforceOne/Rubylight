@@ -70,6 +70,7 @@ pub(super) fn launch_plan() -> LaunchPlan {
         start_or_resume: false,
         resume_bitrate_kbps: None,
         resume_quality: None,
+        client_commands: Default::default(),
     }
 }
 

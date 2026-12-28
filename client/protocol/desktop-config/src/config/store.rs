@@ -655,7 +655,11 @@ impl Store {
     }
 
     pub fn save_profiles(&self, profiles: &Profiles) -> std::io::Result<()> {
-        self.save(&PROFILES, profiles)
+        let mut clean = profiles.clone();
+        for profile in &mut clean.entries {
+            profile.settings.clear_client_commands();
+        }
+        self.save(&PROFILES, &clean)
     }
 
     pub fn hdr_calibrations(&self) -> nightjar_policy::hdr_calibration::CalibrationStore {

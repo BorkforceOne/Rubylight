@@ -98,6 +98,27 @@ fn without_assistants(value: &mut Value) -> bool {
     }
 }
 
+/// Takes the desktop-only client command fields out of every settings layer, in backups written
+/// or read: these commands may only be typed by the player in this Nightjar.
+fn without_client_commands(value: &mut Value) {
+    match value {
+        Value::Object(fields) => {
+            for key in nightjar_policy::client_commands::KEYS {
+                fields.remove(key);
+            }
+            for value in fields.values_mut() {
+                without_client_commands(value);
+            }
+        }
+        Value::Array(list) => {
+            for value in list {
+                without_client_commands(value);
+            }
+        }
+        _ => {}
+    }
+}
+
 /// A backup that was opened, until the player says yes or no.
 pub struct Contents {
     files: Map<String, Value>,
@@ -198,7 +219,8 @@ pub fn collect(
 ) -> std::io::Result<Vec<u8>> {
     let mut files = Map::new();
     for name in FILES {
-        if let Some(value) = read(dir, name)? {
+        if let Some(mut value) = read(dir, name)? {
+            without_client_commands(&mut value);
             if !usable(name, &value) {
                 return Err(std::io::Error::other(format!("{name}: damaged")));
             }
@@ -233,6 +255,9 @@ impl Contents {
             .ok_or(ContentsError::OtherApp)?;
         // Only names this list has: a file name in a backup never says where to write.
         files.retain(|name, _| FILES.contains(&name.as_str()));
+        for (_, value) in &mut files {
+            without_client_commands(value);
+        }
         if files.is_empty() || !files.iter().all(|(name, value)| usable(name, value)) {
             return Err(ContentsError::Damaged);
         }
@@ -373,6 +398,11 @@ fn replace(
     put: impl Fn(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<(), RestoreError> {
     files.retain(|name, _| name == IDENTITY || FILES.contains(&name.as_str()));
+    for (name, value) in &mut files {
+        if *name != IDENTITY {
+            without_client_commands(value);
+        }
+    }
     keep_assistants(dir, &mut files);
     let cut_off = files.iter().any(|(name, value)| {
         let bytes = serde_json::to_vec_pretty(value);
@@ -881,6 +911,65 @@ mod tests {
         for name in ["pin_lock.json", "open_play.json"] {
             assert!(!FILES.contains(&name));
         }
+    }
+
+    #[test]
+    fn a_backup_never_carries_client_commands_in_or_out() {
+        let old = Folder::new("commands-out");
+        old.put(
+            SETTINGS,
+            r#"{"fps":90,"client_command_start":"run-secret","client_command_end":"undo-secret","client_command_wait":true}"#,
+        );
+        old.put(
+            HOSTS,
+            r#"[{"unique_id":"A","name":"Den","settings":{"client_command_start":"pc-secret"},"app_settings":{"id:7":{"client_command_end":"game-secret"}}}]"#,
+        );
+        old.put(
+            "profiles.json",
+            r#"{"entries":[{"id":1,"name":"Travel","settings":{"fps":60,"client_command_start":"profile-secret"}}]}"#,
+        );
+        let plain = collect(&old.0, false, "8.1.0", 1).unwrap();
+        let text = String::from_utf8(plain).unwrap();
+        for secret in [
+            "run-secret",
+            "undo-secret",
+            "pc-secret",
+            "game-secret",
+            "profile-secret",
+            "client_command",
+        ] {
+            assert!(!text.contains(secret), "{secret} left in the backup");
+        }
+
+        // A crafted backup with commands restores none of them.
+        let crafted = r#"{"schemaVersion":1,"sections":{"desktopFiles":{
+            "settings.json":{"fps":90,"client_command_start":"run-secret","client_command_end":"undo-secret","client_command_wait":true},
+            "hosts.json":[{"unique_id":"A","name":"Den","settings":{"client_command_start":"pc-secret"},"app_settings":{"id:7":{"client_command_end":"game-secret"}}}],
+            "profiles.json":{"entries":[{"id":1,"name":"Travel","settings":{"fps":60,"client_command_start":"profile-secret"}}]}
+        }}}"#;
+        let contents = Contents::parse(crafted.as_bytes(), |_| true).unwrap();
+        let new = Folder::new("commands-in");
+        contents.stage(&new.0, false).unwrap();
+        assert!(apply_pending(&new.0).unwrap());
+        let settings = new.json(SETTINGS);
+        assert_eq!(settings["fps"], 90);
+        assert!(settings.get("client_command_start").is_none());
+        assert!(settings.get("client_command_end").is_none());
+        assert!(settings.get("client_command_wait").is_none());
+        let hosts = new.json(HOSTS);
+        assert!(hosts[0]["settings"].get("client_command_start").is_none());
+        assert!(
+            hosts[0]["app_settings"]["id:7"]
+                .get("client_command_end")
+                .is_none()
+        );
+        let profiles = new.json("profiles.json");
+        assert!(
+            profiles["entries"][0]["settings"]
+                .get("client_command_start")
+                .is_none()
+        );
+        assert_eq!(profiles["entries"][0]["settings"]["fps"], 60);
     }
 
     #[test]
