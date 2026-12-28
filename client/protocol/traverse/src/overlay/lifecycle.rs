@@ -7,6 +7,7 @@ pub(super) fn lease(root: &Path, id: &str) -> Result<fs::File, String> {
     // while a second instance might already have opened the same file.
     let file = fs::File::options()
         .create(true)
+        .read(true) // Windows cannot lock an append-only handle.
         .append(true)
         .open(root.join(format!("{id}.lock")))
         .map_err(|_| "Cannot open network lock")?;
