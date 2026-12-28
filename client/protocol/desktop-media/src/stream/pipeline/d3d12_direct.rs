@@ -228,12 +228,16 @@ pub(super) fn device_decodes_right(d3d11: *mut c_void, codec: Codec) -> Result<(
     native_check::passed(check_key(d3d11, codec), decode_clips(d3d11, codec))
 }
 
-/// Asks in the background for the codecs most streams have.
+/// The AV1 check clip passes even on adapters whose live AMF streams signal
+/// frame IDs. D3D12 refuses those streams after setup, so leave AV1 opt-in.
+pub(super) const AUTOMATIC_CODECS: [Codec; 2] = [Codec::Hevc, Codec::H264];
+
+/// Asks in the background for every codec eligible in Automatic.
 pub(super) fn check_ahead(d3d11: *mut c_void) {
     if d3d11.is_null() {
         return;
     }
-    for codec in [Codec::Hevc, Codec::H264] {
+    for codec in AUTOMATIC_CODECS {
         native_check::start(check_key(d3d11, codec), decode_clips(d3d11, codec));
     }
 }
@@ -1007,6 +1011,7 @@ mod tests {
 
     #[test]
     fn rung_gate_needs_every_condition() {
+        assert!(!AUTOMATIC_CODECS.contains(&Codec::Av1));
         // (env, codec, ten_bit, chroma444, packing, refused, presenter_ready)
         let base = (true, Codec::H264, false, false, 0u8, false, true);
         assert!(

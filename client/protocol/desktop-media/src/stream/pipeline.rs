@@ -1335,7 +1335,11 @@ impl Decoder {
                 NativeDecoding::Off => false,
                 NativeDecoding::On => shape && presenter_ready && !self.d3d12_refused,
                 NativeDecoding::Automatic => {
-                    if shape && presenter_ready && !self.d3d12_refused {
+                    if d3d12_direct::AUTOMATIC_CODECS.contains(&native_codec)
+                        && shape
+                        && presenter_ready
+                        && !self.d3d12_refused
+                    {
                         match d3d12_direct::device_decodes_right(d3d11, native_codec) {
                             Ok(()) => true,
                             Err(why) => {

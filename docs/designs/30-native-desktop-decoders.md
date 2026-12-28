@@ -23,7 +23,9 @@ VA-API on Linux decodes 8-bit H.264 and HEVC right, and level with FFmpeg or fas
 
 Found and fixed on the way: Mesa derives the order of long-term references from the slice header and skips that when a start code precedes it, so VA-API gets bare slices as from FFmpeg; Vulkan drivers take an AV1 frame's size from its picture resources and its loop restoration unit as an exponent; AMD's decoder forgets the motion of a reference that is kept but not listed; the presenter has to crop a Vulkan picture out of an image rounded up to the device's granularity.
 
-Native Vulkan Video and V4L2 require `On` pending hardware validation. Automatic never probes either backend.
+Native Vulkan Video and V4L2 require `On` pending hardware validation. Automatic never probes either backend. Windows AV1 also requires `On`. On 28 December
+the Radeon 780M passed the built-in AV1 check but rejected live AMF streams with frame IDs
+at both 1080p and 720p. Automatic sends AV1 directly to FFmpeg on Windows.
 
 ## Hardware verification on 28 December 2026
 
