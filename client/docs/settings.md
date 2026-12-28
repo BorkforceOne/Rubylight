@@ -697,6 +697,7 @@ Defaults are those of a fresh installation. **Main** rows show when a section op
 | Mute audio<br>`mute_audio` | More | Off | On, Off | Plays no sound from the stream on this computer; the audio is still received. Keep PC audio playing and the microphone are unaffected, and Audio passthrough is not asked for. |
 | Mute in background<br>`mute_on_focus_loss` | More | Off | On, Off | Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else. |
 | Audio passthrough<br>`audio_passthrough` | More | Off | On, Off | Asks a Rubylight PC for uncompressed PCM instead of Opus: about 1.5 Mbps for stereo, up to 6 Mbps for 7.1. Other PCs keep Opus. The desktop client does not pass through Dolby. |
+| Sound buffer<br>`sound_buffer` | More | Automatic | Automatic, 20, 40, 60, 80, 120 ms | Automatic adjusts to late packets. If sound crackles, a larger minimum can cover longer pauses but delays audio. This applies to all PCs from the next stream. |
 
 ### Streaming
 
@@ -704,6 +705,9 @@ Defaults are those of a fresh installation. **Main** rows show when a section op
 | --- | --- | --- | --- | --- |
 | Performance overlay<br>`overlay` | Main | Off | Off, Micro, Compact, Statistics, Debug | Displays live stream stats. Compact shows one line (FPS, ping, loss); Statistics and Debug show full diagnostics. |
 | Connection test | Main |  | Test | Measures ping, jitter and loss to a paired PC and, on PCs that offer the speed test, receives 32 MiB to measure the download speed. In the main settings, with several such PCs, a list beside the button chooses the PC (not saved); a PC's own settings test that PC. |
+| Start command<br>`client_command_start` | Main | Not set | Command | Runs on this computer with your permissions before streaming. A failure still lets the stream start. Commands are available in the main, PC and game settings outside Flatpak. |
+| End command<br>`client_command_end` | Main | Not set | Command | Runs when the stream ends or a start fails. Reconnecting and changing resolution leave the command pending. After a crash, Nightjar runs it the next time it opens. |
+| Wait until finished<br>`client_command_wait` | Main | Off | On, Off | Waits up to 10 seconds for the start command. After that the game starts and the command can keep running. |
 | Auto-reconnect<br>`auto_reconnect` | More | On | On, Off | Resumes the same running app up to five times within one minute. |
 | Seamless network roaming<br>`client_roaming` | More | Except mobile data | Off, Except mobile data, Any network | Keeps the stream when this device changes networks, with Rubylight PCs that support it; Any network also lets it move onto a metered network. The stream also moves to a new port when a firewall on the PC blocks the old one while picture or sound still arrive. Stored as `client_roaming` and `roaming_metered`. |
 | Network dropout timeout<br>`network_grace_ms` | More | Off | Off, 15, 20, 30, 60 s | Off: the stream ends after 10 seconds without contact, the connection's own timeout. 15, 20, 30 or 60 seconds keeps the session through a brief network interruption; the picture freezes until the network returns. Longer waits help only if the PC waits as long too. The same choices as on Android; a wait saved by an earlier version reads as the nearest one. |
