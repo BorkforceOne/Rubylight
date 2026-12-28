@@ -20,10 +20,10 @@ Pin a game from its page on Android. Thanks to **Arshad** (@nisegami, [#408](htt
 Export just your favourites to a launcher. Thanks to **Arshad** (@nisegami, [#409](https://github.com/RamazanKara/Rubylight/pull/409)).
 
 Right-click with the red button on a webOS remote. Thanks to **Schllek** (@Schllek, [#415](https://github.com/RamazanKara/Rubylight/pull/415)).
-Nightjar leaves X and Y in place when Android already maps the right controller correctly. Thanks to **eve-ai-dev** (@Heeervas, [#482](https://github.com/RamazanKara/nightjar/pull/482)).
+Nightjar leaves X and Y in place when Android already maps the right Joy-Con correctly. Thanks to **eve-ai-dev** (@Heeervas, [#482](https://github.com/RamazanKara/nightjar/pull/482)).
 
 On Apple TV, Back from the first page returns to the Home Screen. Thanks to **freender** (@freender, [#398](https://github.com/RamazanKara/Rubylight/pull/398)).
-A tap stops a scrolling page without opening a game. Thanks to **freender** (@freender, [#402](https://github.com/RamazanKara/Rubylight/pull/402)).
+On iPhone and iPad, a tap stops a scrolling page without opening a game. Thanks to **freender** (@freender, [#402](https://github.com/RamazanKara/Rubylight/pull/402)).
 
 On iOS and iPadOS, swipe from the left edge to go back to your place in the list. Thanks to **freender** (@freender, [#403](https://github.com/RamazanKara/Rubylight/pull/403)).
 A click or tap clears the focus ring. Keyboard and controller navigation keep it visible. Thanks to **freender** (@freender, [#404](https://github.com/RamazanKara/Rubylight/pull/404)).
@@ -33,7 +33,7 @@ Thanks to **NickMagic25** (@NickMagic25, [#412](https://github.com/RamazanKara/R
 The remote can now [double as a mouse](https://github.com/RamazanKara/nightjar/issues/485). Thanks to **NickMagic25** (@NickMagic25, [#413](https://github.com/RamazanKara/Rubylight/pull/413)).
 The diagnostics show [how video is decoded](https://github.com/RamazanKara/nightjar/issues/489) on Apple platforms. Thanks to **NickMagic25** (@NickMagic25, [#414](https://github.com/RamazanKara/Rubylight/pull/414)).
 
-Thanks to **cliwen21** (@cliwen21, [#416](https://github.com/RamazanKara/Rubylight/pull/416)). They fixed the sidebar on unfolded screens and [reported extra remote clicks](https://github.com/RamazanKara/nightjar/issues/488).
+Thanks to **cliwen21** (@cliwen21, [#416](https://github.com/RamazanKara/Rubylight/pull/416)). They fixed the iPhone Duo sidebar and [reported extra remote clicks](https://github.com/RamazanKara/nightjar/issues/488).
 
 Thanks to [@al3x1337](https://github.com/RamazanKara/nightjar/issues/483) for tracking down the decoder recovery loop, [@C1fer](https://github.com/RamazanKara/nightjar/issues/480) for requesting phone rumble, [@Zhonecage](https://github.com/RamazanKara/nightjar/issues/481) for spotting the Mac resolution error and [@Nicodark284](https://github.com/RamazanKara/nightjar/issues/472) for reporting frozen playback on webOS.
 
@@ -85,8 +85,8 @@ Thanks to [@ludipraxa](https://github.com/RamazanKara/nightjar/issues/479) for r
 ### Launchers and navigation
 
 - On Android, launcher sync leaves edited shortcuts and covers alone. If a PC has no starred games, **Only favourites in launchers** can remove all the shortcuts Nightjar generated for it. Nightjar asks before creating a missing favourites list.
-- On iOS and iPadOS, swipe up or down on a row of games to scroll the page. On an unfolded screen, the sidebar stays on your chosen side at every text size.
-- On macOS, **Native** in **Own Space** fits the 3024 × 1890 area below the notch.
+- On iOS and iPadOS, swipe up or down on a row of games to scroll the page. With iPhone Duo unfolded, the sidebar stays on your chosen side at every text size.
+- On a 14-inch MacBook Pro, **Native** in **Own Space** requests 3024 × 1890 to fit below the notch.
 
 <details><summary>Under the hood</summary>
 
