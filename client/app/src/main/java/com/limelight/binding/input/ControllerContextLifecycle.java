@@ -359,17 +359,20 @@ final class ControllerContextLifecycle {
                 handler.backgroundThreadHandler.removeCallbacks(pad.batteryStateUpdateRunnable);
                 handler.backgroundThreadHandler.post(pad.batteryStateUpdateRunnable);
             } else {
-                ControllerHandler.UsbDeviceContext pad = (ControllerHandler.UsbDeviceContext) previous;
-                UsbContextCache cache = usbContextCaches.get(pad);
-                if (pad.reportedOwnBattery) {
-                    handler.conn.sendControllerBatteryEvent((byte) slot, pad.batteryState, pad.batteryPercentage);
-                } else if (handler.prefConfig.reportDeviceBattery && cache != null &&
-                        (cache.rawCapabilities & MoonBridge.LI_CCAP_BATTERY_STATE) == 0) {
-                    pad.lastReportedBatteryStatus = 0;
-                    handler.backgroundThreadHandler.removeCallbacks(pad.batteryStateUpdateRunnable);
-                    handler.backgroundThreadHandler.post(pad.batteryStateUpdateRunnable);
-                }
+                resumeUsbBattery((ControllerHandler.UsbDeviceContext) previous);
             }
+        }
+    }
+
+    private void resumeUsbBattery(ControllerHandler.UsbDeviceContext pad) {
+        UsbContextCache cache = usbContextCaches.get(pad);
+        if (pad.reportedOwnBattery) {
+            handler.conn.sendControllerBatteryEvent((byte) pad.controllerNumber, pad.batteryState, pad.batteryPercentage);
+        } else if (handler.prefConfig.reportDeviceBattery && cache != null &&
+                (cache.rawCapabilities & MoonBridge.LI_CCAP_BATTERY_STATE) == 0) {
+            pad.lastReportedBatteryStatus = 0;
+            handler.backgroundThreadHandler.removeCallbacks(pad.batteryStateUpdateRunnable);
+            handler.backgroundThreadHandler.post(pad.batteryStateUpdateRunnable);
         }
     }
 
@@ -447,6 +450,7 @@ final class ControllerContextLifecycle {
                                     ControllerHandler.BatteryReading reading, boolean ownBattery, boolean failed) {
         synchronized (batteryOwners) {
             if (order != context.batteryOrder || !canSample(context, false)) return false;
+            boolean lostCharge = context.hasPadBattery && !failed && !ownBattery;
             context.batterySamplePending = false;
             if (!failed) {
                 context.hasPadBattery = ownBattery;
@@ -455,18 +459,25 @@ final class ControllerContextLifecycle {
             short slot = context.controllerNumber;
             long before = batteryOwners[slot];
             ControllerHandler.GenericControllerContext winner = selectBatteryOwner(slot, context);
-            if (winner == context) return !failed;
+            if (winner == context) {
+                if (before != order) context.lastReportedBatteryStatus = 0;
+                return !failed;
+            }
             if (before == winner.batteryOrder) return false;
             if (winner instanceof ControllerHandler.InputDeviceContext) {
                 ControllerHandler.InputDeviceContext pad = (ControllerHandler.InputDeviceContext) winner;
-                if (!pad.batterySamplePending && pad.padReading != null) {
+                if (pad.batterySamplePending) return false;
+                if (lostCharge) pad.lastReportedBatteryStatus = 0;
+                if (pad.padReading != null) {
                     handler.sendControllerBatteryPacket(pad, pad.padReading);
+                } else if (!pad.hasPadBattery && handler.prefConfig.reportDeviceBattery) {
+                    // The grip was silent while another controller had its own charge.
+                    // Read just the phone on the worker, outside the ownership lock.
+                    handler.backgroundThreadHandler.removeCallbacks(pad.deviceBatteryUpdateRunnable);
+                    handler.backgroundThreadHandler.post(pad.deviceBatteryUpdateRunnable);
                 }
             } else {
-                ControllerHandler.UsbDeviceContext pad = (ControllerHandler.UsbDeviceContext) winner;
-                if (pad.reportedOwnBattery) {
-                    handler.conn.sendControllerBatteryEvent((byte) slot, pad.batteryState, pad.batteryPercentage);
-                }
+                resumeUsbBattery((ControllerHandler.UsbDeviceContext) winner);
             }
             return false;
         }

@@ -52,6 +52,7 @@ public class ControllerSlowSystemCallTest {
         static volatile CountDownLatch entered;
         static volatile CountDownLatch released;
         static volatile int reads;
+        static volatile float charge;
         static volatile boolean present, fail, slow;
         @RealObject InputDevice actual;
         static volatile InputDevice batteryless;
@@ -74,7 +75,7 @@ public class ControllerSlowSystemCallTest {
             if (!present || actual == batteryless) return null;
             return new BatteryState() {
                 @Override public int getStatus() { return STATUS_DISCHARGING; }
-                @Override public float getCapacity() { return .5f; }
+                @Override public float getCapacity() { return charge; }
                 @Override public boolean isPresent() { return true; }
             };
         }
@@ -133,6 +134,7 @@ public class ControllerSlowSystemCallTest {
         SlowDevice.entered = new CountDownLatch(1);
         SlowDevice.released = new CountDownLatch(1);
         SlowDevice.reads = 0;
+        SlowDevice.charge = .5f;
         SlowDevice.batteryless = null;
         SlowDevice.present = SlowDevice.slow = SlowDevice.fail = false;
 
@@ -455,6 +457,105 @@ public class ControllerSlowSystemCallTest {
         assertEquals("only arrivals and handback sample Android", 5, SlowDevice.reads);
     }
 
+    private ControllerHandler.UsbDeviceContext arriveUsb(short caps) {
+        ControllerHandler.UsbDeviceContext usb = handler.new UsbDeviceContext();
+        usb.id = 42;
+        usb.device = new ControllerPreparationTestSupport.Pad(usb.id, caps);
+        usb.assignedControllerNumber = true;
+        handler.usbDeviceContexts.put(usb.id, usb);
+        usb.sendControllerArrival();
+        return usb;
+    }
+
+    @Test public void losingChargeRestoresTheOtherPadsUnchangedReading() throws InterruptedException {
+        handler.prefConfig.multiController = false;
+        handler.prefConfig.reportDeviceBattery = true;
+        handler.connectionStarted = true;
+        phoneBattery(73);
+        SlowDevice.present = true;
+        arrive(pad(40));
+        drainWorker();
+        SlowDevice.charge = .25f;
+        ControllerHandler.InputDeviceContext second = pad(41);
+        arrive(second);
+        drainWorker();
+        assertEquals(25, connection.batteryEvents.get(1)[2]);
+        ControllerHandler.InputDeviceContext absent = pad(41);
+        SlowDevice.batteryless = absent.inputDevice;
+        absent.migrateContext(second);
+        drainWorker();
+        assertEquals(50, connection.batteryEvents.get(2)[2]);
+        assertEquals(3, SlowDevice.reads);
+    }
+
+    @Test public void phoneChargeResumesWithAnAndroidGripInEitherOrder() throws InterruptedException {
+        checkChargeTransitions(false, true);
+        checkChargeTransitions(false, false);
+    }
+
+    @Test public void phoneChargeResumesWithAUsbGripInEitherOrder() throws InterruptedException {
+        checkChargeTransitions(true, true);
+        checkChargeTransitions(true, false);
+    }
+
+    // Bluetooth reports 50%, loses its battery, recovers it and finally disconnects.
+    // The phone stays at 73% so a previous fallback sample must not suppress the next one.
+    private void checkChargeTransitions(boolean usb, boolean bluetoothFirst) throws InterruptedException {
+        handler.prefConfig.multiController = false;
+        handler.prefConfig.reportDeviceBattery = true;
+        handler.connectionStarted = true;
+        phoneBattery(73);
+        SlowDevice.present = true;
+        ControllerHandler.InputDeviceContext bluetooth = pad(41);
+        if (bluetoothFirst) {
+            arrive(bluetooth);
+            drainWorker();
+        }
+        ControllerHandler.UsbDeviceContext wired = null;
+        Runnable gripTimer;
+        if (usb) {
+            wired = arriveUsb((short) 0);
+            gripTimer = wired.batteryStateUpdateRunnable;
+        } else {
+            ControllerHandler.InputDeviceContext grip = pad(40);
+            SlowDevice.batteryless = grip.inputDevice;
+            arrive(grip);
+            gripTimer = grip.deviceBatteryUpdateRunnable;
+        }
+        drainWorker();
+        if (!bluetoothFirst) {
+            arrive(bluetooth);
+            drainWorker();
+        }
+        int count = connection.batteryEvents.size();
+        assertEquals(50, connection.batteryEvents.get(count - 1)[2]);
+        int reads = SlowDevice.reads;
+        SlowDevice.present = false;
+        ControllerHandler.InputDeviceContext absent = pad(41);
+        absent.migrateContext(bluetooth);
+        drainWorker();
+        drainWorker(); // A handback can post the phone read behind the first barrier.
+        assertEquals(count + 1, connection.batteryEvents.size());
+        assertEquals(73, connection.batteryEvents.get(count)[2]);
+        assertTrue(handler.backgroundThreadHandler.hasCallbacks(
+                bluetoothFirst ? gripTimer : absent.deviceBatteryUpdateRunnable));
+        assertEquals("no second input service query on handback", reads + 1, SlowDevice.reads);
+
+        SlowDevice.present = true;
+        ControllerHandler.InputDeviceContext restored = pad(41);
+        restored.migrateContext(absent);
+        drainWorker();
+        assertEquals(50, connection.batteryEvents.get(count + 1)[2]);
+        handler.onInputDeviceRemoved(restored.id);
+        drainWorker();
+        assertEquals(73, connection.batteryEvents.get(count + 2)[2]);
+        assertTrue(handler.backgroundThreadHandler.hasCallbacks(gripTimer));
+        if (wired != null) handler.deviceRemoved(wired.device);
+        else handler.onInputDeviceRemoved(40);
+        drainWorker();
+        assertFalse(handler.backgroundThreadHandler.hasCallbacks(gripTimer));
+    }
+
     @Test public void aGripArrivingDuringBluetoothSamplingCannotHideItsCharge() throws InterruptedException {
         handler.prefConfig.multiController = false;
         handler.prefConfig.reportDeviceBattery = true;
@@ -483,12 +584,7 @@ public class ControllerSlowSystemCallTest {
         arrive(pad(41));
         drainWorker();
         assertEquals(50, connection.batteryEvents.get(0)[2]);
-        ControllerHandler.UsbDeviceContext usb = handler.new UsbDeviceContext();
-        usb.id = 42;
-        usb.device = new ControllerPreparationTestSupport.Pad(usb.id, (short) 0);
-        usb.assignedControllerNumber = true;
-        handler.usbDeviceContexts.put(usb.id, usb);
-        usb.sendControllerArrival();
+        ControllerHandler.UsbDeviceContext usb = arriveUsb((short) 0);
         drainWorker();
         assertEquals(1, connection.batteryEvents.size());
         assertFalse(handler.backgroundThreadHandler.hasCallbacks(usb.batteryStateUpdateRunnable));
@@ -499,12 +595,7 @@ public class ControllerSlowSystemCallTest {
     @Test public void usbKeepsItsLatestReadingForHandbackFromAndroid() throws InterruptedException {
         handler.prefConfig.multiController = false;
         handler.connectionStarted = true;
-        ControllerHandler.UsbDeviceContext usb = handler.new UsbDeviceContext();
-        usb.id = 42;
-        usb.device = new ControllerPreparationTestSupport.Pad(usb.id, MoonBridge.LI_CCAP_BATTERY_STATE);
-        usb.assignedControllerNumber = true;
-        handler.usbDeviceContexts.put(usb.id, usb);
-        usb.sendControllerArrival();
+        ControllerHandler.UsbDeviceContext usb = arriveUsb(MoonBridge.LI_CCAP_BATTERY_STATE);
         handler.reportControllerBattery(usb.id, MoonBridge.LI_BATTERY_STATE_DISCHARGING, (byte) 73);
         assertEquals(73, connection.batteryEvents.get(0)[2]);
         ControllerHandler.InputDeviceContext bluetooth = pad();
