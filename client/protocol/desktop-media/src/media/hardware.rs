@@ -305,6 +305,24 @@ impl Hardware {
     }
 }
 
+/// The identity lookups by render node, one per node for the whole process.
+#[cfg(target_os = "linux")]
+static IDENTITIES: std::sync::Mutex<
+    std::collections::BTreeMap<Option<u32>, std::sync::Arc<IdentityProbe>>,
+> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+#[cfg(target_os = "linux")]
+fn identity_probe(node: Option<u32>) -> std::sync::Arc<IdentityProbe> {
+    IDENTITIES.lock().unwrap_or_else(|e| e.into_inner()).entry(node).or_default().clone()
+}
+
+/// Whether the driver on `node` still has not answered an identity lookup. Opening VA-API there
+/// would make the same call, without a time limit, so a stream takes another backend meanwhile.
+#[cfg(target_os = "linux")]
+pub(super) fn vaapi_unanswered(node: Option<u32>) -> bool {
+    identity_probe(node).unanswered()
+}
+
 /// The VA driver on render node `node` (FFmpeg's default device for none), or why VAAPI does not
 /// open there: AMD and Intel GPUs open, NVIDIA's driver does not without a VA driver of its own
 /// (Vulkan video is used then, `crate::vulkan_video`). Asked once per node; the `vaapi:` line
@@ -326,14 +344,9 @@ fn vaapi_device_with(
     node: Option<u32>,
     log: bool,
 ) -> Result<crate::linux_video::VaapiIdentity, String> {
-    use std::collections::BTreeMap;
-    use std::sync::{Arc, Mutex};
-
     // FFmpeg asks the same question after a native timeout. Never hold the cache
     // lock across a driver call, or let fallback wait indefinitely for that call.
-    type Probe = Arc<IdentityProbe>;
-    static KNOWN: Mutex<BTreeMap<Option<u32>, Probe>> = Mutex::new(BTreeMap::new());
-    let probe = KNOWN.lock().unwrap_or_else(|e| e.into_inner()).entry(node).or_default().clone();
+    let probe = identity_probe(node);
     probe.get(std::time::Duration::from_secs(2), move || {
         let identity = crate::linux_video::vaapi_identity(node);
         if log {
@@ -361,6 +374,11 @@ struct IdentityProbe {
 
 #[cfg(target_os = "linux")]
 impl IdentityProbe {
+    /// Looked up, and no answer yet.
+    fn unanswered(&self) -> bool {
+        self.start.get().is_some() && self.answer.get().is_none()
+    }
+
     fn get(
         &self,
         timeout: std::time::Duration,
@@ -408,8 +426,10 @@ fn late_vaapi_identity_is_available_after_timeout() {
             .is_err()
     );
     assert!(probe.get(Duration::ZERO, || panic!("duplicate probe")).is_err());
+    assert!(probe.unanswered());
     release.send(()).unwrap();
     let _ = probe.answer.wait();
+    assert!(!probe.unanswered());
     let identity = probe.get(Duration::ZERO, || panic!("duplicate probe")).unwrap();
     assert_eq!(identity.vendor, "slow");
 }
@@ -518,4 +538,28 @@ pub(super) fn mapped_extra(hardware: Hardware, pictures: Pictures) -> i32 {
 #[cfg(any(unix, test))]
 pub(super) fn vaapi_node_path(minor: u32) -> std::ffi::CString {
     std::ffi::CString::new(format!("/dev/dri/renderD{minor}")).expect("no NUL in a path of digits")
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn a_stalled_driver_is_not_opened_again_and_the_next_backend_takes_the_stream() {
+    // A node no other test asks about: the lookups are shared by the process.
+    let node = u32::MAX;
+    let (release, blocked) = std::sync::mpsc::channel::<()>();
+    let _ = identity_probe(Some(node)).get(std::time::Duration::ZERO, move || {
+        let _ = blocked.recv();
+        Err("late".into())
+    });
+    let pictures = super::Pictures { vaapi_node: VaapiNode::Display(node), ..Default::default() };
+    let mut skipped = Vec::new();
+    let opened = super::VideoDecoder::open_any(
+        Codec::H264,
+        pictures,
+        vec![Hardware::Vaapi, Hardware::None],
+        false,
+        |backend, why| skipped.push((backend, why.to_owned())),
+    );
+    drop(release);
+    assert_eq!(opened.map(|decoder| decoder.hardware).ok(), Some(Hardware::None));
+    assert_eq!(skipped, [(Hardware::Vaapi, "its driver has not answered yet".to_owned())]);
 }

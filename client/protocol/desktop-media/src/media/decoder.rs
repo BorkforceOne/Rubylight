@@ -398,6 +398,12 @@ impl VideoDecoder {
                 return Err("it decoded the check into a wrong picture on this device".into());
             }
             #[cfg(target_os = "linux")]
+            if backend == Hardware::Vaapi
+                && super::hardware::vaapi_unanswered(pictures.vaapi_node.minor())
+            {
+                return Err("its driver has not answered yet".into());
+            }
+            #[cfg(target_os = "linux")]
             if prime_candidate(codec, pictures, backend, kms_planes) && crate::kms::hevc_drm_prime()
             {
                 match Self::open_backend(codec, pictures, backend, 1, true, true) {
