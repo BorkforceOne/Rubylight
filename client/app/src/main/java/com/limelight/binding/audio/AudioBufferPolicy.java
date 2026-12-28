@@ -336,10 +336,7 @@ final class AudioBufferPolicy {
                 giveBack(nowMs);
             } else if ((!longPauses || !longActive) && nowMs - cleanSinceMs >= CLEAN_MS) {
                 limitUnderruns = 0;
-                int stop = minimum;
-                if (longPauses) stop = Math.max(stop, neededFromFills(nowMs));
-                if (stop > frames) stop = frames;
-                frames = Math.max(frames - burst, stop);
+                frames = Math.max(minimum, frames - burst);
                 cleanSinceMs = nowMs;
             }
         }

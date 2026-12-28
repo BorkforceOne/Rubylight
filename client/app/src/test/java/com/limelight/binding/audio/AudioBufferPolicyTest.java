@@ -616,6 +616,26 @@ public class AudioBufferPolicyTest {
         assertEquals(2400, policy.sample(0, 30000, 0, 3, LONG_60_MS, -1));
     }
 
+    @Test public void ordinaryQuietGiveBackIgnoresTheLowestFill() {
+        AudioBufferPolicy withFill = reserve(0);
+        AudioBufferPolicy withoutLongPauses = reserve(0);
+        for (int i = 1; i <= 3; i++) {
+            long at = i * 1000L;
+            assertEquals(withFill.sample(1 + (i - 1), at, 0),
+                    withoutLongPauses.sample(1 + (i - 1), at, 0));
+        }
+        int raised = withFill.frames();
+        assertTrue(raised > 1000 && raised <= 1920);
+        for (long t = 4000; t <= 190000; t += 1000) {
+            int lowestFill = Math.max(0, withFill.frames() - 432);
+            int with = withFill.sample(0, t, 0, 0, 0, lowestFill);
+            int plain = withoutLongPauses.sample(0, t, 0, 0, 0, -1);
+            assertEquals("same give-back at " + t, plain, with);
+        }
+        assertEquals(384, withFill.frames());
+        assertEquals(withoutLongPauses.frames(), withFill.frames());
+    }
+
     @Test public void aSingleLongStallAndPausesMinutesApartCostWhatTheyDidToday() {
         AudioBufferPolicy policy = reserve(0);
         int initial = policy.frames();
