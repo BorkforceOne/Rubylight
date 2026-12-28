@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -11,6 +12,42 @@ import tempfile
 
 REVISION = "a707ea6ae0910efdc1125d04758c411e2e9ea4f9"
 REPO = "https://github.com/zerotier/libzt.git"
+
+
+def write_licenses(work, windows, notices):
+    for license_file in (
+        "LICENSE.txt", "ext/ZeroTierOne/LICENSE.txt", "ext/ZeroTierOne/COPYING",
+        "ext/ZeroTierOne/ext/redis-plus-plus-1.3.3/LICENSE",  # Full Apache 2.0 text
+        "ext/ZeroTierOne/ext/prometheus-cpp-lite-1.0/LICENSE",
+        "ext/ZeroTierOne/ext/nlohmann/LICENSE.MIT",
+        "ext/ZeroTierOne/ext/libnatpmp/LICENSE", "ext/ZeroTierOne/ext/miniupnpc/LICENSE",
+        "ext/concurrentqueue/LICENSE.md", "ext/lwip/COPYING",
+    ):
+        print(f"\n--- {license_file} ---\n", file=notices)
+        print((work / license_file).read_text(encoding="utf-8"), file=notices)
+
+    # LZ4 is embedded in Packet.cpp. lwIP has individual contributor notices
+    # in addition to the project COPYING file, including platform-specific ports.
+    port = "win32" if windows else "unix/port"
+    port_root = f"ext/lwip-contrib/ports/{port}"
+    seen = set()
+    for pattern in (
+        "ext/ZeroTierOne/node/Packet.cpp", "src/lwipopts.h", f"{port_root}/sys_arch.c",
+        f"{port_root}/include/**/*.h", "ext/lwip/src/core/**/*.c", "ext/lwip/src/api/*.c",
+        "ext/lwip/src/netif/*.c", "ext/lwip/src/include/lwip/*.h",
+        "ext/lwip/src/include/lwip/priv/*.h", "ext/lwip/src/include/lwip/prot/*.h",
+        "ext/lwip/src/include/netif/*.h",
+    ):
+        for source in sorted(work.glob(pattern)):
+            text = source.read_text(encoding="utf-8")
+            for block in re.findall(r"/\*.*?\*/", text, re.S):
+                key = " ".join(block.split())
+                if "Redistribution" in block and "Copyright" in block and key not in seen:
+                    seen.add(key)
+                    print(f"\n--- {source.relative_to(work).as_posix()} ---\n", file=notices)
+                    print(block, file=notices)
+    if not any("Yann Collet" in key for key in seen) or not any("Swedish Institute" in key for key in seen):
+        raise SystemExit("Missing LZ4 or lwIP source notices")
 
 
 def build(work, output, android_abi):
@@ -85,19 +122,7 @@ extern "C" ZTS_API int ZTCALL rubylight_zt_idle() {
         subprocess.run(["git", "submodule", "status"], cwd=work, stdout=notices, check=True)
         print("Rubylight changes, 2026-12-28: build flags and service teardown query.",
               file=notices)
-        for license_file in (
-            "LICENSE.txt", "ext/ZeroTierOne/LICENSE.txt",
-            "ext/ZeroTierOne/ext/redis-plus-plus-1.3.3/LICENSE",  # Apache 2.0 text
-            "ext/ZeroTierOne/ext/prometheus-cpp-lite-1.0/LICENSE",
-            "ext/ZeroTierOne/ext/libnatpmp/LICENSE", "ext/ZeroTierOne/ext/miniupnpc/LICENSE",
-            "ext/lwip/COPYING",
-        ):
-            print(f"\n--- {license_file} ---\n", file=notices)
-            print((work / license_file).read_text(encoding="utf-8"), file=notices)
-        port = "win32" if windows else "unix/port"
-        shim = work / "ext/lwip-contrib/ports" / port / "sys_arch.c"
-        print(f"\n--- {shim.relative_to(work)} ---\n", file=notices)
-        print(shim.read_text(encoding="utf-8").partition("*/")[0] + "*/", file=notices)
+        write_licenses(work, windows, notices)
     print(destination)
 
 
