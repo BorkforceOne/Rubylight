@@ -1,7 +1,7 @@
 //! Playnite game and fullscreen launcher worker, pipe monitoring, and window focus.
 
 use super::launch_state::{ExitGrace, GameWatch, LaunchState, Phase, START_TIMEOUT};
-use super::plugin::update_plugin;
+use super::plugin::{Connector, update_plugin};
 use crate::state::Shared;
 use anyhow::{Context, Result, ensure};
 use butterpollo_session::game_settings::Watched;
@@ -18,6 +18,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+mod fallback;
 
 /// A Playnite game or fullscreen menu started for a stream.
 pub struct Launch {
@@ -50,7 +52,7 @@ impl Launch {
             .and_then(|dir| butterpollo_win_io::playnite::executable(&dir))
             .context("Playnite launch failed: no Desktop or Fullscreen executable found; open Playnite once or repair its installation")?;
         tracing::info!(id, fullscreen, executable = %program.display(), running = butterpollo_win_io::playnite::running().is_some(), "Playnite launch prepared");
-        let plugin_ready = update_plugin(h);
+        let connector = update_plugin(h);
         let mut settings = Settings::from_config(&h.config.read().unwrap());
         if background {
             settings.focus_attempts = 0;
@@ -81,7 +83,7 @@ impl Launch {
                         &stop,
                         &baseline_set,
                         direct,
-                        plugin_ready,
+                        connector,
                         &settings,
                     )
                 })
@@ -186,6 +188,7 @@ impl Launch {
     pub(crate) fn from_game_started(
         id: &str,
         line: &str,
+        library: bool,
         baseline: Vec<butterpollo_session::steam::Process>,
     ) -> Self {
         let mut launch = Self::with_game_processes(Vec::new());
@@ -195,7 +198,12 @@ impl Launch {
             fullscreen: id.is_empty(),
             ..Default::default()
         };
-        state.status(id, playnite::parse(line));
+        if library {
+            state.phase = Phase::Untracked;
+            assert!(state.library_start(id, playnite::parse(line)));
+        } else {
+            state.status(id, playnite::parse(line));
+        }
         *launch.state.lock().unwrap() = state;
         launch
     }
@@ -359,27 +367,16 @@ fn enumerate_for_poll(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run(
+fn start_plugin(
     program: &Path,
     id: &str,
     environment: &BTreeMap<String, String>,
     state: &Mutex<LaunchState>,
     stop: &AtomicBool,
-    baseline: &HashSet<(u32, u64)>,
-    mut direct: Tracker,
-    plugin_ready: bool,
-    settings: &Settings,
-) {
+    hello: &Value,
+    command: &Value,
+) -> Option<Pipe> {
     let fullscreen = id.is_empty();
-    let set = |phase: Phase| state.lock().unwrap_or_else(PoisonError::into_inner).phase = phase;
-    if stop.load(Ordering::Acquire) {
-        return;
-    }
-    if !plugin_ready {
-        fallback(program, id, environment, state);
-        return;
-    }
     if (fullscreen || butterpollo_win_io::playnite::running().is_none())
         && let Err(error) = butterpollo_win_io::playnite::launch(
             program,
@@ -392,19 +389,18 @@ fn run(
         )
     {
         tracing::error!(id, error = %format!("{error:#}"), "Playnite startup failed");
-        set(Phase::Exited);
-        return;
+        state.lock().unwrap_or_else(PoisonError::into_inner).phase = Phase::Exited;
+        return None;
     }
     let opened = Instant::now();
     let deadline = opened + START_TIMEOUT;
     let mut attempts = 0;
-    let hello = json!({"type":"hello","role":"launcher","pid":std::process::id(),"mode":if fullscreen { "fullscreen" } else { "standard" },"gameId":id});
     let pipe = loop {
         if stop.load(Ordering::Acquire) {
-            return;
+            return None;
         }
         attempts += 1;
-        match Pipe::connect(&hello) {
+        match Pipe::connect_cancellable(hello, stop) {
             Ok(pipe) => {
                 tracing::debug!(
                     id,
@@ -416,11 +412,11 @@ fn run(
             }
             Err(error) if Instant::now() >= deadline => {
                 if stop.load(Ordering::Acquire) {
-                    return;
+                    return None;
                 }
                 tracing::warn!(id, attempts, elapsed_ms = opened.elapsed().as_millis(), error = %format!("{error:#}"), "the Playnite plugin is not available; starting the game without tracking it");
-                fallback(program, id, environment, state);
-                return;
+                fallback::launch(program, id, environment, state);
+                return None;
             }
             Err(error) => {
                 if attempts == 1 {
@@ -428,7 +424,7 @@ fn run(
                 }
                 for _ in 0..10 {
                     if stop.load(Ordering::Acquire) {
-                        return;
+                        return None;
                     }
                     std::thread::sleep(Duration::from_millis(100));
                 }
@@ -436,16 +432,15 @@ fn run(
         }
     };
     if stop.load(Ordering::Acquire) {
-        return;
+        return None;
     }
-    let command = launch_command(id, environment);
-    if let Err(error) = pipe.send(&command) {
+    if let Err(error) = pipe.send(command) {
         if stop.load(Ordering::Acquire) {
-            return;
+            return None;
         }
         tracing::warn!(id, error = %format!("{error:#}"), "the Playnite launch request failed; trying the CLI fallback");
-        fallback(program, id, environment, state);
-        return;
+        fallback::launch(program, id, environment, state);
+        return None;
     }
     if fullscreen {
         tracing::info!(
@@ -454,10 +449,46 @@ fn run(
     } else {
         tracing::info!(id, "asked Playnite to start the game");
     }
+    Some(pipe)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run(
+    program: &Path,
+    id: &str,
+    environment: &BTreeMap<String, String>,
+    state: &Mutex<LaunchState>,
+    stop: &AtomicBool,
+    baseline: &HashSet<(u32, u64)>,
+    mut direct: Tracker,
+    connector: Connector,
+    settings: &Settings,
+) {
+    if stop.load(Ordering::Acquire) {
+        return;
+    }
+    let fullscreen = id.is_empty();
+    let hello = json!({"type":"hello","role":"launcher","pid":std::process::id(),"mode":if fullscreen { "fullscreen" } else { "standard" },"gameId":id});
+    let command = launch_command(id, environment);
+    let mut pipe = if connector == Connector::Script {
+        let Some(pipe) = start_plugin(program, id, environment, state, stop, &hello, &command)
+        else {
+            return;
+        };
+        Some(pipe)
+    } else {
+        if !fallback::launch(program, id, environment, state)
+            || connector != Connector::Library
+            || fullscreen
+            || !fallback::confirm(id, state, stop)
+        {
+            return;
+        }
+        None
+    };
     let requested = Instant::now();
     let mut checked = requested;
     let mut reconnect_at = requested;
-    let mut pipe = Some(pipe);
     // What to bring to the front: the game (false) or the fullscreen menu.
     let mut focus: Option<(bool, playnite::Focus)> = None;
     let mut watch = state
@@ -696,35 +727,6 @@ pub(super) fn launch_command(id: &str, environment: &BTreeMap<String, String>) -
         json!({"type":"command","command":"set-environment","env":environment})
     } else {
         json!({"type":"command","command":"launch","id":id,"env":environment})
-    }
-}
-fn fallback(
-    program: &Path,
-    id: &str,
-    environment: &BTreeMap<String, String>,
-    state: &Mutex<LaunchState>,
-) {
-    let game_args = ["--start", id];
-    match butterpollo_win_io::playnite::launch(
-        program,
-        if id.is_empty() {
-            &["--startfullscreen"]
-        } else {
-            &game_args
-        },
-        environment,
-    ) {
-        Ok(()) => {
-            tracing::warn!(
-                id,
-                "Playnite CLI fallback requested; start is unconfirmed and the stream stays until ended manually"
-            );
-            state.lock().unwrap().phase = Phase::Untracked;
-        }
-        Err(error) => {
-            tracing::error!(id, error = %format!("{error:#}"), "Playnite fallback launch failed");
-            state.lock().unwrap().phase = Phase::Exited;
-        }
     }
 }
 /// Close Playnite's fullscreen mode after its stream.

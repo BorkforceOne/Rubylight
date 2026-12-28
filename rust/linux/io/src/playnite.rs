@@ -52,6 +52,12 @@ impl Pipe {
     pub fn connect(_hello: &serde_json::Value) -> Result<Self> {
         bail!("Playnite needs Windows and is not available on Linux")
     }
+    pub fn connect_cancellable(
+        hello: &serde_json::Value,
+        _cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<Self> {
+        Self::connect(hello)
+    }
     pub fn send(&self, _message: &serde_json::Value) -> Result<()> {
         match self.never {}
     }

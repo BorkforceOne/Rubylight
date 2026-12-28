@@ -135,8 +135,29 @@ fn connect(control_name: &str) -> Pipe {
     Pipe::connect_to(
         control_name,
         &serde_json::json!({"type":"hello","role":"launcher","pid":std::process::id()}),
+        &AtomicBool::new(false),
     )
     .unwrap()
+}
+
+#[test]
+fn quitting_during_a_stalled_library_handshake_cancels_the_wait() {
+    let temp = tempfile::tempdir().unwrap();
+    let (control_name, plugin) = Plugin::new(&temp);
+    let cancel = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let client = scope.spawn(|| {
+            Pipe::connect_to(
+                &control_name,
+                &serde_json::json!({"type":"hello","role":"sunshine","pid":std::process::id()}),
+                &cancel,
+            )
+        });
+        accept(&plugin.control);
+        cancel.store(true, Ordering::Release);
+        let error = client.join().unwrap().err().expect("handshake should stop");
+        assert!(error.to_string().contains("cancelled"), "{error:#}");
+    });
 }
 
 #[test]

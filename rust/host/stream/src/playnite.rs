@@ -72,10 +72,14 @@ static CONNECTION: Mutex<()> = Mutex::new(());
 /// Serializes full Playnite sync passes (auto-sync, manual sync, cover updates) so concurrent
 /// syncs never race on cover files or overwrite newer `update_library` state.
 static SYNC: Mutex<()> = Mutex::new(());
+fn library_hello() -> Value {
+    json!({"type":"hello","role":"sunshine","pid":std::process::id()})
+}
+
 /// Ask the plugin for its library.
 fn snapshot() -> Result<()> {
     let _connection = CONNECTION.lock().unwrap_or_else(PoisonError::into_inner);
-    let pipe = Pipe::connect(&json!({"type":"hello","role":"sunshine","pid":std::process::id()}))
+    let pipe = Pipe::connect(&library_hello())
         .context("connecting to the Playnite plugin for library sync")?;
     let mut can_prune = false;
     let mut games = vec![];
@@ -172,9 +176,7 @@ pub fn set_cover(h: &Shared, id: &str, key: &str) -> Result<PathBuf> {
     );
     {
         let _connection = CONNECTION.lock().unwrap();
-        let pipe =
-            Pipe::connect(&json!({"type":"hello","role":"sunshine","pid":std::process::id()}))
-                .context("connecting to the Playnite plugin")?;
+        let pipe = Pipe::connect(&library_hello()).context("connecting to the Playnite plugin")?;
         let request = format!("cover-{}", uuid::Uuid::new_v4());
         pipe.send(
             &json!({"type":"command","command":"set-cover","requestId":request,
