@@ -1866,7 +1866,7 @@ fn an_open_duo_scrolls_the_list_and_the_rows_apart() {
             f.placed.iter().find(found).map(|(_, rect, _)| rect.top())
         };
         // Gives where the list was with the finger still down.
-        let drag = |f: &mut Frames, x: f32, by: f32| {
+        let drag_or_flick = |f: &mut Frames, x: f32, by: f32, flick: bool| {
             let from = Pos2::new(x, f.size.y * 0.6);
             let touch = |phase, pos| egui::Event::Touch {
                 device_id: egui::TouchDeviceId(1),
@@ -1887,13 +1887,26 @@ fn an_open_duo_scrolls_the_list_and_the_rows_apart() {
                 button(from, true),
             ]);
             for step in 1..=10 {
+                if flick {
+                    f.time -= 0.04;
+                }
                 let to = from + vec2(0.0, by * step as f32 / 10.0);
                 f.frame(vec![
                     touch(egui::TouchPhase::Move, to),
                     egui::Event::PointerMoved(to),
                 ]);
             }
-            // Held still before it lifts, so nothing coasts on.
+            // Lift immediately for a flick, otherwise hold still before releasing.
+            if flick {
+                f.time -= 0.04;
+                let end = from + vec2(0.0, by);
+                f.frame(vec![
+                    touch(egui::TouchPhase::End, end),
+                    button(end, false),
+                    egui::Event::PointerGone,
+                ]);
+                return at(f, "Controller");
+            }
             for _ in 0..20 {
                 f.frame(Vec::new());
             }
@@ -1910,6 +1923,7 @@ fn an_open_duo_scrolls_the_list_and_the_rows_apart() {
             }
             held
         };
+        let drag = |f: &mut Frames, x, by| drag_or_flick(f, x, by, false);
         let (left, right) = (f.size.x * 0.25, f.size.x * 0.65);
         // egui's areas follow a finger from the second touch on: the first one names the touch screen.
         drag(&mut f, right, 0.0);
@@ -1968,6 +1982,18 @@ fn an_open_duo_scrolls_the_list_and_the_rows_apart() {
         assert_eq!(at(&f, "Controller"), list, "at {zoom}");
         click_text(&mut f, "Expert");
         assert_eq!(f.l.settings_view.section, "Expert");
+        f.settle();
+        let before = f.l.settings_view.section;
+        let released = drag_or_flick(&mut f, left, 75.0, true);
+        f.time -= 0.04;
+        f.frame(Vec::new());
+        let next = at(&f, "Controller");
+        assert!(next > released, "list coasts at {zoom}: {released:?} to {next:?}");
+        click_text(&mut f, "Controller");
+        assert_eq!(f.l.settings_view.section, before, "first tap stops motion");
+        f.settle();
+        click_text(&mut f, "Controller");
+        assert_eq!(f.l.settings_view.section, "Controller");
     }
 }
 

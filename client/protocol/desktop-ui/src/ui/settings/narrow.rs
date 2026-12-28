@@ -51,6 +51,7 @@ pub(super) fn own_scroll<R>(
     });
     // The page draws the bar's ground only once it has scrolled itself.
     let scrolled = scrolled.inner;
+    crate::ui::coast::note(page, &scrolled);
     if scrolled.state.clamped_offset().y > chrome::GROUND_FROM {
         let end = if under_bar {
             window.top() + frame::bar_end(page.ctx())
