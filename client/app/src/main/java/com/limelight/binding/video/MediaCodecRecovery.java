@@ -806,6 +806,7 @@ final class MediaCodecRecovery {
     }
 
     void onOutputProgressTick() {
+        long observed = generation;
         if (r.stopping || (r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0 || r.videoDecoder == null) {
             outputStallSeconds = 0;
             pendingStallIdr.set(null);
@@ -843,8 +844,7 @@ final class MediaCodecRecovery {
         } else if (outputStallSeconds == STALL_FLUSH_SECONDS) {
             LimeLog.warning(r.telemetry.decoderName() + " produced 0 outputs over " +
                     outputStallSeconds + " s; flushing decoder");
-            if (promote(
-                    MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE,
+            if (promote(observed, MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE,
                     MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_FLUSH)) {
                 r.asyncMode.requestQuiesce();
                 r.asyncMode.wakeInputWaiters();
@@ -853,11 +853,13 @@ final class MediaCodecRecovery {
             outputStallSeconds = 0;
             pendingStallIdr.set(null);
             int stallMs = STALL_RESET_SECONDS * 1000;
-            if (!resetHungDecoder(stallMs, true)) {
-                r.telemetry.failDecoder(r.telemetry.decoderName() + " produced no output for " + stallMs + " ms" +
-                        (r.framesOutAtHangReset != r.numFramesOut ? "" : hangResetWithoutKeys ?
-                                ", also after its setup without " + droppedKind() : ", also after a reset"),
-                        new MediaCodecDecoderRenderer.DecoderHungException(stallMs));
+            if (!resetHungDecoder(stallMs, true, observed, framesOut)) {
+                String reason = r.telemetry.markDecoderFailed(r.telemetry.decoderName() + " produced no output for " +
+                        stallMs + " ms" + (r.framesOutAtHangReset != framesOut ? "" : hangResetWithoutKeys ?
+                                ", also after its setup without " + droppedKind() : ", also after a reset"));
+                if (reason != null) {
+                    r.telemetry.reportDecoderFailure(reason, new MediaCodecDecoderRenderer.DecoderHungException(stallMs));
+                }
             }
         }
     }
@@ -883,9 +885,10 @@ final class MediaCodecRecovery {
     }
 
     boolean resetHungDecoder(int deltaMs, boolean outputStall) {
-        // Hung without its keys before it ran well: the keys were not all of it, nothing is recorded.
-        // Cleared before the reset's frames and uptime change, which recordVendorKeyHang reads first.
-        r.session.vendorKeyHangUnrecorded.set(false);
+        return resetHungDecoder(deltaMs, outputStall, generation, r.numFramesOut);
+    }
+
+    private boolean resetHungDecoder(int deltaMs, boolean outputStall, long observed, int framesOut) {
         String decoder = r.session.lowLatencyKeysDecoder;
         MediaCodecDecoderRenderer.HungKeys earlier = decoder == null ? null : r.hungKeys.get(decoder);
         // The vendor keys are the likelier cause and go first, but AV1 loses Android's flag with them (nightjar#243).
@@ -893,28 +896,28 @@ final class MediaCodecRecovery {
         List<String> askedKeys = vendorKeysFirst ? new ArrayList<>(r.lowLatencyKeysVendor) : askedLowLatencyKeys();
         // Set up without its vendor keys before, in this stream or an earlier one, it still had Android's flag to lose.
         boolean nothingLeft = earlier != null && (earlier.withAndroidFlag() || askedKeys.isEmpty());
-        final int framesOut = r.numFramesOut;
         int decision = NightjarPolicyJni.decoderRecoveryOp(2, !askedKeys.isEmpty(), decoder != null,
                 nothingLeft, r.codecRecoveryAttempts, framesOut, framesOutAtLastRecovery,
                 r.framesOutAtHangReset, SystemClock.uptimeMillis(), uptimeAtLastRecoveryMs, uptimeAtHangResetMs);
-        if ((decision & 4) != 0) {
-            LimeLog.info("Codec recovery attempts refilled after " + (framesOut - framesOutAtLastRecovery) + " frames since the last");
-            r.codecRecoveryAttempts = 0;
-        }
         int action = decision & 3;
-        boolean dvFallback = false;
-        if (action == 0) {
-            if (r.dolbyVisionActive && !r.dolbyVisionFailed) {
-                dvFallback = true;
-            } else {
+        boolean dvFallback = action == 0 && r.dolbyVisionActive && !r.dolbyVisionFailed;
+        boolean withoutKeys = action == 2;
+        boolean afterReset = r.framesOutAtHangReset >= 0;
+        final int watchdog;
+        // A recovery can start or even finish while the latency tick evaluates the stall.
+        // Commit only for the queue we observed. Never take the vendor lock on this thread.
+        synchronized (participants) {
+            if (r.stopping || observed != generation ||
+                    r.codecRecoveryType.get() != MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE ||
+                    (outputStall && framesOut != r.numFramesOut)) return true;
+            // Do not record a key change that failed to restore output.
+            r.session.vendorKeyHangUnrecorded.set(false);
+            if ((decision & 4) != 0) r.codecRecoveryAttempts = 0;
+            if (action == 0 && !dvFallback) {
+                // Reserve terminal failure before releasing the lock to notify the listener.
+                if (outputStall) stop();
                 return false;
             }
-        }
-        boolean withoutKeys = !dvFallback && action == 2;
-        boolean afterReset = r.framesOutAtHangReset >= 0;
-        final int generation;
-        synchronized (r.codecRecoveryMonitor) {
-            if (r.stopping) return true;
             if (dvFallback) {
                 r.dolbyVisionFailed = true;
                 r.framesOutAtHangReset = -1;
@@ -934,15 +937,15 @@ final class MediaCodecRecovery {
                 }
             }
             r.recoveryAfterFailure = true;
-            generation = ++r.hangResetGeneration;
+            watchdog = ++r.hangResetGeneration;
             r.hangResetPending = true;
-            synchronized (participants) {
-                if (r.stopping) return true;
-                r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET);
-            }
+            r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET);
         }
         r.asyncMode.requestQuiesce();
         r.asyncMode.wakeInputWaiters();
+        if ((decision & 4) != 0) {
+            LimeLog.info("Codec recovery attempts refilled after " + (framesOut - framesOutAtLastRecovery) + " frames since the last");
+        }
         String hangVerb = outputStall ? "produced no output" : "took no input";
         if (dvFallback) {
             LimeLog.warning(r.telemetry.decoderName() + " " + hangVerb + " for " + deltaMs +
@@ -957,7 +960,7 @@ final class MediaCodecRecovery {
         }
         String recovery = dvFallback ? "its fallback to " + r.codecSelector.dolbyVisionBaseCodec() :
                 withoutKeys ? "its setup without " + MediaCodecDecoderRenderer.HungKeys.kind(askedKeys) : "its reset";
-        watchRecovery(generation, r.telemetry.decoderName() + " " + hangVerb + " for " + deltaMs +
+        watchRecovery(watchdog, r.telemetry.decoderName() + " " + hangVerb + " for " + deltaMs +
                 " ms, and " + recovery, deltaMs);
         return true;
     }

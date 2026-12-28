@@ -307,6 +307,14 @@ public class MediaCodecAsyncAndFixesTest {
     @Config(shadows = {AsyncShadowCodec.class, ToneMappedBridge.class, com.limelight.PcViewLifecycleTest.NoNativeMoonBridge.class},
             instrumentedPackages = {"com.limelight.nvstream.jni", "com.limelight.binding.video"})
     @Test public void configureReturningAfterCleanupCannotContinueOnAnAbandonedCodec() throws Exception {
+        cleanupDuringConfigure(false);
+    }
+
+    @Test public void sixthOutputTickCannotBlockCleanupBehindAnotherRecovery() throws Exception {
+        cleanupDuringConfigure(true);
+    }
+
+    private void cleanupDuringConfigure(boolean outputStall) throws Exception {
         renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
         renderer.videoDecoder = MediaCodec.createDecoderByType("video/hevc");
         renderer.videoFormat = MoonBridge.VIDEO_FORMAT_H265;
@@ -326,28 +334,60 @@ public class MediaCodecAsyncAndFixesTest {
             }
         };
         List<Throwable> uncaught = Collections.synchronizedList(new ArrayList<>());
-        renderer.session.requestRestart("configure fixture");
-        renderer.codecRecoveryThreadQuiescedFlags = MediaCodecDecoderRenderer.CR_FLAG_INPUT_THREAD;
         Thread worker = new Thread(() ->
                 renderer.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD));
         renderer.rendererThread = worker;
         worker.setUncaughtExceptionHandler((thread, error) -> uncaught.add(error));
         Thread cleanup = new Thread(renderer::cleanup);
         cleanup.setUncaughtExceptionHandler((thread, error) -> uncaught.add(error));
-        worker.start();
+        android.os.HandlerThread latency = new android.os.HandlerThread("Latency during configure");
+        latency.setUncaughtExceptionHandler((thread, error) -> uncaught.add(error));
+        latency.start();
+        ReflectionHelpers.setField(renderer.telemetry, "latencyThread", latency);
+        renderer.latencyHandler = new Handler(latency.getLooper());
+        CountDownLatch observedIdle = new CountDownLatch(1), tickDone = new CountDownLatch(1);
+        renderer.hangResetTimeoutMs = 60_000;
         try {
+            if (outputStall) {
+                // The tick has observed idle but has not yet committed its reset decision.
+                renderer.lowLatencyKeysVendor = new ArrayList<String>() {
+                    @Override public boolean isEmpty() {
+                        if (Thread.currentThread() == latency) {
+                            observedIdle.countDown();
+                            try {
+                                if (!entered.await(5, TimeUnit.SECONDS)) throw new AssertionError("no configure");
+                            } catch (InterruptedException e) {
+                                throw new AssertionError(e);
+                            }
+                        }
+                        return super.isEmpty();
+                    }
+                };
+                ReflectionHelpers.setField(renderer.recovery, "outputStallSeconds", 5);
+                renderer.numFramesIn = 30;
+                renderer.latencyHandler.post(() -> {
+                    renderer.recovery.onOutputProgressTick();
+                    tickDone.countDown();
+                });
+                assertTrue(observedIdle.await(5, TimeUnit.SECONDS));
+            }
+            renderer.session.requestRestart("configure fixture");
+            renderer.codecRecoveryThreadQuiescedFlags = MediaCodecDecoderRenderer.CR_FLAG_INPUT_THREAD;
+            worker.start();
             assertTrue(entered.await(5, TimeUnit.SECONDS));
-            // The latency thread used to wait for this same configure before it could quit.
-            renderer.currentHdrMode = true;
-            renderer.vulkanRenderer = ReflectionHelpers.callConstructor(VulkanRendererBridge.class,
-                    ReflectionHelpers.ClassParameter.from(long.class, 1L));
-            android.os.HandlerThread latency = new android.os.HandlerThread("HDR handback fixture");
-            latency.start();
-            ReflectionHelpers.setField(renderer.telemetry, "latencyThread", latency);
-            renderer.latencyHandler = new Handler(latency.getLooper());
-            ToneMappedBridge.checked = new CountDownLatch(1);
-            renderer.latencyHandler.post(renderer.vulkanHelper::pollVulkan);
-            assertTrue(ToneMappedBridge.checked.await(5, TimeUnit.SECONDS));
+            if (outputStall) {
+                assertTrue("watchdog waited for configure", tickDone.await(5, TimeUnit.SECONDS));
+                assertFalse(renderer.hangResetPending);
+                assertNull(renderer.decoderFailure);
+                assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART, renderer.codecRecoveryType.get());
+            } else {
+                renderer.currentHdrMode = true;
+                renderer.vulkanRenderer = ReflectionHelpers.callConstructor(VulkanRendererBridge.class,
+                        ReflectionHelpers.ClassParameter.from(long.class, 1L));
+                ToneMappedBridge.checked = new CountDownLatch(1);
+                renderer.latencyHandler.post(renderer.vulkanHelper::pollVulkan);
+                assertTrue(ToneMappedBridge.checked.await(5, TimeUnit.SECONDS));
+            }
             renderer.stop();
             cleanup.start();
             cleanup.join(5000);
@@ -366,6 +406,28 @@ public class MediaCodecAsyncAndFixesTest {
         assertTrue(uncaught.toString(), uncaught.isEmpty());
         assertEquals(0, AsyncShadowCodec.scalingCalls.get());
         assertEquals(0, AsyncShadowCodec.startCalls.get());
+    }
+
+    @Test public void exhaustedWatchdogCannotFailAReplacementDecoder() throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        renderer.videoDecoder = MediaCodec.createDecoderByType("video/hevc");
+        renderer.videoFormat = MoonBridge.VIDEO_FORMAT_H265;
+        renderer.numFramesIn = 30;
+        renderer.framesOutAtHangReset = renderer.numFramesOut;
+        ReflectionHelpers.setField(renderer.recovery, "outputStallSeconds", 5);
+        long old = renderer.recovery.generation();
+        renderer.lowLatencyKeysVendor = new ArrayList<String>() {
+            @Override public boolean isEmpty() {
+                if (old == renderer.recovery.generation()) {
+                    assertTrue(renderer.recovery.finishGeneration(old, MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE));
+                }
+                return super.isEmpty();
+            }
+        };
+        renderer.recovery.onOutputProgressTick();
+        assertTrue(renderer.recovery.generation() > old);
+        assertNull(renderer.decoderFailure);
+        assertFalse(renderer.stopping);
     }
 
     @Test public void postFlushErrorDeliveredDuringStartBelongsToTheResumedCodec() throws Exception {
