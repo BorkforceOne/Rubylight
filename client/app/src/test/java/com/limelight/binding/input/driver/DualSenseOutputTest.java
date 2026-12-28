@@ -116,16 +116,16 @@ public class DualSenseOutputTest {
         UsbPads.Connection.outputWriteMs = 30;
         DualSenseController pad = startedPad();
         pad.startOutput();
-        Thread input = new Thread(() -> ReflectionHelpers.callInstanceMethod(pad, "readInput"), "DualSense USB input");
-        ReflectionHelpers.setField(pad, "inputThread", input);
-        input.start();
-        UsbPads.await(() -> listener.has("added"));
-        pad.rumble((short) 30000, (short) 30000);
-        pad.setLed((byte) 9, (byte) 9, (byte) 9);
-        UsbPads.await(() -> UsbPads.Connection.outputs.size() >= 2 && listener.count("state") > 20);
-        assertFalse("A USB write ran on the input thread", UsbPads.Connection.outputThreads.contains("DualSense USB input"));
-
-        pad.stop();
+        pad.startInput(0);
+        try {
+            UsbPads.await(() -> listener.has("added"));
+            pad.rumble((short) 30000, (short) 30000);
+            pad.setLed((byte) 9, (byte) 9, (byte) 9);
+            UsbPads.await(() -> UsbPads.Connection.outputs.size() >= 2 && listener.count("state") > 20);
+            assertFalse("A USB write ran on the input thread", UsbPads.Connection.outputThreads.contains("DualSense USB input"));
+        } finally {
+            pad.stop();
+        }
         UsbPads.await(() -> UsbPads.Connection.closes.get() == 1 && listener.has("removed"));
         assertFalse(UsbPads.Connection.closedDuringRead);
     }
