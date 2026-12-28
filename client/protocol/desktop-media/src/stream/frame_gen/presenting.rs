@@ -133,6 +133,9 @@ pub struct Presenting<G> {
     /// Generated pictures drawn but not presented: too late, or the display took none.
     late: u32,
     refused: u32,
+    /// Count the residual path only once the display takes the draw.
+    residual_draw: bool,
+    residual_presents: u32,
     /// Which ways of showing were named in the log. A display that follows the pictures may change often.
     said: [bool; 3],
 }
@@ -158,6 +161,8 @@ impl<G> Presenting<G> {
             not_before_us: 0,
             late: 0,
             refused: 0,
+            residual_draw: false,
+            residual_presents: 0,
             said: [false; 3],
         }
     }
@@ -273,6 +278,7 @@ impl<G> Presenting<G> {
         waiting: Option<u64>,
         own: Option<bool>,
     ) -> bool {
+        self.residual_draw = false;
         self.chosen = own.is_some();
         self.fills = idle
             && self.ready()
@@ -338,17 +344,21 @@ impl<G> Presenting<G> {
         } else {
             plan
         };
-        plan.shader_phase(self.phase(at_us, new, plan == Plan::CameraOnly))
+        let phase = self.phase(at_us, new, plan == Plan::CameraOnly);
+        self.residual_draw = matches!(plan, Plan::Residual(_)) && phase > 0.0;
+        plan.shader_phase(phase)
     }
 
     /// The draw could not move its picture on after all.
     pub fn drawn_as_it_came(&mut self, at_us: u64) {
+        self.residual_draw = false;
         self.shared.draw(at_us, &self.screen, true);
     }
 
     /// A present is seen from `at_us` on, `new` the picture of the stream's own that it shows for the
     /// first time. Before the search for that one's motion begins.
     pub fn presented(&mut self, at_us: u64, new: Option<Shown>) {
+        let residual = std::mem::take(&mut self.residual_draw);
         if let Some(new) = new {
             let host_us = self.clock.us(new.rtp);
             let new = Arrival {
@@ -363,6 +373,9 @@ impl<G> Presenting<G> {
         } else if !self.current {
             return;
         }
+        if residual && new.is_none() {
+            self.residual_presents += 1;
+        }
         self.shared.presented(at_us, new.is_some());
     }
 
@@ -376,11 +389,12 @@ impl<G> Presenting<G> {
     /// What came of it, for the log at the stream's end.
     pub fn summary(&self) -> String {
         format!(
-            "{}, {} not in time, {} not presented, {} us to draw one",
+            "{}, {} not in time, {} not presented, {} us to draw one, {} residual presents",
             self.shared.summary(),
             self.late,
             self.refused,
-            self.draws.next_us().unwrap_or(0)
+            self.draws.next_us().unwrap_or(0),
+            self.residual_presents
         )
     }
 

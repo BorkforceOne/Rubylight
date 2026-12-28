@@ -352,6 +352,7 @@ void middle(uint index : SV_GroupIndex) {
 
 // `fill`: each block's vector less its strays, and under the HUD those from around it.
 // t0 the search's vectors, t1 the HUD, t2 the middle vector; output ceil(size / 16).
+// Carry the camera in zw so errors can test it without another binding.
 bool onHud(int2 block) {
     int3 at = int3(block * 2, 0);
     return max(max(in1.Load(at).r, in1.Load(at + int3(1, 0, 0)).r),
@@ -363,6 +364,7 @@ void fill(uint3 id : SV_DispatchThreadID) {
     int2 end = int2(blocks()) - 1;
     if (any(int2(id.xy) > end)) return;
     int2 at = int2(id.xy);
+    float2 camera = in2.Load(int3(0, 0, 0)).xy;
     if (!onHud(at)) {
         // The middle of the block and its four neighbours, each axis on its own.
         float2 v[5];
@@ -377,7 +379,7 @@ void fill(uint3 id : SV_DispatchThreadID) {
         // A repeating pattern can match a whole tile away. Keep the previous
         // motion (the camera on the first pair) where it still predicts the detail.
         if ((flags & FG_DRIVER_GRID) != 0) {
-            float2 prior = (flags & FG_LAST) != 0 ? in5.Load(int3(at, 0)).xy : in2.Load(int3(0, 0, 0)).xy;
+            float2 prior = (flags & FG_LAST) != 0 ? in5.Load(int3(at, 0)).xy : camera;
             if (any(abs(m - prior) > 2)) {
                 float error = 0, low = 1, high = 0;
                 for (int j = 0; j < 5; j++) {
@@ -394,7 +396,7 @@ void fill(uint3 id : SV_DispatchThreadID) {
             }
         }
 #endif
-        result[id.xy] = float4(m, 0, 0);
+        result[id.xy] = float4(m, camera);
         return;
     }
     float3 sum = 0;
@@ -405,8 +407,7 @@ void fill(uint3 id : SV_DispatchThreadID) {
             sum += float3(in0.Load(int3(p, 0)).xy, 1) / float(1 + x * x + y * y);
         }
     }
-    float2 around = in2.Load(int3(0, 0, 0)).xy;
-    result[id.xy] = float4((sum.xy + around * 0.02) / (sum.z + 0.02), 0, 0);
+    result[id.xy] = float4((sum.xy + camera * 0.02) / (sum.z + 0.02), camera);
 }
 
 // `errors`: how far each block is from the picture before, held (x) and moved by the vectors (y),
@@ -418,6 +419,12 @@ void errors(uint3 id : SV_DispatchThreadID) {
     float2 grid = blocks();
     if (any(float2(id.xy) >= grid)) return;
     float3 sum = 0;
+    float2 camera = in2.Load(int3(id.xy, 0)).zw;
+    float2 pan = round(camera);
+    // A block match can drift even on a perfect pan. Allow two 1/64 px
+    // rounding steps from middle. For moves smaller than two pixels,
+    // the local vectors can still correct a biased camera estimate.
+    bool panFits = any(abs(pan) >= 2) && all(abs(camera - pan) <= 2.0 / 64.0);
     float mean = in0.SampleLevel(smp, (float2(id.xy) + 0.5) * BLOCK / size, 4).r;
     // Every fourth pixel, no two of them side by side.
     for (int y = 0; y < 8; y++) {
@@ -427,24 +434,32 @@ void errors(uint3 id : SV_DispatchThreadID) {
             float n = in0.SampleLevel(smp, p / size, 0).r;
             sum.x += abs(n - in1.SampleLevel(smp, p / size, 0).r);
             sum.y += abs(n - in1.SampleLevel(smp, (p - v) / size, 0).r);
+            // Reuse one sample per row. Only compare the overlapping area
+            // and require the same R8 luma code at the camera offset.
+            if (panFits && x == ((y * 3) & 7)) {
+                float2 prior = p - pan;
+                if (all(prior >= 0.5) && all(prior <= size - 0.5))
+                    panFits = abs(n - in1.Load(int3(prior, 0)).r) < 0.5 / 255.0;
+            }
             sum.z += abs(n - mean);
         }
     }
-    result[id.xy] = float4(sum * (255.0 / 64.0), 0);
+    result[id.xy] = float4(sum * (255.0 / 64.0), panFits ? 0 : 1);
 }
 
 // `gate`: whether a block's vectors explained the newest picture clearly better than holding the
 // one before, and go on from the last picture's. t0 the errors, t1 the filled vectors, t2 the last
 // picture's (with FG_LAST, else anything); output ceil(size / 16), x 1 where it may move, y 1 where
-// it must not, neither where the picture is too plain to tell.
+// it must not, neither where the picture is too plain to tell. z is 1 only
+// when the pan alone matched every sampled block in the 3x3 neighbourhood.
 [numthreads(8, 8, 1)]
 void gate(uint3 id : SV_DispatchThreadID) {
     int2 end = int2(blocks()) - 1;
     if (any(int2(id.xy) > end)) return;
-    float3 e = 0;
+    float4 e = 0;
     for (int y = -1; y <= 1; y++)
         for (int x = -1; x <= 1; x++)
-            e += in0.Load(int3(clamp(int2(id.xy) + int2(x, y), 0, end), 0)).xyz;
+            e += in0.Load(int3(clamp(int2(id.xy) + int2(x, y), 0, end), 0));
     e /= 9;
     bool yes = e.y < 0.75 * e.x && e.x - e.y > 0.6 && e.y < 0.9 * e.z;
     bool no = !yes && e.x > 1.0;
@@ -454,7 +469,7 @@ void gate(uint3 id : SV_DispatchThreadID) {
         float2 u = in2.SampleLevel(smp, from / float2(end + 1), 0).xy;
         if (length(v - u) > 4 * scale() + 0.8 * length(v)) { yes = false; no = true; }
     }
-    result[id.xy] = float4(yes ? 1 : 0, no ? 1 : 0, 0, 0);
+    result[id.xy] = float4(yes ? 1 : 0, no ? 1 : 0, e.w == 0 ? 1 : 0, 0);
 }
 
 // `compare`: whether the newest picture shows anything the one before did not, or is the same sent again
@@ -573,7 +588,8 @@ void finish(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex) {
     if (weight > 0.5 && (across || down))
         v = parallax(int2(id.xy), end, v, camera, across, down);
     float2 full = v * weight / size;
-    float2 relative = (v - camera) * weight / size;
+    // A matching pan rules out independent motion, not the full vector.
+    float2 relative = in1.Load(int3(id.xy, 0)).z > 0.5 ? float2(0, 0) : (v - camera) * weight / size;
     // When the camera is already left out, preserve the full motion for history.
     // A z above one identifies that layout even after bilinear filtering.
     if ((flags & FG_LESS_CAMERA) != 0)

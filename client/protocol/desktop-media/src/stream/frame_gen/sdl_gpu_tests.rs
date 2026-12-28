@@ -214,6 +214,66 @@ fn parallax_uses_supported_layers_and_leaves_out_the_camera_once() {
 
 #[test]
 #[ignore = "needs a Vulkan device"]
+fn a_pan_leaves_only_the_motion_of_the_foreground() {
+    on_device(|device| {
+        const W: usize = TEST_WIDTH;
+        const H: usize = TEST_HEIGHT;
+        let size = (W as u32, H as u32);
+        let (noise, _) = test_pictures();
+        // Pan four pixels per picture with and without a faster square. Keep
+        // the one-pixel case small so it barely shifts the camera estimate.
+        for (extra, side) in [(1, 64), (8, 128), (0, 0)] {
+            let mut gpu = SdlGpu::new(device, Pipelines::new(device).unwrap(), size).unwrap();
+            for step in 0..5 {
+                let left = 192 + (4 + extra) * step;
+                let picture: Vec<_> = (0..W * H)
+                    .map(|at| {
+                        let (x, y) = (at % W, at / W);
+                        if (left..left + side).contains(&x) && (128..128 + side).contains(&y) {
+                            noise[y * W + x - left]
+                        } else {
+                            noise[y * W + (x + W - 4 * step) % W]
+                        }
+                    })
+                    .collect();
+                let texture = upload(device, &picture, size).unwrap();
+                let less_camera = step == 4;
+                // SAFETY: this thread's texture of the live device.
+                unsafe { gpu.picture(step as u32, texture.1[0], size, less_camera) }.unwrap();
+                if step < 3 {
+                    continue;
+                }
+
+                // Both finish layouts after warmup. Check every block of the pan,
+                // including the exposed edge. For the square check its centre,
+                // clear of the occlusions at its edges.
+                let t = &gpu.textures;
+                let bytes = read_bytes(device, t.motion[gpu.turn().0], t.blocks, 8);
+                let values = bytes.as_chunks::<2>().0;
+                for (at, v) in values.as_chunks::<4>().0.iter().enumerate() {
+                    let x = at % (W / BLOCK) * BLOCK + BLOCK / 2;
+                    let y = at / (W / BLOCK) * BLOCK + BLOCK / 2;
+                    let inside = |start| start + side / 4..start + 3 * side / 4;
+                    if extra > 0 && !(inside(left).contains(&x) && inside(128).contains(&y)) {
+                        continue;
+                    }
+                    assert_eq!(half(u16::from_ne_bytes(v[2])) > 1.0, less_camera);
+                    let channel = if less_camera { 0 } else { 2 };
+                    let dx = half(u16::from_ne_bytes(v[channel])) * W as f32;
+                    let dy = half(u16::from_ne_bytes(v[channel + 1])) * H as f32;
+                    let error = (dx - extra as f32).hypot(dy);
+                    assert!(
+                        error <= if extra == 0 { 0.0 } else { 0.05 },
+                        "at ({x}, {y}), less_camera={less_camera}: residual ({dx}, {dy}), expected ({extra}, 0)"
+                    );
+                }
+            }
+        }
+    });
+}
+
+#[test]
+#[ignore = "needs a Vulkan device"]
 fn a_predicted_picture_is_the_newest_one_moved_on() {
     on_device(|device| {
         const W: usize = TEST_WIDTH;

@@ -407,6 +407,26 @@ fn a_refused_refresh_is_not_tried_again() {
 }
 
 #[test]
+fn residual_presents_exclude_refusals_and_fallbacks() {
+    let mut own = on(8_333, Shows::AtOnce);
+    own.presented(0, Some(picture(0, 33_333)));
+    own.presented(33_333, Some(picture(1, 33_333)));
+    own.shared.motion_asked(1);
+    let plan = Plan::Residual(1.0);
+    assert!(own.draw_phase(42_000, false, plan) > 2.0);
+    own.refused(42_000);
+    own.begin(50_500, true, None, None);
+    assert!(!own.residual_draw);
+    assert!(own.draw_phase(50_500, false, plan) > 2.0);
+    own.drawn_as_it_came(50_500);
+    own.presented(50_500, None);
+    assert_eq!(own.residual_presents, 0);
+    assert!(own.draw_phase(58_833, false, plan) > 2.0);
+    own.presented(58_833, None);
+    assert_eq!(own.residual_presents, 1);
+}
+
+#[test]
 fn only_a_pass_with_nothing_else_to_show_fills_a_refresh() {
     let mut own = on(8_333, Shows::AtOnce);
     for (number, at) in [(0, 0), (1, 33_333)] {
