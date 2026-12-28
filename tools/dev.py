@@ -2395,6 +2395,9 @@ def execute_plan(root, args, log_dir, checks, report):
     def run_build(idx, check):
         with build_sem:
             run_one(idx, check)
+            if check is interactive_host:
+                for client_idx, client in deferred_clients:
+                    run_one(client_idx, client, queued=True)
 
     def run_lane(items):
         for position, (idx, check) in enumerate(items):
@@ -2413,6 +2416,17 @@ def execute_plan(root, args, log_dir, checks, report):
             build_items.append((idx, check))
         else:
             lane_queues.setdefault(lane, []).append((idx, check))
+
+    # Windows firewall prompts from client tests can obscure the host's click tests.
+    # Queue the client on that host worker so waiting never consumes a build slot.
+    interactive_host = None
+    deferred_clients = []
+    if sys.platform == 'win32' and not args.fast:
+        interactive_host = next((c for _, c in build_items if c.kind == 'host' and not c.binary
+                                 and (not c.items or 'butterpollo-win-io' in c.items)), None)
+        if interactive_host is not None:
+            deferred_clients = [(i, c) for i, c in build_items if c.kind == 'client']
+            build_items = [(i, c) for i, c in build_items if c.kind != 'client']
 
     workers = max(1, len(lane_queues) + min(len(build_items), build_limit))
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
