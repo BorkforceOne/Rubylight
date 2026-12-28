@@ -14,7 +14,6 @@ final class DisplayedIntervals {
     // long stall still tells us exactly how long the previous picture stood.
     private static final long MAX_REPORT_AGE_NS = 250_000_000L;
     private final long[] times = new long[601]; // 600 intervals, plus the first picture.
-    private int next;
     private int size;
     private Source source;
     private long throughNs;
@@ -26,7 +25,7 @@ final class DisplayedIntervals {
     void reset(long boundaryNs) {
         throughNs = newestReleaseNs = Math.max(newestReleaseNs, boundaryNs);
         newestDisplayNs = 0;
-        next = size = 0;
+        size = 0;
         generation++;
     }
 
@@ -51,9 +50,33 @@ final class DisplayedIntervals {
             if (displayNs <= newestDisplayNs) return;
             newestDisplayNs = displayNs;
         } else if (displayNs >= newestDisplayNs) return;
-        times[next] = displayNs;
-        next = (next + 1) % times.length;
-        if (size < times.length) size++;
+        retain(displayNs);
+    }
+
+    // A fixed min-heap evicts the earliest presentation, even if callbacks were reordered.
+    // At most nine levels, with no allocation or percentile calculation in the callback.
+    private void retain(long time) {
+        int at;
+        if (size < times.length) {
+            at = size++;
+            while (at > 0) {
+                int parent = (at - 1) / 2;
+                if (times[parent] <= time) break;
+                times[at] = times[parent];
+                at = parent;
+            }
+        } else {
+            if (time <= times[0]) return;
+            at = 0;
+            while (at * 2 + 1 < size) {
+                int child = at * 2 + 1;
+                if (child + 1 < size && times[child + 1] < times[child]) child++;
+                if (times[child] >= time) break;
+                times[at] = times[child];
+                at = child;
+            }
+        }
+        times[at] = time;
     }
 
     long generation() { return generation; }

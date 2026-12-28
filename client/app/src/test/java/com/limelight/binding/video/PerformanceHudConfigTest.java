@@ -57,7 +57,11 @@ public class PerformanceHudConfigTest {
         return sampleSnapshot(() -> 16.67f);
     }
 
-    private PerformanceHudConfig.Snapshot sampleSnapshot(DisplayedIntervals.Reading interval) {
+    public static PerformanceHudConfig.Snapshot liveSnapshot(java.util.function.Supplier<Float> interval) {
+        return sampleSnapshot(interval::get);
+    }
+
+    private static PerformanceHudConfig.Snapshot sampleSnapshot(DisplayedIntervals.Reading interval) {
         return new PerformanceHudConfig.Snapshot(
                 "2560 × 1440 · HEVC · HDR10",
                 119.8f, PerformanceOverlay.Health.GOOD, 120.0f, 120.0f,

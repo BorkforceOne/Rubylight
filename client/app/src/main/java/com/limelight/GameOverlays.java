@@ -421,6 +421,8 @@ final class GameOverlays {
     }
 
     void setPerformanceOverlayVisible(boolean visible) {
+        // A quick PiP visit can invalidate the displayed interval between telemetry ticks.
+        if (!visible && hudConfig.style == PerformanceHudConfig.Style.DETAILED) perfOverlayDirtyWhileHidden = true;
         perfOverlayVisible = visible;
         updateDisplayedIntervals();
         if (game.performanceOverlayScroll != null) {

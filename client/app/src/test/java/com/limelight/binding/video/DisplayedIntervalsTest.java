@@ -28,6 +28,20 @@ public class DisplayedIntervalsTest {
         assertEquals(8, DisplayedIntervals.p99Ms(window.snapshot(t)), 0);
     }
 
+    @Test public void wrappingEvictsByPresentationTimeInsteadOfArrivalOrder() {
+        DisplayedIntervals window = new DisplayedIntervals();
+        long t = 0;
+        for (int i = 1; i <= 603; i++) {
+            t += (i > 20 && i <= 26 ? 15 : 10) * MS;
+            if (i == 2) continue;
+            window.record(CODEC, t - MS, t, t);
+            if (i == 3) window.record(CODEC, 19 * MS, 20 * MS, t);
+        }
+        long[] times = window.snapshot(t);
+        assertEquals(601, times.length);
+        assertEquals("chronological eviction must keep picture 3", 10, DisplayedIntervals.p99Ms(times), 0);
+    }
+
     @Test public void freshReportAfterAStallCountsButLateFeedbackDoesNotBridgeMissingPictures() {
         DisplayedIntervals window = new DisplayedIntervals();
         window.record(CODEC, MS, 10 * MS, 15 * MS);

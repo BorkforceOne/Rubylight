@@ -7,6 +7,8 @@ import android.preference.PreferenceManager;
 import android.view.Gravity;
 import android.widget.TextView;
 
+import com.limelight.binding.video.PerformanceHudConfig;
+import com.limelight.binding.video.PerformanceHudConfigTest;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.ui.OverlayPlacement;
@@ -312,6 +314,27 @@ public class GamePerformanceOverlayTest {
         assertFalse((Boolean) ReflectionHelpers.getField(game.overlays, "batteryReceiverRegistered"));
         ReflectionHelpers.callInstanceMethod(game.overlays, "updatePerformanceOverlay");
         assertFalse((Boolean) ReflectionHelpers.getField(game.overlays, "batteryReceiverRegistered"));
+    }
+
+    @Test
+    @Config(qualifiers = "en")
+    public void quickPipExitClearsTheDisplayedP99BeforeAnotherTick() {
+        Game game = game();
+        game.prefConfig = new PreferenceConfiguration();
+        game.prefConfig.enablePerfOverlay = true;
+        game.connected = true;
+        ReflectionHelpers.setField(game.overlays, "hudConfig", PerformanceHudConfig.defaults()
+                .withStyle(PerformanceHudConfig.Style.DETAILED).withMetric(PerformanceHudConfig.METRIC_HOST_HW, false));
+        float[] interval = {12.5f};
+        game.overlays.onPerfSnapshot(PerformanceHudConfigTest.liveSnapshot(() -> interval[0]));
+        game.overlays.updatePerformanceOverlay();
+        TextView overlay = game.findViewById(R.id.performanceOverlay);
+        assertTrue(overlay.getText().toString().contains("(P99): 12.50 ms"));
+        game.overlays.setPerformanceOverlayVisible(false);
+        interval[0] = -1; // The measurement window was reset while in PiP.
+        game.overlays.setPerformanceOverlayVisible(true);
+        game.overlays.reapplyCustomOverlayPosition();
+        assertTrue("PiP revealed the previous P99", overlay.getText().toString().contains("(P99): — ms"));
     }
 
     @Test
