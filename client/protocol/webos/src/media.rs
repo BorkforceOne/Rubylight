@@ -1000,7 +1000,7 @@ struct LegacyVideo {
     owner: Option<u64>,
     /// A single picture from the replacement must not buy another restart.
     reopened: bool,
-    /// A stream above 1080p60, watched until its first picture.
+    /// Watch large modes and callback-capable decoders until their first picture.
     watched: Option<(Mode, PictureWatch)>,
     /// The bitrate the stream was started with.
     kbps: u32,
@@ -1071,7 +1071,8 @@ impl LegacyVideo {
             return Err(-1);
         }
         *self.shared.codec.lock().unwrap_or_else(|p| p.into_inner()) = "H.264";
-        let large = Mode::of(setup).filter(|mode| mode.above_safe());
+        let mode = Mode::of(setup);
+        let large = mode.filter(|mode| mode.above_safe());
         let area = fit_area(setup.width, setup.height);
         let opened = legacy.open_video(
             crate::APP_ID,
@@ -1090,7 +1091,9 @@ impl LegacyVideo {
                     .video_area
                     .lock()
                     .unwrap_or_else(|p| p.into_inner()) = Some(area);
-                self.watched = large.map(|mode| (mode, PictureWatch::default()));
+                self.watched = mode
+                    .filter(|mode| mode.above_safe() || legacy.shows_pictures(owner).is_some())
+                    .map(|mode| (mode, PictureWatch::default()));
             }
             (Err(e), Some(mode)) if legacy.opens_1080p(crate::APP_ID) => {
                 logf!("video: {e}");
@@ -1114,21 +1117,33 @@ impl LegacyVideo {
         Ok(())
     }
 
-    /// Follows whether the TV shows a large stream, after it `taken` or refused a picture at
+    /// Checks whether the TV shows the stream after accepting or refusing a picture at
     /// `now_us`. True once it shows nothing and the stream has ended.
     fn stays_black(&mut self, legacy: &ndl::LegacyNdl, taken: bool, now_us: u64) -> bool {
         let (Some(owner), Some((mode, watch))) = (self.owner, &mut self.watched) else {
             return false;
         };
         let mode = *mode;
+        // Below the large modes, refusals have their own startup and restart deadlines.
+        if !taken && !mode.above_safe() {
+            return false;
+        }
         match watch.given(taken, legacy.shows_pictures(owner), now_us) {
             Screen::Unchanged => false,
             Screen::Lit(us) => {
+                self.watched = None;
                 logf!(
                     "video: the TV reported a picture {} ms after it was given the first one",
                     us / 1000
                 );
                 false
+            }
+            Screen::Black if !mode.above_safe() => {
+                // A missing callback is no evidence for lowering the TV's decoder limit.
+                self.owner = None;
+                legacy.close_video_if_owner(owner);
+                self.shared.legacy_stopped(None);
+                true
             }
             Screen::Black => {
                 let refused = if decoder_limit::beyond_documented(mode, self.kbps) {
@@ -2194,7 +2209,7 @@ mod tests {
         assert_eq!(legacy.play_video(owner, &[0; 8]), Err("not open".into()));
         assert!(!video.stays_black(&legacy, false, 60_000_000), "only once");
 
-        // Up to 1080p60 nothing is watched: every one of these TVs shows it.
+        // Up to 1080p60, refusals stay with the ordinary startup timeout.
         let (mut video, setup, limit) = large_legacy_stream(LARGE_PICTURE_KBPS);
         let small = VideoSetup {
             width: 1920,
@@ -2213,6 +2228,42 @@ mod tests {
         setup.height = 1080;
         video.setup_with(legacy, limit, &setup).unwrap();
         video
+    }
+
+    #[test]
+    fn legacy_1080p_startup_needs_a_picture_when_callbacks_are_available() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let legacy = fake_legacy(1920);
+        let mut video = legacy_1080p_stream(&legacy);
+        let owner = video.owner.unwrap();
+        assert_eq!(legacy.shows_pictures(owner), Some(false));
+        for n in 0..60 {
+            legacy.play_video(owner, &[1]).unwrap();
+            assert!(!video.stays_black(&legacy, true, n * 16_667));
+        }
+        assert!(video.stays_black(&legacy, true, 5_000_000));
+        assert!(video.owner.is_none());
+        assert!(legacy.play_video(owner, &[1]).is_err());
+        assert!(matches!(video.shared.take_failure(), Some(MediaFailure::Other(_))));
+        assert!(refused().is_empty());
+    }
+
+    #[test]
+    fn legacy_1080p_keeps_playing_after_a_report_or_without_callback_support() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        for legacy in [fake_legacy(1920), legacy_without_reports()] {
+            let mut video = legacy_1080p_stream(&legacy);
+            let owner = video.owner.unwrap();
+            for n in 0..60 {
+                legacy.play_video(owner, &[1]).unwrap();
+                if n == 5 && legacy.reports_pictures() {
+                    report_picture(owner);
+                }
+                assert!(!video.stays_black(&legacy, true, n * 100_000));
+            }
+            assert!(video.shared.take_failure().is_none());
+            legacy.close_video();
+        }
     }
 
     #[test]
