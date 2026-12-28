@@ -302,11 +302,19 @@ impl PointerMap {
     }
 }
 
+/// Keep the SDL window ID, never a borrowed window pointer. Synthetic
+/// releases can run without the window argument of a physical button-up.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct CameraPress {
+    pub window: u32,
+    pub origin: (f32, f32),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum CameraDrag {
     Idle,
-    Pressed((f32, f32)),
-    Captured((f32, f32)),
+    Pressed(CameraPress),
+    Captured(CameraPress),
 }
 
 /// Automatic mouse mode for one stream: the shared state machine and what the desktop keeps
@@ -352,9 +360,9 @@ impl AutoMouse {
     }
 
     /// Only a new physical press in unlocked desktop pointer mode can start a drag.
-    pub fn press_right(&mut self, origin: (f32, f32)) {
+    pub fn press_right(&mut self, press: CameraPress) {
         if self.policy.locked().is_none() && self.policy.decision().mode == Mode::Absolute {
-            self.camera = CameraDrag::Pressed(origin);
+            self.camera = CameraDrag::Pressed(press);
         }
     }
 
@@ -366,7 +374,7 @@ impl AutoMouse {
         delta: (f32, f32),
         capture: impl FnOnce() -> bool,
     ) -> Option<(f32, f32)> {
-        let CameraDrag::Pressed(origin) = self.camera else {
+        let CameraDrag::Pressed(press) = self.camera else {
             return None;
         };
         if self.policy.awaiting_relative(now) {
@@ -381,18 +389,16 @@ impl AutoMouse {
         if !capture() {
             return None;
         }
-        self.camera = CameraDrag::Captured(origin);
+        self.camera = CameraDrag::Captured(press);
         self.policy.camera_drag(now, true);
         Some(delta)
     }
 
-    /// The PC has received a synthetic button-up. A later motion cannot
-    /// reuse this press even if the same window immediately takes input again.
-    pub fn release_buttons(&mut self, now: u64) {
-        if matches!(self.camera, CameraDrag::Pressed(_)) {
-            self.camera = CameraDrag::Idle;
-        }
+    /// Fullscreen, the menu and other synthetic releases end a camera
+    /// gesture exactly once, including a press that has not moved yet.
+    pub fn release_buttons(&mut self, now: u64) -> Option<CameraPress> {
         self.policy.set_buttons_held(now, false);
+        self.finish_drag(now)
     }
 
     /// Reapplying capture to the same focused window keeps the drag. Opening
@@ -403,7 +409,7 @@ impl AutoMouse {
         captured: bool,
         focused: bool,
         menu: bool,
-    ) -> Option<(f32, f32)> {
+    ) -> Option<CameraPress> {
         if captured && focused && !menu {
             return None;
         }
@@ -412,12 +418,12 @@ impl AutoMouse {
 
     /// Release, a manual lock or an interruption ends the gesture. A game that has
     /// since taken the mouse keeps it, as does a manual Captured lock.
-    pub fn finish_drag(&mut self, now: u64) -> Option<(f32, f32)> {
+    pub fn finish_drag(&mut self, now: u64) -> Option<CameraPress> {
         let previous = std::mem::replace(&mut self.camera, CameraDrag::Idle);
-        if let CameraDrag::Captured(origin) = previous
+        if let CameraDrag::Captured(press) = previous
             && self.policy.camera_drag(now, false).mode == Mode::Absolute
         {
-            return Some(origin);
+            return Some(press);
         }
         None
     }

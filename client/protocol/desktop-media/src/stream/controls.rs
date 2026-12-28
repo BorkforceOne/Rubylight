@@ -501,7 +501,6 @@ impl Streaming {
         // What is held goes up, an Alt or Win without opening anything on the PC.
         self.mask_lone_modifier();
         self.raise_all_keys();
-        self.end_camera_drag(window);
         self.system_keys_toggled = Some(to_pc);
         if self.focused {
             self.set_capture(window, self.captured);
@@ -712,7 +711,7 @@ impl Streaming {
     pub fn set_capture(&mut self, window: *mut SDL_Window, on: bool) {
         self.focused = unsafe { SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS != 0 };
         let on = on && self.takes_input() && !self.agent_approval_holds_cursor;
-        if let Some(origin) = self.mouse_auto.as_mut().and_then(|auto| {
+        if let Some(press) = self.mouse_auto.as_mut().and_then(|auto| {
             let origin =
                 auto.capture_changed(recovery::now_ms(), on, self.focused, self.menu_visible);
             self.direct_motion
@@ -721,7 +720,7 @@ impl Streaming {
         }) {
             // Never warp into another window or send a position after releasing input.
             if self.focused {
-                self.return_to_absolute(window, Some(origin));
+                self.return_to_absolute(window, Some(press.origin));
             } else {
                 self.absolute = true;
             }
@@ -834,10 +833,17 @@ impl Streaming {
         });
         mobile_actions.clear();
         self.mobile.touch_actions_scratch = mobile_actions;
-        // Every button is up now: automatic mouse mode no longer holds a return to absolute
-        // input for one (the next pass applies it, `follow_mouse`).
-        if let Some(auto) = self.mouse_auto.as_mut() {
-            auto.release_buttons(recovery::now_ms());
+        // Every synthetic release goes through here, even when the same
+        // window keeps capture (fullscreen or the system-keys shortcut).
+        self.direct_motion.set_camera_drag(false);
+        if let Some(press) = self
+            .mouse_auto
+            .as_mut()
+            .and_then(|auto| auto.release_buttons(recovery::now_ms()))
+        {
+            // SAFETY: main thread. A window that has gone away returns null.
+            let window = unsafe { SDL_GetWindowFromID(SDL_WindowID(press.window)) };
+            self.restore_camera_drag(window, press.origin);
         }
     }
 

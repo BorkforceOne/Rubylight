@@ -930,7 +930,10 @@ fn flipped_pointer_inverts_both_warps_and_clips_inside_the_picture() {
     assert_eq!(map.confinement([0, 0, 65535, 65535]), (320, 0, 1920, 1080));
 }
 
-const PRESS: (f32, f32) = (70.5, 96.0);
+const PRESS: CameraPress = CameraPress {
+    window: 7,
+    origin: (70.5, 96.0),
+};
 const FREE: HostState = HostState {
     visible: true,
     composited: false,
@@ -1063,7 +1066,7 @@ fn camera_drag_respects_manual_locks_and_a_game_that_takes_the_mouse() {
 #[test]
 fn camera_drag_system_keys_release_disarms_the_press_before_capture_is_reapplied() {
     let mut auto = right_pressed();
-    auto.release_buttons(2);
+    assert_eq!(auto.release_buttons(2), None);
     assert_eq!(auto.capture_changed(3, true, true, false), None);
     assert_eq!(
         auto.start_drag(4, (6.0, 0.0), || panic!(
@@ -1072,4 +1075,31 @@ fn camera_drag_system_keys_release_disarms_the_press_before_capture_is_reapplied
         None
     );
     assert_eq!(auto.policy.decision().mode, Mode::Absolute);
+}
+
+#[test]
+fn camera_drag_fullscreen_releases_the_capture_before_the_next_motion() {
+    let mut auto = captured_drag();
+    assert_eq!(auto.release_buttons(3), Some(PRESS));
+    assert_eq!(auto.camera, CameraDrag::Idle);
+    assert_eq!(auto.policy.decision().mode, Mode::Absolute);
+    assert_eq!(
+        auto.finish_drag(4),
+        None,
+        "physical release cannot restore a stale point"
+    );
+}
+
+#[test]
+fn camera_drag_synthetic_release_respects_a_manual_lock_and_an_ordinary_press() {
+    let mut auto = captured_drag();
+    assert_eq!(auto.policy.toggle_lock(3).unwrap().mode, Mode::Relative);
+    assert_eq!(auto.release_buttons(4), None);
+    assert_eq!(auto.camera, CameraDrag::Idle);
+    assert_eq!(auto.policy.locked(), Some(Mode::Relative));
+    let mut ordinary = AutoMouse::new((1920, 1080), None);
+    ordinary.policy.on_state(0, FREE, None, (1, 1));
+    ordinary.policy.set_buttons_held(1, true);
+    assert_eq!(ordinary.release_buttons(2), None);
+    assert_eq!(ordinary.policy.decision().mode, Mode::Absolute);
 }

@@ -63,8 +63,9 @@ const QUEUED_PAD: u32 = 0x4E4A_5150;
 /// Marks a window focus/visibility barrier (focus lost, minimized, hidden): holds both motion
 /// (`ordered`) and keys/clicks/controllers (`queued`) until the main loop processes it.
 const BARRIER: u32 = 0x4E4A_4252;
-/// A local SDL movement queued before a camera drag enabled raw input.
-pub(super) const BEFORE_CAPTURE: u32 = 0x4E4A_4243;
+/// SDL motion already waiting at a camera-mode switch. It predates both
+/// raw activation and any pointer warp made by that switch.
+pub(super) const PRESERVED_MOTION: u32 = 0x4E4A_4243;
 /// Marks a key, click, wheel turn or pointer position the filter sent: the main loop keeps its
 /// state, sends nothing.
 const SENT: u32 = 0x4E4A_534E;
@@ -582,7 +583,7 @@ impl PendingWarps {
                 return false;
             }
             let m = event.motion;
-            self.consume_motion_echo(m.which, m.x, m.y, || now)
+            m.reserved != PRESERVED_MOTION && self.consume_motion_echo(m.which, m.x, m.y, || now)
         }
     }
 }
@@ -806,7 +807,7 @@ impl<I: InputSink> Shared<I> {
     /// SDL motion waiting at camera capture predates raw input activation.
     /// No raw report could have been recorded for it.
     fn send_queued(&self, m: &SDL_MouseMotionEvent, mouse_speed: u32) {
-        if m.reserved != BEFORE_CAPTURE && self.raw_now() && !lock(&self.other_pointer).moving {
+        if m.reserved != PRESERVED_MOTION && self.raw_now() && !lock(&self.other_pointer).moving {
             self.send_raw_pending();
             return;
         }

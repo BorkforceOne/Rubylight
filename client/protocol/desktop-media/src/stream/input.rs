@@ -682,7 +682,10 @@ impl Streaming {
                     {
                         if b.down {
                             if let Some(auto) = self.mouse_auto.as_mut() {
-                                auto.press_right((b.x, b.y));
+                                auto.press_right(mouse_mode::CameraPress {
+                                    window: b.windowID.0,
+                                    origin: (b.x, b.y),
+                                });
                             }
                         } else {
                             self.end_camera_drag(window);

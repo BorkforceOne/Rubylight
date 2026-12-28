@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::stream::automatic_mouse::camera_switch;
-use crate::stream::mouse_mode::AutoMouse;
+use crate::stream::mouse_mode::{AutoMouse, CameraPress};
 use nightjar_policy::cursor_mode::HostState;
 
 fn right(down: bool) -> SDL_Event {
@@ -26,7 +26,16 @@ fn shortcut() -> SDL_Event {
 
 /// All events can have the same timestamp. Dispatch them in queue order,
 /// using SDL's own flush in place of the platform's capture operation.
-fn batch(mut events: Vec<SDL_Event>, raw: bool, relative: &[(i16, i16)]) -> Vec<f32> {
+fn batch(events: Vec<SDL_Event>, raw: bool, relative: &[(i16, i16)]) -> Vec<f32> {
+    dispatch(events, raw, relative, false)
+}
+
+fn dispatch(
+    mut events: Vec<SDL_Event>,
+    raw: bool,
+    relative: &[(i16, i16)],
+    captured: bool,
+) -> Vec<f32> {
     let _guard = crate::sdl::TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -43,7 +52,17 @@ fn batch(mut events: Vec<SDL_Event>, raw: bool, relative: &[(i16, i16)]) -> Vec<
         None,
         (1, 1),
     );
-    let shared = test_shared(false);
+    if captured {
+        auto.press_right(CameraPress {
+            window: 7,
+            origin: (100.0, 20.0),
+        });
+        auto.policy.set_buttons_held(1, true);
+        assert!(auto.start_drag(2, (300.0, 0.0), || true).is_some());
+    }
+    let shared = test_shared(captured);
+    shared.camera_drag.store(captured, Ordering::Release);
+    let now = Instant::now();
     shared.raw.store(raw, Ordering::Release);
     lock(&shared.frozen).rules = Some(Rules {
         right_drag: true,
@@ -68,16 +87,33 @@ fn batch(mut events: Vec<SDL_Event>, raw: bool, relative: &[(i16, i16)]) -> Vec<
         );
         let mut e = SDL_Event::default();
         while SDL_PeepEvents(&mut e, 1, SDL_GETEVENT, SDL_EVENT_FIRST.0, SDL_EVENT_LAST.0) == 1 {
+            if shared.pending_warps.consume_event_echo(&e, now) {
+                continue;
+            }
             match SDL_EventType(e.r#type) {
                 SDL_EVENT_MOUSE_BUTTON_DOWN | SDL_EVENT_MOUSE_BUTTON_UP => {
                     let b = e.button;
                     if b.button == SDL_BUTTON_RIGHT as u8 {
                         if b.down {
-                            auto.press_right((b.x, b.y));
-                        } else if let Some(origin) = auto.finish_drag(3) {
+                            auto.press_right(CameraPress {
+                                window: b.windowID.0,
+                                origin: (b.x, b.y),
+                            });
+                        } else if let Some(press) = auto.finish_drag(3) {
                             shared.active.store(false, Ordering::Release);
-                            camera_switch(false, flush);
-                            x = origin.0;
+                            camera_switch(Some(press.origin), |target| {
+                                let (x, y) = target.unwrap();
+                                if captured {
+                                    assert_eq!(
+                                        (x, y),
+                                        (105.0, 20.0),
+                                        "the local pointer follows the same move"
+                                    );
+                                }
+                                shared.pending_warps.record(x, y, now);
+                                flush()
+                            });
+                            x = press.origin.0;
                         }
                         auto.policy.set_buttons_held(3, b.down);
                     } else if b.down {
@@ -87,8 +123,9 @@ fn batch(mut events: Vec<SDL_Event>, raw: bool, relative: &[(i16, i16)]) -> Vec<
                 SDL_EVENT_MOUSE_MOTION if owns => {
                     let m = e.motion;
                     if let Some((dx, dy)) =
-                        auto.start_drag(2, (m.xrel, m.yrel), || camera_switch(true, flush))
+                        auto.start_drag(2, (m.xrel, m.yrel), || camera_switch(None, |_| flush()))
                     {
+                        shared.pending_warps.clear();
                         shared.send(dx, dy, 1.0);
                         shared.active.store(true, Ordering::Release);
                     } else if shared.active.load(Ordering::Acquire) {
@@ -190,4 +227,51 @@ fn camera_drag_motion_waits_for_a_shortcut_even_in_a_later_batch() {
     release(&shared.ordered, &shared.queued, &shared.queued_pads, &key);
     assert_eq!(shared.ordered.load(Ordering::Acquire), 0);
     assert_eq!(shared.queued.load(Ordering::Acquire), 0);
+}
+
+#[test]
+fn camera_drag_release_in_the_next_batch_rebases_the_move_before_a_click() {
+    // At right-up SDL still counts relative movement from the drag's end
+    // at 400. The desktop pointer returns to 100 and moves five from there.
+    let clicks = dispatch(
+        vec![right(false), motion(405.0, 5.0), left(true)],
+        false,
+        &[],
+        true,
+    );
+    assert_eq!(clicks, [105.0]);
+}
+
+#[test]
+fn camera_drag_a_return_over_the_origin_is_earlier_than_the_warp() {
+    let press = |x| {
+        let mut e = right(true);
+        e.button.x = x;
+        e.button.y = 20.0;
+        e
+    };
+    batch(
+        vec![
+            press(100.0),
+            motion(104.0, 4.0),
+            right(false),
+            press(104.0),
+            motion(100.0, -4.0),
+            right(false),
+        ],
+        false,
+        &[(4, 0), (-4, 0)],
+    );
+}
+
+#[test]
+fn camera_drag_only_queued_motion_can_pass_the_warp_guard() {
+    let warps = PendingWarps::default();
+    let now = Instant::now();
+    warps.record(100.0, 20.0, now);
+    let mut earlier = motion(100.0, -4.0);
+    earlier.common.reserved = PRESERVED_MOTION;
+    assert!(!warps.consume_event_echo(&earlier, now));
+    assert!(warps.consume_event_echo(&motion(100.0, 0.0), now));
+    assert!(!warps.consume_event_echo(&motion(100.0, 0.0), now));
 }
