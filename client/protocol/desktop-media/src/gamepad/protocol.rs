@@ -1093,10 +1093,7 @@ impl Gamepads {
         right: &[u8; 10],
     ) {
         let mut memory = self.trigger_memory.borrow_mut();
-        let Some(slot) = usize::try_from(index)
-            .ok()
-            .and_then(|index| memory.0.get_mut(index))
-        else {
+        let Some(slot) = memory.0.get_mut(usize::from(index)) else {
             return;
         };
         if flags & ADAPTIVE_TRIGGER_LEFT != 0 {
@@ -2535,8 +2532,8 @@ mod tests {
                 }]
             }
             fn open(&self, _: &str) -> Result<Box<dyn HidDevice>, String> {
-                Ok(Box::new(crate::steam_controller_2026::reporting_for_test(
-                    Dev(Arc::clone(&self.0)),
+                Ok(crate::steam_controller_2026::reporting_for_test(Dev(
+                    Arc::clone(&self.0),
                 )))
             }
         }

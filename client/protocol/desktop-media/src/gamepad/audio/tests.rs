@@ -135,9 +135,8 @@ fn stopping_feedback_lets_go_adaptive_trigger_effects() {
 
         let mut pads = Gamepads::default();
         pads.added(id).unwrap();
-        assert_eq!(
-            SDL_GetGamepadType(pads.pads[0].handle),
-            SDL_GAMEPAD_TYPE_PS5,
+        assert!(
+            SDL_GetGamepadType(pads.pads[0].handle) == SDL_GAMEPAD_TYPE_PS5,
             "the virtual DualSense is a PS5 pad"
         );
         pads.set_feedback_allowed(false);
@@ -401,7 +400,10 @@ fn stopping_feedback_drops_queued_bluetooth_haptics() {
             },
             false,
         );
-        assert!(audio.active(), "haptics resume once allowed again");
+        assert!(
+            pads.pads[0].bt_audio.as_ref().unwrap().active(),
+            "haptics resume once allowed again"
+        );
 
         pads.removed(id);
         SDL_DetachVirtualJoystick(id);
