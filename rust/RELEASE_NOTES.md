@@ -12,17 +12,19 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 #### Thank you!
 
-- Thanks to **Randy Kim** (@rhkim1292, [#417](https://github.com/RamazanKara/Rubylight/pull/417)). Welcome, Randy! His first contribution helps a physical display keep its resolution and refresh rate.
+- Thanks to **Randy Kim** (@rhkim1292, [#417](https://github.com/RamazanKara/Rubylight/pull/417)). Welcome, Randy! Their first contribution helps a physical display keep its resolution and refresh rate.
 - Thanks to **Don** (@donny110, [#385](https://github.com/RamazanKara/Rubylight/pull/385)). You can now limit game lists by source and device.
+- Thanks to [@razz2234](https://github.com/RamazanKara/Rubylight/issues/387) for reporting games that stayed in the library after an uninstall and [custom scaling](https://github.com/RamazanKara/Rubylight/issues/419) that didn’t reach the stream, and to [@jun182](https://github.com/RamazanKara/Rubylight/issues/411) for proposing the stick touch setting.
 - Thanks to [@what9000](https://github.com/RamazanKara/Rubylight/issues/291) for pinpointing hitches with fixed packet pacing, [@str8spir](https://github.com/RamazanKara/Rubylight/issues/410) for requesting button combinations on back grips and [@himynameismate](https://github.com/RamazanKara/Rubylight/issues/332) for the Work sign-in report that led to clearer diagnostics.
 
 #### What’s new
 
-- On Windows x64, open **Settings → Network → Private networks** to join Tailscale or ZeroTier for streaming without a system VPN. Turn on internet play, join the same network in Nightjar on Android or Windows x64, and pair at home. A relay can add delay.
+- **Tailscale and ZeroTier built in.** On Windows x64 and Linux x64, open **Settings → Network → Private networks** to stream over either one without a system VPN. Turn on internet play, join the same network in Nightjar on Android, Windows, Linux or Mac, and pair at home. A relay can add delay.
 - **Two games on one TV.** In **Games → Add games**, save two games side by side or one above the other. Start the pair from Nightjar to share the picture and sound. Both games need resizable windows and separate controls that work in the background.
 - **Shorter game lists.** Set a limit for each source and for the whole list, then override the total for a paired device. Manually added games and the running game stay visible. Your library stays intact.
 - **Automatic settings.** Adjust individual choices in each group and see which ones you’ve overridden. Reset error correction or the display restore delay to let Rubylight adapt again.
 - **Back grip combinations.** Make one grip press several buttons and triggers together. Set it for one game or all games.
+- **Stick touch from movement.** Choose how far a stick moves before the virtual Steam Controller reports a touch, for all games or one. The default is 10%, and 0 turns simulated touch off.
 - **Private games on Linux.** The optional Rubylight Gamescope package adds HDR and fractional refresh rates. In our measurements, a game using V-Sync at 120 fps reached the stream in 2.8 ms instead of 23.4 ms.
 
 #### Picture and sound
@@ -31,12 +33,14 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 - With fixed packet pacing, larger pictures can finish sending sooner to clients with small receive buffers. **Auto · Favor low delay** handles brief Wi-Fi pauses without cutting quality as aggressively. It remains off by default.
 - Capture recovers sooner after a graphics reset. A busy encoder gets another try with the same picture. A window stream stops when its window closes instead of showing a different application.
 - Physical displays keep the first stream’s mode when other screens turn off. Rubylight also restores display settings after Windows refuses a change to HDR, scaling or rotation.
+- If Windows uses a custom scale such as 110%, a virtual display can start at that scale. Rubylight explains how to turn on separate scaling for each display.
 - Guest voice chat recovers after a brief network dropout. Automatic bitrate accounts for the full cost of high-resolution PCM audio.
 - On Linux, ending a stream no longer hangs if the graphics driver stops responding. The PC gets its sound back even if the sound server restarted between streams.
 - On older Radeon cards, motion no longer smears after a long stretch with little movement.
 
 #### Games and controls
 
+- **Sync now** picks up new and reinstalled Epic games before Playnite refreshes its library, and uninstalled games leave the list. Games stay while they’re running, still installing or on a disconnected drive.
 - **Quit game** can close the Playnite game you started from its tile. Disconnect and End work on the first screen while the second is open.
 - Rubylight recognises a Switch 2 Pro Controller even when its details arrive late.
 - Touchpad gestures survive bursts of input, and the mouse wheel stays steady after a resolution change. A guest who switches to View only and back keeps the selected controller type.

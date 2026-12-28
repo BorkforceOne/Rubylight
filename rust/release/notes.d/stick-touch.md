@@ -1,1 +1,0 @@
-- **Stick touch from movement** lets you choose how far to move a stick before the virtual Steam Controller reports a touch. The default is 10%. Set it to 0 to turn off simulated touch. Thanks to [@jun182](https://github.com/jun182) for [#411](https://github.com/RamazanKara/Rubylight/issues/411).
