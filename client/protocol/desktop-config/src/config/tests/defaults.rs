@@ -1618,8 +1618,7 @@ fn a_list_without_ultra_low_latency_marks_low_latency_for_it() {
     assert!(FramePacing::ALL.contains(&FramePacing::Ultra.offered()));
 }
 
-/// Whoever had the switch on keeps every native decoder. Its off was the default and becomes the
-/// default choice, except where it was chosen for a PC, a game or a profile.
+/// A saved switch keeps its value. Only a missing setting gets Automatic and the Linux notice.
 #[test]
 fn the_native_decoders_switch_becomes_a_choice_and_says_once_that_the_default_changed() {
     use super::super::NativeDecoding::{Automatic, Off, On};
@@ -1636,7 +1635,8 @@ fn the_native_decoders_switch_becomes_a_choice_and_says_once_that_the_default_ch
     );
     for (saved, expected) in [
         (r#"{"native_decoders":true}"#, (On, false)),
-        (r#"{"native_decoders":false}"#, (Automatic, default_note)),
+        (r#"{"native_decoders":false}"#, (Off, false)),
+        (r#"{"native_decoders":false,"native_decoding":"On"}"#, (On, false)),
         (r#"{"fps":90}"#, (Automatic, default_note)),
         (
             r#"{"native_decoders":true,"native_decoding":"Off"}"#,

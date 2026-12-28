@@ -123,7 +123,7 @@ if ($From) {
     if ($LASTEXITCODE -ne 0) { throw "Downloading $Tag's Windows files failed" }
 }
 
-# Certum changes the host binaries and installer. The third-party SDKs and
+# Certum changes the host binaries, the private network libraries and the installer. Libraries and
 # notices must remain matched before and after the signed zip is rebuilt.
 function Assert-NetworkPayload([string]$Path) {
     $verify = Join-Path $PSScriptRoot '..\..\client\protocol\traverse\verify_networks.py'

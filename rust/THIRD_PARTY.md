@@ -638,6 +638,14 @@ under [BSD-2-Clause](https://github.com/ValveSoftware/gamescope/blob/87b52b06af9
 The staged package carries both notices and bundled dependency licences in
 `share/licenses/rubylight-gamescope`.
 
+## Nightjar Android TV and controller support
+
+On 2026-12-28 Nightjar adapted TCL video handling, trigger effects, rumble throttling
+and Xbox controller support from [moonlight-tcl](https://github.com/pabragin/moonlight-tcl)
+by Pavel Bragin, a fork of Moonlight Android licensed under GPL-3.0. The
+[NOTICE](../NOTICE) lists the affected files, original commits and related
+moonlight-common-c fixes by Cameron Gutman.
+
 ## Nightjar's optional Radeon clock profile
 
 On 2026-12-27 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) adapted the lifetime of an amdgpu context from [Nonary's moonlight-qt](https://github.com/Nonary/moonlight-qt/tree/bf826108c032e478c5e6724e370e18e8cfec4180/app/streaming) (`gpuperformancehold.cpp` and `.h`, Chase Payne and contributors, GPL-3.0). Nightjar's Rust implementation in `client/protocol/desktop-media/src/stream/gpu_clocks/hold.rs` opts into STANDARD on the mapped render node for 60 fps HEVC on battery-free desktops. See [NOTICE](../NOTICE) and [LICENSE](../LICENSE).

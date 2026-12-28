@@ -19,7 +19,10 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_privateNetwor
     mut env: JNIEnv,
     _: JClass,
     root: JString,
+    tailscale: jboolean,
+    zerotier: jboolean,
 ) -> jstring {
+    rubylight_traverse::overlay::set_android_libraries(tailscale != 0, zerotier != 0);
     let result = native_api::string(&mut env, &root)
         .ok_or_else(|| "Missing storage directory".to_owned())
         .and_then(|path| networks::init(std::path::Path::new(&path)));

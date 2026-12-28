@@ -992,9 +992,14 @@ class Signing(unittest.TestCase):
                 self.assertEqual(parameter.get('required'), 'true')
                 for element in root.iter():
                     if element.tag in (f'{NS}pe-file', f'{NS}pe-file-set'):
+                        includes = [include.get('path') for include in element.iter(f'{NS}include')]
+                        # Only the two private network libraries carry no version information.
+                        if includes == ['rltsnet.dll', 'libzt-shared.dll']:
+                            self.assertEqual((slug, element.get('product-name'), element.get('product-version')),
+                                             ('binaries', None, None))
+                            continue
                         self.assertEqual(element.get('product-name'), 'Rubylight')
                         # The service alone carries its own version (rust/service).
-                        includes = [include.get('path') for include in element.iter(f'{NS}include')]
                         service = includes == ['butterpollo-service.exe']
                         self.assertEqual(element.get('product-version'),
                                          '${service_version}' if service else '${version}', includes)
@@ -1026,7 +1031,21 @@ class Signing(unittest.TestCase):
         script = (ROOT / 'rust/release/sign-artifacts.ps1').read_text(encoding='utf-8')
         staged = set(re.findall(r"'([^']+)'", re.search(r'(?s)\$binaries = @\((.*?)\)', script)[1]))
         includes = {element.get('path') for element in self.configurations['binaries'].iter(f'{NS}include')}
-        self.assertEqual(includes - {'drivers/rubylight-display/*.dll', 'drivers/rubylight-gamepad/*.dll'}, staged)
+        networks = set(re.findall(r"'([^']+)'", re.search(r'\$networks = @\((.*?)\)', script)[1]))
+        self.assertEqual(networks, {'rltsnet.dll', 'libzt-shared.dll'})
+        self.assertEqual(includes - {'drivers/rubylight-display/*.dll', 'drivers/rubylight-gamepad/*.dll'}, staged | networks)
+
+    def test_signed_network_libraries_match_their_notices(self):
+        # Signing changes the digest the notice names, so the notice follows: checked before, bound after.
+        script = (ROOT / 'rust/release/sign-artifacts.ps1').read_text(encoding='utf-8')
+        phase = lambda name: script.split(f"($Phase -eq '{name}') {{")[1].split('} elseif')[0]
+        self.assertIn('$names + @(Get-Networks)', script)
+        apply = phase('ApplyBinaries')
+        order = [apply.index(step) for step in ('{ Sync-NetworkNotice $name }\n', 'Copy-Item ', 'Sync-NetworkNotice $name -AfterSigning')]
+        self.assertEqual(order, sorted(order))
+        for name in ('CheckMetadata', 'CheckSigned'):
+            self.assertIn('Sync-NetworkNotice $name }', phase(name))
+            self.assertNotIn('-AfterSigning', phase(name))
 
     def test_the_ffmpeg_build_takes_the_checked_hash_instead_of_sha256sum(self):
         # MSYS sha256sum failed in the laptop gate's scheduled task (no

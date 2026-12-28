@@ -20,7 +20,7 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 - On Windows x64, open **Settings → Network → Private networks** to join Tailscale or ZeroTier for streaming without a system VPN. Turn on internet play, join the same network in Nightjar on Android or Windows x64, and pair at home. A relay can add delay.
 - **Two games on one TV.** In **Games → Add games**, save two games side by side or one above the other. Start the pair from Nightjar to share the picture and sound. Both games need resizable windows and separate controls that work in the background.
-- **Shorter game lists.** Set a limit for each source and for the whole list, then override the total for a paired device. Your library stays intact.
+- **Shorter game lists.** Set a limit for each source and for the whole list, then override the total for a paired device. Manually added games and the running game stay visible. Your library stays intact.
 - **Automatic settings.** Adjust individual choices in each group and see which ones you’ve overridden. Reset error correction or the display restore delay to let Rubylight adapt again.
 - **Back grip combinations.** Make one grip press several buttons and triggers together. Set it for one game or all games.
 - **Private games on Linux.** The optional Rubylight Gamescope package adds HDR and fractional refresh rates. In our measurements, a game using V-Sync at 120 fps reached the stream in 2.8 ms instead of 23.4 ms.
@@ -44,7 +44,7 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 <details><summary>Under the hood</summary>
 
-PyroWave reuses image views on Windows and reserves about 6.5 MiB more memory at 4K to handle fine noise. The Linux system package can run PyroWave encoding in a separate helper. A stalled upload now produces an error instead of waiting indefinitely.
+PyroWave reuses image views on Windows and reserves about 6.5 MiB more memory at 4K for 4:2:0 video and about 13 MiB for 4:4:4 to handle fine noise. The Linux system package can run PyroWave encoding in a separate helper. A stalled upload now produces an error instead of waiting indefinitely.
 
 </details>
 

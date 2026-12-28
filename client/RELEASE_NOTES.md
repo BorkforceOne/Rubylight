@@ -26,9 +26,9 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 
 - **Launch straight into a game.** On supported Android launchers, choose **Create shortcut** on the game page or in Options. **Only favourites in launchers** keeps exported games in sync with your stars.
 - **Two games on one TV.** Open a pair saved in Rubylight. Choose **Separate players** and assign a different controller in each game.
-- **Direct to screen** replaces **Vulkan front buffer** for PyroWave on Android 12 and newer. It’s on by default where it helps. In our measurements, Balanced cut uneven steps by at least 80% for 4–8 ms more delay. Ultra low latency saved 12–14 ms at 120 fps in one comparison, with less even motion. Low latency is unchanged.
+- **Direct to screen** replaces **Vulkan front buffer** for PyroWave on Android 12 and newer. It’s on by default where it helps. In our measurements, Balanced cut uneven steps by about 80–90% for 4–8 ms more delay. Ultra low latency saved about 12 ms at 120 fps in one comparison, with less even motion. Low latency is unchanged.
 - **Sound buffer** adapts to repeated Wi-Fi pauses. If you still hear crackling, set a minimum of 20–120 ms in Audio. A larger buffer delays sound.
-- **Start and end commands** run on your computer for all PCs, one PC or one game. You can wait up to ten seconds for the start command.
+- **Start and end commands** run on Windows, macOS and Linux for all PCs, one PC or one game. They’re unavailable in the Flatpak. You can wait up to ten seconds for the start command.
 - **Wake a PC from away.** The GitHub build on Android TV can relay a wake request to a paired PC. Turn on **Remote wake relay** under Streaming.
 
 ### Private networks
@@ -38,7 +38,7 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 ### Picture and playback
 
 - Frame Warp picks up turns closer to display time. With frame generation and **Smooth over lost frames** enabled, objects can keep moving briefly through a missing picture.
-- **Video → Native decoders** now defaults to **Automatic**. On Linux, Nightjar checks short clips before trying native VA-API for unpacked 8-bit 4:2:0 video. This can reduce decoding delay but slow the first launch. If the check fails, Nightjar shows a notice and uses FFmpeg.
+- **Video → Native decoders** defaults to **Automatic** on new installs. Updates keep your saved On or Off choice. On Linux, Nightjar checks short clips before trying native VA-API for unpacked 8-bit 4:2:0 video. This can reduce decoding delay but slow the first launch. If the check fails, Nightjar shows a notice and uses FFmpeg.
 - On Windows, **Automatic** keeps FFmpeg because native decoding sometimes delivered more late pictures. Choose **On** to try native decoding or **Off** to keep FFmpeg. The performance overlay names the active decoder.
 - On Windows, uneven games below a VRR screen’s range can look smoother. Moving a fullscreen stream to another monitor updates the refresh rate immediately.
 - Automatic bitrate leaves room for slower wired connections at startup. This can prevent early picture loss at the cost of some detail. Manual bitrate stays unchanged.

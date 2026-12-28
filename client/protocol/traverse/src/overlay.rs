@@ -99,12 +99,27 @@ fn library(provider: &str) -> Option<PathBuf> {
     Some(dir.join(name))
 }
 
+// Android loads by soname. Check the files in the APK's native library directory
+// before restoring saved profiles, without starting either runtime.
+static ANDROID_LIBRARIES: OnceLock<(bool, bool)> = OnceLock::new();
+
+pub fn set_android_libraries(tailscale: bool, zerotier: bool) {
+    let _ = ANDROID_LIBRARIES.set((tailscale, zerotier));
+}
+
 /// Libraries come from the program installation, never a profile or the working directory.
 pub fn available(provider: &str) -> bool {
     // Cargo tracks option_env!, including across incremental builds. Leftover
     // libraries and profiles must never opt a new executable into either SDK.
     option_env!("RUBYLIGHT_NETWORK_SDKS") == Some("1")
-        && library(provider).is_some_and(|path| cfg!(target_os = "android") || path.is_file())
+        && if cfg!(target_os = "android") {
+            matches!(
+                (provider, ANDROID_LIBRARIES.get()),
+                ("tailscale", Some((true, _))) | ("zerotier", Some((_, true)))
+            )
+        } else {
+            library(provider).is_some_and(|path| path.is_file())
+        }
 }
 
 fn https(value: &str) -> bool {

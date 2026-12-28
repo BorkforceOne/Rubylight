@@ -22,9 +22,10 @@ Only files built from this repository's source code by its GitHub Actions workfl
 
 - Rubylight's executables and DLLs: the host, its service and start programs, setup (also installed as `uninstall.exe`), the diagnostic probes and the Vulkan HDR layer.
 - The installer that carries them, `rubylight-setup-<version>.exe`.
-- Rubylight's own virtual display and virtual gamepad drivers: their DLLs and catalogs.
+- Rubylight's own virtual display and virtual gamepad drivers: their DLLs and catalogs;
+- the two private network libraries, `rltsnet.dll` (Rubylight's interface to Tailscale's tsnet) and `libzt-shared.dll` (ZeroTier Sockets with Rubylight's changes), built from pinned source with the package.
 
-Every signed executable and DLL carries the product name **Rubylight** and the release's version, and the signing script refuses files that don't ([sign-local.ps1](../rust/release/sign-local.ps1)). The [code signing guide](code-signing.md) describes the setup.
+Every signed executable and DLL carries the product name **Rubylight** and the release's version, and the signing script refuses files that don't. The private network libraries carry none: their notices name the SHA-256 of each file instead ([sign-local.ps1](../rust/release/sign-local.ps1)). The [code signing guide](code-signing.md) describes the setup.
 
 Files from other projects ship as their projects released them and are never signed with Rubylight's certificate:
 

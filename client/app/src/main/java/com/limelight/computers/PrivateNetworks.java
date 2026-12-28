@@ -53,7 +53,11 @@ public final class PrivateNetworks {
 
     /** Runs once on the native loader thread. Network identities stay out of Android backups. */
     public static void start(Context context) {
-        if (!"".equals(NightjarJni.privateNetworksInit(context.getNoBackupFilesDir().getAbsolutePath()))) return;
+        String libs = context.getApplicationInfo().nativeLibraryDir;
+        boolean hasTailscale = libs != null && new File(libs, "librltsnet.so").isFile();
+        boolean hasZeroTier = libs != null && new File(libs, "libzt.so").isFile();
+        if (!"".equals(NightjarJni.privateNetworksInit(context.getNoBackupFilesDir().getAbsolutePath(),
+                hasTailscale, hasZeroTier))) return;
         saved = !"[]".equals(NightjarJni.privateNetworksStatus());
         if (!BuildConfig.NETWORK_SDKS) return;
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
@@ -61,9 +65,8 @@ public final class PrivateNetworks {
         EDITS.execute(() -> syncEnabled(prefs));
         // The APK extracts these with useLegacyPackaging. Loading a provider just to
         // ask if it is installed would start its runtime even before the user opts in.
-        String libs = context.getApplicationInfo().nativeLibraryDir;
-        tailscale = libs != null && new File(libs, "librltsnet.so").isFile();
-        zerotier = libs != null && new File(libs, "libzt.so").isFile();
+        tailscale = hasTailscale;
+        zerotier = hasZeroTier;
     }
 
     public static boolean offered() {

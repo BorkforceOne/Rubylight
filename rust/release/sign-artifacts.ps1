@@ -17,6 +17,9 @@ $binaries = @(
     'rubylight-mcp.exe',
     'vulkan-layer/butterpollo_vulkan_layer.dll'
 )
+# The private network libraries, built from source by RUBYLIGHT_NETWORK_SDKS (rust/build.ps1).
+# They carry no version information. Each one's notice names the file's SHA-256.
+$networks = @('rltsnet.dll', 'libzt-shared.dll')
 # Rubylight's own display driver package (rust/build.ps1): an INF, its DLL
 # and an unsigned catalog, next to install-local.ps1 and nefconc.exe. The DLL
 # is signed with the binaries, the catalog is made again from the signed DLL,
@@ -45,7 +48,26 @@ function Get-Release {
     foreach ($d in $drivers) {
         if (Test-Path -LiteralPath $d.Path) { $names += "$($d.Name)/" + (Get-DriverFile $d.Path '.dll').Name }
     }
-    $names
+    $names + @(Get-Networks)
+}
+function Get-Networks {
+    # Both or neither: one alone is a broken package, and so is a notice without its library.
+    $found = @($networks | Where-Object {
+        (Test-Path -LiteralPath (Join-Path $distribution $_)) -or (Test-Path -LiteralPath (Join-Path $distribution "$_.notices.txt"))
+    })
+    if ($found.Count) { $networks }
+}
+# Signing changes a library's digest, so its notice names the signed file and keeps the
+# digest of the unsigned one (client/scripts/windows-release-payload.ps1 does the same).
+function Sync-NetworkNotice([string]$Name, [switch]$AfterSigning) {
+    $path = Join-Path $distribution $Name
+    $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    $record = [IO.File]::ReadAllText("$path.notices.txt")
+    $first = ($record -split "`n", 2)[0].TrimEnd()
+    if ($first -cnotmatch ('^' + [regex]::Escape($Name) + ' SHA256 [a-f0-9]{64}$')) { throw "Invalid network notice for $Name" }
+    if ($first -ceq "$Name SHA256 $digest") { return }
+    if (!$AfterSigning) { throw "The notice of $Name names another file" }
+    [IO.File]::WriteAllText("$path.notices.txt", "$Name SHA256 $digest`nUnsigned $record")
 }
 function Assert-Signed([string]$Path) {
     $signature = Get-AuthenticodeSignature -LiteralPath $Path
@@ -96,12 +118,17 @@ function Get-KitTool([string]$Name, [string]$Architecture) {
 }
 if ($Phase -notin 'CheckMetadata', 'CheckSigned' -and !$SigningDirectory) { throw "-SigningDirectory is required for $Phase" }
 if ($Phase -eq 'CheckMetadata') {
-    foreach ($name in Get-Release) { Assert-Metadata (Join-Path $distribution $name) }
+    foreach ($name in Get-Release) {
+        if ($name -in $networks) { Sync-NetworkNotice $name } else { Assert-Metadata (Join-Path $distribution $name) }
+    }
     $installer = Join-Path $TargetDirectory "butterpollo-setup-$Version.exe"
     if (Test-Path -LiteralPath $installer) { Assert-Metadata $installer }
 } elseif ($Phase -eq 'CheckSigned') {
     # A finished package and its installer, signed elsewhere: nothing may be missing.
-    foreach ($name in Get-Release) { Assert-Publisher (Join-Path $distribution $name) }
+    foreach ($name in Get-Release) {
+        Assert-Publisher (Join-Path $distribution $name)
+        if ($name -in $networks) { Sync-NetworkNotice $name }
+    }
     foreach ($d in $drivers) {
         $catalog = (Get-DriverFile $d.Path '.cat').FullName
         Assert-Publisher $catalog
@@ -127,7 +154,9 @@ if ($Phase -eq 'CheckMetadata') {
     $names = @(Get-Release | Where-Object { !(Test-KeptSigned $_) })
     foreach ($name in $names) { Assert-Signed (Join-Path $SigningDirectory $name) }
     foreach ($name in $names) {
+        if ($name -in $networks) { Sync-NetworkNotice $name }
         Copy-Item -LiteralPath (Join-Path $SigningDirectory $name) -Destination (Join-Path $distribution $name) -Force
+        if ($name -in $networks) { Sync-NetworkNotice $name -AfterSigning }
     }
 } elseif ($Phase -eq 'StageDriver') {
     # Microsoft's order: sign the DLL, make the catalog, sign the catalog. No

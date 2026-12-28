@@ -13,6 +13,8 @@
   same from release to release. A package that ships the previous release's
   signed service (rust/release/previous_service.py) leaves it out of the
   request, so that its signed bytes stay as they are.
+  The two private network libraries are the other exception: built from source
+  with the package, they carry no version information to check.
   Third-party files in the package keep their own signatures and are never
   sent here.
 -->
@@ -43,6 +45,13 @@
       -->
       <include path="drivers/rubylight-display/*.dll" min-matches="0" max-matches="1" />
       <include path="drivers/rubylight-gamepad/*.dll" min-matches="0" max-matches="1" />
+      <for-each>
+        <authenticode-sign />
+      </for-each>
+    </pe-file-set>
+    <pe-file-set>
+      <include path="rltsnet.dll" min-matches="0" max-matches="1" />
+      <include path="libzt-shared.dll" min-matches="0" max-matches="1" />
       <for-each>
         <authenticode-sign />
       </for-each>

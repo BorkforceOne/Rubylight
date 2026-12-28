@@ -94,8 +94,9 @@ Windows host ZIP with `python client/protocol/traverse/verify_networks.py host <
 For a local SDK build set `$env:RUBYLIGHT_NETWORK_SDKS = '1'` in that PowerShell
 session for the build and [local signing script](sign-local.ps1). The script
 checks the two SDK DLLs and notices before signing and again after repackaging.
-The host signs its own binaries and installer. The embedded SDK hashes must stay
-unchanged. Keep the existing signature, timestamp and embedded ZIP checks.
+The host signs both DLLs with its own binaries, as Nightjar does. Each notice then
+names the signed file's hash and keeps the unsigned one on its second line. Keep
+the existing signature, timestamp and embedded ZIP checks.
 
 After `signed_files.py take`, run the same verifier on the signed host ZIP.
 Verify Nightjar’s final Windows x64 ZIP with the `windows` argument and the
