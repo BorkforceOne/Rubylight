@@ -76,10 +76,11 @@ either (libsdl-org/SDL issue 10876; pull request 14157 adds no Vulkan path).
   beside a shoulder button of its own, and a controller with an Xbox paddle is left as it was.
 - `patches/tvos-back-leaves.patch` (UIKit, tvOS only) lets Back leave the app for the Home Screen.
   UIKit does that once the press reaches the application, but SDL 3.4.20's view keeps every press.
-  The number window property `SDL.window.uikit.back_leaves` says whose Back goes on: 0 nobody's, 1 the
-  remote's, 2 also a controller's B. It needs `SDL_HINT_APPLE_TV_CONTROLLER_UI_EVENTS`, with which a
-  controller's buttons arrive as presses too: the view drops those, as SDL reports them as gamepad
-  events. Only a press that began while the property was set leaves (`ios_bridge::back_leaves`).
+  On 2026-12-28 Nightjar narrowed freender's patch to the Siri Remote. The Boolean window property
+  `SDL.window.uikit.back_leaves` lets a remote Menu press go to UIKit at the root. Gamepads stay
+  on the GameController path. Only while passing that specific press up the responder chain does
+  the view enable controller UI interaction. Each press keeps its original route until it ends,
+  is cancelled or the view loses its window or active state.
 - `patches/metal-command-queue.patch` (Metal renderer and Metal GPU backend; macOS, iOS and tvOS)
   puts the renderer's `MTLCommandQueue` in its property `SDL.renderer.metal.command_queue`, for
   MetalFX and a connected monitor. Changed 2026-12-22: it also calls the function in the global

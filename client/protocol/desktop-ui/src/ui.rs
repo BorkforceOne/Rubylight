@@ -170,7 +170,7 @@ pub struct Launcher {
     /// Drawn on a TV (the webOS and Apple TV apps): Settings leaves out what only the desktop app
     /// does (`settings::tv`).
     pub tv: bool,
-    /// Drawn on an Apple TV: Back on the first page goes to its Home Screen and asks nothing.
+    /// On Apple TV, the Siri Remote's Back on the first page goes to the Home Screen.
     pub back_goes_home: bool,
     /// Back would leave from what was drawn last: tvOS takes it then (`back_goes_home` only).
     pub back_leaves: bool,

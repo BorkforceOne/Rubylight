@@ -436,25 +436,21 @@ pub fn reduces_motion() -> bool {
     }
 }
 
-/// The patched SDL's window property for whose Back goes on to tvOS (`vendor/sdl3-src/patches/tvos-back-leaves.patch`).
+/// The patched SDL's window property for forwarding remote Back to tvOS (`vendor/sdl3-src/patches/tvos-back-leaves.patch`).
 #[cfg(any(target_os = "tvos", test))]
 const BACK_LEAVES: &std::ffi::CStr = c"SDL.window.uikit.back_leaves";
 
-/// Whether Back leaves for an Apple TV's Home Screen now, which tvOS does itself: the remote's when
-/// `remote`, and a controller's B too when `pad`. Main thread only.
+/// Only the remote's Back may leave. Gamepads stay on SDL's gamepad path, including
+/// when launcher gamepad navigation is disabled. Main thread only.
 #[cfg(target_os = "tvos")]
-pub fn back_leaves(window: *mut sdl3_sys::everything::SDL_Window, remote: bool, pad: bool) {
+pub fn back_leaves(window: *mut sdl3_sys::everything::SDL_Window, remote: bool) {
     use sdl3_sys::everything::*;
-    let whose = i64::from(remote) + i64::from(remote && pad);
-    // SAFETY: a live window on the main thread; the names and values are constants.
+    // SAFETY: a live window on the main thread and a static property name.
     unsafe {
         let props = SDL_GetWindowProperties(window);
-        if SDL_GetNumberProperty(props, BACK_LEAVES.as_ptr(), 0) == whose {
-            return;
+        if SDL_GetBooleanProperty(props, BACK_LEAVES.as_ptr(), false) != remote {
+            SDL_SetBooleanProperty(props, BACK_LEAVES.as_ptr(), remote);
         }
-        SDL_SetNumberProperty(props, BACK_LEAVES.as_ptr(), whose);
-        let events = if remote { c"1" } else { c"0" };
-        SDL_SetHint(SDL_HINT_APPLE_TV_CONTROLLER_UI_EVENTS, events.as_ptr());
     }
 }
 

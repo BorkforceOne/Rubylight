@@ -591,7 +591,6 @@ mod ios_main {
         ios_bridge::back_leaves(
             app.window,
             app.launcher.back_leaves && app.streaming.is_none() && !app.start_waits(),
-            !app.launcher.settings.swap_face_buttons,
         );
         #[cfg(target_os = "ios")]
         {
