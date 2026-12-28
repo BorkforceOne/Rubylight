@@ -70,7 +70,7 @@ overrides:
     suggests: [bubblewrap, dbus-daemon, libei1, openbox, xterm, xvfb, xwayland]
   rpm:
     depends: ["libc.so.6(GLIBC_$glibc)(64bit)", "libdrm.so.2()(64bit)", "libgbm.so.1()(64bit)", "libgcc_s.so.1()(64bit)", "libopus.so.0()(64bit)", "libpipewire-0.3.so.0()(64bit)", "libsqlite3.so.0()(64bit)", "libstdc++.so.6()(64bit)", "libva.so.2()(64bit)", "libva-drm.so.2()(64bit)", "libvulkan.so.1()(64bit)", "libwayland-client.so.0()(64bit)", "libxkbcommon.so.0()(64bit)", pipewire, systemd, wireplumber, xdg-utils]
-    recommends: [libcap, pipewire-pulseaudio, polkit, rtkit, xdg-desktop-portal]
+    recommends: ["/usr/sbin/setcap", "libpsx.so.2()(64bit)", pipewire-pulseaudio, polkit, rtkit, xdg-desktop-portal]
     suggests: [bubblewrap, gamescope, openbox, xterm]
   archlinux:
     depends: [libcap, gcc-libs, "glibc>=$glibc", libdrm, libpipewire, libva, libxkbcommon, mesa, opus, pipewire-audio, pipewire-session-manager, polkit, sqlite, systemd, vulkan-icd-loader, wayland, xdg-utils]
