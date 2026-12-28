@@ -142,7 +142,7 @@ pub fn restore_positions() -> Result<()> {
 // Every stream holds a settings lease, including streams that inherit an existing
 // HDR mode. Restoration belongs to the last owner, so one client's departure
 // cannot change the display underneath another client.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Settings {
     users: usize,
     /// (previous, applied).
@@ -154,6 +154,8 @@ struct Settings {
     /// The mode a physical display's first stream got, also when the display had it
     /// already: a layout can recall another. In the shape `mode` is recorded in.
     held: Option<Timing>,
+    /// A committed layout whose rotation and timing have not both been read.
+    layout_pending: bool,
     color: Option<(Monitor, bool, bool)>,
     /// A physical display's `DISPLAYCONFIG_ROTATION`, (previous, applied).
     rotation: Option<(u32, u32)>,
@@ -303,13 +305,20 @@ impl Snapshot {
         let mut changed = false;
         for node in self.nodes.iter_mut().filter(|n| n.active) {
             let id = &node.device_id;
+            if ending {
+                guard::observe_pending(id, false);
+            }
             let Some(settings) = crate::lock_unpoisoned(&SETTINGS)
                 .get(id)
                 .filter(|s| s.held.is_some())
-                .map(guard::clone_settings)
+                .cloned()
             else {
                 continue;
             };
+            if ending && settings.layout_pending {
+                // Never promote an unverified recall to the saved desktop.
+                continue;
+            }
             let live = if ending {
                 let Ok(now) = super::modes::current_timing(id) else {
                     continue;
@@ -334,6 +343,50 @@ impl Snapshot {
         }
         changed
     }
+}
+
+type Observation = (Option<(u32, u32)>, Timing);
+
+fn verify_timing(
+    settings: &mut Settings,
+    probe: impl FnMut() -> Result<Observation>,
+    mut journal: impl FnMut(Timing, Timing, Option<Timing>) -> Result<()>,
+    set: impl FnOnce(Timing, Timing) -> Result<()>,
+    read: impl FnOnce() -> Result<Timing>,
+) -> Result<()> {
+    let Some(held) = settings.held else {
+        return Ok(());
+    };
+    let (turn, now) = probe_layout(settings, probe)?;
+    let Some(wanted) = recalled(Some(held), turn, now) else {
+        return observe_layout_mode(settings, held, now, turn, |before, actual| {
+            journal(before, actual, None)
+        });
+    };
+    note_recalled_mode(settings, held, now, turn);
+    let (_, applied) = apply_physical_mode(
+        settings,
+        held,
+        wanted,
+        turn,
+        journal,
+        || set(now, wanted),
+        read,
+    )?;
+    applied
+}
+
+/// A failed first probe has no evidence yet. Retry the whole pair once,
+/// then let the heartbeat or teardown finish the observation. A failure
+/// after the probe belongs to the separate journal/write/readback state.
+fn probe_layout(
+    settings: &mut Settings,
+    mut read: impl FnMut() -> Result<Observation>,
+) -> Result<Observation> {
+    settings.layout_pending = true;
+    let observed = read().or_else(|_| read())?;
+    settings.layout_pending = false;
+    Ok(observed)
 }
 
 /// Windows already changed the timing during the layout. Even if the next
@@ -571,6 +624,7 @@ fn finish_journal(
     if restored {
         release()
     } else if settings.held.is_some()
+        && !settings.layout_pending
         && !settings.mode_requested
         && let Some((original, actual)) = settings.mode
     {
@@ -595,7 +649,7 @@ fn restore_settings(
     restore_rotation: impl FnOnce(u32, u32) -> Result<()>,
     restore_scale: impl FnOnce(u32, u32) -> Result<()>,
 ) -> bool {
-    let mut restored = true;
+    let mut restored = !settings.layout_pending;
     let present = now.is_some_and(|all| all.iter().any(|m| m.device_id == identity));
     let changed = settings.color.is_some()
         || settings.mode.is_some()
@@ -623,6 +677,7 @@ fn restore_settings(
         tracing::warn!(error=%format!("{e:#}"),"display rotation restoration failed");
     }
     if let Some((previous, applied)) = settings.mode
+        && !settings.layout_pending
         && present
         && let Err(e) = restore_mode(previous, applied)
     {

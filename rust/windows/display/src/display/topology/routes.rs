@@ -493,6 +493,7 @@ impl Topology {
         if submit(&paths, &modes, SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG) != 0 {
             return false;
         }
+        Self::layout_written();
         super::super::end_trace::committed("switch off virtual display", false);
         true
     }
@@ -580,6 +581,7 @@ impl Topology {
             -1
         };
         if kept == 0 {
+            Self::layout_written();
             super::super::end_trace::committed("switch on", false);
             return Ok(());
         }
@@ -618,6 +620,7 @@ impl Topology {
                         .context("cannot switch off the displays that change desktop source")?;
                 }
             }
+            Self::layout_written();
             super::super::end_trace::committed("switch off the displays that change source", false);
             return Self::set_active_once(
                 ids,
@@ -637,6 +640,7 @@ impl Topology {
             format!("Windows refused the display layout (with modes: {kept}; routes: {supplied})")
         })?;
         // Issue #129: every position and the primary are Windows' choice now.
+        Self::layout_written();
         super::super::end_trace::committed("switch on, placed by Windows", true);
         Ok(())
     }
