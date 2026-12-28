@@ -281,7 +281,7 @@ struct List {
 
 pub struct Copier {
     kind: CopyQueue,
-    warmup: warmup::Warmup,
+    warmup: warmup::Warmup<direct::Pipeline>,
     queue: ID3D12CommandQueue,
     clock: Option<Clock>,
     /// Unlike the private fence this counts only copies, including the untimed ones.
@@ -422,7 +422,17 @@ impl Copier {
         if self.kind != CopyQueue::Compute {
             return Some(false);
         }
-        self.warmup.prepare(device, sequence, ten_bit)
+        let device = device.clone();
+        self.warmup.prepare(sequence, ten_bit, move || {
+            let shader: &[u8] = if ten_bit {
+                include_bytes!(concat!(env!("OUT_DIR"), "/yuv420_pq_scrgb.dxbc"))
+            } else {
+                include_bytes!(concat!(env!("OUT_DIR"), "/yuv420_sdr_bgra8.dxbc"))
+            };
+            direct::Pipeline::new(&device, ten_bit, shader)
+                .inspect_err(|error| dbglog!("[rlvd] D3D12 color pipeline unavailable: {error:?}"))
+                .ok()
+        })
     }
 
     pub(crate) fn prepare_direct(
@@ -441,6 +451,7 @@ impl Copier {
             .warmup
             .ready
             .as_ref()
+            .map(|(_, pipeline)| pipeline)
             .ok_or_else(|| Error::new(E_FAIL, "display conversion pipeline not ready"))?;
         direct::Direct::new(device, conversion, prepared, LISTS).map(Arc::new)
     }
