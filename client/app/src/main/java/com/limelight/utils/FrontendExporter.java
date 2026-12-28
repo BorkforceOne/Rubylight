@@ -192,7 +192,7 @@ public final class FrontendExporter {
         Map<String, Uri> existing = listChildren(romsTree, systemDir);
         Map<String, Map<String, String>> entries = new TreeMap<>();
         Set<String> exported = new HashSet<>();
-        Map<String, List<String>> legacy = new HashMap<>();
+        Map<String, String> legacy = new HashMap<>();
         for (Map.Entry<String, Uri> child : existing.entrySet()) {
             String name = child.getKey();
             if (isEntryName(name)) {
@@ -201,14 +201,14 @@ public final class FrontendExporter {
                 if (values != null) {
                     entries.put(name, values);
                     if (previous != null && "1".equals(values.get(FrontendEntry.KEY_EXPORTED))) {
-                        legacy.computeIfAbsent(raw, ignored -> new ArrayList<>(1)).add(name);
+                        legacy.put(name, raw);
                     } else if (FrontendEntry.writtenByExport(raw, values)) {
                         exported.add(name);
                     }
                 }
             }
         }
-        exported.addAll(legacyEntries(previous, selection.visible, legacy));
+        exported.addAll(legacyEntries(previous, selection.visible, entries, legacy));
 
         Uri coversDir = null;
         Map<String, Uri> existingCovers = new HashMap<>();
@@ -236,7 +236,7 @@ public final class FrontendExporter {
         occupied.addAll(existing.keySet());
         int written = 0;
         for (NvApp app : apps) {
-            String fileName = entryFileName(app, occupied, entries);
+            String fileName = entryFileName(app, occupied, entries, exported);
             String base = baseName(fileName);
             String contents = FrontendEntry.serializeExport(computer.uuid, computer.name,
                     app.getAppUuid(), app.getAppName(), app.getAppId());
@@ -289,10 +289,22 @@ public final class FrontendExporter {
 
     /** 8.1.6 saved a fingerprint of all visible games. Verify that catalogue first, then
      * reconstruct its entries from the PC, never from fields read back from the files. */
-    private Set<String> legacyEntries(String previous, List<NvApp> visible, Map<String, List<String>> filesByText) {
-        if (previous == null || filesByText.isEmpty()
+    private Set<String> legacyEntries(String previous, List<NvApp> visible,
+                                      Map<String, Map<String, String>> entries, Map<String, String> legacy) {
+        if (previous == null || legacy.isEmpty()
                 || !previous.equals(FrontendSync.fingerprint(computer.name, visible, this::artKey))) {
             return Collections.emptySet();
+        }
+        // 8.1.6 kept filenames across renames. Count even edited shortcuts for the same
+        // game. As in matchesApp, only a file without a UUID can match by numeric ID.
+        Map<String, Integer> byUuid = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        Map<String, Integer> byId = new HashMap<>();
+        for (String name : legacy.keySet()) {
+            Map<String, String> entry = entries.get(name);
+            if (!computer.uuid.equalsIgnoreCase(entry.get(FrontendEntry.KEY_HOST_UUID))) continue;
+            String uuid = entry.get(FrontendEntry.KEY_APP_UUID);
+            if (uuid != null) byUuid.merge(uuid, 1, Integer::sum);
+            else byId.merge(entry.get(FrontendEntry.KEY_APP_ID), 1, Integer::sum);
         }
         // 8.1.6 didn't record which file won a name collision. Only a unique, unsuffixed
         // name can identify the original. A title can itself look like another game's suffix.
@@ -310,12 +322,13 @@ public final class FrontendExporter {
             String base = candidate.getKey();
             if (app == null || app.getAppId() <= 0 || alternatives.contains(base)) continue;
             if (base.endsWith(")") && alternatives.contains(base.replaceFirst(" \\([0-9]+\\)$", ""))) continue;
+            int matches = byUuid.getOrDefault(app.getAppUuid(), 0)
+                    + byId.getOrDefault(Integer.toString(app.getAppId()), 0);
+            if (matches != 1) continue;
             String original = FrontendEntry.serialize(computer.uuid, computer.name, app.getAppUuid(),
                     app.getAppName(), app.getAppId()) + "[" + FrontendEntry.KEY_EXPORTED + "] 1\n";
-            List<String> names = filesByText.get(original);
-            // A redirected copy can be the sole match if the original was edited or moved.
             String expected = base + FrontendEntry.EXTENSION;
-            if (names != null && names.size() == 1 && names.get(0).equals(expected)) verified.add(expected);
+            if (original.equals(legacy.get(expected))) verified.add(expected);
         }
         return verified;
     }
@@ -394,16 +407,16 @@ public final class FrontendExporter {
         return FrontendEntry.fileBaseName(app.getAppName() + " (" + computer.name + ")");
     }
 
-    /**
-     * Preserve an existing game's file even when names collide after sanitizing or truncating.
-     */
+    /** Prefer our own file. A handwritten shortcut still prevents creating a duplicate. */
     private String entryFileName(NvApp app, Set<String> occupied,
-                                Map<String, Map<String, String>> entries) {
+                                 Map<String, Map<String, String>> entries, Set<String> exported) {
+        String fallback = null;
         for (Map.Entry<String, Map<String, String>> entry : entries.entrySet()) {
-            if (FrontendEntry.matchesApp(entry.getValue(), computer.uuid, app.getAppUuid(), app.getAppId())) {
-                return entry.getKey();
-            }
+            if (!FrontendEntry.matchesApp(entry.getValue(), computer.uuid, app.getAppUuid(), app.getAppId())) continue;
+            if (exported.contains(entry.getKey())) return entry.getKey();
+            if (fallback == null) fallback = entry.getKey();
         }
+        if (fallback != null) return fallback;
         String base = FrontendEntry.fileBaseName(app.getAppName());
         String hostBase = hostFileBase(app);
         for (int suffix = 1; ; suffix++) {

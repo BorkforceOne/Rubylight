@@ -28,9 +28,11 @@ Once the filter is on, adding or removing a star updates the folders automatical
 
 Nightjar matches a shortcut by PC and game ID. Renaming a game keeps the shortcut and cover filenames. Games with the same name on different PCs get separate files.
 
-New `.art` files carry a checksum on the `[nightjar_export]` line. Nightjar checks it before changing a shortcut or removing one for a game you hid, removed or filtered out. It leaves edited and unmarked files alone, along with other PCs' shortcuts.
+New `.art` files carry a checksum on the `[nightjar_export]` line. Nightjar checks it before changing a shortcut or removing one for a game you hid, removed or filtered out. It leaves files with a mismatched checksum, unmarked files and other PCs' shortcuts alone. If a handwritten shortcut and a verified export launch the same game, Nightjar updates only the verified export.
 
-**Upgrading from 8.1.6.** Older shortcuts say `[nightjar_export] 1`. On the first update, Nightjar checks the PC name, visible games and cover choices against its record of the last export to the same folders. It can update or remove a shortcut only if the filename and contents exactly match the original export for one game. Nightjar leaves identical copies, unexpected filenames and ambiguous names in place.
+**Upgrading from 8.1.6.** Older shortcuts say `[nightjar_export] 1`. That version kept filenames across game renames without recording which file belonged to each game. On the first update, Nightjar checks the PC name, visible games and cover choices against its record of the last export to the same folders. A shortcut must match the filename and contents Nightjar expects for the current title. Nightjar skips ambiguous filenames and games with multiple old marked shortcuts, even if the files differ.
+
+To protect a shortcut you repurposed, remove its `[nightjar_export] 1` line before updating.
 
 An unverified shortcut can stay in your launcher after you remove its star. To have Nightjar manage that game again, move the old file somewhere safe outside the scanned folder, make sure the game is selected and choose **Update games**.
 

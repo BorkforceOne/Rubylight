@@ -86,16 +86,20 @@ public class FrontendSyncTest {
         }
     }
 
-    /** An export comes right after the list changes, before Home has followed the new ids. */
-    @org.junit.Test
-    public void aHiddenGameTheHostRenumberedStaysOutOfTheExport() throws Exception {
-        new com.limelight.nativeapi.HiddenStore.Preferences(context).set(computer.uuid, 1, "alpha", true);
+    private void hostRenumberedGames() throws Exception {
         String xml = "<root status_code=\"200\">"
                 + "<App><AppTitle>Alpha</AppTitle><ID>7</ID><UUID>alpha</UUID></App>"
                 + "<App><AppTitle>Beta</AppTitle><ID>1</ID><UUID>beta</UUID></App></root>";
         try (OutputStream out = CacheHelper.openCacheFileForOutput(context.getCacheDir(), "applist", computer.uuid)) {
             out.write(xml.getBytes(StandardCharsets.UTF_8));
         }
+    }
+
+    /** An export comes right after the list changes, before Home has followed the new ids. */
+    @org.junit.Test
+    public void aHiddenGameTheHostRenumberedStaysOutOfTheExport() throws Exception {
+        new com.limelight.nativeapi.HiddenStore.Preferences(context).set(computer.uuid, 1, "alpha", true);
+        hostRenumberedGames();
 
         java.util.List<NvApp> apps = new FrontendExporter(context, computer).loadApps();
 
@@ -157,14 +161,15 @@ public class FrontendSyncTest {
         }
     }
 
-    /** The on-disk files and per-destination app fingerprint from 8.1.6. */
-    private void legacyExport() throws Exception {
+    /** 8.1.6 kept each game's original filename after a rename. Names here are in app ID order. */
+    private void legacyExport(String... originalNames) throws Exception {
         FrontendExporter exporter = new FrontendExporter(context, computer);
         java.util.List<NvApp> apps = exporter.loadApps();
         for (NvApp app : apps) {
             String text = FrontendEntry.serialize(computer.uuid, computer.name, app.getAppUuid(),
                     app.getAppName(), app.getAppId()) + "[nightjar_export] 1\n";
-            Files.writeString(file("roms/butterpollo/" + app.getAppName() + ".art").toPath(), text);
+            String name = originalNames.length == 0 ? app.getAppName() : originalNames[app.getAppId() - 1];
+            Files.writeString(file("roms/butterpollo/" + name + ".art").toPath(), text);
         }
         context.getSharedPreferences(FrontendExportStore.PREFERENCES, Context.MODE_PRIVATE).edit()
                 .putString("host:ES_DE:roms", romsTree.toString())
@@ -250,11 +255,80 @@ public class FrontendSyncTest {
     }
 
     @Test
+    public void swappedGameTitlesDoNotMakeARedirectedLegacyShortcutSafeToRemove() throws Exception {
+        hostGames("Racing", "Game", "Chess");
+        legacyExport("Game", "Racing", "Chess");
+        File game = file("roms/butterpollo/Game.art");
+        File racing = file("roms/butterpollo/Racing.art");
+        String currentGame = Files.readString(racing.toPath());
+        Files.writeString(game.toPath(), currentGame);
+        Files.writeString(racing.toPath(), currentGame + "# edited\n");
+        try {
+            assertEquals(Boolean.TRUE, ConsoleRepository.prepareFavouritesExport(context, true));
+            FrontendExportStore.setOnlyFavourites(context, computer.uuid, true);
+            assertTrue(sync().isEmpty());
+            assertArrayEquals(new String[] {"Game.art", "Racing.art"}, entries());
+            assertEquals(currentGame, Files.readString(game.toPath()));
+            assertEquals(currentGame + "# edited\n", Files.readString(racing.toPath()));
+        } finally {
+            ConsoleRepository.closeForTests(context.getFilesDir());
+        }
+    }
+
+    @Test
+    public void duplicateLegacyMarkersFollowTheStableGameIdOnlyOnTheSamePc() throws Exception {
+        hostRenumberedGames();
+        legacyExport();
+        File alpha = file("roms/butterpollo/Alpha.art");
+        File old = file("roms/butterpollo/Old.art");
+        File other = file("roms/butterpollo/Other PC.art");
+        String original = Files.readString(alpha.toPath());
+        String oldAlpha = FrontendEntry.serialize("HOST", "PC", "ALPHA", "Old", 1) + "[nightjar_export] 1\n";
+        String otherBeta = FrontendEntry.serialize("other", "Other PC", "beta", "Beta", 1) + "[nightjar_export] 1\n";
+        Files.writeString(old.toPath(), oldAlpha);
+        Files.writeString(other.toPath(), otherBeta);
+
+        exported();
+        assertEquals(original, Files.readString(alpha.toPath()));
+        assertEquals(oldAlpha, Files.readString(old.toPath()));
+        assertEquals(otherBeta, Files.readString(other.toPath()));
+        // Beta reused Alpha's old numeric ID, but only one marked shortcut belongs to this PC's Beta.
+        assertEquals(FrontendEntry.serializeExport("host", "PC", "beta", "Beta", 1),
+                Files.readString(file("roms/butterpollo/Beta.art").toPath()));
+    }
+
+    @Test
+    public void aHandwrittenShortcutCannotHideAVerifiedLegacyExportForTheSameGame() throws Exception {
+        hostGames("Game", "Racing");
+        legacyExport();
+        File handwritten = file("roms/butterpollo/A.art");
+        File racing = file("roms/butterpollo/Racing.art");
+        String mine = "# My racing shortcut\n[host_uuid] host\n[app_id] 2\n";
+        Files.writeString(handwritten.toPath(), mine);
+        ConsoleRepository stars = new ConsoleRepository(context.getFilesDir(), null, null, null,
+                System::currentTimeMillis, null);
+        try {
+            stars.setFavourite(computer.uuid, "PC", "", 2, "Racing", true);
+            FrontendExportStore.setOnlyFavourites(context, computer.uuid, true);
+            assertTrue(sync().isEmpty());
+            assertEquals(mine, Files.readString(handwritten.toPath()));
+            assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Racing", 2),
+                    Files.readString(racing.toPath()));
+
+            stars.setFavourite(computer.uuid, "PC", "", 2, "Racing", false);
+            assertTrue(sync().isEmpty());
+            assertArrayEquals(new String[] {"A.art"}, entries());
+            assertEquals(mine, Files.readString(handwritten.toPath()));
+        } finally {
+            ConsoleRepository.closeForTests(context.getFilesDir());
+        }
+    }
+
+    @Test
     public void collidingLegacyNamesCannotProveWhichGameOwnedTheFile() throws Exception {
         hostGames("Game", ".Game", "Racing", "Racing (PC)", "Racing (PC) (2)");
-        legacyExport();
         // 8.1.6 stripped leading dots and added the PC name to resolve the collision.
-        Files.move(file("roms/butterpollo/.Game.art").toPath(), file("roms/butterpollo/Game (PC).art").toPath());
+        legacyExport("Game", "Game (PC)", "Racing", "Racing (PC)", "Racing (PC) (2)");
         try {
             assertEquals(Boolean.TRUE, ConsoleRepository.prepareFavouritesExport(context, true));
             FrontendExportStore.setOnlyFavourites(context, computer.uuid, true);
