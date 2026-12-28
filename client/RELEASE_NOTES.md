@@ -48,29 +48,30 @@ Thanks to [@c7r4x](https://github.com/RamazanKara/Rubylight/issues/394) for the 
 ### What’s new
 
 - **Launch straight into a game.** On supported Android launchers, choose **Create shortcut** on the game page or in Options. Turn on **Only favourites in launchers** in a PC’s settings to export just its starred games.
-- **Two games on one TV.** Open a pair saved in Rubylight to share one Windows session. Choose **Separate players** and assign a different controller in each game.
+- **Two games on one TV.** Open a pair saved in Rubylight to share one Windows session. In **Controllers**, keep **Separate players**, then assign a different controller in each game.
 - **Direct to screen** replaces **Vulkan front buffer** on Android. It’s on by default for supported PyroWave streams on Android 12 and newer. **Balanced** can hold a picture briefly for smoother motion. Choose **Ultra low latency** for the quickest response at the cost of less even motion. **Low latency** keeps the window’s queue.
-- **Sound buffer** adapts to repeated Wi-Fi pauses. If you still hear crackling, set a minimum of 20–120 ms in **Audio** for the next stream. A larger buffer delays sound, including on controller headphones. Dolby passthrough skips it.
+- **Sound buffer** adapts to repeated Wi-Fi pauses. If you still hear crackling, search Settings for **Sound buffer** and choose at least 20–120 ms for the next stream. LG TVs manage this on their own. A larger buffer delays sound, including on controller headphones. Dolby passthrough skips it.
+- **New interface sounds.** Subtle sounds play as you move focus, confirm or open menus on Android, Windows, Linux, macOS, iPhone, iPad and Apple TV, and mute automatically during a stream. Search Settings for **Interface sounds** to turn them off.
 - **Start and end commands** run on Windows, macOS and Linux for all PCs, one PC or one game. They’re unavailable in the Flatpak. You can wait up to ten seconds for the start command.
 - **Apple TV shortcuts.** Put Nightjar in the top row of the Home Screen for **Continue**, **Games** and **PCs**. Continue opens your most recent available game’s page without starting it. To install, [sign the app and its Top Shelf extension](https://github.com/RamazanKara/nightjar/blob/v8.1.7/docs/tvos.md#sign-the-app-and-extension) with separate profiles.
 
 ### Playing away from home
 
-- Tailscale and ZeroTier work inside Nightjar on Android, Windows, Linux, macOS, iOS, iPadOS, Apple TV and webOS. Turn on **Play over the internet** in both apps. In device settings, open **Streaming → Private networks** (under **More settings** on Android) and join the same network as Rubylight. Once both have an address, restart Nightjar and pair or reconnect at home.
-- On Apple TV and webOS, choose **Sign in** for Tailscale and scan the code privately with your phone. For ZeroTier, enter the network ID and approve the TV in your network console.
+- Tailscale and ZeroTier work inside Nightjar on Android, Windows, Linux, macOS, iOS, iPadOS, Apple TV and webOS. Turn on **Play over the internet** in both apps, then restart Rubylight when it asks. In Settings, search for **Private networks**, then join the same network as Rubylight. Once both show an address, connect once at home.
+- On Android TV, Fire TV, Apple TV and webOS, choose **Sign in** for Tailscale and scan the code privately with your phone. Tailscale keys expire after 180 days by default; choose **Sign in again** then, or disable key expiry in Tailscale. For ZeroTier, enter the network ID and approve the TV in your network console.
 - Nightjar shows the connection it used beside the PC. A relay can add delay and use more data. Nightjar remembers your networks on restart. Turning off internet play pauses them and keeps your sign-ins.
-- The GitHub build on Android TV can wake a paired PC while you’re away. Turn on **Remote wake relay** under **Streaming → More settings** and keep the TV connected to your home network in standby.
+- The GitHub build on Android TV can wake a paired PC while you’re away. It needs settings on the PC and the TV, and one connection at home from each device you take along. [Set it up and test it](https://github.com/RamazanKara/nightjar/blob/v8.1.7/docs/remote-setup.md) before you leave.
 
 ### Picture and playback
 
-- On Android, Frame Warp reads your latest turn just before drawing. The **Detailed** overlay shows the gap between displayed frames at the 99th percentile (P99) when display timing is available. Larger gaps can reveal stutter even at high average frame rates.
+- On Android and desktop, Frame Warp reads your latest turn just before drawing. On Android, choose the **Detailed** style when customizing the overlay to show the gap between displayed frames at the 99th percentile (P99) when display timing is available. Larger gaps can reveal stutter even at high average frame rates.
 - Android takes stream screenshots in the background and leaves the magnifier out of the picture.
-- With frame generation and **Smooth over lost frames** enabled, objects can keep moving briefly through a missing picture, and fine details stay steady while the camera pans.
-- **Settings → Expert → Native decoders** on Windows and Linux defaults to **Automatic** on new installs. Updates keep your saved On or Off choice. On Linux, Nightjar checks short clips before trying native VA-API for unpacked 8-bit 4:2:0 video. This can reduce decoding delay but slow the first launch. If the check fails, Nightjar shows a notice and uses FFmpeg. Choosing **Turn off** in the notice also applies when you reconnect.
+- If you turn on both **Frame generation on this device** and **Smooth over lost frames**, moving objects can keep moving for a moment when a picture is lost.
+- **Settings → Expert → Native decoders** on Windows and Linux defaults to **Automatic** on new installs. Updates keep your saved On or Off choice. On Linux with the OpenGL renderer, Automatic lets your graphics card decode some video more directly, which can shorten the delay (with the Vulkan renderer, Automatic uses FFmpeg). It tests the card first, so the first start can take a little longer. The first time it is used, a notice lets you open the Control Center and choose **Turn off** if the picture looks wrong, and that also applies when you reconnect. If the test fails, Nightjar tells you and uses the standard decoder with no action needed.
 - On Windows, **Automatic** keeps FFmpeg because native decoding sometimes delivered more late pictures. Choose **On** to try native decoding or **Off** to keep FFmpeg. The desktop performance overlay names the active decoder. Preview its size and translated readings in Settings.
 - On Windows, uneven games below a VRR screen’s range can look smoother. With V-Sync on, covering and uncovering the stream no longer leaves it lagging. Moving a fullscreen stream to another monitor updates the refresh rate immediately.
 - On Linux, split screen keeps its pace when only one side changes.
-- Automatic bitrate leaves room for slower wired connections at startup. This can prevent early picture loss at the cost of some detail. Manual bitrate stays unchanged.
+- On Windows, Linux and Android, automatic bitrate leaves room for slower wired connections at startup. This can prevent early picture loss at the cost of some detail. Manual bitrate stays unchanged.
 - Cancelling a stream during startup turns off the microphone and the gauges. The overlay now shows when the PC stops sending HDR10+.
 - On Apple platforms, stream diagnostics report hardware, software or unknown for the built-in video decoder.
 - On Android, a decoder that pauses after a keyframe gets another quarter second to catch up before Nightjar asks for another keyframe.
@@ -78,19 +79,21 @@ Thanks to [@c7r4x](https://github.com/RamazanKara/Rubylight/issues/394) for the 
 - On Android, PyroWave keeps consecutive pictures on separate refreshes after a delay, even when the refresh rate isn’t a whole multiple of the stream frame rate.
 - On Android, Nightjar rechecks surround PCM after HDMI or display mode changes and can reopen the audio output once per stream. An explicit output choice still takes priority.
 - On Android, stopping a stream no longer restarts sound.
-- On some Android TVs, Nightjar checks the firmware before using Game Mode and spaces out vibration requests to avoid a crash on Android 14.
-- On webOS 4, Nightjar restarts the decoder once if the TV refuses every frame for five seconds. If it can’t recover, the stream ends so you can reconnect at the same resolution.
+- On some Android TVs, Nightjar checks the firmware before using Game Mode. On TCL TVs with Android 14, Nightjar sends vibration less often, which makes a system crash less likely.
+- On webOS 4, Nightjar restarts the decoder once if the TV refuses every frame for five seconds. If it can’t recover, the stream ends so you can reconnect at the same resolution. Some webOS 4 TVs still stop after a few seconds.
 
 ### Settings and controls
 
 - Open **More settings** in Controller for dead zones, Streaming for overlay appearance and Expert for advanced colour options. Search still finds them and your saved choices still apply.
 - On Android, go to **Audio → More settings → Microphone input** and choose **Test microphone**. Record up to five seconds and listen once on your device with forwarding off.
-- In the Android touch editor, group buttons and close the group after one press or by tapping outside. Use your own pictures as icons. Add horizontal or vertical stick and trigger sliders that spring back or stay in place.
+- In the Android touch editor, group buttons and close the group after one press or by tapping outside. Use your own pictures as icons before you start a stream. Add horizontal or vertical stick and trigger sliders that spring back or stay in place.
 - On desktop, if the camera spins too fast while the pointer is visible, enable **Capture mouse on right drag** in **Automatic** mouse mode. Release the right button to return the pointer to its starting point.
-- On Android, **Always vibrate this device** sends Player 1 rumble to your phone even when the controller supports rumble. Controllers with vibrating triggers can play adaptive trigger effects.
+- On Android, turn on **Vibrate device for rumble**, then **Always vibrate this device**, to feel Player 1 rumble on your phone even when the controller vibrates. Controllers with vibrating triggers can play adaptive trigger effects.
 - On Android, some wired controllers appeared to hold Guide at startup. Nightjar now sends startup commands to more USB receivers and includes driver details in exported reports.
 - If DualSense USB haptics fail on Android, Control Center shows the problem. Ordinary rumble remains available. When a controller reports its charge, Nightjar uses it in place of the phone’s battery level.
-- **Release input** now releases controllers too. Controller vibration and trigger effects pause for menus and return afterwards, including rumble on both sides of a split view. A newly connected controller starts without the previous one’s trigger effects.
+- On Android, **Release input** now releases controllers too.
+- Controller vibration and trigger effects pause for menus and return afterwards, including rumble on both sides of a split view. A newly connected controller starts without the previous one’s trigger effects.
+- In Nightjar’s desktop app, an 8BitDo Ultimate 2 Wireless that reconnects over Bluetooth now gets its vibration, motion controls and battery level back without restarting Nightjar.
 - On Apple TV, **Remote as mouse** is off by default. Turn it on in **Settings → Controller** or for one stream in Control Center. Slide on the clickpad to move the pointer and press to click. Touch alone no longer sends an extra click. Nightjar can show the cursor when the PC sends it separately.
 - On webOS, press the red button to right-click or hold it to drag. A pointer click hides the focus ring. Navigate with the remote to bring it back.
 - On Linux, a touchpad plugged in during a stream works right away.

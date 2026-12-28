@@ -1,2 +1,0 @@
-# Intel conversion beside the game
-- **A choice for games that fill an Intel card.** **Prepare Intel pictures beside the game** in Settings, Expert, Encoder has pictures for Quick Sync converted apart from the game's own graphics work, at the cost of one more copy of each picture. It is off by default. Try it if the stream stutters while a game fills an Intel graphics card, and turn it off if it doesn't help or colors look wrong. If the card or its driver can't do it, the stream goes on in the usual way and shows the reason.

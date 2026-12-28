@@ -26,15 +26,18 @@ Thanks to [@himynameismate](https://github.com/RamazanKara/Rubylight/issues/332)
 
 #### What’s new
 
-- **Tailscale and ZeroTier built in.** On Windows x64 and Linux x64, turn on **Play over the internet** in both apps. Join a network under **Settings → Network → Private networks** in the local console and the same one in Nightjar. Restart Nightjar and connect at home first. No system VPN is needed. A relay can add delay and use more data.
-- **Two games on one TV.** In **Games → Add games**, save two games side by side or one above the other. Start the pair from Nightjar. Players share the picture and sound in one Windows session. Both games need resizable windows and separate controls that work in the background.
+- **Tailscale and ZeroTier built in.** On Windows x64 and Linux x64, turn on **Play over the internet** in both apps, then restart Rubylight when it asks. Join a network under **Settings → Network → Private networks** in the console opened on the PC itself and the same one in Nightjar. Once both show an address, connect once at home. Tailscale keys expire after 180 days by default; choose **Sign in again** then, or disable key expiry in Tailscale. No system VPN is needed. A relay can add delay and use more data.
+- **Two games on one TV.** In **Games → Add games**, save two games side by side or one above the other. Pick games that start from their own .exe, without a launcher. Start the pair from Nightjar. Players share the picture and sound in one Windows session. Both games need resizable windows and separate controls that work in the background. Two-game pairs can’t be paused with Quick Suspend.
 - **Shorter game lists.** Under **Settings → Games → Game list limits**, set a limit for each source and a total for Nightjar Home and Moonlight. You can override the total for a paired device. Manual entries and the running game don’t count. Your library and permissions stay the same.
 - **Automatic settings.** Adjust individual choices in each group and see which ones you’ve overridden. Reset error correction or the display restore delay to let Rubylight adapt again.
 - **Larger menus in older games.** On a virtual display, choose a lower resolution in games that support fullscreen mode switching while your desktop stays at native resolution. Rubylight offers 75% and 50% sizes where they fit, including 1512×945 on 3024×1964 displays.
-- **Private games on Linux.** The optional [Rubylight Gamescope package](../docs/linux.md#gamescope) adds HDR and fractional refresh rates and is attached to the release downloads when its builds pass. HDR and frame pacing need Vulkan loader 1.3.296 or newer, which Ubuntu 24.04 does not include. In our measurements, a game using V-Sync at 120 fps reached the stream in 2.8 ms instead of 23.4 ms.
+- **Private games on Linux.** The optional [Rubylight Gamescope package](../docs/linux.md#gamescope) adds HDR and fractional refresh rates and is attached to the release downloads when its builds pass. HDR and frame pacing need Vulkan loader 1.3.296 or newer — on Ubuntu 24.04, Vulkan games using the system loader get neither, while Steam games in a current Steam container bring their own. A game using V-Sync reaches the stream sooner.
 
 #### Picture and sound
 
+- **Optional: less work for Radeon cards on virtual displays.** Rubylight’s display driver can now prepare the picture for the encoder itself instead of copying it first, including with **HDR dynamic metadata** on and with faster virtual display refresh rates. This is meant to save AMD Radeon cards work at high resolutions. It is off by default: choose **D3D12, direct conversion** under **Settings → Expert → Capture → D3D12 for virtual displays**. It needs the display driver of this version and one streaming device; otherwise the stream uses the copy as before, and **Stream details** says why. Intel cards always use the copy.
+- **Clearer choices for D3D12 for virtual displays.** On is now called **D3D12, copy only** and Off is called **D3D11**. Automatic and your saved choice work as before. If a stream stutters or stays black, try **D3D12, copy only** first, then **D3D11**. If you typed `virtual_display_d3d12 = enable` into the settings file by hand, that word now means direct conversion; write `enabled` to keep the copy.
+- **Optional: Intel conversion beside the game.** **Prepare Intel pictures beside the game** under **Settings → Expert → Encoder** has pictures for Quick Sync converted apart from the game’s own graphics work, at the cost of one more copy of each picture. It is off by default. Try it if the stream stutters while a game fills an Intel graphics card, and turn it off if it doesn’t help or colors look wrong. If the card or its driver can’t do it, the stream goes on in the usual way and shows the reason.
 - A rare startup hang could leave you with sound and a blank screen. You can also stop a stream sooner while it’s starting.
 - With fixed packet pacing, some larger pictures can finish sending sooner to clients with small receive buffers. **Auto · Favor low delay** handles brief Wi-Fi pauses without cutting quality as aggressively. It remains off by default.
 - Capture recovers sooner after a graphics reset. A busy encoder gets another try with the same picture. A window stream stops when its window closes instead of showing a different application.
@@ -71,6 +74,8 @@ Thanks to [@himynameismate](https://github.com/RamazanKara/Rubylight/issues/332)
 <details><summary>Under the hood</summary>
 
 PyroWave reuses image views on Windows and reserves about 6.5 MiB more memory at 4K for 4:2:0 video and about 13 MiB for 4:4:4 to handle fine noise. On Linux, a stalled upload now produces an error instead of waiting indefinitely.
+
+For support, `frame_warp_separate_analysis = true` in the configuration file (off by default, with no field in the console) lets Frame Warp analyze pictures apart from color conversion. If the graphics card cannot keep the two apart, the stream shows a warning and returns to the ordinary way by itself.
 
 </details>
 
