@@ -826,7 +826,8 @@ class EnvironmentAndNextest(unittest.TestCase):
         env = {'RUBYLIGHT_LOCK_DIRECTORY': str(root / 'build')}
         seen = []
 
-        def fake_run(command, log, cwd, child, shell, json_messages):
+        def fake_run(command, log, cwd, child, shell, json_messages, client_target):
+            self.assertIsNone(client_target)
             folder = pathlib.Path(child['TMPDIR'])
             (folder / 'test-output').touch()
             seen.append(folder)
