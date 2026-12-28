@@ -2625,6 +2625,23 @@ fn streaming_mock_drains_only_reports_that_are_already_waiting() {
     assert_eq!(device.read_timeout(&mut buf, 0), Ok(0));
 }
 
+fn first_rumble_refresh_in_time(requested_at: Instant, writes: &[Instant]) -> bool {
+    matches!(writes, [first, second, ..]
+        if *first >= requested_at && *second <= requested_at + Duration::from_millis(600))
+}
+
+#[test]
+fn first_rumble_refresh_is_timed_from_the_request() {
+    let request = Instant::now();
+    let at = |ms| request + Duration::from_millis(ms);
+    let on_time = |writes: &[Instant]| first_rumble_refresh_in_time(request, writes);
+
+    // All three sequences span at least 600 ms. Only the first repeats by the deadline.
+    assert!(on_time(&[at(10), at(600), at(710)]));
+    assert!(!on_time(&[at(10), at(601), at(710)]));
+    assert!(!on_time(&[at(10), at(710)]));
+}
+
 #[test]
 fn worker_releases_a_controller_that_stops_reporting_and_takes_it_back() {
     use nightjar_policy::sc26_hid::{SC26_BLE_PRODUCT_ID, build_rumble_report};
@@ -2672,6 +2689,7 @@ fn worker_releases_a_controller_that_stops_reporting_and_takes_it_back() {
         }
         mgr.announce_all(mgr.active_mask(), true, &mut q);
         check_arrival(&mut q, b"QUIET1");
+        let requested_at = Instant::now();
         mgr.rumble(Some(0), 0x4000, 0x4000);
 
         // Observe actual writes across four silence intervals. A delayed test thread
@@ -2694,6 +2712,11 @@ fn worker_releases_a_controller_that_stops_reporting_and_takes_it_back() {
             let st = state.lock().unwrap();
             assert!(st.written_outputs.len() >= 2, "{pid:#06x}");
             assert!(st.written_outputs.iter().all(|w| w == &on), "{pid:#06x}");
+            assert!(
+                first_rumble_refresh_in_time(requested_at, &st.written_at),
+                "{pid:#06x}: second rumble write after {:?}, expected within 600 ms of the request",
+                st.written_at[1] - requested_at
+            );
         }
 
         // Its reports stop: released, handle open, and the rumble is not written any more.
