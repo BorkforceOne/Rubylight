@@ -623,6 +623,18 @@ fn split_games_pair_is_refused_as_coop_and_hides_pause() {
             "a split-games pair must not be eligible for pause-and-play"
         );
         assert_eq!(shared(&f.host), Some(Reason::CoopSession));
+        let current = status(&f.host);
+        assert_eq!(
+            (current.state, current.reason),
+            (State::Unavailable, Reason::CoopSession),
+            "status() must hide Pause in web console, Nightjar Control Center, and Android sleep"
+        );
+        assert_eq!(current.app_title.as_deref(), Some("Split Pair"));
+        for who in [Who::Device(&owner), Who::Console] {
+            let view = switch::read(&f.host, who);
+            assert_eq!(view.state, SuspendState::Unavailable);
+            assert_eq!(view.pause_and_play, None);
+        }
         assert_eq!(
             menu_paused(&f.host, &owner),
             None,

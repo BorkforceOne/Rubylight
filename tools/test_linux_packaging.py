@@ -1,22 +1,31 @@
 #!/usr/bin/env python3
 """Linux package metadata and postinstall scriptlet invariants."""
+import os
 import pathlib
 import re
+import shutil
 import subprocess
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent / 'packaging/linux'
 
 
+def _posix_shell(name: str) -> str | None:
+    if os.name != 'posix':
+        return None
+    return shutil.which(name)
+
+
 class LinuxPackaging(unittest.TestCase):
     def test_postinstall_sets_sbin_path_before_admin_tools(self):
         script = ROOT / 'postinstall.sh'
         text = script.read_text(encoding='utf-8')
-        syntax = subprocess.run(['sh', '-n', str(script)], capture_output=True, text=True)
-        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        if sh := _posix_shell('sh'):
+            syntax = subprocess.run([sh, '-n', str(script)], capture_output=True, text=True)
+            self.assertEqual(syntax.returncode, 0, syntax.stderr)
 
         path_match = re.search(
-            r'^PATH="\$PATH:/usr/sbin:/sbin"$', text, re.MULTILINE
+            r'^PATH="\$\{PATH:\+\$PATH:\}/usr/sbin:/sbin"$', text, re.MULTILINE
         )
         self.assertIsNotNone(
             path_match,
@@ -34,8 +43,9 @@ class LinuxPackaging(unittest.TestCase):
     def test_rpm_recommends_setcap_and_libpsx_across_fedora_and_opensuse(self):
         script = ROOT / 'package.sh'
         text = script.read_text(encoding='utf-8')
-        syntax = subprocess.run(['bash', '-n', str(script)], capture_output=True, text=True)
-        self.assertEqual(syntax.returncode, 0, syntax.stderr)
+        if bash := _posix_shell('bash'):
+            syntax = subprocess.run([bash, '-n', str(script)], capture_output=True, text=True)
+            self.assertEqual(syntax.returncode, 0, syntax.stderr)
 
         rpm_block = re.search(
             r'^\s+rpm:\n(?P<body>(?:^\s{4,}.*\n)+)', text, re.MULTILINE

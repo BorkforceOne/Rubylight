@@ -244,12 +244,12 @@ fn suspended_status(suspended: &Suspended) -> Status {
     }
 }
 
-/// The running game's title, and whether it has a process Quick Suspend could
-/// start from.
-fn running_game(h: &Host) -> Option<(String, bool)> {
+/// The running game's title, whether it has a process Quick Suspend could
+/// start from, and whether it is a split-games pair.
+fn running_game(h: &Host) -> Option<(String, bool, bool)> {
     let app = h.current_app.lock().unwrap_or_else(PoisonError::into_inner);
     let app = app.as_ref()?;
-    Some((app.name.clone(), app.has_game_process()))
+    Some((app.name.clone(), app.has_game_process(), app.is_pair()))
 }
 
 /// The state now. Suspended stays visible while the setting is off, so the
@@ -273,7 +273,7 @@ pub(crate) fn status_with_revision(h: &Host) -> (Status, u64) {
         return (status, revision);
     }
     let game = running_game(h);
-    let title = game.as_ref().map(|(title, _)| title.clone());
+    let title = game.as_ref().map(|(title, _, _)| title.clone());
     if switch::occupied(h) {
         return (
             Status::new(State::Unavailable, Reason::SessionBusy, title),
@@ -288,8 +288,9 @@ pub(crate) fn status_with_revision(h: &Host) -> (Status, u64) {
     }
     let status = match game {
         None => Status::new(State::Unavailable, Reason::NoSession, None),
-        Some((_, false)) => Status::new(State::Unavailable, Reason::NoOwnedProcess, title),
-        Some((_, true)) => Status::new(State::Ready, Reason::None, title),
+        Some((_, _, true)) => Status::new(State::Unavailable, Reason::CoopSession, title),
+        Some((_, false, false)) => Status::new(State::Unavailable, Reason::NoOwnedProcess, title),
+        Some((_, true, false)) => Status::new(State::Ready, Reason::None, title),
     };
     (status, revision)
 }
@@ -414,7 +415,7 @@ pub fn suspend(h: &Host, who: Who<'_>) -> Status {
 /// Like [`suspend`], returning the revision corresponding to the reported state.
 pub(crate) fn suspend_with_revision(h: &Host, who: Who<'_>) -> (Status, u64) {
     let revision_before = h.quick_suspend.revision();
-    let title = running_game(h).map(|(title, _)| title);
+    let title = running_game(h).map(|(title, _, _)| title);
     let outcome = (|| -> Result<(Status, u64), Refused> {
         if !enabled(h) {
             return Err(refusal(Reason::DisabledForApp));
@@ -740,7 +741,7 @@ enum ThawError {
 
 fn resume_with_rev(h: &Host, who: Who<'_>, thaw: &mut impl Thaw) -> (Status, u64) {
     let revision_before = h.quick_suspend.revision();
-    let title = || running_game(h).map(|(title, _)| title);
+    let title = || running_game(h).map(|(title, _, _)| title);
     // Read the session owner before locking `quick_suspend` (lock order:
     // `session` before `quick_suspend`), then check permission inside
     // `thaw_with` while holding `quick_suspend` so a concurrent suspend cannot
