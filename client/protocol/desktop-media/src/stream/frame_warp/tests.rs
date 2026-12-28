@@ -1070,6 +1070,29 @@ fn a_repeat_draws_the_shift_it_checked_and_records_it() {
 }
 
 #[test]
+fn repeat_latches_input_after_the_decision_and_only_counts_the_draw() {
+    let warp = moving();
+    let mut presenter = Presenter::new(warp.clone());
+    presenter.model(&locked_mouse());
+    presenter.picture(5, 1_000);
+    let start = Instant::now();
+    presenter.draw_at(start);
+    presenter.presented(1_000);
+    warp.note_mouse(2, 0);
+    let later = start + Duration::from_secs(1);
+    let before = warp.status().warped;
+    assert!(presenter.repeat_at(11_000, later, TIMING, 100_000));
+    assert_eq!(warp.status().warped, before);
+    // Arrived while waiting to draw the repeat.
+    warp.note_mouse(10, 0);
+    let drawn = presenter.draw_at(later + Duration::from_millis(1));
+    assert!((drawn.shift[0] + 0.026).abs() < 1e-6);
+    assert_eq!(warp.status().warped, before + 1);
+    presenter.presented(11_500);
+    assert_eq!(presenter.presented_seq, warp.input_seq());
+}
+
+#[test]
 fn an_idle_locked_stream_wakes_only_for_input_a_held_stick_or_a_drawn_shift() {
     // Locked on both, nothing in flight: frame 5 reflects every count and packet sent.
     let warp = FrameWarp::new(Some(0), MASK_EDGE);
@@ -1346,6 +1369,22 @@ fn the_hlsl_include_is_pasted_in_place_and_other_sources_stay_borrowed() {
 }
 
 #[test]
+fn panel_orientation_is_relative_to_the_natural_direction() {
+    use sdl3_sys::everything::SDL_DisplayOrientation as O;
+    assert_eq!(rotation(O::PORTRAIT, O::LANDSCAPE), Some(1));
+    assert_eq!(rotation(O::LANDSCAPE, O::PORTRAIT), Some(3));
+    assert_eq!(rotation(O::LANDSCAPE, O::LANDSCAPE_FLIPPED), Some(2));
+    assert_eq!(rotation(O::LANDSCAPE, O::LANDSCAPE), Some(0));
+    assert_eq!(rotation(O::UNKNOWN, O::LANDSCAPE), None);
+    assert_eq!(rotation(O::PORTRAIT, O::UNKNOWN), None);
+    assert_eq!(
+        Presenter::scanout_lead_for_refresh(f32::NAN),
+        Duration::ZERO
+    );
+    assert_eq!(Presenter::scanout_lead_for_refresh(0.0), Duration::ZERO);
+}
+
+#[test]
 fn presenter_applies_consistent_scanout_lead_across_draw_repeat_and_raced_slices() {
     // 60 Hz display -> half refresh is 8.33 ms, capped at 8 ms; 120 Hz -> 4.166 ms.
     assert_eq!(
@@ -1394,11 +1433,13 @@ fn presenter_applies_consistent_scanout_lead_across_draw_repeat_and_raced_slices
     let mut presenter = Presenter::new(warp.clone());
     presenter.model(&stick_model);
     presenter.set_refresh_hz(60.0);
+    presenter.scanout.rotation = Some(0);
     assert_eq!(presenter.scanout_lead(), Duration::from_millis(8));
     presenter.picture(5, 1_000);
 
     // Normal draw predicts forward by 8 ms (~ -8 px => uv.x <= -0.007).
     let drawn = presenter.draw();
+    assert!((drawn.v2[2] - 0.008).abs() < 1e-5, "edge timing {drawn:?}");
     assert!(
         drawn.shift[0] <= -0.007,
         "normal draw must include 8 ms scanout lead: {drawn:?}"
@@ -1413,6 +1454,17 @@ fn presenter_applies_consistent_scanout_lead_across_draw_repeat_and_raced_slices
             "repeat must not jump backwards relative to draw: {repeated:?} vs {drawn:?}"
         );
     }
+}
+
+#[test]
+fn a_turn_stopping_along_the_panel_scan_redraws_with_the_same_centre() {
+    let mut repeat = Repeat::default();
+    repeat.presented(0, [0.0, 4.0]);
+    repeat.last_diagonal = [0.0, 0.008];
+    assert_eq!(
+        repeat.decide_outcome(10_000, [0.0, 4.0], [0.0; 2], [0.0; 2], TIMING),
+        RepeatDecision::Redraw
+    );
 }
 
 #[test]

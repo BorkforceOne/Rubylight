@@ -165,11 +165,18 @@ void looksAgainOnlyWhileLockedAndSomethingMoves() {
     fakeStick = 0;
 
     // A shift on screen can still move (the turn in flight, a fade out)
-    // The pixels, not the fractions before them or the lens terms after, are what a redraw goes by
     const float turning[FRAME_WARP_FLOATS] = {0.01f, 0.0f, 19.2f, 0.0f, 0.02f, 0.0f, 1.0f, 1.0002f};
     drawn.note(3, turning, 11);
     assert(drawn.px[0] == 19.2f && drawn.px[1] == 0.0f);
     assert(drawn.mayMove(&api));
+    assert(!drawn.moved(true, turning));
+    float stopped[FRAME_WARP_FLOATS];
+    std::memcpy(stopped, turning, sizeof(stopped));
+    stopped[7] = 1.0f;
+    assert(drawn.moved(true, stopped)); // Same centre, stopped along a vertical scan.
+    drawn.note(3, stopped, 11);
+    stopped[6] = 1.002f;
+    assert(drawn.moved(true, stopped)); // The panel turned sideways.
 
     // Pure roll / off-diagonal homography cross terms (out[10], out[11]) also keep redraws active
     const float rolling[FRAME_WARP_FLOATS] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,

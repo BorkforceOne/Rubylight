@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from joemossjr16/artemis-android-pyrowave 387d3a5c.
-// Modified 2026-12-28 for RamazanKara/Rubylight to latch residual motion with the camera.
+// Modified 2026-12-28 for RamazanKara/Rubylight to latch residual motion and refresh scanline changes.
 // PyroWave Frame Warp HUD mask staging, shift uniforms, warp pipelines and redraws.
 
 #include "pyrowave_renderer_internal.h"
@@ -117,9 +117,7 @@ bool Renderer::redrawSlot(int index, int64_t vsyncNs) {
     // Peeked, so a vsync that draws nothing is not counted; setWarpShift() takes what is drawn
     float peeked[FRAME_WARP_FLOATS] = {};
     const bool active = warp->peek(warpSlots[index].frameNumber, peeked) != FRAME_WARP_INACTIVE;
-    if (!frameWarpMoved(warpDrawn.px[0], warpDrawn.px[1], warpDrawn.cross[0], warpDrawn.cross[1],
-                        active ? peeked[2] : 0.0f, active ? peeked[3] : 0.0f,
-                        active ? peeked[10] : 0.0f, active ? peeked[11] : 0.0f)) {
+    if (!warpDrawn.moved(active, peeked)) {
         if (!active && warpDrawn.px[0] == 0.0f && warpDrawn.px[1] == 0.0f &&
             warpDrawn.cross[0] == 0.0f && warpDrawn.cross[1] == 0.0f) {
             warpDrawn.active = false;

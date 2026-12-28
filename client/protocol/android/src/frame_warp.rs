@@ -17,10 +17,14 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::time::{Duration, Instant};
 
+use jni::JNIEnv;
+use jni::objects::JClass;
+use jni::sys::{jfloat, jint};
 use nightjar_core::control::ClientMessage;
 use nightjar_core::frame_warp::{
-    FLAT, FRAME_WARP_REQUEST_MESSAGE_TYPE, FrameWarp, Mask, Model, Status, Warp,
+    FLAT, FRAME_WARP_REQUEST_MESSAGE_TYPE, FrameWarp, Mask, Model, Scanout, Status, Warp,
 };
 use nightjar_core::frame_warp_v2::meta_flags;
 use rubylight_protocol::motion_cover::{MOTION_COVER_MESSAGE_TYPE, Request};
@@ -128,21 +132,30 @@ pub fn for_stream(warps: bool, covers: bool) -> Option<Arc<FrameWarp>> {
         .then(|| FrameWarp::asking(warps.then_some(CONTROLLER), MASK_MAX_WIDTH, warps, covers))
 }
 
-static CURRENT: RwLock<Option<Arc<FrameWarp>>> = RwLock::new(None);
+struct Current {
+    warp: Option<Arc<FrameWarp>>,
+    scanout: Scanout,
+}
+
+static CURRENT: RwLock<Current> = RwLock::new(Current {
+    warp: None,
+    scanout: Scanout {
+        lead: Duration::ZERO,
+        rotation: None,
+    },
+});
 static FRAMES: Mutex<FrameRing> = Mutex::new(FrameRing::new());
 static DECLINED: AtomicBool = AtomicBool::new(false);
-/// Optional display scanout lead in microseconds (half refresh, capped at `MAX_SCANOUT_LEAD`).
-static SCANOUT_LEAD_US: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-fn read_current() -> RwLockReadGuard<'static, Option<Arc<FrameWarp>>> {
+fn read_current() -> RwLockReadGuard<'static, Current> {
     CURRENT.read().unwrap_or_else(|p| p.into_inner())
 }
 
-fn write_current() -> RwLockWriteGuard<'static, Option<Arc<FrameWarp>>> {
+fn write_current() -> RwLockWriteGuard<'static, Current> {
     CURRENT.write().unwrap_or_else(|p| p.into_inner())
 }
 
@@ -150,15 +163,35 @@ fn write_current() -> RwLockWriteGuard<'static, Option<Arc<FrameWarp>>> {
 /// `MAX_SCANOUT_LEAD`); 0 predicts for `Instant::now()`.
 pub fn set_scanout_lead_us(lead_us: u64) {
     let max_us = nightjar_core::frame_warp::MAX_SCANOUT_LEAD.as_micros() as u64;
-    SCANOUT_LEAD_US.store(lead_us.min(max_us), Ordering::Release);
+    write_current().scanout.lead = Duration::from_micros(lead_us.min(max_us));
+}
+
+/// Publish mode and orientation together on display changes, including fold and rotation.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_frameWarpDisplay(
+    _: JNIEnv,
+    _: JClass,
+    refresh_hz: jfloat,
+    rotation: jint,
+) {
+    set_display(refresh_hz, rotation);
+}
+
+fn set_display(refresh_hz: f32, rotation: i32) {
+    write_current().scanout = Scanout {
+        lead: Scanout::midpoint(refresh_hz),
+        rotation: u8::try_from(rotation).ok().filter(|&turns| turns < 4),
+    };
 }
 
 /// The new stream's Frame Warp, or none; from before its video starts.
 pub fn begin(warp: Option<Arc<FrameWarp>>) {
     lock(&FRAMES).clear();
     DECLINED.store(false, Ordering::SeqCst);
-    SCANOUT_LEAD_US.store(0, Ordering::Release);
-    *write_current() = warp;
+    *write_current() = Current {
+        warp,
+        scanout: Scanout::default(),
+    };
 }
 
 /// The stream stopped.
@@ -167,14 +200,19 @@ pub fn end() {
 }
 
 pub fn current() -> Option<Arc<FrameWarp>> {
-    read_current().clone()
+    read_current().warp.clone()
+}
+
+/// Motion beside the camera transform written to the renderer on its last draw.
+pub(crate) fn reprojection() -> nightjar_core::reprojection::Plan {
+    with_current(|warp| warp.map_or_else(Default::default, FrameWarp::reprojection))
 }
 
 /// Runs `f` with a shared borrow of the current stream's [`FrameWarp`], avoiding `Arc` refcount
 /// traffic on per-frame and per-vsync hot paths.
 pub fn with_current<R>(f: impl FnOnce(Option<&FrameWarp>) -> R) -> R {
     let guard = read_current();
-    f(guard.as_deref())
+    f(guard.warp.as_deref())
 }
 
 /// Whether this stream draws with Frame Warp or motion cover: it asked for it, and the host
@@ -247,10 +285,9 @@ pub fn warp_for(frame: Option<u32>) -> (i32, [f32; WARP_FLOATS]) {
     let Some(frame) = frame else {
         return (WARP_INACTIVE, WARP_STILL);
     };
-    let lead = std::time::Duration::from_micros(SCANOUT_LEAD_US.load(Ordering::Acquire));
     let guard = read_current();
-    match guard.as_deref() {
-        Some(warp) => encode_warp(&warp.warp_with_lead(frame, lead)),
+    match guard.warp.as_deref() {
+        Some(warp) => encode_warp(&warp.warp_for_scanout(frame, Instant::now(), guard.scanout)),
         None => (WARP_INACTIVE, WARP_STILL),
     }
 }
@@ -261,10 +298,9 @@ pub fn peek_for(frame: Option<u32>) -> (i32, [f32; WARP_FLOATS]) {
     let Some(frame) = frame else {
         return (WARP_INACTIVE, WARP_STILL);
     };
-    let lead = std::time::Duration::from_micros(SCANOUT_LEAD_US.load(Ordering::Acquire));
     let guard = read_current();
-    match guard.as_deref() {
-        Some(warp) => encode_warp(&warp.peek_with_lead(frame, lead)),
+    match guard.warp.as_deref() {
+        Some(warp) => encode_warp(&warp.peek_for_scanout(frame, Instant::now(), guard.scanout)),
         None => (WARP_INACTIVE, WARP_STILL),
     }
 }
@@ -273,14 +309,14 @@ pub fn peek_for(frame: Option<u32>) -> (i32, [f32; WARP_FLOATS]) {
 /// one: a renderer that kept it from its last draw knows, without asking for a shift, whether
 /// input was sent since.
 pub fn input_seq() -> u32 {
-    read_current().as_deref().map_or(0, FrameWarp::input_seq)
+    with_current(|warp| warp.map_or(0, FrameWarp::input_seq))
 }
 
 /// Whether the shift may change without new input: the tracked right stick is deflected, whose
 /// turn grows, or the picture on the screen may have to stand in for a later one that is missing
 /// (motion cover); false without a stream.
 pub fn stick_deflected() -> bool {
-    read_current().as_deref().is_some_and(moves_by_itself)
+    with_current(|warp| warp.is_some_and(moves_by_itself))
 }
 
 fn moves_by_itself(warp: &FrameWarp) -> bool {
@@ -294,7 +330,7 @@ pub const INPUT_STICK_DEFLECTED: i64 = 1 << 32;
 /// read with one call: the count in the low 32 bits, [`INPUT_STICK_DEFLECTED`] while deflected.
 pub fn input_state() -> i64 {
     let guard = read_current();
-    match guard.as_deref() {
+    match guard.warp.as_deref() {
         Some(warp) => pack_input_state(warp.input_seq(), moves_by_itself(warp)),
         None => 0,
     }

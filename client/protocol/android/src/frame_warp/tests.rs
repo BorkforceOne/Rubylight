@@ -318,6 +318,45 @@ fn model_lines_name_the_lock_and_numbers() {
 }
 
 #[test]
+fn panel_changes_reach_both_native_draw_and_peek_and_reset_on_stop() {
+    use nightjar_core::frame_warp::{Tag, Tags};
+    let _serial = crate::engine::tests_serial();
+    let warp = FrameWarp::new(Some(CONTROLLER), MASK_MAX_WIDTH);
+    begin(Some(warp.clone()));
+    warp.on_model(Model {
+        max_offset: [400.0, 200.0],
+        stick_exponent: 1.0,
+        ..model(false, true)
+    });
+    warp.note_controller(0, (32767, 0));
+    warp.on_tags(&Tags {
+        model_generation: 2,
+        tags: vec![Tag {
+            frame: 7,
+            controller_seq: 1,
+            controller_held_us: 0,
+            ..Tag::default()
+        }],
+    });
+    let now = Instant::now();
+    warp.warp_at(7, now);
+    warp.warp_at(7, now + Duration::from_millis(200));
+    set_display(120.0, 0);
+    let peek = peek_for(Some(7)).1;
+    assert!(peek[10] < 0.0);
+    assert_eq!(warp_for(Some(7)).1[10], peek[10]);
+    set_display(90.0, 1);
+    let turned = warp_for(Some(7)).1;
+    assert!(turned[6] < 1.0);
+    assert_eq!(turned[10], 0.0);
+    set_display(60.0, -1);
+    assert_eq!(warp_for(Some(7)).1[6..8], [1.0, 1.0]);
+    end();
+    assert_eq!(read_current().scanout.rotation, None);
+    assert_eq!(read_current().scanout.lead, Duration::ZERO);
+}
+
+#[test]
 fn peeking_is_not_drawing() {
     let _serial = crate::engine::tests_serial();
     let warp = FrameWarp::new(Some(CONTROLLER), MASK_MAX_WIDTH);

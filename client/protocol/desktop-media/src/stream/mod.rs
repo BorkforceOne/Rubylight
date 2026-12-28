@@ -1411,6 +1411,9 @@ impl Streaming {
     }
 
     pub fn display_changed(&mut self, renderer: *mut SDL_Renderer) {
+        if let Some(warp) = &mut self.frame_warp {
+            warp.display_changed();
+        }
         // The swapchain's HDR answer may have changed with the display: ask SDL again.
         crate::sdl::forget_swapchain_answers();
         self.phase.reset();

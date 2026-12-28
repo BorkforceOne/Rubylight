@@ -51,6 +51,8 @@ struct FrameWarpDrawn {
     float px[2] = {0.0f, 0.0f};
     // Off-diagonal rotational homography cross terms on screen (out[10], out[11]: h01, h10)
     float cross[2] = {0.0f, 0.0f};
+    // A turn along the panel's scan can change just h00 or h11 between draws.
+    float diagonal[2] = {1.0f, 1.0f};
     // The draw's shift was active: the host's model is locked, or fading out after it unlocked
     bool active = false;
     // FrameWarpApi::input_seq as the draw read it, before its warp()
@@ -65,7 +67,17 @@ struct FrameWarpDrawn {
         px[1] = active ? out[3] : 0.0f;
         cross[0] = active ? out[10] : 0.0f;
         cross[1] = active ? out[11] : 0.0f;
+        diagonal[0] = active ? out[6] : 1.0f;
+        diagonal[1] = active ? out[7] : 1.0f;
         inputSeq = seq;
+    }
+
+    bool moved(bool enabled, const float *out) const {
+        return frameWarpMoved(px[0], px[1], cross[0], cross[1],
+                              enabled ? out[2] : 0.0f, enabled ? out[3] : 0.0f,
+                              enabled ? out[10] : 0.0f, enabled ? out[11] : 0.0f) ||
+               std::abs((enabled ? out[6] : 1.0f) - diagonal[0]) >= kFrameWarpRedrawCross ||
+               std::abs((enabled ? out[7] : 1.0f) - diagonal[1]) >= kFrameWarpRedrawCross;
     }
 
     // Whether the shift may have moved since the draw: only while the model is locked, and then
