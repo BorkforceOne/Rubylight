@@ -275,3 +275,59 @@ fn large_and_unknown_buffers_are_never_touched() {
         }
     }
 }
+
+/// 1440p60 HEVC at a fixed 200 Mbps with a 256 KiB receiver (#291).
+/// Run both schedules with identical batch sizes and a deterministic clock.
+#[test]
+fn a_paced_prefix_can_leave_room_for_a_fast_finish_without_borrowing_from_the_next_picture() {
+    const FIXED: u64 = 200_000_000;
+    const CAP: u64 = 98_304_000;
+    let start = Instant::now();
+    let replay = |packets: usize, earlier: usize, allow_tail: bool| {
+        let mut pacer = Pacer::new(start);
+        let mut receiver = RecvBurst::new(256, start);
+        if earlier > 0 {
+            receiver.sent(start, earlier * PACKET, earlier, false, None);
+        }
+        let ready = start + Duration::from_millis(8);
+        let mut tail = receiver
+            .fixed_tail(packets as u64 * WIRE, FIXED)
+            .filter(|_| allow_tail);
+        let mut rate = CAP;
+        let mut last = ready;
+        let mut fast_bytes = 0;
+        let batch = batch_payload_limit(CAP, PACKET, false, 32 * 1024) / PACKET;
+        let mut left = packets;
+        while left > 0 {
+            let count = left.min(batch);
+            last = ready.max(pacer.due());
+            let burst = rate == FIXED;
+            if burst {
+                fast_bytes += count as u64 * WIRE;
+            }
+            pacer.sent(last, count * PACKET, count, false, rate);
+            receiver.sent(last, count * PACKET, count, false, burst.then_some(CAP));
+            if let Some(bps) = receiver.admit_tail(&mut tail, &pacer, count * WIRE as usize) {
+                rate = bps;
+            }
+            left -= count;
+        }
+        receiver.hold(&mut pacer);
+        (last - ready, pacer.due() - ready, fast_bytes)
+    };
+    for packets in 89..=133 {
+        let (before, due, _) = replay(packets, 0, false);
+        let (after, held, fast) = replay(packets, 0, true);
+        assert!(after + Duration::from_millis(4) < before);
+        assert!(held.abs_diff(due) <= Duration::from_micros(1));
+        assert!(fast <= 128 * 1024);
+    }
+    // A previous picture still occupies the window, or this one needs more
+    // than a full window even in isolation. Keep the cap throughout.
+    for (packets, earlier) in [(110, 30), (134, 0), (235, 0)] {
+        assert_eq!(
+            replay(packets, earlier, true),
+            replay(packets, earlier, false)
+        );
+    }
+}

@@ -84,6 +84,7 @@ impl InlineSender {
         });
         let packet_bytes =
             self.packetizer.packet_size + 16 + if self.packetizer.key.is_some() { 32 } else { 0 };
+        let wire_overhead = super::peer_wire_overhead(peer);
         // Only the small-buffer rule asks for the picture's size.
         let wire_bytes = butterpollo_media_policy::network_pacing::recv_burst_limit_bytes(
             ctx.s.config.client_recv_buf_kib,
@@ -92,12 +93,12 @@ impl InlineSender {
             butterpollo_media_policy::network_pacing::frame_wire_bytes(
                 &self.packetizer,
                 payload_bytes,
-                super::peer_wire_overhead(peer),
+                wire_overhead,
                 ctx.s.config.fec_gf16,
                 header_bytes,
             )
         });
-        let (picture, link_time) = self.select_route_and_pace(
+        let (mut picture, link_time) = self.select_route_and_pace(
             ctx,
             peer,
             wire_frame,
@@ -290,9 +291,17 @@ impl InlineSender {
                     (chunk, stride),
                     (bytes, sent_count, sent_mask),
                     peer,
-                    (bps, picture.capped_bps),
+                    (picture.bps, picture.capped_bps),
                     send_started,
                     finished,
+                );
+                picture.after_batch(
+                    &mut self.recv_burst,
+                    &self.network_pacer,
+                    stride,
+                    wire_overhead,
+                    count,
+                    sent_count,
                 );
                 first_sent.get_or_insert(finished);
                 send_time += finished.duration_since(send_started);

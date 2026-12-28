@@ -47,6 +47,15 @@ pub struct RecvBurst {
     capped: Pacer,
 }
 
+/// An ordinary picture too large to burst whole, but small enough for one
+/// drain window. Only its last packets may use the higher fixed rate (#291).
+#[derive(Clone, Copy)]
+pub struct FixedTail {
+    remaining: u64,
+    limit: u64,
+    bps: u64,
+}
+
 impl RecvBurst {
     pub fn new(recv_buf_kib: u32, now: Instant) -> Self {
         Self {
@@ -54,6 +63,35 @@ impl RecvBurst {
             recent: VecDeque::new(),
             capped: Pacer::new(now),
         }
+    }
+
+    pub fn fixed_tail(&self, wire_bytes: u64, bps: u64) -> Option<FixedTail> {
+        let limit = recv_burst_limit_bytes(self.recv_buf_kib)?;
+        let window = recv_buf_burst_bytes(self.recv_buf_kib)?;
+        (wire_bytes > limit && wire_bytes <= window).then_some(FixedTail {
+            remaining: wire_bytes,
+            limit,
+            bps,
+        })
+    }
+
+    /// After charging a capped batch, check the rest of the picture once.
+    /// The prefix and any earlier pictures still in the window count against
+    /// it. Admission also carries the prefix's deadline into the capped pacer.
+    pub fn admit_tail(
+        &mut self,
+        tail: &mut Option<FixedTail>,
+        pacer: &Pacer,
+        batch_wire_bytes: usize,
+    ) -> Option<u64> {
+        let pending = tail.as_mut()?;
+        pending.remaining = pending.remaining.saturating_sub(batch_wire_bytes as u64);
+        if pending.remaining > pending.limit {
+            return None;
+        }
+        let pending = tail.take()?;
+        (pending.remaining > 0 && self.admit(pacer.due(), pacer, pending.remaining))
+            .then_some(pending.bps)
     }
 
     /// Whether an ordinary picture of `wire_bytes` may leave at the route's pace.

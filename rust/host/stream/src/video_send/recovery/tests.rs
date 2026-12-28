@@ -1147,7 +1147,7 @@ fn a_low_bitrate_picture_skips_the_small_buffer_cap_and_a_recovery_waits_for_it(
     } = picture_pace(
         &session,
         chosen,
-        chosen.burst_bps,
+        false,
         Some(wire),
         (5, false),
         now,
@@ -1168,7 +1168,7 @@ fn a_low_bitrate_picture_skips_the_small_buffer_cap_and_a_recovery_waits_for_it(
     } = picture_pace(
         &session,
         chosen,
-        None,
+        true,
         Some(wire),
         (6, true),
         now,
@@ -1182,7 +1182,7 @@ fn a_low_bitrate_picture_skips_the_small_buffer_cap_and_a_recovery_waits_for_it(
     let unknown = picture_pace(
         &session,
         chosen,
-        chosen.burst_bps,
+        false,
         None,
         (7, false),
         now,

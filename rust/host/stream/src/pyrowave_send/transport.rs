@@ -126,7 +126,7 @@ pub(super) fn run(
         let picture = recovery::picture_pace(
             &current,
             pace,
-            pace.burst_bps,
+            false, // PyroWave intra pictures use the ordinary burst policy.
             Some(planned as u64),
             (frame.wire_frame, true),
             dequeued,
@@ -1003,7 +1003,7 @@ mod tests {
             let picture = recovery::picture_pace(
                 &session,
                 pace,
-                pace.burst_bps,
+                false,
                 Some(wire as u64),
                 (frame, true),
                 now,
