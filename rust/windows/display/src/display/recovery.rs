@@ -252,7 +252,7 @@ fn retain_timing(left: &mut Pending, rotation: Option<u32>, mode: impl FnOnce() 
 }
 /// `mode` in the shape the display had before `turn` (original, applied), in which a lease
 /// records its modes: teardown turns the display back first.
-fn before_turn(mode: Timing, turn: Option<(u32, u32)>) -> Timing {
+pub(crate) fn before_turn(mode: Timing, turn: Option<(u32, u32)>) -> Timing {
     match turn {
         Some((original, applied)) if original.abs_diff(applied) % 2 == 1 => {
             (mode.1, mode.0, mode.2)

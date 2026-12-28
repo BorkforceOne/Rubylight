@@ -525,18 +525,6 @@ impl ManualDisplay {
         let mut turn = self.turn;
         let mut timing = self.timing;
         if let Some(entry) = journal.entries.get_mut(id) {
-            // A guard can finish a setting while layout verification waits.
-            if let Some(target) = &mut entry.unverified {
-                if self.turn.is_some() {
-                    changed |= target.rotation.take().is_some();
-                }
-                if self.timing.is_some() {
-                    changed |= target.timing.take().is_some();
-                }
-                if target.rotation.is_none() && target.timing.is_none() {
-                    entry.unverified = None;
-                }
-            }
             if let Some((original, _)) = self.turn {
                 if entry.mode_rate.is_some() {
                     changed |= entry.mode_rotation.is_none();
@@ -547,6 +535,25 @@ impl ManualDisplay {
             if self.timing.is_some() {
                 changed |= entry.mode_rate.is_some();
                 entry.clear_timing();
+            }
+            // The guard can be the first reader after a partial layout. Its
+            // old applied value cannot distinguish a fallback from an edit.
+            if let Some(mut target) = entry.unverified {
+                let observed = target.differences(
+                    self.turn.map(|(_, actual)| actual),
+                    self.timing.map(|(mode, reference)| {
+                        crate::display::before_turn(mode, target.reference.zip(reference))
+                    }),
+                );
+                if self.turn.is_some() {
+                    changed |= target.rotation.take().is_some();
+                }
+                if self.timing.is_some() {
+                    changed |= target.timing.take().is_some();
+                }
+                entry.record_fallback(Fallback::Observed(observed));
+                entry.unverified =
+                    (target.rotation.is_some() || target.timing.is_some()).then_some(target);
             }
             // A layout retry must agree with the individual restore, even
             // when only the individual write succeeded on the last pass.
@@ -931,18 +938,22 @@ impl LayoutTarget {
         let Some(actual) = after.timing_in(id, self.reference) else {
             return Fallback::Unverified(self);
         };
-        Fallback::Observed(Pending {
+        Fallback::Observed(self.differences(after.rotation.get(id).copied(), Some(actual)))
+    }
+
+    fn differences(self, rotation: Option<u32>, timing: Option<Mode>) -> Pending {
+        Pending {
             rotation: self
                 .rotation
-                .zip(after.rotation.get(id).copied())
+                .zip(rotation)
                 .filter(|(wanted, actual)| wanted != actual),
             mode: self
                 .timing
-                .map(|wanted| (wanted, actual))
+                .zip(timing)
                 .filter(|(wanted, actual)| !timing_matches_exact(*wanted, *actual)),
             mode_rotation: self.reference,
             ..Default::default()
-        })
+        }
     }
 }
 
@@ -1220,9 +1231,6 @@ pub(crate) fn release_in(path: &Path, id: &str) -> Result<()> {
 
 fn release_in_journal(path: &Path, id: &str, completed: &ManualDisplay) -> Result<Journal> {
     let mut journal: Journal = serde_json::from_slice(&std::fs::read(path)?)?;
-    if completed.changed() {
-        completed.remember(&mut journal, id, false);
-    }
     if let Some(entry) = journal.entries.get_mut(id) {
         entry.mode = None;
         entry.clear_timing();
@@ -1231,6 +1239,10 @@ fn release_in_journal(path: &Path, id: &str, completed: &ManualDisplay) -> Resul
         entry.scale = None;
         entry.scale_requested = false;
         entry.stale = false;
+    }
+    // Release the old lease before recording any newly verified fallback.
+    if completed.changed() {
+        completed.remember(&mut journal, id, false);
     }
     journal.entries.retain(|_, e| e.pending());
     butterpollo_session::state::write_json(path, &journal)?;

@@ -1315,52 +1315,101 @@ fn finishing_a_watch_only_releases_confirmed_display_settings() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn partial_layout_verifies_the_first_readable_rate_after_guard_release() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("display-recovery.json");
-    std::fs::write(&path, exclusive_tv()?)?;
-    let original = (1920, 1080, 120000);
-    let fallback = (1920, 1080, 60000);
-    release_in_journal(
-        &path,
-        "tv",
-        &ManualDisplay {
-            turn: Some((1, 1)),
-            timing: Some((original, Some(1))),
-        },
-    )?;
-    let mut live = shown(1, (1920, 1080))?;
-    live.remember_timing("tv", original, Some(1));
-    let before = prepare_arrangement_at(&path, &live, |_| false)?.unwrap();
-    let mut journal = read_journal(&path)?;
-    let reads = std::cell::Cell::new(0);
-    let result = Err(anyhow::anyhow!("display layout restored except TV refresh"));
-    if let Some(after) = restore::after_partial_layout(Topology::layout_writes(), &result, || {
-        reads.set(reads.get() + 1);
-        bail!("desktop temporarily unavailable")
-    }) {
-        let changes =
-            journal.entries["display-arrangement"].fallbacks(&before, &live, after.as_ref().ok());
-        journal.record_fallbacks(changes, false);
-    }
-    assert_eq!(reads.get(), 2);
-    butterpollo_session::state::write_json(&path, &journal)?;
-    let mut restarted = read_journal(&path)?;
-    assert!(
-        restore::before_layout_replay(&path, &mut restarted, false, || bail!("still busy"))
-            .is_err()
-    );
-    live.remember_timing("tv", fallback, Some(1));
-    let retry = prepare_arrangement_at(&path, &live, |_| false)?.unwrap();
-    assert_eq!(retry.timing_in("tv", Some(1)), Some(original));
-    assert_eq!(pending_in(&path, "tv")?.mode, Some((original, fallback)));
+fn write_streaming_tv(path: &Path, original: Mode, stream: Mode) -> Result<()> {
+    let mut journal: Journal = serde_json::from_slice(&exclusive_tv()?)?;
+    let tv = journal.entries.get_mut("tv").unwrap();
+    tv.rotation = None;
+    tv.mode_rotation = Some(1);
+    tv.mode_rate = Some((original, stream));
+    let before = saved_arrangement(&mut journal).unwrap();
+    before.remember_rotation("tv", 2, 1);
+    before.remember_timing("tv", original, Some(1));
+    butterpollo_session::state::write_json(path, &journal)
+}
 
-    let edited = (1920, 1080, 75000);
-    live.remember_timing("tv", edited, Some(1));
-    let retry = prepare_arrangement_at(&path, &live, |_| false)?.unwrap();
-    assert_eq!(retry.timing_in("tv", Some(1)), Some(edited));
-    assert_eq!(pending_in(&path, "tv")?.mode, None);
+#[test]
+fn partial_layout_keeps_the_target_when_either_the_guard_or_the_layout_reads_first() -> Result<()> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Order {
+        Released,
+        GuardFirst,
+        LayoutFirst,
+    }
+    for order in [Order::Released, Order::GuardFirst, Order::LayoutFirst] {
+        let held = order != Order::Released;
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("display-recovery.json");
+        let original = (1920, 1080, 120000);
+        let stream = (1920, 1080, 144000);
+        let fallback = (1920, 1080, 60000);
+        write_streaming_tv(&path, original, stream)?;
+        let release = |actual, expected| -> Result<()> {
+            let pending = pending_in(&path, "tv")?;
+            let (previous, applied) = pending.mode.unwrap();
+            let restore =
+                restore::restore_mode_needed(pending.mode_requested, actual, applied, previous);
+            let completed = ManualDisplay {
+                turn: (!held).then_some((1, 1)),
+                timing: Some((
+                    if restore { previous } else { actual },
+                    pending.mode_rotation,
+                )),
+            };
+            let mut released = release_in_journal(&path, "tv", &completed)?;
+            let target = saved_arrangement(&mut released).unwrap();
+            assert_eq!(target.timing_in("tv", Some(1)), Some(expected));
+            Ok(())
+        };
+        if !held {
+            release(stream, original)?;
+        }
+        let mut live = shown(1, (1920, 1080))?;
+        live.remember_timing("tv", if held { stream } else { original }, Some(1));
+        let before = prepare_arrangement_at(&path, &live, |_| held)?.unwrap();
+        let mut journal = read_journal(&path)?;
+        let reads = std::cell::Cell::new(0);
+        let result = Err(anyhow::anyhow!("display layout restored except TV refresh"));
+        if let Some(after) =
+            restore::after_partial_layout(Topology::layout_writes(), &result, || {
+                reads.set(reads.get() + 1);
+                bail!("desktop temporarily unavailable")
+            })
+        {
+            let changes = journal.entries["display-arrangement"].fallbacks(
+                &before,
+                &live,
+                after.as_ref().ok(),
+            );
+            journal.record_fallbacks(changes, false);
+        }
+        assert_eq!(reads.get(), 2);
+        butterpollo_session::state::write_json(&path, &journal)?;
+        let mut restarted = read_journal(&path)?;
+        assert!(
+            restore::before_layout_replay(&path, &mut restarted, false, || bail!("still busy"))
+                .is_err()
+        );
+        live.remember_timing("tv", fallback, Some(1));
+        if order == Order::GuardFirst {
+            // The guard sees the fallback before any layout read succeeds.
+            assert_eq!(pending_in(&path, "tv")?.mode, Some((original, stream)));
+            release(fallback, original)?;
+            assert_eq!(pending_in(&path, "tv")?.mode, Some((original, fallback)));
+        }
+        let retry = prepare_arrangement_at(&path, &live, |_| order == Order::LayoutFirst)?.unwrap();
+        assert_eq!(retry.timing_in("tv", Some(1)), Some(original));
+        assert_eq!(pending_in(&path, "tv")?.mode, Some((original, fallback)));
+
+        let edited = (1920, 1080, 75000);
+        if order == Order::LayoutFirst {
+            // The journal verified 60 Hz before the guard saw the user's 75 Hz.
+            release(edited, edited)?;
+        }
+        live.remember_timing("tv", edited, Some(1));
+        let retry = prepare_arrangement_at(&path, &live, |_| false)?.unwrap();
+        assert_eq!(retry.timing_in("tv", Some(1)), Some(edited));
+        assert_eq!(pending_in(&path, "tv")?.mode, None);
+    }
     Ok(())
 }
 
@@ -1381,15 +1430,7 @@ fn partial_layout_tracks_the_rate_windows_chose_until_restore_or_manual_override
     ] {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("display-recovery.json");
-        let mut journal: Journal = serde_json::from_slice(&exclusive_tv()?)?;
-        let tv = journal.entries.get_mut("tv").unwrap();
-        tv.rotation = None;
-        tv.mode_rotation = Some(1);
-        tv.mode_rate = Some((original, stream));
-        let before = saved_arrangement(&mut journal).unwrap();
-        before.remember_rotation("tv", 2, 1);
-        before.remember_timing("tv", original, Some(1));
-        butterpollo_session::state::write_json(&path, &journal)?;
+        write_streaming_tv(&path, original, stream)?;
         let current = Cell::new(stream);
         let unreadable = Cell::new(0);
         let capture = || {
