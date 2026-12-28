@@ -125,7 +125,9 @@ impl Queue {
         if pcm.samples.iter().any(|s| *s != 0) {
             self.nonzero = Some(now);
         }
-        if !self.active(now) {
+        // With a fixed buffer silence counts as sound: left out, it would let the queue run down, and
+        // what follows would play sooner than the buffer says.
+        if !self.active(now) && self.floor.is_zero() {
             self.recycle_buf(pcm.samples);
             return;
         }
@@ -1058,6 +1060,33 @@ mod tests {
                 assert_eq!(silent(300, 600), 0);
                 assert!((60..=90).contains(&silent(600, 1_000)), "{heard:?}");
             }
+        }
+    }
+
+    /// Silence in between does not shorten it: a sound after 100 to 300 ms without any comes as late
+    /// as the first one.
+    #[test]
+    fn silence_does_not_shorten_the_sound_buffer_of_the_headphones() {
+        for resumes in [150, 200, 300] {
+            let start = Instant::now();
+            let at = |ms: u64| start + Duration::from_millis(ms);
+            let mut playback = Playback::default();
+            playback.set_headphone_floor_us(120_000);
+            let q = &mut playback.headphones;
+            let mut again = None;
+            for ms in (0..600).step_by(5) {
+                let level = if ms == 0 || ms >= resumes { 1_000 } else { 0 };
+                q.offer(pcm_frames((ms / 5) as u32, 240, [level, level]), at(ms));
+                if ms % 10 == 5 {
+                    let mut out = [0i16; 480 * 4];
+                    q.render(&mut out, 0, at(ms));
+                    if ms > 140 && again.is_none() && out[479 * 4] != 0 {
+                        again = Some(ms - resumes);
+                    }
+                }
+            }
+            let late = again.expect("the sound after the silence");
+            assert!((105..=135).contains(&late), "{late} ms after {resumes} ms");
         }
     }
 
