@@ -982,9 +982,9 @@ pub(crate) fn can_prune(
         return false;
     };
     current.as_ref().is_none_or(|running| {
-        !apps
-            .iter()
-            .any(|app| app.id() == running.id && belongs(app))
+        !apps.iter().any(|app| {
+            (app.id() == running.id || app.aliases.contains(&running.id)) && belongs(app)
+        })
     })
 }
 

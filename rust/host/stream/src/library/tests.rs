@@ -1002,6 +1002,10 @@ fn disconnected_running_game_defers_its_sources_cleanup() {
     *current = Some(running);
     drop(current);
     assert!(!can_prune(&f.host, &apps, owns));
+    let mut changed = app.clone();
+    changed.computed_id = Some(app.id().wrapping_add(1));
+    changed.aliases.push(app.id());
+    assert!(!can_prune(&f.host, &[changed], |_| true));
     assert!(can_prune(&f.host, &apps, |_| false));
     f.host.current_app.lock().unwrap().take();
     assert!(can_prune(&f.host, &apps, owns));
