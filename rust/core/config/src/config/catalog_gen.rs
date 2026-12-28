@@ -322,7 +322,9 @@ pub(super) const CHOICES: &[(&str, bool, &[&str])] = &[
 /// Validate changed settings before saving (`Config::update_with`).
 pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) -> Result<()> {
     for (key, _, choices) in CHOICES {
-        if changed(key) && !super::save::valid_choice(key, unquote(next.values[*key].trim()), choices) {
+        if changed(key)
+            && !super::save::valid_choice(key, unquote(next.values[*key].trim()), choices)
+        {
             let choices = choices.join(", ");
             bail!("{key} must be one of {choices}");
         }
