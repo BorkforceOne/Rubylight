@@ -26,8 +26,8 @@ fn shortcut() -> SDL_Event {
 
 /// All events can have the same timestamp. Dispatch them in queue order,
 /// using SDL's own flush in place of the platform's capture operation.
-fn batch(events: Vec<SDL_Event>, raw: bool, relative: &[(i16, i16)]) -> Vec<f32> {
-    dispatch(events, raw, relative, false)
+fn batch(events: Vec<SDL_Event>, relative: &[(i16, i16)]) -> Vec<f32> {
+    dispatch(events, relative, false)
 }
 
 fn restore(shared: &Shared<TestInput>, press: CameraPress, now: Instant) -> f32 {
@@ -41,12 +41,7 @@ fn restore(shared: &Shared<TestInput>, press: CameraPress, now: Instant) -> f32 
     local.0
 }
 
-fn dispatch(
-    mut events: Vec<SDL_Event>,
-    raw: bool,
-    relative: &[(i16, i16)],
-    captured: bool,
-) -> Vec<f32> {
+fn dispatch(mut events: Vec<SDL_Event>, relative: &[(i16, i16)], captured: bool) -> Vec<f32> {
     let _guard = crate::sdl::TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -74,7 +69,6 @@ fn dispatch(
     let shared = test_shared(captured);
     shared.camera_drag.store(captured, Ordering::Release);
     let now = Instant::now();
-    shared.raw.store(raw, Ordering::Release);
     lock(&shared.frozen).rules = Some(Rules {
         right_drag: true,
         ..pointing()
@@ -143,7 +137,7 @@ fn dispatch(
                         shared.send(dx, dy, 1.0);
                         shared.set_active(true);
                     } else if shared.active.load(Ordering::Acquire) {
-                        shared.send_queued(&m, 100);
+                        shared.send_queued(m.xrel, m.yrel, 100);
                     } else {
                         if preserved_motion(&m) {
                             local = m.x;
@@ -204,7 +198,6 @@ fn camera_drag_motion_cannot_pass_a_capture_shortcut() {
             shortcut(),
             motion(94.0, 90.0),
         ],
-        false,
         &[(4, 0)],
     );
 }
@@ -222,14 +215,13 @@ fn camera_drag_keeps_two_drags_and_the_absolute_move_before_a_click() {
             motion(84.0, 74.0),
             left(true),
         ],
-        false,
         &[(4, 0), (6, 0)],
     );
     assert_eq!(clicks, [84.0]);
 }
 
 #[test]
-fn camera_drag_raw_activation_keeps_sdl_deltas_on_both_sides_of_a_click() {
+fn camera_drag_keeps_sdl_deltas_on_both_sides_of_a_click() {
     batch(
         vec![
             right(true),
@@ -238,7 +230,6 @@ fn camera_drag_raw_activation_keeps_sdl_deltas_on_both_sides_of_a_click() {
             motion(12.0, 8.0),
             right(false),
         ],
-        true,
         &[(4, 0), (8, 0)],
     );
 }
@@ -272,7 +263,6 @@ fn camera_drag_release_in_the_next_batch_rebases_the_move_before_a_click() {
     // at 400. The desktop pointer returns to 100 and moves five from there.
     let clicks = dispatch(
         vec![right(false), motion(405.0, 5.0), left(true)],
-        false,
         &[],
         true,
     );
@@ -296,7 +286,6 @@ fn camera_drag_a_return_over_the_origin_is_earlier_than_the_warp() {
             motion(100.0, -4.0),
             right(false),
         ],
-        false,
         &[(4, 0), (-4, 0)],
     );
 }
@@ -355,7 +344,7 @@ fn camera_drag_clicks_stay_in_order_across_keys_and_recapture() {
         ),
     ];
     for (name, events, expected) in cases {
-        assert_eq!(dispatch(events, false, &[], true), expected, "{name}");
+        assert_eq!(dispatch(events, &[], true), expected, "{name}");
     }
 }
 
@@ -378,7 +367,6 @@ fn camera_drag_subsequent_moves_follow_each_new_release_in_order() {
             motion(413.0, -3.0),
             at(left(true), 413.0),
         ],
-        false,
         &[(4, 0)],
         true,
     );
@@ -418,40 +406,85 @@ fn camera_drag_does_not_replay_local_moves_after_focus_loss() {
 
 #[test]
 fn camera_drag_raw_reports_do_not_cross_the_release() {
-    let shared = test_shared(true);
-    shared.raw.store(true, Ordering::Release);
-    shared.camera_drag.store(true, Ordering::Release);
-    let mut key = event(SDL_EVENT_KEY_DOWN);
-    key.key.down = true;
-    key.key.scancode = SDL_SCANCODE_W;
-    assert_eq!(through(&shared, &mut key), BARRIER);
-    shared.raw_moved(4.0, -2.0);
-    let mut first = motion(416.0, 16.0);
-    through(&shared, &mut first);
-    let mut up = at(right(false), 416.0);
-    assert_eq!(through(&shared, &mut up), ORDERED);
-    shared.raw_moved(5.0, 1.0);
-    let mut next = motion(421.0, 5.0);
-    through(&shared, &mut next);
-    assert!(drained(&shared).is_empty());
-    shared.dispatched(&key);
-    // SAFETY: this is a complete SDL motion event.
-    shared.send_queued(unsafe { &first.motion }, 100);
-    assert_eq!(drained(&shared), relative_packets(&[(4, -2)]));
-    shared.set_active(false);
-    shared.dispatched(&up);
-    shared.set_active(true);
-    shared.send_raw_pending();
-    assert!(
-        drained(&shared).is_empty(),
-        "the later movement is desktop input"
-    );
+    for raw in [false, true] {
+        for early in [false, true] {
+            let settings = crate::config::Settings {
+                raw_mouse: raw,
+                right_drag_camera: true,
+                ..Default::default()
+            };
+            let drag = settings.camera_drag_available(true);
+            let shared = test_shared(drag);
+            if !drag {
+                lock(&shared.frozen).rules = Some(pointing());
+            }
+            shared.raw.store(raw, Ordering::Release);
+            shared.camera_drag.store(drag, Ordering::Release);
+            let mut key = event(SDL_EVENT_KEY_DOWN);
+            key.key.down = true;
+            key.key.scancode = SDL_SCANCODE_W;
+            through(&shared, &mut key);
+            drained(&shared);
+            shared.raw_moved(4.0, 0.0);
+            let mut first = motion(404.0, 4.0);
+            through(&shared, &mut first);
+            if early {
+                shared.raw_moved(5.0, 0.0);
+            }
+            let mut up = at(right(false), 404.0);
+            through(&shared, &mut up);
+            if !early {
+                shared.raw_moved(5.0, 0.0);
+            }
+            let mut next = motion(409.0, 5.0);
+            through(&shared, &mut next);
+            shared.dispatched(&key);
+            let expected = if drag {
+                // SAFETY: this is a complete SDL motion event.
+                let m = unsafe { first.motion };
+                shared.send_queued(m.xrel, m.yrel, 100);
+                relative_packets(&[(4, 0)])
+            } else {
+                // The ordinary visible pointer keeps both positions. Neither
+                // raw callback may add another relative movement.
+                let reference = TestInput::new();
+                reference.with_input(|q| {
+                    let _ = q.send_mouse_position(404, 20, 1920, 1080);
+                    let _ = q.send_mouse_button(mouse_button::RIGHT, false);
+                    let _ = q.send_mouse_position(409, 20, 1920, 1080);
+                });
+                reference.drain_packets(Instant::now() + std::time::Duration::from_secs(1))
+            };
+            assert_eq!(
+                drained(&shared),
+                expected,
+                "raw={raw}, report before up={early}"
+            );
+            shared.set_active(false);
+            shared.dispatched(&up);
+            shared.set_active(true);
+            shared.send_raw_pending();
+            assert!(drained(&shared).is_empty());
+            assert_eq!(drag, !raw);
+            assert!(settings.camera_drag_available(false));
+        }
+    }
 }
 
 #[test]
 #[cfg(target_os = "linux")]
 fn camera_drag_focus_regain_preserves_both_sides_of_a_click() {
-    use crate::stream::{automatic_mouse::release_on_focus_loss, mouse_mode::CameraDrag};
+    for click_first in [false, true] {
+        focus_regain(click_first);
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn focus_regain(click_first: bool) {
+    use crate::stream::{
+        automatic_mouse::{recapture_position, release_on_focus_loss},
+        mouse_mode::CameraDrag,
+    };
     let _guard = crate::sdl::TEST_LOCK
         .lock()
         .unwrap_or_else(|e| e.into_inner());
@@ -473,7 +506,15 @@ fn camera_drag_focus_regain_preserves_both_sides_of_a_click() {
             at(left(true), 105.0),
             motion(125.0, 20.0),
         ];
-        assert_eq!(SDL_PeepEvents(moves.as_mut_ptr(), 3, SDL_ADDEVENT, 0, 0), 3);
+        SDL_WarpMouseInWindow(window, 125.0, 20.0);
+        moves[1].button.windowID = SDL_GetWindowID(window);
+        let moves = &mut moves[usize::from(click_first)..];
+        let count = moves.len() as i32;
+        assert_eq!(
+            SDL_PeepEvents(moves.as_mut_ptr(), count, SDL_ADDEVENT, 0, 0),
+            count
+        );
+        let mut position = None;
         let mut event = SDL_Event::default();
         let mut seen = Vec::new();
         while SDL_PeepEvents(
@@ -494,7 +535,9 @@ fn camera_drag_focus_regain_preserves_both_sides_of_a_click() {
                         assert!(SDL_SetWindowRelativeMouseMode(window, false));
                     });
                 }
-                SDL_EVENT_WINDOW_FOCUS_GAINED => seen.push(("focus", 0.0)),
+                SDL_EVENT_WINDOW_FOCUS_GAINED => {
+                    position = recapture_position(window, true);
+                }
                 SDL_EVENT_MOUSE_MOTION => seen.push(("move", event.motion.x)),
                 SDL_EVENT_MOUSE_BUTTON_DOWN => seen.push(("click", event.button.x)),
                 _ => {}
@@ -503,14 +546,8 @@ fn camera_drag_focus_regain_preserves_both_sides_of_a_click() {
         SDL_DestroyWindow(window);
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
         SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
-        assert_eq!(
-            seen,
-            [
-                ("focus", 0.0),
-                ("move", 105.0),
-                ("click", 105.0),
-                ("move", 125.0)
-            ]
-        );
+        let expected = [("move", 105.0), ("click", 105.0), ("move", 125.0)];
+        assert_eq!(seen, expected[usize::from(click_first)..]);
+        assert_eq!(position, click_first.then_some((105.0, 20.0)));
     }
 }

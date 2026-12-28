@@ -497,6 +497,9 @@ impl Streaming {
             target_os = "linux",
             target_os = "macos"
         )) && self.settings.right_drag_camera
+            && self
+                .settings
+                .camera_drag_available(cfg!(target_os = "macos"))
             && self.cursor.automatic
     }
 
@@ -843,13 +846,9 @@ impl Streaming {
             }
             return;
         }
-        // SAFETY: SDL's mouse state, on the main thread.
-        let (x, y, over) = unsafe {
-            let (mut x, mut y) = (0.0, 0.0);
-            SDL_GetMouseState(&mut x, &mut y);
-            (x, y, SDL_GetMouseFocus() == window)
-        };
-        if over && self.pointer_map(window, renderer).local(x, y).is_some() {
+        if let Some((x, y)) = recapture_position(window, self.camera_drag_enabled())
+            && self.pointer_map(window, renderer).local(x, y).is_some()
+        {
             self.absolute_position(x, y, window, renderer);
         }
     }
@@ -899,6 +898,41 @@ impl Streaming {
             )),
         };
         Some(line)
+    }
+}
+
+/// SDL's current pointer may be ahead of the first click after focus
+/// returns. Use that click's own point or let an earlier move go first.
+pub(super) fn recapture_position(window: *mut SDL_Window, camera: bool) -> Option<(f32, f32)> {
+    // SAFETY: a live stream window on the main thread. The peek reads at
+    // most one event and leaves it for normal dispatch.
+    unsafe {
+        if SDL_GetMouseFocus() != window {
+            return None;
+        }
+        let mut next = SDL_Event::default();
+        if camera
+            && SDL_PeepEvents(
+                &mut next,
+                1,
+                SDL_PEEKEVENT,
+                SDL_EVENT_MOUSE_MOTION.0,
+                SDL_EVENT_MOUSE_BUTTON_DOWN.0,
+            ) == 1
+        {
+            if next.r#type == SDL_EVENT_MOUSE_MOTION.0 {
+                return None;
+            }
+            let b = next.button;
+            if b.windowID == SDL_GetWindowID(window)
+                && !matches!(b.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID)
+            {
+                return Some((b.x, b.y));
+            }
+        }
+        let (mut x, mut y) = (0.0, 0.0);
+        SDL_GetMouseState(&mut x, &mut y);
+        Some((x, y))
     }
 }
 

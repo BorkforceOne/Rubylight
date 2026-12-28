@@ -587,6 +587,12 @@ pub const DUO_RESOLUTION: (u32, u32) = (2670, 1808);
 pub const DUO_BITRATE_KBPS: u32 = 80_000;
 
 impl Settings {
+    /// The Mac's raw reports arrive separately from SDL's button events.
+    /// They cannot be split reliably at the release of a camera drag.
+    pub fn camera_drag_available(&self, macos: bool) -> bool {
+        !(macos && self.raw_mouse)
+    }
+
     /// Whether frame generation is on but rests because of a lowest-delay pacing. With `vrr`, as far
     /// as the display is known to have it, the pacing setting is not in charge.
     pub fn frame_generation_rests(&self, vrr: bool) -> bool {

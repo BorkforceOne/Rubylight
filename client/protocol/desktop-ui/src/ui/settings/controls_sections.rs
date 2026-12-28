@@ -132,6 +132,9 @@ pub(super) fn draw_controls_sections(
     rows.unused(s.mouse_mode == MouseMode::Automatic, || {
         not_used_with(mouse_name(s.mouse_mode))
     });
+    rows.unused(s.camera_drag_available(cfg!(target_os = "macos")), || {
+        not_used_with(tr("Ignore the Mac's pointer acceleration"))
+    });
     setting_row(
         ui,
         s,

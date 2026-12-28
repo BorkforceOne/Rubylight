@@ -579,7 +579,7 @@ impl Streaming {
                         self.send_absolute_position(map.reference(m.x, m.y));
                     } else {
                         self.direct_motion
-                            .send_motion(&m, self.settings.mouse_speed);
+                            .send(m.xrel, m.yrel, self.settings.mouse_speed);
                     }
                 }
                 SDL_EVENT_MOUSE_BUTTON_DOWN | SDL_EVENT_MOUSE_BUTTON_UP => {

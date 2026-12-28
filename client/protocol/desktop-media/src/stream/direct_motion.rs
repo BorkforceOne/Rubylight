@@ -606,15 +606,6 @@ impl InputSink for InputHandle {
     }
 }
 
-/// Only the reports up to the next click or key can leave with an SDL move.
-/// During a camera drag, later reports may already belong to desktop input.
-#[derive(Default)]
-struct RawMotion {
-    ready: (f32, f32),
-    #[cfg(any(target_os = "macos", test))]
-    behind: VecDeque<(f32, f32)>,
-}
-
 struct Shared<I = InputHandle> {
     input: I,
     /// Captured, relative, focused: motion may leave from the filter.
@@ -644,7 +635,7 @@ struct Shared<I = InputHandle> {
     /// macOS has scaled by its tracking speed and pointer acceleration, does not.
     raw: AtomicBool,
     /// The mouse's own motion that waits behind a click or wheel turn the main loop has not sent.
-    raw_pending: Mutex<RawMotion>,
+    raw_pending: Mutex<(f32, f32)>,
     /// SDL's motion since the mouse last reported its own, see [`OtherPointer`].
     other_pointer: Mutex<OtherPointer>,
     /// Clicks and wheel turns the main loop has not sent yet.
@@ -815,20 +806,18 @@ impl<I: InputSink> Shared<I> {
     /// Sends the mouse's own motion that waited behind a click. SDL's motion event for the same
     /// movement calls this, so it leaves in SDL's order.
     fn send_raw_pending(&self) {
-        let (x, y) = std::mem::take(&mut lock(&self.raw_pending).ready);
+        let (x, y) = std::mem::take(&mut *lock(&self.raw_pending));
         if x != 0.0 || y != 0.0 {
             self.send(x, y, f32::from_bits(self.speed.load(Ordering::Relaxed)));
         }
     }
 
-    /// SDL motion waiting at camera capture predates raw input activation.
-    /// No raw report could have been recorded for it.
-    fn send_queued(&self, m: &SDL_MouseMotionEvent, mouse_speed: u32) {
-        if !preserved_motion(m) && self.raw_now() && !lock(&self.other_pointer).moving {
+    fn send_queued(&self, xrel: f32, yrel: f32, mouse_speed: u32) {
+        if self.raw_now() && !lock(&self.other_pointer).moving {
             self.send_raw_pending();
             return;
         }
-        self.send(m.xrel, m.yrel, speed_factor(mouse_speed));
+        self.send(xrel, yrel, speed_factor(mouse_speed));
         self.sent_queued.fetch_add(1, Ordering::Relaxed);
     }
 
@@ -841,22 +830,10 @@ impl<I: InputSink> Shared<I> {
         }
         *lock(&self.other_pointer) = OtherPointer::default();
         let mut pending = lock(&self.raw_pending);
-        let ordered = self.ordered.load(Ordering::Acquire) as usize;
-        if ordered > 0 && self.camera_drag.load(Ordering::Acquire) {
-            // GameController and SDL have separate queues. Group reports by
-            // the edges they actually follow, even when SDL coalesces moves.
-            if pending.behind.len() < ordered {
-                pending.behind.resize(ordered, (0.0, 0.0));
-            }
-            let delta = &mut pending.behind[ordered - 1];
-            delta.0 += dx;
-            delta.1 += dy;
-            return;
-        }
-        pending.ready.0 += dx;
-        pending.ready.1 += dy;
-        if ordered == 0 {
-            let (x, y) = std::mem::take(&mut pending.ready);
+        pending.0 += dx;
+        pending.1 += dy;
+        if self.ordered.load(Ordering::Acquire) == 0 {
+            let (x, y) = std::mem::take(&mut *pending);
             drop(pending);
             self.send(x, y, f32::from_bits(self.speed.load(Ordering::Relaxed)));
         }
@@ -867,24 +844,11 @@ impl<I> Shared<I> {
     fn set_active(&self, active: bool) {
         if self.active.swap(active, Ordering::AcqRel) != active {
             // What the mouse reported before the change belongs to the other mode.
-            *lock(&self.raw_pending) = RawMotion::default();
+            *lock(&self.raw_pending) = (0.0, 0.0);
         }
     }
 
     fn dispatched(&self, event: &SDL_Event) {
-        // Keep the count and the queue in step with raw_moved's thread.
-        // SAFETY: every SDL event starts with the common header.
-        #[cfg(any(target_os = "macos", test))]
-        let mut raw = (self.raw.load(Ordering::Acquire)
-            && matches!(unsafe { event.common.reserved }, ORDERED | BARRIER))
-        .then(|| lock(&self.raw_pending));
-        #[cfg(any(target_os = "macos", test))]
-        if let Some(pending) = raw.as_mut()
-            && let Some((x, y)) = pending.behind.pop_front()
-        {
-            pending.ready.0 += x;
-            pending.ready.1 += y;
-        }
         release(&self.ordered, &self.queued, &self.queued_pads, event);
     }
 
@@ -2051,7 +2015,7 @@ impl DirectMotion {
             remainder: Mutex::new((0.0, 0.0)),
             raw_wanted: raw_mouse,
             raw: AtomicBool::new(false),
-            raw_pending: Mutex::default(),
+            raw_pending: Mutex::new((0.0, 0.0)),
             other_pointer: Mutex::default(),
             ordered: AtomicU32::new(0),
             unsent_motion: AtomicBool::new(false),
@@ -2246,18 +2210,7 @@ impl DirectMotion {
 
     /// Relative motion the main loop handles (the filter let it through).
     pub fn send(&self, xrel: f32, yrel: f32, mouse_speed: u32) {
-        self.send_motion(
-            &SDL_MouseMotionEvent {
-                xrel,
-                yrel,
-                ..Default::default()
-            },
-            mouse_speed,
-        );
-    }
-
-    pub(super) fn send_motion(&self, motion: &SDL_MouseMotionEvent, mouse_speed: u32) {
-        self.shared.send_queued(motion, mouse_speed);
+        self.shared.send_queued(xrel, yrel, mouse_speed);
     }
 
     pub(super) fn is_primary(&self) -> bool {
@@ -2652,7 +2605,7 @@ mod sc26_warp_echo_tests {
             remainder: Mutex::new((0.0, 0.0)),
             raw_wanted: false,
             raw: AtomicBool::new(false),
-            raw_pending: Mutex::default(),
+            raw_pending: Mutex::new((0.0, 0.0)),
             other_pointer: Mutex::default(),
             ordered: AtomicU32::new(0),
             unsent_motion: AtomicBool::new(false),
@@ -2906,7 +2859,7 @@ mod split_screen_filter_tests {
             remainder: Mutex::new((0.0, 0.0)),
             raw_wanted: false,
             raw: AtomicBool::new(false),
-            raw_pending: Mutex::default(),
+            raw_pending: Mutex::new((0.0, 0.0)),
             other_pointer: Mutex::default(),
             ordered: AtomicU32::new(0),
             queued: AtomicU32::new(0),
