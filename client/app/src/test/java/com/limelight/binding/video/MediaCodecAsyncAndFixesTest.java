@@ -72,7 +72,8 @@ public class MediaCodecAsyncAndFixesTest {
         static volatile CountDownLatch releaseEnteredLatch;
         static volatile CountDownLatch allowReleaseLatch;
         static volatile RuntimeException setCallbackFailure;
-        static volatile Runnable duringStart;
+        static volatile Runnable duringStart, duringConfigure;
+        static final AtomicInteger scalingCalls = new AtomicInteger();
 
         static void reset() {
             callback = null;
@@ -89,7 +90,8 @@ public class MediaCodecAsyncAndFixesTest {
             releaseEnteredLatch = null;
             allowReleaseLatch = null;
             setCallbackFailure = null;
-            duringStart = null;
+            duringStart = duringConfigure = null;
+            scalingCalls.set(0);
         }
 
         @Implementation
@@ -103,10 +105,12 @@ public class MediaCodecAsyncAndFixesTest {
         }
 
         @Implementation
-        public void configure(MediaFormat format, Surface surface, MediaCrypto crypto, int flags) {}
+        public void configure(MediaFormat format, Surface surface, MediaCrypto crypto, int flags) {
+            if (duringConfigure != null) duringConfigure.run();
+        }
 
         @Implementation
-        public void setVideoScalingMode(int mode) {}
+        public void setVideoScalingMode(int mode) { scalingCalls.incrementAndGet(); }
 
         @Implementation
         public void start() {
@@ -289,6 +293,50 @@ public class MediaCodecAsyncAndFixesTest {
         assertEquals(1, AsyncShadowCodec.queuedIndices.size());
         assertEquals(1, AsyncShadowCodec.releasedIndices.size());
         assertTrue(AsyncShadowCodec.releasedRenders.get(0));
+    }
+
+    @Test public void configureReturningAfterCleanupCannotContinueOnAnAbandonedCodec() throws Exception {
+        renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
+        renderer.videoDecoder = MediaCodec.createDecoderByType("video/hevc");
+        renderer.videoFormat = MoonBridge.VIDEO_FORMAT_H265;
+        renderer.initialWidth = 1920;
+        renderer.initialHeight = 1080;
+        renderer.configuredFormat = MediaFormat.createVideoFormat("video/hevc", 1920, 1080);
+        CountDownLatch entered = new CountDownLatch(1), resume = new CountDownLatch(1);
+        AsyncShadowCodec.duringConfigure = () -> {
+            entered.countDown();
+            for (;;) {
+                try {
+                    if (!resume.await(15, TimeUnit.SECONDS)) throw new AssertionError("cleanup did not finish");
+                    return;
+                } catch (InterruptedException ignored) {
+                    // A vendor configure can outlive stop's interrupt and its bounded join.
+                }
+            }
+        };
+        List<Throwable> uncaught = Collections.synchronizedList(new ArrayList<>());
+        renderer.session.requestRestart("configure fixture");
+        renderer.codecRecoveryThreadQuiescedFlags = MediaCodecDecoderRenderer.CR_FLAG_INPUT_THREAD;
+        Thread worker = new Thread(() ->
+                renderer.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD));
+        renderer.rendererThread = worker;
+        worker.setUncaughtExceptionHandler((thread, error) -> uncaught.add(error));
+        worker.start();
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            renderer.stop();
+            renderer.cleanup();
+            assertTrue(renderer.decoderAbandoned);
+            assertNull(renderer.videoDecoder);
+        } finally {
+            resume.countDown();
+            worker.join(5000);
+        }
+        renderer = null; // Already stopped and cleaned up.
+        assertFalse(worker.isAlive());
+        assertTrue(uncaught.toString(), uncaught.isEmpty());
+        assertEquals(0, AsyncShadowCodec.scalingCalls.get());
+        assertEquals(0, AsyncShadowCodec.startCalls.get());
     }
 
     @Test public void postFlushErrorDeliveredDuringStartBelongsToTheResumedCodec() throws Exception {

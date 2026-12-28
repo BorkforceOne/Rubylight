@@ -473,6 +473,7 @@ final class MediaCodecAsyncMode {
         }
         try {
             codec.flush();
+            if (r.stopping || codec != r.videoDecoder) return;
             if (fenced) {
                 // Posted after synchronous flush() and before start(): executes after all pre-flush
                 // messages already in callbackHandler's queue and before any post-start callbacks.
@@ -487,7 +488,7 @@ final class MediaCodecAsyncMode {
                 }
                 fenced = false;
             }
-            codec.start();
+            if (!r.stopping && codec == r.videoDecoder) codec.start();
         } finally {
             if (fenced) {
                 synchronized (callbackFenceLock) {

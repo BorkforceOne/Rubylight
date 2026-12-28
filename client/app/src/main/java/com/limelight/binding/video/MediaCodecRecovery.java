@@ -119,6 +119,18 @@ final class MediaCodecRecovery {
         }
     }
 
+    // Creation can also outlive stop. A codec never published to workers is safe to release.
+    boolean publishDecoder(MediaCodec codec) {
+        synchronized (participants) {
+            if (!r.stopping) {
+                r.videoDecoder = codec;
+                return true;
+            }
+        }
+        codec.release();
+        return false;
+    }
+
     private void endGeneration() {
         // Publish idle and advance the generation in one operation with respect to promote().
         r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
@@ -392,13 +404,15 @@ final class MediaCodecRecovery {
     CodecRecoverySteps.Codec createRecoveryCodec() {
         return new CodecRecoverySteps.Codec() {
             @Override public void stop() {
-                r.videoDecoder.stop();
+                MediaCodec codec = r.videoDecoder;
+                if (!r.stopping && codec != null) codec.stop();
             }
 
             @Override public boolean recreate() {
                 // release() returns once the codec is gone; then a new one of the same name.
                 MediaCodec current = r.videoDecoder;
                 String name = current != null ? current.getName() : r.activeDecoderName;
+                if (r.stopping || current != r.videoDecoder) return false;
                 if (current != null) {
                     r.videoDecoder = null;
                     current.release();
@@ -407,8 +421,7 @@ final class MediaCodecRecovery {
                     return false;
                 }
                 try {
-                    r.videoDecoder = MediaCodec.createByCodecName(name);
-                    return true;
+                    return publishDecoder(MediaCodec.createByCodecName(name));
                 } catch (IOException | IllegalArgumentException | IllegalStateException e) {
                     // IllegalStateException: a MediaCodec.CodecException, as when no decoder is free yet.
                     LimeLog.severe("Decoder recovery failed: " + e.getClass().getSimpleName() + ": " + e.getMessage());
@@ -419,7 +432,8 @@ final class MediaCodecRecovery {
             }
 
             @Override public void reset() {
-                if (!r.stopping) r.videoDecoder.reset();
+                MediaCodec codec = r.videoDecoder;
+                if (!r.stopping && codec != null) codec.reset();
             }
 
             @Override public void configure() {
@@ -428,7 +442,7 @@ final class MediaCodecRecovery {
                     r.vulkanHelper.closeUpscaler();
                     r.vulkanHelper.setupUpscaling();
                 }
-                if (!r.session.configureAndStartDecoder(r.configuredFormat)) {
+                if (!r.session.configureAndStartDecoder(r.configuredFormat) && !r.stopping) {
                     throw new IllegalArgumentException("Vulkan handover stopped before decoder configure");
                 }
             }
