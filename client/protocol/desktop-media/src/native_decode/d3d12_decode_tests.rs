@@ -83,6 +83,36 @@ fn separate_fences_only_order_overlapping_dpb_slots() {
 }
 
 #[test]
+fn completed_cross_queue_dependencies_skip_only_redundant_waits() {
+    let mut timeline = Timeline::default();
+    timeline.observe_completed(7, 4);
+    // Decode can read a slot copied by 4, while a copy past decode 7 must wait.
+    for (queue, target, expected) in [
+        (Queue::Decode, 4, None),
+        (Queue::Copy, 7, None),
+        (Queue::Decode, 5, Some(5)),
+        (Queue::Copy, 8, Some(8)),
+        (Queue::Decode, 5, None),
+        (Queue::Copy, 8, None),
+    ] {
+        timeline.observe_completed(7, 4);
+        let mut waited = None;
+        timeline
+            .submit(
+                queue,
+                target,
+                |value| {
+                    waited = Some(value);
+                    Ok(())
+                },
+                |_| Ok(()),
+            )
+            .unwrap();
+        assert_eq!(waited, expected);
+    }
+}
+
+#[test]
 fn queue_failures_keep_the_correct_drain_target_and_block_unfenced_reuse() {
     let mut timeline = Timeline::default();
     timeline
@@ -861,6 +891,34 @@ fn poison_clears_only_when_a_recovery_picture_submits() {
     assert!(!poison_after_decode(false, true, false));
     assert!(!poison_after_decode(false, false, true));
     assert!(!poison_after_decode(false, false, false));
+}
+
+#[test]
+fn presenter_retries_and_later_leases_never_reuse_a_fence_value() {
+    let signal = PresenterSignal::default();
+    let first = signal.reserve_read().unwrap();
+    let retry = signal.reserve_read().unwrap();
+    assert!(retry > first);
+    assert_eq!(signal.wait_target().unwrap(), Some(retry));
+    signal.record(0);
+    assert_eq!(signal.wait_target().unwrap(), None);
+    assert!(signal.reserve_read().unwrap() > retry);
+    signal.record(u64::MAX);
+    assert!(signal.reserve_read().is_err());
+    assert!(signal.wait_target().is_err());
+}
+
+#[test]
+fn presenter_never_issues_the_device_removed_sentinel() {
+    let signal = PresenterSignal::default();
+    signal.sequence.store(u64::MAX - 2, Ordering::Relaxed);
+    assert_eq!(signal.reserve_read().unwrap(), u64::MAX - 1);
+    assert!(matches!(
+        signal.reserve_read(),
+        Err(D3d12DecodeError::Overflow)
+    ));
+    assert!(signal.reserve_read().is_err());
+    assert!(signal.wait_target().is_err());
 }
 
 #[test]
