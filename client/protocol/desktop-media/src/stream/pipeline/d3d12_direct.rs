@@ -50,7 +50,7 @@ use super::native_common::{
     record_pipeline_full_drop, resolve_picture_geometry, starts_with_keyframe,
     sync_confirmed_decoded,
 };
-use super::{Decoded, Shared, lock};
+use super::{Decoded, Shared};
 use crate::media::{D3d12Meta, HELD_BEYOND_WAITING, Picture};
 use crate::native_decode::Codec;
 use crate::native_decode::d3d12_decode::{
@@ -524,7 +524,7 @@ impl D3d12Direct {
                     }
                     session.keep_waiting(self.waiting);
                     eprintln!("nightjar: video decoder {label}");
-                    *lock(&self.shared.decoder_name) = label.to_owned();
+                    self.shared.set_decoder(label.to_owned(), None);
                     arm_stall_since(&mut self.stall_since_us, started);
                     self.session = Some(session);
                 }

@@ -757,7 +757,15 @@ impl Decoder {
             decoder.hardware.label(),
             decoder.route()
         );
-        *lock(&self.shared.decoder_name) = decoder.name.clone();
+        let vt_acceleration = None;
+        #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
+        let vt_acceleration = if decoder.hardware == Hardware::VideoToolbox {
+            Some(super::super::macos_vt::VtAcceleration::Unknown)
+        } else {
+            vt_acceleration
+        };
+        self.shared
+            .set_decoder(decoder.name.clone(), vt_acceleration);
         let on_gpu = mapped || matches!(decoder.hardware, Hardware::Vulkan(_));
         let from_memory = packed_from_memory(setup, on_gpu);
         if let Some((width, height)) = from_memory {
@@ -1089,7 +1097,7 @@ impl Decoder {
         let backend = decoder.hardware;
         let unmapped = self.vaapi_mapped && !decoder.vulkan_mapped();
         if let Some(name) = decoder.renamed().map(str::to_owned) {
-            *lock(&self.shared.decoder_name) = name;
+            self.shared.set_decoder(name, None);
             self.replace_refused(backend);
             return DecodeStatus::NeedIdr;
         }

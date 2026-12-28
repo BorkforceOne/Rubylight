@@ -718,7 +718,7 @@ impl Streaming {
         self.texture.destroy();
         watch.next("reading the stream's last numbers");
         if self.facts.format & VIDEO_FORMAT_MASK_PYROWAVE != 0 {
-            eprintln!("nightjar: decoder {}", lock(&self.shared.decoder_name));
+            eprintln!("nightjar: decoder {}", lock(&self.shared.decoder).name);
         }
         if let Some(summary) = self.texture.pyrowave_stages.summary() {
             eprintln!("nightjar: PyroWave presenter stages {summary} (CPU submit time)");

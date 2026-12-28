@@ -14,6 +14,35 @@ use nightjar_core::http::native_api::session::GameTarget;
 use nightjar_core::route::WaitingFor;
 use nightjar_core::session::{Listener, Stage, VideoSetup};
 
+use crate::stream::macos_vt::VtAcceleration;
+
+/// Decoder name and VideoToolbox status published together by the pipeline.
+#[derive(Clone, Debug, Default)]
+pub(in crate::stream) struct DecoderDescription {
+    pub name: String,
+    pub vt_acceleration: Option<VtAcceleration>,
+}
+
+impl Shared {
+    pub(in crate::stream) fn set_decoder(
+        &self,
+        name: String,
+        vt_acceleration: Option<VtAcceleration>,
+    ) {
+        *lock(&self.decoder) = DecoderDescription {
+            name,
+            vt_acceleration,
+        };
+    }
+
+    pub(super) fn clear_vt_decoder(&self) {
+        let mut decoder = lock(&self.decoder);
+        if decoder.vt_acceleration.is_some() {
+            *decoder = DecoderDescription::default();
+        }
+    }
+}
+
 /// A decoded picture waiting to be shown.
 pub struct Decoded {
     pub picture: Picture,
@@ -238,7 +267,7 @@ pub struct Shared {
     /// The connect attempt whose listener may still end the stream; changed only with
     /// `notices` locked, so a late termination of an earlier attempt is dropped, not queued.
     attempt: AtomicU32,
-    pub decoder_name: Mutex<String>,
+    pub(in crate::stream) decoder: Mutex<DecoderDescription>,
     pub native_fallback: std::sync::atomic::AtomicBool,
     /// The coded size of a packed full chroma stream whose pictures are rebuilt from memory
     /// (`packed_from_memory`), for the stream doctor.
@@ -338,7 +367,7 @@ impl Shared {
             replaces: Mutex::new(None),
             pause_offer: Mutex::new(None),
             attempt: AtomicU32::new(0),
-            decoder_name: Mutex::new(String::new()),
+            decoder: Mutex::default(),
             native_fallback: std::sync::atomic::AtomicBool::new(false),
             packed_from_memory: Mutex::new(None),
             controller_audio: GuardedList::new(),

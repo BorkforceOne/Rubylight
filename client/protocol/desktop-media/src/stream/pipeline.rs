@@ -58,6 +58,7 @@ pub use ffmpeg::MAC_CPU_INSTEAD;
 pub(super) use ffmpeg::{Attempt, backends_after, map_to_vulkan};
 #[cfg(target_os = "linux")]
 pub use native_report::check_decoders;
+pub(super) use shared::DecoderDescription;
 pub use shared::{Counters, DecodeWindow, Decoded, Events, GpuDevice, Notice, Shared};
 #[cfg(all(target_os = "linux", test))]
 pub(super) use vk_direct::shared_device as vk_shared_device;
@@ -590,6 +591,7 @@ impl Decoder {
     /// chain (FFmpeg VideoToolbox or software).
     #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos", test))]
     pub(super) fn fallback_from_vt_direct(&mut self, reason: &str) {
+        self.shared.clear_vt_decoder();
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
         {
             self.vt_direct = None;
@@ -640,10 +642,14 @@ impl Decoder {
 
     /// Makes a native decoder, which the caller puts in place, the one of this stream. Its
     /// session opens on the first access unit.
-    fn install_native(&mut self, name: &str) {
+    fn install_native(
+        &mut self,
+        name: &str,
+        vt_acceleration: Option<super::macos_vt::VtAcceleration>,
+    ) {
         self.shared.native_fallback.store(false, Ordering::Relaxed);
         eprintln!("nightjar: video decoder {name}");
-        *lock(&self.shared.decoder_name) = name.to_owned();
+        self.shared.set_decoder(name.to_owned(), vt_acceleration);
         *lock(&self.shared.packed_from_memory) = None;
         self.decoder = None;
         self.in_flight.clear();
@@ -742,6 +748,7 @@ impl Decoder {
                 eprintln!(
                     "nightjar: the decoder could not be opened again on its device ({error})"
                 );
+                self.shared.clear_vt_decoder();
                 self.decoder = None;
                 false
             }
@@ -1000,6 +1007,7 @@ impl Decoder {
     fn replace_refused(&mut self, refused: Hardware) {
         #[cfg(target_os = "linux")]
         drop(self.clock_hold.take());
+        self.shared.clear_vt_decoder();
         let setup = self.setup.expect("decoder setup precedes frames");
         let attempt = self
             .decoder
@@ -1130,6 +1138,7 @@ fn say_cuda_fallback(shared: &Shared, decoder: &mut media::VideoDecoder) {
 
 impl Decoder {
     fn setup_with_notice(&mut self, setup: &VideoSetup, notify_failure: bool) -> Result<(), i32> {
+        self.shared.clear_vt_decoder();
         self.setup = Some(*setup);
         #[cfg(target_os = "linux")]
         drop(self.clock_hold.take());
@@ -1211,7 +1220,7 @@ impl Decoder {
                     if !reused && name == MAC_CPU_INSTEAD {
                         self.shared.notify(Notice::DecoderFallback(crate::strings::tr("PyroWave GPU decoding did not start on this Mac, so the processor decodes this stream.").to_owned()));
                     }
-                    *lock(&self.shared.decoder_name) = name;
+                    self.shared.set_decoder(name, None);
                     Ok(())
                 }
                 Err(notice) => {
@@ -1264,7 +1273,7 @@ impl Decoder {
             )
         {
             let name = format!("{} videotoolbox (direct)", vt_codec.label());
-            self.install_native(&name);
+            self.install_native(&name, Some(super::macos_vt::VtAcceleration::Unknown));
             self.vt_direct = Some(macos_vt_direct::VtDirect::new(
                 vt_codec,
                 *setup,
@@ -1340,7 +1349,7 @@ impl Decoder {
                     NativeCodec::Av1 => "av1 d3d12va (direct)",
                     _ => "h264 d3d12va (direct)",
                 };
-                self.install_native(name);
+                self.install_native(name, None);
                 self.d3d12_direct = Some(d3d12_direct::D3d12Direct::new(
                     *setup,
                     Arc::clone(&self.shared),
@@ -1398,7 +1407,7 @@ impl Decoder {
                 }
             };
             if allowed {
-                self.install_native(vaapi_direct::decoder_name(codec));
+                self.install_native(vaapi_direct::decoder_name(codec), None);
                 self.vaapi_direct = Some(vaapi_direct::VaapiDirect::new(
                     *setup,
                     Arc::clone(&self.shared),
@@ -1458,7 +1467,7 @@ impl Decoder {
             ) {
                 // The session opens on the first access unit in `v4l2_direct`; the
                 // name is already the native decoder's.
-                self.install_native(v4l2_direct::decoder_name(native_codec));
+                self.install_native(v4l2_direct::decoder_name(native_codec), None);
                 self.v4l2_direct = Some(v4l2_direct::V4l2Direct::new(
                     *setup,
                     Arc::clone(&self.shared),
@@ -1560,7 +1569,7 @@ impl Decoder {
                     NativeCodec::Av1 => "av1 native vulkan (direct)",
                     _ => "h264 native vulkan (direct)",
                 };
-                self.install_native(name);
+                self.install_native(name, None);
                 self.vk_direct = Some(vk_direct::VkDirect::new(
                     *setup,
                     Arc::clone(&self.shared),
@@ -1797,6 +1806,7 @@ impl VideoDecoder for Decoder {
     fn cleanup(&mut self) {
         #[cfg(target_os = "linux")]
         drop(self.clock_hold.take());
+        self.shared.clear_vt_decoder();
         if let Some(summary) = self
             .pyrowave
             .as_ref()
@@ -1865,7 +1875,7 @@ impl VideoDecoder for Decoder {
                         }
                     },
                 };
-                let name = lock(&self.shared.decoder_name).clone();
+                let name = lock(&self.shared.decoder).name.clone();
                 eprintln!("nightjar: keeping the PyroWave decoder for the stream that follows");
                 super::decoder_cache::park_pyrowave(key, decoder, name, self.generation);
             }
