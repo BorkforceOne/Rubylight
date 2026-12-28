@@ -252,18 +252,21 @@ def signed_entitlements(bundle):
     return plistlib.loads(result.stdout) if result.stdout.strip() else {}
 
 
-def check_profile(profile, entitlements, identifier):
-    """Check the decoded tvOS profile against the signed bundle, without logging device IDs."""
-    if "tvOS" not in profile.get("Platform", []):
-        raise ValueError("Expected a tvOS provisioning profile")
+def check_profile(profile, entitlements, identifier, *, platform):
+    """Check the decoded profile against the signed bundle, without logging device IDs."""
+    if platform not in profile.get("Platform", []):
+        raise ValueError(f"Expected provisioning profile for {platform}")
     expires = profile.get("ExpirationDate")
     if not expires or expires.replace(tzinfo=timezone.utc) <= datetime.now(timezone.utc):
         raise ValueError("Missing or expired provisioning profile date")
-    team = entitlements.get("com.apple.developer.team-identifier")
-    if not team or team not in profile.get("TeamIdentifier", []):
+    team_key = "com.apple.developer.team-identifier"
+    team = entitlements.get(team_key)
+    permitted_entitlements = profile.get("Entitlements", {})
+    if (not team or team not in profile.get("TeamIdentifier", [])
+            or permitted_entitlements.get(team_key, team) != team):
         raise ValueError("Provisioning team does not match the signature")
     signed = entitlements.get("application-identifier")
-    permitted = profile.get("Entitlements", {}).get("application-identifier", "")
+    permitted = permitted_entitlements.get("application-identifier", "")
     if not signed or signed not in [f"{prefix}.{identifier}" for prefix in profile.get("ApplicationIdentifierPrefix", [])]:
         raise ValueError("Signed application identifier does not match the bundle")
     if signed != permitted and not (permitted.endswith(".*") and signed.startswith(permitted[:-1])):
@@ -271,7 +274,7 @@ def check_profile(profile, entitlements, identifier):
     return team
 
 
-def report_provisioning(bundle):
+def report_provisioning(bundle, *, platform, resigned):
     """Prints what a re-signed install is diagnosed with, and refuses app groups."""
     entitlements = signed_entitlements(bundle)
     details = subprocess.run(["codesign", "-d", "--verbose=2", str(bundle)],
@@ -284,12 +287,24 @@ def report_provisioning(bundle):
     if APP_GROUPS in entitlements:
         raise ValueError(f"{bundle.name} must not have an app group entitlement")
     if not path.is_file():
-        if "application-identifier" in entitlements:
+        if resigned or "application-identifier" in entitlements:
             raise ValueError(f"{bundle.name} lacks a provisioning profile")
         return None
     profile = plistlib.loads(subprocess.check_output(["security", "cms", "-D", "-i", str(path)]))
     identifier = plistlib.loads((bundle / "Info.plist").read_bytes())["CFBundleIdentifier"]
-    return check_profile(profile, entitlements, identifier)
+    team = check_profile(profile, entitlements, identifier, platform=platform)
+    if re.findall(r"^TeamIdentifier=([A-Z0-9]+)$", details, re.MULTILINE) != [team]:
+        raise ValueError(f"{bundle.name} signing team does not match the provisioning profile")
+    return team
+
+
+def check_provisioning(app, extension, *, platform, resigned):
+    if platform == "simulator" or (platform == "device" and not resigned):
+        return
+    expected = "tvOS" if platform == "tvos" else "iOS"
+    team = report_provisioning(app, platform=expected, resigned=resigned)
+    if extension and report_provisioning(extension, platform=expected, resigned=resigned) != team:
+        raise ValueError(f"App and {extension.name} must be provisioned together by the same team")
 
 
 def check_tvos_extensions(app, info, *, top_shelf, platform, arch, max_minos):
@@ -300,9 +315,8 @@ def check_tvos_extensions(app, info, *, top_shelf, platform, arch, max_minos):
     if entries != wanted or extensions != [f"PlugIns/{name}" for name in wanted]:
         raise ValueError(f"Expected PlugIns {wanted}, found {entries} and extensions {extensions}")
     check_static_top_shelf(app, info)
-    team = report_provisioning(app)
     if not top_shelf:
-        return
+        return None
     bundle = plugins / TOP_SHELF_APPEX
     if not (bundle / "Info.plist").is_file():
         raise ValueError(f"Missing {TOP_SHELF_APPEX}/Info.plist")
@@ -312,8 +326,7 @@ def check_tvos_extensions(app, info, *, top_shelf, platform, arch, max_minos):
     check_binary(binary, platform=platform, arch=arch, max_minos=max_minos)
     check_principal_class(binary, extension["NSExtension"]["NSExtensionPrincipalClass"])
     check_top_shelf_resources(bundle)
-    if report_provisioning(bundle) != team:
-        raise ValueError("App and Top Shelf must be provisioned together by the same team")
+    return bundle
 
 
 def verify_app(app_path, *, platform, arch, max_minos=(16, 0, 0), top_shelf=False, bundle_id=None, resigned=False):
@@ -342,11 +355,11 @@ def verify_app(app_path, *, platform, arch, max_minos=(16, 0, 0), top_shelf=Fals
 
     check_binary(app / info["CFBundleExecutable"], platform=platform, arch=arch, max_minos=max_minos)
 
-    bundle = app / "PlugIns/NightjarWidget.appex"
     if platform == "tvos":
-        check_tvos_extensions(app, info, top_shelf=top_shelf, platform=platform, arch=arch,
-                              max_minos=max_minos)
+        bundle = check_tvos_extensions(app, info, top_shelf=top_shelf, platform=platform, arch=arch,
+                                       max_minos=max_minos)
     else:
+        bundle = app / "PlugIns/NightjarWidget.appex"
         if not (bundle / "Info.plist").is_file():
             raise ValueError("Missing NightjarWidget.appex or its Info.plist")
         widget = plistlib.loads((bundle / "Info.plist").read_bytes())
@@ -355,6 +368,7 @@ def verify_app(app_path, *, platform, arch, max_minos=(16, 0, 0), top_shelf=Fals
         storyboardc = app / f"{info['UILaunchStoryboardName']}.storyboardc"
         if not storyboardc.is_dir():
             raise ValueError(f"{app} is missing compiled launch storyboard {storyboardc.name}")
+    check_provisioning(app, bundle, platform=platform, resigned=resigned)
     if not (app / "Assets.car").is_file() and (platform == "tvos" or not (app / "AppIcon-1024.png").is_file()):
         raise ValueError(f"{app} is missing Assets.car and fallback AppIcon PNGs")
 

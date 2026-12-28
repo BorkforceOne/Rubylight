@@ -71,11 +71,11 @@ class TopShelfTests(unittest.TestCase):
             compiled = json.dumps([{"Name": name} for name in images])
             with mock.patch.object(verify_ios_bundle, "check_binary"), \
                     mock.patch.object(verify_ios_bundle, "check_principal_class"), \
-                    mock.patch.object(verify_ios_bundle, "report_provisioning"), \
                     mock.patch.object(verify_ios_bundle.subprocess, "check_output", return_value=compiled):
                 info = plistlib.loads(plistlib.dumps(self.info))
-                verify_ios_bundle.check_tvos_extensions(
+                extension = verify_ios_bundle.check_tvos_extensions(
                     app, info, top_shelf=top_shelf, platform="tvos", arch="arm64", max_minos="17.0")
+                self.assertEqual(extension, app / self.APPEX if top_shelf else None)
 
     def test_extension_build_metadata_art_strings_and_signing(self):
         bundle = self.app / self.APPEX
@@ -177,9 +177,12 @@ class TopShelfTests(unittest.TestCase):
         profile = {"Platform": ["tvOS"], "TeamIdentifier": ["TEAM"],
                    "ExpirationDate": datetime(2099, 1, 1), "ApplicationIdentifierPrefix": ["PREFIX"],
                    "Entitlements": {"application-identifier": "PREFIX.tv.app.*"}}
-        check = verify_ios_bundle.check_profile
+        def check(profile, signed, identifier):
+            return verify_ios_bundle.check_profile(profile, signed, identifier, platform="tvOS")
+
         self.assertEqual(check(profile, signed, "tv.app.topshelf"), "TEAM")
         for change in ({"Platform": ["iOS"]}, {"TeamIdentifier": ["OTHER"]},
+                       {"Entitlements": {**signed, "com.apple.developer.team-identifier": "OTHER"}},
                        {"ExpirationDate": datetime(2000, 1, 1)},
                        {"Entitlements": {"application-identifier": "PREFIX.tv.app"}}):
             with self.subTest(change=change), self.assertRaises(ValueError):
@@ -192,7 +195,7 @@ class TopShelfTests(unittest.TestCase):
                                return_value={verify_ios_bundle.APP_GROUPS: ["group.x"]}), \
                 mock.patch.object(verify_ios_bundle.subprocess, "run"), \
                 contextlib.redirect_stdout(io.StringIO()), self.assertRaises(ValueError):
-            verify_ios_bundle.report_provisioning(self.app)
+            verify_ios_bundle.report_provisioning(self.app, platform="tvOS", resigned=False)
 
     def test_swift_source_holds_only_the_three_shortcuts(self):
         source = (DESKTOP / "packaging/tvos/NightjarTopShelf.swift").read_text(encoding="utf-8")
@@ -282,6 +285,91 @@ class TopShelfTests(unittest.TestCase):
                 self.assertTrue(app.is_dir() and ipa.is_file())
                 self.assertFalse((app / "PlugIns").exists())
                 self.assertEqual(sorted(path.name for path in target.glob("*.ipa")), [ipa.name])
+
+
+class ProvisioningTests(unittest.TestCase):
+    def verify(self, platform, *, resigned=True, top_shelf=True, app_team="TEAM", child_team="TEAM",
+               app_signer="TEAM", child_signer="TEAM"):
+        from datetime import datetime
+
+        with tempfile.TemporaryDirectory() as work:
+            app = Path(work) / "Nightjar.app"
+            tv = platform == "tvos"
+            child = app / "PlugIns" / ("NightjarTopShelf.appex" if tv else "NightjarWidget.appex")
+            if tv and not top_shelf:
+                child = None
+            signed, signers = {}, {}
+            for bundle, team, signer in ((app, app_team, app_signer), (child, child_team, child_signer)):
+                if bundle is None:
+                    continue
+                bundle.mkdir(parents=True)
+                identifier = "test." + bundle.stem
+                (bundle / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": identifier}))
+                signers[bundle] = signer
+                signed[bundle] = {}
+                if team:
+                    signed[bundle] = {"application-identifier": f"PREFIX.{identifier}",
+                                      "com.apple.developer.team-identifier": team}
+                    profile = {"Platform": ["tvOS" if tv else "iOS"], "TeamIdentifier": [team],
+                               "ExpirationDate": datetime(2099, 1, 1), "ApplicationIdentifierPrefix": ["PREFIX"],
+                               "Entitlements": signed[bundle]}
+                    (bundle / "embedded.mobileprovision").write_bytes(plistlib.dumps(profile))
+
+            def codesign(command, **kwargs):
+                signer = signers[Path(command[-1])]
+                return mock.Mock(stderr=f"TeamIdentifier={signer}\n" if signer else "Signature=adhoc\n")
+
+            with mock.patch.object(verify_ios_bundle, "signed_entitlements", side_effect=signed.__getitem__), \
+                    mock.patch.object(verify_ios_bundle.subprocess, "run", side_effect=codesign), \
+                    mock.patch.object(verify_ios_bundle.subprocess, "check_output",
+                                      side_effect=lambda command: Path(command[-1]).read_bytes()), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                verify_ios_bundle.check_provisioning(app, child, platform=platform, resigned=resigned)
+
+    def test_resigned_app_and_extension_require_profiles_and_matching_signatures(self):
+        for platform in ("device", "tvos"):
+            self.verify(platform)
+            for change, error in (
+                ({"app_team": None, "child_team": None}, "Nightjar.app lacks"),
+                ({"child_team": None}, "appex lacks"),
+                ({"app_signer": "OTHER"}, "Nightjar.app signing team"),
+                ({"child_signer": "OTHER"}, "appex signing team"),
+                ({"child_signer": None}, "appex signing team"),
+                ({"child_signer": "OTHER", "child_team": "OTHER"}, "same team"),
+            ):
+                with self.subTest(platform=platform, change=change), self.assertRaisesRegex(ValueError, error):
+                    self.verify(platform, **change)
+
+    def test_resigned_device_verifier_requires_the_app_profile(self):
+        with tempfile.TemporaryDirectory() as work:
+            app = Path(work) / "Nightjar.app"
+            widget = app / "PlugIns/NightjarWidget.appex"
+            widget.mkdir(parents=True)
+            (app / "Launch.storyboardc").mkdir()
+            info = {"CFBundleExecutable": "nightjar", "MinimumOSVersion": "17.0",
+                    "UILaunchStoryboardName": "Launch"}
+            for bundle in (app, widget):
+                (bundle / "Info.plist").write_bytes(plistlib.dumps(info))
+            with (mock.patch.dict(sys.modules, {"apple_networks": mock.Mock()}),
+                  mock.patch.object(verify_ios_bundle, "check_info_plist"),
+                  mock.patch.object(verify_ios_bundle, "check_widget_info"),
+                  mock.patch.object(verify_ios_bundle, "check_binary"),
+                  mock.patch.object(verify_ios_bundle, "check_tvos_extensions", return_value=None),
+                  mock.patch.object(verify_ios_bundle, "signed_entitlements", return_value={}),
+                  mock.patch.object(verify_ios_bundle.subprocess, "run", return_value=mock.Mock(stderr="")),
+                  contextlib.redirect_stdout(io.StringIO())):
+                for platform in ("device", "tvos"):
+                    with self.subTest(platform=platform), self.assertRaisesRegex(ValueError, "Nightjar.app lacks"):
+                        verify_ios_bundle.verify_app(app, platform=platform, arch="arm64", resigned=True)
+
+    def test_static_tv_still_requires_resigned_app_profile(self):
+        self.verify("tvos", top_shelf=False)
+        with self.assertRaisesRegex(ValueError, "Nightjar.app lacks"):
+            self.verify("tvos", top_shelf=False, app_team=None)
+
+    def test_ad_hoc_and_simulator_bundles_need_no_profiles(self):
+        for platform in ("device", "tvos", "simulator"):
+            self.verify(platform, resigned=False, app_team=None, child_team=None, app_signer=None, child_signer=None)
 
 
 class IosPackagingTests(unittest.TestCase):
