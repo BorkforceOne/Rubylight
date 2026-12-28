@@ -10,7 +10,7 @@ When `release.yml` publishes a tag `vX.Y.Z`, `scripts/extract_release_notes.py` 
 
 ## New in 8.1.7
 
-**Pin a game to your home screen, show only favourites in your launcher and play two games together on one TV.** On Android, you can group touch controls, add sliders and test your microphone before sharing it.
+**Nightjar 8.1.7 is a major performance, smoothness and low-latency release across every platform.** Headline upgrades include **Direct to screen** pacing on Android, last-moment **Frame Warp** camera turns, faster **Frame generation** (4–7× faster desktop motion reduction and smoother 120 fps on Android) working together with **Smooth over lost frames**, Windows **VRR** and **V-Sync** optimizations, automatic native hardware decoders on Linux, an adaptive Wi-Fi **Sound buffer** and a **Detailed P99** frame-gap overlay — alongside built-in Tailscale and ZeroTier, new interface sounds, launcher shortcuts, touch sliders and two games on one TV.
 
 ### Thank you!
 
@@ -47,11 +47,14 @@ Thanks to [@c7r4x](https://github.com/RamazanKara/Rubylight/issues/394) for the 
 
 ### What’s new
 
+- **Direct to screen** replaces **Vulkan front buffer** on Android. It’s on by default for supported PyroWave streams on Android 12 and newer. **Balanced** holds pictures briefly (capped tight for responsiveness) for smoother motion; choose **Ultra low latency** for the quickest response at the cost of less even motion, or **Low latency** to keep the window’s queue.
+- **Sharper, lower-latency Frame Warp.** On Android and desktop, Frame Warp reads your latest camera turn just before drawing and coordinates camera handoff cleanly with Frame generation across mouse, stick and gyro.
+- **Faster Frame generation + Smooth over lost frames.** Turn both on so moving objects keep moving briefly when a packet is lost instead of stalling. On desktop, a rewritten 4×4 motion-reduction shader ran 4–7 times faster in measurements (tested and optimized on Google Colab, datacenter T4), and Windows optical-flow estimation hardens its capability buffer and per-slot shared luma fence. On Android, improved Qualcomm motion-estimation warmup and timing budgets let **Automatic** hold smooth 120 fps without unnecessary fallbacks.
+- **Windows VRR and V-Sync optimizations.** Uneven games that dip below a VRR screen’s range look smoother, covering and uncovering a V-Sync stream no longer leaves it lagging, and moving a fullscreen stream to another monitor updates the refresh rate immediately.
+- **Adaptive Wi-Fi Sound buffer.** Automatically adapts to repeated Wi-Fi pauses, with a configurable 20–120 ms floor in Settings when you want extra headroom (LG TVs manage this on their own; Dolby passthrough skips it; larger buffers add audio delay, including on controller headphones).
+- **New interface sounds.** Subtle sounds play as you move focus, confirm or open menus on Android, Windows, Linux, macOS, iPhone, iPad and Apple TV, and mute automatically during a stream. Search Settings for **Interface sounds** to turn them off.
 - **Launch straight into a game.** On supported Android launchers, choose **Create shortcut** on the game page or in Options. Turn on **Only favourites in launchers** in a PC’s settings to export just its starred games.
 - **Two games on one TV.** Open a pair saved in Rubylight to share one Windows session. In **Controllers**, keep **Separate players**, then assign a different controller in each game.
-- **Direct to screen** replaces **Vulkan front buffer** on Android. It’s on by default for supported PyroWave streams on Android 12 and newer. **Balanced** can hold a picture briefly for smoother motion. Choose **Ultra low latency** for the quickest response at the cost of less even motion. **Low latency** keeps the window’s queue.
-- **Sound buffer** adapts to repeated Wi-Fi pauses. If you still hear crackling, search Settings for **Sound buffer** and choose at least 20–120 ms for the next stream. LG TVs manage this on their own. A larger buffer delays sound, including on controller headphones. Dolby passthrough skips it.
-- **New interface sounds.** Subtle sounds play as you move focus, confirm or open menus on Android, Windows, Linux, macOS, iPhone, iPad and Apple TV, and mute automatically during a stream. Search Settings for **Interface sounds** to turn them off.
 - **Start and end commands** run on Windows, macOS and Linux for all PCs, one PC or one game. They’re unavailable in the Flatpak. You can wait up to ten seconds for the start command.
 - **Apple TV shortcuts.** Put Nightjar in the top row of the Home Screen for **Continue**, **Games** and **PCs**. Continue opens your most recent available game’s page without starting it. To install, [sign the app and its Top Shelf extension](https://github.com/RamazanKara/nightjar/blob/v8.1.7/docs/tvos.md#sign-the-app-and-extension) with separate profiles.
 
@@ -62,25 +65,18 @@ Thanks to [@c7r4x](https://github.com/RamazanKara/Rubylight/issues/394) for the 
 - Nightjar shows the connection it used beside the PC. A relay can add delay and use more data. Nightjar remembers your networks on restart. Turning off internet play pauses them and keeps your sign-ins.
 - The GitHub build on Android TV can wake a paired PC while you’re away. It needs settings on the PC and the TV, and one connection at home from each device you take along. [Set it up and test it](https://github.com/RamazanKara/nightjar/blob/v8.1.7/docs/remote-setup.md) before you leave.
 
-### Picture and playback
+### Performance, picture and playback
 
-- On Android and desktop, Frame Warp reads your latest turn just before drawing. On Android, choose the **Detailed** style when customizing the overlay to show the gap between displayed frames at the 99th percentile (P99) when display timing is available. Larger gaps can reveal stutter even at high average frame rates.
-- Android takes stream screenshots in the background and leaves the magnifier out of the picture.
-- If you turn on both **Frame generation on this device** and **Smooth over lost frames**, moving objects can keep moving for a moment when a picture is lost.
-- **Settings → Expert → Native decoders** on Windows and Linux defaults to **Automatic** on new installs. Updates keep your saved On or Off choice. On Linux with the OpenGL renderer, Automatic lets your graphics card decode some video more directly, which can shorten the delay (with the Vulkan renderer, Automatic uses FFmpeg). It tests the card first, so the first start can take a little longer. The first time it is used, a notice lets you open the Control Center and choose **Turn off** if the picture looks wrong, and that also applies when you reconnect. If the test fails, Nightjar tells you and uses the standard decoder with no action needed.
-- On Windows, **Automatic** keeps FFmpeg because native decoding sometimes delivered more late pictures. Choose **On** to try native decoding or **Off** to keep FFmpeg. The desktop performance overlay names the active decoder. Preview its size and translated readings in Settings.
-- On Windows, uneven games below a VRR screen’s range can look smoother. With V-Sync on, covering and uncovering the stream no longer leaves it lagging. Moving a fullscreen stream to another monitor updates the refresh rate immediately.
-- On Linux, split screen keeps its pace when only one side changes.
-- On Windows, Linux and Android, automatic bitrate leaves room for slower wired connections at startup. This can prevent early picture loss at the cost of some detail. Manual bitrate stays unchanged.
-- Cancelling a stream during startup turns off the microphone and the gauges. The overlay now shows when the PC stops sending HDR10+.
-- On Apple platforms, stream diagnostics report hardware, software or unknown for the built-in video decoder.
-- On Android, a decoder that pauses after a keyframe gets another quarter second to catch up before Nightjar asks for another keyframe.
-- PyroWave could crash on the first picture if an image format was missing. Nightjar also reports a decoding error if the graphics card fails to finish a picture.
-- On Android, PyroWave keeps consecutive pictures on separate refreshes after a delay, even when the refresh rate isn’t a whole multiple of the stream frame rate.
-- On Android, Nightjar rechecks surround PCM after HDMI or display mode changes and can reopen the audio output once per stream. An explicit output choice still takes priority.
-- On Android, stopping a stream no longer restarts sound.
-- On some Android TVs, Nightjar checks the firmware before using Game Mode. On TCL TVs with Android 14, Nightjar sends vibration less often, which makes a system crash less likely.
-- On webOS 4, Nightjar restarts the decoder once if the TV refuses every frame for five seconds. If it can’t recover, the stream ends so you can reconnect at the same resolution. Some webOS 4 TVs still stop after a few seconds.
+- **Detailed P99 frame-gap overlay on Android.** Choose the **Detailed** style when customizing the overlay to show the 99th-percentile gap between displayed frames when display timing is available, surfacing micro-stutter even at high average frame rates.
+- **Background screenshots on Android.** Stream screenshots are captured in the background and leave the magnifier out of the picture.
+- **Native hardware decoders (Windows and Linux).** **Settings → Expert → Native decoders** defaults to **Automatic** on new installs (updates keep your saved choice). On Linux with OpenGL, Automatic uses direct hardware decoding where supported to shorten delay (Vulkan uses FFmpeg), tests the GPU first, and offers a first-use **Turn off** shortcut in Control Center. On Windows, **Automatic** keeps FFmpeg because native decoding sometimes delivered more late pictures; choose **On** to try native decoding or **Off** to keep FFmpeg. The desktop performance overlay names the active decoder and previews its size and translated readings in Settings.
+- **Linux split-screen pacing.** Split screen keeps steady cadence when only one side changes.
+- **Wired startup bitrate headroom.** On Windows, Linux and Android, automatic bitrate leaves room for slower wired connections at startup to prevent early picture loss at the cost of some detail (manual bitrate stays unchanged).
+- **Cleaner startup cancel and HDR10+ readout.** Cancelling a stream during startup turns off the microphone and gauges, and the overlay shows when the PC stops sending HDR10+.
+- **Apple decoder diagnostics.** Stream diagnostics on Apple platforms report hardware, software or unknown for the built-in video decoder.
+- **Android decoder and PyroWave resilience.** A decoder that pauses after a keyframe gets another quarter second to catch up before Nightjar requests another keyframe. PyroWave guards against missing image formats on the first picture, reports GPU finish errors, and keeps consecutive pictures on separate refreshes after a delay even on non-integer refresh multiples.
+- **Android audio and TV stability.** Nightjar rechecks surround PCM after HDMI or display mode changes (reopening audio output once per stream while honoring explicit output choices), stops streams without restarting audio, checks firmware before enabling Game Mode on Android TV, and paces vibration on TCL Android 14 TVs to reduce system crashes.
+- **webOS 4 decoder stall recovery.** Nightjar restarts the decoder once if the TV refuses every frame for five seconds, ending cleanly for same-resolution reconnect if it can’t recover (some webOS 4 TVs still stop after a few seconds).
 
 ### Settings and controls
 
