@@ -1033,9 +1033,9 @@ fn an_epic_launch_after_discovery_prevents_cleanup_at_commit() {
         .find(|app| app.name == title)
         .unwrap()
         .id();
-    for playnite in [false, true] {
+    for (playnite, excluded) in [(false, false), (false, true), (true, false)] {
         let mut settings = settings.clone();
-        if !playnite {
+        if excluded {
             settings
                 .sources
                 .get_mut(&library::Source::Epic)
@@ -1406,4 +1406,28 @@ fn an_epic_removal_cannot_bind_to_another_store_or_ambiguous_title() {
         playnite_dismissals(&mut doc, &games[2..], true),
         (keys, false)
     );
+}
+
+#[test]
+fn restoring_either_copy_clears_both_linked_removals_only() {
+    let saved = json!({
+        "launcher-dismissed":["playnite:a","epic:ns:item:old","playnite:b"],
+        "playnite-dismissed-epic":{
+            "playnite:a":{"title":"game","id":"ns:item"},
+            "epic:ns:item:old":{"title":"game","playnite":"playnite:a"},
+            "playnite:b":{"title":"other"}
+        }
+    });
+    for chosen in ["playnite:a", "epic:ns:item"] {
+        let mut doc = saved.clone();
+        assert_eq!(
+            undismiss(&mut doc, Some(&HashSet::from([chosen.to_owned()]))),
+            2
+        );
+        assert_eq!(dismissed(&doc), ["playnite:b"]);
+        assert_eq!(
+            doc["playnite-dismissed-epic"],
+            json!({"playnite:b":{"title":"other"}})
+        );
+    }
 }

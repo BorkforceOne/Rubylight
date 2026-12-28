@@ -8,19 +8,32 @@ use std::collections::{HashMap, HashSet};
 const EPIC: &str = "playnite-dismissed-epic";
 const STEAM: &str = "playnite-dismissed-steam";
 
-pub(crate) fn steam_dismissals(document: &Value) -> Vec<String> {
-    let mut keys = dismissed(document);
-    // A previous connector may have left a Playnite GUID without its
-    // store ID. Use the complete cached snapshot even if Steam runs first.
-    let missing: HashSet<_> = keys
-        .iter()
+fn unresolved(document: &Value, keys: &[String]) -> HashSet<String> {
+    keys.iter()
         .filter(|k| {
             k.starts_with("playnite:")
                 && document[STEAM][k].is_null()
                 && document[EPIC][k].is_null()
         })
         .cloned()
-        .collect();
+        .collect()
+}
+
+fn include_steam_aliases(document: &Value, keys: &mut Vec<String>) {
+    if let Some(aliases) = document[STEAM].as_object() {
+        let extra: Vec<_> = keys
+            .iter()
+            .filter_map(|key| aliases.get(key)?.as_str().map(str::to_owned))
+            .collect();
+        keys.extend(extra);
+    }
+}
+
+pub(crate) fn steam_dismissals(document: &Value) -> Vec<String> {
+    let mut keys = dismissed(document);
+    // A previous connector may have left a Playnite GUID without its
+    // store ID. Use the complete cached snapshot even if Steam runs first.
+    let missing = unresolved(document, &keys);
     if !missing.is_empty() {
         crate::playnite::with_complete_games(|games| {
             keys.extend(games.iter().filter_map(|game| {
@@ -31,28 +44,14 @@ pub(crate) fn steam_dismissals(document: &Value) -> Vec<String> {
             }));
         });
     }
-    if let Some(aliases) = document[STEAM].as_object() {
-        let extra: Vec<_> = keys
-            .iter()
-            .filter_map(|key| aliases.get(key)?.as_str().map(str::to_owned))
-            .collect();
-        keys.extend(extra);
-    }
+    include_steam_aliases(document, &mut keys);
     keys
 }
 
 /// A saved Playnite-only removal from an older profile has no store identity.
 /// Recover it by the same Playnite GUID on the next complete export.
 fn backfill(document: &mut Value, keys: &[String], games: &[playnite::Game]) -> bool {
-    let missing: HashSet<_> = keys
-        .iter()
-        .filter(|key| {
-            key.starts_with("playnite:")
-                && document[EPIC][key].is_null()
-                && document[STEAM][key].is_null()
-        })
-        .map(String::as_str)
-        .collect();
+    let missing = unresolved(document, keys);
     if missing.is_empty() {
         return false;
     }
@@ -86,6 +85,7 @@ pub(crate) fn playnite_dismissals(
 ) -> (Vec<String>, bool) {
     let mut keys = dismissed(document);
     let mut changed = complete && backfill(document, &keys, games);
+    include_steam_aliases(document, &mut keys);
     if !keys.iter().any(|k| k.starts_with("epic:")) {
         return (keys, changed);
     }
@@ -123,8 +123,8 @@ pub(super) fn launcher_dismissals(
     read: &[library::Source],
 ) -> (Vec<String>, bool) {
     let mut keys = dismissed(document);
-    let mut changed =
-        crate::playnite::with_complete_games(|games| backfill(document, &keys, games))
+    let mut changed = keys.iter().any(|key| key.starts_with("playnite:"))
+        && crate::playnite::with_complete_games(|games| backfill(document, &keys, games))
             .unwrap_or(false);
     let Some(aliases) = document.get_mut(EPIC).and_then(Value::as_object_mut) else {
         return (keys, changed);

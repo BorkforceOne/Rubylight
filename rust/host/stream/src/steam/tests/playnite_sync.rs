@@ -30,20 +30,22 @@ fn sync_now_beside_playnite_imports_shared_installs_once_in_either_order() {
         ) else {
             panic!()
         };
-        let playnite_pass = || {
+        let export = |games: &[playnite::Game]| {
             update_library(&f.host, |apps, doc| {
+                let (keys, resolved) = crate::library::playnite_dismissals(doc, games, true);
                 playnite::reconcile(
                     apps,
-                    &games,
+                    games,
                     &playnite::Settings::from_config(&Config::default()),
                     0,
                     &Artwork::new(),
                     SyncMode::Full,
-                    &crate::library::dismissed(doc),
-                )
+                    &keys,
+                ) || resolved
             })
             .unwrap()
         };
+        let playnite_pass = || export(&games);
         let before = f.host.apps.read().unwrap().len();
         if steam_first {
             assert!(steam_pass());
@@ -65,6 +67,9 @@ fn sync_now_beside_playnite_imports_shared_installs_once_in_either_order() {
         *f.host.app_document.write().unwrap() = serde_json::from_slice(&reloaded).unwrap();
         assert!(!steam_pass());
         assert!(!playnite_pass());
+        let mut reimported = games.clone();
+        reimported[0].id = "22222222-2222-4222-8222-222222222222".into();
+        assert!(!export(&reimported));
         assert_eq!(
             crate::library::restore(&f.host, Some(&["steam:21690".into()])).unwrap()["restored"],
             1

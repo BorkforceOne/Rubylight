@@ -744,3 +744,46 @@ mod artwork_tests {
         let _ = std::fs::remove_dir_all(&temp);
     }
 }
+
+#[test]
+fn launcher_sync_can_resolve_a_legacy_removal_before_playnite_sync_runs() {
+    use butterpollo_session::library;
+    let _catalog = catalog_test();
+    let f = crate::state::test_support::Fixture::new();
+    let mut epic = library::epic(include_bytes!(
+        "../../../../core/session/src/library/fixtures/epic.item"
+    ))
+    .unwrap()
+    .unwrap();
+    epic.cover_url = None;
+    let key = "playnite:legacy-cached";
+    crate::steam::update_library(&f.host, |_, doc| {
+        doc[library::DISMISSED] = json!([key]);
+        true
+    })
+    .unwrap();
+    *CATALOG.lock().unwrap() = Catalog {
+        can_prune: true,
+        games: vec![Game {
+            id: "legacy-cached".into(),
+            name: epic.name.clone(),
+            plugin_name: "Epic Library".into(),
+            installed: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    let id = epic.id.clone();
+    let change = crate::library::sync_games(
+        &f.host,
+        &Default::default(),
+        vec![epic],
+        &[library::Source::Epic],
+    );
+    *CATALOG.lock().unwrap() = Catalog::default();
+    assert_eq!(change.unwrap().added, 0);
+    assert_eq!(
+        f.host.app_document.read().unwrap()["playnite-dismissed-epic"][key]["id"],
+        id
+    );
+}

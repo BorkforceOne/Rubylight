@@ -1057,7 +1057,7 @@ fn kept_uninstalled(
 }
 
 #[cfg(test)]
-fn sync_games(
+pub(crate) fn sync_games(
     h: &Shared,
     settings: &library::Settings,
     games: Vec<library::Game>,
