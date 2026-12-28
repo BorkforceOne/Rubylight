@@ -928,6 +928,39 @@ fn epic_manifest_transition_keeps_the_tile_and_legacy_dismissal() {
             assert!(apps[0]["cmd"].as_str().unwrap().contains("artifact-x"));
             assert!(!sync(&mut vec![], &pass, &deleted).changed());
         }
+        let retained = apps.clone();
+        let back = std::slice::from_ref(&legacy);
+        assert_eq!(sync(&mut apps, back, &[]).updated, 1);
+        for key in [
+            "cmd",
+            "launcher-launch",
+            "uuid",
+            "launcher-id",
+            "image-path",
+            "name",
+        ] {
+            assert_eq!(apps[0][key], original[key]);
+        }
+        assert!(!sync(&mut apps, back, &[]).changed());
+        if !playnite {
+            for exclusion in [&legacy.id, &current.id, &current.name] {
+                let mut filtered = settings.clone();
+                filtered.sources.get_mut(&Source::Epic).unwrap().exclusions =
+                    vec![(exclusion.clone(), String::new())];
+                let mut other = current.clone();
+                other.id = "different:item-2:artifact-x".into();
+                other.name = "Other game".into();
+                let games = [current.clone(), other.clone()];
+                let mut apps = retained.clone();
+                assert_eq!(
+                    reconcile(&mut apps, &games, &filtered, &read, &[]).removed,
+                    1
+                );
+                assert_eq!(apps.len(), 1);
+                assert_eq!(apps[0]["launcher-id"], other.id);
+                assert!(!reconcile(&mut apps, &games, &filtered, &read, &[]).changed());
+            }
+        }
     }
 }
 #[test]
@@ -944,5 +977,14 @@ fn renamed_playnite_epic_keeps_custom_artwork_and_only_matches_a_unique_title() 
     assert_eq!(apps, original);
     let mut other = game.clone();
     other.id = "other:item:other".into();
+    let mut renamed = other.clone();
+    renamed.name = "My custom game".into();
+    let mut distinct = original.clone();
+    assert_eq!(
+        sync(&mut distinct, &[game.clone(), renamed.clone()]).added,
+        1
+    );
+    assert!(!renamed.matches(&distinct[0]));
+    assert!(renamed.matches(&distinct[1]));
     assert_eq!(sync(&mut apps, &[game, other]).added, 2);
 }

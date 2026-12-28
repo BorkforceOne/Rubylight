@@ -310,7 +310,7 @@ fn chosen_with_hasher<'a, S: std::hash::BuildHasher + Default>(
             .filter(|game| {
                 game.source == source
                     && game.unavailable_reason.is_none()
-                    && !options.excludes(&game.id, &game.name)
+                    && !options.excludes_game(source, &game.id, &game.name)
             })
             .collect();
         if !options.sync_all_installed {
@@ -472,8 +472,11 @@ pub fn prune_uninstalled(
         // Playnite owns imports, but a change of Epic artifact can invalidate
         // the URI on an existing launcher-owned tile.
         if source == Source::Epic
-            && game.id != id
             && !game.deferred
+            && game
+                .launch
+                .as_ref()
+                .is_some_and(|launch| !launch_matches_value(&app["launcher-launch"], launch))
             && app[LAUNCHER_COMMAND]
                 .as_str()
                 .is_some_and(|c| !c.is_empty())
@@ -532,7 +535,7 @@ pub fn reconcile_at(
         {
             return true;
         }
-        if options.excludes(id, app["name"].as_str().unwrap_or("")) {
+        if options.excludes_game(source, id, app["name"].as_str().unwrap_or("")) {
             return false;
         }
         if !read.contains(&source) {
@@ -541,6 +544,9 @@ pub fn reconcile_at(
         if let Some(game) = installed.get(&(source, source.install_key(id))) {
             if game.deferred {
                 return true;
+            }
+            if source == Source::Epic && options.excludes_game(source, &game.id, &game.name) {
+                return false;
             }
             // Out of the recent games: it leaves, as Steam's does.
             options.sync_all_installed || wanted.contains(&(source, game.id.as_str()))

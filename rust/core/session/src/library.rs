@@ -231,6 +231,13 @@ impl Options {
                 || same_name(entry_name)
         })
     }
+    fn excludes_game(&self, source: Source, id: &str, name: &str) -> bool {
+        self.excludes(id, name)
+            || (source == Source::Epic
+                && self.exclusions.iter().any(|(entry, _)| {
+                    !entry.is_empty() && source.install_key(entry) == source.install_key(id)
+                }))
+    }
 }
 
 /// Which launchers the scan reads and how the launcher sync keeps each one (`library_*` and
@@ -579,7 +586,7 @@ impl Game {
         if self.source == Source::Epic
             && let Some(original) = playnite_epic_title(app)
         {
-            return !name.is_empty() && (same_name || original == name);
+            return !name.is_empty() && original == name;
         }
         if same_name && !text("playnite-id").is_empty() {
             let plugin = name_key(text("playnite-plugin-name"));
