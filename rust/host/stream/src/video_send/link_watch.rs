@@ -461,6 +461,9 @@ impl Inner {
 
     fn lookup(&self, peer: SocketAddr, with_mtu: bool) -> Lookup {
         let started = Instant::now();
+        if rubylight_traverse::overlay::is_virtual(peer) {
+            return (Link::default(), None);
+        }
         let route = (self.query)(peer, with_mtu);
         let took = started.elapsed();
         self.slowest.fetch_max(

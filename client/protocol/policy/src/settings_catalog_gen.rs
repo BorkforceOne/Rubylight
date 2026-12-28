@@ -4,7 +4,7 @@
 use std::ops::RangeInclusive;
 
 /// Total Android settings rows documented in `settings.toml`.
-pub const ANDROID_SETTING_COUNT: usize = 231;
+pub const ANDROID_SETTING_COUNT: usize = 232;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
 pub const DESKTOP_SETTING_COUNT: usize = 195;
 
@@ -1123,6 +1123,7 @@ pub const ANDROID_SEARCH_WORDS: &[(&str, &[&str])] = &[
         "checkbox_internet_play",
         &["away from home", "remote access", "vpn", "port forwarding", "outside network"],
     ),
+    ("private_networks", &["tailscale", "zerotier", "vpn", "subnet routes"]),
     (
         "checkbox_wake_on_lan",
         &["wake up pc", "turn on pc", "magic packet", "start computer", "sleeping pc"],

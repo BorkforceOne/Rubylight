@@ -22,7 +22,9 @@ public class NightjarApplication extends Application {
         crashCapture.installHandler();
         AppStart.attached();
         // The PIN lock and the theme need these before the first screen: they load while Android sets up the providers.
-        new Thread(NightjarJni::isAvailable, "native-load").start();
+        new Thread(() -> {
+            if (NightjarJni.isAvailable()) com.limelight.computers.PrivateNetworks.start(this);
+        }, "native-load").start();
         PreferenceManager.getDefaultSharedPreferences(this);
     }
 

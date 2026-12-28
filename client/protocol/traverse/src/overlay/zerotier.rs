@@ -1,0 +1,477 @@
+//! A single libzt node and IPv4 UDP endpoint. All socket calls enter libzt's
+//! private lwIP stack. No native interface or OS route is installed.
+
+use super::{Config, PacketSocket, Status};
+use libloading::Library;
+use std::ffi::{CString, c_char};
+use std::io::Read;
+use std::io::{self, Error, ErrorKind};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, atomic::Ordering};
+use std::thread;
+use std::time::{Duration, Instant};
+
+const INET: u8 = 2;
+const DGRAM: i32 = 2;
+const DONTWAIT: i32 = 8;
+const POLLIN: i16 = 1;
+const NO_RESULT: i32 = -4;
+
+// ZeroTierSockets.h uses a private BSD ABI on every platform, including
+// Windows. zts_addr_get needs the full 28-byte zts_sockaddr_storage. Socket
+// operations use just the first 16 bytes (zts_sockaddr_in).
+#[derive(Default)]
+#[repr(C)]
+struct Address {
+    len: u8,
+    family: u8,
+    port: u16,
+    ip: u32,
+    padding: [u32; 5],
+}
+
+impl Address {
+    fn new(addr: SocketAddrV4) -> Self {
+        Self {
+            len: 16,
+            family: INET,
+            port: addr.port().to_be(),
+            ip: u32::from_ne_bytes(addr.ip().octets()),
+            ..Self::default()
+        }
+    }
+
+    fn decode(&self) -> io::Result<SocketAddrV4> {
+        if self.family != INET {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        Ok(SocketAddrV4::new(
+            self.ip.to_ne_bytes().into(),
+            u16::from_be(self.port),
+        ))
+    }
+}
+
+#[repr(C)]
+struct PollFd {
+    fd: i32,
+    events: i16,
+    revents: i16,
+}
+
+#[cfg(target_env = "msvc")]
+type SSize = i32;
+#[cfg(not(target_env = "msvc"))]
+type SSize = isize;
+
+macro_rules! api {
+    ($($name:ident($($arg:ty),*) -> $ret:ty;)*) => {
+        struct Api {
+            _library: Library,
+            path: PathBuf,
+            $($name: unsafe extern "C" fn($($arg),*) -> $ret,)*
+        }
+
+        impl Api {
+            fn load(path: &Path) -> io::Result<Self> {
+                if !path.is_absolute() && !(cfg!(target_os = "android") && path == Path::new("libzt.so")) {
+                    return Err(Error::new(ErrorKind::InvalidInput, "Expected an absolute libzt path"));
+                }
+                // SAFETY: the application supplies the trusted SDK path. The signatures
+                // match the pinned C API. The library outlives all of its symbols.
+                unsafe {
+                    let library = Library::new(path).map_err(Error::other)?;
+                    Ok(Self {
+                        $($name: *library.get(stringify!($name).as_bytes()).map_err(Error::other)?,)*
+                        _library: library,
+                        path: path.to_owned(),
+                    })
+                }
+            }
+        }
+    }
+}
+
+api! {
+    rubylight_zt_idle() -> i32;
+    zts_init_from_storage(*const c_char) -> i32;
+    zts_init_allow_net_cache(u32) -> i32;
+    zts_init_allow_roots_cache(u32) -> i32;
+    zts_init_allow_port_mapping(u32) -> i32;
+    zts_init_set_roots(*const u8, u32) -> i32;
+    zts_node_start() -> i32;
+    zts_node_stop() -> i32;
+    zts_node_get_id() -> u64;
+    zts_node_is_online() -> i32;
+    zts_net_join(u64) -> i32;
+    zts_net_leave(u64) -> i32;
+    zts_net_get_status(u64) -> i32;
+    zts_addr_get(u64, u32, *mut Address) -> i32;
+    zts_bsd_socket(i32, i32, i32) -> i32;
+    zts_bsd_bind(i32, *const Address, u32) -> i32;
+    zts_bsd_getsockname(i32, *mut Address, *mut u32) -> i32;
+    zts_bsd_poll(*mut PollFd, u32, i32) -> i32;
+    zts_bsd_sendto(i32, *const u8, usize, i32, *const Address, u32) -> SSize;
+    zts_bsd_recvfrom(i32, *mut u8, usize, i32, *mut Address, *mut u32) -> SSize;
+    zts_bsd_close(i32) -> i32;
+}
+
+fn check(operation: &str, code: i32) -> io::Result<i32> {
+    if code < 0 {
+        return Err(Error::other(format!(
+            "ZeroTier {operation} failed ({code})"
+        )));
+    }
+    Ok(code)
+}
+
+// libzt owns process-global service state and a persistent lwIP thread. Keep
+// its code mapped, and lease the service exclusively until the last socket drops.
+#[cfg(target_os = "android")]
+pub(super) fn available(path: &Path) -> bool {
+    load(path, false).is_ok()
+}
+
+fn acquire(path: &Path) -> io::Result<Arc<Api>> {
+    load(path, true)
+}
+
+fn load(path: &Path, exclusive: bool) -> io::Result<Arc<Api>> {
+    static SDK: Mutex<Option<Arc<Api>>> = Mutex::new(None);
+    let mut slot = SDK.lock().unwrap();
+    let api = match slot.as_ref() {
+        Some(api) if api.path == path => api,
+        Some(_) => return Err(Error::other("Restart before switching ZeroTier libraries")),
+        None => slot.insert(Arc::new(Api::load(path)?)),
+    };
+    if !exclusive {
+        return Ok(api.clone());
+    }
+    if Arc::strong_count(api) != 1 {
+        return Err(Error::other("ZeroTier is already running"));
+    }
+    // SAFETY: the pinned helper reads the service pointer under libzt's lock.
+    if unsafe { (api.rubylight_zt_idle)() } == 0 {
+        return Err(Error::other("ZeroTier is still stopping"));
+    }
+    Ok(api.clone())
+}
+
+struct Node {
+    api: Arc<Api>,
+    joined: Option<u64>,
+}
+
+impl Drop for Node {
+    fn drop(&mut self) {
+        // SAFETY: the service lease is exclusive and all sockets are closed.
+        unsafe {
+            if let Some(network) = self.joined {
+                (self.api.zts_net_leave)(network);
+            }
+            // A cancellation can arrive before libzt starts its worker. Retry
+            // a rejected stop until startup finishes, then wait for deletion.
+            let deadline = Instant::now() + Duration::from_secs(3);
+            let mut stopping = false;
+            while (self.api.rubylight_zt_idle)() == 0 && Instant::now() < deadline {
+                if !stopping {
+                    stopping = (self.api.zts_node_stop)() == 0;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        }
+    }
+}
+
+pub(super) fn network_id(value: &str) -> io::Result<u64> {
+    if value.len() == 16 && value.bytes().all(|c| c.is_ascii_hexdigit()) {
+        let id = u64::from_str_radix(value, 16).unwrap();
+        if id != 0 && id >> 56 != 0xff {
+            return Ok(id);
+        }
+    }
+    Err(Error::new(
+        ErrorKind::InvalidInput,
+        "Expected a managed ZeroTier network ID",
+    ))
+}
+
+fn start(config: &Config) -> io::Result<(Node, u64)> {
+    if config.stop.load(Ordering::Acquire) {
+        return Err(ErrorKind::Interrupted.into());
+    }
+    let state = CString::new(config.state.to_str().ok_or(ErrorKind::InvalidInput)?)?;
+    let mut planet = Vec::new();
+    if let Some(path) = &config.planet {
+        std::fs::File::open(path)?
+            .take(4097)
+            .read_to_end(&mut planet)?;
+        if !(1..=4096).contains(&planet.len()) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Invalid ZeroTier planet size",
+            ));
+        }
+    }
+    let api = acquire(&config.library)?;
+    // SAFETY: libzt copies both arguments before returning. Disable the
+    // networks.d scan before starting so old memberships cannot auto-join.
+    unsafe {
+        check("storage", (api.zts_init_from_storage)(state.as_ptr()))?;
+        check("membership cache", (api.zts_init_allow_net_cache)(0))?;
+        check("port mapping", (api.zts_init_allow_port_mapping)(0))?;
+        if !planet.is_empty() {
+            // A custom planet must not replace the default roots on disk.
+            check("roots cache", (api.zts_init_allow_roots_cache)(0))?;
+            check(
+                "planet",
+                (api.zts_init_set_roots)(planet.as_ptr(), planet.len() as u32),
+            )?;
+        }
+        check("start", (api.zts_node_start)())?;
+    }
+    let node = Node { api, joined: None };
+    let api = &node.api;
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        if config.stop.load(Ordering::Acquire) {
+            return Err(ErrorKind::Interrupted.into());
+        }
+        // Wait for the worker to construct its node before joining.
+        // SAFETY: this getter checks service and node presence under lock.
+        let id = unsafe { (api.zts_node_get_id)() };
+        if (1..=0xff_ffff_ffff).contains(&id) {
+            return Ok((node, id));
+        }
+        // SAFETY: this helper takes the SDK service lock. A null service
+        // here means the worker failed before provisioning its identity.
+        if unsafe { (api.rubylight_zt_idle)() } != 0 {
+            return Err(Error::other("ZeroTier failed to initialize its node"));
+        }
+        if Instant::now() >= deadline {
+            return Err(Error::new(
+                ErrorKind::TimedOut,
+                "ZeroTier node failed to start",
+            ));
+        }
+        thread::sleep(Duration::from_millis(25));
+    }
+}
+
+pub(super) fn open(config: &Config, report: &dyn Fn(Status)) -> io::Result<Arc<dyn PacketSocket>> {
+    let network = network_id(&config.network)?;
+    let (mut node, id) = start(config)?;
+    let api = &node.api;
+    if config.stop.load(Ordering::Acquire) {
+        return Err(ErrorKind::Interrupted.into());
+    }
+    // SAFETY: the service has constructed its node. Join exactly one network.
+    check("join", unsafe { (api.zts_net_join)(network) })?;
+    node.joined = Some(network);
+    report(Status::Approve(format!("{id:010x}")));
+    while !config.stop.load(Ordering::Relaxed) {
+        // SAFETY: control queries use the active membership. zts_addr_get
+        // writes into an aligned zts_sockaddr_storage owned by this call.
+        let status = unsafe { (api.zts_net_get_status)(network) };
+        match status {
+            NO_RESULT | 0 | 2 => {} // requesting configuration or awaiting authorization
+            1 if unsafe { (api.zts_node_is_online)() } == 1 => {
+                let mut address = Address::default();
+                let result = unsafe { (api.zts_addr_get)(network, INET.into(), &mut address) };
+                if result != NO_RESULT {
+                    check("IPv4 address", result)?;
+                    let assigned = address.decode()?;
+                    // libzt stores the assignment prefix length in the port field.
+                    let prefix = assigned.port();
+                    if !(1..=32).contains(&prefix) || assigned.ip().is_unspecified() {
+                        return Err(Error::other("Invalid ZeroTier IPv4 assignment"));
+                    }
+                    return Socket::bind(
+                        node,
+                        SocketAddrV4::new(*assigned.ip(), config.port),
+                        if config.accept_routes {
+                            0
+                        } else {
+                            u32::MAX << (32 - prefix)
+                        },
+                    );
+                }
+            }
+            1 => {}
+            3 => {
+                return Err(Error::new(
+                    ErrorKind::NotFound,
+                    "ZeroTier network not found",
+                ));
+            }
+            4 => return Err(Error::other("ZeroTier virtual port error")),
+            5 => return Err(Error::other("ZeroTier SDK update required")),
+            _ => {
+                return Err(Error::other(format!(
+                    "ZeroTier membership failed ({status})"
+                )));
+            }
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Err(ErrorKind::Interrupted.into())
+}
+
+struct Socket {
+    node: Node,
+    fd: i32,
+    local: SocketAddrV4,
+    mask: u32,
+    // libzt builds lwIP without LWIP_NETCONN_FULLDUPLEX. Serialize operations
+    // on the netconn, leaving its independently synchronized poll outside.
+    io: Mutex<()>,
+}
+
+impl Socket {
+    fn bind(node: Node, local: SocketAddrV4, mask: u32) -> io::Result<Arc<dyn PacketSocket>> {
+        // SAFETY: use only the SDK's IPv4 ABI. Socket owns the descriptor
+        // immediately, including when bind or getsockname fails.
+        unsafe {
+            let fd = check("socket", (node.api.zts_bsd_socket)(INET.into(), DGRAM, 0))?;
+            let mut socket = Self {
+                node,
+                fd,
+                local,
+                mask,
+                io: Mutex::new(()),
+            };
+            let api = &socket.node.api;
+            let mut address = Address::new(local);
+            check("bind", (api.zts_bsd_bind)(fd, &address, 16))?;
+            let mut len = 16;
+            check(
+                "getsockname",
+                (api.zts_bsd_getsockname)(fd, &mut address, &mut len),
+            )?;
+            socket.local = address.decode()?;
+            if socket.local.ip() != local.ip() || socket.local.port() == 0 {
+                return Err(Error::other("ZeroTier failed to bind assigned address"));
+            }
+            Ok(Arc::new(socket))
+        }
+    }
+}
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        // SAFETY: this descriptor is closed exactly once before node shutdown.
+        unsafe { (self.node.api.zts_bsd_close)(self.fd) };
+    }
+}
+
+fn allowed(local: Ipv4Addr, remote: Ipv4Addr, mask: u32) -> bool {
+    (u32::from(local) ^ u32::from(remote)) & mask == 0
+        && !remote.is_unspecified()
+        && !remote.is_multicast()
+        && !remote.is_broadcast()
+}
+
+impl PacketSocket for Socket {
+    // A managed IPv4 address does not identify a ZeroTier node or its active
+    // physical paths. Keep PacketSocket's "unknown" path for this provider.
+    fn local_addr(&self) -> io::Result<SocketAddr> {
+        Ok(self.local.into())
+    }
+
+    fn send_to(&self, data: &[u8], to: SocketAddr) -> io::Result<usize> {
+        let SocketAddr::V4(to) = to else {
+            return Err(ErrorKind::InvalidInput.into());
+        };
+        if !allowed(*self.local.ip(), *to.ip(), self.mask) {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        let _io = self.io.lock().unwrap();
+        // SAFETY: data and destination remain live for this synchronous UDP send.
+        let n = unsafe {
+            (self.node.api.zts_bsd_sendto)(
+                self.fd,
+                data.as_ptr(),
+                data.len(),
+                DONTWAIT,
+                &Address::new(to),
+                16,
+            )
+        };
+        usize::try_from(n).map_err(|_| Error::other(format!("ZeroTier send failed ({n})")))
+    }
+
+    fn recv_from(&self, data: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
+        let api = &self.node.api;
+        let mut poll = PollFd {
+            fd: self.fd,
+            events: POLLIN,
+            revents: 0,
+        };
+        // SAFETY: poll references a single live descriptor. recvfrom gets only
+        // the writable lengths of the supplied buffers and cannot retain them.
+        let mut address = Address::default();
+        let mut len = 16;
+        let n = unsafe {
+            if check("poll", (api.zts_bsd_poll)(&mut poll, 1, 200))? == 0 {
+                return Err(ErrorKind::TimedOut.into());
+            }
+            let _io = self.io.lock().unwrap();
+            (api.zts_bsd_recvfrom)(
+                self.fd,
+                data.as_mut_ptr(),
+                data.len(),
+                DONTWAIT,
+                &mut address,
+                &mut len,
+            )
+        };
+        let n = usize::try_from(n)
+            .map_err(|_| Error::other(format!("ZeroTier receive failed ({n})")))?;
+        let from = address.decode()?;
+        if !allowed(*self.local.ip(), *from.ip(), self.mask) || n > data.len() {
+            return Err(ErrorKind::WouldBlock.into());
+        }
+        Ok((n, from.into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_network_ids_only() {
+        assert_eq!(network_id("112233445566aAbB").unwrap(), 0x112233445566aabb);
+        for id in [
+            "",
+            "+123456789012345",
+            "0000000000000000",
+            "ff00000000000000",
+            "not a network id",
+        ] {
+            assert!(network_id(id).is_err());
+        }
+    }
+
+    #[test]
+    fn libzt_abi_and_route_boundaries() {
+        let local = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 0x1234);
+        let addr = Address::new(local);
+        assert_eq!(size_of::<Address>(), 28);
+        assert_eq!(size_of::<PollFd>(), 8);
+        assert_eq!(addr.ip.to_ne_bytes(), [192, 0, 2, 1]);
+        assert_eq!(addr.port.to_ne_bytes(), [0x12, 0x34]);
+        assert_eq!(addr.decode().unwrap(), local);
+        let mask = u32::MAX << 7;
+        assert!(allowed(*local.ip(), Ipv4Addr::new(192, 0, 2, 126), mask));
+        assert!(!allowed(*local.ip(), Ipv4Addr::new(192, 0, 2, 128), mask));
+        assert!(allowed(*local.ip(), Ipv4Addr::new(192, 0, 2, 128), 0));
+        assert!(!allowed(*local.ip(), Ipv4Addr::BROADCAST, 0));
+        assert!(!allowed(*local.ip(), Ipv4Addr::UNSPECIFIED, 0));
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "../../libzt/offline.rs"]
+mod offline;

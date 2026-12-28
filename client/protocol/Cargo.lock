@@ -2668,7 +2668,9 @@ dependencies = [
 name = "rubylight-traverse"
 version = "0.1.0"
 dependencies = [
+ "libloading",
  "ring",
+ "serde_json",
  "socket2",
 ]
 

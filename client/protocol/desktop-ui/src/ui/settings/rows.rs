@@ -568,6 +568,7 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
     ("jumbo_frames", "jumbo_frames"),
     ("wifi_keepawake", "checkbox_wifi_keepawake"),
     ("internet_play", "checkbox_internet_play"),
+    ("private_networks", "private_networks"),
     ("wake_on_lan", "checkbox_wake_on_lan"),
     ("hide_connection_warnings", "checkbox_disable_warnings"),
     ("stream_tips", "stream_tips"),
@@ -620,7 +621,7 @@ pub(in crate::ui) const DESKTOP_MAIN: [&str; 4] = [
 
 /// The action rows: they open a page or run a test and store nothing, so no setting key names them.
 #[cfg_attr(not(test), allow(dead_code))]
-pub(in crate::ui) const ACTION_ROWS: [&str; 30] = [
+pub(in crate::ui) const ACTION_ROWS: [&str; 31] = [
     "mobile_bitrate",
     "hdr_calibration",
     "color_lut",
@@ -633,6 +634,7 @@ pub(in crate::ui) const ACTION_ROWS: [&str; 30] = [
     "keyboard_shortcuts",
     "stream_hotkeys",
     "connection_test",
+    "private_networks",
     "pin_lock",
     "backup_and_sync",
     "backup_restore",

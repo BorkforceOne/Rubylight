@@ -357,6 +357,7 @@ mod controls_sections;
 mod finger_tap_rows;
 pub(in crate::ui) mod ios;
 mod narrow;
+mod private_networks;
 mod profiles;
 mod row;
 mod rows;
