@@ -2,7 +2,8 @@
 # signing certificate (Certum "Open Source Developer Ramazan Kara", whose key stays in Certum's
 # cloud and is reached through SimplySign Desktop), and replaces them in the draft release:
 #
-#   .\scripts\sign-windows-release.ps1 -Tag v5.10.0
+#   $env:RUBYLIGHT_NETWORK_X64 = '1'  # Current x64 ZIPs include both private network SDKs.
+#   .\scripts\sign-windows-release.ps1 -Tag v<version>
 #
 # Run it once the release workflow has finished and the draft holds both Windows zips and
 # installers, before the release checks (the smoke and the stream). For x86_64

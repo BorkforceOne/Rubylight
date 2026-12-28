@@ -86,8 +86,9 @@ WantedBy=default.target
 
 ## Private networks
 
-On builds with embedded networking, Tailscale and ZeroTier can carry a paired
-Nightjar stream without a system VPN. These memberships belong to the app.
+Rubylight for Windows x64 and Nightjar for Windows x64 and Android include
+Tailscale and ZeroTier for paired streams without a system VPN. These
+memberships belong to the app.
 The provider can relay the stream, increasing delay and data usage. Existing
 LAN, IPv6 and forwarded connections retain their head start.
 
@@ -134,4 +135,4 @@ assigned IP, so its path indication remains unknown.
 Build instructions and dependency records are in [libzt](../client/protocol/traverse/libzt/README.md)
 and [tsnet](../client/protocol/traverse/tsnet/README.md). Desktop packaging
 requires `RUBYLIGHT_NETWORK_SDKS=1`. Android takes the explicit `overlaySdk`
-staging directory. Keep both out of default artifacts pending release review.
+staging directory. Other targets require separate validation builds.

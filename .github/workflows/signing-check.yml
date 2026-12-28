@@ -35,6 +35,7 @@ jobs:
     environment: release-signing
     env:
       GH_TOKEN: ${{ github.token }}
+      RUBYLIGHT_NETWORK_SDKS: '1'
       KEEP: ${{ inputs.keep }}
       COMMIT: ${{ inputs.commit }}
     defaults:
@@ -48,6 +49,8 @@ jobs:
           $run = python rust/release/signed_files.py before-signing @asked
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           gh run download $run -R $env:GITHUB_REPOSITORY -n butterpollo-rust-windows-x64 -D build
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python client/protocol/traverse/verify_networks.py host build\butterpollo-rust-release.zip
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $setup = Get-ChildItem build -Filter 'butterpollo-setup-*.exe' | Select-Object -First 1
           $version = $setup.BaseName -replace '^butterpollo-setup-', ''

@@ -581,7 +581,6 @@ jobs:
           path: ${{ runner.temp }}/package-cache/codecs
           key: linux-codecs-${{ hashFiles('rust/tools/build_codecs_linux.sh', 'client/protocol/desktop-media/ffmpeg-deps-linux.sh') }}
       - name: Install Go for the private network SDKs
-        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
         uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
         with:
           go-version: '1.27.5'
@@ -614,6 +613,10 @@ jobs:
             if wait "${jobs[i]}"; then tail -n 1 "$i.log"; else failed=1; echo "::error::${images[i]}"; tail -n 60 "$i.log"; fi
           done
           exit $failed
+      - name: Collect matching SDK sources on Linux for the Windows host
+        run: |
+          python3 client/protocol/traverse/network_sources.py dist/rubylight-network-sdk-sources.tar.gz
+          python3 client/protocol/traverse/test_network_sources.py dist/rubylight-network-sdk-sources.tar.gz
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: rubylight-linux-x86_64
@@ -638,6 +641,8 @@ jobs:
       contents: read
       actions: read
     env:
+      # This job produces the Windows x64 host. Linux remains opt-in.
+      RUBYLIGHT_NETWORK_SDKS: '1'
       # Only release runs sign, and only once SignPath is configured: the
       # SignPath Foundation's release policy needs a manual approval for every
       # signing request, so main's pushes and pull requests stay unsigned.
@@ -723,7 +728,6 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "BUTTERPOLLO_RELEASES_JSON=$env:RUNNER_TEMP\releases.json" >> $env:GITHUB_ENV
       - name: Install Go for the private network SDKs
-        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
         uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
         with:
           go-version: '1.27.5'
@@ -866,6 +870,9 @@ jobs:
         run: |
           $target = "$env:RUNNER_TEMP\butterpollo-rust-target"
           .\rust\release\package.ps1 -Distribution "$target\butterpollo-rust-release" -TargetDirectory $target -Stub "$target\release\butterpollo-setup.exe" -Version $env:RELEASE_VERSION
+      - name: Verify the repackaged SDK payload
+        if: env.SIGNPATH_ENABLED == 'true'
+        run: python client/protocol/traverse/verify_networks.py host "$env:RUNNER_TEMP\butterpollo-rust-target\butterpollo-rust-release.zip"
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         if: env.SIGNPATH_ENABLED == 'true'
         id: unsigned-installer
@@ -1088,6 +1095,9 @@ jobs:
           mv build/butterpollo-setup-*.exe "out/rubylight-rc-setup-$VERSION.exe"
           mv build/butterpollo-rust-release.zip "out/rubylight-rc-$VERSION-x64.zip"
           gh run download "$GITHUB_RUN_ID" -n rubylight-linux-x86_64 -D linux
+          mv linux/rubylight-network-sdk-sources.tar.gz out/
+          python3 client/protocol/traverse/test_network_sources.py out/rubylight-network-sdk-sources.tar.gz
+          python3 client/protocol/traverse/verify_networks.py host "out/rubylight-rc-$VERSION-x64.zip"
           for file in linux/*; do mv "$file" "out/rubylight-rc-$VERSION-linux-x86_64.${file#*-linux-x86_64.}"; done
           (cd out && sha256sum * > SHA256SUMS)
           gh release create "$TAG" --target "$GITHUB_SHA" --title "Rubylight $VERSION" --notes-file body.md \
@@ -1126,6 +1136,8 @@ jobs:
         run: python rust/release/signed_files.py take --build $env:BUILD --commit $env:GITHUB_SHA --version $env:VERSION --out signed
       - name: Check the signatures
         run: |
+          python client/protocol/traverse/verify_networks.py host "signed\rubylight-$env:VERSION-windows-x64.zip"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Expand-Archive "signed\rubylight-$env:VERSION-windows-x64.zip" -DestinationPath target
           Copy-Item "signed\rubylight-setup-$env:VERSION.exe" "target\butterpollo-setup-$env:VERSION.exe"
           .\rust\release\sign-artifacts.ps1 -Phase CheckSigned -TargetDirectory target -Version $env:VERSION
@@ -1178,6 +1190,8 @@ jobs:
           # The Linux packages with a list of their own: SHA256SUMS is what the signed Windows files were tested with.
           gh run download "$BUILD" -n rubylight-linux-x86_64 -D linux
           for format in deb rpm pkg.tar.zst; do test -f "linux/rubylight-$VERSION-linux-x86_64.$format"; done
+          python3 client/protocol/traverse/test_network_sources.py linux/rubylight-network-sdk-sources.tar.gz
+          python3 client/protocol/traverse/verify_networks.py host "out/rubylight-$VERSION-windows-x64.zip"
           (cd linux && sha256sum * > SHA256SUMS-linux)
           mv linux/* out/
           flags=()
