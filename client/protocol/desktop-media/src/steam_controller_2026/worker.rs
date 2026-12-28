@@ -1426,22 +1426,42 @@ mod outbox_tests {
     fn rumble_expires_and_idle_puck_rejects_output() {
         let outputs = Arc::new(Mutex::new(Vec::new()));
         let written = || std::mem::take(&mut *outputs.lock().unwrap());
-        let start = Instant::now();
         let link_id = new_link_id();
         let mut dev = linked_puck(link_id, Arc::clone(&outputs), |_, _| Ok(0));
-        let on = sc26_hid::build_rumble_report(0x1234, 0xABCD).to_vec();
-        let off = sc26_hid::build_rumble_report(0, 0).to_vec();
+        let on = sc26_hid::build_rumble_report(0x1234, 0xABCD);
+        let off = sc26_hid::build_rumble_report(0, 0);
 
+        assert_eq!(RUMBLE_REFRESH, Duration::from_millis(40));
         assert_eq!(RUMBLE_LIMIT, Duration::from_secs(30), "as SDL's pads");
         dev.set_rumble(0x1234, 0xABCD, RUMBLE_LIMIT);
-        dev.refresh_rumble(start + RUMBLE_LIMIT - Duration::from_secs(1));
-        assert_eq!(written(), [on.clone(), on.clone()]);
-        let end = dev.rumble.as_ref().unwrap().ends_at;
+        let start = dev.rumble.as_ref().unwrap().written_at;
+        let just_before = RUMBLE_REFRESH - Duration::from_millis(1);
+        assert_eq!(written(), [on]);
+        dev.refresh_rumble(start + just_before);
+        assert!(written().is_empty());
+        dev.refresh_rumble(start + RUMBLE_REFRESH);
+        assert_eq!(written(), [on]);
+
+        // A delayed actor writes once, then waits a full interval from that write.
+        // It neither replays the missed writes nor extends the host's deadline.
+        let end = start + RUMBLE_LIMIT;
+        let late = end - Duration::from_secs(1) + RUMBLE_REFRESH / 2;
+        dev.refresh_rumble(late);
+        assert_eq!(written(), [on]);
+        dev.refresh_rumble(late + just_before);
+        assert!(written().is_empty());
+        dev.refresh_rumble(late + RUMBLE_REFRESH);
+        assert_eq!(written(), [on]);
         dev.refresh_rumble(end);
         dev.refresh_rumble(end + RUMBLE_LIMIT);
         assert_eq!(written(), [off], "stopped once, then silent");
 
+        dev.set_rumble(0x1234, 0xABCD, RUMBLE_LIMIT);
+        let restarted = dev.rumble.as_ref().unwrap().written_at;
+        assert_eq!(written(), [on]);
         dev.unlink();
+        dev.refresh_rumble(restarted + RUMBLE_REFRESH);
+        dev.refresh_rumble(restarted + RUMBLE_LIMIT);
         for output in old_outputs() {
             dev.apply_output(TargetedOutput { link_id, output });
         }

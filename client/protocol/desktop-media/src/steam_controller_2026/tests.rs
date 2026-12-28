@@ -46,8 +46,8 @@ struct MockState {
     unit_serial: &'static str,
     /// The controllers send nothing by themselves: asleep, or gone without a word.
     silent: bool,
-    /// The controllers send an idle state report whenever no other report waits, as real ones do.
-    streaming: bool,
+    /// State to send on each blocking read when no queued report is waiting.
+    streaming_report: Option<Vec<u8>>,
 }
 
 /// The state report of a controller nobody touches. Its firmware sends one every 4 ms, and the
@@ -63,16 +63,20 @@ struct MockHidDevice {
 }
 
 impl HidDevice for MockHidDevice {
-    fn read_timeout(&mut self, buf: &mut [u8], _timeout_ms: i32) -> Result<usize, String> {
+    fn read_timeout(&mut self, buf: &mut [u8], timeout_ms: i32) -> Result<usize, String> {
         let mut st = self.state.lock().unwrap();
-        let pkt = match st.in_reports.pop_front() {
-            Some(pkt) => pkt,
-            None if st.streaming => {
-                drop(st);
-                std::thread::sleep(Duration::from_millis(1));
-                idle_state_report()
-            }
-            None => return Ok(0),
+        let pkt = if let Some(pkt) = st.in_reports.pop_front() {
+            pkt
+        } else if timeout_ms > 0
+            && let Some(pkt) = st.streaming_report.clone()
+        {
+            // Only the first read can wait for a future report. Sleeping on each
+            // zero-timeout drain can stall rumble for a whole batch of timer ticks.
+            drop(st);
+            std::thread::sleep(Duration::from_millis(1));
+            pkt
+        } else {
+            return Ok(0);
         };
         let len = pkt.len().min(buf.len());
         buf[..len].copy_from_slice(&pkt[..len]);
@@ -173,11 +177,11 @@ impl HidBackend for MockBackend {
         let device = MockHidDevice {
             state: Arc::clone(&self.0),
         };
-        Ok(if own_handle && !st.silent {
-            reporting_for_test(device)
-        } else {
-            Box::new(device)
-        })
+        // A stream supplies its own first report in the format of its transport.
+        if own_handle && !st.silent && st.streaming_report.is_none() {
+            return Ok(reporting_for_test(device));
+        }
+        Ok(Box::new(device))
     }
 }
 
@@ -2387,16 +2391,17 @@ fn a_controller_that_stops_reporting_is_released_and_announced_again_when_it_rep
         );
         let _ = drain(&mut q);
 
-        // It stays released for as long as it is silent.
+        // An open handle without a controller needs no watchdog traffic.
+        let features_before = state.lock().unwrap().sent_features.len();
         now += Duration::from_secs(600);
         let quiet = mgr.drain_reports_at(true, now);
         assert!(quiet.is_empty(), "{pid:#06x}");
         assert!(quiet.removed_slots.is_empty(), "{pid:#06x}");
         assert!(!mgr.has_unannounced(), "{pid:#06x}");
+        assert_eq!(state.lock().unwrap().sent_features.len(), features_before);
 
         // Its next state report brings it back the way a new controller arrives: set up again,
         // then identity, attributes and arrival.
-        let features_before = state.lock().unwrap().sent_features.len();
         now += Duration::from_millis(4);
         push(state_report(pid, sc26_btn::B));
         let back = mgr.drain_reports_at(true, now);
@@ -2602,15 +2607,38 @@ fn a_listed_controller_is_not_announced_before_its_first_state_report() {
 }
 
 #[test]
-fn worker_releases_a_controller_that_stops_reporting_and_takes_it_back() {
-    use nightjar_policy::sc26_hid::SC26_BLE_PRODUCT_ID;
+fn streaming_mock_drains_only_reports_that_are_already_waiting() {
+    let queued = state_report(SC26_USB_PRODUCT_ID, sc26_btn::A);
+    let mut device = MockHidDevice {
+        state: Arc::new(Mutex::new(MockState {
+            in_reports: VecDeque::from([queued.clone()]),
+            streaming_report: Some(idle_state_report()),
+            ..Default::default()
+        })),
+    };
+    let mut buf = [0; FEATURE_REPORT_SIZE];
+    let len = device.read_timeout(&mut buf, 0).unwrap();
+    assert_eq!(&buf[..len], queued);
+    assert_eq!(device.read_timeout(&mut buf, 0), Ok(0));
+    let len = device.read_timeout(&mut buf, 8).unwrap();
+    assert_eq!(&buf[..len], idle_state_report());
+    assert_eq!(device.read_timeout(&mut buf, 0), Ok(0));
+}
 
-    for pid in [SC26_USB_PRODUCT_ID, SC26_BLE_PRODUCT_ID] {
+#[test]
+fn worker_releases_a_controller_that_stops_reporting_and_takes_it_back() {
+    use nightjar_policy::sc26_hid::{SC26_BLE_PRODUCT_ID, build_rumble_report};
+    use rubylight_protocol::steam_controller::LI_SCATTR_TRANSPORT_BLE;
+
+    for (pid, transport) in [
+        (SC26_USB_PRODUCT_ID, LI_SCATTR_TRANSPORT_USB),
+        (SC26_BLE_PRODUCT_ID, LI_SCATTR_TRANSPORT_BLE),
+    ] {
         let state = Arc::new(Mutex::new(MockState {
             devices: vec![sc26_info(pid, "1-24")],
             fw_build_time: 0x6A4D_85E3,
-            unit_serial: "QUIET2",
-            streaming: true,
+            unit_serial: "QUIET1",
+            streaming_report: Some(state_report(pid, 0)),
             ..Default::default()
         }));
         let registry = Registry::new();
@@ -2629,6 +2657,13 @@ fn worker_releases_a_controller_that_stops_reporting_and_takes_it_back() {
             removed.extend(mgr.drain_reports(true).removed_slots);
             std::thread::sleep(Duration::from_millis(5));
         };
+        let check_arrival = |q: &mut InputQueue, serial: &[u8]| {
+            let pkts = drain(q);
+            let attrs = SteamAttributes::decode(&pkts[1]).expect("attributes before the arrival");
+            assert_eq!(attrs.transport, transport, "{pid:#06x}");
+            assert_eq!(&attrs.unit_serial[..serial.len()], serial, "{pid:#06x}");
+            assert_eq!(pkt_magic(&pkts[2]), magic::CONTROLLER_ARRIVAL, "{pid:#06x}");
+        };
 
         let deadline = Instant::now() + Duration::from_secs(2);
         while mgr.count() < 1 {
@@ -2636,23 +2671,33 @@ fn worker_releases_a_controller_that_stops_reporting_and_takes_it_back() {
             poll(&mut mgr, &mut removed);
         }
         mgr.announce_all(mgr.active_mask(), true, &mut q);
+        check_arrival(&mut q, b"QUIET1");
         mgr.rumble(Some(0), 0x4000, 0x4000);
 
-        // A controller that keeps reporting stays, for several times the silence it is given,
-        // while the worker writes its rumble again and again.
-        let healthy_until = Instant::now() + silence * 4;
-        while Instant::now() < healthy_until {
+        // Observe actual writes across four silence intervals. A delayed test thread
+        // cannot count time spent waiting for the worker as time spent rumbling.
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !matches!(
+            state.lock().unwrap().written_at.as_slice(),
+            [first, .., last] if *last - *first >= silence * 4
+        ) {
+            assert!(
+                Instant::now() < deadline,
+                "{pid:#06x}: rumble did not repeat"
+            );
             poll(&mut mgr, &mut removed);
         }
         assert!(removed.is_empty(), "{pid:#06x}");
         assert_eq!(mgr.count(), 1, "{pid:#06x}");
-        assert!(
-            state.lock().unwrap().written_outputs.len() >= 2,
-            "{pid:#06x}: the rumble is written again while it lasts"
-        );
+        let on = build_rumble_report(0x4000, 0x4000);
+        {
+            let st = state.lock().unwrap();
+            assert!(st.written_outputs.len() >= 2, "{pid:#06x}");
+            assert!(st.written_outputs.iter().all(|w| w == &on), "{pid:#06x}");
+        }
 
         // Its reports stop: released, handle open, and the rumble is not written any more.
-        state.lock().unwrap().streaming = false;
+        state.lock().unwrap().streaming_report = None;
         let deadline = Instant::now() + Duration::from_secs(2);
         while removed.is_empty() {
             assert!(Instant::now() < deadline, "{pid:#06x}: not released");
@@ -2663,7 +2708,8 @@ fn worker_releases_a_controller_that_stops_reporting_and_takes_it_back() {
         assert_eq!(mgr.open_count(), 1, "{pid:#06x}");
         assert_eq!(state.lock().unwrap().close_count, 0, "{pid:#06x}");
         let written = state.lock().unwrap().written_outputs.len();
-        let quiet_until = Instant::now() + Duration::from_millis(150);
+        mgr.rumble(None, 0x1234, 0xABCD);
+        let quiet_until = Instant::now() + silence;
         while Instant::now() < quiet_until {
             poll(&mut mgr, &mut removed);
         }
@@ -2675,8 +2721,11 @@ fn worker_releases_a_controller_that_stops_reporting_and_takes_it_back() {
         assert_eq!(mgr.count(), 0, "{pid:#06x}");
 
         // Its reports come back: announced again with fresh attributes.
-        let _ = drain(&mut q);
-        state.lock().unwrap().streaming = true;
+        {
+            let mut st = state.lock().unwrap();
+            st.unit_serial = "QUIET2";
+            st.streaming_report = Some(state_report(pid, 0));
+        }
         let deadline = Instant::now() + Duration::from_secs(2);
         while mgr.count() < 1 {
             assert!(Instant::now() < deadline, "{pid:#06x}: not linked again");
@@ -2684,11 +2733,14 @@ fn worker_releases_a_controller_that_stops_reporting_and_takes_it_back() {
         }
         assert!(mgr.has_unannounced(), "{pid:#06x}");
         mgr.announce_new(mgr.active_mask(), true, &mut q);
-        let pkts = drain(&mut q);
-        let attrs = SteamAttributes::decode(&pkts[1]).expect("attributes before the arrival");
-        assert_eq!(&attrs.unit_serial[..6], b"QUIET2", "{pid:#06x}");
-        assert_eq!(pkt_magic(&pkts[2]), magic::CONTROLLER_ARRIVAL, "{pid:#06x}");
+        check_arrival(&mut q, b"QUIET2");
         assert_eq!(removed, vec![0], "{pid:#06x}");
+        assert_eq!(state.lock().unwrap().open_count, 1, "{pid:#06x}");
+        assert_eq!(
+            state.lock().unwrap().written_outputs.len(),
+            written,
+            "{pid:#06x}"
+        );
 
         mgr.shutdown();
     }
