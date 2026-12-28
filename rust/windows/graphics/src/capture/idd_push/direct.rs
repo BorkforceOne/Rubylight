@@ -43,15 +43,16 @@ impl Session {
         if current == requested || (current.is_none() && !self.started) {
             return Ok(());
         }
-        // A policy change can arrive between health checks. Never replace a
-        // failed generation before device recovery has seen the failure.
-        self.check()?;
-        if self.ring.fences.direct.is_some() {
-            // A changed request first gets a new RGB picture. In particular,
-            // never apply old conversion constants after a display change.
-            return self.switch_conversion(None);
+        if current.is_some() {
+            // A changed request first gets a new RGB picture. Never replace
+            // a failed generation before device recovery sees the failure.
+            self.check()?;
+            if self.ring.fences.direct.is_some() {
+                self.switch_conversion(None)?;
+            }
+            return Ok(());
         }
-        let Some(conversion) = requested.filter(|_| self.started) else {
+        let Some(conversion) = requested else {
             return Ok(());
         };
         // D3D12 PSO creation can take hundreds of milliseconds on a cold
@@ -71,6 +72,12 @@ impl Session {
                 return Ok(());
             }
             ring::DirectSetup::Ready => {}
+        }
+        // Keep the normal health-check cadence during preparation. Only
+        // recheck immediately when a generation is about to be retired.
+        self.check()?;
+        if !self.started {
+            return Ok(());
         }
         if let Err(error) = self.switch_conversion(Some(conversion)) {
             if crate::device_loss::DeviceLost::from_error(&error).is_some()

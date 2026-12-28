@@ -118,26 +118,35 @@ impl Direct {
         }
     }
 
-    fn fits(&self, desc: &D3D12_RESOURCE_DESC, format: u32) -> bool {
+    fn single_texture(desc: &D3D12_RESOURCE_DESC) -> bool {
         desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
-            && desc.Width == u64::from(self.conversion.width())
-            && desc.Height == self.conversion.height()
-            && desc.Format.0 as u32 == format
             && desc.DepthOrArraySize == 1
             && desc.MipLevels == 1
             && desc.SampleDesc.Count == 1
             && desc.SampleDesc.Quality == 0
     }
 
-    pub(crate) fn supports_source(&self, desc: &D3D12_RESOURCE_DESC) -> bool {
-        self.fits(desc, self.conversion.source_format())
+    /// Also used before warmup, while a refusal can leave the RGB ring intact.
+    pub(crate) fn shader_readable(desc: &D3D12_RESOURCE_DESC) -> bool {
+        Self::single_texture(desc)
             && !desc
                 .Flags
                 .contains(D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE)
     }
 
+    fn fits(&self, desc: &D3D12_RESOURCE_DESC, format: u32) -> bool {
+        desc.Width == u64::from(self.conversion.width())
+            && desc.Height == self.conversion.height()
+            && desc.Format.0 as u32 == format
+    }
+
+    pub(crate) fn supports_source(&self, desc: &D3D12_RESOURCE_DESC) -> bool {
+        Self::shader_readable(desc) && self.fits(desc, self.conversion.source_format())
+    }
+
     pub(crate) fn supports_target(&self, desc: &D3D12_RESOURCE_DESC) -> bool {
-        self.fits(desc, self.conversion.target_format())
+        Self::single_texture(desc)
+            && self.fits(desc, self.conversion.target_format())
             && desc
                 .Flags
                 .contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)

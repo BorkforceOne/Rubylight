@@ -245,11 +245,11 @@ impl OpenRing12 {
         d3d12: &ID3D12Device,
         copier: &Copier,
     ) -> Result<Self, OpenError> {
-        if handles.direct_failed.load(Ordering::Acquire) {
-            return Err((ring::STATUS_DIRECT_UNAVAILABLE, 0));
-        }
         if luid_key(handles.adapter) != luid_key(device.luid) {
             return Err((ring::STATUS_WRONG_ADAPTER, device.luid.LowPart));
+        }
+        if handles.direct_failed.load(Ordering::Acquire) {
+            return Err((ring::STATUS_DIRECT_UNAVAILABLE, 0));
         }
         let Some((written_h, released_h)) = &handles.fences else {
             return Err((ring::STATUS_OPEN_FAILED, 0));
@@ -524,11 +524,11 @@ impl OpenRing11 {
         d3d11: &ID3D11Device,
         context: &ID3D11DeviceContext,
     ) -> Result<Self, OpenError> {
-        if handles.is_direct() {
-            return Err((ring::STATUS_DIRECT_UNAVAILABLE, 0));
-        }
         if luid_key(handles.adapter) != luid_key(device.luid) {
             return Err((ring::STATUS_WRONG_ADAPTER, device.luid.LowPart));
+        }
+        if handles.is_direct() {
+            return Err((ring::STATUS_DIRECT_UNAVAILABLE, 0));
         }
         let failed = |e: windows::core::Error| (ring::STATUS_OPEN_FAILED, e.code().0 as u32);
         let fenced = handles.fences.is_some();

@@ -14,6 +14,32 @@ mod pattern;
 
 const SAMPLES: usize = 128;
 
+#[test]
+fn direct_warmup_requires_a_shader_readable_single_surface() {
+    let mut surface = D3D12_RESOURCE_DESC {
+        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+        Width: 1920,
+        Height: 1080,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        MipLevels: 1,
+        DepthOrArraySize: 1,
+        SampleDesc: DXGI_SAMPLE_DESC {
+            Count: 1,
+            Quality: 0,
+        },
+        ..Default::default()
+    };
+    assert!(driver::Direct::shader_readable(&surface));
+    surface.Flags = D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
+    assert!(!driver::Direct::shader_readable(&surface));
+    surface.Flags = D3D12_RESOURCE_FLAG_NONE;
+    surface.SampleDesc.Count = 2;
+    assert!(!driver::Direct::shader_readable(&surface));
+    surface.SampleDesc.Count = 1;
+    surface.MipLevels = 2;
+    assert!(!driver::Direct::shader_readable(&surface));
+}
+
 /// Record once. The allocator and every resource outlive all replays.
 fn record(
     queue: &Compute,

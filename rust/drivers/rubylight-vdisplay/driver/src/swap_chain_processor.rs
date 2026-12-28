@@ -32,9 +32,8 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Direct3D12::{
     D3D12_HEAP_FLAG_NONE, D3D12_HEAP_PROPERTIES, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_DESC,
-    D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE,
-    D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON, D3D12_TEXTURE_LAYOUT_UNKNOWN,
-    ID3D12Device, ID3D12Resource,
+    D3D12_RESOURCE_DIMENSION_TEXTURE2D, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON,
+    D3D12_TEXTURE_LAYOUT_UNKNOWN, ID3D12Device, ID3D12Resource,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G10_NONE_P709, DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
@@ -395,6 +394,7 @@ impl SwapChainProcessor {
                         acquire_at,
                     );
                 } else if surface.is_none() {
+                    rings.readable_source = None;
                     rings.retained.latest = false;
                     if let Some(h) = &rings.handles {
                         h.reject_direct(0);
@@ -680,6 +680,9 @@ struct RingState12 {
     seen: Option<u64>,
     handles: Option<Arc<RingHandles>>,
     open: Option<OpenRing12>,
+    /// Shape of the last readable acquisition, even when the sparse
+    /// retained snapshot belongs to an older desktop picture.
+    readable_source: Option<(u32, u32, u32)>,
     retained: Retained12,
     /// Set when `close_open_ring` already spent its bounded drain budget without completing.
     drain_failed: bool,
@@ -928,9 +931,14 @@ impl RingState12 {
                 && self.open.is_some()
                 && !h.is_direct()
                 && h.header().direct_setup() == ring::DirectSetup::Requested
-                && let Some(ready) = copier.warm_direct(d3d12, h.format == ring::FORMAT_RGBA16F)
             {
-                h.header().direct_prepared(ready);
+                if self.readable_source != Some((h.width, h.height, h.format)) {
+                    h.header().direct_prepared(false);
+                } else if let Some(ready) =
+                    copier.warm_direct(d3d12, h.format == ring::FORMAT_RGBA16F)
+                {
+                    h.header().direct_prepared(ready);
+                }
             }
             return false;
         }
@@ -1058,10 +1066,9 @@ impl RingState12 {
         );
         stats.surface_format.store(format, Ordering::Release);
         stats.acquired.fetch_add(1, Ordering::AcqRel);
-        let eligible = direct_color(format, color)
-            && !desc
-                .Flags
-                .contains(D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE);
+        let eligible =
+            direct_color(format, color) && crate::copier::direct::Direct::shader_readable(&desc);
+        self.readable_source = eligible.then_some((width, height, format));
         self.retained.latest = false;
         if !eligible && let Some(h) = self.handles.as_ref().filter(|h| h.is_direct()) {
             h.reject_direct(format);
@@ -1361,6 +1368,13 @@ impl RingState11 {
         worker_id: u64,
     ) -> bool {
         if self.seen == Some(monitor.ring_gen.load(Ordering::Acquire)) {
+            // The assignment may have fallen back to D3D11 after the host
+            // chose D3D12. Leave the working RGB generation in place.
+            if let Some(h) = &self.handles
+                && h.header().direct_setup() == ring::DirectSetup::Requested
+            {
+                h.header().direct_prepared(false);
+            }
             return false;
         }
         let (seq, handles) = monitor.ring();

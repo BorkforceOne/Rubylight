@@ -46,8 +46,12 @@ fn convert(queue: &Arc<Compute>, rgb: &GpuImage, tag: DirectRgb) -> Result<GpuIm
 #[ignore = "requires AMD AMF with HEVC Main and Main10, and shared NV12/P010 UAVs"]
 fn gpu_amf_repeats_direct_frames_and_returns_to_rgb() -> Result<()> {
     let _com = crate::capture::ComGuard::new()?;
-    let gpu = Device::new("")?;
+    let mut gpu = Device::new("")?;
     anyhow::ensure!(butterpollo_media_policy::encoder_gpu::is_amd(gpu.vendor));
+    // The test supplies real scRGB codes. An attached SDR monitor would
+    // otherwise mark the FP16 upload as an SDR advanced-color desktop.
+    gpu.forget_color();
+    let options = Config::parse("hdr_dynamic_metadata = false\n")?;
     for (hdr, pixel, format) in [
         (false, Pixel::Bgra8, "nv12"),
         (true, Pixel::RgbaF16, "p010"),
@@ -57,6 +61,7 @@ fn gpu_amf_repeats_direct_frames_and_returns_to_rgb() -> Result<()> {
             height: 384,
             codec: 1,
             hdr,
+            sdr_tone_map: options.hdr_sdr_tone_map(),
             fps: 60,
             csc_mode: if hdr { 4 } else { 2 },
             bitrate_kbps: 12000,
@@ -80,15 +85,17 @@ fn gpu_amf_repeats_direct_frames_and_returns_to_rgb() -> Result<()> {
             assert!(encoder.converts_on_compute());
             assert!(encoder.direct_rgb(&rgb).is_none());
         }
-        let options = Config::parse("hdr_dynamic_metadata = false\n")?;
         let queue = Compute::for_device_for_config(&gpu.device, &options)?;
         let mut encoder = Encoder::new_gpu_options(&config, &rgb, &options)?;
         assert_eq!(encoder.backend(), "amf");
         assert!(encoder.converts_on_compute());
         encoder.set_luminance(203., 1.);
+        let constants = crate::gpu_color::frame_constants(&config, &rgb, [203., 1.]);
+        let expected = DirectRgb::new(constants).map_err(|error| anyhow::anyhow!("{error}"))?;
         let tag = encoder
             .direct_rgb(&rgb)
             .context("native input was refused")?;
+        assert_eq!(tag, expected);
         assert_eq!(tag.ten_bit(), hdr);
         // Different bars in the middle reveal a stale cached RGB repeat.
         bars.bytes.rotate_left(bars.stride / 2);
@@ -100,6 +107,7 @@ fn gpu_amf_repeats_direct_frames_and_returns_to_rgb() -> Result<()> {
         let mut frames = vec![];
         for image in [&rgb, &direct, &recovered] {
             for repeat in 0..3 {
+                encoder.set_repeat(repeat != 0);
                 frames.extend(encoder.encode_gpu(image, repeat == 0, config.bitrate_kbps)?);
             }
             let deadline = Instant::now() + Duration::from_secs(3);
