@@ -150,13 +150,14 @@ impl Watch {
         } else {
             vbr
         });
+        // Skips can start at the last IDR before QP feedback becomes available.
+        self.stall.picture(bytes, idr, repeat, coded);
         if !self.feedback || !self.due() {
             return false;
         }
         // Repeat pictures are still pictures: neither rule counts them; a sharp
         // page with a caret also stays under the blur rule's tenth-per-second floor.
         self.blur.picture(bytes, quantizer, repeat, coded);
-        self.stall.picture(bytes, idr, repeat, coded);
         if self.blur.lasts(applied_kbps) || self.stall.lasts(coded) {
             self.triggered = true;
             true
@@ -255,6 +256,22 @@ mod tests {
             &h264,
             12_000,
         )));
+    }
+
+    #[test]
+    fn skipped_pictures_after_an_earlier_idr_survive_feedback_start() {
+        let coded = stream(0);
+        // At 12 Mbps and 60 fps, VBR counts 10,000 bits per picture.
+        let mut watch = Watch::new(false, 20_000);
+        assert!(!watch.picture(49_700, 0, true, false, &coded, 12_000));
+        assert!(!watch.feedback_needed());
+        let skipped = |watch: &mut Watch| watch.picture(80, 0, false, false, &coded, 12_000);
+        assert!(!skipped(&mut watch));
+        assert!(watch.feedback_needed());
+        watch.feedback_on();
+        assert!((1..29).all(|_| !skipped(&mut watch)));
+        assert!(skipped(&mut watch));
+        assert!(!skipped(&mut watch));
     }
 
     #[test]
