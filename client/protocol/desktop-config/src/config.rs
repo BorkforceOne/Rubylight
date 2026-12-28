@@ -238,6 +238,9 @@ pub struct Settings {
     pub graphics_card: GraphicsCard,
     /// Where Nightjar shows itself on Linux ([`DisplayOutput`]); for the whole app, read at start.
     pub display_output: DisplayOutput,
+    /// Whether Nightjar asks AMD's Linux Mesa drivers for low-latency VCN decoding
+    /// (`lowlatencydec`); for the whole app, read at start before Mesa loads.
+    pub amd_low_latency_decode: AmdLowLatencyDecode,
     /// Opt-in SteamOS pre-stream recovery for BenQ GR10 docks when a VRR-capable display loses its
     /// DRM `vrr_capable` state. Off by default; has zero effect on non-Steam-Deck / non-GR10 hardware.
     pub steamos_dock_vrr_recovery: bool,

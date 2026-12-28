@@ -844,34 +844,75 @@ pub(crate) fn prepare_process_env() -> Vec<String> {
     // Before SDL, VAAPI or Vulkan load Mesa.
     #[cfg(target_os = "linux")]
     {
+        let setting = saved_amd_low_latency_decode();
+        let has_battery = amd_decode::system_has_battery();
         let get = |name: &str| std::env::var(name).ok();
         notes.push(amd_decode_note(
+            setting,
             get("NIGHTJAR_AMD_LOW_LATENCY_DECODE").as_deref(),
+            has_battery,
             get("AMD_DEBUG").as_deref(),
             get("R600_DEBUG").as_deref(),
             get("RADV_PERFTEST").as_deref(),
         ));
-        amd_decode::request();
+        amd_decode::request_with(setting, has_battery);
     }
     notes
+}
+
+/// Reads `amd_low_latency_decode` directly from saved `settings.json` without creating folders or
+/// touching backup state (called in `prepare_process_env` before `logpipe::start` and `apply_pending`).
+#[cfg(target_os = "linux")]
+pub(crate) fn saved_amd_low_latency_decode() -> config::AmdLowLatencyDecode {
+    let Ok(dir) = config::config_dir() else {
+        return config::AmdLowLatencyDecode::default();
+    };
+    saved_amd_low_latency_decode_in(&dir)
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn saved_amd_low_latency_decode_in(dir: &std::path::Path) -> config::AmdLowLatencyDecode {
+    #[derive(serde::Deserialize)]
+    struct SavedAmdDecode {
+        #[serde(default)]
+        amd_low_latency_decode: config::AmdLowLatencyDecode,
+    }
+    let Ok(text) = std::fs::read_to_string(dir.join("settings.json")) else {
+        return config::AmdLowLatencyDecode::default();
+    };
+    serde_json::from_str::<SavedAmdDecode>(&text)
+        .map(|saved| saved.amd_low_latency_decode)
+        .unwrap_or_default()
 }
 
 /// Formats the AMD low-latency decode environment note before Mesa loads so `main` can write it
 /// once `logpipe` captures stderr.
 #[cfg(any(target_os = "linux", test))]
 pub(crate) fn amd_decode_note(
+    setting: config::AmdLowLatencyDecode,
     switch: Option<&str>,
+    has_battery: bool,
     amd_debug: Option<&str>,
     r600_debug: Option<&str>,
     radv_perftest: Option<&str>,
 ) -> String {
-    match amd_decode::variables(switch, amd_debug, r600_debug, radv_perftest) {
-        Some((amd, radv)) => format!(
-            "nightjar: AMD low-latency decode asked for: AMD_DEBUG={amd} RADV_PERFTEST={radv} (Mesa drivers with lowlatencydec use it)"
+    match amd_decode::decide(
+        setting,
+        switch,
+        has_battery,
+        amd_debug,
+        r600_debug,
+        radv_perftest,
+    ) {
+        amd_decode::Decision::Enable {
+            amd_debug: amd,
+            radv_perftest: radv,
+            reason,
+        } => format!(
+            "nightjar: AMD low-latency decode asked for ({reason}): AMD_DEBUG={amd} RADV_PERFTEST={radv} (Mesa drivers with lowlatencydec use it)"
         ),
-        None => {
-            "nightjar: AMD low-latency decode not asked for (NIGHTJAR_AMD_LOW_LATENCY_DECODE=0)"
-                .to_owned()
+        amd_decode::Decision::Skip { reason } => {
+            format!("nightjar: AMD low-latency decode not asked for ({reason})")
         }
     }
 }

@@ -264,6 +264,7 @@ settings_fields!(
     plain renderer,
     plain graphics_card,
     plain display_output,
+    plain amd_low_latency_decode,
     plain mic_echo_cancel,
     plain mic_gain,
     plain mic_input_device,

@@ -123,6 +123,7 @@ const HIDDEN: &[&str] = &[
     "graphics_card",
     "renderer",
     "display_output",
+    "amd_low_latency_decode",
     "steamos_dock_vrr_recovery",
     "mcp_troubleshooting_enabled",
     "mcp_computer_use_enabled",

@@ -733,7 +733,10 @@ fn main() {
                         return 1;
                     }
                 }
-                amd_decode::request();
+                amd_decode::request_with(
+                    startup::saved_amd_low_latency_decode(),
+                    amd_decode::system_has_battery(),
+                );
                 let (code, text) = stream::pipeline::check_decoders(report);
                 if let Ok(output) = output {
                     let _ = std::fs::File::from(output).write_all(text.as_bytes());

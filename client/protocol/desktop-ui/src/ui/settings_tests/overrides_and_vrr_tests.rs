@@ -88,7 +88,7 @@ fn the_section_key_table_is_what_the_page_draws() {
         "frame_pacing" => !vrr,
         "fractional_vsync" => fractional_vsync_applies(&video_driver()),
         "steamos_dock_vrr_recovery" => cfg!(target_os = "linux"),
-        "renderer" | "display_output" => cfg!(target_os = "linux"),
+        "renderer" | "display_output" | "amd_low_latency_decode" => cfg!(target_os = "linux"),
         "swap_macos_modifiers" => cfg!(any(
             target_os = "macos",
             target_os = "ios",
@@ -298,6 +298,11 @@ fn the_developer_rows_and_diagnostics_are_in_debug() {
                 );
                 assert_eq!(
                     drawn.contains(&"display_output"),
+                    cfg!(target_os = "linux") && screen == Screen::Settings,
+                    "{drawn:?}"
+                );
+                assert_eq!(
+                    drawn.contains(&"amd_low_latency_decode"),
                     cfg!(target_os = "linux") && screen == Screen::Settings,
                     "{drawn:?}"
                 );

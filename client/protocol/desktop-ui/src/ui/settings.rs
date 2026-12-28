@@ -275,6 +275,7 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["sdr_10bit"],
         &["native_decoding"],
         &["display_output"],
+        &["amd_low_latency_decode"],
         &["steamos_dock_vrr_recovery"],
         &["mcp_troubleshooting_enabled"],
         &["mcp_computer_use_enabled"],

@@ -2,11 +2,12 @@
 //! Generated from `client/protocol/policy/settings.toml` by `client/scripts/generate-settings.py`; do not edit by hand.
 
 use super::{
-    AnalogScrolling, AudioChannels, CardSize, CodecPreference, DecoderPreference, DisplayOutput,
-    ErrorCorrection, FrameGeneration, FramePacing, GamepadMenuCombo, GamepadQuitCombo,
-    GraphicsCard, HomeGroup, HomeLayout, HomeOrder, HomeSort, HostDisplay, Language, MicEcho,
-    MouseMode, NativeDecoding, OpenOnStart, OverlayCorner, OverlayMode, PyroWaveDecoder,
-    QualityMode, ReduceMotion, Renderer, Settings, Theme, Upscaling, VideoScaling, WindowMode,
+    AmdLowLatencyDecode, AnalogScrolling, AudioChannels, CardSize, CodecPreference,
+    DecoderPreference, DisplayOutput, ErrorCorrection, FrameGeneration, FramePacing,
+    GamepadMenuCombo, GamepadQuitCombo, GraphicsCard, HomeGroup, HomeLayout, HomeOrder,
+    HomeSort, HostDisplay, Language, MicEcho, MouseMode, NativeDecoding, OpenOnStart,
+    OverlayCorner, OverlayMode, PyroWaveDecoder, QualityMode, ReduceMotion, Renderer, Settings,
+    Theme, Upscaling, VideoScaling, WindowMode,
 };
 
 pub use nightjar_policy::settings_catalog_gen::{
@@ -101,6 +102,7 @@ pub const DESKTOP_SETTING_KEYS: &[&str] = &[
     "renderer",
     "graphics_card",
     "display_output",
+    "amd_low_latency_decode",
     "steamos_dock_vrr_recovery",
     "microphone",
     "mic_echo_cancel",
@@ -456,6 +458,7 @@ pub(super) fn default_settings() -> Settings {
         renderer: Renderer::Auto,
         graphics_card: GraphicsCard::Automatic,
         display_output: DisplayOutput::Automatic,
+        amd_low_latency_decode: AmdLowLatencyDecode::Automatic,
         steamos_dock_vrr_recovery: false,
         microphone: false,
         mic_echo_cancel: MicEcho::Auto,

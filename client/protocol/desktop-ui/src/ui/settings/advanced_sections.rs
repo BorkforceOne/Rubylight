@@ -114,6 +114,23 @@ pub(super) fn draw_advanced_sections(
                 )
             },
         );
+        setting_row(
+            ui,
+            s,
+            rows,
+            &["amd_low_latency_decode"],
+            "AMD low-latency decode",
+            "Shortens AMD video decoding slightly, but uses more GPU power and drains battery faster. Automatic keeps it off on devices with a battery and on for desktops; applies on next launch.",
+            |ui, s| {
+                widgets::choice(
+                    ui,
+                    "amd_low_latency_decode",
+                    &mut s.amd_low_latency_decode,
+                    crate::config::AmdLowLatencyDecode::ALL,
+                    |v| tr(v.label()),
+                )
+            },
+        );
         // A PC, game or profile can turn VRR on, and its page doesn't have this row.
         rows.unused(s.vrr, || {
             trf("Not used without {}", &[&tr("Variable refresh rate")])

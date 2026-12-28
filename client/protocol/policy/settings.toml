@@ -5296,6 +5296,14 @@ scope = "global"
 override_allowed = false
 
 [[desktop_setting]]
+key = "amd_low_latency_decode"
+search = ["amd", "battery", "power", "lowlatencydec", "vcn"]
+rust_type = "AmdLowLatencyDecode"
+default_expr = "AmdLowLatencyDecode::Automatic"
+scope = "global"
+override_allowed = false
+
+[[desktop_setting]]
 key = "steamos_dock_vrr_recovery"
 rust_type = "bool"
 default_expr = "false"

@@ -801,11 +801,67 @@ fn pyrowave_probe_error_logs_once_per_distinct_reason() {
 
 #[test]
 fn amd_decode_note_formats_enabled_and_disabled_for_logfile() {
-    let enabled = startup::amd_decode_note(None, Some("mem"), None, Some("dcc"));
+    use config::AmdLowLatencyDecode::{Automatic, Off, On};
+    let enabled = startup::amd_decode_note(Automatic, None, false, Some("mem"), None, Some("dcc"));
     assert!(enabled.contains("AMD_DEBUG=") && enabled.contains("RADV_PERFTEST="));
-    assert!(enabled.contains("lowlatencydec"));
-    let disabled = startup::amd_decode_note(Some("0"), Some("mem"), None, Some("dcc"));
+    assert!(enabled.contains("lowlatencydec") && enabled.contains("no system battery"));
+    let battery_skipped =
+        startup::amd_decode_note(Automatic, None, true, Some("mem"), None, Some("dcc"));
+    assert!(battery_skipped.contains("system battery present"));
+    let forced_on = startup::amd_decode_note(On, None, true, Some("mem"), None, Some("dcc"));
+    assert!(forced_on.contains("enabled in settings") && forced_on.contains("lowlatencydec"));
+    let forced_off = startup::amd_decode_note(Off, None, false, Some("mem"), None, Some("dcc"));
+    assert!(forced_off.contains("disabled in settings"));
+    let disabled =
+        startup::amd_decode_note(On, Some("0"), false, Some("mem"), None, Some("dcc"));
     assert!(disabled.contains("NIGHTJAR_AMD_LOW_LATENCY_DECODE=0"));
+}
+
+#[test]
+fn saved_amd_low_latency_decode_in_handles_missing_valid_and_malformed_files() {
+    use config::AmdLowLatencyDecode::{Automatic, Off, On};
+    let root = std::env::temp_dir()
+        .canonicalize()
+        .unwrap()
+        .join(format!("nightjar-saved-amd-decode-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+
+    // Missing directory returns Automatic and does not create the directory.
+    let missing = root.join("nonexistent");
+    assert_eq!(startup::saved_amd_low_latency_decode_in(&missing), Automatic);
+    assert!(!missing.exists());
+
+    std::fs::create_dir_all(&root).unwrap();
+    let settings = root.join("settings.json");
+
+    std::fs::write(&settings, r#"{"amd_low_latency_decode":"On"}"#).unwrap();
+    assert_eq!(startup::saved_amd_low_latency_decode_in(&root), On);
+
+    std::fs::write(&settings, r#"{"amd_low_latency_decode":"Off"}"#).unwrap();
+    assert_eq!(startup::saved_amd_low_latency_decode_in(&root), Off);
+
+    std::fs::write(&settings, r#"{"amd_low_latency_decode":"Automatic"}"#).unwrap();
+    assert_eq!(startup::saved_amd_low_latency_decode_in(&root), Automatic);
+
+    // Valid setting survives an unknown/invalid sibling field in settings.json.
+    std::fs::write(
+        &settings,
+        r#"{"amd_low_latency_decode":"On","future_setting":"UnknownVariant"}"#,
+    )
+    .unwrap();
+    assert_eq!(startup::saved_amd_low_latency_decode_in(&root), On);
+
+    // Missing field, invalid variant, and malformed JSON all fall back to Automatic.
+    std::fs::write(&settings, r#"{}"#).unwrap();
+    assert_eq!(startup::saved_amd_low_latency_decode_in(&root), Automatic);
+
+    std::fs::write(&settings, r#"{"amd_low_latency_decode":"Bogus"}"#).unwrap();
+    assert_eq!(startup::saved_amd_low_latency_decode_in(&root), Automatic);
+
+    std::fs::write(&settings, r#"{not json"#).unwrap();
+    assert_eq!(startup::saved_amd_low_latency_decode_in(&root), Automatic);
+
+    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
