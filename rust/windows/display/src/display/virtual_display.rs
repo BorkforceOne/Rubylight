@@ -153,6 +153,9 @@ impl VirtualDisplay {
             },
             CREATE_RETRY,
         )?;
+        // The driver can change physical timings before resolve, even
+        // when resolve fails and the new display is rolled back.
+        Topology::layout_written();
         dpi_baseline.added();
         let mut display = Self {
             driver,
@@ -691,8 +694,10 @@ impl VirtualDisplay {
                     let shown = all.iter().filter(|m| !m.display_name.is_empty());
                     shown.map(|m| &m.device_id).collect()
                 });
+                let _arrival = crate::display_arrangement::virtual_arrival(None)?;
                 activate_target(&self.routes()?, Recall::Keep)?
                     .context("owned virtual display has no connected route yet")?;
+                Topology::layout_written();
                 // Publish the change before the name lookup, which can lag
                 // the switch. Once the display is on, later heartbeats find
                 // it present, so a failed lookup must not leave the guard
@@ -733,6 +738,7 @@ impl VirtualDisplay {
         .min(1_000_000);
         let recreated = (self.mode.0, self.mode.1, listed);
         // One this heartbeat removed ([`Self::leave_d3d12`]) can still be departing.
+        let _arrival = crate::display_arrangement::virtual_arrival(None)?;
         let response = retry_busy(
             || {
                 self.driver.add_bytes(
@@ -748,6 +754,7 @@ impl VirtualDisplay {
             },
             DEPARTURE_WAIT,
         )?;
+        Topology::layout_written();
         // A new display: its driver list starts again from the mode it is created with.
         let previous_offered = std::mem::replace(&mut self.offered, vec![recreated]);
         let previous_protection = self.startup_protection.replace(protection);

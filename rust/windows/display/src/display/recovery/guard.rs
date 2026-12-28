@@ -550,7 +550,15 @@ impl Guard {
     pub(crate) fn before_layout(
         identity: &str,
         baseline: Option<&mut super::Snapshot>,
+        original: Option<&super::Snapshot>,
     ) -> Result<Option<super::Timing>> {
+        // A recovering virtual guard can already hold its own display slot.
+        if !crate::lock_unpoisoned(&SETTINGS)
+            .get(identity)
+            .is_some_and(|s| s.held.is_some())
+        {
+            return Ok(None);
+        }
         let slot = display_slot(identity);
         let _lock = crate::lock_unpoisoned(&slot);
         let Some(local) = crate::lock_unpoisoned(&SETTINGS)
@@ -562,7 +570,11 @@ impl Guard {
         };
         let reference = local.mode_rotation;
         let probe = || observed_timing(identity, reference);
-        let (rotation, now) = match probe().or_else(|_| probe()) {
+        let observation = match original {
+            Some(snapshot) => snapshot.observed_mode(identity, reference),
+            None => probe().or_else(|_| probe()),
+        };
+        let (rotation, now) = match observation {
             Ok(observation) => observation,
             Err(error) => {
                 tracing::warn!(identity, %error, "display timing unavailable before layout; ownership uncertain");

@@ -69,8 +69,35 @@ pub(super) fn repair_then_lay_out(
 /// are candidates for repair. Never discover new owners after a write.
 struct LayoutModes(Vec<(String, (u32, u32, u32))>);
 
+/// Windows can recall another timing at driver arrival, before Lease::acquire
+/// (or without it on rollback). Do not hold the layout lock over driver calls.
+pub fn virtual_arrival(original: Option<&Snapshot>) -> Result<impl Drop + use<>> {
+    struct Arrival(u64, LayoutModes);
+    impl Drop for Arrival {
+        fn drop(&mut self) {
+            // Verification logs each refusal and must not hide a creation error.
+            if Topology::layout_writes() != self.0 {
+                let _ = self.1.verify(None);
+            }
+        }
+    }
+    let mut state = crate::lock_unpoisoned(state());
+    Ok(Arrival(
+        Topology::layout_writes(),
+        LayoutModes::capture_from(&mut state, None, original)?,
+    ))
+}
+
 impl LayoutModes {
     fn capture(state: &mut State, joining: Option<&str>) -> Result<Self> {
+        Self::capture_from(state, joining, None)
+    }
+
+    fn capture_from(
+        state: &mut State,
+        joining: Option<&str>,
+        original: Option<&Snapshot>,
+    ) -> Result<Self> {
         let ids = state
             .owners
             .iter()
@@ -79,18 +106,20 @@ impl LayoutModes {
             .chain(joining);
         let mut modes = Vec::new();
         for id in ids {
-            if let Some(before) = crate::display::Guard::before_layout(id, state.before.as_mut())? {
+            if let Some(before) =
+                crate::display::Guard::before_layout(id, state.before.as_mut(), original)?
+            {
                 modes.push((id.to_owned(), before));
             }
         }
         Ok(Self(modes))
     }
 
-    fn verify(self, rollback: Option<&str>) -> Result<()> {
+    fn verify(&self, rollback: Option<&str>) -> Result<()> {
         let mut result = Ok(());
-        for (id, before) in self.0 {
+        for (id, before) in &self.0 {
             if let Err(error) =
-                crate::display::Guard::verify_layout(&id, before, Some(id.as_str()) == rollback)
+                crate::display::Guard::verify_layout(id, *before, Some(id.as_str()) == rollback)
             {
                 tracing::warn!(%id, %error, "could not verify physical display after layout");
                 result = result.and(Err(error));

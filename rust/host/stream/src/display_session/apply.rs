@@ -490,6 +490,10 @@ impl Prepared {
             None
         };
         let mut display = if retained.is_none() {
+            #[cfg(windows)]
+            let _arrival = virtual_mode
+                .then(|| display_arrangement::virtual_arrival(original.as_ref()))
+                .transpose()?;
             Some(Guard::new_virtual_options(
                 output,
                 virtual_mode,

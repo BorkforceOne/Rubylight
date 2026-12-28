@@ -1352,3 +1352,119 @@ fn manual_baselines_survive_layout_recall_without_a_rotation_lease() -> Result<(
     }
     Ok(())
 }
+
+#[test]
+fn virtual_join_remembers_the_manual_timing_before_driver_arrival() -> Result<()> {
+    use std::cell::Cell;
+    let desktop = (1920, 1080, 60000);
+    let stream = (3840, 2160, 60000);
+    let manual = (2560, 1440, 120000);
+    let mut original = Snapshot::decode(&serde_json::json!({
+        "topology":[["a"]],"primary":"a","modes":{"a":{"w":1440,"h":2560,"num":120,"den":1}}
+    }))?;
+    original.rotation.insert("a".into(), 2);
+    for failure in ["none", "creation", "positions", "mode"] {
+        let mut settings = Settings {
+            held: Some(stream),
+            mode_rotation: Some(1),
+            ..Default::default()
+        };
+        let mut baseline = original.clone();
+        baseline.rotation.insert("a".into(), 1);
+        let (_, applied) = apply_physical_mode(
+            &mut settings,
+            desktop,
+            stream,
+            None,
+            |_, _, _| Ok(()),
+            || Ok(()),
+            || Ok(stream),
+        )?;
+        applied?;
+        baseline.remember_timing("a", desktop, Some(1));
+        // A user turns A and selects 1440p120 before B's driver is called.
+        let (turn, raw) = original.observed_mode("a", settings.mode_rotation)?;
+        let before = before_turn(raw, turn);
+        let mut durable = desktop;
+        adopt_manual(&mut settings, before, || {
+            durable = before;
+            baseline.remember_timing("a", before, Some(1));
+            Ok(())
+        })?;
+        let live = Cell::new(stream);
+        let check = |settings: &mut Settings, prior| {
+            verify_timing(
+                settings,
+                prior,
+                false,
+                || Ok((Some((1, 1)), live.get())),
+                |old, _, _| {
+                    assert_eq!(old, manual);
+                    Ok(())
+                },
+                |_, wanted| {
+                    assert_eq!(wanted, manual);
+                    anyhow::ensure!(failure != "mode", "driver refused timing");
+                    live.set(wanted);
+                    Ok(())
+                },
+            )
+        };
+        // Even a failed creation can commit before rollback.
+        let creation = Topology::verified_layout(
+            || {
+                Topology::layout_written();
+                live.set(stream);
+                anyhow::ensure!(failure != "creation", "resolve");
+                Ok(())
+            },
+            || check(&mut settings, before),
+        );
+        assert_eq!(creation.is_err(), matches!(failure, "creation" | "mode"));
+        if failure != "creation" {
+            let at_join = live.get();
+            let joined = Topology::verified_layout(
+                || {
+                    Topology::layout_written();
+                    anyhow::ensure!(failure != "positions", "positioning");
+                    // The normal saved-layout repair puts back the pre-driver snapshot.
+                    live.set(manual);
+                    Ok(())
+                },
+                || check(&mut settings, at_join),
+            );
+            assert_eq!(joined.is_err(), failure == "positions");
+        }
+        let saved = baseline.observed_mode("a", Some(1))?.1;
+        assert_eq!(saved, manual);
+        assert_eq!(durable, manual);
+        let restored =
+            arrangement_mode(&settings, saved, Some((Some((1, 1)), live.get())), Some(1));
+        assert_eq!(restored, manual);
+        live.set(restored);
+        assert!(restore_settings(
+            &settings,
+            "a",
+            "A",
+            false,
+            Some(&[monitor("a", 1, false)]),
+            |_, _| unreachable!(),
+            |old, applied| {
+                if let Some(target) = restore_target(
+                    (None, live.get()),
+                    old,
+                    applied,
+                    settings.mode_requested,
+                    settings.mode_from,
+                ) {
+                    live.set(target);
+                }
+                Ok(())
+            },
+            |_, _| unreachable!(),
+            |_, _| unreachable!()
+        ));
+        assert_eq!(live.get(), manual);
+    }
+    Ok(())
+}
