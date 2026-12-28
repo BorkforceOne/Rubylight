@@ -123,9 +123,18 @@ if ($From) {
     if ($LASTEXITCODE -ne 0) { throw "Downloading $Tag's Windows files failed" }
 }
 
+# Certum changes the host binaries and installer. The third-party SDKs and
+# notices must remain matched before and after the signed zip is rebuilt.
+function Assert-NetworkPayload([string]$Path) {
+    $verify = Join-Path $PSScriptRoot '..\..\client\protocol\traverse\verify_networks.py'
+    & python $verify host $Path
+    if ($LASTEXITCODE -ne 0) { throw 'Private network payload verification failed' }
+}
+
 # The unsigned stub package.ps1 needs comes out of CI's installer, whose zip must be
 # the release's zip byte for byte.
 $payload = Get-Payload (Join-Path $download $setupName)
+if ($env:RUBYLIGHT_NETWORK_SDKS -eq '1') { Assert-NetworkPayload (Join-Path $download $zipName) }
 $zipBytes = [IO.File]::ReadAllBytes((Join-Path $download $zipName))
 $embedded = [byte[]]::new($payload.ZipLength)
 [Array]::Copy($payload.Bytes, $payload.StubLength, $embedded, 0, $payload.ZipLength)
@@ -161,6 +170,7 @@ Invoke-Phase 'ApplyInstaller' $installer
 # The signed installer must still carry the signed zip.
 $signedSetup = Join-Path $target "butterpollo-setup-$Version.exe"
 $signedZip = Join-Path $target 'butterpollo-rust-release.zip'
+if ($env:RUBYLIGHT_NETWORK_SDKS -eq '1') { Assert-NetworkPayload $signedZip }
 $payload = Get-Payload $signedSetup
 $embedded = [byte[]]::new($payload.ZipLength)
 [Array]::Copy($payload.Bytes, $payload.StubLength, $embedded, 0, $payload.ZipLength)

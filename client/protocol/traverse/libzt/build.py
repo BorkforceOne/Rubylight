@@ -50,26 +50,38 @@ def write_licenses(work, windows, notices):
         raise SystemExit("Missing LZ4 or lwIP source notices")
 
 
+def checkout(work):
+    def git(*args):
+        subprocess.run(["git", *args], cwd=work, check=True)
+
+    git("init", "--quiet")
+    git("fetch", "--depth=1", REPO, REVISION)
+    git("-c", "core.autocrlf=false", "checkout", "--detach", REVISION)
+    git("submodule", "update", "--init", "--depth=1", "--jobs=3")
+    # Use the platform SDK's <net/route.h> on macOS.
+    shutil.rmtree(work / "include/net")
+    modules = subprocess.check_output(["git", "submodule", "status"], cwd=work, text=True)
+    records = []
+    for line in modules.splitlines():
+        if not line.startswith(" "):
+            raise SystemExit(f"Unexpected libzt submodule status: {line}")
+        commit, path = line.split()[:2]
+        records.append(f"{commit} {path}")
+    (work / "REVISIONS").write_text("\n".join(records) + "\n", encoding="utf-8")
+
+
 def build(work, output, android_abi):
     def run(*args):
         subprocess.run(args, cwd=work, check=True)
 
-    run("git", "init", "--quiet")
-    run("git", "fetch", "--depth=1", REPO, REVISION)
-    run("git", "checkout", "--detach", REVISION)
-    run("git", "submodule", "update", "--init", "--depth=1", "--jobs=3")
-
-    # The SDK stops asynchronously. Observe teardown under the same lock as
-    # _runNodeService, before accepting another start in this process.
-    with (work / "src/Controls.cpp").open("a", encoding="utf-8") as controls:
-        controls.write("""
-namespace ZeroTier {
-extern "C" ZTS_API int ZTCALL rubylight_zt_idle() {
-    Mutex::Lock lock(service_m);
-    return zts_service == nullptr;
-}
-}
-""")
+    if os.getenv("NETWORK_SDK_OFFLINE") == "1":
+        shutil.copytree(Path(__file__).with_name("upstream"), work, dirs_exist_ok=True)
+        run("git", "init", "--quiet")
+    else:
+        checkout(work)
+    # Normalize line endings for Windows checkouts of the client mirror.
+    patch = Path(__file__).with_name("rubylight.patch").read_text(encoding="utf-8")
+    subprocess.run(["git", "apply", "-"], cwd=work, input=patch.encode(), check=True)
 
     windows = sys.platform == "win32" and not android_abi
     options = [
@@ -81,18 +93,12 @@ extern "C" ZTS_API int ZTCALL rubylight_zt_idle() {
         # omits the controller on all targets and has no nlohmann include path.
         "-DCMAKE_CXX_FLAGS=" + ("/FIstdexcept /DOMIT_JSON_SUPPORT=1" if windows else "-include stdexcept"),
     ]
-    cmake = work / "CMakeLists.txt"
-    source = cmake.read_text(encoding="utf-8")
     arch = os.getenv("GOARCH")
     if sys.platform == "darwin" and not android_abi and arch:
         target = {"amd64": "x86_64", "arm64": "arm64"}[arch]
         options.append(f"-DCMAKE_OSX_ARCHITECTURES={target}")
-    if windows:
-        if arch == "arm64":
-            options.extend(["-A", "ARM64"])
-        # Use the selected Windows SDK instead of hard-coded 10.0.16299.0 paths.
-        for lib in ("ws2_32", "shlwapi", "iphlpapi"):
-            source = source.replace("${" + lib + "_LIBRARY_PATH}", lib)
+    if windows and arch == "arm64":
+        options.extend(["-A", "ARM64"])
     if android_abi:
         ndk = Path(os.environ["ANDROID_NDK_HOME"]).resolve()
         options.extend([
@@ -100,10 +106,6 @@ extern "C" ZTS_API int ZTCALL rubylight_zt_idle() {
             f"-DANDROID_ABI={android_abi}", "-DANDROID_PLATFORM=android-25",
             "-DZTS_NDK_ONLY=ON", "-DANDROID_STL=c++_static",
         ])
-        # Upstream also enables Java callbacks on NDK-only builds.
-        source = source.replace("set(LANG_WRAPPER_FILE ${LIBZT_SRC_DIR}/bindings/java/*.cxx)", "")
-        source = source.replace("-DZTS_ENABLE_JAVA=1", "")
-    cmake.write_text(source, encoding="utf-8")
 
     # The packaging scripts put MSYS2 first for Rust and cgo. libzt uses MSVC.
     cmake_exe = os.environ.get("NETWORK_CMAKE", "cmake") if windows else "cmake"
@@ -122,8 +124,7 @@ extern "C" ZTS_API int ZTCALL rubylight_zt_idle() {
         print(destination.name, "SHA256", hashlib.sha256(destination.read_bytes()).hexdigest(),
               file=notices)
         print(REPO, REVISION, file=notices)
-        notices.flush()
-        subprocess.run(["git", "submodule", "status"], cwd=work, stdout=notices, check=True)
+        print((work / "REVISIONS").read_text(encoding="utf-8"), end="", file=notices)
         print("Rubylight changes, 2026-12-28: build flags and service teardown query.",
               file=notices)
         write_licenses(work, windows, notices)

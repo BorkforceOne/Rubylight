@@ -125,6 +125,7 @@ foreach ($arch in $arches) {
     $targets = @(foreach ($name in $unsignedByArch[$arch]) { Join-Path $stage $name })
     & $signtool sign /sha1 $certificate.Thumbprint /fd sha256 /tr $TimestampUrl /td sha256 /d Nightjar /du "https://github.com/$Repository" @targets | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "signtool failed with exit code $LASTEXITCODE" }
+    Sync-NetworkNotices $stage $arch -AfterSigning
     # As package-windows.ps1 packs it: the files at the zip's top.
     $zip = Join-Path $out $zipName
     Compress-Archive -Path "$stage\*" -DestinationPath $zip -CompressionLevel Optimal

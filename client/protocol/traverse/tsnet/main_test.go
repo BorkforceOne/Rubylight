@@ -4,9 +4,14 @@ package main
 import (
 	"context"
 	"encoding/binary"
+	"encoding/pem"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime/cgo"
 	"testing"
 	"time"
@@ -216,5 +221,44 @@ func TestOverlay(t *testing.T) {
 	}
 	if rlts_healthy(client.id, client.ip) != 0 || rlts_healthy(host.id, host.ip) != 1 {
 		t.Fatal("logout should invalidate only the affected socket")
+	}
+}
+
+// TestPairedInternetPlay runs the Rust host and client in separate processes,
+// sharing only the disposable control service and the paired device secret.
+func TestPairedInternetPlay(t *testing.T) {
+	exe := os.Getenv("TSNET_TRAVERSE_TEST")
+	if exe == "" {
+		t.Skip("set TSNET_TRAVERSE_TEST to the isolated Rust test executable")
+	}
+	ifaces, err := net.Interfaces()
+	if err != nil || len(ifaces) != 1 || ifaces[0].Flags&net.FlagLoopback == 0 {
+		t.Fatal("run in a network namespace with only loopback")
+	}
+	control := &testcontrol.Server{
+		DERPMap: integration.RunDERPAndSTUN(t, logger.Discard, "127.0.0.1"),
+		Logf:    logger.Discard,
+	}
+	control.HTTPTestServer = httptest.NewUnstartedServer(control)
+	control.HTTPTestServer.StartTLS()
+	defer control.HTTPTestServer.Close()
+	root := t.TempDir()
+	cert := filepath.Join(root, "control.pem")
+	if err := os.WriteFile(cert, pem.EncodeToMemory(&pem.Block{
+		Type: "CERTIFICATE", Bytes: control.HTTPTestServer.Certificate().Raw,
+	}), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exe, "--ignored", "--exact", "paired", "--nocapture")
+	cmd.Env = []string{"HOME=" + root, "TMPDIR=" + root, "TSNET_ROOT=" + root, "SSL_CERT_FILE=" + cert,
+		"TSNET_CONTROL=" + control.HTTPTestServer.URL}
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+	if nodes := control.NumNodes(); nodes != 2 {
+		t.Fatalf("expected the host and one persistent client identity, got %d nodes", nodes)
 	}
 }

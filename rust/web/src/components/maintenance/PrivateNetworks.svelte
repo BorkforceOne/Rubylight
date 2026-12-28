@@ -1,27 +1,35 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { api, type PrivateNetworks } from '../../lib/api';
+  import { api, ApiError, type PrivateNetworks } from '../../lib/api';
   import { poll } from '../../lib/format';
   import Panel from '../Panel.svelte';
   import { reason } from './util';
 
-  let snapshot = $state<PrivateNetworks>();
+  // Undefined until the first read, null when this browser cannot manage networks.
+  let snapshot = $state<PrivateNetworks | null>();
+  let supported = $derived(snapshot?.tailscale || snapshot?.zerotier);
+  let visible = $derived(supported || snapshot?.profiles.length);
   let provider = $state('tailscale');
   let network = $state('');
   let acceptRoutes = $state(false);
   let busy = $state(false);
   let problem = $state('');
+  let refreshProblem = $state('');
   let sequence = 0;
 
   async function refresh() {
+    if (busy) return;
     const current = ++sequence;
     try {
       const result = await api.health.networks();
       if (current !== sequence) return;
       if (!snapshot && !result.tailscale) provider = 'zerotier';
       snapshot = result;
+      refreshProblem = '';
     } catch (error) {
-      if (snapshot && current === sequence) problem = reason(error);
+      if (current !== sequence) return;
+      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) snapshot = null;
+      else refreshProblem = reason(error);
     }
   }
 
@@ -32,6 +40,7 @@
     problem = '';
     try {
       snapshot = await api.health.changeNetwork(remove ? {remove} : {provider, network, acceptRoutes});
+      refreshProblem = '';
       network = '';
       acceptRoutes = false;
     } catch (error) {
@@ -41,15 +50,12 @@
     }
   }
 
-  onMount(() => {
-    void refresh();
-    return poll(() => {
-      if (!busy && snapshot?.profiles.some((p) => !['online', 'error'].includes(p.state))) return refresh();
-    }, 2000);
-  });
+  onMount(() => poll(() => {
+    if (snapshot === undefined || visible) return refresh();
+  }, 2000));
 </script>
 
-{#if snapshot && (snapshot.tailscale || snapshot.zerotier || snapshot.profiles.length)}
+{#if snapshot && visible}
   <Panel title="Private networks" level={3}
     description="Join the same network in Nightjar. After both devices join, restart Nightjar and connect at home so it learns this PC’s address.">
     <div class="stack">
@@ -70,10 +76,10 @@
           <button type="button" disabled={busy} onclick={() => change(profile.id)}>Remove</button>
         </div>
       {/each}
-      {#if !snapshot.enabled}
+      {#if supported && !snapshot.enabled}
         <p>Turn on Play over the internet and save before adding a network.</p>
-        <button type="button" onclick={refresh}>Refresh</button>
-      {:else}
+        <button type="button" disabled={busy} onclick={refresh}>Refresh</button>
+      {:else if supported}
         <label>Network
           <select bind:value={provider} onchange={() => { network = ''; acceptRoutes = false; }}>
             {#if snapshot.tailscale}<option value="tailscale">Tailscale</option>{/if}
@@ -87,7 +93,7 @@
         <label><input type="checkbox" bind:checked={acceptRoutes} /> Accept subnet routes on this network</label>
         <button type="button" disabled={busy || (provider === 'zerotier' && !network)} onclick={() => change()}>Add network</button>
       {/if}
-      {#if problem}<p role="alert">{problem}</p>{/if}
+      {#if problem || refreshProblem}<p role="alert">{problem || refreshProblem}</p>{/if}
     </div>
   </Panel>
 {/if}

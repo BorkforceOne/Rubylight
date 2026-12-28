@@ -103,7 +103,10 @@ LAN, IPv6 and forwarded connections retain their head start.
    so the paired client learns its addresses. Pair locally first if needed.
    Repeat this step if a provider changes the PC's address.
 
-Removing a profile stops its connections and deletes the local identity.
+Turning off Internet Play suspends memberships and keeps their identities.
+Removing a profile disconnects it. The app deletes its local identity once the
+provider finishes shutting down. Pending removals resume at the next start.
+A build without the provider keeps saved profiles available for removal.
 Revoke the old device in the provider's administration console as well.
 Removing a network retires only the tunnels using it. Nightjar can reconnect
 over ordinary Internet Play. If a provider goes away without delivering the
@@ -122,7 +125,9 @@ or private state in diagnostics. Internet Play v1 carries only the host's availa
 network selectors and addresses over paired HTTPS. Invited devices cannot use
 these listeners. The provider UDP port is 47998 inside the membership only.
 A live authenticated reply refreshes the PC's session after a restart. Native
-Internet Play follows if provider negotiation fails. The public directory has no
+Internet Play and the private networks try to connect in parallel. A ready
+direct connection wins. Nightjar allows a pending direct attempt up to 200 ms
+when a provider answers first. The public directory has no
 provider addresses. ZeroTier's SDK does not identify a peer reliably from its
 assigned IP, so its path indication remains unknown.
 

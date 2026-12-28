@@ -34,7 +34,23 @@ try {
         }
         $targets = @(Get-UnsignedBinaries $root $arch)
         $count = if ($arch -eq 'arm64') { 8 } else { 10 }
-        $enabled = $env:RUBYLIGHT_NETWORK_SDKS -eq '1'
+        $enabled = $env:RUBYLIGHT_NETWORK_SDKS -eq '1' -or ($arch -eq 'x86_64' -and $env:RUBYLIGHT_NETWORK_X64 -eq '1')
+        if ($enabled) {
+            foreach ($name in 'rltsnet.dll', 'libzt-shared.dll') {
+                $dll = Join-Path $root $name
+                [IO.File]::WriteAllText($dll, 'fixture')
+                $hash = (Get-FileHash -LiteralPath $dll).Hash.ToLowerInvariant()
+                [IO.File]::WriteAllText("$dll.notices.txt", "$name SHA256 $hash`r`n--- licenses`r`nfixture")
+            }
+            Sync-NetworkNotices $root $arch
+            [IO.File]::AppendAllText($dll, 'simulated signature')
+            Assert-Rejected { Sync-NetworkNotices $root $arch } '*digest mismatch*'
+            Sync-NetworkNotices $root $arch -AfterSigning
+            Sync-NetworkNotices $root $arch
+            if (![IO.File]::ReadAllText("$dll.notices.txt").Contains("Unsigned $name SHA256 $hash")) {
+                throw 'Missing original hash after signing'
+            }
+        }
         if ($enabled) { $count += 2 }
         foreach ($library in 'rltsnet.dll', 'libzt-shared.dll') {
             if (($library -in $targets) -ne $enabled -or

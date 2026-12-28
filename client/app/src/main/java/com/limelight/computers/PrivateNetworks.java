@@ -5,7 +5,9 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
+import android.preference.PreferenceManager;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -16,7 +18,9 @@ import android.widget.TextView;
 
 import androidx.appcompat.app.AlertDialog;
 
+import com.limelight.BuildConfig;
 import com.limelight.R;
+import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.nvstream.jni.NightjarJni;
 import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.utils.UiHelper;
@@ -34,10 +38,27 @@ public final class PrivateNetworks {
     private static volatile boolean tailscale, zerotier, saved;
     private static final ExecutorService EDITS = Executors.newSingleThreadExecutor();
 
+    // SharedPreferences keeps listeners weakly. Observe changes even while
+    // ComputerManagerService is stopped, including restoration of defaults.
+    private static final SharedPreferences.OnSharedPreferenceChangeListener CHANGES = (prefs, key) -> {
+        if (key == null || PreferenceConfiguration.INTERNET_PLAY_PREF_STRING.equals(key)) {
+            EDITS.execute(() -> syncEnabled(prefs));
+        }
+    };
+
+    private static void syncEnabled(SharedPreferences prefs) {
+        NightjarJni.privateNetworksEnabled(prefs.getBoolean(
+                PreferenceConfiguration.INTERNET_PLAY_PREF_STRING, true));
+    }
+
     /** Runs once on the native loader thread. Network identities stay out of Android backups. */
     public static void start(Context context) {
         if (!"".equals(NightjarJni.privateNetworksInit(context.getNoBackupFilesDir().getAbsolutePath()))) return;
         saved = !"[]".equals(NightjarJni.privateNetworksStatus());
+        if (!BuildConfig.NETWORK_SDKS) return;
+        SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
+        prefs.registerOnSharedPreferenceChangeListener(CHANGES);
+        EDITS.execute(() -> syncEnabled(prefs));
         // The APK extracts these with useLegacyPackaging. Loading a provider just to
         // ask if it is installed would start its runtime even before the user opts in.
         String libs = context.getApplicationInfo().nativeLibraryDir;

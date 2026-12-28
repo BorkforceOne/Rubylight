@@ -576,6 +576,7 @@ android {
         versionCode = 463
 
         resValue "string", "app_name", brandName
+        buildConfigField "boolean", "NETWORK_SDKS", project.hasProperty('overlaySdk') ? 'true' : 'false'
         buildConfigField "String", "BRAND_NAME", "\"${brandName}\""
         // Builds for a store that updates the app itself (-PgithubUpdates=false) hide the in-app updater.
         buildConfigField "boolean", "GITHUB_UPDATES", storeBuild ? 'false' : 'true'
@@ -939,6 +940,9 @@ abstract class CargoAndroidBuild extends DefaultTask {
     @Input
     abstract Property<String> getCargoProfile()
 
+    @Input
+    abstract Property<Boolean> getNetworkSdks()
+
     @Internal
     abstract Property<String> getNdkPath()
 
@@ -1051,6 +1055,7 @@ abstract class CargoAndroidBuild extends DefaultTask {
         def upper = triple.toUpperCase(java.util.Locale.ROOT).replace('-', '_')
         def lower = triple.replace('-', '_')
         def env = [
+                RUBYLIGHT_NETWORK_SDKS: networkSdks.get() ? '1' : '0',
                 ("CARGO_TARGET_${upper}_LINKER".toString())   : clang,
                 ("CARGO_TARGET_${upper}_RUSTFLAGS".toString()): "-C link-arg=--target=$clangTarget -C link-arg=-Wl,-z,max-page-size=16384".toString(),
                 ("CC_$lower".toString())                      : clang,
@@ -1294,6 +1299,7 @@ def buildRustEngine = tasks.register('buildRustEngine', CargoAndroidBuild) {
     rustcVersion.set(rustcVersionProvider)
     ndkPath.set(androidComponents.sdkComponents.ndkDirectory.map { it.asFile.absolutePath })
     cargoProfile.set(rustProfile)
+    networkSdks.set(project.hasProperty('overlaySdk'))
     abiParallelism.set(rustAbiParallelism)
     protocolDir.set(protocolRoot)
     outputDir.set(layout.buildDirectory.dir('rustJniLibs'))

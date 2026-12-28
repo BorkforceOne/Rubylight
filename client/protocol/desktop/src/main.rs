@@ -997,6 +997,7 @@ fn init_app_inner(
         if let Err(error) = networks::init(store.dir()) {
             eprintln!("nightjar: could not open private networks: {error}");
         } else {
+            networks::set_enabled(settings.internet_play);
             let _ = platform_hooks::PRIVATE_NETWORKS.set(platform_hooks::PrivateNetworks {
                 tailscale: networks::available("tailscale"),
                 zerotier: networks::available("zerotier"),

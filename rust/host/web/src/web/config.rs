@@ -190,7 +190,7 @@ pub(super) fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyh
                     tracing::warn!(%error, "clearing learned device display layouts failed");
                 }
             }
-            ended_usb(h);
+            refresh_permissions(h);
             h.packed_settings_saved(&before);
             butterpollo_stream::stream_tips::settings_saved(h);
             // Stream DVR turned on during a stream arms it now.
@@ -351,7 +351,7 @@ pub(super) fn save_setting_tx<P, T>(
     let before = std::mem::replace(&mut *h.config.write().unwrap(), config);
     h.config_version
         .fetch_add(1, std::sync::atomic::Ordering::Release);
-    ended_usb(h);
+    refresh_permissions(h);
     h.packed_settings_saved(&before);
     butterpollo_stream::stream::dvr::arm_owner(h);
     // The idle loop follows some settings by their own deadlines (the update
@@ -366,7 +366,8 @@ pub(super) fn save_setting_tx<P, T>(
 
 /// USB forwarding is a permission: turning it off detaches every device now,
 /// as taking USB from one device does, not when each stream ends.
-fn ended_usb(h: &Shared) {
+fn refresh_permissions(h: &Shared) {
+    butterpollo_stream::internet_play::refresh_networks(h);
     if !h.config.read().unwrap().usb_forwarding() {
         h.usb.disable();
     }

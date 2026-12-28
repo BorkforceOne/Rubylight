@@ -754,7 +754,7 @@ jobs:
       - name: Verify network libraries and notices in the Windows zip
         if: env.RUBYLIGHT_NETWORK_SDKS == '1'
         shell: pwsh
-        run: python protocol/traverse/verify_networks.py windows "dist/nightjar-desktop-$env:VERSION-windows-${{ matrix.arch }}.zip"
+        run: python protocol/traverse/verify_networks.py windows "dist/nightjar-desktop-$env:VERSION-windows-${{ matrix.arch }}.zip" --windows-arch "${{ matrix.arch == 'arm64' && 'arm64' || 'amd64' }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: desktop-windows-${{ matrix.arch }}
