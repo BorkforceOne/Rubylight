@@ -4,6 +4,7 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 
@@ -293,14 +294,28 @@ public final class FrontendExporter {
                 || !previous.equals(FrontendSync.fingerprint(computer.name, visible, this::artKey))) {
             return Collections.emptySet();
         }
-        Set<String> verified = new HashSet<>();
+        // 8.1.6 didn't record which file won a name collision. Only a unique, unsuffixed
+        // name can identify the original. A title can itself look like another game's suffix.
+        Map<String, NvApp> byName = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+        Set<String> alternatives = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         for (NvApp app : visible) {
-            if (app.getAppId() <= 0) continue;
+            String base = FrontendEntry.fileBaseName(app.getAppName());
+            byName.put(base, byName.containsKey(base) ? null : app);
+            String alternative = hostFileBase(app);
+            if (!base.equalsIgnoreCase(alternative)) alternatives.add(alternative);
+        }
+        Set<String> verified = new HashSet<>();
+        for (Map.Entry<String, NvApp> candidate : byName.entrySet()) {
+            NvApp app = candidate.getValue();
+            String base = candidate.getKey();
+            if (app == null || app.getAppId() <= 0 || alternatives.contains(base)) continue;
+            if (base.endsWith(")") && alternatives.contains(base.replaceFirst(" \\([0-9]+\\)$", ""))) continue;
             String original = FrontendEntry.serialize(computer.uuid, computer.name, app.getAppUuid(),
                     app.getAppName(), app.getAppId()) + "[" + FrontendEntry.KEY_EXPORTED + "] 1\n";
             List<String> names = filesByText.get(original);
-            // A redirected shortcut can be identical to another game's original. Protect both.
-            if (names != null && names.size() == 1) verified.add(names.get(0));
+            // A redirected copy can be the sole match if the original was edited or moved.
+            String expected = base + FrontendEntry.EXTENSION;
+            if (names != null && names.size() == 1 && names.get(0).equals(expected)) verified.add(expected);
         }
         return verified;
     }
@@ -375,6 +390,10 @@ public final class FrontendExporter {
         }
     }
 
+    private String hostFileBase(NvApp app) {
+        return FrontendEntry.fileBaseName(app.getAppName() + " (" + computer.name + ")");
+    }
+
     /**
      * Preserve an existing game's file even when names collide after sanitizing or truncating.
      */
@@ -386,7 +405,7 @@ public final class FrontendExporter {
             }
         }
         String base = FrontendEntry.fileBaseName(app.getAppName());
-        String hostBase = FrontendEntry.fileBaseName(app.getAppName() + " (" + computer.name + ")");
+        String hostBase = hostFileBase(app);
         for (int suffix = 1; ; suffix++) {
             if (!occupied.contains(base + FrontendEntry.EXTENSION)) {
                 return base + FrontendEntry.EXTENSION;
@@ -554,6 +573,10 @@ public final class FrontendExporter {
                 Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME}, null, null, null)) {
             if (cursor == null) {
                 throw new IOException("Unable to list folder");
+            }
+            Bundle extras = cursor.getExtras();
+            if (extras.getBoolean(DocumentsContract.EXTRA_LOADING) || extras.containsKey(DocumentsContract.EXTRA_ERROR)) {
+                throw new IOException("Incomplete folder listing");
             }
             while (cursor.moveToNext()) {
                 String name = cursor.getString(1);

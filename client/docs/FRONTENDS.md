@@ -30,7 +30,7 @@ Nightjar matches a shortcut by PC and game ID. Renaming a game keeps the shortcu
 
 New `.art` files carry a checksum on the `[nightjar_export]` line. Nightjar checks it before changing a shortcut or removing one for a game you hid, removed or filtered out. It leaves edited and unmarked files alone, along with other PCs' shortcuts.
 
-**Upgrading from 8.1.6.** Older shortcuts say `[nightjar_export] 1`. On the first update, Nightjar checks the PC name, visible games and cover choices against its record of the last export to the same folders. It can update or remove an old shortcut only when exactly one file matches the original contents. If two old shortcuts are identical, it leaves both in place.
+**Upgrading from 8.1.6.** Older shortcuts say `[nightjar_export] 1`. On the first update, Nightjar checks the PC name, visible games and cover choices against its record of the last export to the same folders. It can update or remove a shortcut only if the filename and contents exactly match the original export for one game. Nightjar leaves identical copies, unexpected filenames and ambiguous names in place.
 
 An unverified shortcut can stay in your launcher after you remove its star. To have Nightjar manage that game again, move the old file somewhere safe outside the scanned folder, make sure the game is selected and choose **Update games**.
 
@@ -38,9 +38,9 @@ For ES-DE, Nightjar copies cached covers and tries to fetch missing ones from th
 
 ### Resume a stopped sync
 
-If Nightjar loses folder access or cannot read an `.art` file during automatic sync, **PC settings** shows **Syncing stopped, folder unavailable**. Keep the saved destination so Nightjar can recognise the original folders.
+If Nightjar loses folder access, gets an incomplete file list or cannot read an `.art` file during automatic sync, **PC settings** shows **Syncing stopped, folder unavailable**. Keep the saved destination so Nightjar can recognise the original folders.
 
-1. Reconnect the SD card if needed. Check that the shortcuts are readable and have distinct filenames. If a failed export left an incomplete new file, move that copy somewhere safe outside the scanned folder.
+1. Reconnect the SD card if needed and wait for the folder to finish loading. Check that the shortcuts are readable and have distinct filenames. If a failed export left an incomplete new file, move that copy somewhere safe outside the scanned folder.
 2. Open **PC settings → Add games to a launcher**, select the affected launcher and choose **Pick folder**.
 3. Grant access to the same ROMs folder that contains `butterpollo`. For ES-DE, select the same configuration folder as before, or choose **Skip** if you skipped it originally.
 4. If **Only favourites in launchers** is on and no games are selected, confirm only if you want to remove this PC's verified shortcuts from the folder. You can do this without adding a favourite. A successful export with lasting folder access resumes automatic updates.

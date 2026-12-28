@@ -6,6 +6,7 @@ import android.content.pm.ProviderInfo;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
+import android.os.Bundle;
 import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
@@ -393,6 +394,8 @@ public class FrontendExporterTest {
     public static class TestDocuments extends DocumentsProvider {
         public File root;
         final java.util.Map<String, String> displayNames = new java.util.HashMap<>();
+        Bundle incompleteListing;
+        String partialEntry;
         String failWriteSuffix;
         String failReadOnce;
         Runnable beforeReadOnce;
@@ -441,6 +444,11 @@ public class FrontendExporterTest {
         @Override
         public Cursor queryChildDocuments(String parentDocumentId, String[] projection, String sortOrder) {
             MatrixCursor cursor = documents(projection);
+            if (incompleteListing != null && parentDocumentId.equals("roms/butterpollo")) {
+                cursor.setExtras(incompleteListing);
+                if (partialEntry != null) addDocument(cursor, parentDocumentId + "/" + partialEntry);
+                return cursor;
+            }
             File[] children = new File(root, parentDocumentId).listFiles();
             if (children != null) {
                 for (File child : children) addDocument(cursor, parentDocumentId + "/" + child.getName());

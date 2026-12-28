@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ProviderInfo;
 import android.net.Uri;
+import android.os.Bundle;
 import android.provider.DocumentsContract;
 
 import com.limelight.AppView;
@@ -216,6 +217,96 @@ public class FrontendSyncTest {
             assertEquals(removed, Files.readString(racing.toPath()));
             assertEquals(kept, Files.readString(chess.toPath()));
             assertEquals(kept, Files.readString(puzzle.toPath()));
+        } finally {
+            ConsoleRepository.closeForTests(context.getFilesDir());
+        }
+    }
+
+    @Test
+    public void redirectedLegacyShortcutsSurviveWhenTheOriginalIsEditedOrMoved() throws Exception {
+        hostGames("Game", "Racing", "Chess", "Puzzle", "Bowling");
+        legacyExport();
+        File game = file("roms/butterpollo/Game.art");
+        File racing = file("roms/butterpollo/Racing.art");
+        File chess = file("roms/butterpollo/Chess.art");
+        File puzzle = file("roms/butterpollo/Puzzle.art");
+        String racingText = Files.readString(racing.toPath());
+        String puzzleText = Files.readString(puzzle.toPath());
+        Files.writeString(game.toPath(), racingText);
+        Files.writeString(racing.toPath(), racingText + "# edited\n");
+        Files.writeString(chess.toPath(), puzzleText);
+        Files.move(puzzle.toPath(), file("saved-puzzle.art").toPath());
+        try {
+            assertEquals(Boolean.TRUE, ConsoleRepository.prepareFavouritesExport(context, true));
+            FrontendExportStore.setOnlyFavourites(context, computer.uuid, true);
+            assertTrue(sync().isEmpty());
+            assertArrayEquals(new String[] {"Chess.art", "Game.art", "Racing.art"}, entries());
+            assertEquals(racingText, Files.readString(game.toPath()));
+            assertEquals(racingText + "# edited\n", Files.readString(racing.toPath()));
+            assertEquals(puzzleText, Files.readString(chess.toPath()));
+        } finally {
+            ConsoleRepository.closeForTests(context.getFilesDir());
+        }
+    }
+
+    @Test
+    public void collidingLegacyNamesCannotProveWhichGameOwnedTheFile() throws Exception {
+        hostGames("Game", ".Game", "Racing", "Racing (PC)", "Racing (PC) (2)");
+        legacyExport();
+        // 8.1.6 stripped leading dots and added the PC name to resolve the collision.
+        Files.move(file("roms/butterpollo/.Game.art").toPath(), file("roms/butterpollo/Game (PC).art").toPath());
+        try {
+            assertEquals(Boolean.TRUE, ConsoleRepository.prepareFavouritesExport(context, true));
+            FrontendExportStore.setOnlyFavourites(context, computer.uuid, true);
+            assertTrue(sync().isEmpty());
+            // Both titles ending in parentheses could also be collision names for Racing.
+            assertArrayEquals(new String[] {"Game (PC).art", "Game.art", "Racing (PC) (2).art", "Racing (PC).art"},
+                    entries());
+        } finally {
+            ConsoleRepository.closeForTests(context.getFilesDir());
+        }
+    }
+
+    @Test
+    public void aLoadingListingCannotHideADuplicateAndAuthorizeCleanup() throws Exception {
+        Bundle loading = new Bundle();
+        loading.putBoolean(DocumentsContract.EXTRA_LOADING, true);
+        incompleteLegacyListing(loading, "Game.art");
+    }
+
+    @Test
+    public void anEmptyListingWithAnErrorCannotConsumeTheUpgrade() throws Exception {
+        Bundle error = new Bundle();
+        error.putString(DocumentsContract.EXTRA_ERROR, "Folder unavailable");
+        incompleteLegacyListing(error, null);
+    }
+
+    private void incompleteLegacyListing(Bundle extras, String partialEntry) throws Exception {
+        hostGames("Game", "Racing", "Chess");
+        legacyExport();
+        String previous = store.fingerprint();
+        File game = file("roms/butterpollo/Game.art");
+        File racing = file("roms/butterpollo/Racing.art");
+        String redirected = Files.readString(racing.toPath());
+        Files.writeString(game.toPath(), redirected);
+        provider.incompleteListing = extras;
+        provider.partialEntry = partialEntry;
+        try {
+            assertEquals(Boolean.TRUE, ConsoleRepository.prepareFavouritesExport(context, true));
+            FrontendExportStore.setOnlyFavourites(context, computer.uuid, true);
+            assertEquals(Collections.singletonList(FrontendLauncher.ES_DE), sync());
+            assertTrue(store.failed());
+            assertEquals(previous, store.fingerprint());
+            assertEquals(previous, store.legacyFingerprint(romsTree, esdeTree));
+            assertArrayEquals(new String[] {"Chess.art", "Game.art", "Racing.art"}, entries());
+            assertEquals(redirected, Files.readString(game.toPath()));
+            assertEquals(redirected, Files.readString(racing.toPath()));
+            assertFalse(file("esde/custom_systems").exists());
+
+            provider.incompleteListing = null;
+            exported();
+            assertFalse(store.failed());
+            assertArrayEquals(new String[] {"Game.art", "Racing.art"}, entries());
         } finally {
             ConsoleRepository.closeForTests(context.getFilesDir());
         }
