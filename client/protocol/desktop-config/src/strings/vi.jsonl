@@ -3624,3 +3624,6 @@
 ["the PC and this device share no 10-bit packed mode", "không có chế độ đóng gói 10 bit chung"]
 ["the PC's packed modes aren't known, and HDR needs a 10-bit one", "chưa rõ chế độ đóng gói của PC, HDR cần 10 bit"]
 ["PyroWave is chosen, so no other 4:4:4 is asked for", "đã chọn PyroWave nên không yêu cầu 4:4:4 khác"]
+["Capture mouse on right drag", "Giữ chuột khi kéo bằng nút phải"]
+["In Automatic mode, hold the right mouse button to turn the camera, then release it to put the pointer back. Turn this on if the camera spins too fast in games that keep the pointer visible.", "Ở chế độ tự động, nhấn giữ nút chuột phải để xoay góc nhìn rồi thả ra để đưa con trỏ về vị trí cũ. Bật tuỳ chọn này nếu góc nhìn xoay quá nhanh trong các trò chơi luôn hiện con trỏ."]
+["To use two controllers, choose {0} under {1}. Then select a different controller in each game.", "Để dùng hai tay cầm, hãy chọn “{0}” trong mục “{1}”. Sau đó chọn một tay cầm khác nhau cho mỗi trò chơi."]

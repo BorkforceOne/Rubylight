@@ -846,12 +846,18 @@ fn launch_alert(code: &str, hidden: bool) -> bool {
     code == STEAM_ACCOUNT_KEPT || (!hidden && code == PAIR_CONTROLLERS)
 }
 
-/// What a launch warning shows: the PC's own cleaned text, else this app's text for a known code;
-/// an unknown code without text shows nothing.
+/// Name the two controller settings as they appear in this app. For other
+/// warnings prefer the PC's cleaned text, then the local fallback if known.
 fn launch_warning_text(warning: &nightjar_core::http::LaunchWarning) -> Option<String> {
     use nightjar_core::http::launch_warning::{
-        VIRTUAL_DISPLAY_DISABLED_BY_CLIENT, VIRTUAL_DISPLAY_UNAVAILABLE,
+        PAIR_CONTROLLERS, VIRTUAL_DISPLAY_DISABLED_BY_CLIENT, VIRTUAL_DISPLAY_UNAVAILABLE,
     };
+    if warning.code == PAIR_CONTROLLERS {
+        return Some(trf(
+            "To use two controllers, choose {0} under {1}. Then select a different controller in each game.",
+            &[&tr("Separate players"), &tr("Controllers")],
+        ));
+    }
     if let Some(message) = &warning.message {
         return Some(message.clone());
     }
@@ -873,6 +879,21 @@ mod tests {
         assert!(!launch_alert("split_game_controllers", true));
         assert!(launch_alert("steam_account_kept", true));
         assert!(!launch_alert("other", false));
+    }
+
+    #[test]
+    fn split_games_controller_hint_uses_the_players_language_even_with_host_text() {
+        use crate::strings::{Lang, with_lang};
+        let mut warning = nightjar_core::http::LaunchWarning {
+            code: "split_game_controllers".into(),
+            message: Some("For two controllers, choose Separate players in Nightjar’s Controllers setting and select a different controller in each game.".into()),
+        };
+        with_lang(Lang::De, || {
+            let expected = "Wähle für zwei Controller unter „Controller“ die Option „Getrennte Spieler“. Wähle dann in jedem Spiel einen anderen Controller.";
+            assert_eq!(launch_warning_text(&warning).as_deref(), Some(expected));
+            warning.message = None;
+            assert_eq!(launch_warning_text(&warning).as_deref(), Some(expected));
+        });
     }
 
     #[test]

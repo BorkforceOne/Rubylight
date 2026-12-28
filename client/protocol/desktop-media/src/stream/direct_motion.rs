@@ -364,6 +364,8 @@ pub struct Rules {
     pub pads_local_actions: bool,
     /// A controller's stick may move this device's pointer (`Streaming::stick_may_point`).
     pub stick_points: bool,
+    /// Keep a camera drag's edges and the motion behind each on the main loop.
+    pub right_drag: bool,
 }
 
 /// The settings that map a key.
@@ -1260,6 +1262,12 @@ unsafe fn route_for_platform<I: InputSink>(
                     && shared.touch
                     && matches!(event.button.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID));
             let sent = shared.direct(|rules, _| {
+                if rules.right_drag
+                    && kind != SDL_EVENT_MOUSE_WHEEL
+                    && event.button.button == SDL_BUTTON_RIGHT as u8
+                {
+                    return None;
+                }
                 let clicks = direct_click(
                     Some(rules),
                     held,

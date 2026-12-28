@@ -711,6 +711,16 @@ impl Streaming {
     pub fn set_capture(&mut self, window: *mut SDL_Window, on: bool) {
         self.focused = unsafe { SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS != 0 };
         let on = on && self.takes_input() && !self.agent_approval_holds_cursor;
+        if let Some(origin) = self.mouse_auto.as_mut().and_then(|auto| {
+            auto.capture_changed(recovery::now_ms(), on, self.focused, self.menu_visible)
+        }) {
+            // Never warp into another window or send a position after releasing input.
+            if self.focused {
+                self.return_to_absolute(window, Some(origin));
+            } else {
+                self.absolute = true;
+            }
+        }
         self.captured = on;
         self.close_remote_pointer_if_blocked(window);
         #[cfg(target_os = "macos")]

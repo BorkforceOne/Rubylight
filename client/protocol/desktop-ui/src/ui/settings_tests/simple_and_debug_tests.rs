@@ -1119,9 +1119,9 @@ fn row_counts_at_defaults() {
 /// renderer and display output, Windows the updates, and macOS three for its keyboard, wheel and
 /// mouse, but no Fractional V-Sync. Four came with "Sound buffer" and the commands on this computer.
 const ROWS_AT_DEFAULTS: usize = if cfg!(any(target_os = "macos", windows)) {
-    134
-} else {
     135
+} else {
+    136
 };
 
 /// Debug is listed only with "Show debug settings", while one of its settings is changed, while it

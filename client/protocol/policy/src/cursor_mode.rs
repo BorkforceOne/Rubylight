@@ -604,6 +604,20 @@ impl AutomaticMouse {
         }
     }
 
+    /// The desktop captured a camera drag on its first motion, or finished it. The
+    /// pressed button keeps relative input in place through subsequent host states.
+    /// On release, another button alone must not extend this temporary capture.
+    pub fn camera_drag(&mut self, now_ms: u64, active: bool) -> Decision {
+        if self.policy.available && self.locked().is_none() {
+            if active && self.policy.buttons_held {
+                self.policy.mode = Mode::Relative;
+            } else if !active && !self.host_wants_relative(now_ms) {
+                self.policy.mode = Mode::Absolute;
+            }
+        }
+        self.update(now_ms)
+    }
+
     /// After each button event is sent: a return to absolute waits until every button is up.
     pub fn set_buttons_held(&mut self, now_ms: u64, held: bool) -> Decision {
         self.policy.set_mouse_buttons_held(held);

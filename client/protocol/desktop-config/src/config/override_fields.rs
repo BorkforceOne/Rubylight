@@ -396,6 +396,7 @@ settings_fields!(
     bool wake_relay,
     bool steamos_dock_vrr_recovery,
     bool minimize_to_tray,
+    bool right_drag_camera,
     bool pointer_region_lock,
     bool disable_ui_gamepad,
     bool floating_stream_button,

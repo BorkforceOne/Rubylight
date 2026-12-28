@@ -929,3 +929,144 @@ fn flipped_pointer_inverts_both_warps_and_clips_inside_the_picture() {
     assert_eq!(map.window_point((65535, 65535)), (320.0, 0.0));
     assert_eq!(map.confinement([0, 0, 65535, 65535]), (320, 0, 1920, 1080));
 }
+
+const PRESS: (f32, f32) = (70.5, 96.0);
+const FREE: HostState = HostState {
+    visible: true,
+    composited: false,
+    x_norm: 4096,
+    y_norm: 9000,
+    clip: None,
+};
+
+fn right_pressed() -> AutoMouse {
+    let mut auto = AutoMouse::new((1920, 1080), None);
+    auto.policy.on_state(0, FREE, None, (1, 1));
+    auto.press_right(PRESS);
+    auto.policy.set_buttons_held(1, true);
+    auto
+}
+
+fn captured_drag() -> AutoMouse {
+    let mut auto = right_pressed();
+    assert_eq!(
+        auto.start_drag(2, (4.0, -1.0), || Some(QueuedMotion::default())),
+        Some((4.0, -1.0))
+    );
+    assert_eq!(auto.policy.decision().mode, Mode::Relative);
+    auto
+}
+
+#[test]
+fn camera_drag_plain_click_and_refused_capture_never_warp_or_claim_motion() {
+    let mut auto = right_pressed();
+    assert_eq!(auto.policy.decision().mode, Mode::Absolute);
+    assert_eq!(
+        auto.start_drag(2, (0.0, 0.0), || panic!("stationary click")),
+        None
+    );
+    assert_eq!(auto.finish_drag(3), None);
+    assert_eq!(
+        auto.start_drag(4, (1.0, 2.0), || panic!("already up")),
+        None
+    );
+
+    let mut auto = right_pressed();
+    assert_eq!(auto.start_drag(2, (1.0, 2.0), || None), None);
+    assert_eq!(auto.policy.decision().mode, Mode::Absolute);
+    assert_eq!(auto.start_drag(3, (3.0, 4.0), || panic!("no retry")), None);
+    assert_eq!(auto.finish_drag(4), None);
+}
+
+#[test]
+fn camera_drag_first_motion_and_mixed_buttons_restore_the_press_point() {
+    let mut auto = right_pressed();
+    let first = auto.start_drag(2, (4.0, -1.0), || {
+        Some(split_queued_motion([
+            Queued::Motion(1.0, 3.0),
+            Queued::Click(3), // left down
+            Queued::Motion(9.0, 5.0),
+            Queued::Click(4), // right up
+        ]))
+    });
+    assert_eq!(first, Some((5.0, 2.0)));
+    assert_eq!(auto.policy.set_buttons_held(3, true).mode, Mode::Relative);
+    assert_eq!(auto.motion_after_click(3), Some((9.0, 5.0)));
+    assert_eq!(
+        auto.policy.on_state(
+            3,
+            HostState {
+                x_norm: 50000,
+                ..FREE
+            },
+            None,
+            (1, 1)
+        ),
+        None
+    );
+    assert_eq!(auto.finish_drag(4), Some(PRESS));
+    assert_eq!(
+        auto.policy.set_buttons_held(4, true).mode,
+        Mode::Absolute,
+        "left still down"
+    );
+    assert_eq!(auto.finish_drag(5), None);
+    assert_eq!(auto.policy.set_buttons_held(5, false).mode, Mode::Absolute);
+}
+
+#[test]
+fn camera_drag_focus_loss_menu_and_reconnect_forget_the_gesture() {
+    for (focused, menu) in [(false, false), (true, true)] {
+        let mut auto = captured_drag();
+        assert_eq!(auto.capture_changed(2, true, true, false), None);
+        assert_eq!(auto.capture_changed(3, true, focused, menu), Some(PRESS));
+        assert_eq!(auto.camera, CameraDrag::Idle);
+        auto.press_right(PRESS);
+        auto.capture_changed(3, false, focused, menu);
+        auto.policy.set_unavailable(3);
+        auto.policy.on_state(4, FREE, None, (1, 1));
+        assert_eq!(
+            auto.start_drag(5, (3.0, 2.0), || panic!("stale press")),
+            None
+        );
+        assert_eq!(auto.policy.decision().mode, Mode::Absolute);
+    }
+    let old = captured_drag();
+    let mut new = AutoMouse::new(old.picture, old.policy.locked());
+    new.policy.on_state(4, FREE, None, (1, 1));
+    assert_eq!(new.camera, CameraDrag::Idle);
+    assert_eq!(new.policy.decision().mode, Mode::Absolute);
+}
+
+#[test]
+fn camera_drag_respects_manual_locks_and_a_game_that_takes_the_mouse() {
+    let mut auto = captured_drag();
+    assert_eq!(auto.policy.toggle_lock(3).unwrap().mode, Mode::Relative);
+    assert_eq!(auto.finish_drag(3), None);
+    assert_eq!(auto.policy.set_buttons_held(4, false).mode, Mode::Relative);
+    assert_eq!(auto.policy.locked(), Some(Mode::Relative));
+
+    let mut auto = captured_drag();
+    assert_eq!(auto.policy.flip_and_lock(3), Some(Mode::Absolute));
+    assert_eq!(auto.finish_drag(3), Some(PRESS));
+    auto.press_right(PRESS);
+    assert_eq!(auto.camera, CameraDrag::Idle);
+    assert_eq!(auto.policy.locked(), Some(Mode::Absolute));
+
+    let hidden = HostState {
+        visible: false,
+        ..FREE
+    };
+    let mut auto = right_pressed();
+    auto.policy.on_state(2, hidden, None, (1, 1));
+    assert_eq!(
+        auto.start_drag(3, (1.0, 2.0), || panic!("game owns the mouse")),
+        None
+    );
+    assert!(auto.policy.on_local_motion(3));
+
+    let mut auto = captured_drag();
+    auto.policy.on_state(3, hidden, None, (1, 1));
+    assert_eq!(auto.finish_drag(4), None);
+    assert_eq!(auto.policy.set_buttons_held(4, false).mode, Mode::Relative);
+}

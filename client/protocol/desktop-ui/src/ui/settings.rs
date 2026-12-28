@@ -186,6 +186,7 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["four_finger_tap"],
         &["pinch_to_zoom"],
         &["mouse_mode"],
+        &["right_drag_camera"],
         &["pointer_region_lock"],
         &["mouse_speed"],
         &["mouse_nav_buttons"],

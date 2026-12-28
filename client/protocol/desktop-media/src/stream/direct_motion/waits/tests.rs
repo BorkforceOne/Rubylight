@@ -25,6 +25,7 @@ fn rules(desktop_pointer: bool) -> Rules {
         pads: true,
         pads_local_actions: true,
         stick_points: false,
+        right_drag: false,
     }
 }
 

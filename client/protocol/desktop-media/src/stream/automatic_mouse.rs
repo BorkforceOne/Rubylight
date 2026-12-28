@@ -290,7 +290,7 @@ impl Streaming {
         let absolute = decision.mode == Mode::Absolute;
         if absolute != self.absolute {
             if absolute {
-                self.return_to_absolute(window);
+                self.return_to_absolute(window, None);
             } else {
                 self.enter_relative(window, None);
             }
@@ -434,19 +434,24 @@ impl Streaming {
         }
     }
 
-    /// Relative input to absolute: the PC shows its cursor again. The pointer appears where the
-    /// PC's cursor is (the newest state's position) and nothing is sent, since the PC's cursor is
-    /// already there.
-    fn return_to_absolute(&mut self, window: *mut SDL_Window) {
+    /// Return to the right press point after a camera drag, otherwise to the PC's
+    /// newest visible cursor position.
+    pub(super) fn return_to_absolute(
+        &mut self,
+        window: *mut SDL_Window,
+        origin: Option<(f32, f32)>,
+    ) {
         // SAFETY: a live window.
         let renderer = unsafe { SDL_GetRenderer(window) };
-        let target = self
-            .mouse_auto
-            .as_ref()
-            .and_then(|auto| auto.policy.warp_target())
-            .and_then(|norm| {
-                (!renderer.is_null()).then(|| self.pointer_map(window, renderer).window_point(norm))
-            });
+        let target = origin.or_else(|| {
+            self.mouse_auto
+                .as_ref()
+                .and_then(|auto| auto.policy.warp_target())
+                .and_then(|norm| {
+                    (!renderer.is_null())
+                        .then(|| self.pointer_map(window, renderer).window_point(norm))
+                })
+        });
         // No relative motion goes from here on: the raw input thread's would move the PC's cursor
         // away from where the pointer is about to appear.
         self.direct_motion
@@ -483,15 +488,81 @@ impl Streaming {
         }
     }
 
+    pub(super) fn camera_drag_enabled(&self) -> bool {
+        cfg!(any(
+            target_os = "windows",
+            target_os = "linux",
+            target_os = "macos"
+        )) && self.settings.right_drag_camera
+            && self.cursor.automatic
+    }
+
+    /// Keep a plain right click in place. Only the first real move starts capture.
+    pub(super) fn start_camera_drag(
+        &mut self,
+        window: *mut SDL_Window,
+        motion: &SDL_MouseMotionEvent,
+    ) -> bool {
+        if !self.camera_drag_enabled()
+            || matches!(motion.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID)
+        {
+            return false;
+        }
+        let Some(auto) = self.mouse_auto.as_mut() else {
+            return false;
+        };
+        if !matches!(auto.camera, mouse_mode::CameraDrag::Pressed(_)) {
+            return false;
+        }
+        let Some(delta) = auto.start_drag(recovery::now_ms(), (motion.xrel, motion.yrel), || {
+            // SAFETY: the live stream window and event queue on the main thread.
+            // SDL flushes these events only on success. On refusal the main loop
+            // still needs them, including the first absolute move.
+            let queued = unsafe { queued_motion(self.facts.touch, false) };
+            if unsafe { SDL_SetWindowRelativeMouseMode(window, true) } {
+                Some(queued)
+            } else {
+                eprintln!(
+                    "nightjar: could not capture the camera drag: {}",
+                    crate::sdl::error()
+                );
+                None
+            }
+        }) else {
+            return false;
+        };
+        self.prepare_relative(window);
+        self.send_relative(Some(delta));
+        true
+    }
+
+    /// Restore both pointers after the release has reached the PC.
+    pub(super) fn end_camera_drag(&mut self, window: *mut SDL_Window) {
+        let Some(origin) = self
+            .mouse_auto
+            .as_mut()
+            .and_then(|auto| auto.finish_drag(recovery::now_ms()))
+        else {
+            return;
+        };
+        if !self.focused {
+            self.absolute = true;
+            return;
+        }
+        self.return_to_absolute(window, Some(origin));
+        // SAFETY: a live stream window on the main thread.
+        let renderer = unsafe { SDL_GetRenderer(window) };
+        if !renderer.is_null() {
+            self.absolute_position(origin.0, origin.1, window, renderer);
+        }
+        self.sync_confinement(window);
+    }
+
     /// Absolute input to relative: the PC hides, locks or keeps re-centring its cursor and the
     /// mouse moved (`delta`, in window units, already summed with the motion SDL had queued), or
     /// the player locked Captured. The motion that switched goes out as relative motion.
     pub(super) fn enter_relative(&mut self, window: *mut SDL_Window, delta: Option<(f32, f32)>) {
-        self.absolute = false;
-        self.direct_motion.clear_pending_warps();
-        *self.direct_motion.stick() = None;
-        self.sync_confinement(window);
-        self.sync_automatic_cursor();
+        self.prepare_relative(window);
         // SAFETY: a live window on the main thread.
         if !unsafe { SDL_SetWindowRelativeMouseMode(window, true) } {
             eprintln!(
@@ -499,6 +570,18 @@ impl Streaming {
                 crate::sdl::error()
             );
         }
+        self.send_relative(delta);
+    }
+
+    fn prepare_relative(&mut self, window: *mut SDL_Window) {
+        self.absolute = false;
+        self.direct_motion.clear_pending_warps();
+        *self.direct_motion.stick() = None;
+        self.sync_confinement(window);
+        self.sync_automatic_cursor();
+    }
+
+    fn send_relative(&self, delta: Option<(f32, f32)>) {
         // That motion first, then the raw input thread's.
         if let Some((dx, dy)) = delta {
             self.direct_motion.send(dx, dy, self.settings.mouse_speed);
@@ -512,7 +595,7 @@ impl Streaming {
     /// queued ahead of any click; motion queued behind a click waits for it.
     pub(super) fn switch_on_motion(&mut self, window: *mut SDL_Window, delta: (f32, f32)) {
         // SAFETY: on the main thread, in the event loop.
-        let queued = unsafe { take_queued_motion(self.facts.touch) };
+        let queued = unsafe { queued_motion(self.facts.touch, true) };
         self.enter_relative(
             window,
             Some((delta.0 + queued.first.0, delta.1 + queued.first.1)),
@@ -668,6 +751,7 @@ impl Streaming {
         let now = recovery::now_ms();
         if self.automatic_mouse_engaged() {
             let mode = self.mouse_auto.as_mut()?.policy.flip_and_lock(now)?;
+            self.end_camera_drag(window);
             self.apply_mouse_decision(window, None);
             return Some(mode);
         }
@@ -702,6 +786,7 @@ impl Streaming {
             .as_mut()?
             .policy
             .toggle_lock(recovery::now_ms())?;
+        self.end_camera_drag(window);
         self.apply_mouse_decision(window, None);
         Some(decision)
     }
@@ -715,6 +800,7 @@ impl Streaming {
             return;
         };
         let last = auto.policy.decision().mode;
+        auto.camera = mouse_mode::CameraDrag::Idle;
         auto.policy.set_unavailable(recovery::now_ms());
         auto.pending.clear();
         self.direct_motion.clear_pending_warps();
@@ -802,7 +888,7 @@ impl Streaming {
     }
 }
 
-/// Classifies one queued SDL event for [`take_queued_motion`]. Returns the [`Queued`] item and
+/// Classifies one queued SDL event for [`queued_motion`]. Returns the [`Queued`] item and
 /// whether it is an `SDL_EVENT_MOUSE_MOTION` that must be removed from SDL's queue ahead of the
 /// switch to relative mode. Focus-loss, minimize, hide and close events become [`Queued::Barrier`]
 /// so motion generated after focus left the stream never leaks to the host.
@@ -858,7 +944,7 @@ pub(super) fn classify_pointer_event(
 ///
 /// # Safety
 /// On the main thread, which owns SDL's event queue.
-unsafe fn take_queued_motion(touch: bool) -> QueuedMotion {
+unsafe fn queued_motion(touch: bool, remove: bool) -> QueuedMotion {
     let (first, last) = (SDL_EVENT_FIRST.0, SDL_EVENT_LAST.0);
     // SAFETY: the caller's; with no buffer SDL only counts the queued events.
     let count = unsafe { SDL_PeepEvents(std::ptr::null_mut(), 0, SDL_PEEKEVENT, first, last) };
@@ -882,6 +968,9 @@ unsafe fn take_queued_motion(touch: bool) -> QueuedMotion {
         }
         kind
     }));
+    if !remove {
+        return split;
+    }
     // The motion counted above (up to any focus-loss barrier) leaves the queue now, the first
     // `motions` of their type: whatever arrived since stays behind them, for relative mode to
     // flush.

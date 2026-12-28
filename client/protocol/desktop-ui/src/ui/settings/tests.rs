@@ -251,6 +251,8 @@ fn every_listed_row_names_a_setting_and_says_its_value() {
         );
     }
     assert_eq!(value(Settings::default(), "mouse_mode"), "Automatic");
+    assert_eq!(value(Settings::default(), "right_drag_camera"), "Off");
+    assert!(ios::hides("right_drag_camera") && tv::hides("right_drag_camera"));
     assert_eq!(
         value_text_for(
             "mouse_mode",

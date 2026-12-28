@@ -45,6 +45,7 @@ const HIDDEN: &[&str] = &[
     "phase_lock",
     // Mouse & keyboard (Mouse mode, Mouse speed, the side buttons and Send system keys apply on
     // webOS TVs too)
+    "right_drag_camera",
     "pointer_region_lock",
     "clipboard_sync",
     "native_touchpad",

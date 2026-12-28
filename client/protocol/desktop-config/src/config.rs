@@ -147,6 +147,8 @@ pub struct Settings {
     /// Append this device's battery percentage and local clock time to the compact performance overlay.
     pub compact_overlay_device_info: bool,
     pub mouse_mode: MouseMode,
+    /// In Automatic mouse mode, capture the mouse while dragging with the right button.
+    pub right_drag_camera: bool,
     pub mouse_speed: u32,
     pub mouse_nav_buttons: bool,
     /// A touchpad's fingers go to a PC that takes touchpad contacts (Foundation Sunshine,

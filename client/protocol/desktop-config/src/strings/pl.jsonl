@@ -3624,3 +3624,6 @@
 ["the PC and this device share no 10-bit packed mode", "brak wspólnego 10-bitowego trybu pakowanego"]
 ["the PC's packed modes aren't known, and HDR needs a 10-bit one", "nieznane tryby pakowane komputera, HDR wymaga 10 bitów"]
 ["PyroWave is chosen, so no other 4:4:4 is asked for", "wybrano PyroWave bez żądania innego 4:4:4"]
+["Capture mouse on right drag", "Przechwytuj mysz podczas przeciągania prawym przyciskiem"]
+["In Automatic mode, hold the right mouse button to turn the camera, then release it to put the pointer back. Turn this on if the camera spins too fast in games that keep the pointer visible.", "W trybie automatycznym przytrzymaj prawy przycisk myszy, aby obrócić kamerę, a następnie zwolnij go, aby przywrócić pozycję wskaźnika. Włącz tę opcję, jeśli kamera obraca się zbyt szybko w grach, które nie ukrywają wskaźnika."]
+["To use two controllers, choose {0} under {1}. Then select a different controller in each game.", "Aby używać dwóch kontrolerów, wybierz „{0}” w sekcji „{1}”. Następnie w każdej grze wybierz inny kontroler."]

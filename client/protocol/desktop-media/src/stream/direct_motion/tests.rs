@@ -188,6 +188,7 @@ const PRESENTING: Rules = Rules {
     pads: true,
     pads_local_actions: true,
     stick_points: true,
+    right_drag: false,
 };
 
 /// Outside the present the main loop reads its events itself and may change what they do, so
@@ -225,6 +226,7 @@ fn keys_clicks_and_controllers_leave_from_the_filter_only_during_the_present() {
         pads: false,
         pads_local_actions: false,
         stick_points: false,
+        right_drag: false,
     };
     assert_eq!(
         direct_key(Some(menu), (0, 0), SDL_SCANCODE_A, SDL_KMOD_NONE, true),
@@ -1075,6 +1077,7 @@ fn lent_controller_mouse_ticks_on_poller_only_when_presenting_unblocked() {
         pads: false,
         pads_local_actions: false,
         stick_points: false,
+        right_drag: false,
     };
     lock(&frozen).rules = Some(menu_rules);
     assert_eq!(
@@ -1889,4 +1892,41 @@ fn remote_pointer_lost_keeps_a_physical_left_press_held() {
     // SAFETY: a valid SDL mouse button event.
     assert!(unsafe { route_for_platform(&shared, &mut up, Instant::now, true) });
     assert_eq!(remote_packet_kinds(&shared), [MOUSE_BUTTON_UP]);
+}
+
+#[test]
+fn camera_drag_orders_both_edges_and_first_move_but_leaves_left_drag_alone() {
+    for (enabled, button, direct) in [
+        (true, SDL_BUTTON_RIGHT, false),
+        (true, SDL_BUTTON_LEFT, true),
+        (false, SDL_BUTTON_RIGHT, true),
+    ] {
+        let shared = test_shared(false);
+        lock(&shared.frozen).rules = Some(Rules {
+            right_drag: enabled,
+            ..pointing()
+        });
+        let click = |down| {
+            let mut event = left(down);
+            event.button.button = button as u8;
+            event
+        };
+        for mut event in [click(true), moved(10.0, 20.0), click(false)] {
+            through(&shared, &mut event);
+            assert_eq!(sent(&event), direct);
+        }
+    }
+    // A release during another present must also hold back the following motion.
+    let shared = test_shared(true);
+    lock(&shared.frozen).rules = Some(Rules {
+        right_drag: true,
+        ..PRESENTING
+    });
+    let mut release = left(false);
+    release.button.button = SDL_BUTTON_RIGHT as u8;
+    through(&shared, &mut release);
+    assert!(!sent(&release));
+    let mut motion = moved(20.0, 10.0);
+    through(&shared, &mut motion);
+    assert!(!sent(&motion));
 }

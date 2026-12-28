@@ -3624,3 +3624,6 @@
 ["the PC and this device share no 10-bit packed mode", "没有双方都支持的 10 位打包模式"]
 ["the PC's packed modes aren't known, and HDR needs a 10-bit one", "电脑的打包模式未知，HDR 需要 10 位模式"]
 ["PyroWave is chosen, so no other 4:4:4 is asked for", "已选择 PyroWave，未请求其他 4:4:4 模式"]
+["Capture mouse on right drag", "右键拖动时捕获鼠标"]
+["In Automatic mode, hold the right mouse button to turn the camera, then release it to put the pointer back. Turn this on if the camera spins too fast in games that keep the pointer visible.", "在自动模式下，按住鼠标右键转动视角，松开后指针会回到原位。如果游戏一直显示指针且视角转动过快，请开启此选项。"]
+["To use two controllers, choose {0} under {1}. Then select a different controller in each game.", "要使用两个手柄，请在“{1}”中选择“{0}”。然后在两个游戏中分别选择不同的手柄。"]

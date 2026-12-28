@@ -302,10 +302,19 @@ impl PointerMap {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum CameraDrag {
+    Idle,
+    Pressed((f32, f32)),
+    Captured((f32, f32)),
+}
+
 /// Automatic mouse mode for one stream: the shared state machine and what the desktop keeps
 /// around it.
 pub(super) struct AutoMouse {
     pub policy: AutomaticMouse,
+    /// The physical right press in window units. A click alone never captures or warps.
+    pub camera: CameraDrag,
     /// The picture the policy normalizes across, as last told.
     pub picture: (u32, u32),
     /// States from the PC not applied yet: `Streaming::follow_mouse` applies them, in order, with
@@ -332,6 +341,7 @@ impl AutoMouse {
         policy.restore_lock(lock);
         Self {
             policy,
+            camera: CameraDrag::Idle,
             picture,
             pending: Vec::new(),
             confined: None,
@@ -339,6 +349,67 @@ impl AutoMouse {
             resume: None,
             after_clicks: VecDeque::new(),
         }
+    }
+
+    /// Only a new physical press in unlocked desktop pointer mode can start a drag.
+    pub fn press_right(&mut self, origin: (f32, f32)) {
+        if self.policy.locked().is_none() && self.policy.decision().mode == Mode::Absolute {
+            self.camera = CameraDrag::Pressed(origin);
+        }
+    }
+
+    /// The first non-zero motion goes through the same queue split as a game hiding
+    /// its cursor. Leave the queue intact if SDL refuses capture.
+    pub fn start_drag(
+        &mut self,
+        now: u64,
+        delta: (f32, f32),
+        capture: impl FnOnce() -> Option<QueuedMotion>,
+    ) -> Option<(f32, f32)> {
+        let CameraDrag::Pressed(origin) = self.camera else {
+            return None;
+        };
+        if self.policy.awaiting_relative(now) {
+            // The game took the mouse itself. Let its usual switch handle the motion.
+            self.camera = CameraDrag::Idle;
+            return None;
+        }
+        if delta == (0.0, 0.0) {
+            return None;
+        }
+        self.camera = CameraDrag::Idle;
+        let queued = capture()?;
+        self.camera = CameraDrag::Captured(origin);
+        self.policy.camera_drag(now, true);
+        self.after_clicks = queued.after_clicks.into();
+        Some((delta.0 + queued.first.0, delta.1 + queued.first.1))
+    }
+
+    /// Reapplying capture to the same focused window keeps the drag. Opening
+    /// the menu or leaving the window frees it even without a button-up event.
+    pub fn capture_changed(
+        &mut self,
+        now: u64,
+        captured: bool,
+        focused: bool,
+        menu: bool,
+    ) -> Option<(f32, f32)> {
+        if captured && focused && !menu {
+            return None;
+        }
+        self.finish_drag(now)
+    }
+
+    /// Release, a manual lock or an interruption ends the gesture. A game that has
+    /// since taken the mouse keeps it, as does a manual Captured lock.
+    pub fn finish_drag(&mut self, now: u64) -> Option<(f32, f32)> {
+        let previous = std::mem::replace(&mut self.camera, CameraDrag::Idle);
+        if let CameraDrag::Captured(origin) = previous
+            && self.policy.camera_drag(now, false).mode == Mode::Absolute
+        {
+            return Some(origin);
+        }
+        None
     }
 
     /// A state from the PC, applied with the window in the next pass.

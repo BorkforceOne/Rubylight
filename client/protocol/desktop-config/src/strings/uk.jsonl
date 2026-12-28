@@ -3624,3 +3624,6 @@
 ["the PC and this device share no 10-bit packed mode", "немає спільного 10-бітного режиму пакування"]
 ["the PC's packed modes aren't known, and HDR needs a 10-bit one", "режими пакування ПК невідомі, для HDR потрібно 10 біт"]
 ["PyroWave is chosen, so no other 4:4:4 is asked for", "вибрано PyroWave, інший 4:4:4 не запитувався"]
+["Capture mouse on right drag", "Захоплювати мишу під час перетягування правою кнопкою"]
+["In Automatic mode, hold the right mouse button to turn the camera, then release it to put the pointer back. Turn this on if the camera spins too fast in games that keep the pointer visible.", "В автоматичному режимі утримуйте праву кнопку миші, щоб повертати камеру, і відпустіть її, щоб повернути вказівник на місце. Увімкніть цей параметр, якщо камера обертається надто швидко в іграх, які не приховують вказівник."]
+["To use two controllers, choose {0} under {1}. Then select a different controller in each game.", "Щоб використовувати два контролери, виберіть «{0}» у розділі «{1}». Потім виберіть у кожній грі окремий контролер."]

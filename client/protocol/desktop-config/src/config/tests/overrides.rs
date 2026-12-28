@@ -1183,3 +1183,18 @@ fn unreadable_auxiliary_store_files_keep_their_place_and_bad_shortcuts_are_backe
     );
     std::fs::remove_dir_all(dir).ok();
 }
+
+#[test]
+fn right_drag_camera_is_opt_in_for_existing_files_and_overrides() {
+    let old: Settings = serde_json::from_str(r#"{"mouse_mode":"Automatic"}"#).unwrap();
+    assert!(!old.right_drag_camera);
+    let mut layer = Overrides::default();
+    let enabled = Settings {
+        right_drag_camera: true,
+        ..old.clone()
+    };
+    layer.capture(&enabled, &["right_drag_camera"]);
+    assert_eq!(layer.apply(&old), enabled);
+    layer.clear(&["right_drag_camera"]);
+    assert_eq!(layer.apply(&old), old);
+}

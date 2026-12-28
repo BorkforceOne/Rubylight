@@ -3624,3 +3624,6 @@
 ["the PC and this device share no 10-bit packed mode", "共通の 10 ビットパックモードがありません"]
 ["the PC's packed modes aren't known, and HDR needs a 10-bit one", "PC のパックモードは不明です。HDR には 10 ビットが必要です"]
 ["PyroWave is chosen, so no other 4:4:4 is asked for", "PyroWave を選択したため他の 4:4:4 は要求しません"]
+["Capture mouse on right drag", "右ドラッグ中にマウスをキャプチャ"]
+["In Automatic mode, hold the right mouse button to turn the camera, then release it to put the pointer back. Turn this on if the camera spins too fast in games that keep the pointer visible.", "自動モードでマウスの右ボタンを押しながらカメラを回し、離すとポインターが元の位置に戻ります。ポインターが表示されたままのゲームでカメラが速く回りすぎる場合にオンにしてください。"]
+["To use two controllers, choose {0} under {1}. Then select a different controller in each game.", "コントローラーを2台使うには、「{1}」で「{0}」を選びます。次に、それぞれのゲームで別々のコントローラーを選んでください。"]

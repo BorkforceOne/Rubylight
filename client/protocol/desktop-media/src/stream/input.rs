@@ -286,6 +286,11 @@ impl Streaming {
                 && (pads_focused || self.settings.background_controllers),
             pads_local_actions: local_controller_action_allowed(pads_focused),
             stick_points: self.stick_may_point(),
+            right_drag: self.camera_drag_enabled()
+                && self.mouse_auto.as_ref().is_some_and(|auto| {
+                    auto.policy.locked().is_none()
+                        && (self.absolute || auto.camera != mouse_mode::CameraDrag::Idle)
+                }),
         }
     }
 
@@ -299,10 +304,10 @@ impl Streaming {
             || self.radial_wheel_visible
             || self.floating_button_enabled()
             || self.lens_reads_texture();
-        let auto_acts = self
-            .mouse_auto
-            .as_ref()
-            .is_some_and(|auto| auto.policy.awaiting_relative(recovery::now_ms()));
+        let auto_acts = self.mouse_auto.as_ref().is_some_and(|auto| {
+            auto.camera != mouse_mode::CameraDrag::Idle
+                || auto.policy.awaiting_relative(recovery::now_ms())
+        });
         // iOS reads clicks for its text fields as well.
         if cfg!(target_os = "ios")
             || ours_under_it
@@ -538,6 +543,9 @@ impl Streaming {
                         // The PC hid, locked or keeps re-centring its cursor: relative input
                         // starts before this motion goes, and it goes as relative motion, with
                         // what SDL had queued (relative mode flushes that).
+                        if self.start_camera_drag(window, &m) {
+                            return;
+                        }
                         if self.motion_switches_to_relative(m.which) {
                             self.switch_on_motion(window, (m.xrel, m.yrel));
                             return;
@@ -667,6 +675,18 @@ impl Streaming {
                         self.session.input(|q| {
                             let _ = q.send_mouse_button(button, b.down);
                         });
+                    }
+                    if button == mouse_button::RIGHT
+                        && !matches!(b.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID)
+                        && self.camera_drag_enabled()
+                    {
+                        if b.down {
+                            if let Some(auto) = self.mouse_auto.as_mut() {
+                                auto.press_right((b.x, b.y));
+                            }
+                        } else {
+                            self.end_camera_drag(window);
+                        }
                     }
                     // The release reaches the PC before any switch it allows.
                     self.mouse_buttons_changed(window);

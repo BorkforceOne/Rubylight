@@ -129,6 +129,18 @@ pub(super) fn draw_controls_sections(
             response
         },
     );
+    rows.unused(s.mouse_mode == MouseMode::Automatic, || {
+        not_used_with(mouse_name(s.mouse_mode))
+    });
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["right_drag_camera"],
+        "Capture mouse on right drag",
+        "In Automatic mode, hold the right mouse button to turn the camera, then release it to put the pointer back. Turn this on if the camera spins too fast in games that keep the pointer visible.",
+        |ui, s| toggle(ui, &mut s.right_drag_camera),
+    );
     rows.group(en("Touch & mouse"));
     setting_row(
         ui,
