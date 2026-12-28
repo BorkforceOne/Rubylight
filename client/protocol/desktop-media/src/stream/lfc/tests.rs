@@ -633,7 +633,9 @@ fn another_monitor_with_the_same_scan_starts_with_the_assumed_floor() {
     // The same monitor measured again keeps what was learned.
     keeper.set_scan_us(scan + 10);
     assert_eq!(keeper.panel.floor_us, 14_000);
-    keeper.other_panel();
+    keeper.on_monitor(0);
+    assert_eq!(keeper.panel.floor_us, 14_000);
+    keeper.on_monitor(1);
     assert_eq!(keeper.panel, Panel::new(scan));
     assert_eq!((keeper.due_us(None), keeper.repeats), (None, 7));
 }

@@ -200,6 +200,8 @@ fn gap_us(interval_us: u64, late_us: i32) -> u64 {
 #[derive(Clone, Debug)]
 pub struct Keeper {
     pub panel: Panel,
+    /// How often the window had moved when `panel` was learned ([`Keeper::on_monitor`]).
+    moves: u32,
     /// When the stream last started a scan: a picture's present, a repeat's or a redraw's.
     last_start_us: Option<u64>,
     /// When the picture on the display was first presented.
@@ -233,6 +235,7 @@ impl Keeper {
     pub fn new(scan_us: u64) -> Self {
         Self {
             panel: Panel::new(scan_us),
+            moves: 0,
             last_start_us: None,
             picture_us: None,
             intervals: [0; INTERVALS],
@@ -264,10 +267,19 @@ impl Keeper {
         }
     }
 
-    /// The window is on another monitor. It may scan as fast as the last one and still wait
-    /// longer or shorter, so what was learned about the panel starts over.
-    pub fn other_panel(&mut self) {
+    /// The window has moved to another monitor `moves` times (`RaceProbe::moves`). The one it is
+    /// on now may scan as fast as the last and still wait longer or shorter, so after a move what
+    /// was learned about the panel starts over, also when the calibration came in between.
+    pub fn on_monitor(&mut self, moves: u32) {
+        if self.moves != moves {
+            self.moves = moves;
+            self.other_panel();
+        }
+    }
+
+    fn other_panel(&mut self) {
         *self = Self {
+            moves: self.moves,
             repeats: self.repeats,
             met_scan: self.met_scan,
             pictures: self.pictures,

@@ -794,17 +794,7 @@ impl Streaming {
     /// Turns the keeper on while the stream tears whole pictures onto a display the check found
     /// refreshing on present and whose scan it calibrated, and off otherwise (`lfc::Keeper`).
     pub(in crate::stream) fn sync_keeper(&mut self) {
-        // The probe follows a window to another monitor only every 120 presents.
-        #[cfg(windows)]
-        let moved = (self.race_probe.as_ref())
-            .is_some_and(|probe| probe.beam().is_some() && !probe.at_window());
-        #[cfg(not(windows))]
-        let moved = false;
-        if let Some(keeper) = self.keeper.as_mut().filter(|_| moved) {
-            keeper.other_panel();
-        }
         let scan_us = (self.vrr.lfc
-            && !moved
             && self.repeats.runs(self.pacer.mode, self.vrr.sync)
             && self.vrr.display_vrr())
         .then(|| {
@@ -820,6 +810,10 @@ impl Streaming {
             (Some(scan_us), None) => self.keeper = Some(lfc::Keeper::new(scan_us)),
             (None, Some(keeper)) if self.keeper_on => keeper.forget(),
             (None, _) => {}
+        }
+        // A move drops the beam, but so does measuring the same display again.
+        if let (Some(keeper), Some(probe)) = (self.keeper.as_mut(), self.race_probe.as_ref()) {
+            keeper.on_monitor(probe.moves());
         }
         if scan_us.is_some() != self.keeper_on {
             self.keeper_on = scan_us.is_some();
