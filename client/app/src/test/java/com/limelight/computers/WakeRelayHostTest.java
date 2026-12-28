@@ -31,6 +31,8 @@ import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowService;
 
 import java.io.File;
+import java.io.FileWriter;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -265,8 +267,40 @@ public class WakeRelayHostTest {
 
     /** A stream of its own process, which the stand-in for /proc lists until the test removes it. */
     private String streamOf(String process) {
-        new File(processes, process).mkdirs();
-        return process + ":stream";
+        startProcess(process, "5000");
+        return process + ":5000:stream";
+    }
+
+    private void startProcess(String process, String start) {
+        File folder = new File(processes, process);
+        folder.mkdirs();
+        try (FileWriter stat = new FileWriter(new File(folder, "stat"))) {
+            stat.write(process + " (a name) 1) S 1 1 0 0 -1 0 0 0 0 0 0 0 0 0 20 0 30 0 " + start + " 0 0\n");
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private void endProcess(String process) {
+        assertTrue(new File(new File(processes, process), "stat").delete());
+        assertTrue(new File(processes, process).delete());
+    }
+
+    @Test
+    public void aStreamsTokenKnowsItsOwnProcess() {
+        WakeRelayHost.processes = new File("/proc");
+        String token = WakeRelayHost.newStreamToken();
+        assertTrue(token, token.matches("\\d+:\\d*:.+"));
+        String self = String.valueOf(android.os.Process.myPid());
+        WakeRelayHost.processes = processes;
+        startProcess(self, "77");
+        String own = WakeRelayHost.newStreamToken();
+        assertTrue(own, own.startsWith(self + ":77:"));
+        assertTrue(WakeRelayHost.streamRuns(own));
+        startProcess(self, "78");
+        assertFalse("another process has its number now", WakeRelayHost.streamRuns(own));
+        endProcess(self);
+        assertFalse(WakeRelayHost.streamRuns(own));
     }
 
     @Test
@@ -285,7 +319,7 @@ public class WakeRelayHostTest {
         waitUntil("paused for both", () -> fake.streamingNow().equals(List.of(true, true)));
 
         // The second one is killed and says nothing; the first ends as it should.
-        assertTrue(new File(processes, "72").delete());
+        endProcess("72");
         service.onStartCommand(action(WakeRelayService.ACTION_STREAM_ENDED)
                 .putExtra(WakeRelayService.EXTRA_TOKEN, streamOf("71")), 0, 3);
         waitUntil("resumed", () -> fake.streamingNow().equals(List.of(true, true, false)));
@@ -296,7 +330,7 @@ public class WakeRelayHostTest {
         waitUntil("paused again", () -> fake.streamingNow().equals(List.of(true, true, false, true)));
         ShadowLooper.idleMainLooper(WakeRelayService.STREAM_CHECK_MS, TimeUnit.MILLISECONDS);
         waitUntil("still paused", () -> fake.streamingNow().equals(List.of(true, true, false, true, true)));
-        assertTrue(new File(processes, "73").delete());
+        startProcess("73", "9000"); // killed, and another of the app's processes got its number
         ShadowLooper.idleMainLooper(WakeRelayService.STREAM_CHECK_MS, TimeUnit.MILLISECONDS);
         waitUntil("resumed again", () -> fake.streamingNow().equals(List.of(true, true, false, true, true, false)));
         service.onDestroy();

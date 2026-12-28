@@ -326,6 +326,16 @@ fn zero_byte_audio_and_fec_packets_are_rejected() {
     assert_eq!(stats.packet_count_invalid, 1);
     assert_eq!(stats.packet_count_fec_invalid, 1);
     assert_eq!((stats.packet_count_audio, stats.packet_count_fec), (0, 0));
+
+    // As the stream starts they are counted too, and neither end nor shorten the wait for current sound.
+    let mut rx = AudioReceiver::new(config());
+    let before = rx.packets_to_drop;
+    assert!(run(&mut rx, &[vec![0x80, 97, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]]).is_empty());
+    rx.receive_timeout();
+    assert_eq!(
+        (rx.stats().packet_count_invalid, rx.packets_to_drop),
+        (1, before)
+    );
 }
 
 #[test]

@@ -415,7 +415,10 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
     public void setPadCapture(PadCapture capture) {
         padCapture = capture;
-        if (capture != null) gamepad.releaseInput(false);
+        if (capture != null) {
+            gamepad.releaseInput(false);
+            gamepad.releaseUsbTriggers();
+        }
     }
 
     public void setRadialWheelHost(RadialWheelHost host) {

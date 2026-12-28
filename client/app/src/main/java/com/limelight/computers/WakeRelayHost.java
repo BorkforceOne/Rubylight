@@ -17,7 +17,10 @@ import com.limelight.BuildConfig;
 import com.limelight.LimeLog;
 import com.limelight.preferences.SettingsCatalogGen;
 
+import java.io.BufferedReader;
 import java.io.File;
+import java.io.FileReader;
+import java.io.IOException;
 import java.util.UUID;
 
 /**
@@ -119,13 +122,28 @@ public final class WakeRelayHost {
 
     /** Names one stream and its process, which the relay stops waiting for once it is gone. */
     public static String newStreamToken() {
-        return Process.myPid() + ":" + UUID.randomUUID();
+        String process = String.valueOf(Process.myPid());
+        return process + ":" + startOf(process) + ":" + UUID.randomUUID();
     }
 
-    /** Whether the process of a stream still runs: /proc shows an app its own processes. */
+    /**
+     * Whether the process of a stream still runs: /proc shows an app its own processes. A later one may have
+     * its number, but not its start.
+     */
     static boolean streamRuns(String token) {
-        int end = token.indexOf(':');
-        return end > 0 && new File(processes, token.substring(0, end)).isDirectory();
+        String[] parts = token.split(":", 3);
+        return parts.length == 3 && new File(processes, parts[0]).isDirectory() && startOf(parts[0]).equals(parts[1]);
+    }
+
+    /** When a process started, in ticks since the device did: field 22 of its stat, counted after the name. */
+    private static String startOf(String process) {
+        try (BufferedReader stat = new BufferedReader(new FileReader(new File(new File(processes, process), "stat")))) {
+            String line = stat.readLine();
+            String[] fields = line == null ? new String[0] : line.substring(line.lastIndexOf(')') + 1).trim().split(" ");
+            return fields.length > 19 ? fields[19] : "";
+        } catch (IOException e) {
+            return "";
+        }
     }
 
     /** Tells a running relay that a stream started or ended, so it pauses while streaming. */

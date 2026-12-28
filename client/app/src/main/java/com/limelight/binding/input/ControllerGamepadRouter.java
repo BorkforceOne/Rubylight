@@ -82,6 +82,28 @@ final class ControllerGamepadRouter {
         }
     }
 
+    /**
+     * The on-screen keyboard takes the pads. A USB pad's release goes to the PC from its own thread with its next
+     * report, which a pad held still does not send; its trigger effects end at once.
+     */
+    void releaseUsbTriggers() {
+        for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.valuesSnapshot()) {
+            releaseTriggers(context);
+        }
+    }
+
+    private void releaseTriggers(ControllerHandler.GenericControllerContext context) {
+        // Not between a USB report storing its trigger positions and handing them to the effects.
+        synchronized (context) {
+            if (context.leftTrigger != 0 || context.rightTrigger != 0) {
+                context.leftTrigger = context.rightTrigger = 0;
+                // The game's trigger effects feel the release too, or a buzz stays when the triggers are let go
+                // while the input goes elsewhere.
+                handler.rumble.onTriggersReleased(context);
+            }
+        }
+    }
+
     void releaseUsbInput(ControllerHandler.UsbDeviceContext context) {
         releaseInput(context);
         // A pad whose capabilities have not reached the host yet has nothing to release there,
@@ -104,15 +126,7 @@ final class ControllerGamepadRouter {
 
     private void releaseInput(ControllerHandler.GenericControllerContext context) {
         context.inputMap = 0;
-        // Not between a USB report storing its trigger positions and handing them to the effects.
-        synchronized (context) {
-            if (context.leftTrigger != 0 || context.rightTrigger != 0) {
-                context.leftTrigger = context.rightTrigger = 0;
-                // The game's trigger effects feel the release too, or a buzz stays when the triggers are let go
-                // while the input goes elsewhere.
-                handler.rumble.onTriggersReleased(context);
-            }
-        }
+        releaseTriggers(context);
         context.leftStickX = context.leftStickY = 0;
         context.rightStickX = context.rightStickY = 0;
         releaseMouseButtons(context);

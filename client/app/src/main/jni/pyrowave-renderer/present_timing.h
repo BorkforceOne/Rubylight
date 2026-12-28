@@ -344,7 +344,8 @@ private:
     // Low latency on a screen faster than the stream: a picture off by one refresh is off by less than
     // a picture there, so the delay counts for more
     bool heldForDelay() const { return mode_ == Mode::Immediate && screenMuchFaster(); }
-    bool screenMuchFaster() const { return streamIntervalNs_ > periodNs_ * 3 / 2; }
+    // Exactly 1.5 refreshes a picture (80 on 120, 60 on 90) is not, however the two rates are rounded
+    bool screenMuchFaster() const { return streamIntervalNs_ > periodNs_ * 3 / 2 + periodNs_ / 200; }
     // From ready to shown: the compositor starts a refresh ahead, and the draw comes before that
     int64_t heldLeadNs() const { return periodNs_ + std::min(periodNs_ / 2, kHeldDrawNs) + heldMoreNs_; }
     // Each picture gets the refresh as far after the last picture's as the PC's times are apart, and

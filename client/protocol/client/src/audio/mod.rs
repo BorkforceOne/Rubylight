@@ -215,6 +215,11 @@ impl AudioReceiver {
             }
             true
         } else {
+            // A zero-byte payload is not audio (moonlight-common-c 412c37d, GPL-3.0), nor a sign that it began.
+            if header.packet_type == RTP_PAYLOAD_TYPE_AUDIO && datagram.len() == 12 {
+                self.queue.stats.packet_count_invalid += 1;
+                return;
+            }
             false
         };
 

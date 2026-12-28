@@ -527,8 +527,9 @@ public class ControllerInputReleaseTest {
                 @Override public void button(int flag, boolean down) { }
                 @Override public void stick(int controllerId, float x, float y) { }
             });
+            assertEquals("the buzz ends though the pad reports nothing more", Integer.valueOf(0),
+                    levels.poll(5, TimeUnit.SECONDS));
             usb(handler, 0);
-            assertEquals("the buzz ends", Integer.valueOf(0), levels.poll(5, TimeUnit.SECONDS));
             handler.setPadCapture(null);
             usb(handler, 0);
             assertNull("and does not come back", levels.poll(100, TimeUnit.MILLISECONDS));
@@ -566,11 +567,15 @@ public class ControllerInputReleaseTest {
                     new byte[] {30, (byte) 255, 127, 0, 0, 0, 0, 0, 0, 0}, new byte[10]);
             long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
             while (!pad.adaptiveTriggers.isActive() && System.nanoTime() < until) Thread.sleep(5);
+            assertTrue("the effect is set", pad.adaptiveTriggers.isActive());
             report.start();
             assertTrue("the report has stored the trigger", stored.await(5, TimeUnit.SECONDS));
             handler.setInputEnabled(false);
             menuOpen.countDown();
             report.join(5000);
+            assertFalse("the report is through", report.isAlive());
+            // The menu also silences the motors, so the position left behind is what tells the order.
+            assertEquals("the triggers are at rest", 0, pad.adaptiveTriggers.trackedLeft());
             Integer last = null, level;
             while ((level = levels.poll(300, TimeUnit.MILLISECONDS)) != null) last = level;
             assertTrue("no buzz stays: " + last, last == null || last == 0);

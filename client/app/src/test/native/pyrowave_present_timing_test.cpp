@@ -887,6 +887,7 @@ static void testARestlessNetworkIsLeftToTheWindow() {
     // The stream's interval against the screen's: whether a calm and a restless network get the layer
     const auto Low = Timing::Mode::Immediate, Balanced = Timing::Mode::Balanced;
     const int64_t fast = 8 * ms, slow = 16 * ms;
+    const auto hz = [](int64_t rate) { return 1'000'000'000 / rate; };
     for (const auto &[mode, period, interval, onCalm, onRestless] : {
              std::tuple{Low, slow, slow, false, false}, std::tuple{Balanced, slow, slow, false, false},
              std::tuple{Low, fast, int64_t(0), true, false}, std::tuple{Balanced, fast, fast, true, false},
@@ -896,6 +897,10 @@ static void testARestlessNetworkIsLeftToTheWindow() {
              std::tuple{Low, fast, fast * 103 / 100, false, false}, std::tuple{Balanced, fast, fast * 103 / 100, false, false},
              std::tuple{Low, fast, fast * 111 / 100, false, false}, std::tuple{Balanced, fast, fast * 111 / 100, false, false},
              std::tuple{Low, fast, fast * 4 / 3, false, false}, std::tuple{Balanced, fast, fast * 4 / 3, false, false},
+             // 80 on 120 with either rounding of the refresh, 60 on 90, then 75 on 120
+             std::tuple{Low, hz(120), hz(80), false, false}, std::tuple{Balanced, hz(120) + 1, hz(80), false, false},
+             std::tuple{Low, hz(90), hz(60), false, false}, std::tuple{Balanced, hz(120) - 9'000, hz(80), false, false},
+             std::tuple{Low, hz(120), hz(75), true, true}, std::tuple{Balanced, hz(120), hz(75), true, true},
              // 60 on 120
              std::tuple{Low, fast, slow, true, true}, std::tuple{Balanced, fast, slow, true, true}}) {
         Timing timing;

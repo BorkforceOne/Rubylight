@@ -302,11 +302,6 @@ impl AudioQueue {
         let length = packet.len();
         let (payload_type, base_seq, base_timestamp, ssrc, block_size);
         if header.packet_type == RTP_PAYLOAD_TYPE_AUDIO {
-            // A zero-byte payload is not audio (moonlight-common-c 412c37d, GPL-3.0).
-            if length <= RTP_HEADER {
-                self.stats.packet_count_invalid += 1;
-                return None;
-            }
             self.stats.packet_count_audio += 1;
             self.restart_after_outage(header.seq, now_us);
 
