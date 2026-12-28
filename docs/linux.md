@@ -59,8 +59,9 @@ The optional Rubylight Gamescope package is attached to each
 [release](https://github.com/RamazanKara/Rubylight/releases/latest) for Ubuntu,
 Debian, Fedora, openSUSE Tumbleweed and Arch; `SHA256SUMS-linux` lists the five
 files. HDR and frame pacing need Vulkan loader 1.3.296 or newer; Ubuntu 24.04's
-1.3.275 loader is older, so Vulkan games there get neither. It can follow the
-game's frame timing and keep fractional rates such as 59.94 Hz. [Build and
+1.3.275 loader is older, so Vulkan games that use the system's loader get
+neither. Steam games in a current Steam container bring their own. It can follow
+the game's frame timing and keep fractional rates such as 59.94 Hz. [Build and
 package details](../packaging/gamescope/README.md). Rubylight uses it
 automatically when installed. Keep system Gamescope installed for fallback
 where available.

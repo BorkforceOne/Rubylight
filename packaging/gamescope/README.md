@@ -17,9 +17,10 @@ build, set PREFIX to "$HOME/.local" and stage before copying into that prefix.
 Keep the distribution's Gamescope installed for fallback and scripts. 32-bit
 Vulkan applications can use Xwayland without the private layer, which is
 built for the native architecture only. Layer pacing and HDR need that layer
-and Vulkan loader 1.3.296 or newer. The launcher recognises the v1 directory
-and enables its layer only for private sessions. See [Linux
-setup](../../docs/linux.md#gamescope).
+and Vulkan loader 1.3.296 or newer for games that use the system's loader;
+Steam games in a current Steam container bring their own. The launcher
+recognises the v1 directory and enables its layer only for private sessions.
+See [Linux setup](../../docs/linux.md#gamescope).
 
 ## Release packages
 
@@ -29,7 +30,8 @@ in `SHA256SUMS-linux`. Anyone can download them from the release page without
 a GitHub account, and they do not expire. The release's publish job fails if
 any of the five packages is missing. On Ubuntu 24.04, HDR and frame pacing need
 Vulkan loader 1.3.296 or newer, and its 1.3.275 loader is older, so Vulkan
-games there get neither. Starting **Optional Linux Gamescope** by hand builds
+games that use the system's loader get neither; Steam games in a current Steam
+container bring their own. Starting **Optional Linux Gamescope** by hand builds
 the five packages without publishing them, for checking a change before a
 release.
 

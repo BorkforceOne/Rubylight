@@ -42,13 +42,13 @@ fn loader_warning(version: Option<u32>) -> Option<String> {
     match version {
         Some(version) if version >= LAYER_LOADER => None,
         Some(version) => Some(format!(
-            "Vulkan loader {}.{}.{} is older than 1.3.296; the Rubylight Gamescope layer cannot provide HDR and frame pacing",
+            "Vulkan loader {}.{}.{} is older than 1.3.296: games that use the system's loader get no HDR or frame pacing from the Rubylight Gamescope layer",
             version >> 22,
             (version >> 12) & 0x3ff,
             version & 0xfff
         )),
         None => Some(
-            "Vulkan loader not found; the Rubylight Gamescope layer cannot provide HDR and frame pacing"
+            "Vulkan loader not found: games that use the system's loader get no HDR or frame pacing from the Rubylight Gamescope layer"
                 .into(),
         ),
     }
@@ -283,13 +283,11 @@ fn gamescope_requires_the_matching_helper_and_layer() {
 #[test]
 fn old_vulkan_loaders_warn_that_the_layer_cannot_be_used() {
     let version = |major: u32, minor: u32, patch: u32| (major << 22) | (minor << 12) | patch;
-    assert!(
-        loader_warning(Some(version(1, 3, 275)))
-            .unwrap()
-            .contains("1.3.275")
-    );
+    let warning = loader_warning(Some(version(1, 3, 275))).unwrap();
+    assert!(warning.contains("1.3.275"));
+    assert!(warning.contains("system's loader"));
     assert!(loader_warning(Some(version(1, 3, 296))).is_none());
-    assert!(loader_warning(None).is_some());
+    assert!(loader_warning(None).unwrap().contains("system's loader"));
 }
 
 #[test]
