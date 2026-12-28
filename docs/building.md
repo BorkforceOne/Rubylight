@@ -239,6 +239,10 @@ This reads the latest summary per worktree, including failed or interrupted runs
 
 `python3 tools/dev.py stats --since YYYY-MM-DD [--until YYYY-MM-DD] [--json]` reads the default local check summaries for all worktrees by UTC start day, up to but excluding the end date. Status counts include unfinished runs. Durations and wait counts cover finished runs only. Older or unreadable records are counted separately. Parallel stages and runs overlap, so summed waits and stale durations can exceed wall time. Compare similar batches using [release timings](../rust/release/README.md#measure-the-wait) for elapsed time.
 
+The JSON field `build_health` groups measurements from successful stages in finished, passing or partial runs. It reports Cargo build time and repeated crate versions, Gradle tasks restored from cache or already up to date, and how often the slot was last used by the same checkout. A crate can legitimately compile twice with different features or profiles. Rust cache counters cover the whole machine during each stage. Those intervals can overlap, so the report gives a median hit rate across active intervals. Cargo can skip compilation entirely for fresh targets. Missing measurements stay absent and never decide a check result.
+
+For the same platform, mode and check selection, the last three runs are compared with five to ten earlier runs. A warning needs a median increase of at least 50% and either 15 seconds or five repeated compilations, or a fall of 20 percentage points in Gradle task reuse with at least ten tasks per sample. Count these as leads for investigation. Use `--json` for the underlying totals and sample counts.
+
 To combine platforms, run `python3 tools/dev.py check --local` on clean Linux and Windows checkouts with the same commit and base. Copy the Windows `summary.json` outside the Linux checkout, then run on Linux
 
 ```sh
@@ -326,6 +330,8 @@ names its artifacts the same in every checkout of a version, so a checkout
 whose files are older would get the other checkout's build (the
 `MAX_BITRATE_KBPS` failures of 2026-11-18 in the shared `C:\src\rl-target`).
 Registry and git dependencies stay built.
+
+When disk space falls below the configured reserve, pruning tries spare idle slots first. It keeps the most recently used host, client and Gradle slots until other idle slots are exhausted. The space reserve still takes precedence. Pruning never takes a leased target.
 
 The shared directory defaults to `C:\src\butterpollo-release` on Windows (and `$XDG_CACHE_HOME/rubylight-build` or `~/.cache/rubylight-build` on Linux/macOS, with target pool `~/.cache/rubylight-target-pool` so builds use NVMe storage rather than `/tmp` tmpfs).
 On Linux, `tools/dev.py` and `tools/build_lock.py` give build and test processes a private temporary directory under `$XDG_CACHE_HOME/rubylight-build/tmp` (normally `~/.cache/rubylight-build/tmp`). This keeps recording tests clear of the 1 GiB free-space limit on small RAM disks. Set `TMPDIR` to choose another location for a run.

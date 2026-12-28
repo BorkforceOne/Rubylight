@@ -156,7 +156,7 @@ RELEASE_INPUTS = ('rust/release/', 'tools/nightjar_notes.py', '.github/workflows
                   '.github/workflows/driver-update.yml') + SERVICE_INPUTS
 # Edits to shared plumbing run the full unittest suite even in --local mode.
 TOOLS_SHARED_PLUMBING = frozenset({
-    'dev.py', 'dev_cargo.py', 'dev.ps1', 'build_lock.py', 'log_digest.py',
+    'dev.py', 'dev_cargo.py', 'dev_metrics.py', 'dev.ps1', 'build_lock.py', 'log_digest.py',
     'release_prep.py', 'requirements-test.txt',
 })
 RELEASE_SHARED_PLUMBING = frozenset({
