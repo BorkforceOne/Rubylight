@@ -309,7 +309,7 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     let sink = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let late = start_with(host.session(), sink.local_addr().unwrap(), vec![]);
     assert!(wire::punch_session(&received(&sink)).is_some());
-    // Another profile with overlapping addresses never answers the challenge.
+    // The first link can answer discovery but drops all subsequent punches.
     let (silent, ignored) = mpsc::channel();
     start_worker(
         &other,
@@ -320,19 +320,23 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
             fatal: AtomicBool::new(false),
         }),
     );
-    assert!(
-        ignored
-            .recv_timeout(Duration::from_secs(2))
-            .unwrap()
-            .1
-            .starts_with(QUERY)
-    );
+    let query = ignored.recv_timeout(Duration::from_secs(2)).unwrap().1;
+    let mut reply = answer(&query, &Keys::new(secret), host.session(), ports).unwrap();
     // The silent provider has not exhausted its five challenge rounds.
     // The public announcement must already have started by the third.
     for _ in 0..2 {
         ignored.recv_timeout(Duration::from_secs(2)).unwrap();
     }
     assert!(late.published());
+    other.routes.dispatch(server, &mut reply);
+    // Wait until punching has selected these candidates. A second authenticated
+    // answer for the same session must still be able to join the race.
+    loop {
+        let data = ignored.recv_timeout(Duration::from_secs(2)).unwrap().1;
+        if wire::punch_session(&data).is_some() {
+            break;
+        }
+    }
     start_worker(
         &p,
         Arc::new(Link {

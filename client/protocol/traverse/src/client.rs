@@ -470,12 +470,18 @@ impl ClientTunnel {
     /// A peer can connect and close between two observations. Inspect the
     /// terminal reason in the same place whether or not we saw Connected.
     /// Retry only a provider failure, never a direct path that won the race.
-    fn wait_for_fallback(&self, path: &Path, local: IpAddr) -> Result<bool, String> {
+    fn wait_for_fallback(
+        &self,
+        path: &Path,
+        local: IpAddr,
+        mut probes: Option<crate::overlay::Probes<'_>>,
+    ) -> Result<bool, String> {
         const NO_PUNCH: &str = "private network unavailable";
         let deadline = Instant::now() + Duration::from_secs(2);
         while !self.stopped() {
             match path.tunnel.state() {
                 State::Connected(peer) => {
+                    probes = None;
                     self.wait_connected(path, local, peer);
                     if !crate::overlay::is_virtual(peer) {
                         return Ok(false);
@@ -491,7 +497,18 @@ impl ClientTunnel {
                     // close preserves a peer's reason if shutdown won the race.
                     path.tunnel.close(NO_PUNCH);
                 }
-                State::Punching => thread::sleep(Duration::from_millis(20)),
+                State::Punching => {
+                    // A working discovery exchange does not guarantee that the
+                    // link can carry punches. Race the remaining matching paths.
+                    if let Some(reply) =
+                        probes.as_mut().and_then(crate::overlay::Probes::next_reply)
+                        && reply.session == path.target.session
+                        && reply.ports == Some(path.target.ports)
+                    {
+                        path.tunnel.add_candidates(&reply.endpoints);
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                }
             }
         }
         Ok(false)

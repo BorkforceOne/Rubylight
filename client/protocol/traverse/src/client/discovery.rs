@@ -1,7 +1,7 @@
 //! Race native punches and authenticated provider discovery on a single node.
 
 use super::*;
-use std::task::Poll;
+use crate::overlay::Probes;
 
 // A provider that answers at once leaves room for two native punches
 // (100 ms apart). A slow provider adds no delay to an established path.
@@ -131,8 +131,7 @@ impl ClientTunnel {
         config: &mut ClientConfig,
         networks: &[crate::overlay::Destination],
     ) -> Result<(), String> {
-        let mut tried = Vec::new();
-        let mut watch = !networks.is_empty();
+        let mut probes = (!networks.is_empty()).then(|| Probes::new(node, keys, networks));
         let mut live = None;
         while !self.stopped() {
             let client_session = crate::crypto::random();
@@ -168,7 +167,7 @@ impl ClientTunnel {
             };
             // Neither STUN nor a provider SDK may hold up a connected path.
             let (send, stun) = mpsc::channel();
-            if watch {
+            if probes.is_some() {
                 let asking = node.clone();
                 let servers = config.stun_servers.clone();
                 let _ = thread::Builder::new()
@@ -180,7 +179,6 @@ impl ClientTunnel {
                 let _ = send.send(node.stun(&config.stun_servers));
             }
 
-            let mut probes = Vec::new();
             let mut public: Option<Public> = None;
             let mut failure = None;
             let mut started = Instant::now();
@@ -212,18 +210,8 @@ impl ClientTunnel {
                     }
                 }
                 // Keep native discovery moving while independent links come online.
-                if watch && provider.is_none() {
-                    probes.extend(crate::overlay::probe(node, keys, networks, &mut tried));
-                }
-                let mut answer = None;
-                probes.retain(|pending| match pending.poll() {
-                    Poll::Pending => true,
-                    Poll::Ready(reply) => {
-                        answer = answer.take().or(reply);
-                        false
-                    }
-                });
-                if let Some(reply) = answer
+                if provider.is_none()
+                    && let Some(reply) = probes.as_mut().and_then(Probes::next_reply)
                     && !directory.is_some_and(|(session, time)| {
                         session != reply.session && time > reply.time
                     })
@@ -286,28 +274,28 @@ impl ClientTunnel {
                     // Let an outstanding private challenge finish without extending
                     // the public lookup or publishing another record.
                     native.lookup = None;
-                    if probes.is_empty() && provider.is_none() {
+                    if !probes.as_ref().is_some_and(Probes::pending) && provider.is_none() {
                         if let Some(active) = &native.known {
                             active.tunnel.close("no path");
                         }
                         return Err(reason.clone());
                     }
                 }
-                thread::sleep(if !probes.is_empty() || provider.is_some() {
-                    Duration::from_millis(10)
-                } else {
-                    Duration::from_millis(50)
-                });
+                thread::sleep(
+                    if probes.as_ref().is_some_and(Probes::pending) || provider.is_some() {
+                        Duration::from_millis(10)
+                    } else {
+                        Duration::from_millis(50)
+                    },
+                );
             };
 
             // Keep the authenticated session for a native retry, never the
             // process-local provider addresses. Retry with a fresh device nonce.
-            drop(probes);
             let path = add_target(native.known, Target::from_record(reply))?;
-            if !self.wait_for_fallback(&path, local)? {
+            if !self.wait_for_fallback(&path, local, probes.take())? {
                 break;
             }
-            watch = false;
             self.set(Status::LookingUp);
             node.clear_handler();
             self.shared.tunnel.lock().unwrap().take();

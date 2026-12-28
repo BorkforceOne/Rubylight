@@ -20,7 +20,7 @@ mod routing;
 mod tailscale;
 mod zerotier;
 pub use routing::{Destination, is_virtual, provider, route};
-pub(crate) use routing::{LOST, RETRY, Receiver, answer, listen, probe, send, watch};
+pub(crate) use routing::{LOST, Probes, RETRY, Receiver, answer, listen, send, watch};
 
 const PORT: u16 = 47998;
 const LIMIT: usize = 8;

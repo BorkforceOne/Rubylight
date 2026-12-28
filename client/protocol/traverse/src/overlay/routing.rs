@@ -236,7 +236,7 @@ fn register(profile: &Profile, peer: SocketAddr, rx: Receiver) {
 const PROBE_INTERVAL: Duration = Duration::from_millis(300);
 const PROBE_ROUNDS: u32 = 5;
 
-pub(crate) struct Probe {
+struct Probe {
     replies: mpsc::Receiver<Record>,
     peers: Vec<SocketAddr>,
     deadline: Instant,
@@ -262,9 +262,54 @@ impl Probe {
     }
 }
 
+/// Keep challenging newly available identities until a path connects. Each
+/// authenticated reply is consumed once, even when several arrive together.
+pub(crate) struct Probes<'a> {
+    node: &'a Node,
+    keys: &'a Keys,
+    targets: &'a [Destination],
+    tried: Vec<(String, SocketAddr)>,
+    pending: Vec<Probe>,
+}
+
+impl<'a> Probes<'a> {
+    pub(crate) fn new(node: &'a Node, keys: &'a Keys, targets: &'a [Destination]) -> Self {
+        Self {
+            node,
+            keys,
+            targets,
+            tried: Vec::new(),
+            pending: Vec::new(),
+        }
+    }
+
+    pub(crate) fn pending(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    pub(crate) fn next_reply(&mut self) -> Option<Record> {
+        self.pending
+            .extend(probe(self.node, self.keys, self.targets, &mut self.tried));
+        let mut answer = None;
+        self.pending.retain(|probe| {
+            if answer.is_some() {
+                return true;
+            }
+            match probe.poll() {
+                Poll::Pending => true,
+                Poll::Ready(reply) => {
+                    answer = reply;
+                    false
+                }
+            }
+        });
+        answer
+    }
+}
+
 /// Send the current challenge on admitted networks only. A stale public directory entry
 /// cannot override the live, paired answer. No server name or key leaves in clear text.
-pub(crate) fn probe(
+fn probe(
     node: &Node,
     keys: &Keys,
     targets: &[Destination],
