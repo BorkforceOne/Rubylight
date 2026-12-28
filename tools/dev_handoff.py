@@ -100,9 +100,11 @@ class Report:
             self.data['scope']['base_commit'] = args.base_commit
         self._save()
 
-    def record(self, idx, result, took, wait, detail):
+    def record(self, idx, result, took, wait, detail, metrics=None):
         with self.lock:
             self.data['checks'][idx].update(result=result, time=took, wait=wait, detail=detail)
+            if metrics:
+                self.data['checks'][idx]['metrics'] = metrics
             self._save()
 
     def web_install(self, idx, fingerprint):
