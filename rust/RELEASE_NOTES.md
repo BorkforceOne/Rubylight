@@ -12,51 +12,61 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 
 #### Thank you!
 
-- Thanks to **Randy Kim** (@rhkim1292, [#417](https://github.com/RamazanKara/Rubylight/pull/417)). Welcome, Randy! Their first contribution helps a physical display keep its resolution and refresh rate.
-- Thanks to **Don** (@donny110, [#385](https://github.com/RamazanKara/Rubylight/pull/385)). You can now limit game lists by source and device.
-- Thanks to [@razz2234](https://github.com/RamazanKara/Rubylight/issues/387) for reporting games that stayed in the library after an uninstall and [custom scaling](https://github.com/RamazanKara/Rubylight/issues/419) that didn’t reach the stream, and to [@jun182](https://github.com/RamazanKara/Rubylight/issues/411) for proposing the stick touch setting.
-- Thanks to [@what9000](https://github.com/RamazanKara/Rubylight/issues/291) for pinpointing hitches with fixed packet pacing, [@str8spir](https://github.com/RamazanKara/Rubylight/issues/410) for requesting button combinations on back grips and [@himynameismate](https://github.com/RamazanKara/Rubylight/issues/332) for the Work sign-in report that led to clearer diagnostics.
+Thanks to **Randy Kim** (@rhkim1292, [#417](https://github.com/RamazanKara/Rubylight/pull/417)). Welcome, Randy! Your first contribution helps a physical display keep its resolution and refresh rate.
+
+Thanks to **Don** (@donny110, [#385](https://github.com/RamazanKara/Rubylight/pull/385)). You can now limit game lists by source and device.
+
+Thanks to [@razz2234](https://github.com/RamazanKara/Rubylight/issues/387) for reporting outdated game lists and [custom scaling](https://github.com/RamazanKara/Rubylight/issues/419) that didn’t reach the stream.
+
+Thanks to [@jun182](https://github.com/RamazanKara/Rubylight/issues/411) for suggesting the stick touch setting and [@str8spir](https://github.com/RamazanKara/Rubylight/issues/410) for requesting button combinations on back grips.
+
+Thanks to [@what9000](https://github.com/RamazanKara/Rubylight/issues/291) for reporting uneven playback and [@Dur-K](https://github.com/RamazanKara/Rubylight/issues/291#issuecomment-8094444018) for testing with a small receive buffer and [comparing the results across versions](https://github.com/RamazanKara/Rubylight/issues/291#issuecomment-8137281911).
+
+Thanks to [@himynameismate](https://github.com/RamazanKara/Rubylight/issues/332) for reporting trouble signing in to Work and [@tapiokapudding](https://github.com/RamazanKara/Rubylight/issues/332#issuecomment-8129995753) for the status 2055 report and [follow-up](https://github.com/RamazanKara/Rubylight/issues/332#issuecomment-8130572562).
 
 #### What’s new
 
-- **Tailscale and ZeroTier built in.** On Windows x64 and Linux x64, open **Settings → Network → Private networks** to stream over either one without a system VPN. Turn on internet play, join the same network in Nightjar on Android, Windows, Linux or Mac, and pair at home. A relay can add delay.
+- **Tailscale and ZeroTier built in.** On Windows x64 and Linux x64, turn on **Play over the internet** in both apps. Join a network under **Settings → Network → Private networks** in the local console and the same one in Nightjar. Restart Nightjar and connect at home first. No system VPN is needed. A relay can add delay and use more data.
 - **Two games on one TV.** In **Games → Add games**, save two games side by side or one above the other. Start the pair from Nightjar to share the picture and sound. Both games need resizable windows and separate controls that work in the background.
-- **Shorter game lists.** Set a limit for each source and for the whole list, then override the total for a paired device. Manually added games and the running game stay visible. Your library stays intact.
+- **Shorter game lists.** Under **Settings → Games → Game list limits**, set a limit for each source and a total for Nightjar Home and Moonlight. You can override the total for a paired device. Manual entries and the running game don’t count. Your library and permissions stay the same.
 - **Automatic settings.** Adjust individual choices in each group and see which ones you’ve overridden. Reset error correction or the display restore delay to let Rubylight adapt again.
-- **Back grip combinations.** Make one grip press several buttons and triggers together. Set it for one game or all games.
-- **Stick touch from movement.** Choose how far a stick moves before the virtual Steam Controller reports a touch, for all games or one. The default is 10%, and 0 turns simulated touch off.
 - **Larger menus in older games.** On a virtual display, choose a lower resolution in games that support fullscreen mode switching while your desktop stays at native resolution. Rubylight offers 75% and 50% sizes where they fit, including 1512×945 on 3024×1964 displays.
 - **Private games on Linux.** The optional Rubylight Gamescope package adds HDR and fractional refresh rates. In our measurements, a game using V-Sync at 120 fps reached the stream in 2.8 ms instead of 23.4 ms.
 
 #### Picture and sound
 
-- A startup deadlock could leave you hearing the game without seeing it. Stopping a stream during startup also responds sooner.
-- With fixed packet pacing, larger pictures can finish sending sooner to clients with small receive buffers. **Auto · Favor low delay** handles brief Wi-Fi pauses without cutting quality as aggressively. It remains off by default.
+- A rare startup hang could leave you with sound and a blank screen. You can also stop a stream sooner while it’s starting.
+- With fixed packet pacing, some larger pictures can finish sending sooner to clients with small receive buffers. **Auto · Favor low delay** handles brief Wi-Fi pauses without cutting quality as aggressively. It remains off by default.
 - Capture recovers sooner after a graphics reset. A busy encoder gets another try with the same picture. A window stream stops when its window closes instead of showing a different application.
 - Physical displays keep the first stream’s mode when other screens turn off. Rubylight also restores display settings after Windows refuses a change to HDR, scaling or rotation, and remembers your originals if the next stream fails to start.
 - If Windows uses a custom scale such as 110%, a virtual display can start at that scale. Rubylight explains how to turn on separate scaling for each display.
 - Guest voice chat recovers after a brief network dropout. Automatic bitrate accounts for the full cost of high-resolution PCM audio.
 - On Linux, a game runs only once when Rubylight has to switch to the system Gamescope at startup.
 - On Linux, ending a stream no longer hangs if the graphics driver stops responding. The PC gets its sound back even if the sound server restarted between streams.
-- On older Radeon cards, motion no longer smears after a long stretch with little movement.
+- On some older graphics cards, motion no longer smears after a long stretch with little movement.
 - On Linux systems with x264 164, moving parts of a software H.264 picture no longer freeze for a frame. This takes a little more CPU time.
+- On Linux, the system package gives PyroWave encoding priority by default when its helper is available. When the graphics card is busy, this can keep the stream smooth at the cost of fewer game frames. Start Rubylight with `RUBYLIGHT_GPU_PRIORITY=normal` to turn it off.
 
 #### Games and controls
 
-- **Sync now** picks up new and reinstalled Epic games before Playnite refreshes its library, and uninstalled games leave the list. Games stay while they’re running, still installing or on a disconnected drive. Epic games you remove now stay removed, and renamed Playnite tiles no longer appear twice.
-- **Quit game** can close the Playnite game you started from its tile. Disconnect and End work on the first screen while the second is open.
-- Rubylight recognises a Switch 2 Pro Controller even when its details arrive late.
+- **Sync now** picks up new and reinstalled Epic games before Playnite refreshes its library. With **Remove uninstalled games** on, it clears stale Epic and Playnite entries but keeps games that are running, still installing or on a disconnected drive.
+- Epic games you remove stay removed, and renamed Playnite tiles no longer appear twice. **Quit game** can close the Playnite game you started from its tile.
+- A back grip can press several buttons and triggers together. **Stick touch from movement** sets how far a stick moves before it counts as touched. The default is 10%, and 0 turns simulated touch off. Set either option for one game or all games.
+- A controller shared over USB could fail to connect if it reported its model late.
 - Touchpad gestures survive bursts of input, and the mouse wheel stays steady after a resolution change. A guest who switches to View only and back keeps the selected controller type.
-- If Windows refuses a Work sign-in with status 2055, the host log includes the extra reason when available.
+- **Disconnect** and **End** work on the first screen while the second is open. If you switch Windows accounts, a returning second screen reconnects to its original account.
 
-#### Console and Work
+#### Setup, console and Work
 
+- Windows setup rechecks a running host after a missed reply and remembers if it already reported an active game or stream.
+- On Linux, the console hides game list limits for sources it can’t sync.
 - If the console loses your PC during a restart or a settings restore, **Check again** looks for it without repeating the restart or restore.
+- If Windows refuses a Work sign-in with status 2055, the host log includes the extra reason when available.
 - In Work, a failed clipboard or file transfer stays visible and tells you what to do next. If the browser blocks the clipboard, you can still edit your draft, select received text or save a picture.
 
 <details><summary>Under the hood</summary>
 
-PyroWave reuses image views on Windows and reserves about 6.5 MiB more memory at 4K for 4:2:0 video and about 13 MiB for 4:4:4 to handle fine noise. The Linux system package can run PyroWave encoding in a separate helper. A stalled upload now produces an error instead of waiting indefinitely.
+PyroWave reuses image views on Windows and reserves about 6.5 MiB more memory at 4K for 4:2:0 video and about 13 MiB for 4:4:4 to handle fine noise. On Linux, a stalled upload now produces an error instead of waiting indefinitely.
 
 </details>
 
