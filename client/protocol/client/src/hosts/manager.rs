@@ -111,6 +111,7 @@ pub(super) struct ManagedTuple {
     pub(super) snapshot: HostSnapshot,
     pub(super) poll_state: PollTupleState,
     pub(super) last_internet_read_ms: Option<u64>,
+    pub(super) networks_epoch: u64,
     pub(super) next_stun_retry_ms: u64,
     pub(super) stun_backoff_ms: u64,
     pub(super) network_lock: Arc<Mutex<()>>,
@@ -225,6 +226,8 @@ pub(super) struct Inner {
     /// Monotonic counter bumped on every [`HostManager::reset_network_state`] so stale
     /// pre-roam STUN resolutions cannot commit after an OS network transition.
     pub(super) network_epoch: AtomicU64,
+    /// Last provider-membership online counter observed by this manager.
+    pub(super) online_epoch: AtomicU64,
     /// Number of active [`HostManager::reset_network_state`] passes draining `network_lock`s so
     /// queued polls yield immediately instead of starting a new dead-network poll/punch.
     pub(super) resetting_network: std::sync::atomic::AtomicUsize,
@@ -313,6 +316,7 @@ impl HostManager {
                 poll_cadence: Mutex::new(PollCadence::default()),
                 vpn_active: AtomicBool::new(false),
                 network_epoch: AtomicU64::new(0),
+                online_epoch: AtomicU64::new(rubylight_traverse::overlay::online_epoch()),
                 resetting_network: std::sync::atomic::AtomicUsize::new(0),
                 active_polls: Mutex::new(0),
                 active_polls_cv: Condvar::new(),
@@ -663,6 +667,7 @@ impl HostManager {
                 snapshot: snap.clone(),
                 poll_state: PollTupleState::default(),
                 last_internet_read_ms: None,
+                networks_epoch: 0,
                 next_stun_retry_ms: 0,
                 stun_backoff_ms: 0,
                 network_lock: Arc::new(Mutex::new(())),

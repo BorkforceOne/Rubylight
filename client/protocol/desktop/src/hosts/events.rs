@@ -1225,6 +1225,10 @@ impl Hosts {
                 return changed;
             }
             Ok(info) => {
+                if host.networks_epoch != info.private_networks_epoch {
+                    host.networks_epoch = info.private_networks_epoch;
+                    host.internet_read = None;
+                }
                 host.reach = Reach::Online;
                 host.error = None;
                 host.away_advice = None;

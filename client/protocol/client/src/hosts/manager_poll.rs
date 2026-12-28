@@ -124,6 +124,7 @@ impl HostManager {
             Arc::clone(&t.network_lock)
         };
 
+        self.read_internet_play_after_network_online();
         let mut net_guard = Some(network_lock.lock().unwrap_or_else(|e| e.into_inner()));
         let epoch_before = self.inner.network_epoch.load(Ordering::Acquire);
         if self.inner.resetting_network.load(Ordering::Acquire) > 0 {
@@ -143,7 +144,6 @@ impl HostManager {
         let (
             initial_state,
             snap_before,
-            last_internet_read_ms,
             displaced_cancel,
             consecutive_poll_failures,
             failed_rounds,
@@ -167,7 +167,6 @@ impl HostManager {
             (
                 t.snapshot.state,
                 t.snapshot.clone(),
-                t.last_internet_read_ms,
                 displaced,
                 t.poll_state.consecutive_poll_failures,
                 t.poll_state.failed_rounds,
@@ -500,6 +499,10 @@ impl HostManager {
                 }
             }
         }
+        let last_internet_read_ms = arc
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last_internet_read_ms;
         let internet_pending =
             parse_internet_reply(snap_before.entry.shared.internet_play.as_deref())
                 .is_some_and(|reply| reply.networks_pending);
@@ -568,5 +571,27 @@ impl HostManager {
             }
         }
         changed_any
+    }
+
+    /// Clears every host's last internet-play read when this device's provider membership came online.
+    fn read_internet_play_after_network_online(&self) {
+        let now = rubylight_traverse::overlay::online_epoch();
+        let before = self.inner.online_epoch.swap(now, Ordering::AcqRel);
+        if now == before {
+            return;
+        }
+        let arcs: Vec<_> = self
+            .inner
+            .tuples
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .cloned()
+            .collect();
+        for arc in arcs {
+            arc.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .last_internet_read_ms = None;
+        }
     }
 }

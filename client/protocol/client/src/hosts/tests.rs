@@ -575,6 +575,71 @@ fn polling_cadence_only_slows_stable_hosts_and_never_speeds_up_the_default() {
 }
 
 #[test]
+fn a_pc_that_brings_a_network_online_has_its_addresses_read_again() {
+    use super::manager::HostManager;
+    use super::manager_ops::PollCommitOutcome;
+    use nightjar_policy::hosts::HostReachState;
+    use std::sync::Arc;
+
+    fn win(epoch: u64) -> super::poll::PollIpSuccess {
+        use crate::http::InfoPath;
+        use nightjar_policy::hosts::{CandidateSlot, ProbeCandidate};
+        super::poll::PollIpSuccess {
+            candidate: ProbeCandidate {
+                slot: CandidateSlot::Local,
+                address: "127.0.0.1".into(),
+                port: 47989,
+                https_port: 47984,
+            },
+            info: ServerInfo::parse(
+                &format!(
+                    "<root status_code=\"200\"><hostname>PC</hostname><uniqueid>pc-epoch</uniqueid><state>SUNSHINE_SERVER_FREE</state><PairStatus>1</PairStatus><PrivateNetworksEpoch>{epoch}</PrivateNetworksEpoch></root>"
+                ),
+                47989,
+            )
+            .unwrap(),
+            path: InfoPath::Pinned,
+            should_clear_cert: false,
+        }
+    }
+    let dir = temp_dir("networks-epoch");
+    let mgr = HostManager::open(&dir, Some(Arc::new(fixture()))).unwrap();
+    let mut entry = HostEntry::default();
+    entry.shared.unique_id = "pc-epoch".into();
+    mgr.upsert_tuple(entry);
+    let tuple = mgr.get_tuple("pc-epoch").unwrap();
+    let commit = |t: &mut super::manager::ManagedTuple, epoch: u64, now: u64| {
+        let _ = mgr.commit_poll_outcome(
+            t,
+            "pc-epoch",
+            now,
+            HostReachState::Online,
+            PollCommitOutcome {
+                winner: Some(win(epoch)),
+                resolved_stun_remote: None,
+                needs_vpn_stun: false,
+                internet_play_update: None,
+                another_certificate: false,
+                unreachable_msg: None,
+            },
+        );
+    };
+    let mut t = tuple.lock().unwrap();
+    t.networks_epoch = 0;
+    t.last_internet_read_ms = Some(42);
+    commit(&mut t, 1, 100);
+    assert_eq!(t.networks_epoch, 1);
+    assert_eq!(t.last_internet_read_ms, None);
+    t.last_internet_read_ms = Some(99);
+    commit(&mut t, 1, 200);
+    assert_eq!(t.networks_epoch, 1);
+    assert_eq!(t.last_internet_read_ms, Some(99));
+    drop(t);
+    mgr.stop_polling();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn pause_cancels_background_poll_and_resume_forces_a_pass_even_when_not_due() {
     use super::manager::HostManager;
     use std::sync::Arc;

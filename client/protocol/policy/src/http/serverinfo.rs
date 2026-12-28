@@ -94,6 +94,8 @@ pub struct ServerInfo {
     /// Why this device's latest stream on the host failed, in the host's words (Rubylight's
     /// `RustHostLastFailure`); `None` when it does not say.
     pub last_failure: Option<String>,
+    /// The host's private-network online counter; a change asks the device to read its addresses again.
+    pub private_networks_epoch: u64,
 }
 
 /// Long.parseLong without trimming, 0 when out of [0, max].
@@ -215,6 +217,10 @@ impl ServerInfo {
             last_failure: text("RustHostLastFailure")
                 .map(|reason| reason.trim().to_owned())
                 .filter(|reason| !reason.is_empty()),
+            private_networks_epoch: unsigned(
+                text("PrivateNetworksEpoch").as_deref(),
+                i64::MAX as u64,
+            ),
             raw: raw.to_owned(),
         })
     }
@@ -326,6 +332,7 @@ impl ServerInfo {
             packed444_modes: None,
             capabilities: HostCapabilities::from_evidence(evidence),
             last_failure: None,
+            private_networks_epoch: 0,
         }
     }
 }

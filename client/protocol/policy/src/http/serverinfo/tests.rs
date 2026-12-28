@@ -378,3 +378,23 @@ fn parses_host_platform_element_for_os_aware_hints() {
     assert_eq!(HostPlatform::parse(Some("darwin")), HostPlatform::MacOs);
     assert_eq!(HostPlatform::parse(Some("freebsd")), HostPlatform::Unknown);
 }
+
+#[test]
+fn the_hosts_private_networks_epoch_is_read_when_it_is_there() {
+    assert_eq!(
+        ServerInfo::parse(RUBYLIGHT, 47989)
+            .unwrap()
+            .private_networks_epoch,
+        0
+    );
+    let reply = RUBYLIGHT.replace(
+        "</root>",
+        "<PrivateNetworksEpoch>12</PrivateNetworksEpoch></root>",
+    );
+    assert_eq!(
+        ServerInfo::parse(&reply, 47989)
+            .unwrap()
+            .private_networks_epoch,
+        12
+    );
+}

@@ -293,6 +293,10 @@ impl HostManager {
                     &win.candidate,
                     self.inner.vpn_active.load(Ordering::Acquire),
                 );
+                if t.networks_epoch != win.info.private_networks_epoch {
+                    t.networks_epoch = win.info.private_networks_epoch;
+                    t.last_internet_read_ms = None;
+                }
                 t.snapshot.state = HostReachState::Online;
                 t.snapshot.another_certificate = false;
                 t.snapshot.unreachable = None;
@@ -1043,6 +1047,10 @@ impl HostManager {
                     &win.candidate,
                     self.inner.vpn_active.load(Ordering::Acquire),
                 );
+                if t.networks_epoch != win.info.private_networks_epoch {
+                    t.networks_epoch = win.info.private_networks_epoch;
+                    t.last_internet_read_ms = None;
+                }
                 t.snapshot.state = HostReachState::Online;
                 t.snapshot.another_certificate = false;
                 t.snapshot.unreachable = None;

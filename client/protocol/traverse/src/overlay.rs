@@ -36,6 +36,7 @@ static REGISTRY: OnceLock<Registry> = OnceLock::new();
 static FAKE_PROVIDERS: OnceLock<fn()> = OnceLock::new();
 #[cfg(test)]
 static NO_HARD_LINKS: AtomicBool = AtomicBool::new(false);
+static ONLINE_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 pub struct Config {
     pub library: PathBuf,
@@ -729,7 +730,11 @@ impl Profile {
             *self.status.lock().unwrap() = Status::Error(error);
             return;
         }
-        *self.status.lock().unwrap() = status;
+        let mut current = self.status.lock().unwrap();
+        if !matches!(*current, Status::Online(_)) && matches!(status, Status::Online(_)) {
+            ONLINE_EPOCH.fetch_add(1, Ordering::AcqRel);
+        }
+        *current = status;
     }
 
     fn run(&self) {
@@ -932,6 +937,12 @@ pub fn destinations() -> Value {
             })
             .collect(),
     )
+}
+
+/// Increments whenever any provider membership comes online. Clients read the host's network
+/// addresses again, and the host advertises this count so a client notices its networks coming online.
+pub fn online_epoch() -> u64 {
+    ONLINE_EPOCH.load(Ordering::Acquire)
 }
 
 /// IDs of active joined networks. A reply that keeps old addresses while networks are pending

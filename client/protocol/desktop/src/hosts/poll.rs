@@ -1172,6 +1172,7 @@ impl Hosts {
     }
 
     fn poll_worker(&mut self, id: u64, lane: Lane, lan_only: bool) {
+        self.sync_overlay_epoch();
         let Some(identity) = self.identity.clone() else {
             return;
         };

@@ -826,8 +826,8 @@ pub mod networks {
     #[cfg(target_os = "tvos")]
     pub use rubylight_traverse::overlay::register_keychain;
     pub use rubylight_traverse::overlay::{
-        available, check_libraries, configure, init, init_with_name, login_again, remove,
-        set_enabled, status,
+        available, check_libraries, configure, init, init_with_name, login_again, online_epoch,
+        remove, set_enabled, status,
     };
 }
 

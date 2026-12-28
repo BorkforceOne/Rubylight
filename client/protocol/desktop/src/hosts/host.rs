@@ -129,6 +129,8 @@ pub struct Host {
     pub(super) probing_foundation: bool,
     /// When the PC's internet play reply was last asked for on its network; None until then.
     pub(super) internet_read: Option<Instant>,
+    /// The PC's last private-networks online counter, so a change asks for its addresses again.
+    pub(super) networks_epoch: u64,
 }
 
 impl Host {

@@ -1542,6 +1542,24 @@ pub(super) fn send(hosts: &mut Hosts, event: Event) {
 }
 
 #[test]
+fn a_hosts_networks_epoch_change_asks_for_its_addresses_again() {
+    let mut hosts = Hosts::without_discovery(vec![paired_record("uid")], Arc::new(|| {}));
+    let id = hosts.list[0].id;
+    let epoch = |value: u64| {
+        let xml = format!(
+            "<?xml version=\"1.0\"?><root status_code=\"200\"><hostname>PC</hostname><uniqueid>uid</uniqueid><HttpsPort>47984</HttpsPort><PairStatus>1</PairStatus><state>SUNSHINE_SERVER_FREE</state><RustHostVersion>3.0.0</RustHostVersion><PrivateNetworksEpoch>{value}</PrivateNetworksEpoch></root>"
+        );
+        ServerInfo::parse(&xml, 47989).unwrap()
+    };
+    info_lands(&mut hosts, id, epoch(1));
+    hosts.get_mut(id).unwrap().internet_read = Some(Instant::now());
+    info_lands(&mut hosts, id, epoch(1));
+    assert!(hosts.get(id).unwrap().internet_read.is_some());
+    info_lands(&mut hosts, id, epoch(2));
+    assert!(hosts.get(id).unwrap().internet_read.is_none());
+}
+
+#[test]
 fn wait_quits_blocks_until_inflight_quit_guard_finishes() {
     let mut hosts = Hosts::without_discovery(vec![], Arc::new(|| {}));
     assert!(!hosts.has_pending_quits());

@@ -489,6 +489,10 @@ pub fn serverinfo_response(
             }
             .to_string(),
         ));
+        fields.push((
+            "PrivateNetworksEpoch",
+            rubylight_traverse::overlay::online_epoch().to_string(),
+        ));
     }
     // DESCRIBE's `packed444Modes` mask, from the startup probe and the probe
     // after a save of codec settings, so a client
@@ -637,6 +641,16 @@ pub(crate) mod tests {
             plain_body.contains(&gamepad_override_tag),
             "paired serverinfo must advertise {gamepad_override_tag}: {plain_body}"
         );
+    }
+
+    #[tokio::test]
+    async fn only_paired_serverinfo_advertises_the_private_networks_epoch() {
+        let f = crate::state::test_support::Fixture::new();
+        let client = f.client(u32::MAX);
+        let unpaired = serverinfo_xml(&f.host, None).await;
+        assert!(!unpaired.contains("<PrivateNetworksEpoch>"));
+        let paired = serverinfo_xml(&f.host, Some(&client)).await;
+        assert!(paired.contains("<PrivateNetworksEpoch>"), "{paired}");
     }
 
     #[tokio::test]

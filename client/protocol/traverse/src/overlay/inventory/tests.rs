@@ -1246,6 +1246,22 @@ fn joined_networks_that_are_not_ready_yet_are_reported_pending() {
 }
 
 #[test]
+fn online_epoch_only_advances_when_a_membership_comes_online() {
+    isolated(|root| {
+        saved(root, "tailscale", "");
+        init(root).unwrap();
+        let profile = profiles().pop().unwrap();
+        let before = online_epoch();
+        profile.report(Status::Connecting);
+        assert_eq!(online_epoch(), before);
+        profile.report(Status::Online("192.0.2.1:47998".parse().unwrap()));
+        assert_eq!(online_epoch(), before + 1);
+        profile.report(Status::Online("192.0.2.1:47998".parse().unwrap()));
+        assert_eq!(online_epoch(), before + 1);
+    });
+}
+
+#[test]
 fn an_expired_key_shows_sign_in_again_and_requests_a_fresh_link() {
     isolated(|root| {
         saved(root, "tailscale", "");
