@@ -264,7 +264,8 @@ impl Launcher {
         if self.trail.len() >= 16 {
             self.trail.remove(0);
         }
-        self.trail.push((self.screen, self.focused_key.take()));
+        let left = self.pressed_key.take().or(self.focused_key.take());
+        self.trail.push((self.screen, left));
         self.go(screen);
     }
 
@@ -310,6 +311,9 @@ impl Launcher {
         }
         if response.gained_focus() {
             self.reveal(response);
+        }
+        if response.clicked() {
+            self.pressed_key = Some(key.to_owned());
         }
         // A button that is off for now senses no clicks, yet reads as enabled: egui would drop the focus it
         // is given, and the page's one turn to hand it out would be spent.
@@ -783,14 +787,14 @@ impl Launcher {
         }
         match &self.dialog {
             Dialog::None => match self.screen {
-                // The end of the line: Escape or B asks to close Nightjar.
-                Screen::Home => self.ask(Dialog::ConfirmExit),
+                // The end of the line: Escape or B leaves Nightjar.
+                Screen::Home => self.leave_app(),
                 Screen::Hosts => {
                     if !self.trail.is_empty() || self.root() == Screen::Home {
                         let root = self.root();
                         self.pop(root);
                     } else {
-                        self.ask(Dialog::ConfirmExit);
+                        self.leave_app();
                     }
                 }
                 Screen::Apps(_)
@@ -850,6 +854,24 @@ impl Launcher {
             }
             _ => self.close_dialog(),
         }
+    }
+
+    /// tvOS handles the remote and the controller's B itself. A remapped Back still asks
+    /// before closing Nightjar because tvOS cannot send that button to the Home Screen.
+    fn leave_app(&mut self) {
+        if !self.back_goes_home || self.settings.swap_face_buttons {
+            self.ask(Dialog::ConfirmExit);
+        }
+    }
+
+    /// Whether Back has nowhere left to go in Nightjar.
+    pub(super) fn on_first_page(&self) -> bool {
+        let first = match self.screen {
+            Screen::Home => true,
+            Screen::Hosts => self.trail.is_empty() && self.root() != Screen::Home,
+            _ => false,
+        };
+        first && !(self.lets_bar_slide() && self.page_scrolled >= 1.0)
     }
 
     /// On a TV, Back on games that have scrolled brings them back to their top, with the focus on Games in

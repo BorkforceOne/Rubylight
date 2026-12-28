@@ -587,10 +587,17 @@ mod ios_main {
             app.pending_ios_events.append(&mut q);
         }
         app.step();
+        #[cfg(target_os = "tvos")]
+        ios_bridge::back_leaves(
+            app.window,
+            app.launcher.back_leaves && app.streaming.is_none() && !app.start_waits(),
+            !app.launcher.settings.swap_face_buttons,
+        );
         #[cfg(target_os = "ios")]
         {
             app.phone_step();
             app.pace_display();
+            app.hold_edge_swipes();
             app.follow_monitor_want();
             let window = app.window;
             app.gui.follow_screen_reader(window);
