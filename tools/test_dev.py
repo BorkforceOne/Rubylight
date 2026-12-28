@@ -1036,8 +1036,48 @@ class Execution(unittest.TestCase):
             summary = json.loads(next(pathlib.Path(directory).glob('*/summary.json')).read_text())
             self.assertEqual([c['name'] for c in summary['checks']], ['web', 'generated-docs', 'code-map'])
 
+    def test_windows_interactive_host_finishes_before_client_tests(self):
+        for slots, skip, fail, keep in [(1, False, False, False), (2, False, False, False),
+                                       (2, True, False, False), (1, False, True, True),
+                                       (2, False, True, False)]:
+            with self.subTest(slots=slots, skip=skip, fail=fail, keep=keep):
+                # Reversed to expose a client waiting on the only build slot.
+                checks_list = [dev.Check('client-protocol', 'client', ['nightjar-core']),
+                               dev.Check('host', 'host', ['butterpollo-win-io'], skip='elsewhere' if skip else '')]
+                finished = []
+
+                def execute(check, *args, **kwargs):
+                    if check.kind == 'client' and not skip:
+                        self.assertEqual(finished, ['host'])
+                    finished.append(check.kind)
+                    return not (fail and check.kind == 'host')
+
+                with tempfile.TemporaryDirectory() as directory, \
+                        mock.patch.object(dev.sys, 'platform', 'win32'), \
+                        mock.patch.object(dev.build_lock, 'cargo_slots', return_value=slots), \
+                        mock.patch.object(dev, 'plan', return_value=(checks_list, [])), \
+                        mock.patch.object(dev, 'stage_groups', return_value=[]), \
+                        mock.patch.object(dev, 'execute', side_effect=execute), \
+                        mock.patch.object(dev, 'git', return_value='deadbeef\n'), \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    extra = ['--keep-going'] if keep else []
+                    code = dev.main(['check', '--paths', 'tools/dev.py', '--log-dir', directory, *extra])
+                self.assertEqual(code, int(fail))
+                expected = [] if skip else ['host']
+                if keep or not fail:
+                    expected.append('client')
+                self.assertEqual(finished, expected)
+
     def test_windows_local_gradle_shares_the_build_limit_with_host_and_client(self):
-        checks_list = [dev.Check(kind, kind, []) for kind in ('host', 'client', 'gradle')]
+        for host, extra in [
+            (dev.Check('host', 'host', ['butterpollo-session'], check_only=['butterpollo-win-io']), []),
+            (dev.Check('host', 'host', ['butterpollo-win-io']), ['--fast']),
+        ]:
+            with self.subTest(extra=extra):
+                self.check_parallel_build_limit(host, extra)
+
+    def check_parallel_build_limit(self, host, extra):
+        checks_list = [host, dev.Check('client', 'client', ['nightjar-core']), dev.Check('gradle', 'gradle')]
         pair = threading.Barrier(2, timeout=5)
         finished = []
 
@@ -1057,7 +1097,7 @@ class Execution(unittest.TestCase):
                 mock.patch.object(dev, 'execute', side_effect=execute), \
                 mock.patch.object(dev, 'git', return_value='deadbeef\n'), \
                 contextlib.redirect_stdout(io.StringIO()):
-            code = dev.main(['check', '--local', '--paths', 'tools/dev.py', '--log-dir', directory])
+            code = dev.main(['check', '--local', *extra, '--paths', 'tools/dev.py', '--log-dir', directory])
         self.assertEqual(code, 0)
         self.assertCountEqual(finished, ['host', 'client', 'gradle'])
 
