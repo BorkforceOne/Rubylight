@@ -206,4 +206,9 @@
     <string name="pad_picture_warning">Save your layout first. Switching apps can end the stream.</string>
     <string name="pad_picture_failed">Cannot use this picture. Try a smaller JPEG or PNG.</string>
     <string name="pad_picture_full">No room for more button pictures.</string>
+    <string name="pad_slider">Slider</string>
+    <string name="pad_slider_vertical">Vertical slider</string>
+    <string name="pad_slider_spring">Spring back on release</string>
+    <string name="pad_slider_lt">Left trigger</string>
+    <string name="pad_slider_rt">Right trigger</string>
 </resources>

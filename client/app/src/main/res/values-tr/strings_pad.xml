@@ -200,4 +200,9 @@
     <string name="pad_picture_warning">Önce düzeni kaydedin. Uygulama değiştirmek yayını sonlandırabilir.</string>
     <string name="pad_picture_failed">Bu resim kullanılamıyor. Daha küçük bir JPEG veya PNG deneyin.</string>
     <string name="pad_picture_full">Daha fazla düğme resmi için yer yok.</string>
+    <string name="pad_slider">Kaydırıcı</string>
+    <string name="pad_slider_vertical">Dikey kaydırıcı</string>
+    <string name="pad_slider_spring">Bırakınca geri dön</string>
+    <string name="pad_slider_lt">Sol tetik</string>
+    <string name="pad_slider_rt">Sağ tetik</string>
 </resources>

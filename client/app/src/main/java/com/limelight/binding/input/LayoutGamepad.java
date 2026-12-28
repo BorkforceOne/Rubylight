@@ -8,6 +8,7 @@ public final class LayoutGamepad {
     private final HeldInputState.Sink sink;
     private int[] flags;
     private int[] stickSide;
+    private boolean[] singleAxis;
     private float[] stickX, stickY;
     private int[] triggerSide;
     private float[] trigger;
@@ -25,6 +26,7 @@ public final class LayoutGamepad {
         this.sink = sink;
         this.flags = new int[slots];
         this.stickSide = new int[slots];
+        this.singleAxis = new boolean[slots];
         this.stickX = new float[slots];
         this.stickY = new float[slots];
         this.triggerSide = new int[slots];
@@ -41,6 +43,7 @@ public final class LayoutGamepad {
         int prev = flags.length;
         flags = java.util.Arrays.copyOf(flags, slotCount);
         stickSide = java.util.Arrays.copyOf(stickSide, slotCount);
+        singleAxis = java.util.Arrays.copyOf(singleAxis, slotCount);
         stickX = java.util.Arrays.copyOf(stickX, slotCount);
         stickY = java.util.Arrays.copyOf(stickY, slotCount);
         triggerSide = java.util.Arrays.copyOf(triggerSide, slotCount);
@@ -50,6 +53,7 @@ public final class LayoutGamepad {
 
     private void clearSlots(int from) {
         for (int i = from; i < flags.length; i++) {
+            singleAxis[i] = false;
             flags[i] = 0; stickSide[i] = -1; stickX[i] = 0; stickY[i] = 0; triggerSide[i] = -1; trigger[i] = 0;
         }
     }
@@ -69,7 +73,18 @@ public final class LayoutGamepad {
     /** Stick position from -1 to 1, with up positive. */
     public void setStick(int slot, int side, float x, float y) {
         if (slot < 0 || slot >= flags.length) return;
-        if (stickSide[slot] == side && stickX[slot] == x && stickY[slot] == y) return;
+        setPosition(slot, side, x, y, false);
+    }
+
+    /** A slider competes only on its axis. It must not swallow a perpendicular stick or slider. */
+    public void setStickAxis(int slot, int side, boolean y, float value) {
+        if (slot < 0 || slot >= flags.length) return;
+        setPosition(slot, side, y ? 0 : value, y ? value : 0, true);
+    }
+
+    private void setPosition(int slot, int side, float x, float y, boolean slider) {
+        if (stickSide[slot] == side && stickX[slot] == x && stickY[slot] == y && singleAxis[slot] == slider) return;
+        singleAxis[slot] = slider;
         stickSide[slot] = side; stickX[slot] = x; stickY[slot] = y;
         report();
     }
@@ -98,10 +113,19 @@ public final class LayoutGamepad {
     private void report() {
         int buttons = 0;
         float lx = 0, ly = 0, rx = 0, ry = 0, lt = 0, rt = 0;
+        float sliderLx = 0, sliderLy = 0, sliderRx = 0, sliderRy = 0;
         for (int i = 0; i < flags.length; i++) {
             buttons |= flags[i];
             // Two sticks on one side: the one pushed further wins, like two pads sharing a slot.
-            if (stickSide[i] == TouchLayout.LEFT && magnitude(stickX[i], stickY[i]) > magnitude(lx, ly)) {
+            if (singleAxis[i]) {
+                if (stickSide[i] == TouchLayout.LEFT) {
+                    sliderLx = stronger(sliderLx, stickX[i]);
+                    sliderLy = stronger(sliderLy, stickY[i]);
+                } else {
+                    sliderRx = stronger(sliderRx, stickX[i]);
+                    sliderRy = stronger(sliderRy, stickY[i]);
+                }
+            } else if (stickSide[i] == TouchLayout.LEFT && magnitude(stickX[i], stickY[i]) > magnitude(lx, ly)) {
                 lx = stickX[i]; ly = stickY[i];
             } else if (stickSide[i] == TouchLayout.RIGHT && magnitude(stickX[i], stickY[i]) > magnitude(rx, ry)) {
                 rx = stickX[i]; ry = stickY[i];
@@ -109,7 +133,8 @@ public final class LayoutGamepad {
             if (triggerSide[i] == TouchLayout.LEFT) lt = Math.max(lt, trigger[i]);
             else if (triggerSide[i] == TouchLayout.RIGHT) rt = Math.max(rt, trigger[i]);
         }
-        short slx = axis(lx), sly = axis(ly), srx = axis(rx), sry = axis(ry);
+        short slx = axis(stronger(lx, sliderLx)), sly = axis(stronger(ly, sliderLy));
+        short srx = axis(stronger(rx, sliderRx)), sry = axis(stronger(ry, sliderRy));
         byte slt = triggerByte(lt), srt = triggerByte(rt);
         if (sent && buttons == sentButtons && slx == sentLx && sly == sentLy && srx == sentRx && sry == sentRy &&
                 slt == sentLt && srt == sentRt) {
@@ -118,6 +143,11 @@ public final class LayoutGamepad {
         sent = true;
         sentButtons = buttons; sentLx = slx; sentLy = sly; sentRx = srx; sentRy = sry; sentLt = slt; sentRt = srt;
         sink.gamepad(buttons, slx, sly, srx, sry, slt, srt);
+    }
+
+    // Ties favour a full stick, then the first slider in layout order. Release reveals the next owner.
+    private static float stronger(float first, float next) {
+        return Math.abs(first) >= Math.abs(next) ? first : next;
     }
 
     private static float magnitude(float x, float y) {

@@ -200,4 +200,9 @@
     <string name="pad_picture_warning">Najpierw zapisz układ. Przełączenie aplikacji może zakończyć transmisję.</string>
     <string name="pad_picture_failed">Nie można użyć obrazu. Spróbuj mniejszego pliku JPEG lub PNG.</string>
     <string name="pad_picture_full">Brak miejsca na kolejne obrazy przycisków.</string>
+    <string name="pad_slider">Suwak</string>
+    <string name="pad_slider_vertical">Suwak pionowy</string>
+    <string name="pad_slider_spring">Wróć po puszczeniu</string>
+    <string name="pad_slider_lt">Lewy spust</string>
+    <string name="pad_slider_rt">Prawy spust</string>
 </resources>

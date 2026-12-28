@@ -227,6 +227,7 @@ public final class PadButtonAction {
     boolean applySpec(PadCustomButton.BindingKind kind, String spec) {
         if (kind == null || spec == null || spec.isEmpty()) return false;
         switch (kind) {
+            case SLIDER:
             case GROUP:
                 return false;
             case MOUSE_BUTTON:

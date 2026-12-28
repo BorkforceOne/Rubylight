@@ -200,4 +200,9 @@
     <string name="pad_picture_warning">Hãy lưu bố cục trước. Chuyển ứng dụng có thể kết thúc phiên phát.</string>
     <string name="pad_picture_failed">Không thể dùng ảnh này. Hãy thử tệp JPEG hoặc PNG nhỏ hơn.</string>
     <string name="pad_picture_full">Không đủ chỗ cho ảnh nút mới.</string>
+    <string name="pad_slider">Thanh trượt</string>
+    <string name="pad_slider_vertical">Thanh trượt dọc</string>
+    <string name="pad_slider_spring">Trở về khi thả</string>
+    <string name="pad_slider_lt">Cò trái</string>
+    <string name="pad_slider_rt">Cò phải</string>
 </resources>

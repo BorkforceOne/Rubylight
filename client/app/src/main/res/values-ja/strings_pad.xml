@@ -200,4 +200,9 @@
     <string name="pad_picture_warning">先にレイアウトを保存してください。アプリを切り替えると配信が終了することがあります。</string>
     <string name="pad_picture_failed">この画像は使えません。小さい JPEG または PNG をお試しください。</string>
     <string name="pad_picture_full">ボタン画像の保存容量が足りません。</string>
+    <string name="pad_slider">スライダー</string>
+    <string name="pad_slider_vertical">縦向きスライダー</string>
+    <string name="pad_slider_spring">指を離すと元に戻す</string>
+    <string name="pad_slider_lt">左トリガー</string>
+    <string name="pad_slider_rt">右トリガー</string>
 </resources>

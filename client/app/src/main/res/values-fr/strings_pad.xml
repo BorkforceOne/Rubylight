@@ -200,4 +200,9 @@
     <string name="pad_picture_warning">Enregistrez d’abord votre disposition. Changer d’application peut arrêter la diffusion.</string>
     <string name="pad_picture_failed">Impossible d’utiliser cette image. Essayez un fichier JPEG ou PNG plus petit.</string>
     <string name="pad_picture_full">Plus de place pour les images de boutons.</string>
+    <string name="pad_slider">Curseur</string>
+    <string name="pad_slider_vertical">Curseur vertical</string>
+    <string name="pad_slider_spring">Revenir au repos au relâchement</string>
+    <string name="pad_slider_lt">Gâchette gauche</string>
+    <string name="pad_slider_rt">Gâchette droite</string>
 </resources>

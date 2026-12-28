@@ -200,4 +200,9 @@
     <string name="pad_picture_warning">Спершу збережіть розкладку. Перехід до іншої програми може завершити трансляцію.</string>
     <string name="pad_picture_failed">Не вдалося використати зображення. Спробуйте менший файл JPEG або PNG.</string>
     <string name="pad_picture_full">Бракує місця для зображень кнопок.</string>
+    <string name="pad_slider">Повзунок</string>
+    <string name="pad_slider_vertical">Вертикальний повзунок</string>
+    <string name="pad_slider_spring">Повертати після відпускання</string>
+    <string name="pad_slider_lt">Лівий курок</string>
+    <string name="pad_slider_rt">Правий курок</string>
 </resources>

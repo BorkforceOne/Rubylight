@@ -27,7 +27,26 @@ public final class PadCustomButton {
 
     public enum Shape { ROUND, PILL, RECT }
 
-    public enum BindingKind { KEY, KEY_CHORD, MOUSE_BUTTON, MOUSE_SCROLL, GAMEPAD_BUTTON, SWITCH_LAYOUT, GROUP }
+    public enum BindingKind { KEY, KEY_CHORD, MOUSE_BUTTON, MOUSE_SCROLL, GAMEPAD_BUTTON, SWITCH_LAYOUT, GROUP, SLIDER }
+
+    public enum Axis {
+        LX(TouchLayout.LEFT, false, false), LY(TouchLayout.LEFT, true, false),
+        RX(TouchLayout.RIGHT, false, false), RY(TouchLayout.RIGHT, true, false),
+        LT(TouchLayout.LEFT, false, true), RT(TouchLayout.RIGHT, false, true);
+
+        final int side;
+        final boolean y, trigger;
+
+        Axis(int side, boolean y, boolean trigger) {
+            this.side = side;
+            this.y = y;
+            this.trigger = trigger;
+        }
+    }
+
+    public Axis axis = Axis.LX;
+    public boolean vertical;
+    public boolean spring = true;
 
     /** Crisp geometric vector glyphs selectable per custom button (#294). */
     public enum Icon {
@@ -257,6 +276,16 @@ public final class PadCustomButton {
         cachedDefaultLabel = null;
     }
 
+    public void setSlider(Axis axis, boolean vertical, boolean spring) {
+        this.axis = axis;
+        this.vertical = vertical;
+        this.spring = spring;
+        bindingKind = BindingKind.SLIDER;
+        secondary = null;
+        dragAim = toggle = false;
+        cachedDefaultLabel = null;
+    }
+
     String groupName() {
         return label.isEmpty() ? id : label + " (" + id + ")";
     }
@@ -348,6 +377,8 @@ public final class PadCustomButton {
                 return scrollDirection >= 0 ? "SCR+" : "SCR-";
             case GAMEPAD_BUTTON:
                 return gamepadInput != null ? gamepadInput.shortLabel : GamepadInput.LB.shortLabel;
+            case SLIDER:
+                return axis.name();
             case GROUP:
                 return "⋯";
             case SWITCH_LAYOUT:
@@ -461,6 +492,9 @@ public final class PadCustomButton {
         gamepadInput = other.gamepadInput == null ? GamepadInput.LB : other.gamepadInput;
         switchPresetId = PadNamedPresets.sanitizeId(other.switchPresetId);
         switchToggleBack = other.switchToggleBack;
+        axis = other.axis;
+        vertical = other.vertical;
+        spring = other.spring;
         groupId = other.groupId;
         picture = other.picture;
         closeAfterPress = other.closeAfterPress;

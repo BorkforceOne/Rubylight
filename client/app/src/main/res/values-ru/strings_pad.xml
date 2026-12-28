@@ -200,4 +200,9 @@
     <string name="pad_picture_warning">Сначала сохраните раскладку. При смене приложения трансляция может завершиться.</string>
     <string name="pad_picture_failed">Не удаётся использовать изображение. Выберите файл JPEG или PNG поменьше.</string>
     <string name="pad_picture_full">Недостаточно места для изображений кнопок.</string>
+    <string name="pad_slider">Ползунок</string>
+    <string name="pad_slider_vertical">Вертикальный ползунок</string>
+    <string name="pad_slider_spring">Возвращать при отпускании</string>
+    <string name="pad_slider_lt">Левый курок</string>
+    <string name="pad_slider_rt">Правый курок</string>
 </resources>

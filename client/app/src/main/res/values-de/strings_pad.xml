@@ -200,4 +200,9 @@
     <string name="pad_picture_warning">Speichere zuerst dein Layout. Ein App-Wechsel kann den Stream beenden.</string>
     <string name="pad_picture_failed">Dieses Bild lässt sich nicht verwenden. Versuche ein kleineres JPEG oder PNG.</string>
     <string name="pad_picture_full">Kein Platz für weitere Tastenbilder.</string>
+    <string name="pad_slider">Schieberegler</string>
+    <string name="pad_slider_vertical">Senkrechter Schieberegler</string>
+    <string name="pad_slider_spring">Beim Loslassen zurückspringen</string>
+    <string name="pad_slider_lt">Linker Trigger</string>
+    <string name="pad_slider_rt">Rechter Trigger</string>
 </resources>

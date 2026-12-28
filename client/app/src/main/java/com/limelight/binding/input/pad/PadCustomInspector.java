@@ -71,6 +71,9 @@ final class PadCustomInspector {
     // Custom button inspector widgets
     private TextView keySummaryButton;
     private TextView groupButton;
+    private TextView sliderButton, picture, shapeHeading;
+    private LinearLayout shapeRow;
+    private SwitchCompat verticalSwitch, springSwitch;
     private TextView secondarySummaryButton;
     private TextView iconSummaryButton;
     private TextView hapticSummaryButton;
@@ -345,6 +348,27 @@ final class PadCustomInspector {
         groupButton.setOnClickListener(v -> chooseGroup());
         kbmSection.addView(groupButton, marginLp(0, 0, 0, gap));
 
+        sliderButton = makeChip(context.getString(R.string.pad_slider));
+        sliderButton.setOnClickListener(v -> chooseSlider());
+        kbmSection.addView(sliderButton, marginLp(0, 0, 0, gap));
+        verticalSwitch = makeSwitch(context.getString(R.string.pad_slider_vertical), vertical -> {
+            PadCustomButton b = editor.selectedButton();
+            if (binding || b == null || b.vertical == vertical) return;
+            editor.recordCheckpoint();
+            b.vertical = vertical;
+            b.setSize(b.heightScale, b.widthScale);
+            editor.notifyEdited();
+        });
+        springSwitch = makeSwitch(context.getString(R.string.pad_slider_spring), spring -> {
+            PadCustomButton b = editor.selectedButton();
+            if (binding || b == null || b.spring == spring) return;
+            editor.recordCheckpoint();
+            b.spring = spring;
+            editor.notifyEdited();
+        });
+        kbmSection.addView(verticalSwitch);
+        kbmSection.addView(springSwitch);
+
         secondarySummaryButton = makeChip(context.getString(R.string.pad_kbm_secondary_action));
         secondarySummaryButton.setOnClickListener(v -> {
             PadCustomButton current = editor.selectedButton();
@@ -391,7 +415,7 @@ final class PadCustomInspector {
         styleRow.addView(hapticSummaryButton, weightLp(0));
         kbmSection.addView(styleRow, marginLp(0, 0, 0, gap));
 
-        TextView picture = makeChip(context.getString(R.string.pad_picture_choose));
+        picture = makeChip(context.getString(R.string.pad_picture_choose));
         picture.setOnClickListener(v -> editor.choosePicture());
         kbmSection.addView(picture, marginLp(0, 0, 0, gap));
 
@@ -399,8 +423,9 @@ final class PadCustomInspector {
         int[] shapeLabels = {
                 R.string.pad_kbm_shape_round, R.string.pad_kbm_shape_pill, R.string.pad_kbm_shape_rect
         };
-        kbmSection.addView(makeSectionLabel(context.getString(R.string.pad_kbm_section_shape)), marginLp(0, 0, 0, dp(4)));
-        LinearLayout shapeRow = makeRow(gap);
+        shapeHeading = makeSectionLabel(context.getString(R.string.pad_kbm_section_shape));
+        kbmSection.addView(shapeHeading, marginLp(0, 0, 0, dp(4)));
+        shapeRow = makeRow(gap);
         for (int i = 0; i < shapes.length; i++) {
             final PadCustomButton.Shape s = shapes[i];
             shapeChips[i] = makeChip(context.getString(shapeLabels[i]));
@@ -509,6 +534,26 @@ final class PadCustomInspector {
         indicatorMatchChip.setVisibility(inherited ? View.GONE : View.VISIBLE);
     }
 
+    private void chooseSlider() {
+        PadCustomButton b = editor.selectedButton();
+        if (b == null) return;
+        PadCustomButton.Axis[] axes = PadCustomButton.Axis.values();
+        String[] names = new String[axes.length];
+        for (int i = 0; i < axes.length; i++) names[i] = PadSlider.name(context, axes[i]);
+        editor.showSubDialog(new com.limelight.ui.NavigationDialogBuilder(context)
+                .setTitle(R.string.pad_slider)
+                .setItems(names, (dialog, which) -> {
+                    editor.recordCheckpoint();
+                    if (b.bindingKind != PadCustomButton.BindingKind.SLIDER) {
+                        b.shape = PadCustomButton.Shape.PILL;
+                        b.setSize(2.4f, 1f);
+                        b.setSlider(axes[which], false, true);
+                        editor.draft().resolveGroups();
+                    } else b.setSlider(axes[which], b.vertical, b.spring);
+                    editor.notifyEdited();
+                }).create());
+    }
+
     private void chooseGroup() {
         PadCustomButton button = editor.selectedButton();
         if (button == null) return;
@@ -537,6 +582,17 @@ final class PadCustomInspector {
 
     private void bindButton(PadCustomButton button) {
         boolean opener = button.bindingKind == PadCustomButton.BindingKind.GROUP;
+        boolean slider = button.bindingKind == PadCustomButton.BindingKind.SLIDER;
+        sliderButton.setText(slider ? context.getString(R.string.pad_slider) + ": " + PadSlider.name(context, button.axis)
+                : context.getString(R.string.pad_slider));
+        verticalSwitch.setVisibility(slider ? View.VISIBLE : View.GONE);
+        verticalSwitch.setChecked(button.vertical);
+        springSwitch.setVisibility(slider ? View.VISIBLE : View.GONE);
+        springSwitch.setChecked(button.spring);
+        picture.setVisibility(slider ? View.GONE : View.VISIBLE);
+        iconSummaryButton.setVisibility(slider ? View.GONE : View.VISIBLE);
+        shapeHeading.setVisibility(slider ? View.GONE : View.VISIBLE);
+        shapeRow.setVisibility(slider ? View.GONE : View.VISIBLE);
         PadCustomButton parent = editor.draft().customButton(button.groupId);
         String group = opener ? context.getString(button.closeAfterPress
                 ? R.string.pad_group_press : R.string.pad_group_outside)
@@ -544,9 +600,9 @@ final class PadCustomInspector {
         groupButton.setText(context.getString(R.string.pad_group) + ": " + group);
         groupButton.setSingleLine(false);
         groupButton.setMaxLines(5);
-        secondarySummaryButton.setVisibility(opener ? View.GONE : View.VISIBLE);
-        dragAimSwitch.setVisibility(opener ? View.GONE : View.VISIBLE);
-        toggleSwitch.setVisibility(opener ? View.GONE : View.VISIBLE);
+        secondarySummaryButton.setVisibility(opener || slider ? View.GONE : View.VISIBLE);
+        dragAimSwitch.setVisibility(opener || slider ? View.GONE : View.VISIBLE);
+        toggleSwitch.setVisibility(opener || slider ? View.GONE : View.VISIBLE);
         String title = context.getString(R.string.pad_kbm_change_key) + ": " + button.effectiveLabel();
         keySummaryButton.setText(title);
         String secText;

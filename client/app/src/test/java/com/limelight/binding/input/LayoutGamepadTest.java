@@ -19,6 +19,21 @@ public class LayoutGamepadTest {
     });
     private static final String NEUTRAL = "0 0,0 0,0 0,0";
 
+    @Test public void strongestAxisWinsAndReleasingItRestoresTheOtherOwner() {
+        pad.setStick(0, TouchLayout.RIGHT, .25f, .5f);
+        pad.setStickAxis(1, TouchLayout.RIGHT, false, -.75f);
+        pad.setStickAxis(2, TouchLayout.RIGHT, false, 1);
+        assertEquals("0 0,0 32766,16383 0,0", reports.get(reports.size() - 1));
+        pad.setStickAxis(2, TouchLayout.RIGHT, false, 0);
+        assertEquals("0 0,0 -24574,16383 0,0", reports.get(reports.size() - 1));
+        pad.setStickAxis(1, TouchLayout.RIGHT, false, 0);
+        assertEquals("0 0,0 8192,16383 0,0", reports.get(reports.size() - 1));
+        pad.setTrigger(3, TouchLayout.LEFT, .5f);
+        pad.setTrigger(4, TouchLayout.LEFT, 1);
+        pad.setTrigger(4, TouchLayout.LEFT, 0);
+        assertEquals("0 0,0 8192,16383 128,0", reports.get(reports.size() - 1));
+    }
+
     @Test public void releaseOnPauseRecentersSticksZeroesTriggersAndLiftsButtonsInOneReport() {
         pad.setButtons(0, ControllerPacket.A_FLAG);
         pad.setStick(1, TouchLayout.LEFT, .5f, -1);

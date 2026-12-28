@@ -200,4 +200,9 @@
     <string name="pad_picture_warning">Guarda primero el diseño. Cambiar de aplicación puede terminar la transmisión.</string>
     <string name="pad_picture_failed">No se puede usar esta imagen. Prueba con un JPEG o PNG más pequeño.</string>
     <string name="pad_picture_full">No hay espacio para más imágenes de botones.</string>
+    <string name="pad_slider">Deslizador</string>
+    <string name="pad_slider_vertical">Deslizador vertical</string>
+    <string name="pad_slider_spring">Volver al soltar</string>
+    <string name="pad_slider_lt">Gatillo izquierdo</string>
+    <string name="pad_slider_rt">Gatillo derecho</string>
 </resources>

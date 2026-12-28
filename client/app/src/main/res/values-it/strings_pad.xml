@@ -200,4 +200,9 @@
     <string name="pad_picture_warning">Salva prima la disposizione. Cambiare app può interrompere lo streaming.</string>
     <string name="pad_picture_failed">Impossibile usare questa immagine. Prova un JPEG o PNG più piccolo.</string>
     <string name="pad_picture_full">Spazio insufficiente per altre immagini dei pulsanti.</string>
+    <string name="pad_slider">Cursore</string>
+    <string name="pad_slider_vertical">Cursore verticale</string>
+    <string name="pad_slider_spring">Torna a riposo al rilascio</string>
+    <string name="pad_slider_lt">Grilletto sinistro</string>
+    <string name="pad_slider_rt">Grilletto destro</string>
 </resources>

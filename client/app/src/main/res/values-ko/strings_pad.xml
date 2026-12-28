@@ -200,4 +200,9 @@
     <string name="pad_picture_warning">먼저 레이아웃을 저장하세요. 앱을 전환하면 스트리밍이 끝날 수 있습니다.</string>
     <string name="pad_picture_failed">이 사진을 사용할 수 없습니다. 더 작은 JPEG 또는 PNG를 사용하세요.</string>
     <string name="pad_picture_full">버튼 사진을 저장할 공간이 부족합니다.</string>
+    <string name="pad_slider">슬라이더</string>
+    <string name="pad_slider_vertical">세로 슬라이더</string>
+    <string name="pad_slider_spring">손을 떼면 원위치로</string>
+    <string name="pad_slider_lt">왼쪽 트리거</string>
+    <string name="pad_slider_rt">오른쪽 트리거</string>
 </resources>

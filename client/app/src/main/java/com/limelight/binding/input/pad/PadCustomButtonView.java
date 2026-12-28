@@ -6,6 +6,7 @@ import android.graphics.Canvas;
 import android.graphics.RectF;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.animation.AnimationUtils;
 
 import com.limelight.binding.input.LayoutGamepad;
@@ -50,6 +51,9 @@ final class PadCustomButtonView extends View {
     private float restingAlpha = 1f;
     private int activePointerId = MotionEvent.INVALID_POINTER_ID;
     private boolean pressed;
+    private final boolean slider;
+    private float sliderValue;
+    private final Runnable springBack = () -> setSliderValue(0);
     private boolean latched;
     private boolean pendingSwitch;
     private boolean pendingSwitchScheduled;
@@ -108,6 +112,7 @@ final class PadCustomButtonView extends View {
                         int aimToken) {
         super(context);
         this.button = button;
+        slider = button.bindingKind == PadCustomButton.BindingKind.SLIDER;
         this.skin = skin;
         this.heldInputs = heldInputs;
         this.density = context.getResources().getDisplayMetrics().density;
@@ -115,8 +120,9 @@ final class PadCustomButtonView extends View {
         this.haloLayer = new HaloLayer(context, this);
         setFocusable(false);
         setHapticFeedbackEnabled(true);
-        setContentDescription(button.effectiveLabel());
-        setClickable(true);
+        setContentDescription(slider ? PadSlider.name(context, button.axis) : button.effectiveLabel());
+        setClickable(!slider);
+        if (slider) setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
     }
 
     void setPrepareAim(Runnable prepareAim) {
@@ -170,8 +176,55 @@ final class PadCustomButtonView extends View {
         return false;
     }
 
+    private void slide(MotionEvent event, int index) {
+        setSliderValue(PadSlider.value(button, event.getX(index), event.getY(index), getWidth(), getHeight(), density));
+    }
+
+    private void setSliderValue(float value) {
+        if (sliderValue == value) return;
+        sliderValue = value;
+        invalidate();
+        if (gamepad == null || gamepadSlot < 0) return;
+        PadCustomButton.Axis axis = button.axis;
+        if (axis.trigger) gamepad.setTrigger(gamepadSlot, axis.side, value);
+        else gamepad.setStickAxis(gamepadSlot, axis.side, axis.y, value);
+        if (gamepadChanged != null) gamepadChanged.run();
+    }
+
+    @Override
+    public void onInitializeAccessibilityNodeInfo(AccessibilityNodeInfo info) {
+        super.onInitializeAccessibilityNodeInfo(info);
+        if (!slider) return;
+        info.setClassName(android.widget.SeekBar.class.getName());
+        info.setRangeInfo(AccessibilityNodeInfo.RangeInfo.obtain(AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT,
+                button.axis.trigger ? 0 : -100, 100, Math.round(sliderValue * 100)));
+        info.setScrollable(true);
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS);
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD);
+        info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD);
+    }
+
+    @Override
+    public boolean performAccessibilityAction(int action, android.os.Bundle args) {
+        if (!slider) return super.performAccessibilityAction(action, args);
+        float value;
+        if (action == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) value = sliderValue + .1f;
+        else if (action == AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) value = sliderValue - .1f;
+        else if (action == android.R.id.accessibilityActionSetProgress && args != null) {
+            value = args.getFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, Float.NaN) / 100;
+        } else return super.performAccessibilityAction(action, args);
+        if (!isShown() || !Float.isFinite(value)) return false;
+        removeCallbacks(springBack);
+        setSliderValue(Math.max(button.axis.trigger ? 0 : -1, Math.min(1, value)));
+        sendAccessibilityEvent(android.view.accessibility.AccessibilityEvent.TYPE_VIEW_SELECTED);
+        if (button.spring) postDelayed(springBack, 250);
+        if (groupTap != null) groupTap.run();
+        return true;
+    }
+
     @Override
     public boolean performClick() {
+        if (slider) return false;
         if (!isShown() || activePointerId != MotionEvent.INVALID_POINTER_ID) return false;
         super.performClick();
         long now = android.os.SystemClock.uptimeMillis();
@@ -196,6 +249,11 @@ final class PadCustomButtonView extends View {
     @SuppressLint("ClickableViewAccessibility")
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (android.os.Build.VERSION.SDK_INT >= 33 && (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0
+                && event.getPointerId(event.getActionIndex()) == activePointerId) {
+            cancelInput();
+            return true;
+        }
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN: {
                 requestUnbufferedDispatch(event);
@@ -215,9 +273,11 @@ final class PadCustomButtonView extends View {
                 if (activePointerId == MotionEvent.INVALID_POINTER_ID) return false;
                 int index = event.findPointerIndex(activePointerId);
                 if (index < 0) {
-                    holdGyro(latched);
+                    if (slider) releaseInput();
+                    else holdGyro(latched);
                     return true;
                 }
+                if (slider) slide(event, index);
                 if (button.dragAim && dragAim.isAiming()) {
                     int history = event.getHistorySize();
                     for (int h = 0; h < history; h++) {
@@ -232,6 +292,7 @@ final class PadCustomButtonView extends View {
             case MotionEvent.ACTION_POINTER_UP: {
                 int id = event.getPointerId(event.getActionIndex());
                 if (id == activePointerId) {
+                    if (slider && !button.spring) slide(event, event.getActionIndex());
                     handleUp(event.getEventTime());
                 }
                 return true;
@@ -239,6 +300,7 @@ final class PadCustomButtonView extends View {
             case MotionEvent.ACTION_UP: {
                 int id = event.getPointerId(event.getActionIndex());
                 if (id == activePointerId) {
+                    if (slider && !button.spring) slide(event, event.getActionIndex());
                     handleUp(event.getEventTime());
                 } else if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
                     releaseInput();
@@ -266,7 +328,12 @@ final class PadCustomButtonView extends View {
         activePointerId = event.getPointerId(index);
         downEventTimeMs = event.getEventTime();
         removeCallbacks(easeTick);
-        if (button.hasSwitchLayout()) {
+        if (slider) {
+            removeCallbacks(springBack);
+            pressed = true;
+            pressLevel = 1f;
+            slide(event, index);
+        } else if (button.hasSwitchLayout()) {
             // Defer layout switch until ACTION_UP while holding paired non-switch actions cleanly (#294).
             pendingSwitch = true;
             pressed = true;
@@ -305,6 +372,7 @@ final class PadCustomButtonView extends View {
         holdGyro(latched);
         activePointerId = MotionEvent.INVALID_POINTER_ID;
         dragAim.end();
+        if (slider && button.spring) setSliderValue(0);
         if (pendingSwitch) {
             long heldMs = Math.max(0L, eventTimeMs - downEventTimeMs);
             long delayMs = hasHoldableNonSwitchAction() ? Math.max(0L, MIN_SWITCH_PRESS_MS - heldMs) : 0L;
@@ -470,6 +538,10 @@ final class PadCustomButtonView extends View {
     }
 
     void releaseInput() {
+        if (slider) {
+            removeCallbacks(springBack);
+            setSliderValue(0);
+        }
         holdGyro(false);
         activePointerId = MotionEvent.INVALID_POINTER_ID;
         removeCallbacks(easeTick);
@@ -520,7 +592,8 @@ final class PadCustomButtonView extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         if (restingAlpha <= 0f) return;
-        drawButton(canvas, skin, button, 0f, 0f, getWidth(), getHeight(), pressLevel, latched);
+        if (slider) PadSlider.draw(canvas, skin, button, 0, 0, getWidth(), getHeight(), pressLevel, sliderValue);
+        else drawButton(canvas, skin, button, 0f, 0f, getWidth(), getHeight(), pressLevel, latched);
     }
 
     private void drawHalo(Canvas canvas, float left, float top, float width, float height) {
@@ -542,6 +615,10 @@ final class PadCustomButtonView extends View {
                            float left, float top, float width, float height,
                            float pressLevel, boolean latched) {
         if (skin.hidden() || width <= 0f || height <= 0f) return;
+        if (button.bindingKind == PadCustomButton.BindingKind.SLIDER) {
+            PadSlider.draw(canvas, skin, button, left, top, width, height, pressLevel, 0);
+            return;
+        }
         float edge = PadPainter.EDGE_DP * skin.density;
         float cx = left + width / 2f;
         float cy = top + height / 2f;

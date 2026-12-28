@@ -176,6 +176,8 @@ public final class PadCustomButtonCodec {
 
     private static boolean sameButtonPrimaryBinding(PadCustomButton a, PadCustomButton b) {
         switch (a.bindingKind) {
+            case SLIDER:
+                return a.axis == b.axis && a.vertical == b.vertical && a.spring == b.spring;
             case GROUP:
                 return a.closeAfterPress == b.closeAfterPress;
             case MOUSE_BUTTON:
@@ -288,6 +290,7 @@ public final class PadCustomButtonCodec {
             if (fields.length > 16) b.setPicture(fields[16]);
             if (fields.length > 15) b.groupId = PadTouchZone.sanitizeId(unescape(fields[15]), "");
             if (kind == PadCustomButton.BindingKind.GROUP) b.setGroup(b.closeAfterPress);
+            if (kind == PadCustomButton.BindingKind.SLIDER) b.setSlider(b.axis, b.vertical, b.spring);
             return b;
         } catch (IllegalArgumentException e) {
             return null;
@@ -296,6 +299,8 @@ public final class PadCustomButtonCodec {
 
     private static String formatBindingSpec(PadCustomButton b) {
         switch (b.bindingKind) {
+            case SLIDER:
+                return b.axis.name() + (b.vertical ? ":v" : ":h") + (b.spring ? ":spring" : ":hold");
             case GROUP:
                 return b.closeAfterPress ? "press" : "outside";
             case MOUSE_BUTTON:
@@ -326,6 +331,13 @@ public final class PadCustomButtonCodec {
     private static boolean applyBindingSpec(PadCustomButton b, PadCustomButton.BindingKind kind, String spec) {
         if (spec == null || spec.isEmpty()) return false;
         switch (kind) {
+            case SLIDER: {
+                String[] parts = spec.split(":", -1);
+                if (parts.length != 3 || (!"v".equals(parts[1]) && !"h".equals(parts[1]))
+                        || (!"spring".equals(parts[2]) && !"hold".equals(parts[2]))) return false;
+                b.setSlider(PadCustomButton.Axis.valueOf(parts[0]), "v".equals(parts[1]), "spring".equals(parts[2]));
+                return true;
+            }
             case GROUP:
                 if (!"press".equals(spec) && !"outside".equals(spec)) return false;
                 b.setGroup("press".equals(spec));
@@ -475,6 +487,9 @@ public final class PadCustomButtonCodec {
             jsonField(sb, "haptic", b.haptic != null ? b.haptic.format() : "").append(',');
             jsonField(sb, "switch_preset_id", b.switchPresetId != null ? b.switchPresetId : "").append(',');
             jsonBool(sb, "switch_toggle_back", b.switchToggleBack);
+            if (b.bindingKind == PadCustomButton.BindingKind.SLIDER) {
+                jsonField(sb.append(','), "slider", formatBindingSpec(b));
+            }
             if (!b.picture.isEmpty()) jsonField(sb.append(','), "picture", b.picture);
             if (!b.groupId.isEmpty()) jsonField(sb.append(','), "group", b.groupId);
             if (b.bindingKind == PadCustomButton.BindingKind.GROUP) {
@@ -611,6 +626,7 @@ public final class PadCustomButtonCodec {
             }
             b.setPicture(map.str("picture", ""));
             b.groupId = PadTouchZone.sanitizeId(map.str("group", ""), "");
+            if (kind == PadCustomButton.BindingKind.SLIDER && !applyBindingSpec(b, kind, map.str("slider", ""))) return null;
             if (kind == PadCustomButton.BindingKind.GROUP) b.setGroup(map.bool("close_after_press", true));
             return b;
         } catch (IllegalArgumentException e) {

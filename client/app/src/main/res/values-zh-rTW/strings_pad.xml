@@ -200,4 +200,9 @@
     <string name="pad_picture_warning">請先儲存配置。切換應用程式可能會結束串流。</string>
     <string name="pad_picture_failed">無法使用此圖片。請嘗試較小的 JPEG 或 PNG 檔案。</string>
     <string name="pad_picture_full">沒有足夠空間儲存更多按鈕圖片。</string>
+    <string name="pad_slider">滑桿</string>
+    <string name="pad_slider_vertical">垂直滑桿</string>
+    <string name="pad_slider_spring">放開後回彈</string>
+    <string name="pad_slider_lt">左扳機</string>
+    <string name="pad_slider_rt">右扳機</string>
 </resources>
