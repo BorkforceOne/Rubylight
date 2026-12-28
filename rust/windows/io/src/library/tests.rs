@@ -268,9 +268,7 @@ fn installed_records_keep_unicode_paths_and_local_artwork() {
         true
     });
     assert_eq!(scan.games.len(), 1);
-    assert_eq!(scan.deferred.len(), 1);
-    assert_eq!(scan.deferred[0].id, scan.games[0].id);
-    assert!(scan.deferred[0].launch.is_none());
+    assert!(scan.deferred.is_empty(), "the volume is still connected");
 }
 
 #[test]
@@ -1038,4 +1036,17 @@ fn epic_signed_out_protects_eglv2_games_even_when_legacy_items_exist() {
     ));
     assert!(!signed_out);
     assert!(errors.is_empty());
+}
+
+#[test]
+fn media_prompts_are_suppressed_only_for_the_scan_thread_scope() {
+    use windows::Win32::System::Diagnostics::Debug::{GetThreadErrorMode, SEM_FAILCRITICALERRORS};
+    // SAFETY: reads only the calling thread's mode.
+    let mode = || unsafe { GetThreadErrorMode() };
+    let before = mode();
+    {
+        let _guard = suppress_media_prompts();
+        assert_eq!(mode(), before | SEM_FAILCRITICALERRORS.0);
+    }
+    assert_eq!(mode(), before);
 }

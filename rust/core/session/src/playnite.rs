@@ -506,10 +506,15 @@ pub fn reconcile(
             // An Epic import keeps its original store title after a console rename.
             // Match that title only within Epic so a late export cannot duplicate it.
             .or_else(|| {
-                let title = field(app, library::LAUNCHER_NAME);
-                if field(app, "launcher-source") != "epic" || title.is_empty() {
+                if field(app, "launcher-source") != "epic" {
                     return None;
                 }
+                let title = field(app, library::LAUNCHER_NAME);
+                let title = if title.is_empty() {
+                    field(app, "name")
+                } else {
+                    title
+                };
                 epic_by_name
                     .get(&library::name_key(title))
                     .copied()
@@ -526,6 +531,11 @@ pub fn reconcile(
                     .and_then(|d| by_dir.get(&path_key(d)).copied())
             })
             .or_else(|| {
+                // An Epic title already had its store-specific lookup above.
+                // Falling through to a unique GOG or Steam title would hide it.
+                if field(app, "launcher-source") == "epic" {
+                    return None;
+                }
                 by_name
                     .get(&name_key(field(app, "name")))
                     .copied()

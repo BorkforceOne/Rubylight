@@ -52,10 +52,25 @@ impl Game {
 
     /// Keep store manifests through an offline drive. Folder scans have no
     /// independent record, and Steam has its own installation checks.
-    pub fn installed_with_cover(mut self) -> Option<Self> {
+    pub fn installed_with_cover(self) -> Option<Self> {
+        self.installed_on(Path::is_dir)
+    }
+
+    pub(super) fn installed_on(mut self, drive_ready: impl FnOnce(&Path) -> bool) -> Option<Self> {
+        if self.deferred {
+            return Some(self);
+        }
         let folder = Path::new(&self.install_dir);
-        if self.deferred || !folder.is_dir() {
-            return (!matches!(self.source, Source::Local | Source::Steam)).then(|| self.defer());
+        if !folder.is_dir() {
+            // A stale manifest or registry key can outlive an uninstall. Only
+            // an inaccessible volume makes a missing folder inconclusive.
+            return (!matches!(self.source, Source::Local | Source::Steam)
+                && folder.is_absolute()
+                && folder
+                    .ancestors()
+                    .last()
+                    .is_some_and(|root| !drive_ready(root)))
+            .then(|| self.defer());
         }
         if self.cover.is_none() {
             self.cover = ["cover.png", "cover.jpg", "folder.jpg"]

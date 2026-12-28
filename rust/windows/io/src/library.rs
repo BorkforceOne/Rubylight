@@ -257,7 +257,31 @@ pub fn in_background<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
+/// Removable drives can disappear during any part of discovery, including
+/// reads of launcher metadata before the installation folder is checked.
+fn suppress_media_prompts() -> impl Drop {
+    use windows::Win32::System::Diagnostics::Debug::{
+        GetThreadErrorMode, SEM_FAILCRITICALERRORS, SetThreadErrorMode, THREAD_ERROR_MODE,
+    };
+    struct Restore(THREAD_ERROR_MODE);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            // SAFETY: restore the calling thread's original mode, with no output pointer.
+            unsafe {
+                let _ = SetThreadErrorMode(self.0, None);
+            }
+        }
+    }
+    // SAFETY: only changes this scan thread and leaves its other flags intact.
+    unsafe {
+        let mode = THREAD_ERROR_MODE(GetThreadErrorMode());
+        let _ = SetThreadErrorMode(mode | SEM_FAILCRITICALERRORS, None);
+        Restore(mode)
+    }
+}
+
 pub fn discover(settings: &library::Settings) -> Discovery {
+    let _mode = suppress_media_prompts();
     let mut registry_errors = vec![];
     let installs = registry::installed(&mut registry_errors);
     let program_folders = launchers::program_folders();

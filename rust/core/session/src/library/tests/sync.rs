@@ -762,54 +762,67 @@ fn epic_unavailability_cannot_prove_an_uninstall() {
 }
 
 #[test]
-fn an_epic_manifest_protects_a_disconnected_or_incomplete_game_until_uninstall() {
+fn stale_store_records_keep_only_offline_or_incomplete_installs() {
     let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("Game");
+    let folder = dir.path().canonicalize().unwrap().join("Game");
     let mut record: Value = serde_json::from_slice(EPIC_ITEM).unwrap();
     record["InstallLocation"] = json!(folder);
+    let epic_manifest = |pending| {
+        let mut data = record.clone();
+        data["bIsIncompleteInstall"] = json!(pending);
+        epic(&serde_json::to_vec(&data).unwrap()).unwrap().unwrap()
+    };
     let settings = Settings::default();
-    let read = [Source::Epic];
-    for playnite in [false, true] {
-        let mut apps = vec![];
-        let sync = |apps: &mut Vec<Value>, manifest: Option<&Value>, automatic: bool| {
-            let discovery = Discovery::scan(&settings, |status, games| {
-                if status.source == Source::Epic
-                    && let Some(data) = manifest
-                {
-                    games.extend(
-                        epic(&serde_json::to_vec(data).unwrap())
-                            .unwrap()
-                            .and_then(Game::installed_with_cover),
-                    );
-                }
-                true
-            });
+    for game in [
+        epic_manifest(false),
+        ubisoft("13504", &folder, "Mirage").unwrap(),
+    ] {
+        let read = [game.source];
+        for playnite in [false, true] {
+            std::fs::create_dir(&folder).unwrap();
+            let mut apps = vec![];
+            let installed = game.clone().installed_with_cover().unwrap();
             assert_eq!(
-                discovery.games.len(),
-                usize::from(
-                    folder.is_dir() && manifest.is_some_and(|m| m["bIsIncompleteInstall"] == false)
-                )
+                reconcile(&mut apps, &[installed], &settings, &read, &[]).added,
+                1
             );
-            let games = discovery.into_sync_games();
-            if playnite {
-                reconcile_with_playnite(apps, &games, &settings, &read, &[], automatic)
-            } else {
-                reconcile(apps, &games, &settings, &read, &[])
+            let original = apps.clone();
+            std::fs::remove_dir(&folder).unwrap();
+            let sync = |apps: &mut Vec<Value>, entry: Option<Game>, automatic| {
+                let mut entry = entry;
+                let discovery = Discovery::scan(&settings, |status, games| {
+                    if status.source == game.source {
+                        games.extend(entry.take());
+                    }
+                    true
+                });
+                assert!(discovery.games.is_empty());
+                let games = discovery.into_sync_games();
+                if playnite {
+                    reconcile_with_playnite(apps, &games, &settings, &read, &[], automatic)
+                } else {
+                    reconcile(apps, &games, &settings, &read, &[])
+                }
+            };
+            let offline = game.clone().installed_on(|root| {
+                assert_eq!(root, folder.ancestors().last().unwrap());
+                false
+            });
+            assert!(!sync(&mut vec![], offline.clone(), false).changed());
+            assert!(!sync(&mut apps, offline, true).changed());
+            if game.source == Source::Epic {
+                assert!(
+                    !sync(&mut apps, epic_manifest(true).installed_with_cover(), false).changed()
+                );
             }
-        };
-        assert!(!sync(&mut apps, Some(&record), false).changed());
-        std::fs::create_dir(&folder).unwrap();
-        assert_eq!(sync(&mut apps, Some(&record), false).added, 1);
-        let original = apps.clone();
-        std::fs::remove_dir(&folder).unwrap();
-        assert!(!sync(&mut apps, Some(&record), true).changed());
-        std::fs::create_dir(&folder).unwrap();
-        let mut pending = record.clone();
-        pending["bIsIncompleteInstall"] = json!(true);
-        assert!(!sync(&mut apps, Some(&pending), false).changed());
-        assert!(!sync(&mut apps, Some(&record), true).changed());
-        assert_eq!(apps, original);
-        assert_eq!(sync(&mut apps, None, true).removed, 1);
-        std::fs::remove_dir(&folder).unwrap();
+            assert_eq!(apps, original);
+            assert_eq!(
+                sync(&mut apps, game.clone().installed_with_cover(), false).removed,
+                1
+            );
+            assert!(apps.is_empty());
+            let mut gone = original;
+            assert_eq!(sync(&mut gone, None, true).removed, 1);
+        }
     }
 }

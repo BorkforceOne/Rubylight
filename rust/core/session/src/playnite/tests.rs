@@ -836,3 +836,45 @@ fn playnite_catches_up_to_a_renamed_epic_import_without_replacing_it() {
     assert!(!sync(&mut apps));
     assert_eq!(apps, edited);
 }
+
+#[test]
+fn same_title_from_epic_and_playnites_gog_library_survives_either_import_order() {
+    let epic = library::epic(include_bytes!("../library/fixtures/epic.item"))
+        .unwrap()
+        .unwrap();
+    let mut gog = game("aa", &epic.name, None);
+    gog.plugin_name = "GOG Library".into();
+    let sync_epic = |apps: &mut Vec<Value>| {
+        library::reconcile_with_playnite(
+            apps,
+            std::slice::from_ref(&epic),
+            &library::Settings::default(),
+            &[library::Source::Epic],
+            &[],
+            false,
+        );
+    };
+    let sync_playnite = |apps: &mut Vec<Value>| {
+        reconcile(
+            apps,
+            std::slice::from_ref(&gog),
+            &Settings::from_config(&Config::default()),
+            0,
+            &Artwork::new(),
+            SyncMode::Full,
+            &[],
+        );
+    };
+    for epic_first in [true, false] {
+        let mut apps = vec![];
+        if epic_first {
+            sync_epic(&mut apps);
+        }
+        sync_playnite(&mut apps);
+        sync_epic(&mut apps);
+        sync_playnite(&mut apps);
+        assert_eq!(apps.len(), 2);
+        assert!(apps.iter().any(|app| app["launcher-id"] == epic.id));
+        assert!(apps.iter().any(|app| app["playnite-id"] == gog.id));
+    }
+}
