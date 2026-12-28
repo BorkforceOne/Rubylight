@@ -42,6 +42,12 @@ def output(*args):
     return subprocess.check_output(args, text=True).strip()
 
 
+def version(text):
+    if not re.fullmatch(r"\d+(?:\.\d+){0,2}", text):
+        raise ValueError(f"Invalid deployment version: {text}")
+    return tuple(int(n) for n in text.split(".") + ["0"] * (2 - text.count(".")))
+
+
 @dataclass(frozen=True)
 class Target:
     sdk: str
@@ -52,21 +58,21 @@ class Target:
     def simulator(self):
         return self.sdk.endswith("simulator")
 
-    @property
-    def triple(self):
+    def __post_init__(self):
         if self.arch == "x86_64" and not self.simulator:
             raise ValueError("x86_64 requires a simulator SDK")
-        if not re.fullmatch(r"\d+\.\d+(?:\.\d+)?", self.deploy):
-            raise ValueError(f"Invalid deployment version: {self.deploy}")
+        version(self.deploy)
+
+    @property
+    def triple(self):
         system = SDKS[self.sdk][0].lower()
         return f"{self.arch}-apple-{system}{self.deploy}" + ("-simulator" if self.simulator else "")
 
+    def flags(self, sysroot):
+        return ["-target", self.triple, "-isysroot", sysroot]
+
 
 def check_binary(binary, target):
-    def version(text):
-        major, minor, *patch = text.split(".")
-        return int(major), int(minor), int(patch[0]) if patch else 0
-
     if output("lipo", "-archs", binary).split() != [target.arch]:
         raise ValueError(f"Wrong architecture in {binary}")
     build = output("vtool", "-show-build", binary)
@@ -88,12 +94,13 @@ def check_binary(binary, target):
                 raise ValueError(f"{binary} missing {symbol}")
 
 
-def build_tsnet(work, target, flags):
+def build_tsnet(work, target, sysroot):
     # Go uses GOOS=ios for Darwin mobile. Its linker copies LC_BUILD_VERSION
     # from cgo objects, so compile those with the actual SDK and clang target.
+    flags = shlex.join(target.flags(sysroot))
     env = dict(os.environ, GOOS="ios", GOARCH="amd64" if target.arch == "x86_64" else "arm64",
                CGO_ENABLED="1", GOTOOLCHAIN="local", GOWORK="off", CC="clang",
-               CGO_CFLAGS=shlex.join(flags), CGO_LDFLAGS=shlex.join(flags))
+               CGO_CFLAGS=flags, CGO_LDFLAGS=flags)
     offline = env.get("NETWORK_SDK_OFFLINE") == "1"
     prepare_go(ROOT / "tsnet", env, offline)
     archive = work / "rltsnet.a"
@@ -113,7 +120,7 @@ def build_zt(work, target, sysroot):
     options.write_text("add_compile_options(-UZT_USE_MINIUPNPC)\n", encoding="utf-8")
     build = work / "build"
     subprocess.run([
-        "cmake", "-S", source, "-B", build, "-DCMAKE_BUILD_TYPE=Release",
+        "cmake", "-S", source, "-B", build, "-G", "Unix Makefiles", "-DCMAKE_BUILD_TYPE=Release",
         "-DCMAKE_POLICY_VERSION_MINIMUM=3.5", "-DCMAKE_TRY_COMPILE_TARGET_TYPE=STATIC_LIBRARY",
         f"-DCMAKE_PROJECT_INCLUDE={options}", f"-DCMAKE_SYSTEM_NAME={SDKS[target.sdk][0]}",
         f"-DCMAKE_OSX_SYSROOT={sysroot}", f"-DCMAKE_OSX_ARCHITECTURES={target.arch}",
@@ -137,15 +144,15 @@ def framework(work, dest, target, sysroot, name):
     folder.mkdir(parents=True)
     binary = folder / name
     install_name = f"@rpath/{folder.name}/{name}"
-    flags = ["-target", target.triple, "-isysroot", sysroot]
     exports = work / "exports.txt"
     exports.write_text("".join(f"_{symbol}\n" for symbol in EXPORTS[name]), encoding="utf-8")
-    link = ["xcrun", "--sdk", target.sdk, "clang++" if name == "zt" else "clang", *flags,
+    link = ["xcrun", "--sdk", target.sdk, "clang++" if name == "zt" else "clang", *target.flags(sysroot),
             "-dynamiclib", "-install_name", install_name, "-Wl,-all_load",
             "-Wl,-exported_symbols_list," + str(exports), "-o", binary]
     if name == "rltsnet":
-        archive, env = build_tsnet(work, target, flags)
-        link.extend([archive, "-framework", "CoreFoundation", "-framework", "Security"])
+        archive, env = build_tsnet(work, target, sysroot)
+        # A C archive needs its consumer to pass Go's DNS and TLS linker flags.
+        link.extend([archive, "-lresolv", "-framework", "CoreFoundation", "-framework", "Security"])
     else:
         link.extend(build_zt(work, target, sysroot))
     subprocess.run(link, check=True)
@@ -196,9 +203,7 @@ def smoke_source(names):
 
 
 def stage(dest, target, provider):
-    triple = target.triple
     sysroot = output("xcrun", "--sdk", target.sdk, "--show-sdk-path")
-    flags = ["-target", triple, "-isysroot", sysroot]
     names = PROVIDERS.values() if provider == "both" else [PROVIDERS[provider]]
     (dest / "Licenses").mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=dest) as work:
@@ -206,7 +211,7 @@ def stage(dest, target, provider):
             framework(Path(work), dest, target, sysroot, name)
         if target.simulator:
             smoke = dest / "network-smoke"
-            subprocess.run(["xcrun", "--sdk", target.sdk, "clang", *flags, "-x", "c", "-",
+            subprocess.run(["xcrun", "--sdk", target.sdk, "clang", *target.flags(sysroot), "-x", "c", "-",
                             "-o", smoke], input=smoke_source(names), text=True, check=True)
             sign(smoke)
             check_binary(smoke, target)

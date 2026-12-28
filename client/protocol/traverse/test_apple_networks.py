@@ -1,6 +1,8 @@
 """Check the mobile SDK build contract without Xcode."""
 
+import hashlib
 from pathlib import Path
+import plistlib
 import re
 import tempfile
 import unittest
@@ -18,12 +20,14 @@ class AppleNetworksTest(unittest.TestCase):
             ("appletvsimulator", "arm64-apple-tvos16.0-simulator"),
         ):
             self.assertEqual(apple.Target(sdk, "arm64", "16.0").triple, triple)
-            intel = apple.Target(sdk, "x86_64", "16.0")
             if sdk.endswith("simulator"):
+                intel = apple.Target(sdk, "x86_64", "16.0")
                 self.assertEqual(intel.triple, triple.replace("arm64", "x86_64"))
             else:
                 with self.assertRaises(ValueError):
-                    _ = intel.triple
+                    apple.Target(sdk, "x86_64", "16.0")
+        with self.assertRaises(ValueError):
+            apple.Target("iphoneos", "arm64", "16.0-simulator")
 
     def test_all_rust_imports_are_exercised(self):
         overlay = apple.ROOT / "src/overlay"
@@ -59,12 +63,12 @@ class AppleNetworksTest(unittest.TestCase):
 
     def test_cgo_uses_tv_sdk_for_compile_and_link(self):
         target = apple.Target("appletvsimulator", "x86_64", "17.0")
-        flags = ["-target", target.triple, "-isysroot", "/Xcode/AppleTVSimulator.sdk"]
+        root = "/Xcode/AppleTVSimulator.sdk"
         with patch.object(apple, "prepare_go"), patch.object(apple.subprocess, "run") as run:
-            _, env = apple.build_tsnet(Path("."), target, flags)
+            _, env = apple.build_tsnet(Path("."), target, root)
         self.assertEqual((env["GOOS"], env["GOARCH"]), ("ios", "amd64"))
         for key in ("CGO_CFLAGS", "CGO_LDFLAGS"):
-            self.assertEqual(env[key], " ".join(flags))
+            self.assertEqual(env[key], f"-target {target.triple} -isysroot {root}")
         self.assertIn("-buildmode=c-archive", run.call_args.args[0])
 
     def test_independent_simulator_proof(self):
@@ -77,6 +81,32 @@ class AppleNetworksTest(unittest.TestCase):
             source = run.call_args.kwargs["input"]
             self.assertIn("rubylight_zt_idle", source)
             self.assertNotIn("rltsnet", source)
+
+    def test_device_framework_notice_follows_signing(self):
+        def fake_build(work, target, sysroot):
+            (work / "libzt").mkdir()
+            (work / "libzt/REVISIONS").write_text("revisions\n", encoding="utf-8")
+            return [work / "zt.a"]
+
+        def fake_link(args, **kwargs):
+            Path(args[args.index("-o") + 1]).write_bytes(b"unsigned")
+
+        def fake_sign(folder):
+            (folder / "zt").write_bytes(b"signed")
+
+        with tempfile.TemporaryDirectory() as temp, patch.object(apple, "output", return_value="sdk"), \
+                patch.object(apple, "build_zt", fake_build), patch.object(apple.libzt, "write_licenses"), \
+                patch.object(apple.subprocess, "run", fake_link), patch.object(apple, "sign", fake_sign), \
+                patch.object(apple, "check_binary"):
+            dest = Path(temp)
+            apple.stage(dest, apple.Target("appletvos", "arm64", "17.0"), "zerotier")
+            self.assertFalse((dest / "network-smoke").exists())
+            info = plistlib.loads((dest / "Frameworks/zt.framework/Info.plist").read_bytes())
+            self.assertEqual(info["CFBundleSupportedPlatforms"], ["AppleTVOS"])
+            self.assertEqual(info["CFBundleExecutable"], "zt")
+            notice = (dest / "Licenses/zt.notices.txt").read_text(encoding="utf-8")
+            self.assertEqual(notice.splitlines()[0], "zt SHA256 " + hashlib.sha256(b"signed").hexdigest())
+            self.assertIn(apple.libzt.REVISION, notice)
 
 
 if __name__ == "__main__":
