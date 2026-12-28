@@ -268,7 +268,7 @@ pub(crate) fn probe(
     node: &Node,
     keys: &Keys,
     targets: &[Destination],
-    tried: &mut Vec<SocketAddr>,
+    tried: &mut Vec<(String, SocketAddr)>,
 ) -> Option<Probe> {
     if targets.is_empty() {
         return None;
@@ -276,16 +276,22 @@ pub(crate) fn probe(
     let profiles = profiles();
     let mut ready = vec![];
     for target in targets {
-        if let Some(profile) = profiles.iter().find(|p| {
+        for profile in profiles.iter().filter(|p| {
             super::matches_selector(&p.id, &target.id)
                 && !p.config.stop.load(Ordering::Acquire)
                 && matches!(*p.status.lock().unwrap(), super::Status::Online(_))
         }) {
-            // The slot changes when the socket reopens, even at the same address.
-            let peer = address(profile.routes.slot(), target.addr);
-            if !tried.contains(&peer) {
-                tried.push(peer);
-                ready.push((profile, target.addr, peer));
+            // One challenge per local identity and destination, even if a link flaps.
+            if !tried
+                .iter()
+                .any(|(id, addr)| id == &profile.id && *addr == target.addr)
+            {
+                tried.push((profile.id.clone(), target.addr));
+                ready.push((
+                    profile,
+                    target.addr,
+                    address(profile.routes.slot(), target.addr),
+                ));
             }
         }
     }

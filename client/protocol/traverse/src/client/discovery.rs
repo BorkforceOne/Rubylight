@@ -101,7 +101,6 @@ impl Public {
         let (_, publication) = self.publication.as_mut().unwrap();
         publication.poll(node, &path.tunnel);
         if Instant::now() >= publication.deadline {
-            path.tunnel.close("no path");
             return Err(self.failure(path));
         }
         Ok(())
@@ -133,7 +132,6 @@ impl ClientTunnel {
         networks: &[crate::overlay::Destination],
     ) -> Result<(), String> {
         let mut tried = Vec::new();
-        let mut probe = crate::overlay::probe(node, keys, networks, &mut tried);
         let mut watch = !networks.is_empty();
         let mut live = None;
         while !self.stopped() {
@@ -170,7 +168,7 @@ impl ClientTunnel {
             };
             // Neither STUN nor a provider SDK may hold up a connected path.
             let (send, stun) = mpsc::channel();
-            if watch || probe.is_some() {
+            if watch {
                 let asking = node.clone();
                 let servers = config.stun_servers.clone();
                 let _ = thread::Builder::new()
@@ -182,7 +180,9 @@ impl ClientTunnel {
                 let _ = send.send(node.stun(&config.stun_servers));
             }
 
+            let mut probes = Vec::new();
             let mut public: Option<Public> = None;
+            let mut failure = None;
             let mut started = Instant::now();
             let mut provider = None;
             let mut directory = None;
@@ -193,7 +193,7 @@ impl ClientTunnel {
                 if let Some(active) = &native.known {
                     match active.tunnel.state() {
                         State::Connected(peer) => {
-                            drop(probe);
+                            drop(probes);
                             self.wait_connected(active, local, peer);
                             return Ok(());
                         }
@@ -201,38 +201,51 @@ impl ClientTunnel {
                             if reason == "no punch got through"
                                 && let Some(public) = &public
                             {
-                                return Err(public.failure(active));
+                                failure = Some(public.failure(active));
+                                native.known = None;
+                                self.shared.tunnel.lock().unwrap().take();
+                            } else {
+                                return Err(reason);
                             }
-                            return Err(reason);
                         }
                         State::Punching => {}
                     }
                 }
-                if let Some(pending) = &probe
-                    && let Poll::Ready(reply) = pending.poll()
+                // Keep native discovery moving while independent links come online.
+                if watch && provider.is_none() {
+                    probes.extend(crate::overlay::probe(node, keys, networks, &mut tried));
+                }
+                let mut answer = None;
+                probes.retain(|pending| match pending.poll() {
+                    Poll::Pending => true,
+                    Poll::Ready(reply) => {
+                        answer = answer.take().or(reply);
+                        false
+                    }
+                });
+                if let Some(reply) = answer
+                    && !directory.is_some_and(|(session, time)| {
+                        session != reply.session && time > reply.time
+                    })
                 {
-                    probe = None;
-                    if let Some(reply) = reply
-                        && !directory.is_some_and(|(session, time)| {
-                            session != reply.session && time > reply.time
+                    // A restart invalidates the cached session, not necessarily
+                    // the address. Give fresh native punches the same chance.
+                    live = Some(LiveSession::learn(&reply, config.known.as_mut()));
+                    if let Some(target) = config.known.as_ref().and_then(Target::known)
+                        && native.known.as_ref().is_none_or(|path| {
+                            path.target.session != target.session
+                                || path.target.ports != target.ports
                         })
                     {
-                        // A restart invalidates the cached session, not necessarily
-                        // the address. Give fresh native punches the same chance.
-                        live = Some(LiveSession::learn(&reply, config.known.as_mut()));
-                        if let Some(target) = config.known.as_ref().and_then(Target::known)
-                            && native.known.as_ref().is_none_or(|path| {
-                                path.target.session != target.session
-                                    || path.target.ports != target.ports
-                            })
-                        {
-                            native.known = Some(add_target(native.known, target)?);
-                            started = Instant::now();
-                        }
-                        provider = Some(reply);
+                        native.known = Some(add_target(native.known, target)?);
+                        started = Instant::now();
                     }
+                    provider = Some(reply);
                 }
-                if let Some(record) = poll_lookup(&mut native.lookup) {
+                if let Some(record) = poll_lookup(
+                    &mut native.lookup,
+                    public.as_ref().and_then(|p| p.retry_deadline),
+                ) {
                     directory = Some((record.session, record.time));
                     if provider
                         .as_ref()
@@ -255,16 +268,7 @@ impl ClientTunnel {
                 {
                     break reply;
                 }
-                if probe.is_none() && provider.is_none() {
-                    // One additional challenge, only for newly online slots.
-                    // Keep the same native punches, lookup and client nonce.
-                    if watch {
-                        probe = crate::overlay::probe(node, keys, networks, &mut tried);
-                        if probe.is_some() {
-                            watch = false;
-                            continue;
-                        }
-                    }
+                if failure.is_none() {
                     if public.is_none() {
                         match stun.try_recv() {
                             Ok(answers) => public = Some(Public::new(node, answers)),
@@ -275,10 +279,21 @@ impl ClientTunnel {
                         }
                     }
                     if let Some(public) = &mut public {
-                        public.poll(self, node, keys, &mut native)?;
+                        failure = public.poll(self, node, keys, &mut native).err();
                     }
                 }
-                thread::sleep(if probe.is_some() || provider.is_some() {
+                if let Some(reason) = &failure {
+                    // Let an outstanding private challenge finish without extending
+                    // the public lookup or publishing another record.
+                    native.lookup = None;
+                    if probes.is_empty() && provider.is_none() {
+                        if let Some(active) = &native.known {
+                            active.tunnel.close("no path");
+                        }
+                        return Err(reason.clone());
+                    }
+                }
+                thread::sleep(if !probes.is_empty() || provider.is_some() {
                     Duration::from_millis(10)
                 } else {
                     Duration::from_millis(50)
@@ -287,6 +302,7 @@ impl ClientTunnel {
 
             // Keep the authenticated session for a native retry, never the
             // process-local provider addresses. Retry with a fresh device nonce.
+            drop(probes);
             let path = add_target(native.known, Target::from_record(reply))?;
             if !self.wait_for_fallback(&path, local)? {
                 break;
@@ -329,6 +345,11 @@ mod tests {
         reachable.poll(&client, &node, &keys, &mut native).unwrap();
         assert_eq!(client.lookup_count(), 1);
         reachable.retry_deadline = Some(Instant::now());
+        let (sender, receiver) = mpsc::channel();
+        native.lookup = Some(receiver);
+        assert!(poll_lookup(&mut native.lookup, reachable.retry_deadline).is_none());
+        assert!(native.lookup.is_none(), "late lookup is no longer admitted");
+        drop(sender);
         assert_eq!(
             reachable
                 .poll(&client, &node, &keys, &mut native)

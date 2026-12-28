@@ -309,6 +309,30 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     let sink = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
     let late = start_with(host.session(), sink.local_addr().unwrap(), vec![]);
     assert!(wire::punch_session(&received(&sink)).is_some());
+    // Another profile with overlapping addresses never answers the challenge.
+    let (silent, ignored) = mpsc::channel();
+    start_worker(
+        &other,
+        Arc::new(Link {
+            to_peer: silent,
+            local: device,
+            healthy: AtomicBool::new(true),
+            fatal: AtomicBool::new(false),
+        }),
+    );
+    assert!(
+        ignored
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap()
+            .1
+            .starts_with(QUERY)
+    );
+    // The silent provider has not exhausted its five challenge rounds.
+    // The public announcement must already have started by the third.
+    for _ in 0..2 {
+        ignored.recv_timeout(Duration::from_secs(2)).unwrap();
+    }
+    assert!(late.published());
     start_worker(
         &p,
         Arc::new(Link {
@@ -323,23 +347,49 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     late.stop();
     wait_for(|| host.status().paths.is_empty());
 
-    // A second membership starting after native has won cannot move the path.
+    // A restored explicit-default node should never hide the other identity.
+    let mut legacy = profile("tailscale");
+    Arc::get_mut(&mut legacy).unwrap().id = selector("tailscale", super::super::DEFAULT_CONTROL);
+    let list = &REGISTRY.get().unwrap().profiles;
+    list.lock().unwrap().insert(0, legacy.clone());
+    // A matching membership starting after native has won cannot move the path.
     let direct = connect(host.session());
     connected(&direct, native);
-    // Another profile with overlapping addresses never answers the challenge.
+    let (silent, _discard) = mpsc::channel();
     start_worker(
-        &other,
+        &legacy,
         Arc::new(Link {
-            to_peer: mpsc::channel().0,
+            to_peer: silent,
             local: device,
             healthy: AtomicBool::new(true),
             fatal: AtomicBool::new(false),
         }),
     );
     connected(&direct, native);
-    assert!(other.routes.clients.lock().unwrap().is_empty());
+    assert!(legacy.routes.clients.lock().unwrap().is_empty());
     direct.stop();
     wait_for(|| host.status().paths.is_empty());
+
+    for _ in 0..2 {
+        let client = start_with(host.session(), sink.local_addr().unwrap(), vec![]);
+        connected(&client, address(slot, server));
+        assert_eq!(client.lookup_count(), 1);
+        client.stop();
+        wait_for(|| host.status().paths.is_empty());
+        list.lock().unwrap().reverse();
+    }
+    legacy.config.stop.store(true, Ordering::Release);
+    legacy
+        .worker
+        .lock()
+        .unwrap()
+        .take()
+        .unwrap()
+        .join()
+        .unwrap();
+    list.lock()
+        .unwrap()
+        .retain(|profile| profile.id != legacy.id);
 
     // An invite cannot use a private network without explicit admission.
     host.set_devices(vec![phone.clone()]);

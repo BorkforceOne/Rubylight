@@ -228,7 +228,14 @@ fn directory_record(
     Some(record)
 }
 
-fn poll_lookup(lookup: &mut Option<mpsc::Receiver<Option<Record>>>) -> Option<Record> {
+fn poll_lookup(
+    lookup: &mut Option<mpsc::Receiver<Option<Record>>>,
+    deadline: Option<Instant>,
+) -> Option<Record> {
+    if deadline.is_some_and(|end| Instant::now() >= end) {
+        *lookup = None;
+        return None;
+    }
     let found = match lookup.as_ref()?.try_recv() {
         Ok(found) => found,
         Err(mpsc::TryRecvError::Disconnected) => None,
@@ -241,6 +248,8 @@ fn poll_lookup(lookup: &mut Option<mpsc::Receiver<Option<Record>>>) -> Option<Re
 struct Shared {
     #[cfg(test)]
     lookups: std::sync::atomic::AtomicUsize,
+    #[cfg(test)]
+    published: std::sync::atomic::AtomicBool,
     status: Mutex<Status>,
     tunnel: Mutex<Option<Tunnel>>,
     node: Mutex<Option<Node>>,
@@ -279,6 +288,8 @@ impl ClientTunnel {
         let shared = Arc::new(Shared {
             #[cfg(test)]
             lookups: Default::default(),
+            #[cfg(test)]
+            published: Default::default(),
             status: Mutex::new(Status::LookingUp),
             tunnel: Mutex::new(None),
             node: Mutex::new(None),
@@ -380,6 +391,11 @@ impl ClientTunnel {
     #[cfg(test)]
     pub(crate) fn lookup_count(&self) -> usize {
         self.shared.lookups.load(Ordering::Relaxed)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn published(&self) -> bool {
+        self.shared.published.load(Ordering::Relaxed)
     }
 
     /// Looks the PC's record up on a thread of its own, concurrently across bucketed and legacy keys
@@ -583,6 +599,8 @@ impl ClientTunnel {
         own: &[SocketAddr],
         after: u64,
     ) -> Publication {
+        #[cfg(test)]
+        self.shared.published.store(true, Ordering::Relaxed);
         let record = Record {
             role: Role::Client,
             time: unix_now().max(after),
