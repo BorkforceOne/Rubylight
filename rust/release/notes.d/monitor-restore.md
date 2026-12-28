@@ -1,1 +1,0 @@
-- **Monitor settings after a failed stream start.** If a previous stream left your monitor's scale, HDR, rotation, resolution or refresh rate changed, Rubylight remembers the original settings even if the next stream fails to start.

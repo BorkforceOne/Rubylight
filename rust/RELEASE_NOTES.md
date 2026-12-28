@@ -33,7 +33,7 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 - A startup deadlock could leave you hearing the game without seeing it. Stopping a stream during startup also responds sooner.
 - With fixed packet pacing, larger pictures can finish sending sooner to clients with small receive buffers. **Auto · Favor low delay** handles brief Wi-Fi pauses without cutting quality as aggressively. It remains off by default.
 - Capture recovers sooner after a graphics reset. A busy encoder gets another try with the same picture. A window stream stops when its window closes instead of showing a different application.
-- Physical displays keep the first stream’s mode when other screens turn off. Rubylight also restores display settings after Windows refuses a change to HDR, scaling or rotation.
+- Physical displays keep the first stream’s mode when other screens turn off. Rubylight also restores display settings after Windows refuses a change to HDR, scaling or rotation, and remembers your originals if the next stream fails to start.
 - If Windows uses a custom scale such as 110%, a virtual display can start at that scale. Rubylight explains how to turn on separate scaling for each display.
 - Guest voice chat recovers after a brief network dropout. Automatic bitrate accounts for the full cost of high-resolution PCM audio.
 - On Linux, ending a stream no longer hangs if the graphics driver stops responding. The PC gets its sound back even if the sound server restarted between streams.
