@@ -160,10 +160,28 @@ pub fn overlay_size_on(interface: f32, screen: &Screen) -> SizeOn {
     }
 }
 
-/// Settings and the live overlay use the same physical screen information.
-/// Refresh on display changes, so preview drawing needs no display probes.
-pub fn set_preview_screen(ctx: &egui::Context, screen: Screen) {
-    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("nightjar-overlay-screen"), screen));
+/// Sample the window once per visit to the settings page and again when
+/// its display changes. Return whether the page needs fresh display facts.
+pub fn sync_settings_display(
+    ctx: &egui::Context,
+    page: super::Screen,
+    visiting: &mut bool,
+    changed: bool,
+    probe: impl FnOnce() -> Option<Screen>,
+) -> bool {
+    let was_visiting = *visiting;
+    use super::Screen as Page;
+    *visiting = matches!(
+        page,
+        Page::Settings | Page::HostSettings(_) | Page::AppSettings(_) | Page::ProfileSettings(_)
+    );
+    if !*visiting || (was_visiting && !changed) {
+        return false;
+    }
+    if let Some(screen) = probe() {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("nightjar-overlay-screen"), screen));
+    }
+    true
 }
 
 /// Fit Interface scale to the same window before choosing an overlay size.

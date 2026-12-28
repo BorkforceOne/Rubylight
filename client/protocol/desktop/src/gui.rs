@@ -381,7 +381,7 @@ impl Gui {
         zoom
     }
 
-    fn overlay_screen(
+    pub(crate) fn overlay_screen(
         window: *mut SDL_Window,
         scale: Scale,
     ) -> nightjar_desktop_ui::ui::viewport_scale::Screen {
@@ -393,11 +393,6 @@ impl Gui {
             touch: crate::startup::has_touch_screen(),
             game_mode: crate::handheld::gamescope(),
         }
-    }
-
-    pub(crate) fn prepare_overlay_preview(&self, window: *mut SDL_Window) {
-        let screen = Self::overlay_screen(window, Scale::of(window));
-        nightjar_desktop_ui::ui::viewport_scale::set_preview_screen(&self.ctx, screen);
     }
 
     /// What the sizes of the performance overlay and the Control Center follow on this window's screen.

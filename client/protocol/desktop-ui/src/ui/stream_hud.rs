@@ -1791,16 +1791,14 @@ mod tests {
         theme::own_palette();
     }
 
-    fn check_preview(screen: crate::ui::viewport_scale::Screen, expected: f32) {
-        use crate::ui::viewport_scale::{overlay_size_on, set_preview_screen, zoom_percent};
-        let ctx = Context::default();
+    fn check_preview(ctx: &Context, screen: crate::ui::viewport_scale::Screen, expected: f32) {
+        use crate::ui::viewport_scale::{overlay_size_on, zoom_percent};
         let settings = crate::config::Settings::default();
         let interface =
             zoom_percent(settings.ui_zoom, screen.height_points, screen.os_scale) as f32;
         let live = overlay_size_on(interface, &screen);
         let zoom = interface / 100.0;
         ctx.set_zoom_factor(zoom);
-        set_preview_screen(&ctx, screen);
         let mut pixels = 0.0;
         for _ in 0..2 {
             let mut input = egui::RawInput::default();
@@ -1824,26 +1822,57 @@ mod tests {
     }
 
     #[test]
-    fn overlay_preview_matches_an_unscaled_4k_stream() {
-        check_preview(
-            crate::ui::viewport_scale::Screen::new(Some(2160.0), 1.0),
-            18.0,
-        );
+    fn overlay_preview_follows_each_settings_page_and_display_change() {
+        use crate::ui::Screen as Page;
+        use crate::ui::viewport_scale::{Screen, sync_settings_display};
+        let deck = Screen {
+            touch: true,
+            game_mode: true,
+            ..Screen::new(Some(1080.0), 1.0)
+        };
+        let monitor = Screen::new(Some(2160.0), 1.0);
+        for page in [
+            Page::Settings,
+            Page::HostSettings(1),
+            Page::AppSettings(2),
+            Page::ProfileSettings(3),
+        ] {
+            let ctx = Context::default();
+            let mut visiting = false;
+            let mut visit = |page, changed, screen: Option<Screen>| {
+                sync_settings_display(&ctx, page, &mut visiting, changed, || {
+                    Some(screen.expect("unexpected display probe"))
+                })
+            };
+            assert!(visit(page, false, Some(deck)), "direct entry to {page:?}");
+            check_preview(&ctx, deck, 12.0);
+            assert!(!visit(page, false, None));
+            assert!(visit(page, true, Some(monitor)));
+            check_preview(&ctx, monitor, 18.0);
+            assert!(!visit(Page::Home, false, None));
+            assert!(!visit(Page::Home, true, None));
+            let small = Screen {
+                height_points: Some(800.0),
+                ..deck
+            };
+            assert!(visit(page, false, Some(small)));
+            check_preview(&ctx, small, 12.0);
+        }
     }
 
     #[test]
-    fn overlay_preview_matches_a_handheld_stream() {
-        use crate::ui::viewport_scale::Screen;
-        for height in [800.0, 1080.0] {
-            check_preview(
-                Screen {
-                    touch: true,
-                    game_mode: true,
-                    ..Screen::new(Some(height), 1.0)
-                },
-                12.0,
-            );
-        }
+    fn overlay_preview_refreshes_when_a_pc_moves_after_main_settings() {
+        use crate::ui::Screen as Page;
+        use crate::ui::viewport_scale::{Screen, sync_settings_display};
+        let ctx = Context::default();
+        let mut visiting = false;
+        let desk = Screen::new(Some(1080.0), 1.0);
+        let monitor = Screen::new(Some(2160.0), 1.0);
+        sync_settings_display(&ctx, Page::Settings, &mut visiting, false, || Some(desk));
+        sync_settings_display(&ctx, Page::HostSettings(1), &mut visiting, true, || {
+            Some(monitor)
+        });
+        check_preview(&ctx, monitor, 18.0);
     }
 
     /// One capsule at `zoom` on a screen of `points` pixels to a point, in pixels.

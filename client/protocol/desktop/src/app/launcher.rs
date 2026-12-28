@@ -345,11 +345,25 @@ impl App {
         }
     }
 
-    /// Refresh Settings' screen facts on entry and display changes, never on every draw.
     pub(crate) fn refresh_hdr_display(&mut self) {
-        if self.launcher.screen == Screen::Settings && !self.launcher.tv && !cfg!(target_os = "ios")
-        {
-            self.gui.prepare_overlay_preview(self.window);
+        self.sync_settings_display(true);
+    }
+
+    /// Check before and after navigation. Only entry and display events
+    /// need the window's current size, scale and HDR capabilities.
+    fn sync_settings_display(&mut self, changed: bool) {
+        let refreshed = ui::viewport_scale::sync_settings_display(
+            &self.gui.ctx,
+            self.launcher.screen,
+            &mut self.hdr_probed_for_settings,
+            changed,
+            || {
+                (!self.launcher.tv && !cfg!(target_os = "ios"))
+                    .then(|| Gui::overlay_screen(self.window, Scale::of(self.window)))
+            },
+        );
+        if !changed && !refreshed {
+            return;
         }
         let capable = sdl::display_hdr_capable(self.window, self.renderer);
         if self.launcher.hdr_display != capable {
@@ -856,10 +870,8 @@ impl App {
             && (kind == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED || another_display(kind))
         {
             window_place::set_minimum_size(self.window);
-            if kind == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED
-                && self.launcher.screen == Screen::Settings
-            {
-                self.gui.prepare_overlay_preview(self.window);
+            if kind == SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED && self.hdr_probed_for_settings {
+                self.refresh_hdr_display();
             }
         }
         if another_display(kind) {
@@ -2073,14 +2085,7 @@ impl App {
             });
         #[cfg(feature = "demo-library")]
         let demo_scrolling = self.demo_scrolling();
-        if self.launcher.screen == Screen::Settings {
-            if !self.hdr_probed_for_settings {
-                self.refresh_hdr_display();
-                self.hdr_probed_for_settings = true;
-            }
-        } else {
-            self.hdr_probed_for_settings = false;
-        }
+        self.sync_settings_display(false);
         // Sync the HDR calibration swapchain BEFORE `gui.run` so any renderer recreation
         // (and its egui font-atlas rebuild) happens before building the frame's UI output,
         // never between `gui.run` and `paint_if_changed`.
@@ -2199,10 +2204,7 @@ impl App {
             sounds_enabled,
             pad_rumble_ok,
         );
-        if self.launcher.screen == Screen::Settings && !self.hdr_probed_for_settings {
-            self.refresh_hdr_display();
-            self.hdr_probed_for_settings = true;
-        }
+        self.sync_settings_display(false);
         let calibrating_after = self.launcher.screen == Screen::HdrCalibration;
         // Before the frame's commands, so a cover it asks for is sized for this window.
         self.hosts.covers_shown(&self.gui.ctx, &self.store);
