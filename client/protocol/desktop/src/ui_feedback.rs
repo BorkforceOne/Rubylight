@@ -341,8 +341,9 @@ impl UiFeedbackPlayer {
             freq: SAMPLE_RATE_HZ,
         };
         // SAFETY: `device_spec` is valid; opens the default playback device once.
-        let device =
-            unsafe { SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &device_spec) };
+        let device = crate::sdl::with_interface_audio_category(|| unsafe {
+            SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &device_spec)
+        });
         if device == 0 {
             self.note_open_failed(now);
             return false;
@@ -989,9 +990,19 @@ mod tests {
                 player.is_open(),
                 "launcher UI sound must open an SDL device"
             );
+            // SAFETY: serialized under `TEST_LOCK`; the interface open must have restored the
+            // hint before any stream, microphone or Work audio opens.
+            unsafe {
+                assert!(SDL_GetHint(SDL_HINT_AUDIO_CATEGORY).is_null());
+                assert!(SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, c"ambient".as_ptr()));
+            }
             work_sink
                 .set_active(true)
                 .expect("work sink must open on dummy audio driver");
+            // SAFETY: the Work sink resets the hint before opening its stream.
+            unsafe {
+                assert!(SDL_GetHint(SDL_HINT_AUDIO_CATEGORY).is_null());
+            }
             assert!(work_sink.is_open());
 
             // Releasing BOTH launcher feedback and active Workstation playback before the

@@ -798,3 +798,27 @@ fn displays_that_switch_keep_their_choice_of_modes() {
     assert_eq!(exclusive_mode(FullscreenModes::MacSwitch, Some(modes[1]), &modes, (3840, 2160, 120.0)), None);
     assert_eq!(exclusive_mode(FullscreenModes::MacSwitch, Some(modes[0]), &modes, (3840, 2160, 120.0)), Some(1));
 }
+
+fn audio_category_hint() -> Option<String> {
+    // SAFETY: SDL returns a static/NUL-terminated string or null; copied before returning.
+    let value = unsafe { SDL_GetHint(SDL_HINT_AUDIO_CATEGORY) };
+    (!value.is_null()).then(|| unsafe { CStr::from_ptr(value) }.to_string_lossy().into_owned())
+}
+
+#[test]
+fn the_interface_category_is_ambient_only_while_that_device_opens() {
+    let _lock = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    // SAFETY: serialized under `TEST_LOCK`; both strings are static and NUL-terminated.
+    unsafe { SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, c"ambient".as_ptr()) };
+    let media_seen = with_default_audio_category(audio_category_hint);
+    assert_eq!(
+        media_seen, None,
+        "stream, microphone and Work opens start from SDL's default category"
+    );
+    assert_eq!(audio_category_hint(), None);
+    let interface_seen = with_interface_audio_category(audio_category_hint);
+    assert_eq!(interface_seen.as_deref(), Some("ambient"));
+    assert_eq!(audio_category_hint(), None);
+    // SAFETY: serialized under `TEST_LOCK`.
+    unsafe { SDL_ResetHint(SDL_HINT_AUDIO_CATEGORY) };
+}

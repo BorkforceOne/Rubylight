@@ -600,6 +600,37 @@ pub fn set_hint(name: *const c_char, value: &CStr) {
     unsafe { SDL_SetHint(name, value.as_ptr()) };
 }
 
+/// SDL's CoreAudio backend reads `SDL_HINT_AUDIO_CATEGORY` when it opens the physical device
+/// (`src/audio/coreaudio/SDL_coreaudio.m`, `UpdateAudioSession`). Below, the interface's own
+/// device opens with `ambient`: it follows the silent switch and mixes with other apps' audio
+/// without ducking it. The hint is restored before returning so no later device inherits it.
+pub fn with_interface_audio_category<T>(open: impl FnOnce() -> T) -> T {
+    #[cfg(not(target_os = "tvos"))]
+    let _restore = {
+        struct RestoreAudioCategory;
+        impl Drop for RestoreAudioCategory {
+            fn drop(&mut self) {
+                // SAFETY: SDL's hint store is thread-safe; the key is a static C string.
+                unsafe { SDL_ResetHint(SDL_HINT_AUDIO_CATEGORY) };
+            }
+        }
+        // SAFETY: SDL's hint store is thread-safe; both strings are static and NUL-terminated.
+        unsafe { SDL_SetHint(SDL_HINT_AUDIO_CATEGORY, c"ambient".as_ptr()) };
+        RestoreAudioCategory
+    };
+    open()
+}
+
+/// Resets the ambient interface category before a stream, microphone, controller or Work audio
+/// device opens, so SDL chooses its normal playback/play-and-record category for that sound.
+pub fn with_default_audio_category<T>(open: impl FnOnce() -> T) -> T {
+    // SAFETY: SDL's hint store is thread-safe; the key is a static C string.
+    unsafe {
+        SDL_ResetHint(SDL_HINT_AUDIO_CATEGORY);
+    }
+    open()
+}
+
 /// macOS only: SDL's value for `SDL_HINT_VIDEO_MAC_FULLSCREEN_SPACES`, or None where it does not
 /// apply or SDL's default (Spaces) is wanted. Fullscreen through a Space stops below the camera
 /// housing of a notched MacBook, so the stream is shrunk (nightjar issue 136); SDL's own

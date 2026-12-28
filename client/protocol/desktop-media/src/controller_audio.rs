@@ -627,14 +627,14 @@ impl Audio {
         };
         // SAFETY: `spec` is valid for the call; `playback` is owned by `Audio` and stays alive
         // until `Drop` destroys `stream` (draining any active `play` callbacks first).
-        let stream = unsafe {
+        let stream = crate::sdl::with_default_audio_category(|| unsafe {
             SDL_OpenAudioDeviceStream(
                 device,
                 &spec,
                 Some(play),
                 Arc::as_ptr(&playback).cast_mut().cast(),
             )
-        };
+        });
         if stream.is_null() {
             return Err(crate::sdl::error());
         }
@@ -936,14 +936,14 @@ impl Microphone {
         };
         // SAFETY: `spec` is valid for the call; `capture` is heap-pinned in a `Box` owned by
         // `Microphone` and kept alive until `Drop` destroys `stream` (which drains callbacks).
-        let stream = unsafe {
+        let stream = crate::sdl::with_default_audio_category(|| unsafe {
             SDL_OpenAudioDeviceStream(
                 device,
                 &spec,
                 Some(record),
                 (&mut *capture as *mut Capture).cast(),
             )
-        };
+        });
         if stream.is_null() {
             return Err(format!(
                 "Could not open the controller microphone: {}",

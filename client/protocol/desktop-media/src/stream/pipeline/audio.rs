@@ -510,24 +510,26 @@ fn sdl_audio_driver() -> String {
 /// # Safety
 /// SDL's audio subsystem is active.
 unsafe fn open_output(device: SDL_AudioDeviceID, spec: &SDL_AudioSpec) -> *mut SDL_AudioStream {
-    // SAFETY: the caller's; `spec` outlives the calls.
-    let open = || unsafe { SDL_OpenAudioDeviceStream(device, spec, None, std::ptr::null_mut()) };
-    if let Some(period) = short_period(spec.freq.max(0) as u32) {
-        crate::sdl::set_hint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, period);
-        let stream = open();
-        crate::sdl::set_hint(
-            SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,
-            crate::sdl::AUDIO_FRAMES,
-        );
-        if !stream.is_null() {
-            return stream;
+    crate::sdl::with_default_audio_category(|| {
+        // SAFETY: the caller's; `spec` outlives the calls.
+        let open = || unsafe { SDL_OpenAudioDeviceStream(device, spec, None, std::ptr::null_mut()) };
+        if let Some(period) = short_period(spec.freq.max(0) as u32) {
+            crate::sdl::set_hint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, period);
+            let stream = open();
+            crate::sdl::set_hint(
+                SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES,
+                crate::sdl::AUDIO_FRAMES,
+            );
+            if !stream.is_null() {
+                return stream;
+            }
+            eprintln!(
+                "nightjar: audio: no output with a 5 ms period ({}); trying 10 ms",
+                crate::sdl::error()
+            );
         }
-        eprintln!(
-            "nightjar: audio: no output with a 5 ms period ({}); trying 10 ms",
-            crate::sdl::error()
-        );
-    }
-    open()
+        open()
+    })
 }
 
 /// The name of the device SDL has the stream on.

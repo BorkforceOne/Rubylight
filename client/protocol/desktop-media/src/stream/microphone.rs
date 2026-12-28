@@ -1124,14 +1124,14 @@ impl Microphone {
         self.shared.sdl_microphone.store(true, Ordering::Release);
         // SAFETY: `spec` is valid for the call; `capture` is heap-pinned in a `Box` stored in
         // `self._capture` and outlives `stream` because `Drop` destroys `stream` first.
-        let stream = unsafe {
+        let stream = crate::sdl::with_default_audio_category(|| unsafe {
             SDL_OpenAudioDeviceStream(
                 device,
                 &spec,
                 Some(record),
                 (&mut *capture as *mut Capture).cast(),
             )
-        };
+        });
         let stream = NonNull::new(stream).ok_or_else(|| {
             #[cfg(target_os = "macos")]
             if super::macos_activity::microphone_access().is_blocked() {

@@ -266,14 +266,14 @@ impl SdlWorkAudioSink {
             freq: WORK_AUDIO_SAMPLE_RATE as i32,
         };
         // SAFETY: opens a dedicated push-only playback stream isolated from GameStream audio.
-        let stream = unsafe {
+        let stream = crate::sdl::with_default_audio_category(|| unsafe {
             SDL_OpenAudioDeviceStream(
                 SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
                 &spec,
                 None,
                 std::ptr::null_mut(),
             )
-        };
+        });
         // SAFETY: `stream` is either null or owned exclusively by `self`.
         let stream = unsafe { finish_open_stream(stream, &mut self.retry_after, now)? };
         self.stream = stream;
@@ -515,14 +515,14 @@ impl SdlWorkMicSource {
             freq: WORK_AUDIO_SAMPLE_RATE as i32,
         };
         // SAFETY: opens a dedicated pull-mode recording stream isolated from GameStream audio.
-        let stream = unsafe {
+        let stream = crate::sdl::with_default_audio_category(|| unsafe {
             SDL_OpenAudioDeviceStream(
                 SDL_AUDIO_DEVICE_DEFAULT_RECORDING,
                 &spec,
                 None,
                 std::ptr::null_mut(),
             )
-        };
+        });
         // SAFETY: `stream` is either null or owned exclusively by `self`.
         let stream = unsafe { finish_open_stream(stream, &mut self.retry_after, now)? };
         self.stream = stream;
