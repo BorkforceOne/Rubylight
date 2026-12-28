@@ -64,6 +64,14 @@ class NetworkPayloadTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing regular file"):
                 verify_linux_tar(tar, "amd64")
 
+    def test_windows_arm64_requires_native_library_and_inventory(self):
+        pe = self.pe.replace(b"PE\0\0\x64\x86", b"PE\0\0\x64\xaa")
+        check_inventory("rltsnet.dll", pe, self.inventory.replace("amd64", "arm64"), "arm64")
+        with self.assertRaisesRegex(ValueError, "unexpected tsnet build"):
+            check_inventory("rltsnet.dll", pe, self.inventory, "arm64")
+        with self.assertRaisesRegex(ValueError, "architecture"):
+            check_inventory("libzt-shared.dll", self.pe, "", "arm64")
+
     def test_signature_changes_need_a_new_digest(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "nightjar.zip"

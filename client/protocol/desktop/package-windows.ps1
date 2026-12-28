@@ -258,6 +258,10 @@ $savedPath = $env:PATH
 $env:PATH = "$env:WINDIR\System32;$env:WINDIR"
 $env:NIGHTJAR_CONFIG_DIR = Join-Path $unpacked 'config'
 try {
+    if ($env:RUBYLIGHT_NETWORK_SDKS -eq '1') {
+        $probe = Start-Process (Join-Path $unpacked 'nightjar.exe') -ArgumentList '--check-private-networks' -WorkingDirectory $unpacked -Wait -PassThru
+        if ($probe.ExitCode -ne 0) { throw "Cannot load both private network SDKs from the $arch ZIP" }
+    }
     $process = Start-Process -FilePath (Join-Path $unpacked 'nightjar.exe') -WorkingDirectory $unpacked -PassThru
     if ($process.WaitForExit(6000)) {
         if ($process.ExitCode -in -1073741515, -1073741511) { throw ('nightjar.exe from the zip does not start: exit code 0x{0:X8} (a DLL or an export is missing)' -f $process.ExitCode) }

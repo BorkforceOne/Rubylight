@@ -22,10 +22,6 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
-      private_networks:
-        description: Include private network SDKs for validation (wip/ branches only; dry run required)
-        type: boolean
-        default: false
       dry_run:
         description: Build and verify only; publish nothing
         type: boolean
@@ -34,9 +30,6 @@ on:
         description: Only refresh the webOS and Flatpak feeds from the latest public stable release (main only)
         type: boolean
         default: false
-
-env:
-  RUBYLIGHT_NETWORK_SDKS: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/wip/') && inputs.private_networks && inputs.dry_run && !inputs.refresh_repositories && '1' || '0' }}
 
 permissions:
   contents: read
@@ -704,7 +697,7 @@ jobs:
       VERSION: ${{ needs.preflight.outputs.version }}
       # Pinned to the host's compiler (rust-toolchain.toml in the Rubylight repo), as macos/ios.
       RUSTUP_TOOLCHAIN: ${{ matrix.rust }}
-      RUBYLIGHT_NETWORK_SDKS: ${{ (matrix.arch == 'x86_64' || (github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/wip/') && inputs.private_networks && inputs.dry_run && !inputs.refresh_repositories)) && '1' || '0' }}
+      RUBYLIGHT_NETWORK_SDKS: '1'
     steps:
       # Check out with LF endings: the PyroWave patches are compared byte for byte with the
       # host's copies and applied with git, and the runner's Git defaults to autocrlf=true.
@@ -795,7 +788,7 @@ jobs:
     env:
       VERSION: ${{ needs.preflight.outputs.version }}
       SIGN: ${{ vars.CERTUM_SIGNING == 'true' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) }}
-      RUBYLIGHT_NETWORK_X64: '1'
+      RUBYLIGHT_NETWORK_SDKS: '1'
       INNO_SETUP_VERSION: 6.7.4
       INNO_SETUP_SHA256: a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c
     defaults:
@@ -855,6 +848,9 @@ jobs:
             foreach ($name in "nightjar-desktop-$env:VERSION-windows-$arch.zip", "nightjar-desktop-$env:VERSION-windows-$arch-setup.exe") {
               if (!(Test-Path "windows\$name")) { throw "$name is missing" }
             }
+            $goarch = if ($arch -eq 'arm64') { 'arm64' } else { 'amd64' }
+            python protocol/traverse/verify_networks.py windows "windows/nightjar-desktop-$env:VERSION-windows-$arch.zip" --windows-arch $goarch
+            if ($LASTEXITCODE -ne 0) { throw "Invalid network SDKs in the final $arch ZIP" }
             if ($env:SIGN -eq 'true') {
               $signature = Get-AuthenticodeSignature "windows\nightjar-desktop-$env:VERSION-windows-$arch-setup.exe"
               if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Thumbprint -ne $env:CERTUM_THUMBPRINT -or !$signature.TimeStamperCertificate) { throw "the $arch installer is not signed: $($signature.Status)" }
@@ -966,7 +962,7 @@ jobs:
           cmake --version
           python3 protocol/traverse/build_android.py "$RUNNER_TEMP/network-sdk"
           echo "ORG_GRADLE_PROJECT_overlaySdk=$RUNNER_TEMP/network-sdk" >> "$GITHUB_ENV"
-      - name: Collect matching SDK sources for Windows x64 and Android
+      - name: Collect matching SDK sources for desktop and Android
         run: |
           python3 protocol/traverse/network_sources.py "$RUNNER_TEMP/nightjar-network-sdk-sources.tar.gz"
           python3 protocol/traverse/test_network_sources.py "$RUNNER_TEMP/nightjar-network-sdk-sources.tar.gz"
@@ -1383,6 +1379,7 @@ jobs:
           python3 protocol/traverse/verify_networks.py linux-tar "desktop/nightjar-desktop-$VERSION-linux-x86_64.tar.gz" --linux-arch amd64
           python3 protocol/traverse/verify_networks.py linux-tar "desktop/nightjar-desktop-$VERSION-linux-aarch64.tar.gz" --linux-arch arm64
           python3 protocol/traverse/verify_networks.py windows "desktop/nightjar-desktop-$VERSION-windows-x86_64.zip"
+          python3 protocol/traverse/verify_networks.py windows "desktop/nightjar-desktop-$VERSION-windows-arm64.zip" --windows-arch arm64
           python3 protocol/traverse/verify_networks.py apk "android/nightjar-$VERSION.apk"
           cmp "android/nightjar-$VERSION.apk" android/nightjar.apk
           python3 protocol/traverse/verify_networks.py aab "android/nightjar-$VERSION.aab"
