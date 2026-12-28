@@ -94,6 +94,18 @@ public class FrontendSyncTest {
         }
     }
 
+    private void hostGamesWithIds(String... idsAndTitles) throws Exception {
+        StringBuilder xml = new StringBuilder("<root status_code=\"200\">");
+        for (int i = 0; i < idsAndTitles.length; i += 2) {
+            xml.append("<App><AppTitle>").append(idsAndTitles[i + 1]).append("</AppTitle><ID>")
+                    .append(idsAndTitles[i]).append("</ID></App>");
+        }
+        xml.append("</root>");
+        try (OutputStream out = CacheHelper.openCacheFileForOutput(context.getCacheDir(), "applist", computer.uuid)) {
+            out.write(xml.toString().getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
     private void hostRenumberedGames() throws Exception {
         String xml = "<root status_code=\"200\">"
                 + "<App><AppTitle>Alpha</AppTitle><ID>7</ID><UUID>alpha</UUID></App>"
@@ -754,9 +766,10 @@ public class FrontendSyncTest {
         File racing = file("roms/butterpollo/Racing.art");
         String mine = Files.readString(game.toPath()).replace("[app_name] Game", "[app_name] Mine");
         Files.writeString(game.toPath(), mine);
-        String original = Files.readString(racing.toPath());
         assertTrue(sync().isEmpty());
-        assertEquals("unchanged sync does not migrate files", original, Files.readString(racing.toPath()));
+        assertEquals("unchanged sync verifies and migrates owned legacy files",
+                FrontendEntry.serializeExport("host", "PC", "", "Racing", 2),
+                Files.readString(racing.toPath()));
 
         ConsoleRepository stars = new ConsoleRepository(context.getFilesDir(), null, null, null,
                 System::currentTimeMillis, null);
@@ -776,6 +789,118 @@ public class FrontendSyncTest {
             assertEquals(mine, Files.readString(game.toPath()));
         } finally {
             ConsoleRepository.closeForTests(context.getFilesDir());
+        }
+    }
+
+    @Test
+    public void anUnchangedSyncVerifiesLegacyShortcutsSoLaterChangesReachThem() throws Exception {
+        hostGames("Racing", "Chess", "Puzzle", "Game");
+        for (int id = 1; id <= 4; id++) cover(id, (byte) id);
+        legacyExport();
+        File puzzle = file("roms/butterpollo/Puzzle.art");
+        String mine = Files.readString(puzzle.toPath()).replace("[app_name] Puzzle", "[app_name] Mine");
+        Files.writeString(puzzle.toPath(), mine);
+
+        assertTrue(sync().isEmpty());
+        assertArrayEquals(new String[] {"Chess.art", "Game.art", "Puzzle.art", "Racing.art"}, entries());
+        assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Racing", 1),
+                Files.readString(file("roms/butterpollo/Racing.art").toPath()));
+        assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Chess", 2),
+                Files.readString(file("roms/butterpollo/Chess.art").toPath()));
+        assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Game", 4),
+                Files.readString(file("roms/butterpollo/Game.art").toPath()));
+        assertEquals(mine, Files.readString(puzzle.toPath()));
+        assertNull(store.legacyFingerprint(romsTree, esdeTree));
+
+        provider.beforeReadOnce = () -> fail("An unchanged sync after verification must not read the folder");
+        assertTrue(sync().isEmpty());
+        assertNotNull(provider.beforeReadOnce);
+        provider.beforeReadOnce = null;
+
+        hostGames("Racing", "Chess", "Puzzle", "Game", "Late");
+        cover(5, (byte) 5);
+        assertTrue(sync().isEmpty());
+        assertArrayEquals(new String[] {"Chess.art", "Game.art", "Late.art", "Puzzle.art", "Racing.art"}, entries());
+
+        hostGamesWithIds("1", "Racing", "2", "Chess", "3", "Puzzle", "5", "Late");
+        assertTrue(sync().isEmpty());
+        assertArrayEquals(new String[] {"Chess.art", "Late.art", "Puzzle.art", "Racing.art"}, entries());
+
+        ConsoleRepository stars = new ConsoleRepository(context.getFilesDir(), null, null, null,
+                System::currentTimeMillis, null);
+        try {
+            stars.setFavourite(computer.uuid, "PC", "", 1, "Racing", true);
+            FrontendExportStore.setOnlyFavourites(context, computer.uuid, true);
+            assertTrue(sync().isEmpty());
+            assertArrayEquals(new String[] {"Puzzle.art", "Racing.art"}, entries());
+            assertEquals(mine, Files.readString(puzzle.toPath()));
+            assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Racing", 1),
+                    Files.readString(file("roms/butterpollo/Racing.art").toPath()));
+        } finally {
+            ConsoleRepository.closeForTests(context.getFilesDir());
+        }
+    }
+
+    @Test
+    public void aDeniedFolderDuringLegacyVerificationKeepsTheProofForARetry() throws Exception {
+        hostGames("Racing", "Chess");
+        cover(1, (byte) 1);
+        cover(2, (byte) 2);
+        legacyExport();
+        String racing = Files.readString(file("roms/butterpollo/Racing.art").toPath());
+
+        context.getContentResolver().releasePersistableUriPermission(romsTree, ACCESS);
+        assertEquals(Collections.singletonList(FrontendLauncher.ES_DE), sync());
+        assertTrue(store.failed());
+        assertEquals(racing, Files.readString(file("roms/butterpollo/Racing.art").toPath()));
+        assertFalse(store.isCurrent(store.fingerprint()));
+        assertNotNull(store.legacyFingerprint(romsTree, esdeTree));
+
+        context.getContentResolver().takePersistableUriPermission(romsTree, ACCESS);
+        exported();
+        assertFalse(store.failed());
+        assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Racing", 1),
+                Files.readString(file("roms/butterpollo/Racing.art").toPath()));
+        assertNull(store.legacyFingerprint(romsTree, esdeTree));
+        hostGames("Racing");
+        assertTrue(sync().isEmpty());
+        assertArrayEquals(new String[] {"Racing.art"}, entries());
+    }
+
+    @Test
+    public void anInterruptionWhileVerifyingLegacyShortcutsKeepsTheProof() throws Exception {
+        hostGames("Racing", "Chess");
+        cover(1, (byte) 1);
+        cover(2, (byte) 2);
+        legacyExport();
+        File racing = file("roms/butterpollo/Racing.art");
+        File chess = file("roms/butterpollo/Chess.art");
+        String originalChess = Files.readString(chess.toPath());
+        provider.writeSuffix = "Racing.art";
+        provider.beforeWriteOnce = () -> answer(ComputerDetails.PERMISSION_VIEW);
+        try {
+            assertTrue(sync().isEmpty());
+            assertNull(provider.beforeWriteOnce);
+            assertTrue(FrontendExportStore.needsRetry(context, computer.uuid));
+            assertFalse(store.failed());
+            assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Racing", 1),
+                    Files.readString(racing.toPath()));
+            assertEquals(originalChess, Files.readString(chess.toPath()));
+            assertNotNull(store.legacyFingerprint(romsTree, esdeTree));
+
+            answer(ComputerDetails.PERMISSION_LAUNCH);
+            assertTrue(sync().isEmpty());
+            assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Chess", 2),
+                    Files.readString(chess.toPath()));
+            assertNull(store.legacyFingerprint(romsTree, esdeTree));
+            assertFalse(FrontendExportStore.needsRetry(context, computer.uuid));
+
+            provider.beforeReadOnce = () -> fail("An unchanged sync after verification must not read the folder");
+            assertTrue(sync().isEmpty());
+            assertNotNull(provider.beforeReadOnce);
+            provider.beforeReadOnce = null;
+        } finally {
+            GamesOutside.forgetHost(computer.uuid);
         }
     }
 

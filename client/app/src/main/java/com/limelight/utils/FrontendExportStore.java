@@ -39,7 +39,9 @@ public final class FrontendExportStore {
     public String fingerprint() { return preferences.getString(key + ":apps", null); }
 
     boolean isCurrent(String expected) {
-        return expected.equals(fingerprint()) && !preferences.getBoolean(key + ":interrupted", false);
+        return expected.equals(fingerprint())
+                && preferences.getBoolean(key + ":digests", false)
+                && !preferences.getBoolean(key + ":interrupted", false);
     }
 
     /** A new process has no previous permission answer to signal restoration. */

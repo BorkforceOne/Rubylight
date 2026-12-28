@@ -529,7 +529,9 @@ public class FrontendExporterTest {
         String failWriteSuffix;
         String failReadOnce;
         Runnable beforeReadOnce;
+        Runnable beforeWriteOnce;
         String readSuffix = "";
+        String writeSuffix = "";
         java.util.function.Consumer<String> afterCreate;
         java.util.function.Consumer<String> afterDelete;
         boolean noTimestamp;
@@ -620,6 +622,10 @@ public class FrontendExporterTest {
             if (failReadOnce != null && mode.equals("r") && documentId.endsWith("/" + failReadOnce)) {
                 failReadOnce = null;
                 throw new FileNotFoundException("Simulated provider read failure");
+            }
+            if (mode.contains("w") && beforeWriteOnce != null && documentId.endsWith(writeSuffix)) {
+                beforeWriteOnce.run();
+                beforeWriteOnce = null;
             }
             if (mode.contains("w") && failWriteSuffix != null && documentId.endsWith(failWriteSuffix)) {
                 throw new FileNotFoundException("Simulated provider write failure");
