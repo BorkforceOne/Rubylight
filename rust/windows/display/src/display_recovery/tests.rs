@@ -1342,6 +1342,192 @@ fn a_reset_keeps_an_unreadable_monitors_per_display_entry_when_another_monitor_i
 }
 
 #[test]
+fn a_reset_clears_away_entries_and_refused_layout_when_only_available_is_incomplete() -> Result<()>
+{
+    let before = crate::display::Snapshot::decode(&serde_json::json!({
+        "topology": [["hisense"]],
+        "primary": "hisense",
+        "origins": {"hisense": {"x": 0, "y": 0}},
+        "modes": {"hisense": {"w": 1920, "h": 1080, "num": 120, "den": 1}}
+    }))?;
+    let live = crate::display::Snapshot::decode(&serde_json::json!({
+        "topology": [["hisense"]],
+        "primary": "hisense",
+        "origins": {"hisense": {"x": 0, "y": 0}},
+        "layouts": {"hisense": {"rotation": 0}},
+        "modes": {"hisense": {"w": 1920, "h": 1080, "num": 120, "den": 1}}
+    }))?;
+    let active_complete = crate::display::RecoveryListing {
+        monitors: vec![monitor("hisense", 1, true)],
+        complete: true,
+    };
+    let available_incomplete = crate::display::RecoveryListing {
+        monitors: vec![monitor("hisense", 1, true)],
+        complete: false,
+    };
+
+    for available_fails in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("display-recovery.json");
+        let mut journal = Journal::default();
+        journal.entries.insert(
+            "away-tv".into(),
+            Entry {
+                output: r"\\.\DISPLAY2".into(),
+                hdr: Some((false, true)),
+                scale: Some((100, 150)),
+                ..Default::default()
+            },
+        );
+        journal.entries.insert(
+            "display-arrangement".into(),
+            Entry {
+                arrangement: Some((before.clone(), before.nodes.clone())),
+                ..Default::default()
+            },
+        );
+        butterpollo_session::state::write_json(&path, &journal)?;
+
+        let capture = || Ok(live.clone());
+        restore::replay(
+            &path,
+            RecoverScope::All,
+            restore::Replay {
+                hooks: RecoveryHooks {
+                    limiter: |_| unreachable!(),
+                    audio: |_| unreachable!(),
+                    microphone: |_| unreachable!(),
+                },
+                capture: &capture,
+                arrange: &|_, _| {
+                    bail!("display layout restored except hisense mode 1920x1080@120.000: refused")
+                },
+                active: &|| Ok(active_complete.clone()),
+                available: &|| {
+                    if available_fails {
+                        bail!("QDC_ALL_PATHS failed")
+                    } else {
+                        Ok(available_incomplete.clone())
+                    }
+                },
+                rotation: &|_| unreachable!(),
+                set_rotation: &|_, _| unreachable!(),
+                timing: &|_, _, _, _, _, _| unreachable!(),
+                hdr: &|_, _| unreachable!(),
+                scale: &|_| unreachable!(),
+                set_scale: &|_, _| unreachable!(),
+            },
+        )?;
+        assert!(
+            read_journal(&path)?.entries.is_empty(),
+            "incomplete available listing for an unrelated inactive path must not trap Reset"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_reset_of_a_previously_refused_layout_under_incomplete_active_listing_returns_ok_and_clears()
+-> Result<()> {
+    let before = crate::display::Snapshot::decode(&serde_json::json!({
+        "topology": [["hisense"]],
+        "primary": "hisense",
+        "origins": {"hisense": {"x": 0, "y": 0}},
+        "modes": {"hisense": {"w": 1920, "h": 1080, "num": 120, "den": 1}}
+    }))?;
+    let live = crate::display::Snapshot::decode(&serde_json::json!({
+        "topology": [["hisense"]],
+        "primary": "hisense",
+        "origins": {"hisense": {"x": 0, "y": 0}},
+        "layouts": {"hisense": {"rotation": 0}},
+        "modes": {"hisense": {"w": 1920, "h": 1080, "num": 120, "den": 1}}
+    }))?;
+    let complete_listing = crate::display::RecoveryListing {
+        monitors: vec![monitor("hisense", 1, true)],
+        complete: true,
+    };
+
+    for active_monitors in [vec![monitor("hisense", 1, true)], Vec::new()] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("display-recovery.json");
+        let mut journal = Journal::default();
+        journal.entries.insert(
+            "display-arrangement".into(),
+            Entry {
+                arrangement: Some((before.clone(), before.nodes.clone())),
+                ..Default::default()
+            },
+        );
+        butterpollo_session::state::write_json(&path, &journal)?;
+
+        // First pass records a normal refusal (`passes.refused == true`) and keeps the entry.
+        let capture = || Ok(live.clone());
+        let first = restore::replay(
+            &path,
+            RecoverScope::StaleOnlyIfOwned,
+            restore::Replay {
+                hooks: RecoveryHooks {
+                    limiter: |_| unreachable!(),
+                    audio: |_| unreachable!(),
+                    microphone: |_| unreachable!(),
+                },
+                capture: &capture,
+                arrange: &|_, _| {
+                    bail!("display layout restored except hisense mode 1920x1080@120.000: refused")
+                },
+                active: &|| Ok(complete_listing.clone()),
+                available: &|| Ok(complete_listing.clone()),
+                rotation: &|_| unreachable!(),
+                set_rotation: &|_, _| unreachable!(),
+                timing: &|_, _, _, _, _, _| unreachable!(),
+                hdr: &|_, _| unreachable!(),
+                scale: &|_| unreachable!(),
+                set_scale: &|_, _| unreachable!(),
+            },
+        );
+        assert!(first.is_err());
+        assert!(
+            read_journal(&path)?.entries["display-arrangement"]
+                .arrangement
+                .is_some()
+        );
+
+        // Reset under an unrelated incomplete active listing: `passes.run` clears the
+        // already-refused layout without retrying `arrange`, so Reset must succeed cleanly
+        // rather than deleting the journal while returning an error claiming it kept it.
+        let incomplete_active = crate::display::RecoveryListing {
+            monitors: active_monitors,
+            complete: false,
+        };
+        restore::replay(
+            &path,
+            RecoverScope::All,
+            restore::Replay {
+                hooks: RecoveryHooks {
+                    limiter: |_| unreachable!(),
+                    audio: |_| unreachable!(),
+                    microphone: |_| unreachable!(),
+                },
+                capture: &capture,
+                arrange: &|_, _| {
+                    panic!("previously refused layout must not be re-applied on Reset")
+                },
+                active: &|| Ok(incomplete_active.clone()),
+                available: &|| unreachable!(),
+                rotation: &|_| unreachable!(),
+                set_rotation: &|_, _| unreachable!(),
+                timing: &|_, _, _, _, _, _| unreachable!(),
+                hdr: &|_, _| unreachable!(),
+                scale: &|_| unreachable!(),
+                set_scale: &|_, _| unreachable!(),
+            },
+        )?;
+        assert!(read_journal(&path)?.entries.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 fn an_incomplete_list_never_expires_an_entry() -> Result<()> {
     let listing = |monitors: Vec<crate::display::Monitor>, complete: bool| {
         crate::display::RecoveryListing { monitors, complete }

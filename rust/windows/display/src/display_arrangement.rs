@@ -168,21 +168,19 @@ pub fn restore_arrangement(before: &Snapshot, applied: &[Node]) -> Result<()> {
     if applied.is_empty() || disabled_original_displays(&before.nodes, applied) {
         return before.restore();
     }
-    let current = Topology::query()?;
-    let active = current.identified_monitors(false);
-    let available = Topology::query_all()?.available_for_recovery();
-    let nodes = current.nodes_of_monitors(&active.monitors)?;
-    restore_if_unchanged_or_incomplete(before, applied, &nodes, &active, &available, || {
-        before.restore()
-    })
+    restore_live_if_unchanged_or_incomplete(before, applied)
 }
 
 /// Restore an activation snapshot unless the user changed the layout on a
 /// complete display listing.
-pub fn restore_activation(before: &Snapshot, applied: &[Node]) -> Result<()> {
+pub(crate) fn restore_activation(before: &Snapshot, applied: &[Node]) -> Result<()> {
     if applied.is_empty() {
         return before.restore();
     }
+    restore_live_if_unchanged_or_incomplete(before, applied)
+}
+
+fn restore_live_if_unchanged_or_incomplete(before: &Snapshot, applied: &[Node]) -> Result<()> {
     let current = Topology::query()?;
     let active = current.identified_monitors(false);
     let available = Topology::query_all()?.available_for_recovery();
@@ -202,6 +200,21 @@ pub(crate) fn restore_arrangement_with(
     restore: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
     if applied.is_empty() || disabled_original_displays(&before.nodes, applied) {
+        return restore();
+    }
+    restore_if_unchanged_or_incomplete(before, applied, current_nodes, active, available, restore)
+}
+
+#[cfg(test)]
+pub(super) fn restore_activation_with(
+    before: &Snapshot,
+    applied: &[Node],
+    current_nodes: &[Node],
+    active: &RecoveryListing,
+    available: &RecoveryListing,
+    restore: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if applied.is_empty() {
         return restore();
     }
     restore_if_unchanged_or_incomplete(before, applied, current_nodes, active, available, restore)

@@ -257,7 +257,6 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
     };
     let mut changes = Vec::new();
     let mut has_pending_arrangements = false;
-    let mut attempted_display_restore = false;
     let mut layout_incomplete = false;
     let mut journal_updated = false;
     for entry in journal
@@ -267,11 +266,9 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
     {
         if let Some((before, applied)) = &entry.arrangement {
             let writes = Topology::layout_writes();
-            let mut ran = false;
-            let result = entry.passes.run(before, forget, found, || {
-                ran = true;
-                (desktop.arrange)(before, applied)
-            });
+            let result = entry
+                .passes
+                .run(before, forget, found, || (desktop.arrange)(before, applied));
             let partial_write = match &result {
                 Ok(()) => false,
                 Err(error) => {
@@ -279,10 +276,6 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
                     Topology::layout_writes() != writes
                         || crate::display::restore_was_refused(error)
                 }
-            };
-            attempted_display_restore |= match &result {
-                Ok(()) => ran,
-                Err(_) => partial_write,
             };
             has_pending_arrangements |= result.is_err();
             changes.extend(fallbacks(entry, before, writes, &result));
@@ -383,7 +376,6 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
             continue;
         };
         let pending = kept.entries.get_mut(id).expect("copied display entry");
-        attempted_display_restore = true;
         pending.absent_since_unix_ms = None;
         let what = |setting: &str| format!("{} {setting}", m.display_name);
         if (!stale_only || entry.is_profile_stale())
@@ -517,7 +509,6 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
                 })
                 .collect::<BTreeMap<_, _>>();
             if !positions.is_empty() {
-                attempted_display_restore = true;
                 topology.set_positions(&positions)?;
             }
             for (id, pending) in &mut kept.entries {
@@ -535,9 +526,7 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
     for pending in kept.entries.values_mut().filter(|e| !stale_only || e.stale) {
         if let Some((before, applied)) = &pending.activation {
             let writes = Topology::layout_writes();
-            let mut ran = false;
             let result = pending.passes.run(before, forget, found, || {
-                ran = true;
                 crate::display_arrangement::restore_activation(before, applied)
             });
             let partial_write = match &result {
@@ -547,10 +536,6 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
                     Topology::layout_writes() != writes
                         || crate::display::restore_was_refused(error)
                 }
-            };
-            attempted_display_restore |= match &result {
-                Ok(()) => ran,
-                Err(_) => partial_write,
             };
             changes.extend(fallbacks(pending, before, writes, &result));
             if partial_write
@@ -566,19 +551,12 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
         }
         if let Some((snapshot, excluded)) = &pending.baseline {
             let writes = Topology::layout_writes();
-            let mut ran = false;
             let result = pending.passes.run(snapshot, forget, found, || {
-                ran = true;
                 snapshot.restore_excluding(excluded)
             });
-            attempted_display_restore |= match &result {
-                Ok(()) => ran,
-                Err(error) => {
-                    layout_incomplete |= crate::display::restore_was_incomplete(error);
-                    Topology::layout_writes() != writes
-                        || crate::display::restore_was_refused(error)
-                }
-            };
+            if let Err(error) = &result {
+                layout_incomplete |= crate::display::restore_was_incomplete(error);
+            }
             changes.extend(fallbacks(pending, snapshot, writes, &result));
             step(
                 "saved display layout",
@@ -688,14 +666,12 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
         (!stale_only || e.has_stale_pending())
             && (is_display_entry(e) || e.layout_pending() || e.dpi_baseline.is_some())
     });
-    let listing_incomplete =
-        active_failed || !active_complete || available_ids.is_none() || layout_incomplete;
+    let listing_incomplete = active_failed || !active_complete || layout_incomplete;
     // A reset that could not read the complete display listing while display
-    // restoration is still pending (or that attempted nothing at all) must keep
-    // the recovery journal intact and report an error instead of wiping it.
-    let keep_unreadable = forget
-        && listing_incomplete
-        && (has_pending_display || layout_incomplete || !attempted_display_restore);
+    // restoration is still pending must keep the recovery journal intact and
+    // report an error instead of wiping it.
+    let keep_unreadable =
+        forget && listing_incomplete && (has_pending_display || layout_incomplete);
     if keep_unreadable && failures.is_empty() {
         failures.push(if active_unreadable {
             "display list: display listing is incomplete and no active display was identified"
