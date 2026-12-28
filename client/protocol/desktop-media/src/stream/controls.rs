@@ -501,6 +501,7 @@ impl Streaming {
         // What is held goes up, an Alt or Win without opening anything on the PC.
         self.mask_lone_modifier();
         self.raise_all_keys();
+        self.end_camera_drag(window);
         self.system_keys_toggled = Some(to_pc);
         if self.focused {
             self.set_capture(window, self.captured);
@@ -712,7 +713,11 @@ impl Streaming {
         self.focused = unsafe { SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS != 0 };
         let on = on && self.takes_input() && !self.agent_approval_holds_cursor;
         if let Some(origin) = self.mouse_auto.as_mut().and_then(|auto| {
-            auto.capture_changed(recovery::now_ms(), on, self.focused, self.menu_visible)
+            let origin =
+                auto.capture_changed(recovery::now_ms(), on, self.focused, self.menu_visible);
+            self.direct_motion
+                .set_camera_drag(matches!(auto.camera, mouse_mode::CameraDrag::Captured(_)));
+            origin
         }) {
             // Never warp into another window or send a position after releasing input.
             if self.focused {
@@ -832,7 +837,7 @@ impl Streaming {
         // Every button is up now: automatic mouse mode no longer holds a return to absolute
         // input for one (the next pass applies it, `follow_mouse`).
         if let Some(auto) = self.mouse_auto.as_mut() {
-            auto.policy.set_buttons_held(recovery::now_ms(), false);
+            auto.release_buttons(recovery::now_ms());
         }
     }
 

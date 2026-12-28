@@ -559,7 +559,7 @@ impl Streaming {
                     } else {
                         self.direct_motion.note_human_motion();
                         self.direct_motion
-                            .send(m.xrel, m.yrel, self.settings.mouse_speed);
+                            .send_motion(&m, self.settings.mouse_speed);
                     }
                 }
                 SDL_EVENT_MOUSE_BUTTON_DOWN | SDL_EVENT_MOUSE_BUTTON_UP => {

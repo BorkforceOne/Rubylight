@@ -949,10 +949,7 @@ fn right_pressed() -> AutoMouse {
 
 fn captured_drag() -> AutoMouse {
     let mut auto = right_pressed();
-    assert_eq!(
-        auto.start_drag(2, (4.0, -1.0), || Some(QueuedMotion::default())),
-        Some((4.0, -1.0))
-    );
+    assert_eq!(auto.start_drag(2, (4.0, -1.0), || true), Some((4.0, -1.0)));
     assert_eq!(auto.policy.decision().mode, Mode::Relative);
     auto
 }
@@ -972,7 +969,7 @@ fn camera_drag_plain_click_and_refused_capture_never_warp_or_claim_motion() {
     );
 
     let mut auto = right_pressed();
-    assert_eq!(auto.start_drag(2, (1.0, 2.0), || None), None);
+    assert_eq!(auto.start_drag(2, (1.0, 2.0), || false), None);
     assert_eq!(auto.policy.decision().mode, Mode::Absolute);
     assert_eq!(auto.start_drag(3, (3.0, 4.0), || panic!("no retry")), None);
     assert_eq!(auto.finish_drag(4), None);
@@ -981,17 +978,9 @@ fn camera_drag_plain_click_and_refused_capture_never_warp_or_claim_motion() {
 #[test]
 fn camera_drag_first_motion_and_mixed_buttons_restore_the_press_point() {
     let mut auto = right_pressed();
-    let first = auto.start_drag(2, (4.0, -1.0), || {
-        Some(split_queued_motion([
-            Queued::Motion(1.0, 3.0),
-            Queued::Click(3), // left down
-            Queued::Motion(9.0, 5.0),
-            Queued::Click(4), // right up
-        ]))
-    });
-    assert_eq!(first, Some((5.0, 2.0)));
+    let first = auto.start_drag(2, (4.0, -1.0), || true);
+    assert_eq!(first, Some((4.0, -1.0)));
     assert_eq!(auto.policy.set_buttons_held(3, true).mode, Mode::Relative);
-    assert_eq!(auto.motion_after_click(3), Some((9.0, 5.0)));
     assert_eq!(
         auto.policy.on_state(
             3,
@@ -1069,4 +1058,18 @@ fn camera_drag_respects_manual_locks_and_a_game_that_takes_the_mouse() {
     auto.policy.on_state(3, hidden, None, (1, 1));
     assert_eq!(auto.finish_drag(4), None);
     assert_eq!(auto.policy.set_buttons_held(4, false).mode, Mode::Relative);
+}
+
+#[test]
+fn camera_drag_system_keys_release_disarms_the_press_before_capture_is_reapplied() {
+    let mut auto = right_pressed();
+    auto.release_buttons(2);
+    assert_eq!(auto.capture_changed(3, true, true, false), None);
+    assert_eq!(
+        auto.start_drag(4, (6.0, 0.0), || panic!(
+            "synthetic right-up must disarm the drag"
+        )),
+        None
+    );
+    assert_eq!(auto.policy.decision().mode, Mode::Absolute);
 }

@@ -358,13 +358,13 @@ impl AutoMouse {
         }
     }
 
-    /// The first non-zero motion goes through the same queue split as a game hiding
-    /// its cursor. Leave the queue intact if SDL refuses capture.
+    /// Only the first non-zero motion starts capture. SDL keeps later events
+    /// in order, even when it refuses the switch.
     pub fn start_drag(
         &mut self,
         now: u64,
         delta: (f32, f32),
-        capture: impl FnOnce() -> Option<QueuedMotion>,
+        capture: impl FnOnce() -> bool,
     ) -> Option<(f32, f32)> {
         let CameraDrag::Pressed(origin) = self.camera else {
             return None;
@@ -378,11 +378,21 @@ impl AutoMouse {
             return None;
         }
         self.camera = CameraDrag::Idle;
-        let queued = capture()?;
+        if !capture() {
+            return None;
+        }
         self.camera = CameraDrag::Captured(origin);
         self.policy.camera_drag(now, true);
-        self.after_clicks = queued.after_clicks.into();
-        Some((delta.0 + queued.first.0, delta.1 + queued.first.1))
+        Some(delta)
+    }
+
+    /// The PC has received a synthetic button-up. A later motion cannot
+    /// reuse this press even if the same window immediately takes input again.
+    pub fn release_buttons(&mut self, now: u64) {
+        if matches!(self.camera, CameraDrag::Pressed(_)) {
+            self.camera = CameraDrag::Idle;
+        }
+        self.policy.set_buttons_held(now, false);
     }
 
     /// Reapplying capture to the same focused window keeps the drag. Opening

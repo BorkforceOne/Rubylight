@@ -63,6 +63,8 @@ const QUEUED_PAD: u32 = 0x4E4A_5150;
 /// Marks a window focus/visibility barrier (focus lost, minimized, hidden): holds both motion
 /// (`ordered`) and keys/clicks/controllers (`queued`) until the main loop processes it.
 const BARRIER: u32 = 0x4E4A_4252;
+/// A local SDL movement queued before a camera drag enabled raw input.
+pub(super) const BEFORE_CAPTURE: u32 = 0x4E4A_4243;
 /// Marks a key, click, wheel turn or pointer position the filter sent: the main loop keeps its
 /// state, sends nothing.
 const SENT: u32 = 0x4E4A_534E;
@@ -599,6 +601,8 @@ struct Shared<I = InputHandle> {
     input: I,
     /// Captured, relative, focused: motion may leave from the filter.
     active: AtomicBool,
+    /// Relative movement belongs to an opt-in right drag until the main loop releases it.
+    camera_drag: AtomicBool,
     speed: AtomicU32,
     /// Touch and pen arrive as mouse events too; with touch on they are not mouse motion.
     touch: bool,
@@ -797,6 +801,17 @@ impl<I: InputSink> Shared<I> {
         if x != 0.0 || y != 0.0 {
             self.send(x, y, f32::from_bits(self.speed.load(Ordering::Relaxed)));
         }
+    }
+
+    /// SDL motion waiting at camera capture predates raw input activation.
+    /// No raw report could have been recorded for it.
+    fn send_queued(&self, m: &SDL_MouseMotionEvent, mouse_speed: u32) {
+        if m.reserved != BEFORE_CAPTURE && self.raw_now() && !lock(&self.other_pointer).moving {
+            self.send_raw_pending();
+            return;
+        }
+        self.send(m.xrel, m.yrel, speed_factor(mouse_speed));
+        self.sent_queued.fetch_add(1, Ordering::Relaxed);
     }
 
     /// The mouse reported its own motion (GameController's queue). A click the main loop has not
@@ -1323,6 +1338,10 @@ unsafe fn route_for_platform<I: InputSink>(
                 if sent.is_some() {
                     shared.sent_input.fetch_add(1, Ordering::Relaxed);
                     mark(event, SENT, None);
+                } else if k.down && shared.camera_drag.load(Ordering::Acquire) {
+                    // A shortcut can release the mouse or open the Control Center
+                    // before the next SDL or raw movement reaches the PC.
+                    mark_barrier(event, &shared.ordered, &shared.queued);
                 } else {
                     mark(event, QUEUED, Some(&shared.queued));
                 }
@@ -1969,6 +1988,7 @@ impl DirectMotion {
         let shared = Arc::new(Shared {
             input,
             active: AtomicBool::new(false),
+            camera_drag: AtomicBool::new(false),
             speed: AtomicU32::new(1.0f32.to_bits()),
             touch,
             touchpad: AtomicBool::new(false),
@@ -2142,6 +2162,10 @@ impl DirectMotion {
         }
     }
 
+    pub(super) fn set_camera_drag(&self, active: bool) {
+        self.shared.camera_drag.store(active, Ordering::Release);
+    }
+
     /// Whether motion may leave from the filter: captured, relative and focused.
     pub fn set_active(&self, active: bool, mouse_speed: u32) {
         self.shared
@@ -2171,12 +2195,18 @@ impl DirectMotion {
 
     /// Relative motion the main loop handles (the filter let it through).
     pub fn send(&self, xrel: f32, yrel: f32, mouse_speed: u32) {
-        if self.shared.raw_now() && !lock(&self.shared.other_pointer).moving {
-            self.shared.send_raw_pending();
-            return;
-        }
-        self.shared.send(xrel, yrel, speed_factor(mouse_speed));
-        self.shared.sent_queued.fetch_add(1, Ordering::Relaxed);
+        self.send_motion(
+            &SDL_MouseMotionEvent {
+                xrel,
+                yrel,
+                ..Default::default()
+            },
+            mouse_speed,
+        );
+    }
+
+    pub(super) fn send_motion(&self, motion: &SDL_MouseMotionEvent, mouse_speed: u32) {
+        self.shared.send_queued(motion, mouse_speed);
     }
 
     pub(super) fn is_primary(&self) -> bool {
@@ -2567,6 +2597,7 @@ mod sc26_warp_echo_tests {
         Shared {
             input: TestInput::new(),
             active: AtomicBool::new(active),
+            camera_drag: AtomicBool::new(false),
             speed: AtomicU32::new(1.0f32.to_bits()),
             touch: true,
             touchpad: AtomicBool::new(false),
@@ -2820,6 +2851,7 @@ mod split_screen_filter_tests {
         let shared = Shared {
             input: Nothing,
             active: AtomicBool::new(false),
+            camera_drag: AtomicBool::new(false),
             speed: AtomicU32::new(1.0f32.to_bits()),
             touch: false,
             touchpad: AtomicBool::new(false),

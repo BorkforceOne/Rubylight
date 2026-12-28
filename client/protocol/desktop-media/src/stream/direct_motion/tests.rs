@@ -1,5 +1,7 @@
 //! Tests for direct mouse motion, event-ordering marks and adaptive controller polling.
 
+mod drag_queue;
+
 use std::time::Instant;
 
 use super::sc26_warp_echo_tests::{TestInput, motion_event, test_shared};
