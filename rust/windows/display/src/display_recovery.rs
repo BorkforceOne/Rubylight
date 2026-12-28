@@ -1009,4 +1009,4 @@ pub fn release_profile(id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::adopt_mode_in;
+pub(crate) use tests::{adopt_mode_in, replay_turned_mode};

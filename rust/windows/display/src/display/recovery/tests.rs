@@ -262,6 +262,47 @@ fn a_mode_is_recorded_in_the_shape_from_before_the_turn() {
         assert_eq!(before_turn(portrait, turn), recorded, "{turn:?}");
     }
 }
+
+fn replay_legacy_mode(fail_first_read: bool) -> Result<()> {
+    use crate::display_recovery::{pending_in, replay_turned_mode};
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("display-recovery.json");
+    let modes = ((1920, 1080, 60000), (2560, 1440, 60000));
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&serde_json::json!({
+            "pid": 0, "started": 0,
+            "entries": {"tv": {"output": "TV", "rotation": [1, 2], "mode_rate": modes}}
+        }))?,
+    )?;
+    if fail_first_read {
+        assert!(replay_turned_mode(&path, 4, |_, _, _| bail!("TV asleep")).is_err());
+        let pending = pending_in(&path, "tv")?;
+        assert_eq!(pending.rotation, None);
+        assert_eq!(pending.mode_rotation, Some(1));
+        assert_eq!(pending.mode, Some(modes));
+    }
+    let mut target = None;
+    replay_turned_mode(&path, 4, |original, applied, reference| {
+        let now = (reference.zip(Some(4)), (1440, 2560, 60000));
+        target = restore_target(now, original, applied, false, None);
+        Ok(())
+    })?;
+    assert_eq!(target, Some((1080, 1920, 60000)));
+    assert_eq!(pending_in(&path, "tv")?, Pending::default());
+    Ok(())
+}
+
+#[test]
+fn startup_restores_a_legacy_mode_in_the_users_orientation() -> Result<()> {
+    replay_legacy_mode(false)
+}
+
+#[test]
+fn startup_keeps_the_legacy_mode_reference_until_a_failed_read_can_retry() -> Result<()> {
+    replay_legacy_mode(true)
+}
+
 /// HDR is switched on in Windows, and a fullscreen SDR game holds it back.
 fn held_back(id: &str) -> Monitor {
     let mut display = monitor(id, 1, false);

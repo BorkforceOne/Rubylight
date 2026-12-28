@@ -362,14 +362,14 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
                 }
                 Ok(())
             },
-            |previous, applied| {
+            |previous, applied, reference| {
                 crate::display::restore_recorded_mode(
                     id,
                     previous,
                     applied,
                     entry.mode_rate_requested,
                     entry.mode_from,
-                    entry.mode_rotation,
+                    reference,
                 )
             },
             |setting, result| step(&what(setting), result),
@@ -602,9 +602,14 @@ pub(super) fn restore_turned(
     pending: &mut Entry,
     turn_back: impl FnOnce(u32, u32) -> Result<()>,
     mode_back: impl FnOnce(Mode, Mode) -> Result<()>,
-    mode_rate_back: impl FnOnce(Mode, Mode) -> Result<()>,
+    mode_rate_back: impl FnOnce(Mode, Mode, Option<u32>) -> Result<()>,
     mut step: impl FnMut(&str, Result<()>),
 ) {
+    // Older journals recorded the mode's orientation only in the turn.
+    // A manual turn ends that lease even if the mode read needs a retry.
+    if entry.mode_rate.is_some() {
+        pending.mode_rotation = entry.mode_rotation.or(entry.rotation.map(|r| r.0));
+    }
     if let Some((previous, applied)) = entry.rotation {
         let result = restored(&mut pending.rotation, turn_back(previous, applied));
         let turned = result.is_ok();
@@ -618,7 +623,7 @@ pub(super) fn restore_turned(
         step("mode", restored(&mut pending.mode, result));
     }
     if let Some((previous, applied)) = entry.mode_rate {
-        let result = mode_rate_back(previous, applied);
+        let result = mode_rate_back(previous, applied, pending.mode_rotation);
         if result.is_ok() {
             pending.mode_from = None;
             pending.mode_rotation = None;

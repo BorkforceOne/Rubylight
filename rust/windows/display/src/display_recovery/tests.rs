@@ -438,7 +438,7 @@ fn a_display_that_cannot_be_turned_back_yet_keeps_the_desktops_mode() {
         &mut pending,
         |_, _| bail!("busy"),
         |_, _| panic!("read in the turned shape"),
-        |_, _| panic!("read in the turned shape"),
+        |_, _, _| panic!("read in the turned shape"),
         |setting, result| {
             if result.is_err() {
                 failed.push(setting.to_owned());
@@ -463,7 +463,7 @@ fn a_display_that_cannot_be_turned_back_yet_keeps_the_desktops_mode() {
             Ok(())
         },
         |_, _| Ok(()),
-        |previous, applied| {
+        |previous, applied, _| {
             // Upright again, the display shows what the stream set.
             if restore_mode_needed(false, stream, applied, previous) {
                 set.push(previous);
@@ -476,6 +476,32 @@ fn a_display_that_cannot_be_turned_back_yet_keeps_the_desktops_mode() {
     assert!(pending.rotation.is_none() && pending.mode.is_none() && pending.mode_rate.is_none());
     assert_eq!(pending.scale, entry.scale, "not its to restore");
 }
+
+/// Replay the startup journal without touching the actual display. A manual
+/// turn must stay in place even if reading the mode fails on the first pass.
+pub(crate) fn replay_turned_mode(
+    path: &Path,
+    rotation: u32,
+    restore: impl FnOnce(Mode, Mode, Option<u32>) -> Result<()>,
+) -> Result<()> {
+    let mut journal = read_journal(path)?;
+    let entry = journal.entries.get_mut("tv").unwrap();
+    let mut pending = entry.display_settings();
+    let mut outcome = Ok(());
+    restore_turned(
+        entry,
+        &mut pending,
+        |before, applied| put_back(Ok(rotation), before, applied, |_| panic!("manual turn")),
+        |_, _| unreachable!(),
+        restore,
+        |_, result| outcome = result,
+    );
+    *entry = pending;
+    journal.entries.retain(|_, entry| entry.pending());
+    butterpollo_session::state::write_json(path, &journal)?;
+    outcome
+}
+
 #[test]
 fn a_setting_somebody_changed_since_leaves_the_entry_when_a_stream_takes_it_over() -> Result<()> {
     let directory = tempfile::tempdir()?;
