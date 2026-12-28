@@ -217,7 +217,7 @@ fn microphone_recovery_survives_journal_rewrites() -> Result<()> {
         microphone: true,
         ..Default::default()
     };
-    let retained = entry.display_settings();
+    let retained = entry.clone();
     let mut reloaded: Entry = serde_json::from_slice(&serde_json::to_vec(&retained)?)?;
     assert!(reloaded.microphone);
     assert!(reloaded.pending());
@@ -235,7 +235,7 @@ fn failed_display_settings_survive_the_next_recovery_journal() -> Result<()> {
         profile: Some((None, "stream.icm".into(), false)),
         ..Default::default()
     };
-    let mut pending = original.display_settings();
+    let mut pending = original.clone();
     assert!(restored(&mut pending.hdr, Err(anyhow::anyhow!("busy"))).is_err());
     restored(&mut pending.mode, Ok(()))?;
     assert!(restored(&mut pending.profile, Err(anyhow::anyhow!("busy"))).is_err());
@@ -263,8 +263,7 @@ fn failed_limiter_audio_activation_and_layout_restores_stay_pending() -> Result<
         ..Default::default()
     };
     let mut kept = Journal::default();
-    kept.entries
-        .insert("tv".into(), original.display_settings());
+    kept.entries.insert("tv".into(), original.clone());
     kept.entries.insert(
         "monitor".into(),
         Entry {
@@ -332,7 +331,7 @@ fn a_turned_or_scaled_display_gets_its_original_back_unless_the_user_changed_it(
         ..Default::default()
     };
     assert!(turned.pending());
-    let kept = turned.display_settings();
+    let kept = turned.clone();
     assert_eq!(
         (kept.rotation, kept.scale),
         (Some((1, 2)), Some((100, 150)))
@@ -439,7 +438,7 @@ fn a_display_that_cannot_be_turned_back_yet_keeps_the_desktops_mode() {
         ..Default::default()
     };
     // The host crashed with the display in portrait, and Windows refuses the first turn back.
-    let mut pending = entry.display_settings();
+    let mut pending = entry.clone();
     let mut failed = Vec::new();
     restore_turned(
         &entry,
@@ -461,7 +460,7 @@ fn a_display_that_cannot_be_turned_back_yet_keeps_the_desktops_mode() {
     );
     // The next pass turns it back, and then its resolution and refresh.
     let entry: Entry = serde_json::from_slice(&serde_json::to_vec(&pending).unwrap()).unwrap();
-    let mut pending = entry.display_settings();
+    let mut pending = entry.clone();
     let mut set = Vec::new();
     restore_turned(
         &entry,
@@ -494,7 +493,7 @@ pub(crate) fn replay_turned_mode(
 ) -> Result<()> {
     let mut journal = read_journal(path)?;
     let entry = journal.entries.get_mut("tv").unwrap();
-    let mut pending = entry.display_settings();
+    let mut pending = entry.clone();
     let mut outcome = Ok(());
     restore_turned(
         entry,
@@ -998,7 +997,7 @@ fn an_absent_virtual_entry_expires_on_its_second_absence_and_a_physical_one_afte
     assert!(!expired_absent(false, Some(now), now));
     assert!(!expired_absent(false, Some(now - grace_ms + 1), now));
     assert!(expired_absent(false, Some(now - grace_ms), now));
-    // The virtual/absent markers survive the display-settings copy recovery
+    // The virtual/absent markers survive the journal copy recovery
     // keeps, and an older journal without them reads as physical/new.
     let entry = Entry {
         hdr: Some((false, true)),
@@ -1006,7 +1005,7 @@ fn an_absent_virtual_entry_expires_on_its_second_absence_and_a_physical_one_afte
         absent_since_unix_ms: Some(42),
         ..Default::default()
     };
-    let kept = entry.display_settings();
+    let kept = entry.clone();
     assert!(kept.virtual_display);
     assert_eq!(kept.absent_since_unix_ms, Some(42));
     let old: Entry = serde_json::from_str(r#"{"output":"","mode":null,"hdr":null}"#).unwrap();
@@ -1180,10 +1179,9 @@ fn replay_uses_the_ordinary_result_when_any_shortcut_read_fails_or_differs() -> 
     Ok(())
 }
 
-#[test]
-fn startup_saves_the_manual_turn_before_an_exclusive_layout_can_replace_it() -> Result<()> {
-    let dir = tempfile::tempdir()?;
-    let path = dir.path().join("display-recovery.json");
+const MODES: (Mode, Mode) = ((1920, 1080, 60000), (2560, 1440, 60000));
+
+fn exclusive_tv() -> Result<Vec<u8>> {
     let before = crate::display::Snapshot::decode(&serde_json::json!({
         "topology":[["tv"],["desk"]], "primary":"tv", "layouts":{"tv":{"rotation":90}},
         "modes":{"tv":{"w":1080,"h":1920,"num":60,"den":1},
@@ -1195,13 +1193,26 @@ fn startup_saves_the_manual_turn_before_an_exclusive_layout_can_replace_it() -> 
         &before.nodes,
         &applied
     ));
-    let modes = ((1920, 1080, 60000), (2560, 1440, 60000));
-    let bytes = serde_json::to_vec(&serde_json::json!({
+    Ok(serde_json::to_vec(&serde_json::json!({
         "pid":0, "started":0, "entries":{
-            "tv":{"output":"TV", "rotation":[1,2], "mode_rate":modes},
+            "tv":{"output":"TV", "rotation":[1,2], "mode_rate":MODES},
             "display-arrangement":{"output":"", "arrangement":[before,applied]}
         }
-    }))?;
+    }))?)
+}
+
+fn shown(turn: u32, (w, h): (u32, u32)) -> Result<crate::display::Snapshot> {
+    crate::display::Snapshot::decode(&serde_json::json!({
+        "topology":[["tv"]],"primary":"tv","layouts":{"tv":{"rotation":(turn-1)*90}},
+        "modes":{"tv":{"w":w,"h":h,"num":60,"den":1}}
+    }))
+}
+
+#[test]
+fn startup_saves_the_manual_turn_before_an_exclusive_layout_can_replace_it() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("display-recovery.json");
+    let bytes = exclusive_tv()?;
     for ((w, h), desktop, owned) in [
         ((1440, 2560), (1080, 1920), true),
         ((900, 1600), (900, 1600), false),
@@ -1212,19 +1223,14 @@ fn startup_saves_the_manual_turn_before_an_exclusive_layout_can_replace_it() -> 
             restore::before_layout_replay(&path, &mut journal, false, || bail!("busy")).is_err()
         );
         assert_eq!(std::fs::read(&path)?, bytes);
-        restore::before_layout_replay(&path, &mut journal, false, || {
-            crate::display::Snapshot::decode(&serde_json::json!({
-                "topology":[["tv"]],"primary":"tv","layouts":{"tv":{"rotation":270}},
-                "modes":{"tv":{"w":w,"h":h,"num":60,"den":1}}
-            }))
-        })?;
+        restore::before_layout_replay(&path, &mut journal, false, || shown(4, (w, h)))?;
         // Simulate a restart inside the layout restore. Only the stream's
         // timing remains owed, still in the original landscape orientation.
         for mut saved in [journal, read_journal(&path)?] {
             let tv = &saved.entries["tv"];
             assert_eq!(tv.rotation, None);
             assert_eq!(tv.mode_rotation, owned.then_some(1));
-            assert_eq!(tv.mode_rate, owned.then_some(modes));
+            assert_eq!(tv.mode_rate, owned.then_some(MODES));
             let layout = saved_arrangement(&mut saved).unwrap();
             let tv = layout
                 .nodes
@@ -1236,6 +1242,216 @@ fn startup_saves_the_manual_turn_before_an_exclusive_layout_can_replace_it() -> 
         }
     }
     Ok(())
+}
+
+mod startup_replay {
+    use super::*;
+    use crate::display::{Topology, monitor};
+    use std::cell::{Cell, RefCell};
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Fault {
+        None,
+        Source,
+        Target,
+        AfterLayout,
+        Available,
+        Absent,
+        Refused,
+    }
+
+    #[derive(Default)]
+    struct Desktop {
+        writes: RefCell<Vec<(u32, u32, u32)>>,
+        checkpoint: RefCell<Vec<u8>>,
+        readbacks: Cell<usize>,
+    }
+
+    fn once(directory: &Path, name: &str) -> Result<()> {
+        std::fs::File::create_new(directory.join(name))?;
+        Ok(())
+    }
+
+    impl Desktop {
+        fn replay(&self, path: &Path, turn: u32, size: (u32, u32), fault: Fault) -> Result<()> {
+            let capture = || {
+                if matches!(fault, Fault::Source | Fault::Target) {
+                    Topology::failed_active_name(fault == Fault::Source)?;
+                }
+                shown(turn, size)
+            };
+            restore::replay(
+                path,
+                RecoverScope::StaleOnlyIfOwned,
+                restore::Replay {
+                    hooks: RecoveryHooks {
+                        limiter: |dir| once(dir, "limiter"),
+                        audio: |dir| once(dir, "audio"),
+                        microphone: |dir| once(dir, "microphone"),
+                    },
+                    capture: &capture,
+                    arrange: &|before, applied| {
+                        assert!(crate::display_arrangement::disabled_original_displays(
+                            &before.nodes,
+                            applied
+                        ));
+                        self.checkpoint.replace(std::fs::read(path)?);
+                        if fault == Fault::Refused {
+                            bail!("layout refused");
+                        }
+                        let node = before.nodes.iter().find(|n| n.device_id == "tv").unwrap();
+                        self.writes.borrow_mut().push((
+                            before.rotation["tv"],
+                            node.mode.width,
+                            node.mode.height,
+                        ));
+                        Ok(())
+                    },
+                    active: &|| match fault {
+                        Fault::AfterLayout => Topology::failed_active_name(true),
+                        Fault::Available | Fault::Absent => Ok(vec![]),
+                        _ => Ok(vec![monitor("tv", 1, false)]),
+                    },
+                    available: &|| match fault {
+                        Fault::Available => Topology::failed_active_name(false),
+                        Fault::Absent => Ok(vec![]),
+                        _ => Ok(vec![monitor("tv", 1, false)]),
+                    },
+                    timing: &|id, previous, applied, requested, from, reference| {
+                        assert_eq!((id, previous, applied), ("tv", MODES.0, MODES.1));
+                        assert_eq!((requested, from, reference), (false, None, Some(1)));
+                        self.readbacks.set(self.readbacks.get() + 1);
+                        Ok(None)
+                    },
+                },
+            )
+        }
+    }
+
+    #[test]
+    fn incomplete_active_route_defers_the_layout_but_recovers_independent_settings() -> Result<()> {
+        for fault in [Fault::Source, Fault::Target] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("display-recovery.json");
+            let mut journal: Journal = serde_json::from_slice(&exclusive_tv()?)?;
+            let independent = journal.entries.entry("other".into()).or_default();
+            independent.external = true;
+            independent.audio = true;
+            independent.microphone = true;
+            butterpollo_session::state::write_json(&path, &journal)?;
+            let desktop = Desktop::default();
+            let pending = AtomicBool::new(false);
+            let replay = |p: &Path, fault| desktop.replay(p, 4, (1440, 2560), fault);
+            let error = initialize_in_with(&path, &pending, |p| replay(p, fault))?;
+            assert!(error.is_some() && pending.load(Ordering::Acquire));
+            let saved = read_journal(&path)?;
+            assert_eq!(saved.entries["tv"].rotation, Some((1, 2)));
+            assert_eq!(saved.entries["tv"].mode_rate, Some(MODES));
+            assert!(saved.entries["display-arrangement"].passes.none());
+            assert!(!saved.entries.contains_key("other"));
+            for name in ["limiter", "audio", "microphone"] {
+                assert!(dir.path().join(name).exists());
+            }
+            assert!(desktop.writes.borrow().is_empty());
+            assert_eq!(desktop.readbacks.get(), 0);
+            let before = std::fs::read(&path)?;
+            assert!(recover_pending_at_with(&path, &pending, |p| replay(p, fault)).is_err());
+            assert_eq!(std::fs::read(&path)?, before);
+            assert!(recover_pending_at_with(&path, &pending, |p| replay(
+                p,
+                Fault::None
+            ))?);
+            assert!(!pending.load(Ordering::Acquire));
+            assert_eq!(*desktop.writes.borrow(), [(4, 1080, 1920)]);
+            assert_eq!(desktop.readbacks.get(), 1);
+            assert!(read_journal(&path)?.entries.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn another_turn_after_interrupted_startup_keeps_the_latest_desktop() -> Result<()> {
+        for (first, next, expected, reads) in [
+            ((1440, 2560), (2560, 1440), (3, 1920, 1080), 2),
+            ((1440, 2560), (1600, 900), (3, 1600, 900), 1),
+            ((900, 1600), (1280, 720), (3, 1280, 720), 0),
+        ] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("display-recovery.json");
+            std::fs::write(&path, exclusive_tv()?)?;
+            let desktop = Desktop::default();
+            let pending = AtomicBool::new(false);
+            assert!(
+                initialize_in_with(&path, &pending, |p| desktop.replay(
+                    p,
+                    4,
+                    first,
+                    Fault::None
+                ))?
+                .is_none()
+            );
+            // Crash immediately before the first layout write. The older
+            // checkpoint carried only mode_rotation after relinquishing the turn.
+            let mut checkpoint: Journal = serde_json::from_slice(&desktop.checkpoint.borrow())?;
+            assert_eq!(checkpoint.entries["tv"].rotation, None);
+            if next == (2560, 1440) {
+                assert_eq!(checkpoint.entries["tv"].mode_rotation, Some(1));
+                let layout = checkpoint.entries.get_mut("display-arrangement").unwrap();
+                layout.manual_turns.clear();
+                layout.manual_timings.clear();
+            }
+            butterpollo_session::state::write_json(&path, &checkpoint)?;
+            assert!(
+                initialize_in_with(&path, &pending, |p| desktop.replay(p, 3, next, Fault::None))?
+                    .is_none()
+            );
+            assert_eq!(desktop.writes.borrow()[1], expected);
+            assert_eq!(desktop.readbacks.get(), reads);
+            assert!(read_journal(&path)?.entries.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn enumeration_after_replay_neither_expires_an_unknown_tv_nor_repeats_a_write() -> Result<()> {
+        for fault in [
+            Fault::AfterLayout,
+            Fault::Available,
+            Fault::Absent,
+            Fault::Refused,
+        ] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("display-recovery.json");
+            std::fs::write(&path, exclusive_tv()?)?;
+            let desktop = Desktop::default();
+            let pending = AtomicBool::new(false);
+            initialize_in_with(&path, &pending, |p| {
+                desktop.replay(p, 4, (1440, 2560), fault)
+            })?;
+            let saved = read_journal(&path)?;
+            if fault == Fault::Refused {
+                assert!(!saved.entries.contains_key("tv"));
+                assert!(saved.entries["display-arrangement"].arrangement.is_some());
+            } else {
+                assert!(!saved.entries.contains_key("display-arrangement"));
+                assert_eq!(
+                    saved.entries["tv"].absent_since_unix_ms.is_some(),
+                    fault == Fault::Absent
+                );
+            }
+            assert!(recover_pending_at_with(&path, &pending, |p| desktop
+                .replay(p, 3, (1920, 1080), Fault::None))?);
+            let expected = if fault == Fault::Refused {
+                (3, 1920, 1080)
+            } else {
+                (4, 1080, 1920)
+            };
+            assert_eq!(*desktop.writes.borrow(), [expected]);
+            assert_eq!(desktop.readbacks.get(), 1);
+            assert!(read_journal(&path)?.entries.is_empty());
+        }
+        Ok(())
+    }
 }
 
 #[test]

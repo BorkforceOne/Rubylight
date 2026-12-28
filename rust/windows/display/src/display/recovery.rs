@@ -352,8 +352,10 @@ impl Snapshot {
         ))
     }
 
-    pub(crate) fn remember_rotation(&mut self, id: &str, original: u32, rotation: u32) {
-        if let Some(node) = self.nodes.iter_mut().find(|n| n.device_id == id) {
+    pub(crate) fn remember_rotation(&mut self, id: &str, original: u32, rotation: u32) -> bool {
+        if self.rotation.get(id) != Some(&rotation)
+            && let Some(node) = self.nodes.iter_mut().find(|n| n.device_id == id)
+        {
             let saved = self
                 .rotation
                 .insert(id.into(), rotation)
@@ -361,17 +363,27 @@ impl Snapshot {
             if saved.abs_diff(rotation) % 2 == 1 {
                 std::mem::swap(&mut node.mode.width, &mut node.mode.height);
             }
+            return true;
         }
+        false
     }
 
-    pub(crate) fn remember_timing(&mut self, id: &str, timing: Timing, reference: Option<u32>) {
-        if let Some(node) = self.nodes.iter_mut().find(|n| n.device_id == id) {
-            let (width, height, rate) =
-                before_turn(timing, reference.zip(self.rotation.get(id).copied()));
-            node.mode.width = width;
-            node.mode.height = height;
-            node.mode.refresh_hz = f64::from(rate) / 1000.;
-        }
+    pub(crate) fn remember_timing(
+        &mut self,
+        id: &str,
+        timing: Timing,
+        reference: Option<u32>,
+    ) -> bool {
+        let Some(node) = self.nodes.iter_mut().find(|n| n.device_id == id) else {
+            return false;
+        };
+        let (width, height, rate) =
+            before_turn(timing, reference.zip(self.rotation.get(id).copied()));
+        let mode = &mut node.mode;
+        let refresh = f64::from(rate) / 1000.;
+        let changed = (mode.width, mode.height, mode.refresh_hz) != (width, height, refresh);
+        (mode.width, mode.height, mode.refresh_hz) = (width, height, refresh);
+        changed
     }
 
     /// Capture uses the snapshot itself. End-of-lease checks use the live

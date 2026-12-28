@@ -30,6 +30,22 @@ fn tv_and_desk(swapped: bool) -> (Topology, Vec<Monitor>) {
     (topology, vec![tv, desk])
 }
 
+impl Topology {
+    /// Fail exactly one CCD source or target name packet on an active route.
+    pub(crate) fn failed_active_name(source: bool) -> Result<Vec<Monitor>> {
+        let (mut topology, _) = tv_and_desk(false);
+        topology.paths.truncate(1);
+        topology.paths[0].flags = DISPLAYCONFIG_PATH_ACTIVE;
+        let mut packets = [if source { ERROR_BUSY.0 } else { 0 }, ERROR_BUSY.0].into_iter();
+        topology.active_monitors_strict_with(
+            None,
+            false,
+            |_| packets.next().unwrap() as i32,
+            str::to_owned,
+        )
+    }
+}
+
 fn swap_during_ccd(ccd: Result<()>) -> Result<()> {
     let swapped = std::cell::Cell::new(false);
     let applied = std::cell::Cell::new(false);

@@ -159,8 +159,18 @@ impl Snapshot {
     }
     pub fn capture() -> Result<Self> {
         let topology = Topology::query()?;
+        Self::capture_from(&topology, topology.monitors())
+    }
+
+    /// Recovery must see the manual settings on every active route before
+    /// an exclusive layout can change any of them.
+    pub(crate) fn capture_for_recovery() -> Result<Self> {
+        let topology = Topology::query()?;
+        Self::capture_from(&topology, topology.recovery_monitors()?)
+    }
+
+    fn capture_from(topology: &Topology, monitors: Vec<Monitor>) -> Result<Self> {
         // One listing for every part: each costs a DXGI enumeration and the colour queries.
-        let monitors = topology.monitors();
         Ok(Self {
             version: 1,
             nodes: topology.nodes_of(monitors.clone())?,
@@ -266,9 +276,9 @@ impl Snapshot {
             bail!("unsupported Rust display snapshot version");
         }
         let current = Topology::query()?;
-        let available = Topology::query_all()?.available_basic_monitors();
+        let available = Topology::query_all()?.available_for_recovery()?;
         let preserve = |id: &str| excluded.iter().any(|e| id.eq_ignore_ascii_case(e));
-        let current_basic = current.basic_monitors();
+        let current_basic = current.active_monitors_strict()?;
         let ids = self.active_ids(&current_basic, &available, excluded);
         if ids.is_empty() {
             // A headless host whose only display was the virtual one, now

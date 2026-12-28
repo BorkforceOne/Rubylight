@@ -585,6 +585,26 @@ impl Topology {
     /// returns `Err` if ANY active path fails its DisplayConfig source-name or
     /// target-name query.
     pub fn active_monitors_strict(&self) -> Result<Vec<Monitor>> {
+        self.active_monitors_with_color(false)
+    }
+
+    /// A partial list must not turn a failed route lookup into an absent display.
+    pub(crate) fn recovery_monitors(&self) -> Result<Vec<Monitor>> {
+        let monitors = self.active_monitors_with_color(true)?;
+        let mut ids = std::collections::BTreeSet::new();
+        for m in &monitors {
+            if m.display_name.is_empty()
+                || m.monitor_device_path.is_empty()
+                || m.device_id.is_empty()
+                || !ids.insert(&m.device_id)
+            {
+                bail!("incomplete or ambiguous active display identity");
+            }
+        }
+        Ok(monitors)
+    }
+
+    fn active_monitors_with_color(&self, with_color: bool) -> Result<Vec<Monitor>> {
         let primary = self
             .paths
             .iter()
@@ -596,7 +616,7 @@ impl Topology {
         // types and sizes that remain live throughout each call.
         self.active_monitors_strict_with(
             primary.as_deref(),
-            false,
+            with_color,
             |header_ptr| unsafe { DisplayConfigGetDeviceInfo(header_ptr) },
             monitor_id,
         )
@@ -628,6 +648,18 @@ impl Topology {
     /// [`Self::available_monitors`] without colour queries.
     pub(crate) fn available_basic_monitors(&self) -> Vec<Monitor> {
         self.monitors_filtered(true, false)
+    }
+    /// An entry can expire only after every available target was identified.
+    pub(crate) fn available_for_recovery(&self) -> Result<Vec<Monitor>> {
+        self.monitor_results(true, false)
+            .map(|result| {
+                let monitor = result?;
+                if monitor.monitor_device_path.is_empty() || monitor.device_id.is_empty() {
+                    bail!("available display identity unavailable");
+                }
+                Ok(monitor)
+            })
+            .collect()
     }
     fn target_paths(&self, only_available: bool) -> Vec<&DISPLAYCONFIG_PATH_INFO> {
         let mut paths: Vec<_> = self
@@ -720,6 +752,15 @@ impl Topology {
         })
     }
     fn monitors_filtered(&self, only_available: bool, with_color: bool) -> Vec<Monitor> {
+        self.monitor_results(only_available, with_color)
+            .filter_map(Result::ok)
+            .collect()
+    }
+    fn monitor_results(
+        &self,
+        only_available: bool,
+        with_color: bool,
+    ) -> impl Iterator<Item = Result<Monitor>> + '_ {
         let selected = self.target_paths(only_available);
         let primary = selected
             .iter()
@@ -732,19 +773,15 @@ impl Topology {
         let mut device_info = |header_ptr: *mut DISPLAYCONFIG_DEVICE_INFO_HEADER| unsafe {
             DisplayConfigGetDeviceInfo(header_ptr)
         };
-        selected
-            .into_iter()
-            .filter_map(|p| {
-                Self::query_monitor_path(
-                    p,
-                    primary.as_deref(),
-                    with_color,
-                    &mut device_info,
-                    &mut monitor_id,
-                )
-                .ok()
-            })
-            .collect()
+        selected.into_iter().map(move |p| {
+            Self::query_monitor_path(
+                p,
+                primary.as_deref(),
+                with_color,
+                &mut device_info,
+                &mut monitor_id,
+            )
+        })
     }
     /// Whether a path still leads to this monitor, as `monitors` would list
     /// it: the lease heartbeat's check each second, without the DXGI and

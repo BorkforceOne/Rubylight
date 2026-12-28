@@ -2,7 +2,7 @@
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     path::{Path, PathBuf},
     sync::{
         OnceLock,
@@ -121,6 +121,12 @@ struct Entry {
     /// absent (see [`restore::expired_absent`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     absent_since_unix_ms: Option<u64>,
+    /// Settings now chosen by the user. A layout can outlive the individual
+    /// lease or a crash can interrupt replay after the first manual edit.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    manual_turns: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    manual_timings: BTreeSet<String>,
     /// How the passes over this entry's saved layout went, so that they end.
     #[serde(default, skip_serializing_if = "passes::Passes::none")]
     passes: passes::Passes,
@@ -152,36 +158,6 @@ impl Entry {
         self.mode_rotation = None;
     }
 
-    /// What recovery keeps until each restore succeeds. The arrangement is
-    /// restored before this copy is taken and re-added only if it failed.
-    fn display_settings(&self) -> Self {
-        Self {
-            output: self.output.clone(),
-            profile: self.profile.clone(),
-            hdr: self.hdr,
-            mode: self.mode,
-            mode_rate: self.mode_rate,
-            mode_rate_requested: self.mode_rate_requested,
-            mode_from: self.mode_from,
-            mode_rotation: self.mode_rotation,
-            position: self.position,
-            external: self.external,
-            audio: self.audio,
-            microphone: self.microphone,
-            baseline: self.baseline.clone(),
-            activation: self.activation.clone(),
-            rotation: self.rotation,
-            scale: self.scale,
-            scale_requested: self.scale_requested,
-            dpi_baseline: self.dpi_baseline.clone(),
-            virtual_display: self.virtual_display,
-            absent_since_unix_ms: self.absent_since_unix_ms,
-            profile_stale: self.profile_stale,
-            position_stale: self.position_stale,
-            passes: self.passes.clone(),
-            ..Default::default()
-        }
-    }
     fn mark_all_stale(&mut self) {
         self.stale = true;
         self.profile_stale = Some(self.profile.is_some());
@@ -198,6 +174,9 @@ impl Entry {
             || (self.profile.is_some() && !self.is_profile_stale())
             || (self.position.is_some() && !self.is_position_stale())
     }
+    fn layout_pending(&self) -> bool {
+        self.arrangement.is_some() || self.baseline.is_some() || self.activation.is_some()
+    }
     fn guard_pending(&self) -> bool {
         self.mode.is_some()
             || self.hdr.is_some()
@@ -205,9 +184,7 @@ impl Entry {
             || self.external
             || self.audio
             || self.microphone
-            || self.arrangement.is_some()
-            || self.baseline.is_some()
-            || self.activation.is_some()
+            || self.layout_pending()
             || self.rotation.is_some()
             || self.scale.is_some()
             || self.dpi_baseline.as_ref().is_some_and(|b| !b.is_empty())
@@ -216,20 +193,7 @@ impl Entry {
         (self.stale && self.guard_pending()) || self.is_profile_stale() || self.is_position_stale()
     }
     fn pending(&self) -> bool {
-        self.mode.is_some()
-            || self.hdr.is_some()
-            || self.mode_rate.is_some()
-            || self.position.is_some()
-            || self.profile.is_some()
-            || self.external
-            || self.audio
-            || self.microphone
-            || self.arrangement.is_some()
-            || self.baseline.is_some()
-            || self.activation.is_some()
-            || self.rotation.is_some()
-            || self.scale.is_some()
-            || self.dpi_baseline.as_ref().is_some_and(|b| !b.is_empty())
+        self.guard_pending() || self.profile.is_some() || self.position.is_some()
     }
 }
 
@@ -525,23 +489,32 @@ impl ManualDisplay {
 
     pub(crate) fn save(&self, id: &str) -> Result<()> {
         if self.changed() {
-            change_journal(|journal| self.remember(journal, id, false))?;
+            change_journal(|journal| {
+                self.remember(journal, id, false);
+            })?;
         }
         Ok(())
     }
 
-    fn remember(&self, journal: &mut Journal, id: &str, stale_only: bool) {
+    fn remember(&self, journal: &mut Journal, id: &str, stale_only: bool) -> bool {
         if !self.changed() {
-            return;
+            return false;
         }
+        let mut changed = false;
+        let mut released_turn = false;
+        let mut restoring_mode = false;
         if let Some(entry) = journal.entries.get_mut(id) {
             if let Some((original, _)) = self.turn {
-                if entry.mode_rate.is_some() {
+                restoring_mode = entry.mode_rate.is_some();
+                if restoring_mode {
+                    changed |= entry.mode_rotation.is_none();
                     entry.mode_rotation.get_or_insert(original);
                 }
-                entry.rotation = None;
+                released_turn = entry.rotation.take().is_some();
+                changed |= released_turn;
             }
             if self.timing.is_some() {
+                changed |= entry.mode_rate.is_some();
                 entry.clear_timing();
             }
         }
@@ -558,14 +531,28 @@ impl ManualDisplay {
             .into_iter()
             .flatten()
             {
+                if !before.nodes.iter().any(|node| node.device_id == id) {
+                    continue;
+                }
                 if let Some((original, turn)) = self.turn {
-                    before.remember_rotation(id, original, turn);
+                    let turned = before.remember_rotation(id, original, turn);
+                    if turned || released_turn {
+                        entry.manual_turns.insert(id.to_owned());
+                        // If the individual mode succeeds before the layout,
+                        // preserve later edits once that lease has gone too.
+                        if restoring_mode {
+                            entry.manual_timings.insert(id.to_owned());
+                        }
+                        changed = true;
+                    }
                 }
                 if let Some((mode, reference)) = self.timing {
-                    before.remember_timing(id, mode, reference);
+                    changed |= entry.manual_timings.insert(id.to_owned());
+                    changed |= before.remember_timing(id, mode, reference);
                 }
             }
         }
+        changed
     }
 }
 
