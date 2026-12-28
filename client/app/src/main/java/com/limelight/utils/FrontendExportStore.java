@@ -6,11 +6,26 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 
 import com.limelight.LimeLog;
+import com.limelight.nativeapi.HiddenStore;
 
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Last successful export destination, kept separately for each PC and launcher. A stored export
@@ -19,16 +34,20 @@ import java.util.Map;
 public final class FrontendExportStore {
     static final String PREFERENCES = "frontend_exports";
     private static final String ONLY_FAVOURITES = ":favourites";
+    private static final String LEGACY_DIR = "frontend_legacy";
     // Guards check-then-write against "Stop syncing" on the UI thread; never held across I/O.
     private static final Object LOCK = new Object();
+    private static final Object LEGACY_LOCK = new Object();
 
     private final Context context;
     private final SharedPreferences preferences;
+    private final String hostUuid;
     private final String key;
 
     public FrontendExportStore(Context context, String hostUuid, FrontendLauncher launcher) {
         this.context = context.getApplicationContext();
         preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
+        this.hostUuid = hostUuid;
         key = hostUuid + ":" + launcher.name();
     }
 
@@ -44,20 +63,154 @@ public final class FrontendExportStore {
                 && !preferences.getBoolean(key + ":interrupted", false);
     }
 
+    private static boolean pendingLegacy(SharedPreferences preferences, String key) {
+        return preferences.getString(key + ":roms", null) != null
+                && !preferences.getBoolean(key + ":failed", false)
+                && !preferences.getBoolean(key + ":digests", false);
+    }
+
+    private static boolean hasPendingLegacy(Context context, String hostUuid) {
+        SharedPreferences preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
+        for (FrontendLauncher launcher : FrontendLauncher.values()) {
+            if (pendingLegacy(preferences, hostUuid + ":" + launcher.name())) return true;
+        }
+        return false;
+    }
+
     /** A new process has no previous permission answer to signal restoration, and a saved export
      * with no checksum proof still needs its first 8.1.6 verification. */
     public static boolean needsRetry(Context context, String hostUuid) {
         SharedPreferences preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
+        boolean pending = false;
         for (FrontendLauncher launcher : FrontendLauncher.values()) {
             String key = hostUuid + ":" + launcher.name();
             if (preferences.getBoolean(key + ":interrupted", false)) return true;
-            if (preferences.getString(key + ":roms", null) != null
-                    && !preferences.getBoolean(key + ":failed", false)
-                    && !preferences.getBoolean(key + ":digests", false)) {
-                return true;
+            if (pendingLegacy(preferences, key)) pending = true;
+        }
+        return pending && FrontendExporter.canCheckLegacy(context, hostUuid);
+    }
+
+    static final class LegacyState {
+        final Set<Integer> hidden;
+        final Map<Integer, String> art;
+
+        LegacyState(Set<Integer> hidden, Map<Integer, String> art) {
+            this.hidden = hidden;
+            this.art = art;
+        }
+    }
+
+    private static File legacyStateFile(File filesDir, String hostUuid) {
+        return new File(new File(filesDir, LEGACY_DIR), Uri.encode(hostUuid));
+    }
+
+    private static JSONArray idsJson(Set<Integer> ids) {
+        JSONArray array = new JSONArray();
+        if (ids != null) {
+            for (Integer id : ids) {
+                if (id != null) array.put(id);
             }
         }
-        return false;
+        return array;
+    }
+
+    private static JSONObject readLegacyState(File file) {
+        if (!file.isFile()) return null;
+        try (InputStream in = new FileInputStream(file)) {
+            String raw = CacheHelper.readInputStreamToString(in);
+            return raw.isEmpty() ? null : new JSONObject(raw);
+        } catch (IOException | JSONException e) {
+            return null;
+        }
+    }
+
+    private static void writeLegacyState(File file, JSONObject state) {
+        File parent = file.getParentFile();
+        if (parent != null) parent.mkdirs();
+        try (OutputStream out = new FileOutputStream(file)) {
+            out.write(state.toString().getBytes(StandardCharsets.UTF_8));
+        } catch (IOException ignored) {
+        }
+    }
+
+    /** Keeps the hidden set this PC had before a local change while an 8.1.6 check is pending. */
+    public static void rememberLegacyHidden(Context context, String hostUuid, Set<Integer> hidden) {
+        if (context == null || hostUuid == null || !hasPendingLegacy(context, hostUuid)) return;
+        rememberLegacyHidden(context.getFilesDir(), hostUuid, hidden);
+    }
+
+    /** Same for a caller that only knows the repository's files directory. */
+    public static void rememberLegacyHidden(File filesDir, String hostUuid, Set<Integer> hidden) {
+        if (filesDir == null || hostUuid == null) return;
+        File file = legacyStateFile(filesDir, hostUuid);
+        synchronized (LEGACY_LOCK) {
+            JSONObject state = readLegacyState(file);
+            if (state == null) state = new JSONObject();
+            if (state.has("hidden")) return;
+            try {
+                state.put("hidden", idsJson(hidden));
+                writeLegacyState(file, state);
+            } catch (JSONException ignored) {
+            }
+        }
+    }
+
+    /** Keeps a cover's key before it changes while an 8.1.6 check is pending. */
+    public static void rememberLegacyArt(Context context, String hostUuid, int appId, String artKey) {
+        if (context == null || hostUuid == null || artKey == null || !hasPendingLegacy(context, hostUuid)) return;
+        File file = legacyStateFile(context.getFilesDir(), hostUuid);
+        synchronized (LEGACY_LOCK) {
+            JSONObject state = readLegacyState(file);
+            if (state == null) state = new JSONObject();
+            try {
+                if (!state.has("hidden")) {
+                    state.put("hidden", idsJson(new HiddenStore.Preferences(context).of(hostUuid)));
+                }
+                JSONObject art = state.optJSONObject("art");
+                if (art == null) {
+                    art = new JSONObject();
+                    state.put("art", art);
+                }
+                String id = String.valueOf(appId);
+                if (!art.has(id)) art.put(id, artKey);
+                writeLegacyState(file, state);
+            } catch (JSONException ignored) {
+            }
+        }
+    }
+
+    LegacyState legacyState() {
+        File file = legacyStateFile(context.getFilesDir(), hostUuid);
+        synchronized (LEGACY_LOCK) {
+            JSONObject state = readLegacyState(file);
+            if (state == null) return null;
+            Set<Integer> hidden = null;
+            JSONArray array = state.optJSONArray("hidden");
+            if (array != null) {
+                hidden = new HashSet<>();
+                for (int i = 0; i < array.length(); i++) hidden.add(array.optInt(i));
+            }
+            Map<Integer, String> art = new HashMap<>();
+            JSONObject savedArt = state.optJSONObject("art");
+            if (savedArt != null) {
+                for (Iterator<String> keys = savedArt.keys(); keys.hasNext(); ) {
+                    String id = keys.next();
+                    try {
+                        art.put(Integer.parseInt(id), savedArt.optString(id));
+                    } catch (NumberFormatException ignored) {
+                    }
+                }
+            }
+            if (hidden == null && art.isEmpty()) return null;
+            return new LegacyState(hidden, art);
+        }
+    }
+
+    private static void clearLegacyState(Context context, String hostUuid) {
+        File file = legacyStateFile(context.getFilesDir(), hostUuid);
+        synchronized (LEGACY_LOCK) {
+            file.delete();
+        }
     }
 
     /** Only the original destination and its pre-digest catalogue can vouch for a plain marker.
@@ -132,6 +285,7 @@ public final class FrontendExportStore {
                     .remove(key + ":interrupted")
                     .remove(key + ":failed").apply();
         }
+        if (!hasPendingLegacy(context, hostUuid)) clearLegacyState(context, hostUuid);
         releaseUnused(oldRoms);
         releaseUnused(oldEsde);
     }
@@ -172,6 +326,7 @@ public final class FrontendExportStore {
                     .remove(key + ":interrupted")
                     .remove(key + ":digests").remove(key + ":covers").remove(key + ":failed").apply();
         }
+        if (!hasPendingLegacy(context, hostUuid)) clearLegacyState(context, hostUuid);
         releaseUnused(roms);
         releaseUnused(esde);
     }
@@ -199,6 +354,7 @@ public final class FrontendExportStore {
         for (FrontendLauncher launcher : exported(context, hostUuid)) {
             new FrontendExportStore(context, hostUuid, launcher).forget();
         }
+        clearLegacyState(context, hostUuid);
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit().remove(hostUuid + ONLY_FAVOURITES).apply();
     }
 

@@ -18,6 +18,7 @@ import com.limelight.grid.assets.NetworkAssetLoader;
 import com.limelight.nativeapi.ConsoleRepository;
 import com.limelight.nativeapi.HiddenStore;
 import com.limelight.nvstream.http.ComputerDetails;
+import com.limelight.nvstream.http.HostCapabilities;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.NvHTTP;
 import com.limelight.outside.GamesOutside;
@@ -43,6 +44,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Function;
 
 /**
  * Writes one game entry file per host app into a frontend's ROMs folder and, when given the
@@ -82,19 +84,27 @@ public final class FrontendExporter {
     /** Null unless a nonempty catalogue was read. Hiding every game gives an empty list. */
     private List<NvApp> loadVisible() {
         if (!GamesOutside.canPublishShortcuts(computer)) return null;
+        return cachedVisible(context, computer.uuid, computer.caps, null);
+    }
+
+    private static List<NvApp> cachedVisible(Context context, String hostUuid, HostCapabilities caps,
+                                             Set<Integer> hiddenOverride) {
         List<NvApp> apps = new ArrayList<>();
         try {
             String raw = CacheHelper.readInputStreamToString(
-                    CacheHelper.openCacheFileForInput(context.getCacheDir(), "applist", computer.uuid));
+                    CacheHelper.openCacheFileForInput(context.getCacheDir(), "applist", hostUuid));
             if (raw.isEmpty()) return null;
-            List<NvApp> listed = NvHTTP.getAppListByReader(new StringReader(raw), computer.caps);
+            List<NvApp> listed = NvHTTP.getAppListByReader(new StringReader(raw), caps);
             if (listed.isEmpty()) return null;
-            // An export follows a changed list, maybe before anything else saw a hidden game's new app id.
-            HiddenStore.Listing games = new HiddenStore.Listing();
-            for (NvApp app : listed) {
-                games.add(app.getAppUuid(), app.getAppId());
+            Set<Integer> hidden = hiddenOverride;
+            if (hidden == null) {
+                // An export follows a changed list, maybe before anything else saw a hidden game's new app id.
+                HiddenStore.Listing games = new HiddenStore.Listing();
+                for (NvApp app : listed) {
+                    games.add(app.getAppUuid(), app.getAppId());
+                }
+                hidden = new HiddenStore.Preferences(context).following(hostUuid, games.games());
             }
-            Set<Integer> hidden = new HiddenStore.Preferences(context).following(computer.uuid, games.games());
             for (NvApp app : listed) {
                 if (!hidden.contains(app.getAppId())) {
                     apps.add(app);
@@ -105,6 +115,13 @@ public final class FrontendExporter {
             return null;
         }
         return apps;
+    }
+
+    /** Whether the cached list gives a selection to verify a pending 8.1.6 export. */
+    static boolean canCheckLegacy(Context context, String hostUuid) {
+        if (context == null || hostUuid == null) return false;
+        List<NvApp> visible = cachedVisible(context, hostUuid, HostCapabilities.UNKNOWN, null);
+        return visible != null && (!visible.isEmpty() || FrontendExportStore.onlyFavourites(context, hostUuid));
     }
 
     public static final class Selection {
@@ -235,7 +252,22 @@ public final class FrontendExporter {
                 }
             }
         }
-        for (String name : legacyEntries(previous, selection.visible, entries, legacy)) {
+        List<NvApp> legacyVisible = selection.visible;
+        Function<NvApp, String> legacyArt = this::artKey;
+        FrontendExportStore.LegacyState saved = previous == null || store == null ? null : store.legacyState();
+        if (saved != null) {
+            if (saved.hidden != null) {
+                List<NvApp> oldVisible = cachedVisible(context, computer.uuid, computer.caps, saved.hidden);
+                if (oldVisible != null) legacyVisible = oldVisible;
+            }
+            if (!saved.art.isEmpty()) {
+                legacyArt = app -> {
+                    String old = saved.art.get(app.getAppId());
+                    return old != null ? old : artKey(app);
+                };
+            }
+        }
+        for (String name : legacyEntries(previous, legacyVisible, entries, legacy, legacyArt)) {
             exported.put(name, legacy.get(name));
         }
 
@@ -370,9 +402,10 @@ public final class FrontendExporter {
     /** 8.1.6 saved a fingerprint of all visible games. Verify that catalogue first, then
      * reconstruct its entries from the PC, never from fields read back from the files. */
     private Set<String> legacyEntries(String previous, List<NvApp> visible,
-                                      Map<String, Map<String, String>> entries, Map<String, String> legacy) {
+                                      Map<String, Map<String, String>> entries, Map<String, String> legacy,
+                                      Function<NvApp, String> artKey) {
         if (previous == null || legacy.isEmpty()
-                || !previous.equals(FrontendSync.fingerprint(computer.name, visible, this::artKey))) {
+                || !previous.equals(FrontendSync.fingerprint(computer.name, visible, artKey))) {
             return Collections.emptySet();
         }
         // 8.1.6 kept filenames across renames. Count competing targets as ShortcutTrampoline

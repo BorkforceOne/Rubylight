@@ -11,7 +11,9 @@ import android.os.Bundle;
 import android.provider.DocumentsContract;
 
 import com.limelight.AppView;
+import com.limelight.grid.assets.ChosenPictures;
 import com.limelight.nativeapi.ConsoleRepository;
+import com.limelight.nativeapi.HiddenStore;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.PairingManager;
@@ -945,6 +947,117 @@ public class FrontendSyncTest {
             }
             GamesOutside.forgetHost(computer.uuid);
         }
+    }
+
+    private void awaitPendingSync() throws Exception {
+        Map<String, ScheduledFuture<?>> pending = ReflectionHelpers.getStaticField(FrontendSync.class, "PENDING");
+        ScheduledFuture<?> job;
+        synchronized (pending) {
+            job = pending.get(computer.uuid);
+            assertNotNull("the sync should be scheduled", job);
+        }
+        try {
+            job.get(20, TimeUnit.SECONDS);
+        } finally {
+            synchronized (pending) {
+                pending.remove(computer.uuid);
+            }
+        }
+    }
+
+    @Test
+    public void hidingAGameBeforeTheFirstAnswerStillVerifiesLegacyShortcuts() throws Exception {
+        hostGames("Racing", "Chess");
+        cover(1, (byte) 1);
+        cover(2, (byte) 2);
+        legacyExport();
+        new HiddenStore.Preferences(context).set(computer.uuid, 2, "", true);
+
+        FrontendSync.appListChanged(context, computer);
+        awaitPendingSync();
+
+        assertArrayEquals(new String[] {"Racing.art"}, entries());
+        assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Racing", 1),
+                Files.readString(file("roms/butterpollo/Racing.art").toPath()));
+        assertFalse(FrontendExportStore.needsRetry(context, computer.uuid));
+    }
+
+    @Test
+    public void changingACoverBeforeTheFirstAnswerStillVerifiesLegacyShortcuts() throws Exception {
+        hostGames("Racing", "Chess");
+        cover(1, (byte) 1);
+        cover(2, (byte) 2);
+        legacyExport();
+        NvApp racing = new FrontendExporter(context, computer).loadApps().get(0);
+        assertEquals("Racing", racing.getAppName());
+        assertTrue(ChosenPictures.choose(context, computer.uuid, racing, new byte[] {7}));
+
+        FrontendSync.appListChanged(context, computer);
+        awaitPendingSync();
+
+        assertArrayEquals(new String[] {"Chess.art", "Racing.art"}, entries());
+        assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Racing", 1),
+                Files.readString(file("roms/butterpollo/Racing.art").toPath()));
+        assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Chess", 2),
+                Files.readString(file("roms/butterpollo/Chess.art").toPath()));
+        assertFalse(FrontendExportStore.needsRetry(context, computer.uuid));
+    }
+
+    @Test
+    public void hidingAGameBeforeThePcAnswersIsVerifiedOnItsFirstAnswer() throws Exception {
+        hostGames("Racing", "Chess");
+        cover(1, (byte) 1);
+        cover(2, (byte) 2);
+        legacyExport();
+        new HiddenStore.Preferences(context).set(computer.uuid, 2, "", true);
+        ComputerDetails live = new ComputerDetails(computer);
+        live.state = ComputerDetails.State.ONLINE;
+        live.pairState = PairingManager.PairState.PAIRED;
+        live.permission = ComputerDetails.PERMISSION_LAUNCH;
+        Map<String, ScheduledFuture<?>> pending = ReflectionHelpers.getStaticField(FrontendSync.class, "PENDING");
+        GamesOutside.forgetHost(computer.uuid);
+        try {
+            synchronized (pending) {
+                GamesOutside.hostAnswered(context, live);
+                assertNotNull("the first answer must verify the saved legacy export", pending.get(computer.uuid));
+            }
+            awaitPendingSync();
+            assertArrayEquals(new String[] {"Racing.art"}, entries());
+            assertEquals(FrontendEntry.serializeExport("host", "PC", "", "Racing", 1),
+                    Files.readString(file("roms/butterpollo/Racing.art").toPath()));
+            assertFalse(FrontendExportStore.needsRetry(context, computer.uuid));
+
+            GamesOutside.forgetHost(computer.uuid);
+            synchronized (pending) {
+                GamesOutside.hostAnswered(context, live);
+                assertNull("verification runs once, not on every answer", pending.get(computer.uuid));
+            }
+        } finally {
+            synchronized (pending) {
+                ScheduledFuture<?> leftover = pending.remove(computer.uuid);
+                if (leftover != null) leftover.cancel(false);
+            }
+            GamesOutside.forgetHost(computer.uuid);
+        }
+    }
+
+    @Test
+    public void aLegacyExportWithoutACachedAppListIsNotCheckedOnEveryLaunch() throws Exception {
+        hostGames("Racing");
+        legacyExport();
+        CacheHelper.deleteCacheFile(context.getCacheDir(), "applist", computer.uuid);
+        assertFalse("missing cached app list", FrontendExportStore.needsRetry(context, computer.uuid));
+
+        hostGames();
+        assertFalse("empty cached app list", FrontendExportStore.needsRetry(context, computer.uuid));
+
+        try (OutputStream out = CacheHelper.openCacheFileForOutput(context.getCacheDir(), "applist", computer.uuid)) {
+            // A blank cache file also gives no selection to verify.
+        }
+        assertFalse("blank cached app list", FrontendExportStore.needsRetry(context, computer.uuid));
+
+        hostGames("Racing");
+        assertTrue(FrontendExportStore.needsRetry(context, computer.uuid));
     }
 
     @Test

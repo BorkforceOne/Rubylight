@@ -7,6 +7,7 @@ import com.limelight.AppView;
 import com.limelight.LimeLog;
 import com.limelight.nvstream.jni.Json;
 import com.limelight.nvstream.jni.NightjarConsoleJni;
+import com.limelight.utils.FrontendExportStore;
 
 import java.io.File;
 import java.io.IOException;
@@ -145,6 +146,7 @@ public interface HiddenStore {
 
         @Override
         public void set(String hostUuid, int appId, String stableId, boolean hidden) {
+            FrontendExportStore.rememberLegacyHidden(app, hostUuid, of(hostUuid));
             HiddenStore.setApp(handle(), hostUuid, appId, stableId, hidden);
         }
 
@@ -161,6 +163,7 @@ public interface HiddenStore {
 
         @Override
         public Set<Integer> changed(String hostUuid, Set<Integer> shown, Set<Integer> hidden) {
+            FrontendExportStore.rememberLegacyHidden(app, hostUuid, of(hostUuid));
             return parseIntSet(NightjarConsoleJni.repoHiddenChanged(
                     handle(), hostUuid, intArrayJson(shown), intArrayJson(hidden)));
         }

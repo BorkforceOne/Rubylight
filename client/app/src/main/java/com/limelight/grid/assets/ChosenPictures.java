@@ -4,6 +4,7 @@ import android.content.Context;
 
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.jni.NightjarConsoleJni;
+import com.limelight.utils.FrontendExportStore;
 
 import java.io.File;
 
@@ -52,12 +53,14 @@ public final class ChosenPictures {
 
     /** Shows {@code picture}, an image file's bytes, for the app from now on, or Nightjar's own tile for null. */
     public static boolean choose(Context context, String hostUuid, NvApp app, byte[] picture) {
+        FrontendExportStore.rememberLegacyArt(context, hostUuid, app.getAppId(), artKey(context, hostUuid, app));
         return NightjarConsoleJni.pictureChoose(context.getFilesDir().getAbsolutePath(), hostUuid, app.getStableId(),
                 app.getAppUuid(), app.getAppId(), app.getAppName(), picture) != null;
     }
 
     /** Leaves the app's picture to the PC and the lookup again. */
     public static boolean automatic(Context context, String hostUuid, NvApp app) {
+        FrontendExportStore.rememberLegacyArt(context, hostUuid, app.getAppId(), artKey(context, hostUuid, app));
         return NightjarConsoleJni.pictureAutomatic(context.getFilesDir().getAbsolutePath(), hostUuid, app.getStableId(),
                 app.getAppUuid(), app.getAppId(), app.getAppName());
     }
