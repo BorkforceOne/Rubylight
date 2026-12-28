@@ -112,6 +112,7 @@ impl Importer {
         let mut input = Input {
             context: self.context.clone(),
             _texture: None,
+            lock: None,
             resource: ptr::null_mut(),
             pointer,
             pitch: 0,

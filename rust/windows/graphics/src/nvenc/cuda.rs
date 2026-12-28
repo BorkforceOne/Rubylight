@@ -6,7 +6,10 @@ use anyhow::{Context as _, Result, bail};
 use butterpollo_win_abi::cuda::*;
 use std::{cell::Cell, ffi::c_void, ptr, rc::Rc, sync::Arc};
 use windows::{
-    Win32::Graphics::{Direct3D11::ID3D11Texture2D, Dxgi::IDXGIDevice},
+    Win32::Graphics::{
+        Direct3D11::{ID3D11Multithread, ID3D11Texture2D},
+        Dxgi::IDXGIDevice,
+    },
     core::Interface,
 };
 
@@ -279,9 +282,66 @@ impl Drop for Context {
     }
 }
 
+/// The D3D11 immediate context's multithread lock, held across CUDA calls that reach a D3D11
+/// texture. CUDA maps and unmaps a resource through the immediate context; a report says those
+/// calls can corrupt the context when another thread uses it, even with multithread protection
+/// on. Register, map, copy and unmap therefore run under the same lock as our conversions and
+/// pool copies.
+///
+/// Lock order: the CUDA context is made current before this lock is taken, and every holder of
+/// this lock only enqueues D3D11 work or waits on the GPU, never on the CUDA context or encoder.
+/// NGX likewise takes its own lock before this one and runs outside our holds. The one wait that
+/// is not measured is CUDA itself: whether a real driver's map or unmap blocks on GPU work while
+/// this lock is held is unknown without NVIDIA hardware. A synchronous copy on the default stream
+/// can wait for the GPU, so the lock is released around that copy and taken again for unmap.
+enum TextureLock {
+    Direct3d(ID3D11Multithread),
+    #[cfg(test)]
+    Fake,
+}
+impl TextureLock {
+    fn of_texture(texture: &ID3D11Texture2D) -> Result<Self> {
+        // SAFETY: `texture` is a live D3D11 texture and its device is a live COM interface.
+        let device = unsafe { texture.GetDevice() }?;
+        // SAFETY: `device` is live; its immediate context is live with it, and
+        // `capture::device::Device` enables multithread protection on it.
+        let context = unsafe { device.GetImmediateContext() }?;
+        let lock: ID3D11Multithread = context.cast()?;
+        Ok(Self::Direct3d(lock))
+    }
+    fn enter(&self) -> Held<'_> {
+        match self {
+            Self::Direct3d(lock) => {
+                // SAFETY: `lock` is the live interface of the device's immediate context;
+                // `Held` releases it once on this thread.
+                unsafe { lock.Enter() };
+            }
+            #[cfg(test)]
+            Self::Fake => tests::lock_event("lock_enter"),
+        }
+        Held(self)
+    }
+}
+/// A held [`TextureLock`], released on every return path.
+struct Held<'a>(&'a TextureLock);
+impl Drop for Held<'_> {
+    fn drop(&mut self) {
+        match self.0 {
+            TextureLock::Direct3d(lock) => {
+                // SAFETY: `TextureLock::enter` called Enter on this interface and thread.
+                unsafe { lock.Leave() };
+            }
+            #[cfg(test)]
+            TextureLock::Fake => tests::lock_event("lock_leave"),
+        }
+    }
+}
+
 pub(crate) struct Input {
     context: Rc<Context>,
     _texture: Option<ID3D11Texture2D>,
+    /// Present for inputs registered from a D3D11 texture.
+    lock: Option<TextureLock>,
     resource: CUgraphicsResource,
     pub pointer: CUdeviceptr,
     pub pitch: u32,
@@ -296,9 +356,11 @@ impl Input {
         width: u32,
         height: u32,
     ) -> Result<Self> {
+        let lock = TextureLock::of_texture(texture)?;
         Self::new_raw(
             context,
             Some(texture.clone()),
+            Some(lock),
             texture.as_raw(),
             width,
             height,
@@ -307,6 +369,7 @@ impl Input {
     fn new_raw(
         context: &Rc<Context>,
         texture: Option<ID3D11Texture2D>,
+        lock: Option<TextureLock>,
         raw: *mut c_void,
         width: u32,
         height: u32,
@@ -315,6 +378,7 @@ impl Input {
         let mut input = Self {
             context: context.clone(),
             _texture: texture,
+            lock,
             resource: ptr::null_mut(),
             pointer: 0,
             pitch: 0,
@@ -325,16 +389,19 @@ impl Input {
         // SAFETY: The context is current (guard above), `raw` is kept alive in `_texture`, and
         // Drop releases whatever this block acquired before an error.
         unsafe {
-            check(
-                (context.api.register)(
-                    &mut input.resource,
-                    raw,
-                    CUgraphicsRegisterFlags_enum_CU_GRAPHICS_REGISTER_FLAGS_NONE,
-                ),
-                "register D3D11 texture",
-            )?;
-            if input.resource.is_null() {
-                bail!("CUDA returned no registered texture");
+            {
+                let _lock = input.lock.as_ref().map(TextureLock::enter);
+                check(
+                    (context.api.register)(
+                        &mut input.resource,
+                        raw,
+                        CUgraphicsRegisterFlags_enum_CU_GRAPHICS_REGISTER_FLAGS_NONE,
+                    ),
+                    "register D3D11 texture",
+                )?;
+                if input.resource.is_null() {
+                    bail!("CUDA returned no registered texture");
+                }
             }
             let mut pitch = 0;
             check(
@@ -361,8 +428,10 @@ impl Input {
         let stream = self.context.io_stream();
         // SAFETY: `guard` keeps `self.context` current; `resource` is the registered texture and
         // the copy writes `width * 2` bytes by `rows` rows within the `pitch` allocation made in
-        // `new`, ordered on `stream` (which matches NVENC's IO stream).
+        // `new`, ordered on `stream` (which matches NVENC's IO stream). `held` releases the
+        // context lock on every return path below.
         unsafe {
+            let mut held = self.lock.as_ref().map(TextureLock::enter);
             if self.mapped {
                 check(
                     (self.context.api.unmap)(1, &mut self.resource, stream),
@@ -402,10 +471,16 @@ impl Input {
                         "copy GPU planar input async",
                     )
                 } else {
-                    check(
+                    // A synchronous copy on the default stream can wait for the GPU. Keep the
+                    // lock only around map and unmap so capture and conversion on the same D3D11
+                    // device are not held up by that wait; the resource stays mapped meanwhile.
+                    drop(held.take());
+                    let copied = check(
                         (self.context.api.copy)(&descriptor),
                         "copy GPU planar input",
-                    )
+                    );
+                    held = self.lock.as_ref().map(TextureLock::enter);
+                    copied
                 }
             })();
             let unmapped = check(
@@ -415,6 +490,7 @@ impl Input {
             if unmapped.is_ok() {
                 self.mapped = false;
             }
+            drop(held);
             result.and(unmapped)
         }
     }
@@ -428,12 +504,18 @@ impl Drop for Input {
         // SAFETY: The context is current; each resource is released only if acquired, before the
         // texture drops.
         unsafe {
+            let _lock = if self.mapped || !self.resource.is_null() {
+                self.lock.as_ref().map(TextureLock::enter)
+            } else {
+                None
+            };
             if self.mapped {
                 let _ = (self.context.api.unmap)(1, &mut self.resource, stream);
             }
             if !self.resource.is_null() {
                 let _ = (self.context.api.unregister)(self.resource);
             }
+            drop(_lock);
             if self.pointer != 0 {
                 let _ = (self.context.api.free)(self.pointer);
             }
@@ -459,6 +541,7 @@ pub(super) mod tests {
         pub(crate) sync_copies: usize,
         pub(crate) allocations: usize,
         pub(crate) events: Vec<&'static str>,
+        pub(crate) refuse: &'static str,
     }
 
     thread_local! {
@@ -475,8 +558,21 @@ pub(super) mod tests {
     pub(crate) fn with_fake<T>(f: impl FnOnce(&mut FakeCuda) -> T) -> T {
         FAKE.with(|c| f(&mut c.borrow_mut()))
     }
+    pub(crate) fn lock_event(name: &'static str) {
+        with_fake(|f| f.events.push(name));
+    }
     pub(crate) fn fake_input(ctx: &Rc<Context>, key: usize) -> Result<Input> {
-        Input::new_raw(ctx, None, key as *mut c_void, 1920, 1080)
+        Input::new_raw(ctx, None, None, key as *mut c_void, 1920, 1080)
+    }
+    fn fake_input_locked(ctx: &Rc<Context>, key: usize) -> Result<Input> {
+        Input::new_raw(
+            ctx,
+            None,
+            Some(TextureLock::Fake),
+            key as *mut c_void,
+            1920,
+            1080,
+        )
     }
     unsafe extern "C" fn push(_: CUcontext) -> CUresult {
         with_fake(|f| f.pushes += 1);
@@ -508,22 +604,43 @@ pub(super) mod tests {
         _: *mut c_void,
         flags: u32,
     ) -> CUresult {
+        let refused = with_fake(|f| {
+            f.events.push("register");
+            f.refuse == "register"
+        });
+        if refused {
+            return 1;
+        }
         // SAFETY: Caller passes a live local pointer.
         unsafe { *out = FAKE_RES as CUgraphicsResource };
         with_fake(|f| f.register_flags.push(flags));
         0
     }
     unsafe extern "C" fn unregister(_: CUgraphicsResource) -> CUresult {
-        with_fake(|f| f.events.push("unregister"));
-        0
+        with_fake(|f| {
+            f.events.push("unregister");
+            u32::from(f.refuse == "unregister")
+        })
     }
     unsafe extern "C" fn map(_: u32, _: *mut CUgraphicsResource, stream: CUstream) -> CUresult {
-        with_fake(|f| f.map_streams.push(stream as usize));
-        0
+        with_fake(|f| {
+            f.events.push("map");
+            if f.refuse == "map" {
+                return 1;
+            }
+            f.map_streams.push(stream as usize);
+            0
+        })
     }
     unsafe extern "C" fn unmap(_: u32, _: *mut CUgraphicsResource, stream: CUstream) -> CUresult {
-        with_fake(|f| f.unmap_streams.push(stream as usize));
-        0
+        with_fake(|f| {
+            f.events.push("unmap");
+            if f.refuse == "unmap" {
+                return 1;
+            }
+            f.unmap_streams.push(stream as usize);
+            0
+        })
     }
     unsafe extern "C" fn array(
         out: *mut CUarray,
@@ -557,12 +674,24 @@ pub(super) mod tests {
         0
     }
     unsafe extern "C" fn copy_sync(_: *const CUDA_MEMCPY2D) -> CUresult {
-        with_fake(|f| f.sync_copies += 1);
-        0
+        with_fake(|f| {
+            f.events.push("copy");
+            if f.refuse == "copy" {
+                return 1;
+            }
+            f.sync_copies += 1;
+            0
+        })
     }
     unsafe extern "C" fn copy_async(_: *const CUDA_MEMCPY2D, stream: CUstream) -> CUresult {
-        with_fake(|f| f.async_copy_streams.push(stream as usize));
-        0
+        with_fake(|f| {
+            f.events.push("copy");
+            if f.refuse == "copy" {
+                return 1;
+            }
+            f.async_copy_streams.push(stream as usize);
+            0
+        })
     }
 
     pub(crate) fn fake_context(with_async_stream: bool) -> Rc<Context> {
@@ -609,7 +738,7 @@ pub(super) mod tests {
         // SAFETY: `ptr` points at `ctx.stream` while `ctx` lives.
         assert_eq!(unsafe { *ptr.cast::<CUstream>() } as usize, FAKE_STREAM);
 
-        let mut input = Input::new_raw(&ctx, None, 0x9999 as *mut c_void, 1920, 1080)?;
+        let mut input = Input::new_raw(&ctx, None, None, 0x9999 as *mut c_void, 1920, 1080)?;
         with_fake(|f| {
             assert_eq!(
                 f.register_flags,
@@ -726,6 +855,96 @@ pub(super) mod tests {
                 .unwrap();
             assert!(stream_idx < release_idx);
         });
+        Ok(())
+    }
+
+    fn events() -> Vec<&'static str> {
+        with_fake(|f| std::mem::take(&mut f.events))
+    }
+
+    #[test]
+    fn d3d11_resource_calls_hold_the_context_lock_and_release_it_on_failure() -> Result<()> {
+        reset();
+        let ctx = fake_context(true);
+        let guard = ctx.enter()?;
+
+        // Registration holds the D3D11 context lock around the CUDA call.
+        let mut input = fake_input_locked(&ctx, 0x5151)?;
+        assert_eq!(events(), ["lock_enter", "register", "lock_leave"]);
+
+        // Unbound stream: the synchronous copy (which can wait for the GPU) releases the
+        // lock, and unmap takes it again.
+        input.copy(&guard)?;
+        assert_eq!(
+            events(),
+            [
+                "lock_enter",
+                "map",
+                "lock_leave",
+                "copy",
+                "lock_enter",
+                "unmap",
+                "lock_leave"
+            ]
+        );
+
+        // Bound stream: one hold spans map, asynchronous copy and unmap.
+        ctx.mark_stream_bound();
+        input.copy(&guard)?;
+        assert_eq!(
+            events(),
+            ["lock_enter", "map", "copy", "unmap", "lock_leave"]
+        );
+
+        // A failed map releases the lock.
+        with_fake(|f| f.refuse = "map");
+        assert!(input.copy(&guard).is_err());
+        with_fake(|f| f.refuse = "");
+        assert_eq!(events(), ["lock_enter", "map", "lock_leave"]);
+
+        // A failed copy still unmaps under the lock, then releases it.
+        with_fake(|f| f.refuse = "copy");
+        assert!(input.copy(&guard).is_err());
+        with_fake(|f| f.refuse = "");
+        assert_eq!(
+            events(),
+            ["lock_enter", "map", "copy", "unmap", "lock_leave"]
+        );
+
+        // A failed unmap leaves the input mapped for Drop and releases the lock anyway.
+        with_fake(|f| f.refuse = "unmap");
+        assert!(input.copy(&guard).is_err());
+        with_fake(|f| f.refuse = "");
+        assert_eq!(
+            events(),
+            ["lock_enter", "map", "copy", "unmap", "lock_leave"]
+        );
+
+        // A refused unmap of the earlier mapping releases the lock too.
+        with_fake(|f| f.refuse = "unmap");
+        input.copy(&guard).unwrap_err();
+        with_fake(|f| f.refuse = "");
+        assert_eq!(events(), ["lock_enter", "unmap", "lock_leave"]);
+
+        // Drop unmaps and unregisters under the lock, then frees CUDA memory outside it.
+        drop(input);
+        assert_eq!(
+            events(),
+            ["lock_enter", "unmap", "unregister", "lock_leave", "free"]
+        );
+
+        // A normal Drop with no mapping only unregisters under the lock.
+        let mut input = fake_input_locked(&ctx, 0x5153)?;
+        input.copy(&guard)?;
+        events();
+        drop(input);
+        assert_eq!(events(), ["lock_enter", "unregister", "lock_leave", "free"]);
+
+        // A refused registration releases the lock.
+        with_fake(|f| f.refuse = "register");
+        assert!(fake_input_locked(&ctx, 0x5152).is_err());
+        with_fake(|f| f.refuse = "");
+        assert_eq!(events(), ["lock_enter", "register", "lock_leave"]);
         Ok(())
     }
 }
