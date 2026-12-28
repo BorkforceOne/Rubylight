@@ -922,3 +922,27 @@ fn ending_an_extended_stream_keeps_the_second_screens_exact_timing() {
         |_, _, _| panic!("already back")
     ));
 }
+
+#[test]
+fn shared_activation_is_recorded_before_a_failed_name_lookup() {
+    let (paths, modes) = panel_and_ours();
+    for accepted in [Some(true), Some(false), None] {
+        let before = Topology::layout_writes();
+        let mut verified = false;
+        let result: Result<()> = (|| {
+            let _arrival = Topology::verify_on_drop(|| verified = true);
+            let kept = switch_on(&paths, &modes, Recall::Keep, |_, modes, _| {
+                if Some(modes.is_some()) == accepted {
+                    0
+                } else {
+                    87
+                }
+            })?;
+            assert_eq!(Some(kept), accepted);
+            anyhow::bail!("lookup failed")
+        })();
+        assert!(result.is_err());
+        assert_eq!(verified, accepted.is_some());
+        assert_eq!(Topology::layout_writes() - before, u64::from(verified));
+    }
+}

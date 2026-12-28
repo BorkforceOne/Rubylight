@@ -51,6 +51,20 @@ impl Topology {
         result
     }
 
+    /// Driver arrival, removal and the following lookups can fail independently.
+    /// Verify once on any exit after a successful write, preserving the error.
+    pub(crate) fn verify_on_drop(verify: impl FnMut()) -> impl Drop {
+        struct Arrival<F: FnMut()>(u64, F);
+        impl<F: FnMut()> Drop for Arrival<F> {
+            fn drop(&mut self) {
+                if Topology::layout_writes() != self.0 {
+                    (self.1)();
+                }
+            }
+        }
+        Arrival(Self::layout_writes(), verify)
+    }
+
     pub(crate) fn layout_writes() -> u64 {
         LAYOUT_WRITES.get()
     }
@@ -221,7 +235,6 @@ impl Topology {
         }
         self.restore()
             .with_context(|| format!("placing {placed:?}"))?;
-        Self::layout_written();
         super::end_trace::committed("positions", false);
         Ok(())
     }
@@ -291,7 +304,11 @@ impl Topology {
                 modes,
                 SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES,
             ))
-        }
+        }?;
+        // Position, rotation, clone and mode changes can all renegotiate
+        // other paths because Windows is allowed to adjust this layout.
+        Self::layout_written();
+        Ok(())
     }
     /// Save the active layout to the Windows display database for the
     /// connected displays, as the layout Windows recalls for them. Windows
