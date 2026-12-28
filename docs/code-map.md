@@ -163,7 +163,7 @@ Built with Svelte 5 and Vite into three bundles: `dist/` is the console, `dist/g
 - Pages are in `rust/web/src/pages/`, routed by `rust/web/src/lib/navigation.ts`; what they show is in `rust/web/src/components/`, one folder per page.
 - Never edited by hand: `rust/web/src/lib/schema/*.gen.ts` (from `rust/core/config/settings.toml`). The website uses `rust/web/src/styles/tokens.css` and the console's font too.
 - Device and game editors share [virtual display options](../rust/web/src/lib/virtual-display.ts) and the [inherit, on or off selector](../rust/web/src/components/TristateField.svelte). `DeviceStreamPreset.test.mjs` checks which device overrides survive an edit.
-- Settings open on `rust/web/src/components/settings/Essentials.svelte`; the search is `search.ts` beside it.
+- Settings open on `rust/web/src/components/settings/Essentials.svelte`. Search is in `search.ts` beside it. `rust/web/src/lib/settings-schema.ts` groups automatic controls. Test grouping and explicit overrides with `SettingsTiers.test.mjs` and `Settings.browser.cjs`.
 - Texts are English in the code; [translations and their check](../rust/web/i18n/README.md).
 - `rust/web/scripts/screenshots.cjs` draws every page and state against fixtures.
 

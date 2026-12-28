@@ -29,6 +29,7 @@ Internal engineering design specifications for Rubylight and Nightjar 7.x and 8.
 | [41-hdr-picture.md](41-hdr-picture.md) | HDR for games that ask the graphics card instead of Windows | Implemented, awaiting device verification |
 | [42-frame-generation.md](42-frame-generation.md) | Pictures between the stream's pictures, predicted on the device | In progress |
 | [44-two-games-on-one-tv.md](44-two-games-on-one-tv.md) | Two windowed games from one Windows PC | In progress |
+| [45-automatic-settings.md](45-automatic-settings.md) | Automatic stream settings and manual overrides | In progress |
 
 ## Finished designs
 

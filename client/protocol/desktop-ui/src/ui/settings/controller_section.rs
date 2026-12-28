@@ -146,47 +146,7 @@ pub(super) fn draw_controller_section(
             },
         );
     }
-    // Main rows while controllers reach the PC, then the rest of the group behind the fold.
     rows.when(s.controllers);
-    // For every controller whose buttons page sets none of its own.
-    setting_row(
-        ui,
-        s,
-        rows,
-        &["deadzone"],
-        "Stick dead zone",
-        "Ignores small stick movement near the center. Raise to fix stick drift; games may still apply their own dead zone.",
-        |ui, s| {
-            slider(
-                ui,
-                &mut s.deadzone,
-                crate::config::DEADZONE,
-                1.0,
-                percent,
-                |rail| rail,
-                |field| field.suffix("%"),
-            )
-        },
-    );
-    setting_row(
-        ui,
-        s,
-        rows,
-        &["trigger_deadzone"],
-        "Trigger dead zone",
-        "Ignores accidental light trigger touches. Raise if triggers activate on their own.",
-        |ui, s| {
-            slider(
-                ui,
-                &mut s.trigger_deadzone,
-                0..=u32::from(crate::gamepad_types::MAX_TRIGGER_DEADZONE),
-                1.0,
-                percent,
-                |rail| rail,
-                |field| field.suffix("%"),
-            )
-        },
-    );
     // Off stops every vibration a game asks for; the others shape it. Stored in the two fields as before.
     setting_row(
         ui,
@@ -618,6 +578,26 @@ pub(super) fn draw_controller_section(
                 .response
         },
     );
+    // For every controller whose buttons page sets none of its own.
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["deadzone"],
+        "Stick dead zone",
+        "Ignores small stick movement near the center. Raise to fix stick drift; games may still apply their own dead zone.",
+        |ui, s| {
+            slider(
+                ui,
+                &mut s.deadzone,
+                crate::config::DEADZONE,
+                1.0,
+                percent,
+                |rail| rail,
+                |field| field.suffix("%"),
+            )
+        },
+    );
     setting_row(
         ui,
         s,
@@ -630,6 +610,25 @@ pub(super) fn draw_controller_section(
                 ui,
                 &mut s.stick_outer_deadzone,
                 0..=u32::from(crate::gamepad_types::MAX_STICK_OUTER_DEADZONE),
+                1.0,
+                percent,
+                |rail| rail,
+                |field| field.suffix("%"),
+            )
+        },
+    );
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["trigger_deadzone"],
+        "Trigger dead zone",
+        "Ignores accidental light trigger touches. Raise if triggers activate on their own.",
+        |ui, s| {
+            slider(
+                ui,
+                &mut s.trigger_deadzone,
+                0..=u32::from(crate::gamepad_types::MAX_TRIGGER_DEADZONE),
                 1.0,
                 percent,
                 |rail| rail,

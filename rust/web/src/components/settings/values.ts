@@ -268,10 +268,13 @@ export function normalise(setting: Setting, value: ConfigValue | undefined): Con
   }
 }
 
+// These numbers apply only when chosen. An absent value leaves the adjustment to the host.
+export const automaticNumbers: ReadonlySet<string> = new Set(['fec_percentage', 'dd_config_revert_delay']);
+
 // Explicit choices can pin a preset value, disable wired FEC or lost-connection
 // adjustments, or require a driver property even when the displayed value matches.
 export const explicitSettings: ReadonlySet<string> = new Set([
-  ...covered, 'fec_percentage', 'pyrowave_critical_fec_percentage', 'dd_config_revert_delay', 'amd_rc', 'amd_enforce_hrd',
+  ...covered, ...automaticNumbers, 'pyrowave_critical_fec_percentage', 'amd_rc', 'amd_enforce_hrd',
 ]);
 
 /** The edited value, else the stored one, else the default. */
@@ -590,12 +593,14 @@ function compared(setting: Setting, value: ConfigValue): ConfigValue {
   return meaning(setting, value);
 }
 
-/**
- * Whether Settings treats a setting as changed: it differs from its default, saved or not, or it
- * has an unsaved edit. A changed setting always shows in its topic tab.
- */
+/** A saved choice can override automatic behavior even at the displayed value. */
+export function customized(setting: Setting, edits: Edits, stored: Config): boolean {
+  return explicitSettings.has(setting.key) ? isSet(setting, edits, stored) : differsFromDefault(setting, edits, stored);
+}
+
+/** Unfinished edits, including a reset, stay in the setting's topic tab. */
 export function askedFor(setting: Setting, edits: Edits, stored: Config, pending: ReadonlySet<string>): boolean {
-  return pending.has(setting.key) || differsFromDefault(setting, edits, stored);
+  return pending.has(setting.key) || customized(setting, edits, stored);
 }
 
 /** What the current value costs the stream (cautionWhen), while the setting applies. */
@@ -652,9 +657,9 @@ export function foldStatus(
   stored: Config,
   pending: ReadonlySet<string>,
 ): { customized: number; unsaved: number; mustOpen: boolean } {
-  const customized = new Set(settings.filter(setting => differsFromDefault(setting, edits, stored)).map(setting => setting.key)).size;
+  const count = new Set(settings.filter(setting => customized(setting, edits, stored)).map(setting => setting.key)).size;
   const unsaved = settings.filter(setting => pending.has(setting.key)).length;
-  return { customized, unsaved, mustOpen: unsaved > 0 };
+  return { customized: count, unsaved, mustOpen: unsaved > 0 };
 }
 
 /** Whether the key has a value of its own once the edits are saved, whatever that value is. */

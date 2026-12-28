@@ -804,66 +804,6 @@ pub(super) fn draw_controls_sections(
                 .response
         },
     );
-    // The second screen's Control Center can show the overlay without saving it.
-    rows.applies(s.overlay || s.dual_screen, || {
-        trf("Not used without {}", &[&tr("Performance overlay")])
-    });
-    setting_row(
-        ui,
-        s,
-        rows,
-        &["overlay_position"],
-        "Overlay position",
-        "Screen corner for the performance overlay.",
-        |ui, s| {
-            widgets::choice(
-                ui,
-                "overlay-position",
-                &mut s.overlay_position,
-                crate::config::OverlayCorner::ALL,
-                |v| tr(v.label()),
-            )
-        },
-    );
-    rows.applies(s.overlay || s.dual_screen, || {
-        trf("Not used without {}", &[&tr("Performance overlay")])
-    });
-    setting_row(
-        ui,
-        s,
-        rows,
-        &["overlay_size"],
-        "Overlay size",
-        "Automatic keeps it small but readable. Choose a larger size if you sit farther away.",
-        |ui, s| {
-            let on = crate::ui::viewport_scale::overlay_size_here(ui.ctx(), tv);
-            let list = Combo::from_id_salt("overlay-size");
-            overlay_size_list(ui, list, &mut s.overlay_size, on)
-        },
-    );
-    rows.applies(s.overlay || s.dual_screen, || {
-        trf("Not used without {}", &[&tr("Performance overlay")])
-    });
-    setting_row(
-        ui,
-        s,
-        rows,
-        &["overlay_panel_opacity"],
-        "Overlay opacity",
-        "Lower it to see more of the game through the overlay and soften it on OLED screens; text gets harder to read over bright scenes. At 100% nothing shines through.",
-        |ui, s| {
-            slider(
-                ui,
-                &mut s.overlay_panel_opacity,
-                nightjar_policy::overlay::OPACITY,
-                5.0,
-                percent,
-                |rail| rail.step_by(5.0),
-                |field| field.suffix("%"),
-            )
-        },
-    );
-    rows.always();
     // A PC's own page tests that PC; the main settings test the paired one chosen. Every
     // paired PC has ping, jitter and loss; the speed where it has a test (`network_test`).
     if let Some(pc) = network_test_pc(connection_pcs, *test_pc) {
@@ -1020,6 +960,66 @@ pub(super) fn draw_controls_sections(
         |ui, s| toggle(ui, &mut s.stream_tips),
     );
     rows.group("");
+    // The second screen's Control Center can show the overlay without saving it.
+    rows.applies(s.overlay || s.dual_screen, || {
+        trf("Not used without {}", &[&tr("Performance overlay")])
+    });
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["overlay_position"],
+        "Overlay position",
+        "Screen corner for the performance overlay.",
+        |ui, s| {
+            widgets::choice(
+                ui,
+                "overlay-position",
+                &mut s.overlay_position,
+                crate::config::OverlayCorner::ALL,
+                |v| tr(v.label()),
+            )
+        },
+    );
+    rows.applies(s.overlay || s.dual_screen, || {
+        trf("Not used without {}", &[&tr("Performance overlay")])
+    });
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["overlay_size"],
+        "Overlay size",
+        "Automatic keeps it small but readable. Choose a larger size if you sit farther away.",
+        |ui, s| {
+            let on = crate::ui::viewport_scale::overlay_size_here(ui.ctx(), tv);
+            let list = Combo::from_id_salt("overlay-size");
+            overlay_size_list(ui, list, &mut s.overlay_size, on)
+        },
+    );
+    rows.applies(s.overlay || s.dual_screen, || {
+        trf("Not used without {}", &[&tr("Performance overlay")])
+    });
+    setting_row(
+        ui,
+        s,
+        rows,
+        &["overlay_panel_opacity"],
+        "Overlay opacity",
+        "Lower it to see more of the game through the overlay and soften it on OLED screens; text gets harder to read over bright scenes. At 100% nothing shines through.",
+        |ui, s| {
+            slider(
+                ui,
+                &mut s.overlay_panel_opacity,
+                nightjar_policy::overlay::OPACITY,
+                5.0,
+                percent,
+                |rail| rail.step_by(5.0),
+                |field| field.suffix("%"),
+            )
+        },
+    );
+    rows.always();
     let compact =
         super::tv::overlay_mode(rows.tv, s.overlay_mode) == crate::config::OverlayMode::Compact;
     rows.applies(s.overlay && compact || s.dual_screen, || {

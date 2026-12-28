@@ -12,7 +12,7 @@ import { schema } from '../../lib/settings-schema';
 import type { Setting } from '../../lib/settings-types';
 import { accountText, steamAccounts } from '../../lib/steam-accounts.svelte';
 import { OVERRIDE_ALLOWED } from '../../lib/schema/overrides.gen';
-import { choice, numberError, sameValue, textError, toBoolean, toNumber, toText, withUnit } from '../settings/values';
+import { automaticNumbers, choice, numberError, sameValue, textError, toBoolean, toNumber, toText, withUnit } from '../settings/values';
 
 export type LayerId = 'pair' | 'app' | 'device' | 'host';
 
@@ -104,7 +104,8 @@ export function resolve(setting: Setting, layers: readonly Layer[]): Resolved {
   const layer = layers.find((known) => known.id === 'host' || isSet(known.values?.[setting.key])) ?? layers[layers.length - 1]!;
   const stored = layer.values?.[setting.key];
   const host = layer.id === 'host';
-  return { layer, value: host && !isSet(stored) ? setting.default : stored, unknown: host && layer.values === null };
+  const fallback = automaticNumbers.has(setting.key) ? null : setting.default;
+  return { layer, value: host && !isSet(stored) ? fallback : stored, unknown: host && layer.values === null };
 }
 
 /** A stored value in words: an option's label, On or Off, a number with its unit. */
@@ -116,7 +117,7 @@ export function shown(setting: Setting, value: unknown): string {
     return setting.defaultText;
   }
   if (control.kind === 'steam-account') return accountText(toText(value).trim(), steamAccounts.list);
-  if (!isSet(value)) return 'Not set';
+  if (!isSet(value)) return automaticNumbers.has(setting.key) ? setting.defaultText ?? 'Not set' : 'Not set';
   if (control.kind === 'toggle') {
     const on = toBoolean(value);
     return on === null ? toText(value) : on ? 'On' : 'Off';
@@ -126,7 +127,7 @@ export function shown(setting: Setting, value: unknown): string {
     return control.options.find((option) => option.value === text)?.label ?? text;
   }
   if (control.kind === 'number') {
-    if (setting.defaultText && sameValue(value, setting.default)) return setting.defaultText;
+    if (setting.defaultText && !automaticNumbers.has(setting.key) && sameValue(value, setting.default)) return setting.defaultText;
     const number = toNumber(value);
     if (number === null) return toText(value);
     return control.presets?.find((preset) => preset.value === number)?.label ?? withUnit(Number(showField(setting.key, String(number))), control.unit);

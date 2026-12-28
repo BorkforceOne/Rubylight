@@ -229,7 +229,7 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "list_hdr_format",
         desktop_key: "hdr_format",
-        tier: "main",
+        tier: "more",
         scope: "layer",
     },
     SharedSetting {
@@ -241,13 +241,13 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "sharp_color",
         desktop_key: "prefer_yuv444",
-        tier: "main",
+        tier: "more",
         scope: "layer",
     },
     SharedSetting {
         android_key: "checkbox_enable_sdr_10bit",
         desktop_key: "sdr_10bit",
-        tier: "main",
+        tier: "more",
         scope: "layer",
     },
     SharedSetting {
@@ -422,7 +422,7 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "seekbar_deadzone",
         desktop_key: "deadzone",
-        tier: "main",
+        tier: "more",
         scope: "global",
     },
     SharedSetting {
@@ -434,7 +434,7 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "seekbar_trigger_deadzone",
         desktop_key: "trigger_deadzone",
-        tier: "main",
+        tier: "more",
         scope: "global",
     },
     SharedSetting {
@@ -770,19 +770,19 @@ pub const SHARED_SETTINGS: &[SharedSetting] = &[
     SharedSetting {
         android_key: "performance_overlay_position",
         desktop_key: "overlay_position",
-        tier: "main",
+        tier: "more",
         scope: "global",
     },
     SharedSetting {
         android_key: "performance_overlay_size",
         desktop_key: "overlay_size",
-        tier: "main",
+        tier: "more",
         scope: "global",
     },
     SharedSetting {
         android_key: "performance_overlay_panel_opacity",
         desktop_key: "overlay_panel_opacity",
-        tier: "main",
+        tier: "more",
         scope: "global",
     },
     SharedSetting {

@@ -2306,7 +2306,7 @@ tier = "main"
 kind = "int"
 scope = "layer"
 desktop_key = "bitrate_kbps"
-advice = "Auto starts from a recent measurement for this PC and network when available, within the picture and mobile limits. Adjust sooner responds earlier to missing frames. Manual keeps the selected rate where the PC allows it. Existing combinations appear as Custom until changed. The single editor keeps the stored target, bitrate_user_set and lower_bitrate together."
+advice = "Auto and Adjust sooner use recent measurements for this PC and network when available. For new H.264, HEVC and AV1 streams, both also cap the starting bitrate at 80% of this device’s wired port speed when known. That cap goes down to 2 Mbps and respects lower picture and mobile limits. Starting lower can prevent lost frames but reduce detail. Adjust sooner responds earlier to missing frames. Manual keeps the selected rate where the PC allows it. Existing combinations appear as Custom until changed. The single editor keeps the stored target, bitrate_user_set and lower_bitrate together."
 
 [[android_setting]]
 key = "list_mobile_bitrate_kbps"
@@ -2342,8 +2342,8 @@ advice = "Enable with an HDR screen, a compatible decoder and HDR configured on 
 
 [[android_setting]]
 key = "list_hdr_format"
-category = "category_advanced_settings"
-tier = "main"
+category = "category_advanced_compatibility"
+tier = "more"
 kind = "list"
 xml_default = "auto"
 scope = "layer"
@@ -2385,13 +2385,13 @@ category = "category_more_video"
 tier = "main"
 kind = "action"
 scope = "global"
-advice = "Shows or hides the Video rows that are not main, such as automatic quality and 10-bit SDR. Settings search and links find them while it is closed."
+advice = "Shows or hides the Video rows that are not main, such as automatic quality and HDR calibration. Settings search and links find them while it is closed."
 
 [[android_setting]]
 key = "sharp_color"
 search = ["blurry text", "chroma", "yuv444", "remote desktop", "text clarity"]
-category = "category_advanced_settings"
-tier = "main"
+category = "category_advanced_compatibility"
+tier = "more"
 kind = "action"
 scope = "layer"
 desktop_key = "prefer_yuv444"
@@ -2401,8 +2401,8 @@ advice = "Off by default. On streams full color detail (4:4:4) so colored text a
 [[android_setting]]
 key = "checkbox_enable_sdr_10bit"
 search = ["banding", "gradient", "stripes in the sky", "10 bit"]
-category = "category_advanced_settings"
-tier = "main"
+category = "category_advanced_compatibility"
+tier = "more"
 kind = "bool"
 xml_default = "false"
 scope = "layer"
@@ -2766,7 +2766,7 @@ category = "category_more_controller"
 tier = "main"
 kind = "action"
 scope = "global"
-advice = "Shows or hides the Controller rows that are not main, such as the Nintendo layout, controller mouse, menu buttons and USB controllers. Settings search and links find them while it is closed."
+advice = "Shows or hides the Controller rows that are not main, such as dead zones, button shortcuts, controller mouse and USB controllers. Settings search and links find them while it is closed."
 
 [[android_setting]]
 key = "checkbox_flip_face_buttons"
@@ -2793,8 +2793,8 @@ advice = "Off by default: Start+Select+LB+RB opens the Control Center, where Dis
 [[android_setting]]
 key = "seekbar_deadzone"
 search = ["stick drift", "deadzone", "joystick"]
-category = "category_controller_main"
-tier = "main"
+category = "category_gamepad_settings"
+tier = "more"
 kind = "int"
 xml_default = "7"
 scope = "global"
@@ -2822,8 +2822,8 @@ advice = "Samples analog stick rest center and full-circle outer range per conne
 
 [[android_setting]]
 key = "seekbar_trigger_deadzone"
-category = "category_controller_main"
-tier = "main"
+category = "category_gamepad_settings"
+tier = "more"
 kind = "int"
 xml_default = "2"
 scope = "global"
@@ -3928,8 +3928,8 @@ advice = "Choose Micro, Compact, Statistics or Debug while diagnosing frame rate
 
 [[android_setting]]
 key = "performance_overlay_position"
-category = "category_streaming_main"
-tier = "main"
+category = "category_streaming"
+tier = "more"
 kind = "list"
 xml_default = "top_left"
 scope = "global"
@@ -3940,8 +3940,8 @@ advice = "Choose the corner the performance overlay starts in. It moves to a fre
 [[android_setting]]
 key = "performance_overlay_size"
 search = ["smaller overlay", "overlay too large", "text size"]
-category = "category_streaming_main"
-tier = "main"
+category = "category_streaming"
+tier = "more"
 kind = "list"
 xml_default = "auto"
 scope = "global"
@@ -3952,8 +3952,8 @@ advice = "How large the performance overlay is. Automatic is small and readable:
 [[android_setting]]
 key = "performance_overlay_panel_opacity"
 search = ["solid overlay", "transparent overlay", "game shines through"]
-category = "category_streaming_main"
-tier = "main"
+category = "category_streaming"
+tier = "more"
 kind = "int"
 xml_default = "80"
 scope = "global"
@@ -3996,7 +3996,7 @@ category = "category_more_streaming"
 tier = "main"
 kind = "action"
 scope = "global"
-advice = "Shows or hides the Streaming rows that are not main, such as picture-in-picture, network grace and client roaming. Settings search and links find them while it is closed."
+advice = "Shows or hides the Streaming rows that are not main, such as overlay appearance, network grace and client roaming. Settings search and links find them while it is closed."
 
 [[android_setting]]
 key = "checkbox_client_roaming"
@@ -4458,7 +4458,7 @@ category = "category_more_advanced"
 tier = "main"
 kind = "action"
 scope = "global"
-advice = "Shows or hides compatibility and other options in Expert. Search and direct links still find them while the group is closed."
+advice = "Shows or hides HDR format, 4:4:4 full color, 10-bit SDR and other compatibility options in Expert. Search and direct links still find them while the group is closed."
 
 [[android_setting]]
 key = "game_info_steamgriddb"

@@ -55,14 +55,22 @@ test('every search word belongs to a setting the console shows', () => {
 });
 
 test('explicit defaults save and can be reset when their presence changes the stream', async () => {
-  const { computeChanges, currentValues } = await server.ssrLoadModule('/src/components/settings/values.ts');
-  const { buildRowModel } = await server.ssrLoadModule('/src/components/settings/settings-page.ts');
+  const { computeChanges, currentValues, explicitSettings, foldStatus } = await server.ssrLoadModule('/src/components/settings/values.ts');
+  const { buildRowModel, customizedReviewKeys } = await server.ssrLoadModule('/src/components/settings/settings-page.ts');
   for (const key of ['fec_percentage', 'dd_config_revert_delay', 'amd_rc', 'amd_enforce_hrd', 'nvenc_preset']) {
+    assert.ok(explicitSettings.has(key), key);
+  }
+  for (const key of explicitSettings) {
     const setting = settings.get(key);
     const chosen = { [key]: setting.default };
     assert.deepEqual(computeChanges(settings, chosen, {}), chosen, key);
     assert.deepEqual(computeChanges(settings, chosen, chosen), {}, key);
     assert.equal(buildRowModel(setting, settings, {}, chosen, {}, {}, {}, {}).differs, true, key);
+    assert.deepEqual(customizedReviewKeys(schema.settings, {}, chosen, new Set(), []), [key], key);
+    assert.equal(foldStatus([setting], {}, chosen, new Set()).customized, 1, key);
+    const reset = { [key]: null };
+    assert.equal(foldStatus([setting], reset, chosen, new Set([key])).customized, 0, key);
+    assert.deepEqual(customizedReviewKeys(schema.settings, reset, chosen, new Set([key]), []), [key], key);
     assert.deepEqual(computeChanges(settings, { [key]: null }, chosen), { [key]: null }, key);
   }
   const key = 'pyrowave_critical_fec_percentage';

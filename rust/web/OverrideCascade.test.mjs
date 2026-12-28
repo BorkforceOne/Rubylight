@@ -163,6 +163,20 @@ test('the deciding layer is the first that sets a value: game on device, game, d
   assert.equal(lib.resolve(bitrate, layers({ device: { max_bitrate: 1 }, host: null })).unknown, false);
 });
 
+test('a pinned number reads as fixed at any layer, even when it matches the automatic fallback', () => {
+  for (const [key, number, fixed] of [['fec_percentage', 20, '20%'], ['dd_config_revert_delay', 3000, '3 seconds']]) {
+    const setting = lib.cascadeSetting(key);
+    const display = values => lib.shown(setting, lib.resolve(setting, layers(values)).value);
+    assert.equal(display({}), 'Automatic');
+    for (const id of ['pair', 'app', 'device', 'host']) {
+      assert.equal(display({ [id]: { [key]: number } }), fixed);
+    }
+    const cleared = { [key]: lib.storedValue(setting, '') };
+    assert.equal(display({ app: cleared, device: { [key]: number } }), fixed);
+    assert.equal(display({ device: cleared }), 'Automatic');
+  }
+});
+
 test('values read in words, and a control stores what the host reads', () => {
   const hdr = lib.cascadeSetting('dd_hdr_option');
   const lock = lib.cascadeSetting('phase_lock');

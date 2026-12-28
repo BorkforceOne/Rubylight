@@ -32,26 +32,33 @@ debug_group = "Debug switches"
 update_keys = ["updates"]
 always_on = []
 diagnostics = []
-# Keep automatic choices out of the topic tabs. Search, direct links and saved
-# custom values still use the same schema and preserve their wire format.
+# Fold choices managed by the host, device or stream preset in their own group.
+# Search, direct links and explicit overrides keep the same controls and keys.
 automatic_keys = [
   "minimum_fps_target",
+  "fec_percentage",
   "packet_pacing",
   "pyrowave_critical_fec_percentage",
   "virtual_sink",
+  "auto_capture_sink",
+  "keyboard_layout",
   "keyboard_mode",
   "mouse_mode",
   "sdl_gamepad_compatibility",
   "motion_as_ds4",
   "touchpad_as_ds4",
+  "couch_menu_text_scale",
   "dd_virtual_display_scale",
   "dd_activate_virtual_display",
+  "virtual_display_d3d12",
+  "dd_config_revert_delay",
   "fallback_mode",
   "frame_limiter_fps_limit",
   "rtss_frame_limit_type",
   "amd_peak_bitrate_ratio",
   "amd_vbv_buffer_frames",
   "amd_max_frame_size",
+  "amd_preanalysis",
   "amd_vbaq",
   "amd_coder",
   "amd_high_motion_quality_boost",
@@ -60,6 +67,10 @@ automatic_keys = [
   "amd_av1_latency_mode",
   "amd_av1_screen_content",
   "amd_av1_tiles",
+  "nvenc_twopass",
+  "nvenc_spatial_aq",
+  "nvenc_temporal_aq",
+  "nvenc_vbv_increase",
   "nvenc_split_encode",
 ]
 games_page_keys = ["steam_enabled", "steam_include_tools", "steam_include_shortcuts", "steam_exclude_games", "library_epic_enabled", "epic_exclude_games", "library_battlenet_enabled", "battlenet_exclude_games", "library_microsoft_enabled", "microsoft_exclude_games", "library_ea_enabled", "ea_exclude_games", "library_ubisoft_enabled", "ubisoft_exclude_games", "library_gog_enabled", "gog_exclude_games"]
@@ -2793,6 +2804,7 @@ search = ["packet loss", "glitches", "artifacts", "lost packets"]
 part = "video_stream"
 type = "int"
 default = 20
+default_text = "Automatic"
 override_allowed = true
 category = "video"
 group = "Bitrate and network"
@@ -3845,6 +3857,7 @@ key = "dd_config_revert_delay"
 part = "display_screen"
 type = "int"
 default = 3000
+default_text = "Automatic"
 override_allowed = true
 category = "display"
 group = "After a stream"

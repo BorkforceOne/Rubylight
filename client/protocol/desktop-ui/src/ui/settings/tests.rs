@@ -369,12 +369,12 @@ fn the_tier_tables_name_each_row_once() {
             && main_row("restart_nightjar")
             && main_row("vrr")
             && main_row("mouse_mode")
-            && main_row("overlay_position")
+            && main_row("overlay")
             && main_row("connection_test")
     );
     assert!(
         !main_row("swap_face_buttons")
-            && main_row("prefer_yuv444")
+            && !main_row("prefer_yuv444")
             && !main_row("pyrowave_pace")
             && !main_row("usb_forwarding")
     );

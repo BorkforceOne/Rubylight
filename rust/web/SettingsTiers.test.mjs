@@ -99,17 +99,27 @@ test('topic tabs omit unmodified automatic choices, debug switches and launcher 
   assert.deepEqual(keysOf(advanced.groups.filter((group) => group.name === DEBUG_GROUP)), []);
 });
 
-test('automatic choices keep their search links and every customized or pending value', () => {
-  for (const key of ['keyboard_mode', 'minimum_fps_target', 'amd_av1_tiles', 'nvenc_split_encode']) assert.ok(AUTOMATIC_KEYS.has(key), key);
+test('automatic choices fold in their own group and keep their search links and overrides', () => {
+  for (const key of ['keyboard_mode', 'minimum_fps_target', 'amd_av1_tiles', 'nvenc_split_encode',
+    'fec_percentage', 'dd_config_revert_delay', 'nvenc_twopass', 'amd_preanalysis']) assert.ok(AUTOMATIC_KEYS.has(key), key);
   for (const key of AUTOMATIC_KEYS) {
     const setting = byKey.get(key);
     assert.ok(setting && !setting.partOf, key);
     assert.equal(tierOf(key), 'everyday', key);
-    const listed = (input) => keysOf(layoutOf(topicTab(setting), input).groups).includes(key);
-    assert.equal(listed({}), false, key);
-    assert.equal(listed({ requested: key }), true, key);
-    assert.equal(listed({ changed: (row) => row.key === key }), true, key);
-    assert.equal(listed({ requested: key, visible: () => false }), false, key);
+    const name = topicGroup(setting);
+    const places = (input) => {
+      const groups = layoutOf(topicTab(setting), input).groups;
+      const group = groups.find((candidate) => candidate.name === name);
+      return [keysOf(groups).includes(key), !!group?.automatic?.includes(setting)];
+    };
+    const changed = (row) => row.key === key;
+    assert.deepEqual(places({}), [false, true], key);
+    assert.deepEqual(places({ requested: key }), [true, false], key);
+    assert.deepEqual(places({ changed }), [true, false], key);
+    // Typing in a revealed control must not move or duplicate it.
+    assert.deepEqual(places({ changed, automaticOpen: { [name]: true } }), [false, true], key);
+    assert.deepEqual(places({ requested: key, visible: () => false }), [false, false], key);
+    assert.deepEqual(places({ automaticOpen: { [name]: true }, visible: () => false }), [false, false], key);
   }
   for (const key of ['stream_preset', 'bitrate_adaptation', 'capture', 'encoder', 'hevc_mode', 'av1_mode']) {
     assert.equal(AUTOMATIC_KEYS.has(key), false, key);
