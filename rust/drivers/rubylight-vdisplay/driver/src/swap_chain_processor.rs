@@ -397,6 +397,7 @@ impl SwapChainProcessor {
                     rings.readable_source = None;
                     rings.retained.latest = false;
                     if let Some(h) = &rings.handles {
+                        h.cancel_preparation();
                         h.reject_direct(0);
                     }
                 }
@@ -890,6 +891,9 @@ impl RingState12 {
     }
 
     fn teardown(&mut self, device: &Arc<Direct3DDevice>, d3d12: &ID3D12Device, mut copier: Copier) {
+        if let Some(h) = &self.handles {
+            h.cancel_preparation();
+        }
         // Always drain or verify confirmed hardware removal before dropping D3D12
         // textures, command allocators, and fences — never skip GPU draining merely
         // because `device` was software-retired (`retire_pool` or a drain timeout).
@@ -924,7 +928,8 @@ impl RingState12 {
         copier: &mut Copier,
         worker_id: u64,
     ) -> bool {
-        if self.seen == Some(monitor.ring_gen.load(Ordering::Acquire)) {
+        let sequence = monitor.ring_gen.load(Ordering::Acquire);
+        if self.seen == Some(sequence) {
             // This handshake belongs to the old RGB generation. Publish as
             // usual until compilation finishes, even for an idle desktop.
             if let Some(h) = &self.handles
@@ -935,7 +940,7 @@ impl RingState12 {
                 if self.readable_source != Some((h.width, h.height, h.format)) {
                     h.header().direct_prepared(false);
                 } else if let Some(ready) =
-                    copier.warm_direct(d3d12, h.format == ring::FORMAT_RGBA16F)
+                    copier.warm_direct(d3d12, sequence, h.format == ring::FORMAT_RGBA16F)
                 {
                     h.header().direct_prepared(ready);
                 }
@@ -1069,6 +1074,11 @@ impl RingState12 {
         let eligible =
             direct_color(format, color) && crate::copier::direct::Direct::shader_readable(&desc);
         self.readable_source = eligible.then_some((width, height, format));
+        if let Some(h) = &self.handles
+            && self.readable_source != Some((h.width, h.height, h.format))
+        {
+            h.cancel_preparation();
+        }
         self.retained.latest = false;
         if !eligible && let Some(h) = self.handles.as_ref().filter(|h| h.is_direct()) {
             h.reject_direct(format);
@@ -1370,10 +1380,8 @@ impl RingState11 {
         if self.seen == Some(monitor.ring_gen.load(Ordering::Acquire)) {
             // The assignment may have fallen back to D3D11 after the host
             // chose D3D12. Leave the working RGB generation in place.
-            if let Some(h) = &self.handles
-                && h.header().direct_setup() == ring::DirectSetup::Requested
-            {
-                h.header().direct_prepared(false);
+            if let Some(h) = &self.handles {
+                h.cancel_preparation();
             }
             return false;
         }
@@ -1403,6 +1411,7 @@ impl RingState11 {
         let Some(h) = &self.handles else {
             return true;
         };
+        h.cancel_preparation();
         match OpenRing11::open(h.clone(), device, d3d11, context) {
             Ok(mut open) => {
                 dbglog!(

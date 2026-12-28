@@ -175,6 +175,7 @@ pub enum DirectSetup {
     Requested,
     Ready,
     Unavailable,
+    Switching,
 }
 
 /// The driver's copies: which queue does them and how long the newest finished sample ran, a packed
@@ -560,6 +561,7 @@ impl<'a> Header<'a> {
             0 => DirectSetup::Idle,
             1 => DirectSetup::Requested,
             2 => DirectSetup::Ready,
+            4 => DirectSetup::Switching,
             _ => DirectSetup::Unavailable,
         }
     }
@@ -574,19 +576,34 @@ impl<'a> Header<'a> {
         );
     }
 
-    /// Driver confirms only once the pipeline is ready for an immediate switch.
+    /// The driver can withdraw a ready reply if the acquisition or worker
+    /// changes while the host allocates the next ring.
     pub fn direct_prepared(&self, ready: bool) {
         let result = if ready {
             DirectSetup::Ready
         } else {
             DirectSetup::Unavailable
         };
-        let _ = self.words[W_DIRECT_SETUP].compare_exchange(
-            DirectSetup::Requested as u64,
-            result as u64,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
+        let _ =
+            self.words[W_DIRECT_SETUP].fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
+                (state == DirectSetup::Requested as u64
+                    || (!ready && state == DirectSetup::Ready as u64))
+                    .then_some(result as u64)
+            });
+    }
+
+    /// Host commits only if eligibility is still current immediately before
+    /// retiring RGB. A later source change is handled on the new generation.
+    #[must_use]
+    pub fn begin_direct_switch(&self) -> bool {
+        self.words[W_DIRECT_SETUP]
+            .compare_exchange(
+                DirectSetup::Ready as u64,
+                DirectSetup::Switching as u64,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
     }
 
     // Both sides, fence ring.

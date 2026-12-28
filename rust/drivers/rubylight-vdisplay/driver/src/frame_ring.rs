@@ -167,6 +167,17 @@ impl RingHandles {
         self.conversion.is_some()
     }
 
+    /// Withdraw an outstanding offer without disturbing RGB publication.
+    pub fn cancel_preparation(&self) {
+        let header = self.header();
+        if matches!(
+            header.direct_setup(),
+            ring::DirectSetup::Requested | ring::DirectSetup::Ready
+        ) {
+            header.direct_prepared(false);
+        }
+    }
+
     /// A later retained snapshot or swap-chain reassignment must not overwrite this
     /// generation's failure. The host can replace it immediately with an RGB ring.
     pub fn reject_direct(&self, detail: u32) {

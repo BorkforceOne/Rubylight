@@ -63,7 +63,7 @@ impl Session {
                 header.prepare_direct();
                 return Ok(());
             }
-            ring::DirectSetup::Requested => return Ok(()),
+            ring::DirectSetup::Requested | ring::DirectSetup::Switching => return Ok(()),
             ring::DirectSetup::Unavailable => {
                 self.direct_allowed = false;
                 tracing::warn!(

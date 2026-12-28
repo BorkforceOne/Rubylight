@@ -413,11 +413,16 @@ impl Copier {
         self.warmup.busy()
     }
 
-    pub(crate) fn warm_direct(&mut self, device: &ID3D12Device, ten_bit: bool) -> Option<bool> {
+    pub(crate) fn warm_direct(
+        &mut self,
+        device: &ID3D12Device,
+        sequence: u64,
+        ten_bit: bool,
+    ) -> Option<bool> {
         if self.kind != CopyQueue::Compute {
             return Some(false);
         }
-        self.warmup.prepare(device, ten_bit)
+        self.warmup.prepare(device, sequence, ten_bit)
     }
 
     pub(crate) fn prepare_direct(

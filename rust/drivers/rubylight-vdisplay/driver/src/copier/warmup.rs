@@ -9,6 +9,8 @@ use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 #[derive(Default)]
 pub(super) struct Warmup {
     pub(super) task: Option<JoinHandle<Option<Pipeline>>>,
+    /// Driver registration sequence and variant, never a recycled host ID.
+    requested: (u64, bool),
     pub(super) ready: Option<Pipeline>,
 }
 
@@ -19,14 +21,22 @@ impl Warmup {
 
     /// None while a job is still working. A failed build only disables the
     /// requesting generation. The RGB ring is still valid.
-    pub(super) fn prepare(&mut self, device: &ID3D12Device, ten_bit: bool) -> Option<bool> {
+    pub(super) fn prepare(
+        &mut self,
+        device: &ID3D12Device,
+        sequence: u64,
+        ten_bit: bool,
+    ) -> Option<bool> {
         if self.busy() {
             return None;
         }
         if let Some(task) = self.task.take() {
-            self.ready = task.join().ok().flatten();
-            if self.ready.is_none() {
-                return Some(false);
+            match task.join().ok().flatten() {
+                Some(pipeline) => self.ready = Some(pipeline),
+                None if self.requested == (sequence, ten_bit) => return Some(false),
+                // The old request was abandoned. An unsuccessful warmup
+                // says nothing about the new generation or its format.
+                None => {}
             }
         }
         if self.ready.as_ref().is_some_and(|p| p.ten_bit == ten_bit) {
@@ -47,6 +57,7 @@ impl Warmup {
                     })
                     .ok()
             });
+        self.requested = (sequence, ten_bit);
         self.task = job.ok();
         self.task.is_none().then_some(false)
     }

@@ -164,6 +164,14 @@ impl Session {
             .iter()
             .map(|slot| slot.texture.as_raw() as usize)
             .collect();
+        if direct.is_some() {
+            // Allocating a full set of YUV slots can span several presents.
+            // Only retire RGB if the driver still approves this acquisition.
+            anyhow::ensure!(
+                self.ring.section.header().begin_direct_switch(),
+                "display eligibility changed while preparing YUV slots"
+            );
+        }
         self.last_desktop = None;
         // Synchronously clear and drain the previous fence ring before dropping
         // its shared D3D12 resources (#148).

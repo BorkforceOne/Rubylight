@@ -80,6 +80,36 @@ fn direct_setup_is_scoped_to_the_rgb_generation_and_leaves_every_slot_alone() {
 }
 
 #[test]
+fn a_changed_surface_can_revoke_ready_until_the_host_commits_the_switch() {
+    let w = words();
+    let h = Header::new(&w).unwrap();
+    for (generation, revoke_first) in [(1, true), (2, false)] {
+        h.init(Layout {
+            kind: Kind::Fence,
+            slot_count: 2,
+            width: 640,
+            height: 384,
+            format: FORMAT_BGRA8,
+            generation,
+        });
+        h.prepare_direct();
+        assert!(!h.begin_direct_switch());
+        h.direct_prepared(true);
+        if revoke_first {
+            h.direct_prepared(false);
+            assert!(!h.begin_direct_switch(), "keep the working RGB generation");
+            h.direct_prepared(true);
+            assert_eq!(h.direct_setup(), DirectSetup::Unavailable);
+        } else {
+            assert!(h.begin_direct_switch());
+            h.direct_prepared(false);
+            assert_eq!(h.direct_setup(), DirectSetup::Switching);
+            assert!(!h.begin_direct_switch(), "one host commit per generation");
+        }
+    }
+}
+
+#[test]
 fn the_header_fits_its_page_and_initialises() {
     assert_eq!(HEADER_BYTES, 648);
     // What a driver before the copies were timed maps: the word is behind it.
