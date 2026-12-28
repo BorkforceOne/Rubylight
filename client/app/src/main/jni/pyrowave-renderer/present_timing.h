@@ -281,9 +281,8 @@ private:
     // answer further out than twice that cannot be a schedule; bounding it also keeps the
     // conversion back to nanoseconds from overflowing whatever the schedule answers.
     static constexpr int64_t kHostHoldLimitNs = 100'000'000;
-    // planHeld(): the draw's part of the lead; how much later than the lead's time a picture may be for
-    // its refresh; how much earlier beyond two refreshes; and how long all must have been a refresh too
-    // early before they are shown one sooner.
+    // Drawing time, tolerated lateness, extra slack beyond two queued refreshes,
+    // and how long a shorter delay must be possible before we choose it.
     static constexpr int64_t kHeldDrawNs = 4'200'000;
     static constexpr int64_t kHeldLateNs = 1'500'000;
     static constexpr int64_t kHeldEarlyNs = 2'000'000;
@@ -354,10 +353,9 @@ private:
     // Each picture gets the refresh as far after the last picture's as the PC's times are apart, and
     // keeps it although it was ready somewhat earlier or later: shown evenly, without a delay added
     // up over the stream. One too late for its refresh, or ready more than two too early, takes the
-    // first it can have, and the next ones follow from there. Once all have been a refresh too early
-    // for a while (kHeldSurplusNs), they move one back: that picture replaces the last, and giving the
-    // delay back right after a pause of the network would cost one more with every pause. This also takes
-    // up the difference between the PC's clock and the display's.
+    // first it can have, and the next ones follow from there. Wait for kHeldSurplusNs of early
+    // pictures before reducing the delay. At one picture per refresh, moving back a refresh
+    // replaces the previous picture, so doing that after every brief stall costs a picture.
     // None is for an earlier refresh than the last one's: the compositor takes them in turn, so it
     // shows at that one instead of the last.
     //
@@ -386,20 +384,30 @@ private:
             const int64_t keptNs = fractional ? nextVsync(mappedNs)
                     : nextVsync(lastPlan_.targetNs + refreshes * periodNs_ - periodNs_ / 2);
             const int64_t earlyNs = keptNs - readyNs - leadNs;
-            if (earlyNs >= -kHeldLateNs && earlyNs <= periodNs_ * 2 + kHeldEarlyNs + networkHoldNs_) {
+            const bool canKeep = earlyNs >= -kHeldLateNs &&
+                    earlyNs <= periodNs_ * 2 + kHeldEarlyNs + networkHoldNs_;
+            // At 50 fps on 120 Hz a 6 ms delay costs a refresh on some pictures only.
+            // Measure it before rounding so the others don't restart the wait.
+            const bool surplus = fractional ? mappedNs > earliestNs : earlyNs >= periodNs_ + networkHoldNs_;
+            if (!canKeep || !surplus) surplusSinceNs_ = 0;
+            else if (surplusSinceNs_ == 0) surplusSinceNs_ = readyNs;
+            const bool recover = surplusSinceNs_ != 0 && readyNs - surplusSinceNs_ >= kHeldSurplusNs;
+            if (recover) surplusSinceNs_ = 0;
+
+            if (canKeep && !recover) {
                 targetNs = keptNs;
                 idealNs = mappedNs;
-                if (earlyNs < periodNs_ + networkHoldNs_) {
-                    surplusSinceNs_ = 0;
-                } else if (surplusSinceNs_ == 0) {
-                    surplusSinceNs_ = readyNs;
-                } else if (readyNs - surplusSinceNs_ >= kHeldSurplusNs) {
-                    targetNs = fractional ? nextVsync(earliestNs) : keptNs - periodNs_;
-                    idealNs = earliestNs;
-                    surplusSinceNs_ = 0;
+            } else if (fractional) {
+                // Restore the clock from before the miss if it still fits the usual
+                // tolerance. One arrival's jitter could otherwise shift every later target.
+                const int64_t beforeMissNs = mappedNs - missShiftNs_;
+                if (missShiftNs_ > 0 && std::abs(beforeMissNs - earliestNs) <= kHeldLateNs) {
+                    idealNs = beforeMissNs;
+                    targetNs = nextVsync(idealNs);
                 }
-            } else {
-                surplusSinceNs_ = 0;
+                missShiftNs_ = std::max<int64_t>(0, earliestNs - mappedNs);
+            } else if (recover) {
+                targetNs = keptNs - periodNs_;
             }
             if (fractional) {
                 // A late picture or a recovered refresh can put two on the same slot.
@@ -411,6 +419,9 @@ private:
                 const int64_t nextNs = shortestNs <= limitNs ? shortestNs : previousNs + periodNs_;
                 if (nextNs <= limitNs) targetNs = std::max(targetNs, nextNs);
             }
+        } else if (fractional) {
+            surplusSinceNs_ = 0;
+            missShiftNs_ = 0;
         }
         if (anchored_) targetNs = std::max(targetNs, nextVsync(lastPlan_.targetNs - periodNs_ / 2));
         anchored_ = true;
@@ -509,6 +520,7 @@ private:
         nextPending_ = 0;
         settling_ = 3;
         surplusSinceNs_ = 0;
+        missShiftNs_ = 0;
     }
     void clearLearning() {
         needs_ = {};
@@ -550,6 +562,7 @@ private:
     unsigned heldPatience_ = kHeldPatience;
     bool heldTried_ = false;
     int64_t surplusSinceNs_ = 0;
+    int64_t missShiftNs_ = 0;
     std::array<int64_t, kNetworkPictures> arrivedLate_{};
     size_t arrivals_ = 0;
     int64_t networkHoldNs_ = 0;

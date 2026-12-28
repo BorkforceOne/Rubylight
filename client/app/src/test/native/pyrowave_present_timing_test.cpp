@@ -616,28 +616,65 @@ static void testHeldPicturesKeepFractionalCadence() {
     }
 }
 
-static void testHeldPicturesRecoverWithoutSharingARefresh() {
-    for (const auto &[fps, hz, late, delayNs, phase] : {
-            std::tuple{60, 100, 1, 11 * ms, 0}, {75, 120, 3, 8 * ms, 0}, {45, 120, 2, 12 * ms, 0},
-            {24, 60, 1, 37'500'000, 0}, {45, 144, 3, 8'888'888, 2}}) {
+static void checkHeldPictureRecovery(int phase, int64_t jitterNs) {
+    for (const auto &[fps, hz, late, delayNs] : {
+            std::tuple{60, 100, 1, 11 * ms}, {75, 120, 3, 8 * ms}, {45, 120, 2, 12 * ms},
+            {24, 60, 1, 37'500'000}, {45, 144, 3, 8'888'888}, {50, 120, 1, 6 * ms}}) {
         Timing timing;
         const int64_t period = 1'000'000'000 / hz;
         timing.configure(Timing::Mode::Balanced, period);
         timing.setStreamInterval(1'000'000'000 / fps);
         timing.holdRefreshes(true);
         timing.observeVsync(epoch + period * phase / 12);
+        Timing clean = timing;
         int64_t last = 0;
         for (int i = 0; i <= 300; ++i) {
             const int64_t us = i * 1'000'000LL / fps;
-            const int64_t ready = epoch + us * 1000 + (i == late ? delayNs : 0);
+            const int64_t onTime = epoch + us * 1000 + i % 7 * jitterNs;
+            const auto expected = clean.plan(1'000'000 + us, onTime);
+            const int64_t ready = onTime + (i == late ? delayNs : 0);
             const auto plan = timing.plan(1'000'000 + us, ready);
             assert(plan.targetNs > last);
+            const int64_t slack = plan.targetNs - ready - timing.leadNs();
+            assert(slack >= -3 * ms / 2 && slack <= 2 * period + 2 * ms);
+            const int64_t queueLimit = 2 * period + 3 * ms / 2;
+            assert(plan.submitNs == ready + std::max<int64_t>(0, slack - queueLimit));
             if (i > late + 2) {
                 const int64_t step = plan.targetNs - last;
                 assert(step == hz / fps * period || step == (hz / fps + 1) * period);
             }
-            if (i > fps) assert(plan.targetNs - ready < timing.leadNs() + period);
+            if (i > fps) {
+                assert(slack < period);
+                assert(plan.targetNs == expected.targetNs && plan.idealNs == expected.idealNs);
+            }
             last = plan.targetNs;
+        }
+    }
+}
+
+static void testHeldPicturesRecoverWithoutSharingARefresh() {
+    for (int phase = 0; phase < 12; ++phase) {
+        checkHeldPictureRecovery(phase, 0);
+        checkHeldPictureRecovery(phase, ms / 10); // Both runs get the same 0 to 0.6 ms jitter.
+    }
+}
+
+// A picture that needs the extra time again, or a pause, restarts the 300 ms wait.
+static void testFractionalRecoveryNeedsSustainedSurplus() {
+    for (bool pause : {false, true}) {
+        Timing timing;
+        timing.configure(Timing::Mode::Balanced, 8'333'333);
+        timing.setStreamInterval(20 * ms);
+        timing.holdRefreshes(true);
+        timing.observeVsync(epoch);
+        for (int i = 0; i <= 32; ++i) {
+            const bool resumed = pause && i >= 10;
+            const int64_t us = i * 20'000 + (resumed ? 1'000'000 : 0);
+            const int64_t onTime = epoch + us * 1000;
+            const int64_t delay = resumed ? 5 * ms : 6 * ms;
+            const auto plan = timing.plan(1'000'000 + us, onTime + (i == 1 || i == 10 ? delay : 0));
+            // Picture 11 starts the new run. Fifteen pictures later it has lasted 300 ms.
+            assert(plan.idealNs == onTime + timing.leadNs() + (i >= 1 && i < 26 ? delay : 0));
         }
     }
 }
@@ -1097,6 +1134,7 @@ int main() {
     testHeldPicturesKeepTheHostsCadence();
     testHeldPicturesKeepFractionalCadence();
     testHeldPicturesRecoverWithoutSharingARefresh();
+    testFractionalRecoveryNeedsSustainedSurplus();
     testHeldPicturesAboveFourRefreshes();
     testAHeldPictureTooLateMovesOnAndAPauseStartsAnew();
     testHeldPicturesGiveBackTheDelayOfAHitch();
