@@ -69,6 +69,37 @@ public class PadGroupsTest extends ModernControllerHarness {
         assertEquals("", json.customButton("k9").groupId);
     }
 
+    @Test public void malformedMembershipCannotAliasAValidGroup() {
+        PadLayout draft = buttons(false);
+        draft.customButton("k9").groupId = "m!enu";
+        assertEquals("", PadLayout.parse(draft.serialize()).customButton("k9").groupId);
+        PadLayout restored = new PadLayout();
+        assertTrue(PadCustomButtonCodec.applyJson(restored, PadCustomButtonCodec.toJson(draft)));
+        assertEquals("", restored.customButton("k9").groupId);
+        assertEquals("menu", restored.customButton("k162").groupId);
+    }
+
+    @Test public void anEmptyGroupDoesNotCatchTheNextPressInPlayOrTest() {
+        PadLayout draft = buttons(true);
+        for (String id : List.of("k162", "k160", "k9")) draft.removeCustomButton(id);
+        pad = controller(GAME);
+        pad.save(draft, false);
+        pad.refreshLayout();
+        layout();
+        tap(frame, 320, 360);
+        layout();
+        tap(frame, 1280, 360);
+        assertEquals(List.of("+G", "-G"), keys);
+        pad.startEditing();
+        PadEditor editor = (PadEditor) frame.getChildAt(frame.getChildCount() - 1);
+        editor.setTestMode(true);
+        layout();
+        PadEditorSurface surface = org.robolectric.util.ReflectionHelpers.getField(editor, "surface");
+        tap(surface, 320, 360);
+        assertNull(org.robolectric.util.ReflectionHelpers.getField(surface, "testGroup"));
+        pad.finishEditing(false);
+    }
+
     @Test public void threeFingerChordThenOutsideTapConsumesTheWholeGesture() {
         open(buttons(false));
         fingers(MotionEvent.ACTION_DOWN, 560);

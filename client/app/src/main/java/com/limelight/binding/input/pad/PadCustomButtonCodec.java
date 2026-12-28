@@ -288,7 +288,7 @@ public final class PadCustomButtonCodec {
                 b.secondary = PadButtonAction.parseWire(fields[14]);
             }
             if (fields.length > 16) b.setPicture(fields[16]);
-            if (fields.length > 15) b.groupId = PadTouchZone.sanitizeId(unescape(fields[15]), "");
+            if (fields.length > 15) b.groupId = unescape(fields[15]);
             if (kind == PadCustomButton.BindingKind.GROUP) b.setGroup(b.closeAfterPress);
             if (kind == PadCustomButton.BindingKind.SLIDER) b.setSlider(b.axis, b.vertical, b.spring);
             return b;
@@ -625,7 +625,7 @@ public final class PadCustomButtonCodec {
                 b.secondary = PadButtonAction.parseWire(secondaryWire);
             }
             b.setPicture(map.str("picture", ""));
-            b.groupId = PadTouchZone.sanitizeId(map.str("group", ""), "");
+            b.groupId = map.str("group", "");
             if (kind == PadCustomButton.BindingKind.SLIDER && !applyBindingSpec(b, kind, map.str("slider", ""))) return null;
             if (kind == PadCustomButton.BindingKind.GROUP) b.setGroup(map.bool("close_after_press", true));
             return b;

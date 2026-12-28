@@ -127,6 +127,10 @@ abstract class ModernControllerHarness {
     }
 
     void fingers(int action, float... xs) {
+        fingers(frame, action, xs);
+    }
+
+    void fingers(View target, int action, float... xs) {
         MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[xs.length];
         MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[xs.length];
         for (int i = 0; i < xs.length; i++) {
@@ -139,7 +143,7 @@ abstract class ModernControllerHarness {
         }
         MotionEvent event = MotionEvent.obtain(0, 10, action, xs.length, props, coords,
                 0, 0, 1, 1, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0);
-        assertTrue(frame.dispatchTouchEvent(event));
+        assertTrue(target.dispatchTouchEvent(event));
         event.recycle();
     }
 

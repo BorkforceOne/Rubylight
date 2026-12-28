@@ -701,6 +701,12 @@ final class PadEditorSurface extends View {
         return false;
     }
 
+    private void sampleTestSlider(PadCustomButton button, float x, float y, float width, float height) {
+        button.bounds(width, height, density, box);
+        testSliders[draft.customButtons().indexOf(button)] =
+                PadSlider.value(button, x - box[0], y - box[1], box[2], box[3], density);
+    }
+
     private boolean onTestTouchEvent(MotionEvent event) {
         float w = getWidth(), h = getHeight();
         long now = SystemClock.uptimeMillis();
@@ -711,11 +717,14 @@ final class PadEditorSurface extends View {
                 if (testPointerIds[i] != id || testPointerCustomId[i] == null) continue;
                 PadCustomButton button = draft.customButton(testPointerCustomId[i]);
                 if (button == null) continue;
-                if (button.bindingKind == PadCustomButton.BindingKind.SLIDER && button.spring) {
-                    testSliders[draft.customButtons().indexOf(button)] = 0;
+                if (button.bindingKind == PadCustomButton.BindingKind.SLIDER) {
+                    int pointer = event.getActionIndex();
+                    if (button.spring) testSliders[draft.customButtons().indexOf(button)] = 0;
+                    else sampleTestSlider(button, event.getX(pointer), event.getY(pointer), w, h);
                 }
-                if (button.bindingKind == PadCustomButton.BindingKind.GROUP) testGroup = button;
-                else if (testGroup != null && testGroup.closeAfterPress && testGroup.id.equals(button.groupId)) {
+                if (button.bindingKind == PadCustomButton.BindingKind.GROUP) {
+                    if (draft.hasGroupMembers(button.id)) testGroup = button;
+                } else if (testGroup != null && testGroup.closeAfterPress && testGroup.id.equals(button.groupId)) {
                     closeTestGroup();
                 }
             }
@@ -829,9 +838,7 @@ final class PadEditorSurface extends View {
                 float x = event.getX(pIdx), y = event.getY(pIdx);
                 PadCustomButton custom = draft.customButton(testPointerCustomId[slot]);
                 if (custom != null && custom.bindingKind == PadCustomButton.BindingKind.SLIDER) {
-                    custom.bounds(w, h, density, box);
-                    testSliders[draft.customButtons().indexOf(custom)] =
-                            PadSlider.value(custom, x - box[0], y - box[1], box[2], box[3], density);
+                    sampleTestSlider(custom, x, y, w, h);
                 }
                 PadLayout.Control control = testPointerControl[slot];
                 if (control == null || !editor.onSurface(control)) continue;

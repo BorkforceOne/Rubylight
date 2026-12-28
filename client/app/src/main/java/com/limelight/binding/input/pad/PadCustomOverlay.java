@@ -241,7 +241,7 @@ final class PadCustomOverlay {
         boolean groups = false;
         for (PadCustomButtonView bv : buttonViews) {
             if (!bv.button.groupId.isEmpty()) continue;
-            if (bv.button.bindingKind == PadCustomButton.BindingKind.GROUP) {
+            if (bv.button.bindingKind == PadCustomButton.BindingKind.GROUP && layout.hasGroupMembers(bv.button.id)) {
                 groups = true;
                 bv.groupTap = () -> showGroup(bv.button);
                 bv.setContentDescription(context.getString(com.limelight.R.string.pad_group) + " " + bv.button.groupName());

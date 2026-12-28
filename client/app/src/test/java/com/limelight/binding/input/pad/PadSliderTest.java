@@ -49,6 +49,26 @@ public class PadSliderTest extends ModernControllerHarness {
         assertArrayEquals(new int[7], last());
     }
 
+    @Test public void testModeSamplesBothHoldSlidersOnLiftWithoutAMove() {
+        ModernController pad = show(slider("x", PadCustomButton.Axis.LX, .25f, false, false),
+                slider("y", PadCustomButton.Axis.LY, .75f, false, false));
+        pad.startEditing();
+        PadEditor editor = (PadEditor) frame.getChildAt(frame.getChildCount() - 1);
+        editor.setTestMode(true);
+        layout();
+        PadEditorSurface surface = org.robolectric.util.ReflectionHelpers.getField(editor, "surface");
+        float[] values = org.robolectric.util.ReflectionHelpers.getField(surface, "testSliders");
+        fingers(surface, MotionEvent.ACTION_DOWN, 400);
+        fingers(surface, MotionEvent.ACTION_POINTER_DOWN | 1 << 8, 400, 1200);
+        fingers(surface, MotionEvent.ACTION_POINTER_UP | 1 << 8, 400, 1355);
+        assertEquals(1f, values[1], .01f);
+        assertEquals(0f, values[0], .01f);
+        fingers(surface, MotionEvent.ACTION_UP, 245);
+        assertEquals(-1f, values[0], .01f);
+        assertEquals(1f, values[1], .01f);
+        pad.finishEditing(false);
+    }
+
     @Test public void verticalTriggerHoldsUntilFocusLossOrCancel() {
         show(slider("throttle", PadCustomButton.Axis.RT, .5f, true, false));
         PadCustomButtonView view = null;
