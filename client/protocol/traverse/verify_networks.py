@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 from pathlib import Path
+import re
 import struct
 import zipfile
 
@@ -26,6 +27,12 @@ def check_inventory(library, binary, record, windows_arch):
         if binary[:4] != b"\x7fELF" or binary[18:20] != struct.pack("<H", machine):
             raise ValueError(f"{library}: wrong Android architecture")
 
+    sections = re.split(r"(?m)^--- (.+) ---$", record)
+    licenses = set()
+    for label, body in zip(sections[1::2], sections[2::2]):
+        if not body.strip():
+            raise ValueError(f"{library}: empty license {label}")
+        licenses.add(label)
     if "rltsnet" in library:
         pins = set((ROOT / "tsnet/go.sum").read_text(encoding="utf-8").splitlines())
         head = record.partition("\n--- ")[0].splitlines()
@@ -33,8 +40,18 @@ def check_inventory(library, binary, record, windows_arch):
         if (f"go1.27.5 {platform} {arch}" not in head or f"Build tags {TAGS}" not in head
                 or not any(line.startswith("tailscale.com v1.106.8 ") for line in modules)):
             raise ValueError(f"{library}: unexpected tsnet build")
+        # The pinned Go linker embeds one tab-separated dep record per linked
+        # module. Compare the whole set, even on a promotion runner without Go.
+        linked = [line.decode().replace("\t", " ") for line in
+                  re.findall(rb"(?m)^dep\t([^\n]+)", binary)]
+        if sorted(modules) != sorted(linked):
+            raise ValueError(f"{library}: license inventory differs from linked modules")
+        roots = {label.rpartition("/")[0] for label in licenses
+                 if label.rpartition("/")[2].upper().startswith(("LICENSE", "LICENCE", "COPYING"))}
+        if "go1.27.5" not in roots:
+            raise ValueError(f"{library}: missing Go runtime license")
         for line in modules:
-            if line not in pins or f"--- {line.split()[0]}/" not in record:
+            if line not in pins or line.split()[0] not in roots:
                 raise ValueError(f"{library}: missing module pin or license for {line}")
     else:
         for required_notice in (REVISION, "c53c6bd9c320ea839c525972d8afba448a58606e ext/ZeroTierOne",
