@@ -1128,7 +1128,9 @@ Redacted logs, oldest line first; addresses, PC names, user folders, PINs and cr
                 self.launcher.open(Screen::Apps(host));
             }
             Command::SaveSettings => {
-                nightjar_core::internet::networks::set_enabled(self.launcher.settings.internet_play);
+                nightjar_core::internet::networks::set_enabled(
+                    self.launcher.settings.internet_play,
+                );
                 self.pads.configure(&self.launcher.settings);
                 if let Err(e) = self.store.save_settings(&self.launcher.settings) {
                     eprintln!("nightjar: saving settings failed: {e}");
