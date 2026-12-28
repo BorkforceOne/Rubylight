@@ -432,18 +432,22 @@ impl MouseSpeed {
     }
 }
 
-pub type MouseButtons = std::collections::BTreeMap<u8, [bool; 2]>;
+pub type MouseButtons = std::collections::BTreeMap<u8, [bool; 3]>;
 
 #[derive(Clone, Copy)]
 pub enum ButtonSource {
     Mouse,
     Remote,
+    Controllers,
 }
 
 impl ButtonSource {
-    /// Send only the first press and the last release, even when both devices drag.
+    /// Send only the first press and the last release, even across devices.
     pub fn changed(self, held: &mut MouseButtons, button: u8, down: bool) -> bool {
         let was_down = held.contains_key(&button);
+        if !down && !was_down {
+            return false;
+        }
         let sources = held.entry(button).or_default();
         sources[self as usize] = down;
         let is_down = sources.contains(&true);

@@ -118,7 +118,7 @@ impl<'a> App<'a> {
     pub(super) fn release_stream_inputs(&mut self) {
         self.release_shortcut();
         let keys = std::mem::take(&mut self.held_keys);
-        let mouse = std::mem::take(&mut self.held_mouse_buttons);
+        let mouse = std::mem::take(&mut self.pads.held_mouse_buttons);
         if let Some(running) = &self.running {
             let pads = &mut self.pads;
             running.session.input(|q| {
@@ -236,7 +236,7 @@ impl<'a> App<'a> {
                     if let Some(button) = input::mouse_button_for(b, self.stream_mouse_nav_buttons)
                     {
                         let changed =
-                            ButtonSource::Mouse.changed(&mut self.held_mouse_buttons, button, down);
+                            ButtonSource::Mouse.changed(&mut self.pads.held_mouse_buttons, button, down);
                         let send_abs = self.stream_mouse_mode == MouseMode::Absolute;
                         let (cx, cy, cw, ch) = self.pointer_on_picture(x, y);
                         self.with_input(|q| {
@@ -510,7 +510,7 @@ impl<'a> App<'a> {
                     });
                 }
                 StreamKey::Mouse(button) => {
-                    if ButtonSource::Remote.changed(&mut self.held_mouse_buttons, button, down) {
+                    if ButtonSource::Remote.changed(&mut self.pads.held_mouse_buttons, button, down) {
                         self.with_input(|q| {
                             let _ = q.send_mouse_button(button, down);
                         });
