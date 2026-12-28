@@ -666,6 +666,31 @@ fn a_running_host_that_misses_an_answer_is_asked_again() {
     assert_eq!(tries(3, false), (1, false));
 }
 #[test]
+fn retries_cannot_erase_a_partial_busy_answer() {
+    let active = "<root><RustHostVersion>8.1.6</RustHostVersion><RustHostSessionCount>1</RustHostSessionCount>";
+    let idle = "<root><RustHostVersion>8.1.6</RustHostVersion><RustHostSessionCount>0</RustHostSessionCount><RustHostPendingSessionCount>0</RustHostPendingSessionCount><RustHostApplicationActive>0</RustHostApplicationActive></root>";
+    let retry = |last: Option<&str>| {
+        let mut replies = [None, Some(active), None, None, last].into_iter();
+        let answer = answer_of(
+            || {
+                replies
+                    .next()
+                    .unwrap()
+                    .map(str::to_owned)
+                    .ok_or_else(|| std::io::ErrorKind::TimedOut.into())
+            },
+            || true,
+            || {},
+        );
+        activity_in(&answer.unwrap())
+    };
+    for last in [None, Some(""), Some("HTTP/1.1 200 OK\r\n\r\n")] {
+        assert_eq!(retry(last), Activity::Streaming);
+    }
+    // A later complete report can confirm that the stream ended.
+    assert_eq!(retry(Some(idle)), Activity::Idle);
+}
+#[test]
 fn a_stopped_or_unresponsive_host_does_not_block_setup() -> Result<()> {
     // Windows refuses a closed loopback port only after about two seconds.
     let closed = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;

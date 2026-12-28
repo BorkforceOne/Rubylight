@@ -54,6 +54,7 @@ try {
     if ([IO.Directory]::Exists($root)) { [IO.Directory]::Delete($root, $true) }
 }
 
+$installerLog = Join-Path $root 'setup.log'
 function Get-UsbIpState {
     if ($script:Calls -gt 0) { return [pscustomobject]@{ Existing = $true; Ready = $script:ReadyAfter } }
     [pscustomobject]@{ Existing = $script:Existing; Ready = $script:Ready }
@@ -62,7 +63,7 @@ function Start-Process($FilePath, $ArgumentList, $WindowStyle, [switch]$Wait, [s
     $script:Calls++
     Assert ($FilePath -eq 'C:\test only\USBip.exe') 'Wrong installer path'
     Assert ($WindowStyle -eq 'Hidden' -and $Wait -and $PassThru) 'Installer must be hidden and awaited'
-    foreach ($argument in @('/NORESTART', '/RESTARTEXITCODE=3010', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/COMPONENTS="main,client"', '/TASKS="vcredist"', '/LOG="C:\test only\setup.log"')) {
+    foreach ($argument in @('/NORESTART', '/RESTARTEXITCODE=3010', '/VERYSILENT', '/SUPPRESSMSGBOXES', '/COMPONENTS="main,client"', '/TASKS="vcredist"', ('/LOG="{0}"' -f $installerLog))) {
         Assert ($ArgumentList -contains $argument) "Missing installer argument: $argument"
     }
     [pscustomobject]@{ ExitCode = $(if ($script:Calls -le $script:Crashes) { -1073740940 } else { $script:ExitCode }) }
@@ -77,6 +78,7 @@ foreach ($case in @(
     @{ Name = 'restart'; Existing = $false; Ready = $false; Repair = $false; After = $true; Code = 3010; Calls = 1; Error = $false },
     @{ Name = 'failed installer'; Existing = $false; Ready = $false; Repair = $false; After = $false; Code = 5; Calls = 1; Error = $true },
     @{ Name = 'crash, then installed'; Existing = $false; Ready = $false; Repair = $false; After = $true; Code = 3010; Calls = 2; Error = $false; Crashes = 1 },
+    @{ Name = 'crash, log copy fails'; Existing = $false; Ready = $false; Repair = $false; After = $true; Code = 3010; Calls = 2; Error = $false; Crashes = 1; BlockBackup = $true },
     @{ Name = 'two crashes'; Existing = $false; Ready = $false; Repair = $false; After = $true; Code = 0; Calls = 2; Error = $true; Crashes = 2 },
     @{ Name = 'missing driver after success'; Existing = $false; Ready = $false; Repair = $false; After = $false; Code = 0; Calls = 1; Error = $true }
 )) {
@@ -87,12 +89,19 @@ foreach ($case in @(
     $script:ExitCode = $case.Code
     $script:Crashes = [int]$case.Crashes
     $failed = $false
-    try { $code = Install-UsbIpTransport 'C:\test only\USBip.exe' 'C:\test only\setup.log' -Repair:([bool]$case.Repair) } catch { $failed = $true }
+    try {
+        if ($case.BlockBackup) {
+            [void][IO.Directory]::CreateDirectory("$installerLog.first.log")
+            [IO.File]::WriteAllText($installerLog, 'First attempt')
+        }
+        $code = Install-UsbIpTransport 'C:\test only\USBip.exe' $installerLog -Repair:([bool]$case.Repair)
+    } catch { $failed = $true }
+    finally { if ([IO.Directory]::Exists($root)) { [IO.Directory]::Delete($root, $true) } }
     Assert ($failed -eq $case.Error) "Unexpected result: $($case.Name)"
     Assert ($script:Calls -eq $case.Calls) "Unexpected installer launch: $($case.Name)"
     if (!$failed) { Assert ($code -eq $case.Code) "Wrong exit code: $($case.Name)" }
 }
-Write-Output "Eleven USB/IP installer scenarios and the PATH search passed without running an installer (PowerShell $($PSVersionTable.PSVersion))."
+Write-Output "Twelve USB/IP installer scenarios and the PATH search passed without running an installer (PowerShell $($PSVersionTable.PSVersion))."
 
 # Setup runs these scripts in Windows PowerShell 5.1, whose path cmdlets end a
 # script on entries PowerShell 7 answers false for, so run there as well.

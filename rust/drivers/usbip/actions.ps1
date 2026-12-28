@@ -22,7 +22,10 @@ function Install-UsbIpTransport([string]$Installer, [string]$Log, [switch]$Repai
     # A negative code is a crash of the installer itself, not its answer. Windows gets one more try.
     if ($process.ExitCode -lt 0) {
         Write-Host "The USB/IP installer crashed ($($process.ExitCode)). Trying once more."
-        if ([IO.File]::Exists($Log)) { [IO.File]::Copy($Log, "$Log.first.log", $true) }
+        if ([IO.File]::Exists($Log)) {
+            try { [IO.File]::Copy($Log, "$Log.first.log", $true) }
+            catch { Write-Warning "Could not save the first USB/IP installer log: $($_.Exception.Message)" }
+        }
         $process = Start-Process -FilePath $Installer -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
     }
     if ($process.ExitCode -notin @(0, 3010)) { throw "USB/IP installer failed with exit code $($process.ExitCode). See $Log" }

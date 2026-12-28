@@ -608,19 +608,27 @@ pub(super) fn ensure_idle_while(
     }
 }
 /// The first complete answer of up to five tries, the later ones only while the host runs. An empty
-/// or cut off answer may lack the counts of its streams.
+/// or cut off answer may lack the counts of its streams. Keep evidence of
+/// activity until a complete answer can supersede it.
 pub(super) fn answer_of(
     mut ask: impl FnMut() -> std::io::Result<String>,
     host_running: impl Fn() -> bool,
     pause: impl Fn(),
 ) -> std::io::Result<String> {
+    let complete = |answer: &std::io::Result<String>| {
+        answer.as_ref().is_ok_and(|text| text.contains("</root>"))
+    };
     let mut answer = ask();
     for _ in 0..4 {
-        if answer.as_ref().is_ok_and(|text| text.contains("</root>")) || !host_running() {
+        if complete(&answer) || !host_running() {
             break;
         }
         pause();
-        answer = ask();
+        let next = ask();
+        if !complete(&next) && answer.as_ref().is_ok_and(|text| !reports_idle(text)) {
+            continue;
+        }
+        answer = next;
     }
     answer
 }
