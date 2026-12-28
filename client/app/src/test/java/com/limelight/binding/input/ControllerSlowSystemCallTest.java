@@ -1,8 +1,10 @@
 package com.limelight.binding.input;
 
 import android.app.Application;
+import android.content.Intent;
 import android.hardware.BatteryState;
 import android.hardware.lights.LightsManager;
+import android.os.BatteryManager;
 import android.os.Handler;
 import android.os.Vibrator;
 import android.view.InputDevice;
@@ -12,6 +14,8 @@ import com.limelight.nvstream.StreamConfiguration;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.PreferenceConfiguration;
+import org.cgutman.shieldcontrollerextensions.SceChargingState;
+import org.cgutman.shieldcontrollerextensions.SceConnectionType;
 import org.cgutman.shieldcontrollerextensions.SceManager;
 import org.junit.After;
 import org.junit.Before;
@@ -46,7 +50,6 @@ public class ControllerSlowSystemCallTest {
     public static class SlowDevice {
         static volatile CountDownLatch entered;
         static volatile CountDownLatch released;
-        static volatile boolean batteryPresent;
 
         static void block() {
             entered.countDown();
@@ -60,12 +63,7 @@ public class ControllerSlowSystemCallTest {
 
         @Implementation
         protected BatteryState getBatteryState() {
-            block();
-            return new BatteryState() {
-                @Override public int getStatus() { return STATUS_CHARGING; }
-                @Override public float getCapacity() { return 0.5f; }
-                @Override public boolean isPresent() { return batteryPresent; }
-            };
+            throw new AssertionError("A generic Android battery query can stall all input");
         }
 
         @Implementation
@@ -110,7 +108,7 @@ public class ControllerSlowSystemCallTest {
     public void setUp() {
         SlowDevice.entered = new CountDownLatch(1);
         SlowDevice.released = new CountDownLatch(1);
-        SlowDevice.batteryPresent = true;
+
         connection = new RecordingConnection();
         handler = new ControllerHandler(Robolectric.buildActivity(android.app.Activity.class).create().get(),
                 connection, null, new PreferenceConfiguration());
@@ -142,8 +140,22 @@ public class ControllerSlowSystemCallTest {
         assertFalse(poll.isAlive());
     }
 
+    private void useShieldBattery() {
+        ReflectionHelpers.setField(handler, "sceManager", new SlowSce(handler.activityContext) {
+            @Override public boolean isRecognizedDevice(InputDevice device) { return true; }
+            @Override public int getBatteryPercentage(InputDevice device) { SlowDevice.block(); return 50; }
+            @Override public SceChargingState getChargingState(InputDevice device) {
+                return SceChargingState.CHARGING;
+            }
+            @Override public SceConnectionType getConnectionType(InputDevice device) {
+                return SceConnectionType.WIRELESS;
+            }
+        });
+    }
+
     @Test
     public void destroyDoesNotWaitForABlockedBatteryRead() throws InterruptedException {
+        useShieldBattery();
         assertDestroyDoesNotWaitForTheSystemCall(new Thread(context.batteryStateUpdateRunnable));
         assertTrue("nothing reaches the host for a destroyed controller", connection.batteryEvents.isEmpty());
         Handler background = ReflectionHelpers.getField(handler, "backgroundThreadHandler");
@@ -239,7 +251,8 @@ public class ControllerSlowSystemCallTest {
     }
 
     @Test
-    public void aBatteryReadThatReturnsStillReachesTheHostAndKeepsPolling() {
+    public void shieldReadReachesTheHostAndWaitsForAnotherEvent() {
+        useShieldBattery();
         SlowDevice.released.countDown();
         context.batteryStateUpdateRunnable.run();
 
@@ -247,17 +260,43 @@ public class ControllerSlowSystemCallTest {
         assertEquals(MoonBridge.LI_BATTERY_STATE_CHARGING, connection.batteryEvents.get(0)[1]);
         assertEquals(50, connection.batteryEvents.get(0)[2]);
         Handler background = ReflectionHelpers.getField(handler, "backgroundThreadHandler");
-        assertTrue(background.hasCallbacks(context.batteryStateUpdateRunnable));
+        assertFalse(background.hasCallbacks(context.batteryStateUpdateRunnable));
     }
 
     @Test
-    public void aDeviceWithoutABatterySendsNothingAndKeepsPolling() {
-        SlowDevice.batteryPresent = false;
+    public void failedShieldReadDoesNotRetryOrSendDeviceCharge() {
+        ReflectionHelpers.setField(handler, "sceManager", new SlowSce(handler.activityContext) {
+            @Override public boolean isRecognizedDevice(InputDevice device) { return true; }
+            @Override public int getBatteryPercentage(InputDevice device) { throw new IllegalStateException(); }
+        });
+        context.batteryStateUpdateRunnable.run();
+        assertTrue(connection.batteryEvents.isEmpty());
+        assertFalse(handler.backgroundThreadHandler.hasCallbacks(context.batteryStateUpdateRunnable));
+    }
+
+    @Test
+    public void onlyAnOptedInDeviceBatteryKeepsPolling() {
+        handler.activityContext.sendStickyBroadcast(new Intent(Intent.ACTION_BATTERY_CHANGED)
+                .putExtra(BatteryManager.EXTRA_PRESENT, true)
+                .putExtra(BatteryManager.EXTRA_LEVEL, 73)
+                .putExtra(BatteryManager.EXTRA_SCALE, 100)
+                .putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_CHARGING));
+        context.batteryStateUpdateRunnable.run();
+        assertTrue(connection.batteryEvents.isEmpty());
+        handler.prefConfig.reportDeviceBattery = true;
+        context.batteryStateUpdateRunnable.run();
+        assertEquals(73, connection.batteryEvents.get(0)[2]);
+        assertTrue(handler.backgroundThreadHandler.hasCallbacks(context.batteryStateUpdateRunnable));
+    }
+
+    @Test
+    public void ordinaryPadsNeverQueryAndroidOrScheduleAnotherBatteryRead() {
+        context.external = true;
         SlowDevice.released.countDown();
         context.batteryStateUpdateRunnable.run();
 
         assertTrue(connection.batteryEvents.isEmpty());
         Handler background = ReflectionHelpers.getField(handler, "backgroundThreadHandler");
-        assertTrue(background.hasCallbacks(context.batteryStateUpdateRunnable));
+        assertFalse(background.hasCallbacks(context.batteryStateUpdateRunnable));
     }
 }

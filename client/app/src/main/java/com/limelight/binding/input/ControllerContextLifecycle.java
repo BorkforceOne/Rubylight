@@ -5,7 +5,6 @@ import android.annotation.TargetApi;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.hardware.BatteryState;
 import android.hardware.Sensor;
 import android.hardware.SensorManager;
 import android.hardware.lights.Light;
@@ -28,6 +27,7 @@ import com.limelight.nvstream.jni.NightjarInputJni;
 import com.limelight.ui.StreamMessages;
 
 import org.cgutman.shieldcontrollerextensions.SceChargingState;
+import org.cgutman.shieldcontrollerextensions.SceManager;
 import org.cgutman.shieldcontrollerextensions.SceConnectionType;
 
 import java.util.ArrayList;
@@ -250,37 +250,39 @@ final class ControllerContextLifecycle {
         return cached != 0;
     }
 
-    // A Binder call that can block for seconds (long enough for an ANR on a OnePlus Pad 2), so
-    // never on the main thread and never holding a lock the main thread takes. Null: no battery.
-    @SuppressLint("InlinedApi")
-    ControllerHandler.BatteryReading readControllerBattery(ControllerHandler.InputDeviceContext context) {
-        if (context.inputDevice != null) {
-            // Use the BatteryState object introduced in Android S, if it's available and present.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                BatteryState batteryState = context.inputDevice.getBatteryState();
-                if (batteryState.isPresent()) {
-                    return new ControllerHandler.BatteryReading(batteryState.getStatus(), batteryState.getCapacity());
-                }
-            }
+    // Android's generic InputDevice battery query can stall the entire input service (#73).
+    // Only read a dedicated SHIELD source or the device battery the player opted to share.
+    final SceManager.SceDeviceListener shieldBatteryListener = new SceManager.SceDeviceListener() {
+        private void refresh(int id) {
+            handler.backgroundThreadHandler.post(() -> {
+                ControllerHandler.InputDeviceContext pad = handler.inputDeviceContexts.getInt(id);
+                if (pad != null && !handler.stopped) pad.batteryStateUpdateRunnable.run();
+            });
+        }
 
-            if (handler.sceManager.isRecognizedDevice(context.inputDevice)) {
-                // On the SHIELD Android TV, we can use a proprietary API to access battery/charge state.
-                int batteryPercentage = handler.sceManager.getBatteryPercentage(context.inputDevice);
-                SceConnectionType connectionType = handler.sceManager.getConnectionType(context.inputDevice);
-                SceChargingState chargingState = handler.sceManager.getChargingState(context.inputDevice);
-                int connType = connectionType == SceConnectionType.WIRED ? 1
-                        : connectionType == SceConnectionType.WIRELESS ? 2
-                        : connectionType == SceConnectionType.BOTH ? 3 : 0;
-                int chargeState = chargingState == SceChargingState.NOT_CHARGING ? 1
-                        : chargingState == SceChargingState.CHARGING ? 2 : 0;
-                int status = NightjarInputJni.sceBatteryReading(batteryPercentage, connType, chargeState, sceCapOut);
-                return new ControllerHandler.BatteryReading(status, sceCapOut[0]);
-            }
+        @Override public void onDeviceAdded(int id) { refresh(id); }
+        @Override public void onBatteryPercentageChanged(int id, int percentage) { refresh(id); }
+        @Override public void onChargingStateChanged(int id, SceChargingState state) { refresh(id); }
+        @Override public void onConnectionTypeChanged(int id, SceConnectionType type) { refresh(id); }
+        @Override public void onInputDeviceIdChanged(int oldId, int id) { refresh(id); }
+    };
+
+    private ControllerHandler.BatteryReading readShieldBattery(ControllerHandler.InputDeviceContext context) {
+        try {
+            int batteryPercentage = handler.sceManager.getBatteryPercentage(context.inputDevice);
+            SceConnectionType connectionType = handler.sceManager.getConnectionType(context.inputDevice);
+            SceChargingState chargingState = handler.sceManager.getChargingState(context.inputDevice);
+            int connType = connectionType == SceConnectionType.WIRED ? 1
+                    : connectionType == SceConnectionType.WIRELESS ? 2
+                    : connectionType == SceConnectionType.BOTH ? 3 : 0;
+            int chargeState = chargingState == SceChargingState.NOT_CHARGING ? 1
+                    : chargingState == SceChargingState.CHARGING ? 2 : 0;
+            int status = NightjarInputJni.sceBatteryReading(batteryPercentage, connType, chargeState, sceCapOut);
+            return new ControllerHandler.BatteryReading(status, sceCapOut[0]);
+        } catch (RuntimeException unavailable) {
+            // The service or the pad can disappear between notification and read.
+            return null;
         }
-        if (handler.prefConfig.reportDeviceBattery) {
-            return readDeviceBattery(handler.activityContext);
-        }
-        return null;
     }
 
     void runUsbBatteryStateUpdate(ControllerHandler.UsbDeviceContext context, Runnable self) {
@@ -325,7 +327,10 @@ final class ControllerContextLifecycle {
             }
         }
         // Outside the lock: destroy() takes it on the main thread, and this read can block.
-        ControllerHandler.BatteryReading battery = readControllerBattery(context);
+        boolean shield = context.inputDevice != null && handler.sceManager.isRecognizedDevice(context.inputDevice);
+        if (!shield && !handler.prefConfig.reportDeviceBattery) return;
+        ControllerHandler.BatteryReading battery = shield
+                ? readShieldBattery(context) : readDeviceBattery(handler.activityContext);
         synchronized (context) {
             if (context.destroyed || handler.stopped) {
                 return;
@@ -334,8 +339,10 @@ final class ControllerContextLifecycle {
                 handler.sendControllerBatteryPacket(context, battery);
             }
 
-            // Requeue the callback
-            handler.backgroundThreadHandler.postDelayed(self, ControllerHandler.BATTERY_RECHECK_INTERVAL_MS);
+            handler.backgroundThreadHandler.removeCallbacks(self);
+            if (!shield && battery != null) {
+                handler.backgroundThreadHandler.postDelayed(self, ControllerHandler.BATTERY_RECHECK_INTERVAL_MS);
+            }
         }
     }
 
@@ -475,9 +482,6 @@ final class ControllerContextLifecycle {
             else if (context.vibratorManager != null || context.vibrator != null) {
                 capabilities |= MoonBridge.LI_CCAP_RUMBLE;
             }
-            if (context.external) {
-                capabilities |= MoonBridge.LI_CCAP_BATTERY_STATE;
-            }
             if (context.hasRgbLed) {
                 capabilities |= MoonBridge.LI_CCAP_RGB_LED;
             }
@@ -554,7 +558,9 @@ final class ControllerContextLifecycle {
 
         // After reporting arrival to the host, send initial battery state and begin monitoring
         handler.backgroundThreadHandler.removeCallbacks(context.batteryStateUpdateRunnable);
-        handler.backgroundThreadHandler.post(context.batteryStateUpdateRunnable);
+        if ((capabilities & MoonBridge.LI_CCAP_BATTERY_STATE) != 0) {
+            handler.backgroundThreadHandler.post(context.batteryStateUpdateRunnable);
+        }
     }
 
     void migrateInputDeviceContext(ControllerHandler.InputDeviceContext target,
@@ -709,8 +715,9 @@ final class ControllerContextLifecycle {
 
         handler.rumble.reapplyMotors(target);
 
-        // Refresh battery state and start the battery state polling again
-        handler.backgroundThreadHandler.post(target.batteryStateUpdateRunnable);
+        if ((target.reportedCapabilities & MoonBridge.LI_CCAP_BATTERY_STATE) != 0) {
+            handler.backgroundThreadHandler.post(target.batteryStateUpdateRunnable);
+        }
     }
 
     UsbContextCache refreshUsbContextCache(ControllerHandler.UsbDeviceContext context) {

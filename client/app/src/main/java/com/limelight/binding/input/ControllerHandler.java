@@ -285,6 +285,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         this.backgroundHandlerThread.start();
         this.backgroundThreadHandler = new Handler(backgroundHandlerThread.getLooper());
         this.sceManager = new SceManager(activityContext);
+        this.sceManager.setDeviceListener(lifecycle.shieldBatteryListener);
         this.sceManager.start();
 
         lifecycle.initAttachedGamepadFlag();
