@@ -197,6 +197,7 @@
     <string name="pad_group_close">Chiudi gruppo</string>
     <string name="pad_picture">Immagine</string>
     <string name="pad_picture_choose">Scegli un’immagine</string>
+    <string name="pad_picture_after_stream">Scegli una foto nell’editor della disposizione al termine dello streaming.</string>
     <string name="pad_picture_warning">Salva prima la disposizione. Cambiare app può interrompere lo streaming.</string>
     <string name="pad_picture_failed">Impossibile usare questa immagine. Prova un JPEG o PNG più piccolo.</string>
     <string name="pad_picture_full">Spazio insufficiente per altre immagini dei pulsanti.</string>

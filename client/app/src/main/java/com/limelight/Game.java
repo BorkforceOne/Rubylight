@@ -1103,6 +1103,11 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     }
 
     @Override
+    public boolean canPickPadPicture() {
+        return background.canHoldForAppSwitch();
+    }
+
+    @Override
     public void onPadPicturePicker(boolean open) {
         // Entering picture-in-picture closes the layout editor and discards its draft.
         suppressPipRefCount += open ? 1 : -1;

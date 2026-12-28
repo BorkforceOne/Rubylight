@@ -197,6 +197,7 @@
     <string name="pad_group_close">Fechar grupo</string>
     <string name="pad_picture">Imagem</string>
     <string name="pad_picture_choose">Escolher imagem</string>
+    <string name="pad_picture_after_stream">Escolha uma imagem no editor de layout quando a transmissão terminar.</string>
     <string name="pad_picture_warning">Salve o layout antes. Trocar de app pode encerrar a transmissão.</string>
     <string name="pad_picture_failed">Não é possível usar esta imagem. Tente um JPEG ou PNG menor.</string>
     <string name="pad_picture_full">Não há espaço para mais imagens de botões.</string>

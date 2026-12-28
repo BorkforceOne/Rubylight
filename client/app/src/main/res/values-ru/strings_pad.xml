@@ -197,6 +197,7 @@
     <string name="pad_group_close">Закрыть группу</string>
     <string name="pad_picture">Изображение</string>
     <string name="pad_picture_choose">Выбрать изображение</string>
+    <string name="pad_picture_after_stream">Выберите изображение в редакторе раскладки после окончания трансляции.</string>
     <string name="pad_picture_warning">Сначала сохраните раскладку. При смене приложения трансляция может завершиться.</string>
     <string name="pad_picture_failed">Не удаётся использовать изображение. Выберите файл JPEG или PNG поменьше.</string>
     <string name="pad_picture_full">Недостаточно места для изображений кнопок.</string>

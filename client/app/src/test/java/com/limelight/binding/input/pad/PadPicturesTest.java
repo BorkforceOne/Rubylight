@@ -72,6 +72,34 @@ public class PadPicturesTest extends ModernControllerHarness {
                 new ByteArrayInputStream(new byte[12 * 1024 * 1024 + 1])));
     }
 
+    public static class IneligibleStream extends com.limelight.ui.UiNavigationTest.Screen implements PadPicturePicker.Host {
+        @Override public boolean canPickPadPicture() { return false; }
+        @Override public void onPadPicturePicker(boolean open) { fail("Unexpected app switch"); }
+    }
+
+    @Test public void anIneligibleStreamKeepsTheDraftAndNeverOpensThePicker() {
+        try (org.robolectric.android.controller.ActivityController<IneligibleStream> activity =
+                     org.robolectric.Robolectric.buildActivity(IneligibleStream.class).setup().visible()) {
+            IneligibleStream screen = activity.get();
+            frame = new android.widget.FrameLayout(screen);
+            screen.setContentView(frame);
+            ModernController pad = controller(GAME);
+            pad.startEditing();
+            PadEditor editor = (PadEditor) frame.getChildAt(frame.getChildCount() - 1);
+            editor.addCustomButton();
+            String dirty = editor.draftForSave().serialize();
+            editor.choosePicture();
+            assertEquals(screen.getString(com.limelight.R.string.pad_picture_after_stream),
+                    org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+            assertNull(screen.getFragmentManager().findFragmentByTag("padPicture"));
+            assertNull(org.robolectric.Shadows.shadowOf(screen).getNextStartedActivity());
+            assertFalse(screen.isFinishing());
+            assertTrue(editor.isAttachedToWindow());
+            assertEquals(dirty, editor.draftForSave().serialize());
+            pad.finishEditing(false);
+        }
+    }
+
     @Test public void cancelFromTheDocumentPickerKeepsTheOriginalButton() {
         android.app.Activity activity = (android.app.Activity) frame.getContext();
         PadPicturePicker.open(activity, encoded -> fail("Cancelled selection applied"));

@@ -197,6 +197,7 @@
     <string name="pad_group_close">Zamknij grupę</string>
     <string name="pad_picture">Obraz</string>
     <string name="pad_picture_choose">Wybierz obraz</string>
+    <string name="pad_picture_after_stream">Po zakończeniu transmisji wybierz obraz w edytorze układu.</string>
     <string name="pad_picture_warning">Najpierw zapisz układ. Przełączenie aplikacji może zakończyć transmisję.</string>
     <string name="pad_picture_failed">Nie można użyć obrazu. Spróbuj mniejszego pliku JPEG lub PNG.</string>
     <string name="pad_picture_full">Brak miejsca na kolejne obrazy przycisków.</string>

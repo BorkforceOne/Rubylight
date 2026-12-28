@@ -972,7 +972,7 @@ final class PadEditor extends FrameLayout {
     void choosePicture() {
         Activity activity = findActivity(getContext());
         PadCustomButton selected = selectedButton();
-        if (activity == null || selected == null) return;
+        if (activity == null || selected == null || !PadPicturePicker.allowed(activity)) return;
         showSubDialog(new NavigationDialogBuilder(getContext())
                 .setTitle(R.string.pad_picture_choose)
                 .setMessage(R.string.pad_picture_warning)

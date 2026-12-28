@@ -203,6 +203,7 @@
     <string name="pad_group_close">Close group</string>
     <string name="pad_picture">Picture</string>
     <string name="pad_picture_choose">Choose a picture</string>
+    <string name="pad_picture_after_stream">Choose a picture in the layout editor after the stream ends.</string>
     <string name="pad_picture_warning">Save your layout first. Switching apps can end the stream.</string>
     <string name="pad_picture_failed">Cannot use this picture. Try a smaller JPEG or PNG.</string>
     <string name="pad_picture_full">No room for more button pictures.</string>

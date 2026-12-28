@@ -197,6 +197,7 @@
     <string name="pad_group_close">Đóng nhóm</string>
     <string name="pad_picture">Ảnh</string>
     <string name="pad_picture_choose">Chọn ảnh</string>
+    <string name="pad_picture_after_stream">Chọn ảnh trong trình chỉnh sửa bố cục sau khi kết thúc phiên phát.</string>
     <string name="pad_picture_warning">Hãy lưu bố cục trước. Chuyển ứng dụng có thể kết thúc phiên phát.</string>
     <string name="pad_picture_failed">Không thể dùng ảnh này. Hãy thử tệp JPEG hoặc PNG nhỏ hơn.</string>
     <string name="pad_picture_full">Không đủ chỗ cho ảnh nút mới.</string>

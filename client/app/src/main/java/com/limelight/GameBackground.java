@@ -28,8 +28,8 @@ final class GameBackground {
 
     boolean held() { return deadline != 0; }
 
-    private boolean eligible() {
-        return !game.foreground && game.connected && game.conn != null && !game.streamConnection.streamEnding()
+    boolean canHoldForAppSwitch() {
+        return game.connected && game.conn != null && !game.streamConnection.streamEnding()
                 && game.surfaceCreated && game.videoSurface != null && game.decoderRenderer != null
                 && game.decoderRenderer.hasShownVideo() && !game.isInPictureInPictureMode()
                 && !game.isFinishing() && !game.isDestroyed() && !game.isChangingConfigurations()
@@ -45,7 +45,7 @@ final class GameBackground {
     // Surface destruction can be first, before onStop. Only the first callback starts the clock.
     private boolean hold() {
         if (held()) return true;
-        if (!eligible()) return false;
+        if (game.foreground || !canHoldForAppSwitch()) return false;
         deadline = SystemClock.elapsedRealtime() + GRACE_MS;
         if (!GameBackgroundService.start(game, this)) {
             deadline = 0;

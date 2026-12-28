@@ -197,6 +197,7 @@
     <string name="pad_group_close">关闭按钮组</string>
     <string name="pad_picture">图片</string>
     <string name="pad_picture_choose">选择图片</string>
+    <string name="pad_picture_after_stream">串流结束后，请在布局编辑器中选择图片。</string>
     <string name="pad_picture_warning">请先保存布局。切换应用可能会结束串流。</string>
     <string name="pad_picture_failed">无法使用此图片。请尝试较小的 JPEG 或 PNG 文件。</string>
     <string name="pad_picture_full">没有足够空间存储更多按钮图片。</string>

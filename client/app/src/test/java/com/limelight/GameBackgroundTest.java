@@ -264,6 +264,14 @@ public class GameBackgroundTest {
         assertFalse(LinkGate.held());
     }
 
+    @Test public void picturePickingRequiresAnEligibleStreamBeforeSwitchingApps() {
+        assertTrue(game.canPickPadPicture());
+        game.prefConfig.dualScreen = true;
+        assertFalse(game.canPickPadPicture());
+        assertTrue(game.connected);
+        assertNull(game.connectionStopThread);
+    }
+
     @Test public void aSecondScreenMustNotLeaveAnotherConnectionBehind() {
         game.prefConfig.dualScreen = true;
         game.onPause();

@@ -16,6 +16,7 @@ import java.util.function.Consumer;
 @SuppressWarnings("deprecation")
 public final class PadPicturePicker extends Fragment {
     public interface Host {
+        boolean canPickPadPicture();
         void onPadPicturePicker(boolean open);
     }
 
@@ -29,7 +30,16 @@ public final class PadPicturePicker extends Fragment {
         super.onDetach();
     }
 
+    static boolean allowed(Activity activity) {
+        if (!(activity instanceof Host) || ((Host) activity).canPickPadPicture()) return true;
+        android.widget.Toast.makeText(activity, com.limelight.R.string.pad_picture_after_stream,
+                android.widget.Toast.LENGTH_LONG).show();
+        return false;
+    }
+
     static void open(Activity activity, Consumer<String> result) {
+        // The stream may have switched outputs while the confirmation was open.
+        if (!allowed(activity)) return;
         PadPicturePicker picker = new PadPicturePicker();
         picker.result = result;
         try {
