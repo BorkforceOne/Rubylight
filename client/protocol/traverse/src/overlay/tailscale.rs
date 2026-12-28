@@ -14,6 +14,7 @@ struct Api {
     poll: unsafe extern "C" fn(usize, u16, u8, *mut u32, *mut u16, *mut u8, i32) -> i32,
     send: unsafe extern "C" fn(usize, *const u8, i32, u32, u16) -> i32,
     recv: unsafe extern "C" fn(usize, *mut u8, i32, *mut u32, *mut u16) -> i32,
+    healthy: unsafe extern "C" fn(usize, u32) -> i32,
     path: unsafe extern "C" fn(usize, u32) -> i32,
     close: unsafe extern "C" fn(usize),
 }
@@ -53,6 +54,7 @@ fn load(path: &Path) -> io::Result<Api> {
             poll: *lib.get(b"rlts_poll").map_err(io::Error::other)?,
             send: *lib.get(b"rlts_send").map_err(io::Error::other)?,
             recv: *lib.get(b"rlts_recv").map_err(io::Error::other)?,
+            healthy: *lib.get(b"rlts_healthy").map_err(io::Error::other)?,
             path: *lib.get(b"rlts_path").map_err(io::Error::other)?,
             close: *lib.get(b"rlts_close").map_err(io::Error::other)?,
         })
@@ -145,6 +147,15 @@ pub(super) fn open(config: &Config, report: &dyn Fn(Status)) -> io::Result<Arc<d
 impl PacketSocket for Socket {
     fn local_addr(&self) -> io::Result<SocketAddr> {
         Ok(self.local)
+    }
+
+    fn healthy(&self) -> bool {
+        let IpAddr::V4(ip) = self.local.ip() else {
+            return false;
+        };
+        // SAFETY: self owns the live handle. The shim only queries local
+        // status and never acquires the packet socket for this check.
+        unsafe { (self.api.healthy)(self.handle, ip.into()) == 1 }
     }
 
     fn send_to(&self, data: &[u8], to: SocketAddr) -> io::Result<usize> {

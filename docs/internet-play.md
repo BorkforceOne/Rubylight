@@ -105,6 +105,11 @@ LAN, IPv6 and forwarded connections retain their head start.
 
 Removing a profile stops its connections and deletes the local identity.
 Revoke the old device in the provider's administration console as well.
+Removing a network retires only the tunnels using it. Nightjar can reconnect
+over ordinary Internet Play. If a provider goes away without delivering the
+disconnect message, the existing tunnel timeout applies before retrying.
+Reauthorization or a new address may be needed after a provider change.
+
 Tailscale uses one identity per coordination server. A private server needs
 the same HTTPS URL on both devices. A missing SDK, approval, or usable route
 leaves ordinary Internet Play available. A sleeping PC still needs a wake relay.

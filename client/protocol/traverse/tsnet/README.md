@@ -14,6 +14,10 @@ Tailscale authentication variables and builds with log uploads enabled.
 The node waits for sign-in and any device approval before binding its tailnet
 IPv4 address. The host chooses the tunnel port and clients request port zero.
 Accepting advertised subnets applies only to the embedded stack.
+A separate worker checks the local node's authorization and assigned address
+with a 200 ms deadline. A lost address or logout invalidates that socket on
+the next check. A controller outage or a local status timeout leaves an
+existing session intact because peers may still exchange packets directly.
 
 ## Build and test
 

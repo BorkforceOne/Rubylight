@@ -19,12 +19,17 @@ fn isolated_libzt() {
         stop: Arc::new(AtomicBool::new(false)),
         port: 0,
     };
-    let (node, id) = start(&config).unwrap();
+    let (mut node, id) = start(&config).unwrap();
     assert!(acquire(&config.library).is_err());
-    let local = SocketAddrV4::new(Ipv4Addr::new(192, 0, 2, 1), 0);
-    let socket = Socket::bind(node, local, u32::MAX << 8).unwrap();
+    node.join(network_id(&config.network).unwrap()).unwrap();
+    let assignment = Assignment {
+        ip: Ipv4Addr::new(192, 0, 2, 1),
+        prefix: 24,
+    };
+    let socket = Socket::bind(node, assignment, 0, false).unwrap();
+    assert!(!socket.healthy(), "offline join cannot authorize a socket");
     let bound = socket.local_addr().unwrap();
-    assert_eq!(bound.ip(), *local.ip());
+    assert_eq!(bound.ip(), assignment.ip);
     assert_ne!(bound.port(), 0);
     let remote = SocketAddr::from(([198, 51, 100, 1], 1234));
     assert_eq!(

@@ -2,12 +2,16 @@
 package main
 
 import (
+	"context"
 	"encoding/binary"
+	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"runtime/cgo"
 	"testing"
 	"time"
 
+	"tailscale.com/client/local"
 	"tailscale.com/ipn/ipnstate"
 	"tailscale.com/tstest/integration"
 	"tailscale.com/tstest/integration/testcontrol"
@@ -45,6 +49,71 @@ func TestPath(t *testing.T) {
 	p.PeerRelay = ""
 	if peerPath(p) != 1 {
 		t.Fatal("missing direct")
+	}
+}
+
+func TestHealth(t *testing.T) {
+	bound := netip.MustParseAddr("100.64.0.1")
+	status := &ipnstate.Status{
+		BackendState: "Running",
+		HaveNodeKey:  true,
+		TailscaleIPs: []netip.Addr{bound},
+		Self:         &ipnstate.PeerStatus{InNetworkMap: true, Online: true},
+	}
+	if !keepBinding(status, bound) {
+		t.Fatal("running provider rejected")
+	}
+	status.Self.Online = false
+	for range 4 {
+		if !keepBinding(status, bound) {
+			t.Fatal("controller loss invalidated a valid binding")
+		}
+	}
+	for _, partial := range []*ipnstate.Status{
+		nil, {BackendState: "Starting"}, {BackendState: "Running", HaveNodeKey: true},
+	} {
+		if !keepBinding(partial, bound) {
+			t.Fatal("incomplete telemetry invalidated an existing session")
+		}
+	}
+	for name, invalidate := range map[string]func(*ipnstate.Status){
+		"login":           func(s *ipnstate.Status) { s.BackendState = "NeedsLogin" },
+		"reauthorization": func(s *ipnstate.Status) { s.AuthURL = "https://example.org/login" },
+		"approval":        func(s *ipnstate.Status) { s.BackendState = "NeedsMachineAuth" },
+		"stopped":         func(s *ipnstate.Status) { s.BackendState = "Stopped" },
+		"expired":         func(s *ipnstate.Status) { s.Self.Expired = true },
+		"missing key":     func(s *ipnstate.Status) { s.HaveNodeKey = false },
+		"missing address": func(s *ipnstate.Status) { s.TailscaleIPs = nil },
+		"new address":     func(s *ipnstate.Status) { s.TailscaleIPs = []netip.Addr{bound.Next()} },
+	} {
+		s, self := *status, *status.Self
+		s.Self = &self
+		invalidate(&s)
+		if keepBinding(&s, bound) {
+			t.Errorf("stale socket accepted after %s", name)
+		}
+	}
+}
+
+type stalledAPI struct{}
+
+func (stalledAPI) RoundTrip(req *http.Request) (*http.Response, error) {
+	<-req.Context().Done()
+	return nil, req.Context().Err()
+}
+
+func TestHealthTimeout(t *testing.T) {
+	n := &node{client: &local.Client{Transport: stalledAPI{}}}
+	h := cgo.NewHandle(n)
+	defer h.Delete()
+	start := time.Now()
+	if rlts_healthy(uintptr(h), 0) != 1 || time.Since(start) > time.Second {
+		t.Fatal("status timeout should promptly preserve an established socket")
+	}
+	for _, want := range []int32{0, -1} {
+		if _, _, got := n.poll(0, false); got != want {
+			t.Fatalf("startup with unresponsive API returned %d, want %d", got, want)
+		}
 	}
 }
 
@@ -137,4 +206,15 @@ func TestOverlay(t *testing.T) {
 	}
 	exchange(client, host)
 	exchange(host, client)
+	if rlts_healthy(client.id, client.ip) != 1 || rlts_healthy(client.id, host.ip) != 0 {
+		t.Fatal("expected only the current assigned address to be accepted")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := cgo.Handle(client.id).Value().(*node).client.Logout(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if rlts_healthy(client.id, client.ip) != 0 || rlts_healthy(host.id, host.ip) != 1 {
+		t.Fatal("logout should invalidate only the affected socket")
+	}
 }

@@ -232,6 +232,12 @@ pub struct ClientTunnel {
     shared: Arc<Shared>,
 }
 
+/// A lost close packet is indistinguishable from transport failure. Explicit
+/// peer shutdown or revocation must still end the attempt.
+fn retry_native(reason: &str) -> bool {
+    matches!(reason, crate::overlay::LOST | tunnel::PEER_TIMEOUT)
+}
+
 impl ClientTunnel {
     /// Starts connecting in the background; [`ClientTunnel::status`] tells how it goes.
     pub fn start(config: ClientConfig) -> Self {
@@ -286,11 +292,14 @@ impl ClientTunnel {
 
     pub fn status(&self) -> Status {
         let status = self.shared.status.lock().unwrap().clone();
-        if let Status::Connected { .. } = status
+        if let Status::Connected { peer, .. } = status
             // A path that ended since is reported as such.
             && let Some(tunnel) = self.shared.tunnel.lock().unwrap().as_ref()
             && let State::Closed(reason) = tunnel.state()
         {
+            if crate::overlay::is_virtual(peer) && retry_native(&reason) && !self.stopped() {
+                return Status::LookingUp;
+            }
             return Status::Failed(format!("the connection over the internet ended: {reason}"));
         }
         status
@@ -347,7 +356,7 @@ impl ClientTunnel {
 
     fn connect(
         &self,
-        config: ClientConfig,
+        mut config: ClientConfig,
         networks: &[crate::overlay::Destination],
     ) -> Result<(), String> {
         let begins = Instant::now() + config.head_start;
@@ -366,8 +375,15 @@ impl ClientTunnel {
         let keys = Keys::new(config.secret);
         let local = tunnel::bindable_loopback(ClientConfig::loopback_for(&config.host_id));
         // A live provider reply names the current host session even if the PC restarted.
-        // Use the ordinary directory only if none of the saved memberships replied.
+        // Keep native endpoints separate, but carry the authenticated session
+        // across to the native attempt if the provider disappears.
         if let Some(found) = crate::overlay::probe(&node, &keys, networks) {
+            if let Some(known) = &mut config.known {
+                known.session = Some(found.session);
+                if let Some(ports) = found.ports {
+                    known.ports = ports;
+                }
+            }
             let path = self.open_path_retrying(
                 &node,
                 &keys,
@@ -385,6 +401,10 @@ impl ClientTunnel {
                             ports: path.target.ports,
                         });
                         path.tunnel.wait_closed();
+                        if matches!(path.tunnel.state(), State::Closed(reason) if retry_native(&reason))
+                        {
+                            break;
+                        }
                         return Ok(());
                     }
                     State::Closed(_) => break,
@@ -393,7 +413,10 @@ impl ClientTunnel {
             }
             // A provider can pass the small address query but lose the tunnel punches.
             // Retire that session before retrying the existing native path.
-            path.tunnel.close("private network unavailable");
+            self.set(Status::LookingUp);
+            if !path.tunnel.is_closed() {
+                path.tunnel.close("private network unavailable");
+            }
             node.clear_handler();
             self.shared.tunnel.lock().unwrap().take();
         }

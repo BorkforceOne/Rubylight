@@ -61,30 +61,39 @@ fn only_the_paired_device_can_refresh_a_host_session() {
     assert!(answer(&seal(&old, &keys), &keys, [3; 16], Ports::default()).is_none());
 }
 
-struct Link(mpsc::Sender<(SocketAddr, Vec<u8>)>);
+struct Link {
+    to_peer: mpsc::Sender<(SocketAddr, Vec<u8>)>,
+    local: SocketAddr,
+    healthy: AtomicBool,
+    fatal: AtomicBool,
+}
+
 impl crate::overlay::PacketSocket for Link {
     fn local_addr(&self) -> io::Result<SocketAddr> {
-        unreachable!()
+        Ok(self.local)
+    }
+    fn healthy(&self) -> bool {
+        self.healthy.load(Ordering::Acquire)
     }
     fn recv_from(&self, _: &mut [u8]) -> io::Result<(usize, SocketAddr)> {
-        unreachable!()
+        thread::sleep(Duration::from_millis(5));
+        if self.fatal.load(Ordering::Acquire) {
+            return Err(io::ErrorKind::NetworkDown.into());
+        }
+        Err(io::ErrorKind::TimedOut.into())
     }
     fn send_to(&self, data: &[u8], to: SocketAddr) -> io::Result<usize> {
-        self.0
+        self.to_peer
             .send((to, data.to_vec()))
             .map_err(|_| io::ErrorKind::BrokenPipe)?;
         Ok(data.len())
     }
 }
 
-#[test]
-fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
-    let server = "192.0.2.1:47998".parse().unwrap();
-    let device = "192.0.2.2:52000".parse().unwrap();
-    let (tx, rx) = mpsc::channel();
-    let p = Arc::new(Profile {
-        id: selector("tailscale", ""),
-        provider: "tailscale".into(),
+fn profile(provider: &str) -> Arc<Profile> {
+    Arc::new(Profile {
+        id: selector(provider, ""),
+        provider: provider.into(),
         config: Config {
             network: String::new(),
             state: Default::default(),
@@ -94,30 +103,130 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
             accept_routes: false,
             stop: Arc::new(AtomicBool::new(false)),
         },
-        socket: std::sync::RwLock::new(Some(Arc::new(Link(tx)))),
+        socket: std::sync::RwLock::new(None),
         routes: Routes::new(),
-        status: Mutex::new(super::super::Status::Online(device)),
+        status: Mutex::new(super::super::Status::Connecting),
         worker: Mutex::new(None),
-    });
-    let _ = REGISTRY.set(Registry {
-        host: false,
-        root: Default::default(),
-        edits: Mutex::new(()),
-        profiles: Mutex::new(vec![p.clone()]),
-    });
+    })
+}
+
+fn wait_for(mut condition: impl FnMut() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(6);
+    while !condition() {
+        assert!(Instant::now() < deadline, "network state did not converge");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn start_worker(profile: &Arc<Profile>, link: Arc<Link>) {
+    let p = profile.clone();
+    *profile.worker.lock().unwrap() = Some(thread::spawn(move || {
+        p.serve(link, Duration::from_millis(10));
+    }));
+    wait_for(|| profile.socket.read().unwrap().is_some());
+}
+
+#[test]
+fn revoked_or_failed_socket_withdraws_address_and_recovery_uses_a_fresh_slot() {
+    let p = profile("tailscale");
+    for fatal in [true, false] {
+        let local = if fatal {
+            "192.0.2.3:12"
+        } else {
+            "192.0.2.4:12"
+        }
+        .parse()
+        .unwrap();
+        let link = Arc::new(Link {
+            to_peer: mpsc::channel().0,
+            local,
+            healthy: AtomicBool::new(true),
+            fatal: AtomicBool::new(false),
+        });
+        let slot = p.routes.slot();
+        start_worker(&p, link.clone());
+        assert!(
+            matches!(*p.status.lock().unwrap(),super::super::Status::Online(addr) if addr==local)
+        );
+        if fatal {
+            link.fatal.store(true, Ordering::Release)
+        } else {
+            link.healthy.store(false, Ordering::Release)
+        }
+        wait_for(|| p.socket.read().unwrap().is_none());
+        p.worker.lock().unwrap().take().unwrap().join().unwrap();
+        assert_ne!(p.routes.slot(), slot);
+        assert!(matches!(
+            *p.status.lock().unwrap(),
+            super::super::Status::Connecting
+        ));
+    }
+}
+
+#[test]
+fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
+    let server = "192.0.2.1:47998".parse().unwrap();
+    let device = "192.0.2.2:52000".parse().unwrap();
+    let (tx, rx) = mpsc::channel();
+    let p = profile("tailscale");
+    let other = profile("zerotier");
+    let root = std::env::temp_dir().join(format!(
+        "network-test-{:x}",
+        u64::from_ne_bytes(crypto::random())
+    ));
+    for active in [&p, &other] {
+        let dir = root.join(&active.id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("profile.json"), "{}").unwrap();
+    }
+    assert!(
+        REGISTRY
+            .set(Registry {
+                host: false,
+                root: root.clone(),
+                edits: Mutex::new(()),
+                profiles: Mutex::new(vec![p.clone(), other.clone()]),
+            })
+            .is_ok()
+    );
+    // Another profile with overlapping addresses never answers the challenge.
+    start_worker(
+        &other,
+        Arc::new(Link {
+            to_peer: mpsc::channel().0,
+            local: device,
+            healthy: AtomicBool::new(true),
+            fatal: AtomicBool::new(false),
+        }),
+    );
+    start_worker(
+        &p,
+        Arc::new(Link {
+            to_peer: tx,
+            local: device,
+            healthy: AtomicBool::new(true),
+            fatal: AtomicBool::new(false),
+        }),
+    );
     let target = Destination {
         id: p.id.clone(),
         addr: server,
     };
-    let slot = p.routes.slot;
+    let slot = p.routes.slot();
+    let endpoint = p.clone();
+    let lose_punches = Arc::new(AtomicBool::new(true));
+    let dropping = lose_punches.clone();
     let link = thread::spawn(move || {
         while let Ok((to, mut data)) = rx.recv() {
+            if dropping.load(Ordering::Acquire) && !data.starts_with(QUERY) {
+                continue;
+            }
             if to == server {
                 let deliver = HOST.lock().unwrap().clone().unwrap();
                 deliver(&mut data, address(slot, device));
             } else {
                 assert_eq!(to, device);
-                p.routes.dispatch(server, &mut data);
+                endpoint.routes.dispatch(server, &mut data);
             }
         }
     });
@@ -161,41 +270,68 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
         }],
         &["phone".to_owned()],
     );
-    let (client, start) = ClientTunnel::prepare_with_networks(vec![target]);
-    start(ClientConfig {
-        host_id: "overlay".into(),
-        secret,
-        known: Some(HostInfo {
-            session: Some([42; 16]),
-            ..Default::default()
-        }),
-        stun_servers: vec![],
-        bootstrap: vec![],
-        head_start: Duration::ZERO,
-    });
-    let until = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < until && !matches!(client.status(), Status::Connected { .. }) {
-        thread::sleep(Duration::from_millis(10));
-    }
-    let status = client.status();
+    let native = host.local_addr().unwrap();
+    let connect = |session| {
+        let (client, start) = ClientTunnel::prepare_with_networks(vec![
+            target.clone(),
+            Destination {
+                id: other.id.clone(),
+                addr: server,
+            },
+        ]);
+        start(ClientConfig {
+            host_id: "overlay".into(),
+            secret,
+            known: Some(HostInfo {
+                session: Some(session),
+                endpoints: vec![native],
+                ports,
+                nat: Nat::None,
+            }),
+            stun_servers: vec![],
+            bootstrap: vec![],
+            head_start: Duration::ZERO,
+        });
+        client
+    };
+    let connected = |client: &ClientTunnel, expected: SocketAddr| {
+        wait_for(|| matches!(client.status(), Status::Connected {peer,..} if peer == expected));
+    };
+    let failed = connect(host.session());
+    connected(&failed, native);
+    failed.stop();
+    lose_punches.store(false, Ordering::Release);
+    let stale = connect([42; 16]);
+    connected(&stale, address(slot, server));
     host.set_devices(vec![]);
-    let paths = host.status().paths;
+    assert!(host.status().paths.is_empty());
+    stale.stop();
+    host.set_devices_with_networks(vec![phone], &["phone".to_owned()]);
+    // Only the client times out. Neither membership has been removed on the
+    // device, and a close from a no-longer-reachable host cannot get through.
+    let isolated = connect(host.session());
+    connected(&isolated, address(slot, server));
+    lose_punches.store(true, Ordering::Release);
+    isolated.expire_peer_for_test();
+    connected(&isolated, native);
+    isolated.stop();
+    lose_punches.store(false, Ordering::Release);
+    let client = connect([42; 16]);
+    connected(&client, address(slot, server));
+    super::super::remove(&other.id).unwrap();
+    connected(&client, address(slot, server));
+    super::super::remove(&p.id).unwrap();
+    assert!(socket_for(address(slot, server)).is_none());
+    connected(&client, native);
+    assert!(
+        !host
+            .status()
+            .paths
+            .iter()
+            .any(|path| path.connected && path.peer.is_some_and(is_virtual))
+    );
     client.stop();
     host.stop();
-    let removed = REGISTRY
-        .get()
-        .unwrap()
-        .profiles
-        .lock()
-        .unwrap()
-        .pop()
-        .unwrap();
-    removed.socket.write().unwrap().take();
     link.join().unwrap();
-    assert!(
-        matches!(status, Status::Connected { peer, .. } if peer == address(slot, server)),
-        "{status:?}"
-    );
-    assert!(paths.is_empty());
-    assert!(socket_for(address(slot, server)).is_none());
+    std::fs::remove_dir(root).unwrap();
 }

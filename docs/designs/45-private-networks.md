@@ -23,3 +23,22 @@ operations, or tunnel callbacks. Verify cancellation, provider isolation,
 restart, stale replies, stock Moonlight, simultaneous devices, and first
 picture, loss and latency on direct and relayed paths. Remove profiles before
 rollback. Older builds ignore the optional field and never open the SDKs.
+
+## Membership lifecycle
+
+Check authorization and assigned IPv4 addresses away from the packet workers.
+A confirmed loss, readdressing or socket failure withdraws the endpoint, closes
+its tunnels, and invalidates the process-local addresses before a new bind.
+The profile retries until removed. Tailscale control-plane interruption alone
+does not invalidate a working binding. Active removal sends an authenticated
+retry hint before teardown. Explicit device revocation and normal disconnects
+still terminate the attempt.
+
+Offline verification covers a local two-node tsnet test control, isolated
+libzt lifecycle, and a packet-queue test with real paired host and client
+tunnels. The latter covers two overlapping memberships, a stale host session,
+lost punches, device revocation, one-sided timeout, removal and native recovery.
+For release, validate the actual installed SDKs, source and signed artifact
+inventories on each target. Live enrollment requires authorized test accounts
+or disposable isolated controllers. Measure first picture, loss, input delay
+and reconnect separately on native, direct-provider and relayed paths.

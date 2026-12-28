@@ -12,13 +12,14 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
+    time::{Duration, Instant},
 };
 
 mod routing;
 mod tailscale;
 mod zerotier;
 pub use routing::{Destination, is_virtual, provider, route};
-pub(crate) use routing::{Receiver, answer, listen, probe, send};
+pub(crate) use routing::{LOST, RETRY, Receiver, answer, listen, probe, send, watch};
 
 const PORT: u16 = 47998;
 const LIMIT: usize = 8;
@@ -47,6 +48,10 @@ pub trait PacketSocket: Send + Sync {
     fn local_addr(&self) -> io::Result<SocketAddr>;
     fn send_to(&self, data: &[u8], to: SocketAddr) -> io::Result<usize>;
     fn recv_from(&self, data: &mut [u8]) -> io::Result<(usize, SocketAddr)>;
+    /// Runs on a separate worker so the SDK cannot stall media I/O.
+    fn healthy(&self) -> bool {
+        true
+    }
     fn path(&self, _peer: IpAddr) -> &'static str {
         "unknown"
     }
@@ -273,44 +278,93 @@ fn add(provider: &str, network: &str, accept_routes: bool, save: bool) -> Result
 impl Profile {
     fn run(&self) {
         let report = |s| *self.status.lock().unwrap() = s;
-        let result = if self.provider == "tailscale" {
-            tailscale::open(&self.config, &report)
-        } else {
-            zerotier::open(&self.config, &report)
-        };
-        let Ok(socket) = result else {
-            report(Status::Error(
-                "Could not open network. Check authorization and the installed component.",
-            ));
-            return;
-        };
+        let mut backoff = Duration::from_secs(1);
+        while !self.config.stop.load(Ordering::Acquire) {
+            report(Status::Connecting);
+            let result = if self.provider == "tailscale" {
+                tailscale::open(&self.config, &report)
+            } else {
+                zerotier::open(&self.config, &report)
+            };
+            match result {
+                Ok(socket) => {
+                    backoff = Duration::from_secs(1);
+                    self.serve(socket, Duration::from_secs(3));
+                    report(Status::Connecting);
+                }
+                Err(_) => {
+                    report(Status::Error(
+                        "Network unavailable. Check authorization and the installed component.",
+                    ));
+                }
+            }
+            // Also covers provider restarts and accounts awaiting renewed approval.
+            let retry = Instant::now() + backoff;
+            while Instant::now() < retry && !self.config.stop.load(Ordering::Acquire) {
+                thread::sleep(Duration::from_millis(100));
+            }
+            backoff = (backoff * 2).min(Duration::from_secs(60));
+        }
+    }
+
+    fn serve(&self, socket: Arc<dyn PacketSocket>, interval: Duration) {
         let Ok(addr) = socket.local_addr() else {
-            report(Status::Error("No network address"));
             return;
         };
         *self.socket.write().unwrap() = Some(socket.clone());
-        report(Status::Online(addr));
-        let mut data = [0; 65536];
-        while !self.config.stop.load(Ordering::Acquire) {
-            match socket.recv_from(&mut data) {
-                Ok((n, peer)) if n <= data.len() && !self.config.stop.load(Ordering::Acquire) => {
-                    self.routes.dispatch(peer, &mut data[..n])
-                }
-                Err(e)
-                    if matches!(
-                        e.kind(),
-                        io::ErrorKind::WouldBlock
-                            | io::ErrorKind::TimedOut
-                            | io::ErrorKind::Interrupted
-                    ) =>
-                {
-                    continue;
-                }
-                _ => break,
+        *self.status.lock().unwrap() = Status::Online(addr);
+        let healthy = AtomicBool::new(true);
+        thread::scope(|scope| {
+            let (done, wait) = std::sync::mpsc::channel::<()>();
+            let monitor = thread::Builder::new()
+                .name("network status".into())
+                .spawn_scoped(scope, {
+                    let socket = &socket;
+                    let healthy = &healthy;
+                    move || {
+                        while matches!(
+                            wait.recv_timeout(interval),
+                            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                        ) {
+                            if !socket.healthy() {
+                                healthy.store(false, Ordering::Release);
+                                break;
+                            }
+                        }
+                    }
+                });
+            if monitor.is_err() {
+                return;
             }
-        }
+            let mut data = [0; 65536];
+            while !self.config.stop.load(Ordering::Acquire) && healthy.load(Ordering::Acquire) {
+                match socket.recv_from(&mut data) {
+                    Ok((n, peer))
+                        if n <= data.len()
+                            && !self.config.stop.load(Ordering::Acquire)
+                            && healthy.load(Ordering::Acquire) =>
+                    {
+                        self.routes.dispatch(peer, &mut data[..n])
+                    }
+                    Err(e)
+                        if matches!(
+                            e.kind(),
+                            io::ErrorKind::WouldBlock
+                                | io::ErrorKind::TimedOut
+                                | io::ErrorKind::Interrupted
+                        ) =>
+                    {
+                        continue;
+                    }
+                    _ => break,
+                }
+            }
+            drop(done);
+        });
+        *self.status.lock().unwrap() = Status::Connecting;
+        // Send the authenticated close while the old socket can still reach the peer.
+        self.routes.retire();
         self.socket.write().unwrap().take();
-        report(Status::Error("Network stopped"));
     }
 }
 
@@ -328,11 +382,11 @@ pub fn remove(id: &str) -> Result<(), String> {
     let dir = reg.root.join(&profile.id);
     fs::remove_file(dir.join("profile.json")).map_err(|_| "Cannot remove saved network")?;
     profile.config.stop.store(true, Ordering::Release);
-    reg.profiles.lock().unwrap().retain(|p| p.id != id);
     // Do not reopen an identity while an SDK is still flushing its state.
     if let Some(worker) = profile.worker.lock().unwrap().take() {
         let _ = worker.join();
     }
+    reg.profiles.lock().unwrap().retain(|p| p.id != id);
     fs::remove_dir_all(dir)
         .map_err(|_| "Network disconnected but its local identity could not be removed")?;
     Ok(())
