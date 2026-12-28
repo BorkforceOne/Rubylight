@@ -1098,7 +1098,11 @@ jobs:
           mv build/butterpollo-setup-*.exe "out/rubylight-rc-setup-$VERSION.exe"
           mv build/butterpollo-rust-release.zip "out/rubylight-rc-$VERSION-x64.zip"
           gh run download "$GITHUB_RUN_ID" -n rubylight-linux-x86_64 -D linux
-          command -v bsdtar || sudo apt-get -y install libarchive-tools
+          if ! command -v bsdtar >/dev/null; then
+            apt="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=300"
+            sudo apt-get $apt update -q
+            sudo apt-get $apt -y --no-install-recommends install libarchive-tools
+          fi
           packaging/linux/check-networks.sh linux
           mv linux/rubylight-network-sdk-sources.tar.gz out/
           python3 client/protocol/traverse/test_network_sources.py out/rubylight-network-sdk-sources.tar.gz
@@ -1195,7 +1199,11 @@ jobs:
           # The Linux packages with a list of their own: SHA256SUMS is what the signed Windows files were tested with.
           gh run download "$BUILD" -n rubylight-linux-x86_64 -D linux
           for format in deb rpm pkg.tar.zst; do test -f "linux/rubylight-$VERSION-linux-x86_64.$format"; done
-          command -v bsdtar || sudo apt-get -y install libarchive-tools
+          if ! command -v bsdtar >/dev/null; then
+            apt="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=300"
+            sudo apt-get $apt update -q
+            sudo apt-get $apt -y --no-install-recommends install libarchive-tools
+          fi
           packaging/linux/check-networks.sh linux
           python3 client/protocol/traverse/test_network_sources.py linux/rubylight-network-sdk-sources.tar.gz
           python3 client/protocol/traverse/verify_networks.py host "out/rubylight-$VERSION-windows-x64.zip"
