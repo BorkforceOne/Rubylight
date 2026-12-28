@@ -1,3 +1,3 @@
 ## desktop
-- Games below a VRR screen's range run much more evenly on Windows. Nightjar now shows a picture again itself, before the graphics driver's own repeat can hold back the next one.
-- Very even streams no longer tear on a VRR screen on Windows because Nightjar misjudged the screen's height.
+- On Windows, games with uneven frame times can look smoother below the screen’s variable refresh range. Nightjar repeats the last picture early so the display is ready for the next one.
+- Nightjar estimates the screen height more accurately to reduce tearing on Windows VRR displays during steady streams.
