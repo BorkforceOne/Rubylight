@@ -19,11 +19,25 @@ fn unresolved(document: &Value, keys: &[String]) -> HashSet<String> {
         .collect()
 }
 
+// Older profiles contain a single string. A Steam app may acquire more
+// than one Playnite GUID across exports. Keep every exact link until Restore.
+fn steam_aliases(value: &Value) -> impl Iterator<Item = &str> {
+    value.as_str().into_iter().chain(
+        value
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str),
+    )
+}
+
 fn include_steam_aliases(document: &Value, keys: &mut Vec<String>) {
     if let Some(aliases) = document[STEAM].as_object() {
         let extra: Vec<_> = keys
             .iter()
-            .filter_map(|key| aliases.get(key)?.as_str().map(str::to_owned))
+            .filter_map(|key| aliases.get(key))
+            .flat_map(steam_aliases)
+            .map(str::to_owned)
             .collect();
         keys.extend(extra);
     }
@@ -59,47 +73,58 @@ pub(crate) fn steam_exclusions(document: &Value, apps: &[Value]) -> Vec<String> 
 /// A saved Playnite-only removal from an older profile has no store identity.
 /// Recover it by the same Playnite GUID on the next complete export.
 fn backfill(document: &mut Value, keys: &[String], games: &[playnite::Game]) -> bool {
-    let missing = unresolved(document, keys);
-    // Conversely, an incomplete export can have already added a game
-    // dismissed through Steam. Keep its known GUID out of the next batch
-    // even if that batch lacks store IDs again. Restoring clears both.
-    let mut steam: HashMap<u32, _> = keys
-        .iter()
-        .filter(|key| document[STEAM][*key].is_null())
-        .filter_map(|key| Some((key.strip_prefix("steam:")?.parse().ok()?, key)))
-        .collect();
-    if missing.is_empty() && steam.is_empty() {
-        return false;
-    }
-    let imported: HashSet<_> = document["apps"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|app| library::synced_by(app, "playnite"))
-        .filter_map(|app| app["playnite-id"].as_str())
-        .map(library::playnite_dismissed_key)
-        .collect();
     let mut changed = false;
-    for game in games {
-        let key = library::playnite_dismissed_key(&game.id);
-        if let Some(id) = game.steam_id
-            && imported.contains(&key)
-            && let Some(store) = steam.remove(&id)
-        {
-            document[STEAM][store] = json!(key);
+    let missing = unresolved(document, keys);
+    if !missing.is_empty() {
+        for game in games {
+            let key = library::playnite_dismissed_key(&game.id);
+            if !missing.contains(key.as_str()) {
+                continue;
+            }
+            if let Some(id) = game.steam_id {
+                document[STEAM][key] = json!(format!("steam:{id}"));
+            } else if epic_plugin(game) && !game.name.is_empty() {
+                document[EPIC][key] = json!({"title":library::name_key(&game.name)});
+            } else {
+                continue;
+            }
             changed = true;
         }
-        if !missing.contains(key.as_str()) {
-            continue;
+    }
+
+    // Remember each exact GUID on the original removal, even when the
+    // game has no tile or is re-imported under a different Playnite GUID.
+    // Preserve all links until Restore, independent of catalogue order.
+    let mut removed: HashMap<u32, Vec<&String>> = HashMap::new();
+    for key in keys {
+        for alias in std::iter::once(key.as_str()).chain(steam_aliases(&document[STEAM][key])) {
+            if let Some(id) = alias.strip_prefix("steam:").and_then(|id| id.parse().ok()) {
+                removed.entry(id).or_default().push(key);
+            }
         }
-        if let Some(id) = game.steam_id {
-            document[STEAM][key] = json!(format!("steam:{id}"));
-        } else if epic_plugin(game) && !game.name.is_empty() {
-            document[EPIC][key] = json!({"title":library::name_key(&game.name)});
-        } else {
+    }
+    if removed.is_empty() {
+        return changed;
+    }
+    for game in games {
+        let Some(owners) = game.steam_id.and_then(|id| removed.get(&id)) else {
             continue;
+        };
+        let key = library::playnite_dismissed_key(&game.id);
+        for &owner in owners {
+            if owner == &key || steam_aliases(&document[STEAM][owner]).any(|alias| alias == key) {
+                continue;
+            }
+            let links = &mut document[STEAM][owner];
+            if let Some(list) = links.as_array_mut() {
+                list.push(json!(key));
+            } else if let Some(previous) = links.as_str() {
+                *links = json!([previous, key]);
+            } else {
+                *links = json!(key);
+            }
+            changed = true;
         }
-        changed = true;
     }
     changed
 }
@@ -167,18 +192,9 @@ pub(crate) fn epic_exclusions(
     if !ids.is_empty() {
         crate::playnite::with_complete_games(|catalog| {
             let titles = library::epic_titles(games);
-            let mut owners = HashMap::new();
-            for game in catalog.iter().filter(|game| epic_plugin(game)) {
-                let name = library::name_key(&game.name);
-                if let Some(Some(id)) = titles.get(&name) {
-                    owners
-                        .entry(*id)
-                        .and_modify(|owner| *owner = None)
-                        .or_insert(Some(game));
-                }
-            }
-            for (id, game) in owners {
-                if game.is_some_and(|game| ids.contains(&library::playnite_dismissed_key(&game.id)))
+            for (name, owner) in playnite::installed_epic_titles(catalog) {
+                if let (Some(game), Some(Some(id))) = (owner, titles.get(&name))
+                    && ids.contains(&library::playnite_dismissed_key(&game.id))
                 {
                     keys.push(library::dismissed_key(library::Source::Epic, id));
                 }
@@ -246,9 +262,7 @@ pub(super) fn undismiss(document: &mut Value, chosen: Option<&HashSet<String>>) 
         let alias = &document[EPIC][key];
         let remove = chosen.is_none_or(|selected| {
             selected.contains(library::install_identity(key).as_ref())
-                || document[STEAM][key]
-                    .as_str()
-                    .is_some_and(|id| selected.contains(id))
+                || steam_aliases(&document[STEAM][key]).any(|id| selected.contains(id))
                 || alias["playnite"]
                     .as_str()
                     .is_some_and(|id| selected.contains(id))

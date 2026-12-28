@@ -66,10 +66,38 @@ fn sync_now_beside_playnite_imports_shared_installs_once_in_either_order() {
         let reloaded = std::fs::read(&f.host.apps_path).unwrap();
         *f.host.app_document.write().unwrap() = serde_json::from_slice(&reloaded).unwrap();
         assert!(!steam_pass());
+        // A Steam-first removal learns the original GUID here. A
+        // Playnite-first removal already recorded its Steam app ID.
+        let mut expected = f.host.app_document.read().unwrap().clone();
+        let original = format!("playnite:{}", games[0].id);
+        let steam = "steam:21690";
+        let aliases = "playnite-dismissed-steam";
+        assert_eq!(playnite_pass(), steam_first);
+        if steam_first {
+            expected[aliases][steam] = json!(original);
+        }
+        assert_eq!(*f.host.app_document.read().unwrap(), expected);
         assert!(!playnite_pass());
         let mut reimported = games.clone();
         reimported[0].id = "22222222-2222-4222-8222-222222222222".into();
-        assert!(!export(&reimported));
+        let second = format!("playnite:{}", reimported[0].id);
+        assert!(export(&reimported));
+        if steam_first {
+            expected[aliases][steam] = json!([original, second]);
+        } else {
+            expected[aliases][&original] = json!([steam, second]);
+        }
+        assert_eq!(*f.host.app_document.read().unwrap(), expected);
+        let saved = std::fs::read(&f.host.apps_path).unwrap();
+        let mut missing_id = reimported.clone();
+        missing_id[0].steam_id = None;
+        for _ in 0..2 {
+            assert!(!export(&missing_id));
+            assert!(!export(&reimported));
+            assert!(!playnite_pass());
+            assert!(!steam_pass());
+            assert_eq!(std::fs::read(&f.host.apps_path).unwrap(), saved);
+        }
         assert_eq!(
             crate::library::restore(&f.host, Some(&["steam:21690".into()])).unwrap()["restored"],
             1

@@ -357,6 +357,28 @@ pub fn complete_snapshot(games: &[Game], declared: Option<u64>) -> bool {
     games.iter().all(|game| ids.insert(key(&game.id)))
 }
 
+/// Both sync directions must see the same candidates for a store title.
+/// An uninstalled copy cannot make an installed game ambiguous.
+pub fn installed_epic_titles(games: &[Game]) -> HashMap<String, Option<&Game>> {
+    let mut titles = HashMap::new();
+    for game in games.iter().filter(|game| game.installed) {
+        if library::Source::of_playnite_plugin(&game.plugin_name) == Some(library::Source::Epic) {
+            titles
+                .entry(library::name_key(&game.name))
+                .and_modify(|found| *found = None)
+                .or_insert(Some(game));
+        }
+    }
+    titles
+}
+
+fn custom_cover(app: &Value) -> bool {
+    let image = field(app, "image-path");
+    !image.is_empty()
+        && image != field(app, library::PLAYNITE_COVER)
+        && !crate::steamgriddb::fetched_cover(app)
+}
+
 /// Bring the library in line with Playnite's games. With automatic sync off,
 /// only the owned apps get their game's current name and artwork. An app the
 /// user made or edited only keeps its game from being added twice, and gets a
@@ -372,20 +394,6 @@ pub fn reconcile(
     dismissed: &[String],
 ) -> bool {
     let mut changed = false;
-    // Apps with a name baseline were written without a command or working
-    // folder. Keep later edits even if an unchanged copy has the same GUID.
-    for app in apps.iter_mut() {
-        let name_baseline = field(app, PLAYNITE_NAME);
-        if owned(app)
-            && !name_baseline.is_empty()
-            && (field(app, "name") != name_baseline
-                || !field(app, "cmd").is_empty()
-                || !field(app, "working-dir").is_empty())
-        {
-            library::hand_over(app, "playnite");
-            changed = true;
-        }
-    }
     let installed: Vec<&Game> = games.iter().filter(|g| g.installed).collect();
     let uninstalled: HashSet<String> = games
         .iter()
@@ -403,52 +411,60 @@ pub fn reconcile(
         lower(&settings.exclude_categories),
         lower(&settings.exclude_plugins),
     );
-    // Dismissals already carry the same lower-case ID used by the exclusion set.
-    ids.extend(dismissed.iter().filter_map(|entry| {
-        entry
-            .strip_prefix(library::PLAYNITE_PREFIX)
-            .map(str::to_owned)
-    }));
+    // A prior complete export may have linked a dismissed Steam game to
+    // this GUID. Use the same identities for selection and deferred removal
+    // even if the current export omits the store ID.
     let removed: HashSet<u32> = dismissed
         .iter()
         .filter_map(|entry| entry.strip_prefix("steam:")?.parse().ok())
         .collect();
-    let dismissed_steam: HashSet<_> = games
+    let mut dismissed_ids: HashSet<_> = dismissed
         .iter()
-        .filter(|game| game.steam_id.is_some_and(|id| removed.contains(&id)))
-        .map(|game| key(&game.id))
+        .filter_map(|entry| {
+            entry
+                .strip_prefix(library::PLAYNITE_PREFIX)
+                .map(str::to_owned)
+        })
         .collect();
-    ids.extend(dismissed_steam.iter().cloned());
-    // An earlier batch may have imported a GUID without its Steam ID.
-    // Once identified, keep edits and defer removal while a game runs.
-    if !dismissed_steam.is_empty() {
-        let before = apps.len();
-        apps.retain_mut(|app| {
-            if !owned(app) {
-                return true;
-            }
-            let id = key(field(app, "playnite-id"));
-            if !dismissed_steam.contains(&id) {
-                return true;
-            }
-            let image = field(app, "image-path");
-            let user_cover = !image.is_empty()
-                && image != field(app, library::PLAYNITE_COVER)
-                && !crate::steamgriddb::fetched_cover(app)
-                && artwork
+    dismissed_ids.extend(
+        games
+            .iter()
+            .filter(|game| game.steam_id.is_some_and(|id| removed.contains(&id)))
+            .map(|game| key(&game.id)),
+    );
+
+    // Protect edits before any refresh, including a partial artwork batch.
+    // A missing image in this batch says nothing about an older app
+    // without a baseline. Keep its ownership unless a removal is due.
+    let before = apps.len();
+    apps.retain_mut(|app| {
+        if !owned(app) {
+            return true;
+        }
+        let id = key(field(app, "playnite-id"));
+        let deleted = dismissed_ids.contains(&id);
+        let baseline = field(app, PLAYNITE_NAME);
+        let edited_cover = custom_cover(app)
+            && (!field(app, library::PLAYNITE_COVER).is_empty()
+                || artwork
                     .get(&id)
                     .and_then(|(file, _)| file.as_ref())
-                    .is_none_or(|file| file.to_string_lossy().replace('\\', "/") != image);
-            if user_cover || !field(app, "cmd").is_empty() || !field(app, "working-dir").is_empty()
-            {
-                library::hand_over(app, "playnite");
-                changed = true;
-                return true;
-            }
-            mode != SyncMode::Full
-        });
-        changed |= apps.len() != before;
-    }
+                    .map_or(deleted, |file| {
+                        file.to_string_lossy().replace('\\', "/") != field(app, "image-path")
+                    }));
+        if edited_cover
+            || (!baseline.is_empty() && field(app, "name") != baseline)
+            || ((!baseline.is_empty() || deleted)
+                && (!field(app, "cmd").is_empty() || !field(app, "working-dir").is_empty()))
+        {
+            library::hand_over(app, "playnite");
+            changed = true;
+            return true;
+        }
+        !deleted || mode != SyncMode::Full
+    });
+    changed |= apps.len() != before;
+    ids.extend(dismissed_ids);
     let mut flags: HashMap<String, u8> = HashMap::new();
     let mut selected: Vec<&Game> = vec![];
     fn pick<'a>(
@@ -514,15 +530,7 @@ pub fn reconcile(
     let mut by_exe = HashMap::new();
     let mut by_dir = HashMap::new();
     let mut by_name: HashMap<String, Option<&Game>> = HashMap::new();
-    let mut epic_by_name: HashMap<String, Option<&Game>> = HashMap::new();
-    for game in &installed {
-        if library::Source::of_playnite_plugin(&game.plugin_name) == Some(library::Source::Epic) {
-            epic_by_name
-                .entry(library::name_key(&game.name))
-                .and_modify(|found| *found = None)
-                .or_insert(Some(*game));
-        }
-    }
+    let mut epic_by_name = installed_epic_titles(games);
     let mut epic_apps = HashSet::new();
     for title in apps.iter().filter_map(library::launcher_epic_title) {
         if !epic_apps.insert(title.clone()) {
@@ -738,11 +746,7 @@ fn retire_duplicate_imports(
         }
         // A custom Epic cover protects the tile from late deduplication
         // without preventing the launcher from repairing its launch URI.
-        let image = field(app, "image-path");
-        if !image.is_empty()
-            && image != field(app, library::PLAYNITE_COVER)
-            && !crate::steamgriddb::fetched_cover(app)
-        {
+        if custom_cover(app) {
             return true;
         }
         if !library::synced_by(app, "launcher") || library::edited_outside(app) {
