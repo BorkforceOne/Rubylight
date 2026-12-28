@@ -358,7 +358,9 @@ mod tests {
                 events,
                 ..Default::default()
             };
-            ctx.run_ui(input, |ui| panel(ui, &hooks, form, true))
+            let mut frame = ctx.run_ui(input, |ui| panel(ui, &hooks, form, true));
+            frame.textures_delta.clear();
+            frame
         };
         let frame = draw(&mut form, vec![]);
         assert!(form.code.is_none());
@@ -409,7 +411,8 @@ mod tests {
             ..Default::default()
         };
         for _ in 0..4 {
-            let frame = ctx.run_ui(Default::default(), |ui| panel(ui, &hooks, &mut form, true));
+            let mut frame = ctx.run_ui(Default::default(), |ui| panel(ui, &hooks, &mut form, true));
+            frame.textures_delta.clear();
             let delay = frame.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
             assert!(delay <= std::time::Duration::from_secs(1));
         }

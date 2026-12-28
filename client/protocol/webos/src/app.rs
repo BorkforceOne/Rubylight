@@ -582,7 +582,6 @@ impl<'a> App<'a> {
         let _ = std::fs::remove_file(dir.join("webos_settings.json"));
         let first_start = !dir.join("settings.json").exists();
         let store = Store::at(dir).map_err(|e| e.to_string())?;
-        open_networks(&store);
         let mut settings: Settings = store.settings();
         if !settings.stream_tips
             && let Err(error) = store.disable_tips(std::iter::empty())
@@ -591,6 +590,10 @@ impl<'a> App<'a> {
         }
         // Last of what can fail: it starts polling the PCs.
         let hosts = Hosts::open(tx.clone())?;
+        // The recovery dialog has its own event loop. Wait until startup has
+        // succeeded before allowing provider workers to follow the saved switch.
+        open_networks(&store);
+        networks::set_enabled(memberships_enabled(settings.internet_play));
         let mut first_save = Ok(());
         if first_start {
             settings.ui_zoom = crate::settings::tv_zoom_percent();
