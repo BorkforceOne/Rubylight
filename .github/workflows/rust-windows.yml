@@ -1159,10 +1159,18 @@ jobs:
           path: signed/
           if-no-files-found: error
           retention-days: 7
+  # The optional Linux Gamescope packages are built with the release and attached
+  # to the GitHub release, where they need no login and do not expire like Actions artifacts.
+  gamescope:
+    needs: [tag]
+    if: ${{ !cancelled() && !inputs.notes && needs.tag.result == 'success' && !contains(needs.tag.outputs.version, '-') && (startsWith(github.ref, 'refs/tags/') || (inputs.publish && github.ref == 'refs/heads/main')) }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/linux-gamescope.yml
   publish:
-    needs: [tag, checks, windows, linux-package, installed, certum]
+    needs: [tag, checks, windows, linux-package, installed, certum, gamescope]
     # With CERTUM_SIGNING nothing is published but the signed files certum took.
-    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.tag.outputs.run || (needs.checks.result == 'success' && needs.windows.result == 'success' && needs.linux-package.result == 'success' && needs.installed.result == 'success')) && (vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success') }}
+    if: ${{ !cancelled() && needs.tag.result == 'success' && (needs.tag.outputs.run || (needs.checks.result == 'success' && needs.windows.result == 'success' && needs.linux-package.result == 'success' && needs.installed.result == 'success')) && (vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success') && (contains(needs.tag.outputs.version, '-') || needs.gamescope.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -1210,6 +1218,29 @@ jobs:
           packaging/linux/check-networks.sh linux
           python3 client/protocol/traverse/test_network_sources.py linux/rubylight-network-sdk-sources.tar.gz
           python3 client/protocol/traverse/verify_networks.py host "out/rubylight-$VERSION-windows-x64.zip"
+          # The five optional Gamescope packages are public release downloads.
+          # A missing or damaged package stops publication instead of going out without it.
+          if [[ $VERSION != *-* ]]; then
+            for distro in ubuntu debian fedora opensuse arch; do
+              dir="gamescope/$distro"
+              mkdir -p "$dir"
+              if ! gh run download "$GITHUB_RUN_ID" -n "rubylight-gamescope-$distro-x86_64" -D "$dir"; then
+                echo "::error::Optional Linux Gamescope package for $distro is missing from this run"
+                exit 1
+              fi
+              mapfile -t gamescope_packages < <(find "$dir" -maxdepth 1 -type f -name 'rubylight-gamescope-*-x86_64.*' ! -name '*.sha256' -print)
+              if [[ ${#gamescope_packages[@]} -ne 1 ]]; then
+                echo "::error::Optional Linux Gamescope package for $distro is missing or has unexpected files"
+                find "$dir" -maxdepth 1 -type f -print >&2
+                exit 1
+              fi
+              if ! (cd "$dir" && sha256sum --strict --quiet -c ./*.sha256); then
+                echo "::error::Optional Linux Gamescope package checksum failed for $distro"
+                exit 1
+              fi
+              cp "${gamescope_packages[0]}" linux/
+            done
+          fi
           (cd linux && sha256sum * > SHA256SUMS-linux)
           mv linux/* out/
           flags=()

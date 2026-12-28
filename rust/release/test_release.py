@@ -819,7 +819,7 @@ class Signing(unittest.TestCase):
         # the release publish made, without signing anything.
         job = lambda name: re.search(rf'(?ms)^  {name}:\n(.*?)(?=^  \S)', self.workflow)[1]
         publish = job('publish')
-        self.assertIn('    needs: [tag, checks, windows, linux-package, installed, certum]\n', publish)
+        self.assertIn('    needs: [tag, checks, windows, linux-package, installed, certum, gamescope]\n', publish)
         self.assertNotIn('nvidia', publish)
         self.assertNotIn('nvidia', job('certum').split('steps:')[0])
         assets = job('nvidia-assets')
@@ -883,7 +883,7 @@ class Signing(unittest.TestCase):
         phase = (ROOT / 'rust/release/sign-artifacts.ps1').read_text(encoding='utf-8').split("($Phase -eq 'CheckSigned') {")[1].split('} elseif')[0]
         self.assertEqual((phase.count('Assert-Publisher '), phase.count('Assert-Covered ')), (3, 1))
         publish = job('publish')
-        self.assertIn('needs: [tag, checks, windows, linux-package, installed, certum]', publish)
+        self.assertIn('needs: [tag, checks, windows, linux-package, installed, certum, gamescope]', publish)
         self.assertIn("(vars.CERTUM_SIGNING != 'true' || needs.tag.outputs.sign == 'true' || needs.certum.result == 'success')", publish)
         self.assertIn("CERTUM_SIGNED: ${{ needs.certum.result == 'success' }}", publish)
         self.assertIn('gh run download "$GITHUB_RUN_ID" -n rubylight-signed -D out', publish)
@@ -1085,6 +1085,28 @@ class Signing(unittest.TestCase):
         self.assertIn('/releases/download/$tag/SHA256SUMS-linux"', install)
         # A host takes no release candidate for a release: its files have other names.
         self.assertIn('"out/rubylight-rc-$VERSION-linux-x86_64.${file#*-linux-x86_64.}"', jobs['rc'])
+
+    def test_the_release_builds_and_attaches_the_gamescope_packages(self):
+        gamescope = (ROOT / '.github/workflows/linux-gamescope.yml').read_text(encoding='utf-8')
+        self.assertIn('\n  workflow_call:\n', gamescope)
+        self.assertIn('\n  workflow_dispatch:\n', gamescope)
+        self.assertNotIn('\n  push:\n', gamescope)
+        job = re.search(r'(?ms)^  gamescope:\n(.*?)(?=^  \S)', self.workflow)[1]
+        self.assertIn('needs: [tag]\n', job)
+        self.assertIn('uses: ./.github/workflows/linux-gamescope.yml\n', job)
+        self.assertIn("needs.tag.result == 'success'", job)
+        self.assertIn("!contains(needs.tag.outputs.version, '-')", job)
+        publish = re.search(r'(?ms)^  publish:\n(.*?)(?=^  \S)', self.workflow)[1]
+        self.assertIn('needs: [tag, checks, windows, linux-package, installed, certum, gamescope]\n', publish)
+        self.assertIn("contains(needs.tag.outputs.version, '-') || needs.gamescope.result == 'success'", publish)
+        self.assertIn('for distro in ubuntu debian fedora opensuse arch; do', publish)
+        self.assertIn('rubylight-gamescope-$distro-x86_64', publish)
+        self.assertIn('::error::Optional Linux Gamescope package', publish)
+        self.assertLess(publish.index('rubylight-gamescope-$distro-x86_64'), publish.index('SHA256SUMS-linux)'))
+        notes = (ROOT / 'rust/RELEASE_NOTES.md').read_text(encoding='utf-8')
+        self.assertIn('The optional [Rubylight Gamescope package](../docs/linux.md#gamescope)', notes)
+        package = (ROOT / 'packaging/gamescope/README.md').read_text(encoding='utf-8')
+        self.assertIn('without\na GitHub account', package)
 
     @unittest.skipUnless(sys.platform == 'linux', 'a shell script for Linux')
     def test_a_copy_in_the_home_folder_is_replaced_given_back_and_removed(self):

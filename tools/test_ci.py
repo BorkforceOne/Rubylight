@@ -37,8 +37,8 @@ class Filters(unittest.TestCase):
             if 'push' in data[True]:
                 (workflows if 'branches' in data[True]['push'] else tags_only)[path.name] = data['name']
         self.assertEqual(workflows, {v: ci.WORKFLOW_NAMES[k] for k, v in ci.WORKFLOWS.items()})
-        # A branch never starts these, so there is no run of theirs to watch.
-        self.assertEqual(tags_only, {'linux-gamescope.yml': 'Optional Linux Gamescope'})
+        # The optional Gamescope workflow is called by the release workflow instead.
+        self.assertEqual(tags_only, {})
         self.assertEqual(ci.CHECKS.keys(), ci.WORKFLOWS.keys())
         self.assertNotIn('mirror', ci.DISPATCH)
         self.assertEqual(ci.DISPATCH_ALL, ['host', 'android', 'macos', 'ios', 'webos', 'windows', 'tools'])
@@ -46,6 +46,29 @@ class Filters(unittest.TestCase):
         steps = mirror['jobs']['mirror']['steps']
         app = next(i for i, step in enumerate(steps) if 'actions/create-github-app-token@' in step.get('uses', ''))
         self.assertEqual(steps[app + 1]['id'], 'push')
+
+    def test_the_release_builds_and_attaches_all_five_gamescope_packages(self):
+        gs = yaml.safe_load((ci.ROOT / '.github/workflows/linux-gamescope.yml').read_text(encoding='utf-8'))
+        on = gs.get('on', gs.get(True))
+        self.assertIn('workflow_call', on)
+        self.assertIn('workflow_dispatch', on)
+        self.assertNotIn('push', on)
+        self.assertEqual(gs['permissions'], {'contents': 'read'})
+        rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
+        jobs = rw['jobs']
+        gamescope = jobs['gamescope']
+        self.assertEqual(gamescope['needs'], ['tag'])
+        self.assertEqual(gamescope['uses'], './.github/workflows/linux-gamescope.yml')
+        self.assertIn("needs.tag.result == 'success'", gamescope['if'])
+        self.assertIn("!contains(needs.tag.outputs.version, '-')", gamescope['if'])
+        publish = jobs['publish']
+        self.assertIn('gamescope', publish['needs'])
+        self.assertIn("contains(needs.tag.outputs.version, '-') || needs.gamescope.result == 'success'", publish['if'])
+        step = next(s for s in publish['steps'] if s.get('name') == 'Publish the release')
+        self.assertIn('for distro in ubuntu debian fedora opensuse arch; do', step['run'])
+        self.assertIn('rubylight-gamescope-$distro-x86_64', step['run'])
+        self.assertIn('::error::Optional Linux Gamescope package', step['run'])
+        self.assertLess(step['run'].index('rubylight-gamescope-$distro-x86_64'), step['run'].index('SHA256SUMS-linux'))
 
     def test_failed_fetch_does_not_use_a_stale_comparison_base(self):
         with mock.patch.object(ci, 'run', side_effect=SystemExit('unavailable')) as run:

@@ -1,12 +1,12 @@
 name: Optional Linux Gamescope
 on:
-  push:
-    tags: ['v[0-9]*']
+  workflow_call:
   workflow_dispatch:
 permissions:
   contents: read
 
-# Independent artifacts. No host checks or publication jobs depend on these builds.
+# The release workflow calls this for a release and attaches all five packages
+# to the GitHub release. Started by hand it builds them without publishing.
 jobs:
   package:
     runs-on: ubuntu-24.04
