@@ -147,21 +147,23 @@ impl Store {
         new: Option<Value>,
     ) -> Result<(), &'static str> {
         let mut index = self.index.lock().unwrap();
-        if new.is_some() && index.contains_key(id) {
-            return Err(messages::DUPLICATE);
+        if new.is_some() {
+            if index.contains_key(id) {
+                return Err(messages::DUPLICATE);
+            }
+            // An absent Keychain entry does not prove a restored cache is ours.
+            lifecycle::reset_cache(dir).map_err(|_| SAVE)?;
         }
         private_dir(dir).map_err(|_| SAVE)?;
-        // Reset only the SDK cache. A custom ZeroTier planet and other
-        // restored files beside it do not belong to the previous node.
         let state = dir.join("node");
-        if new.is_some()
-            && let Err(e) = fs::remove_dir_all(&state)
-            && e.kind() != io::ErrorKind::NotFound
-        {
-            return Err(SAVE);
-        }
         private_dir(&state).map_err(|_| SAVE)?;
         if let Some(mut profile) = new {
+            // Bind the empty node before publishing so a failed Keychain
+            // write leaves a cache that can be safely retried.
+            if state.read_dir().map_err(|_| SAVE)?.next().is_some() {
+                return Err(SAVE);
+            }
+            lifecycle::bind_cache(dir).map_err(|_| SAVE)?;
             profile["identity"] = Value::Null;
             let mut next = index.clone();
             next.insert(id.to_owned(), profile);
@@ -394,6 +396,14 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    // Before the SDK starts, the ownership witness is the only file.
+    fn witness(node: &Path) -> PathBuf {
+        let mut files = node.read_dir().unwrap();
+        let file = files.next().unwrap().unwrap().path();
+        assert!(file.is_file() && files.next().is_none());
+        file
+    }
+
     #[test]
     fn reenrollment_resets_only_the_node_even_after_a_failed_commit() {
         let dir = fixture();
@@ -402,6 +412,7 @@ mod tests {
         let network = "abcd123456781234";
         let id = enroll(&store, &dir, "zerotier", network);
         let state = dir.join("node");
+        let marker = witness(&state);
         let files = ["planet", "removing.json", "profile.json", "restored/note"];
         fs::create_dir(dir.join("restored")).unwrap();
         for name in files {
@@ -424,7 +435,7 @@ mod tests {
         mock.fail.store(false, Ordering::Release);
         fs::write(state.join("identity.public"), "stale").unwrap();
         assert_eq!(enroll(&mock.open(), &dir, "zerotier", network), id);
-        assert!(state.read_dir().unwrap().next().is_none());
+        assert_eq!(witness(&state), marker);
         let recovered = mock.open();
         recovered.prepare(&dir, &id, None).unwrap();
         assert_eq!(
@@ -434,6 +445,49 @@ mod tests {
         for name in files {
             assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), name);
         }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reenrollment_after_restart_never_claims_a_replacement_node() {
+        let dir = fixture();
+        let mock = Arc::new(Mock::default());
+        let store = mock.open();
+        let id = enroll(&store, &dir, "tailscale", "");
+        store.erase(&id).unwrap();
+        // The Keychain deletion survived, but cleanup did not. A restore
+        // replaced the node before Nightjar next acquired the profile lease.
+        let state = dir.join("node");
+        let original = dir.join("original");
+        fs::rename(&state, &original).unwrap();
+        fs::create_dir(&state).unwrap();
+        let restored = state.join("tailscaled.state");
+        fs::write(&restored, "restored").unwrap();
+        let profile = json!({"provider":"tailscale","network":"","acceptRoutes":false});
+        for copied in [false, true] {
+            if copied {
+                // A backup may restore copies of the original ownership files
+                // without preserving the link between them.
+                let marker = witness(&original);
+                fs::copy(&marker, state.join(marker.file_name().unwrap())).unwrap();
+            }
+            for fail in [true, false] {
+                mock.fail.store(fail, Ordering::Release);
+                assert_eq!(
+                    mock.open().prepare(&dir, &id, Some(profile.clone())),
+                    Err(SAVE)
+                );
+                assert_eq!(fs::read(&restored).unwrap(), b"restored");
+                assert!(mock.open().members().is_empty());
+            }
+        }
+
+        // After tvOS evicts only the replacement directory, a fresh
+        // enrollment can proceed without reviving the original identity.
+        fs::remove_dir_all(&state).unwrap();
+        assert_eq!(enroll(&mock.open(), &dir, "tailscale", ""), id);
+        assert!(!restored.exists());
+        assert_eq!(mock.open().members().len(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
 
