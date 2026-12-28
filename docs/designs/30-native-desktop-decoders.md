@@ -1,6 +1,6 @@
 # Item 30: Native FFmpeg-Free Desktop Decoders (Windows & Linux) and Hot-Path Optimizations
 
-Status: implemented and defaulting through the three-state desktop `native_decoding` setting: `Automatic` is the default on Linux and Windows and uses Nightjar's own decoders per GPU and driver version after the built-in clip checks pass; `On` tries every native rung and `Off` uses FFmpeg only; `NIGHTJAR_NATIVE_DECODER=1`/`=0` overrides the setting as `On`/`Off`. Track A landed (`c2d8028aaf`); macOS VT-direct was already wired and gained HDR10+/DV extraction (its decode-side 4:4:4 code stays internally, but direct 4:4:4 pictures are refused in `direct_eligible` until a Metal presenter exists, with FFmpeg handling them); Phase 1 bitstream layer (`native_decode/`, cros-codecs H.264/HEVC/AV1 parsers + POC + 0-reorder DPB + HDR extraction); Phase 2 native Vulkan Video sessions (H.264/HEVC/AV1, shared SDL device pool, Linux in-place plane sampling presenter, 8/10-bit 4:2:0) behind the native-decoder switch with sticky FFmpeg fallback; Windows D3D12VA sessions (H.264/HEVC/AV1 at 8/10-bit: HEVC Main/Main10, AV1 Profile 0, via matched NV12/P010 presenter formats) + shared-handle presenter copy branch; Linux V4L2 session + dmabuf/EGL presenter rung; Linux native VA-API session (`native_decode/vaapi_decode.rs`, hand-FFI over dlopen'ed `libva.so.2`, no link-time libva/X11 dep) + the first Linux rung (H.264/HEVC/AV1, 8-bit NV12, on the renderer that imports DMA-BUFs, leases exported via the shared dmabuf sync+export helper).
+The desktop `native_decoding` setting defaults to `Automatic`. It uses checked VA-API on Linux and FFmpeg on Windows. `On` tries every native rung and `Off` uses FFmpeg only. `NIGHTJAR_NATIVE_DECODER=1`/`=0` overrides the setting as `On`/`Off`. Track A landed (`c2d8028aaf`); macOS VT-direct was already wired and gained HDR10+/DV extraction (its decode-side 4:4:4 code stays internally, but direct 4:4:4 pictures are refused in `direct_eligible` until a Metal presenter exists, with FFmpeg handling them); Phase 1 bitstream layer (`native_decode/`, cros-codecs H.264/HEVC/AV1 parsers + POC + 0-reorder DPB + HDR extraction); Phase 2 native Vulkan Video sessions (H.264/HEVC/AV1, shared SDL device pool, Linux in-place plane sampling presenter, 8/10-bit 4:2:0) behind the native-decoder switch with sticky FFmpeg fallback; Windows D3D12VA sessions (H.264/HEVC/AV1 at 8/10-bit: HEVC Main/Main10, AV1 Profile 0, via matched NV12/P010 presenter formats) + shared-handle presenter copy branch; Linux V4L2 session + dmabuf/EGL presenter rung; Linux native VA-API session (`native_decode/vaapi_decode.rs`, hand-FFI over dlopen'ed `libva.so.2`, no link-time libva/X11 dep) + the first Linux rung (H.264/HEVC/AV1, 8-bit NV12, on the renderer that imports DMA-BUFs, leases exported via the shared dmabuf sync+export helper).
 
 ## Hardware verification on 13 December 2026
 
@@ -23,32 +23,36 @@ VA-API on Linux decodes 8-bit H.264 and HEVC right, and level with FFmpeg or fas
 
 Found and fixed on the way: Mesa derives the order of long-term references from the slice header and skips that when a start code precedes it, so VA-API gets bare slices as from FFmpeg; Vulkan drivers take an AV1 frame's size from its picture resources and its loop restoration unit as an exponent; AMD's decoder forgets the motion of a reference that is kept but not listed; the presenter has to crop a Vulkan picture out of an image rounded up to the device's granularity.
 
-Native Vulkan Video and V4L2 require `On` pending hardware validation. Automatic never probes either backend. Windows AV1 also requires `On`. On 28 December
-the Radeon 780M passed the built-in AV1 check but rejected live AMF streams with frame IDs
-at both 1080p and 720p. Automatic sends AV1 directly to FFmpeg on Windows.
-
 ## Hardware verification on 28 December 2026
+
+Native D3D12VA, Vulkan Video and V4L2 require `On`. On the Radeon 780M, D3D12VA passed
+the AV1 clip check but rejected live AMF streams with frame IDs at both 1080p and 720p.
+At 720p60, receive to present exceeded 16.7 ms for 349 of 1,230 native H.264 pictures
+versus 5 of 1,232 with FFmpeg, and 204 of 1,405 native HEVC pictures versus 5 of 1,407.
+Each comparison used one block per decoder with packet loss and fractional V-Sync.
+The counter includes pacing and ends at the present call. It does not isolate GPU decode
+time or measure scanout. At 1080p the direction differed between H.264 and HEVC.
 
 `native_decoding` replaced the `native_decoders` switch. `Automatic` is the default on Linux and
 Windows; `On` tries every eligible native rung without the pre-check, and `Off` uses FFmpeg only.
 An earlier `native_decoders: true` migrates to `On`; its old `false` default becomes `Automatic`
-(except for a PC, game or profile layer, where an explicit false stays `Off`). The first stream
-that decodes natively says so once and offers **Turn off** in the Control Center. The
+(except for a PC, game or profile layer, where an explicit false stays `Off`). The first Linux stream
+that uses native VA-API in `Automatic` says so once and offers **Turn off** in the Control Center. The
 environment variable still overrides the setting as On/Off.
 
 ### Built-in GPU check
 
-At the first stream launch in `Automatic`, Nightjar checks the GPU once per GPU and driver version and codec
+At the first Linux stream launch in `Automatic`, Nightjar checks the GPU once per GPU and driver version and codec
 (`stream/pipeline/native_check.rs`) with built-in clips whose tight-NV12 checksums come from
 FFmpeg's software decoder: the 1080p60 benchmark clips of H.264, HEVC and AV1 (six pictures each),
 a 322x182 H.264 clip with B-frames, weighted prediction and cropping (`h264-check.mp4`), a
 322x182 HEVC clip with cropping (`hevc-check.mp4`), and `hevc-two-long-term.mp4` with two
-long-term references each. Automatic covers only unpacked 8-bit 4:2:0 on D3D12VA and VA-API. Both use workers. A stream waits up to two
+long-term references each. Automatic covers only unpacked 8-bit 4:2:0 on VA-API. A stream waits up to two
 seconds for an answer and a timeout refuses that key for the rest of the process. A Rust panic settles a pending answer in
 unwinding builds. Abort builds cannot recover from a panic. Completed checks are stored in
 `decoder_checks.json` in the config folder keyed by backend, GPU, driver version and codec. A failed
-check logs why, names FFmpeg in the statistics overlay, and shows a notice; a stream that has to
-leave a native decoder marks that GPU and codec as refused for the rest of the process. `On`
+check logs why, names FFmpeg in the statistics overlay, and shows a notice; an Automatic stream that has to
+leave native VA-API marks that GPU and codec as refused for the rest of the process. `On`
 skips the pre-check.
 
 ### Loss evidence clips and checksums

@@ -83,7 +83,7 @@ pub(super) fn draw_advanced_sections(
         rows,
         &["native_decoding"],
         "Native decoders",
-        "Decodes video with Nightjar's own hardware decoders: Automatic tests this GPU once with short clips and uses them where they decode right, On tries every one. FFmpeg decodes the rest, and the performance overlay names the decoder in use. Choose Off if the picture glitches on your GPU; applies from the next stream.",
+        "Automatic uses native VA-API on Linux after a GPU check and FFmpeg on Windows. On tries native decoders without checking. If the picture stutters, choose Off to use FFmpeg from the next stream.",
         |ui, s| {
             widgets::choice(
                 ui,

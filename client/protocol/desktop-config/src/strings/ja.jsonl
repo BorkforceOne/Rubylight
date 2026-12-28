@@ -3477,7 +3477,7 @@
 ["4:4:4 full color: this device copies each {} × {} frame through memory, which takes longer than one frame at this rate. Turn off 4:4:4 full color, or lower resolution or frame rate.", "4:4:4 フルカラー：このデバイスは {0} × {1} の各フレームをメモリ経由でコピーするため、このフレームレートでは 1 フレームより時間がかかります。「4:4:4 フルカラー」をオフにするか、解像度またはフレームレートを下げてください。"]
 ["Automatic USB forwarding", "自動 USB 転送"]
 ["Attach devices marked Automatic when the stream starts or you plug them in. Turn this off to keep them here and attach them by hand.", "「自動」に設定した機器をストリーミングの開始時や差し込み時に接続します。機器をこの端末に残し、手動で接続するにはオフにします。"]
-["Decodes video with Nightjar's own hardware decoders: Automatic tests this GPU once with short clips and uses them where they decode right, On tries every one. FFmpeg decodes the rest, and the performance overlay names the decoder in use. Choose Off if the picture glitches on your GPU; applies from the next stream.", "Nightjar 独自のハードウェアデコーダーで映像をデコードします。「自動」は短いクリップでこの GPU を一度テストし、正しくデコードできる場合に使用します。「オン」はすべてを試します。それ以外は FFmpeg がデコードし、使用中のデコーダーはパフォーマンス オーバーレイに表示されます。GPU で映像が乱れる場合は「オフ」を選んでください。次のストリームから適用されます。"]
+["Automatic uses native VA-API on Linux after a GPU check and FFmpeg on Windows. On tries native decoders without checking. If the picture stutters, choose Off to use FFmpeg from the next stream.", "「自動」では Linux で GPU のテスト後にネイティブ VA-API を、Windows で FFmpeg を使います。「オン」ではテストせずにネイティブデコーダーを試します。映像がカクつく場合は「オフ」を選ぶと次回から FFmpeg を使います。"]
 ["Native decoders are now on by default. If the picture looks wrong, turn them off.", "ネイティブデコーダーは既定でオンになりました。映像がおかしい場合はオフにしてください。"]
 ["Turn off", "オフにする"]
 ["Native decoders are off. FFmpeg will decode the next stream.", "ネイティブデコーダーはオフです。次のストリームは FFmpeg でデコードされます。"]

@@ -5118,6 +5118,7 @@ mod session_impl {
     }
 
     /// The picture's planes as tight rows of the whole texture.
+    #[cfg(test)]
     pub(crate) fn read_planes(session: &Session, source: &ID3D12Resource) -> Result<Vec<Vec<u8>>> {
         use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_FORMAT_P010};
 
@@ -6017,7 +6018,7 @@ mod session_impl {
 
 #[cfg(windows)]
 pub use session_impl::SessionDevice;
-#[cfg(windows)]
+#[cfg(all(windows, test))]
 pub(crate) use session_impl::read_planes;
 #[cfg(windows)]
 pub use session_impl::{OutputLease, Probe, Session, probe_support};

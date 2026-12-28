@@ -3477,7 +3477,7 @@
 ["4:4:4 full color: this device copies each {} × {} frame through memory, which takes longer than one frame at this rate. Turn off 4:4:4 full color, or lower resolution or frame rate.", "4:4:4 全色彩：此设备会通过内存复制每帧 {0} × {1} 画面，在当前帧率下耗时超过一帧。请关闭“4:4:4 全色彩”，或降低分辨率或帧率。"]
 ["Automatic USB forwarding", "自动 USB 转发"]
 ["Attach devices marked Automatic when the stream starts or you plug them in. Turn this off to keep them here and attach them by hand.", "开始串流或插入设备时，连接标记为“自动”的设备。关闭此选项可将设备保留在本机，手动连接。"]
-["Decodes video with Nightjar's own hardware decoders: Automatic tests this GPU once with short clips and uses them where they decode right, On tries every one. FFmpeg decodes the rest, and the performance overlay names the decoder in use. Choose Off if the picture glitches on your GPU; applies from the next stream.", "使用 Nightjar 自有的硬件解码器解码视频：“自动”会用短视频片段对此 GPU 测试一次，在解码正确的设备上使用；“开启”会尝试所有解码器。其余由 FFmpeg 解码，性能叠加层会显示正在使用的解码器。如果在您的 GPU 上画面出现异常，请选择“关闭”；从下一个流开始生效。"]
+["Automatic uses native VA-API on Linux after a GPU check and FFmpeg on Windows. On tries native decoders without checking. If the picture stutters, choose Off to use FFmpeg from the next stream.", "“自动”在 Linux 上检查 GPU 后使用原生 VA-API，在 Windows 上使用 FFmpeg。“开启”会跳过检查并尝试原生解码器。如果画面卡顿，请选择“关闭”，从下次串流起使用 FFmpeg。"]
 ["Native decoders are now on by default. If the picture looks wrong, turn them off.", "原生解码器现在默认开启。如果画面显示不正常，请将其关闭。"]
 ["Turn off", "关闭"]
 ["Native decoders are off. FFmpeg will decode the next stream.", "原生解码器已关闭。下一个流将由 FFmpeg 解码。"]

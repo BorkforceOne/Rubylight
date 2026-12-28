@@ -40,6 +40,8 @@ use nightjar_core::session::{self, DecodeStatus, VideoSetup};
 use nightjar_core::video::Frame;
 
 use super::chip_time::ChipClock;
+#[cfg(test)]
+use super::native_check;
 use super::native_common::{
     AllCodecParsers, Losses, ParseErrorCtx, Parsed, arm_stall_since, check_stall_unless_waiting,
     finish_rebuild, frame_pts, handle_parse_error, meta_color_range_for, meta_color_space_for,
@@ -48,7 +50,7 @@ use super::native_common::{
     record_pipeline_full_drop, resolve_picture_geometry, starts_with_keyframe,
     sync_confirmed_decoded,
 };
-use super::{Decoded, Shared, lock, native_check};
+use super::{Decoded, Shared, lock};
 use crate::media::{D3d12Meta, HELD_BEYOND_WAITING, Picture};
 use crate::native_decode::Codec;
 use crate::native_decode::d3d12_decode::{
@@ -67,24 +69,9 @@ pub(super) fn d3d12_presenter_wired() -> bool {
     cfg!(windows) && UPLOAD_D3D12_WIRED
 }
 
-/// The native rung's pure gate: native decoders on (the shared resolver,
-/// `pipeline::native_decoding_enabled`: the `native_decoding` setting, overridden by
-/// `NIGHTJAR_NATIVE_DECODER`), one of the codecs the session opens, a depth the session
-/// presents (8-bit for every codec; 10-bit only for HEVC/AV1, whose P010 pictures the
-/// presenter shows — 10-bit H.264 and any 12-bit stream the setup flags as 10-bit are
-/// refused at the session open below and fall back stickily), either plain 4:2:0
-/// unpacked or packed 4:4:4 (`chroma_packing == 1`) for HEVC/AV1 (the packed AYUV/Y410
-/// surface the presenter draws through the 4:4:4 surface entry; unpacked planar
-/// 4:4:4 has no surface format and stays refused, as does any H.264 4:4:4), not
-/// refused this stream, and a presenter that can show the session's pictures on a
-/// presenter D3D11 device.
-/// Whether a stream of `codec`, depth and chroma can be presented by the native D3D12VA rung.
-pub(super) fn shape_eligible(
-    codec: Codec,
-    ten_bit: bool,
-    chroma444: bool,
-    chroma_packing: u8,
-) -> bool {
+/// The presenter accepts unpacked 4:2:0 or packed AYUV/Y410. Only HEVC and
+/// AV1 support packed output or 10-bit depth.
+fn shape_eligible(codec: Codec, ten_bit: bool, chroma444: bool, chroma_packing: u8) -> bool {
     let packed444 = chroma444 && chroma_packing == 1 && matches!(codec, Codec::Hevc | Codec::Av1);
     matches!(codec, Codec::H264 | Codec::Hevc | Codec::Av1)
         && (!ten_bit || matches!(codec, Codec::Hevc | Codec::Av1))
@@ -107,44 +94,14 @@ pub(super) fn rung_eligible(
         && presenter_ready
 }
 
-/// The GPU and driver version a D3D12VA check result belongs to.
-pub(super) fn check_key(d3d11: *mut c_void, codec: Codec) -> native_check::Key {
-    let device = if d3d11.is_null() {
-        "adapter0".to_owned()
-    } else {
-        let driver =
-            crate::gpu_adapters::renderer_driver(d3d11).unwrap_or_else(|| "unknown".into());
-        // SAFETY: the renderer device is borrowed only while retrieving an owned adapter.
-        let luid = unsafe { presenter_adapter(d3d11) }
-            .ok()
-            .and_then(|adapter| {
-                // SAFETY: this owned adapter lives through the query.
-                unsafe { adapter.GetDesc() }
-                    .ok()
-                    .map(|desc| (desc.AdapterLuid.HighPart, desc.AdapterLuid.LowPart))
-            });
-        luid.map_or_else(|| "unknown".into(), |id| format!("{driver}|{id:?}"))
-    };
-    native_check::Key::new(LABEL, device, codec)
-}
-
-/// Decodes the first `pictures` access units of `clip` with D3D12VA on the presenter's adapter
-/// and returns every shown picture as tight NV12 at the clip's visible size.
+/// Read back test clips on adapter zero for hardware conformance checks.
+#[cfg(test)]
 fn decode_clips(
-    d3d11: *mut c_void,
     codec: Codec,
 ) -> impl FnMut(&crate::mp4::Clip, usize) -> Result<Vec<Vec<u8>>, String> + Send + 'static {
-    // A timed-out worker can outlive the renderer. Take a COM reference before spawning it.
-    let adapter = if d3d11.is_null() {
-        Ok(None)
-    } else {
-        // SAFETY: the presenter device is live for this call.
-        unsafe { presenter_adapter(d3d11) }.map(Some)
-    };
     move |clip, pictures| {
         let mut parsers = AllCodecParsers::new();
         let mut session: Option<Session> = None;
-        let mut device = adapter.clone()?.map(create_device).transpose()?;
         let mut frames = Vec::new();
         for au in clip.samples.iter().take(pictures) {
             let parsed_pictures = parsers
@@ -152,18 +109,10 @@ fn decode_clips(
                 .map_err(|error| format!("parsing: {error}"))?;
             for parsed in &parsed_pictures {
                 if session.is_none() {
-                    let opened = if let Some(dev) = device.take() {
-                        match parsed {
-                            Parsed::H264(info) => Session::open_on_device(dev, &info.params),
-                            Parsed::Hevc(info) => Session::open_on_device_hevc(dev, &info.params),
-                            Parsed::Av1(info) => Session::open_on_device_av1(dev, &info.params),
-                        }
-                    } else {
-                        match parsed {
-                            Parsed::H264(info) => Session::open(&info.params),
-                            Parsed::Hevc(info) => Session::open_hevc(&info.params),
-                            Parsed::Av1(info) => Session::open_av1(&info.params),
-                        }
+                    let opened = match parsed {
+                        Parsed::H264(info) => Session::open(&info.params),
+                        Parsed::Hevc(info) => Session::open_hevc(&info.params),
+                        Parsed::Av1(info) => Session::open_av1(&info.params),
                     };
                     session = Some(
                         opened
@@ -219,26 +168,6 @@ fn decode_clips(
             }
         }
         Ok(frames)
-    }
-}
-
-/// Whether the GPU decodes the built-in clips right, remembered once for this GPU and driver
-/// version, or why not.
-pub(super) fn device_decodes_right(d3d11: *mut c_void, codec: Codec) -> Result<(), String> {
-    native_check::passed(check_key(d3d11, codec), decode_clips(d3d11, codec))
-}
-
-/// The AV1 check clip passes even on adapters whose live AMF streams signal
-/// frame IDs. D3D12 refuses those streams after setup, so leave AV1 opt-in.
-pub(super) const AUTOMATIC_CODECS: [Codec; 2] = [Codec::Hevc, Codec::H264];
-
-/// Asks in the background for every codec eligible in Automatic.
-pub(super) fn check_ahead(d3d11: *mut c_void) {
-    if d3d11.is_null() {
-        return;
-    }
-    for codec in AUTOMATIC_CODECS {
-        native_check::start(check_key(d3d11, codec), decode_clips(d3d11, codec));
     }
 }
 
@@ -390,14 +319,6 @@ impl D3d12Direct {
             waiting,
             shapes: Vec::new(),
         }
-    }
-
-    /// Leaves the GPU's decoder out of streams after this one for the rest of this process,
-    /// and returns the key it refused.
-    pub(super) fn leave_out(&self, reason: &str) -> native_check::Key {
-        let key = check_key(self.d3d11 as *mut c_void, self.codec);
-        native_check::refuse(key.clone(), reason);
-        key
     }
 
     /// Drops the session and the active codec's parser state for an in-rung
@@ -906,7 +827,7 @@ mod tests {
                 crate::media::Codec::Hevc => Codec::Hevc,
                 crate::media::Codec::Av1 => unreachable!(),
             };
-            let actual = decode_clips(std::ptr::null_mut(), codec)(&wire, 56).unwrap();
+            let actual = decode_clips(codec)(&wire, 56).unwrap();
             assert_eq!(actual.len(), 56);
             for (pixels, index) in actual.iter().zip(loss_clips::survivors()) {
                 assert!(pixels == &expected[index], "{codec:?} host frame {index}");
@@ -930,7 +851,7 @@ mod tests {
             for (case, kept) in loss_clips::patterns() {
                 let mut clip = full.clone();
                 clip.samples = kept.iter().map(|&i| full.samples[i].clone()).collect();
-                let actual = decode_clips(std::ptr::null_mut(), codec)(&clip, kept.len()).unwrap();
+                let actual = decode_clips(codec)(&clip, kept.len()).unwrap();
                 assert_eq!(actual.len(), kept.len(), "{name} {case}");
                 for (pixels, index) in actual.iter().zip(kept) {
                     assert!(pixels == &expected[index], "{name} {case} frame {index}");
@@ -1011,7 +932,6 @@ mod tests {
 
     #[test]
     fn rung_gate_needs_every_condition() {
-        assert!(!AUTOMATIC_CODECS.contains(&Codec::Av1));
         // (env, codec, ten_bit, chroma444, packing, refused, presenter_ready)
         let base = (true, Codec::H264, false, false, 0u8, false, true);
         assert!(
@@ -1246,7 +1166,10 @@ mod tests {
     fn built_in_check_clips_pass_on_adapter_zero() {
         for codec in [Codec::H264, Codec::Hevc, Codec::Av1] {
             assert_eq!(
-                device_decodes_right(std::ptr::null_mut(), codec),
+                native_check::passed(
+                    native_check::Key::new(LABEL, "adapter0", codec),
+                    decode_clips(codec)
+                ),
                 Ok(()),
                 "{codec:?}"
             );

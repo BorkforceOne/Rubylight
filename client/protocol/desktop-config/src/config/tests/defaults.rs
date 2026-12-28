@@ -1620,7 +1620,7 @@ fn a_list_without_ultra_low_latency_marks_low_latency_for_it() {
 #[test]
 fn the_native_decoders_switch_becomes_a_choice_and_says_once_that_the_default_changed() {
     use super::super::NativeDecoding::{Automatic, Off, On};
-    let default_note = cfg!(any(target_os = "linux", windows));
+    let default_note = cfg!(target_os = "linux");
     let dir = std::env::temp_dir().join(format!("nightjar-native-migrate-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let store = Store::at(dir.clone()).unwrap();

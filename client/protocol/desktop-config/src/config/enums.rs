@@ -224,11 +224,9 @@ impl PyroWaveDecoder {
     }
 }
 
-/// What decodes with Nightjar's own hardware decoders instead of FFmpeg ("Native decoders", the
-/// native rungs in `stream::pipeline`). `Automatic` tests the GPU once per driver version with
-/// built-in clips and uses the decoders that decode them right; `On` tries every native decoder,
-/// and `Off` uses FFmpeg only. FFmpeg decodes everything else and takes over when a stream cannot
-/// use a native decoder.
+/// "Native decoders" in Video. Automatic uses FFmpeg on Windows. On Linux it tries
+/// VA-API after checking the codec once per GPU and driver version. On tries every
+/// eligible native decoder without the check. Off and fallback use FFmpeg.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NativeDecoding {
     #[default]

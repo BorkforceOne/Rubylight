@@ -133,7 +133,7 @@ pub(super) fn migrate_raw_settings(values: &mut serde_json::Map<String, serde_js
         }
         values.insert("settings_version".to_owned(), 6.into());
     }
-    // Off was the switch's default, as Automatic is the choice's. On Linux and Windows that
+    // Off was the switch's default, as Automatic is the choice's. On Linux that
     // decodes natively once the GPU passes its check, which is new to whoever used an earlier
     // version.
     let earlier = !values.contains_key("native_decoding");
@@ -146,7 +146,7 @@ pub(super) fn migrate_raw_settings(values: &mut serde_json::Map<String, serde_js
     let choice = values
         .entry("native_decoding")
         .or_insert_with(|| automatic.clone());
-    let tell = earlier && !old_on && cfg!(any(target_os = "linux", windows)) && *choice == automatic;
+    let tell = earlier && !old_on && cfg!(target_os = "linux") && *choice == automatic;
     values.entry("native_decoders_note").or_insert(tell.into());
     fold_earlier_keys(values);
 }

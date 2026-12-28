@@ -1304,7 +1304,7 @@ impl App {
         // instead of launching the game and being refused in the handshake.
         let refused_now = self.full_chroma_off == Some(ChromaRetry::HostRefused(host_id));
         let (hardware, size) = (self.hardware(&settings), (settings.width, settings.height));
-        #[cfg(any(target_os = "linux", windows))]
+        #[cfg(target_os = "linux")]
         stream::pipeline::check_native_ahead(settings.native_decoding, hardware);
         // It tries the codec's own 4:4:4 first: what this device decodes of it, and of the plain
         // formats, as a stream without packing has them. Offers follow what the decoder decodes

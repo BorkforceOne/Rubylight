@@ -287,7 +287,7 @@ Nightjar settings go in `client/protocol/policy/settings.toml` (then `python cli
 
 | Key | Values (default first) | Apps | Notes |
 | --- | --- | --- | --- |
-| `native_decoding` | `Automatic`, `On`, `Off` | desktop | `Automatic` is the default on Linux and Windows after the GPU clip check; `Off` is FFmpeg only. |
+| `native_decoding` | `Automatic`, `On`, `Off` | desktop | The default `Automatic` uses checked VA-API on Linux and FFmpeg on Windows. `On` tries native decoders without a check. `Off` uses FFmpeg only. |
 | `present_mode` | `auto`, `latest_ready`, `fifo`, `mailbox` | desktop | `auto` takes `latest_ready` where exposed after M4. |
 | `stats_overlay` | `off`, `compact`, `full` | both | |
 | `desktop_monitors` | `primary`, `all` | desktop | |

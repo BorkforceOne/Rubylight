@@ -508,7 +508,7 @@ pub(super) fn default_settings() -> Settings {
         setup_card_seen: false,
         moonlight_offer_seen: false,
         control_center_opened: false,
-        native_decoders_note: cfg!(any(target_os = "linux", windows)),
+        native_decoders_note: cfg!(target_os = "linux"),
         balanced_pacing_notice: false,
         ui_zoom: 0,
         control_center_scale: 0,
