@@ -1406,6 +1406,20 @@ mod tests {
     }
 
     #[test]
+    fn ios_audio_configure_gates_voice_chat_on_bluetooth_and_pins_builtin_mic() {
+        let bridge = include_str!("ios_bridge.m");
+        assert!(
+            bridge.contains("(with_mic && allow_bluetooth)\n            ? AVAudioSessionModeVoiceChat\n            : AVAudioSessionModeDefault"),
+            "ModeVoiceChat implicitly enables Bluetooth HFP and must only be used when allow_bluetooth is true"
+        );
+        assert!(bridge.contains("AVAudioSessionPortBuiltInMic"));
+        assert!(bridge.contains("[session setPreferredInput:port error:&err]"));
+        assert!(bridge.contains("[session setPreferredInput:nil error:&err]"));
+        assert!(bridge.contains("AVAudioSessionRouteChangeNotification"));
+        assert!(bridge.contains("g_audio_prefer_builtin_mic"));
+    }
+
+    #[test]
     fn bonjour_poll_lines_group_filter_loopback_and_prefer_ipv4() {
         let raw = concat!(
             "Gaming-PC\tfe80::1\t47989\n",

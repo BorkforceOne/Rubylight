@@ -696,6 +696,46 @@ static _Atomic bool g_audio_session_wanted = false;
 // Counts every configuration, the end of the session and its return after an interruption, so an
 // older retry stops.
 static _Atomic unsigned g_audio_session_gen = 0;
+#if !TARGET_OS_TV
+// True while the active stream uses the microphone with Bluetooth HFP disabled, so route changes
+// and interruption recovery keep the built-in microphone pinned while stereo audio stays on A2DP.
+static _Atomic bool g_audio_prefer_builtin_mic = false;
+
+static void nj_ios_audio_apply_preferred_input(
+    AVAudioSession *session,
+    bool prefer_builtin,
+    bool skip_if_preferred
+) {
+    if (!prefer_builtin) {
+        if (session.preferredInput != nil) {
+            NSError *err = nil;
+            if (![session setPreferredInput:nil error:&err]) {
+                NSLog(@"Nightjar AVAudioSession setPreferredInput(nil) failed: %@", err);
+            }
+        }
+        return;
+    }
+    for (AVAudioSessionPortDescription *port in session.availableInputs) {
+        if ([port.portType isEqualToString:AVAudioSessionPortBuiltInMic]) {
+            bool already_preferred = [session.preferredInput.UID isEqualToString:port.UID];
+            AVAudioSessionPortDescription *current_input =
+                session.currentRoute.inputs.firstObject;
+            bool active_is_builtin =
+                [current_input.portType isEqualToString:AVAudioSessionPortBuiltInMic];
+            // Avoid re-triggering AVAudioSessionRouteChangeNotification when the built-in mic
+            // is already preferred and active (or on our own override notification).
+            if (already_preferred && (active_is_builtin || skip_if_preferred)) {
+                return;
+            }
+            NSError *err = nil;
+            if (![session setPreferredInput:port error:&err]) {
+                NSLog(@"Nightjar AVAudioSession setPreferredInput(built-in mic) failed: %@", err);
+            }
+            return;
+        }
+    }
+}
+#endif
 
 // A call that goes on refuses the session when the app returns, and its end tells nothing to a
 // session that was never active. Asks again every two seconds until the sound is ours or no longer
@@ -717,6 +757,11 @@ static void nj_ios_audio_ask_again(unsigned gen) {
                        withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
                              error:nil];
             } else {
+#if !TARGET_OS_TV
+                if (atomic_load(&g_audio_prefer_builtin_mic)) {
+                    nj_ios_audio_apply_preferred_input(session, true, false);
+                }
+#endif
                 atomic_fetch_add(&g_audio_route_gen, 1);
                 atomic_store(&g_audio_interrupted, false);
             }
@@ -742,10 +787,16 @@ static void nj_ios_install_audio_observers(void) {
                     // A second interruption can still own the output. Retry just as at launch,
                     // and let the successful activation tell the output when to reopen.
                     unsigned gen = atomic_fetch_add(&g_audio_session_gen, 1) + 1;
-                    if (![[AVAudioSession sharedInstance] setActive:YES error:nil]) {
+                    AVAudioSession *session = [AVAudioSession sharedInstance];
+                    if (![session setActive:YES error:nil]) {
                         nj_ios_audio_ask_again(gen);
                         return;
                     }
+#if !TARGET_OS_TV
+                    if (atomic_load(&g_audio_prefer_builtin_mic)) {
+                        nj_ios_audio_apply_preferred_input(session, true, false);
+                    }
+#endif
                     atomic_fetch_add(&g_audio_route_gen, 1);
                 }
                 // Last: setActive can wait, and until then the output has a reason to be silent.
@@ -756,7 +807,20 @@ static void nj_ios_install_audio_observers(void) {
                         object:nil
                          queue:nil
                     usingBlock:^(NSNotification *note) {
+#if !TARGET_OS_TV
+            if (atomic_load(&g_audio_session_wanted) &&
+                atomic_load(&g_audio_prefer_builtin_mic)) {
+                NSNumber *reasonNum = note.userInfo[AVAudioSessionRouteChangeReasonKey];
+                AVAudioSessionRouteChangeReason reason = reasonNum
+                    ? (AVAudioSessionRouteChangeReason)reasonNum.unsignedIntegerValue
+                    : AVAudioSessionRouteChangeReasonUnknown;
+                bool is_override = (reason == AVAudioSessionRouteChangeReasonOverride);
+                nj_ios_audio_apply_preferred_input(
+                    [AVAudioSession sharedInstance], true, is_override);
+            }
+#else
             (void)note;
+#endif
             atomic_fetch_add(&g_audio_route_gen, 1);
         }];
     });
@@ -778,7 +842,11 @@ bool nj_ios_audio_configure(bool with_mic, bool allow_bluetooth) {
         AVAudioSessionCategory category = with_mic
             ? AVAudioSessionCategoryPlayAndRecord
             : AVAudioSessionCategoryPlayback;
-        AVAudioSessionMode mode = with_mic
+        // AVAudioSessionModeVoiceChat implicitly enables AllowBluetooth (HFP), which degrades
+        // AirPods/Bluetooth headsets from A2DP stereo to mono call audio even when AllowBluetooth
+        // is omitted. Use ModeVoiceChat only when Bluetooth mic routing is explicitly enabled;
+        // otherwise keep ModeDefault with AllowBluetoothA2DP and pin the built-in mic.
+        AVAudioSessionMode mode = (with_mic && allow_bluetooth)
             ? AVAudioSessionModeVoiceChat
             : AVAudioSessionModeDefault;
         AVAudioSessionCategoryOptions opts = 0;
@@ -792,11 +860,21 @@ bool nj_ios_audio_configure(bool with_mic, bool allow_bluetooth) {
 #pragma clang diagnostic pop
             }
         }
+        bool prefer_builtin = with_mic && !allow_bluetooth;
+        // Clear before setCategory so any synchronous route-change notification fired while
+        // switching away from built-in mic preference does not re-pin it.
+        if (!prefer_builtin) {
+            atomic_store(&g_audio_prefer_builtin_mic, false);
+        }
 #endif
         if (![session setCategory:category mode:mode options:opts error:&err]) {
             NSLog(@"Nightjar AVAudioSession setCategory failed: %@", err);
             return false;
         }
+#if !TARGET_OS_TV
+        atomic_store(&g_audio_prefer_builtin_mic, prefer_builtin);
+        nj_ios_audio_apply_preferred_input(session, prefer_builtin, false);
+#endif
         [session setPreferredSampleRate:48000.0 error:nil];
         [session setPreferredIOBufferDuration:0.005 error:nil];
         // Wanted even while a call or Siri still holds the sound: the end of the interruption can
@@ -817,11 +895,15 @@ void nj_ios_audio_deactivate(void) {
     @autoreleasepool {
         atomic_store(&g_audio_session_wanted, false);
         atomic_fetch_add(&g_audio_session_gen, 1);
+        AVAudioSession *session = [AVAudioSession sharedInstance];
+#if !TARGET_OS_TV
+        atomic_store(&g_audio_prefer_builtin_mic, false);
+        nj_ios_audio_apply_preferred_input(session, false, false);
+#endif
         NSError *err = nil;
-        [[AVAudioSession sharedInstance]
-            setActive:NO
-          withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
-                error:&err];
+        [session setActive:NO
+               withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation
+                     error:&err];
     }
 }
 
