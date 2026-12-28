@@ -264,6 +264,28 @@ public class PrivateNetworksTest {
         }
     }
 
+    @Test @Config(qualifiers = "television")
+    public void televisionUiModeSkipsAStubBrowserAndShowsTheSignInCode() throws Exception {
+        try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
+            Screen screen = controller.get();
+            String url = "https://example.invalid/tv-box";
+            new PrivateNetworks(screen, false, false, () -> login(url));
+            Dialog main = ShadowDialog.getLatestDialog();
+            LinearLayout rows = main.findViewById(R.id.network_memberships);
+            rows.getChildAt(1).performClick();
+            assertNull("a television uiMode must not open the system stub browser",
+                    shadowOf(screen).getNextStartedActivity());
+            Dialog code = ShadowDialog.getLatestDialog();
+            assertNotSame(main, code);
+            assertTrue(code.isShowing());
+            ImageView picture = code.findViewById(R.id.network_login_code);
+            assertNotNull(picture);
+            Bitmap bitmap = ((BitmapDrawable) picture.getDrawable()).getBitmap();
+            assertEquals(url, decode(bitmap));
+            main.dismiss();
+        }
+    }
+
     @Test public void tvWithoutABrowserShowsTheSignInCode() throws Exception {
         ShadowPackageManager pm = shadowOf(RuntimeEnvironment.getApplication().getPackageManager());
         pm.setSystemFeature(PackageManager.FEATURE_LEANBACK, true);

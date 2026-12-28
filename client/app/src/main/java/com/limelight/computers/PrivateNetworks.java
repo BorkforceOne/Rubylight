@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.preference.PreferenceManager;
@@ -309,7 +310,10 @@ public final class PrivateNetworks {
 
     private boolean television() {
         PackageManager pm = activity.getPackageManager();
-        return pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        int uiMode = activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_TYPE_MASK;
+        return uiMode == Configuration.UI_MODE_TYPE_TELEVISION
+                || pm.hasSystemFeature(PackageManager.FEATURE_TELEVISION)
+                || pm.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
                 || pm.hasSystemFeature("amazon.hardware.fire_tv");
     }
 
