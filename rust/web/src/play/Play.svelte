@@ -153,6 +153,7 @@
   const surfaceRect = new CachedRect();
   const surfaceInput = createSurfaceInput({
     isActive: () => phase === 'stream' && !menu,
+    localKeys: menuKeys,
     getSurface: () => surface,
     getVideo: () => video,
     getStream: () => stream,
@@ -1014,9 +1015,9 @@
   }
 
   function key(event: KeyboardEvent, down: boolean) {
-    if (menuKeys.has(event.code)) return event.preventDefault();
     surfaceInput.key(event, down);
   }
+
   const pointer = (event: PointerEvent) => surfaceInput.pointer(event);
   const pressed = (mask: number) => surfaceInput.pressed(mask);
   const wheel = (event: WheelEvent) => surfaceInput.wheel(event);

@@ -54,6 +54,8 @@ export interface SurfaceInputOptions {
   onEscape?: () => void;
   /** Called before forwarding a non-escape key event. */
   onKey?: (event: KeyboardEvent, down: boolean) => void;
+  /** Codes pressed outside the picture, still held when it regained focus. */
+  localKeys?: ReadonlySet<string>;
   /** Called on `pointerdown` before focusing `surface` and routing the pointer event. */
   onPointerDown?: (event: PointerEvent) => void;
   /** The keyboard is a Mac's or an iPad's; the browser says so when this is left out. */
@@ -144,6 +146,10 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
   // Input goes to the host only while the stream surface is active and focused.
   function key(event: KeyboardEvent, down: boolean) {
     if (!opts.isActive()) return;
+    // A local key must not reach the host. Its release can still be the only signal for
+    // another Shift on Windows, or for keys pressed with Command on macOS.
+    const local = opts.localKeys?.has(event.code);
+    if (local && down) return event.preventDefault();
     // Ctrl+Alt+Shift+Z gives the keyboard and mouse back to the page, as in Moonlight.
     if (down && event.ctrlKey && event.altKey && event.shiftKey && event.code === 'KeyZ') {
       event.preventDefault();
@@ -152,16 +158,16 @@ export function createSurfaceInput(opts: SurfaceInputOptions): SurfaceInputContr
       opts.onEscape?.();
       return;
     }
-    opts.onKey?.(event, down);
+    if (!local) opts.onKey?.(event, down);
     event.preventDefault();
     const stream = opts.getStream();
-    if (apple && event.code === 'CapsLock') {
+    if (!local && apple && event.code === 'CapsLock') {
       // Down when Caps Lock turns on and up when it turns off: each is one press of the key.
       stream?.send(keyMessage(event.code, true));
       stream?.send(keyMessage(event.code, false));
       return;
     }
-    stream?.send(keyMessage(event.code, down));
+    if (!local) stream?.send(keyMessage(event.code, down));
     if (event.code.startsWith('Shift')) {
       if (down) shifts.add(event.code);
       else shifts.delete(event.code);

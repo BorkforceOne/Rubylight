@@ -75,13 +75,13 @@ test('a page that holds a key or button says it is there, and stops once it lets
 });
 
 test('on a Mac, Command lets go of the keys macOS keeps quiet about, and Caps Lock is one press', () => {
-  const typed = (appleKeyboard) => {
+  const typed = (appleKeyboard, localKeys) => {
     const sent = [];
     const controls = createSurfaceInput({
       isActive: () => true,
       getSurface: () => undefined,
       getStream: () => ({ send: (message) => sent.push([message.code, message.down]), releaseAll() {} }),
-      appleKeyboard,
+      appleKeyboard, localKeys,
     });
     const press = (code, down) => controls.key({ code, preventDefault() {} }, down);
     return { sent, press, controls };
@@ -116,6 +116,13 @@ test('on a Mac, Command lets go of the keys macOS keeps quiet about, and Caps Lo
   mac.sent.length = 0;
   mac.press('MetaRight', false);
   assert.deepEqual(mac.sent, [['MetaRight', false]]);
+
+  // Command began in the menu. The game gets C, but macOS only reports Command going up.
+  const resumed = typed(true, new Set(['MetaLeft']));
+  resumed.press('MetaLeft', true); // a repeat after resuming
+  resumed.press('KeyC', true);
+  resumed.press('MetaLeft', false);
+  assert.deepEqual(resumed.sent, [['KeyC', true], ['KeyC', false]]);
 
   // Everywhere else the browser reports every key itself.
   const other = typed(false);
@@ -595,8 +602,10 @@ test('a pad the PC had no room for is offered again until it has', () => {
 
 test('two Shift keys held together do not leave one down', () => {
   const sent = [];
+  const localKeys = new Set();
   const controls = createSurfaceInput({
     isActive: () => true,
+    localKeys,
     getStream: () => ({ send: (message) => sent.push([message.code, message.down]), releaseAll() {} }),
     appleKeyboard: false,
   });
@@ -615,6 +624,12 @@ test('two Shift keys held together do not leave one down', () => {
   assert.deepEqual(press('ShiftRight', false, true), [['ShiftRight', false]]);
   assert.deepEqual(press('KeyA', true, true), [['KeyA', true]]);
   assert.deepEqual(press('ShiftLeft', false, false), [['ShiftLeft', false]]);
+
+  // Right Shift began in the menu. The only release Windows reports must let go of Left Shift.
+  localKeys.add('ShiftRight');
+  assert.deepEqual(press('ShiftRight', true, true), []);
+  assert.deepEqual(press('ShiftLeft', true, true), [['ShiftLeft', true]]);
+  assert.deepEqual(press('ShiftRight', false, false), [['ShiftLeft', false]]);
 });
 
 test('the press that closes the stream menu is not the game’s', () => {
