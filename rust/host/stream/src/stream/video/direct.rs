@@ -1,7 +1,10 @@
 //! Keep RGB-only work out of a converted display generation.
 
 use super::*;
-use butterpollo_media_policy::{display_swap_chain::direct_rate, rtsp::Negotiated};
+use butterpollo_media_policy::{
+    display_swap_chain::{Choice, direct_rate},
+    rtsp::Negotiated,
+};
 
 /// Rechecked before consuming any keyframe, repair, cursor or overlay work.
 /// The encoder checks the same immutable contract again at submission. `sdr_white_nits` is what
@@ -9,6 +12,7 @@ use butterpollo_media_policy::{display_swap_chain::direct_rate, rtsp::Negotiated
 #[allow(clippy::too_many_arguments)]
 pub(super) fn accepts(
     s: &Session,
+    config: &Config,
     stream: &Negotiated,
     image: &GpuImage,
     leave_pointer_out: bool,
@@ -20,7 +24,8 @@ pub(super) fn accepts(
     let Some(tag) = image.direct_rgb() else {
         return true;
     };
-    if s.frame_warp.enabled()
+    if !Choice::of(config).converts()
+        || s.frame_warp.enabled()
         || menu.has_overlay()
         || focus.on()
         || !at_stream_rate(image, stream)

@@ -26,26 +26,29 @@ pub(super) fn conversion(hdr: bool) -> (Layout, DirectRgb) {
 }
 
 #[test]
-fn direct_rgb_needs_its_own_setting_and_an_in_place_d3d12_ring_of_the_requested_shape() {
-    let config = |text: &str| Config::parse(text).unwrap();
+fn only_the_direct_choice_lets_the_driver_convert_on_an_in_place_d3d12_ring() {
     let old = CAP_COMPUTE_COPY | CAP_FENCE_RING;
     let caps = old | CAP_DIRECT_RGB;
-    let on = "virtual_display_direct_conversion = true\n";
-    assert!(direct::allowed(&config(on), true, true, caps));
-    assert!(!direct::allowed(&config(on), true, true, old));
-    assert!(!direct::allowed(&config(on), false, true, caps));
-    assert!(!direct::allowed(&config(on), true, false, caps));
-    for (d3d12, runs) in [("auto", true), ("enabled", true), ("disabled", false)] {
-        let d3d12 = format!("virtual_display_d3d12 = {d3d12}\n");
-        // Without its own setting nothing is ever requested, whatever the display uses.
-        assert!(!direct::allowed(&config(&d3d12), true, true, caps));
-        assert_eq!(
-            direct::allowed(&config(&format!("{on}{d3d12}")), true, true, caps),
-            runs,
-            "{d3d12}"
-        );
+    for (word, runs) in [
+        ("", false),
+        ("auto", false),
+        ("enabled", false),
+        ("true", false),
+        ("disabled", false),
+        ("enable", true),
+        ("direct", true),
+    ] {
+        let text = if word.is_empty() {
+            String::new()
+        } else {
+            format!("virtual_display_d3d12 = {word}\n")
+        };
+        let config = Config::parse(&text).unwrap();
+        assert_eq!(direct::allowed(&config, true, true, caps), runs, "{word:?}");
+        assert!(!direct::allowed(&config, true, true, old), "{word:?}");
+        assert!(!direct::allowed(&config, false, true, caps), "{word:?}");
+        assert!(!direct::allowed(&config, true, false, caps), "{word:?}");
     }
-    assert!(!direct::allowed(&Config::default(), true, true, caps));
     for hdr in [false, true] {
         let (layout, direct) = conversion(hdr);
         assert!(direct::fits(layout, direct));

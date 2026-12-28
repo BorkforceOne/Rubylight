@@ -48,6 +48,7 @@ fn a_saved_switch_keeps_its_meaning_and_nothing_saved_is_automatic() {
     assert_eq!(choice(""), Choice::Automatic);
     for (value, expected) in [
         ("auto", Choice::Automatic),
+        ("enable", Choice::Direct),
         ("true", Choice::On),
         ("on", Choice::On),
         ("1", Choice::On),
@@ -58,7 +59,7 @@ fn a_saved_switch_keeps_its_meaning_and_nothing_saved_is_automatic() {
         ("disabled", Choice::Off),
     ] {
         assert_eq!(
-            choice(&format!("{SETTING} = {value}\n")),
+            choice(&format!("virtual_display_d3d12 = {value}\n")),
             expected,
             "{value}"
         );
@@ -110,6 +111,8 @@ fn a_persons_choice_wins_wherever_the_pc_can_honour_it() {
     for pc in [CAPABLE, COPY_ENGINE, no_card] {
         let on = decide(Choice::On, pc, None);
         assert_eq!((on.d3d12, on.why), (true, Why::SetOn));
+        let direct = decide(Choice::Direct, pc, None);
+        assert_eq!((direct.d3d12, direct.why), (true, Why::SetDirect));
         let off = decide(Choice::Off, pc, None);
         assert_eq!((off.d3d12, off.why), (false, Why::SetOff));
     }
@@ -128,8 +131,28 @@ fn a_persons_choice_wins_wherever_the_pc_can_honour_it() {
 }
 
 #[test]
+fn stream_details_name_the_four_choices() {
+    assert_eq!(
+        decide(Choice::Automatic, CAPABLE, None).sentence(),
+        "The virtual display uses D3D12: Automatic turns it on for every graphics card."
+    );
+    assert_eq!(
+        decide(Choice::Direct, CAPABLE, None).sentence(),
+        "The virtual display uses D3D12 and allows direct conversion, as chosen in the settings."
+    );
+    assert_eq!(
+        decide(Choice::On, CAPABLE, None).sentence(),
+        "The virtual display uses D3D12 and copies the picture, as chosen in the settings."
+    );
+    assert_eq!(
+        decide(Choice::Off, CAPABLE, None).sentence(),
+        "The virtual display uses D3D11, as chosen in the settings."
+    );
+}
+
+#[test]
 fn a_failed_display_stays_on_d3d11_also_when_set_to_on() {
-    for choice in [Choice::Automatic, Choice::On] {
+    for choice in [Choice::Automatic, Choice::Direct, Choice::On] {
         let decision = decide(choice, CAPABLE, Some(Trouble::NoPicture));
         assert!(!decision.d3d12);
         assert_eq!(decision.trouble(), Some(Trouble::NoPicture));

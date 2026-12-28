@@ -1229,45 +1229,37 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 298);
+  assert.equal(parts.length, 297);
 });
 
-test('D3D12 for virtual displays is Automatic, keeps a saved switch and warns only when On', () => {
+test('D3D12 for virtual displays has four choices, keeps what was saved and never calls direct conversion a custom value', () => {
   const { VIRTUAL_DISPLAY_OS } = types;
   const setting = settings.get('virtual_display_d3d12');
   assert.ok(setting);
   assert.equal(setting.default, 'auto');
   assert.equal(setting.advanced, true);
-  assert.deepEqual(setting.control.options.map((option) => [option.value, option.label]), [['auto', 'Automatic'], ['enabled', 'On'], ['disabled', 'Off']]);
+  assert.deepEqual(setting.control.options.map((option) => [option.value, option.label]), [
+    ['auto', 'Automatic'], ['enable', 'D3D12, direct conversion'], ['enabled', 'D3D12, copy only'], ['disabled', 'D3D11'],
+  ]);
   assert.deepEqual([setting.category, setting.group], ['encoders', 'Capture']);
   assert.equal(setting.visibleWhen({ [VIRTUAL_DISPLAY_OS]: false }), false);
   assert.equal(setting.visibleWhen({ [VIRTUAL_DISPLAY_OS]: true }), true);
-  // What a host of 8.1.0 saved: a switch.
-  for (const [saved, shown] of [[true, 'enabled'], ['true', 'enabled'], [false, 'disabled'], ['false', 'disabled'], ['auto', 'auto'], [undefined, 'auto']]) {
-    const value = values.normalise(setting, saved ?? setting.default);
-    assert.equal(value, shown, String(saved));
+  assert.match(setting.description, /copy only first, then D3D11/);
+  assert.doesNotMatch(`${setting.description} ${setting.details}`, /queue|CUDA|Experimental/i);
+  // Only the two words for it are direct conversion. What a switch saved is the copy.
+  const words = {
+    auto: ['auto', undefined],
+    enable: ['enable', 'direct', 'Enable', 'DIRECT', ' direct '],
+    enabled: [true, 1, 'true', 'enabled', 'yes', 'on', '1', 'ON'],
+    disabled: [false, 0, 'false', 'disabled', 'disable', 'no', 'off', '0'],
+  };
+  for (const [shown, saved] of Object.entries(words)) for (const word of saved) {
+    const value = values.normalise(setting, word ?? setting.default);
+    assert.equal(value, shown, String(word));
     const caution = setting.cautionWhen({ virtual_display_d3d12: value });
-    if (shown === 'enabled') assert.match(caution, /4K HDR.*try Off/);
-    else assert.equal(caution, undefined, String(saved));
+    if (shown === 'enabled') assert.match(caution, /4K HDR.*try D3D11/);
+    else assert.equal(caution, undefined, String(word));
   }
-});
-
-test('one-step color conversion is an advanced switch that is off, for the whole host', () => {
-  const { VIRTUAL_DISPLAY_OS } = types;
-  const setting = settings.get('virtual_display_direct_conversion');
-  assert.equal(setting.default, false);
-  assert.equal(setting.advanced, true);
-  assert.equal(setting.control.kind, 'toggle');
-  assert.deepEqual([setting.category, setting.group], ['encoders', 'Capture']);
-  // Off for D3D12 keeps this off too, and it does nothing without Radeon encoding.
-  const os = { [VIRTUAL_DISPLAY_OS]: true, encoder: 'amf' };
-  for (const [d3d12, applies] of [[undefined, true], ['auto', true], ['enabled', true], ['disabled', false]]) {
-    assert.equal(setting.visibleWhen({ ...os, virtual_display_d3d12: d3d12 }), applies, String(d3d12));
-  }
-  assert.equal(setting.visibleWhen({ ...os, encoder: 'nvenc' }), false);
-  assert.equal(setting.visibleWhen({ ...os, [VIRTUAL_DISPLAY_OS]: false }), false);
-  assert.match(setting.inactiveHint, /24H2/);
-  assert.doesNotMatch(setting.label, /queue|CUDA|D3D12|Experimental/i);
 });
 
 test('a Steam account is off by default, chosen from the PC\'s own and set per device or game', () => {

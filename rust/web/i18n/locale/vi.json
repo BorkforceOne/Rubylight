@@ -1,13 +1,4 @@
 {
-"Can’t check shared folders. Try refreshing.": "Không thể kiểm tra các thư mục chia sẻ. Hãy thử làm mới.",
-"Can’t check this folder. Try refreshing.": "Không thể kiểm tra thư mục này. Hãy thử làm mới.",
-"Can’t read this folder. Check its permissions.": "Không thể đọc thư mục này. Hãy kiểm tra quyền truy cập.",
-"Could not open the link": "Không thể mở liên kết",
-"Folder missing. Check the drive or path.": "Không tìm thấy thư mục. Kiểm tra ổ đĩa hoặc đường dẫn.",
-"For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Với cần không có cảm biến chạm, Steam Controller ảo sẽ ghi nhận thao tác chạm khi bạn đẩy cần đến mức này. Đặt thành 0 để tắt.",
-"Private networks are closed: {reason}": "Mạng riêng đã đóng: {reason}",
-"Stick touch from movement": "Nhận biết chạm khi di chuyển cần",
-"The installation is incomplete or inaccessible.": "Quá trình cài đặt chưa hoàn tất hoặc không thể truy cập thư mục cài đặt.",
 "\n\nOther saved permissions include ": "\n\nCác quyền khác đã lưu gồm ",
 " Restored devices need new approval for Work access.": " Thiết bị được khôi phục cần chấp thuận mới để có quyền Làm việc.",
 " of {value}": " {value}",
@@ -263,7 +254,9 @@
 "Access revoked": "Đã thu hồi quyền",
 "Access saved": "Đã lưu quyền",
 "Access was removed": "Quyền đã bị thu hồi",
-"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {"other":"Quyền sẽ bị xóa khỏi {grantedDevices} thiết bị:"},
+"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {
+"other": "Quyền sẽ bị xóa khỏi {grantedDevices} thiết bị:"
+},
 "Account created": "Đã tạo tài khoản",
 "Action needed": "Cần thao tác",
 "Action to take if no matching window reopens within 5 seconds.": "Việc cần làm nếu không có cửa sổ phù hợp nào mở lại trong vòng 5 giây.",
@@ -491,7 +484,9 @@
 "Applications that will be closed:": "Các ứng dụng sẽ bị đóng:",
 "Applied": "Đã áp dụng",
 "Applied Work changes require a Windows restart before isolated sessions can start.": "Các thay đổi của Làm việc cần khởi động lại Windows trước khi bắt đầu được phiên cách ly.",
-"Applied {changes} change {at}. || Applied {changes} changes {at}.": {"other":"Đã áp dụng {changes} thay đổi {at}."},
+"Applied {changes} change {at}. || Applied {changes} changes {at}.": {
+"other": "Đã áp dụng {changes} thay đổi {at}."
+},
 "Applied. It counts from the next stream.": "Đã áp dụng. Có hiệu lực từ lần stream tiếp theo.",
 "Applies ITU-R BT.2446-1 Method B based on the display peak brightness (400-2000 nits, default 1000). Affects SDR streams of HDR desktops only. Takes effect on the next stream.": "Áp dụng ITU-R BT.2446-1 Phương pháp B theo độ sáng đỉnh của màn hình (400-2000 nit, mặc định 1000). Chỉ ảnh hưởng đến stream SDR của màn hình HDR. Có hiệu lực từ stream tiếp theo.",
 "Applies after a restart": "Áp dụng sau khi khởi động lại",
@@ -645,9 +640,9 @@
 "Automatic picks “{label}” from the title.": "“Tự động” chọn “{label}” theo tên.",
 "Automatic port forwarding": "Tự động chuyển tiếp cổng",
 "Automatic scales with network pacing (2x-8x frame budget) while staying within Moonlight's 4-block FEC limit. 0 uses the driver default. Unsupported caps warn and continue.": "“Tự động” thay đổi theo nhịp gửi qua mạng (gấp 2x-8x phần của một khung hình) và nằm trong giới hạn FEC 4 khối của Moonlight. 0 dùng mặc định của trình điều khiển. Giới hạn không được hỗ trợ sẽ báo cảnh báo rồi chạy tiếp.",
-"Automatic turns it on for every graphics card. Off always uses D3D11: try it if 4K HDR feels slower. Needs Windows 11 24H2 or later, and a change applies when the next virtual display is created. If a display fails with it, or the card copies its picture too slowly, Rubylight goes back to D3D11 until it restarts.": "“Tự động” bật D3D12 cho mọi card đồ họa. “Tắt” luôn dùng D3D11: hãy thử nếu 4K HDR có vẻ chậm hơn. Cần Windows 11 24H2 trở lên; thay đổi có hiệu lực khi tạo màn hình ảo tiếp theo. Nếu một màn hình gặp lỗi với D3D12 hoặc card sao chép hình ảnh của nó quá chậm, Rubylight quay về D3D11 cho đến khi khởi động lại.",
 "Automatic settings": "Cài đặt tự động",
 "Automatic updates": "Tự động cập nhật",
+"Automatic uses D3D12 and copies the picture on every graphics card. With direct conversion, the display driver prepares the picture for the encoder itself, which is meant to save AMD Radeon cards work at high resolutions. It is untested on NVIDIA cards and not available on Intel cards. It needs a single viewer, a virtual display that is no faster than the stream and, in HDR, HDR dynamic metadata turned off. Otherwise the stream uses the copy, and Stream details says why. D3D12 needs Windows 11 24H2 or later. A change applies when the next virtual display is created. If D3D12 has trouble on this PC, Rubylight uses D3D11 until it restarts.": "“Tự động” dùng D3D12 và sao chép hình ảnh trên mọi card đồ họa. Với chuyển đổi trực tiếp, trình điều khiển màn hình tự chuẩn bị hình ảnh cho bộ mã hóa, nhằm giảm việc cho card AMD Radeon ở độ phân giải cao. Tính năng này chưa được thử trên card NVIDIA và không có trên card Intel. Cần một người xem duy nhất, màn hình ảo không nhanh hơn luồng và, với HDR, siêu dữ liệu HDR động đã tắt. Nếu không, luồng dùng bản sao chép và chi tiết stream cho biết lý do. D3D12 cần Windows 11 24H2 trở lên. Thay đổi có hiệu lực khi màn hình ảo tiếp theo được tạo. Nếu D3D12 gặp sự cố trên PC này, Rubylight dùng D3D11 cho đến khi khởi động lại.",
 "Automatic uses Direct driver push on Rubylight virtual displays, Windows Graphics Capture on physical displays, and falls back to Desktop Duplication if WGC stalls on exclusive fullscreen. AMD Direct Capture reads directly from Radeon drivers on connected displays. No method captures driver frame-generation frames.": "“Tự động” dùng “Trình điều khiển gửi trực tiếp” trên màn hình ảo của Rubylight, Windows Graphics Capture trên màn hình vật lý, và chuyển sang Desktop Duplication nếu WGC bị khựng ở chế độ toàn màn hình độc quyền. AMD Direct Capture đọc thẳng từ trình điều khiển Radeon trên các màn hình đang nối. Không cách nào thu được khung hình do trình điều khiển tạo thêm.",
 "Automatic uses NVIDIA Reflex on NVIDIA virtual displays and frame-generation games, Front edge sync on other GPUs, and Asynchronous on physical displays. Custom settings here or for a device or game take priority.": "“Tự động” dùng NVIDIA Reflex cho màn hình ảo NVIDIA và trò chơi có tạo khung hình, “Đồng bộ ở đầu khung hình” cho GPU khác và “Bất đồng bộ” cho màn hình vật lý. Các thiết lập tùy chỉnh tại đây hoặc cho từng thiết bị hay trò chơi được ưu tiên.",
 "Automatic uses Virtual keyboard when the Rubylight input driver is installed and Windows injection otherwise. Each game or device can have its own setting.": "“Tự động” dùng “Bàn phím ảo” khi đã cài trình điều khiển đầu vào của Rubylight, nếu không thì dùng “Đầu vào phần mềm Windows”. Bạn có thể chọn thiết lập riêng cho từng trò chơi hoặc thiết bị.",
@@ -789,15 +784,23 @@
 "Cancel update": "Hủy cập nhật",
 "Cancelled": "Đã hủy",
 "Cannot connect to Rubylight": "Không kết nối được với Rubylight",
+"Cannot create network directory": "Không thể tạo thư mục lưu dữ liệu mạng",
+"Cannot open network lock": "Không thể mở tệp khóa mạng",
+"Cannot remove network identity": "Không thể xóa thông tin định danh của thiết bị trên mạng này",
+"Cannot remove saved network": "Không thể xóa mạng đã lưu",
 "Cannot save": "Không lưu được",
+"Cannot save network": "Không thể lưu mạng",
 "Cannot start games or watch streams.": "Không bắt đầu được trò chơi và không xem được stream.",
 "Cannot start games.": "Không bắt đầu được trò chơi.",
 "Can’t check game access": "Không kiểm tra được quyền chơi",
+"Can’t check shared folders. Try refreshing.": "Không thể kiểm tra các thư mục chia sẻ. Hãy thử làm mới.",
+"Can’t check this folder. Try refreshing.": "Không thể kiểm tra thư mục này. Hãy thử làm mới.",
 "Can’t list the paired devices: {clientsError}": "Không liệt kê được thiết bị đã ghép đôi: {clientsError}",
 "Can’t load your games": "Không tải được trò chơi của bạn",
 "Can’t open in Work": "Không mở được trong Làm việc",
 "Can’t play right now": "Hiện không chơi được",
 "Can’t reach this PC": "Không kết nối được với PC này",
+"Can’t read this folder. Check its permissions.": "Không thể đọc thư mục này. Hãy kiểm tra quyền truy cập.",
 "Can’t run": "Không chạy được",
 "Caps Lock": "Caps Lock",
 "Caps combined upload and download speed during active streams so file transfers do not cause stutter. Set to 0 for unlimited speed.": "Giới hạn tổng tốc độ tải lên và tải xuống khi đang stream để việc truyền tệp không gây giật. Đặt 0 để không giới hạn.",
@@ -917,6 +920,7 @@
 "Choose IPv4 only, IPv6 only, or IPv4 and IPv6. Ignored when a specific Listen address is set.": "Chọn chỉ IPv4, chỉ IPv6, hoặc IPv4 và IPv6. Bị bỏ qua khi đã đặt “Địa chỉ lắng nghe” cụ thể.",
 "Choose Leave to keep apps running. When Work or Rubylight closes, only ~/Documents is kept as Work Documents.": "Chọn Rời đi để các ứng dụng tiếp tục chạy. Khi đóng Làm việc hoặc Rubylight, chỉ thư mục ~/Documents được giữ lại với tên “Work Documents”.",
 "Choose Remove device to keep your apps running.": "Chọn Xóa thiết bị để các ứng dụng của bạn tiếp tục chạy.",
+"Choose Tailscale with its default or an HTTPS coordination server, or ZeroTier": "Chọn Tailscale (dùng máy chủ điều phối mặc định hoặc máy chủ điều phối qua HTTPS) hoặc ZeroTier",
 "Choose Work or Co-op helper in Settings › Games › Play together › Background game mode.": "Chọn “Làm việc” hoặc “Trình hỗ trợ co-op” trong “Cài đặt › Trò chơi › Chơi cùng nhau › Chế độ chơi trong nền”.",
 "Choose a Microsoft Store app": "Chọn ứng dụng Microsoft Store",
 "Choose a custom value for a device or game, or change it in the Couch menu while playing.": "Chọn giá trị riêng cho thiết bị hoặc trò chơi, hay thay đổi giá trị trong Menu của PC khi đang chơi.",
@@ -1245,6 +1249,7 @@
 "Could not load the settings.": "Không tải được cài đặt.",
 "Could not load your games.": "Không tải được trò chơi của bạn.",
 "Could not load {what}.": "Không tải được {what}.",
+"Could not open the link": "Không thể mở liên kết",
 "Could not reach the PC ({message}).": "Không thể kết nối với PC ({message}).",
 "Could not read the adapters' wake settings.": "Không đọc được cài đặt đánh thức của các bộ điều hợp mạng.",
 "Could not read the launchers.": "Không đọc được các trình khởi chạy.",
@@ -1261,6 +1266,7 @@
 "Could not resolve the console device.": "Không xác định được thiết bị của giao diện web.",
 "Could not save Work setup.": "Không lưu được thiết lập Làm việc.",
 "Could not start": "Không khởi động được",
+"Could not start network": "Không thể khởi động mạng",
 "Could not update the game list.": "Không cập nhật được danh sách trò chơi.",
 "Could not upload \"{displayName}\".": "Không thể tải “{displayName}” lên.",
 "Could not verify the applied display mode ({error}); refresh and HDR may differ from the request. Check Windows display settings and reconnect.": "Không xác minh được chế độ hiển thị đã áp dụng ({error}); tần số quét và HDR có thể khác với yêu cầu. Hãy kiểm tra cài đặt màn hình của Windows và kết nối lại.",
@@ -1289,7 +1295,9 @@
 "Covers from IGDB, found through LizardByte’s GameDB.": "Ảnh bìa từ IGDB, tìm qua GameDB của LizardByte.",
 "Covers from SteamGridDB": "Ảnh bìa từ SteamGridDB",
 "Covers from SteamGridDB, made by its community.": "Ảnh bìa từ SteamGridDB, do cộng đồng ở đó tạo ra.",
-"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {"other":"Che {monitorsCovered} màn hình vật lý ({mode})."},
+"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {
+"other": "Che {monitorsCovered} màn hình vật lý ({mode})."
+},
 "Crash reports": "Báo cáo sự cố",
 "Crashed in": "Sự cố trong",
 "Create PIN": "Tạo mã PIN",
@@ -1343,6 +1351,8 @@
 "D-pad right": "D-pad phải",
 "D-pad up": "D-pad lên",
 "D3D12 for virtual displays": "D3D12 cho màn hình ảo",
+"D3D12, copy only": "D3D12, chỉ sao chép",
+"D3D12, direct conversion": "D3D12, chuyển đổi trực tiếp",
 "D:\\Games": "D:\\Games",
 "D:\\ROMs": "D:\\ROMs",
 "DPI scale must be an integer between {workDisplayMinScale}% and {workDisplayMaxScale}%.": "Tỷ lệ DPI phải là số nguyên từ {workDisplayMinScale}% đến {workDisplayMaxScale}%.",
@@ -1776,6 +1786,7 @@
 "Enter a key.": "Nhập khóa.",
 "Enter a local Windows .exe path.": "Nhập đường dẫn .exe trên Windows của PC này.",
 "Enter a local Windows folder path.": "Nhập đường dẫn thư mục trên Windows của PC này.",
+"Enter a managed 16-digit ZeroTier network ID": "Nhập ID gồm 16 chữ số của mạng ZeroTier được quản lý",
 "Enter a name for this browser session so the PC owner recognizes it.": "Nhập tên cho phiên trình duyệt này để chủ PC nhận ra.",
 "Enter a name to join.": "Nhập tên để tham gia.",
 "Enter a name to save.": "Nhập tên để lưu.",
@@ -1832,7 +1843,9 @@
 "Every 2 seconds": "Mỗi 2 giây",
 "Every 5 seconds": "Mỗi 5 giây",
 "Every 6 hours": "Mỗi 6 giờ",
-"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {"other":"{names}: mọi kết nối từ các thiết bị này sẽ kết thúc. Ứng dụng đang chạy vẫn mở và thiết bị có thể kết nối lại."},
+"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {
+"other": "{names}: mọi kết nối từ các thiết bị này sẽ kết thúc. Ứng dụng đang chạy vẫn mở và thiết bị có thể kết nối lại."
+},
 "Every connection from this device ends. The running app stays open, and the device can connect again.": "Mọi kết nối từ thiết bị này sẽ kết thúc. Ứng dụng đang chạy vẫn mở, và thiết bị có thể kết nối lại.",
 "Every installed game is added by itself and removed when you uninstall it.": "Mỗi trò chơi đã cài được tự động thêm vào và bị xóa khi bạn gỡ cài đặt.",
 "Every installed game is in your library": "Mọi trò chơi đã cài đều có trong thư viện của bạn",
@@ -1911,6 +1924,7 @@
 "Folder for uploads and downloads. Leave blank to use Downloads/Rubylight.": "Thư mục tải lên và tải xuống. Để trống để dùng Downloads/Rubylight.",
 "Folder found, but RTSS is incomplete": "Tìm thấy thư mục, nhưng RTSS không đầy đủ",
 "Folder label": "Tên thư mục",
+"Folder missing. Check the drive or path.": "Không tìm thấy thư mục. Kiểm tra ổ đĩa hoặc đường dẫn.",
 "Folder path": "Đường dẫn thư mục",
 "Folder refused": "Thư mục bị từ chối",
 "Folder used for uploads and downloads. Leave empty to use Downloads\\Rubylight.": "Thư mục dùng để tải lên và tải xuống. Để trống để dùng Downloads\\Rubylight.",
@@ -1933,6 +1947,7 @@
 "For games on a real HDR display with Windows HDR on, such as Elden Ring, Sekiro, Armored Core VI, the Resident Evil 2 and 3 remakes and Atomfall. Changes only the game's own fullscreen picture, not the desktop or a launcher. Set it once HDR is on in the game: with HDR off there, the picture is far too bright.": "Dành cho trò chơi trên màn hình HDR thật khi HDR của Windows đang bật, như Elden Ring, Sekiro, Armored Core VI, bản làm lại Resident Evil 2 và 3 và Atomfall. Chỉ thay đổi hình ảnh toàn màn hình của trò chơi, không thay đổi màn hình nền hay trình khởi chạy. Hãy đặt khi HDR đã bật trong trò chơi: nếu tắt ở đó, hình ảnh sẽ quá sáng.",
 "For one game or device": "Cho một trò chơi hoặc thiết bị",
 "For one hour it could read stream measurements, streaming settings, this PC's graphics card and monitors, and when devices streamed. The log and suggesting settings stay off until you turn them on. It usually sends what it reads to its provider. It cannot see the screen, type, click or change a setting.": "Trong một giờ, trợ lý có thể đọc số đo stream, cài đặt stream, card đồ họa và màn hình của PC này, và thời điểm các thiết bị đã stream. Nhật ký và đề xuất cài đặt vẫn tắt cho đến khi bạn bật. Trợ lý thường gửi những gì đọc được cho nhà cung cấp của nó. Nó không thể xem màn hình, gõ phím, nhấp chuột hay đổi cài đặt.",
+"For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Với cần không có cảm biến chạm, Steam Controller ảo sẽ ghi nhận thao tác chạm khi bạn đẩy cần đến mức này. Đặt thành 0 để tắt.",
 "For two controllers, choose Separate players in Nightjar’s Controllers setting and select a different controller in each game.": "Để dùng hai tay cầm, chọn “Mỗi tay cầm một người chơi” trong mục cài đặt tay cầm của Nightjar rồi chọn một tay cầm khác nhau trong mỗi trò chơi.",
 "Force VSync on virtual display": "Buộc V-Sync trên màn hình ảo",
 "Force a Playnite sync": "Buộc đồng bộ Playnite",
@@ -2244,7 +2259,7 @@
 "Idle": "Đang rảnh",
 "Idle policy": "Khi không hoạt động",
 "Idle · Last played {name} {played}": "Đang rảnh · Chơi gần nhất: {name}, {played}",
-"If 4K HDR feels slower, try Off.": "Nếu 4K HDR có vẻ chậm hơn, hãy thử “Tắt”.",
+"If 4K HDR feels slower, try D3D11.": "Nếu 4K HDR có vẻ chậm hơn, hãy thử D3D11.",
 "If <device/> rejected the PIN, start pairing on that device again and enter the new PIN here.": "Nếu <device/> không nhận mã PIN, hãy ghép đôi lại trên thiết bị đó và nhập mã PIN mới ở đây.",
 "If a game drifts the camera or cursor with no input, switch to DualSense with waveform haptics (USB/IP) or Xbox Series.": "Nếu camera hoặc con trỏ trong trò chơi tự trôi khi bạn không thao tác, hãy chuyển sang DualSense có rung dạng sóng (USB/IP) hoặc Xbox Series.",
 "If a physical monitor lacks the requested resolution, Rubylight keeps its native mode and scales the video. Virtual displays always match the client unless Fixed resolution is chosen.": "Nếu màn hình vật lý không có độ phân giải được yêu cầu, Rubylight giữ chế độ gốc và co giãn video. Màn hình ảo luôn khớp với thiết bị trừ khi chọn “Độ phân giải cố định”.",
@@ -2377,6 +2392,7 @@
 "Invalid folder listing continuation cursor.": "Vị trí tiếp tục của danh sách thư mục không hợp lệ.",
 "Invalid shared folder file path.": "Đường dẫn tệp trong thư mục dùng chung không hợp lệ.",
 "Invalid shared folder path.": "Đường dẫn thư mục dùng chung không hợp lệ.",
+"Invalid sign-in address": "Địa chỉ đăng nhập không hợp lệ",
 "Invite": "Mời",
 "Invite a friend": "Mời một người bạn",
 "Invite a guest": "Mời một khách",
@@ -2403,7 +2419,9 @@
 "It is disconnected and removed. The device must pair again before it can stream.": "Thiết bị bị ngắt kết nối và xóa. Thiết bị phải ghép đôi lại mới stream được.",
 "It is not installed on this PC. If you install it again, bring it back with Restore removed games under Where your games come from.": "Trò chơi này chưa được cài trên PC này. Nếu cài lại, bạn có thể đưa trò chơi trở lại bằng “Khôi phục trò chơi đã xóa” trong mục “Trò chơi của bạn đến từ đâu”.",
 "It is removed from the library and devices can no longer start it. This can’t be undone.": "Trò chơi sẽ bị xóa khỏi thư viện và thiết bị không còn bắt đầu được. Không thể hoàn tác.",
-"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {"other":"Trò chơi sẽ rời khỏi thư viện và không được đồng bộ thêm lại. Có thể khôi phục trò chơi đã xóa trong mục “Trò chơi của bạn đến từ đâu”."},
+"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {
+"other": "Trò chơi sẽ rời khỏi thư viện và không được đồng bộ thêm lại. Có thể khôi phục trò chơi đã xóa trong mục “Trò chơi của bạn đến từ đâu”."
+},
 "It may have been deleted.": "Có thể ứng dụng đã bị xóa.",
 "It was ended from this console or by the host.": "Phiên được kết thúc từ trang này hoặc bởi chủ phiên.",
 "It was signed out and its apps are closed.": "Làm việc đã đăng xuất và các ứng dụng đã đóng.",
@@ -2461,7 +2479,7 @@
 "Keep virtual speakers while paused": "Giữ loa ảo khi tạm dừng",
 "Keep while paused": "Giữ khi tạm dừng",
 "Keep {fromKbps}": "Giữ {fromKbps}",
-"Keeps a stream smoother while a game uses the whole graphics card. Leave it on Automatic unless streams with a virtual display stutter or stay black.": "Giữ luồng mượt hơn khi trò chơi dùng hết card đồ họa. Cứ để “Tự động”, trừ khi luồng qua màn hình ảo bị giật hoặc vẫn đen.",
+"Keeps a stream smoother while a game uses the whole graphics card. If streams with a virtual display stutter or stay black, try D3D12, copy only first, then D3D11.": "Giữ luồng mượt hơn khi trò chơi dùng hết card đồ họa. Nếu luồng qua màn hình ảo bị giật hoặc vẫn đen, hãy thử “D3D12, chỉ sao chép” trước, rồi đến “D3D11”.",
 "Keeps physical monitors on while making the virtual display the main screen so games open on the stream.": "Giữ các màn hình vật lý bật và đặt màn hình ảo làm màn hình chính để trò chơi mở trên stream.",
 "Keeps the picture sharper while a stream recovers from lost data. Needs a fast, stable network.": "Giữ hình ảnh nét hơn khi stream phục hồi sau khi mất dữ liệu. Cần mạng nhanh và ổn định.",
 "Keeps the picture sharper while a stream recovers from lost data. Uses more bandwidth then, so it needs a fast, stable network.": "Giữ hình ảnh nét hơn khi stream phục hồi sau khi mất dữ liệu. Lúc đó cần nhiều băng thông hơn, nên cần mạng nhanh và ổn định.",
@@ -2886,7 +2904,6 @@
 "Native touch": "Cảm ứng gốc",
 "Native touchpad gestures": "Cử chỉ bàn di chuột gốc",
 "Nearest neighbor": "Điểm gần nhất",
-"Needs an AMD Radeon card, Windows 11 24H2 or later, and D3D12 for virtual displays on Automatic or On.": "Cần card AMD Radeon, Windows 11 24H2 trở lên và “D3D12 cho màn hình ảo” đặt là “Tự động” hoặc “Bật”.",
 "Needs Launch apps, which Play games and Everything include.": "Cần quyền “Khởi chạy ứng dụng”, có sẵn trong “Chơi trò chơi” và “Tất cả”.",
 "Needs Windows 11 23H2 or later": "Cần Windows 11 23H2 trở lên",
 "Needs an NVIDIA graphics card": "Cần card đồ họa NVIDIA",
@@ -2904,12 +2921,20 @@
 "Network ID": "ID mạng",
 "Network RTT": "RTT mạng",
 "Network adapters": "Bộ điều hợp mạng",
+"Network already added": "Mạng này đã được thêm",
 "Network and device paths are not taken. Name a file in the game’s folder.": "Không nhận đường dẫn mạng và đường dẫn thiết bị. Hãy nhập một tệp trong thư mục của trò chơi.",
 "Network bitrate control: {state}, ceiling {ceilingKbps} Mbps": "Điều chỉnh tốc độ bit theo mạng: {state}, tối đa {ceilingKbps} Mbps",
+"Network component is missing": "Thiếu thành phần mạng",
+"Network component is unavailable": "Không thể sử dụng thành phần mạng",
+"Network is being removed": "Đang xóa mạng",
+"Network is in use by another instance": "Một phiên chạy khác của ứng dụng đang sử dụng mạng này",
 "Network jitter": "Độ dao động mạng",
 "Network round trip": "Thời gian khứ hồi qua mạng",
+"Network unavailable. Check authorization and the installed component.": "Không thể sử dụng mạng. Hãy kiểm tra quyền truy cập và thành phần đã cài đặt.",
+"Network was removed": "Đã xóa mạng",
 "Network: {rtt} ms RTT": "Mạng: RTT {rtt} ms",
 "Network: {rtt} ms RTT, {jitter} ms jitter": "Mạng: RTT {rtt} ms, dao động {jitter} ms",
+"Networks are unavailable": "Không thể sử dụng các mạng",
 "Never": "Chưa bao giờ",
 "Never##notYet": "Chưa bao giờ",
 "New": "Mới",
@@ -3196,7 +3221,9 @@
 "On-screen overlay menu rendered by this PC over this app's stream. Choose Off if the game uses the trigger buttons.": "Menu do PC này vẽ lên trên stream của ứng dụng. Chọn “Tắt” nếu trò chơi dùng các nút mở menu.",
 "On-screen overlay menu rendered by this PC over this device's stream. Choose Off if its games use the trigger buttons.": "Menu do PC này vẽ lên trên stream của thiết bị. Chọn “Tắt” nếu trò chơi trên thiết bị này dùng các nút mở menu.",
 "On-screen overlay menu rendered by this PC so any client can change audio and stream options mid-game.": "Menu do PC này vẽ lên trên stream để mọi thiết bị thay đổi được tùy chọn âm thanh và stream giữa trò chơi.",
-"Once, last {lastSeen} || {count} times, last {lastSeen}": {"other":"{count} lần, gần nhất {lastSeen}"},
+"Once, last {lastSeen} || {count} times, last {lastSeen}": {
+"other": "{count} lần, gần nhất {lastSeen}"
+},
 "One ZeroTier network can be active alongside Tailscale. Removing a network disconnects its streams and deletes this app’s local network identity.": "Bạn có thể dùng một mạng ZeroTier cùng lúc với Tailscale. Khi bạn xóa một mạng, các luồng phát qua mạng đó sẽ bị ngắt và thông tin định danh cục bộ của ứng dụng trên mạng đó sẽ bị xóa.",
 "One always-on computer at home is enough to wake this PC from anywhere.": "Chỉ cần một máy tính luôn bật ở nhà là đánh thức được PC này từ mọi nơi.",
 "One device at a time, with one controller and stereo sound, and not while Work is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game. So does a change of this PC’s speakers, which an ordinary stream to another device usually makes when it starts and ends. Progress the game has not saved is lost.": "Mỗi lần một thiết bị, với một tay cầm và âm thanh stereo, và không dùng được khi Làm việc đang hoạt động. Trò chơi không mở khi có tay cầm kết nối với PC này hoặc đang được dùng trong một luồng khác. Nếu sau đó có tay cầm được kết nối, trò chơi sẽ kết thúc. Trò chơi cũng kết thúc khi loa của PC này thay đổi, và một luồng thông thường tới thiết bị khác thường đổi loa khi bắt đầu và khi kết thúc. Tiến trình chưa lưu sẽ bị mất.",
@@ -3209,7 +3236,6 @@
 "One per device": "Mỗi thiết bị một màn hình",
 "One per device when available": "Mỗi thiết bị một màn hình nếu có",
 "One shared by all devices": "Mọi thiết bị dùng chung một màn hình",
-"One-step color conversion for virtual displays": "Chuyển đổi màu trong một bước cho màn hình ảo",
 "One-time PINs": "Mã PIN một lần",
 "Online": "Trực tuyến",
 "Only .ini files are managed.": "Chỉ quản lý được tệp .ini.",
@@ -3454,6 +3480,7 @@
 "Play it on {display}": "Chơi trên {display}",
 "Play over the internet": "Chơi qua internet",
 "Play over the internet could not start on this PC, so a friend could not reach it. The host log says why.": "Không bật được “Chơi qua internet” trên PC này nên bạn bè không kết nối được. Lý do nằm trong nhật ký của PC.",
+"Play over the internet is off": "“Chơi qua internet” đang tắt",
 "Play protected video on the client device itself, or turn off hardware acceleration in that app or browser.": "Hãy phát video được bảo vệ ngay trên thiết bị, hoặc tắt tăng tốc phần cứng trong ứng dụng hay trình duyệt đó.",
 "Play this game together, or play it while someone uses this PC.": "Chơi trò chơi này cùng nhau, hoặc chơi trong khi người khác dùng PC này.",
 "Play this game while someone uses the PC.": "Chơi trò chơi này trong khi người khác dùng PC.",
@@ -3549,36 +3576,8 @@
 "Privacy poster": "Áp phích riêng tư",
 "Privacy poster image": "Hình ảnh cho áp phích",
 "Privacy-curtain mode": "Chế độ màn che riêng tư",
-"Enter a managed 16-digit ZeroTier network ID": "Nhập ID gồm 16 chữ số của mạng ZeroTier được quản lý",
-"Choose Tailscale with its default or an HTTPS coordination server, or ZeroTier": "Chọn Tailscale (dùng máy chủ điều phối mặc định hoặc máy chủ điều phối qua HTTPS) hoặc ZeroTier",
-"Networks are unavailable": "Không thể sử dụng các mạng",
-"The private networks folder could not be created: {error}": "Không thể tạo thư mục mạng riêng: {error}",
-"The private networks folder could not be inspected: {error}": "Không thể kiểm tra thư mục mạng riêng: {error}",
-"The private networks folder could not be locked: {error}": "Không thể khóa thư mục mạng riêng: {error}",
-"The private networks folder {value} is not a plain folder": "Thư mục mạng riêng {value} không phải là thư mục thường",
-"Unsupported platform": "Nền tảng không được hỗ trợ",
-"Network component is missing": "Thiếu thành phần mạng",
-"Remove a network before adding another": "Hãy xóa một mạng trước khi thêm mạng khác",
-"Remove the current ZeroTier network before joining another": "Hãy xóa mạng ZeroTier hiện tại trước khi tham gia mạng khác",
-"Network already added": "Mạng này đã được thêm",
-"Cannot create network directory": "Không thể tạo thư mục lưu dữ liệu mạng",
-"Network is being removed": "Đang xóa mạng",
-"Network was removed": "Đã xóa mạng",
-"Cannot save network": "Không thể lưu mạng",
-"Network component is unavailable": "Không thể sử dụng thành phần mạng",
-"Network unavailable. Check authorization and the installed component.": "Không thể sử dụng mạng. Hãy kiểm tra quyền truy cập và thành phần đã cài đặt.",
-"Invalid sign-in address": "Địa chỉ đăng nhập không hợp lệ",
-"Cannot open network lock": "Không thể mở tệp khóa mạng",
-"Network is in use by another instance": "Một phiên chạy khác của ứng dụng đang sử dụng mạng này",
-"Waiting for the network to stop. Local identity retained.": "Đang chờ mạng ngừng hoạt động. Thông tin định danh của thiết bị này vẫn được giữ lại.",
-"Play over the internet is off": "“Chơi qua internet” đang tắt",
-"Could not start network": "Không thể khởi động mạng",
-"Restart to finish stopping the network": "Hãy khởi động lại để hoàn tất việc dừng mạng",
-"Cannot remove network identity": "Không thể xóa thông tin định danh của thiết bị trên mạng này",
-"Unknown network": "Mạng không xác định",
-"Cannot remove saved network": "Không thể xóa mạng đã lưu",
-"Removal pending. Local identity retained until shutdown completes.": "Đang chờ xóa. Thông tin định danh của thiết bị này sẽ được giữ lại cho đến khi mạng dừng hẳn.",
 "Private networks": "Mạng riêng",
+"Private networks are closed: {reason}": "Mạng riêng đã đóng: {reason}",
 "Process": "Tiến trình",
 "Process ID": "ID tiến trình",
 "Process termination requires both a verified process ID and start time.": "Để kết thúc tiến trình cần cả ID tiến trình đã xác minh và thời điểm bắt đầu.",
@@ -3784,7 +3783,9 @@
 "Remote monitor": "Màn hình từ xa",
 "Remote monitors": "Màn hình từ xa",
 "Remote wake relay": "Chuyển tiếp đánh thức từ xa",
+"Removal pending. Local identity retained until shutdown completes.": "Đang chờ xóa. Thông tin định danh của thiết bị này sẽ được giữ lại cho đến khi mạng dừng hẳn.",
 "Remove": "Xóa",
+"Remove a network before adding another": "Hãy xóa một mạng trước khi thêm mạng khác",
 "Remove a paired device": "Xóa một thiết bị đã ghép đôi",
 "Remove command {index}": "Xóa lệnh {index}",
 "Remove cover": "Xóa ảnh bìa",
@@ -3807,10 +3808,13 @@
 "Remove synced games": "Xóa các trò chơi đã đồng bộ",
 "Remove the NVIDIA components?": "Gỡ các thành phần NVIDIA?",
 "Remove the Playnite plugin": "Gỡ plugin Playnite",
+"Remove the current ZeroTier network before joining another": "Hãy xóa mạng ZeroTier hiện tại trước khi tham gia mạng khác",
 "Remove the trailing backslash.": "Xóa dấu gạch chéo ngược ở cuối.",
 "Remove uninstalled games": "Xóa trò chơi đã gỡ cài đặt",
 "Remove unplayed after (days)": "Xóa trò chơi không chơi sau (ngày)",
-"Remove {chosen} game || Remove {chosen} games": {"other":"Xóa {chosen} trò chơi"},
+"Remove {chosen} game || Remove {chosen} games": {
+"other": "Xóa {chosen} trò chơi"
+},
 "Remove {label} command {index}": "Xóa lệnh {index}: {label}",
 "Remove {name}": "Xóa {name}",
 "Remove {name}?": "Xóa {name}?",
@@ -3821,8 +3825,12 @@
 "Removed saved Work permissions for this device.": "Đã xóa quyền Làm việc đã lưu của thiết bị này.",
 "Removed viewer {name}.": "Đã xóa người xem {name}.",
 "Removed when saved": "Bị xóa khi lưu",
-"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {"other":"Đã xóa {deleted} trên {total} trò chơi. Giữ lại {names}: {error}"},
-"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {"other":"Đã xóa {deleted} trên {total} trò chơi; các trò chơi khác đã không còn từ trước."},
+"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {
+"other": "Đã xóa {deleted} trên {total} trò chơi. Giữ lại {names}: {error}"
+},
+"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {
+"other": "Đã xóa {deleted} trên {total} trò chơi; các trò chơi khác đã không còn từ trước."
+},
 "Removed {what}.": "Đã xóa {what}.",
 "Removes all devices, viewers and forwarded peripherals immediately. Running Work apps stay open and saved permissions remain on disk, but new attachments will require local approval until Rubylight restarts.": "Ngắt ngay kết nối của mọi thiết bị, người xem và thiết bị ngoại vi được chuyển tiếp. Các ứng dụng trong Làm việc vẫn mở và các quyền đã lưu vẫn còn trên ổ đĩa. Cho đến khi Rubylight khởi động lại, bạn phải phê duyệt các kết nối mới trên PC này.",
 "Removes the saved layout so it can no longer be restored manually from here. Automatic display restore after streams is unchanged.": "Xóa bố cục đã lưu, nên không thể tự khôi phục từ đây nữa. Việc tự động khôi phục màn hình sau stream không thay đổi.",
@@ -3938,6 +3946,7 @@
 "Restart required": "Cần khởi động lại",
 "Restart the game, or the PC if its own screen stays frozen. If it happens again, undo any overclocking and install the graphics card maker's current recommended driver.": "Hãy khởi động lại trò chơi, hoặc khởi động lại PC nếu màn hình của chính PC vẫn bị đứng. Nếu lại xảy ra, hãy bỏ mọi thiết lập ép xung và cài trình điều khiển mà hãng card đồ họa hiện đề xuất.",
 "Restart this PC to finish applying changes to Work, then return here to verify.": "Khởi động lại PC này để áp dụng các thay đổi cho Làm việc, rồi quay lại đây để kiểm tra.",
+"Restart to finish stopping the network": "Hãy khởi động lại để hoàn tất việc dừng mạng",
 "Restart, displays, co-op, crash reports and settings backup.": "Khởi động lại, màn hình, co-op, báo cáo sự cố và sao lưu cài đặt.",
 "Restart, displays, crash reports and settings backup.": "Khởi động lại, màn hình, báo cáo sự cố và sao lưu cài đặt.",
 "Restarted: {restarted}.": "Đã khởi động lại: {restarted}.",
@@ -3956,7 +3965,9 @@
 "Restore removed games": "Khôi phục trò chơi đã xóa",
 "Restore the saved display layout": "Khôi phục bố cục màn hình đã lưu",
 "Restore these settings?": "Khôi phục các cài đặt này?",
-"Restore {restoreKeys} game || Restore {restoreKeys} games": {"other":"Khôi phục {restoreKeys} trò chơi"},
+"Restore {restoreKeys} game || Restore {restoreKeys} games": {
+"other": "Khôi phục {restoreKeys} trò chơi"
+},
 "Restore<span> saved layout</span>": "Khôi phục<span> bố cục đã lưu</span>",
 "Restored after streaming. Per-device calibration profiles take priority when configured.": "Được khôi phục sau khi stream. Hồ sơ hiệu chỉnh riêng của thiết bị được ưu tiên nếu đã đặt.",
 "Restored {games}: the installed ones are back in your library.": "Đã khôi phục {games}: các trò chơi đã cài đã trở lại thư viện.",
@@ -4453,7 +4464,9 @@
 "Show fewer": "Thu gọn",
 "Show fewer<span> of the token created {createdAt}</span>": "Thu gọn<span> đường dẫn của token tạo {createdAt}</span>",
 "Show it without them": "Hiện mà không có họ",
-"Show it || Show them": {"other":"Hiện các trò chơi đó"},
+"Show it || Show them": {
+"other": "Hiện các trò chơi đó"
+},
 "Show more covers": "Hiện thêm ảnh bìa",
 "Show older clips": "Hiện các clip cũ hơn",
 "Show older sessions": "Hiện các phiên cũ hơn",
@@ -4544,8 +4557,12 @@
 "Someone at this PC must approve each connection.": "Người ở PC này phải chấp thuận từng kết nối.",
 "Someone is using Steam on the PC right now.": "Hiện có người đang dùng Steam trên PC.",
 "Someone is using Steam on the PC right now. Try again when they are done.": "Hiện có người đang dùng Steam trên PC. Hãy thử lại khi họ dùng xong.",
-"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {"other":"{viewerCount} người đang xem các ứng dụng dùng chung. Họ sẽ bị ngắt kết nối trước để không ai vô tình thấy phần còn lại của màn hình."},
-"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {"other":"{viewers} người thấy toàn bộ màn hình. Lời nhắc mật khẩu vẫn được ẩn với họ."},
+"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {
+"other": "{viewerCount} người đang xem các ứng dụng dùng chung. Họ sẽ bị ngắt kết nối trước để không ai vô tình thấy phần còn lại của màn hình."
+},
+"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {
+"other": "{viewers} người thấy toàn bộ màn hình. Lời nhắc mật khẩu vẫn được ẩn với họ."
+},
 "Something needs a look": "Có mục cần kiểm tra",
 "Sort": "Sắp xếp",
 "Sound": "Âm thanh",
@@ -4646,7 +4663,9 @@
 "Steam profile for Gamescope": "Hồ sơ Steam cho Gamescope",
 "Steam restarts with this account before a Steam game starts, which can take a minute. Usually set for one device under Devices, or for one game.": "Steam khởi động lại với tài khoản này trước khi một trò chơi Steam bắt đầu, có thể mất một phút. Thường được đặt cho một thiết bị trong Thiết bị hoặc cho một trò chơi.",
 "Steam status": "Trạng thái Steam",
-"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {"other":"Steam vẫn đánh dấu {games} trò chơi là đang chạy nhưng không nêu trò chơi nào đang chạy. Điều này có thể còn lại sau một sự cố."},
+"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {
+"other": "Steam vẫn đánh dấu {games} trò chơi là đang chạy nhưng không nêu trò chơi nào đang chạy. Điều này có thể còn lại sau một sự cố."
+},
 "Steam was not found on the PC.": "Không tìm thấy Steam trên PC.",
 "Steam was not found on this PC.": "Không tìm thấy Steam trên PC này.",
 "Steam would ask for the password of the account that is signed in now, so it stays. Sign in to that account once more in Steam on the PC, with Remember me on.": "Steam sẽ hỏi mật khẩu của tài khoản đang đăng nhập nên tài khoản đó được giữ nguyên. Hãy đăng nhập lại tài khoản đó trong Steam trên PC và bật “Ghi nhớ tôi”.",
@@ -4657,6 +4676,7 @@
 "SteamGridDB asked for fewer requests. Try again in {minutes} min.": "SteamGridDB yêu cầu gửi ít yêu cầu hơn. Hãy thử lại sau {minutes} phút.",
 "SteamGridDB refused the API key, so apps get no new covers. Paste a current key under Settings › Games › Covers.": "SteamGridDB từ chối khóa API nên ứng dụng không có ảnh bìa mới. Hãy dán khóa hợp lệ trong Cài đặt → Trò chơi → Ảnh bìa.",
 "SteamGridDB refused the API key. Paste a current key under Settings › Games › Covers.": "SteamGridDB từ chối khóa API. Hãy dán khóa hợp lệ trong Cài đặt → Trò chơi → Ảnh bìa.",
+"Stick touch from movement": "Nhận biết chạm khi di chuyển cần",
 "Still picture": "Hình đứng yên",
 "Still reconnecting. If the picture does not come back, use a new code.": "Vẫn đang kết nối lại. Nếu hình ảnh không trở lại, hãy dùng mã mới.",
 "Still waiting for confirmation": "Vẫn đang chờ xác nhận",
@@ -5185,6 +5205,7 @@
 "The image has no size.": "Hình ảnh không có kích thước.",
 "The image is too detailed to store as a cover. Try a smaller one.": "Hình ảnh quá chi tiết để lưu làm ảnh bìa. Hãy thử ảnh nhỏ hơn.",
 "The input worker failed ({what}); keyboard, mouse and controller input stopped. Reconnect to restore it.": "Đầu vào bị lỗi ({what}); bàn phím, chuột và tay cầm không còn phản hồi. Hãy kết nối lại để khôi phục.",
+"The installation is incomplete or inaccessible.": "Quá trình cài đặt chưa hoàn tất hoặc không thể truy cập thư mục cài đặt.",
 "The installation stopped early. Try again, or update with: {INSTALLCOMMAND}": "Quá trình cài đặt đã dừng giữa chừng. Hãy thử lại hoặc cập nhật bằng lệnh: {INSTALLCOMMAND}",
 "The installed host is still starting. Try again shortly.": "Rubylight trên PC vẫn đang khởi động. Hãy thử lại sau ít phút.",
 "The installer stopped before it replaced Rubylight ({exit}). Try again, or run the installer from the release page on this PC.": "Trình cài đặt dừng trước khi thay thế Rubylight ({exit}). Hãy thử lại, hoặc chạy trình cài đặt từ trang phát hành trên PC này.",
@@ -5232,7 +5253,9 @@
 "The package family name {family} has characters a package name cannot have.": "Tên họ gói {family} có ký tự không được phép trong tên gói.",
 "The page did not answer the offer in time.": "Trang không trả lời lời đề nghị kết nối kịp.",
 "The page did not send its invite in time.": "Trang không gửi lời mời kịp.",
-"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {"other":"Toàn bộ {count} thiết bị đã ghép đôi bị ngắt kết nối và xóa. Từng thiết bị phải ghép đôi lại mới stream được."},
+"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {
+"other": "Toàn bộ {count} thiết bị đã ghép đôi bị ngắt kết nối và xóa. Từng thiết bị phải ghép đôi lại mới stream được."
+},
 "The paired devices could not be read: {readError}": "Không đọc được danh sách thiết bị đã ghép đôi: {readError}",
 "The pairing request expired": "Yêu cầu ghép đôi đã hết hạn",
 "The pairing request was cancelled": "Yêu cầu ghép đôi đã bị hủy",
@@ -5259,6 +5282,10 @@
 "The private desktop is restarting": "Màn hình nền riêng đang khởi động lại",
 "The private desktop was restarted since the code was made.": "Màn hình nền riêng đã khởi động lại sau khi mã được tạo.",
 "The private desktop’s clipboard did not take it. Find it there in {folder}.": "Bảng nhớ tạm của màn hình nền riêng không nhận tệp. Bạn có thể tìm tệp trên màn hình nền riêng trong {folder}.",
+"The private networks folder could not be created: {error}": "Không thể tạo thư mục mạng riêng: {error}",
+"The private networks folder could not be inspected: {error}": "Không thể kiểm tra thư mục mạng riêng: {error}",
+"The private networks folder could not be locked: {error}": "Không thể khóa thư mục mạng riêng: {error}",
+"The private networks folder {value} is not a plain folder": "Thư mục mạng riêng {value} không phải là thư mục thường",
 "The question at the PC timed out.": "Câu hỏi trên PC đã hết thời gian chờ.",
 "The receiver accepted the test event.": "Bên nhận đã chấp nhận sự kiện thử.",
 "The receiver must use the new secret to check signatures. Deliveries signed with the old one stop verifying.": "Bên nhận phải dùng khóa bí mật mới để kiểm tra chữ ký. Các lần gửi ký bằng khóa cũ sẽ không còn xác minh được.",
@@ -5334,12 +5361,13 @@
 "The virtual display layout ({selection}) could not be applied to this remote monitor ({error}), so the other displays stay as they are. Check Windows display settings and reconnect.": "Không áp dụng được bố trí màn hình ảo ({selection}) cho màn hình từ xa này ({error}), nên các màn hình khác giữ nguyên. Hãy kiểm tra cài đặt màn hình của Windows và kết nối lại.",
 "The virtual display stayed black with D3D12, so it uses D3D11 until Rubylight restarts.": "Màn hình ảo vẫn đen với D3D12, nên dùng D3D11 cho đến khi Rubylight khởi động lại.",
 "The virtual display stopped sending pictures with D3D12, so it uses D3D11 until Rubylight restarts.": "Với D3D12, hình ảnh của màn hình ảo ngừng đến, nên màn hình dùng D3D11 cho đến khi Rubylight khởi động lại.",
-"The virtual display uses D3D11 because D3D12 is set to Off.": "Màn hình ảo dùng D3D11 vì D3D12 được đặt thành “Tắt”.",
+"The virtual display uses D3D11, as chosen in the settings.": "Màn hình ảo dùng D3D11, như đã chọn trong cài đặt.",
 "The virtual display uses D3D11: D3D12 needs Windows 11 24H2 or later here.": "Màn hình ảo dùng D3D11: ở đây D3D12 cần Windows 11 24H2 trở lên.",
 "The virtual display uses D3D11: Windows lists no graphics card.": "Màn hình ảo dùng D3D11: Windows không liệt kê card đồ họa nào.",
 "The virtual display uses D3D11: the installed display driver does not offer D3D12 on this PC.": "Màn hình ảo dùng D3D11: trình điều khiển màn hình đã cài không hỗ trợ D3D12 trên PC này.",
 "The virtual display uses D3D11: the installed display driver is from an older version of Rubylight.": "Màn hình ảo dùng D3D11: trình điều khiển màn hình đã cài là của một phiên bản Rubylight cũ hơn.",
-"The virtual display uses D3D12 because it is set to On.": "Màn hình ảo dùng D3D12 vì mục này được đặt thành “Bật”.",
+"The virtual display uses D3D12 and allows direct conversion, as chosen in the settings.": "Màn hình ảo dùng D3D12 và cho phép chuyển đổi trực tiếp, như đã chọn trong cài đặt.",
+"The virtual display uses D3D12 and copies the picture, as chosen in the settings.": "Màn hình ảo dùng D3D12 và sao chép hình ảnh, như đã chọn trong cài đặt.",
 "The virtual display uses D3D12: Automatic turns it on for every graphics card.": "Màn hình ảo dùng D3D12: “Tự động” bật nó cho mọi card đồ họa.",
 "The virtual gamepad driver could not be set up for Rubylight {version}. Until it works, controllers may not work in games. Run the Rubylight {version} installer from the release page on this PC: it repairs the driver or says what stops it.": "Không thiết lập được trình điều khiển tay cầm ảo cho Rubylight {version}. Cho đến khi nó hoạt động, tay cầm có thể không dùng được trong game. Hãy chạy trên PC này trình cài đặt Rubylight {version} từ trang phát hành: nó sẽ sửa trình điều khiển hoặc cho biết điều gì đang cản trở.",
 "The virtual gamepad driver could not be updated for Rubylight {version}. Controllers go on with the older driver. Run the Rubylight {version} installer from the release page on this PC: it repairs the driver or says what stops it.": "Không cập nhật được trình điều khiển tay cầm ảo cho Rubylight {version}. Tay cầm tiếp tục dùng trình điều khiển cũ. Hãy chạy trên PC này trình cài đặt Rubylight {version} từ trang phát hành: nó sẽ sửa trình điều khiển hoặc cho biết điều gì đang cản trở.",
@@ -5575,7 +5603,9 @@
 "This tab is no longer signed in.": "Thẻ này không còn đăng nhập.",
 "This tab is not signed in, or the console is open at an address missing from <a>Trusted web origins</a>.": "Thẻ này chưa đăng nhập, hoặc giao diện web đang mở ở một địa chỉ không có trong <a>Nguồn web tin cậy</a>.",
 "This tip no longer applies. Nothing was changed.": "Mẹo này không còn phù hợp. Không có gì bị thay đổi.",
-"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {"other":"Token này có {dangerCount} quyền có thể thoát hoặc khởi động lại Rubylight, thay đổi cài đặt, hoặc xóa thiết bị và trò chơi. Ai giữ token đều làm được những việc đó mà không cần mật khẩu của bạn. Vẫn tạo?"},
+"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {
+"other": "Token này có {dangerCount} quyền có thể thoát hoặc khởi động lại Rubylight, thay đổi cài đặt, hoặc xóa thiết bị và trò chơi. Ai giữ token đều làm được những việc đó mà không cần mật khẩu của bạn. Vẫn tạo?"
+},
 "This version is already installed": "Phiên bản này đã được cài",
 "This version of Rubylight can’t keep your controller apart from the PC’s own, so the game stayed closed.": "Phiên bản Rubylight này không tách được tay cầm của bạn khỏi tay cầm của PC nên trò chơi không được mở.",
 "This version of the app has a known problem: {problem}. It can still connect.": "Phiên bản ứng dụng này có một lỗi đã biết: {problem}. Thiết bị vẫn kết nối được.",
@@ -5749,6 +5779,7 @@
 "Unknown address": "Địa chỉ không rõ",
 "Unknown browser": "Trình duyệt không rõ",
 "Unknown device": "Thiết bị không xác định",
+"Unknown network": "Mạng không xác định",
 "Unknown video format": "Định dạng video không rõ",
 "Unlock mouse": "Nhả chuột",
 "Unlock the desktop and check Windows input permissions or disable native touch and pen if unsupported.": "Hãy mở khóa màn hình nền và kiểm tra quyền nhập liệu của Windows, hoặc tắt “Bút và cảm ứng gốc” nếu không được hỗ trợ.",
@@ -5771,13 +5802,16 @@
 "Unsupported displays ignore it. Sent in HEVC and AV1 streams; HEVC streams also carry HDR Vivid (CUVA 005.1) metadata. Moonlight drops them from HEVC before the decoder; Nightjar keeps them. Packed 4:4:4 streams carry HDR10+ for devices that ask for it.": "Màn hình không hỗ trợ sẽ bỏ qua. Được gửi trong stream HEVC và AV1; stream HEVC còn có siêu dữ liệu HDR Vivid (CUVA 005.1). Moonlight bỏ các siêu dữ liệu này khỏi HEVC trước bộ giải mã; Nightjar giữ lại. Stream 4:4:4 đóng gói có HDR10+ cho những thiết bị yêu cầu.",
 "Unsupported drivers can refuse the stream. Pre-analysis can improve bitrate allocation but adds delay on 8-bit SDR streams.": "Trình điều khiển không hỗ trợ có thể từ chối stream. Phân tích trước có thể phân bổ tốc độ bit tốt hơn nhưng tăng độ trễ với stream SDR 8-bit.",
 "Unsupported modes can prevent a stream from starting. Leave this on Latency-constrained VBR for low delay.": "Chế độ không được hỗ trợ có thể khiến stream không bắt đầu được. Hãy để “VBR giới hạn độ trễ” để có độ trễ thấp.",
+"Unsupported platform": "Nền tảng không được hỗ trợ",
 "Unsupported upscaling value '{upscaling}'.": "Giá trị nâng độ phân giải '{upscaling}' không được hỗ trợ.",
 "Until the app closes": "Đến khi ứng dụng đóng",
 "Until the game ends": "Đến khi trò chơi kết thúc",
 "Up": "Lên",
 "Up one folder": "Lên một thư mục",
 "Up to date": "Đã mới nhất",
-"Up to {players} player. || Up to {players} players.": {"other":"Tối đa {players} người chơi."},
+"Up to {players} player. || Up to {players} players.": {
+"other": "Tối đa {players} người chơi."
+},
 "Update a device": "Cập nhật một thiết bị",
 "Update available": "Có bản cập nhật",
 "Update check frequency": "Tần suất kiểm tra cập nhật",
@@ -5913,7 +5947,9 @@
 "View-only devices can also use internet access and local approval without taking control.": "Thiết bị chỉ xem cũng dùng được truy cập qua internet và chấp thuận tại PC mà không cần giành quyền điều khiển.",
 "Viewer": "Người xem",
 "Viewer joined": "Người xem đã vào",
-"Viewer: {viewers} || Viewers: {viewers}": {"other":"Người xem: {viewers}"},
+"Viewer: {viewers} || Viewers: {viewers}": {
+"other": "Người xem: {viewers}"
+},
 "Viewers see the entire private desktop, including prompts.": "Người xem thấy toàn bộ màn hình riêng, kể cả lời nhắc.",
 "Virtual": "Ảo",
 "Virtual audio device": "Thiết bị âm thanh ảo",
@@ -5962,6 +5998,7 @@
 "Waiting for the game's windows to reach the background display. If they stay on the PC, choose windowed or borderless mode in the game.": "Đang chờ cửa sổ của trò chơi chuyển sang màn hình nền sau. Nếu chúng vẫn ở trên PC, hãy chọn chế độ cửa sổ hoặc không viền trong trò chơi.",
 "Waiting for the host": "Đang chờ chủ phiên",
 "Waiting for the launched game's window. If it does not appear, use a direct game executable, Steam or Playnite entry and windowed or borderless mode.": "Đang chờ cửa sổ của trò chơi. Nếu không thấy, hãy dùng mục mở thẳng tệp chạy của trò chơi, hoặc mục Steam hay Playnite, cùng chế độ cửa sổ hoặc không viền.",
+"Waiting for the network to stop. Local identity retained.": "Đang chờ mạng ngừng hoạt động. Thông tin định danh của thiết bị này vẫn được giữ lại.",
 "Waiting for the stream to capture a full frame. Try saving again in a moment.": "Đang chờ stream có một khung hình đầy đủ. Hãy thử lưu lại sau giây lát.",
 "Waiting for this PC. These figures are a few seconds old.": "Đang chờ PC này. Các số liệu này đã cũ vài giây.",
 "Waiting for you": "Đang chờ bạn",
@@ -6491,7 +6528,6 @@
 "log file": "tệp nhật ký",
 "logs crash report bug": "nhật ký báo cáo sự cố lỗi",
 "maintenance quit displays layout virtual windows session remote desktop crash co-op": "bảo trì thoát màn hình bố cục ảo phiên windows remote desktop sự cố co-op",
-"Meant to save AMD Radeon cards work at high resolutions: the virtual display prepares its picture for the encoder. Turn it off if the picture freezes, stutters or has wrong colors.": "Nhằm giảm việc cho card AMD Radeon ở độ phân giải cao: màn hình ảo tự chuẩn bị hình ảnh cho bộ mã hóa. Hãy tắt nếu hình bị đứng, giật hoặc sai màu.",
 "min": "phút",
 "missing #app": "thiếu #app",
 "monitor layout virtual display screen black fix saved": "màn hình bố cục ảo đen sửa đã lưu",
@@ -6589,7 +6625,6 @@
 "to": "thành",
 "usbip.exe client": "Chương trình usbip.exe",
 "usbip2_ude service": "Dịch vụ usbip2_ude",
-"Used only while one device is streaming and Virtual display refresh rate is Off (match stream rate). HDR streams also need HDR dynamic metadata off. Needs Windows 11 24H2 or later. If it can't be used or has a problem, the stream continues with the usual conversion. A change applies from the next stream.": "Chỉ dùng khi một thiết bị duy nhất đang stream và “Tần số quét của màn hình ảo” đặt là “Tắt (khớp với tốc độ stream)”. Luồng HDR còn cần tắt “Siêu dữ liệu HDR động”. Cần Windows 11 24H2 trở lên. Nếu không dùng được hoặc gặp sự cố, luồng vẫn tiếp tục với cách chuyển đổi thông thường. Thay đổi có hiệu lực từ luồng tiếp theo.",
 "via": "qua",
 "virtual display": "màn hình ảo",
 "vsync.mode": "vsync.mode",
@@ -6604,11 +6639,19 @@
 "yesterday": "hôm qua",
 "{MAXGUESTS} guests are watching already; try again when one leaves.": "Đã có {MAXGUESTS} khách đang xem; hãy thử lại khi có người rời đi.",
 "{adapter} is not an AMD, NVIDIA or Intel graphics card, and Rubylight encodes only on those. This PC also has {supported}: connect the monitor to it, choose it under Graphics card in the console's settings, or use WGC capture, then reconnect.": "{adapter} không phải là card đồ họa AMD, NVIDIA hoặc Intel, và Rubylight chỉ mã hóa trên các loại card đó. PC này còn có {supported}: hãy nối màn hình với card đó, chọn card đó trong mục “Card đồ họa” ở phần cài đặt của giao diện web, hoặc dùng cách thu hình WGC, rồi kết nối lại.",
-"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {"other":"Đã thêm {added} trò chơi. {existing} đã có trong thư viện của bạn."},
-"{added} game added. || {added} games added.": {"other":"Đã thêm {added} trò chơi."},
-"{added} of {mine} game in your library || {added} of {mine} games in your library": {"other":"{added} trên {mine} trò chơi có trong thư viện của bạn"},
+"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {
+"other": "Đã thêm {added} trò chơi. {existing} đã có trong thư viện của bạn."
+},
+"{added} game added. || {added} games added.": {
+"other": "Đã thêm {added} trò chơi."
+},
+"{added} of {mine} game in your library || {added} of {mine} games in your library": {
+"other": "{added} trên {mine} trò chơi có trong thư viện của bạn"
+},
 "{address}, UDP port {port}": "{address}, cổng UDP {port}",
-"{applications} app || {applications} apps": {"other":"{applications} ứng dụng"},
+"{applications} app || {applications} apps": {
+"other": "{applications} ứng dụng"
+},
 "{applications} of {maxWorkstationApplications}": "{applications} trên {maxWorkstationApplications}",
 "{app} is running": "{app} đang chạy",
 "{app} is running on this PC.": "{app} đang chạy trên PC này.",
@@ -6635,7 +6678,9 @@
 "{checkedAt} (failed)": "{checkedAt} (thất bại)",
 "{chosen} selected": "Đã chọn {chosen}",
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth} bit",
-"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"other":"{clips}{value} clip, {used}"},
+"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {
+"other": "{clips}{value} clip, {used}"
+},
 "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} không được cung cấp cho thiết bị: phép kiểm tra đã bị treo đổ {crashes} lần ({reason}). Rubylight sẽ thử lại sau khi khởi động lại.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight checks it again after a graphics driver update or a restart.": "{codec} không được cung cấp cho thiết bị: phép kiểm tra thất bại ({reason}). Rubylight sẽ kiểm tra lại sau khi cập nhật trình điều khiển đồ họa hoặc khởi động lại.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} không được cung cấp cho thiết bị: phép kiểm tra thất bại ({reason}). Rubylight thử lại khi không có luồng nào đang chạy.",
@@ -6646,20 +6691,34 @@
 "{couchMenuOpenWith} (not a choice)": "{couchMenuOpenWith} (không hợp lệ)",
 "{count} USB/IP issues found.": "Tìm thấy {count} vấn đề USB/IP.",
 "{count} allowed": "{count} quyền được cấp",
-"{count} custom setting || {count} custom settings": {"other":"{count} cài đặt tùy chỉnh"},
+"{count} custom setting || {count} custom settings": {
+"other": "{count} cài đặt tùy chỉnh"
+},
 "{count} customized": "{count} mục tùy chỉnh",
-"{count} event || {count} events": {"other":"{count} sự kiện"},
+"{count} event || {count} events": {
+"other": "{count} sự kiện"
+},
 "{count} installed": "{count} đã cài",
-"{count} process || {count} processes": {"other":"{count} tiến trình"},
-"{count} setting || {count} settings": {"other":"{count} cài đặt"},
-"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {"other":"{count} thay đổi chưa lưu sẽ mất. Rubylight giữ các cài đặt hiện tại."},
-"{count} unsaved change is lost. || {count} unsaved changes are lost.": {"other":"{count} thay đổi chưa lưu sẽ mất."},
+"{count} process || {count} processes": {
+"other": "{count} tiến trình"
+},
+"{count} setting || {count} settings": {
+"other": "{count} cài đặt"
+},
+"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {
+"other": "{count} thay đổi chưa lưu sẽ mất. Rubylight giữ các cài đặt hiện tại."
+},
+"{count} unsaved change is lost. || {count} unsaved changes are lost.": {
+"other": "{count} thay đổi chưa lưu sẽ mất."
+},
 "{count}. Open Home for the live stage.": "{count}. Mở Trang chủ để xem trực tiếp.",
 "{covers} covers written; covers only on this PC stay.": "Đã ghi {covers} ảnh bìa; ảnh bìa chỉ có trên PC này được giữ lại.",
 "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}": "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}",
 "{current} (not found)": "{current} (không tìm thấy)",
 "{customized} customized": "{customized} mục tùy chỉnh",
-"{days} day ago || {days} days ago": {"other":"{days} ngày trước"},
+"{days} day ago || {days} days ago": {
+"other": "{days} ngày trước"
+},
 "{days} days ago": "{days} ngày trước",
 "{ddManualRotation} (not an angle)": "{ddManualRotation} (không hợp lệ)",
 "{ddManualRotation} is not an angle the host takes. Choose one.": "PC không nhận góc {ddManualRotation}. Hãy chọn một góc.",
@@ -6667,10 +6726,14 @@
 "{ddVirtualDisplayScale} (not a scale)": "{ddVirtualDisplayScale} (không hợp lệ)",
 "{ddVirtualDisplayScale} is not a scale the host takes. Choose one.": "PC không nhận tỷ lệ {ddVirtualDisplayScale}. Hãy chọn một tỷ lệ.",
 "{decodeMs} ms": "{decodeMs} ms",
-"{devices} device profile || {devices} device profiles": {"other":"{devices} hồ sơ thiết bị"},
+"{devices} device profile || {devices} device profiles": {
+"other": "{devices} hồ sơ thiết bị"
+},
 "{device} left {title}. The game stays open for a few minutes so that the device can come back.": "{device} đã rời {title}. Trò chơi vẫn mở thêm vài phút để thiết bị có thể quay lại.",
 "{device} plays {title} in its own Windows session. You don’t see or hear it on this PC.": "{device} đang chơi {title} trong phiên Windows riêng. Bạn không thấy hay nghe trò chơi đó trên PC này.",
-"{displays} display || {displays} displays": {"other":"{displays} màn hình"},
+"{displays} display || {displays} displays": {
+"other": "{displays} màn hình"
+},
 "{done} This changes the saved display setting for this PC.": "{done} Thao tác này thay đổi cài đặt màn hình đã lưu của PC này.",
 "{duration} played": "Đã chơi {duration}",
 "{duration} streamed recently": "Đã phát trực tuyến {duration} gần đây",
@@ -6687,16 +6750,22 @@
 "{framesDropped} dropped": "bỏ {framesDropped}",
 "{free} free slots": "{free} chỗ trống",
 "{friendlyName} (Primary)": "{friendlyName} (Chính)",
-"{friends} invited device || {friends} invited devices": {"other":"{friends} thiết bị được mời"},
+"{friends} invited device || {friends} invited devices": {
+"other": "{friends} thiết bị được mời"
+},
 "{from} did not bring what was expected on {device}. Go back to {toKbps}?": "{from} không mang lại kết quả như mong đợi trên {device}. Quay lại {toKbps}?",
 "{f} fps": "{f} FPS",
 "{gameCheckCount} checked when a background game starts": "{gameCheckCount} mục kiểm tra khi trò chơi trong nền khởi động",
-"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {"other":"{gameCount} trò chơi, luôn được đồng bộ khi Playnite đang chạy{plugin}"},
+"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {
+"other": "{gameCount} trò chơi, luôn được đồng bộ khi Playnite đang chạy{plugin}"
+},
 "{gamepad} (not a choice)": "{gamepad} (không hợp lệ)",
 "{game} on {device}{more}": "{game} trên {device}{more}",
 "{gb} GB": "{gb} GB",
 "{grantedDevices} of {count} devices with saved Work access. Game permissions are separate.": "{grantedDevices} trên {count} thiết bị đã được lưu quyền Làm việc. Quyền trò chơi là riêng.",
-"{history} session, newest first || {history} sessions, newest first": {"other":"{history} phiên, mới nhất trước"},
+"{history} session, newest first || {history} sessions, newest first": {
+"other": "{history} phiên, mới nhất trước"
+},
 "{hours} h {minutes} min": "{hours} giờ {minutes} phút",
 "{hours}h {remMins}m left": "còn {hours} giờ {remMins} phút",
 "{id} (no longer shared)": "{id} (không còn chia sẻ)",
@@ -6704,8 +6773,12 @@
 "{index} of {count} in the library": "{index} trên {count} trong thư viện",
 "{inputReleaseShortcutLabel} gives the keyboard back to this page": "{inputReleaseShortcutLabel} trả bàn phím lại cho trang này",
 "{installedVersion} (expected {expectedVersion})": "{installedVersion} (cần {expectedVersion})",
-"{invalid} needs correction || {invalid} need correction": {"other":"{invalid} mục cần sửa"},
-"{invalid} problem || {invalid} problems": {"other":"{invalid} vấn đề"},
+"{invalid} needs correction || {invalid} need correction": {
+"other": "{invalid} mục cần sửa"
+},
+"{invalid} problem || {invalid} problems": {
+"other": "{invalid} vấn đề"
+},
 "{ipv6Pinholes} ports open with {ipv6Method}": "{ipv6Pinholes} cổng mở bằng {ipv6Method}",
 "{jitterMs} ms jitter": "dao động {jitterMs} ms",
 "{kbps} Mbps": "{kbps} Mbps",
@@ -6738,17 +6811,25 @@
 "{label}, time of day": "{label}, giờ trong ngày",
 "{label}: {ms} ms ({share})": "{label}: {ms} ms ({share})",
 "{leftovers} found": "Tìm thấy {leftovers}",
-"{links} unused link || {links} unused links": {"other":"{links} liên kết chưa dùng"},
-"{list} game || {list} games": {"other":"{list} trò chơi"},
+"{links} unused link || {links} unused links": {
+"other": "{links} liên kết chưa dùng"
+},
+"{list} game || {list} games": {
+"other": "{list} trò chơi"
+},
 "{ltrFrames} (not a choice)": "{ltrFrames} (không hợp lệ)",
 "{mbps} Mbps": "{mbps} Mbps",
 "{meanFps} of {fps} fps": "{meanFps} trên {fps} fps",
 "{message} Your edits are not saved yet, and saving them undoes that change. To see it first, cancel and discard your edits.": "{message} Các chỉnh sửa của bạn chưa được lưu, và nếu lưu thì thay đổi kia sẽ bị hoàn tác. Để xem thay đổi đó trước, hãy hủy rồi bỏ các chỉnh sửa của bạn.",
 "{message} Your edits are not saved yet.": "{message} Các chỉnh sửa của bạn chưa được lưu.",
 "{method} No monitor is on; streams use the virtual display.": "{method} Không có màn hình nào đang bật; stream dùng màn hình ảo.",
-"{method} {displays} display found. || {method} {displays} displays found.": {"other":"{method} Tìm thấy {displays} màn hình."},
+"{method} {displays} display found. || {method} {displays} displays found.": {
+"other": "{method} Tìm thấy {displays} màn hình."
+},
 "{method} {path} (host sign-in only)": "{method} {path} (chỉ khi đăng nhập trên PC)",
-"{mine} game, all in your library || {mine} games, all in your library": {"other":"{mine} trò chơi, đều có trong thư viện của bạn"},
+"{mine} game, all in your library || {mine} games, all in your library": {
+"other": "{mine} trò chơi, đều có trong thư viện của bạn"
+},
 "{mins}m {padStart}s left": "còn {mins} phút {padStart} giây",
 "{minutes} min": "{minutes} phút",
 "{minutes} min {seconds} s": "{minutes} phút {seconds} giây",
@@ -6756,7 +6837,9 @@
 "{min}–{max} fps Work capture cap": "{min}–{max} fps, giới hạn thu hình Làm việc",
 "{min}–{max}% of Work CPU allocation": "{min}–{max}% phần CPU dành cho Làm việc",
 "{min}–{max}% provider-enforced Work GPU cap": "{min}–{max}%, giới hạn GPU do Làm việc thực thi",
-"{monitorsCovered} display || {monitorsCovered} displays": {"other":"{monitorsCovered} màn hình"},
+"{monitorsCovered} display || {monitorsCovered} displays": {
+"other": "{monitorsCovered} màn hình"
+},
 "{ms} ms": "{ms} ms",
 "{name} (Split screen)": "{name} (Chia màn hình)",
 "{name} failed ({error}) and is off until the capture restarts; the stream continues without it. Update the NVIDIA driver, or turn {name} off for this app.": "{name} bị lỗi ({error}) và tắt cho đến khi việc thu hình khởi động lại; stream vẫn tiếp tục. Hãy cập nhật trình điều khiển NVIDIA hoặc tắt {name} cho ứng dụng này.",
@@ -6799,31 +6882,47 @@
 "{pass} passed": "{pass} đạt",
 "{path} is listed twice.": "{path} bị trùng.",
 "{pending} devices are waiting. Enter a PIN only for a device you recognize.": "{pending} thiết bị đang chờ. Chỉ nhập mã PIN cho thiết bị bạn nhận ra.",
-"{pending} unsaved change || {pending} unsaved changes": {"other":"{pending} thay đổi chưa lưu"},
+"{pending} unsaved change || {pending} unsaved changes": {
+"other": "{pending} thay đổi chưa lưu"
+},
 "{percent}% in {stageWords}": "{percent}% ở chặng {stageWords}",
-"{peripherals} peripheral || {peripherals} peripherals": {"other":"{peripherals} thiết bị ngoại vi"},
+"{peripherals} peripheral || {peripherals} peripherals": {
+"other": "{peripherals} thiết bị ngoại vi"
+},
 "{permissions} on {paths}": "{permissions} trên {paths}",
 "{permission} · expires {expires}": "{permission} · hết hạn {expires}",
 "{picked} chosen": "Đã chọn {picked}",
 "{position} of {total}": "{position} trên {total}",
 "{preset} (not a preset)": "{preset} (không hợp lệ)",
-"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {"other":"{problems} vấn đề — <button>Xem lại</button>"},
+"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {
+"other": "{problems} vấn đề — <button>Xem lại</button>"
+},
 "{published} of {devices} can find this PC": "{published} trên {devices} thiết bị tìm được PC này",
 "{queuedVersion} installs when that stream ends: {waitingFor} Install now doesn’t wait and ends it.": "{queuedVersion} sẽ được cài khi stream đó kết thúc: {waitingFor} “Cài ngay” không chờ và kết thúc stream.",
 "{queuedVersion} is queued. Waiting for the PC to be idle. Disconnect devices and close the running app to continue, or choose Install now.": "{queuedVersion} đang chờ PC rảnh. Hãy ngắt kết nối các thiết bị và đóng ứng dụng đang chạy để tiếp tục, hoặc chọn “Cài ngay”.",
-"{ready} check ready{value} || {ready} checks ready{value}": {"other":"{ready} mục kiểm tra đạt{value}"},
+"{ready} check ready{value} || {ready} checks ready{value}": {
+"other": "{ready} mục kiểm tra đạt{value}"
+},
 "{reason} The presets and raw settings still work.": "{reason} Cấu hình sẵn và cài đặt thô vẫn dùng được.",
 "{reason} To stream as usual, turn off Stream in the background for this device or game in Rubylight’s console.": "{reason} Để stream như thường, hãy tắt “Stream trong nền” cho thiết bị hoặc trò chơi này trong giao diện web của Rubylight.",
 "{receivedText} characters": "{receivedText} ký tự",
 "{refreshHz} Hz": "{refreshHz} Hz",
-"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {"other":"{removed} trò chơi bạn đã xóa sẽ không quay lại thư viện."},
+"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {
+"other": "{removed} trò chơi bạn đã xóa sẽ không quay lại thư viện."
+},
 "{requests} more waiting.": "{requests} yêu cầu khác đang chờ.",
 "{requiredPendingCount} being checked": "{requiredPendingCount} mục đang kiểm tra",
 "{requiredPendingCount} checked when you turn on Work": "{requiredPendingCount} mục kiểm tra khi bật Làm việc",
 "{requiredPendingCount} not confirmed yet": "{requiredPendingCount} mục chưa xác nhận",
-"{restored} game || {restored} games": {"other":"{restored} trò chơi"},
-"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {"other":"{resultCount} cài đặt trong mọi thẻ"},
-"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {"other":"{resultCount} cài đặt khớp với “{query}”"},
+"{restored} game || {restored} games": {
+"other": "{restored} trò chơi"
+},
+"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {
+"other": "{resultCount} cài đặt trong mọi thẻ"
+},
+"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {
+"other": "{resultCount} cài đặt khớp với “{query}”"
+},
 "{ringBufferedSecs} s of {ringCapacitySecs} s": "{ringBufferedSecs} giây trên {ringCapacitySecs} giây",
 "{round} KB": "{round} KB",
 "{round} MB": "{round} MB",
@@ -6835,8 +6934,12 @@
 "{savedFiles} of {files} files": "{savedFiles} trên {files} tệp",
 "{savedReg} of {reg} registry keys": "{savedReg} trên {reg} khóa registry",
 "{scale} scale": "tỷ lệ {scale}",
-"{scopes} path || {scopes} paths": {"other":"{scopes} đường dẫn"},
-"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {"other":"{seated} trên {players} người chơi · {slots}"},
+"{scopes} path || {scopes} paths": {
+"other": "{scopes} đường dẫn"
+},
+"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {
+"other": "{seated} trên {players} người chơi · {slots}"
+},
 "{secondsLeft} s left": "Còn {secondsLeft} giây",
 "{seconds} ago": "{seconds} trước",
 "{seconds} s": "{seconds} giây",
@@ -6844,15 +6947,29 @@
 "{selected} selected <span>Names and covers can be changed later.</span>": "Đã chọn {selected} <span>Tên và ảnh bìa có thể đổi sau.</span>",
 "{session} at {remoteAddress} must sign in again to use the console.": "{session} tại {remoteAddress} phải đăng nhập lại để dùng trang này.",
 "{session} must sign in again to use the console.": "{session} phải đăng nhập lại để dùng trang này.",
-"{settings} setting || {settings} settings": {"other":"{settings} cài đặt"},
-"{settings} setting, {own} set here || {settings} settings, {own} set here": {"other":"{settings} cài đặt, {own} đặt ở đây"},
+"{settings} setting || {settings} settings": {
+"other": "{settings} cài đặt"
+},
+"{settings} setting, {own} set here || {settings} settings, {own} set here": {
+"other": "{settings} cài đặt, {own} đặt ở đây"
+},
 "{sharedFolders} of {maxWorkstationSharedFolders}": "{sharedFolders} trên {maxWorkstationSharedFolders}",
-"{sharedFolders} shared folder || {sharedFolders} shared folders": {"other":"{sharedFolders} thư mục dùng chung"},
+"{sharedFolders} shared folder || {sharedFolders} shared folders": {
+"other": "{sharedFolders} thư mục dùng chung"
+},
 "{shown} Mbps": "{shown} Mbps",
-"{shown} of {apps} game || {shown} of {apps} games": {"other":"{shown} trên {apps} trò chơi"},
-"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {"other":"Tìm thấy {sinks} đầu ra. Mặc định là {name}."},
-"{sinks} output found. || {sinks} outputs found.": {"other":"Tìm thấy {sinks} đầu ra."},
-"{size} permission || {size} permissions": {"other":"{size} quyền"},
+"{shown} of {apps} game || {shown} of {apps} games": {
+"other": "{shown} trên {apps} trò chơi"
+},
+"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {
+"other": "Tìm thấy {sinks} đầu ra. Mặc định là {name}."
+},
+"{sinks} output found. || {sinks} outputs found.": {
+"other": "Tìm thấy {sinks} đầu ra."
+},
+"{size} permission || {size} permissions": {
+"other": "{size} quyền"
+},
 "{size} · {refresh} Hz": "{size} {refresh} Hz",
 "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} fps": "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} FPS",
 "{streamPreset} (not a preset)": "{streamPreset} (không hợp lệ)",
@@ -6866,7 +6983,9 @@
 "{title} is paused on this PC{value}{by}. It stays paused until you resume it here or from the device that paused it, a device with Host control resumes it, or a stream of it starts.": "{title} đang tạm dừng trên PC này{value}{by}. Trò chơi sẽ tạm dừng cho đến khi bạn tiếp tục ở đây hoặc từ thiết bị đã tạm dừng, một thiết bị có quyền “Điều khiển PC” cho tiếp tục, hoặc có stream của trò chơi bắt đầu.",
 "{title}, running": "{title}, đang chạy",
 "{tokens} tokens": "{tokens} token",
-"{total} match || {total} matches": {"other":"{total} kết quả"},
+"{total} match || {total} matches": {
+"other": "{total} kết quả"
+},
 "{unknownKeys} stored": "{unknownKeys} đã lưu",
 "{unknown} unknown": "{unknown} chưa rõ",
 "{unsaved} unsaved": "{unsaved} chưa lưu",
@@ -6895,8 +7014,12 @@
 "{value}: restarts, so the network drops for a few seconds": "{value}: khởi động lại nên mạng bị ngắt vài giây",
 "{value}: wake from Modern Standby": "{value}: đánh thức từ Modern Standby",
 "{value}: wake on magic packet": "{value}: đánh thức bằng magic packet",
-"{viewerCount} viewer || {viewerCount} viewers": {"other":"{viewerCount} người xem"},
-"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {"other":"{watching} khách đang xem qua liên kết này. Thu hồi sẽ ngắt kết nối họ khỏi stream."},
+"{viewerCount} viewer || {viewerCount} viewers": {
+"other": "{viewerCount} người xem"
+},
+"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {
+"other": "{watching} khách đang xem qua liên kết này. Thu hồi sẽ ngắt kết nối họ khỏi stream."
+},
 "{watching} watching": "{watching} người xem",
 "{welcome} is paired.": "{welcome} đã được ghép đôi.",
 "{what} did not happen within {ms} s.": "{what} không hoàn tất trong {ms} giây.",

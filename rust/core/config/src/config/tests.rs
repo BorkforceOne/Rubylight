@@ -7,6 +7,7 @@ mod catalog_parity;
 mod folded_settings;
 mod pacing_bitrate;
 mod retired_values;
+mod swap_chain;
 mod validation_parse;
 
 /// A change saved to sunshine.conf, as the settings API does it.

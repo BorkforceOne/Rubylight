@@ -242,9 +242,11 @@ pub fn current_name(key: &str) -> &str {
         .map_or(key, |(_, new)| new)
 }
 
-/// The current value for a retired `value` of `key`, if it is one.
+/// The current value for a retired `value` of `key`, if it is one, or its saved spelling.
 pub fn replacement(key: &str, value: &str) -> Option<&'static str> {
-    retirement(key, value).map(|(current, _)| current)
+    retirement(key, value)
+        .map(|(current, _)| current)
+        .or_else(|| super::swap_chain::saved(key, value))
 }
 
 /// The current value for a retired `value` of `key`, and why it changed.

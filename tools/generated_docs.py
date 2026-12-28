@@ -221,8 +221,8 @@ def render_rust_catalog(cat, _existing):
         '',
         'use super::{',
         '    BitrateAdaptation, Config, DisplayAdjust, MAX_STREAM_RESOLUTION, PrivacyCurtainMode,',
-        '    QuickSuspendMode, RemoveRemoteMonitor, TouchMode, UpdatesMode, invalid, parse_boolean,',
-        '    parse_integer, parse_max_stream_resolution, unquote,',
+        '    QuickSuspendMode, RemoveRemoteMonitor, SwapChainChoice, TouchMode, UpdatesMode, invalid,',
+        '    parse_boolean, parse_integer, parse_max_stream_resolution, unquote,',
         '};',
         'use anyhow::{Result, bail};',
         'use std::path::PathBuf;',
@@ -333,6 +333,14 @@ def render_rust_catalog(cat, _existing):
             continue
         elif kind == 'tristate':
             lines.append(f'    check_tristate({rs_str(key)})?;')
+        elif kind == 'swap_chain':
+            lines.extend([
+                f'    if changed({rs_str(key)})',
+                f'        && SwapChainChoice::parse(&next.values[{rs_str(key)}]).is_none()',
+                '    {',
+                f'        bail!("{key} must be auto, enable, enabled or disabled");',
+                '    }',
+            ])
         elif kind == 'max_stream_resolution':
             lines.extend([
                 '    if changed(MAX_STREAM_RESOLUTION) {',

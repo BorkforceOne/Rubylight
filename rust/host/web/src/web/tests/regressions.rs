@@ -744,3 +744,70 @@ async fn an_outdated_save_of_a_game_is_a_conflict() {
     let body = value(response, StatusCode::CONFLICT).await;
     assert_eq!(body["reason"], "deleted");
 }
+
+/// The console, an API caller, a device's settings and an app's: all save the word that 8.1.6
+/// reads as On, and only the two words for it turn direct conversion on.
+#[test]
+fn direct_conversion_is_saved_as_one_word_at_every_level() {
+    use butterpollo_config::config::{SwapChainChoice as Choice, VIRTUAL_DISPLAY_D3D12 as KEY};
+    use butterpollo_session::session::Role;
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    let send = |keys: &Value| {
+        super::super::config::handle(&f.host, "PATCH", "/api/config", keys).unwrap();
+        super::super::clients::handle(
+            &f.host,
+            "POST",
+            "/api/clients/update",
+            &json!({"uuid": client.uuid, "config_overrides": keys}),
+        )
+        .unwrap();
+        let app = json!({
+            "name": "Game",
+            "cmd": "game.exe",
+            "config-overrides": keys,
+            "device-overrides": {(client.uuid.clone()): {"config-overrides": keys}},
+        });
+        super::super::apps::handle(&f.host, "POST", "/api/apps", &app).unwrap();
+        let apps = f.host.apps.read().unwrap();
+        let app = serde_json::to_value(apps.iter().rfind(|app| app.name == "Game")).unwrap();
+        let device = f.host.paired.read().unwrap().clients[0].extra["config_overrides"].clone();
+        [
+            json!(f.host.config.read().unwrap().get(KEY, "")),
+            device[KEY].clone(),
+            app["config-overrides"][KEY].clone(),
+            app["device-overrides"][&client.uuid]["config-overrides"][KEY].clone(),
+        ]
+    };
+    for (sent, saved, choice) in [
+        ("direct", "enable", Choice::Direct),
+        ("enable", "enable", Choice::Direct),
+        ("enabled", "enabled", Choice::On),
+        ("true", "true", Choice::On),
+        ("disabled", "disabled", Choice::Off),
+        ("auto", "auto", Choice::Automatic),
+    ] {
+        assert_eq!(
+            send(&json!({KEY: sent})),
+            [saved; 4].map(Value::from),
+            "{sent}"
+        );
+        let file = std::fs::read_to_string(&f.host.config_path).unwrap();
+        assert!(
+            file.contains(&format!("{KEY} = {saved}\n")),
+            "{sent}: {file}"
+        );
+        let mut device = client.clone();
+        device
+            .extra
+            .insert("config_overrides".into(), json!({KEY: sent}));
+        for host in ["auto", "enable", "enabled", "disabled"] {
+            let mut config = f.host.config.write().unwrap();
+            config.values.insert(KEY.into(), host.into());
+            drop(config);
+            let launch = f.launch(device.clone(), Role::Stream);
+            let config = butterpollo_stream::stream::effective_config(&f.host, &launch).unwrap();
+            assert_eq!(Choice::of(&config), choice, "{sent} over {host}");
+        }
+    }
+}

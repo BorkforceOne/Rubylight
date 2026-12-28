@@ -206,7 +206,13 @@ pub fn handle(h: &Shared, method: &str, path: &str, data: &Value) -> anyhow::Res
                             ));
                         }
                     } else {
-                        c.extra.insert(k.clone(), v.clone());
+                        let mut value = v.clone();
+                        if k == "config_overrides"
+                            && let Some(overrides) = value.as_object_mut()
+                        {
+                            butterpollo_config::config::replace_retired(overrides.iter_mut());
+                        }
+                        c.extra.insert(k.clone(), value);
                     }
                 }
             }

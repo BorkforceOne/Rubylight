@@ -189,3 +189,4 @@ export const rotations: Option[] = [
 
 export const coderWords: Aliases = { spellings: { ac: 'cabac', vlc: 'cavlc' } };
 export const switchWords: Aliases = { match: 'case', spellings: { '0': 'disabled', '1': 'enabled', true: 'enabled', yes: 'enabled', enable: 'enabled', on: 'enabled', false: 'disabled', no: 'disabled', disable: 'disabled', off: 'disabled' } };
+export const swapChainWords: Aliases = { match: 'case', spellings: { '0': 'disabled', '1': 'enabled', true: 'enabled', yes: 'enabled', direct: 'enable', on: 'enabled', false: 'disabled', no: 'disabled', disable: 'disabled', off: 'disabled' } };

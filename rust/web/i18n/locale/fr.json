@@ -1,13 +1,4 @@
 {
-"Can’t check shared folders. Try refreshing.": "Vérification des dossiers partagés impossible. Essayez d’actualiser.",
-"Can’t check this folder. Try refreshing.": "Vérification du dossier impossible. Essayez d’actualiser.",
-"Can’t read this folder. Check its permissions.": "Lecture du dossier impossible. Vérifiez les autorisations.",
-"Could not open the link": "Impossible d’ouvrir le lien",
-"Folder missing. Check the drive or path.": "Dossier introuvable. Vérifiez le lecteur ou le chemin.",
-"For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Pour les sticks sans capteur tactile, le Steam Controller virtuel détecte un contact dès que le stick atteint cette inclinaison. Réglez sur 0 pour désactiver cette fonction.",
-"Private networks are closed: {reason}": "Les réseaux privés sont fermés : {reason}",
-"Stick touch from movement": "Contact par mouvement du stick",
-"The installation is incomplete or inaccessible.": "L’installation est incomplète ou inaccessible.",
 "\n\nOther saved permissions include ": "\n\nAutres autorisations enregistrées : ",
 " Restored devices need new approval for Work access.": " Les appareils restaurés ont besoin d’une nouvelle approbation pour l’accès à Travail.",
 " of {value}": " de {value}",
@@ -263,7 +254,10 @@
 "Access revoked": "Accès révoqué",
 "Access saved": "Accès enregistré",
 "Access was removed": "L’accès a été retiré",
-"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {"one":"L’accès sera retiré à {grantedDevices} appareil :","other":"L’accès sera retiré à {grantedDevices} appareils :"},
+"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {
+"one": "L’accès sera retiré à {grantedDevices} appareil :",
+"other": "L’accès sera retiré à {grantedDevices} appareils :"
+},
 "Account created": "Compte créé",
 "Action needed": "Action requise",
 "Action to take if no matching window reopens within 5 seconds.": "Action si aucune fenêtre correspondante ne se rouvre dans les 5 secondes.",
@@ -491,7 +485,10 @@
 "Applications that will be closed:": "Applications qui seront fermées :",
 "Applied": "Appliqué",
 "Applied Work changes require a Windows restart before isolated sessions can start.": "Les changements de Travail nécessitent un redémarrage de Windows avant le début de sessions isolées.",
-"Applied {changes} change {at}. || Applied {changes} changes {at}.": {"one":"{changes} changement appliqué ({at}).","other":"{changes} changements appliqués ({at})."},
+"Applied {changes} change {at}. || Applied {changes} changes {at}.": {
+"one": "{changes} changement appliqué ({at}).",
+"other": "{changes} changements appliqués ({at})."
+},
 "Applied. It counts from the next stream.": "Appliqué. Valable à partir du prochain stream.",
 "Applies ITU-R BT.2446-1 Method B based on the display peak brightness (400-2000 nits, default 1000). Affects SDR streams of HDR desktops only. Takes effect on the next stream.": "Applique la méthode B de l’UIT-R BT.2446-1 selon la luminosité maximale de l’écran (400 à 2000 nits, 1000 par défaut). Ne concerne que les streams SDR de bureaux HDR. S’applique au prochain stream.",
 "Applies after a restart": "S’applique après un redémarrage",
@@ -645,9 +642,9 @@
 "Automatic picks “{label}” from the title.": "« Automatique » choisit « {label} » d’après le titre.",
 "Automatic port forwarding": "Redirection de ports automatique",
 "Automatic scales with network pacing (2x-8x frame budget) while staying within Moonlight's 4-block FEC limit. 0 uses the driver default. Unsupported caps warn and continue.": "« Automatique » suit la cadence du réseau (2x à 8x le budget d’une image) sans dépasser la limite de 4 blocs FEC de Moonlight. 0 utilise la valeur du pilote. Si une limite n’est pas prise en charge, un avertissement est consigné et le stream continue.",
-"Automatic turns it on for every graphics card. Off always uses D3D11: try it if 4K HDR feels slower. Needs Windows 11 24H2 or later, and a change applies when the next virtual display is created. If a display fails with it, or the card copies its picture too slowly, Rubylight goes back to D3D11 until it restarts.": "« Automatique » l’active pour toutes les cartes graphiques. « Désactivé » utilise toujours D3D11 : essayez-le si la 4K HDR semble plus lente. Nécessite Windows 11 24H2 ou plus récent ; un changement s’applique au prochain écran virtuel créé. Si un écran échoue avec D3D12 ou si la carte copie son image trop lentement, Rubylight revient à D3D11 jusqu’à son redémarrage.",
 "Automatic settings": "Réglages automatiques",
 "Automatic updates": "Mises à jour automatiques",
+"Automatic uses D3D12 and copies the picture on every graphics card. With direct conversion, the display driver prepares the picture for the encoder itself, which is meant to save AMD Radeon cards work at high resolutions. It is untested on NVIDIA cards and not available on Intel cards. It needs a single viewer, a virtual display that is no faster than the stream and, in HDR, HDR dynamic metadata turned off. Otherwise the stream uses the copy, and Stream details says why. D3D12 needs Windows 11 24H2 or later. A change applies when the next virtual display is created. If D3D12 has trouble on this PC, Rubylight uses D3D11 until it restarts.": "« Automatique » utilise D3D12 et copie l’image, sur toutes les cartes graphiques. Avec la conversion directe, le pilote d’affichage prépare lui-même l’image pour l’encodeur, ce qui vise à alléger le travail des cartes AMD Radeon en haute résolution. Elle n’a pas été testée sur les cartes NVIDIA et n’est pas disponible sur les cartes Intel. Il faut un seul spectateur, un écran virtuel qui n’est pas plus rapide que le stream et, en HDR, les métadonnées dynamiques HDR désactivées. Sinon, le stream utilise la copie et les détails du stream en donnent la raison. D3D12 nécessite Windows 11 24H2 ou une version ultérieure. Une modification s’applique à la création du prochain écran virtuel. Si D3D12 pose problème sur ce PC, Rubylight utilise D3D11 jusqu’à son redémarrage.",
 "Automatic uses Direct driver push on Rubylight virtual displays, Windows Graphics Capture on physical displays, and falls back to Desktop Duplication if WGC stalls on exclusive fullscreen. AMD Direct Capture reads directly from Radeon drivers on connected displays. No method captures driver frame-generation frames.": "« Automatique » utilise la transmission directe du pilote sur les écrans virtuels de Rubylight, Windows Graphics Capture sur les écrans physiques, et passe à Desktop Duplication si WGC se bloque en plein écran exclusif. AMD Direct Capture lit directement les pilotes Radeon sur les écrans connectés. Aucune méthode ne capture les images générées par le pilote.",
 "Automatic uses NVIDIA Reflex on NVIDIA virtual displays and frame-generation games, Front edge sync on other GPUs, and Asynchronous on physical displays. Custom settings here or for a device or game take priority.": "« Automatique » utilise NVIDIA Reflex sur les écrans virtuels NVIDIA et pour les jeux avec génération d’images, « Synchro front edge » avec les autres GPU et « Asynchrone » sur les écrans physiques. Vos réglages personnalisés ici, pour un appareil ou pour un jeu ont la priorité.",
 "Automatic uses Virtual keyboard when the Rubylight input driver is installed and Windows injection otherwise. Each game or device can have its own setting.": "« Automatique » utilise le clavier virtuel quand le pilote d’entrée de Rubylight est installé, sinon l’injection Windows. Vous pouvez choisir un réglage différent pour chaque jeu ou appareil.",
@@ -789,15 +786,23 @@
 "Cancel update": "Annuler la mise à jour",
 "Cancelled": "Annulée",
 "Cannot connect to Rubylight": "Connexion à Rubylight impossible",
+"Cannot create network directory": "Impossible de créer le dossier des données du réseau",
+"Cannot open network lock": "Impossible d’ouvrir le fichier de verrouillage du réseau",
+"Cannot remove network identity": "Impossible de supprimer l’identité locale associée à ce réseau",
+"Cannot remove saved network": "Impossible de retirer le réseau enregistré",
 "Cannot save": "Pas d’enregistrement",
+"Cannot save network": "Impossible d’enregistrer le réseau",
 "Cannot start games or watch streams.": "Ne peut ni lancer de jeux ni regarder les streams.",
 "Cannot start games.": "Ne peut pas lancer de jeux.",
 "Can’t check game access": "Accès aux jeux non vérifiable",
+"Can’t check shared folders. Try refreshing.": "Vérification des dossiers partagés impossible. Essayez d’actualiser.",
+"Can’t check this folder. Try refreshing.": "Vérification du dossier impossible. Essayez d’actualiser.",
 "Can’t list the paired devices: {clientsError}": "Impossible de lister les appareils associés : {clientsError}",
 "Can’t load your games": "Impossible de charger vos jeux",
 "Can’t open in Work": "Impossibles à ouvrir dans Travail",
 "Can’t play right now": "Impossible de jouer pour le moment",
 "Can’t reach this PC": "Ce PC ne répond pas",
+"Can’t read this folder. Check its permissions.": "Lecture du dossier impossible. Vérifiez les autorisations.",
 "Can’t run": "Non exécutable",
 "Caps Lock": "Verr. maj.",
 "Caps combined upload and download speed during active streams so file transfers do not cause stutter. Set to 0 for unlimited speed.": "Limite la vitesse totale des envois et téléchargements pendant un stream, pour que les transferts ne provoquent pas de saccades. 0 = vitesse illimitée.",
@@ -917,6 +922,7 @@
 "Choose IPv4 only, IPv6 only, or IPv4 and IPv6. Ignored when a specific Listen address is set.": "Choisissez IPv4 uniquement, IPv6 uniquement ou IPv4 et IPv6. Sans effet quand une adresse d’écoute précise est définie.",
 "Choose Leave to keep apps running. When Work or Rubylight closes, only ~/Documents is kept as Work Documents.": "Choisissez « Quitter » pour laisser les applications ouvertes. À la fermeture de Travail ou de Rubylight, seul le dossier ~/Documents est conservé sous le nom « Work Documents ».",
 "Choose Remove device to keep your apps running.": "Choisissez « Retirer l’appareil » pour laisser vos applications ouvertes.",
+"Choose Tailscale with its default or an HTTPS coordination server, or ZeroTier": "Choisissez Tailscale avec le serveur par défaut ou un serveur de contrôle HTTPS, ou choisissez ZeroTier",
 "Choose Work or Co-op helper in Settings › Games › Play together › Background game mode.": "Choisissez « Travail » ou « Assistant de coop » sous « Paramètres › Jeux › Jouer ensemble › Mode de jeu en arrière-plan ».",
 "Choose a Microsoft Store app": "Choisir une application du Microsoft Store",
 "Choose a custom value for a device or game, or change it in the Couch menu while playing.": "Choisissez une valeur personnalisée pour un appareil ou un jeu, ou modifiez-la en jouant dans le Menu canapé.",
@@ -1245,6 +1251,7 @@
 "Could not load the settings.": "Impossible de charger les paramètres.",
 "Could not load your games.": "Impossible de charger vos jeux.",
 "Could not load {what}.": "Impossible de charger {what}.",
+"Could not open the link": "Impossible d’ouvrir le lien",
 "Could not reach the PC ({message}).": "Impossible de joindre le PC ({message}).",
 "Could not read the adapters' wake settings.": "Impossible de lire les réglages de réveil des cartes.",
 "Could not read the launchers.": "Impossible de lire les lanceurs.",
@@ -1261,6 +1268,7 @@
 "Could not resolve the console device.": "Impossible de trouver l’appareil de la console.",
 "Could not save Work setup.": "Impossible d’enregistrer la configuration de Travail.",
 "Could not start": "Échec du démarrage",
+"Could not start network": "Impossible de démarrer le réseau",
 "Could not update the game list.": "Impossible de mettre à jour la liste des jeux.",
 "Could not upload \"{displayName}\".": "Impossible d’envoyer « {displayName} ».",
 "Could not verify the applied display mode ({error}); refresh and HDR may differ from the request. Check Windows display settings and reconnect.": "Le mode d’affichage appliqué n’a pas pu être vérifié ({error}) ; le rafraîchissement et le HDR peuvent différer de la demande. Vérifiez les paramètres d’affichage de Windows et reconnectez-vous.",
@@ -1289,7 +1297,10 @@
 "Covers from IGDB, found through LizardByte’s GameDB.": "Jaquettes d’IGDB, trouvées avec GameDB de LizardByte.",
 "Covers from SteamGridDB": "Jaquettes de SteamGridDB",
 "Covers from SteamGridDB, made by its community.": "Jaquettes de SteamGridDB, créées par sa communauté.",
-"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {"one":"Couvre {monitorsCovered} écran physique ({mode}).","other":"Couvre {monitorsCovered} écrans physiques ({mode})."},
+"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {
+"one": "Couvre {monitorsCovered} écran physique ({mode}).",
+"other": "Couvre {monitorsCovered} écrans physiques ({mode})."
+},
 "Crash reports": "Rapports de plantage",
 "Crashed in": "Planté dans",
 "Create PIN": "Créer un PIN",
@@ -1343,6 +1354,8 @@
 "D-pad right": "Croix droite",
 "D-pad up": "Croix haut",
 "D3D12 for virtual displays": "D3D12 pour les écrans virtuels",
+"D3D12, copy only": "D3D12, copie seule",
+"D3D12, direct conversion": "D3D12, conversion directe",
 "D:\\Games": "D:\\Games",
 "D:\\ROMs": "D:\\ROMs",
 "DPI scale must be an integer between {workDisplayMinScale}% and {workDisplayMaxScale}%.": "L’échelle DPI doit être un nombre entier de {workDisplayMinScale} % à {workDisplayMaxScale} %.",
@@ -1776,6 +1789,7 @@
 "Enter a key.": "Saisissez une clé.",
 "Enter a local Windows .exe path.": "Saisissez le chemin d’un .exe Windows local.",
 "Enter a local Windows folder path.": "Saisissez le chemin d’un dossier Windows local.",
+"Enter a managed 16-digit ZeroTier network ID": "Saisissez l’ID à 16 chiffres d’un réseau ZeroTier géré",
 "Enter a name for this browser session so the PC owner recognizes it.": "Saisissez un nom pour cette session du navigateur, afin que le propriétaire du PC la reconnaisse.",
 "Enter a name to join.": "Saisissez un nom pour rejoindre.",
 "Enter a name to save.": "Saisissez un nom pour enregistrer.",
@@ -1832,7 +1846,10 @@
 "Every 2 seconds": "Toutes les 2 secondes",
 "Every 5 seconds": "Toutes les 5 secondes",
 "Every 6 hours": "Toutes les 6 heures",
-"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {"one":"Toutes les connexions de cet appareil prennent fin. L’application en cours reste ouverte et l’appareil peut se reconnecter.","other":"{names} : toutes leurs connexions prennent fin. L’application en cours reste ouverte et les appareils peuvent se reconnecter."},
+"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {
+"one": "Toutes les connexions de cet appareil prennent fin. L’application en cours reste ouverte et l’appareil peut se reconnecter.",
+"other": "{names} : toutes leurs connexions prennent fin. L’application en cours reste ouverte et les appareils peuvent se reconnecter."
+},
 "Every connection from this device ends. The running app stays open, and the device can connect again.": "Toutes les connexions de cet appareil prennent fin. L’application en cours reste ouverte et l’appareil peut se reconnecter.",
 "Every installed game is added by itself and removed when you uninstall it.": "Chaque jeu installé est ajouté tout seul et retiré quand vous le désinstallez.",
 "Every installed game is in your library": "Tous les jeux installés sont dans votre bibliothèque",
@@ -1911,6 +1928,7 @@
 "Folder for uploads and downloads. Leave blank to use Downloads/Rubylight.": "Dossier des envois et téléchargements. Laissez vide pour utiliser Downloads/Rubylight.",
 "Folder found, but RTSS is incomplete": "Dossier trouvé, mais RTSS est incomplet",
 "Folder label": "Nom du dossier",
+"Folder missing. Check the drive or path.": "Dossier introuvable. Vérifiez le lecteur ou le chemin.",
 "Folder path": "Chemin du dossier",
 "Folder refused": "Dossier refusé",
 "Folder used for uploads and downloads. Leave empty to use Downloads\\Rubylight.": "Dossier des envois et téléchargements. Laissez vide pour utiliser Downloads\\Rubylight.",
@@ -1933,6 +1951,7 @@
 "For games on a real HDR display with Windows HDR on, such as Elden Ring, Sekiro, Armored Core VI, the Resident Evil 2 and 3 remakes and Atomfall. Changes only the game's own fullscreen picture, not the desktop or a launcher. Set it once HDR is on in the game: with HDR off there, the picture is far too bright.": "Pour les jeux affichés sur un vrai écran HDR avec le HDR de Windows activé, comme Elden Ring, Sekiro, Armored Core VI, les remakes de Resident Evil 2 et 3 et Atomfall. Ne change que l’image plein écran du jeu, pas le bureau ni un launcher. Réglez-le une fois le HDR activé dans le jeu : s’il y est désactivé, l’image est beaucoup trop lumineuse.",
 "For one game or device": "Pour un seul jeu ou appareil",
 "For one hour it could read stream measurements, streaming settings, this PC's graphics card and monitors, and when devices streamed. The log and suggesting settings stay off until you turn them on. It usually sends what it reads to its provider. It cannot see the screen, type, click or change a setting.": "Pendant une heure, il pourrait lire les mesures de streaming, les paramètres de streaming, la carte graphique et les écrans de ce PC, et quand des appareils ont streamé. Le journal et les suggestions de paramètres restent désactivés tant que vous ne les activez pas. Il envoie généralement ce qu’il lit à son fournisseur. Il ne peut ni voir l’écran, ni écrire, ni cliquer, ni modifier un paramètre.",
+"For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Pour les sticks sans capteur tactile, le Steam Controller virtuel détecte un contact dès que le stick atteint cette inclinaison. Réglez sur 0 pour désactiver cette fonction.",
 "For two controllers, choose Separate players in Nightjar’s Controllers setting and select a different controller in each game.": "Pour utiliser deux manettes, choisissez « Joueurs séparés » dans les réglages des manettes de Nightjar et sélectionnez une manette différente dans chaque jeu.",
 "Force VSync on virtual display": "Forcer VSync sur l’écran virtuel",
 "Force a Playnite sync": "Forcer la synchronisation de Playnite",
@@ -2244,7 +2263,7 @@
 "Idle": "Inactif",
 "Idle policy": "Règles d’inactivité",
 "Idle · Last played {name} {played}": "Inactif · Dernier jeu : {name} {played}",
-"If 4K HDR feels slower, try Off.": "Si la 4K HDR semble plus lente, essayez « Désactivé ».",
+"If 4K HDR feels slower, try D3D11.": "Si le HDR en 4K semble plus lent, essayez D3D11.",
 "If <device/> rejected the PIN, start pairing on that device again and enter the new PIN here.": "Si <device/> a refusé le PIN, relancez l’association sur cet appareil et saisissez ici le nouveau PIN.",
 "If a game drifts the camera or cursor with no input, switch to DualSense with waveform haptics (USB/IP) or Xbox Series.": "Si la caméra ou le curseur d’un jeu dérive sans saisie, passez à « DualSense avec retour haptique par forme d’onde (USB/IP) » ou Xbox Series.",
 "If a physical monitor lacks the requested resolution, Rubylight keeps its native mode and scales the video. Virtual displays always match the client unless Fixed resolution is chosen.": "Si un écran physique n’a pas la résolution demandée, Rubylight garde son mode natif et met la vidéo à l’échelle. Les écrans virtuels suivent toujours le client, sauf si « Résolution fixe » est choisi.",
@@ -2377,6 +2396,7 @@
 "Invalid folder listing continuation cursor.": "Position de suite de la liste du dossier non valable.",
 "Invalid shared folder file path.": "Chemin de fichier partagé non valable.",
 "Invalid shared folder path.": "Chemin de dossier partagé non valable.",
+"Invalid sign-in address": "Adresse de connexion non valide",
 "Invite": "Inviter",
 "Invite a friend": "Inviter un ami",
 "Invite a guest": "Inviter une personne",
@@ -2403,7 +2423,10 @@
 "It is disconnected and removed. The device must pair again before it can stream.": "L’appareil est déconnecté et retiré. Il devra être associé à nouveau pour recevoir un stream.",
 "It is not installed on this PC. If you install it again, bring it back with Restore removed games under Where your games come from.": "Ce jeu n’est pas installé sur ce PC. Si vous le réinstallez, ramenez-le avec « Restaurer les jeux retirés » sous « D’où viennent vos jeux ».",
 "It is removed from the library and devices can no longer start it. This can’t be undone.": "Il est retiré de la bibliothèque et les appareils ne peuvent plus le lancer. Cette action est irréversible.",
-"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {"one":"Ce jeu quitte la bibliothèque et aucune synchronisation ne l’y remet. Un jeu retiré peut être restauré sous « D’où viennent vos jeux ».","other":"Ces jeux quittent la bibliothèque et aucune synchronisation ne les y remet. Un jeu retiré peut être restauré sous « D’où viennent vos jeux »."},
+"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {
+"one": "Ce jeu quitte la bibliothèque et aucune synchronisation ne l’y remet. Un jeu retiré peut être restauré sous « D’où viennent vos jeux ».",
+"other": "Ces jeux quittent la bibliothèque et aucune synchronisation ne les y remet. Un jeu retiré peut être restauré sous « D’où viennent vos jeux »."
+},
 "It may have been deleted.": "Elle a peut-être été supprimée.",
 "It was ended from this console or by the host.": "Elle a été arrêtée depuis cette console ou par l’hôte.",
 "It was signed out and its apps are closed.": "Sa session a été fermée et ses applications aussi.",
@@ -2461,7 +2484,7 @@
 "Keep virtual speakers while paused": "Garder les haut-parleurs virtuels pendant une pause",
 "Keep while paused": "Garder pendant une pause",
 "Keep {fromKbps}": "Garder {fromKbps}",
-"Keeps a stream smoother while a game uses the whole graphics card. Leave it on Automatic unless streams with a virtual display stutter or stay black.": "Garde un stream plus fluide pendant qu’un jeu occupe toute la carte graphique. Laissez « Automatique », sauf si les streams avec un écran virtuel saccadent ou restent noirs.",
+"Keeps a stream smoother while a game uses the whole graphics card. If streams with a virtual display stutter or stay black, try D3D12, copy only first, then D3D11.": "Garde un stream plus fluide pendant qu’un jeu occupe toute la carte graphique. Si les streams avec un écran virtuel saccadent ou restent noirs, essayez d’abord « D3D12, copie seule », puis « D3D11 ».",
 "Keeps physical monitors on while making the virtual display the main screen so games open on the stream.": "Garde les écrans physiques allumés et fait de l’écran virtuel l’écran principal, pour que les jeux s’ouvrent dans le stream.",
 "Keeps the picture sharper while a stream recovers from lost data. Needs a fast, stable network.": "Garde l’image plus nette pendant qu’un stream se remet d’une perte de données. Nécessite un réseau rapide et stable.",
 "Keeps the picture sharper while a stream recovers from lost data. Uses more bandwidth then, so it needs a fast, stable network.": "Garde l’image plus nette pendant qu’un stream se remet d’une perte de données. Utilise alors plus de bande passante et nécessite donc un réseau rapide et stable.",
@@ -2886,7 +2909,6 @@
 "Native touch": "Tactile natif",
 "Native touchpad gestures": "Gestes natifs du pavé tactile",
 "Nearest neighbor": "Plus proche voisin",
-"Needs an AMD Radeon card, Windows 11 24H2 or later, and D3D12 for virtual displays on Automatic or On.": "Nécessite une carte AMD Radeon, Windows 11 24H2 ou plus récent et « D3D12 pour les écrans virtuels » sur « Automatique » ou « Activé ».",
 "Needs Launch apps, which Play games and Everything include.": "Nécessite « Lancer des applications », inclus dans « Jouer » et « Tout ».",
 "Needs Windows 11 23H2 or later": "Nécessite Windows 11 23H2 ou ultérieur",
 "Needs an NVIDIA graphics card": "Nécessite une carte graphique NVIDIA",
@@ -2904,12 +2926,20 @@
 "Network ID": "ID du réseau",
 "Network RTT": "RTT du réseau",
 "Network adapters": "Cartes réseau",
+"Network already added": "Ce réseau a déjà été ajouté",
 "Network and device paths are not taken. Name a file in the game’s folder.": "Les chemins réseau et de périphérique ne sont pas acceptés. Indiquez un fichier du dossier du jeu.",
 "Network bitrate control: {state}, ceiling {ceilingKbps} Mbps": "Contrôle du débit selon le réseau : {state}, plafond {ceilingKbps} Mbit/s",
+"Network component is missing": "Composant réseau manquant",
+"Network component is unavailable": "Le composant réseau est indisponible",
+"Network is being removed": "Retrait du réseau en cours",
+"Network is in use by another instance": "Une autre instance utilise ce réseau",
 "Network jitter": "Gigue du réseau",
 "Network round trip": "Temps aller-retour sur le réseau",
+"Network unavailable. Check authorization and the installed component.": "Réseau indisponible. Vérifiez l’autorisation et le composant installé.",
+"Network was removed": "Le réseau a été retiré",
 "Network: {rtt} ms RTT": "Réseau : RTT {rtt} ms",
 "Network: {rtt} ms RTT, {jitter} ms jitter": "Réseau : RTT {rtt} ms, gigue {jitter} ms",
+"Networks are unavailable": "Les réseaux sont indisponibles",
 "Never": "Jamais",
 "Never##notYet": "Jamais",
 "New": "Nouveau",
@@ -3196,7 +3226,10 @@
 "On-screen overlay menu rendered by this PC over this app's stream. Choose Off if the game uses the trigger buttons.": "Menu superposé que ce PC affiche dans le stream de cette application. Choisissez « Désactivé » si le jeu utilise les mêmes boutons.",
 "On-screen overlay menu rendered by this PC over this device's stream. Choose Off if its games use the trigger buttons.": "Menu superposé que ce PC affiche dans le stream de cet appareil. Choisissez « Désactivé » si ses jeux utilisent les mêmes boutons.",
 "On-screen overlay menu rendered by this PC so any client can change audio and stream options mid-game.": "Menu superposé affiché par ce PC pour que n’importe quel client puisse changer les options audio et du stream en pleine partie.",
-"Once, last {lastSeen} || {count} times, last {lastSeen}": {"one":"Une fois, le {lastSeen}","other":"{count} fois, la dernière le {lastSeen}"},
+"Once, last {lastSeen} || {count} times, last {lastSeen}": {
+"one": "Une fois, le {lastSeen}",
+"other": "{count} fois, la dernière le {lastSeen}"
+},
 "One ZeroTier network can be active alongside Tailscale. Removing a network disconnects its streams and deletes this app’s local network identity.": "Un seul réseau ZeroTier peut être actif en même temps que Tailscale. Si vous supprimez un réseau, les streams qui l’utilisent sont interrompus et l’identité locale de cette application sur ce réseau est effacée.",
 "One always-on computer at home is enough to wake this PC from anywhere.": "Un seul ordinateur toujours allumé chez vous suffit pour réveiller ce PC de n’importe où.",
 "One device at a time, with one controller and stereo sound, and not while Work is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game. So does a change of this PC’s speakers, which an ordinary stream to another device usually makes when it starts and ends. Progress the game has not saved is lost.": "Un seul appareil à la fois, avec une manette et un son stéréo, et pas pendant l’utilisation du mode Travail. Le jeu reste fermé tant qu’une manette est branchée à ce PC ou utilisée dans un autre stream. En connecter une plus tard met fin au jeu. Un changement des haut-parleurs de ce PC aussi, et un stream ordinaire vers un autre appareil en provoque généralement un quand il démarre et quand il s’arrête. La progression non enregistrée est perdue.",
@@ -3209,7 +3242,6 @@
 "One per device": "Un par appareil",
 "One per device when available": "Un par appareil si disponible",
 "One shared by all devices": "Un seul, partagé par tous les appareils",
-"One-step color conversion for virtual displays": "Conversion des couleurs en une étape pour les écrans virtuels",
 "One-time PINs": "PIN à usage unique",
 "Online": "En ligne",
 "Only .ini files are managed.": "Seuls les fichiers .ini sont gérés.",
@@ -3454,6 +3486,7 @@
 "Play it on {display}": "Jouer sur {display}",
 "Play over the internet": "Jouer par internet",
 "Play over the internet could not start on this PC, so a friend could not reach it. The host log says why.": "« Jouer par internet » n’a pas pu démarrer sur ce PC, un ami ne pourrait donc pas le joindre. Le journal de l’hôte en donne la raison.",
+"Play over the internet is off": "« Jouer par internet » est désactivé",
 "Play protected video on the client device itself, or turn off hardware acceleration in that app or browser.": "Lisez les vidéos protégées sur l’appareil client lui-même, ou désactivez l’accélération matérielle dans cette application ou ce navigateur.",
 "Play this game together, or play it while someone uses this PC.": "Jouez à ce jeu ensemble, ou jouez-y pendant que quelqu’un utilise ce PC.",
 "Play this game while someone uses the PC.": "Jouer à ce jeu pendant que quelqu’un utilise le PC.",
@@ -3549,36 +3582,8 @@
 "Privacy poster": "Affiche de confidentialité",
 "Privacy poster image": "Image de l’affiche de confidentialité",
 "Privacy-curtain mode": "Mode du rideau de confidentialité",
-"Enter a managed 16-digit ZeroTier network ID": "Saisissez l’ID à 16 chiffres d’un réseau ZeroTier géré",
-"Choose Tailscale with its default or an HTTPS coordination server, or ZeroTier": "Choisissez Tailscale avec le serveur par défaut ou un serveur de contrôle HTTPS, ou choisissez ZeroTier",
-"Networks are unavailable": "Les réseaux sont indisponibles",
-"The private networks folder could not be created: {error}": "Impossible de créer le dossier des réseaux privés : {error}",
-"The private networks folder could not be inspected: {error}": "Impossible d’inspecter le dossier des réseaux privés : {error}",
-"The private networks folder could not be locked: {error}": "Impossible de verrouiller le dossier des réseaux privés : {error}",
-"The private networks folder {value} is not a plain folder": "Le dossier des réseaux privés {value} n’est pas un dossier ordinaire",
-"Unsupported platform": "Plateforme non prise en charge",
-"Network component is missing": "Composant réseau manquant",
-"Remove a network before adding another": "Retirez un réseau avant d’en ajouter un autre",
-"Remove the current ZeroTier network before joining another": "Retirez le réseau ZeroTier actuel avant d’en rejoindre un autre",
-"Network already added": "Ce réseau a déjà été ajouté",
-"Cannot create network directory": "Impossible de créer le dossier des données du réseau",
-"Network is being removed": "Retrait du réseau en cours",
-"Network was removed": "Le réseau a été retiré",
-"Cannot save network": "Impossible d’enregistrer le réseau",
-"Network component is unavailable": "Le composant réseau est indisponible",
-"Network unavailable. Check authorization and the installed component.": "Réseau indisponible. Vérifiez l’autorisation et le composant installé.",
-"Invalid sign-in address": "Adresse de connexion non valide",
-"Cannot open network lock": "Impossible d’ouvrir le fichier de verrouillage du réseau",
-"Network is in use by another instance": "Une autre instance utilise ce réseau",
-"Waiting for the network to stop. Local identity retained.": "En attente de l’arrêt du réseau. L’identité locale est conservée.",
-"Play over the internet is off": "« Jouer par internet » est désactivé",
-"Could not start network": "Impossible de démarrer le réseau",
-"Restart to finish stopping the network": "Redémarrez pour terminer l’arrêt du réseau",
-"Cannot remove network identity": "Impossible de supprimer l’identité locale associée à ce réseau",
-"Unknown network": "Réseau inconnu",
-"Cannot remove saved network": "Impossible de retirer le réseau enregistré",
-"Removal pending. Local identity retained until shutdown completes.": "Retrait en attente. L’identité locale sera conservée jusqu’à l’arrêt complet du réseau.",
 "Private networks": "Réseaux privés",
+"Private networks are closed: {reason}": "Les réseaux privés sont fermés : {reason}",
 "Process": "Processus",
 "Process ID": "ID du processus",
 "Process termination requires both a verified process ID and start time.": "Arrêter un processus nécessite un ID de processus et une heure de démarrage vérifiés.",
@@ -3784,7 +3789,9 @@
 "Remote monitor": "Écran distant",
 "Remote monitors": "Écrans distants",
 "Remote wake relay": "Relais de réveil à distance",
+"Removal pending. Local identity retained until shutdown completes.": "Retrait en attente. L’identité locale sera conservée jusqu’à l’arrêt complet du réseau.",
 "Remove": "Retirer",
+"Remove a network before adding another": "Retirez un réseau avant d’en ajouter un autre",
 "Remove a paired device": "Retirer un appareil associé",
 "Remove command {index}": "Retirer la commande {index}",
 "Remove cover": "Retirer la jaquette",
@@ -3807,10 +3814,14 @@
 "Remove synced games": "Retirer les jeux synchronisés",
 "Remove the NVIDIA components?": "Supprimer les composants NVIDIA ?",
 "Remove the Playnite plugin": "Retirer l’extension Playnite",
+"Remove the current ZeroTier network before joining another": "Retirez le réseau ZeroTier actuel avant d’en rejoindre un autre",
 "Remove the trailing backslash.": "Retirez la barre oblique inverse à la fin.",
 "Remove uninstalled games": "Retirer les jeux désinstallés",
 "Remove unplayed after (days)": "Retirer les jeux non joués après (jours)",
-"Remove {chosen} game || Remove {chosen} games": {"one":"Retirer {chosen} jeu","other":"Retirer {chosen} jeux"},
+"Remove {chosen} game || Remove {chosen} games": {
+"one": "Retirer {chosen} jeu",
+"other": "Retirer {chosen} jeux"
+},
 "Remove {label} command {index}": "Retirer la commande {index} ({label})",
 "Remove {name}": "Retirer {name}",
 "Remove {name}?": "Retirer {name} ?",
@@ -3821,8 +3832,14 @@
 "Removed saved Work permissions for this device.": "Les autorisations de Travail pour cet appareil ont été retirées.",
 "Removed viewer {name}.": "Spectateur {name} retiré.",
 "Removed when saved": "Retiré à l’enregistrement",
-"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {"one":"{deleted} jeu retiré sur {total}. Gardé : {names} ({error})","other":"{deleted} jeux retirés sur {total}. Gardés : {names} ({error})"},
-"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {"one":"{deleted} jeu retiré sur {total} ; les autres n’y étaient déjà plus.","other":"{deleted} jeux retirés sur {total} ; les autres n’y étaient déjà plus."},
+"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {
+"one": "{deleted} jeu retiré sur {total}. Gardé : {names} ({error})",
+"other": "{deleted} jeux retirés sur {total}. Gardés : {names} ({error})"
+},
+"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {
+"one": "{deleted} jeu retiré sur {total} ; les autres n’y étaient déjà plus.",
+"other": "{deleted} jeux retirés sur {total} ; les autres n’y étaient déjà plus."
+},
 "Removed {what}.": "Retiré : {what}.",
 "Removes all devices, viewers and forwarded peripherals immediately. Running Work apps stay open and saved permissions remain on disk, but new attachments will require local approval until Rubylight restarts.": "Déconnecte immédiatement tous les appareils, les spectateurs et les périphériques redirigés. Les applications de Travail restent ouvertes et les autorisations enregistrées sont conservées sur le disque. Jusqu’au redémarrage de Rubylight, les nouvelles connexions devront être approuvées sur le PC.",
 "Removes the saved layout so it can no longer be restored manually from here. Automatic display restore after streams is unchanged.": "Supprime la disposition enregistrée : elle ne pourra plus être rétablie à la main depuis ici. Le rétablissement automatique des écrans après les streams ne change pas.",
@@ -3938,6 +3955,7 @@
 "Restart required": "Redémarrage requis",
 "Restart the game, or the PC if its own screen stays frozen. If it happens again, undo any overclocking and install the graphics card maker's current recommended driver.": "Redémarrez le jeu, ou le PC si son propre écran reste figé. Si cela se reproduit, annulez tout overclocking et installez le pilote actuellement recommandé par le fabricant de la carte graphique.",
 "Restart this PC to finish applying changes to Work, then return here to verify.": "Redémarrez ce PC pour terminer l’application des modifications de Travail, puis revenez ici pour les vérifier.",
+"Restart to finish stopping the network": "Redémarrez pour terminer l’arrêt du réseau",
 "Restart, displays, co-op, crash reports and settings backup.": "Redémarrage, écrans, coop, rapports de plantage et sauvegarde des paramètres.",
 "Restart, displays, crash reports and settings backup.": "Redémarrage, écrans, rapports de plantage et sauvegarde des paramètres.",
 "Restarted: {restarted}.": "Redémarré : {restarted}.",
@@ -3956,7 +3974,10 @@
 "Restore removed games": "Restaurer les jeux retirés",
 "Restore the saved display layout": "Rétablir la disposition d’écrans enregistrée",
 "Restore these settings?": "Restaurer ces paramètres ?",
-"Restore {restoreKeys} game || Restore {restoreKeys} games": {"one":"Restaurer {restoreKeys} jeu","other":"Restaurer {restoreKeys} jeux"},
+"Restore {restoreKeys} game || Restore {restoreKeys} games": {
+"one": "Restaurer {restoreKeys} jeu",
+"other": "Restaurer {restoreKeys} jeux"
+},
 "Restore<span> saved layout</span>": "Rétablir<span> la disposition enregistrée</span>",
 "Restored after streaming. Per-device calibration profiles take priority when configured.": "Rétabli après le stream. Les profils d’étalonnage propres à un appareil ont priorité s’ils sont configurés.",
 "Restored {games}: the installed ones are back in your library.": "{games} de retour : ce qui est installé est à nouveau dans votre bibliothèque.",
@@ -4453,7 +4474,10 @@
 "Show fewer": "Afficher moins",
 "Show fewer<span> of the token created {createdAt}</span>": "Afficher moins<span> de chemins du jeton créé le {createdAt}</span>",
 "Show it without them": "Montrer sans eux",
-"Show it || Show them": {"one":"L’afficher","other":"Les afficher"},
+"Show it || Show them": {
+"one": "L’afficher",
+"other": "Les afficher"
+},
 "Show more covers": "Afficher plus de jaquettes",
 "Show older clips": "Afficher les clips plus anciens",
 "Show older sessions": "Afficher les sessions plus anciennes",
@@ -4544,8 +4568,14 @@
 "Someone at this PC must approve each connection.": "Quelqu’un doit approuver chaque connexion sur ce PC.",
 "Someone is using Steam on the PC right now.": "Quelqu’un utilise Steam sur le PC en ce moment.",
 "Someone is using Steam on the PC right now. Try again when they are done.": "Quelqu’un utilise Steam sur le PC en ce moment. Réessayez quand cette personne aura terminé.",
-"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {"one":"Quelqu’un regarde les applications partagées. Cette personne est d’abord déconnectée, pour ne pas voir le reste du bureau par accident.","other":"{viewerCount} personnes regardent les applications partagées. Elles sont d’abord déconnectées, pour ne pas voir le reste du bureau par accident."},
-"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {"one":"Une personne voit tout le bureau. Les demandes de mot de passe lui restent masquées.","other":"{viewers} personnes voient tout le bureau. Les demandes de mot de passe leur restent masquées."},
+"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {
+"one": "Quelqu’un regarde les applications partagées. Cette personne est d’abord déconnectée, pour ne pas voir le reste du bureau par accident.",
+"other": "{viewerCount} personnes regardent les applications partagées. Elles sont d’abord déconnectées, pour ne pas voir le reste du bureau par accident."
+},
+"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {
+"one": "Une personne voit tout le bureau. Les demandes de mot de passe lui restent masquées.",
+"other": "{viewers} personnes voient tout le bureau. Les demandes de mot de passe leur restent masquées."
+},
 "Something needs a look": "Un point à vérifier",
 "Sort": "Trier",
 "Sound": "Son",
@@ -4646,7 +4676,10 @@
 "Steam profile for Gamescope": "Profil Steam pour Gamescope",
 "Steam restarts with this account before a Steam game starts, which can take a minute. Usually set for one device under Devices, or for one game.": "Steam redémarre avec ce compte avant le lancement d’un jeu Steam, ce qui peut prendre une minute. Se règle en général pour un appareil, sous Appareils, ou pour un jeu.",
 "Steam status": "État de Steam",
-"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {"one":"Steam considère encore {games} jeu comme en cours, mais n’en indique aucun qui tourne. Un plantage peut laisser cette trace.","other":"Steam considère encore {games} jeux comme en cours, mais n’en indique aucun qui tourne. Un plantage peut laisser cette trace."},
+"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {
+"one": "Steam considère encore {games} jeu comme en cours, mais n’en indique aucun qui tourne. Un plantage peut laisser cette trace.",
+"other": "Steam considère encore {games} jeux comme en cours, mais n’en indique aucun qui tourne. Un plantage peut laisser cette trace."
+},
 "Steam was not found on the PC.": "Steam est introuvable sur le PC.",
 "Steam was not found on this PC.": "Steam est introuvable sur ce PC.",
 "Steam would ask for the password of the account that is signed in now, so it stays. Sign in to that account once more in Steam on the PC, with Remember me on.": "Steam demanderait le mot de passe du compte connecté en ce moment, il est donc conservé. Reconnectez-vous à ce compte dans Steam sur le PC, avec « Se souvenir de moi » activé.",
@@ -4657,6 +4690,7 @@
 "SteamGridDB asked for fewer requests. Try again in {minutes} min.": "SteamGridDB demande moins de requêtes. Réessayez dans {minutes} min.",
 "SteamGridDB refused the API key, so apps get no new covers. Paste a current key under Settings › Games › Covers.": "SteamGridDB a refusé la clé d’API ; les applications ne reçoivent donc pas de nouvelles jaquettes. Collez une clé valide sous Paramètres → Jeux → Jaquettes.",
 "SteamGridDB refused the API key. Paste a current key under Settings › Games › Covers.": "SteamGridDB a refusé la clé d’API. Collez une clé valide sous Paramètres → Jeux → Jaquettes.",
+"Stick touch from movement": "Contact par mouvement du stick",
 "Still picture": "Image fixe",
 "Still reconnecting. If the picture does not come back, use a new code.": "Reconnexion toujours en cours. Si l’image ne revient pas, utilisez un nouveau code.",
 "Still waiting for confirmation": "Toujours en attente de confirmation",
@@ -5185,6 +5219,7 @@
 "The image has no size.": "L’image n’a pas de dimensions.",
 "The image is too detailed to store as a cover. Try a smaller one.": "L’image est trop détaillée pour servir de jaquette. Essayez-en une plus petite.",
 "The input worker failed ({what}); keyboard, mouse and controller input stopped. Reconnect to restore it.": "Les commandes ont échoué ({what}) ; le clavier, la souris et la manette ne répondent plus. Reconnectez-vous pour les rétablir.",
+"The installation is incomplete or inaccessible.": "L’installation est incomplète ou inaccessible.",
 "The installation stopped early. Try again, or update with: {INSTALLCOMMAND}": "L’installation s’est arrêtée avant la fin. Réessayez ou mettez à jour avec : {INSTALLCOMMAND}",
 "The installed host is still starting. Try again shortly.": "L’hôte installé est encore en cours de démarrage. Réessayez dans un instant.",
 "The installer stopped before it replaced Rubylight ({exit}). Try again, or run the installer from the release page on this PC.": "Le programme d’installation s’est arrêté avant de remplacer Rubylight ({exit}). Réessayez, ou lancez sur ce PC le programme d’installation depuis la page de la version.",
@@ -5232,7 +5267,10 @@
 "The package family name {family} has characters a package name cannot have.": "Le nom de famille du package {family} contient des caractères interdits dans un nom de package.",
 "The page did not answer the offer in time.": "La page n’a pas répondu à l’offre à temps.",
 "The page did not send its invite in time.": "La page n’a pas envoyé son invitation à temps.",
-"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {"one":"L’appareil associé est déconnecté et retiré. Il devra être associé à nouveau pour recevoir un stream.","other":"Les {count} appareils associés sont déconnectés et retirés. Chacun devra être associé à nouveau pour recevoir un stream."},
+"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {
+"one": "L’appareil associé est déconnecté et retiré. Il devra être associé à nouveau pour recevoir un stream.",
+"other": "Les {count} appareils associés sont déconnectés et retirés. Chacun devra être associé à nouveau pour recevoir un stream."
+},
 "The paired devices could not be read: {readError}": "Impossible de lire les appareils associés : {readError}",
 "The pairing request expired": "La demande d’association a expiré",
 "The pairing request was cancelled": "La demande d’association a été annulée",
@@ -5259,6 +5297,10 @@
 "The private desktop is restarting": "Le bureau privé redémarre",
 "The private desktop was restarted since the code was made.": "Le bureau privé a redémarré depuis la création du code.",
 "The private desktop’s clipboard did not take it. Find it there in {folder}.": "Le presse-papiers du bureau privé ne l’a pas accepté. Vous le trouverez là-bas dans {folder}.",
+"The private networks folder could not be created: {error}": "Impossible de créer le dossier des réseaux privés : {error}",
+"The private networks folder could not be inspected: {error}": "Impossible d’inspecter le dossier des réseaux privés : {error}",
+"The private networks folder could not be locked: {error}": "Impossible de verrouiller le dossier des réseaux privés : {error}",
+"The private networks folder {value} is not a plain folder": "Le dossier des réseaux privés {value} n’est pas un dossier ordinaire",
 "The question at the PC timed out.": "La question sur le PC a expiré.",
 "The receiver accepted the test event.": "Le destinataire a accepté l’événement de test.",
 "The receiver must use the new secret to check signatures. Deliveries signed with the old one stop verifying.": "Le destinataire doit utiliser le nouveau secret pour vérifier les signatures. Les envois signés avec l’ancien ne sont plus reconnus.",
@@ -5334,12 +5376,13 @@
 "The virtual display layout ({selection}) could not be applied to this remote monitor ({error}), so the other displays stay as they are. Check Windows display settings and reconnect.": "La disposition de l’écran virtuel ({selection}) n’a pas pu être appliquée à cet écran distant ({error}), les autres écrans restent donc inchangés. Vérifiez les paramètres d’affichage de Windows et reconnectez-vous.",
 "The virtual display stayed black with D3D12, so it uses D3D11 until Rubylight restarts.": "L’écran virtuel est resté noir avec D3D12 ; il utilise donc D3D11 jusqu’au redémarrage de Rubylight.",
 "The virtual display stopped sending pictures with D3D12, so it uses D3D11 until Rubylight restarts.": "Avec D3D12, l’image de l’écran virtuel n’arrivait plus ; il utilise donc D3D11 jusqu’au redémarrage de Rubylight.",
-"The virtual display uses D3D11 because D3D12 is set to Off.": "L’écran virtuel utilise D3D11, car D3D12 est réglé sur « Désactivé ».",
+"The virtual display uses D3D11, as chosen in the settings.": "L’écran virtuel utilise D3D11, comme choisi dans les réglages.",
 "The virtual display uses D3D11: D3D12 needs Windows 11 24H2 or later here.": "L’écran virtuel utilise D3D11 : D3D12 nécessite ici Windows 11 24H2 ou plus récent.",
 "The virtual display uses D3D11: Windows lists no graphics card.": "L’écran virtuel utilise D3D11 : Windows ne signale aucune carte graphique.",
 "The virtual display uses D3D11: the installed display driver does not offer D3D12 on this PC.": "L’écran virtuel utilise D3D11 : le pilote d’affichage installé ne propose pas D3D12 sur ce PC.",
 "The virtual display uses D3D11: the installed display driver is from an older version of Rubylight.": "L’écran virtuel utilise D3D11 : le pilote d’affichage installé provient d’une version plus ancienne de Rubylight.",
-"The virtual display uses D3D12 because it is set to On.": "L’écran virtuel utilise D3D12, car il est réglé sur « Activé ».",
+"The virtual display uses D3D12 and allows direct conversion, as chosen in the settings.": "L’écran virtuel utilise D3D12 et autorise la conversion directe, comme choisi dans les réglages.",
+"The virtual display uses D3D12 and copies the picture, as chosen in the settings.": "L’écran virtuel utilise D3D12 et copie l’image, comme choisi dans les réglages.",
 "The virtual display uses D3D12: Automatic turns it on for every graphics card.": "L’écran virtuel utilise D3D12 : « Automatique » l’active pour toutes les cartes graphiques.",
 "The virtual gamepad driver could not be set up for Rubylight {version}. Until it works, controllers may not work in games. Run the Rubylight {version} installer from the release page on this PC: it repairs the driver or says what stops it.": "Le pilote de manette virtuelle n’a pas pu être installé pour Rubylight {version}. Tant qu’il ne fonctionne pas, les manettes peuvent ne pas répondre dans les jeux. Lancez sur ce PC le programme d’installation de Rubylight {version} depuis la page de la version : il répare le pilote ou indique ce qui bloque.",
 "The virtual gamepad driver could not be updated for Rubylight {version}. Controllers go on with the older driver. Run the Rubylight {version} installer from the release page on this PC: it repairs the driver or says what stops it.": "Le pilote de manette virtuelle n’a pas pu être mis à jour pour Rubylight {version}. Les manettes continuent avec l’ancien pilote. Lancez sur ce PC le programme d’installation de Rubylight {version} depuis la page de la version : il répare le pilote ou indique ce qui bloque.",
@@ -5575,7 +5618,10 @@
 "This tab is no longer signed in.": "Cet onglet n’est plus connecté.",
 "This tab is not signed in, or the console is open at an address missing from <a>Trusted web origins</a>.": "Cet onglet n’est pas connecté, ou la console est ouverte à une adresse absente de <a>Origines Web de confiance</a>.",
 "This tip no longer applies. Nothing was changed.": "Ce conseil n’est plus valable. Rien n’a été modifié.",
-"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {"one":"Ce jeton inclut {dangerCount} autorisation qui permet de quitter ou redémarrer Rubylight, de changer des réglages ou de retirer des appareils et des jeux. Toute personne ayant le jeton peut le faire sans votre mot de passe. Le créer quand même ?","other":"Ce jeton inclut {dangerCount} autorisations qui permettent de quitter ou redémarrer Rubylight, de changer des réglages ou de retirer des appareils et des jeux. Toute personne ayant le jeton peut le faire sans votre mot de passe. Le créer quand même ?"},
+"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {
+"one": "Ce jeton inclut {dangerCount} autorisation qui permet de quitter ou redémarrer Rubylight, de changer des réglages ou de retirer des appareils et des jeux. Toute personne ayant le jeton peut le faire sans votre mot de passe. Le créer quand même ?",
+"other": "Ce jeton inclut {dangerCount} autorisations qui permettent de quitter ou redémarrer Rubylight, de changer des réglages ou de retirer des appareils et des jeux. Toute personne ayant le jeton peut le faire sans votre mot de passe. Le créer quand même ?"
+},
 "This version is already installed": "Cette version est déjà installée",
 "This version of Rubylight can’t keep your controller apart from the PC’s own, so the game stayed closed.": "Cette version de Rubylight ne peut pas séparer votre manette de celles du PC, le jeu est donc resté fermé.",
 "This version of the app has a known problem: {problem}. It can still connect.": "Cette version de l’application a un problème connu : {problem}. Elle peut quand même se connecter.",
@@ -5749,6 +5795,7 @@
 "Unknown address": "Adresse inconnue",
 "Unknown browser": "Navigateur inconnu",
 "Unknown device": "Appareil inconnu",
+"Unknown network": "Réseau inconnu",
 "Unknown video format": "Format vidéo inconnu",
 "Unlock mouse": "Libérer la souris",
 "Unlock the desktop and check Windows input permissions or disable native touch and pen if unsupported.": "Déverrouillez le bureau et vérifiez les autorisations de saisie de Windows, ou désactivez « Stylet et tactile natifs » s’ils ne sont pas pris en charge.",
@@ -5771,13 +5818,17 @@
 "Unsupported displays ignore it. Sent in HEVC and AV1 streams; HEVC streams also carry HDR Vivid (CUVA 005.1) metadata. Moonlight drops them from HEVC before the decoder; Nightjar keeps them. Packed 4:4:4 streams carry HDR10+ for devices that ask for it.": "Les écrans incompatibles les ignorent. Envoyées dans les streams HEVC et AV1 ; les streams HEVC contiennent aussi des métadonnées HDR Vivid (CUVA 005.1). Moonlight les retire du HEVC avant le décodeur, Nightjar les garde. Les streams 4:4:4 empaquetés contiennent du HDR10+ pour les appareils qui le demandent.",
 "Unsupported drivers can refuse the stream. Pre-analysis can improve bitrate allocation but adds delay on 8-bit SDR streams.": "Un pilote qui ne la prend pas en charge peut refuser le stream. La pré-analyse peut mieux répartir le débit, mais ajoute du délai aux streams SDR 8 bits.",
 "Unsupported modes can prevent a stream from starting. Leave this on Latency-constrained VBR for low delay.": "Un mode non pris en charge peut empêcher un stream de démarrer. Laissez « VBR à latence limitée » pour un délai court.",
+"Unsupported platform": "Plateforme non prise en charge",
 "Unsupported upscaling value '{upscaling}'.": "Valeur de mise à l’échelle « {upscaling} » non prise en charge.",
 "Until the app closes": "Jusqu’à la fermeture de l’application",
 "Until the game ends": "Jusqu’à la fin du jeu",
 "Up": "Remonter",
 "Up one folder": "Dossier parent",
 "Up to date": "À jour",
-"Up to {players} player. || Up to {players} players.": {"one":"Jusqu’à {players} joueur.","other":"Jusqu’à {players} joueurs."},
+"Up to {players} player. || Up to {players} players.": {
+"one": "Jusqu’à {players} joueur.",
+"other": "Jusqu’à {players} joueurs."
+},
 "Update a device": "Modifier un appareil",
 "Update available": "Mise à jour disponible",
 "Update check frequency": "Fréquence de recherche des mises à jour",
@@ -5913,7 +5964,10 @@
 "View-only devices can also use internet access and local approval without taking control.": "Un appareil spectateur peut aussi utiliser l’accès par internet et l’approbation sur place, sans prendre le contrôle.",
 "Viewer": "Spectateur",
 "Viewer joined": "Nouveau spectateur",
-"Viewer: {viewers} || Viewers: {viewers}": {"one":"Spectateur : {viewers}","other":"Spectateurs : {viewers}"},
+"Viewer: {viewers} || Viewers: {viewers}": {
+"one": "Spectateur : {viewers}",
+"other": "Spectateurs : {viewers}"
+},
 "Viewers see the entire private desktop, including prompts.": "Les spectateurs voient tout le bureau privé, y compris les invites.",
 "Virtual": "Virtuel",
 "Virtual audio device": "Périphérique audio virtuel",
@@ -5962,6 +6016,7 @@
 "Waiting for the game's windows to reach the background display. If they stay on the PC, choose windowed or borderless mode in the game.": "En attente de l’arrivée des fenêtres du jeu sur l’écran d’arrière-plan. Si elles restent sur le PC, choisissez dans le jeu le mode fenêtré ou sans bordure.",
 "Waiting for the host": "En attente de l’hôte",
 "Waiting for the launched game's window. If it does not appear, use a direct game executable, Steam or Playnite entry and windowed or borderless mode.": "En attente de la fenêtre du jeu. Si elle n’apparaît pas, utilisez une entrée qui lance directement l’exécutable du jeu, ou une entrée Steam ou Playnite, et le mode fenêtré ou sans bordure.",
+"Waiting for the network to stop. Local identity retained.": "En attente de l’arrêt du réseau. L’identité locale est conservée.",
 "Waiting for the stream to capture a full frame. Try saving again in a moment.": "En attente d’une image complète du stream. Réessayez d’enregistrer dans un instant.",
 "Waiting for this PC. These figures are a few seconds old.": "En attente de ce PC. Ces mesures datent de quelques secondes.",
 "Waiting for you": "Vous attend",
@@ -6491,7 +6546,6 @@
 "log file": "fichier journal",
 "logs crash report bug": "journaux plantage rapport bug",
 "maintenance quit displays layout virtual windows session remote desktop crash co-op": "maintenance quitter écrans disposition virtuel windows session bureau à distance plantage coop",
-"Meant to save AMD Radeon cards work at high resolutions: the virtual display prepares its picture for the encoder. Turn it off if the picture freezes, stutters or has wrong colors.": "Prévu pour économiser du travail aux cartes AMD Radeon en haute résolution : l’écran virtuel prépare lui-même son image pour l’encodeur. Désactivez-le si l’image se fige, saccade ou affiche de mauvaises couleurs.",
 "min": "min",
 "missing #app": "#app manquant",
 "monitor layout virtual display screen black fix saved": "écran disposition virtuel affichage noir réparer enregistrée",
@@ -6589,7 +6643,6 @@
 "to": "à",
 "usbip.exe client": "Client usbip.exe",
 "usbip2_ude service": "Service usbip2_ude",
-"Used only while one device is streaming and Virtual display refresh rate is Off (match stream rate). HDR streams also need HDR dynamic metadata off. Needs Windows 11 24H2 or later. If it can't be used or has a problem, the stream continues with the usual conversion. A change applies from the next stream.": "Utilisé seulement tant qu’un seul appareil streame et que « Fréquence de rafraîchissement de l’écran virtuel » est sur « Désactivé (fréquence du stream) ». Les streams HDR demandent aussi que « Métadonnées dynamiques HDR » soit désactivé. Nécessite Windows 11 24H2 ou plus récent. Si c’est impossible ou en cas de problème, le stream continue avec la conversion habituelle. Un changement s’applique au prochain stream.",
 "via": "via",
 "virtual display": "écran virtuel",
 "vsync.mode": "vsync.mode",
@@ -6604,11 +6657,23 @@
 "yesterday": "hier",
 "{MAXGUESTS} guests are watching already; try again when one leaves.": "{MAXGUESTS} invités regardent déjà ; réessayez quand l’un d’eux part.",
 "{adapter} is not an AMD, NVIDIA or Intel graphics card, and Rubylight encodes only on those. This PC also has {supported}: connect the monitor to it, choose it under Graphics card in the console's settings, or use WGC capture, then reconnect.": "{adapter} n’est pas une carte graphique AMD, NVIDIA ou Intel, et Rubylight n’encode que sur celles-ci. Ce PC a aussi {supported} : branchez-y l’écran, choisissez-la sous « Carte graphique » dans les paramètres de la console, ou utilisez la capture WGC, puis reconnectez-vous.",
-"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {"one":"{added} jeu ajouté. {existing} déjà dans votre bibliothèque.","other":"{added} jeux ajoutés. {existing} déjà dans votre bibliothèque."},
-"{added} game added. || {added} games added.": {"one":"{added} jeu ajouté.","other":"{added} jeux ajoutés."},
-"{added} of {mine} game in your library || {added} of {mine} games in your library": {"one":"Jeux dans votre bibliothèque : {added} sur {mine}","other":"Jeux dans votre bibliothèque : {added} sur {mine}"},
+"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {
+"one": "{added} jeu ajouté. {existing} déjà dans votre bibliothèque.",
+"other": "{added} jeux ajoutés. {existing} déjà dans votre bibliothèque."
+},
+"{added} game added. || {added} games added.": {
+"one": "{added} jeu ajouté.",
+"other": "{added} jeux ajoutés."
+},
+"{added} of {mine} game in your library || {added} of {mine} games in your library": {
+"one": "Jeux dans votre bibliothèque : {added} sur {mine}",
+"other": "Jeux dans votre bibliothèque : {added} sur {mine}"
+},
 "{address}, UDP port {port}": "{address}, port UDP {port}",
-"{applications} app || {applications} apps": {"one":"{applications} application","other":"{applications} applications"},
+"{applications} app || {applications} apps": {
+"one": "{applications} application",
+"other": "{applications} applications"
+},
 "{applications} of {maxWorkstationApplications}": "{applications} sur {maxWorkstationApplications}",
 "{app} is running": "{app} est en cours",
 "{app} is running on this PC.": "{app} est en cours sur ce PC.",
@@ -6635,7 +6700,10 @@
 "{checkedAt} (failed)": "{checkedAt} (échec)",
 "{chosen} selected": "Sélection : {chosen}",
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth} bits",
-"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"one":"{clips}{value} clip, {used}","other":"{clips}{value} clips, {used}"},
+"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {
+"one": "{clips}{value} clip, {used}",
+"other": "{clips}{value} clips, {used}"
+},
 "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} n’est pas proposé aux appareils : sa vérification a planté {crashes} fois ({reason}). Rubylight réessaiera après un redémarrage.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight checks it again after a graphics driver update or a restart.": "{codec} n’est pas proposé aux appareils : sa vérification a échoué ({reason}). Rubylight le vérifiera de nouveau après une mise à jour du pilote graphique ou un redémarrage.",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} n’est pas proposé aux appareils : sa vérification a échoué ({reason}). Rubylight réessaie quand aucun stream n’est en cours.",
@@ -6646,20 +6714,41 @@
 "{couchMenuOpenWith} (not a choice)": "{couchMenuOpenWith} (choix non valable)",
 "{count} USB/IP issues found.": "{count} problèmes USB/IP trouvés.",
 "{count} allowed": "Autorisées : {count}",
-"{count} custom setting || {count} custom settings": {"one":"{count} réglage personnalisé","other":"{count} réglages personnalisés"},
+"{count} custom setting || {count} custom settings": {
+"one": "{count} réglage personnalisé",
+"other": "{count} réglages personnalisés"
+},
 "{count} customized": "Personnalisés : {count}",
-"{count} event || {count} events": {"one":"{count} événement","other":"{count} événements"},
+"{count} event || {count} events": {
+"one": "{count} événement",
+"other": "{count} événements"
+},
 "{count} installed": "{count} installés",
-"{count} process || {count} processes": {"one":"{count} processus","other":"{count} processus"},
-"{count} setting || {count} settings": {"one":"{count} réglage","other":"{count} réglages"},
-"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {"one":"{count} modification non enregistrée est perdue. Rubylight garde ses paramètres actuels.","other":"{count} modifications non enregistrées sont perdues. Rubylight garde ses paramètres actuels."},
-"{count} unsaved change is lost. || {count} unsaved changes are lost.": {"one":"{count} modification non enregistrée est perdue.","other":"{count} modifications non enregistrées sont perdues."},
+"{count} process || {count} processes": {
+"one": "{count} processus",
+"other": "{count} processus"
+},
+"{count} setting || {count} settings": {
+"one": "{count} réglage",
+"other": "{count} réglages"
+},
+"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {
+"one": "{count} modification non enregistrée est perdue. Rubylight garde ses paramètres actuels.",
+"other": "{count} modifications non enregistrées sont perdues. Rubylight garde ses paramètres actuels."
+},
+"{count} unsaved change is lost. || {count} unsaved changes are lost.": {
+"one": "{count} modification non enregistrée est perdue.",
+"other": "{count} modifications non enregistrées sont perdues."
+},
 "{count}. Open Home for the live stage.": "{count}. Ouvrez « Accueil » pour la vue en direct.",
 "{covers} covers written; covers only on this PC stay.": "{covers} jaquettes écrites ; celles qui ne sont que sur ce PC restent.",
 "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}": "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}",
 "{current} (not found)": "{current} (introuvable)",
 "{customized} customized": "Personnalisés : {customized}",
-"{days} day ago || {days} days ago": {"one":"il y a {days} jour","other":"il y a {days} jours"},
+"{days} day ago || {days} days ago": {
+"one": "il y a {days} jour",
+"other": "il y a {days} jours"
+},
 "{days} days ago": "il y a {days} jours",
 "{ddManualRotation} (not an angle)": "{ddManualRotation} (angle non valable)",
 "{ddManualRotation} is not an angle the host takes. Choose one.": "{ddManualRotation} n’est pas un angle accepté par l’hôte. Choisissez-en un.",
@@ -6667,10 +6756,16 @@
 "{ddVirtualDisplayScale} (not a scale)": "{ddVirtualDisplayScale} (échelle non valable)",
 "{ddVirtualDisplayScale} is not a scale the host takes. Choose one.": "{ddVirtualDisplayScale} n’est pas une échelle acceptée par l’hôte. Choisissez-en une.",
 "{decodeMs} ms": "{decodeMs} ms",
-"{devices} device profile || {devices} device profiles": {"one":"{devices} profil d’appareil","other":"{devices} profils d’appareils"},
+"{devices} device profile || {devices} device profiles": {
+"one": "{devices} profil d’appareil",
+"other": "{devices} profils d’appareils"
+},
 "{device} left {title}. The game stays open for a few minutes so that the device can come back.": "{device} a quitté {title}. Le jeu reste ouvert quelques minutes pour que l’appareil puisse revenir.",
 "{device} plays {title} in its own Windows session. You don’t see or hear it on this PC.": "{device} joue à {title} dans sa propre session Windows. Sur ce PC, vous ne voyez et n’entendez rien.",
-"{displays} display || {displays} displays": {"one":"{displays} écran","other":"{displays} écrans"},
+"{displays} display || {displays} displays": {
+"one": "{displays} écran",
+"other": "{displays} écrans"
+},
 "{done} This changes the saved display setting for this PC.": "{done} Cela change le réglage d’écran enregistré de ce PC.",
 "{duration} played": "{duration} de jeu",
 "{duration} streamed recently": "{duration} de diffusion récente",
@@ -6687,16 +6782,25 @@
 "{framesDropped} dropped": "{framesDropped} perdues",
 "{free} free slots": "{free} places libres",
 "{friendlyName} (Primary)": "{friendlyName} (principal)",
-"{friends} invited device || {friends} invited devices": {"one":"{friends} appareil invité","other":"{friends} appareils invités"},
+"{friends} invited device || {friends} invited devices": {
+"one": "{friends} appareil invité",
+"other": "{friends} appareils invités"
+},
 "{from} did not bring what was expected on {device}. Go back to {toKbps}?": "{from} n’a pas apporté ce qui était attendu sur {device}. Revenir à {toKbps} ?",
 "{f} fps": "{f} FPS",
 "{gameCheckCount} checked when a background game starts": "Au démarrage d’un jeu en arrière-plan : {gameCheckCount}",
-"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {"one":"{gameCount} jeu, synchronisé tant que Playnite tourne{plugin}","other":"{gameCount} jeux, synchronisés tant que Playnite tourne{plugin}"},
+"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {
+"one": "{gameCount} jeu, synchronisé tant que Playnite tourne{plugin}",
+"other": "{gameCount} jeux, synchronisés tant que Playnite tourne{plugin}"
+},
 "{gamepad} (not a choice)": "{gamepad} (choix non valable)",
 "{game} on {device}{more}": "{game} sur {device}{more}",
 "{gb} GB": "{gb} Go",
 "{grantedDevices} of {count} devices with saved Work access. Game permissions are separate.": "{grantedDevices} appareils sur {count} ont un accès enregistré à Travail. Les autorisations de jeu sont séparées.",
-"{history} session, newest first || {history} sessions, newest first": {"one":"{history} session, la plus récente d’abord","other":"{history} sessions, les plus récentes d’abord"},
+"{history} session, newest first || {history} sessions, newest first": {
+"one": "{history} session, la plus récente d’abord",
+"other": "{history} sessions, les plus récentes d’abord"
+},
 "{hours} h {minutes} min": "{hours} h {minutes} min",
 "{hours}h {remMins}m left": "Encore {hours} h {remMins} min",
 "{id} (no longer shared)": "{id} (n’est plus partagé)",
@@ -6704,8 +6808,14 @@
 "{index} of {count} in the library": "{index} sur {count} dans la bibliothèque",
 "{inputReleaseShortcutLabel} gives the keyboard back to this page": "{inputReleaseShortcutLabel} rend le clavier à cette page",
 "{installedVersion} (expected {expectedVersion})": "{installedVersion} (attendue : {expectedVersion})",
-"{invalid} needs correction || {invalid} need correction": {"one":"{invalid} à corriger","other":"{invalid} à corriger"},
-"{invalid} problem || {invalid} problems": {"one":"{invalid} problème","other":"{invalid} problèmes"},
+"{invalid} needs correction || {invalid} need correction": {
+"one": "{invalid} à corriger",
+"other": "{invalid} à corriger"
+},
+"{invalid} problem || {invalid} problems": {
+"one": "{invalid} problème",
+"other": "{invalid} problèmes"
+},
 "{ipv6Pinholes} ports open with {ipv6Method}": "{ipv6Pinholes} ports ouverts avec {ipv6Method}",
 "{jitterMs} ms jitter": "gigue de {jitterMs} ms",
 "{kbps} Mbps": "{kbps} Mbit/s",
@@ -6738,17 +6848,29 @@
 "{label}, time of day": "{label}, heure",
 "{label}: {ms} ms ({share})": "{label} : {ms} ms ({share})",
 "{leftovers} found": "{leftovers} trouvés",
-"{links} unused link || {links} unused links": {"one":"{links} lien non utilisé","other":"{links} liens non utilisés"},
-"{list} game || {list} games": {"one":"{list} jeu","other":"{list} jeux"},
+"{links} unused link || {links} unused links": {
+"one": "{links} lien non utilisé",
+"other": "{links} liens non utilisés"
+},
+"{list} game || {list} games": {
+"one": "{list} jeu",
+"other": "{list} jeux"
+},
 "{ltrFrames} (not a choice)": "{ltrFrames} (choix non valable)",
 "{mbps} Mbps": "{mbps} Mbit/s",
 "{meanFps} of {fps} fps": "{meanFps} FPS sur {fps}",
 "{message} Your edits are not saved yet, and saving them undoes that change. To see it first, cancel and discard your edits.": "{message} Vos modifications ne sont pas encore enregistrées, et les enregistrer annule cet autre changement. Pour le voir d’abord, annulez et abandonnez vos modifications.",
 "{message} Your edits are not saved yet.": "{message} Vos modifications ne sont pas encore enregistrées.",
 "{method} No monitor is on; streams use the virtual display.": "{method} Aucun écran physique n’est allumé ; les streams utilisent l’écran virtuel.",
-"{method} {displays} display found. || {method} {displays} displays found.": {"one":"{method} {displays} écran trouvé.","other":"{method} {displays} écrans trouvés."},
+"{method} {displays} display found. || {method} {displays} displays found.": {
+"one": "{method} {displays} écran trouvé.",
+"other": "{method} {displays} écrans trouvés."
+},
 "{method} {path} (host sign-in only)": "{method} {path} (connexion à l’hôte uniquement)",
-"{mine} game, all in your library || {mine} games, all in your library": {"one":"{mine} jeu, déjà dans votre bibliothèque","other":"{mine} jeux, tous dans votre bibliothèque"},
+"{mine} game, all in your library || {mine} games, all in your library": {
+"one": "{mine} jeu, déjà dans votre bibliothèque",
+"other": "{mine} jeux, tous dans votre bibliothèque"
+},
 "{mins}m {padStart}s left": "Encore {mins} min {padStart} s",
 "{minutes} min": "{minutes} min",
 "{minutes} min {seconds} s": "{minutes} min {seconds} s",
@@ -6756,7 +6878,10 @@
 "{min}–{max} fps Work capture cap": "Limite de capture de Travail : {min} à {max} fps",
 "{min}–{max}% of Work CPU allocation": "{min} à {max} % du CPU pour l’espace Travail",
 "{min}–{max}% provider-enforced Work GPU cap": "Limite GPU de Travail appliquée par le fournisseur : {min} à {max} %",
-"{monitorsCovered} display || {monitorsCovered} displays": {"one":"{monitorsCovered} écran","other":"{monitorsCovered} écrans"},
+"{monitorsCovered} display || {monitorsCovered} displays": {
+"one": "{monitorsCovered} écran",
+"other": "{monitorsCovered} écrans"
+},
 "{ms} ms": "{ms} ms",
 "{name} (Split screen)": "{name} (Écran partagé)",
 "{name} failed ({error}) and is off until the capture restarts; the stream continues without it. Update the NVIDIA driver, or turn {name} off for this app.": "{name} a échoué ({error}) et reste désactivé jusqu’au redémarrage de la capture ; le stream continue sans. Mettez à jour le pilote NVIDIA ou désactivez {name} pour cette application.",
@@ -6799,31 +6924,55 @@
 "{pass} passed": "Réussies : {pass}",
 "{path} is listed twice.": "{path} est indiqué deux fois.",
 "{pending} devices are waiting. Enter a PIN only for a device you recognize.": "{pending} appareils attendent. Ne saisissez un PIN que pour un appareil que vous reconnaissez.",
-"{pending} unsaved change || {pending} unsaved changes": {"one":"{pending} modification non enregistrée","other":"{pending} modifications non enregistrées"},
+"{pending} unsaved change || {pending} unsaved changes": {
+"one": "{pending} modification non enregistrée",
+"other": "{pending} modifications non enregistrées"
+},
 "{percent}% in {stageWords}": "{percent} % : {stageWords}",
-"{peripherals} peripheral || {peripherals} peripherals": {"one":"{peripherals} périphérique","other":"{peripherals} périphériques"},
+"{peripherals} peripheral || {peripherals} peripherals": {
+"one": "{peripherals} périphérique",
+"other": "{peripherals} périphériques"
+},
 "{permissions} on {paths}": "{permissions} pour {paths}",
 "{permission} · expires {expires}": "{permission} · expire {expires}",
 "{picked} chosen": "Sélection : {picked}",
 "{position} of {total}": "{position} sur {total}",
 "{preset} (not a preset)": "{preset} (préréglage non valable)",
-"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {"one":"{problems} problème — <button>Vérifier</button>","other":"{problems} problèmes — <button>Vérifier</button>"},
+"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {
+"one": "{problems} problème — <button>Vérifier</button>",
+"other": "{problems} problèmes — <button>Vérifier</button>"
+},
 "{published} of {devices} can find this PC": "{published} sur {devices} peuvent trouver ce PC",
 "{queuedVersion} installs when that stream ends: {waitingFor} Install now doesn’t wait and ends it.": "{queuedVersion} s’installe à la fin de ce stream : {waitingFor} « Installer maintenant » n’attend pas et y met fin.",
 "{queuedVersion} is queued. Waiting for the PC to be idle. Disconnect devices and close the running app to continue, or choose Install now.": "{queuedVersion} est en attente. Le PC doit être inactif : déconnectez les appareils et fermez l’application en cours, ou choisissez « Installer maintenant ».",
-"{ready} check ready{value} || {ready} checks ready{value}": {"one":"{ready} vérification réussie{value}","other":"{ready} vérifications réussies{value}"},
+"{ready} check ready{value} || {ready} checks ready{value}": {
+"one": "{ready} vérification réussie{value}",
+"other": "{ready} vérifications réussies{value}"
+},
 "{reason} The presets and raw settings still work.": "{reason} Les préréglages et les réglages bruts fonctionnent quand même.",
 "{reason} To stream as usual, turn off Stream in the background for this device or game in Rubylight’s console.": "{reason} Pour un stream habituel, désactivez « Stream en arrière-plan » pour cet appareil ou ce jeu dans la console de Rubylight.",
 "{receivedText} characters": "{receivedText} caractères",
 "{refreshHz} Hz": "{refreshHz} Hz",
-"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {"one":"{removed} jeu que vous avez retiré reste hors de votre bibliothèque.","other":"{removed} jeux que vous avez retirés restent hors de votre bibliothèque."},
+"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {
+"one": "{removed} jeu que vous avez retiré reste hors de votre bibliothèque.",
+"other": "{removed} jeux que vous avez retirés restent hors de votre bibliothèque."
+},
 "{requests} more waiting.": "{requests} de plus en attente.",
 "{requiredPendingCount} being checked": "En cours de vérification : {requiredPendingCount}",
 "{requiredPendingCount} checked when you turn on Work": "À l’activation de Travail : {requiredPendingCount}",
 "{requiredPendingCount} not confirmed yet": "Pas encore confirmées : {requiredPendingCount}",
-"{restored} game || {restored} games": {"one":"{restored} jeu","other":"{restored} jeux"},
-"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {"one":"{resultCount} réglage dans tous les onglets","other":"{resultCount} réglages dans tous les onglets"},
-"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {"one":"{resultCount} réglage pour « {query} »","other":"{resultCount} réglages pour « {query} »"},
+"{restored} game || {restored} games": {
+"one": "{restored} jeu",
+"other": "{restored} jeux"
+},
+"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {
+"one": "{resultCount} réglage dans tous les onglets",
+"other": "{resultCount} réglages dans tous les onglets"
+},
+"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {
+"one": "{resultCount} réglage pour « {query} »",
+"other": "{resultCount} réglages pour « {query} »"
+},
 "{ringBufferedSecs} s of {ringCapacitySecs} s": "{ringBufferedSecs} s sur {ringCapacitySecs} s",
 "{round} KB": "{round} Ko",
 "{round} MB": "{round} Mo",
@@ -6835,8 +6984,14 @@
 "{savedFiles} of {files} files": "{savedFiles} fichiers sur {files}",
 "{savedReg} of {reg} registry keys": "{savedReg} clés de registre sur {reg}",
 "{scale} scale": "échelle {scale}",
-"{scopes} path || {scopes} paths": {"one":"{scopes} chemin","other":"{scopes} chemins"},
-"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {"one":"{seated} joueur sur {players} · {slots}","other":"{seated} joueurs sur {players} · {slots}"},
+"{scopes} path || {scopes} paths": {
+"one": "{scopes} chemin",
+"other": "{scopes} chemins"
+},
+"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {
+"one": "{seated} joueur sur {players} · {slots}",
+"other": "{seated} joueurs sur {players} · {slots}"
+},
 "{secondsLeft} s left": "{secondsLeft} s restantes",
 "{seconds} ago": "il y a {seconds}",
 "{seconds} s": "{seconds} s",
@@ -6844,15 +6999,36 @@
 "{selected} selected <span>Names and covers can be changed later.</span>": "Sélection : {selected} <span>Les noms et jaquettes peuvent être changés plus tard.</span>",
 "{session} at {remoteAddress} must sign in again to use the console.": "{session} à l’adresse {remoteAddress} devra se connecter à nouveau pour utiliser la console.",
 "{session} must sign in again to use the console.": "{session} devra se connecter à nouveau pour utiliser la console.",
-"{settings} setting || {settings} settings": {"one":"{settings} réglage","other":"{settings} réglages"},
-"{settings} setting, {own} set here || {settings} settings, {own} set here": {"one":"{settings} réglage, {own} défini ici","other":"{settings} réglages, {own} définis ici"},
+"{settings} setting || {settings} settings": {
+"one": "{settings} réglage",
+"other": "{settings} réglages"
+},
+"{settings} setting, {own} set here || {settings} settings, {own} set here": {
+"one": "{settings} réglage, {own} défini ici",
+"other": "{settings} réglages, {own} définis ici"
+},
 "{sharedFolders} of {maxWorkstationSharedFolders}": "{sharedFolders} sur {maxWorkstationSharedFolders}",
-"{sharedFolders} shared folder || {sharedFolders} shared folders": {"one":"{sharedFolders} dossier partagé","other":"{sharedFolders} dossiers partagés"},
+"{sharedFolders} shared folder || {sharedFolders} shared folders": {
+"one": "{sharedFolders} dossier partagé",
+"other": "{sharedFolders} dossiers partagés"
+},
 "{shown} Mbps": "{shown} Mbps",
-"{shown} of {apps} game || {shown} of {apps} games": {"one":"{shown} jeu sur {apps}","other":"{shown} jeux sur {apps}"},
-"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {"one":"{sinks} sortie trouvée. Par défaut : {name}.","other":"{sinks} sorties trouvées. Par défaut : {name}."},
-"{sinks} output found. || {sinks} outputs found.": {"one":"{sinks} sortie trouvée.","other":"{sinks} sorties trouvées."},
-"{size} permission || {size} permissions": {"one":"{size} autorisation","other":"{size} autorisations"},
+"{shown} of {apps} game || {shown} of {apps} games": {
+"one": "{shown} jeu sur {apps}",
+"other": "{shown} jeux sur {apps}"
+},
+"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {
+"one": "{sinks} sortie trouvée. Par défaut : {name}.",
+"other": "{sinks} sorties trouvées. Par défaut : {name}."
+},
+"{sinks} output found. || {sinks} outputs found.": {
+"one": "{sinks} sortie trouvée.",
+"other": "{sinks} sorties trouvées."
+},
+"{size} permission || {size} permissions": {
+"one": "{size} autorisation",
+"other": "{size} autorisations"
+},
 "{size} · {refresh} Hz": "{size} · {refresh} Hz",
 "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} fps": "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} FPS",
 "{streamPreset} (not a preset)": "{streamPreset} (préréglage non valable)",
@@ -6866,7 +7042,10 @@
 "{title} is paused on this PC{value}{by}. It stays paused until you resume it here or from the device that paused it, a device with Host control resumes it, or a stream of it starts.": "{title} est en pause sur ce PC{value}{by}. Le jeu reste en pause jusqu’à ce que vous le repreniez ici ou depuis l’appareil qui l’a mis en pause, qu’un appareil avec le contrôle de l’hôte le reprenne ou qu’un stream du jeu démarre.",
 "{title}, running": "{title}, en cours",
 "{tokens} tokens": "{tokens} jetons",
-"{total} match || {total} matches": {"one":"{total} résultat","other":"{total} résultats"},
+"{total} match || {total} matches": {
+"one": "{total} résultat",
+"other": "{total} résultats"
+},
 "{unknownKeys} stored": "Enregistrées : {unknownKeys}",
 "{unknown} unknown": "Inconnues : {unknown}",
 "{unsaved} unsaved": "Non enregistrés : {unsaved}",
@@ -6895,8 +7074,14 @@
 "{value}: restarts, so the network drops for a few seconds": "{value} : redémarre, le réseau est donc coupé quelques secondes",
 "{value}: wake from Modern Standby": "{value} : réveil depuis la veille moderne",
 "{value}: wake on magic packet": "{value} : réveil par paquet magique",
-"{viewerCount} viewer || {viewerCount} viewers": {"one":"{viewerCount} spectateur","other":"{viewerCount} spectateurs"},
-"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {"one":"{watching} invité regarde actuellement par ce lien. Le révoquer déconnecte cette personne du stream.","other":"{watching} invités regardent actuellement par ce lien. Le révoquer les déconnecte tous du stream."},
+"{viewerCount} viewer || {viewerCount} viewers": {
+"one": "{viewerCount} spectateur",
+"other": "{viewerCount} spectateurs"
+},
+"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {
+"one": "{watching} invité regarde actuellement par ce lien. Le révoquer déconnecte cette personne du stream.",
+"other": "{watching} invités regardent actuellement par ce lien. Le révoquer les déconnecte tous du stream."
+},
 "{watching} watching": "{watching} regardent",
 "{welcome} is paired.": "{welcome} est associé.",
 "{what} did not happen within {ms} s.": "{what} : aucune réponse après {ms} s.",

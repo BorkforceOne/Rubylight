@@ -300,6 +300,7 @@ pub(super) fn encode_frame(
     #[cfg(windows)]
     if !direct::accepts(
         s,
+        runtime_config,
         stream,
         image,
         client_cursor && can_leave_pointer_out(backend, image.cursor_separated()),

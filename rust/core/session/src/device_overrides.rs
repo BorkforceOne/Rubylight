@@ -173,6 +173,7 @@ pub fn set_client_config_override(client: &mut Client, key: &str, value: Value) 
         map.insert(name.to_owned(), value);
     }
     check_config_overrides(&Value::Object(map.clone()), false)?;
+    config::replace_retired(map.iter_mut());
     if map.is_empty() {
         client.extra.remove(CLIENT_OVERRIDES);
     } else {
@@ -484,6 +485,12 @@ mod tests {
         );
         set_client_config_override(&mut client, "max_bitrate", json!("")).unwrap();
         assert!(!client.extra.contains_key("config_overrides"));
+        // Another spelling is stored as the console's own.
+        set_client_config_override(&mut client, "virtual_display_d3d12", json!("direct")).unwrap();
+        assert_eq!(
+            client.extra["config_overrides"],
+            json!({"virtual_display_d3d12": "enable"})
+        );
     }
 
     #[test]

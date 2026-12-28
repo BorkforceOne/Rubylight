@@ -3,8 +3,8 @@
 
 use super::{
     BitrateAdaptation, Config, DisplayAdjust, MAX_STREAM_RESOLUTION, PrivacyCurtainMode,
-    QuickSuspendMode, RemoveRemoteMonitor, TouchMode, UpdatesMode, invalid, parse_boolean,
-    parse_integer, parse_max_stream_resolution, unquote,
+    QuickSuspendMode, RemoveRemoteMonitor, SwapChainChoice, TouchMode, UpdatesMode, invalid,
+    parse_boolean, parse_integer, parse_max_stream_resolution, unquote,
 };
 use anyhow::{Result, bail};
 use std::path::PathBuf;
@@ -613,7 +613,11 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     {
         bail!("nvenc_min_qp_av1 must be between 0 and 255");
     }
-    check_tristate("virtual_display_d3d12")?;
+    if changed("virtual_display_d3d12")
+        && SwapChainChoice::parse(&next.values["virtual_display_d3d12"]).is_none()
+    {
+        bail!("virtual_display_d3d12 must be auto, enable, enabled or disabled");
+    }
     if changed("dd_paused_virtual_display_timeout_secs")
         && !parse_integer(&next.values["dd_paused_virtual_display_timeout_secs"])
             .is_some_and(|n| (0..=9223372036854775807).contains(&n))
@@ -988,10 +992,6 @@ impl Config {
     pub fn dvr_directory(&self) -> Option<PathBuf> {
         let value = unquote(self.get("dvr_directory", "").trim()).trim();
         (!value.is_empty()).then(|| PathBuf::from(value))
-    }
-    /// Whether the display driver may convert a virtual display's pictures for the encoder (`virtual_display_direct_conversion`, off by default).
-    pub fn virtual_display_direct_conversion(&self) -> bool {
-        self.boolean("virtual_display_direct_conversion", false)
     }
     /// When a remote monitor is removed from Windows: `never` (default), `stream_end` or `disconnect`.
     pub fn remove_remote_monitor(&self) -> RemoveRemoteMonitor {

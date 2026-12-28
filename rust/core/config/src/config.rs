@@ -12,9 +12,11 @@ mod catalog_gen;
 mod retired_gen;
 mod save;
 mod settings30;
+mod swap_chain;
 mod types;
 pub use catalog_gen::{HARDWARE_METRICS, RESTART_KEYS};
 pub use settings30::{DisplayAdjust, SETTINGS_30, TouchMode};
+pub use swap_chain::{DIRECT_CONVERSION, SwapChainChoice, VIRTUAL_DISPLAY_D3D12};
 pub use types::{
     BitrateAdaptation, DSU_DEFAULT_PORT, FEC_MAX_PERCENTAGE, KeyboardLayoutSetting,
     MAX_STREAM_RESOLUTION, MAX_STREAM_RESOLUTION_NATIVE, MAX_STREAM_RESOLUTION_RANGE,
@@ -304,7 +306,7 @@ impl Config {
                 });
                 current.to_owned()
             } else {
-                value.into_owned()
+                swap_chain::saved(key, &value).map_or_else(|| value.into_owned(), str::to_owned)
             };
             values.insert(key.to_owned(), final_value);
         }

@@ -5,14 +5,9 @@ use butterpollo_config::config::Config;
 use butterpollo_media_policy::display_ring_ahead::Poll;
 use rubylight_vdisplay_proto::control::{CAP_DIRECT_RGB, MONITOR_D3D12};
 
-/// Only with its own setting on, which is off by default. `d3d12` says what this display uses: a
-/// display made before D3D12 was turned off keeps it, and still gets no conversion.
+/// Only the direct choice lets the driver convert, and only on an in-place D3D12 ring.
 pub(super) fn allowed(config: &Config, zero_copy: bool, d3d12: bool, caps: u32) -> bool {
-    config.virtual_display_direct_conversion()
-        && Choice::of(config) != Choice::Off
-        && zero_copy
-        && d3d12
-        && caps & CAP_DIRECT_RGB != 0
+    Choice::of(config).converts() && zero_copy && d3d12 && caps & CAP_DIRECT_RGB != 0
 }
 
 pub(super) fn fits(layout: Layout, conversion: DirectRgb) -> bool {

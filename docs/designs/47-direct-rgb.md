@@ -22,25 +22,38 @@ in a game.
   acquisition. It keeps existing sparse RGB snapshots for recovery. A
   failed open, unreadable source or invalid layout ends the direct
   generation. The host can always request ordinary RGB again.
-* Automatic starts with the existing RGB stream. Only a compatible
-  hardware converter can request a switch after accepting an RGB picture.
-  The host keeps RGB while Radeon color-depth diagnostics need samples.
-  The driver prepares the pipeline off the acquisition thread while the
-  RGB ring remains live. Only a ready reply lets the host replace the
-  ring. If preparation fails, the same RGB generation continues. A display
-  faster than the stream stays on RGB so discarded frames do not pay for
-  conversion. A second reader, an encoder or output change, or a feature
-  that needs RGB
-  withdraws that request. Each image keeps its generation's tag until
-  its final GPU read completes. Stale direct pictures must never be
-  interpreted as RGB. No consumer holds a capture lock over a device
-  operation or a wait. A connection attempts promotion once. A new
-  connection starts with RGB. HDR streams that analyze the original
-  frame for dynamic metadata keep RGB. The default analysis stays on.
-* Explicit D3D11 and D3D12 choices retain their behavior. A host or driver
-  without the new capability uses the existing transport. No new player
-  setting, client capability, pairing data or persistent desktop change is
-  needed. Frame Warp keeps its existing queue and RGB input.
+* The stream starts with RGB. Only a compatible hardware converter can
+  request a switch after accepting an RGB picture. The host keeps RGB while
+  Radeon color-depth diagnostics need samples. The driver prepares the
+  pipeline off the acquisition thread, and the host then makes the new
+  textures on a thread of its own, both while the RGB ring remains live.
+  Only a ready reply lets the host replace the ring. If preparation fails,
+  the same RGB generation continues. A display faster than the stream stays
+  on RGB so discarded frames do not pay for conversion. A second reader, an
+  encoder or output change, or a feature that needs RGB withdraws that
+  request. Each image keeps its generation's tag until its final GPU read
+  completes. Stale direct pictures must never be interpreted as RGB. No
+  consumer holds a capture lock over a device operation or a wait. A
+  connection attempts promotion once. A new connection starts with RGB. HDR
+  streams that analyze the original frame for dynamic metadata keep RGB. The
+  default analysis stays on.
+* The way back makes its RGB textures on the capture thread: no picture the
+  encoder may take exists until they do.
+* A failed or slow conversion returns to RGB on D3D12. Slow conversions are
+  judged apart from slow copies, so they cannot send a display to D3D11.
+  D3D11 stays the answer to trouble with D3D12 itself.
+
+## Choice
+
+* `virtual_display_d3d12` has four values. Automatic and the copy-only choice
+  never request a conversion, on any card. Only the direct choice does.
+  A host or driver without the capability uses the existing transport.
+* The direct choice is stored as `enable`. 8.1.6 refuses an unknown word:
+  with `direct` in one device's settings it could no longer save any app. It
+  reads `enable` as On, keeps it, and only writes `enabled` itself. No
+  release, client or document wrote or recommended `enable` for this key.
+  A person who typed it by hand gets direct conversion with 8.1.7.
+* `core/config/src/config/swap_chain.rs` alone reads and writes the words.
 
 ## Verification
 

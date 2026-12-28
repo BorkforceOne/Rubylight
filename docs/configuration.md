@@ -194,20 +194,29 @@ A GPU fence transport carries the frames for direct driver push. It uses D3D12-o
 
 **D3D12 for virtual displays** (`virtual_display_d3d12`, default `auto`; **Settings → Expert → Capture**, also per app and device) chooses how the display driver takes the pictures of a virtual display from Windows. On D3D11 the copy can wait behind the game's graphics work. D3D12 uses a separate compute queue, so the copy can run alongside the game. Both can still wait for Windows to finish drawing the picture on a busy card. Rubylight 8.1.3 and earlier used the card's copy engine there. It needs Windows 11 24H2 or later.
 
-- **Automatic** turns D3D12 on for every graphics card, also one built into the processor. It needs the display driver of 8.1.4 or later: earlier ones copied with the copy engine, which made 4K HDR far slower on Radeon RX 9000 cards (issues [#256](https://github.com/RamazanKara/Rubylight/issues/256) and [#370](https://github.com/RamazanKara/Rubylight/issues/370)).
-- **On** uses it on any card that offers it. A display or a card that had trouble with it (below) stays on D3D11 all the same until Rubylight restarts.
-- **Off** always uses D3D11. Try it if the stream feels slower under load. A saved `true` or `false` from before Automatic existed still means On or Off.
+| Choice in the console | Saved value | What it does |
+| --- | --- | --- |
+| **Automatic** | `auto` | D3D12 with a copy of the picture, on every graphics card, also one built into the processor. Never uses direct conversion. |
+| **D3D12, direct conversion** | `enable` | D3D12, and the display driver may put the picture into the encoder's colors itself. The stream uses the copy whenever that is not possible. |
+| **D3D12, copy only** | `enabled` | D3D12 with a copy of the picture, on any card that offers it. Never uses direct conversion. |
+| **D3D11** | `disabled` | D3D11 with a copy of the picture. |
+
+`enable` and `enabled` are different choices. In a file or through the API you can also write `direct`, which Rubylight saves as `enable`: version 8.1.6 and earlier read that word as On and use the copy, so going back to one of them keeps working. Every other word a switch takes, such as `true`, `on` or `off`, still means D3D12, copy only or D3D11.
+
+Automatic needs the display driver of 8.1.4 or later: earlier ones copied with the copy engine, which made 4K HDR far slower on Radeon RX 9000 cards (issues [#256](https://github.com/RamazanKara/Rubylight/issues/256) and [#370](https://github.com/RamazanKara/Rubylight/issues/370)). A display or a card that had trouble with D3D12 (below) stays on D3D11 until Rubylight restarts, whichever D3D12 choice is set. **If a stream stutters, stays black or has wrong colors, choose D3D12, copy only first. If that does not help, choose D3D11.**
+
+**Direct conversion** is optional and meant to save AMD Radeon cards work at high resolutions. It has not been tested on NVIDIA cards, and Intel cards always use the copy. The stream starts with the copy and changes over once the display driver is ready. It needs:
+
+- the display driver of 8.1.7 or later, and a display that uses D3D12;
+- one streaming device, at the display's own size, in 8-bit SDR 4:2:0 or HDR 4:2:0;
+- a virtual display that is no faster than the stream (**Virtual display refresh rate** on **Off (match stream rate)**);
+- in HDR, **HDR dynamic metadata** off.
+
+A second viewer, a menu, Static area sharpening, Frame Warp or a mouse pointer that the PC draws returns the stream to the copy. So does any failure, and D3D12 stays in use. **Stream details** says whether direct conversion is in use and, if not, why.
 
 The display driver requests the highest GPU priority on AMD and NVIDIA cards, except for D3D12 on AMD, where the compute queue uses high priority. On NVIDIA **High GPU priority for capture** (`capture_gpu_priority`) turns that off, and a reset of the card or an encoder that stops answering ends it until Rubylight restarts ([details](nvenc.md#the-display-drivers-copies)).
 
 The choice is made when a virtual display is created and stays for as long as that display exists. **Stream details** in the console names the one in use and why, the setting's row says what Automatic does on this PC, and the log has the same sentence. Every 30 seconds and at the end of a stream the log also has the display's copy times with the graphics card and the pictures' size and format: how long its pictures took from Windows into the host's textures, with either of the two, and with D3D12 how long the card itself worked on sampled copies (`ran_p50_ms`), without the wait for its turn. If a display shows no picture with D3D12, if its copies stop, or if the graphics card is reset twice, Rubylight creates that display again with D3D11, keeps D3D11 for it until Rubylight restarts, and says so on the stream card. It does the same when the card works far too long on nearly every copy for several seconds; every later display on that card then uses D3D11 too, until Rubylight restarts. Each time the picture stops for a moment, because the display is made again. **Off** avoids that on a card where it happens.
-
-**One-step color conversion for virtual displays** (`virtual_display_direct_conversion`, default `false`; **Settings → Expert → Capture**, for the whole host) lets the display driver put the picture into the encoder's colors itself, in place of copying it first and converting it afterwards. It is meant to save graphics card work at high resolutions on AMD Radeon cards, and it is optional: leave it off unless you want to try it.
-
-- **Off** never asks the driver for a conversion. Capture works as it does without the setting.
-- **On** allows it. The stream still starts with the usual conversion and changes over once the driver is ready. That needs a display that uses D3D12, so **D3D12 for virtual displays** has to be on Automatic or On. With that setting Off this one does nothing.
-
-It is used while one device is streaming, at the display's own size, with a display that refreshes no faster than the stream (**Virtual display refresh rate** on Off), in 8-bit SDR 4:2:0, or in HDR 4:2:0 with **HDR dynamic metadata** off. A second viewer, an overlay, Encoder focus or Frame Warp returns the stream to the usual conversion. So does any failure.
 
 **Downscaling uses an antialias filter automatically.** Supported GPU conversion paths average each output pixel's covered source pixels for reductions up to 8× per axis. This helps when the desktop and stream sizes differ, including fractional reductions. Native resolution, enlargement and aligned 2× reduction keep the existing filter. Larger reductions retain the previous filter to bound GPU work. Existing HDR transfer handling, cursor composition and aspect-ratio handling remain in the same conversion pass.
 
@@ -1435,8 +1444,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
-| Capture: D3D12 for virtual displays | `virtual_display_d3d12` | `auto` (Automatic) | Keeps a stream smoother while a game uses the whole graphics card. Leave it on Automatic unless streams with a virtual display stutter or stay black. |
-| Capture: One-step color conversion for virtual displays | `virtual_display_direct_conversion` | `false` | Meant to save AMD Radeon cards work at high resolutions: the virtual display prepares its picture for the encoder. Turn it off if the picture freezes, stutters or has wrong colors. |
+| Capture: D3D12 for virtual displays | `virtual_display_d3d12` | `auto` (Automatic) | Keeps a stream smoother while a game uses the whole graphics card. If streams with a virtual display stutter or stay black, try D3D12, copy only first, then D3D11. |
 | Encoder: Video encoder | `encoder` | `auto` (Automatic) | Warning: selecting an encoder your GPU lacks causes all streams to fail. Automatic picks your GPU's native encoder (AMD AMF, NVIDIA NVENC or Intel Quick Sync). |
 | Encoder: Graphics card | `adapter_name` | empty | GPU used for capture and video encoding. Automatic uses the GPU driving the streamed display. |
 | Encoder: Static area sharpening | `encoder_focus` | `off` (Off) | Allocate extra bitrate to static regions such as text and HUDs. See [Encoder focus](#encoder-focus). |

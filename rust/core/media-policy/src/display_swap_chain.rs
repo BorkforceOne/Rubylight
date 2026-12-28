@@ -29,8 +29,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The setting that chooses the swap chain.
-pub const SETTING: &str = "virtual_display_d3d12";
+/// What the setting asks for.
+pub use butterpollo_config::config::SwapChainChoice as Choice;
 /// Windows 11 24H2, the first Windows with D3D12 swap chains for display drivers (IddCx 1.11).
 pub const FIRST_BUILD: u32 = 26100;
 /// How long a display may stay without its first picture after Windows gave it a swap chain.
@@ -127,25 +127,6 @@ pub fn direct_rate(refresh_hz: Option<u32>, stream_millihz: u32) -> bool {
     refresh_hz.is_some_and(|hz| hz > 0 && hz <= stream_millihz.saturating_add(500) / 1000)
 }
 
-/// What the setting asks for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Choice {
-    #[default]
-    Automatic,
-    On,
-    Off,
-}
-impl Choice {
-    /// `true` and `false`, as saved before Automatic existed, are On and Off.
-    pub fn of(config: &Config) -> Self {
-        match crate::encoder_policy::tristate(config, SETTING, None) {
-            None => Self::Automatic,
-            Some(true) => Self::On,
-            Some(false) => Self::Off,
-        }
-    }
-}
-
 /// What went wrong with a display on D3D12.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trouble {
@@ -181,6 +162,7 @@ impl Trouble {
 /// Why a display has the swap chain it has.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Why {
+    SetDirect,
     SetOn,
     SetOff,
     Automatic,
@@ -216,8 +198,9 @@ impl Decision {
     /// What the console says: which one is active, and why.
     pub fn sentence(&self) -> String {
         match &self.why {
-            Why::SetOn => "The virtual display uses D3D12 because it is set to On.".into(),
-            Why::SetOff => "The virtual display uses D3D11 because D3D12 is set to Off.".into(),
+            Why::SetDirect => "The virtual display uses D3D12 and allows direct conversion, as chosen in the settings.".into(),
+            Why::SetOn => "The virtual display uses D3D12 and copies the picture, as chosen in the settings.".into(),
+            Why::SetOff => "The virtual display uses D3D11, as chosen in the settings.".into(),
             Why::Automatic => "The virtual display uses D3D12: Automatic turns it on for every graphics card.".into(),
             Why::NoCard => "The virtual display uses D3D11: Windows lists no graphics card.".into(),
             Why::OldWindows => "The virtual display uses D3D11: D3D12 needs Windows 11 24H2 or later here.".into(),
@@ -250,6 +233,7 @@ pub fn decide(choice: Choice, pc: Pc, trouble: Option<Trouble>) -> Decision {
         (_, Some(trouble)) => Why::Trouble(trouble),
         (_, None) if old(false) => Why::OldWindows,
         (_, None) if !pc.driver => Why::Driver,
+        (Choice::Direct, None) => Why::SetDirect,
         (Choice::On, None) => Why::SetOn,
         (Choice::Automatic, None) if old(true) => Why::OldWindows,
         (Choice::Automatic, None) if !pc.compute => Why::OldDriver,
@@ -257,7 +241,7 @@ pub fn decide(choice: Choice, pc: Pc, trouble: Option<Trouble>) -> Decision {
         (Choice::Automatic, None) => Why::Automatic,
     };
     Decision {
-        d3d12: matches!(why, Why::SetOn | Why::Automatic),
+        d3d12: matches!(why, Why::SetDirect | Why::SetOn | Why::Automatic),
         why,
         priority: CopyPriority::Normal,
     }

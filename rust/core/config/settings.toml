@@ -259,6 +259,7 @@ rotations = [
 [web.shared_aliases]
 coderWords = { spellings = { ac = "cabac", vlc = "cavlc" } }
 switchWords = { match = "case", spellings = { 0 = "disabled", 1 = "enabled", true = "enabled", yes = "enabled", enable = "enabled", on = "enabled", false = "disabled", no = "disabled", disable = "disabled", off = "disabled" } }
+swapChainWords = { match = "case", spellings = { 0 = "disabled", 1 = "enabled", true = "enabled", yes = "enabled", direct = "enable", on = "enabled", false = "disabled", no = "disabled", disable = "disabled", off = "disabled" } }
 
 [docs]
 # Settings documented in the hand-written "Settings outside the console" section of
@@ -372,7 +373,6 @@ keys = [
 heading = "### Expert"
 keys = [
   "virtual_display_d3d12",
-  "virtual_display_direct_conversion",
   "encoder",
   "adapter_name",
   "encoder_focus",
@@ -3754,7 +3754,7 @@ visible_when = { all = [{ ref = "virtualDisplayOs" }, { any = [{ read_in = "virt
 
 [[setting]]
 key = "virtual_display_d3d12"
-search = ["stutter", "gpu load", "compute queue"]
+search = ["stutter", "gpu load", "compute queue", "direct conversion", "nv12", "p010"]
 part = "display_screen"
 type = "enum"
 default = "auto"
@@ -3763,31 +3763,15 @@ advanced = true
 category = "encoders"
 group = "Capture"
 label = "D3D12 for virtual displays"
-description = "Keeps a stream smoother while a game uses the whole graphics card. Leave it on Automatic unless streams with a virtual display stutter or stay black."
-details = "Automatic turns it on for every graphics card. Off always uses D3D11: try it if 4K HDR feels slower. Needs Windows 11 24H2 or later, and a change applies when the next virtual display is created. If a display fails with it, or the card copies its picture too slowly, Rubylight goes back to D3D11 until it restarts."
-control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "enabled", label = "On" }, { value = "disabled", label = "Off" }] }
-aliases_ref = "switchWords"
+description = "Keeps a stream smoother while a game uses the whole graphics card. If streams with a virtual display stutter or stay black, try D3D12, copy only first, then D3D11."
+details = "Automatic uses D3D12 and copies the picture on every graphics card. With direct conversion, the display driver prepares the picture for the encoder itself, which is meant to save AMD Radeon cards work at high resolutions. It is untested on NVIDIA cards and not available on Intel cards. It needs a single viewer, a virtual display that is no faster than the stream and, in HDR, HDR dynamic metadata turned off. Otherwise the stream uses the copy, and Stream details says why. D3D12 needs Windows 11 24H2 or later. A change applies when the next virtual display is created. If D3D12 has trouble on this PC, Rubylight uses D3D11 until it restarts."
+# "enable" is direct conversion and "enabled" the copy: core/config/src/config/swap_chain.rs says why.
+control = { kind = "select", options = [{ value = "auto", label = "Automatic" }, { value = "enable", label = "D3D12, direct conversion" }, { value = "enabled", label = "D3D12, copy only" }, { value = "disabled", label = "D3D11" }] }
+aliases_ref = "swapChainWords"
 visible_when = { ref = "virtualDisplayOs" }
 host_gated = "virtual_display_os"
-caution_when = { when = { read_eq = "virtual_display_d3d12", default = "auto", value = "enabled" }, message = "If 4K HDR feels slower, try Off." }
-validate = { kind = "tristate" }
-
-[[setting]]
-key = "virtual_display_direct_conversion"
-search = ["color conversion", "colour conversion", "gpu load", "radeon", "nv12", "p010"]
-part = "display_screen"
-type = "bool"
-default = false
-advanced = true
-category = "encoders"
-group = "Capture"
-label = "One-step color conversion for virtual displays"
-description = "Meant to save AMD Radeon cards work at high resolutions: the virtual display prepares its picture for the encoder. Turn it off if the picture freezes, stutters or has wrong colors."
-details = "Used only while one device is streaming and Virtual display refresh rate is Off (match stream rate). HDR streams also need HDR dynamic metadata off. Needs Windows 11 24H2 or later. If it can't be used or has a problem, the stream continues with the usual conversion. A change applies from the next stream."
-inactive_hint = "Needs an AMD Radeon card, Windows 11 24H2 or later, and D3D12 for virtual displays on Automatic or On."
-control = { kind = "toggle" }
-visible_when = { all = [{ ref = "virtualDisplayOs" }, { ref = "amf" }, { read_neq = "virtual_display_d3d12", default = "auto", value = "disabled" }] }
-rust_accessor = { kind = "bool", method = "virtual_display_direct_conversion", doc = "Whether the display driver may convert a virtual display's pictures for the encoder (`virtual_display_direct_conversion`, off by default)." }
+caution_when = { when = { read_eq = "virtual_display_d3d12", default = "auto", value = "enabled" }, message = "If 4K HDR feels slower, try D3D11." }
+validate = { kind = "swap_chain" }
 
 [[setting]]
 key = "dd_configuration_option"
