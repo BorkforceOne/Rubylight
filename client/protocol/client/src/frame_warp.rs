@@ -418,6 +418,11 @@ impl FrameWarp {
         self.covers() && self.cover().covering()
     }
 
+    /// Motion measurements and residual decisions for the end-of-stream log.
+    pub fn cover_summary(&self) -> Option<String> {
+        self.covers().then(|| self.cover().summary())
+    }
+
     /// Motion to draw beside the last camera transform.
     pub fn reprojection(&self) -> crate::reprojection::Plan {
         if self.covers() {

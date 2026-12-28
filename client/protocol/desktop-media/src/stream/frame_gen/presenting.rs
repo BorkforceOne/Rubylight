@@ -137,6 +137,8 @@ pub struct Presenting<G> {
     /// A refusal leaves the latter alone. A fallback shows no object motion.
     residual_draw: f32,
     residual_shown: f32,
+    residual_filtered: u32,
+    residual_attempts: u32,
     residual_presents: u32,
     /// Which ways of showing were named in the log. A display that follows the pictures may change often.
     said: [bool; 3],
@@ -165,6 +167,8 @@ impl<G> Presenting<G> {
             refused: 0,
             residual_draw: 0.0,
             residual_shown: 0.0,
+            residual_filtered: 0,
+            residual_attempts: 0,
             residual_presents: 0,
             said: [false; 3],
         }
@@ -345,6 +349,7 @@ impl<G> Presenting<G> {
     /// Apply Motion Cover's choice only at the shader boundary. The presentation
     /// scheduler still sees ordinary time in picture periods.
     pub fn draw_phase(&mut self, at_us: u64, new: bool, plan: Plan) -> f32 {
+        let requested = matches!(plan, Plan::Residual(_));
         let plan = if plan != Plan::Ordinary && (new || !self.shared.schedule.adjacent_pair()) {
             Plan::CameraOnly
         } else {
@@ -355,6 +360,13 @@ impl<G> Presenting<G> {
             Plan::Residual(weight) if phase > 0.0 => weight,
             _ => 0.0,
         };
+        if requested {
+            if self.residual_draw > 0.0 {
+                self.residual_attempts += 1;
+            } else {
+                self.residual_filtered += 1;
+            }
+        }
         plan.shader_phase(phase)
     }
 
@@ -399,11 +411,14 @@ impl<G> Presenting<G> {
     /// What came of it, for the log at the stream's end.
     pub fn summary(&self) -> String {
         format!(
-            "{}, {} not in time, {} not presented, {} us to draw one, {} residual presents",
+            "{}, {} not in time, {} not presented, {} us to draw one, \
+             {} residual plans filtered, {} residual draw attempts, {} residual presents",
             self.shared.summary(),
             self.late,
             self.refused,
             self.draws.next_us().unwrap_or(0),
+            self.residual_filtered,
+            self.residual_attempts,
             self.residual_presents
         )
     }

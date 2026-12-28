@@ -434,6 +434,11 @@ fn residual_presents_exclude_refusals_and_fallbacks() {
     own.draw_phase(75_500, false, Plan::CameraOnly);
     own.presented(75_500, None);
     assert_eq!(own.residual_shown(83_833), Some(0.0));
+    assert_eq!(own.draw_phase(83_833, true, plan), 0.0);
+    assert!(
+        own.summary()
+            .ends_with("1 residual plans filtered, 4 residual draw attempts, 1 residual presents")
+    );
 }
 
 #[test]
