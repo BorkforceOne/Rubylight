@@ -442,11 +442,6 @@ pub fn reconcile_with_profile(
     } = profile;
     let mut changed = false;
     let installed: Vec<&Game> = games.iter().filter(|g| g.installed).collect();
-    let uninstalled: HashSet<String> = games
-        .iter()
-        .filter(|g| !g.installed)
-        .map(|g| key(&g.id))
-        .collect();
     let lower = |values: &[String]| {
         values
             .iter()
@@ -606,19 +601,6 @@ pub fn reconcile_with_profile(
                 .or_insert(Some(*game));
         }
     }
-    if mode == SyncMode::Full {
-        let before = apps.len();
-        let mut seen = HashSet::new();
-        apps.retain(|app| {
-            let id = field(app, "playnite-id");
-            if !owned(app) || id.is_empty() {
-                return true;
-            }
-            let id = key(id);
-            (!settings.remove_uninstalled || by_id.contains_key(&id)) && seen.insert(id)
-        });
-        changed |= before != apps.len();
-    }
     // A Playnite GUID and a Steam app ID are different identities. Do not
     // let a Steam command or its display name consume a different game.
     // A replacement GUID may arrive after the old GUID has left the export.
@@ -634,7 +616,42 @@ pub fn reconcile_with_profile(
             !field(app, "cmd").trim().is_empty() || current.is_some_and(|game| game.installed);
         Some((store, launches))
     };
-    let mut targets = None;
+    if mode == SyncMode::Full {
+        // Resolve launches before deciding which IDs are represented. Otherwise
+        // an uninstalled GUID can block its replacement, then disappear itself.
+        let mut targets = None;
+        let mut seen = HashSet::new();
+        for app in apps.iter_mut() {
+            if let Some((store, launches)) = playnite_steam(app)
+                && (!launches || !owned(app))
+                && let Some(&Some(game)) = targets
+                    .get_or_insert_with(|| steam_targets(&installed))
+                    .get(&store)
+                && !excluded(game, &ids, &categories, &plugins)
+            {
+                if !launches {
+                    app["playnite-id"] = json!(game.id);
+                    changed = true;
+                }
+                // A manual command already starts the game. Keep that tile
+                // even if the new GUID also has an automatic copy.
+                if !owned(app) {
+                    seen.insert(key(&game.id));
+                }
+            }
+        }
+        let before = apps.len();
+        apps.retain(|app| {
+            let id = field(app, "playnite-id");
+            if !owned(app) || id.is_empty() {
+                return true;
+            }
+            let id = key(id);
+            (!settings.remove_uninstalled || by_id.get(&id).is_some_and(|game| game.installed))
+                && seen.insert(id)
+        });
+        changed |= before != apps.len();
+    }
     let steam_id =
         |app: &Value| crate::steam::game_of(app).or_else(|| playnite_steam(app).map(|(id, _)| id));
     let mut steam_ids: HashSet<_> = apps.iter().filter_map(steam_id).collect();
@@ -645,27 +662,13 @@ pub fn reconcile_with_profile(
         .collect();
     for app in apps.iter_mut() {
         let id = field(app, "playnite-id");
-        let mut exact = (!id.is_empty())
+        let exact = (!id.is_empty())
             .then(|| by_id.get(&key(id)).copied())
             .flatten();
         // Another store may sell a game with the same name or executable. Never
         // change a managed ID because a batch was lost or cleanup was disabled.
         if owned(app) && !id.is_empty() && exact.is_none_or(|game| !game.installed) {
             continue;
-        }
-        // An empty command launches the GUID itself. Preserve the manual
-        // tile's identity and edits, changing only a defunct launch target.
-        if mode == SyncMode::Full
-            && exact.is_none_or(|game| !game.installed)
-            && let Some((store, false)) = playnite_steam(app)
-            && let Some(&Some(game)) = targets
-                .get_or_insert_with(|| steam_targets(&installed))
-                .get(&store)
-            && !excluded(game, &ids, &categories, &plugins)
-        {
-            app["playnite-id"] = json!(game.id);
-            exact = Some(game);
-            changed = true;
         }
         if exact.is_none() && steam_id(app).is_some() {
             continue;
@@ -751,7 +754,7 @@ pub fn reconcile_with_profile(
                 && !flags.contains_key(&id)
                 && now >= added.saturating_add(settings.delete_after_days.saturating_mul(86400))
                 && last_played.get(&id).is_none_or(|played| *played < added);
-            let mut remove = (settings.remove_uninstalled && uninstalled.contains(&id)) || expired;
+            let mut remove = expired;
             if !remove && !flags.contains_key(&id) {
                 if !settings.sync_all_installed && field(app, "playnite-source") == "installed" {
                     remove = true;

@@ -812,6 +812,169 @@ fn steam_first_respects_legacy_playnite_tiles_and_removals_by_guid() {
 }
 
 #[test]
+fn late_alias_replacement_keeps_one_usable_playnite_launch() {
+    use playnite::SyncMode::{AddOnly, Full};
+    let game = |id: &str, installed| Game {
+        id: id.into(),
+        name: format!("Store {id}"),
+        steam_id: Some(21690),
+        installed,
+        ..Default::default()
+    };
+    for cleanup in [true, false] {
+        let mut settings = Settings::from_config(&Default::default());
+        settings.remove_uninstalled = cleanup;
+        settings.fullscreen_entry = false;
+        let sync = |apps: &mut Vec<Value>, games: &[Game], mode| {
+            playnite::reconcile(apps, games, &settings, 10, &Artwork::new(), mode, &[])
+        };
+        for listed in [true, false] {
+            let mut games = vec![game("new", true)];
+            if listed {
+                games.push(game("old", false));
+            }
+            for existing in [false, true] {
+                for edit in ["auto", "rename", "command"] {
+                    let manual = edit != "auto";
+                    let mut apps = vec![];
+                    sync(&mut apps, &[game("old", true)], Full);
+                    if manual {
+                        apps[0]["name"] = json!("My name");
+                    }
+                    if edit == "command" {
+                        apps[0]["cmd"] = json!("mine.exe");
+                        apps[0]["working-dir"] = json!("my-folder");
+                    }
+                    if existing {
+                        let mut other = vec![];
+                        sync(&mut other, &games, Full);
+                        apps.extend(other);
+                    }
+                    if !listed {
+                        sync(&mut apps, &games, AddOnly);
+                        assert_eq!(apps[0]["playnite-id"], "old");
+                    }
+                    let f = crate::state::test_support::Fixture::new();
+                    let host = &f.host;
+                    let before = host.apps.read().unwrap().len();
+                    crate::steam::update_apps(host, |values| {
+                        values.extend(apps);
+                        true
+                    })
+                    .unwrap();
+                    let pass = || {
+                        apply_catalog(host, &mut games.clone(), true, &settings, &Artwork::new())
+                            .unwrap()
+                    };
+                    pass();
+                    let doc = host.app_document.read().unwrap().clone();
+                    let apps = &doc["apps"].as_array().unwrap()[before..];
+                    assert_eq!(
+                        apps.len(),
+                        1,
+                        "cleanup={cleanup} listed={listed} existing={existing} manual={manual}"
+                    );
+                    let app = &apps[0];
+                    if edit == "command" {
+                        assert_eq!(app["cmd"], "mine.exe");
+                        assert_eq!(app["working-dir"], "my-folder");
+                    } else {
+                        assert_eq!(app["playnite-id"], "new");
+                        assert_eq!(app["cmd"], "");
+                        assert_eq!(app["working-dir"], "");
+                    }
+                    assert_eq!(app["playnite-steam-id"], "21690");
+                    assert_eq!(app["name"], if manual { "My name" } else { "Store new" });
+                    assert_eq!(
+                        app["playnite-managed"],
+                        if manual { "manual" } else { "auto" }
+                    );
+                    assert_eq!(app["uuid"], if manual { "OLD" } else { "NEW" });
+                    assert!(
+                        !pass(),
+                        "{edit} listed={listed} existing={existing} cleanup={cleanup}"
+                    );
+                    assert_eq!(*host.app_document.read().unwrap(), doc);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn late_alias_cached_identity_cannot_remove_the_only_steam_launch() {
+    use butterpollo_session::steam;
+    let _guard = catalog_test();
+    let game = steam::Game {
+        appid: 21690,
+        name: "Steam game".into(),
+        installed: true,
+        ..Default::default()
+    };
+    let scan = steam::Discovery {
+        games: vec![game.clone()],
+        ..Default::default()
+    };
+    let mut settings = steam::Settings::from_config(&Default::default());
+    for confirmed in [false, true] {
+        let mut doc = json!({});
+        if confirmed {
+            doc["playnite-steam-ids"] = json!({"playnite:legacy":21690});
+        }
+        for installed in [false, true] {
+            for existing in [true, false] {
+                for cleanup in [true, false] {
+                    settings.remove_uninstalled = cleanup;
+                    let mut apps = vec![json!({"playnite-id":"legacy","name":"Edited","cmd":""})];
+                    if existing {
+                        steam::add_missing(
+                            &mut apps,
+                            &[&game],
+                            &settings,
+                            &Default::default(),
+                            &[],
+                        );
+                    }
+                    let pass = |apps: &mut Vec<Value>| {
+                        *CATALOG.lock().unwrap() = Catalog {
+                            can_prune: true,
+                            games: vec![Game {
+                                id: "legacy".into(),
+                                installed,
+                                steam_id: Some(21690),
+                                ..Default::default()
+                            }],
+                            ..Default::default()
+                        };
+                        let keys = crate::library::steam_exclusions(&doc, apps);
+                        *CATALOG.lock().unwrap() = Catalog::default();
+                        steam::reconcile_checked(
+                            apps,
+                            &[&game],
+                            &settings,
+                            &Default::default(),
+                            &keys,
+                            &scan,
+                        )
+                    };
+                    pass(&mut apps);
+                    let native = existing || !installed;
+                    assert_eq!(
+                        apps.len(),
+                        1 + usize::from(native),
+                        "confirmed={confirmed} installed={installed} existing={existing} cleanup={cleanup}"
+                    );
+                    if native {
+                        assert_eq!(apps[1]["cmd"], steam::launch_command(21690));
+                    }
+                    assert!(!pass(&mut apps));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
     use butterpollo_session::steam;
     let _catalog = catalog_test();

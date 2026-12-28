@@ -432,9 +432,9 @@ pub(crate) fn apply_catalog(
     artwork: &Artwork,
 ) -> Result<bool> {
     crate::steam::update_library_with_apps(h, |apps, document, current| {
-        let linked = crate::library::resolve_steam(document, apps, games, can_prune);
+        crate::library::resolve_steam(document, games);
         let (dismissed, resolved) = crate::library::playnite_dismissals(document, games, can_prune);
-        let can_prune = can_prune
+        let stopped = can_prune
             && crate::library::can_prune(h, current, |app| {
                 app.extra.contains_key("playnite-id")
                     || app
@@ -443,7 +443,7 @@ pub(crate) fn apply_catalog(
             });
         let mode = if !settings.auto_sync {
             playnite::SyncMode::Refresh
-        } else if can_prune {
+        } else if stopped {
             playnite::SyncMode::Full
         } else {
             playnite::SyncMode::AddOnly
@@ -454,6 +454,7 @@ pub(crate) fn apply_catalog(
         };
         let synced =
             playnite::reconcile_with_profile(apps, games, settings, now(), artwork, mode, profile);
+        let linked = can_prune && crate::library::remember_steam(document, apps, games);
         playnite::fullscreen_entry(apps, settings.fullscreen_entry) | synced | resolved | linked
     })
 }

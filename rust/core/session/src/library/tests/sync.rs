@@ -888,7 +888,7 @@ fn epic_transition() -> (Game, Game) {
         .unwrap();
     let (mut games, errors) = epic_v2(
         json!({
-            "installationId":"V2-1", "complete":true, "dir":legacy.install_dir,
+            "installationId":"V2-1", "complete":true, "dir":r"F:\New\Garden",
             "platform":"Windows", "namespace":"ns-1", "itemId":"item-2",
             "artifactId":"artifact-x", "launchExecutable":"Garden.exe"
         })
@@ -905,6 +905,9 @@ fn epic_transition() -> (Game, Game) {
 fn late_alias_epic_replacement_repairs_only_the_original_launch_action() {
     let (legacy, current) = epic_transition();
     let read = [Source::Epic];
+    let mut moved = current.clone();
+    moved.install_dir = r"G:\Moved".into();
+    moved.working_dir = moved.install_dir.clone().into();
     let mut settings = Settings::default();
     let mut imported = vec![];
     reconcile_with_playnite(
@@ -917,6 +920,8 @@ fn late_alias_epic_replacement_repairs_only_the_original_launch_action() {
     );
     for edit in [
         json!({"name":"My title"}),
+        json!({"working-dir":"custom"}),
+        json!({"image-path":"mine.png","working-dir":"custom"}),
         json!({"image-path":"mine.png"}),
         json!({"cmd":"mine.exe"}),
         json!({"cmd":"mine.exe","image-path":"mine.png","name":"My title"}),
@@ -935,8 +940,12 @@ fn late_alias_epic_replacement_repairs_only_the_original_launch_action() {
                     .unwrap()
                     .extend(edit.as_object().unwrap().clone());
                 let original = apps[0].clone();
-                for (enabled, game) in [(active, &current), (!active, &legacy), (active, &current)]
-                {
+                for (enabled, game) in [
+                    (active, &current),
+                    (active, &moved),
+                    (!active, &legacy),
+                    (active, &current),
+                ] {
                     let pass = |apps: &mut Vec<Value>| {
                         let games = std::slice::from_ref(game);
                         if enabled {
@@ -954,11 +963,17 @@ fn late_alias_epic_replacement_repairs_only_the_original_launch_action() {
                     if edit.get("cmd").is_some() {
                         assert_eq!(apps[0]["cmd"], "mine.exe");
                         assert_ne!(apps[0]["cmd"], apps[0][LAUNCHER_COMMAND]);
+                        for key in ["working-dir", "launcher-install-dir", "launcher-launch"] {
+                            assert_eq!(apps[0][key], original[key]);
+                        }
                     } else {
                         let (launch, cmd) = game.launch_command().unwrap();
                         assert_eq!(apps[0]["cmd"], cmd, "{edit} active={enabled}");
                         assert_eq!(apps[0][LAUNCHER_COMMAND], cmd);
                         assert_eq!(apps[0]["launcher-launch"], json!(launch));
+                        let cwd = edit["working-dir"].as_str().unwrap_or(&game.install_dir);
+                        assert_eq!(apps[0]["working-dir"], cwd, "{edit} active={enabled}");
+                        assert_eq!(apps[0]["launcher-install-dir"], game.install_dir);
                     }
                 }
             }

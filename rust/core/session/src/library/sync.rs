@@ -370,6 +370,12 @@ pub(crate) fn custom_cover(app: &Value) -> bool {
         && !crate::steamgriddb::fetched_cover(app)
 }
 
+fn custom_epic_directory(app: &Value) -> bool {
+    app["launcher-source"] == "epic"
+        && app["working-dir"].is_string()
+        && app["working-dir"] != app["launcher-install-dir"]
+}
+
 pub(crate) fn edited_outside(app: &Value) -> bool {
     let Some(baseline) = app[LAUNCHER_COMMAND]
         .as_str()
@@ -379,6 +385,7 @@ pub(crate) fn edited_outside(app: &Value) -> bool {
     };
     let name_baseline = app[LAUNCHER_NAME].as_str().filter(|name| !name.is_empty());
     app["cmd"].as_str().unwrap_or("") != baseline
+        || (app.get(PLAYNITE_FILL).is_some() && custom_epic_directory(app))
         || name_baseline.is_some_and(|base| base != app["name"].as_str().unwrap_or(""))
 }
 
@@ -470,7 +477,7 @@ fn installed_games(games: &[Game]) -> FastMap<(Source, Cow<'_, str>), &Game> {
 
 /// A title or cover edit does not replace the original Epic launch action.
 fn can_repair_epic(app: &Value) -> bool {
-    app.get(PLAYNITE_FILL).is_some()
+    (app.get(PLAYNITE_FILL).is_some() || app[MANAGED] == "manual")
         && app["launcher-source"] == "epic"
         && app["cmd"] == app[LAUNCHER_COMMAND]
         && app[LAUNCHER_COMMAND]
@@ -513,10 +520,11 @@ pub fn prune_uninstalled(
         // A new Epic artifact can invalidate the launch URI even after handover.
         if source == Source::Epic
             && !game.deferred
-            && game
-                .launch
-                .as_ref()
-                .is_some_and(|launch| !launch_matches_value(&app["launcher-launch"], launch))
+            && (app["launcher-install-dir"] != game.install_dir
+                || game
+                    .launch
+                    .as_ref()
+                    .is_some_and(|launch| !launch_matches_value(&app["launcher-launch"], launch)))
             && app[LAUNCHER_COMMAND]
                 .as_str()
                 .is_some_and(|c| !c.is_empty())
@@ -597,14 +605,8 @@ pub fn reconcile_at(
     });
     change.removed = before - apps.len();
     change.added = add_missing(apps, games, &wanted, dismissed);
-    // Refresh the apps this sync owns and still has: their launch fields follow the
-    // launcher's game, as Steam's sync rewrites its apps, but only while the app still
-    // carries the command the sync gave it ([`LAUNCHER_COMMAND`]). An app edited
-    // outside the console — its command, or its name against the name the sync gave it
-    // ([`LAUNCHER_NAME`]) — is the user's from that moment ([`hand_over`], as a console
-    // save does). Only an untouched Epic action may follow a new artifact. The name follows the
-    // launcher only while it is still the synced one; an app made before the name
-    // baseline existed keeps its name. Custom fields and a cover the user set stay.
+    // A handover preserves edits. Only an unchanged Epic launch action
+    // and its original directories may follow a reinstall.
     for app in apps.iter_mut() {
         let managed = synced_by(app, "launcher");
         if !managed && !can_repair_epic(app) {
@@ -702,7 +704,11 @@ fn refresh(app: &mut Value, game: &Game, managed: bool) -> bool {
     let Ok((launch, command)) = game.launch_command() else {
         return false;
     };
-    let has_baseline = app["launcher-id"].as_str() == Some(&game.id)
+    // Epic uses its install folder as the original working directory. Keep an
+    // override, but track the new install whenever the original action moves.
+    let custom_dir = custom_epic_directory(app);
+    let has_baseline = managed
+        && app["launcher-id"].as_str() == Some(&game.id)
         && app[LAUNCHER_NAME]
             .as_str()
             .is_some_and(|name| !name.is_empty());
@@ -715,10 +721,9 @@ fn refresh(app: &mut Value, game: &Game, managed: bool) -> bool {
     if !launch_same {
         edit.set("launcher-launch", json!(launch));
     }
-    if !managed {
-        return edit.changed();
+    if !custom_dir {
+        edit.set("working-dir", game.working_dir.to_string_lossy().as_ref());
     }
-    edit.set("working-dir", game.working_dir.to_string_lossy().as_ref());
     edit.set("launcher-install-dir", game.install_dir.as_str());
     if has_baseline {
         edit.set("name", game.name.as_str());

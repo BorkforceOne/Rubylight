@@ -9,37 +9,51 @@ const EPIC: &str = "playnite-dismissed-epic";
 const STEAM: &str = "playnite-dismissed-steam";
 const LINKS: &str = "playnite-steam-ids";
 
-/// A Steam-first match creates no Playnite tile, and a manual tile must
-/// not be rewritten. Keep their exact GUID/app ID pairs in the profile.
-pub(crate) fn resolve_steam(
+/// Restore a previously confirmed match when this export omits the store ID.
+pub(crate) fn resolve_steam(document: &Value, games: &mut [playnite::Game]) {
+    if !document[LINKS].is_object() {
+        return;
+    }
+    for game in games {
+        if game.steam_id.is_none()
+            && library::Source::of_playnite_plugin(&game.plugin_name)
+                .is_none_or(|source| source == library::Source::Steam)
+        {
+            game.steam_id = saved_steam(document, &library::playnite_dismissed_key(&game.id));
+        }
+    }
+}
+
+/// Record the surviving owners after handover. Otherwise a renamed automatic
+/// tile would acquire its profile links one full sync too late.
+pub(crate) fn remember_steam(
     document: &mut Value,
     apps: &[Value],
-    games: &mut [playnite::Game],
-    complete: bool,
+    games: &[playnite::Game],
 ) -> bool {
-    let stores: HashSet<_> = apps
+    let mut stores: HashSet<_> = apps
         .iter()
         .filter(|app| !library::synced_by(app, "playnite"))
         .filter_map(|app| steam::library_id(app).or_else(|| saved_tile_steam(document, app)))
         .collect();
     let tiles: HashSet<_> = apps.iter().filter_map(unlinked_tile).collect();
+    if !tiles.is_empty() {
+        // Several GUIDs may refer to a single manual tile.
+        stores.extend(games.iter().filter_map(|game| {
+            let id = game.steam_id?;
+            tiles
+                .contains(&library::playnite_dismissed_key(&game.id))
+                .then_some(id)
+        }));
+    }
     let mut changed = false;
     for game in games {
+        let Some(id) = game.steam_id else { continue };
         let key = library::playnite_dismissed_key(&game.id);
         let saved = saved_steam(document, &key);
-        if let Some(id) = game.steam_id {
-            if complete
-                && saved != Some(id)
-                && (stores.contains(&id) || tiles.contains(&key) || saved.is_some())
-            {
-                document[LINKS][key] = json!(id);
-                changed = true;
-            }
-        } else if saved.is_some()
-            && library::Source::of_playnite_plugin(&game.plugin_name)
-                .is_none_or(|source| source == library::Source::Steam)
-        {
-            game.steam_id = saved;
+        if saved != Some(id) && (stores.contains(&id) || saved.is_some()) {
+            document[LINKS][key] = json!(id);
+            changed = true;
         }
     }
     changed
@@ -100,33 +114,43 @@ fn include_steam_aliases(document: &Value, keys: &mut Vec<String>) {
 /// IDs. Leave those tiles untouched, including any edits and launch settings.
 pub(crate) fn steam_exclusions(document: &Value, apps: &[Value]) -> Vec<String> {
     let mut keys = dismissed(document);
-    // A previous connector may have left a Playnite GUID without its
-    // store ID. Use the complete cached snapshot even if Steam runs first.
-    let mut missing = unresolved(document, &keys);
-    // A saved Playnite identity blocks an import, not an existing Steam
-    // launch. Leave explicit removals in the list regardless.
-    let native: HashSet<_> = apps.iter().filter_map(steam::game_of).collect();
-    missing.extend(
-        apps.iter()
-            .filter_map(unlinked_tile)
-            .filter(|key| saved_steam(document, key).is_none_or(|id| !native.contains(&id))),
+    // A deletion always blocks the game. A legacy tile blocks only a new
+    // import, and only while its command or Playnite GUID can still launch.
+    let mut pending: HashMap<_, _> = apps
+        .iter()
+        .filter_map(|app| Some((unlinked_tile(app)?, Some(app))))
+        .collect();
+    pending.extend(
+        unresolved(document, &keys)
+            .into_iter()
+            .map(|key| (key, None)),
     );
-    missing.retain(|key| {
-        if let Some(id) = saved_steam(document, key) {
+    if !pending.is_empty() {
+        let native: HashSet<_> = apps.iter().filter_map(steam::game_of).collect();
+        let mut resolve = |key: &str, tile: Option<&Value>, game: Option<&playnite::Game>| {
+            let Some(id) = saved_steam(document, key).or_else(|| game?.steam_id) else {
+                return;
+            };
+            if tile.is_some_and(|app| {
+                native.contains(&id)
+                    || (game.is_some_and(|g| !g.installed)
+                        && app["cmd"].as_str().unwrap_or("").trim().is_empty())
+            }) {
+                return;
+            }
             keys.push(format!("steam:{id}"));
-            return false;
-        }
-        true
-    });
-    if !missing.is_empty() {
+        };
         crate::playnite::with_complete_games(|games| {
-            keys.extend(games.iter().filter_map(|game| {
-                let id = game.steam_id?;
-                missing
-                    .contains(&library::playnite_dismissed_key(&game.id))
-                    .then(|| format!("steam:{id}"))
-            }));
+            for game in games {
+                let key = library::playnite_dismissed_key(&game.id);
+                if let Some(tile) = pending.remove(&key) {
+                    resolve(&key, tile, Some(game));
+                }
+            }
         });
+        for (key, tile) in pending {
+            resolve(&key, tile, None);
+        }
     }
     include_steam_aliases(document, &mut keys);
     keys
