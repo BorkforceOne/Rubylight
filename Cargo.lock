@@ -2565,6 +2565,7 @@ dependencies = [
  "aes",
  "aes-gcm",
  "cbc",
+ "if-addrs",
  "libc",
  "nightjar-policy",
  "rand_core 0.6.4",

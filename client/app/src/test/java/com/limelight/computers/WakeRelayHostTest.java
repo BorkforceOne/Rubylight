@@ -8,6 +8,7 @@ import static org.junit.Assert.fail;
 import static org.robolectric.Shadows.shadowOf;
 
 import android.app.Application;
+import android.app.Notification;
 import android.app.Service;
 import android.content.Intent;
 import android.os.Looper;
@@ -24,7 +25,10 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
 import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowService;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -195,17 +199,31 @@ public class WakeRelayHostTest {
         assertEquals(WakeRelayService.ACTION_STOP, stop.getAction());
     }
 
+    /** Counts what the service asks for: its notification is gone again once it has stopped. */
+    @Implements(Service.class)
+    public static class ForegroundCalls extends ShadowService {
+        static int started;
+        @Implementation
+        @Override
+        protected void startForeground(int id, Notification notification) throws Exception {
+            assertFalse("before the stop", isForegroundStopped());
+            started++;
+            super.startForeground(id, notification);
+        }
+    }
+
     @Test
-    @Config(sdk = {26, 28}, qualifiers = "television")
+    @Config(sdk = {26, 28}, qualifiers = "television", shadows = ForegroundCalls.class)
     public void stopActionStillEntersForegroundBeforeStopping() {
+        ForegroundCalls.started = 0;
         FakeEngine fake = new FakeEngine();
         WakeRelayService.engine = fake;
         ServiceController<WakeRelayService> controller = Robolectric.buildService(WakeRelayService.class).create();
         WakeRelayService service = controller.get();
         assertEquals(Service.START_NOT_STICKY,
                 service.onStartCommand(action(WakeRelayService.ACTION_STOP), 0, 1));
-        assertNotNull("startForegroundService requires startForeground even when stopping",
-                shadowOf(service).getLastForegroundNotification());
+        assertEquals("startForegroundService requires startForeground even when stopping", 1, ForegroundCalls.started);
+        assertTrue(shadowOf(service).isForegroundStopped());
         assertTrue(fake.eventLog().isEmpty());
         service.onDestroy();
     }

@@ -158,7 +158,7 @@ pub fn ask(
             let caps = client.native_capabilities();
             if let Ok(caps) = &caps
                 && let Err(why) = verify_server_id(
-                    &server_id(&shared.unique_id, &entry.extra),
+                    server_id(&shared.unique_id, &entry.extra),
                     &caps.host.unique_id,
                 )
             {

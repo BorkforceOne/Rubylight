@@ -70,8 +70,10 @@ fn client_commands_follow_layers_as_a_whole_and_can_be_none() {
     )]));
     assert_eq!(broken.apply(&global).client_command_start, "all-start");
     // A PC's and a game's saved layers retain their commands.
-    let mut record = HostRecord::default();
-    record.settings = Some(pc);
+    let mut record = HostRecord {
+        settings: Some(pc),
+        ..Default::default()
+    };
     record.save_app_settings("uuid", 7, game);
     let json = serde_json::to_string(&record).unwrap();
     let read: HostRecord = serde_json::from_str(&json).unwrap();

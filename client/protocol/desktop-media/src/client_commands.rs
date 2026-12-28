@@ -588,7 +588,7 @@ mod tests {
         let marker = dir.join("waited");
         let run = ClientCommandRun::new(
             Commands {
-                start: marker_command(&marker, "ok"),
+                start: marker_command(&marker, "waited"),
                 wait: true,
                 ..Default::default()
             },
@@ -740,7 +740,7 @@ mod tests {
         let forged = dir.join(format!("{NOTE_PREFIX}forged.ref"));
         nightjar_desktop_config::config::write_private(
             &forged,
-            serde_json::json!({"end":end,"layer":"PC"})
+            serde_json::json!({"end":end,"layer":"pc"})
                 .to_string()
                 .as_bytes(),
         )
