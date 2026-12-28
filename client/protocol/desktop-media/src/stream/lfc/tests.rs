@@ -561,3 +561,35 @@ fn a_shorter_floor_is_learned_and_kept_clear_of() {
     );
     assert!(alone >= 490 && kept <= 8, "{kept} of {alone}");
 }
+
+#[test]
+fn the_stream_repeats_by_itself_only_for_whole_pictures_at_the_pcs_times() {
+    use PacingMode::{HostTimes, Immediate, Vsync};
+    let auto = Repeats::choose(None);
+    assert!(auto.runs(HostTimes, VrrSync::Scan) && auto.by_stream());
+    // Pictures shown as they come, torn ones, and a display whose scan line is not trusted.
+    assert!(!auto.runs(Immediate, VrrSync::Scan));
+    assert!(!auto.runs(Vsync, VrrSync::Scan));
+    for sync in [VrrSync::Off, VrrSync::Present1, VrrSync::Blank] {
+        assert!(!auto.runs(HostTimes, sync), "{sync:?}");
+    }
+}
+
+#[test]
+fn the_switch_chooses_who_repeats() {
+    use PacingMode::{HostTimes, Immediate, Vsync};
+    for text in ["1", " on "] {
+        let always = Repeats::choose(Some(text));
+        assert!(always.by_stream());
+        assert!(always.runs(Immediate, VrrSync::Off) && always.runs(HostTimes, VrrSync::Scan));
+        assert!(!always.runs(Vsync, VrrSync::Scan));
+    }
+    let count = Repeats::choose(Some(" Count"));
+    assert!(count.runs(HostTimes, VrrSync::Scan) && !count.by_stream());
+    let off = Repeats::choose(Some("0"));
+    assert!(!off.runs(HostTimes, VrrSync::Scan) && !off.by_stream());
+    // A word that is no switch changes nothing.
+    for text in ["", "maybe"] {
+        assert_eq!(Repeats::choose(Some(text)), Repeats::choose(None));
+    }
+}

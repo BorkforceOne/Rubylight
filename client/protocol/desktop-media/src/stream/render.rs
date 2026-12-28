@@ -753,7 +753,7 @@ impl Streaming {
             || (probe
                 && self.pacer.mode == PacingMode::HostTimes
                 && self.keeper_on
-                && self.keeper_repeats);
+                && self.repeats.by_stream());
         if holds {
             // SAFETY: a live renderer.
             self.direct_motion.presenting(Some(

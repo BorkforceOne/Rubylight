@@ -1,8 +1,8 @@
 //! Low frame rate compensation for a VRR display, done by the stream.
 //!
-//! The repeats are off unless `NIGHTJAR_VRR_LFC=1`: on screen they spared pictures a scan under
-//! way for a steady 60 Hz script only, and the waits for a scan's end cost cadence (the README's
-//! "Low frame rates on a VRR display" has the runs). `NIGHTJAR_VRR_LFC=count` only counts.
+//! On Windows the repeats are on while the stream shows whole pictures at the PC's frame times
+//! ([`Repeats`]): the driver's own compensation holds an uneven game's pictures back, by 8 ms when
+//! they meet one of its scans (the README's "Low frame rates on a VRR display" has the runs).
 //!
 //! A VRR panel waits for a present only so long. After the longest interval of its range (the
 //! floor, 1/48 s on most) it scans the last picture again by itself, and that scan takes as long
@@ -31,6 +31,8 @@
 //! Everything here takes times in microseconds on the session clock and is tested on its own;
 //! the presenter gives it the presents and the beam.
 
+use super::present::{PacingMode, VrrSync};
+
 /// Kept between a repeat and what it must not meet, on top of the scan (µs).
 pub const GUARD_US: u64 = 1_000;
 /// The longest a panel is taken to wait before it refreshes by itself, until the scan line shows
@@ -56,6 +58,52 @@ const FOREIGN_AFTER_US: u64 = 6_000;
 /// Scans of the panel's own that have to agree within [`AGREE_US`] before the floor moves to them.
 const SIGHTINGS: usize = 3;
 const AGREE_US: u64 = 1_500;
+
+/// Who shows a picture again on a VRR display that will not wait for the game's next one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Repeats {
+    /// The stream, while it shows whole pictures at the PC's frame times: the default.
+    Auto,
+    /// The stream, in every pacing without V-Sync (`NIGHTJAR_VRR_LFC=1`).
+    Always,
+    /// The display; the stream counts the pictures that meet a scan (`count`).
+    Count,
+    /// The display (`0`).
+    Off,
+}
+
+impl Repeats {
+    /// What `NIGHTJAR_VRR_LFC` asks for.
+    pub fn choose(env: Option<&str>) -> Self {
+        let Some(mode) = env.map(str::trim) else {
+            return Self::Auto;
+        };
+        if mode.eq_ignore_ascii_case("count") {
+            return Self::Count;
+        }
+        match super::connect::flag_value(mode) {
+            Some(true) => Self::Always,
+            Some(false) => Self::Off,
+            None => Self::Auto,
+        }
+    }
+
+    /// Whether the keeper runs in a stream with this pacing and this sync of its presents.
+    pub fn runs(self, pacing: PacingMode, sync: VrrSync) -> bool {
+        match self {
+            Self::Auto => pacing == PacingMode::HostTimes && sync == VrrSync::Scan,
+            Self::Always | Self::Count => {
+                matches!(pacing, PacingMode::Immediate | PacingMode::HostTimes)
+            }
+            Self::Off => false,
+        }
+    }
+
+    /// Whether the stream presents the held picture again itself.
+    pub fn by_stream(self) -> bool {
+        matches!(self, Self::Auto | Self::Always)
+    }
+}
 
 /// No panel is taken to wait longer than this (10 Hz).
 const LONGEST_FLOOR_US: u64 = 100_000;

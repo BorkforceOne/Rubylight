@@ -488,7 +488,7 @@ impl Streaming {
                 );
             }
         }
-        if !syncs && (self.pacer.mode != PacingMode::HostTimes || !self.keeper_repeats) {
+        if !syncs && (self.pacer.mode != PacingMode::HostTimes || !self.repeats.by_stream()) {
             return false;
         }
         // The one before may be for the desktop's pointer and still wait to be on the screen.
@@ -795,10 +795,7 @@ impl Streaming {
     /// refreshing on present and whose scan it calibrated, and off otherwise (`lfc::Keeper`).
     pub(in crate::stream) fn sync_keeper(&mut self) {
         let scan_us = (self.vrr.lfc
-            && matches!(
-                self.pacer.mode,
-                PacingMode::Immediate | PacingMode::HostTimes
-            )
+            && self.repeats.runs(self.pacer.mode, self.vrr.sync)
             && self.vrr.display_vrr())
         .then(|| {
             self.race_probe
@@ -817,22 +814,31 @@ impl Streaming {
         if scan_us.is_some() != self.keeper_on {
             self.keeper_on = scan_us.is_some();
             match scan_us {
-                Some(scan_us) if self.keeper_repeats => eprintln!(
-                    "nightjar: VRR low frame rate: the stream repeats pictures before the panel does (NIGHTJAR_VRR_LFC=1; a scan takes {:.2} ms)",
+                Some(scan_us) if self.repeats.by_stream() => eprintln!(
+                    "nightjar: VRR low frame rate: the stream repeats pictures before the panel does (a scan takes {:.2} ms)",
                     scan_us as f64 / 1e3
                 ),
                 Some(_) => eprintln!(
                     "nightjar: VRR low frame rate: counting the pictures that meet a scan (NIGHTJAR_VRR_LFC=count), the display repeats pictures itself"
                 ),
                 None => {
-                    eprintln!("nightjar: VRR low frame rate: off, the display's scan is not known")
+                    eprintln!(
+                        "nightjar: VRR low frame rate: off, the display's scan is not known or the pacing changed"
+                    )
                 }
             }
         }
     }
 
+    /// When the held picture goes to a VRR panel again. Not with frame generation, whose pictures
+    /// fill the same gaps, nor in split screen, where two streams share one present.
     pub(super) fn lfc_due_us(&self, now_us: u64) -> Option<u64> {
-        if !self.keeper_on || !self.keeper_repeats || !self.first_frame {
+        if !self.keeper_on
+            || !self.repeats.by_stream()
+            || !self.first_frame
+            || self.split.is_some()
+            || self.frame_gen_takes_refreshes()
+        {
             return None;
         }
         let keeper = self.keeper.as_ref()?;
@@ -862,6 +868,8 @@ impl Streaming {
             keeper.forget();
             return false;
         };
+        #[cfg(windows)]
+        let read_us = session::now_us();
         let since_scan_us = beam.since_scan_ns(&sample) / 1000;
         let scanning = beam.row_of(&sample).is_some();
         let seen = keeper.observe(now, since_scan_us, scanning, false);
@@ -875,7 +883,15 @@ impl Streaming {
             keeper.scan_under_way(now, since_scan_us);
             return false;
         }
-        !seen.foreign
+        if seen.foreign {
+            return false;
+        }
+        #[cfg(windows)]
+        self.screen_times.before_repeat(
+            read_us,
+            crate::stream::screen_times::Reading::new(&beam, sample.line),
+        );
+        true
     }
 
     /// Whether Frame Warp shows the held picture again now, its shift having moved

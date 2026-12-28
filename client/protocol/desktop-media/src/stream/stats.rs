@@ -559,15 +559,8 @@ impl Streaming {
                 ));
             }
         }
-        if let Some(keeper) = self
-            .keeper
-            .as_ref()
-            .filter(|keeper| keeper.repeats > 0 || self.scan_waits.0 > 0)
-        {
-            pacing.push_str(&format!(
-                ", {} repeats, {} waited for a scan",
-                keeper.repeats, self.scan_waits.0
-            ));
+        if let Some(keeper) = self.keeper.as_ref().filter(|keeper| keeper.repeats > 0) {
+            pacing.push_str(&format!(", {} repeats", keeper.repeats));
         }
         if (self.pacer.mode == PacingMode::HostTimes || self.pacer.host_grid())
             && let Some(delay) = self.pacer.clock.delay_us()
