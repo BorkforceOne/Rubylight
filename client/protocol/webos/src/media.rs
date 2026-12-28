@@ -1265,6 +1265,8 @@ impl VideoDecoder for LegacyVideo {
 /// how much).
 struct AudioOut {
     device: u32,
+    /// Repeat at shutdown beside the queue totals in case the TV rotated the log.
+    report: String,
     pause: unsafe extern "C" fn(u32, std::ffi::c_int),
     queue: unsafe extern "C" fn(u32, *const std::ffi::c_void, u32) -> std::ffi::c_int,
     queued: unsafe extern "C" fn(u32) -> u32,
@@ -1274,6 +1276,7 @@ struct AudioOut {
 }
 
 #[repr(C)]
+#[derive(Default)]
 struct AudioSpec {
     freq: std::ffi::c_int,
     format: u16,
@@ -1290,8 +1293,42 @@ const SDL_INIT_AUDIO: u32 = 0x10;
 /// `AUDIO_S16SYS` on the TV's little-endian ARM.
 const SDL_AUDIO_S16: u16 = 0x8010;
 
+impl AudioSpec {
+    fn open_queue(
+        rate: u32,
+        opus_channels: usize,
+        open: impl FnOnce(&Self, &mut Self) -> u32,
+    ) -> Option<(u32, String)> {
+        let desired = Self {
+            freq: rate as std::ffi::c_int,
+            format: SDL_AUDIO_S16,
+            channels: 2,
+            samples: SDL_PERIOD,
+            ..Self::default()
+        };
+        let mut obtained = Self::default();
+        let device = open(&desired, &mut obtained);
+        (device != 0).then(|| (device, obtained.report(opus_channels)))
+    }
+
+    /// SDL2 reports the application side of the queue. With allowed changes
+    /// set to zero it can still convert to a different device format internally.
+    fn report(&self, opus_channels: usize) -> String {
+        format!(
+            "legacy SDL returned {} Hz, format {:#06x}, {} channels, {} samples, \
+             Opus {opus_channels} channels, Nightjar stereo conversion {}, \
+             SDL device conversion unknown",
+            self.freq,
+            self.format,
+            self.channels,
+            self.samples,
+            if opus_channels == 2 { "no" } else { "yes" },
+        )
+    }
+}
+
 impl AudioOut {
-    fn open(rate: u32) -> Result<Self, String> {
+    fn open(rate: u32, opus_channels: usize) -> Result<Self, String> {
         let Some(_sdl_guard) = crate::sdl::audio_guard() else {
             return Err("SDL is shutting down".into());
         };
@@ -1341,28 +1378,21 @@ impl AudioOut {
         if unsafe { init(SDL_INIT_AUDIO) } != 0 {
             return Err(format!("SDL audio could not start: {}", error()));
         }
-        let desired = AudioSpec {
-            freq: rate as std::ffi::c_int,
-            format: SDL_AUDIO_S16,
-            channels: 2,
-            silence: 0,
-            samples: SDL_PERIOD,
-            padding: 0,
-            size: 0,
-            callback: None,
-            userdata: std::ptr::null_mut(),
-        };
-        // SAFETY: `desired` is a complete SDL_AudioSpec; no obtained spec is asked for, so SDL
-        // converts to the device's format itself.
-        let device = unsafe { open(std::ptr::null(), 0, &desired, std::ptr::null_mut(), 0) };
-        if device == 0 {
+        let Some((device, report)) =
+            AudioSpec::open_queue(rate, opus_channels, |desired, obtained| {
+                // SAFETY: both specs live through the call. Keep allowed changes at zero:
+                // the queue still takes stereo S16 at the decoder's rate.
+                unsafe { open(std::ptr::null(), 0, desired, obtained, 0) }
+            })
+        else {
             let message = format!("SDL audio device could not open: {}", error());
             // SAFETY: balances the init above.
             unsafe { quit_subsystem(SDL_INIT_AUDIO) };
             return Err(message);
-        }
+        };
         Ok(Self {
             device,
+            report,
             pause,
             queue,
             queued,
@@ -1574,14 +1604,14 @@ impl AudioRenderer for SdlAudio {
                 self.shared.fail_audio(e);
                 -1
             })?;
-        let out = AudioOut::open(setup.opus.sample_rate).map_err(|e| {
+        let out = AudioOut::open(setup.opus.sample_rate, decoder.channels).map_err(|e| {
             self.shared.fail_audio(e);
             -1
         })?;
         logf!(
-            "audio: opus {} channels -> stereo SDL at {} Hz, legacy path",
-            setup.opus.channel_count,
-            setup.opus.sample_rate
+            "audio: requested {} Hz stereo S16, {SDL_PERIOD} samples, {}",
+            setup.opus.sample_rate,
+            out.report
         );
         self.rate = setup.opus.sample_rate.max(1);
         self.level = QueueLevel::new(setup.samples_per_frame, self.rate);
@@ -1638,8 +1668,10 @@ impl AudioRenderer for SdlAudio {
     }
 
     fn cleanup(&mut self) {
-        if self.started {
-            logf!("{}", self.level.summary());
+        if self.started
+            && let Some(out) = &self.out
+        {
+            logf!("{}, {}", self.level.summary(), out.report);
         }
         self.out = None;
         self.decoder = None;
@@ -2617,6 +2649,34 @@ mod tests {
         assert_eq!(fit_area(1920, 1080), (0, 0, 1920, 1080));
         assert_eq!(fit_area(640, 480), (240, 0, 1440, 1080));
         assert_eq!(fit_area(1920, 800), (0, 140, 1920, 800));
+    }
+
+    #[test]
+    fn legacy_audio_reports_the_returned_spec_and_only_known_conversions() {
+        let (_, stereo) = AudioSpec::open_queue(48_000, 2, |request, obtained| {
+            assert_eq!(request.samples, 512);
+            obtained.freq = request.freq;
+            obtained.format = request.format;
+            obtained.channels = request.channels;
+            obtained.samples = request.samples;
+            1
+        })
+        .unwrap();
+        assert!(stereo.contains("48000 Hz, format 0x8010, 2 channels, 512 samples"));
+        assert!(stereo.contains("Nightjar stereo conversion no"));
+        assert!(stereo.contains("SDL device conversion unknown"));
+
+        let (_, report) = AudioSpec::open_queue(48_000, 6, |_, obtained| {
+            obtained.freq = 44_100;
+            obtained.format = 0x8120;
+            obtained.channels = 4;
+            obtained.samples = 1024;
+            2
+        })
+        .unwrap();
+        assert!(report.contains("44100 Hz, format 0x8120, 4 channels, 1024 samples"));
+        assert!(report.contains("Opus 6 channels, Nightjar stereo conversion yes"));
+        assert!(AudioSpec::open_queue(48_000, 2, |_, _| 0).is_none());
     }
 
     #[test]
