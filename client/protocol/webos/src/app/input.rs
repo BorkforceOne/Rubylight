@@ -39,7 +39,31 @@ fn printable(key: &sdl::Key) -> Option<char> {
     }
     let c = char::from(key.keycode as u8);
     Some(if key.modifiers & sdl::KMOD_SHIFT != 0 {
-        c.to_ascii_uppercase()
+        match c {
+            'a'..='z' => c.to_ascii_uppercase(),
+            '0' => ')',
+            '1' => '!',
+            '2' => '@',
+            '3' => '#',
+            '4' => '$',
+            '5' => '%',
+            '6' => '^',
+            '7' => '&',
+            '8' => '*',
+            '9' => '(',
+            ';' => ':',
+            '-' => '_',
+            '/' => '?',
+            '.' => '>',
+            ',' => '<',
+            '\'' => '"',
+            '[' => '{',
+            ']' => '}',
+            '\\' => '|',
+            '=' => '+',
+            '`' => '~',
+            _ => c,
+        }
     } else {
         c
     })
@@ -1016,7 +1040,7 @@ mod focus_tests {
     #[test]
     fn printable_repeats_reach_the_text_field() {
         let mut device = InputSource::Keyboard;
-        for (scancode, keycode, expected) in [(4, 97, 'A'), (44, 32, ' '), (45, 45, '-')] {
+        for (scancode, keycode, expected) in [(4, 97, 'A'), (44, 32, ' '), (45, 45, '_')] {
             let key = sdl::Key {
                 scancode,
                 keycode,
@@ -1027,6 +1051,49 @@ mod focus_tests {
             assert_eq!(nav, None);
             assert_eq!(printable(&key), Some(expected));
             assert_eq!(event.apply(&mut launcher()), Some(InputSource::Keyboard));
+        }
+    }
+
+    #[test]
+    fn printable_maps_shifted_ascii_punctuation_and_digits_for_urls() {
+        let cases = [
+            (';', ':'),
+            ('-', '_'),
+            ('/', '?'),
+            ('.', '>'),
+            (',', '<'),
+            ('\'', '"'),
+            ('[', '{'),
+            (']', '}'),
+            ('\\', '|'),
+            ('=', '+'),
+            ('`', '~'),
+            ('0', ')'),
+            ('1', '!'),
+            ('2', '@'),
+            ('3', '#'),
+            ('4', '$'),
+            ('5', '%'),
+            ('6', '^'),
+            ('7', '&'),
+            ('8', '*'),
+            ('9', '('),
+            ('a', 'A'),
+            (' ', ' '),
+        ];
+        for (raw, shifted) in cases {
+            let unshifted_key = sdl::Key {
+                scancode: 0,
+                keycode: i32::from(raw as u8),
+                modifiers: 0,
+                repeat: false,
+            };
+            assert_eq!(printable(&unshifted_key), Some(raw), "unshifted {raw:?}");
+            let shifted_key = sdl::Key {
+                modifiers: sdl::KMOD_SHIFT,
+                ..unshifted_key
+            };
+            assert_eq!(printable(&shifted_key), Some(shifted), "shifted {raw:?}");
         }
     }
 
