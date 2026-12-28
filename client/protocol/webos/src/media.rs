@@ -104,8 +104,8 @@ const NEVER_TAKEN: &str = en(
     "The TV’s decoder took no picture of this stream. Close other apps that play video, or choose another Video codec in Settings.",
 );
 
-/// One deadline covers both the key frame and its display. Only a decoder opened
-/// without callbacks can recover on accepting the key frame alone.
+/// One deadline covers the key frame and, for large modes with callbacks, its display.
+/// Ordinary modes recover as soon as the replacement takes the key frame.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LegacyRecovery {
     Idle,
@@ -1000,8 +1000,9 @@ struct LegacyVideo {
     owner: Option<u64>,
     /// A single picture from the replacement must not buy another restart.
     reopened: bool,
-    /// Only modes above 1080p60 need evidence that the TV can show them.
-    watched: Option<(Mode, PictureWatch)>,
+    /// Retain the mode after the first picture so a restart uses the same reporting rule.
+    large_mode: Option<Mode>,
+    startup_watch: Option<PictureWatch>,
     /// The bitrate the stream was started with.
     kbps: u32,
     /// Remembers what the TV shows nothing of.
@@ -1043,7 +1044,7 @@ impl LegacyVideo {
             self.kbps
         );
         (self.refuse)(refused);
-        self.watched = None;
+        self.startup_watch = None;
         if let Some(owner) = self.owner.take() {
             legacy.close_video_if_owner(owner);
         }
@@ -1092,7 +1093,8 @@ impl LegacyVideo {
                     .unwrap_or_else(|p| p.into_inner()) = Some(area);
                 // Ordinary playback can be healthy even when a registered callback stays
                 // silent. Only sustained play errors trigger recovery in those modes.
-                self.watched = large.map(|mode| (mode, PictureWatch::default()));
+                self.large_mode = large;
+                self.startup_watch = large.map(|_| PictureWatch::default());
             }
             (Err(e), Some(mode)) if legacy.opens_1080p(crate::APP_ID) => {
                 logf!("video: {e}");
@@ -1119,14 +1121,15 @@ impl LegacyVideo {
     /// Checks whether the TV shows the stream after accepting or refusing a picture at
     /// `now_us`. True once it shows nothing and the stream has ended.
     fn stays_black(&mut self, legacy: &ndl::LegacyNdl, taken: bool, now_us: u64) -> bool {
-        let (Some(owner), Some((mode, watch))) = (self.owner, &mut self.watched) else {
+        let (Some(owner), Some(mode), Some(watch)) =
+            (self.owner, self.large_mode, &mut self.startup_watch)
+        else {
             return false;
         };
-        let mode = *mode;
         match watch.given(taken, legacy.shows_pictures(owner), now_us) {
             Screen::Unchanged => false,
             Screen::Lit(us) => {
-                self.watched = None;
+                self.startup_watch = None;
                 logf!(
                     "video: the TV reported a picture {} ms after it was given the first one",
                     us / 1000
@@ -1207,9 +1210,10 @@ impl LegacyVideo {
                     Ok(Some(next)) => {
                         self.reopened = true;
                         self.owner = Some(next);
-                        self.watched = None;
-                        self.shared
-                            .watch_reopened_plane(legacy.shows_pictures(next).map(|_| next));
+                        self.startup_watch = None;
+                        let require_report =
+                            self.large_mode.is_some() && legacy.shows_pictures(next).is_some();
+                        self.shared.watch_reopened_plane(require_report.then_some(next));
                         logf!("video: reopened legacy NDL, waiting for a key frame");
                     }
                     Ok(None) => {}
@@ -1650,7 +1654,8 @@ pub fn video_decoder(shared: Arc<MediaShared>, kbps: u32) -> Box<dyn VideoDecode
             shared,
             owner: None,
             reopened: false,
-            watched: None,
+            large_mode: None,
+            startup_watch: None,
             kbps,
             refuse: decoder_limit::refuse,
         })
@@ -2101,7 +2106,8 @@ mod tests {
             shared: MediaShared::new(AudioConfiguration::STEREO, false),
             owner: None,
             reopened: false,
-            watched: None,
+            large_mode: None,
+            startup_watch: None,
             kbps,
             refuse: |what| REFUSED.lock().unwrap_or_else(|p| p.into_inner()).push(what),
         };
@@ -2335,8 +2341,8 @@ mod tests {
         assert_eq!(shared.frames.load(Ordering::Relaxed), 287);
         frame.frame_type = FrameType::Idr;
         assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
-        assert!(shared.stalled(), "accepting an IDR isn't a picture report");
-        report_picture(second);
+        assert!(!shared.stalled(), "ordinary playback recovered on the IDR");
+        assert_eq!(legacy.shows_pictures(second), Some(false));
         assert!(
             shared.take_error().is_empty(),
             "the app polls even on a still desktop"
@@ -2385,7 +2391,7 @@ mod tests {
     #[test]
     fn legacy_recovery_times_out_in_the_app_without_any_more_submissions() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        for (deltas, idr) in [(0, false), (3, false), (0, true)] {
+        for deltas in [0, 3] {
             let legacy = fake_legacy(1920);
             let mut video = legacy_1080p_stream(&legacy);
             let mut frame = Frame::default();
@@ -2397,10 +2403,6 @@ mod tests {
                 assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::NeedIdr);
             }
             assert_eq!(video.shared.frames.load(Ordering::Relaxed), 1);
-            if idr {
-                frame.frame_type = FrameType::Idr;
-                assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
-            }
             assert_eq!(video.owner, Some(owner));
             assert!(video.shared.take_error().is_empty());
             video.shared.load_again_at_us.store(1, Ordering::Relaxed);
@@ -2430,6 +2432,63 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_replacements_keep_playing_through_silent_or_late_callbacks() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        for (width, height) in [(1280, 720), (1920, 1080)] {
+            for late_report in [false, true] {
+                let legacy = fake_legacy(1920);
+                let (mut video, mut setup, limit) = large_legacy_stream(20_000);
+                setup.width = width;
+                setup.height = height;
+                video.setup_with(&legacy, limit, &setup).unwrap();
+                let mut frame = Frame::default();
+                frame.frame_type = FrameType::Idr;
+                assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+                let owner = reopen_stalled(&mut video, &legacy);
+                assert_eq!(legacy.shows_pictures(owner), Some(false));
+                frame.frame_type = FrameType::P;
+                assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::NeedIdr);
+                frame.frame_type = FrameType::Idr;
+                assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+                frame.frame_type = FrameType::P;
+                for n in 0..420 {
+                    if n == 300 {
+                        // Expire the original five-second deadline only if still armed.
+                        let deadline = &video.shared.load_again_at_us;
+                        if deadline.load(Ordering::Relaxed) != 0 {
+                            deadline.store(1, Ordering::Relaxed);
+                        }
+                        assert!(video.shared.take_failure().is_none());
+                    }
+                    if late_report && n == 360 {
+                        report_picture(owner);
+                    }
+                    assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+                }
+                assert_eq!(video.shared.frames.load(Ordering::Relaxed), 422);
+                assert_eq!(legacy.shows_pictures(owner), Some(late_report));
+                assert!(!video.shared.stalled());
+                assert_eq!(video.shared.load_again_at_us.load(Ordering::Relaxed), 0);
+                assert_eq!(video.owner, Some(owner));
+
+                // A new refusal must get its own full timeout, but no second restart.
+                LEGACY_PLAY_FAIL.store(true, Ordering::SeqCst);
+                assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::NeedIdr);
+                assert!(video.shared.take_failure().is_none());
+                video.shared.load_again_at_us.store(1, Ordering::Relaxed);
+                frame.frame_type = FrameType::Idr;
+                assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+                assert!(video.owner.is_none());
+                assert!(matches!(
+                    video.shared.take_failure(),
+                    Some(MediaFailure::Other(_))
+                ));
+                assert!(refused().is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn legacy_recovery_without_reports_finishes_on_the_first_accepted_key_frame() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let legacy = legacy_without_reports();
@@ -2448,16 +2507,11 @@ mod tests {
     #[test]
     fn legacy_recovery_requires_a_new_picture_even_after_a_successful_large_stream() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        for large in [false, true] {
+        for reports in [false, true] {
             let legacy = fake_legacy(3840);
-            let mut video = if large {
-                let (mut video, setup, limit) = large_legacy_stream(20_000);
-                video.setup_with(&legacy, limit, &setup).unwrap();
-                report_picture(video.owner.unwrap());
-                video
-            } else {
-                legacy_1080p_stream(&legacy)
-            };
+            let (mut video, setup, limit) = large_legacy_stream(20_000);
+            video.setup_with(&legacy, limit, &setup).unwrap();
+            report_picture(video.owner.unwrap());
             let mut frame = Frame::default();
             frame.frame_type = FrameType::Idr;
             assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
@@ -2480,8 +2534,17 @@ mod tests {
                 deadline
             );
             assert_eq!(video.owner, Some(second));
-            video.shared.load_again_at_us.store(1, Ordering::Relaxed);
-            assert!(!video.shared.take_error().is_empty());
+            if reports {
+                report_picture(second);
+                assert!(video.shared.take_failure().is_none());
+                assert!(!video.shared.stalled());
+            } else {
+                video.shared.load_again_at_us.store(1, Ordering::Relaxed);
+                assert!(matches!(
+                    video.shared.take_failure(),
+                    Some(MediaFailure::Other(_))
+                ));
+            }
             assert!(refused().is_empty());
             legacy.close_video();
         }
