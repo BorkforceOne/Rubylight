@@ -125,48 +125,40 @@ impl Session {
             format,
             "rebuilding the Rubylight frame ring for the composed surface"
         );
-        self.replace_ring(layout, None)
+        self.replace_ring(layout)
     }
 
-    /// Old readers keep their own fences, imports and conversion until the last
-    /// clone drops. Never reinterpret or reuse any slot of the old generation.
-    pub(super) fn replace_ring(
-        &mut self,
-        mut layout: Layout,
-        direct: Option<DirectRgb>,
-    ) -> Result<()> {
+    /// A new ring of RGB pictures.
+    pub(super) fn replace_ring(&mut self, mut layout: Layout) -> Result<()> {
         layout.generation = next_generation(layout.generation);
         let flags = self
             .control
             .query(self.monitor.session_id)
             .map_or(0, |status| status.flags);
-        let access = if direct.is_some() {
-            anyhow::ensure!(
-                flags & rubylight_vdisplay_proto::control::MONITOR_D3D12 != 0,
-                "the current display swap chain is not on D3D12"
-            );
-            Access::Simultaneous
-        } else {
-            ring_access(self.gpu.vendor, self.control.caps(), flags)
-        };
-        let next = Ring::with_conversion(
+        let next = Ring::fenced(
             &self.gpu,
             self.compute.clone(),
             layout,
-            access,
+            ring_access(self.gpu.vendor, self.control.caps(), flags),
             self.zero_copy,
             Some(self.remote.clone()),
-            direct,
         )?;
+        self.hand_over(next)
+    }
+
+    /// Old readers keep their own fences, imports and conversion until the last
+    /// clone drops. Never reinterpret or reuse any slot of the old generation.
+    pub(super) fn hand_over(&mut self, next: Ring) -> Result<()> {
+        let layout = next.layout;
         let old_keys: Vec<usize> = self
             .ring
             .slots
             .iter()
             .map(|slot| slot.texture.as_raw() as usize)
             .collect();
-        if direct.is_some() {
-            // Allocating a full set of YUV slots can span several presents.
-            // Only retire RGB if the driver still approves this acquisition.
+        if next.fences.direct.is_some() {
+            // The YUV slots were made while RGB went on. Only retire it if the
+            // driver still approves this acquisition.
             anyhow::ensure!(
                 self.ring.section.header().begin_direct_switch(),
                 "display eligibility changed while preparing YUV slots"
@@ -221,7 +213,7 @@ impl Session {
                 detail = status.1,
                 "returning to RGB capture after direct conversion failed"
             );
-            return self.switch_conversion(None);
+            return self.return_to_rgb();
         }
         if let Some(reason) = fence_failure_reason(
             status.0,
@@ -244,9 +236,9 @@ impl Session {
                 // Same shape, new resources and fences: all old frame readers keep their
                 // own ownership until done. This is not an unstable-shape retry.
                 if self.ring.fences.direct.is_some() {
-                    return self.switch_conversion(None);
+                    return self.return_to_rgb();
                 }
-                return self.replace_ring(self.ring.layout, None);
+                return self.replace_ring(self.ring.layout);
             }
             Verdict::Reshape(width, height, format) => return self.reshape(width, height, format),
             Verdict::DeviceLost => {

@@ -20,6 +20,7 @@ use super::*;
 use crate::compute::Access;
 use butterpollo_media_policy::WarningSink;
 use butterpollo_media_policy::display_copy_times::Work;
+use butterpollo_media_policy::display_ring_ahead::Ahead;
 use butterpollo_media_policy::display_swap_chain::{Choice, Event};
 use butterpollo_media_policy::virtual_output::{PushedFrame, PushedFrames};
 #[cfg(test)]
@@ -72,6 +73,8 @@ pub struct Session {
     zero_copy: bool,
     /// Disabled for the session after the driver or host refuses direct conversion.
     direct_allowed: bool,
+    /// The ring of converted pictures that another thread makes meanwhile.
+    next_ring: Ahead<(Layout, DirectRgb), Result<Ring>>,
     /// The card needs far too long for the running conversions.
     slow_conversions: bool,
     frame: Arc<crate::timing::Signal>,
@@ -235,6 +238,7 @@ impl Session {
             wants_handoff,
             zero_copy,
             direct_allowed,
+            next_ring: Ahead::default(),
             slow_conversions: false,
             frame,
             cursor: None,
@@ -306,6 +310,7 @@ impl Session {
             .wanted(self.ring.section.header().latest())
             .is_some()
             || self.cursor.as_ref().is_some_and(CursorChannel::pending)
+            || self.direct_refused()
     }
 
     pub(super) fn carry_pointer(&self) -> Option<crate::cursor::Carried> {
@@ -327,7 +332,7 @@ impl Session {
 
     pub(super) fn next_gpu(&mut self, origin: u64) -> Result<Option<std::sync::Arc<GpuImage>>> {
         let now = Instant::now();
-        if now >= self.next_check {
+        if now >= self.next_check || self.direct_refused() {
             self.next_check = now + Duration::from_millis(100);
             if let Err(error) = self.check() {
                 let lost = crate::device_loss::DeviceLost::from_error(&error).is_some();

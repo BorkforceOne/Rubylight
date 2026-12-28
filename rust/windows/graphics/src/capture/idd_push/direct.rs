@@ -2,7 +2,8 @@
 
 use super::*;
 use butterpollo_config::config::Config;
-use rubylight_vdisplay_proto::control::CAP_DIRECT_RGB;
+use butterpollo_media_policy::display_ring_ahead::Poll;
+use rubylight_vdisplay_proto::control::{CAP_DIRECT_RGB, MONITOR_D3D12};
 
 /// Only with its own setting on, which is off by default. `d3d12` says what this display uses: a
 /// display made before D3D12 was turned off keeps it, and still gets no conversion.
@@ -41,12 +42,22 @@ impl Session {
         self.direct_allowed || self.ring.fences.direct.is_some()
     }
 
+    /// The driver gave up on converting. It wakes the capture then, which need not wait for its
+    /// next regular check: no picture comes until the ring has RGB again.
+    pub(super) fn direct_refused(&self) -> bool {
+        self.ring.fences.direct.is_some()
+            && refusal(self.ring.section.header().status().0, true, Duration::ZERO).is_some()
+    }
+
     pub(in crate::capture) fn set_direct_rgb(
         &mut self,
         requested: Option<DirectRgb>,
     ) -> Result<()> {
         let requested = requested.filter(|&c| self.direct_allowed && fits(self.ring.layout, c));
         let current = self.ring.fences.direct;
+        if requested.is_none() {
+            self.next_ring.forget();
+        }
         if current == requested || (current.is_none() && !self.started) {
             return Ok(());
         }
@@ -55,7 +66,7 @@ impl Session {
             // a failed generation before device recovery sees the failure.
             self.check()?;
             if self.ring.fences.direct.is_some() {
-                self.switch_conversion(None)?;
+                self.return_to_rgb()?;
             }
             return Ok(());
         }
@@ -80,13 +91,28 @@ impl Session {
             }
             ring::DirectSetup::Ready => {}
         }
+        // Neither is a set of YUV pictures made between two frames. RGB goes on while
+        // another thread makes it, for exactly this ring's successor.
+        let mut layout = self.ring.layout;
+        layout.generation = next_generation(layout.generation);
+        let (gpu, compute) = (self.gpu.clone(), self.compute.clone());
+        let remote = self.remote.clone();
+        let made = match self.next_ring.poll((layout, conversion), move || {
+            let access = Access::Simultaneous;
+            let direct = Some(conversion);
+            Ring::with_conversion(&gpu, compute, layout, access, true, Some(remote), direct)
+        }) {
+            Poll::Pending => return Ok(()),
+            Poll::Ready(made) => made,
+            Poll::Failed => Err(anyhow::anyhow!("its textures could not be made ahead")),
+        };
         // Keep the normal health-check cadence during preparation. Only
         // recheck immediately when a generation is about to be retired.
         self.check()?;
-        if !self.started {
+        if !self.started || next_generation(self.ring.layout.generation) != layout.generation {
             return Ok(());
         }
-        if let Err(error) = self.switch_conversion(Some(conversion)) {
+        if let Err(error) = made.and_then(|ring| self.start_direct(ring)) {
             if crate::device_loss::DeviceLost::from_error(&error).is_some()
                 || self.compute.is_stuck()
                 || self.ring.fences.failed.load(Ordering::Acquire)
@@ -98,19 +124,34 @@ impl Session {
             // Allocation can fail while the original RGB ring is still running.
             // A refused registration, however, has already retired that ring.
             if self.ring.fences.direct.is_some() {
-                self.switch_conversion(None)?;
+                self.return_to_rgb()?;
             }
         }
         Ok(())
     }
 
-    pub(super) fn switch_conversion(&mut self, direct: Option<DirectRgb>) -> Result<()> {
-        self.replace_ring(self.ring.layout, direct)?;
+    fn start_direct(&mut self, ring: Ring) -> Result<()> {
+        let status = self.control.query(self.monitor.session_id);
+        anyhow::ensure!(
+            status.is_ok_and(|status| status.flags & MONITOR_D3D12 != 0),
+            "the current display swap chain is not on D3D12"
+        );
+        self.hand_over(ring)?;
+        self.expect_a_picture();
+        Ok(())
+    }
+
+    pub(super) fn return_to_rgb(&mut self) -> Result<()> {
+        self.replace_ring(self.ring.layout)?;
+        self.expect_a_picture();
+        Ok(())
+    }
+
+    fn expect_a_picture(&mut self) {
         self.startup = self.opened;
         self.reshapes = 0;
         // Windows can stop presenting a static desktop. Ask it to compose a
         // fresh picture even if the driver has no retained RGB image to seed.
         crate::capture::window::redraw_all();
-        Ok(())
     }
 }
