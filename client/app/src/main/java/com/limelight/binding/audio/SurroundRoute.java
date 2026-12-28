@@ -23,7 +23,8 @@ final class SurroundRoute implements AudioRouting.OnRoutingChangedListener {
     private final AtomicBoolean changed = new AtomicBoolean();
     private Runnable stopDevices;
     private int remaining = STARTUP, logsLeft = 12;
-    private int mode, lastDevice, lastHdmi, pinned, retried = -1;
+    private AndroidAudioRenderer.VideoMode mode;
+    private int lastDevice, lastHdmi, pinned, retried = -1;
     private int lastKnownDirect = -1, lastProbe = -1;
     private long directCheckUntil;
     private String request;
@@ -38,7 +39,7 @@ final class SurroundRoute implements AudioRouting.OnRoutingChangedListener {
         this.context = context;
         this.track = track;
         started = renderer.uptimeMillis();
-        mode = renderer.videoModeId;
+        mode = renderer.videoMode;
         pinned = preferred != null && accepted ? preferred.getId() : 0;
         request = !accepted ? "refused" : preferred == null ? "default" : "accepted";
         Handler main = new Handler(Looper.getMainLooper());
@@ -69,7 +70,7 @@ final class SurroundRoute implements AudioRouting.OnRoutingChangedListener {
     }
 
     boolean due() {
-        return remaining > 0 || changed.get() || mode != renderer.videoModeId;
+        return remaining > 0 || changed.get() || mode != renderer.videoMode;
     }
 
     private static int listedMaximum(AudioDeviceInfo output) {
@@ -101,26 +102,31 @@ final class SurroundRoute implements AudioRouting.OnRoutingChangedListener {
 
     void sample(String preference, AudioDeviceInfo routed, int[][] attached) {
         long now = renderer.uptimeMillis();
-        int currentMode = renderer.videoModeId;
-        boolean modeChanged = mode != 0 && currentMode != 0 && currentMode != mode;
+        int type = routed == null ? -1 : routed.getType();
+        int id = routed == null ? 0 : routed.getId();
+        boolean hdmi = AudioOutputSupport.isHdmi(type);
+        boolean idChanged = id != 0 && lastDevice != 0 && lastDevice != id;
+        // A completed handoff ends both the old device's history and any pending confirmation.
+        if (idChanged || (routed != null && !hdmi)) {
+            lastKnownDirect = -1;
+            directCheckUntil = 0;
+        }
+        AndroidAudioRenderer.VideoMode currentMode = renderer.videoMode;
+        boolean modeChanged = mode.id() != 0 && currentMode.id() != 0 && currentMode != mode;
         boolean event = changed.getAndSet(false) || currentMode != mode;
         if (event) {
             remaining = Math.max(remaining, AFTER_CHANGE);
             candidate = 0;
         }
         if (mode != currentMode) {
+            // Only one switch can be anchored to the last reliable pre-switch probe.
+            boolean singleSwitch = modeChanged && currentMode.generation() == mode.generation() + 1;
+            directCheckUntil = singleSwitch && lastKnownDirect == 0 ? now + AFTER_CHANGE * 1000L : 0;
             mode = currentMode;
-            // Snapshot the last reliable answer before probing the new mode. Direct PCM may
-            // already have recovered before this switch, or may become available on its first sample.
-            directCheckUntil = modeChanged && lastKnownDirect == 0 ? now + AFTER_CHANGE * 1000L : 0;
         }
         boolean start = remaining == STARTUP;
         remaining--;
-        int type = routed == null ? -1 : routed.getType();
-        int id = routed == null ? 0 : routed.getId();
-        boolean hdmi = AudioOutputSupport.isHdmi(type);
         boolean automatic = AudioOutputSupport.OUTPUT_AUTO.equals(preference);
-        boolean idChanged = id != 0 && lastDevice != 0 && lastDevice != id;
         boolean newRoute = id != lastDevice;
         if (id != 0) lastDevice = id;
         if (hdmi) lastHdmi = id;
@@ -136,8 +142,8 @@ final class SurroundRoute implements AudioRouting.OnRoutingChangedListener {
         }
         int maximum = listedMaximum(routed);
         int direct = hdmi || (routed == null && replacement != 0) ? renderer.directEligibility(track) : -1;
-        if (!renderer.stillUsingOutput(preference) || mode != renderer.videoModeId) return;
-        if (direct >= 0 || (routed != null && (!hdmi || idChanged))) lastKnownDirect = direct;
+        if (!renderer.stillUsingOutput(preference) || mode != renderer.videoMode) return;
+        if (hdmi && present && id != 0 && direct >= 0) lastKnownDirect = direct;
 
         int next = 0;
         String why = null;
@@ -182,7 +188,7 @@ final class SurroundRoute implements AudioRouting.OnRoutingChangedListener {
     }
 
     String settledReason() {
-        return !changed.get() && mode == renderer.videoModeId && renderer.stillUsingOutput(AudioOutputSupport.OUTPUT_AUTO)
+        return !changed.get() && mode == renderer.videoMode && renderer.stillUsingOutput(AudioOutputSupport.OUTPUT_AUTO)
                 ? settled : null;
     }
 }

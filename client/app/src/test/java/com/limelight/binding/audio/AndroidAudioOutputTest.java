@@ -643,6 +643,89 @@ public class AndroidAudioOutputTest {
         renderer.cleanup();
     }
 
+    @Test @Config(sdk = 30)
+    public void completedHdmiHandoffAtModeSwitchDoesNotUseThePreviousDevicesProbe() {
+        checkCompletedHdmiHandoff(false);
+    }
+
+    @Test @Config(sdk = 30)
+    public void completedHdmiHandoffDuringConfirmationCancelsThePreviousDevicesCandidate() {
+        checkCompletedHdmiHandoff(true);
+    }
+
+    private static void checkCompletedHdmiHandoff(boolean afterFirstPositive) {
+        MultichannelProbeRenderer renderer = automaticHdmi(0);
+        assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+        RecordingTrack track = renderer.createdTracks.get(0);
+        renderer.noteVideoMode(11);
+        renderer.eligibility = 1;
+        if (afterFirstPositive) renderer.playSecond();
+        track.routed = output(AudioDeviceInfo.TYPE_HDMI, 17);
+        renderer.attached = new int[][] {{17, AudioDeviceInfo.TYPE_HDMI}};
+        if (afterFirstPositive) track.listener.onRoutingChanged(track);
+        for (int i = 0; i < 5; i++) renderer.playSecond();
+        assertEquals(0, renderer.recreations);
+        assertTrue(track.requests.isEmpty());
+        assertEquals(AudioTrack.PLAYSTATE_PLAYING, track.getPlayState());
+        renderer.cleanup();
+    }
+
+    @Test @Config(sdk = 30)
+    public void modeSwitchAwayAndBackBetweenSamplesCancelsConfirmation() {
+        checkInterruptedMode(false);
+    }
+
+    @Test @Config(sdk = 30)
+    public void modeSwitchAwayAndBackDuringAProbeCancelsConfirmation() {
+        checkInterruptedMode(true);
+    }
+
+    private static void checkInterruptedMode(boolean duringProbe) {
+        MultichannelProbeRenderer renderer = automaticHdmi(0);
+        assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+        renderer.noteVideoMode(11);
+        renderer.eligibility = 1;
+        renderer.playSecond();
+        Runnable switchBack = () -> {
+            renderer.noteVideoMode(12);
+            renderer.noteVideoMode(11);
+        };
+        if (duringProbe) renderer.duringProbe = switchBack;
+        else switchBack.run();
+        renderer.playSecond();
+        renderer.duringProbe = null;
+        for (int i = 0; i < 4; i++) renderer.playSecond();
+        assertEquals(0, renderer.recreations);
+        renderer.cleanup();
+    }
+
+    @Test @Config(sdk = 30)
+    public void directRecoveryNeedsTwoPositivesOnTheDeviceObservedBeforeTheSwitch() {
+        // Switch at second 2. Vary when direct playback becomes available and when Android
+        // finishes a handoff to B (0 keeps A). Duplicate display callbacks do not change mode.
+        for (int handoff = 0; handoff <= 3; handoff++) {
+            for (int eligible = 1; eligible <= 3; eligible++) {
+                MultichannelProbeRenderer renderer = automaticHdmi(0);
+                assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+                RecordingTrack first = renderer.createdTracks.get(0);
+                boolean recover = handoff < 2 && eligible >= 2;
+                for (int second = 1; second <= 5; second++) {
+                    if (second == handoff) {
+                        renderer.routeAtPlay = first.routed = output(AudioDeviceInfo.TYPE_HDMI, 17);
+                        renderer.attached = new int[][] {{17, AudioDeviceInfo.TYPE_HDMI}};
+                    }
+                    if (second == eligible) renderer.eligibility = 1;
+                    if (second >= 2) renderer.noteVideoMode(11);
+                    renderer.playSecond();
+                    assertEquals("handoff=" + handoff + " eligible=" + eligible + " second=" + second,
+                            recover && second > eligible ? 1 : 0, renderer.recreations);
+                }
+                assertTrue(first.requests.isEmpty());
+                renderer.cleanup();
+            }
+        }
+    }
+
     @Test public void stableEligibilityOrAnUnconfirmedChangeLeavesAPlayingHdmiTrackAlone() {
         for (int initial : new int[] {-1, 0, 1}) {
             MultichannelProbeRenderer renderer = automaticHdmi(initial);

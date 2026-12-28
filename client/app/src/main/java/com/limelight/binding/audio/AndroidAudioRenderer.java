@@ -27,7 +27,9 @@ public class AndroidAudioRenderer implements AudioRenderer {
     private volatile String audioOutputDevice;
     // Another output was picked while the stream plays; the audio thread moves the sound there.
     private volatile boolean outputPicked;
-    volatile int videoModeId;
+    // Publish ID and generation together so an away-and-back switch cannot look like a stable mode.
+    record VideoMode(int id, int generation) {}
+    volatile VideoMode videoMode = new VideoMode(0, 0);
     // "Play sound as media": AudioOutputSupport.pcmAttributes.
     private final boolean asMedia;
     // "Sound buffer" fixed floor in ms; 0 for Automatic.
@@ -182,7 +184,8 @@ public class AndroidAudioRenderer implements AudioRenderer {
 
     /** The active video display's mode, or zero when it is off. Only the writer acts on changes. */
     public void noteVideoMode(int modeId) {
-        videoModeId = modeId;
+        VideoMode previous = videoMode;
+        if (previous.id() != modeId) videoMode = new VideoMode(modeId, previous.generation() + 1);
     }
 
     boolean stillUsingOutput(String preference) {
