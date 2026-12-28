@@ -176,6 +176,7 @@ impl Session {
         self.compute = self.ring.fences.compute.clone();
         self.consumer = Consumer::new(layout.generation, layout.slot_count);
         self.slow_conversions = false;
+        self.settled_acquired = 0;
         self.copy_times.new_ring();
         self.opened = Instant::now();
         self.next_check = self.opened;

@@ -50,9 +50,7 @@ pub enum Why {
 /// What keeps a stream from asking for it. Ends by itself, or with the setting it names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Wait {
-    /// The display shows more pictures than the stream sends.
-    Rate,
-    /// The host measures each picture for HDR dynamic metadata.
+    /// The host measures each picture for HDR dynamic metadata and this GPU cannot read P010 planes.
     HdrMetadata,
     /// The pointer is drawn into the picture.
     Pointer,
@@ -127,9 +125,6 @@ impl Stream {
                 "Direct conversion is not in use: another stream opened this display without it. End all streams and connect again."
             }
             (State::Active, _) => "Direct conversion is in use.",
-            (State::Ready, Some(Wait::Rate)) => {
-                "Direct conversion is not in use: the virtual display runs faster than the stream. Set Virtual display refresh rate to Off (match stream rate)."
-            }
             (State::Ready, Some(Wait::HdrMetadata)) => {
                 "Direct conversion is not in use: HDR dynamic metadata needs the original picture. Turn it off to use direct conversion in HDR."
             }
@@ -286,7 +281,7 @@ mod tests {
             assert!(!state.allows(), "{why:?}");
             assert!(note(state, None).contains("continues without it"));
             // Not hidden behind what would keep it from asking as well.
-            assert_eq!(note(state, Some(Wait::Rate)), note(state, None));
+            assert_eq!(note(state, Some(Wait::HdrMetadata)), note(state, None));
         }
         assert!(State::Back(Why::Needed).allows() && State::Active.allows());
     }
@@ -316,10 +311,6 @@ mod tests {
             "Direct conversion is being prepared."
         );
         assert_eq!(said(State::Active, None), "Direct conversion is in use.");
-        assert_eq!(
-            said(State::Ready, Some(Wait::Rate)),
-            "Direct conversion is not in use: the virtual display runs faster than the stream. Set Virtual display refresh rate to Off (match stream rate)."
-        );
         assert_eq!(
             said(State::Ready, Some(Wait::HdrMetadata)),
             "Direct conversion is not in use: HDR dynamic metadata needs the original picture. Turn it off to use direct conversion in HDR."
@@ -383,12 +374,7 @@ mod tests {
     }
 
     #[test]
-    fn the_two_limits_name_the_setting_that_ends_them() {
-        let rate = note(State::Ready, Some(Wait::Rate));
-        assert!(
-            rate.contains("faster than the stream")
-                && rate.contains("Virtual display refresh rate")
-        );
+    fn the_hdr_limit_names_the_setting_that_ends_it() {
         assert!(note(State::Ready, Some(Wait::HdrMetadata)).contains("HDR dynamic metadata"));
         let stream = Stream {
             chosen: true,

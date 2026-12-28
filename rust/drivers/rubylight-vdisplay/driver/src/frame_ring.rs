@@ -194,6 +194,18 @@ impl RingHandles {
         }
     }
 
+    /// Ask the host for a one-shot settle redraw after a direct ring skipped an
+    /// over-rate frame and then went idle, without ever overwriting a non-streaming status.
+    pub fn request_direct_settle(&self) {
+        if self.is_direct() && !self.direct_failed.load(Ordering::Acquire) {
+            let header = self.header();
+            if header.status().0 == ring::STATUS_STREAMING {
+                header.set_status(ring::STATUS_STREAMING, ring::STREAMING_SETTLE);
+                self.signal();
+            }
+        }
+    }
+
     pub fn open_failed(&self, status: u32, detail: u32) {
         if self.is_direct()
             && !matches!(

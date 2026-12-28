@@ -107,6 +107,103 @@ impl RetainedSnapshotPolicy {
     }
 }
 
+/// Number of consecutive over-rate acquisitions allowed before direct cadence gating skips
+/// excess frames (keeps single clicks, keystrokes, and paired DWM compositions unskipped).
+pub const DIRECT_BURST_GRACE: u32 = 2;
+
+/// Stream frame period derived from the host's `W_STREAM_RATE_MHZ` header hint, or `None`
+/// when unknown.
+pub fn direct_stream_period(stream_rate_mhz: u32) -> Option<Duration> {
+    if stream_rate_mhz < 1_000 {
+        return None;
+    }
+    let period_ns = 1_000_000_000_000u64 / u64::from(stream_rate_mhz);
+    Some(Duration::from_nanos(
+        period_ns.clamp(1_000_000, 100_000_000),
+    ))
+}
+
+/// Stream-rate cadence gate for direct-conversion rings on virtual displays running faster
+/// than the stream (e.g. `virtual_display_refresh = legacy` at 2× stream rate, 4×, 480 Hz,
+/// or 1000 Hz VRR).
+///
+/// Never delays `IddCxSwapChainFinishedProcessingFrame`: DWM and games still present at the
+/// display's full refresh rate, while excess frames between stream ticks skip GPU conversion
+/// completely. Uses a bounded phase accumulator (`next_due`) with a small early-arrival lead
+/// (`period / 8`, capped at 2 ms) so matched-rate displays and non-integer refresh ratios
+/// convert at the full stream rate without stuttering. If motion stops right on a skipped
+/// frame, a one-shot settle deadline at `next_due` wakes the host once to nudge DWM.
+#[derive(Default, Debug)]
+pub struct DirectCadence {
+    last_acquire: Option<Instant>,
+    next_due: Option<Instant>,
+    fast_streak: u32,
+    skipped_settle: Option<Instant>,
+}
+
+impl DirectCadence {
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Decide whether a newly acquired frame on a direct-conversion ring should be converted
+    /// now (`true`) or skipped (`false`) with zero GPU work.
+    pub fn on_acquire(&mut self, now: Instant, stream_rate_mhz: u32, force_convert: bool) -> bool {
+        let Some(period) = direct_stream_period(stream_rate_mhz) else {
+            self.reset();
+            return true;
+        };
+        let early = (period / 8).min(Duration::from_millis(2));
+        let fast = self
+            .last_acquire
+            .is_some_and(|prev| now.saturating_duration_since(prev) + early < period);
+        self.last_acquire = Some(now);
+        if fast {
+            self.fast_streak = self.fast_streak.saturating_add(1);
+        } else {
+            self.fast_streak = 0;
+        }
+        let due_now = self.next_due.is_none_or(|due| now + early >= due);
+        if force_convert || self.fast_streak < DIRECT_BURST_GRACE || due_now {
+            self.skipped_settle = None;
+            self.next_due = Some(match self.next_due {
+                Some(due) if due_now && now.saturating_duration_since(due) < period => due + period,
+                _ => now + period,
+            });
+            return true;
+        }
+        self.skipped_settle = self.next_due;
+        false
+    }
+
+    /// A conversion attempt did not publish (e.g. ring busy): allow the next frame at once.
+    pub fn on_not_published(&mut self) {
+        self.next_due = None;
+        self.skipped_settle = None;
+    }
+
+    /// Returns `true` once when a skipped frame was not followed by a newer acquisition by
+    /// `next_due`, so the driver can ask the host for one settle redraw.
+    pub fn take_settle_due(&mut self, now: Instant) -> bool {
+        let due = self.skipped_settle.is_some_and(|at| now >= at);
+        if due {
+            self.skipped_settle = None;
+        }
+        due
+    }
+
+    /// Shorten the idle wait while a skipped-frame settle deadline is pending.
+    pub fn wait_ms(&self, now: Instant, idle: u32) -> u32 {
+        self.skipped_settle.map_or(idle, |due| {
+            let left = due
+                .saturating_duration_since(now)
+                .as_micros()
+                .div_ceil(1000);
+            u32::try_from(left).unwrap_or(idle).clamp(1, idle.max(1))
+        })
+    }
+}
+
 /// Number of consecutive sub-interval acquisitions allowed with zero pacing delay before
 /// burst pacing engages (lets paired DWM compositions `<2 ms` apart pass unpaced).
 pub const BURST_GRACE: u32 = 2;
@@ -688,5 +785,105 @@ mod tests {
         let acq5 = acq4 + Duration::from_micros(11_111);
         let fin5 = acq5 + Duration::from_micros(300);
         assert_eq!(pacer.on_frame(acq5, fin5, min_interval), Duration::ZERO);
+    }
+
+    #[test]
+    fn direct_cadence_passes_matched_slower_unknown_and_short_bursts_unskipped() {
+        let t0 = Instant::now();
+        let mut cadence = DirectCadence::default();
+        // Unknown stream rate converts every frame.
+        for i in 0..10u64 {
+            assert!(cadence.on_acquire(t0 + Duration::from_millis(i * 4), 0, false));
+        }
+        // Matched 60 Hz display for 60 fps stream with +/-1.5 ms jitter skips nothing.
+        cadence.reset();
+        let jitters_us = [0i64, -1_500, 1_200, -1_000, 800, -1_400, 1_500, 0];
+        for (i, jitter) in jitters_us.iter().enumerate() {
+            let nominal = (i as i64) * 16_667 + jitter;
+            let at = t0 + Duration::from_micros(nominal.max(0) as u64);
+            assert!(
+                cadence.on_acquire(at, 60_000, false),
+                "matched 60 Hz frame {i} skipped"
+            );
+        }
+        // Slower 45 fps game on 120 Hz display for 60 fps stream skips nothing.
+        cadence.reset();
+        for i in 0..20u64 {
+            assert!(cadence.on_acquire(t0 + Duration::from_micros(i * 22_222), 60_000, false));
+        }
+        // Short click / paired DWM composition after idle passes within DIRECT_BURST_GRACE.
+        cadence.reset();
+        assert!(cadence.on_acquire(t0, 60_000, false));
+        assert!(cadence.on_acquire(t0 + Duration::from_millis(2), 60_000, false));
+    }
+
+    #[test]
+    fn direct_cadence_gates_integer_and_fractional_over_rate_displays_to_stream_rate() {
+        let t0 = Instant::now();
+        // Run 1 second of steady presentation (after grace) for each (display_hz, stream_mhz).
+        for (display_hz, stream_mhz, expected_min, expected_max) in [
+            (120u64, 60_000u32, 59u32, 62u32), // legacy 2x: ~50% saved
+            (240, 60_000, 59, 62),             // 4x: ~75% saved
+            (480, 60_000, 59, 62),             // 480 Hz: ~87.5% saved
+            (1000, 60_000, 59, 62),            // VRR 1000 Hz burst: ~94% saved
+            (240, 120_000, 118, 123),          // legacy 2x at 120 fps: ~50% saved
+            (90, 60_000, 59, 62),              // 1.5x non-integer: never drops to 45 fps
+            (120, 90_000, 88, 92),             // 1.33x non-integer: never drops to 60 fps
+            (144, 60_000, 59, 62),             // 2.4x non-integer: exact 60 fps
+            (144, 90_000, 88, 92),             // 1.6x non-integer: exact 90 fps
+            (75, 60_000, 59, 62),              // 75 fps game on 1000 Hz VRR: exact 60 fps
+        ] {
+            let mut cadence = DirectCadence::default();
+            let step_ns = 1_000_000_000u64 / display_hz;
+            let total = display_hz;
+            let mut converted = 0u32;
+            for i in 0..total {
+                let at = t0 + Duration::from_nanos(i * step_ns);
+                if cadence.on_acquire(at, stream_mhz, false) {
+                    converted += 1;
+                }
+            }
+            assert!(
+                (expected_min..=expected_max).contains(&converted),
+                "{display_hz} Hz / {stream_mhz} mHz converted {converted} of {total} \
+                 (expected {expected_min}..={expected_max})"
+            );
+            assert!(
+                u64::from(converted) < total,
+                "{display_hz} Hz / {stream_mhz} mHz did not skip excess frames"
+            );
+        }
+    }
+
+    #[test]
+    fn direct_cadence_arms_one_shot_settle_when_motion_stops_on_skipped_frame() {
+        let t0 = Instant::now();
+        let mut cadence = DirectCadence::default();
+        // Enter sustained 120 Hz burst for 60 fps stream (grace frames 0, 1 convert; frame 2 skips).
+        assert!(cadence.on_acquire(t0, 60_000, false));
+        assert!(cadence.on_acquire(t0 + Duration::from_micros(8_333), 60_000, false));
+        assert!(!cadence.on_acquire(t0 + Duration::from_micros(16_667), 60_000, false));
+        // Idle wait is shortened so settle triggers promptly at next_due (~25 ms).
+        let wait = cadence.wait_ms(t0 + Duration::from_micros(17_000), 125);
+        assert!(wait > 0 && wait <= 9, "unexpected settle wait {wait} ms");
+        assert!(!cadence.take_settle_due(t0 + Duration::from_micros(24_000)));
+        assert!(cadence.take_settle_due(t0 + Duration::from_micros(25_100)));
+        // One-shot: never fires again without another skip.
+        assert!(!cadence.take_settle_due(t0 + Duration::from_micros(50_000)));
+        assert_eq!(
+            cadence.wait_ms(t0 + Duration::from_micros(50_000), 125),
+            125
+        );
+
+        // force_convert always converts and clears any pending settle.
+        assert!(cadence.on_acquire(t0 + Duration::from_micros(60_000), 60_000, false));
+        assert!(cadence.on_acquire(t0 + Duration::from_micros(68_333), 60_000, false));
+        assert!(!cadence.on_acquire(t0 + Duration::from_micros(76_667), 60_000, false));
+        assert!(cadence.on_acquire(t0 + Duration::from_micros(80_000), 60_000, true));
+        assert!(!cadence.take_settle_due(t0 + Duration::from_micros(120_000)));
+
+        // Dropped publication lets the very next acquisition convert immediately.
+        cadence.on_not_published();
+        assert!(cadence.on_acquire(t0 + Duration::from_micros(84_000), 60_000, false));
     }
 }

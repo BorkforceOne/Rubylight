@@ -46,7 +46,7 @@ use windows::core::Interface;
 use crate::copier::{Copier, CopyError};
 use crate::direct_3d_device::{DeviceBackend, Direct3DDevice};
 use crate::frame_retry::{
-    BurstPacer, PendingFrame, RetainedSnapshotPolicy, SeedGate, burst_min_interval,
+    BurstPacer, DirectCadence, PendingFrame, RetainedSnapshotPolicy, SeedGate, burst_min_interval,
 };
 use crate::frame_ring::{Frame, OpenRing11, OpenRing12, Pushed, RingHandles, qpc_now, shape12};
 use crate::monitor::Monitor;
@@ -691,6 +691,8 @@ struct RingState12 {
     /// retained snapshot belongs to an older desktop picture.
     readable_source: Option<(u32, u32, u32)>,
     retained: Retained12,
+    /// Stream-rate cadence gate used exclusively while `handles` is a direct-conversion ring.
+    direct_cadence: DirectCadence,
     /// Set when `close_open_ring` already spent its bounded drain budget without completing.
     drain_failed: bool,
 }
@@ -902,6 +904,7 @@ impl RingState12 {
         };
         self.open = None;
         self.handles = None;
+        self.direct_cadence.reset();
         drained
     }
 
@@ -1018,6 +1021,7 @@ impl RingState12 {
                     self.retained.seed(device, d3d12, copier, &mut open);
                 }
                 let generation = h.generation;
+                self.direct_cadence.reset();
                 self.open = Some(open);
                 monitor.note_ring_settled(worker_id, Some(generation), seq);
             }
@@ -1055,21 +1059,26 @@ impl RingState12 {
             // The desktop stayed still since the ring changed, so nothing newer is lost.
             self.retained.seed(device, d3d12, copier, open);
         }
-        match self.retained.retry(device, d3d12, copier, open) {
+        let result = match self.retained.retry(device, d3d12, copier, open) {
             Some(Pushed::Published) => {
                 monitor.stats.pushed.fetch_add(1, Ordering::AcqRel);
                 false
             }
-            Some(Pushed::DeviceLost) => true,
+            Some(Pushed::DeviceLost) => return true,
             _ => false,
+        };
+        if let Some(h) = self.handles.as_ref().filter(|h| h.is_direct())
+            && self.direct_cadence.take_settle_due(Instant::now())
+        {
+            h.request_direct_settle();
         }
+        result
     }
 
     fn wait_ms(&self) -> u32 {
-        if self.retained.gate.is_waiting() {
-            return self.retained.gate.wait_ms(Instant::now(), IDLE_WAIT_MS);
-        }
-        if self
+        let mut wait = if self.retained.gate.is_waiting() {
+            self.retained.gate.wait_ms(Instant::now(), IDLE_WAIT_MS)
+        } else if self
             .open
             .as_ref()
             .is_some_and(|open| self.retained.fits(open))
@@ -1077,7 +1086,11 @@ impl RingState12 {
             self.retained.pending.wait_ms()
         } else {
             IDLE_WAIT_MS
+        };
+        if self.handles.as_ref().is_some_and(|h| h.is_direct()) {
+            wait = wait.min(self.direct_cadence.wait_ms(Instant::now(), wait));
         }
+        wait
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1131,6 +1144,7 @@ impl RingState12 {
                 .keep(d3d12, copier, surface, &desc, frame, now);
             return false;
         };
+        let is_direct = self.handles.as_ref().is_some_and(|h| h.is_direct());
         let should_retain = RetainedSnapshotPolicy::should_snapshot(
             self.retained.matches_shape(&desc),
             self.retained.pending.is_pending(),
@@ -1139,10 +1153,21 @@ impl RingState12 {
             self.retained.last_retained,
         ) || RetainedSnapshotPolicy::converting(
             open.header().direct_setup().is_preparing(),
-            self.handles.as_ref().is_some_and(|h| h.is_direct()),
+            is_direct,
             now,
             self.retained.last_retained,
         );
+        if is_direct
+            && open.fits(&desc)
+            && !self
+                .direct_cadence
+                .on_acquire(now, open.header().stream_rate_mhz(), should_retain)
+        {
+            let header = open.header();
+            header.set_surface(width, height, format);
+            header.count_acquired();
+            return false;
+        }
         let snapshot = if should_retain && open.fits(&desc) && Retained12::can_retain(&desc) {
             self.retained
                 .texture(d3d12, copier, width, height, desc.Format)
@@ -1166,6 +1191,9 @@ impl RingState12 {
                 false
             }
             Pushed::Dropped | Pushed::Mismatch => {
+                if is_direct {
+                    self.direct_cadence.on_not_published();
+                }
                 self.retained.direct_eligible = eligible;
                 self.retained
                     .keep(d3d12, copier, surface, &desc, frame, now);

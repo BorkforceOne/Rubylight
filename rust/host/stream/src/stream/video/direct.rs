@@ -4,7 +4,7 @@ use super::*;
 use crate::stream::capture::Consumer;
 use butterpollo_media_policy::{
     display_conversion::{self, Wait},
-    display_swap_chain::{Choice, direct_rate},
+    display_swap_chain::Choice,
     rtsp::Negotiated,
 };
 
@@ -30,7 +30,6 @@ pub(super) fn accepts(
         || s.frame_warp.enabled()
         || menu.has_overlay()
         || focus.on()
-        || !at_stream_rate(image, stream)
         || (stream.hdr
             && sdr_white_nits.map(|nits| (nits / 80.0).to_bits()) != Some(tag.values()[9]))
     {
@@ -70,9 +69,7 @@ pub(super) fn offer(
     let mut wait = None;
     if chosen && captured && raw_image.direct_rgb().is_none() {
         let conversion = encoder.direct_rgb(presented);
-        wait = if !at_stream_rate(raw_image, stream) {
-            Some(Wait::Rate)
-        } else if !Arc::ptr_eq(raw_image, image)
+        wait = if !Arc::ptr_eq(raw_image, image)
             || s.frame_warp.enabled()
             || menu.has_overlay()
             || focus.on()
@@ -96,8 +93,4 @@ pub(super) fn offer(
         ..Default::default()
     };
     latest.say_direct(consumer, &s.launch.warnings, stream);
-}
-
-pub(super) fn at_stream_rate(image: &GpuImage, stream: &Negotiated) -> bool {
-    direct_rate(image.gpu.refresh_hz(), stream.fps_millihz())
 }

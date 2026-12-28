@@ -28,15 +28,33 @@ in a game.
   pipeline off the acquisition thread, and the host then makes the new
   textures on a thread of its own, both while the RGB ring remains live.
   Only a ready reply lets the host replace the ring. If preparation fails,
-  the same RGB generation continues. A display faster than the stream stays
-  on RGB so discarded frames do not pay for conversion. A second reader, an
-  encoder or output change, or a feature that needs RGB withdraws that
-  request. Each image keeps its generation's tag until its final GPU read
-  completes. Stale direct pictures must never be interpreted as RGB. No
-  consumer holds a capture lock over a device operation or a wait. A
-  connection attempts promotion once. A new connection starts with RGB. HDR
-  streams that analyze the original frame for dynamic metadata keep RGB. The
-  default analysis stays on.
+  the same RGB generation continues. When the virtual display runs faster
+  than the stream (such as `virtual_display_refresh = legacy` at 2× rate,
+  4×, 480 Hz or 1000 Hz VRR), the driver gates direct conversion to the
+  stream's frame period using the existing `W_STREAM_RATE_MHZ` header hint
+  (`DirectCadence`) without delaying `IddCxSwapChainFinishedProcessingFrame`:
+  DWM and games keep presenting at full display refresh while excess
+  intermediate frames skip GPU conversion completely. If motion stops right
+  on a skipped frame, a one-shot settle deadline at the next stream tick
+  sets `STREAMING_SETTLE` on `STATUS_STREAMING` so the host nudges DWM once
+  for the final picture. A second reader, an encoder or output change, or a
+  feature that needs RGB withdraws that request. Each image keeps its
+  generation's tag until its final GPU read completes. Stale direct pictures
+  must never be interpreted as RGB. No consumer holds a capture lock over a
+  device operation or a wait. A connection attempts promotion once. A new
+  connection starts with RGB.
+* HDR streams with `hdr_dynamic_metadata = true` (the default) use direct
+  conversion too. Instead of adding GPU work to the driver's swap-chain
+  thread or changing the driver ABI, the host compute converter measures
+  PQ(`maxRGB`) directly from the driver-converted BT.2020 PQ P010 ring
+  surface (`hdr_stats_p010_cs` in `color.hlsl`, compiled lazily on the first
+  direct HDR frame so copy-only streams pay nothing), recovering RGB via the
+  exact inverse BT.2020 NCL matrix from the `R16_UNORM` luma and
+  `R16G16_UNORM` chroma plane SRVs (within <= 0.002 PQ / ~2 of 1024 bins of
+  RGB analysis). This keeps HDR10+, HDR Vivid and Dolby Vision Profile
+  8.1/10.1 dynamic metadata intact with zero driver changes. Only a GPU that
+  lacks `SHADER_LOAD` support for `R16_UNORM`/`R16G16_UNORM` keeps RGB for
+  HDR dynamic metadata.
 * The way back makes its RGB textures on the capture thread: no picture the
   encoder may take exists until they do.
 * A failed or slow conversion returns to RGB on D3D12. Slow conversions are

@@ -120,13 +120,6 @@ impl CopyPriority {
     }
 }
 
-/// Conversion in the driver runs before frame admission. Avoid doing it
-/// for a high-refresh desktop whose extra pictures the stream will skip.
-/// Windows reports whole Hz, so 59.94 and 60 describe the same rate here.
-pub fn direct_rate(refresh_hz: Option<u32>, stream_millihz: u32) -> bool {
-    refresh_hz.is_some_and(|hz| hz > 0 && hz <= stream_millihz.saturating_add(500) / 1000)
-}
-
 /// What went wrong with a display on D3D12.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trouble {

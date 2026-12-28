@@ -205,6 +205,10 @@ const _: () = assert!(HEADER_BYTES <= SECTION_BYTES);
 pub const STATUS_WAITING: u32 = 0;
 /// Frames are being pushed.
 pub const STATUS_STREAMING: u32 = 1;
+/// Detail for [`STATUS_STREAMING`] when a direct-conversion ring skipped an over-rate frame
+/// and then went idle for one stream period, asking the host to nudge DWM once so the final
+/// picture is delivered without converting discarded intermediate frames.
+pub const STREAMING_SETTLE: u32 = 1;
 /// The surface is not the ring's size; [`W_SURFACE_SIZE`] has the real one.
 pub const STATUS_SIZE_MISMATCH: u32 = 2;
 /// The surface is not the ring's format; [`W_SURFACE_FORMAT`] has the real one.
