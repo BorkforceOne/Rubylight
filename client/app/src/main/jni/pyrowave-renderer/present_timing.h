@@ -258,11 +258,11 @@ private:
     static constexpr int64_t kHostHoldLimitNs = 100'000'000;
     // planHeld(): the draw's part of the lead; how much later than the lead's time a picture may be for
     // its refresh; how much earlier beyond two refreshes; and how long all must have been a refresh too
-    // early before they are shown one sooner. Low latency does so with the second in a row.
+    // early before they are shown one sooner.
     static constexpr int64_t kHeldDrawNs = 4'200'000;
     static constexpr int64_t kHeldLateNs = 1'500'000;
     static constexpr int64_t kHeldEarlyNs = 2'000'000;
-    static constexpr int64_t kHeldSurplusNs = 100'000'000;
+    static constexpr int64_t kHeldSurplusNs = 300'000'000;
     static constexpr unsigned kHeldWindow = 64;
     // In windows: about 9 s at 120 fps, and up to 5 minutes
     static constexpr unsigned kHeldPatience = 16;
@@ -318,15 +318,19 @@ private:
         if (remainder < 0) remainder += periodNs_;
         return remainder == 0 ? timeNs : timeNs + periodNs_ - remainder;
     }
+    // Low latency on a screen faster than the stream: a picture off by one refresh is off by less than
+    // a picture there, so the delay counts for more
+    bool heldForDelay() const { return mode_ == Mode::Immediate && streamIntervalNs_ > periodNs_ * 3 / 2; }
     // From ready to shown: the compositor starts a refresh ahead, and the draw comes before that
     int64_t heldLeadNs() const { return periodNs_ + std::min(periodNs_ / 2, kHeldDrawNs) + heldMoreNs_; }
     // Each picture gets the refresh as far after the last picture's as the PC's times are apart, and
     // keeps it although it was ready somewhat earlier or later: shown evenly, without a delay added
     // up over the stream. One too late for its refresh, or ready more than two too early, takes the
     // first it can have, and the next ones follow from there. Once all have been a refresh too early
-    // for a while (kHeldSurplusNs), they move one back: that picture replaces the last, which jitter
-    // alone must not do again and again in Balanced. Low latency gives up some evenness for the delay.
-    // Both also take up the difference between the PC's clock and the display's.
+    // for a while (kHeldSurplusNs), they move one back: that picture replaces the last, and giving the
+    // delay back right after a pause of the network would cost one more with every pause. On a screen
+    // faster than the stream, where moving back loses no picture, Low latency does so with the second
+    // in a row. Both also take up the difference between the PC's clock and the display's.
     // None is for an earlier refresh than the last one's: the compositor takes them in turn, so it
     // shows at that one instead of the last.
     //
@@ -351,7 +355,7 @@ private:
                     surplusSinceNs_ = 0;
                 } else if (surplusSinceNs_ == 0) {
                     surplusSinceNs_ = readyNs;
-                } else if (mode_ == Mode::Immediate || readyNs - surplusSinceNs_ >= kHeldSurplusNs) {
+                } else if (heldForDelay() || readyNs - surplusSinceNs_ >= kHeldSurplusNs) {
                     targetNs -= periodNs_;
                     surplusSinceNs_ = 0;
                 }
@@ -371,8 +375,7 @@ private:
     // kNetworkPictures. What all but a few of them were late by, less the part of a refresh that is
     // spare anyway, is held in quarters of a refresh: 0 on a calm network, so nothing is waited for
     // there. More at once, less only after a while, so the hold does not go up and down.
-    // Low latency counts on more being spare, and on a screen faster than the stream, where a late
-    // picture is off by less, holds half a refresh at most. All others three quarters.
+    // Low latency counts on more being spare and holds half a refresh at most, Balanced three quarters.
     void learnNetwork(int64_t hostUs, int64_t readyNs) {
         if (hostUs > kNetworkHostLimitUs) return;
         const int64_t late = readyNs - hostUs * 1000;
@@ -391,7 +394,7 @@ private:
         const bool low = mode_ == Mode::Immediate;
         const int64_t quarterNs = periodNs_ / 4;
         const int64_t uncoveredNs = *usual - earliest - quarterNs * (low ? 2 : 1);
-        const int64_t most = low && streamIntervalNs_ > periodNs_ * 3 / 2 ? 2 : 3;
+        const int64_t most = low ? 2 : 3;
         const int64_t wantedNs =
                 quarterNs * std::clamp<int64_t>((uncoveredNs + quarterNs - 1) / quarterNs, 0, most);
         if (wantedNs >= networkHoldNs_) {

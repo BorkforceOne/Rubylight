@@ -627,7 +627,7 @@ static void testHeldPicturesGiveBackTheDelayOfAHitch() {
         if (i > 0 && planned.targetNs == last + 20 * ms) ++doubled;
         if (i > 0 && planned.targetNs == last) {
             ++replaced;
-            assert(i == 50 + 11);
+            assert(i == 50 + 31);
         }
         last = planned.targetNs;
     }
@@ -635,25 +635,27 @@ static void testHeldPicturesGiveBackTheDelayOfAHitch() {
     assert(last == epoch + 199 * 10 * ms + 20 * ms);
 }
 
-// Low latency doesn't wait for that: the second picture in a row that is a refresh early moves back.
-static void testLowLatencyGivesTheDelayBackAtOnce() {
-    for (auto mode : {Timing::Mode::Immediate, Timing::Mode::Balanced}) {
+// On a screen twice as fast as the stream Low latency doesn't wait for that: the second picture in a row that is a
+// refresh early moves back. At the screen's rate it would lose a picture with every pause of the network.
+static void testLowLatencyGivesTheDelayBackAtOnceOnAFastScreen() {
+    for (auto mode : {Timing::Mode::Immediate, Timing::Mode::Balanced}) for (int refreshes : {1, 2}) {
         Timing timing;
         timing.configure(mode, 10 * ms);
+        timing.setStreamInterval(refreshes * 10 * ms);
         timing.holdRefreshes(true);
         timing.observeVsync(epoch);
-        int replacedAt = 0;
+        int sooner = 0;
         int64_t last = 0;
-        for (int i = 0; i < 40; ++i) {
-            const int64_t ready = epoch + i * 10 * ms + 2 * ms + (i == 10 ? 9 * ms : 0);
-            const auto planned = timing.plan(1'000'000 + i * 10'000, ready);
-            if (i > 0 && planned.targetNs == last) {
-                assert(replacedAt == 0);
-                replacedAt = i;
+        for (int i = 0; i < 80; ++i) {
+            const int64_t ready = epoch + i * refreshes * 10 * ms + 2 * ms + (i == 10 ? 9 * ms : 0);
+            const auto planned = timing.plan(1'000'000 + i * refreshes * 10'000, ready);
+            if (i > 0 && planned.targetNs == last + (refreshes - 1) * 10 * ms) {
+                assert(sooner == 0);
+                sooner = i;
             }
             last = planned.targetNs;
         }
-        assert(replacedAt == (mode == Timing::Mode::Immediate ? 12 : 21));
+        assert(sooner == (refreshes == 1 ? 41 : mode == Timing::Mode::Immediate ? 12 : 26));
     }
 }
 
@@ -782,20 +784,21 @@ static void testHeldPicturesWaitForARestlessNetwork() {
         assert(first.targetNs - ready >= timing.leadNs() + timing.networkHoldNs());
         assert(first.targetNs - ready < timing.leadNs() + timing.networkHoldNs() + 8 * ms);
         ++frame;
-        // Three quarters of a refresh at most
+        // Half a refresh at most, Balanced three quarters
+        const int64_t most = (mode == Timing::Mode::Immediate ? 4 : 6) * ms;
         receive(timing, frame, 2000, 8000, [](int i) { return i % 10 == 4 ? 40.0 : 1.0; });
-        assert(timing.networkHoldNs() == 6 * ms);
+        assert(timing.networkHoldNs() == most);
         // Calm again: it goes in steps, not at once
         receive(timing, frame, 1024 + 128, 8000, calm);
-        assert(timing.networkHoldNs() >= 4 * ms);
+        assert(timing.networkHoldNs() >= most - 2 * ms);
         receive(timing, frame, 1024, 8000, calm);
         assert(timing.networkHoldNs() == 0);
     }
 }
 
-// Low latency, over every way the stream can fall between the refreshes: late pictures cost half the
-// uneven steps at most once the hold has learned them.
-static void testLowLatencyIsEvenerOnceItHasLearnedTheNetwork() {
+// Low latency, over every way the stream can fall between the refreshes: the first late picture costs one
+// uneven step, the later ones find the refresh it left spare. None is left once the hold has learned them.
+static void testLowLatencyStaysEvenOnARestlessNetwork() {
     int before = 0;
     int after = 0;
     for (int64_t phase = 0; phase < 16; ++phase) {
@@ -810,10 +813,10 @@ static void testLowLatencyIsEvenerOnceItHasLearnedTheNetwork() {
         receive(timing, frame, 1000, 8000, restless);
         after += receive(timing, frame, 250, 8000, restless);
     }
-    assert(before > 200 && after * 2 <= before);
+    assert(before > 0 && before <= 16 && after == 0);
 }
 
-// On a screen faster than the stream Low latency holds half a refresh at most.
+// On a screen faster than the stream too, and a reset forgets it.
 static void testLowLatencyHoldsLessOnAFastScreen() {
     for (auto mode : {Timing::Mode::Immediate, Timing::Mode::Balanced}) {
         Timing timing;
@@ -895,7 +898,7 @@ static void testHeldRefreshesNeverGoBack() {
 
 int main() {
     testHeldPicturesWaitForARestlessNetwork();
-    testLowLatencyIsEvenerOnceItHasLearnedTheNetwork();
+    testLowLatencyStaysEvenOnARestlessNetwork();
     testLowLatencyHoldsLessOnAFastScreen();
     testAJumpOfTheHostClockIsNoLatePicture();
     testANeedLongPastDoesNotSlowTheNextTry();
@@ -905,7 +908,7 @@ int main() {
     testHeldPicturesKeepTheHostsCadence();
     testAHeldPictureTooLateMovesOnAndAPauseStartsAnew();
     testHeldPicturesGiveBackTheDelayOfAHitch();
-    testLowLatencyGivesTheDelayBackAtOnce();
+    testLowLatencyGivesTheDelayBackAtOnceOnAFastScreen();
     testTheHeldLeadDoesNotGrowWithTheRefresh();
     testHoldingLearnsADisplayThatNeedsLonger();
     testHostTimesShowFramesAtTheClocksTime();
