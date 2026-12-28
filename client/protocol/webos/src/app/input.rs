@@ -42,6 +42,34 @@ enum LauncherInput {
 }
 
 impl LauncherInput {
+    /// A physical keyboard can type spaces. Back and OK never act twice on a hold.
+    fn key(
+        key: &sdl::Key,
+        down: bool,
+        typing: bool,
+        device: &mut InputSource,
+    ) -> Option<(Self, Option<Nav>)> {
+        let mut nav = input::nav_for_key(key);
+        if nav == Some(Nav::Ok) && key.keycode == 0x20 && typing {
+            nav = None;
+        }
+        // An ignored repeat must not claim focus or change the device hints.
+        if key.repeat && matches!(nav, Some(Nav::Back | Nav::Ok)) {
+            return None;
+        }
+        // The TV's own keyboard may send letters as keys too.
+        if down && !typing {
+            *device = input::key_device(key, *device);
+        }
+        Some((
+            Self::Key {
+                device: *device,
+                down,
+            },
+            nav,
+        ))
+    }
+
     fn apply(self, launcher: &mut Launcher) -> Option<InputSource> {
         let source = match self {
             Self::Motion => InputSource::None,
@@ -556,27 +584,12 @@ impl<'a> App<'a> {
             }
             return;
         }
-        // The TV's own keyboard may send letters as keys too: typing says nothing of the device.
-        if down && !self.keyboard.typing() {
-            self.key_device = input::key_device(&key, self.key_device);
-        }
-        self.note_input(LauncherInput::Key {
-            device: self.key_device,
-            down,
-        });
-        let mut nav = input::nav_for_key(&key);
-        // A held Back must not close what its first press opened.
-        if key.repeat && matches!(nav, Some(Nav::Back)) {
+        let Some((source, nav)) =
+            LauncherInput::key(&key, down, self.keyboard.typing(), &mut self.key_device)
+        else {
             return;
-        }
-        // In a text field a keyboard's Space types a space rather than choosing.
-        if nav == Some(Nav::Ok) && key.keycode == 0x20 && self.keyboard.typing() {
-            nav = None;
-        }
-        // An OK held since the game presses nothing that comes up under it.
-        if key.repeat && nav == Some(Nav::Ok) {
-            return;
-        }
+        };
+        self.note_input(source);
         match nav {
             Some(Nav::Digit(d)) => {
                 if down {
@@ -772,15 +785,13 @@ impl<'a> App<'a> {
             return;
         }
         let pads = &self.pads;
-        let keys = self.nav_repeat.due(Instant::now(), |pad, input| {
-            pads.nav_held(pad as i32, input)
-        });
-        // A step that really fires takes the focus back, even without a fresh press.
-        if !keys.is_empty() {
-            let style = nightjar_desktop_ui::glyphs::Style::of(&self.pads_view);
-            self.note_input(LauncherInput::Repeat(InputSource::Pad(style)));
-        }
-        for key in keys {
+        let steps = self.nav_repeat.due_with(
+            Instant::now(),
+            |pad, input| pads.nav_held(pad as i32, input),
+            |pad, key| (pad as i32, key),
+        );
+        for (pad, key) in steps {
+            self.note_input(LauncherInput::Repeat(self.pad_input_source(pad)));
             self.nav(key);
         }
     }
@@ -942,11 +953,126 @@ mod focus_tests {
         LauncherInput::Click.apply(&mut launcher);
         launcher.set_pointer_context(&ctx, Default::default());
         assert!(!shows_ring(&ctx));
-        let due = repeat.due(now + Duration::from_millis(401), |_, _| true);
-        assert_eq!(due, [Key::ArrowDown]);
+        let due = repeat.due_with(
+            now + Duration::from_millis(401),
+            |_, _| true,
+            |id, key| (id, key),
+        );
+        assert_eq!(due, [(7, Key::ArrowDown)]);
         LauncherInput::Repeat(pad).apply(&mut launcher);
         LauncherInput::Motion.apply(&mut launcher);
         launcher.set_pointer_context(&ctx, Default::default());
         assert!(shows_ring(&ctx));
+    }
+    #[test]
+    fn discarded_repeats_leave_the_pointer_or_controller_in_charge() {
+        let mut launcher = launcher();
+        let ctx = egui::Context::default();
+        for (scancode, keycode, typing) in [
+            (41, 27, false),
+            (40, 13, false),
+            (40, 13, true),
+            (44, 32, false),
+        ] {
+            let key = sdl::Key {
+                scancode,
+                keycode,
+                modifiers: 0,
+                repeat: true,
+            };
+            LauncherInput::Click.apply(&mut launcher);
+            let dispatch = |launcher: &mut Launcher| {
+                let mut device = InputSource::Remote;
+                if let Some((event, _)) = LauncherInput::key(&key, true, typing, &mut device) {
+                    event.apply(launcher);
+                }
+                assert_eq!(device, InputSource::Remote);
+            };
+            dispatch(&mut launcher);
+            launcher.set_pointer_context(&ctx, Default::default());
+            assert!(!shows_ring(&ctx), "{key:?}");
+            let pad = InputSource::Pad(nightjar_desktop_ui::glyphs::Style::Xbox);
+            LauncherInput::Pad(pad).apply(&mut launcher);
+            dispatch(&mut launcher);
+            assert_eq!(launcher.input_source, pad);
+        }
+    }
+
+    #[test]
+    fn held_space_still_types_and_arrows_still_repeat() {
+        let mut device = InputSource::Keyboard;
+        let space = sdl::Key {
+            scancode: 44,
+            keycode: 32,
+            modifiers: 0,
+            repeat: true,
+        };
+        let arrow = sdl::Key {
+            scancode: 81,
+            keycode: 0x4000_0000 | 81,
+            ..space
+        };
+        assert_eq!(
+            LauncherInput::key(&space, true, true, &mut device)
+                .unwrap()
+                .1,
+            None
+        );
+        assert_eq!(
+            LauncherInput::key(&arrow, true, false, &mut device)
+                .unwrap()
+                .1,
+            Some(Nav::Down)
+        );
+        let release = sdl::Key {
+            scancode: 40,
+            keycode: 13,
+            repeat: false,
+            ..space
+        };
+        assert_eq!(
+            LauncherInput::key(&release, false, false, &mut device)
+                .unwrap()
+                .1,
+            Some(Nav::Ok)
+        );
+    }
+
+    #[test]
+    fn held_directions_keep_each_controllers_hints_across_a_keyboard_press() {
+        use nightjar_desktop_config::pads_view::PadBrand;
+        use nightjar_desktop_ui::glyphs::Style;
+        let mut launcher = launcher();
+        let mut repeat = nav_repeat::NavRepeat::default();
+        let now = Instant::now();
+        let brands = [PadBrand::Xbox, PadBrand::Nintendo];
+        let aggregate = Style::of_brands(brands);
+        let source = |id: u32| InputSource::Pad(Style::of_brands([brands[id as usize]]));
+        assert_ne!(InputSource::Pad(aggregate), source(0));
+        repeat.hold(0, nav_repeat::Input::Button(12), Key::ArrowDown, now);
+        repeat.hold(1, nav_repeat::Input::Button(14), Key::ArrowRight, now);
+        LauncherInput::Key {
+            device: InputSource::Keyboard,
+            down: true,
+        }
+        .apply(&mut launcher);
+        let steps = repeat.due_with(
+            now + Duration::from_millis(401),
+            |_, _| true,
+            |id, key| (source(id), key),
+        );
+        assert_eq!(
+            steps,
+            [(source(0), Key::ArrowDown), (source(1), Key::ArrowRight)]
+        );
+        for (pad, _) in steps {
+            LauncherInput::Repeat(pad).apply(&mut launcher);
+            LauncherInput::Key {
+                device: InputSource::Keyboard,
+                down: false,
+            }
+            .apply(&mut launcher);
+            assert_eq!(launcher.input_source, pad);
+        }
     }
 }

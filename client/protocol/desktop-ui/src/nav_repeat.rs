@@ -72,13 +72,23 @@ impl NavRepeat {
     /// The keys due by `now`. A hold whose input `held` says is no longer down (a release
     /// that went elsewhere, a controller that left) is dropped without a step.
     pub fn due(&mut self, now: Instant, held: impl Fn(u32, Input) -> bool) -> Vec<egui::Key> {
+        self.due_with(now, held, |_, key| key)
+    }
+
+    /// Keep each step's controller when the caller uses its own button labels.
+    pub fn due_with<T>(
+        &mut self,
+        now: Instant,
+        held: impl Fn(u32, Input) -> bool,
+        step_for: impl Fn(u32, egui::Key) -> T,
+    ) -> Vec<T> {
         self.holds.retain(|h| held(h.pad, h.input));
         let mut keys = Vec::new();
         for h in &mut self.holds {
             if now.saturating_duration_since(h.last) >= step(now.saturating_duration_since(h.since))
             {
                 h.last = now;
-                keys.push(h.key);
+                keys.push(step_for(h.pad, h.key));
             }
         }
         keys
