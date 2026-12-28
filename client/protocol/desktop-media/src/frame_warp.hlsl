@@ -75,6 +75,10 @@ float2 frameWarpSource(float2 q, float2 size, float2 shift) {
     return (0.5 + num / max(1 + dot(c, warpLens.xy), 0.25)) * size;
 }
 
+#ifdef FRAME_GEN
+static float historyCorrection = 0;
+#endif
+
 // Where the output point `q` samples the picture under a shift of `shift` at its centre (the
 // same unit), and in `fade` how bright: `q` itself on a HUD cell or where its shifted source
 // lands on one and the probe finds no scene beside it, else that source (`frameWarpSource`) with
@@ -92,6 +96,11 @@ float2 frameWarpShifted(float2 q, float2 size, float2 shift, out float fade) {
         if (warpV2.y <= 0) return q;
         if (!frameWarpProbe(unfilled, source, size, shift, edgeFade)) return q;
     }
+#ifdef FRAME_GEN
+    else {
+        historyCorrection = historyLuma(unfilled / size, source / size);
+    }
+#endif
     fade = edgeFade;
     return source;
 }

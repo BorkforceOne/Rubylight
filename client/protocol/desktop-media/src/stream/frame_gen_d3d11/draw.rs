@@ -40,6 +40,7 @@ pub fn source(shader: &[u8]) -> Vec<u8> {
     [
         head.as_bytes(),
         include_bytes!("../../frame_gen/draw.hlsl"),
+        include_bytes!("../../frame_gen/history.glsl"),
         b"\n#line 1\n",
         shader,
     ]

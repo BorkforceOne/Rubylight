@@ -22,12 +22,15 @@ layout(push_constant) uniform Params {
     float phase;
 #endif
 } params;
+#ifdef FRAME_WARP
+#include "frame_warp.glsl"
+#endif
 #ifdef FRAME_GEN_SET
 #define FRAME_GEN_PHASE params.phase
 #include "frame_gen.glsl"
-#endif
 #ifdef FRAME_WARP
-#include "frame_warp.glsl"
+#include "history.glsl"
+#endif
 #endif
 #ifdef LUT3D
 #include "lut3d.glsl"
@@ -127,6 +130,9 @@ void main() {
         rgb = clamp(rgb + deltaY, 0.0, 1.0);
     }
 #ifdef FRAME_WARP
+#ifdef FRAME_GEN_SET
+    rgb = clamp(rgb + historyCorrection * (params.fullRange != 0 ? 1.0 : 255.0 / 219.0), 0.0, 1.0);
+#endif
     rgb *= warpFade;
 #endif
 #ifdef LUT3D
