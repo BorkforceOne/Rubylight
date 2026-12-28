@@ -15,6 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod lifecycle;
 mod routing;
 mod tailscale;
 mod zerotier;
@@ -35,6 +36,7 @@ pub struct Config {
     pub stop: Arc<AtomicBool>,
 }
 
+#[derive(Clone)]
 pub enum Status {
     Connecting,
     Login(String),
@@ -60,6 +62,7 @@ pub trait PacketSocket: Send + Sync {
 struct Registry {
     root: PathBuf,
     host: bool,
+    enabled: AtomicBool,
     edits: Mutex<()>,
     profiles: Mutex<Vec<Arc<Profile>>>,
 }
@@ -70,6 +73,8 @@ struct Profile {
     status: Mutex<Status>,
     socket: RwLock<Option<Arc<dyn PacketSocket>>>,
     routes: routing::Routes,
+    removing: AtomicBool,
+    _lease: Option<fs::File>,
     worker: Mutex<Option<thread::JoinHandle<()>>>,
 }
 
@@ -96,17 +101,10 @@ fn library(provider: &str) -> Option<PathBuf> {
 
 /// Libraries come from the program installation, never a profile or the working directory.
 pub fn available(provider: &str) -> bool {
-    library(provider).is_some_and(|path| {
-        #[cfg(target_os = "android")]
-        // SAFETY: the Android linker resolves this constant soname in the app namespace.
-        return if provider == "tailscale" {
-            tailscale::available(&path)
-        } else {
-            zerotier::available(&path)
-        };
-        #[cfg(not(target_os = "android"))]
-        path.is_file()
-    })
+    // Cargo tracks option_env!, including across incremental builds. Leftover
+    // libraries and profiles must never opt a new executable into either SDK.
+    option_env!("RUBYLIGHT_NETWORK_SDKS") == Some("1")
+        && library(provider).is_some_and(|path| cfg!(target_os = "android") || path.is_file())
 }
 
 fn https(value: &str) -> bool {
@@ -174,6 +172,7 @@ fn initialize(root: &Path, host: bool) -> Result<(), String> {
     let reg = Registry {
         root: root.clone(),
         host,
+        enabled: AtomicBool::new(false),
         edits: Mutex::new(()),
         profiles: Mutex::new(Vec::new()),
     };
@@ -191,7 +190,21 @@ fn initialize(root: &Path, host: bool) -> Result<(), String> {
         if !entry.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
-        let Ok(bytes) = fs::read(entry.path().join("profile.json")) else {
+        let dir = entry.path();
+        // A previous process may have exited during asynchronous shutdown.
+        if dir.join("removing.json").is_file() {
+            if let Some(id) = entry.file_name().to_str()
+                && id.len() == 32
+                && id.bytes().all(|c| c.is_ascii_hexdigit())
+                && let Ok(_lease) = lifecycle::lease(&root, id)
+                && dir.join("removing.json").is_file()
+                && !dir.join("profile.json").exists()
+            {
+                fs::remove_dir_all(&dir).map_err(|_| "Cannot finish removing network")?;
+            }
+            continue;
+        }
+        let Ok(bytes) = fs::read(dir.join("profile.json")) else {
             continue;
         };
         let Ok(data) = serde_json::from_slice::<Value>(&bytes) else {
@@ -208,6 +221,13 @@ fn initialize(root: &Path, host: bool) -> Result<(), String> {
     Ok(())
 }
 
+/// Internet Play controls membership independently of the invite rendezvous.
+pub fn set_enabled(enabled: bool) {
+    if let Some(reg) = REGISTRY.get() {
+        reg.set_enabled(enabled);
+    }
+}
+
 pub fn configure(provider: &str, network: &str, accept_routes: bool) -> Result<(), String> {
     add(provider, network.trim(), accept_routes, true)
 }
@@ -221,6 +241,9 @@ fn add(provider: &str, network: &str, accept_routes: bool, save: bool) -> Result
         return Err("Network component is missing".into());
     }
     let _edit = reg.edits.lock().unwrap();
+    if save && !reg.enabled.load(Ordering::Acquire) {
+        return Err("Turn on Play over the internet first".into());
+    }
     {
         let list = reg.profiles.lock().unwrap();
         if list.len() >= LIMIT {
@@ -235,7 +258,12 @@ fn add(provider: &str, network: &str, accept_routes: bool, save: bool) -> Result
     }
     let dir = reg.root.join(&id);
     let state = dir.join("node");
-    for d in [&reg.root, &dir, &state] {
+    private_dir(&reg.root).map_err(|_| "Cannot create network directory")?;
+    let lease = lifecycle::lease(&reg.root, &id)?;
+    if dir.join("removing.json").exists() || !save && !dir.join("profile.json").is_file() {
+        return Err("Network is being removed".into());
+    }
+    for d in [&dir, &state] {
         private_dir(d).map_err(|_| "Cannot create network directory")?;
     }
     if save {
@@ -261,23 +289,29 @@ fn add(provider: &str, network: &str, accept_routes: bool, save: bool) -> Result
         status: Mutex::new(Status::Connecting),
         socket: RwLock::new(None),
         routes: routing::Routes::new(),
+        removing: AtomicBool::new(false),
+        _lease: Some(lease),
         worker: Mutex::new(None),
     });
     reg.profiles.lock().unwrap().push(profile.clone());
-    let worker = profile.clone();
-    match thread::Builder::new()
-        .name(format!("{provider} membership"))
-        .spawn(move || worker.run())
-    {
-        Ok(handle) => *profile.worker.lock().unwrap() = Some(handle),
-        Err(_) => *profile.status.lock().unwrap() = Status::Error("Could not start network"),
-    }
+    reg.resume(&profile);
     Ok(())
 }
 
 impl Profile {
     fn run(&self) {
         let report = |s| *self.status.lock().unwrap() = s;
+        // Probe the ABI once, only after opt-in and on the worker. A wrong-architecture
+        // or incomplete install cannot be repaired by reconnecting every minute.
+        let usable = if self.provider == "tailscale" {
+            tailscale::available(&self.config.library)
+        } else {
+            zerotier::available(&self.config.library)
+        };
+        if !usable {
+            report(Status::Error("Network component is unavailable"));
+            return;
+        }
         let mut backoff = Duration::from_secs(1);
         while !self.config.stop.load(Ordering::Acquire) {
             report(Status::Connecting);
@@ -370,26 +404,7 @@ impl Profile {
 
 pub fn remove(id: &str) -> Result<(), String> {
     let reg = REGISTRY.get().ok_or("Networks are unavailable")?;
-    let _edit = reg.edits.lock().unwrap();
-    let profile = reg
-        .profiles
-        .lock()
-        .unwrap()
-        .iter()
-        .find(|p| p.id == id)
-        .cloned()
-        .ok_or("Unknown network")?;
-    let dir = reg.root.join(&profile.id);
-    fs::remove_file(dir.join("profile.json")).map_err(|_| "Cannot remove saved network")?;
-    profile.config.stop.store(true, Ordering::Release);
-    // Do not reopen an identity while an SDK is still flushing its state.
-    if let Some(worker) = profile.worker.lock().unwrap().take() {
-        let _ = worker.join();
-    }
-    reg.profiles.lock().unwrap().retain(|p| p.id != id);
-    fs::remove_dir_all(dir)
-        .map_err(|_| "Network disconnected but its local identity could not be removed")?;
-    Ok(())
+    reg.remove(id, Duration::from_millis(500))
 }
 
 fn profiles() -> Vec<Arc<Profile>> {
@@ -404,7 +419,8 @@ pub fn status() -> String {
     let list = profiles()
         .iter()
         .map(|p| {
-            let (state, detail) = match &*p.status.lock().unwrap() {
+            let status = p.display_status();
+            let (state, detail) = match &status {
                 Status::Connecting => ("connecting", String::new()),
                 Status::Login(url) if https(url) => ("login", url.clone()),
                 Status::Login(_) => ("error", "Invalid sign-in address".into()),
@@ -431,6 +447,7 @@ pub fn destinations() -> Value {
     Value::Array(
         profiles()
             .iter()
+            .filter(|p| !p.config.stop.load(Ordering::Acquire))
             .filter_map(|p| match *p.status.lock().unwrap() {
                 Status::Online(address) => Some(json!({"id":p.id,"address":address})),
                 _ => None,

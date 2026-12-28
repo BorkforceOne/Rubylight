@@ -128,7 +128,6 @@ fn check(operation: &str, code: i32) -> io::Result<i32> {
 
 // libzt owns process-global service state and a persistent lwIP thread. Keep
 // its code mapped, and lease the service exclusively until the last socket drops.
-#[cfg(target_os = "android")]
 pub(super) fn available(path: &Path) -> bool {
     load(path, false).is_ok()
 }
@@ -137,8 +136,26 @@ fn acquire(path: &Path) -> io::Result<Arc<Api>> {
     load(path, true)
 }
 
+static SDK: Mutex<Option<Arc<Api>>> = Mutex::new(None);
+
+/// Only called by the retirement thread after the sole node owner has exited.
+pub(super) fn wait_idle() {
+    let Some(api) = SDK.lock().unwrap().clone() else {
+        return;
+    };
+    // SAFETY: the pinned helper takes libzt's service lock. A timeout in Node::drop
+    // must not release the identity while that service still owns its state.
+    while unsafe { (api.rubylight_zt_idle)() } == 0 {
+        // SAFETY: retry a stop rejected during startup. This profile retains the
+        // sole ZeroTier slot until the SDK confirms completion.
+        unsafe {
+            (api.zts_node_stop)();
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+}
+
 fn load(path: &Path, exclusive: bool) -> io::Result<Arc<Api>> {
-    static SDK: Mutex<Option<Arc<Api>>> = Mutex::new(None);
     let mut slot = SDK.lock().unwrap();
     let api = match slot.as_ref() {
         Some(api) if api.path == path => api,

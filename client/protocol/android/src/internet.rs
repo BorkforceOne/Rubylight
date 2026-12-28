@@ -27,6 +27,15 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_privateNetwor
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_privateNetworksEnabled(
+    _: JNIEnv,
+    _: JClass,
+    enabled: jboolean,
+) {
+    networks::set_enabled(enabled != 0);
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_privateNetworksConfigure(
     mut env: JNIEnv,
     _: JClass,

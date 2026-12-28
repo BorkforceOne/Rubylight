@@ -19,7 +19,6 @@ struct Api {
     close: unsafe extern "C" fn(usize),
 }
 
-#[cfg(target_os = "android")]
 pub(super) fn available(path: &Path) -> bool {
     load(path).is_ok()
 }

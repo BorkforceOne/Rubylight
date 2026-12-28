@@ -106,6 +106,8 @@ fn profile(provider: &str) -> Arc<Profile> {
         socket: std::sync::RwLock::new(None),
         routes: Routes::new(),
         status: Mutex::new(super::super::Status::Connecting),
+        removing: AtomicBool::new(false),
+        _lease: None,
         worker: Mutex::new(None),
     })
 }
@@ -183,6 +185,7 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
         REGISTRY
             .set(Registry {
                 host: false,
+                enabled: AtomicBool::new(true),
                 root: root.clone(),
                 edits: Mutex::new(()),
                 profiles: Mutex::new(vec![p.clone(), other.clone()]),

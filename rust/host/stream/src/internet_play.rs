@@ -353,6 +353,7 @@ fn needed(h: &Shared) -> bool {
 /// Gives the running rendezvous the devices and invites of now, and stops it once nothing needs
 /// it.
 pub fn refresh(h: &Shared) {
+    refresh_networks(h);
     let Some(service) = service() else { return };
     if needed(h) {
         install_devices(h, &service);
@@ -749,6 +750,7 @@ pub(crate) fn bound() -> bool {
 
 fn stop_service() {
     *BIND.lock().unwrap() = None;
+    traverse::overlay::set_enabled(false);
     if let Some(refresh) = REFRESH.lock().unwrap().take() {
         refresh.abort();
     }
@@ -759,18 +761,27 @@ fn stop_service() {
     }
 }
 
+/// Invites can keep the rendezvous running but never enable memberships.
+pub fn refresh_networks(h: &Shared) {
+    traverse::overlay::set_enabled(
+        bound() && !h.stop.load(Ordering::Acquire) && enabled(&h.config_snapshot()),
+    );
+}
+
 /// Remembers where the host listens and starts STUN, the rendezvous and the tunnels when Play
 /// over the internet is on or an invite needs them. None on a host that listens on this PC only.
 pub fn start(h: Shared, bind: IpAddr) -> Option<InternetPlay> {
-    if bind.is_loopback() {
-        return None;
-    }
     if let Some(root) = h.config_path.parent()
         && let Err(error) = traverse::overlay::init_host(root)
     {
         tracing::warn!(%error,"Could not restore private networks");
     }
+    if bind.is_loopback() {
+        traverse::overlay::set_enabled(false);
+        return None;
+    }
     *BIND.lock().unwrap() = Some(bind);
+    refresh_networks(&h);
     ensure(&h);
     Some(InternetPlay(()))
 }
@@ -858,6 +869,7 @@ pub(crate) fn ensure(h: &Shared) {
         loop {
             tokio::time::sleep(Duration::from_secs(15)).await;
             let Some(service) = service() else { return };
+            refresh_networks(&h);
             if !needed(&h) && stop_unless_needed(&h, true) {
                 tracing::info!(
                     "Play over the internet stopped: no invite or invited device needs it"
