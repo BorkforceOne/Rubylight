@@ -366,6 +366,8 @@ public class GameMouseInputTest {
             Game game = game(connection);
             PreferenceConfiguration prefs = ReflectionHelpers.getField(game, "prefConfig");
             prefs.nativeTouchpad = false;
+            // A bare settings object has 0 here, and every scroll would be 0.
+            prefs.mouseSpeed = 100;
             ReflectionHelpers.setField(game, "inputCaptureProvider", new InputCaptureProvider() {
                 @Override public boolean isCapturingActive() { return true; }
             });

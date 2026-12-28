@@ -170,6 +170,9 @@ public class GameRadialWheelTest {
     }
 
     @Test public void releasingInputCancelsAPendingStartHold() {
+        // Only an NVIDIA Shield has this service; the test's would connect without a binder.
+        shadowOf(game.getApplication()).declareComponentUnbindable(
+                new android.content.ComponentName("com.nvidia.blakepairing", "com.nvidia.blakepairing.AccessoryService"));
         game.prefConfig.gamepadRadialWheel = true;
         game.radialWheel.bindView(new RadialQuickWheelView(game));
         com.limelight.binding.input.ControllerHandler handler =

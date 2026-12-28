@@ -393,6 +393,9 @@ public class ControllerInputReleaseTest {
     @Test
     public void releasingInputDropsAHeldGuideAndALateReleaseChangesNothing() {
         MenuGame activity = Robolectric.buildActivity(MenuGame.class).get();
+        // Only an NVIDIA Shield has this service; the test's would connect without a binder.
+        org.robolectric.Shadows.shadowOf(activity.getApplication()).declareComponentUnbindable(
+                new android.content.ComponentName("com.nvidia.blakepairing", "com.nvidia.blakepairing.AccessoryService"));
         RecordingConnection connection = new RecordingConnection();
         PreferenceConfiguration prefs = new PreferenceConfiguration();
         prefs.guideMenuHoldMs = 1000;

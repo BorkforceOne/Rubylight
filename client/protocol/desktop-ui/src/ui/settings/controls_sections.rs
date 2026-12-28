@@ -780,7 +780,7 @@ pub(super) fn draw_controls_sections(
                 "sound-buffer",
                 &mut s.sound_buffer,
                 SoundBuffer::ALL,
-                |v| super::rows::sound_buffer_name(v),
+                super::rows::sound_buffer_name,
             )
         },
     );

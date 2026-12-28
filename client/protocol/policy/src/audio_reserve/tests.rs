@@ -566,7 +566,7 @@ fn paused_stream(seconds: i64, pauses_ms: &[i64]) -> Vec<Packet> {
     let mut out = Vec::new();
     let mut held_until = 0i64;
     for pair in 0..seconds * 100 {
-        let mut at = pair * 10_000 + random.up_to(600);
+        let at = pair * 10_000 + random.up_to(600);
         if pair % 100 == 50 {
             let pause = pauses_ms[((pair / 100) as usize) % pauses_ms.len()] * 1_000;
             held_until = at + pause;

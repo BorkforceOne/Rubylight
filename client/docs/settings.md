@@ -687,6 +687,7 @@ Defaults are those of a fresh installation. **Main** rows show when a section op
 | Mute audio<br>`mute_audio` | More | Off | On, Off | Plays no sound from the stream on this computer; the audio is still received. Keep PC audio playing and the microphone are unaffected, and Audio passthrough is not asked for. |
 | Mute in background<br>`mute_on_focus_loss` | More | Off | On, Off | Silences the stream while another app or window is in front; the sound comes back when you return. Turn on if you keep a stream running while you do something else. |
 | Audio passthrough<br>`audio_passthrough` | More | Off | On, Off | Asks a Rubylight PC for uncompressed PCM instead of Opus: about 1.5 Mbps for stereo, up to 6 Mbps for 7.1. Other PCs keep Opus. The desktop client does not pass through Dolby. |
+| Sound buffer<br>`sound_buffer` | More | Automatic | Automatic, 20 ms, 40 ms, 60 ms, 80 ms, 120 ms | Automatic holds only the sound that late packets need. A fixed value is the least that is held: choose one if sound still crackles on a busy Wi-Fi. Sound then comes later than the picture by that much. Applies to the next stream. |
 
 ### Streaming
 
