@@ -682,8 +682,10 @@ public final class PyroWaveDecoderRenderer {
         return early[1] > 0 ? line + String.format(Locale.US, " | %.0f pushed whole", early[1]) : line;
     }
 
-    synchronized float getLastRecordLossPercent() {
-        return handle != 0 ? lastRecordLossPercent : 0;
+    // Read after every submit. Cleanup clears the volatile value, so there is no handle to
+    // protect here and no need to wait for pictureInWindow() to release the monitor.
+    float getLastRecordLossPercent() {
+        return lastRecordLossPercent;
     }
 
     void setHdrMode(boolean enabled, byte[] metadata) {

@@ -21,6 +21,7 @@ import android.graphics.Color;
 import android.graphics.SurfaceTexture;
 import android.net.Uri;
 import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
 import android.os.ParcelFileDescriptor;
 import android.provider.MediaStore;
@@ -47,8 +48,12 @@ import java.io.FileInputStream;
 import java.io.FileNotFoundException;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 34, application = Application.class)
@@ -216,7 +221,10 @@ public class StreamScreenshotTest {
         Activity activity = Robolectric.buildActivity(Activity.class).get();
         MediaCodecHelper.initialize(activity, "");
         SurfaceTexture texture = new SurfaceTexture(0);
-        Surface surface = new Surface(texture);
+        boolean[] valid = {true};
+        Surface surface = new Surface(texture) {
+            @Override public boolean isValid() { return valid[0]; }
+        };
         Bitmap copy = Bitmap.createBitmap(4, 4, Bitmap.Config.ARGB_8888);
         Handler main = new Handler(Looper.getMainLooper());
         try {
@@ -232,14 +240,152 @@ public class StreamScreenshotTest {
                 assertEquals("a black surface isn't copied", black ? 0 : 1, SurfaceCopy.copies);
                 if (renderer != null) assertEquals(1, renderer.asked);
             }
+            SurfaceCopy.copies = 0;
+            valid[0] = false;
+            List<Integer> results = new ArrayList<>();
+            StreamScreenshot.copierFor(new LayerRenderer(activity, true)).copy(surface, copy, results::add, main);
+            ShadowLooper.idleMainLooper();
+            assertEquals(java.util.Collections.singletonList(PixelCopy.ERROR_SOURCE_INVALID), results);
+            assertEquals("the window went away during the draw", 0, SurfaceCopy.copies);
         } finally {
+            copy.recycle();
+            surface.release();
+            texture.release();
+        }
+    }
+
+    @Implements(Bitmap.class)
+    public static class NoMemory {
+        static Thread attemptedOn;
+        static final CountDownLatch attempted = new CountDownLatch(1);
+
+        @Implementation
+        protected static Bitmap createBitmap(int width, int height, Bitmap.Config config) {
+            attemptedOn = Thread.currentThread();
+            attempted.countDown();
+            throw new OutOfMemoryError("Screenshot allocation");
+        }
+    }
+
+    @Implements(value = GameMagnifier.class, isInAndroidSdk = false)
+    public static class DelayedLens {
+        static Consumer<Runnable> pending;
+
+        @Implementation
+        protected void withoutLens(Consumer<Runnable> capture) { pending = capture; }
+    }
+
+    @Test
+    @Config(shadows = DelayedLens.class)
+    public void leavingTheStreamWhileHidingTheLensCancelsCaptureAndRestoresTheLens() {
+        Game game = Robolectric.buildActivity(Game.class).get();
+        game.foreground = game.connected = true;
+        game.streamWidth = game.streamHeight = 8;
+        game.menuActions.captureStreamScreenshot();
+        game.foregroundGeneration++;
+        AtomicInteger restored = new AtomicInteger();
+        DelayedLens.pending.accept(restored::incrementAndGet);
+        assertEquals(1, restored.get());
+        ShadowLooper.idleMainLooper();
+        assertEquals(1, restored.get());
+    }
+
+    @Test
+    @Config(shadows = NoMemory.class)
+    public void allocationRunsOnTheCopyThreadAndFailureStopsIt() throws Exception {
+        SurfaceTexture texture = new SurfaceTexture(0);
+        Surface surface = new Surface(texture) {
+            @Override public boolean isValid() { return true; }
+        };
+        List<String> failures = new ArrayList<>();
+        try {
+            StreamScreenshot.capture(RuntimeEnvironment.getApplication(), surface, null, null, 8, 8, "fail",
+                    new StreamScreenshot.Callback() {
+                        @Override public void onSaved(String name) { throw new AssertionError(name); }
+                        @Override public void onFailed(String reason) { failures.add(reason); }
+                    });
+            assertTrue(NoMemory.attempted.await(5, TimeUnit.SECONDS));
+            assertTrue(NoMemory.attemptedOn instanceof HandlerThread);
+            NoMemory.attemptedOn.join(5000);
+            assertFalse(NoMemory.attemptedOn.isAlive());
+            ShadowLooper.idleMainLooper();
+            assertEquals(java.util.Collections.singletonList("Screenshot allocation"), failures);
+        } finally {
+            if (NoMemory.attemptedOn instanceof HandlerThread) ((HandlerThread) NoMemory.attemptedOn).quitSafely();
             surface.release();
             texture.release();
         }
     }
 
     @Test
-    public void captureWithSurfaceHandlesPixelCopyFailureAndInvalidSurfaceCleanly() {
+    public void aBlockedSurfaceCopyLeavesTheUiFreeAndFinishesOnce() throws Exception {
+        Handler main = new Handler(Looper.getMainLooper());
+        HandlerThread worker = new HandlerThread("TestScreenshot");
+        worker.start();
+        Handler copy = new Handler(worker.getLooper());
+        SurfaceTexture texture = new SurfaceTexture(0);
+        AtomicReference<Thread> checkedOn = new AtomicReference<>(), copiedOn = new AtomicReference<>();
+        Surface surface = new Surface(texture) {
+            @Override public boolean isValid() {
+                checkedOn.compareAndSet(null, Thread.currentThread());
+                return true;
+            }
+        };
+        CountDownLatch copying = new CountDownLatch(1), resume = new CountDownLatch(1);
+        AtomicReference<Bitmap> bitmap = new AtomicReference<>();
+        AtomicInteger cleanups = new AtomicInteger();
+        List<String> results = new ArrayList<>();
+        try {
+            StreamScreenshot.captureWithSurface(RuntimeEnvironment.getApplication(), surface, 8, 8, "copy.png",
+                    (src, dest, listener, handler) -> {
+                        copiedOn.set(Thread.currentThread());
+                        bitmap.set(dest);
+                        copying.countDown();
+                        try {
+                            if (Thread.currentThread() == worker && !resume.await(5, TimeUnit.SECONDS)) {
+                                throw new IllegalStateException("UI never ran");
+                            }
+                        } catch (InterruptedException e) {
+                            throw new IllegalStateException(e);
+                        }
+                        listener.onPixelCopyFinished(PixelCopy.ERROR_TIMEOUT);
+                        throw new IllegalStateException("request also threw");
+                    }, copy, main, () -> {
+                        cleanups.incrementAndGet();
+                        worker.quitSafely();
+                    }, new StreamScreenshot.Callback() {
+                        @Override public void onCaptured() { results.add("captured"); }
+                        @Override public void onSaved(String name) { results.add("saved"); }
+                        @Override public void onFailed(String reason) {
+                            assertEquals(main.getLooper(), Looper.myLooper());
+                            results.add(reason);
+                        }
+                    });
+            assertTrue(copying.await(5, TimeUnit.SECONDS));
+            assertEquals(worker, checkedOn.get());
+            assertEquals(worker, copiedOn.get());
+            main.post(() -> results.add("UI"));
+            ShadowLooper.idleMainLooper();
+            assertEquals(java.util.Collections.singletonList("UI"), results);
+            assertEquals(0, cleanups.get());
+            resume.countDown();
+            worker.join(5000);
+            assertFalse(worker.isAlive());
+            ShadowLooper.idleMainLooper();
+            assertEquals(java.util.Arrays.asList("UI", "PixelCopy error " + PixelCopy.ERROR_TIMEOUT), results);
+            assertEquals(1, cleanups.get());
+            assertTrue(bitmap.get().isRecycled());
+        } finally {
+            resume.countDown();
+            worker.quitSafely();
+            worker.join(5000);
+            surface.release();
+            texture.release();
+        }
+    }
+
+    @Test
+    public void captureWithSurfaceHandlesPixelCopyFailureAndInvalidSurfaceCleanly() throws Exception {
         Application app = RuntimeEnvironment.getApplication();
         SurfaceTexture texture = new SurfaceTexture(0);
         boolean[] valid = {true};
@@ -248,30 +394,52 @@ public class StreamScreenshotTest {
         };
         List<String> failures = new ArrayList<>();
         Handler main = new Handler(Looper.getMainLooper());
+        AtomicInteger cleanups = new AtomicInteger();
+        StreamScreenshot.Callback callback = new StreamScreenshot.Callback() {
+            @Override public void onCaptured() { throw new AssertionError("no picture"); }
+            @Override public void onSaved(String filename) { throw new AssertionError("should not save"); }
+            @Override public void onFailed(String reason) { failures.add(reason); }
+        };
         try {
             StreamScreenshot.captureWithSurface(app, surface, 64, 36, "Nightjar_Fail.png",
                     (src, dest, listener, handler) -> listener.onPixelCopyFinished(PixelCopy.ERROR_SOURCE_NO_DATA),
-                    main, main, null,
-                    new StreamScreenshot.Callback() {
-                        @Override public void onSaved(String filename) { throw new AssertionError("should not save"); }
-                        @Override public void onFailed(String reason) { failures.add(reason); }
-                    });
+                    main, main, cleanups::incrementAndGet, callback);
             ShadowLooper.idleMainLooper();
-            assertEquals(1, failures.size());
+            assertEquals(1, cleanups.get());
             assertTrue(failures.get(0).contains("PixelCopy"));
 
-            // Invalid (released) surface fails gracefully without throwing.
-            valid[0] = false;
-            failures.clear();
+            // The surface goes away between the menu action and the queued copy.
             StreamScreenshot.captureWithSurface(app, surface, 64, 36, "Nightjar_Gone.png",
                     (src, dest, listener, handler) -> { throw new AssertionError("must not invoke copier"); },
-                    main, main, null,
-                    new StreamScreenshot.Callback() {
-                        @Override public void onSaved(String filename) { throw new AssertionError("should not save"); }
-                        @Override public void onFailed(String reason) { failures.add(reason); }
-                    });
+                    main, main, cleanups::incrementAndGet, callback);
+            valid[0] = false;
             ShadowLooper.idleMainLooper();
-            assertEquals(1, failures.size());
+            assertEquals(2, failures.size());
+            assertEquals(2, cleanups.get());
+
+            // Or after the request but before its reply.
+            valid[0] = true;
+            StreamScreenshot.captureWithSurface(app, surface, 8, 8, "late.png", (src, dest, listener, handler) -> {
+                valid[0] = false;
+                listener.onPixelCopyFinished(PixelCopy.SUCCESS);
+                assertTrue(dest.isRecycled());
+            }, main, main, cleanups::incrementAndGet, callback);
+            ShadowLooper.idleMainLooper();
+            assertEquals(3, failures.size());
+            assertEquals(3, cleanups.get());
+
+            HandlerThread stopped = new HandlerThread("CancelledScreenshot");
+            stopped.start();
+            Handler cancelled = new Handler(stopped.getLooper());
+            stopped.quitSafely();
+            stopped.join(5000);
+            valid[0] = true;
+            StreamScreenshot.captureWithSurface(app, surface, 8, 8, "cancelled.png",
+                    (src, dest, listener, handler) -> { throw new AssertionError("cancelled"); },
+                    cancelled, main, cleanups::incrementAndGet, callback);
+            ShadowLooper.idleMainLooper();
+            assertEquals(4, failures.size());
+            assertEquals(4, cleanups.get());
         } finally {
             surface.release();
             texture.release();

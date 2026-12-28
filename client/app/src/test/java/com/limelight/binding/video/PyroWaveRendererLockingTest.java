@@ -20,8 +20,7 @@ public class PyroWaveRendererLockingTest {
         return field.get(renderer);
     }
 
-    /** Holds the lock the way a submit in native code does, until released. */
-    private static Thread holdNativeLock(Object lock, CountDownLatch held, CountDownLatch release) {
+    private static Thread holdLock(Object lock, CountDownLatch held, CountDownLatch release) {
         Thread thread = new Thread(() -> {
             synchronized (lock) {
                 held.countDown();
@@ -36,11 +35,43 @@ public class PyroWaveRendererLockingTest {
     }
 
     @Test
+    public void finishingASubmitDoesNotWaitForAScreenshotButCleanupDoes() throws Exception {
+        PyroWaveDecoderRenderer renderer = new PyroWaveDecoderRenderer();
+        Field loss = PyroWaveDecoderRenderer.class.getDeclaredField("lastRecordLossPercent");
+        loss.setAccessible(true);
+        loss.setFloat(renderer, 12.5f);
+        float[] observed = {0};
+        CountDownLatch held = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        // pictureInWindow keeps the native handle alive under this monitor while waiting for a draw.
+        Thread screenshot = holdLock(renderer, held, release);
+        Thread finish = new Thread(() -> observed[0] = renderer.getLastRecordLossPercent());
+        Thread cleanup = new Thread(renderer::cleanup);
+        try {
+            assertTrue(held.await(5, TimeUnit.SECONDS));
+            finish.start();
+            finish.join(2000);
+            assertFalse("frame accounting waited for the screenshot", finish.isAlive());
+            assertEquals(12.5f, observed[0], 0f);
+            cleanup.start();
+            cleanup.join(300);
+            assertTrue("the screenshot must keep its native handle", cleanup.isAlive());
+        } finally {
+            release.countDown();
+            screenshot.join(5000);
+            finish.join(5000);
+            cleanup.join(5000);
+        }
+        assertFalse(cleanup.isAlive());
+        assertEquals(0f, renderer.getLastRecordLossPercent(), 0f);
+    }
+
+    @Test
     public void gettersDoNotWaitForASubmitInFlightButCleanupDoes() throws Exception {
         PyroWaveDecoderRenderer renderer = new PyroWaveDecoderRenderer();
         CountDownLatch held = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
-        Thread submit = holdNativeLock(nativeLock(renderer), held, release);
+        Thread submit = holdLock(nativeLock(renderer), held, release);
         assertTrue(held.await(5, TimeUnit.SECONDS));
 
         AtomicBoolean gettersDone = new AtomicBoolean();
@@ -52,6 +83,7 @@ public class PyroWaveRendererLockingTest {
             renderer.getLastGpuDecodeUs();
             renderer.getEarlyRecords();
             renderer.getLastSubmissionDurationNs();
+            renderer.getLastRecordLossPercent();
             renderer.hasMaxClocks();
             gettersDone.set(true);
         });
