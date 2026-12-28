@@ -856,7 +856,7 @@ public class ComputerManagerService extends Service {
         ComputerDetails details = snapshotToDetails(snap);
         // A failed poll can still say ONLINE during retries. Only a reply can change shortcut access.
         if (details.state == ComputerDetails.State.ONLINE && snap.optObject("server_info") != null) {
-            GamesOutside.hostAnswered(details);
+            GamesOutside.hostAnswered(this, details);
         }
         return details;
     }

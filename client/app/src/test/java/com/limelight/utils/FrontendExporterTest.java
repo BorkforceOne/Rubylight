@@ -107,6 +107,64 @@ public class FrontendExporterTest {
         GamesOutside.hostAnswered(reply);
     }
 
+    private static void edit(File document, String text) {
+        try {
+            Files.writeString(document.toPath(), text);
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
+    public void anEntryEditedDuringTheCoverReadKeepsBothFiles() throws Exception {
+        cacheCover();
+        java.util.Map<String, String> records = new java.util.HashMap<>();
+        exporter.export(Collections.singletonList(app), romsTree, esdeTree, records);
+        File entry = file("roms/butterpollo/Game.art");
+        provider.readSuffix = "Game.png";
+        provider.beforeReadOnce = () -> edit(entry, "my shortcut");
+        exporter.export(Collections.emptyList(), romsTree, esdeTree, records);
+        assertNull(provider.beforeReadOnce);
+        assertEquals("my shortcut", Files.readString(entry.toPath()));
+        assertArrayEquals(new byte[] {1, 2, 3}, Files.readAllBytes(
+                file("esde/downloaded_media/butterpollo/covers/Game.png").toPath()));
+    }
+
+    @Test
+    public void editsDuringConfigurationAndDownloadSurviveARefresh() throws Exception {
+        cacheCover();
+        java.util.Map<String, String> records = new java.util.HashMap<>();
+        exporter.export(Collections.singletonList(app), romsTree, esdeTree, records);
+        File entry = file("roms/butterpollo/Game.art");
+        File picture = file("esde/downloaded_media/butterpollo/covers/Game.png");
+        String original = Files.readString(entry.toPath());
+        computer.name = "Renamed";
+        provider.readSuffix = "es_systems.xml";
+        provider.beforeReadOnce = () -> edit(entry, "my shortcut");
+        exporter.export(Collections.singletonList(app), romsTree, esdeTree, records);
+        assertEquals("my shortcut", Files.readString(entry.toPath()));
+
+        Files.writeString(entry.toPath(), original);
+        app.setArtVersion("2");
+        cacheCover();
+        File cached = CacheHelper.openPath(false, context.getCacheDir(), "boxart", computer.uuid,
+                app.getAssetCacheKey() + ".png");
+        org.robolectric.util.ReflectionHelpers.setField(exporter, "covers", (FrontendExporter.CoverSource) game -> {
+            edit(picture, "my artwork");
+            return cached;
+        });
+        exporter.export(Collections.singletonList(app), romsTree, esdeTree, records);
+        assertEquals("my artwork", Files.readString(picture.toPath()));
+    }
+
+    @Test
+    public void aNewDocumentFilledByAnotherWriterIsNeitherOverwrittenNorRolledBack() throws Exception {
+        File entry = file("roms/butterpollo/Game.art");
+        provider.afterCreate = id -> edit(file(id), "my shortcut");
+        assertThrows(IOException.class, () -> exporter.export(Collections.singletonList(app), romsTree, null));
+        assertEquals("my shortcut", Files.readString(entry.toPath()));
+    }
+
     @Test
     public void aDenialDuringManualReadsProtectsTheEntryAndItsCover() throws Exception {
         cacheCover();
@@ -473,6 +531,7 @@ public class FrontendExporterTest {
         Runnable beforeReadOnce;
         String readSuffix = "";
         java.util.function.Consumer<String> afterCreate;
+        java.util.function.Consumer<String> afterDelete;
         boolean noTimestamp;
 
         @Override public boolean onCreate() { return true; }
@@ -548,6 +607,7 @@ public class FrontendExporterTest {
         @Override
         public void deleteDocument(String documentId) throws FileNotFoundException {
             if (!new File(root, documentId).delete()) throw new FileNotFoundException(documentId);
+            if (afterDelete != null) afterDelete.accept(documentId);
         }
 
         @Override

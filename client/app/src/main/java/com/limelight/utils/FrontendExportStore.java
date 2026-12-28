@@ -42,6 +42,15 @@ public final class FrontendExportStore {
         return expected.equals(fingerprint()) && !preferences.getBoolean(key + ":interrupted", false);
     }
 
+    /** A new process has no previous permission answer to signal restoration. */
+    public static boolean needsRetry(Context context, String hostUuid) {
+        SharedPreferences preferences = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE);
+        for (FrontendLauncher launcher : FrontendLauncher.values()) {
+            if (preferences.getBoolean(hostUuid + ":" + launcher.name() + ":interrupted", false)) return true;
+        }
+        return false;
+    }
+
     /** Only the original destination and its pre-digest catalogue can vouch for a plain marker.
      * Later syncs may have left unverified entries alone, so their app sets cannot stand in. */
     String legacyFingerprint(Uri roms, Uri esde) {
@@ -87,13 +96,14 @@ public final class FrontendExportStore {
 
     /** Completed writes outlive the process. Keep their cover proofs and force a fresh scan,
      * without replacing the last successful catalogue or consuming its 8.1.6 ownership evidence. */
-    void interrupted(Uri roms, Uri esde, Map<String, String> covers) {
+    void interrupted(Uri roms, Uri esde, Map<String, String> covers, boolean mediaChanged) {
         String records = encodeCovers(covers);
         synchronized (LOCK) {
-            if (!roms.equals(romsTree())) return;
+            // A manual export can change either tree independently of the other.
+            boolean sameMedia = esde != null && esde.equals(esdeTree());
+            if (!roms.equals(romsTree()) && !(sameMedia && mediaChanged)) return;
             SharedPreferences.Editor update = preferences.edit().putBoolean(key + ":interrupted", true);
-            // A manual export can reuse the ROMs folder but pick or skip a different media folder.
-            if (esde != null && esde.equals(esdeTree())) update.putString(key + ":covers", records);
+            if (sameMedia) update.putString(key + ":covers", records);
             update.apply();
         }
     }

@@ -19,11 +19,13 @@ import com.limelight.console.KnownGames;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.pin.PinGate;
 import com.limelight.utils.ContinueChannel;
+import com.limelight.utils.FrontendExportStore;
+import com.limelight.utils.FrontendSync;
 import com.limelight.utils.TvChannelHelper;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -33,8 +35,8 @@ public final class GamesOutside {
     /** After the start's own work; only entries from before an update or a restore can be out of date then. */
     private static final long START_DELAY_MS = 8_000;
 
-    // Saved PCs have no live permission mask. Keep explicit denials only in this process.
-    private static final Set<String> denied = ConcurrentHashMap.newKeySet();
+    // Saved PCs have no live permission mask. Keep answers only in this process.
+    private static final Map<String, Boolean> answers = new ConcurrentHashMap<>();
 
     private static final ExecutorService worker = Executors.newSingleThreadExecutor(task -> {
         Thread thread = new Thread(task, "games-outside");
@@ -48,18 +50,27 @@ public final class GamesOutside {
 
     /** A live poll or connection answered for this local PC key. Saved offline copies cannot clear a denial. */
     public static void hostAnswered(ComputerDetails pc) {
+        hostAnswered(null, pc);
+    }
+
+    public static void hostAnswered(Context context, ComputerDetails pc) {
         if (pc.uuid == null || pc.uuid.isEmpty()) return;
-        if (pc.allowsGameShortcuts()) denied.remove(pc.uuid);
-        else denied.add(pc.uuid);
+        boolean allowed = pc.allowsGameShortcuts();
+        Boolean previous = answers.put(pc.uuid, allowed);
+        // Watch only can retain LIST. Identical app-list XML won't wake the sync worker.
+        if (context != null && allowed && !Boolean.TRUE.equals(previous)
+                && (previous != null || FrontendExportStore.needsRetry(context, pc.uuid))) {
+            FrontendSync.appListChanged(context, pc);
+        }
     }
 
     public static void forgetHost(String uuid) {
-        denied.remove(uuid);
+        answers.remove(uuid);
     }
 
     /** A cached PC or an unanswered retry cannot override the last live denial for this PC. */
     public static boolean canPublishShortcuts(ComputerDetails pc) {
-        return pc != null && pc.allowsGameShortcuts() && !denied.contains(pc.uuid);
+        return pc != null && pc.allowsGameShortcuts() && !Boolean.FALSE.equals(answers.get(pc.uuid));
     }
 
     /** Whether names of games may show outside the app now. */

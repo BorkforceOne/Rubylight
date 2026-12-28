@@ -37,6 +37,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -172,9 +173,13 @@ public final class FrontendExporter {
         }
     }
 
+    // Only an entry we actually deleted can leave a cover for a later pass to finish.
+    private static final String ENTRY_REMOVED = "\tremoved";
+
     // A worker can reuse this exporter for several launchers. Track changes for just one
     // destination through its last access check, including the one immediately before save.
     private boolean changed;
+    private boolean mediaChanged;
     private Runnable onInterrupted;
 
     /** A poll can finish during a provider read, cover download or fingerprint calculation. */
@@ -203,8 +208,8 @@ public final class FrontendExporter {
      */
     public int export(Selection selection, Uri romsTree, Uri esdeTree, Map<String, String> ownCovers,
                       FrontendExportStore store) throws IOException {
-        changed = false;
-        onInterrupted = store == null ? null : () -> store.interrupted(romsTree, esdeTree, ownCovers);
+        changed = mediaChanged = false;
+        onInterrupted = store == null ? null : () -> store.interrupted(romsTree, esdeTree, ownCovers, mediaChanged);
         checkShortcutAccess();
         List<NvApp> apps = selection.apps;
         String previous = store == null ? null : store.legacyFingerprint(romsTree, esdeTree);
@@ -213,7 +218,7 @@ public final class FrontendExporter {
         // A provider can list both Game.art and game.ART. Check each before choosing new names.
         Map<String, Uri> existing = listChildren(romsTree, systemDir);
         Map<String, Map<String, String>> entries = new TreeMap<>();
-        Set<String> exported = new HashSet<>();
+        Map<String, String> exported = new HashMap<>();
         Map<String, String> legacy = new HashMap<>();
         for (Map.Entry<String, Uri> child : existing.entrySet()) {
             String name = child.getKey();
@@ -225,12 +230,14 @@ public final class FrontendExporter {
                     if (previous != null && "1".equals(values.get(FrontendEntry.KEY_EXPORTED))) {
                         legacy.put(name, raw);
                     } else if (FrontendEntry.writtenByExport(raw, values)) {
-                        exported.add(name);
+                        exported.put(name, raw);
                     }
                 }
             }
         }
-        exported.addAll(legacyEntries(previous, selection.visible, entries, legacy));
+        for (String name : legacyEntries(previous, selection.visible, entries, legacy)) {
+            exported.put(name, legacy.get(name));
+        }
 
         Uri coversDir = null;
         Map<String, Uri> existingCovers = new HashMap<>();
@@ -245,16 +252,23 @@ public final class FrontendExporter {
         }
 
         // Gone first, so a new game may take a removed game's file name.
-        for (String gone : staleEntries(entries, exported, apps)) {
+        boolean sameFolders = store != null && store.sameFolders(romsTree, esdeTree);
+        for (String gone : staleEntries(entries, exported.keySet(), apps)) {
             String name = baseName(gone) + ".png";
             Uri cover = existingCovers.get(name);
             String record = ownCovers.get(name);
             // A denial while checking the cover must spare the entry too. Deleting the entry
             // can itself block, so verify a removable cover again in case it was edited meanwhile.
             boolean ours = stillAsWritten(record, cover);
+            // The cover read can take a long time. Check the exact shortcut again at the delete.
+            if (!exported.get(gone).equals(readEntry(existing.get(gone)))) continue;
             delete(existing.remove(gone));
             entries.remove(gone);
-            if (ours && stillAsWritten(record, cover)) delete(existingCovers.remove(name));
+            if (ours && stillAsWritten(record, cover)) {
+                if (sameFolders) ownCovers.put(name, record + ENTRY_REMOVED);
+                delete(existingCovers.remove(name));
+                mediaChanged = true;
+            }
             if (coversDir != null) ownCovers.remove(name);
         }
 
@@ -262,7 +276,7 @@ public final class FrontendExporter {
         occupied.addAll(existing.keySet());
         int written = 0;
         for (NvApp app : apps) {
-            String fileName = entryFileName(app, occupied, entries, exported);
+            String fileName = entryFileName(app, occupied, entries, exported.keySet());
             String base = baseName(fileName);
             String contents = FrontendEntry.serializeExport(computer.uuid, computer.name,
                     app.getAppUuid(), app.getAppName(), app.getAppId());
@@ -273,11 +287,13 @@ public final class FrontendExporter {
                 existing.put(fileName, entry);
                 occupied.add(fileName);
                 entries.put(fileName, values);
-                exported.add(fileName);
+                exported.put(fileName, contents);
                 written++;
-            } else if (exported.contains(fileName)) {
+            } else if (exported.containsKey(fileName)) {
                 if (!values.equals(entries.get(fileName))) {
+                    if (!exported.get(fileName).equals(readEntry(entry))) continue;
                     writeText(entry, contents);
+                    exported.put(fileName, contents);
                 }
                 entries.put(fileName, values);
                 written++;
@@ -289,6 +305,11 @@ public final class FrontendExporter {
                 Uri current = existingCovers.get(name);
                 String record = ownCovers.get(name);
                 if (current != null) {
+                    if (record != null && record.endsWith(ENTRY_REMOVED)) {
+                        if (!exported.containsKey(fileName)) continue;
+                        record = record.substring(0, record.length() - ENTRY_REMOVED.length());
+                        ownCovers.put(name, record);
+                    }
                     if (record == null || record.startsWith(key + "\t")) continue;
                     if (!stillAsWritten(record, current)) {
                         ownCovers.remove(name);
@@ -296,19 +317,45 @@ public final class FrontendExporter {
                     }
                     if (ChosenPictures.isOwnTile(key)) {
                         delete(existingCovers.remove(name));
+                        mediaChanged = true;
                         ownCovers.remove(name);
                         continue;
                     }
                 }
                 MessageDigest digest = FrontendEntry.sha256();
-                Uri cover = copyCover(app, coversDir, name, current, digest);
+                Uri cover = copyCover(app, coversDir, name, current, record, digest);
                 if (cover != null) {
+                    mediaChanged = true;
                     existingCovers.put(name, cover);
                     String stamp = coverStamp(cover);
                     if (stamp == null) ownCovers.remove(name);
                     else ownCovers.put(name, key + "\t" + stamp + "\t" + FrontendEntry.hex(digest.digest()));
                 }
             }
+        }
+        // Protect replacement shortcuts, even handwritten ones, and any changed picture.
+        // Only a pending deletion needs a fresh listing after the writes above.
+        boolean listedAgain = false;
+        Iterator<Map.Entry<String, String>> records = ownCovers.entrySet().iterator();
+        while (records.hasNext()) {
+            Map.Entry<String, String> pending = records.next();
+            String name = pending.getKey();
+            String record = pending.getValue();
+            if (!record.endsWith(ENTRY_REMOVED) || !name.endsWith(".png")) continue;
+            if (sameFolders) {
+                if (!listedAgain) {
+                    occupied.addAll(listChildren(romsTree, systemDir).keySet());
+                    listedAgain = true;
+                }
+                String entry = name.substring(0, name.length() - ".png".length()) + FrontendEntry.EXTENSION;
+                Uri cover = existingCovers.get(name);
+                if (!occupied.contains(entry)
+                        && stillAsWritten(record.substring(0, record.length() - ENTRY_REMOVED.length()), cover)) {
+                    delete(cover);
+                    mediaChanged = true;
+                }
+            }
+            records.remove();
         }
         checkShortcutAccess();
         return written;
@@ -522,20 +569,20 @@ public final class FrontendExporter {
 
     private void mergeXml(Uri dir, Map<String, Uri> files, String name, XmlMerge merge) throws IOException {
         Uri file = files.get(name);
-        String existing = null;
-        if (file != null) {
-            try (InputStream in = resolver.openInputStream(file)) {
-                if (in == null) {
-                    throw new IOException("Unable to read " + name);
-                }
-                existing = CacheHelper.readInputStreamToString(in);
-            }
-        }
+        String existing = file == null ? null : readXml(file);
         String contents = merge.merge(existing);
         if (file == null) {
             createText(dir, "text/xml", name, contents);
-        } else if (existing == null || !contents.equals(existing.replace("\r\n", "\n"))) {
+        } else if (!contents.equals(existing.replace("\r\n", "\n"))) {
+            if (!existing.equals(readXml(file))) throw new IOException(name + " changed during export");
             writeText(file, contents);
+        }
+    }
+
+    private String readXml(Uri file) throws IOException {
+        try (InputStream in = resolver.openInputStream(file)) {
+            if (in == null) throw new IOException("Unable to read " + file);
+            return CacheHelper.readInputStreamToString(in);
         }
     }
 
@@ -550,7 +597,8 @@ public final class FrontendExporter {
     }
 
     /** Writes the cover into {@code existing} when given (one of ours whose art changed), else a new file. */
-    private Uri copyCover(NvApp app, Uri coversDir, String name, Uri existing, MessageDigest digest) throws IOException {
+    private Uri copyCover(NvApp app, Uri coversDir, String name, Uri existing, String record,
+                          MessageDigest digest) throws IOException {
         checkShortcutAccess();
         File cached = covers.cover(app);
         // The host's grey placeholder is no cover: the frontend shows its own title card instead.
@@ -560,7 +608,8 @@ public final class FrontendExporter {
         Uri created = null;
         Uri target = existing;
         try (InputStream in = new FileInputStream(cached)) {
-            if (target == null) target = created = create(coversDir, "image/png", name);
+            if (target == null) target = created = createEmpty(coversDir, "image/png", name);
+            else if (!stillAsWritten(record, existing)) return null;
             try (OutputStream out = overwrite(target)) {
                 byte[] buffer = new byte[16384];
                 int count;
@@ -579,7 +628,7 @@ public final class FrontendExporter {
     }
 
     private Uri createText(Uri parent, String mime, String name, String contents) throws IOException {
-        Uri created = create(parent, mime, name);
+        Uri created = createEmpty(parent, mime, name);
         try {
             writeText(created, contents);
             return created;
@@ -589,10 +638,25 @@ public final class FrontendExporter {
         }
     }
 
-    /** Roll back only a file we just created, even if a denial interrupted its creation. */
+    private Uri createEmpty(Uri parent, String mime, String name) throws IOException {
+        Uri created = create(parent, mime, name);
+        if (!empty(created)) {
+            checkShortcutAccess();
+            throw new IOException("New document already contains data: " + name);
+        }
+        return created;
+    }
+
+    private boolean empty(Uri document) throws IOException {
+        try (InputStream in = resolver.openInputStream(document)) {
+            return in != null && in.read() == -1;
+        }
+    }
+
+    /** A file we just created may already have been filled by another writer. */
     private void deleteIncomplete(Uri document) {
         try {
-            if (!DocumentsContract.deleteDocument(resolver, document)) {
+            if (empty(document) && !DocumentsContract.deleteDocument(resolver, document)) {
                 LimeLog.warning("Unable to remove incomplete frontend document");
             }
         } catch (IOException | RuntimeException failure) {

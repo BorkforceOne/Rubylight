@@ -38,6 +38,10 @@ An unverified shortcut can stay in your launcher after you remove its star. To h
 
 For ES-DE, Nightjar copies cached covers and tries to fetch missing ones from the PC. It replaces or removes a cover only if it can verify that the file is unchanged since Nightjar wrote it. Custom covers and changes made by a scraper stay in place.
 
+Wait for an update to finish before editing the same files or running a scraper. Nightjar checks the file again before replacing or deleting it, but Android handles the check and the change separately. An edit in that short gap can still be lost.
+
+If the PC switches to **Watch only** during an update, Nightjar finishes any write it has already opened. When the PC grants **Play games** again, Nightjar retries saved exports. It can finish removing a cover only if it recorded removing the shortcut itself, the same folders are selected and the cover still matches. If it cannot verify that, it leaves the cover in place.
+
 ### Resume a stopped sync
 
 If Nightjar loses folder access, gets an incomplete file list or cannot read an `.art` file during automatic sync, **PC settings** shows **Syncing stopped, folder unavailable**. Keep the saved destination so Nightjar can recognise the original folders.

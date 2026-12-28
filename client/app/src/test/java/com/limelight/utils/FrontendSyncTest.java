@@ -26,6 +26,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowContentResolver;
+import org.robolectric.util.ReflectionHelpers;
 
 import java.io.File;
 import java.io.OutputStream;
@@ -34,6 +35,9 @@ import java.nio.file.Files;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Map;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
 
@@ -199,6 +203,123 @@ public class FrontendSyncTest {
         GamesOutside.hostAnswered(reply);
     }
 
+    private File interruptRemoval() throws Exception {
+        hostGames("Game", "Racing");
+        cover(1, (byte) 1);
+        cover(2, (byte) 2);
+        exported();
+        provider.afterDelete = id -> {
+            if (id.endsWith("/Racing.art")) answer(ComputerDetails.PERMISSION_VIEW | ComputerDetails.PERMISSION_LIST);
+        };
+        hostGames("Game");
+        assertTrue(sync().isEmpty());
+        assertFalse(file("roms/butterpollo/Racing.art").exists());
+        assertFalse(GamesOutside.canPublishShortcuts(computer));
+        assertTrue(FrontendExportStore.needsRetry(context, computer.uuid));
+        assertFalse(store.failed());
+        File picture = file("esde/downloaded_media/butterpollo/covers/Racing.png");
+        assertTrue(picture.exists());
+        return picture;
+    }
+
+    @Test
+    public void restoringPlayAloneFinishesAnInterruptedRemovalOnceEvenAfterRestart() throws Exception {
+        Map<String, ScheduledFuture<?>> pending = ReflectionHelpers.getStaticField(FrontendSync.class, "PENDING");
+        try {
+            for (boolean restart : new boolean[] {false, true}) {
+                File picture = interruptRemoval();
+                if (restart) {
+                    GamesOutside.forgetHost(computer.uuid);
+                    store = new FrontendExportStore(context, computer.uuid, FrontendLauncher.ES_DE);
+                }
+                ComputerDetails live = new ComputerDetails(computer);
+                live.state = ComputerDetails.State.ONLINE;
+                live.permission = restart ? -1 : ComputerDetails.PERMISSION_LAUNCH | ComputerDetails.PERMISSION_LIST;
+                live.pairState = PairingManager.PairState.PAIRED;
+                ScheduledFuture<?> retry;
+                synchronized (pending) {
+                    assertNull(pending.get(computer.uuid));
+                    GamesOutside.hostAnswered(context, live);
+                    retry = pending.get(computer.uuid);
+                    assertNotNull(retry);
+                    GamesOutside.hostAnswered(context, live);
+                    assertSame(retry, pending.get(computer.uuid));
+                }
+                retry.get(20, TimeUnit.SECONDS);
+                assertFalse(picture.exists());
+                assertFalse(FrontendExportStore.needsRetry(context, computer.uuid));
+                assertTrue(store.isCurrent(store.fingerprint()));
+                assertArrayEquals(new String[] {"Game.art"}, entries());
+            }
+        } finally {
+            synchronized (pending) {
+                ScheduledFuture<?> leftover = pending.remove(computer.uuid);
+                if (leftover != null) leftover.cancel(false);
+            }
+            GamesOutside.forgetHost(computer.uuid);
+        }
+    }
+
+    @Test
+    public void anEditedCoverOrARecreatedShortcutPreventsDeferredRemoval() throws Exception {
+        try {
+            File picture = interruptRemoval();
+            Files.writeString(picture.toPath(), "my replacement");
+            answer(-1);
+            assertTrue(sync().isEmpty());
+            assertEquals("my replacement", Files.readString(picture.toPath()));
+
+            Files.delete(picture.toPath());
+            picture = interruptRemoval();
+            Files.writeString(file("roms/butterpollo/racing.ART").toPath(), "another shortcut");
+            answer(-1);
+            assertTrue(sync().isEmpty());
+            assertArrayEquals(new byte[] {2}, Files.readAllBytes(picture.toPath()));
+            assertFalse(store.covers(esdeTree).containsKey("Racing.png"));
+        } finally {
+            GamesOutside.forgetHost(computer.uuid);
+        }
+    }
+
+    @Test
+    public void aDifferentRomsTreeCanInterruptAfterReplacingASharedCover() throws Exception {
+        hostGames("Game");
+        cover(1, (byte) 1);
+        exported();
+        String original = store.fingerprint();
+        Uri other = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "other-roms");
+        temporary.newFolder("other-roms", "butterpollo");
+        hostGames("Game", "Late");
+        FrontendExporter exporter = new FrontendExporter(context, computer);
+        FrontendExporter.Selection selection = exporter.selection();
+        NvApp game = selection.apps.get(0);
+        game.setArtVersion("2");
+        String key = exporter.artKey(game);
+        Files.write(CacheHelper.openPath(true, context.getCacheDir(), "boxart", computer.uuid, key + ".png").toPath(),
+                new byte[] {9});
+        provider.afterCreate = id -> {
+            if (id.endsWith("/Late.art")) answer(ComputerDetails.PERMISSION_VIEW);
+        };
+        try {
+            assertThrows(FrontendExporter.ShortcutsDeniedException.class, () ->
+                    exporter.export(selection, other, esdeTree, store.covers(esdeTree), store));
+            File picture = file("esde/downloaded_media/butterpollo/covers/Game.png");
+            assertArrayEquals(new byte[] {9}, Files.readAllBytes(picture.toPath()));
+            assertTrue(store.sameFolders(romsTree, esdeTree));
+            assertEquals(original, store.fingerprint());
+            assertFalse(store.isCurrent(original));
+            assertTrue(store.covers(esdeTree).get("Game.png").startsWith(key + "\t"));
+
+            hostGames("Game");
+            answer(-1);
+            assertTrue(sync().isEmpty());
+            assertArrayEquals(new byte[] {1}, Files.readAllBytes(picture.toPath()));
+            assertTrue(store.isCurrent(original));
+        } finally {
+            GamesOutside.forgetHost(computer.uuid);
+        }
+    }
+
     @Test
     public void anInterruptedAdditionIsRepairedWhenTheOriginalCatalogueReturns() throws Exception {
         hostGames("Game");
@@ -236,15 +357,15 @@ public class FrontendSyncTest {
     public void anInterruptionFollowsTheRomFolderWithoutMovingTheCoverRecords() {
         Uri other = DocumentsContract.buildTreeDocumentUri(AUTHORITY, "other");
         store.save(romsTree, esdeTree, "original", Collections.singletonMap("Game.png", "original cover"));
-        store.interrupted(other, esdeTree, Collections.emptyMap());
+        store.interrupted(other, esdeTree, Collections.emptyMap(), false);
         assertTrue(store.isCurrent("original"));
 
-        store.interrupted(romsTree, other, Collections.singletonMap("Game.png", "other cover"));
+        store.interrupted(romsTree, other, Collections.singletonMap("Game.png", "other cover"), false);
         assertFalse(store.isCurrent("original"));
         assertTrue(store.sameFolders(romsTree, esdeTree));
         assertEquals("original cover", store.covers(esdeTree).get("Game.png"));
         store.forget();
-        store.interrupted(romsTree, esdeTree, Collections.emptyMap());
+        store.interrupted(romsTree, esdeTree, Collections.emptyMap(), false);
         assertFalse(context.getSharedPreferences(FrontendExportStore.PREFERENCES, Context.MODE_PRIVATE)
                 .contains("host:ES_DE:interrupted"));
     }

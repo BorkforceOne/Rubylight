@@ -215,7 +215,7 @@ public class GamesOutsideTest {
     public void aFailedPollStillMarkedOnlineCannotClearTheLastDenial() {
         wanted(true);
         ConsoleRepository.recordLaunch(app, PC, 7, "Hades", HADES, 1_700_000_000_000L);
-        ComputerManagerService manager = new ComputerManagerService();
+        ComputerManagerService manager = Robolectric.buildService(ComputerManagerService.class).get();
         String xml = "<root status_code=\"200\"><uniqueid>" + PC + "</uniqueid><PairStatus>1</PairStatus></root>";
         Json.Obj reply = Json.parseObject(NightjarHttpJni.parseServerInfoXml(xml, 47989, false)).getObject("ok");
         poll(manager, "ONLINE", reply.put("permission", ComputerDetails.PERMISSION_VIEW));
