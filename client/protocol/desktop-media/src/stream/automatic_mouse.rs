@@ -846,8 +846,12 @@ impl Streaming {
             }
             return;
         }
-        if let Some((x, y)) = recapture_position(window, self.camera_drag_enabled())
-            && self.pointer_map(window, renderer).local(x, y).is_some()
+        if let Some((x, y)) = recapture_position(
+            window,
+            self.camera_drag_enabled(),
+            self.facts.touch,
+            self.settings.mouse_nav_buttons,
+        ) && self.pointer_map(window, renderer).local(x, y).is_some()
         {
             self.absolute_position(x, y, window, renderer);
         }
@@ -901,33 +905,42 @@ impl Streaming {
     }
 }
 
-/// SDL's current pointer may be ahead of the first click after focus
-/// returns. Use that click's own point or let an earlier move go first.
-pub(super) fn recapture_position(window: *mut SDL_Window, camera: bool) -> Option<(f32, f32)> {
-    // SAFETY: a live stream window on the main thread. The peek reads at
-    // most one event and leaves it for normal dispatch.
+/// SDL's current pointer can be ahead of the first input after recapture.
+/// A move positions itself. A click or wheel turn needs its own point first.
+pub(super) fn recapture_position(
+    window: *mut SDL_Window,
+    camera: bool,
+    touch: bool,
+    nav_buttons: bool,
+) -> Option<(f32, f32)> {
+    // SAFETY: a live stream window on the main thread. Read each event by type.
     unsafe {
         if SDL_GetMouseFocus() != window {
             return None;
         }
-        let mut next = SDL_Event::default();
-        if camera
-            && SDL_PeepEvents(
-                &mut next,
-                1,
-                SDL_PEEKEVENT,
-                SDL_EVENT_MOUSE_MOTION.0,
-                SDL_EVENT_MOUSE_BUTTON_DOWN.0,
-            ) == 1
-        {
-            if next.r#type == SDL_EVENT_MOUSE_MOTION.0 {
-                return None;
-            }
-            let b = next.button;
-            if b.windowID == SDL_GetWindowID(window)
-                && !matches!(b.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID)
-            {
-                return Some((b.x, b.y));
+        if camera {
+            let id = SDL_GetWindowID(window);
+            for event in &queued_events() {
+                match classify_queued_event(event, touch).0 {
+                    Queued::Barrier => return None,
+                    Queued::Motion(..) if event.motion.windowID == id => return None,
+                    Queued::Click(_) if !direct_motion::sent(event) => {}
+                    _ => continue,
+                }
+                if event.r#type == SDL_EVENT_MOUSE_WHEEL.0 {
+                    let w = event.wheel;
+                    if w.windowID == id {
+                        return Some((w.mouse_x, w.mouse_y));
+                    }
+                } else {
+                    let b = event.button;
+                    if b.windowID == id
+                        && !(touch && matches!(b.which, SDL_TOUCH_MOUSEID | SDL_PEN_MOUSEID))
+                        && super::input::mouse_button_code(b.button, nav_buttons).is_some()
+                    {
+                        return Some((b.x, b.y));
+                    }
+                }
             }
         }
         let (mut x, mut y) = (0.0, 0.0);
@@ -1021,6 +1034,10 @@ fn hold_motion(restore: Option<(f32, f32)>) -> Option<impl FnOnce(bool)> {
                         event.button.x = at.0;
                         event.button.y = at.1;
                     }
+                    SDL_EVENT_MOUSE_WHEEL => {
+                        event.wheel.mouse_x = at.0;
+                        event.wheel.mouse_y = at.1;
+                    }
                     _ => {}
                 }
             }
@@ -1103,20 +1120,13 @@ pub(super) fn classify_pointer_event(
     }
 }
 
-/// Takes the motion events SDL has queued, which relative mode flushes as it starts, and adds up
-/// their movement (touch and pens left out with `touch`), split at the clicks and wheel turns
-/// queued between them and stopped at focus-loss/minimize/hide barriers: the motion ahead of the
-/// first click goes with the switch, and the rest after the click it followed
-/// ([`Streaming::motion_after_click`]), so no motion overtakes a click or crosses focus loss.
-///
-/// # Safety
-/// On the main thread, which owns SDL's event queue.
-unsafe fn take_queued_motion(touch: bool) -> QueuedMotion {
+/// Read a snapshot without disturbing SDL's dispatch order.
+fn queued_events() -> Vec<SDL_Event> {
     let (first, last) = (SDL_EVENT_FIRST.0, SDL_EVENT_LAST.0);
-    // SAFETY: the caller's; with no buffer SDL only counts the queued events.
+    // SAFETY: with no buffer SDL only counts the queued events.
     let count = unsafe { SDL_PeepEvents(std::ptr::null_mut(), 0, SDL_PEEKEVENT, first, last) };
     let mut queued = vec![SDL_Event::default(); usize::try_from(count).unwrap_or(0)];
-    // SAFETY: the caller's; `queued` holds as many as asked for.
+    // SAFETY: `queued` holds as many as asked for.
     let peeked = unsafe {
         SDL_PeepEvents(
             queued.as_mut_ptr(),
@@ -1127,6 +1137,19 @@ unsafe fn take_queued_motion(touch: bool) -> QueuedMotion {
         )
     };
     queued.truncate(usize::try_from(peeked).unwrap_or(0));
+    queued
+}
+
+/// Takes the motion events SDL has queued, which relative mode flushes as it starts, and adds up
+/// their movement (touch and pens left out with `touch`), split at the clicks and wheel turns
+/// queued between them and stopped at focus-loss/minimize/hide barriers: the motion ahead of the
+/// first click goes with the switch, and the rest after the click it followed
+/// ([`Streaming::motion_after_click`]), so no motion overtakes a click or crosses focus loss.
+///
+/// # Safety
+/// On the main thread, which owns SDL's event queue.
+unsafe fn take_queued_motion(touch: bool) -> QueuedMotion {
+    let queued = queued_events();
     let mut motions = 0;
     let split = mouse_mode::split_queued_motion(queued.iter().map(|event| {
         let (kind, is_motion) = classify_queued_event(event, touch);

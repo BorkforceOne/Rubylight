@@ -16,6 +16,14 @@ fn motion(x: f32, delta: f32) -> SDL_Event {
     motion_event(SDL_MouseID(1), x, 20.0, delta, 0.0)
 }
 
+fn wheel_at(x: f32) -> SDL_Event {
+    let mut wheel = event(SDL_EVENT_MOUSE_WHEEL);
+    wheel.wheel.y = 1.0;
+    wheel.wheel.mouse_x = x;
+    wheel.wheel.mouse_y = 20.0;
+    wheel
+}
+
 fn shortcut() -> SDL_Event {
     let mut key = event(SDL_EVENT_KEY_DOWN);
     key.key.down = true;
@@ -145,6 +153,9 @@ fn dispatch(mut events: Vec<SDL_Event>, relative: &[(i16, i16)], captured: bool)
                         }
                         x = m.x;
                     }
+                }
+                SDL_EVENT_MOUSE_WHEEL if owns => {
+                    assert_eq!(e.wheel.mouse_x, x, "wheel position at dispatch");
                 }
                 SDL_EVENT_KEY_DOWN if !e.key.repeat => {
                     use crate::shortcuts::{Action, Scope};
@@ -335,6 +346,7 @@ fn camera_drag_clicks_stay_in_order_across_keys_and_recapture() {
             "system keys",
             vec![
                 system,
+                wheel_at(400.0),
                 at(left(true), 400.0),
                 at(left(false), 400.0),
                 moved,
@@ -474,13 +486,39 @@ fn camera_drag_raw_reports_do_not_cross_the_release() {
 #[test]
 #[cfg(target_os = "linux")]
 fn camera_drag_focus_regain_preserves_both_sides_of_a_click() {
-    for click_first in [false, true] {
-        focus_regain(click_first);
-    }
+    let click = at(left(true), 105.0);
+    focus_regain(&[motion(105.0, 5.0), click], None);
+    focus_regain(&[click], Some(105.0));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn camera_drag_focus_regain_positions_before_a_wheel_turn() {
+    focus_regain(&[wheel_at(105.0)], Some(105.0));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn camera_drag_focus_regain_skips_native_pen_motion_before_a_click() {
+    let pen = motion_event(SDL_PEN_MOUSEID, 88.0, 20.0, 2.0, 0.0);
+    let click = at(left(true), 105.0);
+    focus_regain(&[pen, click], Some(105.0));
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn camera_drag_focus_regain_skips_touch_disabled_buttons_and_sent_motion() {
+    let mut touch = at(left(true), 90.0);
+    touch.button.which = SDL_TOUCH_MOUSEID;
+    let mut back = at(left(true), 92.0);
+    back.button.button = SDL_BUTTON_X1 as u8;
+    let mut sent = motion(96.0, 4.0);
+    sent.common.reserved = SENT;
+    focus_regain(&[touch, back, sent, at(left(true), 105.0)], Some(105.0));
 }
 
 #[cfg(target_os = "linux")]
-fn focus_regain(click_first: bool) {
+fn focus_regain(before_move: &[SDL_Event], expected: Option<f32>) {
     use crate::stream::{
         automatic_mouse::{recapture_position, release_on_focus_loss},
         mouse_mode::CameraDrag,
@@ -501,14 +539,24 @@ fn focus_regain(click_first: bool) {
         assert!(SDL_ShowWindow(window));
         assert_eq!(SDL_GetKeyboardFocus(), window);
         assert!(SDL_GetWindowRelativeMouseMode(window));
-        let mut moves = [
-            motion(105.0, 5.0),
-            at(left(true), 105.0),
-            motion(125.0, 20.0),
-        ];
         SDL_WarpMouseInWindow(window, 125.0, 20.0);
-        moves[1].button.windowID = SDL_GetWindowID(window);
-        let moves = &mut moves[usize::from(click_first)..];
+        let mut moves = before_move.to_vec();
+        moves.push(motion(125.0, 20.0));
+        let id = SDL_GetWindowID(window);
+        for e in &mut moves {
+            match SDL_EventType(e.r#type) {
+                SDL_EVENT_MOUSE_MOTION => e.motion.windowID = id,
+                SDL_EVENT_MOUSE_WHEEL => e.wheel.windowID = id,
+                SDL_EVENT_MOUSE_BUTTON_DOWN => e.button.windowID = id,
+                _ => unreachable!(),
+            }
+        }
+        let point = |e: &SDL_Event| match SDL_EventType(e.r#type) {
+            SDL_EVENT_MOUSE_MOTION => ("move", e.motion.x),
+            SDL_EVENT_MOUSE_WHEEL => ("wheel", e.wheel.mouse_x),
+            SDL_EVENT_MOUSE_BUTTON_DOWN => ("click", e.button.x),
+            _ => unreachable!(),
+        };
         let count = moves.len() as i32;
         assert_eq!(
             SDL_PeepEvents(moves.as_mut_ptr(), count, SDL_ADDEVENT, 0, 0),
@@ -536,18 +584,25 @@ fn focus_regain(click_first: bool) {
                     });
                 }
                 SDL_EVENT_WINDOW_FOCUS_GAINED => {
-                    position = recapture_position(window, true);
+                    let mut current = (0.0, 0.0);
+                    SDL_GetMouseState(&mut current.0, &mut current.1);
+                    assert_eq!(
+                        recapture_position(window, false, true, false),
+                        Some(current)
+                    );
+                    // Native touch and pen are on. Mouse navigation buttons are off.
+                    position = Some(recapture_position(window, true, true, false));
                 }
-                SDL_EVENT_MOUSE_MOTION => seen.push(("move", event.motion.x)),
-                SDL_EVENT_MOUSE_BUTTON_DOWN => seen.push(("click", event.button.x)),
+                SDL_EVENT_MOUSE_MOTION | SDL_EVENT_MOUSE_BUTTON_DOWN | SDL_EVENT_MOUSE_WHEEL => {
+                    seen.push(point(&event));
+                }
                 _ => {}
             }
         }
         SDL_DestroyWindow(window);
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
         SDL_ResetHint(SDL_HINT_VIDEO_DRIVER);
-        let expected = [("move", 105.0), ("click", 105.0), ("move", 125.0)];
-        assert_eq!(seen, expected[usize::from(click_first)..]);
-        assert_eq!(position, click_first.then_some((105.0, 20.0)));
+        assert_eq!(seen, moves.iter().map(point).collect::<Vec<_>>());
+        assert_eq!(position, Some(expected.map(|x| (x, 20.0))));
     }
 }
