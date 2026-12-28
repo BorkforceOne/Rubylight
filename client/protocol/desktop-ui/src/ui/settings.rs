@@ -472,6 +472,8 @@ pub(super) struct SectionsCtx<'a, 'h> {
     pub(super) taps_kept: bool,
     pub(super) wayland: bool,
     pub(super) layered: bool,
+    /// The live overlay follows the launcher's zoom even in a scoped editor.
+    pub(super) ui_zoom: u32,
     /// The controller remaps of the PC or game the page is for.
     pub(super) layers: &'a crate::controller_layers::MappingLayers,
     pub(super) open: &'static str,
@@ -1401,6 +1403,7 @@ impl Launcher {
         let show_steamgriddb = self.picture_waits.is_some() || requested("SteamGridDB");
         let show_igdb = requested("IGDB");
         let game_info_keys = &mut self.game_info_keys;
+        let ui_zoom = self.settings.ui_zoom;
         let s = if layered {
             &mut self.edit_settings
         } else {
@@ -1460,6 +1463,7 @@ impl Launcher {
                 taps_kept,
                 wayland,
                 layered,
+                ui_zoom,
                 layers: &layers,
                 open,
                 vrr_offered,

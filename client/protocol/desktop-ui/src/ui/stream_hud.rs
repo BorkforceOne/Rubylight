@@ -444,21 +444,21 @@ fn table<'a>(
     }
 }
 
-fn preview_look(ctx: &Context, settings: &crate::config::Settings) -> StatsLook {
+fn preview_look(ctx: &Context, settings: &crate::config::Settings, ui_zoom: u32) -> StatsLook {
     StatsLook::sized(
         settings.overlay_panel_opacity,
         settings.overlay_size,
-        super::viewport_scale::preview_size(ctx, settings.ui_zoom),
+        super::viewport_scale::preview_size(ctx, ui_zoom),
         ctx,
     )
 }
 
 /// A short sample at the size and opacity the player will see in the stream.
-pub(super) fn preview(ui: &mut Ui, settings: &crate::config::Settings) {
+pub(super) fn preview(ui: &mut Ui, settings: &crate::config::Settings, ui_zoom: u32) {
     use crate::config::OverlayMode;
     use crate::strings::trf;
     use nightjar_desktop_config::performance::Readings;
-    let look = preview_look(ui.ctx(), settings);
+    let look = preview_look(ui.ctx(), settings, ui_zoom);
     let title = "3840 × 2160 120 fps, AV1";
     ui.scope(|ui| {
         ui.label(tr("Overlay preview"));
@@ -1806,8 +1806,9 @@ mod tests {
             viewport.native_pixels_per_point = Some(screen.pixels_per_point);
             viewport.monitor_size = screen.height_points.map(|h| egui::vec2(h * 16.0 / 9.0, h));
             ctx.run_ui(input, |ui| {
-                pixels =
-                    preview_look(ui.ctx(), &settings).scale * 12.0 * ui.ctx().pixels_per_point();
+                pixels = preview_look(ui.ctx(), &settings, settings.ui_zoom).scale
+                    * 12.0
+                    * ui.ctx().pixels_per_point();
             })
             .textures_delta
             .clear();

@@ -2274,6 +2274,98 @@ fn the_search_on_a_tv_finds_no_setting_the_tv_ignores() {
     }
 }
 
+/// Font size in actual display pixels of the preview the player sees.
+fn micro_preview_pixels(f: &Frames) -> f32 {
+    fn sample(shape: &egui::Shape) -> Option<f32> {
+        match shape {
+            egui::Shape::Vec(shapes) => shapes.iter().find_map(sample),
+            egui::Shape::Text(t) if t.galley.text() == "120 · 8ms · 0%" => {
+                Some(t.galley.job.sections[0].format.font_id.size)
+            }
+            _ => None,
+        }
+    }
+    f.shapes
+        .iter()
+        .find_map(|s| sample(&s.shape))
+        .expect("Micro preview")
+        * f.ctx.pixels_per_point()
+}
+
+fn preview_frame() -> Frames {
+    let mut f = settings_with(Settings {
+        overlay: true,
+        overlay_mode: crate::config::OverlayMode::Micro,
+        ..Settings::default()
+    });
+    f.monitor = Some(vec2(3840.0, 2160.0));
+    f.window = f.monitor;
+    f.settle();
+    f
+}
+
+fn open_preview_profile(f: &mut Frames, saved: Overrides) {
+    let profile = f.l.profiles.create("Desk", saved).unwrap();
+    f.l.inherited_settings = f.l.settings.clone();
+    f.l.edit_overrides =
+        f.l.profiles
+            .entries
+            .iter()
+            .find(|p| p.id == profile)
+            .unwrap()
+            .settings
+            .clone();
+    f.l.edit_settings = f.l.edit_overrides.apply(&f.l.inherited_settings);
+    f.l.go(Screen::ProfileSettings(profile));
+}
+
+#[test]
+fn overlay_preview_follows_global_zoom_keys_in_every_scope() {
+    for scope in ["main", "PC", "game", "profile"] {
+        let mut f = preview_frame();
+        let pc = f.hosts.list[0].id;
+        match scope {
+            "main" => {}
+            "PC" => f.l.open_host_settings(pc, &f.hosts.list[0]),
+            "game" => f.l.open_app_settings(pc, &f.hosts.list[0], game(7)),
+            _ => open_preview_profile(&mut f, Overrides::default()),
+        }
+        f.settle();
+        in_section(&mut f, "Streaming");
+        assert!((micro_preview_pixels(&f) - 18.0).abs() < 0.01, "{scope}");
+        for (key, zoom, pixels) in [
+            (Key::Equals, 250, 22.5),
+            (Key::Minus, 200, 18.0),
+            (Key::Equals, 250, 22.5),
+            (Key::Num0, 0, 18.0),
+        ] {
+            f.press_with(key, egui::Modifiers::COMMAND);
+            assert_eq!(f.l.settings.ui_zoom, zoom);
+            let actual = micro_preview_pixels(&f);
+            assert!(
+                (actual - pixels).abs() < 0.01,
+                "{scope} {key:?}: {actual} vs {pixels}"
+            );
+        }
+    }
+}
+
+#[test]
+fn overlay_preview_uses_global_zoom_even_with_a_saved_profile_override() {
+    let mut f = preview_frame();
+    let saved: Overrides = serde_json::from_value(serde_json::json!({"ui_zoom": 250})).unwrap();
+    open_preview_profile(&mut f, saved);
+    f.settle();
+    in_section(&mut f, "Streaming");
+    assert_eq!(f.l.edit_settings.ui_zoom, 250);
+    assert_eq!(f.l.settings.ui_zoom, 0);
+    let actual = micro_preview_pixels(&f);
+    assert!(
+        (actual - 18.0).abs() < 0.01,
+        "saved profile: {actual} vs 18"
+    );
+}
+
 #[test]
 fn overlay_preview_follows_the_mode_and_stays_out_of_hidden_rows() {
     use crate::config::OverlayMode;

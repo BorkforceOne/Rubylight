@@ -824,7 +824,7 @@ pub(super) fn draw_controls_sections(
         },
     );
     if overlay_row.is_some() && s.overlay && !tv && !cfg!(target_os = "ios") {
-        super::super::stream_hud::preview(ui, s);
+        super::super::stream_hud::preview(ui, s, ctx.ui_zoom);
     }
     // A PC's own page tests that PC; the main settings test the paired one chosen. Every
     // paired PC has ping, jitter and loss; the speed where it has a test (`network_test`).
