@@ -1346,6 +1346,15 @@ final class ControllerRumbleRouter {
         }
     }
 
+    /** Input was taken from the game with a trigger pulled: for its effects both are at rest. */
+    void onTriggersReleased(ControllerHandler.GenericControllerContext ctx) {
+        if (ctx instanceof ControllerHandler.InputDeviceContext) {
+            onInputTriggersMoved((ControllerHandler.InputDeviceContext) ctx, 0, 0);
+        } else if (ctx instanceof ControllerHandler.UsbDeviceContext) {
+            onUsbTriggersMoved((ControllerHandler.UsbDeviceContext) ctx, 0, 0);
+        }
+    }
+
     // Outputs thread: newest trigger position wins; the queued call is cleared before any new post.
     private void flushInputTriggerMoves(ControllerHandler.InputDeviceContext ctx) {
         AdaptiveTriggerPlayback playback = ctx.adaptiveTriggers;

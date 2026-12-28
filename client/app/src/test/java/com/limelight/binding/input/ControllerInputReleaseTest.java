@@ -26,6 +26,8 @@ import org.robolectric.util.ReflectionHelpers;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.Assert.*;
 
@@ -499,6 +501,36 @@ public class ControllerInputReleaseTest {
             usb(handler, 0);
             usb(handler, ControllerPacket.A_FLAG);
             assertEquals(ControllerPacket.A_FLAG, connection.states.get(connection.states.size() - 1)[0] & ControllerPacket.A_FLAG);
+        } finally {
+            handler.destroy();
+        }
+    }
+
+    /** The game's effect buzzes from half way on; the trigger is let go while the keyboard has the pad. */
+    @Test
+    public void aTriggersBuzzEndsWhenTheKeyboardTakesThePad() throws Exception {
+        MenuGame activity = Robolectric.buildActivity(MenuGame.class).get();
+        ControllerHandler handler = new ControllerHandler(activity, new RecordingConnection(), null, new PreferenceConfiguration());
+        LinkedBlockingQueue<Integer> levels = new LinkedBlockingQueue<>();
+        usbPad(handler).device = new UsbController() {
+            { capabilities |= MoonBridge.LI_CCAP_TRIGGER_RUMBLE; }
+            @Override public void rumbleTriggers(short left, short right) { levels.add(left & 0xFFFF); }
+        };
+        try {
+            handler.reportControllerState(3, 0, 0, 0, 0, 0, 1, 0);
+            handler.hostAdaptiveTriggers((short) 0, (byte) AdaptiveTriggerEffect.LEFT_TRIGGER, (byte) 0x06, (byte) 0,
+                    new byte[] {30, (byte) 255, 127, 0, 0, 0, 0, 0, 0, 0}, new byte[10]);
+            Integer level = levels.poll(5, TimeUnit.SECONDS);
+            assertTrue("the pulled trigger buzzes", level != null && level > 0);
+            handler.setPadCapture(new ControllerHandler.PadCapture() {
+                @Override public void button(int flag, boolean down) { }
+                @Override public void stick(int controllerId, float x, float y) { }
+            });
+            usb(handler, 0);
+            assertEquals("the buzz ends", Integer.valueOf(0), levels.poll(5, TimeUnit.SECONDS));
+            handler.setPadCapture(null);
+            usb(handler, 0);
+            assertNull("and does not come back", levels.poll(100, TimeUnit.MILLISECONDS));
         } finally {
             handler.destroy();
         }
