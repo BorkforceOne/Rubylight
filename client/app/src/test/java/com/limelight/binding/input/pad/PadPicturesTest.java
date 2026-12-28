@@ -108,6 +108,8 @@ public class PadPicturesTest extends ModernControllerHarness {
         String encoded = picture();
         editor.acceptPicture(editor.selectedButton(), encoded);
         assertEquals(PadPictures.id(encoded), editor.selectedButton().pictureId());
+        assertFalse("a draft must stay private until saved",
+                editor.store().contains(PadPictures.PREFIX + PadPictures.id(encoded)));
         pad.finishEditing(false);
         assertFalse(editor.store().contains(PadPictures.PREFIX + PadPictures.id(encoded)));
     }
