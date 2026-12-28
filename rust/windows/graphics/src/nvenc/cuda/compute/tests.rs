@@ -388,6 +388,45 @@ fn nonsense_never_reaches_the_driver() {
 }
 
 #[test]
+fn finish_copy_reports_still_running_when_context_enter_fails() -> Result<()> {
+    // Also verify `still_running` matches `anyhow::Context::context(StillRunning)` directly.
+    assert!(still_running(
+        &anyhow::anyhow!("enter failed").context(StillRunning)
+    ));
+    unsafe extern "C" fn fail_push(_: CUcontext) -> CUresult {
+        1
+    }
+    fake::reset();
+    refuse("");
+    set_semaphores(true);
+    let mut context = fake::fake_context(true);
+    {
+        let api = Arc::get_mut(&mut Rc::get_mut(&mut context).unwrap().api).unwrap();
+        api.allocate = allocate;
+        api.copy_async = Some(copy);
+    }
+    context.mark_stream_bound();
+    let importer = Importer::new(&context)?;
+    let input = importer.input(shared(), 17, 2)?;
+    drop(importer);
+    let mut failing_ctx = fake::fake_context(true);
+    {
+        let api = Arc::get_mut(&mut Rc::get_mut(&mut failing_ctx).unwrap().api).unwrap();
+        api.push = fail_push;
+        api.copy_async = Some(copy);
+    }
+    failing_ctx.mark_stream_bound();
+    let failing_importer = Importer::new(&failing_ctx)?;
+    let error = failing_importer
+        .finish_copy(&input)
+        .expect_err("failed context enter during finish_copy must report StillRunning");
+    assert!(still_running(&error), "{error:#}");
+    // Clean up `input` on the healthy context so the test leaves no leak.
+    drop(input);
+    Ok(())
+}
+
+#[test]
 fn the_descriptors_match_the_windows_cuda_abi() {
     use std::mem::{offset_of, size_of};
     assert_eq!(size_of::<CUDA_EXTERNAL_MEMORY_HANDLE_DESC>(), 104);

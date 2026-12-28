@@ -42,7 +42,7 @@ impl std::fmt::Display for StillRunning {
 impl std::error::Error for StillRunning {}
 
 pub(in crate::nvenc) fn still_running(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| cause.is::<StillRunning>())
+    error.is::<StillRunning>() || error.chain().any(|cause| cause.is::<StillRunning>())
 }
 
 // CUDAAPI is __stdcall on Windows, which is the C convention in 64-bit code.
@@ -336,7 +336,11 @@ impl Importer {
         if !imported.copied.get() {
             return Ok(());
         }
-        let _guard = self.context.enter().context(StillRunning)?;
+        let _guard = self.context.enter().map_err(|error| {
+            anyhow::Error::new(StillRunning).context(format!(
+                "re-entering CUDA context after submit failure: {error:#}"
+            ))
+        })?;
         imported.finish_copy(self.context.io_stream())
     }
 
