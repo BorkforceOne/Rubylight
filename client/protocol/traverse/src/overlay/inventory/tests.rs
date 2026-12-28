@@ -45,11 +45,7 @@ fn isolated(check: impl FnOnce(&Path)) {
             io::stdin().read_line(&mut action).unwrap();
             match action.trim() {
                 "remove" => remove(&selector("zerotier", X)).unwrap(),
-                "add" => {
-                    if let Err(error) = configure("zerotier", X, false) {
-                        assert_eq!(error, messages::ZEROTIER_LIMIT);
-                    }
-                }
+                "add" => competing_save(root, X, Y),
                 "" => (),
                 _ => panic!("unexpected action"),
             }
@@ -195,6 +191,31 @@ fn an_already_open_profile_checks_later_saves_before_adding() {
     });
 }
 
+fn competing_save(root: &Path, choice: &str, other: &str) {
+    let Err(error) = configure("zerotier", choice, false) else {
+        assert!(directory(root, choice).join("profile.json").is_file());
+        assert!(!directory(root, other).exists());
+        return;
+    };
+    // Both processes must agree on one committed record. A busy editor can
+    // outlast EDIT_WAIT, so synchronize on its actual commit before checking
+    // the final rejection instead of assuming a maximum disk flush time.
+    let reg = REGISTRY.get().unwrap();
+    let guard = reg.lock_inventory(Duration::from_secs(10)).unwrap();
+    assert!(!directory(root, choice).exists());
+    assert!(directory(root, other).join("profile.json").is_file());
+    drop(guard);
+    assert!(matches!(
+        error.as_str(),
+        messages::IN_USE | messages::ZEROTIER_LIMIT
+    ));
+    assert_eq!(
+        configure("zerotier", choice, false).unwrap_err(),
+        messages::ZEROTIER_LIMIT
+    );
+    assert!(!directory(root, choice).exists());
+}
+
 #[test]
 fn competing_adds_to_an_empty_inventory_save_exactly_one_network() {
     isolated(|root| {
@@ -202,15 +223,10 @@ fn competing_adds_to_an_empty_inventory_save_exactly_one_network() {
         set_enabled(true);
         let mut writer = peer(root, "wait");
         writeln!(writer.0.stdin.as_mut().unwrap(), "add").unwrap();
-        let result = configure("zerotier", Y, false);
+        competing_save(root, Y, X);
         drop(writer);
         assert_ne!(directory(root, X).exists(), directory(root, Y).exists());
         assert_eq!(rows().len(), 1);
-        if directory(root, X).exists() {
-            assert_eq!(result.unwrap_err(), messages::ZEROTIER_LIMIT);
-        } else {
-            result.unwrap();
-        }
     });
 }
 
