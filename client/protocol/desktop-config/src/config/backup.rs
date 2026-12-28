@@ -98,23 +98,12 @@ fn without_assistants(value: &mut Value) -> bool {
     }
 }
 
-/// Takes the desktop-only client command fields out of every settings layer, in backups written
-/// or read: these commands may only be typed by the player in this Nightjar.
+/// No executable settings cross the backup boundary, even in nested layers.
 fn without_client_commands(value: &mut Value) {
+    super::migrate::strip_client_commands(value);
     match value {
-        Value::Object(fields) => {
-            for key in nightjar_policy::client_commands::KEYS {
-                fields.remove(key);
-            }
-            for value in fields.values_mut() {
-                without_client_commands(value);
-            }
-        }
-        Value::Array(list) => {
-            for value in list {
-                without_client_commands(value);
-            }
-        }
+        Value::Object(fields) => fields.values_mut().for_each(without_client_commands),
+        Value::Array(list) => list.iter_mut().for_each(without_client_commands),
         _ => {}
     }
 }
@@ -403,7 +392,7 @@ fn replace(
             without_client_commands(value);
         }
     }
-    keep_assistants(dir, &mut files);
+    keep_local_settings(dir, &mut files);
     let cut_off = files.iter().any(|(name, value)| {
         let bytes = serde_json::to_vec_pretty(value);
         bytes.is_ok_and(|bytes| std::fs::read(dir.join(name)).is_ok_and(|had| had == bytes))
@@ -431,13 +420,16 @@ fn replace(
     Ok(())
 }
 
-/// Puts this device's own answers on AI assistants into the restored settings.
-fn keep_assistants(dir: &Path, files: &mut Map<String, Value>) {
+/// Preserve local assistant permissions and global commands. Restored PCs may be different.
+fn keep_local_settings(dir: &Path, files: &mut Map<String, Value>) {
     let Some(settings) = files.get_mut(SETTINGS).and_then(Value::as_object_mut) else {
         return;
     };
     let here = read(dir, SETTINGS).ok().flatten().unwrap_or_default();
-    for key in ASSISTANT_KEYS {
+    for key in ASSISTANT_KEYS
+        .into_iter()
+        .chain(nightjar_policy::client_commands::KEYS)
+    {
         match here.get(key) {
             Some(value) => settings.insert(key.to_owned(), value.clone()),
             None => settings.remove(key),
@@ -970,6 +962,16 @@ mod tests {
                 .is_none()
         );
         assert_eq!(profiles["entries"][0]["settings"]["fps"], 60);
+        new.put(SETTINGS,r#"{"client_command_start":"local","client_command_end":"here","client_command_wait":true}"#);
+        Contents::parse(crafted.as_bytes(), |_| true)
+            .unwrap()
+            .stage(&new.0, false)
+            .unwrap();
+        assert!(apply_pending(&new.0).unwrap());
+        let kept = new.json(SETTINGS);
+        assert_eq!(kept["client_command_start"], "local");
+        assert_eq!(kept["client_command_end"], "here");
+        assert_eq!(kept["client_command_wait"], true);
     }
 
     #[test]

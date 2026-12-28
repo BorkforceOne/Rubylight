@@ -33,15 +33,6 @@ impl Layer {
             Self::Game => "game",
         }
     }
-
-    /// The layer as a log line names it.
-    pub fn log_name(self) -> &'static str {
-        match self {
-            Self::All => "all PCs",
-            Self::Pc => "this PC",
-            Self::Game => "this game",
-        }
-    }
 }
 
 /// One resolved pair of client commands.
@@ -59,30 +50,10 @@ impl Commands {
     }
 }
 
-/// What one settings layer supplies. `None` means the layer leaves that value alone.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct LayerUpdate<'a> {
-    pub start: Option<&'a str>,
-    pub end: Option<&'a str>,
-    pub wait: Option<bool>,
-}
-
-/// Resolves one settings layer over the values below it. A layer that sets a start or end
-/// command wins as a whole: the other command becomes empty and the wait defaults to off, unless
-/// this layer sets it too. A layer that sets only the wait keeps the commands below it.
-pub fn resolve_layer(base: &Commands, layer: &LayerUpdate<'_>) -> Commands {
-    if layer.start.is_some() || layer.end.is_some() {
-        Commands {
-            start: layer.start.unwrap_or_default().to_owned(),
-            end: layer.end.unwrap_or_default().to_owned(),
-            wait: layer.wait.unwrap_or(false),
-        }
-    } else {
-        Commands {
-            wait: layer.wait.unwrap_or(base.wait),
-            ..base.clone()
-        }
-    }
+/// Clear the inherited pair and wait before applying a layer with either command.
+/// An explicit empty string counts. A wait-only override keeps the pair.
+pub fn replaces_pair(start: Option<&str>, end: Option<&str>) -> bool {
+    start.is_some() || end.is_some()
 }
 
 /// The layer whose commands win: the nearest of the game, the PC and all PCs that sets one.
@@ -112,69 +83,15 @@ mod tests {
 
     #[test]
     fn the_nearest_layer_with_a_command_wins_as_a_whole() {
-        let all = Commands {
-            start: "start-all".into(),
-            end: "end-all".into(),
-            wait: true,
-        };
-        let pc = resolve_layer(
-            &all,
-            &LayerUpdate {
-                start: Some("start-pc"),
-                ..Default::default()
-            },
-        );
-        assert_eq!(
-            pc,
-            Commands {
-                start: "start-pc".into(),
-                end: String::new(),
-                wait: false,
-            }
-        );
-        let game = resolve_layer(
-            &pc,
-            &LayerUpdate {
-                end: Some("end-game"),
-                wait: Some(true),
-                ..Default::default()
-            },
-        );
-        assert_eq!(
-            game,
-            Commands {
-                start: String::new(),
-                end: "end-game".into(),
-                wait: true,
-            }
-        );
-        // A layer can say none by setting empty commands.
-        let none = resolve_layer(
-            &game,
-            &LayerUpdate {
-                start: Some(""),
-                end: Some(""),
-                wait: None,
-            },
-        );
-        assert!(none.is_empty() && !none.wait);
+        assert!(replaces_pair(Some("start-pc"), None));
+        assert!(replaces_pair(None, Some("end-game")));
+        assert!(replaces_pair(Some(""), Some("")));
+        assert!(replaces_pair(None, Some("")));
     }
 
     #[test]
     fn a_layer_that_only_sets_wait_keeps_the_commands_below_it() {
-        let base = Commands {
-            start: "start".into(),
-            end: "end".into(),
-            wait: false,
-        };
-        let resolved = resolve_layer(
-            &base,
-            &LayerUpdate {
-                wait: Some(true),
-                ..Default::default()
-            },
-        );
-        assert_eq!(resolved, Commands { wait: true, ..base });
+        assert!(!replaces_pair(None, None));
     }
 
     #[test]

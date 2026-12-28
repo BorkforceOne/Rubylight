@@ -788,13 +788,17 @@ fn the_search_finds_rows_in_every_section_and_says_when_nothing_matches() {
 #[test]
 fn client_command_rows_are_hidden_when_this_nightjar_does_not_offer_them() {
     let mut f = settings_with(Settings::default());
-    f.l.settings_view.query = "Start command".into();
+    f.l.settings_view.query = "command".into();
     f.settle();
-    assert!(shows(&f, "Start command") && shows(&f, "End command"));
+    for row in ["Start command", "End command", "Wait until finished"] {
+        assert!(shows(&f, row), "{row}: {:?}", f.drawn);
+    }
     f.l.client_commands = false;
     f.settle();
     assert!(
-        !shows(&f, "Start command") && !shows(&f, "End command") && !shows(&f, "Wait until finished"),
+        !shows(&f, "Start command")
+            && !shows(&f, "End command")
+            && !shows(&f, "Wait until finished"),
         "{:?}",
         f.drawn
     );

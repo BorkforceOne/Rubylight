@@ -26,7 +26,11 @@ pub const SETTINGS_TOGETHER: &[&[&str]] = &[
     &["client_roaming", "roaming_metered"],
     &["second_screen_width", "second_screen_height"],
     &["open_on_start", "console_home"],
-    &["client_command_start", "client_command_end", "client_command_wait"],
+    &[
+        "client_command_start",
+        "client_command_end",
+        "client_command_wait",
+    ],
 ];
 
 /// Settings, or a layer of them.

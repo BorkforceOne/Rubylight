@@ -255,20 +255,11 @@ pub(in crate::ui) fn value_text_for(
         "gamepad_menu_combo" => menu_combo_name(s.gamepad_menu_combo, style),
         "gyro_button" => gyro_button_name(s.gyro_button).to_owned(),
         "disable_rumble" | "rumble_feel" => vibration_name(vibration_choice(s)).to_owned(),
-        "client_command_start" => {
-            if s.client_command_start.trim().is_empty() {
-                tr("Not set").to_owned()
-            } else {
-                s.client_command_start.clone()
-            }
+        "client_command_start" if !s.client_command_start.is_empty() => {
+            s.client_command_start.clone()
         }
-        "client_command_end" => {
-            if s.client_command_end.trim().is_empty() {
-                tr("Not set").to_owned()
-            } else {
-                s.client_command_end.clone()
-            }
-        }
+        "client_command_end" if !s.client_command_end.is_empty() => s.client_command_end.clone(),
+        "client_command_start" | "client_command_end" => tr("Not set").to_owned(),
         "stream_menu_buttons" if s.stream_menu_buttons.is_empty() => tr("Default").to_owned(),
         "stream_menu_buttons" => s
             .stream_menu_buttons

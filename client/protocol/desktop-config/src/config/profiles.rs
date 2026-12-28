@@ -67,42 +67,34 @@ impl Overrides {
     /// Drops the desktop-only client commands from a layer where they must never come from
     /// (named profiles, restored backups and shared files).
     pub fn clear_client_commands(&mut self) {
-        for key in nightjar_policy::client_commands::KEYS {
-            self.0.remove(key);
-        }
+        self.clear(&nightjar_policy::client_commands::KEYS);
     }
 
     /// Whether this layer sets either command, which makes it win as a whole over lower layers.
     pub fn has_client_command_layer(&self) -> bool {
-        ["client_command_start", "client_command_end"]
-            .iter()
-            .any(|key| self.0.contains_key(*key))
+        nightjar_policy::client_commands::replaces_pair(
+            self.value("client_command_start").and_then(|v| v.as_str()),
+            self.value("client_command_end").and_then(|v| v.as_str()),
+        )
     }
 
     pub fn apply(&self, base: &Settings) -> Settings {
+        self.apply_layer(base, true)
+    }
+
+    fn apply_layer(&self, base: &Settings, local: bool) -> Settings {
         if self.0.is_empty() {
             return base.clone();
         }
         let mut applied = base.clone();
         let mut applied_width_or_height = false;
-        let mut command_start: Option<String> = None;
-        let mut command_end: Option<String> = None;
-        let mut command_wait: Option<bool> = None;
+        if local && self.has_client_command_layer() {
+            applied.client_command_start.clear();
+            applied.client_command_end.clear();
+            applied.client_command_wait = false;
+        }
         for (key, value) in &self.0 {
-            if nightjar_policy::client_commands::is_key(key) {
-                let parsed = match key.as_str() {
-                    "client_command_start" => serde_json::from_value::<String>(value.clone())
-                        .map(|text| command_start = Some(text)),
-                    "client_command_end" => serde_json::from_value::<String>(value.clone())
-                        .map(|text| command_end = Some(text)),
-                    _ => serde_json::from_value::<bool>(value.clone())
-                        .map(|wait| command_wait = Some(wait)),
-                };
-                if let Err(e) = parsed {
-                    eprintln!(
-                        "nightjar: ignoring settings override '{key}' this version cannot read: {e}"
-                    );
-                }
+            if !local && nightjar_policy::client_commands::is_key(key) {
                 continue;
             }
             match super::override_fields::apply_field(&mut applied, key, value) {
@@ -111,6 +103,7 @@ impl Overrides {
                         applied_width_or_height = true;
                     }
                 }
+                Err(_) if nightjar_policy::client_commands::is_key(key) => continue,
                 Err(e) => {
                     // Skip only the unreadable entry so valid overrides in the same layer survive
                     // (matching `store::keep_readable_settings`): a file from a newer Nightjar or a
@@ -121,24 +114,6 @@ impl Overrides {
                     continue;
                 }
             }
-        }
-        if command_start.is_some() || command_end.is_some() || command_wait.is_some() {
-            let base_commands = nightjar_policy::client_commands::Commands {
-                start: applied.client_command_start.clone(),
-                end: applied.client_command_end.clone(),
-                wait: applied.client_command_wait,
-            };
-            let resolved = nightjar_policy::client_commands::resolve_layer(
-                &base_commands,
-                &nightjar_policy::client_commands::LayerUpdate {
-                    start: command_start.as_deref(),
-                    end: command_end.as_deref(),
-                    wait: command_wait,
-                },
-            );
-            applied.client_command_start = resolved.start;
-            applied.client_command_end = resolved.end;
-            applied.client_command_wait = resolved.wait;
         }
         // Resolution spans `width`, `height`, and `native_scale`: pre-6.4.1 layers that set pixel
         // dimensions without `native_scale` must keep full 100% scale rather than inheriting main's.
@@ -163,11 +138,26 @@ fn profile_settings<'de, D: serde::Deserializer<'de>>(
     Ok(settings)
 }
 
+fn write_profile_settings<S: serde::Serializer>(
+    settings: &Overrides,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(
+        settings
+            .0
+            .iter()
+            .filter(|(key, _)| !nightjar_policy::client_commands::is_key(key)),
+    )
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
     pub id: u64,
     pub name: String,
-    #[serde(deserialize_with = "profile_settings")]
+    #[serde(
+        deserialize_with = "profile_settings",
+        serialize_with = "write_profile_settings"
+    )]
     pub settings: Overrides,
     /// The resolution scale in percent this profile keeps, plain data for the stream settings'
     /// scale control; None (every profile saved before 7.0) leaves the resolution to `settings`.
@@ -179,6 +169,10 @@ pub struct Profile {
 }
 
 impl Profile {
+    pub fn apply(&self, base: &Settings) -> Settings {
+        self.settings.apply_layer(base, false)
+    }
+
     pub fn new(id: u64, name: impl Into<String>, mut settings: Overrides) -> Self {
         settings.clear_client_commands();
         Self {
@@ -253,7 +247,7 @@ impl Profiles {
 
     pub fn settings(&self, base: &Settings, network: crate::network_types::Kind) -> Settings {
         self.profile(network)
-            .map_or_else(|| base.clone(), |p| p.settings.apply(base))
+            .map_or_else(|| base.clone(), |p| p.apply(base))
     }
 
     /// The profile a stream on `network` uses, None for the main settings.
@@ -429,6 +423,16 @@ mod tests {
         dirty.entries[0]
             .settings
             .set("client_command_end", Some(serde_json::json!("sneaky")));
+        assert!(
+            !serde_json::to_string(&dirty)
+                .unwrap()
+                .contains("client_command")
+        );
+        dirty.active = Some(dirty.entries[0].id);
+        assert_eq!(
+            dirty.settings(&base, Kind::Other).client_command_end,
+            "cleanup"
+        );
         store.save_profiles(&dirty).unwrap();
         let text = std::fs::read_to_string(dir.join("profiles.json")).unwrap();
         assert!(!text.contains("client_command"));

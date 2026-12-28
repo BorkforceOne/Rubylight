@@ -554,10 +554,14 @@ fn settings_never_carry_or_return_client_commands() {
             ..Default::default()
         })
         .unwrap();
-    let change = SettingsChange {
-        fps: Some(90),
-        ..Default::default()
-    };
+    let change: SettingsChange = serde_json::from_str(
+        r#"{"fps":90,"client_command_start":"foreign","client_command_end":"foreign","client_command_wait":false}"#,
+    ).unwrap();
+    assert!(
+        !serde_json::to_string(&change)
+            .unwrap()
+            .contains("client_command")
+    );
     let shown = settings(store, &change, || Ok(vec![Heard::Answer(Answer::Done)])).unwrap();
     let text = shown.to_string();
     assert!(!text.contains("run-secret") && !text.contains("undo-secret"));

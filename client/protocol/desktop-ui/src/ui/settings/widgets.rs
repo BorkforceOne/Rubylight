@@ -703,7 +703,7 @@ pub(in crate::ui) fn setting_row(
                     });
                     let changed = before.is_some_and(|b| settings.keys_digest(keys) != b);
                     if changed {
-                        overrides.capture(settings, picked_keys(keys, settings));
+                        overrides.capture(settings, picked_keys(scope_keys, settings));
                     }
                     let preview_changed = preview_before.is_some_and(|b| settings.digest() != b)
                         || (preview.is_some() && value.changed());
@@ -748,7 +748,7 @@ pub(in crate::ui) fn setting_row(
                             } else if !changed {
                                 // Keep the stored choice (including Auto/Native), not a widget's
                                 // clamped display value or the resolution it happens to imply.
-                                overrides.capture(choice, picked_keys(keys, choice));
+                                overrides.capture(choice, picked_keys(scope_keys, choice));
                                 if display_choice.is_some() {
                                     *settings = overrides.apply(inherited);
                                 }

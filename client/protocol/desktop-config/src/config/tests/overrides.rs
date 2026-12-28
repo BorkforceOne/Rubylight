@@ -59,6 +59,10 @@ fn client_commands_follow_layers_as_a_whole_and_can_be_none() {
         ),
         ("pc-start", "", true)
     );
+    let off: Overrides = serde_json::from_str(r#"{"client_command_end":""}"#).unwrap();
+    let cleared = off.apply(&global);
+    assert!(cleared.client_command_start.is_empty() && cleared.client_command_end.is_empty());
+    assert!(!cleared.client_command_wait);
     // A malformed command value is skipped like any unreadable override.
     let broken = Overrides(serde_json::Map::from_iter([(
         "client_command_start".to_owned(),
