@@ -393,6 +393,10 @@ try {
         Copy-Item -LiteralPath (Join-Path $output 'butterpollo-start.exe') -Destination (Join-Path $distribution 'Start Rubylight.exe')
         Copy-Item -LiteralPath (Join-Path $PyrowaveRoot 'share\pyrowave-shared\build-info.txt') -Destination "$distribution\licenses\pyrowave-build-info.txt"
         foreach ($dll in $runtimeDlls) { Copy-Item -LiteralPath (Join-Path $output $dll) -Destination $distribution }
+        if ($env:RUBYLIGHT_NETWORK_SDKS -eq "1") {
+            & python (Join-Path $repo "client/protocol/traverse/build_networks.py") $distribution
+            Assert-NativeExit "Embedded networks"
+        }
         New-Item -ItemType Directory -Path "$distribution\vulkan-layer" -Force | Out-Null
         Copy-Item -LiteralPath (Join-Path $output 'butterpollo_vulkan_layer.dll') -Destination "$distribution\vulkan-layer"
         Copy-Item -LiteralPath (Join-Path $repo 'rust\vulkan-layer\VkLayer_butterpollo_hdr.json') -Destination "$distribution\vulkan-layer"

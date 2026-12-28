@@ -1,0 +1,61 @@
+"""Stage desktop or Android network providers with their per-build license records."""
+
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent
+
+
+def build_tsnet(library, env):
+    def run(*cmd, stdout=None):
+        subprocess.run(cmd, check=True, env=env, cwd=ROOT / "tsnet", stdout=stdout)
+
+    version = subprocess.check_output(["go", "env", "GOVERSION"], env=env,
+                                      cwd=ROOT / "tsnet", text=True).strip()
+    if version != "go1.27.5":
+        raise SystemExit("Install Go 1.27.5 for the pinned network SDK build")
+    run("go", "mod", "download")
+    run("go", "mod", "verify")
+    run("go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false",
+        "-tags", "ts_omit_logtail,ts_omit_webclient", "-buildmode=c-shared",
+        "-o", library, ".")
+    with library.with_name(library.name + ".notices.txt").open("wb") as notices:
+        run(sys.executable, ROOT / "tsnet/notices.py", library, stdout=notices)
+
+
+def stage(output, android_abi=None, go_env=None):
+    output = output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    target = "linux" if android_abi else sys.platform
+    name = {"win32": "rltsnet.dll", "darwin": "librltsnet.dylib",
+            "linux": "librltsnet.so"}[target]
+    zt = {"win32": "libzt-shared.dll", "darwin": "libzt.dylib",
+          "linux": "libzt.so"}[target]
+    libraries = output / "jniLibs" / android_abi if android_abi else output
+    notices = output / "assets/overlay-notices" / android_abi if android_abi else output
+    with tempfile.TemporaryDirectory(dir=output) as temp:
+        dest = Path(temp)
+        env = dict(os.environ, CGO_ENABLED="1", GOTOOLCHAIN="local", GOWORK="off",
+                   GOTMPDIR=temp, TMPDIR=temp, TMP=temp, TEMP=temp)
+        build_tsnet(dest / name, {**env, **(go_env or {})})
+        args = ["--android-abi", android_abi] if android_abi else []
+        subprocess.run([sys.executable, ROOT / "libzt/build.py", dest, *args], env=env, check=True)
+        for lib in (name, zt):
+            digest = hashlib.sha256((dest / lib).read_bytes()).hexdigest()
+            with (dest / (lib + ".notices.txt")).open(encoding="utf-8") as record:
+                if record.readline().strip() != f"{lib} SHA256 {digest}":
+                    raise SystemExit(f"Wrong network component notices for {lib}")
+        libraries.mkdir(parents=True, exist_ok=True)
+        notices.mkdir(parents=True, exist_ok=True)
+        for lib in (name, zt):
+            shutil.copy2(dest / lib, libraries)
+            shutil.copy2(dest / (lib + ".notices.txt"), notices)
+
+
+if __name__ == "__main__":
+    stage(Path(sys.argv[1]))

@@ -34,6 +34,14 @@ try {
         }
         $targets = @(Get-UnsignedBinaries $root $arch)
         $count = if ($arch -eq 'arm64') { 8 } else { 10 }
+        $enabled = $env:RUBYLIGHT_NETWORK_SDKS -eq '1'
+        if ($enabled) { $count += 2 }
+        foreach ($library in 'rltsnet.dll', 'libzt-shared.dll') {
+            if (($library -in $targets) -ne $enabled -or
+                ("$library.notices.txt" -in (Get-ReleaseEntries $arch)) -ne $enabled) {
+                throw "Unexpected network SDK payload for $arch - $library"
+            }
+        }
         if ($targets.Count -ne $count -or $signedName -in $targets -or
             'nightjar.exe' -notin $targets -or 'avcodec-63.dll' -notin $targets -or 'avutil-61.dll' -notin $targets) {
             throw "Unexpected signing targets for $arch - $targets"

@@ -1108,6 +1108,10 @@
             android:title="@string/title_internet_play"
             android:dialogMessage="@string/summary_internet_play"
             android:defaultValue="true" />
+        <Preference
+            android:key="private_networks"
+            android:title="@string/private_networks_title"
+            android:persistent="false" />
         <!-- Android only (the desktop test is manual-only): the automatic conntest after a
              failed start, termination or manual add. The manual Test the network button is
              not gated by it. Read by PreferenceReader, not the shared settings catalog. -->

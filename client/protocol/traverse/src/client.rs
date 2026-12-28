@@ -138,7 +138,13 @@ impl Target {
 
     fn known(info: &HostInfo) -> Option<Self> {
         let session = info.session?;
-        let usable = !info.endpoints.is_empty() && info.ports.http != 0 && info.ports.https != 0;
+        let usable = !info
+            .endpoints
+            .iter()
+            .any(|e| crate::overlay::is_virtual(*e))
+            && !info.endpoints.is_empty()
+            && info.ports.http != 0
+            && info.ports.https != 0;
         usable.then(|| Self {
             session,
             endpoints: info.endpoints.clone(),
@@ -183,10 +189,47 @@ impl Publication {
     }
 }
 
+/// A live challenge response is more recent evidence than a cached directory
+/// entry from the same second. Both times come from the host's clock.
+#[derive(Clone, Copy)]
+struct LiveSession {
+    session: [u8; 16],
+    time: u64,
+}
+
+impl LiveSession {
+    fn learn(reply: &Record, known: Option<&mut HostInfo>) -> Self {
+        if let Some(known) = known {
+            known.session = Some(reply.session);
+            if let Some(ports) = reply.ports {
+                known.ports = ports;
+            }
+        }
+        Self {
+            session: reply.session,
+            time: reply.time,
+        }
+    }
+}
+
+fn directory_record(
+    keys: &Keys,
+    window: u64,
+    item: &crate::dht::Item,
+    live: Option<LiveSession>,
+) -> Option<Record> {
+    let record = Record::from_item(keys, Role::Host, window, item)?;
+    // Filter before a current-window result can cancel sibling lookups.
+    if live.is_some_and(|seen| record.session != seen.session && record.time <= seen.time) {
+        return None;
+    }
+    Some(record)
+}
+
 /// Looks the PC's record up on a thread of its own, concurrently across bucketed and legacy keys
 /// in this window and the previous one. Cancels remaining lookups once a current-window record
 /// answers. The answer is None when there is none, or when the thread could not start.
-fn look_up(node: &Node, keys: &Keys) -> mpsc::Receiver<Option<Record>> {
+fn look_up(node: &Node, keys: &Keys, live: Option<LiveSession>) -> mpsc::Receiver<Option<Record>> {
     let (sender, receiver) = mpsc::channel();
     let (node, keys) = (node.clone(), keys.clone());
     let _ = thread::Builder::new()
@@ -202,7 +245,7 @@ fn look_up(node: &Node, keys: &Keys) -> mpsc::Receiver<Option<Record>> {
                 .get_concurrent(
                     &targets,
                     None,
-                    |index, item| Record::from_item(&keys, Role::Host, queries[index].0, &item),
+                    |index, item| directory_record(&keys, queries[index].0, &item, live),
                     |index, _| queries[index].0 == current_window,
                 )
                 .into_iter()
@@ -226,6 +269,12 @@ pub struct ClientTunnel {
     shared: Arc<Shared>,
 }
 
+/// A lost close packet is indistinguishable from transport failure. Explicit
+/// peer shutdown or revocation must still end the attempt.
+fn retry_native(reason: &str) -> bool {
+    matches!(reason, crate::overlay::LOST | tunnel::PEER_TIMEOUT)
+}
+
 impl ClientTunnel {
     /// Starts connecting in the background; [`ClientTunnel::status`] tells how it goes.
     pub fn start(config: ClientConfig) -> Self {
@@ -237,6 +286,12 @@ impl ClientTunnel {
     /// Register the handle before the worker can bind ports. Stopping it
     /// between registration and launch prevents a cancelled start.
     pub fn prepare() -> (Self, impl FnOnce(ClientConfig)) {
+        Self::prepare_with_networks(Vec::new())
+    }
+
+    pub fn prepare_with_networks(
+        networks: Vec<crate::overlay::Destination>,
+    ) -> (Self, impl FnOnce(ClientConfig)) {
         let shared = Arc::new(Shared {
             status: Mutex::new(Status::LookingUp),
             tunnel: Mutex::new(None),
@@ -245,10 +300,12 @@ impl ClientTunnel {
             stop: AtomicBool::new(false),
         });
         let tunnel = Self { shared };
-        (tunnel.clone(), move |config| tunnel.launch(config))
+        (tunnel.clone(), move |config| {
+            tunnel.launch(config, networks)
+        })
     }
 
-    fn launch(self, config: ClientConfig) {
+    fn launch(self, config: ClientConfig, networks: Vec<crate::overlay::Destination>) {
         if self.stopped() {
             return;
         }
@@ -256,7 +313,7 @@ impl ClientTunnel {
         let spawned = thread::Builder::new()
             .name("internet play connect".into())
             .spawn(move || {
-                let outcome = working.connect(config);
+                let outcome = working.connect(config, &networks);
                 if let Err(reason) = outcome {
                     working.set(Status::Failed(reason));
                 }
@@ -272,11 +329,14 @@ impl ClientTunnel {
 
     pub fn status(&self) -> Status {
         let status = self.shared.status.lock().unwrap().clone();
-        if let Status::Connected { .. } = status
+        if let Status::Connected { peer, .. } = status
             // A path that ended since is reported as such.
             && let Some(tunnel) = self.shared.tunnel.lock().unwrap().as_ref()
             && let State::Closed(reason) = tunnel.state()
         {
+            if crate::overlay::is_virtual(peer) && retry_native(&reason) && !self.stopped() {
+                return Status::LookingUp;
+            }
             return Status::Failed(format!("the connection over the internet ended: {reason}"));
         }
         status
@@ -331,7 +391,11 @@ impl ClientTunnel {
         self.shared.stop.load(Ordering::Acquire)
     }
 
-    fn connect(&self, config: ClientConfig) -> Result<(), String> {
+    fn connect(
+        &self,
+        mut config: ClientConfig,
+        networks: &[crate::overlay::Destination],
+    ) -> Result<(), String> {
         let begins = Instant::now() + config.head_start;
         while Instant::now() < begins {
             if self.stopped() {
@@ -347,8 +411,32 @@ impl ClientTunnel {
         *self.shared.node.lock().unwrap() = Some(node.clone());
         let keys = Keys::new(config.secret);
         let local = tunnel::bindable_loopback(ClientConfig::loopback_for(&config.host_id));
-        let client_session: [u8; 16] = crate::crypto::random();
-        let mut lookup = Some(look_up(&node, &keys));
+        // A live provider reply names the current host session even if the PC restarted.
+        // Keep native endpoints separate, but carry the authenticated session
+        // across to the native attempt if the provider disappears.
+        let mut live = None;
+        if let Some(found) = crate::overlay::probe(&node, &keys, networks) {
+            live = Some(LiveSession::learn(&found, config.known.as_mut()));
+            let path = self.open_path_retrying(
+                &node,
+                &keys,
+                crate::crypto::random(),
+                local,
+                Target::from_record(found),
+            )?;
+            self.wait_for_fallback(&path, local)?;
+            if self.stopped() {
+                return Ok(());
+            }
+            self.set(Status::LookingUp);
+            node.clear_handler();
+            self.shared.tunnel.lock().unwrap().take();
+        }
+        if self.stopped() {
+            return Ok(());
+        }
+        let client_session = crate::crypto::random();
+        let mut lookup = Some(look_up(&node, &keys, live));
         // What the LAN told is punched at once, while STUN and the DHT are asked: the punches
         // open this device's NAT towards the PC early. The PC's record, when it names another
         // session, replaces it.
@@ -410,7 +498,7 @@ impl ClientTunnel {
                     if self.stopped() {
                         return Ok(());
                     }
-                    let retry = look_up(&node, &keys);
+                    let retry = look_up(&node, &keys, live);
                     let retry_deadline =
                         Instant::now() + Duration::from_millis(COLD_START_RETRY_WAIT);
                     while !self.stopped() && Instant::now() < retry_deadline {
@@ -511,6 +599,37 @@ impl ClientTunnel {
             _ if publication.confirmed == Some(0) => RECORD_NOT_STORED.to_owned(),
             _ => PC_SILENT.to_owned(),
         })
+    }
+
+    /// A peer can connect and close between two observations. Inspect the
+    /// terminal reason in the same place whether or not we saw Connected.
+    fn wait_for_fallback(&self, path: &Path, local: IpAddr) -> Result<(), String> {
+        const NO_PUNCH: &str = "private network unavailable";
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !self.stopped() {
+            match path.tunnel.state() {
+                State::Connected(peer) => {
+                    self.set(Status::Connected {
+                        address: local,
+                        peer,
+                        ports: path.target.ports,
+                    });
+                    path.tunnel.wait_closed();
+                }
+                State::Closed(reason) if retry_native(&reason) || reason == NO_PUNCH => {
+                    return Ok(());
+                }
+                State::Closed(reason) => {
+                    return Err(format!("the connection over the internet ended: {reason}"));
+                }
+                State::Punching if Instant::now() >= deadline => {
+                    // close preserves a peer's reason if shutdown won the race.
+                    path.tunnel.close(NO_PUNCH);
+                }
+                State::Punching => thread::sleep(Duration::from_millis(20)),
+            }
+        }
+        Ok(())
     }
 
     /// Starts punching `target`, retrying briefly on `AddrInUse` while a previous tunnel's

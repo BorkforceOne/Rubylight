@@ -992,6 +992,9 @@ pub(super) fn draw_controls_sections(
         "Connect to your PC from outside your home network without port forwarding. First connect once at home or through a VPN.",
         |ui, s| toggle(ui, &mut s.internet_play),
     );
+    if !layered {
+        super::private_networks::show(ui, s, rows);
+    }
     setting_row(
         ui,
         s,

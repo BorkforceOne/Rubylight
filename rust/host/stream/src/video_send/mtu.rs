@@ -21,6 +21,26 @@ const OUTER_OVERHEAD_BASE: usize = 38;
 /// fragment it onward.
 const TUNNEL_MTU_BUDGET: usize = 1400;
 
+// Keep virtual UDP payloads within Tailscale's 1280-byte interface MTU.
+fn tunnel_budget(outer: Option<SocketAddr>) -> usize {
+    if outer.is_some_and(rubylight_traverse::overlay::is_virtual) {
+        1280
+    } else {
+        TUNNEL_MTU_BUDGET
+    }
+}
+
+#[test]
+fn only_provider_paths_reduce_the_tunnel_budget() {
+    assert_eq!(tunnel_budget(None), 1400);
+    assert_eq!(
+        tunnel_budget(Some("[2001:db8::1]:99".parse().unwrap())),
+        1400
+    );
+    assert_eq!(tunnel_budget(Some("192.0.2.1:99".parse().unwrap())), 1400);
+    assert_eq!(tunnel_budget(Some("[100::1]:99".parse().unwrap())), 1280);
+}
+
 /// Whether `peer` uses IPv6 headers on the outer wire, accounting for
 /// Internet Play tunnels whose host-side socket uses an IPv4 loopback address
 /// while the punched outer path may be IPv6. Read from the rendezvous's
@@ -43,7 +63,8 @@ pub(crate) fn tunnel_capped_packet_size_with_outer(
     let outer = butterpollo_media_policy::network_pacing::overhead(
         outer_ipv6 || peer.to_canonical().is_ipv6(),
     ) - OUTER_OVERHEAD_BASE;
-    let room = TUNNEL_MTU_BUDGET.saturating_sub(outer + TUNNEL_OVERHEAD + 16 + envelope);
+    let room = tunnel_budget(crate::internet_play::peer_outer_endpoint(peer))
+        .saturating_sub(outer + TUNNEL_OVERHEAD + 16 + envelope);
     packet_size.min(room & !15)
 }
 

@@ -568,3 +568,15 @@ Opt-in gap-filling downlink keep-awake datagrams on the existing video UDP socke
 | Video UDP uplink | `RLKA` followed by 92 zero bytes (`wifi_keepawake::UPLINK_DATAGRAM`) | While active, Nightjar sends one every `12 ms` between ordinary media pings. The host drops both exact forms before session lookup. Earlier v1 hosts ignore the padded form as an unknown ping because it matches neither `PING` nor the session's 16 hexadecimal characters. Neither direction affects the video pacer or bitrate accounting. |
 | Native API `RemedyId` | `wifi_keep_awake` (`RemedyId::WifiKeepAwake`) | Additive v1 remedy on existing `GET /stream/doctor` and `POST /stream/doctor/apply` (apply sets `2` ms live; undo restores `0`). |
 | `HostCapabilities::Feature` | `WifiKeepAwake` / Java `WIFI_KEEP_AWAKE` | Proven by `WifiKeepAwakeVersion >= 1`. |
+
+## 13. Private network transport
+
+Under the existing paired Internet Play v1 capability, optional `networks` in
+`/internet-play/v1` contains up to eight {id,address} objects. id is a profile
+selector, address is an IPv4 socket on that network. No identities or login URLs.
+Only on explicitly enabled provider sockets, UDP 47998, `RLN1` followed by a
+sealed Internet Play client Record requests the current host Record. The reply
+uses the same prefix and echoes the challenge in peer_session. An authenticated
+Close on a provider path can carry the four bytes `RLN1` to request native
+reselection when a membership ends. Native paths ignore this hint. The existing
+tunnel framing, Moonlight protocol and native STUN/DHT messages stay unchanged.

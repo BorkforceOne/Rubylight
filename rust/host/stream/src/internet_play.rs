@@ -310,7 +310,8 @@ fn parse_secret(value: &Value) -> Option<[u8; 32]> {
 
 /// The devices that have a secret, for the rendezvous: every paired device's while Play over the
 /// internet is on, else only those of devices paired from an invite; and the invites' own.
-fn devices(h: &Shared) -> Vec<Device> {
+fn install_devices(h: &Shared, service: &HostService) {
+    let mut members = Vec::new();
     let all = enabled(&h.config_snapshot());
     let paired = h.paired.read().unwrap();
     let mut devices: Vec<Device> = Vec::new();
@@ -323,6 +324,9 @@ fn devices(h: &Shared) -> Vec<Device> {
             continue;
         };
         let id = device_id(&client.cert);
+        if all && crate::invites::invited(client).is_none() {
+            members.push(id.clone());
+        }
         if !devices.iter().any(|device| device.id == id) {
             devices.push(Device {
                 id,
@@ -337,7 +341,7 @@ fn devices(h: &Shared) -> Vec<Device> {
             .into_iter()
             .map(|(id, name, secret)| Device { id, name, secret }),
     );
-    devices
+    service.set_devices_with_networks(devices, &members);
 }
 
 /// Whether the rendezvous should run: Play over the internet is on, or an invite or a device
@@ -351,7 +355,7 @@ fn needed(h: &Shared) -> bool {
 pub fn refresh(h: &Shared) {
     let Some(service) = service() else { return };
     if needed(h) {
-        service.set_devices(devices(h));
+        install_devices(h, &service);
     } else if stop_unless_needed(h, false) {
         tracing::info!("Play over the internet stopped: no invite or invited device needs it");
     }
@@ -560,7 +564,7 @@ fn secret(h: &Shared, certificate: &str) -> Result<[u8; 32]> {
     }
     drop(paired);
     if let Some(service) = service() {
-        service.set_devices(devices(h));
+        install_devices(h, &service);
     }
     Ok(secret)
 }
@@ -657,12 +661,46 @@ pub fn describe(h: &Shared, certificate: &str) -> Result<Value> {
         answer["secret"] = Value::String(hex::encode(secret(h, certificate)?));
         if let Some(service) = service() {
             let status = service.status();
+            if !invited && enabled(&config) {
+                let networks = traverse::overlay::destinations();
+                if networks.as_array().is_some_and(|n| !n.is_empty()) {
+                    answer["networks"] = networks;
+                }
+            }
             answer["session"] = Value::String(hex::encode(service.session()));
             answer["endpoints"] = json!(status.public);
             answer["nat"] = Value::String(nat_name(status.nat).to_owned());
         }
     }
     Ok(answer)
+}
+
+/// Called only from the signed-in, local console. Login URLs never enter device status.
+pub fn networks(h: &Shared, change: Option<&Value>) -> Result<Value> {
+    use traverse::overlay;
+    if let Some(data) = change {
+        if let Some(id) = data["remove"].as_str() {
+            overlay::remove(id).map_err(anyhow::Error::msg)?;
+        } else {
+            anyhow::ensure!(
+                enabled(&h.config_snapshot()),
+                "Turn on Play over the internet first"
+            );
+            overlay::configure(
+                data["provider"].as_str().context("Missing provider")?,
+                data["network"].as_str().unwrap_or_default(),
+                data["acceptRoutes"] == true,
+            )
+            .map_err(anyhow::Error::msg)?;
+        }
+    }
+    let profiles: Value = serde_json::from_str(&overlay::status())?;
+    Ok(json!({
+        "profiles": profiles,
+        "enabled": enabled(&h.config_snapshot()),
+        "tailscale": overlay::available("tailscale"),
+        "zerotier": overlay::available("zerotier"),
+    }))
 }
 
 /// The rendezvous's handle for the host's end; stops whatever runs through [`InternetPlay::stop`].
@@ -726,6 +764,11 @@ fn stop_service() {
 pub fn start(h: Shared, bind: IpAddr) -> Option<InternetPlay> {
     if bind.is_loopback() {
         return None;
+    }
+    if let Some(root) = h.config_path.parent()
+        && let Err(error) = traverse::overlay::init_host(root)
+    {
+        tracing::warn!(%error,"Could not restore private networks");
     }
     *BIND.lock().unwrap() = Some(bind);
     ensure(&h);
@@ -801,7 +844,8 @@ pub(crate) fn ensure(h: &Shared) {
     *running = Some(host.clone());
     HAS_IPV6_SOCKET.store(has_ipv6_socket, Ordering::Release);
     drop(running);
-    host.set_devices(devices(h));
+    install_devices(h, &host);
+    host.listen_on_networks();
     tracing::info!(
         local = ?host.local_addr().ok(),
         invites_only = !enabled(&config),
@@ -820,7 +864,7 @@ pub(crate) fn ensure(h: &Shared) {
                 );
                 return;
             }
-            service.set_devices(devices(&h));
+            install_devices(&h, &service);
             // Log a changed state once, not every 15 s.
             let status = service.status();
             let summary = format!(
