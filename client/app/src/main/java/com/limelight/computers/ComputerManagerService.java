@@ -852,6 +852,15 @@ public class ComputerManagerService extends Service {
         }
     }
 
+    private ComputerDetails acceptPollSnapshot(Json.Obj snap) {
+        ComputerDetails details = snapshotToDetails(snap);
+        // A failed poll can still say ONLINE during retries. Only a reply can change shortcut access.
+        if (details.state == ComputerDetails.State.ONLINE && snap.optObject("server_info") != null) {
+            GamesOutside.hostAnswered(details);
+        }
+        return details;
+    }
+
     private void pumpHostEvents() {
         while (!destroyed) {
             long handle = hostManagerHandle;
@@ -860,9 +869,7 @@ public class ComputerManagerService extends Service {
             if (raw == null || destroyed) continue;
             try {
                 Json.Obj snap = Json.parseObject(raw);
-                ComputerDetails details = snapshotToDetails(snap);
-                if (details == null) continue;
-                if (details.state == ComputerDetails.State.ONLINE) GamesOutside.hostAnswered(details);
+                ComputerDetails details = acceptPollSnapshot(snap);
                 noteAway(details);
                 RedactedLog.addComputerSecrets(details);
                 if (details.uuid != null && details.caps != null) HostCapabilityCache.save(this, details.uuid, details.caps);
