@@ -660,3 +660,68 @@ fn a_display_back_at_another_scale_is_logged_even_if_its_mode_fixes_it() {
     assert!(scale_moved(125, Some(125), Some(150)));
     assert!(scale_moved(100, None, Some(125)));
 }
+
+#[test]
+fn reapplied_timing_controls_teardown() -> Result<()> {
+    let desktop = (1920, 1080, 60000);
+    let stream = (3840, 2160, 60000);
+    let initial = (3840, 2160, 59940);
+    let tablet = (2420, 1668, 30000);
+    for landed in [stream, (3840, 2160, 30000)] {
+        let mut settings = Settings {
+            held: Some(stream),
+            ..Default::default()
+        };
+        let mut journal = Vec::new();
+        let mut record = |original, mode, pending| {
+            journal.push((original, mode, pending));
+            Ok(())
+        };
+        let (_, applied) = apply_physical_mode(
+            &mut settings,
+            desktop,
+            stream,
+            None,
+            &mut record,
+            || Ok(()),
+            || Ok(initial),
+        )?;
+        applied?;
+        let wanted = recalled(settings.held, None, tablet).unwrap();
+        let (_, applied) = apply_physical_mode(
+            &mut settings,
+            stream,
+            wanted,
+            None,
+            &mut record,
+            || {
+                anyhow::ensure!(landed == stream, "refresh refused");
+                Ok(())
+            },
+            || Ok(landed),
+        )?;
+        assert_eq!(applied.is_ok(), landed == stream);
+        let (previous, applied) = settings.mode.unwrap();
+        assert_eq!(previous, desktop);
+        let restore = |now| {
+            crate::display_recovery::restore_mode_needed(
+                settings.mode_requested,
+                now,
+                applied,
+                previous,
+            )
+        };
+        assert!(restore(landed));
+        assert!(!restore(initial), "a later manual timing must survive");
+        assert_eq!(
+            journal,
+            [
+                (desktop, stream, true),
+                (desktop, initial, false),
+                (desktop, stream, true),
+                (desktop, landed, false)
+            ]
+        );
+    }
+    Ok(())
+}

@@ -7,8 +7,9 @@ use super::super::virtual_display::{
 };
 use super::super::*;
 use super::{
-    Pending, Plan, SETTINGS, before_turn, choose, hdr_switch, lease_hdr, lease_setting, plan,
-    recalled, restore_mode_rate_with, restore_settings, rotation, set_rotation, still_left,
+    Pending, Plan, SETTINGS, apply_physical_mode, before_turn, choose, hdr_switch, lease_hdr,
+    lease_setting, plan, recalled, restore_mode_rate_with, restore_settings, rotation,
+    set_rotation, still_left,
 };
 
 /// The driver's view of a virtual display while a stream waits for its first
@@ -87,6 +88,24 @@ impl Drop for SettingsCommit<'_> {
     }
 }
 impl Guard {
+    fn record_mode(
+        &self,
+        original: super::Timing,
+        mode: super::Timing,
+        pending: bool,
+    ) -> Result<()> {
+        if pending {
+            crate::display_recovery::mode_rate_requested(
+                &self.identity,
+                &self.output,
+                original,
+                mode,
+            )
+        } else {
+            crate::display_recovery::mode_rate(&self.identity, &self.output, original, mode)
+        }
+    }
+
     #[allow(clippy::too_many_arguments)] // Native display lease parameters.
     pub fn new(
         output: &str,
@@ -279,33 +298,22 @@ impl Guard {
                     }
                 } else {
                     let original = left.mode.map_or(upright(current), |(original, _)| original);
-                    crate::display_recovery::mode_rate_requested(
-                        &guard.identity,
-                        &guard.output,
+                    let (actual_mode, applied) = apply_physical_mode(
+                        settings,
                         original,
-                        upright(requested),
+                        requested,
+                        left.rotation,
+                        |before, mode, pending| guard.record_mode(before, mode, pending),
+                        || {
+                            Topology::set_mode_rate(
+                                &guard.output,
+                                width,
+                                height,
+                                butterpollo_media_policy::framegen::Rate(fps),
+                            )
+                        },
+                        current_mode,
                     )?;
-                    settings.mode = Some((original, upright(requested)));
-                    settings.mode_requested = true;
-                    let applied = Topology::set_mode_rate(
-                        &guard.output,
-                        width,
-                        height,
-                        butterpollo_media_policy::framegen::Rate(fps),
-                    );
-                    // Record what the display has now even when the rate
-                    // was refused: a TV can take the resolution and keep
-                    // its old rate, and teardown restores only the mode
-                    // it finds recorded.
-                    let actual_mode = current_mode()?;
-                    crate::display_recovery::mode_rate(
-                        &guard.identity,
-                        &guard.output,
-                        original,
-                        upright(actual_mode),
-                    )?;
-                    settings.mode = Some((original, upright(actual_mode)));
-                    settings.mode_requested = false;
                     if let Err(error) = applied {
                         // A physical monitor that only exposes nominal 60.00/120.00 Hz
                         // must not fail launch when a client asks for 59.94/119.88 Hz
@@ -552,22 +560,23 @@ impl Guard {
         }
         let display_lock = display_slot(&self.identity);
         let _display_lock = crate::lock_unpoisoned(&display_lock);
-        let Some((held, turn)) = crate::lock_unpoisoned(&SETTINGS)
+        let Some(local) = crate::lock_unpoisoned(&SETTINGS)
             .get(&self.identity)
-            .map(|settings| (settings.held, settings.rotation))
+            .map(clone_settings)
         else {
             return;
         };
-        if held.is_none() {
+        let Some(held) = local.held else {
             return;
-        }
+        };
+        let turn = local.rotation;
         let result = (|| -> Result<()> {
             let turn = match turn {
                 Some((original, _)) => Some((original, rotation(&self.identity)?)),
                 None => None,
             };
             let now = current_timing(&self.identity)?;
-            let Some(wanted) = recalled(held, turn, now) else {
+            let Some(wanted) = recalled(Some(held), turn, now) else {
                 return Ok(());
             };
             tracing::info!(
@@ -577,12 +586,28 @@ impl Guard {
                 stream = %format_timing(wanted),
                 "Windows gave the display another mode; setting the stream's again"
             );
-            Topology::set_mode_rate(
-                &self.identity,
-                wanted.0,
-                wanted.1,
-                butterpollo_media_policy::framegen::Rate(wanted.2),
-            )
+            // If acquisition needed no write, the held timing was the desktop's.
+            let mut commit = SettingsCommit {
+                identity: &self.identity,
+                local,
+            };
+            let (_, applied) = apply_physical_mode(
+                &mut commit.local,
+                held,
+                wanted,
+                turn,
+                |before, mode, pending| self.record_mode(before, mode, pending),
+                || {
+                    Topology::set_mode_rate(
+                        &self.identity,
+                        wanted.0,
+                        wanted.1,
+                        butterpollo_media_policy::framegen::Rate(wanted.2),
+                    )
+                },
+                || current_timing(&self.identity),
+            )?;
+            applied
         })();
         if let Err(error) = result {
             tracing::warn!(output = %self.output, stage, error = %format!("{error:#}"), "the stream's display mode could not be set again");

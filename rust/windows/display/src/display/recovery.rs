@@ -233,6 +233,31 @@ fn recalled(held: Option<Timing>, turn: Option<(u32, u32)>, now: Timing) -> Opti
     held.map(|held| before_turn(held, turn))
         .filter(|&held| !timing_matches(held, now))
 }
+/// Acquisition and layout repair both journal before the write and read back even
+/// on failure. Windows can accept the resolution alone or substitute another rate.
+/// The stream target stays fixed, but teardown must compare against the latest result.
+fn apply_physical_mode(
+    settings: &mut Settings,
+    original: Timing,
+    wanted: Timing,
+    turn: Option<(u32, u32)>,
+    mut journal: impl FnMut(Timing, Timing, bool) -> Result<()>,
+    set: impl FnOnce() -> Result<()>,
+    read: impl FnOnce() -> Result<Timing>,
+) -> Result<(Timing, Result<()>)> {
+    let original = settings.mode.map_or(original, |(previous, _)| previous);
+    let requested = before_turn(wanted, turn);
+    journal(original, requested, true)?;
+    settings.mode = Some((original, requested));
+    settings.mode_requested = true;
+    let applied = set();
+    let actual = read()?;
+    let upright = before_turn(actual, turn);
+    settings.mode = Some((original, upright));
+    settings.mode_requested = false;
+    journal(original, upright, false)?;
+    Ok((actual, applied))
+}
 /// Take a stream's part in a physical display's rotation or scale: change it
 /// when the stream is its sole user, and record (original, applied) for
 /// teardown. The original is one an earlier stream left, when the lease
