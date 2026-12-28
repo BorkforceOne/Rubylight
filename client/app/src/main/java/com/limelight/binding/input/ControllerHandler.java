@@ -1148,6 +1148,9 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         volatile boolean destroyed;
 
         volatile boolean hasPadBattery;
+        // Protected by this context. A blocked read belongs to exactly one successful arrival.
+        int batteryArrival;
+        boolean batteryReady;
         final Runnable batteryStateUpdateRunnable = () -> lifecycle.runBatteryStateUpdate(this, false);
         final Runnable deviceBatteryUpdateRunnable = () -> lifecycle.runBatteryStateUpdate(this, true);
 

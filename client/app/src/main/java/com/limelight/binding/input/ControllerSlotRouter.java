@@ -564,6 +564,7 @@ final class ControllerSlotRouter {
                 return;
             }
         }
+        if (slot == 0 && handler.prefConfig.reportDeviceBattery) announceOnscreenPadAgain();
     }
 
     boolean hasBuiltInPlayerOne() {
@@ -617,12 +618,8 @@ final class ControllerSlotRouter {
 
     void sendOnscreenPadArrival() {
         short caps = onscreenPadCapabilities();
-        handler.conn.sendControllerArrivalEvent((byte) 0, handler.getActiveControllerMask(), onscreenPadType(),
-                onscreenPadButtons(), caps);
-        if ((caps & MoonBridge.LI_CCAP_BATTERY_STATE) != 0) {
-            handler.backgroundThreadHandler.removeCallbacks(handler.defaultContext.batteryStateUpdateRunnable);
-            handler.backgroundThreadHandler.post(handler.defaultContext.batteryStateUpdateRunnable);
-        }
+        handler.lifecycle.announceWithBattery(handler.defaultContext, handler.getActiveControllerMask(),
+                onscreenPadType(), onscreenPadButtons(), caps, (caps & MoonBridge.LI_CCAP_BATTERY_STATE) != 0);
     }
 
     /** Device motion capabilities available to the on-screen pad when fallback is on and no physical pad uses them (#235). */

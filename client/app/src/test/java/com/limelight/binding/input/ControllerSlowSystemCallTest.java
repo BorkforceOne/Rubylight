@@ -84,6 +84,17 @@ public class ControllerSlowSystemCallTest {
     }
 
     private static class RecordingConnection extends NvConnection {
+        boolean live = true;
+        int arrivals;
+        @Override public boolean canSendControllerInput() { return true; }
+        @Override public int sendControllerIdentityEvent(byte slot, int vid, int pid) { return 0; }
+        @Override public int sendControllerArrivalEvent(byte slot, short mask, byte type, int buttons, short caps) {
+            arrivals++;
+            return live ? 0 : -2;
+        }
+        @Override public void sendControllerInput(short n, short mask, int flags, byte lt, byte rt,
+                                                  short lx, short ly, short rx, short ry) {}
+
         final List<byte[]> batteryEvents = new ArrayList<>();
 
         RecordingConnection() {
@@ -126,6 +137,7 @@ public class ControllerSlowSystemCallTest {
                 connection, null, new PreferenceConfiguration());
         context = ReflectionHelpers.getField(handler, "defaultContext");
         context.assignedControllerNumber = true;
+        context.batteryReady = true;
         context.inputDevice = Shadow.newInstanceOf(InputDevice.class);
     }
 
@@ -287,13 +299,132 @@ public class ControllerSlowSystemCallTest {
         assertFalse(handler.backgroundThreadHandler.hasCallbacks(context.batteryStateUpdateRunnable));
     }
 
-    @Test
-    public void onlyAnOptedInDeviceBatteryKeepsPolling() {
+    private void phoneBattery(int level) {
         handler.activityContext.sendStickyBroadcast(new Intent(Intent.ACTION_BATTERY_CHANGED)
                 .putExtra(BatteryManager.EXTRA_PRESENT, true)
-                .putExtra(BatteryManager.EXTRA_LEVEL, 73)
+                .putExtra(BatteryManager.EXTRA_LEVEL, level)
                 .putExtra(BatteryManager.EXTRA_SCALE, 100)
                 .putExtra(BatteryManager.EXTRA_STATUS, BatteryManager.BATTERY_STATUS_CHARGING));
+    }
+
+    private void drainWorker() throws InterruptedException {
+        CountDownLatch drained = new CountDownLatch(1);
+        assertTrue(handler.backgroundThreadHandler.post(drained::countDown));
+        assertTrue(drained.await(5, TimeUnit.SECONDS));
+    }
+
+    private ControllerHandler.InputDeviceContext pad() {
+        ControllerHandler.InputDeviceContext pad = handler.new InputDeviceContext();
+        pad.id = 41;
+        pad.external = true;
+        pad.inputDevice = Shadow.newInstanceOf(InputDevice.class);
+        handler.inputDeviceContexts.put(pad.id, pad);
+        return pad;
+    }
+
+    @Test public void preflightCannotConsumeTheFirstLivePadReading() throws InterruptedException {
+        ControllerPreparationTestSupport.addInputDevice(handler.activityContext, 41, true,
+                ControllerPreparationTestSupport.JOYPAD, "Bluetooth pad", 0x045e, 0x02fd);
+        // Prepopulate classification only. Launch still has to assign the pad and announce it.
+        ControllerHandler.InputDeviceContext pad = pad();
+        pad.inputDevice = InputDevice.getDevice(41);
+        pad.hasJoystickAxes = true;
+        pad.name = pad.inputDevice.getName();
+        SlowDevice.present = true;
+        connection.live = false;
+        assertFalse(handler.prepareControllersForLaunch().isEmpty());
+        drainWorker();
+        assertTrue(connection.arrivals > 0);
+        assertTrue(connection.batteryEvents.isEmpty());
+        assertEquals(0, SlowDevice.reads);
+        connection.live = true;
+        handler.resendControllerArrivals();
+        drainWorker();
+        assertEquals(1, connection.batteryEvents.size());
+        assertEquals(50, connection.batteryEvents.get(0)[2]);
+        assertEquals(1, SlowDevice.reads);
+        assertFalse(handler.backgroundThreadHandler.hasCallbacks(pad.batteryStateUpdateRunnable));
+        assertFalse(handler.backgroundThreadHandler.hasCallbacks(pad.deviceBatteryUpdateRunnable));
+        handler.resendControllerArrivals();
+        drainWorker();
+        assertEquals("new arrival needs its own reading", 2, connection.batteryEvents.size());
+    }
+
+    private void sharedSlot(int nextLevel) throws InterruptedException {
+        handler.prefConfig.reportDeviceBattery = handler.prefConfig.onscreenController = true;
+        handler.connectionStarted = true;
+        context.inputDevice = null;
+        phoneBattery(73);
+        handler.slots.sendOnscreenPadArrival();
+        drainWorker();
+        assertEquals(73, connection.batteryEvents.get(0)[2]);
+        ControllerHandler.InputDeviceContext pad = pad();
+        pad.batteryReady = pad.assignedControllerNumber = true;
+        SlowDevice.present = true;
+        pad.batteryStateUpdateRunnable.run();
+        assertEquals(50, connection.batteryEvents.get(1)[2]);
+        phoneBattery(nextLevel);
+        context.deviceBatteryUpdateRunnable.run();
+        assertEquals(2, connection.batteryEvents.size());
+        handler.onInputDeviceRemoved(pad.id);
+        drainWorker();
+        assertEquals(3, connection.batteryEvents.size());
+        assertEquals(nextLevel, connection.batteryEvents.get(2)[2]);
+        assertEquals(1, SlowDevice.reads);
+    }
+
+    @Test public void touchCannotOverwritePlayerOnesPadCharge() throws InterruptedException { sharedSlot(72); }
+    @Test public void handbackReportsEvenAnUnchangedPhoneCharge() throws InterruptedException { sharedSlot(73); }
+
+    @Test public void aBlockedReadLosesTheSlotToAnExternalPad() throws InterruptedException {
+        SlowDevice.present = SlowDevice.slow = true;
+        Thread worker = new Thread(context.batteryStateUpdateRunnable);
+        worker.start();
+        assertTrue(SlowDevice.entered.await(5, TimeUnit.SECONDS));
+        pad().assignedControllerNumber = true;
+        SlowDevice.released.countDown();
+        worker.join(5000);
+        assertFalse(worker.isAlive());
+        assertTrue(connection.batteryEvents.isEmpty());
+        assertFalse(handler.backgroundThreadHandler.hasCallbacks(context.deviceBatteryUpdateRunnable));
+    }
+
+    @Test public void aReadCannotOutliveItsSuccessfulArrival() throws InterruptedException {
+        handler.connectionStarted = true;
+        SlowDevice.present = SlowDevice.slow = true;
+        Thread worker = new Thread(context.batteryStateUpdateRunnable);
+        worker.start();
+        assertTrue(SlowDevice.entered.await(5, TimeUnit.SECONDS));
+        connection.live = false;
+        handler.lifecycle.announceWithBattery(context, (short) 1, (byte) 0, 0, (short) 0, true);
+        SlowDevice.released.countDown();
+        worker.join(5000);
+        assertFalse(worker.isAlive());
+        assertTrue(connection.batteryEvents.isEmpty());
+        assertFalse(context.hasPadBattery);
+    }
+
+    @Test public void failedReconfigurationDoesNotSwitchToPhoneCharge() throws InterruptedException {
+        handler.prefConfig.reportDeviceBattery = true;
+        phoneBattery(73);
+        ControllerHandler.InputDeviceContext old = pad();
+        old.batteryReady = old.assignedControllerNumber = true;
+        SlowDevice.present = true;
+        old.batteryStateUpdateRunnable.run();
+        assertEquals(50, connection.batteryEvents.get(0)[2]);
+        SlowDevice.fail = true;
+        ControllerHandler.InputDeviceContext replacement = pad();
+        replacement.migrateContext(old);
+        drainWorker();
+        assertEquals(2, SlowDevice.reads);
+        assertTrue(replacement.hasPadBattery);
+        assertEquals(1, connection.batteryEvents.size());
+        assertFalse(handler.backgroundThreadHandler.hasCallbacks(replacement.deviceBatteryUpdateRunnable));
+    }
+
+    @Test
+    public void onlyAnOptedInDeviceBatteryKeepsPolling() {
+        phoneBattery(73);
         context.batteryStateUpdateRunnable.run();
         assertTrue(connection.batteryEvents.isEmpty());
         handler.prefConfig.reportDeviceBattery = true;

@@ -255,14 +255,9 @@ final class ControllerContextLifecycle {
     // Only sample at controller arrival or reconfiguration, never on a timer.
     @TargetApi(Build.VERSION_CODES.S)
     private static ControllerHandler.BatteryReading readPadBattery(InputDevice device) {
-        try {
-            BatteryState state = device.getBatteryState();
-            return state != null && state.isPresent()
-                    ? new ControllerHandler.BatteryReading(state.getStatus(), state.getCapacity()) : null;
-        } catch (RuntimeException unavailable) {
-            // The input service or the device can disappear during the call.
-            return null;
-        }
+        BatteryState state = device.getBatteryState();
+        return state != null && state.isPresent()
+                ? new ControllerHandler.BatteryReading(state.getStatus(), state.getCapacity()) : null;
     }
 
     final SceManager.SceDeviceListener shieldBatteryListener = new SceManager.SceDeviceListener() {
@@ -333,10 +328,38 @@ final class ControllerContextLifecycle {
         context.lastReportedBatteryCapacity = battery.capacity;
     }
 
-    void runBatteryStateUpdate(ControllerHandler.InputDeviceContext context, boolean deviceOnly) {
+    void announceWithBattery(ControllerHandler.InputDeviceContext context, short mask, byte type,
+                             int buttons, short capabilities, boolean sample) {
+        int arrival;
         synchronized (context) {
-            if (context.destroyed || handler.stopped || !context.assignedControllerNumber ||
-                    (deviceOnly && (context.hasPadBattery || !handler.prefConfig.reportDeviceBattery))) return;
+            arrival = ++context.batteryArrival;
+            context.batteryReady = false;
+            handler.backgroundThreadHandler.removeCallbacks(context.batteryStateUpdateRunnable);
+            handler.backgroundThreadHandler.removeCallbacks(context.deviceBatteryUpdateRunnable);
+        }
+        int result = handler.conn.sendControllerArrivalEvent((byte) context.controllerNumber, mask,
+                type, buttons, capabilities);
+        // Preflight prepares the pad before the transport exists. Only a live arrival owns a sample.
+        if (result != 0 || !handler.connectionStarted || !sample) return;
+        synchronized (context) {
+            if (context.destroyed || handler.stopped || arrival != context.batteryArrival) return;
+            context.lastReportedBatteryStatus = 0;
+            context.batteryReady = true;
+            handler.backgroundThreadHandler.post(context.batteryStateUpdateRunnable);
+        }
+    }
+
+    private boolean ownsBattery(ControllerHandler.InputDeviceContext context, boolean deviceOnly) {
+        return context.batteryReady && !context.destroyed && !handler.stopped && context.assignedControllerNumber
+                && (context.external || !handler.slots.sharesSlotWithExternalPad(context))
+                && (!deviceOnly || (!context.hasPadBattery && handler.prefConfig.reportDeviceBattery));
+    }
+
+    void runBatteryStateUpdate(ControllerHandler.InputDeviceContext context, boolean deviceOnly) {
+        int arrival;
+        synchronized (context) {
+            if (!ownsBattery(context, deviceOnly)) return;
+            arrival = context.batteryArrival;
         }
 
         // Outside the lock: destroy() takes it on the main thread, and this read can block.
@@ -345,7 +368,12 @@ final class ControllerContextLifecycle {
         if (shield) {
             battery = readShieldBattery(context);
         } else if (!deviceOnly && context.inputDevice != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            battery = readPadBattery(context.inputDevice);
+            try {
+                battery = readPadBattery(context.inputDevice);
+            } catch (RuntimeException unavailable) {
+                // A failed service call says nothing about whether this pad has a battery.
+                return;
+            }
         }
         boolean ownBattery = shield || battery != null;
         if (!ownBattery && handler.prefConfig.reportDeviceBattery) {
@@ -353,7 +381,7 @@ final class ControllerContextLifecycle {
         }
 
         synchronized (context) {
-            if (context.destroyed || handler.stopped || !context.assignedControllerNumber) return;
+            if (arrival != context.batteryArrival || !ownsBattery(context, deviceOnly)) return;
             context.hasPadBattery = ownBattery;
             if (battery != null) handler.sendControllerBatteryPacket(context, battery);
             handler.backgroundThreadHandler.removeCallbacks(context.deviceBatteryUpdateRunnable);
@@ -572,13 +600,8 @@ final class ControllerContextLifecycle {
         int identityProductId = JoyConPairing.effectiveIdentityProductId(
                 context.vendorId, context.productId, combinedJoyCon);
         handler.conn.sendControllerIdentityEvent((byte) context.controllerNumber, context.vendorId, identityProductId);
-        handler.conn.sendControllerArrivalEvent((byte) context.controllerNumber, handler.getActiveControllerMask(),
-                context.reportedType, context.supportedButtonFlags, capabilities);
-
-        // The first sample follows arrival so a slow query cannot hold up gameplay. Later
-        // announcements advertise a pad battery only once Android has confirmed its presence.
-        handler.backgroundThreadHandler.removeCallbacks(context.batteryStateUpdateRunnable);
-        handler.backgroundThreadHandler.post(context.batteryStateUpdateRunnable);
+        announceWithBattery(context, handler.getActiveControllerMask(), context.reportedType,
+                context.supportedButtonFlags, capabilities, true);
     }
 
     void migrateInputDeviceContext(ControllerHandler.InputDeviceContext target,
@@ -664,6 +687,8 @@ final class ControllerContextLifecycle {
                 oldContext.lightsSession = null;
             }
             target.ledArgbValue = oldContext.ledArgbValue;
+            target.batteryReady = oldContext.batteryReady;
+            target.hasPadBattery = oldContext.hasPadBattery;
             target.gyroReportRateHz = oldContext.gyroReportRateHz;
             target.accelReportRateHz = oldContext.accelReportRateHz;
 
@@ -733,7 +758,7 @@ final class ControllerContextLifecycle {
 
         handler.rumble.reapplyMotors(target);
 
-        if (handler.prefConfig.sendControllers && (target.external || !handler.slots.sharesSlotWithExternalPad(target))) {
+        if (target.batteryReady && handler.prefConfig.sendControllers && (target.external || !handler.slots.sharesSlotWithExternalPad(target))) {
             handler.backgroundThreadHandler.post(target.batteryStateUpdateRunnable);
         }
     }
