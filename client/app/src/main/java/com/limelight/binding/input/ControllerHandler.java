@@ -450,7 +450,10 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
     }
 
     @SuppressWarnings("unused") // Invoked via reflection by unit tests
-    private void pauseRumble(boolean paused) { rumble.pauseRumble(paused); }
+    private void pauseRumble(boolean paused) {
+        rumble.pauseRumble(paused);
+        usb.pauseRumble(paused);
+    }
 
     public void releaseInput() { gamepad.releaseInput(true); }
 

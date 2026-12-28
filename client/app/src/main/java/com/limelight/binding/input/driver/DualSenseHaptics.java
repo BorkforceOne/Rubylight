@@ -150,6 +150,11 @@ final class DualSenseHaptics implements AutoCloseable {
         playbackGeneration++;
     }
 
+    /** Clears queued waveform actuator samples without disturbing speaker or headphone audio. */
+    void stopHaptics() {
+        queue.clear();
+    }
+
     void offer(int sequence, byte[] pcm) {
         if (!stopped) queue.offer(sequence, pcm, System.nanoTime());
     }

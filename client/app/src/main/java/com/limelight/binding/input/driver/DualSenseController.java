@@ -431,10 +431,14 @@ public class DualSenseController extends AbstractController {
         }
     }
 
-    @Override
-    public void discardGameOutput() {
+    /** Clears queued waveform haptics without interrupting headphone or speaker audio. */
+    public void stopWaveformHaptics() {
         DualSenseHaptics playback = haptics;
-        if (playback != null) playback.discardPlayback();
+        if (playback != null) playback.stopHaptics();
+    }
+
+    /** Sends adaptive trigger off ({@code 0x05}) to both triggers once any trigger effect was sent. */
+    public void releaseAdaptiveTriggers() {
         synchronized (outputLock) {
             if (stopped || !triggersReported) return;
             // Both triggers off, as in DualSenseReport.Output.reset(), leaving audio controls and lights intact.
@@ -444,6 +448,13 @@ public class DualSenseController extends AbstractController {
             triggerSides = DualSenseReport.LEFT_TRIGGER | DualSenseReport.RIGHT_TRIGGER;
             outputLock.notifyAll();
         }
+    }
+
+    @Override
+    public void discardGameOutput() {
+        DualSenseHaptics playback = haptics;
+        if (playback != null) playback.discardPlayback();
+        releaseAdaptiveTriggers();
     }
 
     @Override
