@@ -228,36 +228,6 @@ fn directory_record(
     Some(record)
 }
 
-/// Looks the PC's record up on a thread of its own, concurrently across bucketed and legacy keys
-/// in this window and the previous one. Cancels remaining lookups once a current-window record
-/// answers. The answer is None when there is none, or when the thread could not start.
-fn look_up(node: &Node, keys: &Keys, live: Option<LiveSession>) -> mpsc::Receiver<Option<Record>> {
-    let (sender, receiver) = mpsc::channel();
-    let (node, keys) = (node.clone(), keys.clone());
-    let _ = thread::Builder::new()
-        .name("internet play lookup".into())
-        .spawn(move || {
-            let queries = keys.lookup_queries(Role::Host, unix_now(), false);
-            let targets: Vec<(&[u8; 32], &[u8])> = queries
-                .iter()
-                .map(|(_, public, salt)| (public, salt.as_slice()))
-                .collect();
-            let current_window = queries[0].0;
-            let found = node
-                .get_concurrent(
-                    &targets,
-                    None,
-                    |index, item| directory_record(&keys, queries[index].0, &item, live),
-                    |index, _| queries[index].0 == current_window,
-                )
-                .into_iter()
-                .flatten()
-                .next();
-            let _ = sender.send(found);
-        });
-    receiver
-}
-
 fn poll_lookup(lookup: &mut Option<mpsc::Receiver<Option<Record>>>) -> Option<Record> {
     let found = match lookup.as_ref()?.try_recv() {
         Ok(found) => found,
@@ -269,6 +239,8 @@ fn poll_lookup(lookup: &mut Option<mpsc::Receiver<Option<Record>>>) -> Option<Re
 }
 
 struct Shared {
+    #[cfg(test)]
+    lookups: std::sync::atomic::AtomicUsize,
     status: Mutex<Status>,
     tunnel: Mutex<Option<Tunnel>>,
     node: Mutex<Option<Node>>,
@@ -305,6 +277,8 @@ impl ClientTunnel {
         networks: Vec<crate::overlay::Destination>,
     ) -> (Self, impl FnOnce(ClientConfig)) {
         let shared = Arc::new(Shared {
+            #[cfg(test)]
+            lookups: Default::default(),
             status: Mutex::new(Status::LookingUp),
             tunnel: Mutex::new(None),
             node: Mutex::new(None),
@@ -403,6 +377,48 @@ impl ClientTunnel {
         self.shared.stop.load(Ordering::Acquire)
     }
 
+    #[cfg(test)]
+    pub(crate) fn lookup_count(&self) -> usize {
+        self.shared.lookups.load(Ordering::Relaxed)
+    }
+
+    /// Looks the PC's record up on a thread of its own, concurrently across bucketed and legacy keys
+    /// in this window and the previous one. Cancels remaining lookups once a current-window record
+    /// answers. The answer is None when there is none, or when the thread could not start.
+    fn look_up(
+        &self,
+        node: &Node,
+        keys: &Keys,
+        live: Option<LiveSession>,
+    ) -> mpsc::Receiver<Option<Record>> {
+        #[cfg(test)]
+        self.shared.lookups.fetch_add(1, Ordering::Relaxed);
+        let (sender, receiver) = mpsc::channel();
+        let (node, keys) = (node.clone(), keys.clone());
+        let _ = thread::Builder::new()
+            .name("internet play lookup".into())
+            .spawn(move || {
+                let queries = keys.lookup_queries(Role::Host, unix_now(), false);
+                let targets: Vec<(&[u8; 32], &[u8])> = queries
+                    .iter()
+                    .map(|(_, public, salt)| (public, salt.as_slice()))
+                    .collect();
+                let current_window = queries[0].0;
+                let found = node
+                    .get_concurrent(
+                        &targets,
+                        None,
+                        |index, item| directory_record(&keys, queries[index].0, &item, live),
+                        |index, _| queries[index].0 == current_window,
+                    )
+                    .into_iter()
+                    .flatten()
+                    .next();
+                let _ = sender.send(found);
+            });
+        receiver
+    }
+
     fn connect(
         &self,
         mut config: ClientConfig,
@@ -423,145 +439,7 @@ impl ClientTunnel {
         *self.shared.node.lock().unwrap() = Some(node.clone());
         let keys = Keys::new(config.secret);
         let local = tunnel::bindable_loopback(ClientConfig::loopback_for(&config.host_id));
-        let Some(discovery::Native {
-            client_session,
-            mut lookup,
-            known,
-            answers,
-            live,
-        }) = self.discover(&node, &keys, local, &mut config, networks)?
-        else {
-            return Ok(());
-        };
-        let mut own: Vec<SocketAddr> = Vec::new();
-        for answer in &answers {
-            if !own.contains(answer) {
-                own.push(*answer);
-            }
-        }
-        let nat = node.local_addr().map_or(Nat::Unknown, |local| {
-            Nat::from_mapping(stun::mapping(local, &answers))
-        });
-        if self.stopped() {
-            return Ok(());
-        }
-
-        let mut path = match known {
-            Some(path) => path,
-            None => {
-                // Nothing to punch yet: the PC's record decides.
-                let mut found = None;
-                if let Some(receiver) = lookup.take() {
-                    while !self.stopped() {
-                        match receiver.recv_timeout(Duration::from_millis(100)) {
-                            Ok(record) => {
-                                found = record;
-                                break;
-                            }
-                            Err(mpsc::RecvTimeoutError::Timeout) => {}
-                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                        }
-                    }
-                }
-                if self.stopped() {
-                    return Ok(());
-                }
-                // Cold-start invite race: the host may still be finishing STUN + its first DHT
-                // put when the friend opens the link right after it was created. Retry once after
-                // a brief pause if STUN succeeded on this side, bounded to `COLD_START_RETRY_WAIT`.
-                if found.is_none() && !answers.is_empty() {
-                    let retry_at = Instant::now() + Duration::from_millis(COLD_START_RETRY_DELAY);
-                    while !self.stopped() && Instant::now() < retry_at {
-                        thread::sleep(Duration::from_millis(100));
-                    }
-                    if self.stopped() {
-                        return Ok(());
-                    }
-                    let retry = look_up(&node, &keys, live);
-                    let retry_deadline =
-                        Instant::now() + Duration::from_millis(COLD_START_RETRY_WAIT);
-                    while !self.stopped() && Instant::now() < retry_deadline {
-                        let wait = retry_deadline
-                            .saturating_duration_since(Instant::now())
-                            .min(Duration::from_millis(100));
-                        match retry.recv_timeout(wait) {
-                            Ok(record) => {
-                                found = record;
-                                break;
-                            }
-                            Err(mpsc::RecvTimeoutError::Timeout) => {}
-                            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                        }
-                    }
-                }
-                if self.stopped() {
-                    return Ok(());
-                }
-                let Some(record) = found else {
-                    return Err(if answers.is_empty() {
-                        UDP_BLOCKED.to_owned()
-                    } else {
-                        RECORD_NOT_FOUND.to_owned()
-                    });
-                };
-                self.open_path_retrying(
-                    &node,
-                    &keys,
-                    client_session,
-                    local,
-                    Target::from_record(record),
-                )?
-            }
-        };
-        if self.stopped() {
-            return Ok(());
-        }
-        let mut publication = self.publish(&node, &keys, &path, client_session, nat, &own, 0);
-
-        let mut closed_reason = None;
-        while !self.stopped() {
-            match path.tunnel.state() {
-                State::Connected(peer) => {
-                    self.wait_connected(&path, local, peer);
-                    return Ok(());
-                }
-                State::Closed(reason) => {
-                    closed_reason = Some(reason);
-                    break;
-                }
-                State::Punching => {}
-            }
-            let found = poll_lookup(&mut lookup);
-            if let Some(target) = found.map(Target::from_record) {
-                if target.session == path.target.session {
-                    path.tunnel
-                        .add_candidates(&punch::candidates(&target.endpoints, target.nat));
-                } else {
-                    // The PC started again since the LAN told: a new path, and a record for it.
-                    path = self.replace_path(&node, &keys, client_session, local, path, target)?;
-                    let after = publication.time + 1;
-                    publication =
-                        self.publish(&node, &keys, &path, client_session, nat, &own, after);
-                }
-            }
-            publication.poll(&node, &path.tunnel);
-            if Instant::now() >= publication.deadline {
-                break;
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-        if self.stopped() {
-            return Ok(());
-        }
-        path.tunnel.close("no path");
-        Err(match closed_reason.as_deref() {
-            Some(reason) if reason != "no punch got through" => reason.to_owned(),
-            _ if nat == Nat::Symmetric && path.target.nat == Nat::Symmetric => {
-                BOTH_SYMMETRIC.to_owned()
-            }
-            _ if publication.confirmed == Some(0) => RECORD_NOT_STORED.to_owned(),
-            _ => PC_SILENT.to_owned(),
-        })
+        self.discover(&node, &keys, local, &mut config, networks)
     }
 
     fn wait_connected(&self, path: &Path, local: IpAddr, peer: SocketAddr) {

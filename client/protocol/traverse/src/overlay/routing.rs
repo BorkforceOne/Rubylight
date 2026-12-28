@@ -264,11 +264,34 @@ impl Probe {
 
 /// Send the current challenge on admitted networks only. A stale public directory entry
 /// cannot override the live, paired answer. No server name or key leaves in clear text.
-pub(crate) fn probe(node: &Node, keys: &Keys, targets: &[Destination]) -> Option<Probe> {
+pub(crate) fn probe(
+    node: &Node,
+    keys: &Keys,
+    targets: &[Destination],
+    tried: &mut Vec<SocketAddr>,
+) -> Option<Probe> {
     if targets.is_empty() {
         return None;
     }
     let profiles = profiles();
+    let mut ready = vec![];
+    for target in targets {
+        if let Some(profile) = profiles.iter().find(|p| {
+            super::matches_selector(&p.id, &target.id)
+                && !p.config.stop.load(Ordering::Acquire)
+                && matches!(*p.status.lock().unwrap(), super::Status::Online(_))
+        }) {
+            // The slot changes when the socket reopens, even at the same address.
+            let peer = address(profile.routes.slot(), target.addr);
+            if !tried.contains(&peer) {
+                tried.push(peer);
+                ready.push((profile, target.addr, peer));
+            }
+        }
+    }
+    if ready.is_empty() {
+        return None;
+    }
     let challenge = crypto::random();
     let request = seal(
         &Record {
@@ -301,18 +324,9 @@ pub(crate) fn probe(node: &Node, keys: &Keys, targets: &[Destination]) -> Option
         }
     });
     let mut peers = vec![];
-    for target in targets {
-        if let Some(profile) = profiles.iter().find(|p| {
-            p.id == target.id
-                && !p.config.stop.load(Ordering::Acquire)
-                && matches!(*p.status.lock().unwrap(), super::Status::Online(_))
-        }) {
-            register(profile, target.addr, receiver.clone());
-            peers.push(address(profile.routes.slot(), target.addr));
-        }
-    }
-    if peers.is_empty() {
-        return None;
+    for (profile, addr, peer) in ready {
+        register(profile, addr, receiver.clone());
+        peers.push(peer);
     }
     let (cancel, stopped) = mpsc::channel();
     let probe = Probe {
