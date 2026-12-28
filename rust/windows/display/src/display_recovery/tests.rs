@@ -1181,6 +1181,64 @@ fn replay_uses_the_ordinary_result_when_any_shortcut_read_fails_or_differs() -> 
 }
 
 #[test]
+fn startup_saves_the_manual_turn_before_an_exclusive_layout_can_replace_it() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("display-recovery.json");
+    let before = crate::display::Snapshot::decode(&serde_json::json!({
+        "topology":[["tv"],["desk"]], "primary":"tv", "layouts":{"tv":{"rotation":90}},
+        "modes":{"tv":{"w":1080,"h":1920,"num":60,"den":1},
+                 "desk":{"w":1920,"h":1080,"num":60,"den":1}}
+    }))?;
+    let mut applied = before.nodes.clone();
+    applied.retain(|node| node.device_id == "tv");
+    assert!(crate::display_arrangement::disabled_original_displays(
+        &before.nodes,
+        &applied
+    ));
+    let modes = ((1920, 1080, 60000), (2560, 1440, 60000));
+    let bytes = serde_json::to_vec(&serde_json::json!({
+        "pid":0, "started":0, "entries":{
+            "tv":{"output":"TV", "rotation":[1,2], "mode_rate":modes},
+            "display-arrangement":{"output":"", "arrangement":[before,applied]}
+        }
+    }))?;
+    for ((w, h), desktop, owned) in [
+        ((1440, 2560), (1080, 1920), true),
+        ((900, 1600), (900, 1600), false),
+    ] {
+        std::fs::write(&path, &bytes)?;
+        let mut journal = read_journal(&path)?;
+        assert!(
+            restore::before_layout_replay(&path, &mut journal, false, || bail!("busy")).is_err()
+        );
+        assert_eq!(std::fs::read(&path)?, bytes);
+        restore::before_layout_replay(&path, &mut journal, false, || {
+            crate::display::Snapshot::decode(&serde_json::json!({
+                "topology":[["tv"]],"primary":"tv","layouts":{"tv":{"rotation":270}},
+                "modes":{"tv":{"w":w,"h":h,"num":60,"den":1}}
+            }))
+        })?;
+        // Simulate a restart inside the layout restore. Only the stream's
+        // timing remains owed, still in the original landscape orientation.
+        for mut saved in [journal, read_journal(&path)?] {
+            let tv = &saved.entries["tv"];
+            assert_eq!(tv.rotation, None);
+            assert_eq!(tv.mode_rotation, owned.then_some(1));
+            assert_eq!(tv.mode_rate, owned.then_some(modes));
+            let layout = saved_arrangement(&mut saved).unwrap();
+            let tv = layout
+                .nodes
+                .iter()
+                .find(|node| node.device_id == "tv")
+                .unwrap();
+            assert_eq!(layout.rotation["tv"], 4);
+            assert_eq!((tv.mode.width, tv.mode.height), desktop);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_rotation_only_probe_reorients_a_saved_desktop_without_changing_its_rate() -> Result<()> {
     let before = crate::display::Snapshot::decode(&serde_json::json!({
         "topology":[["tv"]], "primary":"tv", "modes":{"tv":{"w":1920,"h":1080,"num":5994,"den":100}}
@@ -1239,7 +1297,11 @@ fn manual_timing_replaces_both_old_journal_baselines_before_the_next_layout() ->
         None,
         Some(1),
     );
-    remember_manual(&mut journal, "tv", manual, Some(1));
+    ManualDisplay {
+        timing: Some((manual, Some(1))),
+        ..Default::default()
+    }
+    .remember(&mut journal, "tv", false);
     assert!(journal.entries["tv"].mode_rate.is_none());
     for pending in [Some(stream), None] {
         note_mode(

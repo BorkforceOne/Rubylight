@@ -319,6 +319,13 @@ fn arrangement_mode(
 }
 
 impl Snapshot {
+    /// Compare a pending lease with what was visible before restoring any layout.
+    pub(crate) fn observe_pending(&self, id: &str, left: &mut Pending) -> Option<Timing> {
+        let (_, now) = self.observed_mode(id, None).ok()?;
+        retain_timing(left, self.rotation.get(id).copied(), || Ok(now));
+        Some(now)
+    }
+
     fn observed_mode(&self, id: &str, reference: Option<u32>) -> Result<Observation> {
         let node = self
             .nodes
@@ -826,17 +833,19 @@ pub(crate) fn restore_recorded_mode(
     requested: bool,
     from: Option<Timing>,
     reference: Option<u32>,
-) -> Result<()> {
+) -> Result<Option<Timing>> {
     let observed = super::modes::observed_timing(identity, reference)?;
-    if let Some(target) = restore_target(observed, previous, applied, requested, from) {
-        Topology::set_mode_rate_exact(
-            identity,
-            target.0,
-            target.1,
-            butterpollo_media_policy::framegen::Rate(target.2),
-        )?;
-    }
-    Ok(())
+    let Some(target) = restore_target(observed, previous, applied, requested, from) else {
+        // A pending layout still needs this manual mode in the recorded orientation.
+        return Ok(Some(before_turn(observed.1, observed.0)));
+    };
+    Topology::set_mode_rate_exact(
+        identity,
+        target.0,
+        target.1,
+        butterpollo_media_policy::framegen::Rate(target.2),
+    )?;
+    Ok(None)
 }
 
 #[cfg(test)]

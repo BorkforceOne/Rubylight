@@ -129,6 +129,29 @@ fn is_false(value: &bool) -> bool {
     !*value
 }
 impl Entry {
+    fn pending_settings(&self) -> Pending {
+        Pending {
+            hdr: self.hdr,
+            mode: self.mode_rate,
+            mode_requested: self.mode_rate_requested,
+            mode_from: self.mode_from,
+            mode_rotation: self.mode_rotation,
+            profile: self
+                .profile
+                .as_ref()
+                .map(|(original, applied, _)| (original.clone(), applied.clone())),
+            rotation: self.rotation,
+            scale: self.scale,
+            scale_requested: self.scale_requested,
+        }
+    }
+    fn clear_timing(&mut self) {
+        self.mode_rate = None;
+        self.mode_rate_requested = false;
+        self.mode_from = None;
+        self.mode_rotation = None;
+    }
+
     /// What recovery keeps until each restore succeeds. The arrangement is
     /// restored before this copy is taken and re-added only if it failed.
     fn display_settings(&self) -> Self {
@@ -464,21 +487,85 @@ fn adopt_in(
     mode: Option<Mode>,
 ) {
     forget_changed(live_entry(journal, id, output), found, left);
-    // Recovery replays the arrangement first. Relinquish a manual turn there
-    // even if the stream still owns the timing or it could not be read.
-    let (Some(rotation), Some(before)) = (rotation, saved_arrangement(journal)) else {
-        return;
-    };
-    if let Some((original, _)) = found.rotation
-        && left.rotation.is_none()
-    {
-        before.remember_rotation(id, original, rotation);
+    ManualDisplay::observed(found, left, rotation, mode).remember(journal, id, false);
+}
+
+/// Changes that belong to the user. Both the individual entry and any
+/// pending layout must agree before the next display change.
+#[derive(Default)]
+pub(crate) struct ManualDisplay {
+    /// Original and manually selected Windows rotations.
+    pub turn: Option<(u32, u32)>,
+    /// Manual timing and the orientation its dimensions are expressed in.
+    pub timing: Option<(Mode, Option<u32>)>,
+}
+
+impl ManualDisplay {
+    fn observed(
+        found: &Pending,
+        left: &Pending,
+        rotation: Option<u32>,
+        mode: Option<Mode>,
+    ) -> Self {
+        Self {
+            turn: found
+                .rotation
+                .filter(|_| left.rotation.is_none())
+                .map(|r| r.0)
+                .zip(rotation),
+            timing: mode
+                .filter(|_| found.mode.is_some() && left.mode.is_none())
+                .map(|m| (m, rotation)),
+        }
     }
-    if found.mode.is_some()
-        && left.mode.is_none()
-        && let Some(mode) = mode
-    {
-        before.remember_timing(id, mode, Some(rotation));
+
+    fn changed(&self) -> bool {
+        self.turn.is_some() || self.timing.is_some()
+    }
+
+    pub(crate) fn save(&self, id: &str) -> Result<()> {
+        if self.changed() {
+            change_journal(|journal| self.remember(journal, id, false))?;
+        }
+        Ok(())
+    }
+
+    fn remember(&self, journal: &mut Journal, id: &str, stale_only: bool) {
+        if !self.changed() {
+            return;
+        }
+        if let Some(entry) = journal.entries.get_mut(id) {
+            if let Some((original, _)) = self.turn {
+                if entry.mode_rate.is_some() {
+                    entry.mode_rotation.get_or_insert(original);
+                }
+                entry.rotation = None;
+            }
+            if self.timing.is_some() {
+                entry.clear_timing();
+            }
+        }
+        for entry in journal
+            .entries
+            .values_mut()
+            .filter(|e| !stale_only || e.stale)
+        {
+            for before in [
+                entry.arrangement.as_mut().map(|(before, _)| before),
+                entry.activation.as_mut().map(|(before, _)| before),
+                entry.baseline.as_mut().map(|(before, _)| before),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                if let Some((original, turn)) = self.turn {
+                    before.remember_rotation(id, original, turn);
+                }
+                if let Some((mode, reference)) = self.timing {
+                    before.remember_timing(id, mode, reference);
+                }
+            }
+        }
     }
 }
 
@@ -487,10 +574,7 @@ fn forget_changed(e: &mut Entry, found: &Pending, left: &Pending) {
         e.hdr = None;
     }
     if found.mode != left.mode {
-        e.mode_rate = None;
-        e.mode_rate_requested = false;
-        e.mode_from = None;
-        e.mode_rotation = None;
+        e.clear_timing();
     } else if found.mode_rotation != left.mode_rotation {
         e.mode_rotation = left.mode_rotation;
     }
@@ -596,21 +680,14 @@ pub fn mode(id: &str, output: &str, before: Mode, applied: Mode) -> Result<()> {
 /// Keep the manual baseline and the arrangement consistent across a crash.
 /// A failed journal write stops the layout before Windows can replace it.
 pub(crate) fn manual_mode(id: &str, mode: Mode, reference: Option<u32>) -> Result<()> {
-    change_journal(|journal| remember_manual(journal, id, mode, reference))
+    ManualDisplay {
+        timing: Some((mode, reference)),
+        ..Default::default()
+    }
+    .save(id)
 }
 
-fn remember_manual(journal: &mut Journal, id: &str, mode: Mode, reference: Option<u32>) {
-    if let Some(entry) = journal.entries.get_mut(id) {
-        entry.mode_rate = None;
-        entry.mode_rate_requested = false;
-        entry.mode_from = None;
-        entry.mode_rotation = None;
-    }
-    if let Some(before) = saved_arrangement(journal) {
-        before.remember_timing(id, mode, reference);
-    }
-}
-
+#[cfg(test)]
 fn saved_arrangement(journal: &mut Journal) -> Option<&mut crate::display::Snapshot> {
     journal
         .entries
@@ -861,20 +938,7 @@ pub(crate) fn pending_in(path: &Path, id: &str) -> Result<Pending> {
     Ok(journal
         .entries
         .get(id)
-        .map(|entry| Pending {
-            hdr: entry.hdr,
-            mode: entry.mode_rate,
-            mode_requested: entry.mode_rate_requested,
-            mode_from: entry.mode_from,
-            mode_rotation: entry.mode_rotation,
-            profile: entry
-                .profile
-                .as_ref()
-                .map(|(original, applied, _)| (original.clone(), applied.clone())),
-            rotation: entry.rotation,
-            scale: entry.scale,
-            scale_requested: entry.scale_requested,
-        })
+        .map(Entry::pending_settings)
         .unwrap_or_default())
 }
 
@@ -905,10 +969,7 @@ fn release_in_journal(path: &Path, id: &str) -> Result<Journal> {
     let mut journal: Journal = serde_json::from_slice(&std::fs::read(path)?)?;
     if let Some(entry) = journal.entries.get_mut(id) {
         entry.mode = None;
-        entry.mode_rate = None;
-        entry.mode_rate_requested = false;
-        entry.mode_from = None;
-        entry.mode_rotation = None;
+        entry.clear_timing();
         entry.hdr = None;
         entry.rotation = None;
         entry.scale = None;

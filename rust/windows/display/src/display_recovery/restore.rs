@@ -128,17 +128,21 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
     if !path.exists() {
         return Ok(());
     }
-    let journal: Journal = serde_json::from_slice(&std::fs::read(path)?)?;
+    let mut journal: Journal = serde_json::from_slice(&std::fs::read(path)?)?;
     let current_pid = std::process::id();
     let stale_only = matches!(scope, RecoverScope::StaleOnlyIfOwned) && journal.pid == current_pid;
     let forget = matches!(scope, RecoverScope::All);
     let directory = path.parent().context("journal directory missing")?;
     // Before the first step, as what a step moves must not look like a person's change.
-    let found = if journal.entries.values().any(|e| !e.passes.none()) {
-        shown()
-    } else {
-        None
-    };
+    let mut found = before_layout_replay(
+        path,
+        &mut journal,
+        stale_only,
+        crate::display::Snapshot::capture,
+    )?;
+    if found.is_none() && journal.entries.values().any(|e| !e.passes.none()) {
+        found = shown();
+    }
     let found = || found.clone();
     let mut failures = Vec::new();
     let mut step = |what: &str, result: Result<()>| {
@@ -372,6 +376,7 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
                     entry.mode_from,
                     reference,
                 )
+                .map(|_| ())
             },
             |setting, result| step(&what(setting), result),
         );
@@ -593,6 +598,48 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
         bail!("display recovery incomplete: {failures}");
     }
     Ok(())
+}
+
+/// An exclusive layout can replace a manual turn or timing before the
+/// individual entry sees it. Persist the decision before the first write
+/// so an interrupted replay uses the same desktop on the next attempt.
+pub(super) fn before_layout_replay(
+    path: &Path,
+    journal: &mut Journal,
+    stale_only: bool,
+    capture: impl FnOnce() -> Result<crate::display::Snapshot>,
+) -> Result<Option<crate::display::Snapshot>> {
+    let mut pending = journal.entries.values().filter(|e| !stale_only || e.stale);
+    if !pending
+        .clone()
+        .any(|e| e.arrangement.is_some() || e.activation.is_some() || e.baseline.is_some())
+        || !pending.any(|e| !e.virtual_display && (e.rotation.is_some() || e.mode_rate.is_some()))
+    {
+        return Ok(None);
+    }
+    let live = capture()?;
+    let mut changed = false;
+    for (id, &turn) in &live.rotation {
+        let Some(entry) = journal
+            .entries
+            .get(id)
+            .filter(|e| !e.virtual_display && (!stale_only || e.stale))
+        else {
+            continue;
+        };
+        let found = entry.pending_settings();
+        let mut left = found.clone();
+        let mode = live.observe_pending(id, &mut left);
+        let manual = super::ManualDisplay::observed(&found, &left, Some(turn), mode);
+        if manual.changed() {
+            manual.remember(journal, id, stale_only);
+            changed = true;
+        }
+    }
+    if changed {
+        butterpollo_session::state::write_json(path, journal)?;
+    }
+    Ok(Some(live))
 }
 
 /// Turn a display back, then set its mode back, which was recorded in the shape the display

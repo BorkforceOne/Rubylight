@@ -102,7 +102,12 @@ fn take_over(
         settings.mode = left.mode;
         settings.mode_requested = left.mode_requested;
         settings.mode_from = left.mode_from;
-        settings.mode_rotation = settings.mode_rotation.or(left.mode_rotation);
+        // A failed acquisition can reach Drop before the next timing probe.
+        // Older journals used the rotation lease as the mode's only reference.
+        settings.mode_rotation = settings
+            .mode_rotation
+            .or(left.mode_rotation)
+            .or(left.rotation.map(|r| r.0));
     }
     let result = acquire(settings, recorded.as_ref());
     settings.rotation = settings.rotation.or(left.rotation);
@@ -1062,7 +1067,7 @@ impl Drop for Guard {
                 // entry: Windows remembers HDR and modes per display, and the next
                 // stream on it or host start restores them once it is back.
                 let now = monitors().ok();
-                let mode_requested = settings.mode_requested;
+                let mut manual = crate::display_recovery::ManualDisplay::default();
                 let restored = restore_settings(
                     settings,
                     &self.identity,
@@ -1071,22 +1076,25 @@ impl Drop for Guard {
                     now.as_deref(),
                     set_hdr,
                     |previous, applied| {
-                        restore_recorded_mode(
+                        manual.timing = restore_recorded_mode(
                             &self.identity,
                             previous,
                             applied,
-                            mode_requested,
+                            settings.mode_requested,
                             settings.mode_from,
                             settings.mode_rotation,
-                        )
+                        )?
+                        .map(|mode| (mode, settings.mode_rotation));
+                        Ok(())
                     },
                     |previous, applied| {
-                        crate::display_recovery::put_back(
-                            rotation(&self.identity),
-                            previous,
-                            applied,
-                            |previous| set_rotation(&self.identity, previous),
-                        )
+                        let current = rotation(&self.identity)?;
+                        if current == applied {
+                            set_rotation(&self.identity, previous)
+                        } else {
+                            manual.turn = Some((previous, current));
+                            Ok(())
+                        }
                     },
                     |previous, applied| {
                         let list;
@@ -1113,11 +1121,18 @@ impl Drop for Guard {
                         )
                     },
                 );
+                if let Err(error) = manual.save(&self.identity) {
+                    tracing::warn!(%error, "could not preserve manual display settings");
+                    return scale_put_back.get();
+                }
                 if let Err(e) = super::finish_journal(
                     settings,
                     restored,
                     || crate::display_recovery::release(&self.identity),
                     |before, actual| {
+                        if manual.timing.is_some() {
+                            return Ok(());
+                        }
                         crate::display_recovery::record_mode(
                             &self.identity,
                             &self.output,
@@ -1402,6 +1417,67 @@ mod tests {
         assert_eq!(local.mode_from, found.mode_from);
         assert!(local.mode_requested);
         assert_eq!((local.rotation, local.scale), (None, None));
+        Ok(())
+    }
+
+    #[test]
+    fn failed_takeover_keeps_the_legacy_mode_reference_until_guard_drop() -> Result<()> {
+        let tv = monitor("tv", 1, false);
+        let found = Pending {
+            mode: Some((DESKTOP, PRIOR)),
+            rotation: Some((1, 2)),
+            ..Default::default()
+        };
+        let probe = || -> Result<Timing> { bail!("TV asleep") };
+        let left = still_left(
+            &found,
+            false,
+            probe,
+            || bail!("no rotation"),
+            || unreachable!(),
+        );
+        let mut local = Settings {
+            users: 1,
+            ..Default::default()
+        };
+        let failed = take_over(&mut local, &tv, &left, |_, _| probe().map(|_| true));
+        assert_eq!(failed.unwrap_err().to_string(), "TV asleep");
+        let map = std::sync::Mutex::new(std::collections::BTreeMap::from([("tv".into(), local)]));
+        let mut restored = None;
+        drop_guard_with(
+            &map,
+            "tv",
+            |settings| {
+                assert!(restore_settings(
+                    settings,
+                    "tv",
+                    &tv.display_name,
+                    false,
+                    Some(std::slice::from_ref(&tv)),
+                    |_, _| unreachable!(),
+                    |previous, applied| {
+                        restored = restore_target(
+                            (settings.mode_rotation.zip(Some(4)), (1440, 2560, 60000)),
+                            previous,
+                            applied,
+                            settings.mode_requested,
+                            settings.mode_from,
+                        );
+                        Ok(())
+                    },
+                    |previous, applied| crate::display_recovery::put_back(
+                        Ok(4),
+                        previous,
+                        applied,
+                        |_| panic!("manual turn")
+                    ),
+                    |_, _| unreachable!()
+                ));
+                None
+            },
+            |_| unreachable!(),
+        );
+        assert_eq!(restored, Some((1080, 1920, 60000)));
         Ok(())
     }
 
