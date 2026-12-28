@@ -959,7 +959,7 @@ fn init_app_inner(
         store
     };
     if !second_screen::this_process() && !store.is_read_only() && !cfg!(feature = "demo-library") {
-        nightjar_desktop_media::client_commands::run_pending_notes(store.dir());
+        nightjar_desktop_media::client_commands::run_pending_notes(&store);
     }
     let identity_store =
         nightjar_core::hosts::IdentityStore::open(store.dir()).with_read_only(store.is_read_only());

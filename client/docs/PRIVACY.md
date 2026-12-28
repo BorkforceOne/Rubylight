@@ -267,10 +267,10 @@ own settings, per PC and per game as typed here. They are never taken from a
 PC, a link, a command line, a profile, a backup, another device or Hub Sync,
 and they are left out of problem reports, logs, backups and restored backups.
 The log records only that a command ran, its layer and its exit code. While a
-stream runs, a small private file in the config folder keeps the end command
-until it has run after Nightjar is closed or killed. These rows are not offered
+stream runs, a locked file in the config folder holds a fingerprint of the end command.
+After a crash, Nightjar runs only a matching command still saved on this computer. These rows are not offered
 in a Flatpak, where the sandbox would run a command against its own files, nor
-on iPhone, iPad, Apple TV or webOS.
+on phones, tablets or TVs.
 
 Stream content, input, clipboard text, files, shared-folder transfers, USB
 traffic and the microphone go only between this computer and the PC you

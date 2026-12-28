@@ -307,10 +307,12 @@ impl App {
         if let Some((streaming, _)) = self.streaming.as_ref() {
             streaming.plan.client_commands.end();
         }
-        if let Some(split) = self.split.as_mut()
-            && let Some(other) = split.other_mut()
-        {
-            other.plan.client_commands.end();
+        if let Some(split) = &self.split {
+            split.finish_client_commands();
+        }
+        #[cfg(any(windows, target_os = "linux"))]
+        if let Some(plan) = &self.recovery.pending_reconnect {
+            plan.client_commands.end();
         }
         if let Some(plan) = self.pending_replace.as_ref() {
             plan.client_commands.end();

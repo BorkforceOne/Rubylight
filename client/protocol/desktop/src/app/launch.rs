@@ -258,9 +258,7 @@ impl App {
         if self.pending_replace.is_some()
             && !matches!(self.launcher.dialog, Dialog::ConfirmReplace { .. })
         {
-            if let Some(plan) = self.pending_replace.take() {
-                plan.client_commands.end();
-            }
+            self.pending_replace = None;
             eprintln!(
                 "nightjar: closing the running app was not confirmed; the launch is cancelled"
             );
@@ -472,9 +470,7 @@ impl App {
             self.dock_vrr_checked = false;
             self.dock_vrr_note = None;
             self.steamos_vrr_overlay_note = None;
-            if let Some(commands) = self.pending_client_commands.take() {
-                commands.end();
-            }
+            self.pending_client_commands = None;
         }
         eprintln!(
             "nightjar: {}{}",
@@ -526,9 +522,7 @@ impl App {
         mode: Option<(u32, u32, u32, u32)>,
         body: String,
     ) {
-        if let Some(commands) = self.pending_client_commands.take() {
-            commands.end();
-        }
+        self.pending_client_commands = None;
         if self.split_launch_failed() {
             return;
         }
@@ -930,9 +924,7 @@ impl App {
             }
         };
         if app.is_control_action() {
-            if let Some(commands) = self.pending_client_commands.take() {
-                commands.end();
-            }
+            self.pending_client_commands = None;
             self.hosts.control_action(host_id, app_id);
             return;
         }
@@ -1020,9 +1012,7 @@ impl App {
             return;
         }
         let Some(info) = self.hosts.get(host_id).and_then(|host| host.info.clone()) else {
-            if let Some(commands) = self.pending_client_commands.take() {
-                commands.end();
-            }
+            self.pending_client_commands = None;
             self.launcher.message(
                 tr("The PC is offline"),
                 tr("Nightjar has not reached this PC yet."),
@@ -1410,6 +1400,7 @@ impl App {
             return;
         }
         let Some(host) = self.hosts.get_mut(host_id) else {
+            self.pending_client_commands = None;
             return;
         };
         let chroma =
@@ -1481,6 +1472,7 @@ impl App {
             plain_decodable
         };
         let (Some(identity), Some(host)) = (identity, self.hosts.get(host_id)) else {
+            self.pending_client_commands = None;
             return;
         };
         // All probe/guard early returns passed: consume any one-shot V4L2 base probe so the next
@@ -1504,6 +1496,10 @@ impl App {
         #[cfg(target_os = "macos")]
         crate::startup::refresh_mac_vrr_support(self.window, &mut self.launcher);
         let client_commands = match self.pending_client_commands.take() {
+            // The read-only second screen belongs to the first stream.
+            None if self.store.is_read_only() || cfg!(feature = "demo-library") => {
+                Default::default()
+            }
             Some(run) => run,
             None => {
                 let game_has = host

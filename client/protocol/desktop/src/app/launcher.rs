@@ -57,7 +57,6 @@ impl App {
     /// A retry must keep the original PC, app and resume intent, even if discovery has
     /// changed the current selection. The PC may have disappeared while connecting.
     fn attempt_failed(&mut self, connecting: &Connecting, body: String, failure: ui::Failure) {
-        connecting.plan().client_commands.end();
         let plan = connecting.plan();
         if self.split_launch_failed() {
             // The other side stays on screen, so there is no launcher card to refresh the list.
@@ -1065,14 +1064,9 @@ impl App {
                         ConnectFailed::ConfirmReplace { plan, played } => {
                             if !self.open_play_game_running() {
                                 self.ask_replace(plan, played);
-                            } else {
-                                plan.client_commands.end();
                             }
                         }
                         ConnectFailed::Moved { host, app, device } => {
-                            if let Some(connecting) = gone.as_ref() {
-                                connecting.plan().client_commands.end();
-                            }
                             self.show_moved(host, app, device)
                         }
                         ConnectFailed::PackedRefused(plan) => {

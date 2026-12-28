@@ -279,7 +279,6 @@ impl App {
             Command::ConfirmReplace | Command::PauseAndPlay => {
                 if let Some(mut plan) = self.pending_replace.take() {
                     if self.launch_pending() {
-                        plan.client_commands.end();
                         eprintln!(
                             "nightjar: another launch is under way; not launching app {} again",
                             plan.app.id
@@ -288,7 +287,6 @@ impl App {
                     }
                     if matches!(command, Command::PauseAndPlay) {
                         if plan.pause_and_play.is_none() {
-                            plan.client_commands.end();
                             return;
                         }
                         // A guarded launch can neither resume nor approve quitting the first game.
@@ -545,7 +543,6 @@ impl App {
                     .find(|p| p.id == id)
                 {
                     profile.settings = self.launcher.edit_overrides.clone();
-                    profile.settings.clear_client_commands();
                     self.command(Command::SaveProfiles);
                 }
             }
@@ -1207,9 +1204,7 @@ Redacted logs, oldest line first; addresses, PC names, user folders, PINs and cr
                     );
                     self.ending_probes.push(probe);
                 }
-                if let Some(commands) = self.pending_client_commands.take() {
-                    commands.end();
-                }
+                self.pending_client_commands = None;
                 if self.attempts.cancel() {
                     self.ui_feedback.resume_after_stream();
                     eprintln!(

@@ -93,6 +93,15 @@ enum EndedWhileStarting {
 }
 
 impl SplitScreen {
+    pub(super) fn finish_client_commands(&self) {
+        if let Some(other) = self.other() {
+            other.plan.client_commands.end();
+        }
+        if let Some(EndedWhileStarting::Reconnects(plan)) = &self.ended {
+            plan.client_commands.end();
+        }
+    }
+
     fn side(&self, side: Side) -> &SideSetup {
         &self.setup.sides[side.index()]
     }
@@ -602,7 +611,7 @@ impl App {
     fn split_profile_settings(&self, profile: Option<u64>) -> config::Settings {
         let profiles = &self.launcher.profiles;
         match profile.and_then(|id| profiles.entries.iter().find(|p| p.id == id)) {
-            Some(p) => p.settings.apply(&self.launcher.settings),
+            Some(p) => p.apply(&self.launcher.settings),
             None => self.launcher.settings.clone(),
         }
     }
@@ -735,24 +744,18 @@ impl App {
         match (answer, question.quits) {
             (Answer::Cancel, _) | (Answer::PauseAndPlay, Some(_)) => {
                 eprintln!("nightjar: split screen: the side's start was cancelled");
-                if let Some(plan) = self.pending_replace.take() {
-                    plan.client_commands.end();
-                }
+                self.pending_replace = None;
                 self.split_side_gone(None);
             }
             (Answer::Resume(app), _) => {
-                if let Some(plan) = self.pending_replace.take() {
-                    plan.client_commands.end();
-                }
+                self.pending_replace = None;
                 split.setup.sides[side.index()].app = app;
                 self.start_split_side(side);
             }
             (Answer::PauseAndPlay, None) => self.command(Command::PauseAndPlay),
             (Answer::Replace, None) => self.command(Command::ConfirmReplace),
             (Answer::Replace, Some((named, target))) => {
-                if let Some(plan) = self.pending_replace.take() {
-                    plan.client_commands.end();
-                }
+                self.pending_replace = None;
                 let (host, app) = (split.side(side).host, split.side(side).app);
                 if self.hosts.get(host).and_then(|h| h.running_app()) == Some(named) {
                     self.pending_launch = Some((host, app));
@@ -2200,9 +2203,7 @@ impl App {
         let mut split = self.split.take()?;
         if split.question.is_some() {
             // What its starting side asked is asked no more.
-            if let Some(plan) = self.pending_replace.take() {
-                plan.client_commands.end();
-            }
+            self.pending_replace = None;
         }
         let others = std::mem::take(&mut split.other_pads);
         if let Some((s, _)) = self.streaming.as_mut() {
@@ -2238,7 +2239,6 @@ impl App {
             return;
         };
         let host = ended.host_id;
-        let client_commands = ended.plan.client_commands.clone();
         let quits = self.disconnect_quits(&ended);
         let left_for = left_for(
             exit,
@@ -2252,7 +2252,6 @@ impl App {
         }
         let split = self.split.as_mut().expect("split screen");
         let (stop, teardown) = ended.finish(window, &mut split.other_pads);
-        client_commands.end();
         self.abr_stops.extend(stop.map(|stop| (host, stop)));
         self.push_teardown(teardown);
         self.hosts.refresh_after_exit(host);
