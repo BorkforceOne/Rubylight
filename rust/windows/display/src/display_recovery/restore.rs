@@ -163,6 +163,25 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
     )
 }
 
+/// A query failure before the first CCD commit left nothing to adopt.
+/// A refused setting after the rest of the layout landed can also be GDI.
+pub(super) fn after_partial_layout(
+    writes: u64,
+    result: &Result<()>,
+    capture: impl Fn() -> Result<Snapshot>,
+) -> Option<Snapshot> {
+    let error = result.as_ref().err()?;
+    if Topology::layout_writes() == writes && !crate::display::restore_was_refused(error) {
+        return None;
+    }
+    capture()
+        .or_else(|_| capture())
+        .inspect_err(|error| {
+            tracing::warn!(%error, "could not verify the desktop after a partial layout");
+        })
+        .ok()
+}
+
 pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> Result<()> {
     if !path.exists() {
         return Ok(());
@@ -212,7 +231,7 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
     }
 
     // Before any display write, as what a step moves must not look like a person's change.
-    let found = match before_layout_replay(path, &mut journal, stale_only, desktop.capture) {
+    let shown = match before_layout_replay(path, &mut journal, stale_only, desktop.capture) {
         Ok(found) => found,
         Err(error) => {
             step("display snapshot", Err(error));
@@ -222,21 +241,41 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
             return finish(path, journal, stale_only, forget, failures);
         }
     };
-    let found = || found.clone();
-    let mut kept = journal.clone();
+    let found = || shown.clone();
+    let fallbacks = |entry: &Entry, target: &Snapshot, writes, result: &Result<()>| {
+        if let Some(live) = &shown
+            && let Some(after) = after_partial_layout(writes, result, desktop.capture)
+        {
+            entry.fallbacks(target, live, &after)
+        } else {
+            Vec::new()
+        }
+    };
+    let mut changes = Vec::new();
     let mut has_pending_arrangements = false;
-    for entry in kept.entries.values_mut().filter(|e| !stale_only || e.stale) {
+    for entry in journal
+        .entries
+        .values_mut()
+        .filter(|e| !stale_only || e.stale)
+    {
         if let Some((before, applied)) = &entry.arrangement {
+            let writes = Topology::layout_writes();
             let result = entry
                 .passes
                 .run(before, forget, found, || (desktop.arrange)(before, applied));
             has_pending_arrangements |= result.is_err();
+            changes.extend(fallbacks(entry, before, writes, &result));
             step(
                 "display arrangement",
                 restored(&mut entry.arrangement, result),
             );
         }
     }
+    if !changes.is_empty() {
+        journal.record_fallbacks(changes, stale_only);
+        butterpollo_session::state::write_json(path, &journal)?;
+    }
+    let mut kept = journal.clone();
     // A failed active list is not evidence that any display is absent.
     // A failed available-target query still lets known active displays recover.
     let (monitors, available_ids) = match (desktop.active)() {
@@ -353,12 +392,12 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
             entry,
             pending,
             |previous, applied| {
-                let mut current = (desktop.rotation)(id)?;
-                if current == applied {
-                    (desktop.set_rotation)(id, previous)?;
-                    current = previous;
-                }
-                completed.turn = Some((previous, current));
+                completed.turn = Some(super::restore_turn(
+                    previous,
+                    applied,
+                    (desktop.rotation)(id)?,
+                    |turn| (desktop.set_rotation)(id, turn),
+                )?);
                 Ok(())
             },
             |previous, applied| {
@@ -449,29 +488,35 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
             Ok(())
         })(),
     );
+    let mut changes = Vec::new();
     for pending in kept.entries.values_mut().filter(|e| !stale_only || e.stale) {
         if let Some((before, applied)) = &pending.activation {
+            let writes = Topology::layout_writes();
             let result = pending.passes.run(before, forget, found, || {
                 if applied.is_empty() || crate::display_arrangement::unchanged(applied)? {
                     before.restore()?;
                 }
                 Ok(())
             });
+            changes.extend(fallbacks(pending, before, writes, &result));
             step(
                 "display activation",
                 restored(&mut pending.activation, result),
             );
         }
         if let Some((snapshot, excluded)) = &pending.baseline {
+            let writes = Topology::layout_writes();
             let result = pending.passes.run(snapshot, forget, found, || {
                 snapshot.restore_excluding(excluded)
             });
+            changes.extend(fallbacks(pending, snapshot, writes, &result));
             step(
                 "saved display layout",
                 restored(&mut pending.baseline, result),
             );
         }
     }
+    kept.record_fallbacks(changes, stale_only);
     // Last, as every step above can make Windows move a scale: the physical
     // baseline from before a virtual display, and the scales put back above.
     for entry in journal.entries.values().filter(|e| !stale_only || e.stale) {
@@ -643,6 +688,20 @@ pub(super) fn before_layout_replay(
         return Ok(None);
     }
     let live = capture()?;
+    if protect_layout(journal, stale_only, &live, |_| false)? {
+        butterpollo_session::state::write_json(path, journal)?;
+    }
+    Ok(Some(live))
+}
+
+/// Decide ownership from the last desktop visible before the layout write.
+/// A retry can outlive the guard, so this also updates the durable target.
+pub(super) fn protect_layout(
+    journal: &mut Journal,
+    stale_only: bool,
+    live: &Snapshot,
+    held: impl Fn(&str) -> bool,
+) -> Result<bool> {
     if live
         .nodes
         .iter()
@@ -652,32 +711,41 @@ pub(super) fn before_layout_replay(
     }
     let mut changed = false;
     for (id, &turn) in &live.rotation {
-        let entry = journal.entries.get(id);
-        if entry.is_some_and(|e| e.virtual_display || (stale_only && !e.stale)) {
-            continue;
-        }
-        let found = entry.map(Entry::pending_settings).unwrap_or_default();
-        let mut left = found.clone();
-        let mode = live.observe_pending(id, &mut left);
-        let mut manual = ManualDisplay::observed(&found, &left, Some(turn), mode);
-        // A previous attempt can already have relinquished the turn. The
-        // mode still has a reference, but it does not own the current turn.
-        let mut layouts = journal.entries.values().filter(|e| !stale_only || e.stale);
-        if found.rotation.is_none()
-            && (found.mode_rotation.is_some()
-                || layouts.clone().any(|e| e.manual_turns.contains(id)))
-        {
-            manual.turn = Some((found.mode_rotation.unwrap_or(turn), turn));
-        }
-        if found.mode.is_none() && layouts.any(|e| e.manual_timings.contains(id)) {
-            manual.timing = mode.map(|timing| (timing, Some(turn)));
-        }
-        changed |= manual.remember(journal, id, stale_only);
+        changed |= protect_display(journal, stale_only, live, id, turn, held(id));
     }
-    if changed {
-        butterpollo_session::state::write_json(path, journal)?;
+    Ok(changed)
+}
+
+pub(super) fn protect_display(
+    journal: &mut Journal,
+    stale_only: bool,
+    live: &Snapshot,
+    id: &str,
+    turn: u32,
+    held: bool,
+) -> bool {
+    let entry = journal.entries.get(id);
+    if entry.is_some_and(|e| e.virtual_display || (stale_only && !e.stale)) {
+        return false;
     }
-    Ok(Some(live))
+    let found = entry.map(Entry::pending_settings).unwrap_or_default();
+    let mut left = found.clone();
+    let mode = live.observe_pending(id, &mut left);
+    let mut manual = ManualDisplay::observed(&found, &left, Some(turn), mode);
+    // A previous attempt can already have relinquished the turn. The
+    // mode still has a reference, but it does not own the current turn.
+    let mut layouts = journal.entries.values().filter(|e| !stale_only || e.stale);
+    if found.rotation.is_none()
+        && (held
+            || found.mode_rotation.is_some()
+            || layouts.clone().any(|e| e.manual_turns.contains(id)))
+    {
+        manual.turn = Some((found.mode_rotation.unwrap_or(turn), turn));
+    }
+    if found.mode.is_none() && (held || layouts.any(|e| e.manual_timings.contains(id))) {
+        manual.timing = mode.map(|timing| (timing, Some(turn)));
+    }
+    manual.remember(journal, id, stale_only)
 }
 
 /// Turn a display back, then set its mode back, which was recorded in the shape the display

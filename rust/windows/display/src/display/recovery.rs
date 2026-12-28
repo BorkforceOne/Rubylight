@@ -352,6 +352,11 @@ impl Snapshot {
         ))
     }
 
+    pub(crate) fn timing_in(&self, id: &str, reference: Option<u32>) -> Option<Timing> {
+        let (turn, timing) = self.observed_mode(id, reference).ok()?;
+        Some(before_turn(timing, turn))
+    }
+
     pub(crate) fn remember_rotation(&mut self, id: &str, original: u32, rotation: u32) -> bool {
         if self.rotation.get(id) != Some(&rotation)
             && let Some(node) = self.nodes.iter_mut().find(|n| n.device_id == id)
@@ -386,10 +391,9 @@ impl Snapshot {
         changed
     }
 
-    /// Capture uses the snapshot itself. End-of-lease checks use the live
-    /// display before Windows has a chance to retime it while restoring.
-    pub(crate) fn physical_lease_modes(&mut self, ending: bool) -> bool {
-        let mut changed = false;
+    /// The arrangement is captured after acquisition. Use the same
+    /// snapshot for ownership and orientation until teardown rechecks both.
+    pub(crate) fn physical_lease_modes(&mut self) {
         for node in self.nodes.iter_mut().filter(|n| n.active) {
             let id = &node.device_id;
             let Some(settings) = crate::lock_unpoisoned(&SETTINGS)
@@ -399,32 +403,19 @@ impl Snapshot {
             else {
                 continue;
             };
-            let live = if ending {
-                match super::modes::observed_timing(id, settings.mode_rotation) {
-                    Ok(observed) => Some(observed),
-                    Err(error) => {
-                        tracing::warn!(id, %error, "could not compare live display timing at teardown");
-                        continue;
-                    }
-                }
-            } else {
-                None
-            };
             let mode = &mut node.mode;
             let saved = (
                 mode.width,
                 mode.height,
                 (mode.refresh_hz * 1000.).round() as u32,
             );
-            let wanted = arrangement_mode(&settings, saved, live, self.rotation.get(id).copied());
+            let wanted = arrangement_mode(&settings, saved, None, self.rotation.get(id).copied());
             if wanted != saved {
                 mode.width = wanted.0;
                 mode.height = wanted.1;
                 mode.refresh_hz = f64::from(wanted.2) / 1000.;
-                changed = true;
             }
         }
-        changed
     }
 }
 

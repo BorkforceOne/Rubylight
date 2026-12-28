@@ -705,15 +705,18 @@ fn end_layout(state: &mut State, target: &str, saved: bool) -> Result<(Option<Wa
         crate::display_recovery::arrangement(None)?;
         return Ok((None, false));
     };
-    if restore && before.physical_lease_modes(true) {
-        // Keep the same user edit for a retry, a wake watch or crash recovery.
-        crate::display_recovery::arrangement(Some((before.clone(), state.applied.clone())))?;
-    }
     let woken = if saved {
         displays_to_watch(before, target)
     } else {
         Vec::new()
     };
+    let mut attempt = |write: &dyn Fn(&Snapshot) -> Result<()>| {
+        crate::display_recovery::restore_arrangement_with(|latest, _| {
+            *before = latest.clone();
+            write(latest)
+        })
+    };
+    let put_entry = |layout: &Snapshot| forget_saved_layout(layout, target, true);
     // Issue #129: log each layout commit of the way back and the windows that moved.
     let mut trace = (saved || restore).then(crate::display::end_trace::Trace::start);
     let mut outcome = |step, ok| {
@@ -723,11 +726,11 @@ fn end_layout(state: &mut State, target: &str, saved: bool) -> Result<(Option<Wa
     };
     if !woken.is_empty() {
         // One try each: a display dropping now fails them, and the watch tries again.
-        let first = forget_saved_layout(before, target, true);
+        let first = attempt(&put_entry);
         outcome("entry", first.is_ok());
         let restored = if restore {
             crate::display::end_trace::phase("user's layout");
-            let restored = before.restore();
+            let restored = attempt(&Snapshot::restore);
             outcome("user's layout", restored.is_ok());
             restored
         } else {
@@ -745,7 +748,7 @@ fn end_layout(state: &mut State, target: &str, saved: bool) -> Result<(Option<Wa
         ));
     }
     if saved {
-        let entry = settled(|| forget_saved_layout(before, target, true));
+        let entry = settled(|| attempt(&put_entry));
         outcome("entry", entry.is_ok());
         if let Err(error) = entry {
             tracing::warn!(error = %format!("{error:#}"), "putting back the saved display layout failed");
@@ -753,7 +756,7 @@ fn end_layout(state: &mut State, target: &str, saved: bool) -> Result<(Option<Wa
     }
     let restored = if restore {
         crate::display::end_trace::phase("user's layout");
-        let restored = settled(|| before.restore());
+        let restored = settled(|| attempt(&Snapshot::restore));
         outcome("user's layout", restored.is_ok());
         restored
     } else {

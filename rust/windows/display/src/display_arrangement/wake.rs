@@ -418,11 +418,19 @@ pub(super) fn layout_is_back(
 }
 /// The user's layout, for what a stopped watch left. What is already right isn't touched,
 /// as applying a layout again can retime a display; what is held now stays.
-fn put_left_layout_back(before: &Snapshot) -> Result<()> {
+fn put_left_layout_back(before: &Snapshot, shown: &Snapshot) -> Result<()> {
     let leased = crate::display::leased_displays();
-    let current = Topology::query()?.nodes()?;
     let (connected_ids, physical) = super::connected_and_physical()?;
-    if layout_is_back(&before.nodes, &current, &connected_ids, &physical, &leased) {
+    // Opposite turns have the same dimensions.
+    if shown.rotation.iter().all(|(id, turn)| {
+        leased.contains(id) || before.rotation.get(id).is_none_or(|wanted| wanted == turn)
+    }) && layout_is_back(
+        &before.nodes,
+        &shown.nodes,
+        &connected_ids,
+        &physical,
+        &leased,
+    ) {
         return Ok(());
     }
     tracing::info!("putting the user's layout back after a stream's end was cut short");
@@ -498,8 +506,8 @@ pub(super) fn start_left_watch(left: LeftWatch) {
                 stop,
                 connected,
                 || switch_off_strays(&before.nodes, &crate::display::leased_displays(), true),
-                || put_left_layout_back(&before),
-                || crate::display_recovery::arrangement(None),
+                || crate::display_recovery::restore_arrangement_with(put_left_layout_back),
+                || crate::display_recovery::finish_watched_arrangement().map(|_| ()),
             )
         })
     });
@@ -697,19 +705,24 @@ pub(super) fn start_wake_watch(
     let start = WAKE_WATCHER.start(left, move |stop| {
         tracing::info!(displays = ?end.woken, "keeping the stream's display in the background until the woken display has stayed or returned");
         crate::desktop::on_input_desktop(move || {
+            let mut latest = None;
             let left = run_wake_watch(
                 end,
                 stop,
                 connected,
                 || switch_off_strays(&before.nodes, &[], true),
-                || forget_saved_layout(&before, &target, true),
-                || connected().and_then(|c| present_layout(&before, &c).restore()),
-                || crate::display_recovery::arrangement(None),
+                || crate::display_recovery::restore_arrangement_with(|before, _| forget_saved_layout(before, &target, true)),
+                || crate::display_recovery::restore_arrangement_with(|before, _| present_layout(before, &connected()?).restore()),
+                || {
+                    latest = crate::display_recovery::finish_watched_arrangement()?;
+                    Ok(())
+                },
             );
             if stop.stopped_for_launch() {
                 crate::display_recovery::DpiBaseline::while_deferring_restore(|| drop(remains));
             } else {
                 drop(remains);
+                let before = latest.unwrap_or(before);
                 if !left && should_restore && has_other_physical_displays(&before) {
                     watch_post_unplug_strays_live(&before, stop);
                 }

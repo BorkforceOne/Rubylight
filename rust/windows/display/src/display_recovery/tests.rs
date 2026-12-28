@@ -1244,6 +1244,160 @@ fn startup_saves_the_manual_turn_before_an_exclusive_layout_can_replace_it() -> 
     Ok(())
 }
 
+#[test]
+fn teardown_preserves_a_manual_turn_before_the_first_layout_write() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("display-recovery.json");
+    let mut journal: Journal = serde_json::from_slice(&exclusive_tv()?)?;
+    saved_arrangement(&mut journal)
+        .unwrap()
+        .remember_rotation("tv", 2, 1);
+    butterpollo_session::state::write_json(&path, &journal)?;
+    let before = prepare_arrangement_at(&path, &shown(4, (1440, 2560))?, |_| true)?.unwrap();
+    // The guard will drop later. Both the first write and a restart before
+    // that write must already agree on the person's reverse portrait turn.
+    assert_eq!(before.rotation["tv"], 4);
+    assert_eq!(before.timing_in("tv", Some(4)), Some((1080, 1920, 60000)));
+    assert_eq!(read_pending_arrangement(&path)?.unwrap().rotation["tv"], 4);
+    let pending = pending_in(&path, "tv")?;
+    assert_eq!((pending.rotation, pending.mode_rotation), (None, Some(1)));
+    assert_eq!(pending.mode, Some(MODES));
+    Ok(())
+}
+
+#[test]
+fn guard_release_updates_the_layout_a_waiting_watch_will_read() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("display-recovery.json");
+    std::fs::write(&path, exclusive_tv()?)?;
+    let waiting = read_pending_arrangement(&path)?.unwrap();
+    assert_eq!(waiting.rotation["tv"], 2);
+    let completed = ManualDisplay {
+        turn: Some(restore_turn(1, 2, 2, |turn| {
+            assert_eq!(turn, 1);
+            Ok(())
+        })?),
+        timing: Some((MODES.0, Some(1))),
+    };
+    let journal = release_in_journal(&path, "tv", &completed)?;
+    assert!(!journal.entries.contains_key("tv"));
+    let saved = read_pending_arrangement(&path)?.unwrap();
+    assert_eq!(saved.rotation["tv"], 1);
+    assert_eq!(saved.timing_in("tv", Some(1)), Some(MODES.0));
+    // Both settings can change again before the watch gets to write.
+    let latest = prepare_arrangement_at(&path, &shown(3, (1600, 900))?, |_| false)?.unwrap();
+    assert_eq!(latest.rotation["tv"], 3);
+    assert_eq!(latest.timing_in("tv", Some(3)), Some((1600, 900, 60000)));
+    Ok(())
+}
+
+#[test]
+fn finishing_a_watch_only_releases_confirmed_display_settings() -> Result<()> {
+    for completed in [false, true] {
+        let mut journal: Journal = serde_json::from_slice(&exclusive_tv()?)?;
+        let tv = journal.entries.get_mut("tv").unwrap();
+        tv.scale = Some((100, 150));
+        tv.audio = true;
+        let live = shown(2, (1440, 2560))?;
+        restore::protect_layout(&mut journal, false, &live, |_| false)?;
+        let after = shown(1, (1920, 1080))?;
+        let last = journal
+            .finish_arrangement(completed.then_some(&after))
+            .unwrap();
+        assert_eq!(last.rotation["tv"], 1);
+        let tv = &journal.entries["tv"];
+        assert_eq!(tv.rotation, (!completed).then_some((1, 2)));
+        assert_eq!(tv.mode_rate, (!completed).then_some(MODES));
+        assert_eq!(tv.scale, Some((100, 150)));
+        assert!(tv.audio);
+        assert!(saved_arrangement(&mut journal).is_none());
+    }
+    Ok(())
+}
+
+#[test]
+fn partial_layout_tracks_the_rate_windows_chose_until_restore_or_manual_override() -> Result<()> {
+    use crate::display::monitor;
+    use std::cell::Cell;
+    let original = (1920, 1080, 120000);
+    let stream = (1920, 1080, 144000);
+    let fallback = (1920, 1080, 60000);
+    for (refused, next) in [
+        (false, original),
+        (true, fallback),
+        (true, (1600, 900, 59940)),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("display-recovery.json");
+        let mut journal: Journal = serde_json::from_slice(&exclusive_tv()?)?;
+        let tv = journal.entries.get_mut("tv").unwrap();
+        tv.rotation = None;
+        tv.mode_rotation = Some(1);
+        tv.mode_rate = Some((original, stream));
+        let before = saved_arrangement(&mut journal).unwrap();
+        before.remember_rotation("tv", 2, 1);
+        before.remember_timing("tv", original, Some(1));
+        butterpollo_session::state::write_json(&path, &journal)?;
+        let current = Cell::new(stream);
+        let capture = || {
+            let mut shown = shown(1, (1920, 1080))?;
+            shown.remember_timing("tv", current.get(), Some(1));
+            Ok(shown)
+        };
+        let result = restore::replay(
+            &path,
+            RecoverScope::StaleOnlyIfOwned,
+            restore::Replay {
+                hooks: RecoveryHooks {
+                    limiter: |_| unreachable!(),
+                    audio: |_| unreachable!(),
+                    microphone: |_| unreachable!(),
+                },
+                capture: &capture,
+                arrange: &|before, _| {
+                    assert_eq!(before.timing_in("tv", Some(1)), Some(original));
+                    current.set(fallback);
+                    bail!("display layout restored except TV refresh")
+                },
+                active: &|| Ok(vec![monitor("tv", 1, false)]),
+                available: &|| Ok(vec![monitor("tv", 1, false)]),
+                rotation: &|_| unreachable!(),
+                set_rotation: &|_, _| unreachable!(),
+                timing: &|id, previous, applied, requested, from, turn| {
+                    assert_eq!((id, previous, applied), ("tv", original, fallback));
+                    assert_eq!((requested, from, turn), (false, None, Some(1)));
+                    anyhow::ensure!(!refused, "exact rate refused");
+                    current.set(previous);
+                    Ok(None)
+                },
+            },
+        );
+        assert!(result.is_err());
+        let mut kept = read_journal(&path)?;
+        assert_eq!(current.get(), if refused { fallback } else { original });
+        assert_eq!(
+            kept.entries.get("tv").and_then(|e| e.mode_rate),
+            refused.then_some((original, fallback))
+        );
+        assert_eq!(
+            saved_arrangement(&mut kept)
+                .unwrap()
+                .timing_in("tv", Some(1)),
+            Some(original)
+        );
+        current.set(next);
+        restore::before_layout_replay(&path, &mut kept, false, capture)?;
+        let expected = if next == fallback { original } else { next };
+        assert_eq!(
+            saved_arrangement(&mut kept)
+                .unwrap()
+                .timing_in("tv", Some(1)),
+            Some(expected)
+        );
+    }
+    Ok(())
+}
+
 mod startup_replay {
     use super::*;
     use crate::display::{Topology, monitor};

@@ -284,7 +284,7 @@ fn first_baseline(
         }
         None => {
             let mut before = current.clone();
-            before.physical_lease_modes(false);
+            before.physical_lease_modes();
             before
         }
     }

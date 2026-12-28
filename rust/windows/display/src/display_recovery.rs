@@ -1,4 +1,5 @@
 //! Durable display restoration after an abort, crash or service termination.
+use crate::display::{Guard, Snapshot, Topology, timing_matches_exact};
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -194,6 +195,22 @@ impl Entry {
     }
     fn pending(&self) -> bool {
         self.guard_pending() || self.profile.is_some() || self.position.is_some()
+    }
+}
+
+/// Keep the final turn for every later layout, including a successful
+/// individual restore that outlives a failed arrangement.
+pub(crate) fn restore_turn(
+    previous: u32,
+    applied: u32,
+    current: u32,
+    set: impl FnOnce(u32) -> Result<()>,
+) -> Result<(u32, u32)> {
+    if current == applied {
+        set(previous)?;
+        Ok((previous, previous))
+    } else {
+        Ok((previous, current))
     }
 }
 
@@ -682,7 +699,6 @@ pub(crate) fn manual_mode(id: &str, mode: Mode, reference: Option<u32>) -> Resul
     .save(id)
 }
 
-#[cfg(test)]
 fn saved_arrangement(journal: &mut Journal) -> Option<&mut crate::display::Snapshot> {
     journal
         .entries
@@ -815,6 +831,165 @@ pub fn arrangement(
     change("display-arrangement", "", |e| e.arrangement = value)
 }
 
+/// A watch can finish after the final guard. Retire only work observed
+/// complete on that display. A sleeping display keeps its individual entry.
+pub(crate) fn finish_watched_arrangement() -> Result<Option<Snapshot>> {
+    let mut latest = None;
+    change_journal(|journal| {
+        let shown = Snapshot::capture_for_recovery().ok();
+        latest = journal.finish_arrangement(shown.as_ref());
+    })?;
+    Ok(latest)
+}
+
+/// Check ownership immediately before each write. A guard may have
+/// finished or a person edited the desktop while a retry waited.
+pub(crate) fn restore_arrangement_with(
+    write: impl FnOnce(&Snapshot, &Snapshot) -> Result<()>,
+) -> Result<()> {
+    let path = PATH.get().context("display recovery is not initialized")?;
+    let (before, shown) = {
+        // A guard writes its completed settings under this same lock. Never
+        // pair an older desktop with the journal it wrote after that capture.
+        let _guard = lock(path)?;
+        let shown = Snapshot::capture_for_recovery()?;
+        let Some(before) = prepare_arrangement_at(path, &shown, Guard::holds_timing)? else {
+            return Ok(());
+        };
+        (before, shown)
+    };
+    let writes = Topology::layout_writes();
+    let result = write(&before, &shown);
+    if let Some(after) =
+        restore::after_partial_layout(writes, &result, Snapshot::capture_for_recovery)
+    {
+        change_journal(|journal| {
+            let Some(layout) = journal.entries.get("display-arrangement") else {
+                return;
+            };
+            let changes = layout.fallbacks(&before, &shown, &after);
+            journal.record_fallbacks(changes, false);
+            journal.sync_guards();
+        })?;
+    }
+    result
+}
+
+fn prepare_arrangement_at(
+    path: &Path,
+    shown: &Snapshot,
+    held: impl Fn(&str) -> bool,
+) -> Result<Option<Snapshot>> {
+    let mut journal = read_journal(path)?;
+    if saved_arrangement(&mut journal).is_none() {
+        return Ok(None);
+    }
+    if restore::protect_layout(&mut journal, false, shown, held)? {
+        butterpollo_session::state::write_json(path, &journal)?;
+    }
+    journal.sync_guards();
+    Ok(journal
+        .entries
+        .remove("display-arrangement")
+        .and_then(|entry| entry.arrangement)
+        .map(|(before, _)| before))
+}
+
+impl Entry {
+    /// The preflight decided which settings this layout owns. After a
+    /// confirmed partial write, what still differs from its target remains
+    /// owed, even if Windows recalled the stream mode a guard just removed.
+    fn fallbacks(
+        &self,
+        target: &Snapshot,
+        shown: &Snapshot,
+        after: &Snapshot,
+    ) -> Vec<(String, Pending)> {
+        let mut changes = Vec::new();
+        for id in self.manual_turns.union(&self.manual_timings) {
+            if !shown.rotation.contains_key(id)
+                || !target.nodes.iter().any(|n| n.active && &n.device_id == id)
+            {
+                continue;
+            }
+            let mut change = Pending::default();
+            let reference = target.rotation.get(id).copied();
+            if self.manual_turns.contains(id) {
+                change.rotation = reference
+                    .zip(after.rotation.get(id).copied())
+                    .filter(|(wanted, actual)| wanted != actual);
+            }
+            if self.manual_timings.contains(id) {
+                change.mode = target
+                    .timing_in(id, reference)
+                    .zip(after.timing_in(id, reference))
+                    .filter(|(wanted, actual)| !timing_matches_exact(*wanted, *actual));
+                change.mode_rotation = reference;
+            }
+            if change.mode.is_some() || change.rotation.is_some() {
+                changes.push((id.clone(), change));
+            }
+        }
+        changes
+    }
+}
+
+impl Journal {
+    fn finish_arrangement(&mut self, shown: Option<&Snapshot>) -> Option<Snapshot> {
+        let layout = self.entries.get("display-arrangement")?;
+        if let Some(shown) = shown {
+            let ids: Vec<_> = layout
+                .manual_turns
+                .union(&layout.manual_timings)
+                .cloned()
+                .collect();
+            for id in ids {
+                if let Some(&turn @ 1..=4) = shown.rotation.get(&id) {
+                    restore::protect_display(self, false, shown, &id, turn, false);
+                }
+            }
+        }
+        let (before, _) = self
+            .entries
+            .get_mut("display-arrangement")?
+            .arrangement
+            .take()?;
+        Some(before)
+    }
+
+    fn sync_guards(&self) {
+        let Some(layout) = self.entries.get("display-arrangement") else {
+            return;
+        };
+        for id in layout.manual_turns.union(&layout.manual_timings) {
+            let pending = self
+                .entries
+                .get(id)
+                .map(Entry::pending_settings)
+                .unwrap_or_default();
+            Guard::follow_layout(id, pending);
+        }
+    }
+
+    fn record_fallbacks(&mut self, changes: Vec<(String, Pending)>, stale_only: bool) {
+        for (id, change) in changes {
+            let entry = self.entries.entry(id).or_insert_with(|| Entry {
+                stale: stale_only,
+                ..Default::default()
+            });
+            if entry.virtual_display || (stale_only && !entry.stale) {
+                continue;
+            }
+            if let Some(mode) = change.mode {
+                entry.clear_timing();
+                entry.mode_rate = Some(mode);
+                entry.mode_rotation = change.mode_rotation;
+            }
+            entry.rotation = change.rotation.or(entry.rotation);
+        }
+    }
+}
+
 /// Adopt an unfinished arrangement before another stream journals its layout.
 /// Otherwise a failed restore becomes the next stream's apparent baseline.
 pub fn pending_arrangement() -> Result<Option<crate::display::Snapshot>> {
@@ -938,11 +1113,15 @@ pub(crate) fn pending_in(path: &Path, id: &str) -> Result<Pending> {
 }
 
 pub fn release(id: &str) -> Result<()> {
+    release_with(id, &ManualDisplay::default())
+}
+
+pub(crate) fn release_with(id: &str, completed: &ManualDisplay) -> Result<()> {
     let Some(path) = PATH.get().filter(|p| p.exists()) else {
         return Ok(());
     };
     let guard = lock(path)?;
-    let journal = release_in_journal(path, id)?;
+    let journal = release_in_journal(path, id, completed)?;
     PENDING_STARTUP.store(
         has_pending_recovery_entries(&journal, std::process::id()),
         Ordering::Release,
@@ -957,11 +1136,14 @@ pub fn release(id: &str) -> Result<()> {
 
 #[cfg(test)]
 pub(crate) fn release_in(path: &Path, id: &str) -> Result<()> {
-    release_in_journal(path, id).map(|_| ())
+    release_in_journal(path, id, &ManualDisplay::default()).map(|_| ())
 }
 
-fn release_in_journal(path: &Path, id: &str) -> Result<Journal> {
+fn release_in_journal(path: &Path, id: &str, completed: &ManualDisplay) -> Result<Journal> {
     let mut journal: Journal = serde_json::from_slice(&std::fs::read(path)?)?;
+    if completed.changed() {
+        completed.remember(&mut journal, id, false);
+    }
     if let Some(entry) = journal.entries.get_mut(id) {
         entry.mode = None;
         entry.clear_timing();

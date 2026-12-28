@@ -594,16 +594,35 @@ impl Guard {
         }
     }
 
+    /// A physical lease that did not need to set the mode still protects
+    /// the desktop from a layout switch until its final guard leaves.
+    pub(crate) fn holds_timing(id: &str) -> bool {
+        crate::lock_unpoisoned(&SETTINGS)
+            .get(id)
+            .is_some_and(|s| s.held.is_some())
+    }
+
+    /// The final guard must use the same ownership decision as a restart.
+    /// In particular it cannot reclaim a setting someone changed by hand.
+    pub(crate) fn follow_layout(id: &str, pending: Pending) {
+        let mut settings = crate::lock_unpoisoned(&SETTINGS);
+        let Some(local) = settings.get_mut(id).filter(|s| s.held.is_some()) else {
+            return;
+        };
+        local.rotation = pending.rotation;
+        local.mode = pending.mode;
+        local.mode_rotation = pending.mode_rotation.or(pending.rotation.map(|r| r.0));
+        local.mode_requested = pending.mode_requested;
+        local.mode_from = pending.mode_from;
+    }
+
     pub(crate) fn before_layout(
         identity: &str,
         baseline: Option<&mut super::Snapshot>,
         original: Option<&super::Snapshot>,
     ) -> Result<Option<super::Timing>> {
         // A recovering virtual guard can already hold its own display slot.
-        if !crate::lock_unpoisoned(&SETTINGS)
-            .get(identity)
-            .is_some_and(|s| s.held.is_some())
-        {
+        if !Self::holds_timing(identity) {
             return Ok(None);
         }
         let slot = display_slot(identity);
@@ -1067,7 +1086,7 @@ impl Drop for Guard {
                 // entry: Windows remembers HDR and modes per display, and the next
                 // stream on it or host start restores them once it is back.
                 let now = monitors().ok();
-                let mut manual = crate::display_recovery::ManualDisplay::default();
+                let mut completed = crate::display_recovery::ManualDisplay::default();
                 let restored = restore_settings(
                     settings,
                     &self.identity,
@@ -1076,25 +1095,28 @@ impl Drop for Guard {
                     now.as_deref(),
                     set_hdr,
                     |previous, applied| {
-                        manual.timing = restore_recorded_mode(
+                        let observed = restore_recorded_mode(
                             &self.identity,
                             previous,
                             applied,
                             settings.mode_requested,
                             settings.mode_from,
                             settings.mode_rotation,
-                        )?
-                        .map(|mode| (mode, settings.mode_rotation));
+                        )?;
+                        if self.virtual_display.is_none() {
+                            completed.timing =
+                                Some((observed.unwrap_or(previous), settings.mode_rotation));
+                        }
                         Ok(())
                     },
                     |previous, applied| {
-                        let current = rotation(&self.identity)?;
-                        if current == applied {
-                            set_rotation(&self.identity, previous)
-                        } else {
-                            manual.turn = Some((previous, current));
-                            Ok(())
-                        }
+                        completed.turn = Some(crate::display_recovery::restore_turn(
+                            previous,
+                            applied,
+                            rotation(&self.identity)?,
+                            |turn| set_rotation(&self.identity, turn),
+                        )?);
+                        Ok(())
                     },
                     |previous, applied| {
                         let list;
@@ -1121,16 +1143,16 @@ impl Drop for Guard {
                         )
                     },
                 );
-                if let Err(error) = manual.save(&self.identity) {
-                    tracing::warn!(%error, "could not preserve manual display settings");
+                if !restored && let Err(error) = completed.save(&self.identity) {
+                    tracing::warn!(%error, "could not preserve completed display settings");
                     return scale_put_back.get();
                 }
                 if let Err(e) = super::finish_journal(
                     settings,
                     restored,
-                    || crate::display_recovery::release(&self.identity),
+                    || crate::display_recovery::release_with(&self.identity, &completed),
                     |before, actual| {
-                        if manual.timing.is_some() {
+                        if completed.timing.is_some() {
                             return Ok(());
                         }
                         crate::display_recovery::record_mode(
