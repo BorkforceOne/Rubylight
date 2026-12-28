@@ -26,6 +26,7 @@ import org.robolectric.util.ReflectionHelpers;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -532,6 +533,49 @@ public class ControllerInputReleaseTest {
             usb(handler, 0);
             assertNull("and does not come back", levels.poll(100, TimeUnit.MILLISECONDS));
         } finally {
+            handler.destroy();
+        }
+    }
+
+    /** The menu opens while a report has stored the pulled trigger and has not told the effects yet. */
+    @Test
+    public void aTriggerPulledAsTheMenuOpensDoesNotBuzzAfterwards() throws Exception {
+        MenuGame activity = Robolectric.buildActivity(MenuGame.class).get();
+        ControllerHandler handler = new ControllerHandler(activity, new RecordingConnection(), null, new PreferenceConfiguration());
+        LinkedBlockingQueue<Integer> levels = new LinkedBlockingQueue<>();
+        CountDownLatch stored = new CountDownLatch(1), menuOpen = new CountDownLatch(1);
+        ControllerHandler.UsbDeviceContext pad = usbPad(handler);
+        Thread report = new Thread(() -> handler.reportControllerState(3, 0, 0, 0, 0, 0, 1, 0));
+        pad.device = new UsbController() {
+            { capabilities |= MoonBridge.LI_CCAP_TRIGGER_RUMBLE; }
+            @Override public void rumbleTriggers(short left, short right) { levels.add(left & 0xFFFF); }
+            @Override public short getCapabilities() {
+                if (Thread.currentThread() == report && pad.leftTrigger != 0) {
+                    stored.countDown();
+                    try {
+                        menuOpen.await(500, TimeUnit.MILLISECONDS);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return super.getCapabilities();
+            }
+        };
+        try {
+            handler.hostAdaptiveTriggers((short) 0, (byte) AdaptiveTriggerEffect.LEFT_TRIGGER, (byte) 0x06, (byte) 0,
+                    new byte[] {30, (byte) 255, 127, 0, 0, 0, 0, 0, 0, 0}, new byte[10]);
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (!pad.adaptiveTriggers.isActive() && System.nanoTime() < until) Thread.sleep(5);
+            report.start();
+            assertTrue("the report has stored the trigger", stored.await(5, TimeUnit.SECONDS));
+            handler.setInputEnabled(false);
+            menuOpen.countDown();
+            report.join(5000);
+            Integer last = null, level;
+            while ((level = levels.poll(300, TimeUnit.MILLISECONDS)) != null) last = level;
+            assertTrue("no buzz stays: " + last, last == null || last == 0);
+        } finally {
+            menuOpen.countDown();
             handler.destroy();
         }
     }

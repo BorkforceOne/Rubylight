@@ -392,8 +392,6 @@ final class ControllerUsbRouter {
         boolean quitChanged = false;
         boolean openMenuNow = false;
         int chordQuitFlags = chordButtonMask(context, buttonFlags);
-        int adaptiveLeft = 0, adaptiveRight = 0;
-        boolean adaptiveMoved = false;
         synchronized (context) {
             if (handler.stopped) {
                 return;
@@ -545,9 +543,11 @@ final class ControllerUsbRouter {
                     byte previousLeft = context.leftTrigger, previousRight = context.rightTrigger;
                     context.leftTrigger = (byte) context.usbAxesOut[4];
                     context.rightTrigger = (byte) context.usbAxesOut[5];
-                    adaptiveMoved = context.leftTrigger != previousLeft || context.rightTrigger != previousRight;
-                    adaptiveLeft = context.leftTrigger & 0xFF;
-                    adaptiveRight = context.rightTrigger & 0xFF;
+                    if (context.leftTrigger != previousLeft || context.rightTrigger != previousRight) {
+                        // Here, and not with the sends below: the menu that takes the input at this moment
+                        // tells the effects the triggers are at rest, and this position must not come after it.
+                        handler.rumble.onUsbTriggersMoved(context, context.leftTrigger & 0xFF, context.rightTrigger & 0xFF);
+                    }
                     if (com.limelight.binding.input.driver.SteamController2026Driver.isSc26Controller(context.device)) {
                         ControllerContextLifecycle.UsbContextCache cache = handler.lifecycle.usbContextCache(context);
                         buttons = com.limelight.binding.input.driver.SteamController2026Driver.filterButtonFlags(
@@ -570,9 +570,6 @@ final class ControllerUsbRouter {
             }
         }
         // Perform network sends and UI/handler callbacks outside synchronized(context).
-        if (sendGameInput && adaptiveMoved) {
-            handler.rumble.onUsbTriggersMoved(context, adaptiveLeft, adaptiveRight);
-        }
         if (steerMenuNow) {
             steerMenu(controllerId, context, capturedButtons, leftTrigger, rightTrigger);
             return;

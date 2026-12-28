@@ -104,11 +104,14 @@ final class ControllerGamepadRouter {
 
     private void releaseInput(ControllerHandler.GenericControllerContext context) {
         context.inputMap = 0;
-        if (context.leftTrigger != 0 || context.rightTrigger != 0) {
-            context.leftTrigger = context.rightTrigger = 0;
-            // The game's trigger effects feel the release too, or a buzz stays when the triggers are let go
-            // while the input goes elsewhere.
-            handler.rumble.onTriggersReleased(context);
+        // Not between a USB report storing its trigger positions and handing them to the effects.
+        synchronized (context) {
+            if (context.leftTrigger != 0 || context.rightTrigger != 0) {
+                context.leftTrigger = context.rightTrigger = 0;
+                // The game's trigger effects feel the release too, or a buzz stays when the triggers are let go
+                // while the input goes elsewhere.
+                handler.rumble.onTriggersReleased(context);
+            }
         }
         context.leftStickX = context.leftStickY = 0;
         context.rightStickX = context.rightStickY = 0;
