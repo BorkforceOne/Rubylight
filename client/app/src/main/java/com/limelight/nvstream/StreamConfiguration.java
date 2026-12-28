@@ -96,6 +96,7 @@ public class StreamConfiguration {
     private int colorSpace;
     private boolean persistGamepadsAfterDisconnect;
     private boolean resumeOnly;
+    String shortcutTitle;
     private boolean joinRunning;
     private boolean allowIdleSessionEnd = true;
     private boolean automaticReconnect;
@@ -113,6 +114,12 @@ public class StreamConfiguration {
 
         public StreamConfiguration.Builder setApp(NvApp app) {
             config.app = app;
+            return this;
+        }
+
+        /** Null for ordinary starts, empty for an unnamed shortcut that needs a stable UUID. */
+        public StreamConfiguration.Builder setShortcutTitle(String title) {
+            config.shortcutTitle = title;
             return this;
         }
 

@@ -466,6 +466,7 @@ final class GameStreamUiSetup {
                 .setLaunchRefreshRateX100(launchRefreshRateX100)
                 .setRefreshRate(streamRefreshRate)
                 .setApp(game.app)
+                .setShortcutTitle(game.getIntent().getStringExtra(Game.EXTRA_SHORTCUT_TITLE))
                 .setPauseAndPlay(game.getIntent().getStringExtra(Game.EXTRA_PAUSE_AND_PLAY))
                 .setResumeOnly(game.streamRecovery.isResumeOnlyStream())
                 .setAutomaticReconnect(game.streamRecovery.isRecoveryAttempt())

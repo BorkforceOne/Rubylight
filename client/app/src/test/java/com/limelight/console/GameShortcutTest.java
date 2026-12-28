@@ -93,6 +93,20 @@ public class GameShortcutTest {
     }
 
     @Test
+    public void classicGridChecksPermissionAgainWhenPinning() {
+        com.limelight.utils.ShortcutHelper helper = new com.limelight.utils.ShortcutHelper(activity);
+        assertTrue(helper.canPinGame(pc));
+        pc.permission = ComputerDetails.PERMISSION_LIST | ComputerDetails.PERMISSION_VIEW;
+        assertFalse(helper.canPinGame(pc));
+        assertFalse(helper.createPinnedGameShortcut(pc, game(), null));
+        pc.permission = -1;
+        pc.pairState = PairingManager.PairState.NOT_PAIRED;
+        assertFalse(helper.canPinGame(pc));
+        assertFalse(helper.createPinnedGameShortcut(pc, game(), null));
+        org.junit.Assert.assertNull(Launcher.asked);
+    }
+
+    @Test
     public void staleOrDeniedTargetsAreRejectedAgainAtPinTime() {
         NvApp recent = new NvApp("Palworld", 42, false);
         assertTrue(GameShortcut.offered(activity, pc, recent, null));
