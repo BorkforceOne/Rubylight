@@ -7,7 +7,7 @@ import static org.junit.Assert.*;
 public class DualSenseAudioDescriptorTest {
     // Audio descriptors captured from a physical DualSense by nondebug/dualsense:
     // https://github.com/nondebug/dualsense/blob/main/lsusb-descriptor-info.txt
-    private static byte[] descriptors() {
+    static byte[] descriptors() {
         return new byte[] {
                 9, 4, 0, 0, 0, 1, 1, 0, 0,
                 12, 0x24, 6, 2, 1, 1, 3, 0, 0, 0, 0, 0,
