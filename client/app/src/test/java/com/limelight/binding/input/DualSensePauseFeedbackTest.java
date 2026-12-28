@@ -30,7 +30,9 @@ import org.robolectric.shadow.api.Shadow;
 import org.robolectric.util.ReflectionHelpers;
 
 import java.lang.reflect.Constructor;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 import static org.junit.Assert.*;
 
@@ -122,11 +124,9 @@ public class DualSensePauseFeedbackTest {
                 usbAudio, (java.util.function.Consumer<Boolean>) ignored -> {});
     }
 
-    private static DualSenseController newAttachedDualSense(
-            ControllerHandler handler, int controllerId, short slot, AutoCloseable haptics) throws Exception {
-        UsbDevice device = UsbPads.dualSense("/dev/bus/usb/001/0" + controllerId);
-        DualSenseController pad = new DualSenseController(
-                device, Shadow.newInstanceOf(UsbDeviceConnection.class), controllerId, NOOP_LISTENER, null);
+    private static void attachDualSense(
+            ControllerHandler handler, DualSenseController pad, UsbDevice device,
+            int controllerId, short slot, AutoCloseable haptics) throws Exception {
         UsbInterface hid = device.getInterface(0);
         ReflectionHelpers.setField(pad, "hidInterface", hid);
         ReflectionHelpers.setField(pad, "inEndpoint", hid.getEndpoint(0));
@@ -150,7 +150,39 @@ public class DualSensePauseFeedbackTest {
             handler.waveformControllers.put(slot, pad);
             handler.refreshWaveformControllerSnapshot();
         }
+    }
+
+    private static DualSenseController newAttachedDualSense(
+            ControllerHandler handler, int controllerId, short slot, AutoCloseable haptics) throws Exception {
+        UsbDevice device = UsbPads.dualSense("/dev/bus/usb/001/0" + controllerId);
+        DualSenseController pad = new DualSenseController(
+                device, Shadow.newInstanceOf(UsbDeviceConnection.class), controllerId, NOOP_LISTENER, null);
+        attachDualSense(handler, pad, device, controllerId, slot, haptics);
         return pad;
+    }
+
+    private static final class RouterMonitorDualSense extends DualSenseController {
+        private final ControllerUsbRouter router;
+        final List<Boolean> setHeld = new ArrayList<>();
+        final List<Boolean> releaseHeld = new ArrayList<>();
+
+        RouterMonitorDualSense(ControllerUsbRouter router, UsbDevice device, int controllerId) {
+            super(device, Shadow.newInstanceOf(UsbDeviceConnection.class), controllerId, NOOP_LISTENER, null);
+            this.router = router;
+        }
+
+        @Override
+        public void setAdaptiveTriggers(byte eventFlags, byte typeLeft, byte typeRight,
+                                        byte[] left, byte[] right) {
+            setHeld.add(Thread.holdsLock(router));
+            super.setAdaptiveTriggers(eventFlags, typeLeft, typeRight, left, right);
+        }
+
+        @Override
+        public void releaseAdaptiveTriggers() {
+            releaseHeld.add(Thread.holdsLock(router));
+            super.releaseAdaptiveTriggers();
+        }
     }
 
     private static byte[] filled(int value) {
@@ -292,6 +324,48 @@ public class DualSensePauseFeedbackTest {
             } finally {
                 pad.stop();
                 if (replacement != null) replacement.stop();
+                handler.destroy();
+            }
+        }
+    }
+
+    @Test
+    public void triggerReplayAndSuppressionRunUnderRouterMonitor() throws Exception {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            RecordingConnection conn = new RecordingConnection();
+            ControllerHandler handler = new ControllerHandler(
+                    activity.get(), conn, null, new PreferenceConfiguration());
+            UsbDevice device = UsbPads.dualSense("/dev/bus/usb/001/072");
+            RouterMonitorDualSense pad = new RouterMonitorDualSense(handler.usb, device, 72);
+            attachDualSense(handler, pad, device, 72, (short) 0, null);
+            try {
+                byte[] leftEffect = filled(0x2A);
+                handler.handleSetAdaptiveTriggers((short) 0, (byte) LEFT_TRIGGER,
+                        (byte) 0x02, (byte) 0x00, leftEffect, null);
+                assertEquals(1, pad.setHeld.size());
+                assertTrue("host trigger update must hold the router monitor", pad.setHeld.get(0));
+
+                pad.setHeld.clear();
+                pad.releaseHeld.clear();
+                handler.holdGameOutput(true);
+                assertFalse("hold must release triggers on the router monitor", pad.releaseHeld.isEmpty());
+                assertTrue(pad.releaseHeld.get(0));
+                handler.holdGameOutput(false);
+                assertFalse("unhold must replay triggers on the router monitor", pad.setHeld.isEmpty());
+                assertTrue(pad.setHeld.get(0));
+
+                pad.setHeld.clear();
+                pad.releaseHeld.clear();
+                pauseRumble(handler, true);
+                assertFalse("pause must release triggers on the router monitor", pad.releaseHeld.isEmpty());
+                assertTrue(pad.releaseHeld.get(0));
+                assertTrue("paused trigger updates must not reach the pad", pad.setHeld.isEmpty());
+
+                pauseRumble(handler, false);
+                assertFalse("resume must replay triggers on the router monitor", pad.setHeld.isEmpty());
+                assertTrue(pad.setHeld.get(0));
+            } finally {
+                pad.stop();
                 handler.destroy();
             }
         }

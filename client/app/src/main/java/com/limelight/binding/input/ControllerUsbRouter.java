@@ -38,25 +38,6 @@ final class ControllerUsbRouter {
         final byte[] right = new byte[TRIGGER_EFFECT_SIZE];
     }
 
-    private static final class TriggerReplay {
-        final short controllerNumber;
-        final byte eventFlags;
-        final byte typeLeft;
-        final byte typeRight;
-        final byte[] left;
-        final byte[] right;
-
-        TriggerReplay(short controllerNumber, byte eventFlags, byte typeLeft, byte typeRight,
-                      byte[] left, byte[] right) {
-            this.controllerNumber = controllerNumber;
-            this.eventFlags = eventFlags;
-            this.typeLeft = typeLeft;
-            this.typeRight = typeRight;
-            this.left = left;
-            this.right = right;
-        }
-    }
-
     private final ControllerHandler handler;
     private volatile boolean outputHeld;
     private volatile boolean rumblePaused;
@@ -94,25 +75,25 @@ final class ControllerUsbRouter {
         return pads;
     }
 
-    // This monitor covers only the in-memory pad queues, never a motor write or the input lock.
-    // Once the hold has cleared them, a receive callback cannot put a sample back behind it.
+    // This monitor covers only in-memory pad queues and output state, never a motor write or the
+    // input lock. Once a hold or pause has cleared them, a receive callback cannot put a sample or
+    // trigger effect back behind it. Trigger suppression and replay share it so a newer host
+    // trigger update or a hold cannot be overwritten by a stale replay.
     void holdGameOutput(boolean held) {
-        boolean replay;
         synchronized (this) {
             boolean wasSuppressed = outputHeld || rumblePaused;
             outputHeld = held;
             boolean nowSuppressed = outputHeld || rumblePaused;
-            replay = wasSuppressed && !nowSuppressed && !handler.stopped;
-        }
-        // Only the activity releases this hold. Tell the USB workers outside the receive lock.
-        if (held) {
-            waveformFallback.clear();
-            for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.valuesSnapshot()) {
-                if (context.device != null) context.device.discardGameOutput();
+            // Only the activity releases this hold.
+            if (held) {
+                waveformFallback.clear();
+                for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.valuesSnapshot()) {
+                    if (context.device != null) context.device.discardGameOutput();
+                }
+                for (WaveformHapticsSink companion : handler.companionWaveformSinks.values()) companion.discardPlayback();
+            } else if (wasSuppressed && !nowSuppressed && !handler.stopped) {
+                replayTriggerEffects();
             }
-            for (WaveformHapticsSink companion : handler.companionWaveformSinks.values()) companion.discardPlayback();
-        } else if (replay) {
-            replayTriggerEffects();
         }
     }
 
@@ -120,7 +101,6 @@ final class ControllerUsbRouter {
     // haptics and DualSense adaptive triggers without disrupting headphone audio, then replays the
     // latest remembered trigger effects when feedback is allowed again.
     void pauseRumble(boolean paused) {
-        boolean replay;
         synchronized (this) {
             if (handler.stopped || rumblePaused == paused) {
                 return;
@@ -128,26 +108,25 @@ final class ControllerUsbRouter {
             boolean wasSuppressed = outputHeld || rumblePaused;
             rumblePaused = paused;
             boolean nowSuppressed = outputHeld || rumblePaused;
-            replay = wasSuppressed && !nowSuppressed;
-        }
-        if (paused) {
-            waveformFallback.clear();
-            for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.valuesSnapshot()) {
-                if (context.device instanceof DualSenseController ds) {
-                    ds.stopWaveformHaptics();
-                    ds.releaseAdaptiveTriggers();
+            if (paused) {
+                waveformFallback.clear();
+                for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.valuesSnapshot()) {
+                    if (context.device instanceof DualSenseController ds) {
+                        ds.stopWaveformHaptics();
+                        ds.releaseAdaptiveTriggers();
+                    }
                 }
-            }
-            for (AbstractController controller : handler.waveformControllers.valuesSnapshot()) {
-                if (controller instanceof DualSenseController ds) {
-                    ds.stopWaveformHaptics();
+                for (AbstractController controller : handler.waveformControllers.valuesSnapshot()) {
+                    if (controller instanceof DualSenseController ds) {
+                        ds.stopWaveformHaptics();
+                    }
                 }
+                for (WaveformHapticsSink companion : handler.companionWaveformSinks.values()) {
+                    companion.discardPlayback();
+                }
+            } else if (wasSuppressed && !nowSuppressed) {
+                replayTriggerEffects();
             }
-            for (WaveformHapticsSink companion : handler.companionWaveformSinks.values()) {
-                companion.discardPlayback();
-            }
-        } else if (replay) {
-            replayTriggerEffects();
         }
     }
 
@@ -181,34 +160,24 @@ final class ControllerUsbRouter {
         triggerMemory.remove(controllerNumber);
     }
 
-    private void replayTriggerEffects() {
-        List<TriggerReplay> replays;
-        synchronized (this) {
-            if (outputHeld || rumblePaused || handler.stopped || triggerMemory.isEmpty()) {
-                return;
-            }
-            replays = new ArrayList<>(triggerMemory.size());
-            for (Map.Entry<Short, TriggerMemory> entry : triggerMemory.entrySet()) {
-                TriggerMemory mem = entry.getValue();
-                int flags = (mem.hasLeft ? TRIGGER_LEFT : 0) | (mem.hasRight ? TRIGGER_RIGHT : 0);
-                if (flags == 0) continue;
-                replays.add(new TriggerReplay(
-                        entry.getKey(),
-                        (byte) flags,
-                        mem.hasLeft ? mem.typeLeft : TRIGGER_OFF,
-                        mem.hasRight ? mem.typeRight : TRIGGER_OFF,
-                        mem.hasLeft ? mem.left.clone() : null,
-                        mem.hasRight ? mem.right.clone() : null));
-            }
+    private synchronized void replayTriggerEffects() {
+        if (outputHeld || rumblePaused || handler.stopped || triggerMemory.isEmpty()) {
+            return;
         }
-        for (TriggerReplay replay : replays) {
+        for (Map.Entry<Short, TriggerMemory> entry : triggerMemory.entrySet()) {
+            TriggerMemory mem = entry.getValue();
+            int flags = (mem.hasLeft ? TRIGGER_LEFT : 0) | (mem.hasRight ? TRIGGER_RIGHT : 0);
+            if (flags == 0) continue;
+            byte typeLeft = mem.hasLeft ? mem.typeLeft : TRIGGER_OFF;
+            byte typeRight = mem.hasRight ? mem.typeRight : TRIGGER_OFF;
+            byte[] left = mem.hasLeft ? mem.left.clone() : null;
+            byte[] right = mem.hasRight ? mem.right.clone() : null;
             for (ControllerHandler.UsbDeviceContext context : handler.usbDeviceContexts.valuesSnapshot()) {
                 if (context.assignedControllerNumber
-                        && context.controllerNumber == replay.controllerNumber
+                        && context.controllerNumber == entry.getKey()
                         && context.device instanceof DualSenseController) {
                     context.device.setAdaptiveTriggers(
-                            replay.eventFlags, replay.typeLeft, replay.typeRight,
-                            replay.left, replay.right);
+                            (byte) flags, typeLeft, typeRight, left, right);
                 }
             }
         }

@@ -3394,19 +3394,21 @@ mod overlay_font_tests {
             hasher.finish()
         };
 
-        let mut overlay = stream::Overlay::default();
-        overlay.compact = stream::overlay::Compact {
-            health: nightjar_policy::overlay::Health::Good,
-            text: "120.0 fps · 4 ms RTT".to_owned(),
+        let overlay = stream::Overlay {
+            compact: stream::overlay::Compact {
+                health: nightjar_policy::overlay::Health::Good,
+                text: "120.0 fps · 4 ms RTT".to_owned(),
+            },
+            micro: stream::overlay::Compact {
+                health: nightjar_policy::overlay::Health::Good,
+                text: "120 · 4".to_owned(),
+            },
+            statistics: vec![
+                ("Stream".to_owned(), "1920x1080 · 120 fps".to_owned()),
+                ("Network".to_owned(), "4 ms".to_owned()),
+            ],
+            ..stream::Overlay::default()
         };
-        overlay.micro = stream::overlay::Compact {
-            health: nightjar_policy::overlay::Health::Good,
-            text: "120 · 4".to_owned(),
-        };
-        overlay.statistics = vec![
-            ("Stream".to_owned(), "1920x1080 · 120 fps".to_owned()),
-            ("Network".to_owned(), "4 ms".to_owned()),
-        ];
 
         let base = OtherHudDigest {
             area: Some([

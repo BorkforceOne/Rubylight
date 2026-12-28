@@ -2190,7 +2190,10 @@ fn an_open_duo_scrolls_the_list_and_the_rows_apart() {
         f.time -= 0.04;
         f.frame(Vec::new());
         let next = at(&f, "Controller");
-        assert!(next > released, "list coasts at {zoom}: {released:?} to {next:?}");
+        assert!(
+            next > released,
+            "list coasts at {zoom}: {released:?} to {next:?}"
+        );
         let target = f
             .placed
             .iter()

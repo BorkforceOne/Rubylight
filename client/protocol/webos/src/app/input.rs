@@ -155,15 +155,23 @@ impl<'a> App<'a> {
             self.sdl.show_cursor(false);
             self.sdl.hide_pointer();
         }
-        if desired.relative_mouse && !current.relative_mouse
+        if desired.relative_mouse
+            && !current.relative_mouse
             && !self.sdl.set_relative_mouse_mode(true)
         {
-            logf!("SDL_SetRelativeMouseMode(true) failed: {}", self.sdl.error());
+            logf!(
+                "SDL_SetRelativeMouseMode(true) failed: {}",
+                self.sdl.error()
+            );
         }
         if desired.capture_meta != current.capture_meta {
             self.sdl.hint(
                 "SDL_WEBOS_ACCESS_POLICY_KEYS_META",
-                if desired.capture_meta { "true" } else { "false" },
+                if desired.capture_meta {
+                    "true"
+                } else {
+                    "false"
+                },
             );
         }
         self.applied_input_mode = desired;
@@ -334,8 +342,11 @@ impl<'a> App<'a> {
                 if self.streaming_input() {
                     if let Some(button) = input::mouse_button_for(b, self.stream_mouse_nav_buttons)
                     {
-                        let changed =
-                            ButtonSource::Mouse.changed(&mut self.pads.held_mouse_buttons, button, down);
+                        let changed = ButtonSource::Mouse.changed(
+                            &mut self.pads.held_mouse_buttons,
+                            button,
+                            down,
+                        );
                         let send_abs = self.stream_mouse_mode == MouseMode::Absolute;
                         let (cx, cy, cw, ch) = self.pointer_on_picture(x, y);
                         self.with_input(|q| {
@@ -447,7 +458,9 @@ impl<'a> App<'a> {
                     let mut action = None;
                     if let Some(running) = &self.running {
                         let pads = &mut self.pads;
-                        action = running.session.input(|q| pads.button(q, which, button, down));
+                        action = running
+                            .session
+                            .input(|q| pads.button(q, which, button, down));
                     }
                     self.pad_action(action);
                 } else {
@@ -504,7 +517,10 @@ impl<'a> App<'a> {
                 } else {
                     self.pads.observe_axis(which, axis, value);
                     if self.overlay.open
-                        && matches!(axis, sdl::pad::AXIS_TRIGGERLEFT | sdl::pad::AXIS_TRIGGERRIGHT)
+                        && matches!(
+                            axis,
+                            sdl::pad::AXIS_TRIGGERLEFT | sdl::pad::AXIS_TRIGGERRIGHT
+                        )
                     {
                         let right = axis == sdl::pad::AXIS_TRIGGERRIGHT;
                         if let Some(forward) = self.overlay.triggers.pull(right, value)
@@ -515,8 +531,10 @@ impl<'a> App<'a> {
                             self.dirty = true;
                         }
                     // Asked during a test too, so that a stick let go in it counts as let go after it.
-                    } else if let Some(key) =
-                        self.pads.stick_nav(which, axis, value).and_then(Self::nav_key)
+                    } else if let Some(key) = self
+                        .pads
+                        .stick_nav(which, axis, value)
+                        .and_then(Self::nav_key)
                         && !self.in_controller_test()
                     {
                         self.note_input(LauncherInput::Pad(self.pad_input_source(which)));
@@ -529,7 +547,9 @@ impl<'a> App<'a> {
                     }
                 }
             }
-            sdl::CONTROLLERTOUCHPADDOWN | sdl::CONTROLLERTOUCHPADMOTION | sdl::CONTROLLERTOUCHPADUP => {
+            sdl::CONTROLLERTOUCHPADDOWN
+            | sdl::CONTROLLERTOUCHPADMOTION
+            | sdl::CONTROLLERTOUCHPADUP => {
                 if self.streaming_input()
                     && let Some(running) = &self.running
                 {
@@ -573,7 +593,10 @@ impl<'a> App<'a> {
 
     /// A window position in the interface's points.
     fn point(&self, x: i32, y: i32) -> Pos2 {
-        Pos2::new(x as f32 * self.points_per_pixel, y as f32 * self.points_per_pixel)
+        Pos2::new(
+            x as f32 * self.points_per_pixel,
+            y as f32 * self.points_per_pixel,
+        )
     }
 
     fn pointer_on_picture(&self, x: i32, y: i32) -> (i16, i16, i16, i16) {
@@ -612,7 +635,8 @@ impl<'a> App<'a> {
                     });
                 }
                 StreamKey::Mouse(button) => {
-                    if ButtonSource::Remote.changed(&mut self.pads.held_mouse_buttons, button, down) {
+                    if ButtonSource::Remote.changed(&mut self.pads.held_mouse_buttons, button, down)
+                    {
                         self.with_input(|q| {
                             let _ = q.send_mouse_button(button, down);
                         });
@@ -791,7 +815,10 @@ impl<'a> App<'a> {
     }
 
     fn nav(&mut self, key: Key) {
-        if matches!(key, Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight) {
+        if matches!(
+            key,
+            Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight
+        ) {
             self.keyboard.arrowed();
         }
         if self.overlay.open && key == Key::Escape {
@@ -803,8 +830,12 @@ impl<'a> App<'a> {
 
     /// A controller's direction went down in the interface and steps again while held.
     fn hold_navigation(&mut self, instance_id: i32, input: nav_repeat::Input, key: Key) {
-        if matches!(key, Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight) {
-            self.nav_repeat.hold(instance_id as u32, input, key, Instant::now());
+        if matches!(
+            key,
+            Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight
+        ) {
+            self.nav_repeat
+                .hold(instance_id as u32, input, key, Instant::now());
         }
     }
 
@@ -835,7 +866,9 @@ impl<'a> App<'a> {
 /// a running game, most often for an empty battery.
 pub(super) fn controller_lost(last: bool) -> &'static str {
     if last {
-        tr("The controller disconnected. Check its battery and switch it on again, or connect another one.")
+        tr(
+            "The controller disconnected. Check its battery and switch it on again, or connect another one.",
+        )
     } else {
         tr("Controller disconnected")
     }
@@ -849,9 +882,9 @@ pub(crate) fn background_after(background: bool, e: &SdlEvent) -> bool {
         sdl::APP_DID_ENTER_FOREGROUND | sdl::KEYDOWN | sdl::MOUSEBUTTONDOWN => false,
         sdl::WINDOWEVENT => match e.window_event() {
             sdl::WINDOWEVENT_HIDDEN | sdl::WINDOWEVENT_MINIMIZED => true,
-            sdl::WINDOWEVENT_SHOWN
-            | sdl::WINDOWEVENT_RESTORED
-            | sdl::WINDOWEVENT_FOCUS_GAINED => false,
+            sdl::WINDOWEVENT_SHOWN | sdl::WINDOWEVENT_RESTORED | sdl::WINDOWEVENT_FOCUS_GAINED => {
+                false
+            }
             _ => background,
         },
         _ => background,
@@ -868,7 +901,11 @@ pub(super) struct StreamInputMode {
 
 impl StreamInputMode {
     /// Computes the desired SDL input mode for whether input is actively reaching the stream.
-    pub(super) fn for_state(active: bool, mouse_mode: MouseMode, capture_system_keys: bool) -> Self {
+    pub(super) fn for_state(
+        active: bool,
+        mouse_mode: MouseMode,
+        capture_system_keys: bool,
+    ) -> Self {
         if !active {
             return Self::default();
         }
@@ -918,7 +955,11 @@ pub(super) fn on_picture(
 
 /// Applies an `SDL_TEXTINPUT` payload into `input`, replacing the pending `KEYDOWN` fallback slot
 /// when present.
-pub(super) fn apply_text_input(input: &mut Vec<egui::Event>, text: String, key_text: Option<usize>) -> bool {
+pub(super) fn apply_text_input(
+    input: &mut Vec<egui::Event>,
+    text: String,
+    key_text: Option<usize>,
+) -> bool {
     let text: String = text.chars().filter(|c| !c.is_control()).collect();
     if text.is_empty() {
         return false;
