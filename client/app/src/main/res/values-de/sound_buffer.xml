@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_list_sound_buffer">Soundpuffer</string>
-    <string name="summary_list_sound_buffer">Wähle Automatisch, um nur so viel Sound zu halten, wie späte Pakete brauchen, oder einen festen Mindestpuffer, wenn der Ton im vollen WLAN noch knackt. Ein größerer Puffer überbrückt längere Pausen, doch der Ton kommt dann um genau so viel später als das Bild; gilt ab dem nächsten Stream.</string>
+    <string name="summary_list_sound_buffer">Automatisch passt den Puffer an verspätete Pakete an. Wenn der Ton knackt, probiere einen festen Mindestwert. Ein größerer Puffer überbrückt längere Pausen, verzögert aber den Ton. Der Puffer gilt für dekodierten Ton. Dolby-Passthrough umgeht ihn. Änderungen gelten ab dem nächsten Stream.</string>
     <string name="sound_buffer_auto">Automatisch</string>
     <string name="sound_buffer_20">20 ms</string>
     <string name="sound_buffer_40">40 ms</string>

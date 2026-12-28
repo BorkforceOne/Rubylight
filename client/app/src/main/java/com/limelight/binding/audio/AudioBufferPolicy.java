@@ -37,9 +37,9 @@ final class AudioBufferPolicy {
 
     private final int burst;
     private final int minimum;
-    private final int maximum;
+    final int maximum;
     private final boolean longPauses;
-    private final int longMaximum;
+    final int longMaximum;
     private final int usualLimit;
     private int frames;
     private int lastUnderruns;
@@ -47,8 +47,7 @@ final class AudioBufferPolicy {
     private long cleanSinceMs;
     private long lastStarvationMs = -CLEAN_MS;
     private int limitUnderruns;
-    // Reserve only: cumulative stall counter read from nativeAudioStats, and the long pauses seen.
-    private int lastLongGaps;
+    // Reserve only: the long pauses seen across samples.
     private final long[] recentLong = new long[LONG_GAPS];
     private int recentLongCount;
     private boolean longActive;
@@ -264,37 +263,25 @@ final class AudioBufferPolicy {
      * One isolated gap costs one burst. When jitter repeats before a clean interval has passed,
      * use the reserve that would have covered the latest gap, rounded up to a callback boundary.
      * Only the AAudio ring supplies this measurement. Hardware buffers keep their single step.
-     * A target beyond the usual reserve is handled as a long pause (three within 20 s grow the
-     * reserve up to LONG_RESERVE_MS; one stall and pauses minutes apart stay at today's cost).
      */
     int sample(int underruns, long nowMs, int jitterTargetFrames) {
-        if (longPauses && jitterTargetFrames > Math.max(maximum, usualLimit)) {
-            return sample(lastUnderruns, nowMs, 0, underruns, jitterTargetFrames, -1);
-        }
-        return sample(underruns, nowMs, jitterTargetFrames, lastLongGaps, 0, -1);
+        return sample(underruns, nowMs, jitterTargetFrames, 0, 0, 0, -1);
+    }
+
+    boolean sampleDue(long nowMs) {
+        return nowMs - lastSampleMs >= 1000;
     }
 
     /**
-     * The same for the AAudio reserve with its separate long-pause counter and needed target
-     * from nativeAudioStats (stallGaps and stallTargetFrames). Long gaps are kept apart from the
-     * jitter gaps so a stall never changes what one isolated gap costs.
+     * The first two qualifying pauses in this window and the peak from the third on (see
+     * audioRecordPause). A low fill also shows when the extra reserve covered a pause.
      */
-    int sample(int underruns, long nowMs, int jitterTargetFrames, int longGaps, int longTargetFrames) {
-        return sample(underruns, nowMs, jitterTargetFrames, longGaps, longTargetFrames, -1);
-    }
-
-    /**
-     * Adds nativeAudioStats' lowest queued fill of the last window (index 15, -1 when an older
-     * stats array lacks it). While long-pause mode is on, a fill below frames minus the usual limit (or
-     * the fixed Sound buffer, if larger) shows the extra reserve was really used even though no gap was counted.
-     */
-    int sample(int underruns, long nowMs, int jitterTargetFrames, int longGaps, int longTargetFrames,
-               int lowestFillFrames) {
-        if (nowMs - lastSampleMs < 1000) return frames;
+    int sample(int underruns, long nowMs, int jitterTargetFrames, int firstPause, int secondPause,
+               int laterPeak, int lowestFillFrames) {
+        if (!sampleDue(nowMs)) return frames;
         lastSampleMs = nowMs;
         if (longPauses) expireLong(nowMs);
-        boolean longCounterReset = longPauses && longGaps >= 0 && longGaps < lastLongGaps;
-        boolean reset = underruns < 0 || lastUnderruns < 0 || underruns < lastUnderruns || longCounterReset;
+        boolean reset = underruns < 0 || lastUnderruns < 0 || underruns < lastUnderruns;
         if (reset) {
             limitUnderruns = 0;
             lastStarvationMs = -CLEAN_MS;
@@ -306,7 +293,6 @@ final class AudioBufferPolicy {
                 reactivateUntilMs = 0;
                 fillCount = 0;
                 fillNext = 0;
-                if (longGaps >= 0) lastLongGaps = longGaps;
             }
         }
         if (longPauses && lowestFillFrames >= 0) {
@@ -341,12 +327,10 @@ final class AudioBufferPolicy {
                 cleanSinceMs = nowMs;
             }
         }
-        if (longPauses && longGaps >= 0) {
-            if (longGaps > lastLongGaps) {
-                int added = longGaps - lastLongGaps;
-                for (int i = 0; i < added; i++) noteLongPause(nowMs, longTargetFrames);
-            }
-            lastLongGaps = longGaps;
+        if (longPauses && !reset && firstPause > 0) {
+            noteLongPause(nowMs, firstPause);
+            if (secondPause > 0) noteLongPause(nowMs, secondPause);
+            if (laterPeak > 0) noteLongPause(nowMs, laterPeak);
         }
         lastUnderruns = underruns;
         return frames;

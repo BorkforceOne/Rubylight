@@ -240,7 +240,7 @@ public class MicOnlyService extends Service {
         acquireLocks();
         if (speakers) {
             connection.start(new AndroidAudioRenderer(this, false, null,
-                            prefs.audioOutputDevice, true),
+                            prefs.audioOutputDevice, true, prefs.soundBufferMs),
                     new DiscardingDecoderRenderer(), new Listener(connection));
             return START_NOT_STICKY;
         }

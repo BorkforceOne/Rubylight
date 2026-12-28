@@ -525,95 +525,103 @@ public class AudioBufferPolicyTest {
 
     private static final int LONG_60_MS = 2880; // 60 ms at 48 kHz
 
+    private static int pause(AudioBufferPolicy policy, long at, int frames) {
+        return policy.sample(0, at, 0, frames, 0, 0, -1);
+    }
+
+    private static int fill(AudioBufferPolicy policy, long at, int minimum) {
+        return policy.sample(0, at, 0, 0, 0, 0, minimum);
+    }
+
     @Test public void recurringLongPausesGrowPastFortyMillisecondsToEightyAndShrinkStepByStep() {
         AudioBufferPolicy policy = reserve(0);
         int initial = policy.frames();
         assertEquals(672, initial);
         assertEquals(1920, policy.limit());
-        assertEquals(initial, policy.sample(0, 1000, 0, 1, LONG_60_MS));
-        assertEquals(initial, policy.sample(0, 2000, 0, 2, LONG_60_MS));
+        assertEquals(initial, pause(policy, 1000, LONG_60_MS));
+        assertEquals(initial, pause(policy, 2000, LONG_60_MS));
         assertEquals("two long pauses cost today's reserve", initial, policy.frames());
-        assertEquals(2880, policy.sample(0, 3000, 0, 3, LONG_60_MS));
+        assertEquals(2880, pause(policy, 3000, LONG_60_MS));
         assertTrue(policy.frames() > 1920);
         assertTrue(policy.frames() <= AudioBufferPolicy.soundBufferFrames(48000, 80, 192));
         assertTrue(policy.limit() <= AudioBufferPolicy.soundBufferFrames(48000, 80, 192));
         // Still inside the 20 s window the raised reserve stays.
-        assertEquals(2880, policy.sample(0, 22000, 0, 3, LONG_60_MS));
+        assertEquals(2880, policy.sample(0, 22000));
         // Stopping: long mode ends after 20 s, then one burst every 2 s down to the usual limit.
-        assertEquals(2688, policy.sample(0, 24000, 0, 3, LONG_60_MS));
-        assertEquals(2688, policy.sample(0, 25000, 0, 3, LONG_60_MS));
-        assertEquals(2496, policy.sample(0, 26000, 0, 3, LONG_60_MS));
-        for (long t = 28000; t <= 60000; t += 2000) policy.sample(0, t, 0, 3, LONG_60_MS);
+        assertEquals(2688, policy.sample(0, 24000));
+        assertEquals(2688, policy.sample(0, 25000));
+        assertEquals(2496, policy.sample(0, 26000));
+        for (long t = 28000; t <= 60000; t += 2000) policy.sample(0, t);
         assertEquals("back at the usual limit within 60 s", 1920, policy.frames());
         assertEquals(1920, policy.limit());
         // From the usual limit, today's 30 s pace goes back toward the minimum.
-        assertEquals(1728, policy.sample(0, 92000, 0, 3, LONG_60_MS));
-        for (long t = 122000; t < 800000; t += 30000) policy.sample(0, t, 0, 3, LONG_60_MS);
+        assertEquals(1728, policy.sample(0, 92000));
+        for (long t = 122000; t < 800000; t += 30000) policy.sample(0, t);
         assertEquals(384, policy.frames());
     }
 
     @Test public void longPausesEightSecondsApartKeepLongModeOn() {
         AudioBufferPolicy policy = reserve(0);
-        policy.sample(0, 1000, 0, 1, LONG_60_MS);
-        policy.sample(0, 9000, 0, 2, LONG_60_MS);
-        assertEquals(2880, policy.sample(0, 17000, 0, 3, LONG_60_MS));
+        pause(policy, 1000, LONG_60_MS);
+        pause(policy, 9000, LONG_60_MS);
+        assertEquals(2880, pause(policy, 17000, LONG_60_MS));
         // Another long pause 8 s later stays inside 20 s and keeps the raised reserve.
-        assertEquals(2880, policy.sample(0, 25000, 0, 4, LONG_60_MS));
+        assertEquals(2880, pause(policy, 25000, LONG_60_MS));
         assertTrue(policy.limit() > 1920);
         // More than 20 s without one ends long mode; one more pause within 10 min brings it back.
-        policy.sample(0, 45001, 0, 4, LONG_60_MS);
+        policy.sample(0, 45001);
         assertEquals(1920, policy.limit());
-        assertEquals(2880, policy.sample(0, 53001, 0, 5, LONG_60_MS));
+        assertEquals(2880, pause(policy, 53001, LONG_60_MS));
         assertTrue(policy.limit() > 1920);
     }
 
     @Test public void coveredLongPausesKeepLongModeWhileLowestFillShowsTheExtraUsed() {
         AudioBufferPolicy policy = reserve(0);
-        policy.sample(0, 1000, 0, 1, LONG_60_MS, -1);
-        policy.sample(0, 2000, 0, 2, LONG_60_MS, -1);
-        assertEquals(2880, policy.sample(0, 3000, 0, 3, LONG_60_MS, -1));
+        pause(policy, 1000, LONG_60_MS);
+        pause(policy, 2000, LONG_60_MS);
+        assertEquals(2880, pause(policy, 3000, LONG_60_MS));
         // Pauses every second for 5 min are covered by the raised reserve: no new gap is counted,
         // but each window's lowest fill (480 frames = 10 ms) is below frames - usual (960).
         for (long t = 4000; t <= 304000; t += 1000) {
-            assertEquals(2880, policy.sample(0, t, 0, 3, LONG_60_MS, 480));
+            assertEquals(2880, fill(policy, t, 480));
             assertTrue("long mode stays on at " + t, policy.limit() > 1920);
         }
         assertEquals(2880, policy.frames());
         // Fill rises when they stop: the reserve is back at the usual limit within about 60 s.
         for (long t = 305000; t <= 360000; t += 1000) {
-            policy.sample(0, t, 0, 3, LONG_60_MS, 2000);
+            fill(policy, t, 2000);
         }
         assertEquals(1920, policy.frames());
         assertEquals(1920, policy.limit());
         // Three minutes later, one more long pause raises it at once.
-        assertEquals(2880, policy.sample(0, 540000, 0, 4, LONG_60_MS, -1));
+        assertEquals(2880, pause(policy, 540000, LONG_60_MS));
         assertTrue(policy.limit() > 1920);
         // Long mode ends again, and the reserve goes back at today's pace.
         for (long t = 541000; t <= 600000; t += 1000) {
-            policy.sample(0, t, 0, 4, LONG_60_MS, 2000);
+            fill(policy, t, 2000);
         }
         assertEquals(1920, policy.limit());
         // 15 minutes after the pauses stopped, a single long pause no longer raises it (needs three).
         for (long t = 601000; t <= 1200000; t += 1000) {
-            policy.sample(0, t, 0, 4, LONG_60_MS, 2000);
+            fill(policy, t, 2000);
         }
         int before = policy.frames();
-        policy.sample(0, 1204000, 0, 5, LONG_60_MS, -1);
+        pause(policy, 1204000, LONG_60_MS);
         assertTrue(policy.frames() <= before);
         assertEquals(1920, policy.limit());
     }
 
     @Test public void giveBackStopsAtWhatTheLastTwentySecondsOfFillNeed() {
         AudioBufferPolicy policy = reserve(0);
-        policy.sample(0, 1000, 0, 1, LONG_60_MS, -1);
-        policy.sample(0, 2000, 0, 2, LONG_60_MS, -1);
-        assertEquals(2880, policy.sample(0, 3000, 0, 3, LONG_60_MS, -1));
+        pause(policy, 1000, LONG_60_MS);
+        pause(policy, 2000, LONG_60_MS);
+        assertEquals(2880, pause(policy, 3000, LONG_60_MS));
         // Long mode ends; this window's fill (480) shows 2400 frames were needed.
-        assertEquals(2688, policy.sample(0, 24000, 0, 3, LONG_60_MS, 480));
-        assertEquals(2496, policy.sample(0, 26000, 0, 3, LONG_60_MS, -1));
+        assertEquals(2688, fill(policy, 24000, 480));
+        assertEquals(2496, policy.sample(0, 26000));
         assertEquals("never below what the lowest fill shows", 2400,
-                policy.sample(0, 28000, 0, 3, LONG_60_MS, -1));
-        assertEquals(2400, policy.sample(0, 30000, 0, 3, LONG_60_MS, -1));
+                policy.sample(0, 28000));
+        assertEquals(2400, policy.sample(0, 30000));
     }
 
     @Test public void ordinaryQuietGiveBackIgnoresTheLowestFill() {
@@ -628,8 +636,8 @@ public class AudioBufferPolicyTest {
         assertTrue(raised > 1000 && raised <= 1920);
         for (long t = 4000; t <= 190000; t += 1000) {
             int lowestFill = Math.max(0, withFill.frames() - 432);
-            int with = withFill.sample(0, t, 0, 0, 0, lowestFill);
-            int plain = withoutLongPauses.sample(0, t, 0, 0, 0, -1);
+            int with = fill(withFill, t, lowestFill);
+            int plain = withoutLongPauses.sample(0, t);
             assertEquals("same give-back at " + t, plain, with);
         }
         assertEquals(384, withFill.frames());
@@ -639,17 +647,17 @@ public class AudioBufferPolicyTest {
     @Test public void aSingleLongStallAndPausesMinutesApartCostWhatTheyDidToday() {
         AudioBufferPolicy policy = reserve(0);
         int initial = policy.frames();
-        assertEquals(initial, policy.sample(0, 1000, 0, 1, 9600)); // one 200 ms stall
-        assertEquals(initial, policy.sample(0, 2000, 0, 2, 9600));
-        assertEquals(initial, policy.sample(0, 3000, 0, 3, 9600));
-        assertEquals(initial, policy.sample(0, 4000, 0, 4, 9600));
+        assertEquals(initial, pause(policy, 1000, 9600)); // one 200 ms stall
+        assertEquals(initial, pause(policy, 2000, 9600));
+        assertEquals(initial, pause(policy, 3000, 9600));
+        assertEquals(initial, pause(policy, 4000, 9600));
         assertEquals(1920, policy.limit());
 
         policy = reserve(0);
         for (int i = 1; i <= 4; i++) {
             long at = i * 180_000L;
             int before = policy.frames();
-            policy.sample(0, at, 0, i, LONG_60_MS);
+            pause(policy, at, LONG_60_MS);
             assertTrue("pauses minutes apart do not grow the reserve", policy.frames() <= before);
             assertEquals(1920, policy.limit());
         }
@@ -673,16 +681,16 @@ public class AudioBufferPolicyTest {
         AudioBufferPolicy fixed60 = reserve(60);
         int floor60 = AudioBufferPolicy.soundBufferFrames(48000, 60, 192);
         assertEquals(floor60, fixed60.frames());
-        for (int i = 1; i <= 3; i++) fixed60.sample(0, 1000L * i, 0, i, LONG_60_MS + 480);
+        for (int i = 1; i <= 3; i++) pause(fixed60, 1000L * i, LONG_60_MS + 480);
         assertTrue(fixed60.frames() > floor60);
         assertTrue(fixed60.frames() <= AudioBufferPolicy.soundBufferFrames(48000, 80, 192));
         // Pauses the floor covers by itself are no reason to keep what it grew by.
-        for (int s = 4; s <= 60; s++) fixed60.sample(0, 1000L * s, 0, 3, LONG_60_MS + 480, fixed60.frames() - 2400);
+        for (int s = 4; s <= 60; s++) fill(fixed60, 1000L * s, fixed60.frames() - 2400);
         assertEquals(floor60, fixed60.frames());
         // A floor of 120 ms is already above the 80 ms long-pause cap: never cut below it.
         AudioBufferPolicy fixed120 = reserve(120);
         int floor120 = AudioBufferPolicy.soundBufferFrames(48000, 120, 192);
-        for (int i = 1; i <= 4; i++) fixed120.sample(0, 1000L * i, 0, i, 5760);
+        for (int i = 1; i <= 4; i++) pause(fixed120, 1000L * i, 5760);
         assertTrue(fixed120.frames() >= floor120);
         assertTrue(fixed120.limit() >= floor120);
         // The late-packet bound is measured beyond the reserve, so the floor is not dropped.

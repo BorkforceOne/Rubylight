@@ -5,6 +5,8 @@ import android.content.SharedPreferences;
 import android.preference.Preference;
 import android.preference.PreferenceManager;
 
+import com.limelight.binding.audio.AudioPassthrough;
+
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -159,7 +161,7 @@ public class UnusedSettingTagsTest {
     }
 
     @Test
-    public void soundBufferSaysWhyWhenMutedOrPassedThroughUndecoded() {
+    public void onlyMuteRulesOutTheSoundBufferBeforeTheStreamStarts() {
         String key = PreferenceConfiguration.SOUND_BUFFER_PREF_STRING;
         assertNull(reason(key));
         prefs.edit().putBoolean(PreferenceConfiguration.MUTE_AUDIO_PREF_STRING, true).commit();
@@ -167,8 +169,16 @@ public class UnusedSettingTagsTest {
         prefs.edit().putBoolean(PreferenceConfiguration.MUTE_AUDIO_PREF_STRING, false)
                 .putBoolean(PreferenceConfiguration.AUDIO_PASSTHROUGH_PREF_STRING, true)
                 .putString(PreferenceConfiguration.AUDIO_PASSTHROUGH_FORMAT_PREF_STRING, "ac3").commit();
-        assertEquals("Not used with Audio passthrough", reason(key));
-        // PCM passthrough is decoded by the renderer, so the Sound buffer still applies.
+        // Even a Dolby output cannot pass through an explicit AC3 request with 7.1 speakers.
+        prefs.edit().putString(PreferenceConfiguration.AUDIO_CONFIG_PREF_STRING, "71")
+                .putString(key, "120").commit();
+        int ac3 = AudioPassthrough.selectedCodec("ac3");
+        assertEquals(0, AudioPassthrough.requestedCodecs(ac3, ac3, 8));
+        assertNull(reason(key));
+        // Stereo can fall back to decoded sound too, depending on the output and the PC.
+        prefs.edit().putString(PreferenceConfiguration.AUDIO_CONFIG_PREF_STRING, "2").commit();
+        assertEquals(0, AudioPassthrough.requestedCodecs(0, ac3, 2));
+        assertNull(reason(key));
         prefs.edit().putString(PreferenceConfiguration.AUDIO_PASSTHROUGH_FORMAT_PREF_STRING, "auto").commit();
         assertNull(reason(key));
     }

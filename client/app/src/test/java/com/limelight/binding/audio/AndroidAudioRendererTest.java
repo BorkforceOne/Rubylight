@@ -13,6 +13,8 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
 import org.robolectric.util.ReflectionHelpers;
 
 import java.util.ArrayList;
@@ -43,6 +45,84 @@ public class AndroidAudioRendererTest {
         assertEquals(12, AndroidAudioRenderer.STAT_STALLS);
         assertEquals(13, AndroidAudioRenderer.STAT_JITTER_TARGET);
         assertEquals(2, AndroidAudioRenderer.reserveStarvations(stats));
+    }
+
+    @Test public void longPausesUseTheOrderedTargetsFromThisWindowNotTheDiagnosticCount() {
+        AudioBufferPolicy policy = AudioBufferPolicy.forReserve(192, 8192, 672, 0, 0, 48000);
+        int[] stats = new int[18];
+        stats[15] = -1;
+        // 6,240, 6,240, 2,880 frames. Only the last one would fit at the longer limit.
+        stats[12] = 3;
+        stats[14] = 2880;
+        assertEquals(672, AndroidAudioRenderer.sampleReserve(policy, 1000, stats));
+        assertEquals(1920, policy.limit());
+
+        // One earlier pause means the second of these activates long mode. The larger first
+        // target is still below the activation count and the final oversized stall is ignored.
+        stats[12] = 7;
+        stats[14] = 3840;
+        stats[16] = 3264;
+        stats[17] = 2688;
+        assertEquals(3264, AndroidAudioRenderer.sampleReserve(policy, 2000, stats));
+        assertEquals(4032, policy.limit());
+
+        // Starting fresh, it is the third qualifying pause that activates the longer reserve.
+        policy = AudioBufferPolicy.forReserve(192, 8192, 672, 0, 0, 48000);
+        stats[12] = 4;
+        assertEquals(2688, AndroidAudioRenderer.sampleReserve(policy, 1000, stats));
+    }
+
+    @Implements(value = AndroidAudioRenderer.class, isInAndroidSdk = false)
+    public static class NativeStats {
+        static int[] stats;
+        static int samples;
+
+        @Implementation protected static int[] nativeAudioStats(long handle, boolean sample) {
+            int[] snapshot = stats.clone();
+            if (sample) {
+                samples++;
+                stats[14] = stats[16] = stats[17] = 0;
+                stats[15] = -1;
+            }
+            return snapshot;
+        }
+
+        @Implementation protected static int nativeAudioReserve(long handle, int frames) {
+            stats[2] = frames;
+            return frames;
+        }
+
+        @Implementation protected static void nativeAudioReserveLimit(long handle, int frames, int normal, int ceiling) {
+            assertEquals(1920, normal);
+            assertEquals(4032, ceiling);
+        }
+    }
+
+    @Test @Config(shadows = NativeStats.class)
+    public void droppedPacketReportCannotConsumeTheTroughThatRenewsTheReserve() {
+        ScriptedRenderer renderer = new ScriptedRenderer();
+        ReflectionHelpers.setField(renderer, "nativeAudio", 1L);
+        ReflectionHelpers.setField(renderer, "routeResolved", true);
+        renderer.sampleRate = 48000;
+        renderer.bufferPolicy = new AudioBufferPolicy(192, 384, 384, 0, 0);
+        renderer.reservePolicy = AudioBufferPolicy.forReserve(192, 8192, 672, 0, 0, 48000);
+        renderer.appliedReserveLimit = renderer.reservePolicy.limit();
+        renderer.stallWatch = new AudioBufferPolicy.StallWatch(0);
+        NativeStats.samples = 0;
+        int[] stats = NativeStats.stats = new int[18];
+        stats[2] = 672;
+        stats[4] = 384;
+        for (int s = 1; s <= 24; s++) {
+            renderer.now = s * 1000L;
+            stats[12] = Math.min(s, 3);
+            stats[14] = s <= 3 ? 2880 : 0;
+            stats[15] = s == 19 ? 480 : 2000;
+            if (s == 19) ReflectionHelpers.callInstanceMethod(renderer, "reportDrops");
+            ReflectionHelpers.callInstanceMethod(renderer, "tuneBuffer");
+            assertEquals("one policy sample per second, including on resize", s, NativeStats.samples);
+        }
+        assertEquals(2880, renderer.reservePolicy.frames());
+        assertEquals(4032, renderer.reservePolicy.limit());
     }
 
     @Test public void headsetMixKeepsEveryChannelInItsPlace() {
