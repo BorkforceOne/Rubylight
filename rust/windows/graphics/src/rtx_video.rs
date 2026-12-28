@@ -131,7 +131,17 @@ impl Filter {
         // The adapter takes its own lock and then the device's multithread lock (ABI 3), so VSR
         // runs with neither held here; this filter's own passes, pool work and fence signal hold
         // the cached device multithread lock. NGX's output is only borrowed while it is read.
-        unsafe { self.enhance(image) }
+        let result = unsafe { self.enhance(image) };
+        if result.is_err() {
+            // SAFETY: `self.enhance` always releases `self.lock` before returning, so we can
+            // safely close any open timestamp query left by `self.time.begin`.
+            unsafe {
+                self.lock.Enter();
+                self.time.cancel(&self.device);
+                self.lock.Leave();
+            }
+        }
+        result
     }
     /// Copy `texture` into `self.pool`, falling back once to a non-shared pool
     /// if shared texture allocation fails on a healthy device.
@@ -265,7 +275,7 @@ impl Filter {
                         let passes = self.proxy.as_mut().unwrap();
                         let rtv = passes.pooled_target(
                             &self.device,
-                            texture.as_ref(),
+                            &texture,
                             image.width,
                             image.height,
                             image.pixel,
@@ -471,8 +481,17 @@ struct ProxyPasses {
     originals: Vec<Original>,
     /// Cached shader resource view for NGX's VSR output texture.
     enhanced_view: Option<(usize, u32, u32, ID3D11ShaderResourceView)>,
-    /// Cached render target views for pooled textures rendered into directly.
-    pooled_targets: Vec<(usize, u32, u32, Pixel, ID3D11RenderTargetView)>,
+    /// Cached render target views for pooled textures rendered into directly,
+    /// tracked weakly so dropped pool textures are evicted instead of pinned.
+    pooled_targets: Vec<PooledTarget>,
+}
+/// A pooled output texture's render target view, keyed weakly to its owning `Arc`.
+struct PooledTarget {
+    weak: std::sync::Weak<ID3D11Texture2D>,
+    width: u32,
+    height: u32,
+    pixel: Pixel,
+    view: ID3D11RenderTargetView,
 }
 /// A picture's view, with the live upstream capture texture, size and format it was made for.
 struct Original {
@@ -606,39 +625,45 @@ impl ProxyPasses {
         self.enhanced_view = Some((raw, width, height, created.clone()));
         Ok(created)
     }
-    /// Cached render target view for a pooled texture.
+    /// Cached render target view for a pooled texture, evicting entries whose
+    /// owning pool texture has been dropped.
     ///
     /// # Safety
     /// Caller holds the device's multithread lock and `texture` is live on `device`.
     unsafe fn pooled_target(
         &mut self,
         device: &Device,
-        texture: &ID3D11Texture2D,
+        texture: &std::sync::Arc<ID3D11Texture2D>,
         width: u32,
         height: u32,
         pixel: Pixel,
     ) -> Result<ID3D11RenderTargetView> {
-        let raw = texture.as_raw() as usize;
-        if let Some((_, _, _, _, rtv)) = self
-            .pooled_targets
-            .iter()
-            .find(|(k, w, h, p, _)| (*k, *w, *h, *p) == (raw, width, height, pixel))
-        {
-            return Ok(rtv.clone());
+        self.pooled_targets.retain(|t| t.weak.strong_count() > 0);
+        let ptr = std::sync::Arc::as_ptr(texture);
+        if let Some(found) = self.pooled_targets.iter().find(|t| {
+            std::ptr::eq(t.weak.as_ptr(), ptr)
+                && (t.width, t.height, t.pixel) == (width, height, pixel)
+        }) {
+            return Ok(found.view.clone());
         }
         let mut render = None;
         // SAFETY: `texture` is a live RTV-bound texture on `device`.
         unsafe {
             device
                 .device
-                .CreateRenderTargetView(texture, None, Some(&mut render))?;
+                .CreateRenderTargetView(texture.as_ref(), None, Some(&mut render))?;
         }
         let rtv = render.context("D3D11 returned no pooled render view")?;
         if self.pooled_targets.len() >= 8 {
             self.pooled_targets.clear();
         }
-        self.pooled_targets
-            .push((raw, width, height, pixel, rtv.clone()));
+        self.pooled_targets.push(PooledTarget {
+            weak: std::sync::Arc::downgrade(texture),
+            width,
+            height,
+            pixel,
+            view: rtv.clone(),
+        });
         Ok(rtv)
     }
     fn fallback_target(
@@ -983,5 +1008,37 @@ mod tests {
         assert_eq!(sdr.is_hdr, 0);
         let hdr = super::ProxyConstants::new((3840, 2160), (2880, 1620), true);
         assert_eq!(hdr.is_hdr, 1);
+    }
+
+    #[test]
+    fn failed_enhance_cancels_open_gpu_time_query_cleanly() -> Result<()> {
+        unsafe extern "C" fn fail_once(
+            _: *mut c_void,
+            _: *mut c_void,
+            _: u32,
+            error: *mut u32,
+        ) -> *mut c_void {
+            if !error.is_null() {
+                // SAFETY: caller passes a live writable `u32`.
+                unsafe { *error = 1 };
+            }
+            ptr::null_mut()
+        }
+        let device = Device::warp_for_test()?;
+        let mut filter = test_adapter::filter(&device, 100, GpuPool::default())?;
+        filter.convert = fail_once;
+        let picture = crate::capture::Image {
+            width: 64,
+            height: 64,
+            stride: 64 * 4,
+            pixel: Pixel::Bgra8,
+            bytes: vec![0x3c; 64 * 64 * 4],
+            captured: std::time::Instant::now(),
+        };
+        let image = GpuImage::upload(&device, &picture)?;
+        assert!(filter.apply_gpu(&image).is_err());
+        assert!(!filter.time.sent(), "failed pass must cancel open query");
+        assert!(filter.take_time().is_none());
+        Ok(())
     }
 }

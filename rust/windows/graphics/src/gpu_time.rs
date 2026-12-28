@@ -215,6 +215,22 @@ impl GpuTime {
         };
     }
 
+    /// Abort an open timing interval when the timed pass fails before [`Self::end`],
+    /// closing the disjoint timestamp query so subsequent frames do not measure across
+    /// the failure or leave a D3D11 query unclosed.
+    pub(crate) fn cancel(&mut self, device: &Device) {
+        if !matches!(self.state, State::Open) {
+            return;
+        }
+        if let Some(queries) = &self.queries {
+            // SAFETY: `begin` opened `queries.clock` on this device's context.
+            unsafe {
+                device.context.End(&queries.clock);
+            }
+        }
+        self.state = State::Idle;
+    }
+
     /// Has the card read a pixel of `result`, which orders what follows behind the pass.
     fn read_pixel(&mut self, device: &Device, result: &ID3D11Texture2D) -> Result<()> {
         let mut desc = D3D11_TEXTURE2D_DESC::default();
@@ -392,6 +408,25 @@ mod tests {
         time.settle(Err(error), Duration::ZERO);
         assert_eq!(time.take(), None);
         assert!(!begins(&mut time) && matches!(time.state, State::Off));
+        Ok(())
+    }
+
+    #[test]
+    fn cancelling_an_open_pass_closes_the_query_and_allows_the_next_timing() -> Result<()> {
+        let device = Device::warp_for_test()?;
+        let result = texture(&device, DXGI_FORMAT_B8G8R8A8_UNORM, 1)?;
+        let mut time = GpuTime::default();
+        time.begin(&device);
+        assert!(matches!(time.state, State::Open));
+        time.cancel(&device);
+        assert!(matches!(time.state, State::Idle));
+        assert!(!time.sent() && time.take().is_none());
+        // After the throttle window, a new pass opens and completes cleanly.
+        time.due = None;
+        time.begin(&device);
+        assert!(matches!(time.state, State::Open));
+        time.end(&device, &result);
+        assert!(time.sent());
         Ok(())
     }
 }
