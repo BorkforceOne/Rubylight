@@ -973,3 +973,54 @@ fn happy_eyeballs_falls_back_after_stagger_and_interleaves_families() {
     assert_eq!(winner, v6_a);
     assert_eq!(attempts.load(Ordering::SeqCst), 1);
 }
+
+#[test]
+fn an_early_launch_read_timeout_uses_only_the_remaining_budget() {
+    use std::cell::Cell;
+    let limit = Duration::from_secs(1);
+    let elapsed = Cell::new(Duration::ZERO);
+    let mut waits = Vec::new();
+    let error = read_launch_response(
+        limit,
+        || elapsed.get(),
+        |wait| {
+            waits.push(wait);
+            match waits.len() {
+                1 => {
+                    elapsed.set(Duration::from_millis(997));
+                    Err(ErrorKind::TimedOut.into())
+                }
+                2 => {
+                    elapsed.set(limit);
+                    Err(ErrorKind::WouldBlock.into())
+                }
+                _ => panic!("read past the deadline"),
+            }
+        },
+    )
+    .unwrap_err();
+    assert_eq!(waits, [limit, Duration::from_millis(3)]);
+    assert!(
+        super::super::launch_failure(Error::Io(error), elapsed.get(), limit).is_launch_unanswered()
+    );
+}
+
+#[test]
+fn a_reply_or_cancellation_ends_the_launch_read_after_an_early_timeout() {
+    for reply in [Ok(1), Err(ErrorKind::ConnectionAborted)] {
+        let mut calls = 0;
+        let result = read_launch_response(
+            Duration::from_secs(1),
+            || Duration::from_millis(999),
+            |_| {
+                calls += 1;
+                match calls {
+                    1 => Err(ErrorKind::WouldBlock.into()),
+                    2 => reply.map_err(Into::into),
+                    _ => panic!("retried a completed or cancelled read"),
+                }
+            },
+        );
+        assert_eq!(result.map_err(|e| e.kind()), reply);
+    }
+}

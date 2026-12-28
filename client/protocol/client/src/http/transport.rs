@@ -1223,6 +1223,7 @@ fn socket(
         write_timeout,
         continue_by: continue_by.cloned(),
         capped: false,
+        launch_response: false,
     };
     Ok((tcp, peer))
 }
@@ -1314,6 +1315,7 @@ struct DeadlineSocket {
     continue_by: Option<ContinueBy>,
     /// Whether the last read had its timeout cut short by `continue_by`.
     capped: bool,
+    launch_response: bool,
 }
 
 impl DeadlineSocket {
@@ -1370,6 +1372,27 @@ impl DeadlineSocket {
     }
 }
 
+/// A socket timeout can fire before the monotonic deadline on Windows. Retry only
+/// the read, with the unused part of its budget, never the launch request.
+fn read_launch_response(
+    limit: Duration,
+    elapsed: impl Fn() -> Duration,
+    mut read: impl FnMut(Duration) -> std::io::Result<usize>,
+) -> std::io::Result<usize> {
+    let mut remaining = limit;
+    loop {
+        match read(remaining) {
+            Err(e) if matches!(e.kind(), ErrorKind::TimedOut | ErrorKind::WouldBlock) => {
+                remaining = limit.saturating_sub(elapsed());
+                if remaining.is_zero() {
+                    return Err(e);
+                }
+            }
+            result => return result,
+        }
+    }
+}
+
 impl Read for DeadlineSocket {
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
         let left = self.remaining()?;
@@ -1382,6 +1405,19 @@ impl Read for DeadlineSocket {
             return Err(continue_elapsed());
         }
         let limit = [self.read_timeout, left].into_iter().flatten().min();
+        if self.launch_response
+            && let Some(limit) = limit
+        {
+            let started = std::time::Instant::now();
+            return read_launch_response(
+                limit,
+                || started.elapsed(),
+                |remaining| {
+                    self.socket.set_read_timeout(Some(remaining))?;
+                    self.abort.guard(|| self.socket.read(bytes))
+                },
+            );
+        }
         let capped = wait.filter(|wait| limit.is_none_or(|limit| *wait < limit));
         if left.is_some() || capped.is_some() || self.capped {
             self.socket.set_read_timeout(capped.or(limit))?;
