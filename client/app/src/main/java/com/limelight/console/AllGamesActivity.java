@@ -658,7 +658,10 @@ public class AllGamesActivity extends LibraryActivity {
             } catch (RuntimeException e) {
                 LimeLog.warning("All games could not update a favourite: " + e);
             }
-            runOnUiThread(this::scheduleReload);
+            runOnUiThread(() -> {
+                FrontendSync.favouritesChanged(this, feed.host(card.hostUuid));
+                scheduleReload();
+            });
         });
     }
 
