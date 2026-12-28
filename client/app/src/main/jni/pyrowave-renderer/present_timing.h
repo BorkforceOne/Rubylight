@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <limits>
 
 // Host timestamps supply frame cadence; local monotonic timestamps supply display
@@ -65,6 +66,7 @@ public:
         leadNs_ = std::min(kInitialLeadNs, maximumLeadNs());
         clearLearning();
         clearHeld();
+        arrivals_ = 0;
     }
 
     // Use the display's measured cycle, independently of the stream's FPS.
@@ -215,9 +217,10 @@ public:
             if (heldTried_) heldPatience_ = std::min(heldPatience_ * 2, kHeldMostPatience);
             heldTried_ = false;
             heldCalm_ = 0;
-        } else if (heldMoreNs_ > 0 && heldLate_ * 32 <= heldCount_ && ++heldCalm_ >= heldPatience_) {
+        } else if ((heldMoreNs_ > 0 || heldTried_) && heldLate_ * 32 <= heldCount_ && ++heldCalm_ >= heldPatience_) {
+            // At 0 the last try was enough, and a later miss is a new matter
+            heldTried_ = heldMoreNs_ > 0;
             heldMoreNs_ = std::max<int64_t>(heldMoreNs_ - periodNs_ / 4, 0);
-            heldTried_ = true;
             heldCalm_ = 0;
         }
         heldCount_ = heldLate_ = 0;
@@ -225,6 +228,8 @@ public:
     bool phaseMeasured() const { return feedbackPhaseNs_ != 0; }
 
     int64_t leadNs() const { return hold_ ? heldLeadNs() : leadNs_; }
+    // planHeld(): how much longer than they need pictures are kept for the network's sake
+    int64_t networkHoldNs() const { return networkHoldNs_; }
     int64_t periodNs() const { return periodNs_; }
     int64_t phaseNs() const { return phaseNs_; }
     // When the last picture planned was wanted, before the display's refreshes; 0 before there is one.
@@ -251,18 +256,26 @@ private:
     // answer further out than twice that cannot be a schedule; bounding it also keeps the
     // conversion back to nanoseconds from overflowing whatever the schedule answers.
     static constexpr int64_t kHostHoldLimitNs = 100'000'000;
-    // planHeld(): the draw's part of the lead; how early a picture is handed over beyond the lead,
-    // which is also how much later than the lead's time one may be for its refresh; how much earlier
-    // beyond two refreshes; and how long all must have been a refresh too early before they are shown
-    // one sooner. Low latency does so with the second in a row.
+    // planHeld(): the draw's part of the lead; how much later than the lead's time a picture may be for
+    // its refresh; how much earlier beyond two refreshes; and how long all must have been a refresh too
+    // early before they are shown one sooner. Low latency does so with the second in a row.
     static constexpr int64_t kHeldDrawNs = 4'200'000;
-    static constexpr int64_t kHeldAheadNs = 1'500'000;
+    static constexpr int64_t kHeldLateNs = 1'500'000;
     static constexpr int64_t kHeldEarlyNs = 2'000'000;
     static constexpr int64_t kHeldSurplusNs = 100'000'000;
     static constexpr unsigned kHeldWindow = 64;
-    // In windows: about 9 s at 120 fps, and up to 4 minutes
+    // In windows: about 9 s at 120 fps, and up to 5 minutes
     static constexpr unsigned kHeldPatience = 16;
     static constexpr unsigned kHeldMostPatience = 512;
+    // learnNetwork(): over how many pictures, how many before the first answer, how often it is asked,
+    // how many in 100 may come later than the hold covers, and how many calmer answers in a row lower it
+    static constexpr size_t kNetworkPictures = 1024;
+    static constexpr size_t kNetworkFirst = 256;
+    static constexpr size_t kNetworkEvery = 64;
+    static constexpr size_t kNetworkLatePercent = 3;
+    static constexpr unsigned kNetworkCalm = 4;
+    static constexpr int64_t kNetworkJumpNs = 1'000'000'000;
+    static constexpr int64_t kNetworkHostLimitUs = 1'000'000'000'000'000;
     struct Entry {
         uint32_t id = 0;
         int64_t submittedNs = 0;
@@ -316,10 +329,15 @@ private:
     // Both also take up the difference between the PC's clock and the display's.
     // None is for an earlier refresh than the last one's: the compositor takes them in turn, so it
     // shows at that one instead of the last.
+    //
+    // On a network that brings pictures unevenly a first refresh is chosen later by networkHoldNs_, so
+    // the late ones still make theirs. The pictures wait at the compositor, a refresh ahead: here the
+    // next one ready would take the place of one still waiting.
     Plan planHeld(int64_t hostUs, int64_t readyNs) {
         if (anchored_ && hostUs == lastHostUs_) return lastPlan_;
+        learnNetwork(hostUs, readyNs);
         const int64_t leadNs = heldLeadNs();
-        int64_t targetNs = nextVsync(readyNs + leadNs);
+        int64_t targetNs = nextVsync(readyNs + leadNs + networkHoldNs_);
         if (anchored_ && hostUs > lastHostUs_ && hostUs - lastHostUs_ < pauseGapNs() / 1000 &&
             readyNs >= lastReadyNs_ && readyNs - lastReadyNs_ < pauseGapNs()) {
             const int64_t refreshes =
@@ -327,9 +345,9 @@ private:
             // From half a refresh before, so the measured phase may have moved a little since
             const int64_t keptNs = nextVsync(lastPlan_.targetNs + refreshes * periodNs_ - periodNs_ / 2);
             const int64_t earlyNs = keptNs - readyNs - leadNs;
-            if (earlyNs >= -kHeldAheadNs && earlyNs <= periodNs_ * 2 + kHeldEarlyNs) {
+            if (earlyNs >= -kHeldLateNs && earlyNs <= periodNs_ * 2 + kHeldEarlyNs + networkHoldNs_) {
                 targetNs = keptNs;
-                if (earlyNs < periodNs_) {
+                if (earlyNs < periodNs_ + networkHoldNs_) {
                     surplusSinceNs_ = 0;
                 } else if (surplusSinceNs_ == 0) {
                     surplusSinceNs_ = readyNs;
@@ -345,9 +363,44 @@ private:
         anchored_ = true;
         lastHostUs_ = hostUs;
         lastReadyNs_ = readyNs;
-        lastPlan_ = {std::max(readyNs, targetNs - leadNs - kHeldAheadNs), targetNs - periodNs_ / 2, targetNs, true,
-                     targetNs};
+        lastPlan_ = {std::max(readyNs, targetNs - leadNs - kHeldLateNs - periodNs_), targetNs - periodNs_ / 2, targetNs,
+                     true, targetNs};
         return lastPlan_;
+    }
+    // How late the network brings pictures: against the PC's times, from the earliest of the last
+    // kNetworkPictures. What all but a few of them were late by, less the part of a refresh that is
+    // spare anyway, is held in quarters of a refresh: 0 on a calm network, so nothing is waited for
+    // there. More at once, less only after a while, so the hold does not go up and down.
+    // Low latency counts on more being spare, and on a screen faster than the stream, where a late
+    // picture is off by less, holds half a refresh at most. All others three quarters.
+    void learnNetwork(int64_t hostUs, int64_t readyNs) {
+        if (hostUs > kNetworkHostLimitUs) return;
+        const int64_t late = readyNs - hostUs * 1000;
+        // The PC's times start anew, or a long stall: what was seen before says nothing about now
+        if (arrivals_ != 0 && std::abs(late - arrivedLate_[(arrivals_ - 1) % kNetworkPictures]) > kNetworkJumpNs) {
+            arrivals_ = 0;
+        }
+        arrivedLate_[arrivals_ % kNetworkPictures] = late;
+        ++arrivals_;
+        if (arrivals_ < kNetworkFirst || arrivals_ % kNetworkEvery != 0) return;
+        const size_t count = std::min(arrivals_, kNetworkPictures);
+        auto sorted = arrivedLate_;
+        const auto usual = sorted.begin() + count * (100 - kNetworkLatePercent) / 100;
+        std::nth_element(sorted.begin(), usual, sorted.begin() + count);
+        const int64_t earliest = *std::min_element(sorted.begin(), usual + 1);
+        const bool low = mode_ == Mode::Immediate;
+        const int64_t quarterNs = periodNs_ / 4;
+        const int64_t uncoveredNs = *usual - earliest - quarterNs * (low ? 2 : 1);
+        const int64_t most = low && streamIntervalNs_ > periodNs_ * 3 / 2 ? 2 : 3;
+        const int64_t wantedNs =
+                quarterNs * std::clamp<int64_t>((uncoveredNs + quarterNs - 1) / quarterNs, 0, most);
+        if (wantedNs >= networkHoldNs_) {
+            networkHoldNs_ = wantedNs;
+            networkCalm_ = 0;
+        } else if (++networkCalm_ >= kNetworkCalm) {
+            networkHoldNs_ = std::max(networkHoldNs_ - quarterNs, wantedNs);
+            networkCalm_ = 0;
+        }
     }
     // Real VRR: the display refreshes when the frame comes, so the frame asks for the clock's
     // time itself and there is no vsync to round to. It is handed over the learned compositor
@@ -412,6 +465,8 @@ private:
         heldCount_ = heldLate_ = heldCalm_ = 0;
         heldPatience_ = kHeldPatience;
         heldTried_ = false;
+        networkHoldNs_ = 0;
+        networkCalm_ = 0;
     }
     void anchor(int64_t hostUs, int64_t readyNs) {
         clearTimeline();
@@ -437,6 +492,10 @@ private:
     unsigned heldPatience_ = kHeldPatience;
     bool heldTried_ = false;
     int64_t surplusSinceNs_ = 0;
+    std::array<int64_t, kNetworkPictures> arrivedLate_{};
+    size_t arrivals_ = 0;
+    int64_t networkHoldNs_ = 0;
+    unsigned networkCalm_ = 0;
     bool anchored_ = false;
     int64_t anchorHostUs_ = 0;
     int64_t anchorLocalNs_ = 0;

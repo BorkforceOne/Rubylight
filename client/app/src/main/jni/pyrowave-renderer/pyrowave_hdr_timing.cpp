@@ -380,6 +380,10 @@ void Renderer::logPresentStatsIfDue(uint64_t now) {
     const float imageWaitMs = float(stats.acquireWaitUs / double(stats.frames) / 1000.0);
     LOGI("%.1f fps presented: wait for swapchain image %.2f ms, replaced while waiting %u",
          stats.frames / seconds, imageWaitMs, stats.replaced);
+    if (directScreen.shown()) {
+        LOGI("Direct to screen: %.1f ms from ready to shown at least, %.1f ms more for the network",
+             presentTiming.leadNs() / 1e6, presentTiming.networkHoldNs() / 1e6);
+    }
     lastWaitImageMs = imageWaitMs;
     if (framePacingMode == HOST_TIMES_MODE) {
         // A frame without a host time is shown as it arrives and is not counted.

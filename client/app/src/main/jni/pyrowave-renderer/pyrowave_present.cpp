@@ -364,8 +364,18 @@ void Renderer::presentLoop() {
                 // The picture on the layer once more, or while others keep coming the next one instead
                 below = belowAsked;
                 belowNew = schedule.ready() >= 0;
-                if (!belowNew && schedule.held() < 0) schedule.hold(shownSlot);
-                index = belowNew ? schedule.beginPresent() : schedule.beginRedraw();
+                if (!belowNew) {
+                    if (schedule.held() < 0) schedule.hold(shownSlot);
+                    index = schedule.beginRedraw();
+                    if (index < 0 && schedule.inFlight() > 0) {
+                        // Its planes are being decoded into already: the picture that comes of it goes there
+                        slotReady.wait_for(lock, std::chrono::milliseconds(100),
+                                           [this] { return stopPresenter || failed || schedule.ready() >= 0; });
+                        if (stopPresenter || failed) return;
+                        belowNew = schedule.ready() >= 0;
+                    }
+                }
+                if (belowNew) index = schedule.beginPresent();
             } else if (schedule.ready() >= 0) {
                 index = schedule.beginPresent();
             } else if (pendingLut.hasUpdate) {
@@ -594,7 +604,8 @@ bool Renderer::presentSlot(int index) {
     }
     const uint64_t afterAcquire = nowUs();
     const bool direct = directScreen.drawing();
-    presentTiming.holdRefreshes(holdsRefreshes());
+    // A picture for the window below the layer keeps its turn among the layer's
+    if (!belowNow) presentTiming.holdRefreshes(holdsRefreshes());
 
     // Immediate and Balanced modes keep the freshest output (Balanced then paces it on the vsync
     // grid with zero cushion). In-order paced modes (CapFps, Smoothness, HostTimes) retain the

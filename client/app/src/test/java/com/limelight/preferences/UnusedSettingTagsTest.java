@@ -55,6 +55,12 @@ public class UnusedSettingTagsTest {
         // Low latency has no predicted pictures
         prefs.edit().putString("frame_pacing", "latency").commit();
         assertNull(reason(key));
+        // Unlocked above the screen's refresh Balanced goes by the PC's frame times, Low latency still as they come
+        prefs.edit().putBoolean("checkbox_unlock_fps", true).putString("list_fps", "500").commit();
+        assertNull(reason(key));
+        prefs.edit().putString("frame_pacing", "balanced").remove(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING).commit();
+        assertEquals("Not used with Show all frame rates", reason(key));
+        prefs.edit().putBoolean("checkbox_unlock_fps", false).putString("frame_pacing", "latency").commit();
         prefs.edit().putBoolean(PreferenceConfiguration.FRAME_WARP_PREF_STRING, true).commit();
         assertEquals("Not used with Frame Warp", reason(key));
     }

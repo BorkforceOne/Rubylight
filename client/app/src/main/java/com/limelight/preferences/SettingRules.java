@@ -132,6 +132,8 @@ final class SettingRules {
                         return unusedWith(context, FramePacingChoice.CAP_FPS.equals(pacing) ?
                                 R.string.pacing_balanced_alt : R.string.pacing_smoothness);
                     }
+                    // Balanced then goes by the PC's frame times (FramePacingPolicy.pacesOffReportedRefresh).
+                    if (unlockedExceedsDisplayRefresh(context, prefs)) return unusedWith(context, R.string.title_unlock_fps);
                     return FrameGenerationChoice.fromPreference(
                             prefs.getString(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING, null)).on() ?
                             unusedWith(context, R.string.title_frame_generation) : null;
