@@ -755,7 +755,7 @@ pub(super) fn secure_profile_with(
     // Lock what is private directly, without ever resetting its ACL to
     // inherit users' read access from `profile` or `root`.
     let folders = || private.folders.iter().chain(&private.previous);
-    let counted = ["credentials", "backups"].map(|folder| profile.join(folder));
+    let counted = ["credentials", "networks", "backups"].map(|folder| profile.join(folder));
     let mut first = None;
     let mut failed = |path: &Path, error: anyhow::Error| {
         line(format!("warning: securing the profile: {error:#}"));

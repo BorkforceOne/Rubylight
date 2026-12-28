@@ -141,6 +141,7 @@ fn private_folders_and_files_are_restricted_directly_without_resetting_to_users_
             (temp.path().join("Butterpollo"), true),
             (profile.clone(), true),
             (profile.join("credentials"), false),
+            (profile.join("networks"), false),
             (profile.join("backups"), false),
             (profile.join("crashes"), false),
             (previous.clone(), false),
@@ -151,6 +152,7 @@ fn private_folders_and_files_are_restricted_directly_without_resetting_to_users_
         *inherited.borrow(),
         [
             profile.join("credentials"),
+            profile.join("networks"),
             profile.join("backups"),
             profile.join("crashes"),
             previous,
@@ -178,11 +180,12 @@ fn a_failed_step_leaves_no_later_one_out_but_a_link_does() -> Result<()> {
     .unwrap_err();
     assert_eq!(error.to_string(), format!("restricting {}", root.display()));
     let keys = profile.join("credentials");
+    let networks = profile.join("networks");
     let backups = profile.join("backups");
     assert!(
         steps
             .take()
-            .starts_with(&[root.into(), profile.clone(), keys, backups])
+            .starts_with(&[root.into(), profile.clone(), keys, networks, backups])
     );
     if !system::elevated() {
         return Ok(());
@@ -251,7 +254,12 @@ fn what_cannot_be_restricted_does_not_keep_the_rest_from_it() -> Result<()> {
         .collect();
     assert_eq!(inherited, left);
     // These count, as before, but no longer keep the settings from it.
-    for path in [root.clone(), profile.clone(), profile.join("credentials")] {
+    for path in [
+        root.clone(),
+        profile.clone(),
+        profile.join("credentials"),
+        profile.join("networks"),
+    ] {
         let (secured, tried, inherited) = secure(std::slice::from_ref(&path));
         assert!(!secured);
         assert_eq!(tried, all);

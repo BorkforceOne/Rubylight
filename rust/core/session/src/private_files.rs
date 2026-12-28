@@ -11,8 +11,8 @@ const FILES: [&str; 4] = [
     "sunshine_credentials.json",
     "vibeshine_state.json",
 ];
-/// Keys, backups of the profile, and crash dumps.
-const FOLDERS: [&str; 3] = ["credentials", "backups", "crashes"];
+/// Keys, the keys of private networks, backups of the profile, and crash dumps.
+const FOLDERS: [&str; 4] = ["credentials", "networks", "backups", "crashes"];
 /// The file the installed host says its port in, for the launcher, which runs as the user.
 pub const PORT_FILE: &str = "port.conf";
 /// What follows the profile's name in the name of an older one that setup moved aside.
@@ -178,7 +178,7 @@ mod tests {
         }
         assert_eq!(
             private.folders,
-            ["credentials", "backups", "crashes"].map(|folder| profile.join(folder))
+            ["credentials", "networks", "backups", "crashes"].map(|folder| profile.join(folder))
         );
         assert_eq!(
             private.files,
