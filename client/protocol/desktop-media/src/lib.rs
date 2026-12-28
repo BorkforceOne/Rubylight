@@ -57,6 +57,9 @@ pub mod render_device;
 pub mod sdl;
 pub mod second_screen;
 pub mod shortcuts_runtime;
+// Only Apple TV feeds it; every platform compiles and tests its queue.
+#[cfg_attr(not(target_os = "tvos"), allow(dead_code))]
+pub mod siri_remote;
 pub mod steam_controller_2026;
 pub mod stream;
 pub mod timing_csv;

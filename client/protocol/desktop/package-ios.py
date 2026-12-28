@@ -185,6 +185,8 @@ def build_info_plist(
                 {"ProfileName": "MicroGamepad"},
             ],
             "GCSupportsControllerUserInteraction": True,
+            # Keep the physical Siri Remote distinct from the Apple TV Remote app.
+            "GCSupportsMultipleMicroGamepads": True,
             "NSLocalNetworkUsageDescription": (
                 "Discover and stream from the gaming PCs you pair with Nightjar."
             ),

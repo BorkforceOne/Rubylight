@@ -81,6 +81,9 @@ either (libsdl-org/SDL issue 10876; pull request 14157 adds no Vulkan path).
   on the GameController path. Only while passing that specific press up the responder chain does
   the view enable controller UI interaction. Each press keeps its original route until it ends,
   is cancelled or the view loses its window or active state.
+- `patches/tvos-remote-keys.patch` follows the Back patch. It keeps physical keyboard keys
+  separate from Siri Remote presses and sends clickpad contacts and clicks to Nightjar while
+  the optional pointer is active. Back and Play/Pause stay on the local route.
 - `patches/metal-command-queue.patch` (Metal renderer and Metal GPU backend; macOS, iOS and tvOS)
   puts the renderer's `MTLCommandQueue` in its property `SDL.renderer.metal.command_queue`, for
   MetalFX and a connected monitor. Changed 2026-12-22: it also calls the function in the global

@@ -1269,6 +1269,7 @@ impl Streaming {
         {
             return false;
         }
+        self.follow_pointer_with_sprite(renderer);
         // The planes gave up, or a color LUT took the pictures from them: the renderer shows them.
         if self.reported_on_planes != self.kms_usable() {
             self.send_display_caps(renderer);

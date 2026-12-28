@@ -328,6 +328,9 @@ impl Streaming {
     /// loop instead of leaving for this side's PC from the input filter.
     pub fn set_split_input_held(&mut self, held: bool) {
         self.split.get_or_insert_with(Default::default).input_held = held;
+        if held {
+            self.close_remote_pointer();
+        }
     }
 
     /// Whether a split screen panel holds this side's input ([`Self::set_split_input_held`]).

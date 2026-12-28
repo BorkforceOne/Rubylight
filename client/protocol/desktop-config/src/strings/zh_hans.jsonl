@@ -3500,3 +3500,5 @@
 ["Native decoders are now on by default. If the picture looks wrong, turn them off.", "原生解码器现在默认开启。如果画面显示不正常，请将其关闭。"]
 ["Turn off", "关闭"]
 ["Native decoders are off. FFmpeg will decode the next stream.", "原生解码器已关闭。下一个流将由 FFmpeg 解码。"]
+["Remote as mouse", "遥控器当鼠标"]
+["Start each stream with the Siri Remote’s clickpad as the PC’s mouse, on Apple TV. Leave it off unless you want it in every stream; Control Center changes only the current one.", "在 Apple TV 上，每次串流开始时将 Siri Remote 的触控板用作电脑的鼠标。除非每次串流都需要，否则请保持关闭；控制中心只更改当前串流。"]

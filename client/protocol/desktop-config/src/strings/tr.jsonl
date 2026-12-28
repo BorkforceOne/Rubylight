@@ -3500,3 +3500,5 @@
 ["Native decoders are now on by default. If the picture looks wrong, turn them off.", "Yerel çözücüler artık varsayılan olarak açık. Görüntü yanlış görünüyorsa kapatın."]
 ["Turn off", "Kapat"]
 ["Native decoders are off. FFmpeg will decode the next stream.", "Yerel çözücüler kapalı. Bir sonraki akışı FFmpeg çözecek."]
+["Remote as mouse", "Kumandayla fare"]
+["Start each stream with the Siri Remote’s clickpad as the PC’s mouse, on Apple TV. Leave it off unless you want it in every stream; Control Center changes only the current one.", "Apple TV’de her yayını, Siri Remote’un tıklama yüzeyi bilgisayarın faresi olacak şekilde başlatır. Her yayında istemiyorsanız kapalı bırakın; Kontrol Merkezi yalnızca geçerli yayını değiştirir."]

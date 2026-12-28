@@ -746,6 +746,9 @@ impl App {
     }
 
     pub(super) fn handle_launcher_event(&mut self, event: &SDL_Event) {
+        if cfg!(target_os = "tvos") && nightjar_desktop_media::siri_remote::pointer_select(event) {
+            return;
+        }
         if self.work.handle_sdl_event(event) {
             self.drain_work_agent_action();
             self.window_changed = true;

@@ -1444,6 +1444,10 @@ impl App {
         let after_events = Instant::now();
         self.flush_due_radial_start_tap(after_events);
         self.sync_radial_overlay_isolation();
+        #[cfg(target_os = "tvos")]
+        if let Some((streaming, _)) = self.streaming.as_mut() {
+            streaming.service_remote_pointer(self.window, self.renderer, crate::ios_main::wake);
+        }
         // Service due 250 Hz controller-mouse ticks immediately after event waiting, before any
         // presentation or render pass can delay packet transmission.
         if !self.overlay.pc_keyboard.visible
@@ -1684,6 +1688,9 @@ impl App {
                 "The Steam Deck’s motion sensor is off, so the PC gets no motion. In Steam’s controller layout for Nightjar, choose a gyro behavior other than None and assign it to an unused back button.",
             ));
         }
+        // A native callback may have queued motion while this pass was preparing the frame.
+        #[cfg(target_os = "tvos")]
+        streaming.service_remote_pointer(window, renderer, crate::ios_main::wake);
         let gui = &mut self.gui;
         // The input filter sends controller input while the present waits (direct_motion.rs).
         // While the built-in PC keyboard or Hold-Start radial wheel is active/pending, keep
@@ -2285,6 +2292,11 @@ impl App {
             return;
         }
         self.follow_steam_overlay();
+        if self.streaming.as_mut().is_some_and(|(streaming, _)| {
+            streaming.handle_remote_pointer_event(event, self.window, self.renderer)
+        }) {
+            return;
+        }
         // Split screen: the selector takes what moves the inputs, and the other side's
         // controllers play there.
         if self.split_selector_event(event)

@@ -5055,6 +5055,14 @@ scope = "layer"
 override_allowed = true
 
 [[desktop_setting]]
+key = "siri_remote_pointer"
+search = ["siri remote", "remote mouse", "apple tv remote", "trackpad"]
+rust_type = "bool"
+default_expr = "false"
+scope = "global"
+override_allowed = false
+
+[[desktop_setting]]
 key = "swap_face_buttons"
 rust_type = "bool"
 default_expr = "false"

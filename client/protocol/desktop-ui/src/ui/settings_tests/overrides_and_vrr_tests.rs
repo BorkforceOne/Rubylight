@@ -94,6 +94,7 @@ fn the_section_key_table_is_what_the_page_draws() {
             target_os = "tvos"
         )),
         "shift_wheel_vertical" | "raw_mouse" => cfg!(target_os = "macos"),
+        "siri_remote_pointer" => cfg!(target_os = "tvos"),
         "graphics_card" => graphics_card_here(),
         other if crate::ui::settings::ios::is_ios_only(other) => cfg!(target_os = "ios"),
         _ => true,
@@ -958,6 +959,7 @@ fn the_controller_editor_keeps_every_key_and_default() {
         [
             "controllers",
             "multi_controller",
+            "siri_remote_pointer",
             "disable_rumble",
             "rumble_feel",
             "gamepad_menu_combo",

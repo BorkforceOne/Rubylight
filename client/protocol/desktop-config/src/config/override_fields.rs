@@ -378,6 +378,7 @@ settings_fields!(
     bool frame_warp,
     bool motion_cover,
     bool console_home,
+    bool siri_remote_pointer,
     bool quick_resume,
     bool input_only_any_host,
     bool settings_more_open,

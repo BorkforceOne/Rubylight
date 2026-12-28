@@ -751,6 +751,8 @@ pub(in crate::ui) struct Rows<'a> {
     pub(super) found: [usize; SECTION_COUNT],
     /// On a TV, whose rows for the desktop alone are left out (`super::tv`).
     pub(super) tv: bool,
+    /// On an Apple TV (`Launcher::apple_tv`), which alone has the Siri Remote's row.
+    pub(super) apple_tv: bool,
     /// On iOS / iPadOS, hiding desktop-only rows and showing mobile rows (`super::ios`).
     pub(super) ios: bool,
     /// A Windows or Linux computer with a touch screen, which has the finger taps' rows
@@ -982,6 +984,7 @@ impl Rows<'_> {
             // A section the TV leaves out of its list has no rows for the search to find either.
             && !(self.tv && (super::tv::hides(id) || super::tv::hides_section(self.section)))
             && !(self.ios && super::ios::hides(id))
+            && (self.apple_tv || !super::tv::is_apple_tv_only(id))
             && (self.ios
                 || !super::ios::is_ios_only(id)
                 || super::finger_tap_rows::here(id, self.touch_screen))
@@ -1453,6 +1456,7 @@ mod tests {
                 sources: &[],
                 own: "",
                 tv: false,
+                apple_tv: false,
                 ios: false,
                 touch_screen: false,
                 section: "Expert",

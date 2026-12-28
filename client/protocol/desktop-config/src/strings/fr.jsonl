@@ -3500,3 +3500,5 @@
 ["Native decoders are now on by default. If the picture looks wrong, turn them off.", "Les décodeurs natifs sont désormais activés par défaut. Si l’image s’affiche mal, désactivez-les."]
 ["Turn off", "Désactiver"]
 ["Native decoders are off. FFmpeg will decode the next stream.", "Les décodeurs natifs sont désactivés. FFmpeg décodera le flux suivant."]
+["Remote as mouse", "Télécommande en souris"]
+["Start each stream with the Siri Remote’s clickpad as the PC’s mouse, on Apple TV. Leave it off unless you want it in every stream; Control Center changes only the current one.", "Sur Apple TV, chaque stream démarre avec le pavé cliquable de la Siri Remote comme souris du PC. Laissez désactivé sauf si vous le voulez à chaque stream ; le Centre de contrôle ne change que le stream en cours."]

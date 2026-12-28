@@ -283,6 +283,13 @@ impl Streaming {
                 auto.policy.locked() == Some(nightjar_policy::cursor_mode::Mode::Absolute)
             });
         let reconnect_recovery = connecting.plan.recovery.is_some();
+        let remote_pointer = remote_pointer::RemotePointer::start(
+            cfg!(target_os = "tvos"),
+            settings.siri_remote_pointer,
+            connecting.host_id,
+            connecting.plan.app.id,
+            reconnect_recovery,
+        );
         let dvr = facts.stream_dvr.then(dvr::Dvr::default);
         let spatial_sound = spatial_sound::Live::new(
             &facts.spatial_sound,
@@ -325,6 +332,7 @@ impl Streaming {
             connecting.plan.display_name.clone(),
         );
         let mut streaming = Self {
+            remote_pointer,
             usb,
             usb_refused,
             direct_motion,
@@ -473,7 +481,7 @@ impl Streaming {
             confined_rect: None,
             settings,
             microphone,
-            cursor: cursor::Cursor::default(),
+            cursor: cursor::Cursor::for_system(),
             cursor_warning: false,
             text_field: text_field::TextField::default(),
             ime_guard: ime_guard::StreamImeGuard::default(),
@@ -548,6 +556,7 @@ impl Streaming {
             keys_down: HashSet::new(),
             shortcut_held: None,
             mouse_down: HashSet::new(),
+            physical_left_in_mouse_down: false,
             touch: touch::Touch::default(),
             taps_kept: finger_taps::system_keeps_taps(),
             touchpad: touchpad::Touchpad::default(),
@@ -892,6 +901,7 @@ impl Streaming {
     /// Suspends stream input, mic/audio session, and device haptics/sensors when iOS enters the
     /// background so no keys, buttons, touches, or GPU/audio resources hang while suspended.
     pub fn suspend_for_background(&mut self, window: *mut SDL_Window, pads: &mut Gamepads) {
+        self.remote_pointer.suspended = true;
         self.microphone = None;
         self.mobile.ios_audio_mic_state = None;
         pads.stop_rumble();
@@ -912,6 +922,7 @@ impl Streaming {
     /// Resumes stream sensors, audio session/playback and mic, and requests a fresh
     /// IDR keyframe when iOS returns to the foreground.
     pub fn resume_from_foreground(&mut self, window: *mut SDL_Window) {
+        self.remote_pointer.suspended = false;
         self.shared.background_muted.store(false, Ordering::Relaxed);
         self.mobile.resumed_at = Some(Instant::now());
         #[cfg(any(target_os = "ios", target_os = "tvos"))]

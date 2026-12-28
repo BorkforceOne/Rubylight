@@ -3500,3 +3500,5 @@
 ["Native decoders are now on by default. If the picture looks wrong, turn them off.", "Bộ giải mã gốc hiện được bật theo mặc định. Nếu hình ảnh hiển thị sai, hãy tắt chúng."]
 ["Turn off", "Tắt"]
 ["Native decoders are off. FFmpeg will decode the next stream.", "Bộ giải mã gốc đang tắt. FFmpeg sẽ giải mã luồng tiếp theo."]
+["Remote as mouse", "Điều khiển làm chuột"]
+["Start each stream with the Siri Remote’s clickpad as the PC’s mouse, on Apple TV. Leave it off unless you want it in every stream; Control Center changes only the current one.", "Trên Apple TV, mỗi luồng bắt đầu với bàn di bấm của Siri Remote làm chuột của PC. Hãy để tắt trừ khi bạn muốn dùng ở mọi luồng; Trung tâm điều khiển chỉ đổi luồng hiện tại."]

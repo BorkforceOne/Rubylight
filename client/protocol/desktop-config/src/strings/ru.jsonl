@@ -3500,3 +3500,5 @@
 ["Native decoders are now on by default. If the picture looks wrong, turn them off.", "Нативные декодеры теперь включены по умолчанию. Если изображение выглядит неправильно, выключите их."]
 ["Turn off", "Выключить"]
 ["Native decoders are off. FFmpeg will decode the next stream.", "Нативные декодеры выключены. Следующий поток декодирует FFmpeg."]
+["Remote as mouse", "Пульт как мышь"]
+["Start each stream with the Siri Remote’s clickpad as the PC’s mouse, on Apple TV. Leave it off unless you want it in every stream; Control Center changes only the current one.", "На Apple TV каждая трансляция начинается с сенсорной панелью Siri Remote в роли мыши ПК. Оставьте выключенным, если это не нужно в каждой трансляции; Центр управления меняет только текущую."]

@@ -15,9 +15,14 @@ class RemoteBack(unittest.TestCase):
     @unittest.skipUnless(shutil.which("patch") and shutil.which("cc"), "needs patch and a C compiler")
     def test_press_ownership(self):
         with tempfile.TemporaryDirectory() as work:
-            source = Path(work) / "SDL_uikitview.m"
-            shutil.copyfile(SDL / "SDL/src/video/uikit/SDL_uikitview.m", source)
-            subprocess.run(["patch", "-p4", "-i", str(PATCH)], cwd=work, check=True)
+            # Match ios-deps.sh, including the second patch to the same UIKit responder.
+            for path in ("src/video/uikit/SDL_uikitview.m", "src/events/SDL_touch.c"):
+                target = Path(work) / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(SDL / "SDL" / path, target)
+            source = Path(work) / "src/video/uikit/SDL_uikitview.m"
+            for change in (PATCH, PATCH.with_name("tvos-remote-keys.patch")):
+                subprocess.run(["patch", "-p1", "-F0", "-i", str(change)], cwd=work, check=True)
             view = source.read_text(encoding="utf-8")
             policy = view.split("// Begin remote press policy", 1)[1].split("// End remote press policy", 1)[0]
             # Each token stands for a distinct UIKit press. An unmatched end must never
@@ -56,3 +61,10 @@ int main(void) {
             self.assertIn("name:UIApplicationWillResignActiveNotification", view)
             self.assertIn("[self clearRemotePresses:nil]", view)
             self.assertNotIn("ControllerHolds", view)
+            route = view.split("- (NSSet<UIPress *> *)routeRemote:", 1)[1].split("return keyboard;", 1)[0]
+            self.assertLess(route.index("if (press.key)"), route.index("handleRemoteSelect:press"))
+            self.assertIn("UIPressTypeMenu", route)
+            select = view.split("- (BOOL)handleRemoteSelect:", 1)[1].split("if (down)", 1)[0]
+            self.assertIn("case SDL_SCANCODE_RETURN:", select)
+            self.assertNotIn("SDL_SCANCODE_ESCAPE", select)
+            self.assertNotIn("SDL_SCANCODE_PAUSE", select)

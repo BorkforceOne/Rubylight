@@ -1721,3 +1721,18 @@ fn turn_off_native_reaches_the_effective_override() {
         }
     }
 }
+
+#[test]
+fn siri_remote_pointer_defaults_off_and_round_trips() {
+    assert!(!Settings::default().siri_remote_pointer);
+    let old: Settings = serde_json::from_str("{}").unwrap();
+    assert!(!old.siri_remote_pointer, "an older file gets it off");
+    let on: Settings = serde_json::from_str(r#"{"siri_remote_pointer": true}"#).unwrap();
+    assert!(on.siri_remote_pointer);
+    let saved = serde_json::to_value(&on).unwrap();
+    assert_eq!(saved["siri_remote_pointer"], serde_json::json!(true));
+    assert!(
+        !DESKTOP_OVERRIDE_KEYS.contains(&"siri_remote_pointer"),
+        "global"
+    );
+}

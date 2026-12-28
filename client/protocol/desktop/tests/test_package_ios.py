@@ -298,7 +298,8 @@ class IosPackagingTests(unittest.TestCase):
         self.assertNotIn("NSMicrophoneUsageDescription", info)
         self.assertNotIn("NSCameraUsageDescription", info)
         for key, wrong in (("DTPlatformName", "iphoneos"), ("UIDeviceFamily", [1, 2]),
-                           ("CFBundleSupportedPlatforms", ["iPhoneOS"]), ("GCSupportedGameControllers", [])):
+                           ("CFBundleSupportedPlatforms", ["iPhoneOS"]), ("GCSupportedGameControllers", []),
+                           ("GCSupportsMultipleMicroGamepads", False)):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 verify_ios_bundle.check_info_plist({**info, key: wrong}, platform="tvos")
 

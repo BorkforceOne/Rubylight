@@ -62,6 +62,7 @@ else
   sdl_patches+=(
     "$here"/../vendor/sdl3-src/patches/tvos-pq-present.patch
     "$here"/../vendor/sdl3-src/patches/tvos-back-leaves.patch
+    "$here"/../vendor/sdl3-src/patches/tvos-remote-keys.patch
   )
 fi
 stamp=$(cat "$0" "${ffmpeg_patches[@]}" "${sdl_patches[@]}" | shasum -a 256 | cut -c1-12)

@@ -230,6 +230,7 @@ mod launch_curtain;
 mod microphone_watch;
 mod notices;
 mod power_watch;
+mod remote_pointer;
 mod render;
 pub use render::LensSupport;
 pub use render::display_of_monitor;
@@ -370,6 +371,8 @@ const MSG_STREAM_AUDIO_UNMUTED: &str = en("Stream audio unmuted");
 pub(super) use nightjar_policy::recovery::{automatic_bitrate_start, reconnect_bitrate_start};
 
 pub struct Streaming {
+    // Disarm and release before the session closes even when finish() is bypassed.
+    remote_pointer: remote_pointer::RemotePointer,
     pub session: Session,
     pub shared: Arc<Shared>,
     pub mobile: mobile_runtime::MobileRuntime,
@@ -734,6 +737,7 @@ pub struct Streaming {
     /// A shortcut's chord held on the PC, and when it goes up.
     shortcut_held: Option<(crate::shortcuts_runtime::Held, Instant)>,
     mouse_down: HashSet<u8>,
+    physical_left_in_mouse_down: bool,
     touch: touch::Touch,
     /// The system keeps three- and four-finger touches for itself (`finger_taps`), as last looked.
     taps_kept: bool,
@@ -1257,6 +1261,9 @@ impl Streaming {
         hard_hold_approval: bool,
     ) {
         self.agent_approval_holds_cursor = hard_hold_approval;
+        if release_capture || hard_hold_approval {
+            self.close_remote_pointer();
+        }
         self.direct_motion.set_banner_pointer_isolated(
             self.agent_approval_holds_cursor || self.agent_banner_pointer_active,
         );
@@ -1279,6 +1286,9 @@ impl Streaming {
             return;
         }
         self.agent_banner_pointer_active = active;
+        if active {
+            self.close_remote_pointer();
+        }
         self.direct_motion.set_banner_pointer_isolated(
             self.agent_approval_holds_cursor || self.agent_banner_pointer_active,
         );

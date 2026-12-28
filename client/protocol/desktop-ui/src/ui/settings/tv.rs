@@ -240,6 +240,13 @@ pub(in crate::ui) fn starts_games(tv: bool) -> bool {
     !tv || cfg!(target_os = "tvos")
 }
 
+/// Rows only an Apple TV draws: no computer, phone or webOS TV has a Siri Remote.
+const APPLE_TV_ONLY: &[&str] = &["siri_remote_pointer"];
+
+pub(super) fn is_apple_tv_only(id: &str) -> bool {
+    APPLE_TV_ONLY.contains(&id)
+}
+
 pub(super) fn hides(id: &str) -> bool {
     if cfg!(target_os = "tvos") {
         APPLE_TV_HIDDEN.contains(&id) || super::ios::hides(id)

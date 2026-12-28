@@ -462,6 +462,8 @@ impl Streaming {
             && (self.pads_focused() || self.settings.background_controllers)
             && pads.mouse_active()
         {
+            // Release a remote drag before the gamepad can take over the left button.
+            self.close_remote_pointer();
             pads.set_mouse_lines(self.mouse_lines());
             let points = self.stick_may_point();
             let mut active = false;
@@ -638,7 +640,11 @@ impl Streaming {
             ControlEvent::CursorShape(shape) => match self.cursor.apply(shape) {
                 Ok(true) => self.needs_redraw = true,
                 Ok(false) => {}
-                Err(error) => self.cursor_error(error),
+                Err(error) => {
+                    // The default arrow stands in for the sprite now.
+                    self.needs_redraw |= self.cursor.draws_overlay();
+                    self.cursor_error(error);
+                }
             },
             ControlEvent::CursorPosition(pos) => {
                 if self.cursor.apply_position(pos) {
@@ -687,7 +693,9 @@ impl Streaming {
             #[cfg(not(target_os = "ios"))]
             ControlEvent::TextInput(notice) => {
                 let playing = self.session.input(|q| q.playing(Instant::now()));
-                self.text_field.notice(&notice, playing);
+                let remote_pointer = self.remote_pointer_on();
+                self.text_field
+                    .notice_from_host(&notice, playing, remote_pointer);
             }
             ControlEvent::ClipboardSync(frame) => {
                 if let Some(step) = self

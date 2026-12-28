@@ -3500,3 +3500,5 @@
 ["Native decoders are now on by default. If the picture looks wrong, turn them off.", "ネイティブデコーダーは既定でオンになりました。映像がおかしい場合はオフにしてください。"]
 ["Turn off", "オフにする"]
 ["Native decoders are off. FFmpeg will decode the next stream.", "ネイティブデコーダーはオフです。次のストリームは FFmpeg でデコードされます。"]
+["Remote as mouse", "リモコンをマウスに"]
+["Start each stream with the Siri Remote’s clickpad as the PC’s mouse, on Apple TV. Leave it off unless you want it in every stream; Control Center changes only the current one.", "Apple TV で、Siri Remote のクリックパッドを PC のマウスにして各ストリームを開始します。毎回使いたい場合を除きオフのままにしてください。コントロールセンターでの変更は現在のストリームだけに適用されます。"]

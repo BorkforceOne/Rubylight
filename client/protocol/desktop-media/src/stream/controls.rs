@@ -182,6 +182,7 @@ impl Streaming {
                     .and_then(|auto| auto.policy.locked()),
             );
             system_keys::carry(self.host_id, self.plan.app.id, self.system_keys_toggled);
+            self.carry_remote_pointer();
         }
         Some(plan)
     }
@@ -574,6 +575,7 @@ impl Streaming {
             host_shapes: self.facts.cursor_shapes,
             host_position: self.facts.cursor_position,
             sdl_cursor_shows,
+            overlay_only: self.cursor.overlay_only,
             kms_engaged: self.kms_engaged(),
             automatic: self.mouse_auto.is_some(),
         }
@@ -628,6 +630,12 @@ impl Streaming {
         {
             let was_automatic = self.cursor.automatic;
             self.cursor.clear();
+            if ask.overlay_only {
+                eprintln!(
+                    "nightjar: cursor overlay: local {}, automatic {}, absolute input {}",
+                    request.enabled, request.automatic, self.absolute
+                );
+            }
             self.cursor.enabled = request.enabled;
             self.cursor.overlay_mode = request.overlay_mode;
             self.cursor.want_position = request.want_position;
@@ -704,6 +712,7 @@ impl Streaming {
         self.focused = unsafe { SDL_GetWindowFlags(window) & SDL_WINDOW_INPUT_FOCUS != 0 };
         let on = on && self.takes_input() && !self.agent_approval_holds_cursor;
         self.captured = on;
+        self.close_remote_pointer_if_blocked(window);
         #[cfg(target_os = "macos")]
         if !on || !self.focused {
             self.release_trackpad();
@@ -773,8 +782,12 @@ impl Streaming {
     }
 
     pub(super) fn raise_all_keys_with_pad_mask(&mut self, active_pads_mask: u16) {
+        self.close_remote_pointer();
         self.release_shortcut();
         self.lone_modifier = None;
+        if cfg!(target_os = "tvos") && std::mem::take(&mut self.physical_left_in_mouse_down) {
+            self.mouse_down.remove(&mouse_button::LEFT);
+        }
         let (direct_keys, direct_buttons) = self.direct_motion.take_sent_down();
         let ref_size = (
             self.facts.width.clamp(1, i32::from(i16::MAX)) as i16,
@@ -1620,6 +1633,7 @@ impl Streaming {
                 }
                 if self.menu_visible && !self.session_page_open {
                     self.shortcut_sheet = Some(from);
+                    self.close_remote_pointer();
                     self.needs_redraw = true;
                 }
             }

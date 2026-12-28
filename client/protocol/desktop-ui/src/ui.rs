@@ -174,6 +174,8 @@ pub struct Launcher {
     pub back_goes_home: bool,
     /// Back would leave from what was drawn last: tvOS takes it then (`back_goes_home` only).
     pub back_leaves: bool,
+    /// On an Apple TV, whose Siri Remote can be the PC's mouse.
+    pub apple_tv: bool,
     /// The size Interface scale's Auto stands for, in percent, where the app knows it better than
     /// the screen's size tells: webOS on a TV or Dynamic Type on iOS. None: `viewport_scale::auto_percent`.
     pub auto_zoom: Option<u32>,
@@ -508,6 +510,7 @@ impl Launcher {
             tv: cfg!(target_os = "tvos"),
             back_goes_home: cfg!(target_os = "tvos"),
             back_leaves: false,
+            apple_tv: cfg!(target_os = "tvos"),
             auto_zoom: None,
             ios: cfg!(target_os = "ios"),
             controller_mapping: crate::gamepad_types::Mapping::default(),
