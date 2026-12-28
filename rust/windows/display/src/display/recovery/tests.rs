@@ -687,6 +687,8 @@ fn reapplied_timing_controls_teardown() -> Result<()> {
             || Ok(initial),
         )?;
         applied?;
+        // The layout is captured after acquisition, before turning the other displays off.
+        let baseline = arrangement_mode(&settings, initial, None, None);
         let wanted = recalled(settings.held, None, tablet).unwrap();
         let (_, applied) = apply_physical_mode(
             &mut settings,
@@ -712,7 +714,20 @@ fn reapplied_timing_controls_teardown() -> Result<()> {
             )
         };
         assert!(restore(landed));
-        assert!(!restore(initial), "a later manual timing must survive");
+        // The arrangement goes back first. Its own snapshot must not reintroduce
+        // the acquisition timing, even if a partial repair changed the rate.
+        let finish = |live| {
+            let shown = arrangement_mode(&settings, baseline, Some(live), None);
+            if restore(shown) { previous } else { shown }
+        };
+        assert_eq!(finish(landed), desktop);
+        assert_eq!(baseline, desktop);
+        assert_eq!(finish(initial), initial, "a later manual choice survives");
+        assert_eq!(finish(tablet), tablet);
+        assert!(
+            !restore(initial),
+            "a skipped layout also leaves a manual choice alone"
+        );
         assert_eq!(
             journal,
             [
@@ -723,5 +738,133 @@ fn reapplied_timing_controls_teardown() -> Result<()> {
             ]
         );
     }
+    Ok(())
+}
+
+#[test]
+fn nominal_layout_readback_is_owned_without_a_mode_write() -> Result<()> {
+    let desktop = (1920, 1080, 60000);
+    let initial = (3840, 2160, 59940);
+    let stream = (3840, 2160, 60000);
+    let mut settings = Settings {
+        held: Some(stream),
+        mode: Some((desktop, initial)),
+        ..Default::default()
+    };
+    let baseline = arrangement_mode(&settings, initial, None, None);
+    assert_eq!(recalled(settings.held, None, stream), None);
+    let mut journal = None;
+    observe_layout_mode(&mut settings, stream, stream, None, |old, landed| {
+        journal = Some((old, landed));
+        Ok(())
+    })?;
+    let (previous, applied) = settings.mode.unwrap();
+    // Even when arrangement restoration fails or is skipped, the guard recognizes 60.
+    assert!(crate::display_recovery::restore_mode_needed(
+        false, stream, applied, previous
+    ));
+    assert_eq!(journal, Some((desktop, stream)));
+    assert_eq!(
+        arrangement_mode(&settings, baseline, Some(stream), None),
+        desktop
+    );
+    assert_eq!(
+        arrangement_mode(&settings, baseline, Some(initial), None),
+        initial
+    );
+    observe_layout_mode(&mut settings, stream, stream, None, |_, _| {
+        panic!("redundant journal write")
+    })?;
+    Ok(())
+}
+
+#[test]
+fn failed_mode_recording_keeps_the_best_teardown_evidence() {
+    let desktop = (1920, 1080, 60000);
+    let initial = (3840, 2160, 59940);
+    let stream = (3840, 2160, 60000);
+    let mut settings = Settings {
+        held: Some(stream),
+        mode: Some((desktop, initial)),
+        ..Default::default()
+    };
+    let refused = || anyhow::anyhow!("journal unavailable");
+    assert!(
+        apply_physical_mode(
+            &mut settings,
+            stream,
+            stream,
+            None,
+            |_, _, _| Err(refused()),
+            || panic!("write without journal"),
+            || unreachable!()
+        )
+        .is_err()
+    );
+    assert_eq!(settings.mode, Some((desktop, initial)));
+    assert!(
+        apply_physical_mode(
+            &mut settings,
+            stream,
+            stream,
+            None,
+            |_, _, _| Ok(()),
+            || Ok(()),
+            || Err(anyhow::anyhow!("display gone"))
+        )
+        .is_err()
+    );
+    assert!(settings.mode_requested);
+    assert_eq!(settings.mode, Some((desktop, stream)));
+    let partial = (3840, 2160, 30000);
+    assert!(
+        apply_physical_mode(
+            &mut settings,
+            stream,
+            stream,
+            None,
+            |_, _, pending| if pending { Ok(()) } else { Err(refused()) },
+            || Err(anyhow::anyhow!("refresh refused")),
+            || Ok(partial)
+        )
+        .is_err()
+    );
+    assert!(!settings.mode_requested);
+    assert_eq!(settings.mode, Some((desktop, partial)));
+    assert!(
+        observe_layout_mode(&mut settings, stream, stream, None, |_, _| Err(refused())).is_err()
+    );
+    assert_eq!(settings.mode, Some((desktop, stream)));
+}
+
+#[test]
+fn an_unchanged_desktop_can_be_retimed_by_the_layout_alone() -> Result<()> {
+    let desktop = (3840, 2160, 60000);
+    let mut settings = Settings {
+        held: Some(desktop),
+        rotation: Some((1, 2)),
+        ..Default::default()
+    };
+    let portrait = (2160, 3840, 60000);
+    let recalled_rate = (2160, 3840, 59940);
+    let turn = settings.rotation;
+    let baseline = arrangement_mode(&settings, portrait, None, Some(2));
+    assert_eq!(baseline, portrait);
+    assert_eq!(recalled(settings.held, turn, recalled_rate), None);
+    observe_layout_mode(
+        &mut settings,
+        desktop,
+        recalled_rate,
+        turn,
+        |before, actual| {
+            assert_eq!((before, actual), (desktop, (3840, 2160, 59940)));
+            Ok(())
+        },
+    )?;
+    assert_eq!(settings.mode, Some((desktop, (3840, 2160, 59940))));
+    assert_eq!(
+        arrangement_mode(&settings, baseline, Some(recalled_rate), Some(2)),
+        portrait
+    );
     Ok(())
 }

@@ -488,7 +488,9 @@ pub(super) fn acquire_and_verify_layout<'a>(
         }
         _ => None,
     };
-    if let Some(display) = display.filter(|_| reapply_mode) {
+    if let Some(display) =
+        display.filter(|d| reapply_mode && (arrangement.is_some() || d.is_virtual()))
+    {
         // Applying the layout can recall the display's saved mode.
         display.apply_stream_mode("after layout");
     }

@@ -151,7 +151,19 @@ fn the_next_arrangement_adopts_the_original_layout_after_a_failed_restore() -> R
             ..Default::default()
         },
     );
+    // Guard teardown can succeed after the arrangement failed. Releasing
+    // this display must not release the layout needed by the retry.
+    journal.entries.insert(
+        "physical".into(),
+        Entry {
+            mode_rate: Some(((2560, 1440, 120000), (3840, 2160, 60000))),
+            ..Default::default()
+        },
+    );
     butterpollo_session::state::write_json(&path, &journal)?;
+    release_in(&path, "physical")?;
+    journal = serde_json::from_slice(&std::fs::read(&path)?)?;
+    assert!(!journal.entries.contains_key("physical"));
     let original = read_pending_arrangement(&path)?.expect("unfinished layout");
     assert_eq!(original.nodes[0].device_id, "physical");
     assert!(original.nodes[0].active);

@@ -57,7 +57,7 @@ fn display_slot(identity: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
     slot
 }
 
-fn clone_settings(settings: &super::Settings) -> super::Settings {
+pub(super) fn clone_settings(settings: &super::Settings) -> super::Settings {
     super::Settings {
         users: settings.users,
         mode: settings.mode,
@@ -576,8 +576,19 @@ impl Guard {
                 None => None,
             };
             let now = current_timing(&self.identity)?;
+            // If acquisition needed no write, the held timing was the desktop's.
+            let mut commit = SettingsCommit {
+                identity: &self.identity,
+                local,
+            };
             let Some(wanted) = recalled(Some(held), turn, now) else {
-                return Ok(());
+                return super::observe_layout_mode(
+                    &mut commit.local,
+                    held,
+                    now,
+                    turn,
+                    |before, actual| self.record_mode(before, actual, false),
+                );
             };
             tracing::info!(
                 output = %self.output,
@@ -586,11 +597,6 @@ impl Guard {
                 stream = %format_timing(wanted),
                 "Windows gave the display another mode; setting the stream's again"
             );
-            // If acquisition needed no write, the held timing was the desktop's.
-            let mut commit = SettingsCommit {
-                identity: &self.identity,
-                local,
-            };
             let (_, applied) = apply_physical_mode(
                 &mut commit.local,
                 held,

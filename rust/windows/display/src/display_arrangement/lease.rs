@@ -580,7 +580,7 @@ impl Lease {
 /// The last lease on a layout ended: put back the entry it `saved` and the user's layout.
 /// Returns `(wake_end, should_restore)`, where `should_restore` is false when the user
 /// changed a non-exclusive layout and teardown deliberately left their change intact.
-fn end_layout(state: &State, target: &str, saved: bool) -> Result<(Option<WakeEnd>, bool)> {
+fn end_layout(state: &mut State, target: &str, saved: bool) -> Result<(Option<WakeEnd>, bool)> {
     // Put the saved entry back even when the user changed the layout:
     // Windows recalls the entry for the remaining displays anyway once
     // the virtual display is removed.
@@ -589,10 +589,14 @@ fn end_layout(state: &State, target: &str, saved: bool) -> Result<(Option<WakeEn
         .as_ref()
         .is_some_and(|before| disabled_original_displays(&before.nodes, &state.applied))
         || settled(|| unchanged(&state.applied))?;
-    let Some(before) = state.before.as_ref() else {
+    let Some(before) = state.before.as_mut() else {
         crate::display_recovery::arrangement(None)?;
         return Ok((None, false));
     };
+    if restore && before.physical_lease_modes(true) {
+        // Keep the same user edit for a retry, a wake watch or crash recovery.
+        crate::display_recovery::arrangement(Some((before.clone(), state.applied.clone())))?;
+    }
     let woken = if saved {
         displays_to_watch(before, target)
     } else {
@@ -695,7 +699,7 @@ impl Drop for Lease {
             }
             return;
         }
-        let (ended, should_restore) = match end_layout(&state, &target, saved) {
+        let (ended, should_restore) = match end_layout(&mut state, &target, saved) {
             Ok((wake_end, should_restore)) => (Ok(wake_end), should_restore),
             Err(error) => (Err(error), true),
         };

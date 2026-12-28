@@ -233,6 +233,101 @@ fn recalled(held: Option<Timing>, turn: Option<(u32, u32)>, now: Timing) -> Opti
     held.map(|held| before_turn(held, turn))
         .filter(|&held| !timing_matches(held, now))
 }
+/// A layout alone can land on a different rational rate accepted by the stream.
+/// Record that observation at the layout boundary, never from a teardown probe.
+fn observe_layout_mode(
+    settings: &mut Settings,
+    held: Timing,
+    now: Timing,
+    turn: Option<(u32, u32)>,
+    journal: impl FnOnce(Timing, Timing) -> Result<()>,
+) -> Result<()> {
+    let (original, applied) = settings.mode.unwrap_or((held, held));
+    let actual = before_turn(now, turn);
+    if !settings.mode_requested && timing_matches_exact(applied, actual) {
+        return Ok(());
+    }
+    settings.mode = Some((original, actual));
+    settings.mode_requested = false;
+    journal(original, actual)
+}
+
+/// The arrangement is captured *after* acquisition. Only replace a captured
+/// timing owned by the physical lease. At release, preserve a later user mode
+/// instead of replaying the baseline over it, even on an exclusive layout.
+fn arrangement_mode(
+    settings: &Settings,
+    saved: Timing,
+    live: Option<Timing>,
+    saved_rotation: Option<u32>,
+) -> Timing {
+    let Some(held) = settings.held else {
+        return saved;
+    };
+    let (original, applied) = settings.mode.unwrap_or((held, held));
+    let turn = settings
+        .rotation
+        .map(|(start, end)| (start, saved_rotation.unwrap_or(end)));
+    let observed = match live {
+        Some(now) => before_turn(now, settings.rotation),
+        None => before_turn(saved, turn),
+    };
+    if crate::display_recovery::restore_mode_needed(
+        settings.mode_requested,
+        observed,
+        applied,
+        original,
+    ) {
+        if live.is_some() {
+            saved
+        } else {
+            before_turn(original, turn)
+        }
+    } else {
+        before_turn(observed, turn)
+    }
+}
+
+impl Snapshot {
+    /// Capture uses the snapshot itself. End-of-lease checks use the live
+    /// display before Windows has a chance to retime it while restoring.
+    pub(crate) fn physical_lease_modes(&mut self, ending: bool) -> bool {
+        let mut changed = false;
+        for node in self.nodes.iter_mut().filter(|n| n.active) {
+            let id = &node.device_id;
+            let Some(settings) = crate::lock_unpoisoned(&SETTINGS)
+                .get(id)
+                .filter(|s| s.held.is_some())
+                .map(guard::clone_settings)
+            else {
+                continue;
+            };
+            let live = if ending {
+                let Ok(now) = super::modes::current_timing(id) else {
+                    continue;
+                };
+                Some(now)
+            } else {
+                None
+            };
+            let mode = &mut node.mode;
+            let saved = (
+                mode.width,
+                mode.height,
+                (mode.refresh_hz * 1000.).round() as u32,
+            );
+            let wanted = arrangement_mode(&settings, saved, live, self.rotation.get(id).copied());
+            if wanted != saved {
+                mode.width = wanted.0;
+                mode.height = wanted.1;
+                mode.refresh_hz = f64::from(wanted.2) / 1000.;
+                changed = true;
+            }
+        }
+        changed
+    }
+}
+
 /// Acquisition and layout repair both journal before the write and read back even
 /// on failure. Windows can accept the resolution alone or substitute another rate.
 /// The stream target stays fixed, but teardown must compare against the latest result.
