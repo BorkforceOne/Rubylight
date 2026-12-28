@@ -66,6 +66,8 @@ def verdict(data):
         return 'unverified', 'Cannot fingerprint all dirty files. Verify in a clean checkout before reusing results.'
     if data['remaining']:
         return 'partial', 'Verify skipped or outstanding checks: ' + ', '.join(data['remaining'])
+    if data.get('half'):
+        return 'partial', 'Combine both halves of this check.'
     if data['scope']['paths'] is not None or data['scope']['fast']:
         return 'passed', 'Run the combined diff with python3 tools/dev.py check --local.'
     return 'passed', 'Review the selected coverage before moving to the next build stage.'
@@ -83,20 +85,26 @@ class Report:
             head=head, fingerprint=fingerprint, worktree=str(root), platform=sys.platform,
             started_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
             scope=dict(paths=args.paths, base=args.base if args.paths is None else None,
-                       merge_base=merge_base, local=args.local, fast=args.fast),
+                       merge_base=merge_base, local=args.local, fast=args.fast, incremental=dev.use_incremental(args)),
             paths=paths, unchecked=unchecked, elsewhere=sorted(set(args.elsewhere)),
             targets={}, finished=False, status='incomplete',
             checks=[dict(selection(c, args.fast), result='SKIP' if c.skip else 'PENDING',
                          time='', wait='', detail=c.skip) for c in checks])
+        if args.half:
+            self.data['half'] = args.half
+            self.data['scope'].update(keep_going=args.keep_going,
+                                      fresh_dependencies=args.fresh_dependencies)
         if args.expect_head:
             self.data['scope']['expect_head'] = args.expect_head
         if args.reuse:
             self.data['scope']['base_commit'] = args.base_commit
         self._save()
 
-    def record(self, idx, result, took, wait, detail):
+    def record(self, idx, result, took, wait, detail, metrics=None):
         with self.lock:
             self.data['checks'][idx].update(result=result, time=took, wait=wait, detail=detail)
+            if metrics:
+                self.data['checks'][idx]['metrics'] = metrics
             self._save()
 
     def web_install(self, idx, fingerprint):
@@ -172,25 +180,29 @@ def unique_fields(pairs):
     return fields
 
 
-def check_plan(data, root, platform, head, base, paths):
+def check_plan(data, root, platform, head, base, paths, half=None):
     """Recreate the whole local selection, including compile-only dependants."""
     scope = data['scope']
     if (data['platform'] != platform or data['head'] != head or scope['merge_base'] != base
-            or data['paths'] != paths or data['fingerprint'] != hashlib.sha256().hexdigest()):
+            or scope.get('expect_head', head) != head or data['paths'] != paths
+            or data['fingerprint'] != hashlib.sha256().hexdigest()):
         raise ValueError(f'{platform} needs the same clean commit, merge base and changed paths.')
-    if (data['finished'] is not True or data['passed'] is not True or data['elsewhere'] != []
+    if (data['finished'] is not True or data['passed'] is not True or data.get('half') != half
             or scope['local'] is not True or scope['fast'] is not False or scope['paths'] is not None
             or not isinstance(data['worktree'], str) or not data['worktree'] or 'windows' in data
             or type(data['elapsed_seconds']) not in (int, float) or not 0 <= data['elapsed_seconds'] < float('inf')):
         raise ValueError(f'Need a completed {platform} check --local without --paths, --fast or --elsewhere.')
     checks, unchecked = dev.plan(paths, root, local=True, platform=platform)
-    skipped = [c.name for c in checks if c.skip]
-    if (not checks or data['unchecked'] != unchecked or len(data['checks']) != len(checks)
-            or data['remaining'] != skipped or data['status'] != ('partial' if skipped else 'passed')
-            or (platform == 'win32' and skipped)):
+    elsewhere = [c.name for c in checks if half and dev.check_half(c) != half]
+    skipped = [c.name for c in checks if c.skip or c.name in elsewhere]
+    if (data['elsewhere'] != sorted(elsewhere) or not checks or data['unchecked'] != unchecked or len(data['checks']) != len(checks)
+            or data['remaining'] != skipped or data['status'] != ('partial' if skipped or half else 'passed')
+            or (platform == 'win32' and any(c.skip for c in checks))):
         raise ValueError(f'Incomplete or mismatched {platform} check list.')
     for row, check in zip(data['checks'], checks):
         expected = dict(selection(check, False), result='SKIP' if check.skip else 'PASS', detail=check.describe())
+        if check.name in elsewhere:
+            expected.update(result='SKIP', detail='made by another run of this commit')
         if not isinstance(row['time'], str) or any(row[key] != value for key, value in expected.items()):
             raise ValueError(f'Unexpected {platform} coverage or result for {check.name}.')
     return checks
@@ -201,9 +213,12 @@ WINDOWS_SUITES = {'host-windows': 'host', 'release-py-win': 'release-py', 'inter
 
 def combine(local, root, path):
     """Compare a trusted copy supplied by the user. Nothing here authenticates a remote result."""
-    if path.is_dir():
-        path /= 'summary.json'
-    windows = json.loads(path.read_text(encoding='utf-8-sig'), object_pairs_hook=unique_fields)
+    files = [path] if isinstance(path, pathlib.Path) else path
+    if len(files) not in (1, 2):
+        raise ValueError('Supply one full Windows run or both halves.')
+    files = [p / 'summary.json' if p.is_dir() else p for p in files]
+    runs = [json.loads(p.read_text(encoding='utf-8-sig'), object_pairs_hook=unique_fields) for p in files]
+    windows = runs[0]
     ref = local['scope']['base']
     if local['worktree'] != str(root) or not isinstance(ref, str) or not ref or ref.startswith('-'):
         raise ValueError('Need a local diff check from this checkout.')
@@ -212,7 +227,20 @@ def combine(local, root, path):
     if windows['scope']['base'] not in (ref, base):
         raise ValueError('Windows check used a different base.')
     checks = check_plan(local, root, 'linux', local['head'], base, paths)
-    remote = check_plan(windows, root, 'win32', local['head'], base, paths)
+    if len(runs) == 2:
+        if {r.get('half') for r in runs} != {'rust', 'rest'} or runs[0]['scope'] != runs[1]['scope']:
+            raise ValueError('Need complementary Windows halves with matching options and base.')
+        for run in runs:
+            remote = check_plan(run, root, 'win32', local['head'], base, paths, run['half'])
+        rows = [a if a['result'] == 'PASS' else b for a, b in zip(*(r['checks'] for r in runs), strict=True)]
+        if any(row['result'] != 'PASS' for row in rows):
+            raise ValueError('Missing Windows coverage.')
+        windows = dict(windows, checks=rows, elsewhere=[], remaining=[], status='passed',
+                       elapsed_seconds=max(r['elapsed_seconds'] for r in runs))
+        del windows['half']
+        windows['status'], windows['next'] = verdict(windows)
+    else:
+        remote = check_plan(windows, root, 'win32', local['head'], base, paths)
     # Recheck after planning. No log directory is exempt from the clean-tree check.
     if not current(local, root, None):
         raise ValueError('Combining summaries requires a current, clean checkout.')
@@ -225,7 +253,7 @@ def combine(local, root, path):
                 covered.append(check.name)
     remaining = [name for name in local['remaining'] if name not in covered]
     report = dict(local, local_status=local['status'], remaining=remaining, passed=not remaining,
-                  windows=dict(windows, summary=str(path.resolve()), covered=covered))
+                  windows=dict(windows, summary=', '.join(str(p.resolve()) for p in files), covered=covered))
     report['status'], report['next'] = verdict(report)
     return report
 
@@ -305,8 +333,8 @@ def print_compact(row):
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('run', nargs='?', type=pathlib.Path, help='check log directory or summary.json (default: latest here)')
-    parser.add_argument('--windows', type=pathlib.Path,
-                        help='trusted Windows run directory or summary.json for this clean Linux --local diff')
+    parser.add_argument('--windows', nargs='+', type=pathlib.Path,
+                        help='one trusted Windows run or two complementary summaries for this clean Linux --local diff')
     parser.add_argument('--compact', action='store_true', help='omit item lists and per-check details')
     parser.add_argument('--worktrees', nargs='+', type=pathlib.Path, metavar='DIR',
                         help='compact status for the latest local check in each listed worktree')
@@ -319,6 +347,12 @@ def main(argv):
     for root in args.worktrees or [dev.ROOT]:
         root = root.resolve()
         try:
+            # Preserve --windows FILE RUN, where RUN is the positional Linux report.
+            if not args.run and args.windows and len(args.windows) == 2:
+                second = args.windows[1]
+                path = second / 'summary.json' if second.is_dir() else second
+                if json.loads(path.read_text(encoding='utf-8-sig'), object_pairs_hook=unique_fields)['platform'] == 'linux':
+                    args.run = args.windows.pop()
             data = read_summary(root, args.run, args.windows)
             row = compact(data) if args.compact or args.worktrees else data
         except (OSError, ValueError, KeyError, TypeError, RecursionError) as e:

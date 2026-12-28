@@ -46,8 +46,11 @@ mod tests {
             std::fs::write(path, &got).expect("rewrite the baseline");
             return;
         }
-        for (want, got) in BASELINE.lines().zip(got.lines()) {
-            assert_eq!(want, got, "baseline row moved: re-bless it deliberately");
+        for (want, row) in BASELINE.lines().zip(got.lines()) {
+            assert_eq!(
+                want, row,
+                "baseline row moved: re-bless it deliberately. The table is now\n{got}"
+            );
         }
         assert_eq!(
             BASELINE.lines().count(),
@@ -104,5 +107,46 @@ mod tests {
             assert!(m.mean_kbps < 75_000, "{name}: {m:?}");
             assert!(m.over_link_pct < 50, "{name}: {m:?}");
         }
+    }
+
+    /// A game slower than the stream gets its whole bitrate back, under both controllers.
+    #[test]
+    fn a_game_at_half_the_stream_rate_gets_its_bitrate_back() {
+        for name in ["half_rate_blip", "half_rate_blip_congestion"] {
+            let m = by_name(name);
+            assert!(m.cuts >= 1, "{name}: {m:?}");
+            assert!(m.to90_s <= 45, "{name}: {m:?}");
+        }
+    }
+
+    /// Wi-Fi that stops for a moment and drains at once is no congestion, with a full picture
+    /// or a calm one.
+    #[test]
+    fn short_wifi_stalls_do_not_cut_under_congestion_control() {
+        for (name, kbps) in [
+            ("wifi_good_congestion", 150_000),
+            ("light_stalls_congestion", 40_000),
+        ] {
+            let m = by_name(name);
+            assert_eq!((m.cuts, m.mean_kbps), (0, kbps), "{name}: {m:?}");
+        }
+    }
+
+    /// What congestion control is for: on a link that carries less than the stream it keeps
+    /// the queue far shorter than link-rate control does, and loses fewer frames, for at most
+    /// 15 % of the bitrate.
+    #[test]
+    fn congestion_control_keeps_the_queue_short_on_a_narrow_link() {
+        let (on, delay) = (by_name("wifi_wall"), by_name("wifi_wall_congestion"));
+        assert!(delay.queue_p95_ms * 2 < on.queue_p95_ms, "{on:?} {delay:?}");
+        assert!(delay.lost_10min < on.lost_10min, "{on:?} {delay:?}");
+        assert!(delay.mean_kbps * 20 > on.mean_kbps * 17, "{on:?} {delay:?}");
+        // A game at half the stream's rate that sends the whole bitrate is no exception.
+        let raised = by_name("raised_wall_congestion");
+        assert!(raised.cuts >= 1, "{raised:?}");
+        assert!(
+            raised.queue_p95_ms * 2 < on.queue_p95_ms * 3,
+            "{on:?} {raised:?}"
+        );
     }
 }

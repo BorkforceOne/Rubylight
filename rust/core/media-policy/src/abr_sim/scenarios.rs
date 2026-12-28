@@ -25,6 +25,12 @@ pub(super) fn all() -> Vec<Scenario> {
         deep_buffer(),
         cross_traffic_congestion(),
         static_then_motion(),
+        half_rate_blip(),
+        half_rate_blip_congestion(),
+        light_stalls_congestion(),
+        wifi_wall(),
+        wifi_wall_congestion(),
+        raised_wall_congestion(),
     ]
 }
 
@@ -313,4 +319,111 @@ fn static_then_motion() -> Scenario {
         achievable_kbps: 20_000,
         recover_from_ms: 20_000,
     }
+}
+
+/// A game at 60 fps on a 120 fps stream over Wi-Fi that drops from 80 to 10 Mbps for 20 s: it
+/// sends half the bitrate it is allowed, and still has to get all of it back.
+fn half_rate_blip() -> Scenario {
+    Scenario {
+        name: "half_rate_blip",
+        seed: 0x52_4C0E,
+        duration_ms: 120_000,
+        link: LinkCfg {
+            capacity: vec![(0, 80_000), (20_000, 10_000), (40_000, 80_000)],
+            buffer_ms: 50,
+            base_delay_ms: 2,
+            ..LinkCfg::default()
+        },
+        stream: StreamCfg {
+            requested_kbps: 40_000,
+            fps: 120,
+            source_fps: Some(60),
+            wireless: true,
+            ..StreamCfg::default()
+        },
+        achievable_kbps: 40_000,
+        recover_from_ms: 40_000,
+    }
+}
+
+/// The same with `bitrate_adaptation = delay`.
+fn half_rate_blip_congestion() -> Scenario {
+    let mut sc = half_rate_blip();
+    sc.name = "half_rate_blip_congestion";
+    sc.stream.congestion = true;
+    sc.stream.feedback_ms = 5;
+    sc
+}
+
+/// A calm scene that needs 3 of its 40 Mbps, `bitrate_adaptation = delay`, on fast Wi-Fi that
+/// stops for 100 ms every 25 s: frames are lost, and a lower rate would not have saved them.
+fn light_stalls_congestion() -> Scenario {
+    Scenario {
+        name: "light_stalls_congestion",
+        seed: 0x52_4C0F,
+        duration_ms: 120_000,
+        link: LinkCfg {
+            capacity: vec![(0, 300_000)],
+            buffer_ms: 60,
+            base_delay_ms: 3,
+            stall_every_ms: 25_000,
+            stall_ms: 100,
+            ..LinkCfg::default()
+        },
+        stream: StreamCfg {
+            requested_kbps: 40_000,
+            wireless: true,
+            congestion: true,
+            feedback_ms: 5,
+            content: vec![ContentPhase {
+                need_kbps: 3_000,
+                ..ContentPhase::default()
+            }],
+            ..StreamCfg::default()
+        },
+        achievable_kbps: 40_000,
+        recover_from_ms: 0,
+    }
+}
+
+/// 40 Mbps over Wi-Fi that carries 30, behind a 200 ms buffer.
+fn wifi_wall() -> Scenario {
+    Scenario {
+        name: "wifi_wall",
+        seed: 0x52_4C10,
+        duration_ms: 120_000,
+        link: LinkCfg {
+            capacity: vec![(0, 30_000)],
+            buffer_ms: 200,
+            base_delay_ms: 3,
+            ..LinkCfg::default()
+        },
+        stream: StreamCfg {
+            requested_kbps: 40_000,
+            wireless: true,
+            ..StreamCfg::default()
+        },
+        achievable_kbps: 24_000,
+        recover_from_ms: 0,
+    }
+}
+
+/// The same with `bitrate_adaptation = delay`.
+fn wifi_wall_congestion() -> Scenario {
+    let mut sc = wifi_wall();
+    sc.name = "wifi_wall_congestion";
+    sc.stream.congestion = true;
+    sc.stream.feedback_ms = 5;
+    sc
+}
+
+/// The same narrow link under a 60 fps game on a 120 fps stream whose pictures get twice a
+/// stream frame's bits: it sends its whole bitrate, and the link carries less.
+fn raised_wall_congestion() -> Scenario {
+    let mut sc = wifi_wall_congestion();
+    sc.name = "raised_wall_congestion";
+    sc.stream.fps = 120;
+    sc.stream.source_fps = Some(60);
+    sc.stream.raise_pct = 200;
+    sc
 }

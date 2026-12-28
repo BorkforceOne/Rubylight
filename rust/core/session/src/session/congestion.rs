@@ -353,10 +353,12 @@ impl<P, A> Session<P, A> {
         let fec = self.fec_percent();
         let period = self.stream_mode().period();
         congestion.set_encoder_lowest(self.rate_changes.lowest_kbps());
-        let pace = congestion.tick(now_us, rtt, fec, period);
+        let current = self.bitrate.load(Ordering::Acquire);
+        // What the encoder really gets: less than `current` where FEC comes out of it.
+        let running = self.encoder_bitrate(false);
+        let pace = congestion.tick(now_us, rtt, fec, period, link.source_share(), running);
         self.congestion_pacing_bps
             .store(pace.unwrap_or(0), Ordering::Release);
-        let current = self.bitrate.load(Ordering::Acquire);
         let mut applied = congestion.combine(current);
         if congestion
             .link_wanted

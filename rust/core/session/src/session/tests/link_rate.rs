@@ -817,7 +817,8 @@ fn a_congestion_cap_cannot_confirm_link_probes_or_release_an_untested_rate() {
             s.tick_congestion(now, rtt);
         }
         let cap = s.bitrate.load(Ordering::Acquire);
-        assert!((68_000..cut).contains(&cap), "cap {cap}, cut {cut}");
+        // The loss takes its share of the rate that ran, not of the higher target.
+        assert!((45_000..cut).contains(&cap), "cap {cap}, cut {cut}");
         assert_eq!(s.link_rate_snapshot()["state"], "limited");
         assert_eq!(
             s.link_rate_snapshot()["probes"],

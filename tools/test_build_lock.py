@@ -745,6 +745,20 @@ try { 'acquired' } finally { Exit-CheckLocks $held -NoPause }
         self.assertTrue((pool / '2.owner').exists())
         self.assertEqual(len(notes), 2)
 
+    def test_prune_spares_before_the_only_warm_slot_for_a_workload(self):
+        pool = self.root / 'target-pool'
+        client = self._make_pool_slot(pool, 'client-1', 1000)
+        gradle = self._make_pool_slot(pool, 'gradle-rust', 2000)
+        spare = self._make_pool_slot(pool, '1', 3000)
+        latest = self._make_pool_slot(pool, '2', 4000)
+        gb = 2 ** 30
+        usage = [shutil._ntuple_diskusage(500 * gb, (500 - n) * gb, n * gb) for n in (10, 30, 45)]
+        with mock.patch.object(shutil, 'disk_usage', side_effect=usage):
+            pruned = build_lock.prune_pool(pool=pool, min_free_gb=40, keep=latest)
+        self.assertEqual(pruned, [spare.resolve(), client.resolve()])
+        self.assertTrue(gradle.exists())
+        self.assertTrue(latest.exists())
+
     def test_prune_pool_never_deletes_busy_or_kept_slots(self):
         pool = self.root / 'target-pool'
         busy_dir = self._make_pool_slot(pool, '1', 1000)
