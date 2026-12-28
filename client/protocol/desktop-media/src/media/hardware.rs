@@ -316,10 +316,12 @@ fn identity_probe(node: Option<u32>) -> std::sync::Arc<IdentityProbe> {
     IDENTITIES.lock().unwrap_or_else(|e| e.into_inner()).entry(node).or_default().clone()
 }
 
-/// Whether the driver on `node` still has not answered an identity lookup. Opening VA-API there
-/// would make the same call, without a time limit, so a stream takes another backend meanwhile.
+/// Whether the driver on `node` does not answer: it is asked first, or a lookup under way is
+/// waited for, for a bounded time. Opening VA-API would make the same call without a time limit,
+/// so a stream takes another backend until the answer is there.
 #[cfg(target_os = "linux")]
 pub(super) fn vaapi_unanswered(node: Option<u32>) -> bool {
+    let _ = vaapi_device(node);
     identity_probe(node).unanswered()
 }
 
@@ -374,9 +376,9 @@ struct IdentityProbe {
 
 #[cfg(target_os = "linux")]
 impl IdentityProbe {
-    /// Looked up, and no answer yet.
+    /// No answer yet.
     fn unanswered(&self) -> bool {
-        self.start.get().is_some() && self.answer.get().is_none()
+        self.answer.get().is_none()
     }
 
     fn get(
@@ -540,16 +542,9 @@ pub(super) fn vaapi_node_path(minor: u32) -> std::ffi::CString {
     std::ffi::CString::new(format!("/dev/dri/renderD{minor}")).expect("no NUL in a path of digits")
 }
 
+/// Opens H.264 with VA-API before software, and says what was opened and why VA-API was not.
 #[cfg(all(test, target_os = "linux"))]
-#[test]
-fn a_stalled_driver_is_not_opened_again_and_the_next_backend_takes_the_stream() {
-    // A node no other test asks about: the lookups are shared by the process.
-    let node = u32::MAX;
-    let (release, blocked) = std::sync::mpsc::channel::<()>();
-    let _ = identity_probe(Some(node)).get(std::time::Duration::ZERO, move || {
-        let _ = blocked.recv();
-        Err("late".into())
-    });
+fn open_vaapi_or_software(node: u32) -> (Option<Hardware>, Vec<(Hardware, String)>) {
     let pictures = super::Pictures { vaapi_node: VaapiNode::Display(node), ..Default::default() };
     let mut skipped = Vec::new();
     let opened = super::VideoDecoder::open_any(
@@ -559,7 +554,46 @@ fn a_stalled_driver_is_not_opened_again_and_the_next_backend_takes_the_stream() 
         false,
         |backend, why| skipped.push((backend, why.to_owned())),
     );
+    (opened.map(|decoder| decoder.hardware).ok(), skipped)
+}
+
+// One test, as both halves share the process's lookups.
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn a_driver_that_has_not_answered_is_not_opened() {
+    use std::time::Duration;
+    let without_vaapi = (
+        Some(Hardware::None),
+        vec![(Hardware::Vaapi, "its driver has not answered yet".to_owned())],
+    );
+    // Nodes no other test asks about: the lookups are shared by the process.
+    let (slow, missing) = (u32::MAX, u32::MAX - 1);
+    let (release, blocked) = std::sync::mpsc::channel::<()>();
+    let (started, under_way) = std::sync::mpsc::channel();
+    let lookup = std::thread::spawn(move || {
+        identity_probe(Some(slow)).get(Duration::from_millis(200), move || {
+            started.send(()).unwrap();
+            let _ = blocked.recv();
+            Err("late".into())
+        })
+    });
+    // Its first caller is still waiting.
+    under_way.recv().unwrap();
+    assert_eq!(open_vaapi_or_software(slow), without_vaapi);
+    assert!(lookup.join().unwrap().is_err());
     drop(release);
-    assert_eq!(opened.map(|decoder| decoder.hardware).ok(), Some(Hardware::None));
-    assert_eq!(skipped, [(Hardware::Vaapi, "its driver has not answered yet".to_owned())]);
+
+    // The renderer's node fails to open, and the default device's driver is stalled.
+    let (release, blocked) = std::sync::mpsc::channel::<()>();
+    let _ = identity_probe(Some(missing)).get(Duration::from_secs(2), || Err("no device".into()));
+    let forget_default = || IDENTITIES.lock().unwrap_or_else(|e| e.into_inner()).remove(&None);
+    forget_default();
+    let _ = identity_probe(None).get(Duration::ZERO, move || {
+        let _ = blocked.recv();
+        Err("late".into())
+    });
+    let opened = open_vaapi_or_software(missing);
+    forget_default();
+    drop(release);
+    assert_eq!(opened, without_vaapi);
 }
