@@ -319,8 +319,10 @@ impl Session {
         let mut ready_left = None;
         while self.pending.len() >= limit {
             let left = self.pending.len();
+            let mut paused = false;
             if ready_left == Some(left) {
-                std::thread::sleep(Duration::from_millis(1));
+                crate::timing::wait(super::LOCK_BUSY_PAUSE);
+                paused = true;
             }
             let elapsed = started.elapsed();
             if elapsed >= budget {
@@ -332,7 +334,11 @@ impl Session {
             match self.wait_oldest(budget - elapsed)? {
                 drain::DrainWait::Waited => {}
                 drain::DrainWait::Ready => ready_left = Some(left),
-                drain::DrainWait::Unavailable => std::thread::sleep(Duration::from_millis(1)),
+                drain::DrainWait::Unavailable => {
+                    if !paused {
+                        crate::timing::wait(super::LOCK_BUSY_PAUSE);
+                    }
+                }
             }
             self.collect()?;
         }

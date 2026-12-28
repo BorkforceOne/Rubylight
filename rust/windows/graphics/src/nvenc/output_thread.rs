@@ -16,7 +16,7 @@
 //! - On teardown, [`OutputThread::stop`] signals `stop_event` and joins the
 //!   worker before the session thread sends EOS or destroys the encoder.
 
-use super::{COMPLETION_TIMEOUT, MAX_FRAME_BYTES, Padded, SUCCESS, check_raw};
+use super::{COMPLETION_TIMEOUT, LOCK_BUSY_PAUSE, MAX_FRAME_BYTES, Padded, SUCCESS, check_raw};
 use anyhow::{Result, bail};
 use butterpollo_media_policy::nvenc::ApiVersion;
 use butterpollo_win_abi::nvenc::*;
@@ -34,10 +34,6 @@ use windows::Win32::{
     Foundation::{HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::Threading::WaitForMultipleObjects,
 };
-
-/// Pause between non-blocking `nvEncLockBitstream` retries if the driver reports
-/// `LOCK_BUSY` or `NEED_MORE_INPUT` right after signaling the completion event.
-const LOCK_BUSY_PAUSE: Duration = Duration::from_micros(200);
 
 // Written under the done lock. The session is the only consumer and can skip
 // the lock while waiting for the worker. An exited worker can still have

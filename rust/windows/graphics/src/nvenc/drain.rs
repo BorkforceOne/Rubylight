@@ -40,8 +40,10 @@ pub(super) fn drain_pending(waiter: &mut impl DrainWaiter, budget: Duration) -> 
         if left == 0 {
             return Ok(());
         }
+        let mut paused = false;
         if ready_left == Some(left) {
             waiter.pause();
+            paused = true;
         }
         let elapsed = waiter.elapsed();
         if elapsed >= budget {
@@ -51,7 +53,11 @@ pub(super) fn drain_pending(waiter: &mut impl DrainWaiter, budget: Duration) -> 
         match waiter.wait_oldest(budget - elapsed)? {
             DrainWait::Waited => {}
             DrainWait::Ready => ready_left = Some(left),
-            DrainWait::Unavailable => waiter.pause(),
+            DrainWait::Unavailable => {
+                if !paused {
+                    waiter.pause();
+                }
+            }
         }
     }
 }
@@ -191,6 +197,47 @@ mod tests {
         let error = drain_pending(&mut fake, BUDGET).unwrap_err();
         assert!(error.to_string().contains("NVENC drain timed out"));
         assert_eq!(fake.pauses, 100);
+    }
+
+    #[test]
+    fn ready_followed_by_unavailable_pauses_once_per_retry_not_twice() {
+        struct ReadyThenUnavailable {
+            in_flight: usize,
+            calls: usize,
+            pauses: usize,
+            clock: Duration,
+        }
+        impl DrainWaiter for ReadyThenUnavailable {
+            fn collect_pending(&mut self) -> Result<usize> {
+                if self.pauses >= 1 {
+                    self.in_flight = 0;
+                }
+                Ok(self.in_flight)
+            }
+            fn wait_oldest(&mut self, _: Duration) -> Result<DrainWait> {
+                self.calls += 1;
+                Ok(if self.calls == 1 {
+                    DrainWait::Ready
+                } else {
+                    DrainWait::Unavailable
+                })
+            }
+            fn elapsed(&self) -> Duration {
+                self.clock
+            }
+            fn pause(&mut self) {
+                self.pauses += 1;
+                self.clock += TICK;
+            }
+        }
+        let mut waiter = ReadyThenUnavailable {
+            in_flight: 1,
+            calls: 0,
+            pauses: 0,
+            clock: Duration::ZERO,
+        };
+        drain_pending(&mut waiter, BUDGET).unwrap();
+        assert_eq!(waiter.pauses, 1, "one retry pause instead of two");
     }
 
     #[test]

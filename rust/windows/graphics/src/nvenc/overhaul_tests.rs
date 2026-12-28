@@ -41,6 +41,7 @@ struct OverhaulDriver {
     no_subframe: bool,
     preset_aq_strength: u32,
     submit_status: Option<NVENCSTATUS>,
+    lock_busy_remaining: u32,
 }
 
 thread_local! { static STATE: RefCell<OverhaulDriver> = RefCell::default(); }
@@ -313,6 +314,10 @@ unsafe extern "C" fn lock_bitstream(
     assert_eq!(p.version, api.lock());
     assert_eq!(p.doNotWait(), 1);
     with_state(|d| {
+        if d.lock_busy_remaining > 0 {
+            d.lock_busy_remaining -= 1;
+            return _NVENCSTATUS_NV_ENC_ERR_LOCK_BUSY;
+        }
         let buf = d.outputs.get_mut(&(p.outputBitstream as usize)).unwrap();
         p.bitstreamBufferPtr = buf.bytes.as_mut_ptr().cast();
         p.bitstreamSizeInBytes = buf.bytes.len() as u32;
@@ -323,8 +328,8 @@ unsafe extern "C" fn lock_bitstream(
         } else {
             _NV_ENC_PIC_TYPE_NV_ENC_PIC_TYPE_P
         };
-    });
-    SUCCESS
+        SUCCESS
+    })
 }
 unsafe extern "C" fn unlock_bitstream(_: *mut c_void, out: NV_ENC_OUTPUT_PTR) -> NVENCSTATUS {
     with_state(|d| {
@@ -578,6 +583,30 @@ fn a_new_picture_size_on_a_busy_gpu_waits_instead_of_leaving_the_compute_queue()
     waker.join().unwrap();
     drained?;
     assert_eq!((s.pending.len(), s.ready.len()), (0, 1));
+    Ok(())
+}
+
+#[test]
+fn d3d12_overlap_drain_recovers_from_transient_lock_busy_without_demotion() -> Result<()> {
+    reset_driver();
+    with_state(|d| {
+        d.d3d12 = true;
+        d.lock_busy_remaining = 3;
+    });
+    let fence = Rc::new(AtomicFakeFence::new(1));
+    let mut lo = open_session(
+        &Negotiated::default(),
+        ApiVersion(13, 0),
+        "stream_preset = lowest_latency\n",
+        Some(fence),
+    )?;
+    let slot = add_slot(&mut lo, 0x705, true)?;
+    lo.submit(slot, d3d12_kept(1), true, Instant::now())?;
+    lo.ensure_d3d12_overlap_within(Duration::from_millis(50))?;
+    assert!(lo.pending.is_empty());
+    assert_eq!(lo.ready.len(), 1);
+    assert!(!lo.d3d12_ring_stats().unwrap().demoted);
+    assert_eq!(with_state(|d| d.lock_busy_remaining), 0);
     Ok(())
 }
 

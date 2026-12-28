@@ -438,6 +438,6 @@ impl drain::DrainWaiter for SessionDrain<'_> {
         self.started.elapsed()
     }
     fn pause(&mut self) {
-        std::thread::sleep(Duration::from_millis(1));
+        crate::timing::wait(super::LOCK_BUSY_PAUSE);
     }
 }

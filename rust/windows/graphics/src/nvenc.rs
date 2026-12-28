@@ -93,6 +93,10 @@ const COMPLETION_TIMEOUT: Duration = Duration::from_secs(3);
 /// stream thread. A bitrate reset and a new picture size or format wait for
 /// [`COMPLETION_TIMEOUT`] instead.
 const DRAIN_TIMEOUT: Duration = Duration::from_millis(100);
+/// Sub-millisecond waitable-timer pause between non-blocking lock retries when
+/// the driver reports `LOCK_BUSY` / `NEED_MORE_INPUT` right after completion,
+/// or when polling without an event handle.
+pub(super) const LOCK_BUSY_PAUSE: Duration = Duration::from_micros(200);
 const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 /// The smallest VBV a bitrate change or a frame cap sets.
 const MIN_VBV_BITS: u64 = 100_000;

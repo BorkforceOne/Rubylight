@@ -257,7 +257,10 @@ impl Session {
                 return Ok(index);
             }
             if self.slot_pending(index) {
-                self.drain()?;
+                // Growing a D3D12 READBACK buffer after a bitrate increase may
+                // occur while a heavy game holds the GPU >100 ms; use the full
+                // completion budget so transient spikes never demote D3D12 to D3D11.
+                self.drain_for_new_surface()?;
                 if self.slot_pending(index) {
                     bail!("NVENC D3D12 slot stayed pending while growing its readback buffer");
                 }
