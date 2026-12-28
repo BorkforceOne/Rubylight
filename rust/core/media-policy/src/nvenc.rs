@@ -108,6 +108,12 @@ impl ApiVersion {
     pub const fn d3d12(self) -> bool {
         self.0 >= 12
     }
+    /// Per-picture QP delta map (`NV_ENC_PIC_PARAMS::qpDeltaMap`): API 12.0 and
+    /// newer. API 11.0 lays out `NV_ENC_PIC_PARAMS` with `qpDeltaMap` at offset
+    /// 1696 instead of SDK 12.0–13.0's 1712 (`docs/nvenc.md`).
+    pub const fn qp_map(self) -> bool {
+        self.0 >= 12
+    }
     /// Per-block statistics (`enableOutputStats`, `outputStatsPtr`): API 12.1
     /// (driver 531.61) and newer.
     pub const fn block_stats(self) -> bool {

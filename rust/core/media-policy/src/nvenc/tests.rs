@@ -49,6 +49,9 @@ fn reviewed_driver_negotiation_keeps_older_h264_hevc_and_av1_layouts() {
     assert_eq!(ApiVersion(12, 1).lock(), 0xf001000c | 1 << 24);
     assert_eq!(ApiVersion(12, 0).lock(), 0x7002000c);
     assert_eq!(ApiVersion(11, 0).picture(), 0xf004000b);
+    assert!(!ApiVersion(11, 0).qp_map());
+    assert!(ApiVersion(12, 0).qp_map());
+    assert!(ApiVersion(13, 0).qp_map());
 }
 #[test]
 fn loss_recovery_includes_dependent_frames_is_bounded_and_confirms_once() {

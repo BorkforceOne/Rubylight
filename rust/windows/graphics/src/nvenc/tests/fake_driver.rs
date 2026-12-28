@@ -166,12 +166,38 @@ unsafe extern "C" fn preset(
     let p = unsafe { &mut *config };
     assert_eq!(p.version, api.preset());
     assert_eq!(p.presetCfg.version, api.config());
-    // A quality preset may enable B frames/lookahead. The host must override it.
+    // A quality preset may enable B frames/lookahead/temporal filter. The host
+    // must override them for zero-reorder ultra-low-latency streaming.
     p.presetCfg.frameIntervalP = 4;
     p.presetCfg.rcParams.set_enableLookahead(1);
     p.presetCfg.rcParams.lookaheadDepth = 16;
     p.presetCfg.rcParams.targetQuality = 25;
     p.presetCfg.rcParams.targetQualityLSB = 128;
+    // SAFETY: The requested codec selects the corresponding plain-data union member.
+    unsafe {
+        if codec.Data1 == NV_ENC_CODEC_H264_GUID.Data1 {
+            let h264 = &mut p.presetCfg.encodeCodecConfig.h264Config;
+            h264.useBFramesAsRef = _NV_ENC_BFRAME_REF_MODE_NV_ENC_BFRAME_REF_MODE_EACH;
+            h264.numRefL1 = _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_1;
+            if api.modern_depth() {
+                h264.tfLevel = _NV_ENC_TEMPORAL_FILTER_LEVEL_NV_ENC_TEMPORAL_FILTER_LEVEL_4;
+            }
+        } else if codec.Data1 == NV_ENC_CODEC_HEVC_GUID.Data1 {
+            let hevc = &mut p.presetCfg.encodeCodecConfig.hevcConfig;
+            hevc.useBFramesAsRef = _NV_ENC_BFRAME_REF_MODE_NV_ENC_BFRAME_REF_MODE_EACH;
+            hevc.numRefL1 = _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_1;
+            if api.modern_depth() {
+                hevc.tfLevel = _NV_ENC_TEMPORAL_FILTER_LEVEL_NV_ENC_TEMPORAL_FILTER_LEVEL_4;
+            }
+        } else if codec.Data1 == NV_ENC_CODEC_AV1_GUID.Data1 {
+            let av1 = &mut p.presetCfg.encodeCodecConfig.av1Config;
+            av1.useBFramesAsRef = _NV_ENC_BFRAME_REF_MODE_NV_ENC_BFRAME_REF_MODE_EACH;
+            av1.numBwdRefs = _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_1;
+            if api.modern_depth() {
+                av1.tfLevel = _NV_ENC_TEMPORAL_FILTER_LEVEL_NV_ENC_TEMPORAL_FILTER_LEVEL_4;
+            }
+        }
+    }
     if api >= ApiVersion(13, 0) && state(|d| d.preset_hdr_metadata) {
         // SAFETY: The requested codec selects the corresponding plain-data union member.
         unsafe {
@@ -236,6 +262,26 @@ unsafe extern "C" fn initialize(
             // extent is below the picture with `NV_ENC_ERR_INVALID_PARAM`
             // (Rubylight #190).
             _NVENCSTATUS_NV_ENC_ERR_INVALID_PARAM
+        } else if d.no_multiple_refs && {
+            // Per nvEncodeAPI.h:1898,1994, explicit numRefL0 / numFwdRefs
+            // requires NV_ENC_CAPS_SUPPORT_MULTIPLE_REF_FRAMES.
+            // SAFETY: `p.encodeGUID` identifies the active codec union member.
+            unsafe {
+                if same_guid(&p.encodeGUID, &NV_ENC_CODEC_H264_GUID) {
+                    config.encodeCodecConfig.h264Config.numRefL0
+                        != _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_AUTOSELECT
+                } else if same_guid(&p.encodeGUID, &NV_ENC_CODEC_HEVC_GUID) {
+                    config.encodeCodecConfig.hevcConfig.numRefL0
+                        != _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_AUTOSELECT
+                } else if same_guid(&p.encodeGUID, &NV_ENC_CODEC_AV1_GUID) {
+                    config.encodeCodecConfig.av1Config.numFwdRefs
+                        != _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_AUTOSELECT
+                } else {
+                    false
+                }
+            }
+        } {
+            _NVENCSTATUS_NV_ENC_ERR_UNSUPPORTED_PARAM
         } else if (d.d3d12 && d.reject_d3d12_format == Some(p.bufferFormat))
             || (d.reject_map
                 && config.rcParams.qpMapMode != _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DISABLED)

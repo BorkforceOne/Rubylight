@@ -71,7 +71,8 @@ impl Session {
             && self.optional_cap(_NV_ENC_CAPS_NV_ENC_CAPS_ASYNC_ENCODE_SUPPORT)
             && self.functions.nvEncRegisterAsyncEvent.is_some()
             && self.functions.nvEncUnregisterAsyncEvent.is_some();
-        self.retained = if self.optional_cap(_NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_MULTIPLE_REF_FRAMES) {
+        let multiple_refs = self.optional_cap(_NV_ENC_CAPS_NV_ENC_CAPS_SUPPORT_MULTIPLE_REF_FRAMES);
+        self.retained = if multiple_refs {
             if self.stream.references > 0 {
                 self.stream.references
             } else if self.stream.codec == 2 {
@@ -188,6 +189,14 @@ impl Session {
                 "NVENC CABAC unavailable; using CAVLC with lower compression efficiency. Update the NVIDIA driver or select HEVC or AV1"
             );
         }
+        // Per nvEncodeAPI.h:810-820,1898,1994, setting an explicit `numRefL0`
+        // (even `1`) requires `NV_ENC_CAPS_SUPPORT_MULTIPLE_REF_FRAMES`; drivers
+        // without that cap expect `NV_ENC_NUM_REF_FRAMES_AUTOSELECT` (0).
+        let ref_l0 = if multiple_refs {
+            _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_1
+        } else {
+            _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_AUTOSELECT
+        };
         match self.stream.codec {
             0 => {
                 self.config.profileGUID = if self.stream.yuv444 {
@@ -205,6 +214,9 @@ impl Session {
                 if slice_mode {
                     codec.sliceMode = 3;
                     codec.sliceModeData = slices;
+                } else {
+                    codec.sliceMode = 0;
+                    codec.sliceModeData = 0;
                 }
                 codec.chromaFormatIDC = chroma;
                 codec.set_enableFillerDataInsertion(filler);
@@ -214,10 +226,13 @@ impl Session {
                     _NV_ENC_H264_ENTROPY_CODING_MODE_NV_ENC_H264_ENTROPY_CODING_MODE_CAVLC
                 };
                 codec.maxNumRefFrames = self.retained;
-                codec.numRefL0 = 1;
+                codec.useBFramesAsRef = _NV_ENC_BFRAME_REF_MODE_NV_ENC_BFRAME_REF_MODE_DISABLED;
+                codec.numRefL0 = ref_l0;
+                codec.numRefL1 = _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_AUTOSELECT;
                 if self.api.modern_depth() {
                     codec.inputBitDepth = depth;
                     codec.outputBitDepth = depth;
+                    codec.tfLevel = _NV_ENC_TEMPORAL_FILTER_LEVEL_NV_ENC_TEMPORAL_FILTER_LEVEL_0;
                 }
                 codec.h264VUIParameters = vui(&self.stream);
                 recovery_tuning::apply_h264_intra_refresh(codec, intra_refresh);
@@ -238,14 +253,20 @@ impl Session {
                 if slice_mode {
                     codec.sliceMode = 3;
                     codec.sliceModeData = slices;
+                } else {
+                    codec.sliceMode = 0;
+                    codec.sliceModeData = 0;
                 }
                 codec.set_chromaFormatIDC(chroma);
                 codec.set_enableFillerDataInsertion(filler);
                 codec.maxNumRefFramesInDPB = self.retained;
-                codec.numRefL0 = 1;
+                codec.useBFramesAsRef = _NV_ENC_BFRAME_REF_MODE_NV_ENC_BFRAME_REF_MODE_DISABLED;
+                codec.numRefL0 = ref_l0;
+                codec.numRefL1 = _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_AUTOSELECT;
                 if self.api.modern_depth() {
                     codec.inputBitDepth = depth;
                     codec.outputBitDepth = depth;
+                    codec.tfLevel = _NV_ENC_TEMPORAL_FILTER_LEVEL_NV_ENC_TEMPORAL_FILTER_LEVEL_0;
                 } else if ten {
                     codec.set_reserved3(2);
                 }
@@ -266,7 +287,9 @@ impl Session {
                 codec.set_chromaFormatIDC(chroma);
                 codec.set_enableBitstreamPadding(filler);
                 codec.maxNumRefFramesInDPB = self.retained;
-                codec.numFwdRefs = 1;
+                codec.useBFramesAsRef = _NV_ENC_BFRAME_REF_MODE_NV_ENC_BFRAME_REF_MODE_DISABLED;
+                codec.numFwdRefs = ref_l0;
+                codec.numBwdRefs = _NV_ENC_NUM_REF_FRAMES_NV_ENC_NUM_REF_FRAMES_AUTOSELECT;
                 if self.api.modern_depth() {
                     let av1_8_to_10 = butterpollo_media_policy::nvenc::av1_hw_8_to_10_input(
                         self.stream.codec,
@@ -278,6 +301,7 @@ impl Session {
                     );
                     codec.inputBitDepth = if av1_8_to_10 { 8 } else { depth };
                     codec.outputBitDepth = depth;
+                    codec.tfLevel = _NV_ENC_TEMPORAL_FILTER_LEVEL_NV_ENC_TEMPORAL_FILTER_LEVEL_0;
                 } else if ten {
                     codec.set_enableTemporalSVC(1);
                     codec.set_reserved4(1);
@@ -338,7 +362,7 @@ impl Session {
             &split_plan,
             &mut self.initialize,
         )?;
-        if tuning.qp_map {
+        if tuning.qp_map && self.api.qp_map() {
             self.config.rcParams.qpMapMode = _NV_ENC_QP_MAP_MODE_NV_ENC_QP_MAP_DELTA;
             self.qp_map = true;
         }
