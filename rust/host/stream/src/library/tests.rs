@@ -768,6 +768,7 @@ mod hsc14_tests {
                 }
                 butterpollo_win_io::library::Discovery {
                     sources: vec![],
+                    deferred: vec![],
                     games: vec![library::Game::new(
                         library::Source::Local,
                         "one".into(),
@@ -995,12 +996,64 @@ fn disconnected_running_game_defers_its_sources_cleanup() {
     let app = f.host.apps.read().unwrap()[0].clone();
     let running = crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
     let owns = |candidate: &butterpollo_session::state::App| candidate.id() == app.id();
+    let apps = f.host.apps.read().unwrap();
     let mut current = f.host.current_app.lock().unwrap();
-    assert!(!can_prune(&f.host, owns));
+    assert!(!can_prune(&f.host, &apps, owns));
     *current = Some(running);
     drop(current);
-    assert!(!can_prune(&f.host, owns));
-    assert!(can_prune(&f.host, |_| false));
+    assert!(!can_prune(&f.host, &apps, owns));
+    assert!(can_prune(&f.host, &apps, |_| false));
     f.host.current_app.lock().unwrap().take();
-    assert!(can_prune(&f.host, owns));
+    assert!(can_prune(&f.host, &apps, owns));
+}
+
+#[test]
+fn an_epic_launch_after_discovery_prevents_cleanup_at_commit() {
+    let f = Fixture::new();
+    let settings = library::Settings::default();
+    let read = [library::Source::Epic];
+    let game = library::epic(include_bytes!(
+        "../../../../core/session/src/library/fixtures/epic.item"
+    ))
+    .unwrap()
+    .unwrap();
+    let desktop = f.host.apps.read().unwrap()[0].clone();
+    let title = game.name.clone();
+    sync_games(&f.host, &settings, vec![game], &read).unwrap();
+    let id = f
+        .host
+        .apps
+        .read()
+        .unwrap()
+        .iter()
+        .find(|app| app.name == title)
+        .unwrap()
+        .id();
+    for playnite in [false, true] {
+        let commit = || {
+            update_launcher_apps(&f.host, &settings, |apps, _, options| {
+                if playnite {
+                    library::reconcile_with_playnite(apps, &[], options, &read, &[], true).changed()
+                } else {
+                    library::reconcile(apps, &[], options, &read, &[]).changed()
+                }
+            })
+            .unwrap()
+        };
+        assert!(f.host.current_app.lock().unwrap().is_none());
+        // A running-app identity only. Never invoke a launcher in a fixture.
+        let mut running =
+            crate::process::RunningApp::with_environment(&desktop, Default::default()).unwrap();
+        running.id = id;
+        *f.host.current_app.lock().unwrap() = Some(running);
+        assert!(!commit());
+        assert!(f.host.apps.read().unwrap().iter().any(|a| a.id() == id));
+        f.host.current_app.lock().unwrap().take();
+    }
+    assert_eq!(
+        sync_games(&f.host, &settings, vec![], &read)
+            .unwrap()
+            .removed,
+        1
+    );
 }

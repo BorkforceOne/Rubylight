@@ -492,7 +492,10 @@ pub fn reconcile_at(
         if !read.contains(&source) {
             return true;
         }
-        if installed.contains_key(&(source, id)) {
+        if let Some(game) = installed.get(&(source, id)) {
+            if game.deferred {
+                return true;
+            }
             // Out of the recent games: it leaves, as Steam's does.
             options.sync_all_installed || wanted.contains(&(source, id))
         } else {

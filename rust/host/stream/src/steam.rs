@@ -202,6 +202,15 @@ pub fn update_library(
     h: &Shared,
     change: impl FnOnce(&mut Vec<Value>, &mut Value) -> bool,
 ) -> Result<bool> {
+    update_library_with_apps(h, |apps, document, _| change(apps, document))
+}
+
+/// The typed apps still have the computed IDs omitted from the editable JSON.
+/// Check the running game's ID against this same write-locked snapshot.
+pub(crate) fn update_library_with_apps(
+    h: &Shared,
+    change: impl FnOnce(&mut Vec<Value>, &mut Value, &[App]) -> bool,
+) -> Result<bool> {
     // A sync changes the library as it is on disk, not one another program has since replaced.
     h.reload_apps();
     let mut apps = h.apps.write().unwrap();
@@ -210,7 +219,7 @@ pub fn update_library(
         Value::Array(values) => values,
         _ => vec![],
     };
-    if !change(&mut values, &mut document) {
+    if !change(&mut values, &mut document, &apps) {
         return Ok(false);
     }
     let mut next: Vec<App> = serde_json::from_value(Value::Array(values))?;

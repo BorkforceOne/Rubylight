@@ -851,7 +851,7 @@ fn sync_with(h: &Shared, automatic: bool) -> Result<Value> {
             .filter(|status| status.read_for_sync())
             .map(|status| status.source)
             .collect();
-        (discovery.games, read)
+        (discovery.into_sync_games(), read)
     })?;
     if !automatic && let Some((discovered, sources)) = summary {
         tracing::info!(
@@ -868,24 +868,38 @@ fn sync_with(h: &Shared, automatic: bool) -> Result<Value> {
     }
     Ok(result)
 }
-/// A disconnected game can still be running. Defer cleanup for its source
-/// until a later sync, including while a launch holds the current app lock.
+/// Check after discovery and cover preparation, while the writer owns the library.
+/// Never block on a launch holding the current app lock in the opposite order.
 pub(crate) fn can_prune(
     h: &Shared,
+    apps: &[butterpollo_session::state::App],
     belongs: impl Fn(&butterpollo_session::state::App) -> bool,
 ) -> bool {
     let Some(current) = h.try_current_app() else {
         return false;
     };
-    let Some(id) = current.as_ref().map(|app| app.id) else {
-        return true;
-    };
-    drop(current);
-    !h.apps
-        .read()
-        .unwrap()
-        .iter()
-        .any(|app| app.id() == id && belongs(app))
+    current.as_ref().is_none_or(|running| {
+        !apps
+            .iter()
+            .any(|app| app.id() == running.id && belongs(app))
+    })
+}
+
+fn update_launcher_apps(
+    h: &Shared,
+    settings: &library::Settings,
+    change: impl FnOnce(&mut Vec<Value>, &Value, &library::Settings) -> bool,
+) -> Result<bool> {
+    crate::steam::update_library_with_apps(h, |apps, document, current| {
+        let mut settings = std::borrow::Cow::Borrowed(settings);
+        if !can_prune(h, current, |app| {
+            app.extra.get("launcher-source").and_then(Value::as_str) == Some("epic")
+        }) && let Some(epic) = settings.to_mut().sources.get_mut(&library::Source::Epic)
+        {
+            epic.remove_uninstalled = false;
+        }
+        change(apps, document, &settings)
+    })
 }
 
 /// One sync at a time, Sync now's and the tick's: an older discovery reconciling last would remove
@@ -917,13 +931,6 @@ fn sync_discovering_reported(
     // disk to avoid redundant full Steam and disabled-launcher rescans.
     keeping.steam = false;
     let (mut games, read) = discover(&keeping);
-    if let Some(epic) = keeping.sources.get_mut(&library::Source::Epic)
-        && !can_prune(h, |app| {
-            app.extra.get("launcher-source").and_then(Value::as_str) == Some("epic")
-        })
-    {
-        epic.remove_uninstalled = false;
-    }
     let (change, kept) = if playnite {
         let mut change = library::SyncChange::default();
         let mut kept = KeptUninstalled::default();
@@ -935,16 +942,16 @@ fn sync_discovering_reported(
                     .filter(|g| g.source == library::Source::Epic),
             )?;
         }
-        crate::steam::update_library(h, |apps, document| {
+        update_launcher_apps(h, &keeping, |apps, document, keeping| {
             change = library::reconcile_with_playnite(
                 apps,
                 &games,
-                &keeping,
+                keeping,
                 &read,
                 &dismissed(document),
                 automatic,
             );
-            kept = kept_uninstalled(apps, &games, &keeping, &read);
+            kept = kept_uninstalled(apps, &games, keeping, &read);
             change.changed()
         })?;
         if change.changed() {
@@ -1000,7 +1007,7 @@ fn prepare_covers<'a>(
     // library.
     let budget = crate::steam::CoverBudget::pass(h, crate::steam::COVER_DOWNLOADS_PER_PASS);
     for game in games {
-        if budget.expired() {
+        if game.deferred || budget.expired() {
             game.cover = None;
             continue;
         }
@@ -1092,7 +1099,7 @@ fn sync_games_reported(
     }
     let mut change = library::SyncChange::default();
     let mut kept = KeptUninstalled::default();
-    crate::steam::update_library(h, |apps, document| {
+    update_launcher_apps(h, settings, |apps, document, settings| {
         change = library::reconcile(apps, &games, settings, read, &dismissed(document));
         kept = kept_uninstalled(apps, &games, settings, read);
         change.changed()

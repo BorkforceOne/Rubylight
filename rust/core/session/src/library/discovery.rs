@@ -35,14 +35,27 @@ impl SourceStatus {
 pub struct Discovery {
     pub sources: Vec<SourceStatus>,
     pub games: Vec<Game>,
+    /// Kept separate from discovery, explicit imports and installed-game reporting.
+    pub deferred: Vec<Game>,
 }
 
 impl Game {
-    /// Keep a launcher entry only while its game folder exists. Prefer the launcher's artwork.
+    /// Keep the identity for reconciliation without offering a launch or import.
+    pub fn defer(mut self) -> Self {
+        self.deferred = true;
+        self.launch = None;
+        self.cover = None;
+        self.cover_url = None;
+        self.unavailable_reason = Some("The installation is incomplete or inaccessible.".into());
+        self
+    }
+
+    /// Keep store manifests through an offline drive. Folder scans have no
+    /// independent record, and Steam has its own installation checks.
     pub fn installed_with_cover(mut self) -> Option<Self> {
         let folder = Path::new(&self.install_dir);
-        if !folder.is_dir() {
-            return None;
+        if self.deferred || !folder.is_dir() {
+            return (!matches!(self.source, Source::Local | Source::Steam)).then(|| self.defer());
         }
         if self.cover.is_none() {
             self.cover = ["cover.png", "cover.jpg", "folder.jpg"]
@@ -83,10 +96,21 @@ impl Discovery {
             }
             sources.push(status);
         }
+        let deferred = games.extract_if(.., |game| game.deferred).collect();
         Self {
             sources,
+            deferred,
             games: super::finish(games),
         }
+    }
+
+    /// Only reconciliation sees deferred records. A complete copy takes precedence.
+    pub fn into_sync_games(mut self) -> Vec<Game> {
+        if self.deferred.is_empty() {
+            return self.games;
+        }
+        self.deferred.append(&mut self.games);
+        self.deferred
     }
 
     /// The sources the scan did not read: turned off in the settings, or not readable while no

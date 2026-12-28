@@ -252,6 +252,7 @@ pub(super) fn scan_epic_v2_folders(
             let cover_key = library::epic_cover_key(&game.id);
             if games.iter().any(|existing| {
                 existing.source == Source::Epic
+                    && !existing.deferred
                     && (existing.id.eq_ignore_ascii_case(&game.id)
                         || cover_key.as_deref().is_some_and(|key| {
                             library::epic_cover_key(&existing.id)
@@ -290,8 +291,12 @@ pub(super) fn scan_epic(
         Default::default()
     };
     let mut found_legacy_item = false;
-    if super::on_this_pc(&folder) {
-        for path in files(&folder, errors)
+    let legacy = super::on_this_pc(&folder)
+        .then(|| super::read_files(&folder, errors))
+        .flatten();
+    let legacy_readable = legacy.is_some();
+    if let Some(paths) = legacy {
+        for path in paths
             .into_iter()
             .filter(|path| path.extension().is_some_and(|ext| ext == "item"))
         {
@@ -314,6 +319,8 @@ pub(super) fn scan_epic(
     }
     let found_v2 =
         scan_epic_v2_folders(v2_candidates, installs, &covers, can_launch, games, errors);
+    // An existing, successfully enumerated empty directory proves the last
+    // uninstall. A registered protocol alone says nothing about the catalog.
     apply_epic_signed_out(
         found_legacy_item,
         found_v2,
@@ -322,7 +329,7 @@ pub(super) fn scan_epic(
         crate::process::user_signed_in(),
         errors,
         signed_out,
-    )
+    ) && (legacy_readable || found_v2)
 }
 
 /// Marks Epic `signed_out` whenever SYSTEM runs at the sign-in screen without `eglv2`

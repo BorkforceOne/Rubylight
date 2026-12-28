@@ -17,11 +17,10 @@ fn epic_manifest_uses_identifiers_and_preserves_unicode_nondefault_installations
     );
     let mut record: Value = serde_json::from_slice(EPIC_ITEM).unwrap();
     record["bIsIncompleteInstall"] = json!(true);
-    assert!(
-        epic(&serde_json::to_vec(&record).unwrap())
-            .unwrap()
-            .is_none()
-    );
+    let pending = epic(&serde_json::to_vec(&record).unwrap())
+        .unwrap()
+        .unwrap();
+    assert!(pending.deferred && pending.launch.is_none());
     record["bIsIncompleteInstall"] = json!(false);
     record["MainGameAppName"] = json!("Parent");
     assert!(
@@ -247,6 +246,9 @@ fn epic_v2_skips_non_launchable_entries_and_applies_journal_updates() {
     })
     .unwrap();
     assert!(errors.is_empty(), "{errors:?}");
+    let (pending, games): (Vec<_>, Vec<_>) = games.into_iter().partition(|game| game.deferred);
+    assert_eq!(pending.len(), 2);
+    assert!(pending.iter().all(|game| game.launch.is_none()));
     assert_eq!(games.len(), 1);
     assert_eq!(games[0].id, "ns-a:it-a:Alpha");
     assert_eq!(games[0].name, "Alpha Updated");

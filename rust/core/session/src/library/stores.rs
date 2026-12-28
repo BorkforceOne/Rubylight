@@ -47,17 +47,29 @@ pub(super) fn relative_file(folder: &Path, value: &str) -> Result<PathBuf> {
     Ok(folder.join(path))
 }
 
+fn pending_epic(namespace: &str, item: &str, artifact: &str) -> Game {
+    Game::new(
+        Source::Epic,
+        format!("{namespace}:{item}:{artifact}"),
+        String::new(),
+        Path::new(""),
+        None,
+    )
+    .defer()
+}
+
 pub fn epic(bytes: &[u8]) -> Result<Option<Game>> {
     let record: Value = serde_json::from_slice(bytes)?;
     let text = |key: &str| record[key].as_str().unwrap_or("");
-    if record["bIsIncompleteInstall"] == true
-        || (!text("MainGameAppName").is_empty() && text("MainGameAppName") != text("AppName"))
-    {
+    if !text("MainGameAppName").is_empty() && text("MainGameAppName") != text("AppName") {
         return Ok(None);
     }
     let app = identifier(text("AppName"))?;
     let namespace = identifier(text("CatalogNamespace"))?;
     let item = identifier(text("CatalogItemId"))?;
+    if record["bIsIncompleteInstall"] == true {
+        return Ok(Some(pending_epic(namespace, item, app)));
+    }
     ensure!(
         !text("DisplayName").trim().is_empty(),
         "The Epic game has no name."
@@ -152,15 +164,27 @@ pub fn epic_v2(
 
     let mut games = Vec::new();
     for (line_no, record) in &records {
-        if record["complete"] != Value::Bool(true)
-            || record["removed"] == Value::Bool(true)
-            || record["uninstalled"] == Value::Bool(true)
-        {
+        if record["removed"] == Value::Bool(true) || record["uninstalled"] == Value::Bool(true) {
             continue;
         }
         let text = |key: &str| record[key].as_str().map_or("", str::trim);
         let platform = text("platform");
         if !platform.is_empty() && !platform.eq_ignore_ascii_case("windows") {
+            continue;
+        }
+        if record["complete"] != Value::Bool(true) {
+            match (
+                identifier(text("namespace")),
+                identifier(text("itemId")),
+                identifier(text("artifactId")),
+            ) {
+                (Ok(namespace), Ok(item), Ok(artifact)) => {
+                    games.push(pending_epic(namespace, item, artifact))
+                }
+                _ => errors.push(format!(
+                    "line {line_no}: Incomplete Epic installation without a game ID."
+                )),
+            }
             continue;
         }
         // DLC and launcher components do not have a game executable.

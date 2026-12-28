@@ -55,6 +55,8 @@ fn file_discovery_reports_bad_records_and_ignores_missing_locations() {
     let temp = tempfile::tempdir().unwrap();
     let mut errors = vec![];
     assert!(files(&temp.path().join("missing"), &mut errors).is_empty());
+    assert!(read_files(&temp.path().join("missing"), &mut errors).is_none());
+    assert_eq!(read_files(temp.path(), &mut errors), Some(vec![]));
     assert!(errors.is_empty());
     let bad = temp.path().join("bad.item");
     std::fs::write(&bad, b"{broken").unwrap();
@@ -259,7 +261,16 @@ fn installed_records_keep_unicode_paths_and_local_artwork() {
         &mut games,
         &mut errors,
     );
-    assert_eq!(games.len(), 1);
+    let scan = Discovery::scan(&library::Settings::default(), |status, found| {
+        if status.source == Source::Epic {
+            found.append(&mut games);
+        }
+        true
+    });
+    assert_eq!(scan.games.len(), 1);
+    assert_eq!(scan.deferred.len(), 1);
+    assert_eq!(scan.deferred[0].id, scan.games[0].id);
+    assert!(scan.deferred[0].launch.is_none());
 }
 
 #[test]
@@ -269,7 +280,7 @@ fn non_local_network_share_paths_are_rejected_without_filesystem_probing() {
     assert!(!super::on_this_pc(Path::new(r"\\server\library")));
     assert!(super::on_this_pc(Path::new(r"C:\Games\Example")));
 
-    // `add` drops launcher entries pointing at UNC shares before calling `.is_dir()`.
+    // Keep only the identity for sync without opening a network share.
     let mut games = vec![];
     let mut errors = vec![];
     let mut epic: serde_json::Value = serde_json::from_slice(include_bytes!(
@@ -282,7 +293,7 @@ fn non_local_network_share_paths_are_rejected_without_filesystem_probing() {
         &mut games,
         &mut errors,
     );
-    assert!(games.is_empty());
+    assert!(games.iter().all(|game| game.launch.is_none()));
     assert!(errors.is_empty());
 
     // GOG registry scan skips UNC paths before reading info files.
@@ -292,7 +303,14 @@ fn non_local_network_share_paths_are_rejected_without_filesystem_probing() {
     gog_rec.insert("path".into(), r"\\127.0.0.1\share\Games\GOG".into());
     gog_rec.insert("exe".into(), r"\\127.0.0.1\share\Games\GOG\game.exe".into());
     gog_registered(&[gog_rec], &mut games, &mut errors);
-    assert!(games.is_empty());
+    let scan = Discovery::scan(&library::Settings::default(), |status, found| {
+        if status.source == Source::Epic {
+            found.append(&mut games);
+        }
+        true
+    });
+    assert!(scan.games.is_empty());
+    assert!(scan.deferred.iter().any(|game| game.source == Source::Epic));
 }
 
 /// The EA app and the uninstall records spell one folder differently: case, slashes, a

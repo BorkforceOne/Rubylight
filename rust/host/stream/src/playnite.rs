@@ -403,9 +403,9 @@ pub fn sync(h: &Shared) -> Result<Outcome> {
             Some((id, (cover, icon)))
         })
         .collect();
-    let can_prune =
-        can_prune && crate::library::can_prune(h, |app| app.extra.contains_key("playnite-id"));
-    let changed = crate::steam::update_library(h, |apps, document| {
+    let changed = crate::steam::update_library_with_apps(h, |apps, document, current| {
+        let can_prune = can_prune
+            && crate::library::can_prune(h, current, |app| app.extra.contains_key("playnite-id"));
         let dismissed = crate::library::dismissed(document);
         let mode = if !settings.auto_sync {
             playnite::SyncMode::Refresh

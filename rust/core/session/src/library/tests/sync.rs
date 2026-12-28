@@ -458,6 +458,10 @@ fn an_uninstalled_synced_game_leaves_only_after_a_clean_read_and_manual_apps_sta
         reconcile(&mut apps, &games[..1], &settings, &read, &[]).removed,
         0
     );
+    // A readable Ubisoft record on an offline drive still identifies the game.
+    let offline = [epic_game(), mirage().defer()];
+    assert!(!reconcile(&mut apps, &offline, &settings, &Source::ALL, &[]).changed());
+    assert!(!prune_uninstalled(&mut apps, &offline, &settings, &Source::ALL).changed());
     // A clean read without Mirage removes the synced copy, never the import.
     let change = reconcile(&mut apps, &games[..1], &settings, &Source::ALL, &[]);
     assert_eq!(
@@ -754,5 +758,58 @@ fn epic_unavailability_cannot_prove_an_uninstall() {
             change.removed,
             usize::from(available && !signed_out && !error)
         );
+    }
+}
+
+#[test]
+fn an_epic_manifest_protects_a_disconnected_or_incomplete_game_until_uninstall() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("Game");
+    let mut record: Value = serde_json::from_slice(EPIC_ITEM).unwrap();
+    record["InstallLocation"] = json!(folder);
+    let settings = Settings::default();
+    let read = [Source::Epic];
+    for playnite in [false, true] {
+        let mut apps = vec![];
+        let sync = |apps: &mut Vec<Value>, manifest: Option<&Value>, automatic: bool| {
+            let discovery = Discovery::scan(&settings, |status, games| {
+                if status.source == Source::Epic
+                    && let Some(data) = manifest
+                {
+                    games.extend(
+                        epic(&serde_json::to_vec(data).unwrap())
+                            .unwrap()
+                            .and_then(Game::installed_with_cover),
+                    );
+                }
+                true
+            });
+            assert_eq!(
+                discovery.games.len(),
+                usize::from(
+                    folder.is_dir() && manifest.is_some_and(|m| m["bIsIncompleteInstall"] == false)
+                )
+            );
+            let games = discovery.into_sync_games();
+            if playnite {
+                reconcile_with_playnite(apps, &games, &settings, &read, &[], automatic)
+            } else {
+                reconcile(apps, &games, &settings, &read, &[])
+            }
+        };
+        assert!(!sync(&mut apps, Some(&record), false).changed());
+        std::fs::create_dir(&folder).unwrap();
+        assert_eq!(sync(&mut apps, Some(&record), false).added, 1);
+        let original = apps.clone();
+        std::fs::remove_dir(&folder).unwrap();
+        assert!(!sync(&mut apps, Some(&record), true).changed());
+        std::fs::create_dir(&folder).unwrap();
+        let mut pending = record.clone();
+        pending["bIsIncompleteInstall"] = json!(true);
+        assert!(!sync(&mut apps, Some(&pending), false).changed());
+        assert!(!sync(&mut apps, Some(&record), true).changed());
+        assert_eq!(apps, original);
+        assert_eq!(sync(&mut apps, None, true).removed, 1);
+        std::fs::remove_dir(&folder).unwrap();
     }
 }

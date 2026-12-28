@@ -456,6 +456,9 @@ pub struct Game {
     pub install_dir: String,
     pub unavailable_reason: Option<String>,
     pub already_added: bool,
+    /// Manifest still present but install incomplete or inaccessible. Sync only.
+    #[serde(skip)]
+    pub deferred: bool,
     #[serde(skip)]
     pub launch: Option<Launch>,
     #[serde(skip)]
@@ -488,6 +491,7 @@ impl Game {
                 .is_none()
                 .then(|| "The launcher could not be found.".into()),
             already_added: false,
+            deferred: false,
             launch,
             cover: None,
             working_dir: folder.into(),

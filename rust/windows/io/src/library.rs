@@ -115,20 +115,27 @@ fn fs_path(path: &Path) -> Cow<'_, Path> {
 }
 
 fn files(folder: &Path, errors: &mut Vec<String>) -> Vec<PathBuf> {
+    read_files(folder, errors).unwrap_or_default()
+}
+
+/// Only a successful enumeration distinguishes an empty catalog from a missing one.
+fn read_files(folder: &Path, errors: &mut Vec<String>) -> Option<Vec<PathBuf>> {
     match std::fs::read_dir(fs_path(folder).as_ref()) {
-        Ok(entries) => entries
-            .filter_map(|entry| match entry {
-                Ok(entry) => Some(folder.join(entry.file_name())),
-                Err(error) => {
-                    errors.push(format!("Reading {}: {error}", folder.display()));
-                    None
-                }
-            })
-            .collect(),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => vec![],
+        Ok(entries) => Some(
+            entries
+                .filter_map(|entry| match entry {
+                    Ok(entry) => Some(folder.join(entry.file_name())),
+                    Err(error) => {
+                        errors.push(format!("Reading {}: {error}", folder.display()));
+                        None
+                    }
+                })
+                .collect(),
+        ),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => {
             errors.push(format!("Reading {}: {error}", folder.display()));
-            vec![]
+            None
         }
     }
 }
@@ -141,6 +148,8 @@ fn add(result: Result<Option<Game>>, games: &mut Vec<Game>, errors: &mut Vec<Str
         Ok(Some(game)) => {
             if game.source == Source::Local || on_this_pc(Path::new(&game.install_dir)) {
                 games.extend(game.installed_with_cover());
+            } else if game.source != Source::Steam {
+                games.push(game.defer());
             }
         }
         Ok(None) => {}
