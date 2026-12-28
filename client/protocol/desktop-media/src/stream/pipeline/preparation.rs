@@ -250,6 +250,70 @@ mod tests {
         );
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn a_blocked_reconnect_decodes_the_first_idr_without_requesting_another() {
+        use super::super::{Decoder, Hardware, Notice, Shared, lock, loss_clips};
+        use nightjar_core::sdp::VIDEO_FORMAT_H265;
+        use nightjar_core::session::{DecodeStatus, VideoDecoder, VideoSetup};
+
+        static JOBS: Preparations = Preparations::new();
+        let clip = crate::mp4::read(crate::latency_bench::HEVC_CLIP).unwrap();
+        let setup = VideoSetup {
+            format: VIDEO_FORMAT_H265,
+            width: clip.width.into(),
+            height: clip.height.into(),
+            logical_width: clip.width.into(),
+            logical_height: clip.height.into(),
+            fps: 60,
+            chroma_packing: 0,
+            color_space: 1,
+            color_range: 0,
+        };
+        let frame = loss_clips::stream_frames(setup.format, &[&clip.samples[0]], |_| true)
+            .pop()
+            .unwrap();
+        let shared = Shared::new(Arc::new(|| {}), 8);
+        let mut decoder = Decoder::new(shared.clone(), Hardware::None);
+        decoder.setup = Some(setup);
+
+        // A worker that could not start still allows synchronous creation.
+        assert!(
+            !decoder
+                .setup_if_preparation_blocked::<()>(None, &setup, true)
+                .unwrap()
+        );
+        let (first, resume, dropped) = stalled_uploads(&JOBS);
+        assert!(
+            !decoder
+                .setup_if_preparation_blocked(Some(&first), &setup, true)
+                .unwrap()
+        );
+        assert!(decoder.decoder.is_none());
+        assert!(!shared.native_fallback.load(Ordering::Relaxed));
+        drop(first);
+        let reconnect = JOBS.start(|| -> Option<()> { panic!("second open") }, Ok, |_| ());
+        assert!(
+            decoder
+                .setup_if_preparation_blocked(reconnect.as_ref(), &setup, true)
+                .unwrap()
+        );
+        assert!(decoder.decoder.is_some() && shared.native_fallback.load(Ordering::Relaxed));
+        #[cfg(windows)]
+        assert!(decoder.d3d12_direct.is_none() && decoder.d3d12_refused);
+        assert_eq!(decoder.submit(&frame), DecodeStatus::Ok);
+        assert_eq!(shared.counters.decoded.load(Ordering::Relaxed), 1);
+        assert_eq!(shared.counters.decode_errors.load(Ordering::Relaxed), 0);
+        assert_eq!(
+            lock(&shared.notices)
+                .iter()
+                .filter(|notice| matches!(notice, Notice::NativeFallback(_)))
+                .count(),
+            1
+        );
+        release(&JOBS, resume, dropped, 0);
+    }
+
     #[test]
     fn live_streams_prepare_concurrently_but_each_abandoned_job_must_leave() {
         static JOBS: Preparations = Preparations::new();

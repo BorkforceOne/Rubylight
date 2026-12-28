@@ -243,7 +243,7 @@ pub(super) struct D3d12Direct {
     d3d11: usize,
     /// Overlap device creation with network startup. Only the owned DXGI adapter
     /// crosses threads, so cancellation never leaves a borrowed presenter behind.
-    pending_device: Option<Preparation<SessionDevice>>,
+    pub(super) pending_device: Option<Preparation<SessionDevice>>,
     codec: Codec,
     parsers: AllCodecParsers,
     session: Option<Session>,

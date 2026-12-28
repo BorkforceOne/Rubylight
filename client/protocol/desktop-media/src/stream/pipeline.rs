@@ -600,16 +600,12 @@ impl Decoder {
             self.failing.given_up = true;
             return;
         };
-        let notice = crate::strings::tr(
-            "The native decoder cannot decode this stream. Now decoding with FFmpeg.",
-        );
         #[cfg(any(target_os = "linux", windows))]
         if self.vk_refused || self.native_refused_here() {
-            self.shared.native_fallback.store(true, Ordering::Relaxed);
-            self.shared
-                .notify(Notice::NativeFallback(notice.to_owned()));
+            announce_native_fallback(&self.shared);
             return;
         }
+        let notice = crate::strings::tr(NATIVE_FALLBACK);
         let shown = self.shared.counters.decoded.load(Ordering::Relaxed) > 0;
         if shown && decoder.hardware != Hardware::None {
             self.shared
@@ -1086,6 +1082,17 @@ fn no_decoder(shared: &Shared, error: &dyn std::fmt::Display) {
 /// The end of a stream whose pictures the presenter could not show from any decoder, software last.
 const PICTURES_UNSHOWN: &str = crate::strings::en("This device stopped showing video.");
 
+const NATIVE_FALLBACK: &str =
+    crate::strings::en("The native decoder cannot decode this stream. Now decoding with FFmpeg.");
+
+#[cfg(any(target_os = "linux", windows))]
+fn announce_native_fallback(shared: &Shared) {
+    shared.native_fallback.store(true, Ordering::Relaxed);
+    shared.notify(Notice::NativeFallback(
+        crate::strings::tr(NATIVE_FALLBACK).to_owned(),
+    ));
+}
+
 /// Tells the player once per process when the GPU check in `Automatic` leaves a codec to FFmpeg.
 #[cfg(target_os = "linux")]
 fn say_native_check_failed(shared: &Shared, rung: &str, key: &native_check::Key, why: &str) {
@@ -1098,10 +1105,7 @@ fn say_native_check_failed(shared: &Shared, rung: &str, key: &native_check::Key,
         key.codec
     );
     shared.notify(Notice::NativeFallback(
-        crate::strings::tr(
-            "The native decoder cannot decode this stream. Now decoding with FFmpeg.",
-        )
-        .to_owned(),
+        crate::strings::tr(NATIVE_FALLBACK).to_owned(),
     ));
 }
 
@@ -1329,6 +1333,15 @@ impl Decoder {
                 self.d3d12_refused,
                 presenter_ready,
             ) {
+                let driver =
+                    d3d12_direct::D3d12Direct::new(*setup, Arc::clone(&self.shared), d3d11);
+                if self.setup_if_preparation_blocked(
+                    driver.pending_device.as_ref(),
+                    setup,
+                    notify_failure,
+                )? {
+                    return Ok(());
+                }
                 // The session opens on the first access unit in `d3d12_direct`; the name
                 // is already the native decoder's.
                 let name = match native_codec {
@@ -1337,11 +1350,7 @@ impl Decoder {
                     _ => "h264 d3d12va (direct)",
                 };
                 self.install_native(name, None);
-                self.d3d12_direct = Some(d3d12_direct::D3d12Direct::new(
-                    *setup,
-                    Arc::clone(&self.shared),
-                    d3d11,
-                ));
+                self.d3d12_direct = Some(driver);
                 return Ok(());
             }
             if native == NativeDecoding::On
@@ -1582,6 +1591,34 @@ impl Decoder {
                 }
             }
         }
+        self.setup_ffmpeg(setup, notify_failure)
+    }
+
+    /// The preceding stream left a driver call in flight. Open FFmpeg before the
+    /// first frame arrives so it can use that IDR without asking for another.
+    #[cfg(any(windows, all(test, target_os = "linux")))]
+    fn setup_if_preparation_blocked<T>(
+        &mut self,
+        pending: Option<&preparation::Preparation<T>>,
+        setup: &VideoSetup,
+        notify_failure: bool,
+    ) -> Result<bool, i32> {
+        if !matches!(pending, Some(preparation::Preparation::Blocked)) {
+            return Ok(false);
+        }
+        #[cfg(windows)]
+        {
+            self.d3d12_refused = true;
+        }
+        eprintln!(
+            "nightjar: earlier D3D12 device preparation still running, falling back to FFmpeg"
+        );
+        self.setup_ffmpeg(setup, notify_failure)?;
+        announce_native_fallback(&self.shared);
+        Ok(true)
+    }
+
+    fn setup_ffmpeg(&mut self, setup: &VideoSetup, notify_failure: bool) -> Result<(), i32> {
         let codec = codec_of(setup);
         let pictures = self.pictures(setup);
         let order = self.hardware.order();
