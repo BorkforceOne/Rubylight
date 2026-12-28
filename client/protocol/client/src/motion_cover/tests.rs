@@ -232,3 +232,24 @@ fn frame_numbers_that_start_over_start_afresh() {
     cover.on_moves(&message(8, |_| turn(TURN)), sent(103) + 1);
     assert_eq!(cover.arrivals.back().unwrap().0, 9);
 }
+
+#[test]
+fn the_draw_owns_its_residual_until_the_next_draw() {
+    let mut cover = Cover::default();
+    for frame in 1..=30 {
+        cover.on_moves(&message(frame, |_| turn(TURN)), sent(frame));
+        cover.place(frame, sent(frame) + DELAY, true);
+    }
+    assert_eq!(cover.reprojection(), Plan::Ordinary);
+    // The host has measured frame 31, but only its control message arrived.
+    for frame in 31..=32 {
+        cover.on_moves(&message(frame, |_| turn(TURN)), sent(frame));
+    }
+    let at = sent(32) + 10_000;
+    assert_eq!(cover.place(30, at, true).unwrap().target, 31);
+    assert_eq!(cover.reprojection(), Plan::Residual(1.0));
+    cover.place(32, at + DELAY, false);
+    assert_eq!(cover.reprojection(), Plan::Residual(1.0));
+    cover.place(32, at + DELAY, true);
+    assert_eq!(cover.reprojection(), Plan::Ordinary);
+}

@@ -420,6 +420,13 @@ fn only_a_pass_with_nothing_else_to_show_fills_a_refresh() {
     assert!(!own.begin(42_000, false, None, None));
     assert!(!own.begin(42_000, true, Some(42_100), None));
     assert!(own.begin(42_000, true, None, None));
+    let raw = own.phase(42_000, false, false);
+    assert!(raw > 0.0);
+    assert_eq!(
+        own.draw_phase(42_000, false, Plan::Residual(0.5)),
+        2.0 + raw * 0.5
+    );
+    assert_eq!(own.draw_phase(42_000, false, Plan::CameraOnly), 0.0);
     // Motion cover moves the picture itself.
     assert_eq!(own.phase(42_000, false, true), 0.0);
     own.set_aside();

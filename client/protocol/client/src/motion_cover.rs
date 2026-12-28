@@ -14,6 +14,8 @@ use std::collections::VecDeque;
 
 use rubylight_protocol::motion_cover::{Move, Moves, Step};
 
+use crate::reprojection::Plan;
+
 /// The longest a picture is moved on past its own time.
 const MAX_COVER_US: u64 = 250_000;
 /// For how long the last move known is carried on while the next ones have not come.
@@ -71,6 +73,7 @@ pub struct Cover {
     shown: Option<(u32, u64)>,
     /// The frame the last draw showed, while it was another than the picture's own.
     covering: Option<u32>,
+    plan: Plan,
     status: Status,
 }
 
@@ -84,6 +87,7 @@ impl Default for Cover {
             usual_us: None,
             shown: None,
             covering: None,
+            plan: Plan::default(),
             status: Status::default(),
         }
     }
@@ -187,6 +191,12 @@ impl Cover {
         self.covering.is_some()
     }
 
+    /// Object motion for the same draw as the camera transform. A peek or a late
+    /// control packet must not change this until another picture is drawn.
+    pub fn reprojection(&self) -> Plan {
+        self.plan
+    }
+
     /// Where picture `frame` goes when it is drawn at `now_us`; `None` where it belongs. `drawn`
     /// for a draw that goes to the screen, not one that only looks.
     pub fn place(&mut self, frame: u32, now_us: u64, drawn: bool) -> Option<Placed> {
@@ -218,6 +228,15 @@ impl Cover {
                 }
             }
             self.covering = placed.map(|placed| placed.target);
+            self.plan = match (self.covering, self.shown) {
+                (Some(target), Some((_, shown))) => Plan::cover(
+                    now_us.saturating_sub(shown),
+                    u64::from(target.wrapping_sub(frame)) * self.period_us,
+                    self.step(frame),
+                    self.step(target),
+                ),
+                _ => Plan::default(),
+            };
         }
         placed
     }

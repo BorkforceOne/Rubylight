@@ -7,7 +7,11 @@
 // clamped. Positions are fractions of the picture, 0 to 1.
 
 float2 frameGenVector(float2 uv) {
-    return motionTex.SampleLevel(motionSampler, saturate(uv) * frameGenGrid.xy, 0).xy * frameGen.x;
+    // In a short gap the warp already moves the camera. Use only the residual
+    // motion in zw, or xy if finish already removed it (marked by z > 1).
+    float4 motion = motionTex.SampleLevel(motionSampler, saturate(uv) * frameGenGrid.xy, 0);
+    if (frameGen.x >= 2.0) return (motion.z > 1.0 ? motion.xy : motion.zw) * (frameGen.x - 2.0);
+    return motion.xy * frameGen.x;
 }
 
 bool frameGenStill(float2 uv) {

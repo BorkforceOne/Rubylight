@@ -349,6 +349,13 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
         if (warpCode == FRAME_WARP_INACTIVE) {
             frameWarpStill(warpOut);
         }
+        // The schedule counts elapsed periods. Only the shader sees the
+        // residual-vector selector, after latching this draw's camera.
+        if (gen) {
+            const float scale = config_.frameGen->cover_scale();
+            if (scale < 0.0f) pc.params2[3] = 0.0f;
+            else if (scale > 0.0f) pc.params2[3] = 2.0f + genPhase * scale;
+        }
         pc.warp[0] = warpOut[0];
         pc.warp[1] = warpOut[1];
         // A mask that arrived during setup waits for the next draw.

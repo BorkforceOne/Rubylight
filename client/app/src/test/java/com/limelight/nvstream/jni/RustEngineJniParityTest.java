@@ -563,7 +563,7 @@ public class RustEngineJniParityTest {
         assertTableFields("FrameGenApi", "frame_gen.rs", "frame_gen_api.h",
                 "version", "search_sizes", "phase", "worth_it", "test_pictures", "test_size", "score", "choose",
                 "wants", "search_name", "repeats_new", "repeats_free", "repeats_expects", "repeats_came",
-                "repeats_told", "repeats_go_on", "repeats_any", "is_new");
+                "repeats_told", "repeats_go_on", "repeats_any", "is_new", "cover_scale");
         assertTableFields("FrameGenTrial", "frame_gen.rs", "frame_gen_api.h", "search", "right", "took_ns");
     }
 

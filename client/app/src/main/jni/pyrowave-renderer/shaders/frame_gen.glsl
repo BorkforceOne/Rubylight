@@ -8,7 +8,17 @@ layout(constant_id = 0) const float GRID_MOTION_X = 1.0;
 layout(constant_id = 1) const float GRID_MOTION_Y = 1.0;
 layout(constant_id = 2) const float GRID_STILL_X = 1.0;
 layout(constant_id = 3) const float GRID_STILL_Y = 1.0;
-#define frameGen vec4(FRAME_GEN_PHASE, 0.0, 0.0, 0.0)
+// PyroWave latches its camera uniform after recording the draw. Keep the
+// schedule's unmodified phase in push constants and select motion here.
+float drawPhase() {
+#ifdef FRAME_WARP
+    float scale = frameWarp.shift.w;
+    if (scale < 0.0) return 0.0;
+    if (scale > 0.0 && FRAME_GEN_PHASE > 0.0) return 2.0 + scale * FRAME_GEN_PHASE;
+#endif
+    return FRAME_GEN_PHASE;
+}
+#define frameGen vec4(drawPhase(), 0.0, 0.0, 0.0)
 #define frameGenGrid vec4(GRID_MOTION_X, GRID_MOTION_Y, GRID_STILL_X, GRID_STILL_Y)
 
 #include "draw.glsl"

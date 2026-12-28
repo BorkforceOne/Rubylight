@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from joemossjr16/artemis-android-pyrowave 387d3a5c.
+// Modified 2026-12-28 for RamazanKara/Rubylight to latch residual motion with the camera.
 // PyroWave Frame Warp HUD mask staging, shift uniforms, warp pipelines and redraws.
 
 #include "pyrowave_renderer_internal.h"
@@ -70,7 +71,7 @@ int32_t Renderer::setWarpShift(int index, const FrameWarpApi *warp, int32_t mask
     slot.shiftMapped[0] = out[0];
     slot.shiftMapped[1] = out[1];
     slot.shiftMapped[2] = code >= 0 && code == mask ? 1.0f : 0.0f;
-    slot.shiftMapped[3] = 0.0f;
+    slot.shiftMapped[3] = frameGenApi ? frameGenApi->cover_scale() : 0.0f;
     // vec4 lens, then vec4 v2
     std::memcpy(slot.shiftMapped + 4, out + 4, 4 * sizeof(float));
     frameWarpV2Row(out, slot.shiftMapped + 8);

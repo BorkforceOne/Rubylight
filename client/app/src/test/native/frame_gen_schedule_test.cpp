@@ -66,7 +66,7 @@ int32_t repeatsAny(const FrameGenRepeats* repeats) { return repeats->longest() >
 int32_t isNew(float differ, float moved) { return differ > 0.002f || moved > 0.002f ? 1 : 0; }
 
 const FrameGenApi kApi {FRAME_GEN_API_VERSION, nullptr, phase, worthIt, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, repeatsNew,
-                        repeatsFree, repeatsExpects, repeatsCame, repeatsTold, repeatsGoOn, repeatsAny, isNew};
+                        repeatsFree, repeatsExpects, repeatsCame, repeatsTold, repeatsGoOn, repeatsAny, isNew, nullptr};
 
 // The stream's picture `number`, new unless it is `again`
 void comes(FillSchedule& fill, int64_t number, int64_t ptsNs, int64_t shownNs, bool again = false) {
