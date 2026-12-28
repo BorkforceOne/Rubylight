@@ -97,6 +97,7 @@ class ChurnRunner(unittest.TestCase):
         cls.soak = soak
 
     def run_cases(self, names, *, failed=False, freeze=False, audio_tail=False, drain_error=False, hang=False,
+                  receiver_hang=False, orphan=False,
                   extra_idle=0, resume_delays=(), hide_first=False, stall_startup=False, resume_capture=CAPTURE):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
@@ -112,23 +113,36 @@ class ChurnRunner(unittest.TestCase):
                 nonlocal now
                 now += seconds
 
+            def prepare(args, run, port):
+                (run / 'config/logs').mkdir(parents=True)
+                (run / 'config/sunshine.conf').write_text(f'capture = wgc\nport = {port}\n')
+                return {'PATH': ''}, dict(display_name='test', width=5120, height=1440,
+                                          refresh_hz=240, hdr=False), dict(id='test', warning=None)
+
+            url = 'rtsp://127.0.0.1:48744'
+            pids = iter(range(42, 1000))
+
             def spawn(command, *, cwd, stdout, **kwargs):
                 folder = pathlib.Path(stdout.name).parent
-                process = Mock(_handle=1, pid=42, returncode=0)
+                process = Mock(_handle=1, pid=next(pids), returncode=0, args=command)
                 process.poll.return_value = None
                 process.wait.return_value = 0
                 if command[0].endswith('butterpollo.exe'):
-                    (cwd / 'config/logs').mkdir(parents=True)
-                    (cwd / 'config/sunshine.conf').write_text('capture = wgc\n')
                     (cwd / 'config/logs/butterpollo.log').write_text('encoder capability probe completed')
                 elif command[1].endswith('interop.py'):
+                    api = self.soak.ownership
+                    host = api.pairing_host(folder, kwargs['env'])
+                    nested = Mock(pid=next(pids), args=[host.client_exe, url, *command[3:]], returncode=0)
+                    nested.poll.return_value = nested.wait.return_value = 0
+                    child = api.bind_receiver(folder, host, nested, nested.args)
+                    api.finish_pairing(folder, child, nested)
                     process.poll.return_value = 0
                     (folder / 'pairing.json').write_text('{"uuid":"test","appid":1}')
                 elif command[0].endswith('client.exe'):
                     with (cwd / 'config/logs/butterpollo.log').open('a') as host_log:
                         host_log.write(resume_capture if folder.name == 'churn-02' else CAPTURE)
                     bad = failed and folder.name == 'churn-01'
-                    process.returncode = int(bad)
+                    process.wait.return_value = process.returncode = 3 if receiver_hang else int(bad)
                     if not hang:
                         process.poll.return_value = process.returncode
                     start = round(now * 1000)
@@ -158,12 +172,12 @@ class ChurnRunner(unittest.TestCase):
 
             endpoints = []
 
-            def session(url, **kwargs):
-                endpoint = url.rsplit('/', 1)[-1]
+            def session(endpoint_url, **kwargs):
+                endpoint = endpoint_url.rsplit('/', 1)[-1]
                 endpoints.append(endpoint)
                 if endpoint == 'resume':
                     tick(next(delays, 0))
-                return Mock(status_code=200, text='<root status_code="200"><sessionUrl0>test</sessionUrl0></root>')
+                return Mock(status_code=200, text=f'<root status_code="200"><sessionUrl0>{url}</sessionUrl0></root>')
 
             admin, client = Mock(), Mock()
             client.get.side_effect = session
@@ -173,12 +187,18 @@ class ChurnRunner(unittest.TestCase):
             counters = dict(DedicatedUsage=0, SharedUsage=0, TotalCommitted=4096)
             state = dict(devices=[], processes=[], xinput_slots=[], working_set=1, handles=1, threads=1,
                          pid=42, gpu_memory_error=None, gpu_memory=[dict(target=0, process=counters, adapter=counters)])
+            kernel = Mock()
+            if orphan:
+                def query(job, kind, accounting, *_):
+                    accounting._obj.active = 1
+                    return True
+                kernel.QueryInformationJobObject.side_effect = query
             with (patch('sys.argv', argv), patch('soak.wait_idle'), patch('soak.installed_idle', lambda: tick(extra_idle)),
                   patch('soak.INSTALLED_LOG', root / 'installed.log'), patch('soak.socket.socket'),
-                  patch('soak.prepare', return_value=({}, dict(display_name='test', width=5120, height=1440,
-                                                               refresh_hz=240, hdr=False), dict(id='test', warning=None))),
-                  patch('soak.create_job', return_value=(Mock(), 1)), patch('soak.login_host'),
-                  patch('soak.receiver_environment', side_effect=lambda *a, **k: {}),
+                  patch('soak.prepare', side_effect=prepare), patch('soak.ownership.started', return_value=12345),
+                  patch('soak.ownership.is_pid_alive', return_value=True),
+                  patch('soak.ownership.probe_process_started_unix_ms', return_value=12345),
+                  patch('soak.create_job', return_value=(kernel, 1)), patch('soak.login_host'),
                   patch('soak.snapshot', return_value=state), patch('soak.subprocess') as processes,
                   patch('soak.requests.Session', side_effect=[admin, client]), patch('soak.time') as clock,
                   patch('soak.Guard') as guard, patch('builtins.print')):
@@ -188,15 +208,23 @@ class ChurnRunner(unittest.TestCase):
                 clock.perf_counter.side_effect = lambda: now
                 clock.sleep.side_effect = tick
                 code = self.soak.main()
+            kernel.CloseHandle.assert_called_once_with(1)
             path = next((root / 'work').glob('*/result.json'))
             report = json.loads(path.read_text())
             self.assertEqual(code, self.soak.soak_status(report)[1])
-            if hang:
+            if hang or receiver_hang:
                 self.assertEqual(code, 3)
             else:
                 self.assertNotIn('fatal', report)
             for case in report['results']:
                 self.assertEqual(case, json.loads((path.parent / case['name'] / 'result.json').read_text()))
+                if case['passed']:
+                    folder = path.parent / case['name']
+                    manifest = self.soak.ownership.load(folder / 'run-manifest.json')
+                    self.assertEqual(manifest.host_pid, 42)
+                    self.assertEqual(manifest.client_launch_args[0], url)
+                    self.assertEqual(json.loads((folder / 'receiver-exit.json').read_text()),
+                                     dict(pid=manifest.client_pid, started_unix_ms=12345, exit_code=0))
             return report, endpoints
 
     def test_all_pairs_can_pass_with_one_settled_snapshot_and_dispatch_per_resume(self):
@@ -298,6 +326,29 @@ class ChurnRunner(unittest.TestCase):
         self.assertEqual(calls, ['launch', 'cancel'])  # Final pairing cleanup only.
         self.assertEqual(report['gpu_hang'], 'encoder stalled')
         self.assertEqual(len(report['results']), 1)
+
+    def test_receiver_exit_three_stops_before_the_next_case_even_when_recording_fails(self):
+        exited = self.soak.ownership.exited
+
+        def fail_on_churn(folder, *args):
+            if folder.name.startswith('churn-'):
+                raise OSError('disk full')
+            return exited(folder, *args)
+
+        with patch('soak.ownership.exited', side_effect=fail_on_churn):
+            report, calls = self.run_cases('churn-01,churn-02,churn-03', receiver_hang=True)
+        self.assertEqual(calls, ['launch', 'cancel'])
+        self.assertIn('code 3', report['gpu_hang'])
+        self.assertIn('disk full', report['cleanup_error'])
+        self.assertEqual(len(report['results']), 1)
+
+    def test_orphan_prevents_a_pass_even_after_all_reconnects(self):
+        report, _ = self.run_cases(','.join(f'churn-{index:02}' for index in range(1, 53)), orphan=True)
+        self.assertTrue(report['quick_reconnect']['passed'])
+        self.assertTrue(all(result['passed'] for result in report['results']))
+        self.assertIn('remained', report['cleanup_error'])
+        self.assertFalse(report['passed'])
+        self.assertNotIn('limited', report)
 
     def test_session_errors_keep_status_but_drop_xml_and_urls(self):
         client = Mock()

@@ -154,8 +154,8 @@ def _is_valid_optional_str(value: object) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
-def validate_manifest(data: object) -> list[str]:
-    """Validate a RunManifest dictionary. Returns a list of error messages (empty if valid)."""
+def validate_manifest_fields(data: object) -> list[str]:
+    """Check the common RunManifest fields. Each runner must also enforce its port policy."""
     errors: list[str] = []
     if not isinstance(data, dict):
         return ['manifest must be a JSON object']
@@ -196,6 +196,14 @@ def validate_manifest(data: object) -> list[str]:
             if not isinstance(val, list) or any(not isinstance(item, str) or not item.strip() for item in val):
                 errors.append(f'field "{args_key}" must be a list of non-empty strings')
 
+    return errors
+
+
+def validate_manifest(data: object) -> list[str]:
+    """Validate a RunManifest dictionary against the isolated MCP port policy."""
+    errors = validate_manifest_fields(data)
+    if not isinstance(data, dict) or any(key not in data for key in REQUIRED_MANIFEST_FIELDS):
+        return errors
     ports = data['ports']
     if not isinstance(ports, dict) or not ports:
         errors.append('field "ports" must be a non-empty object mapping service names to ports')

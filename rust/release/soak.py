@@ -1,10 +1,12 @@
 """Repeatable, bounded soak against one test-owned host. See soak.ps1."""
-import argparse, concurrent.futures, ctypes, hashlib, json, os, pathlib, re
+import argparse, concurrent.futures, ctypes, json, os, pathlib, re
 import socket, subprocess, sys, time
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from types import SimpleNamespace
 import requests, urllib3
+import soak_manifest as ownership
+from soak_manifest import PORT
 from e2e_host import INSTALLED_LOG, installed_idle, prepare, receiver_environment, stage_fault_host
 from e2e_result import capture_integrity, evaluate
 from gpu_hang import EXIT_GPU_HANG, Guard, exit_hang_process
@@ -12,7 +14,6 @@ from soak_result import (CHURN_WARMUP, audio_timeline, churn_audio, churn_receiv
                          fault_outcome, load_limit, measurement_rows, normalize_gpu, resource_growth, video_windows)
 
 ROOT = pathlib.Path(__file__).resolve().parent
-PORT = 48723
 GPU_LOAD_FPS = 60
 RECONNECT_LIMIT_MS = 2000
 urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
@@ -145,6 +146,29 @@ def create_job():
     return kernel, handle
 
 
+def check_ports():
+    for service, port in ownership.derive_host_ports(PORT).items():
+        kind = socket.SOCK_DGRAM if service in ('video', 'audio', 'control', 'mic') else socket.SOCK_STREAM
+        with socket.socket(socket.AF_INET, kind) as check:
+            check.bind(('127.0.0.1', port))
+
+
+def check_drained(kernel, job):
+    """After stopping a host, include descendants such as interop's receiver."""
+    class Accounting(ctypes.Structure):
+        _fields_ = [('times', ctypes.c_int64 * 4), ('faults', ctypes.c_uint32), ('total', ctypes.c_uint32),
+                    ('active', ctypes.c_uint32), ('terminated', ctypes.c_uint32)]
+    info = Accounting()
+    for _ in range(20):
+        if not kernel.QueryInformationJobObject(ctypes.c_void_p(job), 1, ctypes.byref(info), ctypes.sizeof(info), None):
+            raise RuntimeError('cannot confirm isolated job teardown')
+        if not info.active:
+            check_ports()
+            return
+        time.sleep(.1)
+    raise RuntimeError(f'{info.active} isolated processes remained after stopping the host')
+
+
 def cases(mode, only=None):
     duration = 1200 if mode == 'long' else 25
     rows = []
@@ -224,6 +248,8 @@ def main():
         parser.error(str(error))
     for name in ('package', 'client', 'gpu_load', 'work'):
         setattr(args, name, getattr(args, name).resolve())
+    if ownership.is_installed_profile_dir(str(args.work)):
+        parser.error('the soak work directory must be outside the installed profile')
     if args.debug_host is not None and not args.debug_host.is_file():
         parser.error(f'missing debug host: {args.debug_host}')
     for path in (args.package / 'butterpollo.exe', args.client, args.gpu_load,
@@ -234,20 +260,30 @@ def main():
     run = args.work / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S-%fZ')
     run.mkdir()
     report = dict(mode=args.mode, started_utc=datetime.now(timezone.utc).isoformat(), results=[],
-                  package=str(args.package), only=args.only, config=args.config, host_sha256=hashlib.sha256((args.package / 'butterpollo.exe').read_bytes()).hexdigest(),
+                  package=str(args.package), only=args.only, config=args.config,
+                  host_sha256=ownership.sha256(args.package / 'butterpollo.exe'),
                   limits={'fresh_fps_minimum_fraction': .9, 'window_seconds': 10},
                   skipped=[dict(name='controllers-vhf', reason='receiver fixture has no controller sender'),
                            dict(name='secure-desktop', reason='no Windows desktop or security changes; isolated debug host injects access-lost instead')])
     write(run / 'result.json', report)
     _safe_print(f'Artifacts: {run}', flush=True)
     wait_idle(overlap_log=run / 'overlap.jsonl')
-    # e2e uses 48523. Refuse a collision instead of talking to another runner.
-    for port in (PORT - 5, PORT, PORT + 1, PORT + 21):
-        with socket.socket() as check:
-            check.bind(('127.0.0.1', port))
+    debug_host = args.debug_host or ROOT.parents[1] / 'target/qa/debug/butterpollo.exe'
+    try:
+        manifest = ownership.Run(run, args.package, args.client, report['host_sha256'])
+        check_ports()
+        # A shared-slot debug executable can change during the release cases.
+        faults = any(c.get('fault') and c['fault'] != 'wgc-helper' for c in selected)
+        debug_digest = ownership.sha256(debug_host) if faults and debug_host.is_file() else None
+    except (OSError, ValueError) as error:
+        report.update(passed=False, fatal=f'{type(error).__name__}: {error}')
+        write(run / 'result.json', report)
+        _safe_print(report['fatal'], file=sys.stderr)
+        return 1
     fixture = SimpleNamespace(package=args.package, client=args.client, mode='1920x1080x60', codec='hevc',
                               config=['wgc_user_helper=true', 'pyrowave=true', 'lan_encryption_mode=2', *args.config])
     env, display, sink = prepare(fixture, run, PORT)
+    env['RUBYLIGHT_RUN_ID'] = manifest.plan.run_id
     write(run / 'display.json', display)
     report.update(audio_sink=sink, warnings=[sink['warning']] if sink['warning'] else [])
     # One baseline covers startup, pairing, host restarts and the gaps between cases.
@@ -255,11 +291,16 @@ def main():
     guard = Guard(host_log)
     kernel, job = create_job()
     owned = []
+    host = None
 
     def spawn(command, path, environment=env):
         output = path.open('w', encoding='utf-8')
-        process = subprocess.Popen([str(p) for p in command], env=environment, cwd=run, stdout=output,
-                                   stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
+        try:
+            process = subprocess.Popen([str(p) for p in command], env=environment, cwd=run, stdout=output,
+                                       stderr=subprocess.STDOUT, creationflags=subprocess.CREATE_NO_WINDOW)
+        except BaseException:
+            output.close()
+            raise
         owned.append((process, output))
         if not kernel.AssignProcessToJobObject(job, int(process._handle)):
             process.kill(); process.wait(timeout=10)
@@ -274,6 +315,7 @@ def main():
             # share its config directory and ports with the one started next.
             try: process.wait(timeout=10)
             except subprocess.TimeoutExpired:
+                report.setdefault('stuck_processes', []).append(process.pid)
                 if must_exit: raise
 
     admin = requests.Session(); admin.verify = False; admin.trust_env = False
@@ -286,6 +328,8 @@ def main():
 
     def observe_hang():
         evidence = report.get('gpu_hang') or guard.check()
+        if not evidence and any(p.returncode == EXIT_GPU_HANG for p, _ in owned):
+            evidence = 'isolated process exited with GPU hang code 3'
         log_error = getattr(guard, 'log_error', None)
         if isinstance(log_error, str) and log_error:
             report['host_log_error'] = log_error
@@ -296,14 +340,26 @@ def main():
     def watch():
         if evidence := observe_hang():
             raise GpuHang(evidence)
+        if report.get('stuck_processes'):
+            raise RuntimeError('isolated process failed to stop')
+
+    def stop_host():
+        nonlocal host
+        if host is not None:
+            manifest.live()
+            stop(host, must_exit=True)
+            ownership.exited(manifest.path.parent, manifest.bound, host, 'host')
+            host = None
+        check_drained(kernel, job)
 
     pending_error = None
     try:
-        def start_host(binary, environment, name):
+        def start_host(binary, environment, name, digest):
             watch()
             offset = host_log.stat().st_size if host_log.exists() else 0
-            process = spawn([binary, '--config-dir', run / 'config', '--assets',
-                            args.package / 'assets/web', '--bind', '127.0.0.1', '--no-tray'], run / name, environment)
+            command = manifest.command(binary)
+            process = spawn(command, run / name, environment)
+            manifest.bind(process, command, digest)
             deadline = time.monotonic() + 90
             while not (host_log.exists() and b'encoder capability probe completed' in host_log.read_bytes()[offset:]):
                 watch()
@@ -311,10 +367,11 @@ def main():
                     raise RuntimeError('isolated host did not become ready within 90 seconds')
                 time.sleep(.2)
             watch()
+            manifest.live()
             login_host(admin, web)
             return process
 
-        host = start_host(args.package / 'butterpollo.exe', env, 'host.stdout.log')
+        host = start_host(args.package / 'butterpollo.exe', env, 'host.stdout.log', report['host_sha256'])
         # The driver's frame caps (Frame Rate Target, Chill) change every rate this soak measures.
         try:
             radeon = admin.get(web + '/api/radeon', timeout=30)
@@ -337,19 +394,23 @@ def main():
         tone, motion = probes(prime, 10, 60)
         client_env = receiver_environment(env, display, fixture.mode, args.client, port=PORT)
         client_env['BUTTERPOLLO_TEST_KEEP_PAIRED'] = '1'
+        client_env['BUTTERPOLLO_TEST_SOAK'] = '1'
         watch()
+        ownership.check_route(client_env, args.client, manifest.live().run_id)
         pairing = spawn([sys.executable, ROOT.parent / 'tests/interop.py', prime, 'hevc', '1920', '1080', '60', '8', '20000', '4'],
                         prime / 'client.log', client_env)
         try:
             deadline = time.monotonic() + 75
             while pairing.poll() is None:
                 watch()
+                manifest.live()
                 if time.monotonic() >= deadline:
                     raise subprocess.TimeoutExpired(pairing.args, 75)
                 time.sleep(.25)
             code = pairing.returncode
             if code:
                 raise RuntimeError(f"pairing exited with code {code}, see {prime / 'client.log'}")
+            manifest.paired(prime)
             paired = json.loads((prime / 'pairing.json').read_text())
         finally:
             stop(pairing); stop(motion); stop(tone)
@@ -371,6 +432,7 @@ def main():
             _safe_print(status + result['name'] + ': ' + (result.get('limited') or '; '.join(result['failures'])), flush=True)
 
         def cancel(result):
+            manifest.live()
             try:
                 session_request(client, https, '/cancel', timeout=10)
             except Exception as error:
@@ -404,18 +466,21 @@ def main():
                 installed_idle()
             else:
                 wait_idle(host.pid, run / 'overlap.jsonl')
-            if case.get('fault') and case['fault'] != 'wgc-helper' and not fault_dir.exists():
-                debug_host = args.debug_host or ROOT.parents[1] / 'target/qa/debug/butterpollo.exe'
-                if not debug_host.is_file():
+            manifest.live()
+            if case.get('fault') and case['fault'] != 'wgc-helper' and 'fault_host_sha256' not in report:
+                if debug_digest is None:
                     report['skipped'].append(dict(name=case['name'], reason='build the debug host for isolated fault injection'))
                     write(run / 'result.json', report)
                     skipped_cases += 1
                     continue
-                debug_host = stage_fault_host(args.package, debug_host, run / 'fault-host')
-                stop(host, must_exit=True)
+                staged = stage_fault_host(args.package, debug_host, run / 'fault-host')
+                if ownership.sha256(staged) != debug_digest:
+                    raise ownership.OwnershipError('debug executable changed since the start of the soak')
+                stop_host()
                 fault_dir.mkdir()
-                host = start_host(debug_host, dict(env, BUTTERPOLLO_TEST_FAULT_DIR=str(fault_dir)), 'fault-host.stdout.log')
-                report['fault_host_sha256'] = hashlib.sha256(debug_host.read_bytes()).hexdigest()
+                host = start_host(staged, dict(env, BUTTERPOLLO_TEST_FAULT_DIR=str(fault_dir)),
+                                  'fault-host.stdout.log', debug_digest)
+                report['fault_host_sha256'] = debug_digest
             skip = hdr_skip_reason(case, display)
             if skip:
                 report['skipped'].append(dict(name=case['name'], reason=skip))
@@ -438,6 +503,7 @@ def main():
             if case.get('churn'):
                 result['attempted'] = True
             receiver = tone = motion = load = None
+            child = None
             samples = []
             injected_at = None
             repeated_fault = False
@@ -460,6 +526,7 @@ def main():
                     # errors when the local load starves the decoding fixture.
                     client_env.pop('BUTTERPOLLO_TEST_MIN_FPS', None)
                 endpoint = '/resume' if case.get('resume') else '/launch'
+                ownership.check_route(client_env, executable, manifest.live().run_id)
                 launched_ms = time.perf_counter() * 1000
                 watch()
                 launch = session_request(client, https, endpoint, timeout=15, params={**common, 'mode': case['mode'],
@@ -467,14 +534,15 @@ def main():
                 if case.get('resume'):
                     result['resume_dispatch_seconds'] = (launched_ms - last_disconnect) / 1000
                 url = launch.findtext('sessionUrl0')
-                if not url:
-                    raise RuntimeError(f'{endpoint} returned no session URL')
+                ownership.check_url(url)
                 if case.get('load'):
                     load = spawn(gpu_load_command(args.gpu_load, case['seconds']), folder / 'gpu-load.log')
                 started = time.monotonic()
                 spawned_ms = time.perf_counter() * 1000
-                receiver = spawn([executable, url, codec, width, height, fps, case['seconds'],
-                                  400000 if codec.startswith('pyrowave') else 20000, 4], folder / 'client.log', client_env)
+                command = [str(x) for x in (executable, url, codec, width, height, fps, case['seconds'],
+                                            400000 if codec.startswith('pyrowave') else 20000, 4)]
+                receiver = spawn(command, folder / 'client.log', client_env)
+                child = ownership.bind_receiver(folder, manifest.live(), receiver, command)
                 next_sample = next_idle = 0
                 with concurrent.futures.ThreadPoolExecutor(max_workers=1) as sampler, (folder / 'samples.jsonl').open('w') as output:
                     pending = None
@@ -496,6 +564,7 @@ def main():
                         samples.append(sample); output.write(json.dumps(sample) + '\n'); output.flush()
                         if case.get('fault') and injected_at is None and elapsed >= 7:
                             installed_idle()
+                            manifest.live()
                             state = snapshot(host.pid)
                             if case['fault'] == 'wgc-helper':
                                 helpers = [p for p in state['processes'] if p['ParentProcessId'] == host.pid and '--wgc-worker' in (p['CommandLine'] or '')]
@@ -508,6 +577,7 @@ def main():
                             injected_at = time.monotonic() - started
                             result['injection'] = dict(elapsed_seconds=injected_at, fault=case['fault'])
                         if case.get('fault') == 'encoder failure' and injected_at is not None and elapsed >= injected_at + 4 and not repeated_fault:
+                            manifest.live()
                             (fault_dir / case['fault']).touch()
                             repeated_fault = True
                         watch()
@@ -585,6 +655,8 @@ def main():
                             break
             except Exception as error:
                 result['passed'] = False; result['failures'].append(f'{type(error).__name__}: {error}')
+                if isinstance(error, ownership.OwnershipError) or (receiver is not None and child is None):
+                    raise
             finally:
                 stop(receiver); stop(load); stop(motion); stop(tone)
                 if case.get('fault'):
@@ -594,6 +666,15 @@ def main():
                 # After a hang the host's session thread is blocked in the
                 # driver: skip the teardown checks, the soak stops below.
                 hung = observe_hang()
+                if child is not None and (not hung or receiver.returncode is not None):
+                    try:
+                        ownership.exited(folder, child, receiver)
+                    except Exception as error:
+                        if not hung:
+                            raise
+                        report['cleanup_error'] = str(error)
+                if not hung:
+                    manifest.live()
                 keep_running = result['passed'] and case['name'] in disconnects
                 if not hung and not keep_running:
                     cancel(result)
@@ -653,17 +734,27 @@ def main():
             try:
                 if paired:
                     try:
+                        manifest.live()
                         client.get(https + '/cancel', timeout=5)
                         admin.post(web + '/api/clients/unpair', json={'uuid': paired['uuid']}, timeout=5).raise_for_status()
                     except Exception as error:
                         report['cleanup_error'] = str(error)
-                kernel.CloseHandle(job)
+                try:
+                    if not observe_hang():
+                        stop_host()
+                except Exception as error:
+                    report['cleanup_error'] = str(error)
+                finally:
+                    if not kernel.CloseHandle(job):
+                        report['cleanup_error'] = 'failed to close isolated job'
                 for process, output in reversed(owned):
                     try:
                         # A host blocked in the driver exits once the GPU reset returns its call.
                         process.wait(timeout=120 if report.get('gpu_hang') else 10)
                     except subprocess.TimeoutExpired:
                         report.setdefault('stuck_processes', []).append(process.pid)
+                    except OSError as error:
+                        report.setdefault('cleanup_error', f'wait for {process.pid}: {error}')
                     finally:
                         try:
                             output.close()

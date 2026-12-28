@@ -193,6 +193,8 @@ python tools/dev.py cargo -- build --release -p butterpollo-probes --bin udp_sha
 
 Use [soak.ps1](soak.ps1) with a packaged host and fresh receiver fixtures on an idle, interactive Windows worker. Supply the matching debug host for fault injection. Keep the results for each case as well as the run summary. A skipped case provides no evidence for that path. As in the hardware check, stop immediately on exit code 3.
 
+The native soak records a fresh profile in `reservation.json` and checks all nine loopback ports derived from HTTP 48723 at startup and after each host stops. Keep `run-manifest.json` and the exit records in the run folder, `fault-host/`, `pair/` and each case folder. The first two identify the packaged and staged debug hosts. Each receiver record identifies the Moonlight process and its host. The manifest's `build_sha` is the SHA-256 of that host executable. This fixed port map is specific to the soak. MCP and its doctor still require ports in 48518–48599.
+
 The short and long runs each include 26 three-second launch and resume pairs. To repeat a pair, select both members with `-Only 'churn-01,churn-02'`. A failed or missing launch leaves its resume untested. The next launch starts independently. A small subset can check the receiver and timing but cannot establish resource stability.
 
 - **Time to picture.** Every resume must show a fresh decoded motion marker within two seconds of the previous receiver starting to disconnect. This includes the pause, HTTP reply, RTSP negotiation and decoder startup. `resume_dispatch_seconds` measures only the time until the request starts. Keep old results that measured dispatch alone separate.
