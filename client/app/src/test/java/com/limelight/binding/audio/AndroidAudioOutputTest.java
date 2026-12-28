@@ -580,6 +580,69 @@ public class AndroidAudioOutputTest {
         }
     }
 
+    @Test @Config(sdk = 30)
+    public void directPcmAlreadyAvailableBeforeALaterModeSwitchKeepsThePlayingTrack() {
+        MultichannelProbeRenderer renderer = automaticHdmi(0);
+        assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+        RecordingTrack first = renderer.createdTracks.get(0);
+        renderer.eligibility = 1;
+        for (int i = 0; i < 10; i++) renderer.playSecond();
+        assertEquals(0, renderer.recreations);
+        renderer.noteVideoMode(11);
+        renderer.playSecond();
+        renderer.playSecond();
+        assertEquals(0, renderer.recreations);
+        assertEquals(AudioTrack.PLAYSTATE_PLAYING, first.getPlayState());
+        assertTrue(first.requests.isEmpty());
+        renderer.cleanup();
+    }
+
+    @Test @Config(sdk = 30)
+    public void unknownStartupUsesTheLastReliableDirectProbeBeforeTheSwitch() {
+        MultichannelProbeRenderer renderer = automaticHdmi(-1);
+        assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+        renderer.eligibility = 0;
+        renderer.playSecond();
+        renderer.playSecond();
+        renderer.eligibility = -1;
+        renderer.playSecond();
+        renderer.noteVideoMode(11);
+        renderer.eligibility = 1;
+        renderer.playSecond();
+        assertEquals(0, renderer.recreations);
+        renderer.playSecond();
+        assertEquals(1, renderer.recreations);
+        renderer.cleanup();
+    }
+
+    @Test @Config(sdk = 30)
+    public void aSecondSwitchUsesItsOwnPreSwitchProbeAndCancelsTheFirstCandidate() {
+        MultichannelProbeRenderer renderer = automaticHdmi(0);
+        assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+        renderer.noteVideoMode(11);
+        renderer.eligibility = 1;
+        renderer.playSecond();
+        renderer.noteVideoMode(12);
+        for (int i = 0; i < 4; i++) renderer.playSecond();
+        assertEquals(0, renderer.recreations);
+        renderer.cleanup();
+    }
+
+    @Test @Config(sdk = 30)
+    public void aProbeSpanningTheSwitchDoesNotOverwriteThePreSwitchAnswer() {
+        MultichannelProbeRenderer renderer = automaticHdmi(0);
+        assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+        renderer.duringProbe = () -> renderer.noteVideoMode(11);
+        renderer.eligibility = 1;
+        renderer.playSecond();
+        renderer.duringProbe = null;
+        renderer.playSecond();
+        assertEquals(0, renderer.recreations);
+        renderer.playSecond();
+        assertEquals(1, renderer.recreations);
+        renderer.cleanup();
+    }
+
     @Test public void stableEligibilityOrAnUnconfirmedChangeLeavesAPlayingHdmiTrackAlone() {
         for (int initial : new int[] {-1, 0, 1}) {
             MultichannelProbeRenderer renderer = automaticHdmi(initial);

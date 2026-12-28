@@ -24,8 +24,8 @@ final class SurroundRoute implements AudioRouting.OnRoutingChangedListener {
     private Runnable stopDevices;
     private int remaining = STARTUP, logsLeft = 12;
     private int mode, lastDevice, lastHdmi, pinned, retried = -1;
-    private int initialDirect = -1, lastDirect = -1;
-    private long modeUntil;
+    private int lastKnownDirect = -1, lastProbe = -1;
+    private long directCheckUntil;
     private String request;
     private int candidate;
     private String reason;
@@ -110,7 +110,9 @@ final class SurroundRoute implements AudioRouting.OnRoutingChangedListener {
         }
         if (mode != currentMode) {
             mode = currentMode;
-            modeUntil = modeChanged ? now + AFTER_CHANGE * 1000L : 0;
+            // Snapshot the last reliable answer before probing the new mode. Direct PCM may
+            // already have recovered before this switch, or may become available on its first sample.
+            directCheckUntil = modeChanged && lastKnownDirect == 0 ? now + AFTER_CHANGE * 1000L : 0;
         }
         boolean start = remaining == STARTUP;
         remaining--;
@@ -134,8 +136,8 @@ final class SurroundRoute implements AudioRouting.OnRoutingChangedListener {
         }
         int maximum = listedMaximum(routed);
         int direct = hdmi || (routed == null && replacement != 0) ? renderer.directEligibility(track) : -1;
-        if (start) initialDirect = direct;
-        if (!renderer.stillUsingOutput(preference)) return;
+        if (!renderer.stillUsingOutput(preference) || mode != renderer.videoModeId) return;
+        if (direct >= 0 || (routed != null && (!hdmi || idChanged))) lastKnownDirect = direct;
 
         int next = 0;
         String why = null;
@@ -146,8 +148,8 @@ final class SurroundRoute implements AudioRouting.OnRoutingChangedListener {
                 next = replacement;
                 why = "stale-hdmi";
             }
-        } else if (automatic && pinned == 0 && hdmi && present && modeUntil > 0 && now <= modeUntil &&
-                initialDirect == 0 && direct == 1) {
+        } else if (automatic && pinned == 0 && hdmi && present && direct == 1 &&
+                directCheckUntil > 0 && now <= directCheckUntil) {
             // The exact PCM format became eligible on Android's default route after a mode switch.
             // Neither a mode change nor an advertised channel count alone justifies interrupting audio.
             next = id;
@@ -156,14 +158,14 @@ final class SurroundRoute implements AudioRouting.OnRoutingChangedListener {
         settled = next != 0 && next == candidate && why.equals(reason) ? why : null;
         candidate = next;
         reason = why;
-        if (logsLeft > 0 && (event || newRoute || maximum != listedChannels || direct != lastDirect ||
+        if (logsLeft > 0 && (event || newRoute || maximum != listedChannels || direct != lastProbe ||
                 request != null || remaining == 0 || remaining == STARTUP - 2 || settled != null)) {
             logsLeft--;
             logSample(now, preference, type, idChanged, maximum, direct, modeChanged);
         }
         request = null;
         listedChannels = maximum;
-        lastDirect = direct;
+        lastProbe = direct;
     }
 
     private void logSample(long now, String preference, int type, boolean idChanged,
