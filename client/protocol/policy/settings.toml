@@ -4467,7 +4467,7 @@ tier = "more"
 kind = "list"
 xml_default = "on"
 scope = "global"
-advice = "On by default: from Android 12 PyroWave gives each picture straight to the screen instead of waiting in Android's queue, in Low latency, Ultra low latency and Balanced with VRR off. Devices without support keep using the queue. Fastest, may tear draws into the picture on screen in Low latency and Ultra low latency; H.264, HEVC and AV1 need Render through Vulkan for it, and other frame pacing acts like On. Choose Off if a frame-generation overlay that needs Vulkan presents stops working. Applies to the next stream."
+advice = "On by default: from Android 12 PyroWave gives each picture straight to the screen instead of waiting in Android's queue, in Balanced and Ultra low latency with VRR off. Low latency and devices without support keep using the queue. Fastest, may tear draws into the picture on screen in Low latency and Ultra low latency; H.264, HEVC and AV1 need Render through Vulkan for it, and other frame pacing acts like On. Choose Off if a frame-generation overlay that needs Vulkan presents stops working. Applies to the next stream."
 
 [[android_setting]]
 key = "list_mtk_low_latency_mode"

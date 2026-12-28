@@ -49,8 +49,15 @@ public:
         streamIntervalNs_ = validPeriod(streamIntervalNs) ? streamIntervalNs : 0;
     }
 
-    // Immediate and Balanced: gives each picture a refresh and keeps to it (planHeld()). Immediate
-    // then waits for refreshes too, and Balanced no longer follows the learned lead.
+    // Whether a pacing has use for a layer of the renderer's own (direct_screen.h). Balanced gives each
+    // picture its refresh there, Ultra low latency (atOnce) shows each at once. Low latency keeps to the
+    // window: of two devices one was 3 ms faster with the layer at the screen's rate, the other 1 ms slower
+    // there and 7 to 9 ms slower at half of it.
+    static constexpr bool usesLayer(Mode mode, bool atOnce) {
+        return mode == Mode::Balanced || (mode == Mode::Immediate && atOnce);
+    }
+
+    // Balanced: gives each picture a refresh and keeps to it (planHeld()), instead of the learned lead.
     void holdRefreshes(bool hold) {
         if (hold == hold_) return;
         hold_ = hold;
@@ -105,10 +112,10 @@ public:
     // deadline or accumulate another frame of latency. Local ptsUs is NOT an input.
     Plan plan(int64_t hostPresentationTimeUs, int64_t readyNs) {
         // Also while the window shows them, for layerBetter()
-        if ((mode_ == Mode::Immediate || mode_ == Mode::Balanced) && hostPresentationTimeUs > 0 &&
-            validTime(readyNs)) learnNetwork(hostPresentationTimeUs, readyNs);
-        if (hold_ && (mode_ == Mode::Immediate || mode_ == Mode::Balanced) && phaseNs_ != 0 &&
-            hostPresentationTimeUs > 0 && validTime(readyNs)) return planHeld(hostPresentationTimeUs, readyNs);
+        if (mode_ == Mode::Balanced && hostPresentationTimeUs > 0 && validTime(readyNs)) {
+            learnNetwork(hostPresentationTimeUs, readyNs);
+            if (hold_ && phaseNs_ != 0) return planHeld(hostPresentationTimeUs, readyNs);
+        }
         if (mode_ == Mode::Immediate || (mode_ == Mode::Balanced && plainQueue_) ||
             hostPresentationTimeUs <= 0 || !validTime(readyNs) ||
             (mode_ == Mode::HostTimes && hostSchedule_ == nullptr)) {
@@ -238,14 +245,13 @@ public:
     int64_t leadNs() const { return hold_ ? heldLeadNs() : leadNs_; }
     // planHeld(): how much longer than they need pictures are kept for the network's sake
     int64_t networkHoldNs() const { return networkHoldNs_; }
-    // Whether planHeld() on the layer is better than the window's queue. With a picture for every refresh
+    // Balanced: whether planHeld() on the layer is better than the window's queue. With a picture for every refresh
     // the queue, once full, stays full, three refreshes deep at 120 Hz. On a network that pauses often that
     // costs no more than the layer has to hold and shows them more evenly; on a calm one the layer is 4 to
     // 8 ms faster and about as even. At 60 Hz the queue is a refresh shorter and never the slower one.
     // With a stream a little slower the queue runs empty by itself and is the faster one, at 90 pictures on
     // 120 refreshes by 7 ms and about as even. From two refreshes a picture on the layer is ahead again.
     bool layerBetter() const {
-        if (mode_ != Mode::Immediate && mode_ != Mode::Balanced) return true;
         if (streamIntervalNs_ <= periodNs_ + periodNs_ / 200) return periodNs_ < kShortQueueNs && networkEven_;
         return screenMuchFaster();
     }
@@ -341,9 +347,6 @@ private:
         if (remainder < 0) remainder += periodNs_;
         return remainder == 0 ? timeNs : timeNs + periodNs_ - remainder;
     }
-    // Low latency on a screen faster than the stream: a picture off by one refresh is off by less than
-    // a picture there, so the delay counts for more
-    bool heldForDelay() const { return mode_ == Mode::Immediate && screenMuchFaster(); }
     // Exactly 1.5 refreshes a picture (80 on 120, 60 on 90) is not, however the two rates are rounded
     bool screenMuchFaster() const { return streamIntervalNs_ > periodNs_ * 3 / 2 + periodNs_ / 200; }
     // From ready to shown: the compositor starts a refresh ahead, and the draw comes before that
@@ -353,9 +356,8 @@ private:
     // up over the stream. One too late for its refresh, or ready more than two too early, takes the
     // first it can have, and the next ones follow from there. Once all have been a refresh too early
     // for a while (kHeldSurplusNs), they move one back: that picture replaces the last, and giving the
-    // delay back right after a pause of the network would cost one more with every pause. On a screen
-    // faster than the stream, where moving back loses no picture, Low latency does so with the second
-    // in a row. Both also take up the difference between the PC's clock and the display's.
+    // delay back right after a pause of the network would cost one more with every pause. This also takes
+    // up the difference between the PC's clock and the display's.
     // None is for an earlier refresh than the last one's: the compositor takes them in turn, so it
     // shows at that one instead of the last.
     //
@@ -379,7 +381,7 @@ private:
                     surplusSinceNs_ = 0;
                 } else if (surplusSinceNs_ == 0) {
                     surplusSinceNs_ = readyNs;
-                } else if (heldForDelay() || readyNs - surplusSinceNs_ >= kHeldSurplusNs) {
+                } else if (readyNs - surplusSinceNs_ >= kHeldSurplusNs) {
                     targetNs -= periodNs_;
                     surplusSinceNs_ = 0;
                 }
@@ -397,9 +399,8 @@ private:
     }
     // How late the network brings pictures: against the PC's times, from the earliest of the last
     // kNetworkPictures. What all but a few of them were late by, less the part of a refresh that is
-    // spare anyway, is held in quarters of a refresh: 0 on a calm network, so nothing is waited for
-    // there. More at once, less only after a while, so the hold does not go up and down.
-    // Low latency counts on more being spare and holds half a refresh at most, Balanced three quarters.
+    // spare anyway, is held in quarters of a refresh, three at most: 0 on a calm network, so nothing is
+    // waited for there. More at once, less only after a while, so the hold does not go up and down.
     void learnNetwork(int64_t hostUs, int64_t readyNs) {
         if (hostUs > kNetworkHostLimitUs || hostUs == learnedUs_) return;
         learnedUs_ = hostUs;
@@ -423,12 +424,8 @@ private:
         } else if (++evenAnswers_ >= kNetworkEven || arrivals_ == kNetworkFirst) {
             networkEven_ = true;
         }
-        const bool low = mode_ == Mode::Immediate;
         const int64_t quarterNs = periodNs_ / 4;
-        const int64_t uncoveredNs = spreadNs - quarterNs * (low ? 2 : 1);
-        const int64_t most = low ? 2 : 3;
-        const int64_t wantedNs =
-                quarterNs * std::clamp<int64_t>((uncoveredNs + quarterNs - 1) / quarterNs, 0, most);
+        const int64_t wantedNs = quarterNs * std::clamp<int64_t>((spreadNs - 1) / quarterNs, 0, 3);
         if (wantedNs >= networkHoldNs_) {
             networkHoldNs_ = wantedNs;
             networkCalm_ = 0;

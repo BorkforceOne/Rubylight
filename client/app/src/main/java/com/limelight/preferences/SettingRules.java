@@ -127,8 +127,8 @@ final class SettingRules {
                 DirectToScreen direct = PreferenceConfiguration.readDirectToScreen(prefs);
                 if (direct == DirectToScreen.OFF) return null;
                 if (direct == DirectToScreen.ON) {
-                    // PyroWave's renderer alone has the layer, for its own pictures as they come or in Balanced
-                    // (DirectScreen::offer and Renderer::directAllowed).
+                    // PyroWave's renderer alone has the layer, for its own pictures at once or in Balanced
+                    // (PyroWavePresentTiming::usesLayer and Renderer::directAllowed).
                     if (!pyroWaveChosen(prefs)) return context.getString(R.string.tag_unused_without, PYROWAVE);
                     if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) {
                         return context.getString(R.string.controller_test_needs_android_12);
@@ -137,11 +137,12 @@ final class SettingRules {
                     if (prefs.getBoolean(PreferenceConfiguration.FRAME_WARP_PREF_STRING, false)) {
                         return unusedWith(context, R.string.title_frame_warp);
                     }
-                    if (showsAsTheyCome(prefs)) return null;
                     String pacing = FramePacingChoice.read(prefs);
+                    if (FramePacingChoice.ULTRA.equals(pacing)) return null;
                     if (!FramePacingChoice.BALANCED.equals(pacing)) {
-                        return unusedWith(context, FramePacingChoice.CAP_FPS.equals(pacing) ?
-                                R.string.pacing_balanced_alt : R.string.pacing_smoothness);
+                        return unusedWith(context, FramePacingChoice.LATENCY.equals(pacing) ? R.string.pacing_latency :
+                                FramePacingChoice.CAP_FPS.equals(pacing) ? R.string.pacing_balanced_alt :
+                                R.string.pacing_smoothness);
                     }
                     // Balanced then goes by the PC's frame times (FramePacingPolicy.pacesOffReportedRefresh).
                     if (unlockedExceedsDisplayRefresh(context, prefs)) return unusedWith(context, R.string.title_unlock_fps);

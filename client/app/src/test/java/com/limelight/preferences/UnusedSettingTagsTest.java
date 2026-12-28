@@ -43,7 +43,7 @@ public class UnusedSettingTagsTest {
     @Test @Config(sdk = 34)
     public void directToScreenIsUsedOnlyWhereTheLayerIs() {
         String key = PreferenceConfiguration.DIRECT_TO_SCREEN_PREF_STRING;
-        for (String[] pacing : new String[][] {{"ultra", null}, {"latency", null}, {"balanced", null},
+        for (String[] pacing : new String[][] {{"ultra", null}, {"balanced", null}, {"latency", "Not used with Low latency"},
                 {"cap-fps", "Not used with Balanced with a frame rate limit"},
                 {"smoothness", "Not used with Smoothest video (more delay)"}}) {
             prefs.edit().clear().putString("video_format", "forcepyrowave").putString("frame_pacing", pacing[0]).commit();
@@ -52,15 +52,15 @@ public class UnusedSettingTagsTest {
         prefs.edit().putString("frame_pacing", "balanced")
                 .putString(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING, "automatic").commit();
         assertEquals("Not used with Frame generation on this device", reason(key));
-        // Low latency has no predicted pictures
-        prefs.edit().putString("frame_pacing", "latency").commit();
+        // Ultra low latency has no predicted pictures
+        prefs.edit().putString("frame_pacing", "ultra").commit();
         assertNull(reason(key));
-        // Unlocked above the screen's refresh Balanced goes by the PC's frame times, Low latency still as they come
+        // Unlocked above the screen's refresh Balanced goes by the PC's frame times, Ultra low latency still as they come
         prefs.edit().putBoolean("checkbox_unlock_fps", true).putString("list_fps", "500").commit();
         assertNull(reason(key));
         prefs.edit().putString("frame_pacing", "balanced").remove(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING).commit();
         assertEquals("Not used with Show all frame rates", reason(key));
-        prefs.edit().putBoolean("checkbox_unlock_fps", false).putString("frame_pacing", "latency").commit();
+        prefs.edit().putBoolean("checkbox_unlock_fps", false).putString("frame_pacing", "ultra").commit();
         prefs.edit().putBoolean(PreferenceConfiguration.FRAME_WARP_PREF_STRING, true).commit();
         assertEquals("Not used with Frame Warp", reason(key));
     }
@@ -71,7 +71,7 @@ public class UnusedSettingTagsTest {
         try {
             String key = PreferenceConfiguration.DIRECT_TO_SCREEN_PREF_STRING;
             assertEquals("Not used without PyroWave", reason(key));
-            prefs.edit().putString("video_format", "forcepyrowave").commit();
+            prefs.edit().putString("video_format", "forcepyrowave").putString("frame_pacing", "ultra").commit();
             assertNull(reason(key));
             prefs.edit().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, true).commit();
             assertEquals("Not used with Variable refresh rate", reason(key));

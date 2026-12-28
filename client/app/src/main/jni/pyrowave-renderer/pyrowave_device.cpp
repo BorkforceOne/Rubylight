@@ -258,9 +258,9 @@ bool Renderer::createDevice() {
             hasExtension(extensions, VK_ANDROID_EXTERNAL_MEMORY_ANDROID_HARDWARE_BUFFER_EXTENSION_NAME) &&
             hasExtension(extensions, VK_EXT_QUEUE_FAMILY_FOREIGN_EXTENSION_NAME);
     sharesBuffers = frameGenApi != nullptr && hardwareBuffers;
-    // The modes that show the newest picture; the others keep several in hand, and Real VRR its own times
     directScreen.offer(instance, physicalDevice,
-                       directAsked && (framePacingMode == 0 || framePacingMode == BALANCED_MODE) && !frameGenApi,
+                       directAsked && !frameGenApi && PyroWavePresentTiming::usesLayer(
+                               static_cast<PyroWavePresentTiming::Mode>(framePacingMode), directAtOnce),
                        hardwareBuffers && hasExtension(extensions, VK_KHR_EXTERNAL_SEMAPHORE_FD_EXTENSION_NAME));
     // What the picture can do without is asked for last: a driver may name an extension and still refuse it.
     const size_t needed = deviceExtensions.size();
