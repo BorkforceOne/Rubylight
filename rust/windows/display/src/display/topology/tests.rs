@@ -31,13 +31,21 @@ fn tv_and_desk(swapped: bool) -> (Topology, Vec<Monitor>) {
 }
 
 impl Topology {
-    /// Fail exactly one CCD source or target name packet on an active route.
-    pub(crate) fn failed_active_name(source: bool) -> Result<Vec<Monitor>> {
+    fn active_tv() -> Self {
         let (mut topology, _) = tv_and_desk(false);
         topology.paths.truncate(1);
         topology.paths[0].flags = DISPLAYCONFIG_PATH_ACTIVE;
+        topology
+    }
+
+    /// Fail exactly one CCD source or target name packet on an active route.
+    pub(crate) fn failed_active_name(source: bool) -> Result<Vec<Monitor>> {
+        Self::active_tv().fail_name_packet(source)
+    }
+
+    fn fail_name_packet(&self, source: bool) -> Result<Vec<Monitor>> {
         let mut packets = [if source { ERROR_BUSY.0 } else { 0 }, ERROR_BUSY.0].into_iter();
-        topology.active_monitors_strict_with(
+        self.active_monitors_strict_with(
             None,
             false,
             |_| packets.next().unwrap() as i32,
@@ -91,6 +99,26 @@ fn successful_ccd_verifies_both_size_and_rate_on_the_tv_after_renumbering() -> R
 }
 
 #[test]
+fn a_missing_rotation_target_stops_the_whole_change_before_ccd() {
+    let mut topology = Topology::active_tv();
+    topology.paths[0].targetInfo.rotation = DISPLAYCONFIG_ROTATION_IDENTITY;
+    let requested = std::collections::BTreeMap::from([("tv".into(), 2), ("desk".into(), 1)]);
+    let error = topology
+        .apply_rotations(
+            &requested,
+            |_| Ok(vec![monitor("tv", 1, false)]),
+            |_| panic!("incomplete rotation reached CCD"),
+            |_, _| panic!("incomplete rotation reached GDI"),
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("desk"));
+    assert_eq!(
+        topology.paths[0].targetInfo.rotation,
+        DISPLAYCONFIG_ROTATION_IDENTITY
+    );
+}
+
+#[test]
 fn orientation_commits_follow_the_tv_after_ccd_or_skip_a_missing_identity() -> Result<()> {
     for present in [true, false] {
         let (mut topology, monitors) = tv_and_desk(false);
@@ -99,7 +127,7 @@ fn orientation_commits_follow_the_tv_after_ccd_or_skip_a_missing_identity() -> R
         let mut writes = Vec::new();
         topology.apply_rotations(
             &std::collections::BTreeMap::from([("tv".into(), 2)]),
-            monitors,
+            |_| Ok(monitors),
             |_| {
                 swapped.set(true);
                 Ok(())

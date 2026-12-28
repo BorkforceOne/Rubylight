@@ -356,7 +356,7 @@ impl Snapshot {
                 &self
                     .rotation
                     .iter()
-                    .filter(|(id, _)| !preserve(id))
+                    .filter(|(id, _)| !preserve(id) && ids.contains(id))
                     .map(|(id, r)| (id.clone(), *r))
                     .collect(),
             )

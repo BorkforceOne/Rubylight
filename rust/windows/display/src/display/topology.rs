@@ -112,7 +112,7 @@ impl Topology {
     ) -> Result<()> {
         self.apply_rotations(
             rotations,
-            self.basic_monitors(),
+            |topology| topology.identified_monitors(false),
             Self::restore,
             Self::commit_rotation,
         )
@@ -121,10 +121,21 @@ impl Topology {
     fn apply_rotations(
         &mut self,
         rotations: &std::collections::BTreeMap<String, u32>,
-        monitors: Vec<Monitor>,
+        list: impl FnOnce(&Self) -> Result<Vec<Monitor>>,
         apply_ccd: impl FnOnce(&Self) -> Result<()>,
         mut commit: impl FnMut(&str, u32),
     ) -> Result<()> {
+        if rotations.is_empty() {
+            return Ok(());
+        }
+        let monitors = list(self)?;
+        // A missing active route is not a successful no-op. Check all
+        // requested displays before changing the first CCD path.
+        for id in rotations.keys() {
+            if !monitors.iter().any(|monitor| &monitor.device_id == id) {
+                bail!("display unavailable for rotation: {id}");
+            }
+        }
         let mut changed = Vec::new();
         for monitor in monitors {
             if let Some(rotation) = rotations.get(&monitor.device_id) {
@@ -590,7 +601,11 @@ impl Topology {
 
     /// A partial list must not turn a failed route lookup into an absent display.
     pub(crate) fn recovery_monitors(&self) -> Result<Vec<Monitor>> {
-        let monitors = self.active_monitors_with_color(true)?;
+        self.identified_monitors(true)
+    }
+
+    fn identified_monitors(&self, with_color: bool) -> Result<Vec<Monitor>> {
+        let monitors = self.active_monitors_with_color(with_color)?;
         let mut ids = std::collections::BTreeSet::new();
         for m in &monitors {
             if m.display_name.is_empty()
