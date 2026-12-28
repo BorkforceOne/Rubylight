@@ -227,6 +227,9 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["overlay_position"],
         &["overlay_size"],
         &["overlay_panel_opacity"],
+        &["client_command_start"],
+        &["client_command_end"],
+        &["client_command_wait"],
         &["auto_reconnect"],
         &["client_roaming", "roaming_metered"],
         &["network_grace_ms"],
@@ -1287,6 +1290,10 @@ impl Launcher {
             )),
             display_modes: true,
             sources: &self.inherited_from,
+            commands_offered: self.client_commands
+                && !self.tv
+                && !self.ios
+                && !matches!(self.screen, Screen::ProfileSettings(_)),
             own,
             query: Query::new(&self.settings_view.query),
             pass: 0,

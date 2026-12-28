@@ -207,6 +207,21 @@ fn the_wheel_steps_follow_the_multiplier_windows_sets() {
 }
 
 #[test]
+fn wheel_keeps_partial_scroll_when_only_pan_changes() {
+    let mut mouse = HidMouse::new("1");
+    let feature = setup(0x21, 9, 0x0303, 0, 2);
+    assert!(!mouse.scroll(100, false));
+    assert!(!mouse.scroll(100, true));
+    assert_eq!(mouse.control(&feature, &[3, 4]), Some(vec![]));
+    assert!(mouse.scroll(20, false));
+    assert!(mouse.scroll(15, true));
+    assert_eq!(
+        relative(&mouse.interrupt(ENDPOINT).unwrap()),
+        (0, 0, 0, 1, 1)
+    );
+}
+
+#[test]
 fn a_fine_pan_follows_its_own_multiplier() {
     let mut mouse = HidMouse::new("1");
     // Windows sets both: wheel bits 0-1, pan bits 2-3.

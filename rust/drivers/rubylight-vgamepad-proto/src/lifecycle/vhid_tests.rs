@@ -408,6 +408,22 @@ fn deferred_failed_write_keeps_slot_stopping_until_drain_finishes() {
 }
 
 #[test]
+fn mouse_keeps_partial_scroll_when_only_the_other_axis_changes() {
+    for (horizontal, bits, byte) in [(false, 4, 6), (true, 1, 7)] {
+        let mut state = DeviceState::new();
+        activate(&mut state, 20, VhidKind::Mouse, 0x2002);
+        let scroll = |amount| VhidMouseSubmitRequest::scroll(amount, horizontal);
+        assert!(state.vhid_submit_mouse(20, &scroll(100)).unwrap().is_none());
+        assert_eq!(
+            state.vhid_on_set_feature(VhidKind::Mouse, MOUSE_MULTIPLIER_FEATURE_ID, &[3, bits]),
+            DriverStatus::Success
+        );
+        assert!(state.vhid_submit_mouse(20, &scroll(20)).unwrap().is_some());
+        assert_eq!(state.vhid.mouse.hdr.queue.in_flight.data[byte], 1);
+    }
+}
+
+#[test]
 fn mouse_coalescing_multiplier_absolute_and_cursor_wake() {
     let mut state = DeviceState::new();
     activate(&mut state, 20, VhidKind::Mouse, 0x2002);

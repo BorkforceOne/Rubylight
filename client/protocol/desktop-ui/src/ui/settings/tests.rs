@@ -28,6 +28,35 @@ fn reset_all_keeps_the_language_and_the_settings_without_a_row() {
     );
 }
 
+/// A built-in preset changes only the stream fields it is defined for, never the player's own
+/// commands on this computer.
+#[test]
+fn presets_never_set_or_clear_client_commands() {
+    let mut settings = Settings {
+        client_command_start: "run-here".into(),
+        client_command_end: "undo-here".into(),
+        client_command_wait: true,
+        ..Settings::default()
+    };
+    for preset in [
+        Preset::Native,
+        Preset::Enthusiast,
+        Preset::SmoothTv,
+        Preset::WifiAway,
+        Preset::BatterySaver,
+    ] {
+        apply_preset(&mut settings, preset);
+        assert_eq!(
+            (
+                settings.client_command_start.as_str(),
+                settings.client_command_end.as_str(),
+                settings.client_command_wait
+            ),
+            ("run-here", "undo-here", true)
+        );
+    }
+}
+
 /// Two windows' changes to one row never mix in the saved file.
 #[test]
 fn the_keys_of_one_row_are_saved_together() {

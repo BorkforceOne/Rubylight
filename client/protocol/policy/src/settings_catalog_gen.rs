@@ -6,7 +6,7 @@ use std::ops::RangeInclusive;
 /// Total Android settings rows documented in `settings.toml`.
 pub const ANDROID_SETTING_COUNT: usize = 232;
 /// Total Desktop `Settings` fields declared in `settings.toml`.
-pub const DESKTOP_SETTING_COUNT: usize = 196;
+pub const DESKTOP_SETTING_COUNT: usize = 199;
 
 /// Default Hold Guide to open the Control Center duration in milliseconds.
 pub const DEFAULT_GUIDE_MENU_HOLD_MS: u32 = 1000;
@@ -1221,6 +1221,9 @@ pub const DESKTOP_SEARCH_WORDS: &[(&str, &[&str])] = &[
     ("mic_noise_suppression", &["background noise", "fan noise", "keyboard noise"]),
     ("cursor_shapes", &["mouse lag", "invisible cursor", "two cursors"]),
     ("network_grace_ms", &["wifi drops", "connection lost", "disconnects"]),
+    ("client_command_start", &["start command", "run before launch"]),
+    ("client_command_end", &["end command", "run after stream"]),
+    ("client_command_wait", &["wait for command"]),
     ("client_roaming", &["mesh wifi", "switch wifi", "access point"]),
     ("jumbo_frames", &["mtu", "packet size"]),
     ("wifi_keepawake", &["wifi drops", "lag spikes", "power saving"]),

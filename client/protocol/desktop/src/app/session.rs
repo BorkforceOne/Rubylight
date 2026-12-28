@@ -891,7 +891,11 @@ impl App {
         let _ = self.pads.take_sc26_pointer_events();
         self.cancel_sc26_stream_pointer_buttons();
         streaming.clear_pending_warps();
+        let client_commands = streaming.plan.client_commands.clone();
         let (stop, teardown) = streaming.finish(self.window, &mut self.pads);
+        if reconnect.is_none() {
+            client_commands.end();
+        }
         if self.split.as_ref().is_some_and(|split| split.ends) {
             self.split_over();
         }

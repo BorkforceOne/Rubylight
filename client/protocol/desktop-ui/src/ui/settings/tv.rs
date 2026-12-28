@@ -90,6 +90,9 @@ const HIDDEN: &[&str] = &[
     "sound_buffer",
     // Streaming
     "overlay_position",
+    "client_command_start",
+    "client_command_end",
+    "client_command_wait",
     "connection_test",
     "client_roaming",
     "jumbo_frames",
@@ -178,6 +181,9 @@ const APPLE_TV_HIDDEN: &[&str] = &[
     "client_roaming",
     "roaming_metered",
     "floating_stream_button",
+    "client_command_start",
+    "client_command_end",
+    "client_command_wait",
     "input_only_any_host",
     "cursor_shapes",
     // No battery, and the time is the TV's own.

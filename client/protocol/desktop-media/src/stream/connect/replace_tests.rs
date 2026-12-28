@@ -70,11 +70,25 @@ pub(super) fn launch_plan() -> LaunchPlan {
         start_or_resume: false,
         resume_bitrate_kbps: None,
         resume_quality: None,
+        client_commands: Default::default(),
     }
 }
 
 /// A PC that asks for the controllers with the launch, and lets this device use them.
 const PREPARES_CONTROLLERS: &str = r#"<?xml version="1.0" encoding="utf-8"?><root status_code="200"><hostname>PC</hostname><uniqueid>uid</uniqueid><HttpsPort>47984</HttpsPort><ExternalPort>47989</ExternalPort><PairStatus>1</PairStatus><currentgame>7</currentgame><state>SUNSHINE_SERVER_BUSY</state><RustHostVersion>3.0.0</RustHostVersion><Permission>119480064</Permission><ControllerPreparation>1</ControllerPreparation></root>"#;
+
+#[test]
+fn client_commands_belong_to_one_launch_across_reconnects() {
+    let first = launch_plan();
+    let resized = rejoin(first.clone(), AppRole::Stream).unwrap();
+    let retry =
+        automatic_rejoin(&resized, AppRole::Stream, true, false, 60000, true, true).unwrap();
+    assert!(Arc::ptr_eq(&first.client_commands, &retry.client_commands));
+    assert!(!Arc::ptr_eq(
+        &first.client_commands,
+        &launch_plan().client_commands
+    ));
+}
 
 // The PC says on the connecting thread that it runs another game than the launch thought: what the
 // launch tells it about the controllers is that game's too, and nothing where it is not asked.
