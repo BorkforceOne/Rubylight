@@ -544,8 +544,14 @@ impl Gamepads {
 
     /// Whether host feedback (haptic PCM and adaptive triggers) may reach the controllers now.
     pub(crate) fn set_feedback_allowed(&self, allowed: bool) {
-        if self.feedback_suppressed.replace(!allowed) && allowed {
-            self.replay_trigger_effects();
+        if allowed {
+            if self.feedback_suppressed.replace(false) {
+                self.replay_trigger_effects();
+            }
+        } else if !self.feedback_suppressed.get() {
+            // The other side can open the split-screen selector without this
+            // side opening a menu. Release persistent effects on either path.
+            self.stop_rumble();
         }
     }
 

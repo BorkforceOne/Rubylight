@@ -1202,8 +1202,10 @@ impl Launcher {
             } else {
                 tr(self.settings_view.section)
             };
-            if self.settings_view.stacked && safe_area::duo(ui.ctx()).is_none() {
-                // The control stands above, beside the way back.
+            // The stacked global list already has the picker beside Settings.
+            // A Duo section puts Back in the rail, so it still needs its own picker.
+            let global_list = self.screen == Screen::Settings && self.settings_view.listing();
+            if self.settings_view.stacked && (global_list || safe_area::duo(ui.ctx()).is_none()) {
                 heading(ui, words, ui.available_width());
                 ui.add_space(space::S);
             } else {

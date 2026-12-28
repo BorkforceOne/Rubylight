@@ -139,25 +139,11 @@ fn stopping_feedback_lets_go_adaptive_trigger_effects() {
             SDL_GetGamepadType(pads.pads[0].handle) == SDL_GAMEPAD_TYPE_PS5,
             "the virtual DualSense is a PS5 pad"
         );
+        pads.adaptive_triggers(0, 0x0C, 0x21, 0x21, &[0xFF; 10], &[0xFF; 10]);
+        assert!(take_trigger_effect().is_some(), "allowed effects pass");
+        // The other side opened the selector. No menu stopped this pad first.
         pads.set_feedback_allowed(false);
-        pads.adaptive_triggers(0, 0x0C, 0x21, 0x21, &[0xFF; 10], &[0xFF; 10]);
-        assert!(
-            TRIGGER_EFFECT.lock().unwrap().is_none(),
-            "feedback waits while stopped"
-        );
-        pads.set_feedback_allowed(true);
-        pads.adaptive_triggers(0, 0x0C, 0x21, 0x21, &[0xFF; 10], &[0xFF; 10]);
-        assert!(
-            TRIGGER_EFFECT.lock().unwrap().is_some(),
-            "allowed effects pass"
-        );
-        *TRIGGER_EFFECT.lock().unwrap() = None;
-        pads.stop_rumble();
-        let effect = TRIGGER_EFFECT
-            .lock()
-            .unwrap()
-            .clone()
-            .expect("stopping feedback sends the trigger reset");
+        let effect = take_trigger_effect().expect("stopping feedback sends the trigger reset");
         assert_eq!(effect.len(), 47);
         assert_eq!((effect[0], effect[10], effect[21]), (0x0C, 0x05, 0x05));
         assert!(
@@ -166,6 +152,16 @@ fn stopping_feedback_lets_go_adaptive_trigger_effects() {
                 .chain(&effect[22..32])
                 .all(|&byte| byte == 0)
         );
+
+        pads.set_feedback_allowed(false);
+        pads.adaptive_triggers(0, 0x0C, 0x05, 0x05, &[0; 10], &[0; 10]);
+        assert!(
+            take_trigger_effect().is_none(),
+            "only one reset while suppressed"
+        );
+        pads.set_feedback_allowed(true);
+        let resumed = take_trigger_effect().expect("the host released both triggers");
+        assert_eq!((resumed[10], resumed[21]), (0x05, 0x05));
 
         pads.removed(id);
         SDL_DetachVirtualJoystick(id);
@@ -229,6 +225,8 @@ fn adaptive_trigger_effects_are_remembered_across_feedback_pause_and_reset() {
 
         // An effect that arrives while suppressed is applied afterwards.
         pads.set_feedback_allowed(false);
+        let reset = take_trigger_effect().expect("pausing sends a reset");
+        assert_eq!((reset[10], reset[21]), (0x05, 0x05));
         let newer = [3u8; 10];
         pads.adaptive_triggers(0, 0x04, 0x05, 0x02, &[0; 10], &newer);
         assert!(take_trigger_effect().is_none());
@@ -274,6 +272,7 @@ fn adaptive_trigger_effects_are_remembered_across_feedback_pause_and_reset() {
         pads.reset();
         *TRIGGER_EFFECT.lock().unwrap() = None;
         pads.set_feedback_allowed(false);
+        take_trigger_effect();
         pads.set_feedback_allowed(true);
         assert!(
             take_trigger_effect().is_none(),

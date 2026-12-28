@@ -1826,35 +1826,64 @@ fn a_narrow_pages_back_button_leads_to_the_list_and_links_open_the_page() {
     assert!(shows(&f, "Audio") && setting_keys(&f).is_empty());
 }
 
+fn closed_duo_settings(
+    zoom: f32,
+) -> (
+    Frames,
+    crate::ui::safe_area::SafeAreaInsets,
+    crate::ui::safe_area::Duo,
+) {
+    use crate::ui::safe_area::{Duo, MobileContext, SafeAreaInsets, set_mobile_context};
+    let mut f = fresh_settings(466.0 / zoom);
+    f.size.y = 678.0 / zoom;
+    let safe = SafeAreaInsets {
+        bottom: 34.0 / zoom,
+        right: 84.0 / zoom,
+        ..SafeAreaInsets::ZERO
+    };
+    let duo = Duo {
+        zoom,
+        ..Duo::default()
+    };
+    set_mobile_context(
+        &f.ctx,
+        MobileContext {
+            safe,
+            duo: Some(duo),
+            touch_device: true,
+            finger: true,
+            ..MobileContext::default()
+        },
+    );
+    (f, safe, duo)
+}
+
+#[test]
+fn a_closed_duo_lists_one_working_scope_picker_for_customized_settings() {
+    let (mut f, _, _) = closed_duo_settings(1.0);
+    f.l.settings.fps = 120;
+    f.settle();
+    click_customized(&mut f);
+    f.settle();
+    assert_eq!(
+        f.placed
+            .iter()
+            .filter(|(text, ..)| text == "All PCs and games")
+            .count(),
+        1
+    );
+    click_text(&mut f, "All PCs and games");
+    f.settle();
+    assert!(shows(&f, "Manage profiles"));
+}
+
 /// iPhone Duo closed: a section's page has its way back under the rail, as every other page there, not
 /// at its top, and who the settings are for beside its title. With the usual and with larger text.
 #[test]
 fn a_closed_duo_has_a_sections_way_back_under_the_rail() {
-    use crate::ui::safe_area::{
-        Duo, MobileContext, SafeAreaInsets, nav_rail_rect, rail_back_rect, set_mobile_context,
-    };
+    use crate::ui::safe_area::{nav_rail_rect, rail_back_rect};
     for zoom in [1.0, 1.12, 1.3] {
-        let mut f = fresh_settings(466.0 / zoom);
-        f.size.y = 678.0 / zoom;
-        let safe = SafeAreaInsets {
-            bottom: 34.0 / zoom,
-            right: 84.0 / zoom,
-            ..SafeAreaInsets::ZERO
-        };
-        let duo = Duo {
-            zoom,
-            ..Duo::default()
-        };
-        set_mobile_context(
-            &f.ctx,
-            MobileContext {
-                safe,
-                duo: Some(duo),
-                touch_device: true,
-                finger: true,
-                ..MobileContext::default()
-            },
-        );
+        let (mut f, safe, duo) = closed_duo_settings(zoom);
         f.settle();
         assert!(
             f.ctx.read_response(Id::unique("back")).is_none(),
