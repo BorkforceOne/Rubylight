@@ -90,12 +90,12 @@ impl crate::overlay::PacketSocket for Link {
     }
 }
 
-fn profile(provider: &str) -> Arc<Profile> {
+fn profile(provider: &str, network: &str) -> Arc<Profile> {
     Arc::new(Profile {
-        id: selector(provider, ""),
+        id: selector(provider, network),
         provider: provider.into(),
         config: Config {
-            network: String::new(),
+            network: network.into(),
             state: Default::default(),
             library: Default::default(),
             port: 0,
@@ -130,7 +130,7 @@ fn start_worker(profile: &Arc<Profile>, link: Arc<Link>) {
 
 #[test]
 fn revoked_or_failed_socket_withdraws_address_and_recovery_uses_a_fresh_slot() {
-    let p = profile("tailscale");
+    let p = profile("tailscale", "");
     let remote = Destination {
         id: selector("tailscale", super::super::DEFAULT_CONTROL),
         addr: "192.0.2.1:47998".parse().unwrap(),
@@ -209,8 +209,8 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     let server = "192.0.2.1:47998".parse().unwrap();
     let device = "192.0.2.2:52000".parse().unwrap();
     let (tx, rx) = mpsc::channel::<(SocketAddr, Vec<u8>)>();
-    let mut p = profile("tailscale");
-    let mut other = profile("zerotier");
+    let mut p = profile("tailscale", "");
+    let mut other = profile("zerotier", "abcd123456781234");
     let root = std::env::temp_dir().join(format!(
         "network-test-{:x}",
         u64::from_ne_bytes(crypto::random())
@@ -220,7 +220,12 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
         let dir = root.join(&active.id);
         active.config.state = dir.join("node");
         std::fs::create_dir_all(&active.config.state).unwrap();
-        std::fs::write(dir.join("profile.json"), "{}").unwrap();
+        let saved = serde_json::json!({
+            "provider": active.provider,
+            "network": active.config.network,
+            "acceptRoutes": active.config.accept_routes,
+        });
+        std::fs::write(dir.join("profile.json"), saved.to_string()).unwrap();
         active._lease = Some(super::super::lifecycle::lease(&root, &active.id).unwrap());
     }
     assert!(
@@ -505,8 +510,7 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     flapping.stop();
 
     // A restored explicit-default node should never hide the other identity.
-    let mut legacy = profile("tailscale");
-    Arc::get_mut(&mut legacy).unwrap().id = selector("tailscale", super::super::DEFAULT_CONTROL);
+    let legacy = profile("tailscale", super::super::DEFAULT_CONTROL);
     let list = &REGISTRY.get().unwrap().profiles;
     list.lock().unwrap().insert(0, legacy.clone());
     // A matching membership starting after native has won cannot move the path.
