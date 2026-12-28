@@ -29,6 +29,7 @@
     <string name="private_networks_id">ID rete (16 cifre esadecimali)</string>
     <string name="private_networks_routes">Accetta percorsi di sottorete</string>
     <string name="private_networks_login">Accedi</string>
+    <string name="private_networks_login_again">Accedi di nuovo</string>
     <string name="private_networks_approve">Approva questo dispositivo nella console di rete.</string>
     <string name="private_networks_browser">Impossibile aprire il link</string>
     <string name="private_networks_scan">Scansiona questo codice con il telefono per accedere.</string>

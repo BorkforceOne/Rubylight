@@ -116,9 +116,50 @@ func TestHealthTimeout(t *testing.T) {
 		t.Fatal("status timeout should promptly preserve an established socket")
 	}
 	for _, want := range []int32{0, -1} {
-		if _, _, got := n.poll(0, false); got != want {
+		if _, _, got, _ := n.poll(0, false); got != want {
 			t.Fatalf("startup with unresponsive API returned %d, want %d", got, want)
 		}
+	}
+}
+
+func TestNeedsLoginAgain(t *testing.T) {
+	past := time.Now().Add(-time.Minute)
+	future := time.Now().Add(time.Hour)
+	if needsLoginAgain(&ipnstate.Status{}) {
+		t.Fatal("no self is not an expired key")
+	}
+	if needsLoginAgain(&ipnstate.Status{Self: &ipnstate.PeerStatus{}}) {
+		t.Fatal("healthy self is not expired")
+	}
+	if !needsLoginAgain(&ipnstate.Status{Self: &ipnstate.PeerStatus{Expired: true}}) {
+		t.Fatal("expired self not recognised")
+	}
+	if !needsLoginAgain(&ipnstate.Status{Self: &ipnstate.PeerStatus{KeyExpiry: &past}}) {
+		t.Fatal("past key expiry not recognised")
+	}
+	if needsLoginAgain(&ipnstate.Status{Self: &ipnstate.PeerStatus{KeyExpiry: &future}}) {
+		t.Fatal("future key expiry treated as expired")
+	}
+}
+
+func TestHostname(t *testing.T) {
+	for _, good := range []string{"rubylight", "rubylight-gaming-pc", "nightjar-shield-android-tv"} {
+		if !validHostname(good) {
+			t.Errorf("rejected %q", good)
+		}
+	}
+	for _, bad := range []string{"", "-bad", "bad-", "Bad", "a b", "app_process64"} {
+		if validHostname(bad) {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	n, err := start(t.TempDir(), "https://127.0.0.1:1", "rubylight-gaming-pc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer n.close()
+	if n.server.Hostname != "rubylight-gaming-pc" {
+		t.Fatalf("hostname = %q", n.server.Hostname)
 	}
 }
 
@@ -141,13 +182,13 @@ func TestOverlay(t *testing.T) {
 	}
 	open := func(dir string, port uint16, newProfile bool) endpoint {
 		t.Helper()
-		n, err := start(dir, control.HTTPTestServer.URL)
+		n, err := start(dir, control.HTTPTestServer.URL, "rubylight-test")
 		if err != nil {
 			t.Fatal(err)
 		}
 		loggedIn := false
 		for until := time.Now().Add(15 * time.Second); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
-			addr, auth, code := n.poll(port, false)
+			addr, auth, code, _ := n.poll(port, false)
 			if code < 0 {
 				n.close()
 				t.Fatalf("poll returned %d", code)

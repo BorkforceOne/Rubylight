@@ -2,6 +2,7 @@
 "Can’t check shared folders. Try refreshing.": "공유 폴더를 확인할 수 없습니다. 새로 고침해 보세요.",
 "Can’t check this folder. Try refreshing.": "폴더를 확인할 수 없습니다. 새로 고침해 보세요.",
 "Can’t read this folder. Check its permissions.": "폴더를 읽을 수 없습니다. 권한을 확인하세요.",
+"Could not open the link": "링크를 열 수 없습니다",
 "Folder missing. Check the drive or path.": "폴더를 찾을 수 없습니다. 드라이브나 경로를 확인하세요.",
 "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "터치 센서가 없는 스틱을 이만큼 기울이면 가상 Steam Controller가 터치로 인식합니다. 0으로 설정하면 꺼집니다.",
 "Private networks are closed: {reason}": "사설 네트워크가 닫혀 있습니다: {reason}",

@@ -2,6 +2,7 @@
 "Can’t check shared folders. Try refreshing.": "無法檢查共用資料夾。請嘗試重新整理。",
 "Can’t check this folder. Try refreshing.": "無法檢查此資料夾。請嘗試重新整理。",
 "Can’t read this folder. Check its permissions.": "無法讀取此資料夾。請檢查權限。",
+"Could not open the link": "無法打開連結",
 "Folder missing. Check the drive or path.": "找不到資料夾。請檢查磁碟機或路徑。",
 "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "若搖桿沒有觸控感應器，推到此幅度時，虛擬 Steam 控制器會判定你觸碰了搖桿。設為 0 即可關閉此功能。",
 "Private networks are closed: {reason}": "私人網路已關閉：{reason}",

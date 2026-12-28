@@ -2,6 +2,7 @@
 "Can’t check shared folders. Try refreshing.": "Не удалось проверить общие папки. Попробуйте обновить список.",
 "Can’t check this folder. Try refreshing.": "Не удалось проверить папку. Попробуйте обновить список.",
 "Can’t read this folder. Check its permissions.": "Не удалось прочитать папку. Проверьте права доступа.",
+"Could not open the link": "Не удалось открыть ссылку",
 "Folder missing. Check the drive or path.": "Папка не найдена. Проверьте диск или путь.",
 "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Если у стика нет сенсора касания, виртуальный Steam Controller регистрирует касание при таком отклонении стика. Установите 0, чтобы отключить эту функцию.",
 "Private networks are closed: {reason}": "Частные сети закрыты: {reason}",

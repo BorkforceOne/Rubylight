@@ -29,6 +29,7 @@
     <string name="private_networks_id">ID mạng (16 chữ số thập lục phân)</string>
     <string name="private_networks_routes">Chấp nhận tuyến mạng con</string>
     <string name="private_networks_login">Đăng nhập</string>
+    <string name="private_networks_login_again">Đăng nhập lại</string>
     <string name="private_networks_approve">Phê duyệt thiết bị này trong bảng điều khiển mạng.</string>
     <string name="private_networks_browser">Không thể mở liên kết</string>
     <string name="private_networks_scan">Quét mã này bằng điện thoại để đăng nhập.</string>

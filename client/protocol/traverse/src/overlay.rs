@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, LazyLock, Mutex, OnceLock, RwLock,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -42,15 +42,18 @@ pub struct Config {
     pub state: PathBuf,
     pub port: u16,
     pub network: String,
+    pub hostname: String,
     pub planet: Option<PathBuf>,
     pub accept_routes: bool,
     pub stop: Arc<AtomicBool>,
+    pub refresh_login: Arc<AtomicBool>,
+    pub login_seq: Arc<AtomicU64>,
 }
 
 #[derive(Clone)]
 pub enum Status {
     Connecting,
-    Login(String),
+    Login { url: String, again: bool },
     Approve(String),
     ApprovalPending,
     Online(SocketAddr),
@@ -75,6 +78,7 @@ struct Registry {
     host: bool,
     #[cfg(any(target_os = "tvos", test))]
     keychain: Option<&'static keychain::Store>,
+    hostname: String,
     enabled: AtomicBool,
     edits: Mutex<()>,
     profiles: Mutex<Vec<Arc<Profile>>>,
@@ -195,6 +199,69 @@ fn https(value: &str) -> bool {
         && !rest.split(['/', '?']).next().unwrap_or_default().is_empty()
 }
 
+fn label_part(value: &str) -> String {
+    let mut out = String::new();
+    let mut dash = false;
+    for ch in value.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            dash = false;
+        } else if !dash && !out.is_empty() {
+            out.push('-');
+            dash = true;
+        }
+    }
+    while out.ends_with('-') {
+        out.pop();
+    }
+    out
+}
+
+/// A valid Tailscale host name: `rubylight` or `nightjar`, plus the device's own readable name
+/// when known. Never an internal program name like `butterpollo` or `app_process64`.
+pub fn device_hostname(app: &str, device: Option<&str>) -> String {
+    let base = label_part(app);
+    let base = if base.is_empty() {
+        "nightjar".to_owned()
+    } else {
+        base
+    };
+    let Some(device) = device else {
+        return base;
+    };
+    let mut suffix = label_part(device);
+    if let Some(rest) = suffix
+        .strip_prefix(&base)
+        .and_then(|rest| rest.strip_prefix('-'))
+    {
+        suffix = rest.to_owned();
+    } else if let Some(rest) = suffix
+        .strip_suffix(&base)
+        .and_then(|rest| rest.strip_suffix('-'))
+    {
+        suffix = rest.to_owned();
+    }
+    if suffix.is_empty()
+        || suffix == base
+        || matches!(
+            suffix.as_str(),
+            "butterpollo" | "app-process64" | "app-process32" | "rubylight" | "nightjar"
+        )
+    {
+        return base;
+    }
+    let room = 63usize.saturating_sub(base.len() + 1);
+    suffix.truncate(suffix.len().min(room));
+    while suffix.ends_with('-') {
+        suffix.pop();
+    }
+    if suffix.is_empty() {
+        base
+    } else {
+        format!("{base}-{suffix}")
+    }
+}
+
 const DEFAULT_CONTROL: &str = "https://controlplane.tailscale.com";
 
 fn validate(provider: &str, network: &str) -> Result<String, String> {
@@ -229,6 +296,47 @@ fn matches_selector(left: &str, right: &str) -> bool {
         || [left, right]
             .into_iter()
             .all(|id| DEFAULT_IDS.iter().any(|d| d == id))
+}
+
+#[test]
+fn device_hostnames_are_readable_valid_and_never_internal() {
+    assert_eq!(
+        device_hostname("Rubylight", Some("Gaming PC")),
+        "rubylight-gaming-pc"
+    );
+    assert_eq!(
+        device_hostname("Nightjar", Some("Nightjar (Living Room)")),
+        "nightjar-living-room"
+    );
+    assert_eq!(
+        device_hostname("Nightjar", Some("LG TV (Nightjar)")),
+        "nightjar-lg-tv"
+    );
+    assert_eq!(
+        device_hostname("Nightjar", Some("SHIELD Android TV")),
+        "nightjar-shield-android-tv"
+    );
+    assert_eq!(device_hostname("Rubylight", Some("Rubylight")), "rubylight");
+    assert_eq!(device_hostname("Nightjar", Some("butterpollo")), "nightjar");
+    assert_eq!(
+        device_hostname("Nightjar", Some("app_process64")),
+        "nightjar"
+    );
+    assert_eq!(device_hostname("Nightjar", Some("  ")), "nightjar");
+    let long = device_hostname("Nightjar", Some(&"A really long device name ".repeat(8)));
+    assert!(long.len() <= 63 && long.starts_with("nightjar-a-really-long"));
+    for name in [
+        device_hostname("Rubylight", Some("Gaming PC")),
+        device_hostname("Nightjar", Some("Pixel 8")),
+    ] {
+        assert!(name.len() <= 63);
+        assert!(
+            name.bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        );
+        assert!(!name.starts_with('-') && !name.ends_with('-'));
+        assert!(name != "butterpollo" && !name.contains("app-process"));
+    }
 }
 
 #[test]
@@ -324,13 +432,19 @@ fn private_dir(root: &Path) -> io::Result<()> {
 }
 
 pub fn init(root: &Path) -> Result<(), String> {
-    initialize(root, false)
+    initialize(root, false, None)
 }
 pub fn init_host(root: &Path) -> Result<(), String> {
-    initialize(root, true)
+    initialize(root, true, None)
+}
+pub fn init_with_name(root: &Path, device: Option<&str>) -> Result<(), String> {
+    initialize(root, false, device)
+}
+pub fn init_host_with_name(root: &Path, device: Option<&str>) -> Result<(), String> {
+    initialize(root, true, device)
 }
 
-fn initialize(root: &Path, host: bool) -> Result<(), String> {
+fn initialize(root: &Path, host: bool, device: Option<&str>) -> Result<(), String> {
     let root = std::path::absolute(root)
         .map_err(|_| "No local settings directory")?
         .join("networks");
@@ -350,6 +464,7 @@ fn initialize(root: &Path, host: bool) -> Result<(), String> {
         keychain: Some(store),
         #[cfg(all(test, not(target_os = "tvos")))]
         keychain: None,
+        hostname: device_hostname(if host { "Rubylight" } else { "Nightjar" }, device),
         enabled: AtomicBool::new(false),
         edits: Mutex::new(()),
         profiles: Mutex::new(Vec::new()),
@@ -361,7 +476,7 @@ fn initialize(root: &Path, host: bool) -> Result<(), String> {
     #[cfg(not(target_os = "tvos"))]
     reg.refresh()?;
     if REGISTRY.set(reg).is_err() {
-        return initialize(root.parent().unwrap(), host);
+        return initialize(root.parent().unwrap(), host, device);
     }
     Ok(())
 }
@@ -558,9 +673,12 @@ fn open_profile(
         state,
         port: if reg.host { PORT } else { 0 },
         network,
+        hostname: reg.hostname.clone(),
         planet,
         accept_routes,
         stop: Arc::new(AtomicBool::new(false)),
+        refresh_login: Arc::new(AtomicBool::new(false)),
+        login_seq: Arc::new(AtomicU64::new(0)),
     };
     #[cfg(target_os = "tvos")]
     let lease = lease.map(lifecycle::Lease::keychain);
@@ -593,7 +711,7 @@ impl Profile {
         #[cfg(target_os = "tvos")]
         if matches!(
             status,
-            Status::Login(_) | Status::Approve(_) | Status::ApprovalPending
+            Status::Login { .. } | Status::Approve(_) | Status::ApprovalPending
         ) {
             if !keychain::save_prompt(
                 || keychain::snapshot(self, false),
@@ -717,6 +835,38 @@ pub fn remove(id: &str) -> Result<(), String> {
     reg.remove(id, Duration::from_millis(500))
 }
 
+/// Asks a signed-out Tailscale profile for a fresh sign-in link and waits briefly for it.
+pub fn login_again(id: &str) -> Result<String, String> {
+    let reg = REGISTRY.get().ok_or(messages::UNAVAILABLE)?;
+    let profile = reg
+        .profiles
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|p| p.id == id)
+        .cloned()
+        .ok_or(messages::UNKNOWN)?;
+    profile.check_lease()?;
+    if !matches!(*profile.status.lock().unwrap(), Status::Login { .. }) {
+        return Err(messages::LOGIN.into());
+    }
+    let before = profile.config.login_seq.load(Ordering::Acquire);
+    profile.config.refresh_login.store(true, Ordering::Release);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        if profile.config.login_seq.load(Ordering::Acquire) != before
+            && let Status::Login { url, .. } = &*profile.status.lock().unwrap()
+            && https(url)
+        {
+            return Ok(url.clone());
+        }
+        if Instant::now() >= deadline {
+            return Err(messages::LOGIN.into());
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 fn profiles() -> Vec<Arc<Profile>> {
     REGISTRY
         .get()
@@ -729,7 +879,7 @@ pub fn awaiting_login() -> bool {
     profiles().iter().any(|p| {
         !p.config.stop.load(Ordering::Acquire)
             && !p.removing.load(Ordering::Acquire)
-            && matches!(*p.status.lock().unwrap(), Status::Login(_))
+            && matches!(*p.status.lock().unwrap(), Status::Login { .. })
     })
 }
 
@@ -745,21 +895,26 @@ pub fn status() -> String {
             let status = p.display_status();
             let (state, detail) = match &status {
                 Status::Connecting => ("connecting", String::new()),
-                Status::Login(url) if https(url) => ("login", url.clone()),
-                Status::Login(_) => ("error", messages::LOGIN.into()),
+                Status::Login { url, .. } if https(url) => ("login", url.clone()),
+                Status::Login { again: true, .. } => ("login", String::new()),
+                Status::Login { .. } => ("error", messages::LOGIN.into()),
                 Status::ApprovalPending => ("approve", String::new()),
                 Status::Approve(id) => ("approve", id.clone()),
                 Status::Online(addr) => ("online", addr.ip().to_string()),
                 Status::Error(msg) => ("error", msg.to_string()),
             };
-            json!({
+            let mut row = json!({
                 "id": p.id,
                 "provider": p.provider,
                 "network": p.config.network,
                 "acceptRoutes": p.config.accept_routes,
                 "state": state,
                 "detail": detail,
-            })
+            });
+            if matches!(&status, Status::Login { again: true, .. }) {
+                row["again"] = Value::Bool(true);
+            }
+            row
         })
         .collect();
     Value::Array(list).to_string()
@@ -801,7 +956,7 @@ pub fn destinations_pending() -> bool {
             && matches!(
                 *p.status.lock().unwrap(),
                 Status::Connecting
-                    | Status::Login(_)
+                    | Status::Login { .. }
                     | Status::Approve(_)
                     | Status::ApprovalPending
             )

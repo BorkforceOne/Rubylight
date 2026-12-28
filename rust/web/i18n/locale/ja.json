@@ -2,6 +2,7 @@
 "Can’t check shared folders. Try refreshing.": "共有フォルダーを確認できません。更新してください。",
 "Can’t check this folder. Try refreshing.": "フォルダーを確認できません。更新してください。",
 "Can’t read this folder. Check its permissions.": "フォルダーを読み取れません。アクセス許可を確認してください。",
+"Could not open the link": "リンクを開けませんでした",
 "Folder missing. Check the drive or path.": "フォルダーが見つかりません。ドライブまたはパスを確認してください。",
 "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "タッチセンサーのないスティックをここまで倒すと、仮想 Steam コントローラがタッチとして認識します。0 に設定すると無効になります。",
 "Private networks are closed: {reason}": "プライベートネットワークは閉じられています: {reason}",

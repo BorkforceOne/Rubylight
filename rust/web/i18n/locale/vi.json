@@ -2,6 +2,7 @@
 "Can’t check shared folders. Try refreshing.": "Không thể kiểm tra các thư mục chia sẻ. Hãy thử làm mới.",
 "Can’t check this folder. Try refreshing.": "Không thể kiểm tra thư mục này. Hãy thử làm mới.",
 "Can’t read this folder. Check its permissions.": "Không thể đọc thư mục này. Hãy kiểm tra quyền truy cập.",
+"Could not open the link": "Không thể mở liên kết",
 "Folder missing. Check the drive or path.": "Không tìm thấy thư mục. Kiểm tra ổ đĩa hoặc đường dẫn.",
 "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Với cần không có cảm biến chạm, Steam Controller ảo sẽ ghi nhận thao tác chạm khi bạn đẩy cần đến mức này. Đặt thành 0 để tắt.",
 "Private networks are closed: {reason}": "Mạng riêng đã đóng: {reason}",

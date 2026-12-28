@@ -1236,8 +1236,53 @@ fn joined_networks_that_are_not_ready_yet_are_reported_pending() {
         *profile.status.lock().unwrap() = Status::Error(messages::COMPONENT);
         assert!(!destinations_pending());
         assert_eq!(joined_network_ids(), json!([profile.id]));
-        *profile.status.lock().unwrap() = Status::Login("https://example.invalid/login".into());
+        *profile.status.lock().unwrap() = Status::Login {
+            url: "https://example.invalid/login".into(),
+            again: false,
+        };
         assert!(destinations_pending());
         assert_eq!(joined_network_ids(), json!([profile.id]));
+    });
+}
+
+#[test]
+fn an_expired_key_shows_sign_in_again_and_requests_a_fresh_link() {
+    isolated(|root| {
+        saved(root, "tailscale", "");
+        init(root).unwrap();
+        set_enabled(true);
+        let profile = profiles().pop().unwrap();
+        let old = "https://example.invalid/old";
+        let fresh = "https://example.invalid/fresh";
+        *profile.status.lock().unwrap() = Status::Login {
+            url: old.into(),
+            again: true,
+        };
+        let rows: Vec<Value> = serde_json::from_str(&status()).unwrap();
+        assert_eq!(rows[0]["state"], "login");
+        assert_eq!(rows[0]["detail"], old);
+        assert_eq!(rows[0]["again"], true);
+        let waiting = profile.clone();
+        let waiter = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while Instant::now() < deadline {
+                if waiting.config.refresh_login.swap(false, Ordering::AcqRel) {
+                    *waiting.status.lock().unwrap() = Status::Login {
+                        url: "https://example.invalid/fresh".into(),
+                        again: true,
+                    };
+                    waiting.config.login_seq.fetch_add(1, Ordering::AcqRel);
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            panic!("fresh login was not requested");
+        });
+        assert_eq!(login_again(&profile.id).unwrap(), fresh);
+        waiter.join().unwrap();
+        let rows: Vec<Value> = serde_json::from_str(&status()).unwrap();
+        assert_eq!(rows[0]["state"], "login");
+        assert_eq!(rows[0]["detail"], fresh);
+        assert_eq!(rows[0]["again"], true);
     });
 }

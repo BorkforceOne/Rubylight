@@ -14,6 +14,13 @@ struct Edit {
 }
 
 #[derive(Clone)]
+struct SignIn {
+    profile: String,
+    tv: bool,
+    result: Arc<OnceLock<Result<String, String>>>,
+}
+
+#[derive(Clone)]
 struct LoginCode {
     profile: String,
     link: String,
@@ -66,6 +73,7 @@ struct Form {
     confirm: Option<String>,
     error: Option<String>,
     pending: Option<Arc<Edit>>,
+    sign_in: Option<SignIn>,
     code: Option<LoginCode>,
     saved: bool,
     profiles: Arc<Vec<Value>>,
@@ -139,6 +147,33 @@ fn panel(ui: &mut Ui, hooks: &PrivateNetworks, form: &mut Form, tv: bool) {
         form.pending = None;
         form.refresh_at = 0.0;
     }
+    if let Some(pending) = &form.sign_in {
+        if let Some(result) = pending.result.get() {
+            let profile = pending.profile.clone();
+            let tv = pending.tv;
+            let result = result.clone();
+            let ctx = ui.ctx().clone();
+            form.sign_in = None;
+            match result {
+                Ok(url) if tv => {
+                    form.code = LoginCode::new(&ctx, &profile, &url);
+                    form.error = form
+                        .code
+                        .is_none()
+                        .then(|| tr("Could not open the link").to_owned());
+                }
+                Ok(url) => {
+                    form.error = (hooks.sign_in)(&url)
+                        .is_err()
+                        .then(|| tr("Could not open the link").to_owned());
+                }
+                Err(_) => form.error = Some(tr("Could not open the link").to_owned()),
+            }
+        } else {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
     let now = ui.input(|i| i.time);
     if now >= form.refresh_at {
         form.profiles = Arc::new(serde_json::from_str(&(hooks.status)()).unwrap_or_default());
@@ -195,6 +230,30 @@ impl Form {
                 ctx.request_repaint();
             }) {
             Ok(_) => self.pending = Some(edit),
+            Err(error) => self.error = Some(error.to_string()),
+        }
+    }
+
+    fn request_login(&mut self, ctx: &egui::Context, hooks: &PrivateNetworks, id: &str, tv: bool) {
+        let login = hooks.login_again;
+        let profile = id.to_owned();
+        let result = Arc::new(OnceLock::new());
+        let written = Arc::clone(&result);
+        let ctx = ctx.clone();
+        self.error = None;
+        match std::thread::Builder::new()
+            .name("network sign in".into())
+            .spawn(move || {
+                let _ = written.set(login(&profile));
+                ctx.request_repaint();
+            }) {
+            Ok(_) => {
+                self.sign_in = Some(SignIn {
+                    profile: id.to_owned(),
+                    tv,
+                    result,
+                });
+            }
             Err(error) => self.error = Some(error.to_string()),
         }
     }
@@ -258,16 +317,23 @@ impl Form {
             }
             match profile["state"].as_str().unwrap_or_default() {
                 "login" if tv => {
+                    let again = profile["again"] == true;
                     let shown = self.code.as_ref().is_some_and(|code| code.profile == id);
-                    let button = quiet_button(ui, if shown { en("Close") } else { en("Sign in") });
-                    if button.clicked() {
-                        self.code = if shown {
-                            None
+                    let waiting = self.sign_in.as_ref().is_some_and(|s| s.profile == id);
+                    let label = if shown {
+                        en("Close")
+                    } else if again {
+                        en("Sign in again")
+                    } else {
+                        en("Sign in")
+                    };
+                    let button = quiet_button(ui, label);
+                    if button.clicked() && !waiting {
+                        if shown {
+                            self.code = None;
                         } else {
-                            LoginCode::new(ui.ctx(), id, detail)
-                        };
-                        self.error = (!shown && self.code.is_none())
-                            .then(|| tr("Could not open the link").into());
+                            self.request_login(ui.ctx(), hooks, id, true);
+                        }
                     }
                     if let Some(code) = self.code.as_mut().filter(|code| code.profile == id) {
                         let image = code.show(ui);
@@ -277,10 +343,15 @@ impl Form {
                     }
                 }
                 "login" => {
-                    if quiet_button(ui, en("Sign in")).clicked() {
-                        self.error = (!detail.starts_with("https://")
-                            || (hooks.sign_in)(detail).is_err())
-                        .then(|| tr("Could not open the link").to_owned());
+                    let again = profile["again"] == true;
+                    let waiting = self.sign_in.as_ref().is_some_and(|s| s.profile == id);
+                    let label = if again {
+                        en("Sign in again")
+                    } else {
+                        en("Sign in")
+                    };
+                    if quiet_button(ui, label).clicked() && !waiting {
+                        self.request_login(ui.ctx(), hooks, id, false);
                     }
                 }
                 "approve" => {
@@ -343,6 +414,10 @@ mod tests {
                 r#"[{"provider":"tailscale","state":"login","detail":"https://example.invalid/once","id":"a"}]"#.to_owned()
             },
             sign_in: |_| panic!(),
+            login_again: |id| {
+                assert_eq!(id, "a");
+                Ok("https://example.invalid/once".into())
+            },
             configure: |_, _, _| panic!(),
             remove: |_| panic!(),
         }
@@ -384,12 +459,21 @@ mod tests {
             &mut form,
             vec![egui::Event::PointerMoved(pos), button(true), button(false)],
         );
-        draw(&mut form, vec![]);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while form.code.is_none() && std::time::Instant::now() < until {
+            draw(&mut form, vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         assert!(form.code.is_some());
         crate::platform_hooks::hide_network_login();
         draw(&mut form, vec![]);
         assert!(form.code.is_none());
         draw(&mut form, vec![button(true), button(false)]);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while form.code.is_none() && std::time::Instant::now() < until {
+            draw(&mut form, vec![]);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         assert!(form.code.is_some());
         Arc::make_mut(&mut form.profiles)[0]["detail"] = "https://example.invalid/replaced".into();
         draw(&mut form, vec![]);

@@ -44,8 +44,9 @@ Install the library beside the desktop executable. On Windows build with
 a target MinGW-w64 compiler and name the output `rltsnet.dll`. On macOS
 use the platform compiler and place `librltsnet.dylib` under the app's
 `Contents/Frameworks`. Keep the generated C
-header for ABI checks. Rust loads the v1 symbols from the trusted app
-installation and keeps the Go runtime loaded until process exit.
+header for ABI checks. Rust loads the ABI v2 symbols (`rlts_start_v2` and
+`rlts_login`) from the trusted app installation and keeps the Go runtime
+loaded until process exit.
 
 Nightjar desktop package scripts include both network providers only when
 `RUBYLIGHT_NETWORK_SDKS=1`. Keep this setting consistent for packaging

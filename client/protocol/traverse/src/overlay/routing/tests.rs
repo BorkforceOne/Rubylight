@@ -101,7 +101,10 @@ fn profile(provider: &str, network: &str) -> Arc<Profile> {
             port: 0,
             planet: None,
             accept_routes: false,
+            hostname: "nightjar".into(),
             stop: Arc::new(AtomicBool::new(false)),
+            refresh_login: Default::default(),
+            login_seq: Default::default(),
         },
         socket: std::sync::RwLock::new(None),
         routes: Routes::new(),
@@ -235,6 +238,7 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
             .set(Registry {
                 host: false,
                 keychain: None,
+                hostname: "nightjar".into(),
                 enabled: AtomicBool::new(true),
                 root: root.clone(),
                 edits: Mutex::new(()),

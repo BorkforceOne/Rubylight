@@ -29,6 +29,7 @@
     <string name="private_networks_id">ID сети (16 шестнадцатеричных цифр)</string>
     <string name="private_networks_routes">Принимать маршруты подсетей</string>
     <string name="private_networks_login">Войти</string>
+    <string name="private_networks_login_again">Войти снова</string>
     <string name="private_networks_approve">Одобрите это устройство в консоли сети.</string>
     <string name="private_networks_browser">Не удалось открыть ссылку</string>
     <string name="private_networks_scan">Чтобы войти, отсканируйте этот код телефоном.</string>

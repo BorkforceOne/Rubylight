@@ -10,8 +10,9 @@ use std::sync::{Arc, Mutex, atomic::Ordering};
 use std::time::Duration;
 
 struct Api {
-    start: unsafe extern "C" fn(*const c_char, *const c_char) -> usize,
-    poll: unsafe extern "C" fn(usize, u16, u8, *mut u32, *mut u16, *mut u8, i32) -> i32,
+    start: unsafe extern "C" fn(*const c_char, *const c_char, *const c_char) -> usize,
+    login: unsafe extern "C" fn(usize) -> i32,
+    poll: unsafe extern "C" fn(usize, u16, u8, *mut u32, *mut u16, *mut u8, i32, *mut u8) -> i32,
     send: unsafe extern "C" fn(usize, *const u8, i32, u32, u16) -> i32,
     recv: unsafe extern "C" fn(usize, *mut u8, i32, *mut u32, *mut u16) -> i32,
     healthy: unsafe extern "C" fn(usize, u32) -> i32,
@@ -24,9 +25,10 @@ pub(super) fn available(path: &Path) -> bool {
 }
 
 pub(super) fn probe(path: &Path) -> bool {
-    // SAFETY: two empty C strings. The shim rejects a non-absolute state
+    // SAFETY: three empty C strings. The shim rejects a non-absolute state
     // path before creating a node. Calling into Go waits for runtime startup.
-    load(path).is_ok_and(|api| unsafe { (api.start)(c"".as_ptr(), c"".as_ptr()) == 0 })
+    load(path)
+        .is_ok_and(|api| unsafe { (api.start)(c"".as_ptr(), c"".as_ptr(), c"".as_ptr()) == 0 })
 }
 
 fn load(path: &Path) -> io::Result<Api> {
@@ -51,11 +53,12 @@ fn load(path: &Path) -> io::Result<Api> {
     if loaded != path {
         return Err(io::Error::other("restart to change the tsnet library"));
     }
-    // SAFETY: rlts_start_v1 identifies the ABI. Signatures match the c-shared
+    // SAFETY: rlts_start_v2 identifies the ABI. Signatures match the c-shared
     // header, and the static above keeps the library mapped for all calls.
     unsafe {
         Ok(Api {
-            start: *lib.get(b"rlts_start_v1").map_err(io::Error::other)?,
+            start: *lib.get(b"rlts_start_v2").map_err(io::Error::other)?,
+            login: *lib.get(b"rlts_login").map_err(io::Error::other)?,
             poll: *lib.get(b"rlts_poll").map_err(io::Error::other)?,
             send: *lib.get(b"rlts_send").map_err(io::Error::other)?,
             recv: *lib.get(b"rlts_recv").map_err(io::Error::other)?,
@@ -82,9 +85,10 @@ impl Drop for Socket {
 pub(super) fn open(config: &Config, report: &dyn Fn(Status)) -> io::Result<Arc<dyn PacketSocket>> {
     let state = CString::new(config.state.to_str().ok_or(io::ErrorKind::InvalidInput)?)?;
     let network = CString::new(config.network.as_str())?;
+    let hostname = CString::new(config.hostname.as_str())?;
     let api = load(&config.library)?;
-    // SAFETY: the shim copies both NUL-terminated strings before returning.
-    let handle = unsafe { (api.start)(state.as_ptr(), network.as_ptr()) };
+    // SAFETY: the shim copies all NUL-terminated strings before returning.
+    let handle = unsafe { (api.start)(state.as_ptr(), network.as_ptr(), hostname.as_ptr()) };
     if handle == 0 {
         return Err(io::Error::other(
             "tsnet startup failed. Check profile storage, control URL, provider build and TS_* environment credentials",
@@ -96,10 +100,20 @@ pub(super) fn open(config: &Config, report: &dyn Fn(Status)) -> io::Result<Arc<d
         local: (Ipv4Addr::UNSPECIFIED, 0).into(),
     };
     let mut last_login = String::new();
+    let mut last_again = false;
     let mut pending = false;
+    let mut refresh = false;
+    let mut waiting_again = false;
     let mut buf = [0; 8192];
     while !config.stop.load(Ordering::Acquire) {
-        let (mut ip, mut port) = (0, 0);
+        if config.refresh_login.swap(false, Ordering::AcqRel) {
+            // SAFETY: self owns the live handle; asking for a fresh login URL is independent of packet I/O.
+            if unsafe { (socket.api.login)(handle) } == 0 {
+                last_login.clear();
+                refresh = true;
+            }
+        }
+        let (mut ip, mut port, mut again) = (0, 0, 0u8);
         // SAFETY: polling has exclusive access to the live handle and outputs.
         let result = unsafe {
             (socket.api.poll)(
@@ -110,6 +124,7 @@ pub(super) fn open(config: &Config, report: &dyn Fn(Status)) -> io::Result<Arc<d
                 &mut port,
                 buf.as_mut_ptr(),
                 buf.len() as i32,
+                &mut again,
             )
         };
         match result {
@@ -120,17 +135,34 @@ pub(super) fn open(config: &Config, report: &dyn Fn(Status)) -> io::Result<Arc<d
                     pending = true;
                 }
             }
-            0 => {}
+            0 => {
+                if again != 0 && !waiting_again {
+                    waiting_again = true;
+                    last_again = true;
+                    report(Status::Login {
+                        url: String::new(),
+                        again: true,
+                    });
+                }
+            }
             1 => {
                 socket.local = (Ipv4Addr::from(ip), port).into();
                 return Ok(Arc::new(socket));
             }
             n if n > 1 && n as usize <= buf.len() => {
                 let url = std::str::from_utf8(&buf[..n as usize]).map_err(io::Error::other)?;
-                if url != last_login {
+                let again = again != 0;
+                waiting_again = false;
+                if url != last_login || again != last_again || refresh {
                     pending = false;
+                    refresh = false;
                     last_login = url.to_owned();
-                    report(Status::Login(last_login.clone()));
+                    last_again = again;
+                    report(Status::Login {
+                        url: last_login.clone(),
+                        again,
+                    });
+                    config.login_seq.fetch_add(1, Ordering::AcqRel);
                 }
             }
             _ => {

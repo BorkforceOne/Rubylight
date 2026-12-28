@@ -29,6 +29,7 @@
     <string name="private_networks_id">Ağ kimliği (16 onaltılık basamak)</string>
     <string name="private_networks_routes">Alt ağ rotalarını kabul et</string>
     <string name="private_networks_login">Oturum aç</string>
+    <string name="private_networks_login_again">Yeniden oturum aç</string>
     <string name="private_networks_approve">Ağ konsolunda bu cihazı onaylayın.</string>
     <string name="private_networks_browser">Bağlantı açılamadı</string>
     <string name="private_networks_scan">Oturum açmak için bu kodu telefonunuzla tarayın.</string>

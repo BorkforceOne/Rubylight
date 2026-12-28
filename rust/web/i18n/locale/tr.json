@@ -2,6 +2,7 @@
 "Can’t check shared folders. Try refreshing.": "Paylaşılan klasörler kontrol edilemiyor. Yenilemeyi deneyin.",
 "Can’t check this folder. Try refreshing.": "Bu klasör kontrol edilemiyor. Yenilemeyi deneyin.",
 "Can’t read this folder. Check its permissions.": "Bu klasör okunamıyor. İzinleri kontrol edin.",
+"Could not open the link": "Bağlantı açılamadı",
 "Folder missing. Check the drive or path.": "Klasör bulunamadı. Sürücüyü veya yolu kontrol edin.",
 "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Dokunma sensörü olmayan çubukları bu kadar ittiğinizde sanal Steam Kontrolcüsü bunu dokunma olarak algılar. Kapatmak için 0 olarak ayarlayın.",
 "Private networks are closed: {reason}": "Özel ağlar kapalı: {reason}",

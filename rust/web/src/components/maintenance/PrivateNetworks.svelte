@@ -51,6 +51,35 @@
     }
   }
 
+  async function signIn(id: string) {
+    if (busy) return;
+    busy = true;
+    ++sequence;
+    problem = '';
+    const opened = window.open('', '_blank');
+    try {
+      snapshot = await api.health.changeNetwork({login: id});
+      refreshProblem = '';
+      const link = snapshot.profiles.find((profile) => profile.id === id)?.detail ?? '';
+      if (link.startsWith('https://')) {
+        if (opened) {
+          opened.opener = null;
+          opened.location.replace(link);
+        } else {
+          window.location.assign(link);
+        }
+      } else {
+        opened?.close();
+        problem = 'Could not open the link';
+      }
+    } catch (error) {
+      opened?.close();
+      problem = hostText(reason(error));
+    } finally {
+      busy = false;
+    }
+  }
+
   onMount(() => poll(() => {
     if (snapshot === undefined || visible) return refresh();
   }, 2000));
@@ -66,8 +95,14 @@
         <div class="membership">
           <strong>{profile.provider === 'tailscale' ? 'Tailscale' : 'ZeroTier'}</strong>
           <span>{profile.network}</span>
-          {#if profile.state === 'login' && profile.detail.startsWith('https://')}
-            <a href={profile.detail} target="_blank" rel="noopener noreferrer">Sign in to Tailscale</a>
+          {#if profile.state === 'login'}
+            {#if profile.detail.startsWith('https://') || profile.again}
+              <button type="button" disabled={busy} onclick={() => signIn(profile.id)}>
+                {profile.again ? 'Sign in again' : 'Sign in to Tailscale'}
+              </button>
+            {:else}
+              <span>Connecting…</span>
+            {/if}
           {:else if profile.state === 'approve'}
             <span>Approve this device in your network. {profile.detail}</span>
           {:else if profile.state === 'online'}

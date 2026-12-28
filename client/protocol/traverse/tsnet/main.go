@@ -35,6 +35,7 @@ type node struct {
 	client          *local.Client
 	socket          net.PacketConn
 	retryingStartup bool
+	loginStarted    bool
 }
 
 func (n *node) close() {
@@ -44,10 +45,11 @@ func (n *node) close() {
 	n.server.Close()
 }
 
-func start(dir, control string) (*node, error) {
+func start(dir, control, hostname string) (*node, error) {
 	server := &tsnet.Server{
 		Dir:        dir,
 		ControlURL: control,
+		Hostname:   hostname,
 		UserLogf:   logger.Discard, // login URLs belong only in the enrollment UI
 	}
 	client, err := server.LocalClient()
@@ -57,16 +59,16 @@ func start(dir, control string) (*node, error) {
 	return &node{server: server, client: client}, nil
 }
 
-//export rlts_start_v1
-func rlts_start_v1(state, network *C.char) uintptr {
-	dir, control := C.GoString(state), C.GoString(network)
+//export rlts_start_v2
+func rlts_start_v2(state, network, hostname *C.char) uintptr {
+	dir, control, name := C.GoString(state), C.GoString(network), C.GoString(hostname)
 	if !filepath.IsAbs(dir) || buildfeatures.HasLogTail {
 		return 0
 	}
 	if control == "" {
 		control = ipn.DefaultControlURL
 	}
-	if !validURL(control) {
+	if !validURL(control) || !validHostname(name) {
 		return 0
 	}
 	// tsnet otherwise auto-enrolls from the enclosing process environment.
@@ -75,11 +77,34 @@ func rlts_start_v1(state, network *C.char) uintptr {
 			return 0
 		}
 	}
-	n, err := start(dir, control)
+	n, err := start(dir, control, name)
 	if err != nil {
 		return 0
 	}
 	return uintptr(cgo.NewHandle(n))
+}
+
+func validHostname(s string) bool {
+	if len(s) == 0 || len(s) > 63 || s[0] == '-' || s[len(s)-1] == '-' {
+		return false
+	}
+	for _, c := range []byte(s) {
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+//export rlts_login
+func rlts_login(handle uintptr) int32 {
+	n := cgo.Handle(handle).Value().(*node)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := n.client.StartLoginInteractive(ctx); err != nil {
+		return -1
+	}
+	return 0
 }
 
 func validURL(s string) bool {
@@ -94,9 +119,14 @@ func rlts_close(handle uintptr) {
 	h.Delete()
 }
 
+func needsLoginAgain(status *ipnstate.Status) bool {
+	return status.Self != nil && (status.Self.Expired ||
+		(status.Self.KeyExpiry != nil && status.Self.KeyExpiry.Before(time.Now())))
+}
+
 // Poll only at startup. A running node binds one IPv4 socket on its own
 // netstack. Explicitly set RouteAll, whose default varies across systems.
-func (n *node) poll(port uint16, routes bool) (netip.AddrPort, string, int32) {
+func (n *node) poll(port uint16, routes bool) (netip.AddrPort, string, int32, bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	status, err := n.client.StatusWithoutPeers(ctx)
@@ -105,41 +135,60 @@ func (n *node) poll(port uint16, routes bool) (netip.AddrPort, string, int32) {
 		// up the netstack. Return to Rust for cancellation before retrying.
 		if !n.retryingStartup {
 			n.retryingStartup = true
-			return netip.AddrPort{}, "", 0
+			return netip.AddrPort{}, "", 0, false
 		}
-		return netip.AddrPort{}, "", -1
+		return netip.AddrPort{}, "", -1, false
 	}
 	n.retryingStartup = false
+	expired := needsLoginAgain(status)
 	switch status.BackendState {
 	case "Running":
+		n.loginStarted = false
 		_, err = n.client.EditPrefs(ctx, &ipn.MaskedPrefs{Prefs: ipn.Prefs{RouteAll: routes}, RouteAllSet: true})
 		if err != nil {
-			return netip.AddrPort{}, "", -2
+			return netip.AddrPort{}, "", -2, false
 		}
 		for _, ip := range status.TailscaleIPs {
 			if ip.Is4() {
 				n.socket, err = n.server.ListenPacket("udp4", netip.AddrPortFrom(ip, port).String())
 				if err != nil {
-					return netip.AddrPort{}, "", -3
+					return netip.AddrPort{}, "", -3, false
 				}
-				return n.socket.LocalAddr().(*net.UDPAddr).AddrPort(), "", 1
+				return n.socket.LocalAddr().(*net.UDPAddr).AddrPort(), "", 1, false
 			}
 		}
-		return netip.AddrPort{}, "", -4
+		return netip.AddrPort{}, "", -4, false
 	case "Stopped":
-		return netip.AddrPort{}, "", -5
+		return netip.AddrPort{}, "", -5, false
 	case "NeedsMachineAuth":
-		return netip.AddrPort{}, "", -6
+		return netip.AddrPort{}, "", -6, false
+	case "NeedsLogin":
+		if status.AuthURL == "" {
+			if !n.loginStarted {
+				n.loginStarted = true
+				loginCtx, loginCancel := context.WithTimeout(context.Background(), 2*time.Second)
+				if err := n.client.StartLoginInteractive(loginCtx); err != nil {
+					n.loginStarted = false
+				}
+				loginCancel()
+			}
+			return netip.AddrPort{}, "", 0, expired
+		}
+		return netip.AddrPort{}, status.AuthURL, 0, expired
 	default:
-		return netip.AddrPort{}, status.AuthURL, 0
+		return netip.AddrPort{}, status.AuthURL, 0, expired
 	}
 }
 
 // 0 waiting, 1 bound, >1 length of the HTTPS login URL, negative on failure.
+// again is set when the node key expired and Tailscale asks to sign in again.
 //
 //export rlts_poll
-func rlts_poll(handle uintptr, port uint16, routes uint8, ip *uint32, bound *uint16, login *byte, size int32) int32 {
-	addr, auth, code := cgo.Handle(handle).Value().(*node).poll(port, routes != 0)
+func rlts_poll(handle uintptr, port uint16, routes uint8, ip *uint32, bound *uint16, login *byte, size int32, again *byte) int32 {
+	addr, auth, code, reauth := cgo.Handle(handle).Value().(*node).poll(port, routes != 0)
+	if reauth {
+		*again = 1
+	}
 	if code == 1 {
 		*ip, *bound = binary.BigEndian.Uint32(addr.Addr().AsSlice()), addr.Port()
 	} else if auth != "" {

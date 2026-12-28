@@ -2,6 +2,7 @@
 "Can’t check shared folders. Try refreshing.": "Impossibile verificare le cartelle condivise. Prova ad aggiornare.",
 "Can’t check this folder. Try refreshing.": "Impossibile verificare la cartella. Prova ad aggiornare.",
 "Can’t read this folder. Check its permissions.": "Impossibile leggere la cartella. Controlla le autorizzazioni.",
+"Could not open the link": "Impossibile aprire il link",
 "Folder missing. Check the drive or path.": "Cartella non trovata. Controlla l’unità o il percorso.",
 "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off.": "Per gli stick senza sensori tattili, lo Steam Controller virtuale rileva un tocco quando inclini lo stick fino a questo punto. Imposta 0 per disattivare la funzione.",
 "Private networks are closed: {reason}": "Le reti private sono chiuse: {reason}",

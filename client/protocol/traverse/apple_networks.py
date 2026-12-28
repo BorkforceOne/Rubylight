@@ -27,7 +27,7 @@ SDKS = {
 PROVIDERS = {"tailscale": "rltsnet", "zerotier": "zt"}
 EXPORTS = {
     "rltsnet": """
-        rlts_start_v1 rlts_poll rlts_send rlts_recv rlts_healthy rlts_path rlts_close
+        rlts_start_v2 rlts_login rlts_poll rlts_send rlts_recv rlts_healthy rlts_path rlts_close
     """.split(),
     "zt": """
         rubylight_zt_idle zts_init_from_storage zts_init_allow_net_cache zts_init_allow_roots_cache
@@ -181,7 +181,7 @@ def smoke_source(names):
     # Calling into Go waits for runtime initialization. An empty state path
     # fails immediately, before tsnet can open a socket or enroll a node.
     probes = {
-        "rltsnet": '((uintptr_t (*)(char *, char *))dlsym(lib, "rlts_start_v1"))("", "") != 0',
+        "rltsnet": '((uintptr_t (*)(char *, char *, char *))dlsym(lib, "rlts_start_v2"))("", "", "") != 0',
         "zt": '((int (*)(void))dlsym(lib, "rubylight_zt_idle"))() != 1',
     }
     source = "#include <stdint.h>\n#include <stdio.h>\n#include <dlfcn.h>\nint main(void) {\n"

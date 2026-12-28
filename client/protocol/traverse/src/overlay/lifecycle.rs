@@ -844,7 +844,10 @@ mod tests {
                 port: PORT,
                 planet: None,
                 accept_routes: false,
+                hostname: "rubylight".into(),
                 stop: Arc::new(AtomicBool::new(false)),
+                refresh_login: Default::default(),
+                login_seq: Default::default(),
             },
             socket: RwLock::new(None),
             routes: routing::Routes::new(),
@@ -859,6 +862,7 @@ mod tests {
             keychain: None,
             enabled: AtomicBool::new(false),
             root,
+            hostname: "rubylight".into(),
             edits: Mutex::new(()),
             profiles: Mutex::new(vec![p.clone()]),
         }));

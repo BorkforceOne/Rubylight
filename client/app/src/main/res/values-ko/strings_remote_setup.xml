@@ -29,6 +29,7 @@
     <string name="private_networks_id">네트워크 ID(16진수 16자리)</string>
     <string name="private_networks_routes">서브넷 경로 허용</string>
     <string name="private_networks_login">로그인</string>
+    <string name="private_networks_login_again">다시 로그인</string>
     <string name="private_networks_approve">네트워크 콘솔에서 이 기기를 승인하세요.</string>
     <string name="private_networks_browser">링크를 열 수 없습니다</string>
     <string name="private_networks_scan">휴대전화로 이 코드를 스캔하여 로그인하세요.</string>

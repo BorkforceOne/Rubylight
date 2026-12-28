@@ -82,7 +82,7 @@ fn open_networks(store: &Store) {
     if store.is_read_only() {
         return;
     }
-    if let Err(error) = networks::init(store.dir()) {
+    if let Err(error) = networks::init_with_name(store.dir(), Some("LG TV (Nightjar)")) {
         logf!("could not open private networks: {error}");
         return;
     }
@@ -94,6 +94,7 @@ fn open_networks(store: &Store) {
         status: networks::status,
         // The TV shows a QR code in the settings panel.
         sign_in: |_| Err("Could not open the link".into()),
+        login_again: networks::login_again,
     });
 }
 

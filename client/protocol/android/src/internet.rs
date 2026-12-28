@@ -19,13 +19,15 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_privateNetwor
     mut env: JNIEnv,
     _: JClass,
     root: JString,
+    device: JString,
     tailscale: jboolean,
     zerotier: jboolean,
 ) -> jstring {
     rubylight_traverse::overlay::set_android_libraries(tailscale != 0, zerotier != 0);
+    let device = native_api::string(&mut env, &device);
     let result = native_api::string(&mut env, &root)
         .ok_or_else(|| "Missing storage directory".to_owned())
-        .and_then(|path| networks::init(std::path::Path::new(&path)));
+        .and_then(|path| networks::init_with_name(std::path::Path::new(&path), device.as_deref()));
     network_result(&mut env, result)
 }
 
@@ -71,6 +73,19 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_privateNetwor
     _: JClass,
 ) -> jstring {
     env.new_string(networks::status())
+        .map_or(std::ptr::null_mut(), |s| s.into_raw())
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_privateNetworksLogin(
+    mut env: JNIEnv,
+    _: JClass,
+    id: JString,
+) -> jstring {
+    let result = native_api::string(&mut env, &id)
+        .ok_or_else(|| "Missing membership ID".to_owned())
+        .and_then(|id| networks::login_again(&id));
+    env.new_string(result.unwrap_or_default())
         .map_or(std::ptr::null_mut(), |s| s.into_raw())
 }
 

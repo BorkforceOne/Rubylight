@@ -3627,3 +3627,4 @@
 ["Capture mouse on right drag", "Sağ tuşla sürüklerken fareyi yakala"]
 ["In Automatic mode, hold the right mouse button to turn the camera, then release it to put the pointer back. Turn this on if the camera spins too fast in games that keep the pointer visible.", "Otomatik modda kamerayı döndürmek için farenin sağ tuşunu basılı tutun, işaretçiyi eski yerine döndürmek için tuşu bırakın. İşaretçiyi gizlemeyen oyunlarda kamera çok hızlı dönüyorsa bu ayarı açın."]
 ["To use two controllers, choose {0} under {1}. Then select a different controller in each game.", "İki kumanda kullanmak için “{1}” altında “{0}” seçeneğini belirleyin. Ardından her oyunda farklı bir kumanda seçin."]
+["Sign in again", "Yeniden oturum aç"]

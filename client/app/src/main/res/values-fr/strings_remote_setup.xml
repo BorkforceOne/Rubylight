@@ -29,6 +29,7 @@
     <string name="private_networks_id">ID du réseau (16 chiffres hexadécimaux)</string>
     <string name="private_networks_routes">Accepter les routes de sous-réseau</string>
     <string name="private_networks_login">Se connecter</string>
+    <string name="private_networks_login_again">Se reconnecter</string>
     <string name="private_networks_approve">Autorisez cet appareil dans la console du réseau.</string>
     <string name="private_networks_browser">Impossible d’ouvrir le lien</string>
     <string name="private_networks_scan">Scannez ce code avec votre téléphone pour vous connecter.</string>

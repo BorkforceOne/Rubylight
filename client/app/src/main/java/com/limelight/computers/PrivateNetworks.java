@@ -10,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.net.Uri;
+import android.os.Build;
 import android.preference.PreferenceManager;
 import android.view.View;
 import android.view.WindowManager;
@@ -40,6 +41,7 @@ import org.json.JSONObject;
 import java.io.File;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 public final class PrivateNetworks {
@@ -66,7 +68,7 @@ public final class PrivateNetworks {
         boolean hasTailscale = libs != null && new File(libs, "librltsnet.so").isFile();
         boolean hasZeroTier = libs != null && new File(libs, "libzt.so").isFile();
         if (!"".equals(NightjarJni.privateNetworksInit(context.getNoBackupFilesDir().getAbsolutePath(),
-                hasTailscale, hasZeroTier))) {
+                Build.MODEL, hasTailscale, hasZeroTier))) {
             OFFERED.postValue(false);
             return;
         }
@@ -95,7 +97,8 @@ public final class PrivateNetworks {
     }
 
     public static void show(Activity activity) {
-        new PrivateNetworks(activity, tailscale, zerotier, NightjarJni::privateNetworksStatus);
+        new PrivateNetworks(activity, tailscale, zerotier, NightjarJni::privateNetworksStatus,
+                NightjarJni::privateNetworksLogin);
     }
 
     private final Activity activity;
@@ -104,6 +107,7 @@ public final class PrivateNetworks {
     private final View form;
     private final TextView problem;
     private final Supplier<String> read;
+    private final Function<String, String> login;
     private final EditText network;
     private final CheckBox routes;
     private final Runnable poll = this::refresh;
@@ -113,7 +117,13 @@ public final class PrivateNetworks {
     private String loginUrl;
 
     PrivateNetworks(Activity activity, boolean tailscale, boolean zerotier, Supplier<String> read) {
+        this(activity, tailscale, zerotier, read, null);
+    }
+
+    PrivateNetworks(Activity activity, boolean tailscale, boolean zerotier, Supplier<String> read,
+                    Function<String, String> login) {
         this.read = read;
+        this.login = login;
         this.activity = activity;
         View content = activity.getLayoutInflater().inflate(R.layout.private_networks, null);
         form = content.findViewById(R.id.network_form);
@@ -278,12 +288,13 @@ public final class PrivateNetworks {
                 + " " + profile.optString("network");
         String detail = profile.optString("detail");
         String state = profile.getString("state");
+        boolean again = profile.optBoolean("again");
         String status;
         switch (state) {
             case "online": status = activity.getString(R.string.pc_status_online) + " · " + detail; break;
             case "approve": status = activity.getString(R.string.private_networks_approve) + " " + detail; break;
             case "error": status = activity.getString(R.string.ws_files_state_failed) + " · " + message(detail); break;
-            case "login": status = ""; break;
+            case "login": status = again ? activity.getString(R.string.private_networks_login_again) : ""; break;
             default: status = activity.getString(R.string.conn_establishing_title);
         }
         TextView summary = new TextView(activity);
@@ -293,7 +304,10 @@ public final class PrivateNetworks {
         if (profile.optBoolean("acceptRoutes")) summary.append("\n" + activity.getString(R.string.private_networks_routes));
         if (!status.isEmpty()) summary.append("\n" + status);
         memberships.addView(summary);
-        if ("login".equals(state)) action(R.string.private_networks_login, v -> signIn(id, detail));
+        if ("login".equals(state)) {
+            action(again ? R.string.private_networks_login_again : R.string.private_networks_login,
+                    v -> signIn(id, detail));
+        }
         action(R.string.profiles_home_remove, v -> UiHelper.showDialog(activity,
                 new NavigationDialogBuilder(activity).startOnCancel().setTitle(name.trim())
                         .setPositiveButton(R.string.profiles_home_remove,
@@ -320,6 +334,28 @@ public final class PrivateNetworks {
     }
 
     private void signIn(String profileId, String url) {
+        if (login == null) {
+            openUrl(profileId, url);
+            return;
+        }
+        problem.setVisibility(View.GONE);
+        EDITS.execute(() -> {
+            String fresh = login.apply(profileId);
+            activity.runOnUiThread(() -> {
+                if (!dialog.isShowing()) return;
+                if (fresh != null && fresh.startsWith("https://")) {
+                    openUrl(profileId, fresh);
+                } else if (fresh != null && !fresh.isEmpty()) {
+                    problem.setText(message(fresh));
+                    problem.setVisibility(View.VISIBLE);
+                } else {
+                    openUrl(profileId, url);
+                }
+            });
+        });
+    }
+
+    private void openUrl(String profileId, String url) {
         closeLoginCode();
         if (!television() && url.startsWith("https://")) {
             try {

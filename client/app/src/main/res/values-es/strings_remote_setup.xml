@@ -29,6 +29,7 @@
     <string name="private_networks_id">ID de red (16 dígitos hexadecimales)</string>
     <string name="private_networks_routes">Aceptar rutas de subred</string>
     <string name="private_networks_login">Iniciar sesión</string>
+    <string name="private_networks_login_again">Volver a iniciar sesión</string>
     <string name="private_networks_approve">Autoriza este dispositivo en la consola de red.</string>
     <string name="private_networks_browser">No se pudo abrir el enlace</string>
     <string name="private_networks_scan">Escanea este código con el teléfono para iniciar sesión.</string>

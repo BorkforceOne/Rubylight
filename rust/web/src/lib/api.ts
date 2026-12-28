@@ -364,7 +364,7 @@ export interface PrivateNetworks {
   enabled: boolean;
   tailscale: boolean;
   zerotier: boolean;
-  profiles: Array<{id: string; provider: string; network: string; state: string; detail: string}>;
+  profiles: Array<{id: string; provider: string; network: string; state: string; detail: string; again?: boolean}>;
   error?: string;
 }
 
@@ -662,7 +662,7 @@ export const api = {
   health: {
     limiter: () => get<LimiterStatus>('/api/frame-limiter/status'),
     networks: () => get<PrivateNetworks>('/api/private-networks'),
-    changeNetwork: (body: {provider: string; network: string; acceptRoutes: boolean} | {remove: string}) =>
+    changeNetwork: (body: {provider: string; network: string; acceptRoutes: boolean} | {remove: string} | {login: string}) =>
       post<PrivateNetworks>('/api/private-networks', body),
     internetPlay: () => get<InternetPlayStatus>('/api/internet-play'),
     vulkanLayer: () => get<VulkanLayerStatus>('/api/health/vulkan-hdr-layer'),

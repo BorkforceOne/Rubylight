@@ -709,7 +709,9 @@ pub fn networks(h: &Shared, change: Option<&Value>) -> Result<Value> {
         anyhow::ensure!(change.is_none(), "Private networks are closed: {reason}");
     }
     if let Some(data) = change {
-        if let Some(id) = data["remove"].as_str() {
+        if let Some(id) = data["login"].as_str() {
+            overlay::login_again(id).map_err(anyhow::Error::msg)?;
+        } else if let Some(id) = data["remove"].as_str() {
             overlay::remove(id).map_err(anyhow::Error::msg)?;
         } else {
             anyhow::ensure!(
@@ -810,9 +812,10 @@ pub fn refresh_networks(h: &Shared) {
 /// Remembers where the host listens and starts STUN, the rendezvous and the tunnels when Play
 /// over the internet is on or an invite needs them. None on a host that listens on this PC only.
 pub fn start(h: Shared, bind: IpAddr) -> Option<InternetPlay> {
+    let host_name = crate::network::host_name(&h.config_snapshot());
     if let Some(root) = h.config_path.parent()
         && h.private_networks_error.lock().unwrap().is_none()
-        && let Err(error) = traverse::overlay::init_host(root)
+        && let Err(error) = traverse::overlay::init_host_with_name(root, Some(&host_name))
     {
         tracing::warn!(%error,"Could not restore private networks");
     }

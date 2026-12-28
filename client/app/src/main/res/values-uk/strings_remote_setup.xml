@@ -29,6 +29,7 @@
     <string name="private_networks_id">ID мережі (16 шістнадцяткових цифр)</string>
     <string name="private_networks_routes">Приймати маршрути підмереж</string>
     <string name="private_networks_login">Увійти</string>
+    <string name="private_networks_login_again">Увійти знову</string>
     <string name="private_networks_approve">Схваліть цей пристрій у консолі мережі.</string>
     <string name="private_networks_browser">Не вдалося відкрити посилання</string>
     <string name="private_networks_scan">Щоб увійти, відскануйте цей код телефоном.</string>

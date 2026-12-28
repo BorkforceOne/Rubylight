@@ -10,6 +10,7 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.drawable.BitmapDrawable;
+import android.os.Looper;
 import android.preference.PreferenceManager;
 import android.view.View;
 import android.view.ViewGroup;
@@ -424,6 +425,33 @@ public class PrivateNetworksTest {
             } finally {
                 shadowOf(RuntimeEnvironment.getApplication()).checkActivities(false);
             }
+        }
+    }
+
+    @Test public void signingInAgainFetchesAndOpensAFreshLink() throws Exception {
+        try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
+            Screen screen = controller.get();
+            new PrivateNetworks(screen, false, false, () ->
+                    "[{\"id\":\"a\",\"provider\":\"tailscale\",\"state\":\"login\",\"again\":true,"
+                    + "\"detail\":\"https://example.invalid/old\"}]", id -> {
+                assertEquals("a", id);
+                return "https://example.invalid/fresh";
+            });
+            Dialog dialog = ShadowDialog.getLatestDialog();
+            LinearLayout rows = dialog.findViewById(R.id.network_memberships);
+            assertEquals(screen.getString(R.string.private_networks_login_again),
+                    ((TextView) rows.getChildAt(1)).getText().toString());
+            rows.getChildAt(1).performClick();
+            long deadline = System.currentTimeMillis() + 3000;
+            Intent started = null;
+            while (started == null && System.currentTimeMillis() < deadline) {
+                shadowOf(Looper.getMainLooper()).idle();
+                started = shadowOf(screen).getNextStartedActivity();
+                if (started == null) Thread.sleep(10);
+            }
+            assertNotNull(started);
+            assertEquals("https://example.invalid/fresh", started.getDataString());
+            dialog.dismiss();
         }
     }
 }

@@ -102,7 +102,9 @@ LAN, IPv6 and forwarded connections retain their head start.
    and complete authorization for this second device. On Android TV, Fire TV,
    Apple TV and LG webOS, select **Sign in** and scan the Tailscale code
    privately with a phone. Tailscale and ZeroTier can run together. Only one
-   ZeroTier network can be active per app.
+   ZeroTier network can be active per app. Tailscale node keys expire after
+   180 days by default, after which the app shows **Sign in again**; disable
+   key expiry for the device in Tailscale's admin console to avoid it.
 4. Once both show an address, restart Nightjar at home and connect to the PC
    so the paired client learns its addresses. Pair locally first if needed.
    Repeat this step if a provider changes the PC's address.

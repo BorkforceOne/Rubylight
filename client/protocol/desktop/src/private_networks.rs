@@ -38,7 +38,8 @@ pub(super) fn open(store: &Store, enabled: bool) {
             |key, data| ios_bridge::stored_write(Stored::Keychain, key, data),
         );
     }
-    if let Err(error) = networks::init(store.dir()) {
+    let device = crate::hosts::device_name();
+    if let Err(error) = networks::init_with_name(store.dir(), Some(&device)) {
         eprintln!("nightjar: could not open private networks: {error}");
         return;
     }
@@ -50,6 +51,7 @@ pub(super) fn open(store: &Store, enabled: bool) {
         remove: networks::remove,
         status: networks::status,
         sign_in: sdl::open_url,
+        login_again: networks::login_again,
     });
 }
 

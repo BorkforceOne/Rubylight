@@ -29,6 +29,7 @@
     <string name="private_networks_id">Netzwerk-ID (16 Hex-Ziffern)</string>
     <string name="private_networks_routes">Subnetzrouten akzeptieren</string>
     <string name="private_networks_login">Anmelden</string>
+    <string name="private_networks_login_again">Erneut anmelden</string>
     <string name="private_networks_approve">Bestätige dieses Gerät in der Netzwerkkonsole.</string>
     <string name="private_networks_browser">Link konnte nicht geöffnet werden</string>
     <string name="private_networks_scan">Scanne diesen Code mit deinem Smartphone, um dich anzumelden.</string>

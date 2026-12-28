@@ -29,6 +29,7 @@
     <string name="private_networks_id">ID de rede (16 dígitos hexadecimais)</string>
     <string name="private_networks_routes">Aceitar rotas de sub-rede</string>
     <string name="private_networks_login">Entrar</string>
+    <string name="private_networks_login_again">Fazer login novamente</string>
     <string name="private_networks_approve">Aprove este dispositivo no console da rede.</string>
     <string name="private_networks_browser">Não foi possível abrir o link</string>
     <string name="private_networks_scan">Leia este código com o celular para entrar.</string>

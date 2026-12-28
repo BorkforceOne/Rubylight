@@ -69,6 +69,8 @@ pub struct PrivateNetworks {
     pub remove: fn(&str) -> Result<(), String>,
     pub status: fn() -> String,
     pub sign_in: fn(&str) -> Result<(), String>,
+    /// Fetches a fresh sign-in link for a signed-out profile.
+    pub login_again: fn(&str) -> Result<String, String>,
 }
 
 pub static PRIVATE_NETWORKS: OnceLock<PrivateNetworks> = OnceLock::new();

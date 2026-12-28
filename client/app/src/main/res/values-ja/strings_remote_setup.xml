@@ -29,6 +29,7 @@
     <string name="private_networks_id">ネットワーク ID（16 桁の 16 進数）</string>
     <string name="private_networks_routes">サブネットルートを受け入れる</string>
     <string name="private_networks_login">ログイン</string>
+    <string name="private_networks_login_again">もう一度サインイン</string>
     <string name="private_networks_approve">ネットワークの管理画面でこのデバイスを承認してください。</string>
     <string name="private_networks_browser">リンクを開けませんでした</string>
     <string name="private_networks_scan">スマートフォンでこのコードを読み取ってサインインしてください。</string>

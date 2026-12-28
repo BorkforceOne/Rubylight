@@ -29,6 +29,7 @@
     <string name="private_networks_id">网络 ID（16 位十六进制数）</string>
     <string name="private_networks_routes">接受子网路由</string>
     <string name="private_networks_login">登录</string>
+    <string name="private_networks_login_again">重新登录</string>
     <string name="private_networks_approve">在网络控制台中批准此设备。</string>
     <string name="private_networks_browser">无法打开链接</string>
     <string name="private_networks_scan">用手机扫描此二维码即可登录。</string>

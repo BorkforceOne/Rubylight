@@ -29,6 +29,7 @@
     <string name="private_networks_id">Network ID (16 hex digits)</string>
     <string name="private_networks_routes">Accept subnet routes</string>
     <string name="private_networks_login">Sign in</string>
+    <string name="private_networks_login_again">Sign in again</string>
     <string name="private_networks_approve">Approve this device in the network console.</string>
     <string name="private_networks_browser">Could not open the link</string>
     <string name="private_networks_scan">Scan this code with your phone to sign in.</string>

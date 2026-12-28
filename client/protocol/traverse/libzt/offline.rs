@@ -53,8 +53,11 @@ fn isolated_libzt() {
         #[cfg(target_os = "linux")]
         planet: None,
         accept_routes: false,
+        hostname: "nightjar".into(),
         stop: Arc::new(AtomicBool::new(false)),
         port: 0,
+        refresh_login: Default::default(),
+        login_seq: Default::default(),
     };
     #[cfg(target_os = "windows")]
     check_socket_abi(&config.library).unwrap();

@@ -29,6 +29,7 @@
     <string name="private_networks_id">網路 ID（16 位十六進位數）</string>
     <string name="private_networks_routes">接受子網路路由</string>
     <string name="private_networks_login">登入</string>
+    <string name="private_networks_login_again">重新登入</string>
     <string name="private_networks_approve">請在網路管理介面核准這部裝置。</string>
     <string name="private_networks_browser">無法打開連結</string>
     <string name="private_networks_scan">使用手機掃描此行動條碼即可登入。</string>
