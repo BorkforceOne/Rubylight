@@ -26,4 +26,5 @@
     <string name="stats_video_wire">Wideo: %1$s Mbps · %2$s w sieci</string>
     <string name="stats_host_send">Komputer: %1$s ms · %2$s z wysyłaniem</string>
     <string name="stats_capture_to_display">Od przechwycenia do wyświetlenia: %1$s ms (±%2$s ms)</string>
+    <string name="stats_displayed_interval_p99">Odstęp między wyświetlonymi klatkami (P99): %1$s ms</string>
 </resources>

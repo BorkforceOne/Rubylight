@@ -26,4 +26,5 @@
     <string name="stats_video_wire">Відео: %1$s Mbps · %2$s у мережі</string>
     <string name="stats_host_send">Хост: %1$s мс · %2$s з надсиланням</string>
     <string name="stats_capture_to_display">Від захоплення до показу: %1$s ms (±%2$s ms)</string>
+    <string name="stats_displayed_interval_p99">Інтервал між показаними кадрами (P99): %1$s мс</string>
 </resources>

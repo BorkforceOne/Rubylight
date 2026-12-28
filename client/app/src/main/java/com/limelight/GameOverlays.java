@@ -396,6 +396,7 @@ final class GameOverlays {
         styledHudStyle = null;
         styledHdrContrast = null;
         styledOpacity = -1;
+        updateDisplayedIntervals();
         if (positionReset && game.performanceOverlayScroll != null && game.performanceOverlayScroll.getParent() instanceof android.view.ViewGroup parent) {
             attachOverlayPlacement(parent);
             setPerformanceOverlayPosition(game.overlayCorner);
@@ -421,9 +422,18 @@ final class GameOverlays {
 
     void setPerformanceOverlayVisible(boolean visible) {
         perfOverlayVisible = visible;
+        updateDisplayedIntervals();
         if (game.performanceOverlayScroll != null) {
             game.performanceOverlayScroll.setVisibility(visible ? View.VISIBLE : View.GONE);
         }
+    }
+
+    /** Called on a HUD change and when playback pauses, resumes or loses its surface. */
+    void updateDisplayedIntervals() {
+        if (game.decoderRenderer == null) return;
+        game.decoderRenderer.setDisplayedIntervalsEnabled(game.connected && game.foreground && game.surfaceCreated
+                && perfOverlayVisible && !isDebugOverlay() && hudConfig.style == PerformanceHudConfig.Style.DETAILED
+                && hudConfig.hasMetric(PerformanceHudConfig.METRIC_FPS));
     }
 
     void togglePerformanceOverlay() {
@@ -468,6 +478,7 @@ final class GameOverlays {
         } else {
             DualScreen.saveSettings(game, editor -> editor.putString("performance_overlay_mode", saved));
         }
+        updateDisplayedIntervals();
         game.performanceOverlayScroll.scrollTo(0, 0);
         updatePerformanceOverlay();
         // The compact line leaves the host's hardware readings out; the other modes poll them.

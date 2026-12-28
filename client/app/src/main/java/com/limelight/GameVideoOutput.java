@@ -423,6 +423,7 @@ final class GameVideoOutput {
             game.runOnUiThread(this::updatePlaybackState);
             return;
         }
+        game.overlays.updateDisplayedIntervals();
         if (decoderWarmup != null) {
             decoderWarmup.setActive(game.connected && game.foreground && game.surfaceCreated
                     && !game.isInPictureInPictureMode() && !game.isFinishing() && !game.isDestroyed()

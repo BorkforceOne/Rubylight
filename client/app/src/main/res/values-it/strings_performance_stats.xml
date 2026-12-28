@@ -26,4 +26,5 @@
     <string name="stats_video_wire">Video: %1$s Mbps · %2$s sulla rete</string>
     <string name="stats_host_send">Host: %1$s ms · %2$s incl. invio</string>
     <string name="stats_capture_to_display">Dalla cattura allo schermo: %1$s ms (±%2$s ms)</string>
+    <string name="stats_displayed_interval_p99">Intervallo tra fotogrammi visualizzati (P99): %1$s ms</string>
 </resources>

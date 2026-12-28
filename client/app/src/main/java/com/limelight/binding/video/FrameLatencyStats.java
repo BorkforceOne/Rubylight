@@ -88,6 +88,7 @@ class FrameLatencyStats {
     private long timedRenderNs;
     // Present intervals for the overlay's frame pacing lines; records only while the overlay is on.
     private final PresentJitter presentJitter = new PresentJitter();
+    private DisplayedIntervals displayedIntervals;
     // The whole stream's, for its row in the problem report.
     private final ScreenTimes screenTimes = new ScreenTimes();
     // Low latency and Balanced: watches the display's queue through the waits of handed-off frames.
@@ -385,7 +386,8 @@ class FrameLatencyStats {
                         discard(ptsUs, "surface_changed");
                     } else {
                         scratch.ensureRenderedCapacity(eventCount);
-                        if (renderedLocked(ptsUs, timeNs, pollNs, timeNs, scratch.rendered[renderedCount])) {
+                        if (renderedLocked(ptsUs, timeNs, pollNs, timeNs, DisplayedIntervals.Source.PYROWAVE,
+                                scratch.rendered[renderedCount])) {
                             renderedCount++;
                         }
                     }
@@ -557,6 +559,7 @@ class FrameLatencyStats {
             if (!render) {
                 finish(frame, "dropped");
             } else if (!hasRenderCallback) {
+                if (displayedIntervals != null) displayedIntervals.reset(releaseNs);
                 // Without render callbacks the release is the closest moment to the screen.
                 latencyProbe.onFrameRendered(frame.receiveNs, releaseNs);
                 presentJitter.record(releaseNs, true);
@@ -679,6 +682,7 @@ class FrameLatencyStats {
     /** The screen had this refresh until now; the pictures after this are counted in the new one. */
     synchronized void onRefreshChange(long oldVsyncNs) {
         screenTimes.settle(oldVsyncNs);
+        resetDisplayedIntervals();
     }
 
     /** The local queue timestamp for a still-owned output buffer, or zero when untracked. */
@@ -689,14 +693,15 @@ class FrameLatencyStats {
 
     void onFrameRendered(long ptsUs, long renderNs) { onFrameRendered(ptsUs, renderNs, 0); }
 
-    /** Codec render callback or PyroWave display report, including unverified codec timestamps. */
+    /** Codec render callback, including unverified codec timestamps. */
     void onFrameRendered(long ptsUs, long renderNs, long callbackReceivedNs) {
-        renderedAndNotify(ptsUs, renderNs, callbackReceivedNs, renderNs);
+        renderedAndNotify(ptsUs, renderNs, callbackReceivedNs, renderNs, DisplayedIntervals.Source.CODEC);
     }
 
     /** Vulkan report: queuedNs ends display wait; scanoutNs (<= 0 when unknown) goes to screen stage, Presented FPS and jitter. */
     void onFrameShown(long ptsUs, long queuedNs, long scanoutNs, long callbackReceivedNs) {
-        renderedAndNotify(ptsUs, queuedNs > 0 ? queuedNs : scanoutNs, callbackReceivedNs, Math.max(0, scanoutNs));
+        renderedAndNotify(ptsUs, queuedNs > 0 ? queuedNs : scanoutNs, callbackReceivedNs, Math.max(0, scanoutNs),
+                DisplayedIntervals.Source.VULKAN);
     }
 
     synchronized void setDisplayQueueWatch(DisplayQueueWatch watch) { displayQueueWatch = watch; }
@@ -712,11 +717,12 @@ class FrameLatencyStats {
     // screenNs: when the frame reached the screen, 0 when unknown.
     // Performs watcher JNI calls and logging OUTSIDE synchronized (this) to prevent priority
     // inversion against VideoRecv / Video - Renderer.
-    private void renderedAndNotify(long ptsUs, long renderNs, long callbackReceivedNs, long screenNs) {
+    private void renderedAndNotify(long ptsUs, long renderNs, long callbackReceivedNs, long screenNs,
+                                   DisplayedIntervals.Source source) {
         RenderedNotify notify = renderNotifyScratch.get();
         boolean populated;
         synchronized (this) {
-            populated = renderedLocked(ptsUs, renderNs, callbackReceivedNs, screenNs, notify);
+            populated = renderedLocked(ptsUs, renderNs, callbackReceivedNs, screenNs, source, notify);
         }
         if (populated) {
             dispatchRenderedNotify(notify);
@@ -725,7 +731,8 @@ class FrameLatencyStats {
     }
 
     private boolean renderedLocked(
-            long ptsUs, long renderNs, long callbackReceivedNs, long screenNs, RenderedNotify out) {
+            long ptsUs, long renderNs, long callbackReceivedNs, long screenNs,
+            DisplayedIntervals.Source source, RenderedNotify out) {
         Frame frame = pending.get(ptsUs);
         if (frame == null) return false;
         frame.renderNs = renderNs;
@@ -739,6 +746,7 @@ class FrameLatencyStats {
             metrics.discardPresentationTimes();
             screenTimes.repeatsThePlan();
             presentJitter.clear();
+            resetDisplayedIntervals();
             presentJitter.record(frame.releaseNs, true);
         }
         // The Shield can report an earlier screen time for a later buffer in the
@@ -753,6 +761,9 @@ class FrameLatencyStats {
                 timedReleaseNs = frame.releaseNs;
                 timedRenderNs = renderNs;
             }
+        }
+        if (displayedIntervals != null && frame.awaitingRender && !echoesDisplayTime && !reversed) {
+            displayedIntervals.record(source, frame.releaseNs, valid && confirmed ? screenNs : 0, callbackReceivedNs);
         }
         if (valid && (echoesDisplayTime || reversed || (screenNs == renderNs && !confirmed))) {
             // Preserve the raw clocks and keep the watchdog alive. Only a codec
@@ -831,6 +842,7 @@ class FrameLatencyStats {
         if (frame != null) {
             // Vulkan discovers missing display timing when polling after the first release.
             if ("render_unavailable".equals(reason)) metrics.markRenderCallbacksUnavailable();
+            if ("render_unavailable".equals(reason) || "surface_changed".equals(reason)) resetDisplayedIntervals();
             finish(frame, reason);
         }
     }
@@ -859,6 +871,26 @@ class FrameLatencyStats {
         screenTimes.pause();
         lastRenderRelease = null;
         presentJitter.clear();
+        resetDisplayedIntervals();
+    }
+
+    synchronized void setDisplayedIntervalsEnabled(boolean enabled) {
+        if (enabled == (displayedIntervals != null)) return;
+        displayedIntervals = enabled ? new DisplayedIntervals() : null;
+        resetDisplayedIntervals();
+    }
+
+    synchronized void resetDisplayedIntervals() {
+        if (displayedIntervals != null) displayedIntervals.reset(System.nanoTime());
+    }
+
+    float displayedIntervalP99Ms(long nowNs) {
+        long[] samples;
+        synchronized (this) {
+            if (displayedIntervals == null) return -1;
+            samples = displayedIntervals.snapshot(nowNs);
+        }
+        return DisplayedIntervals.p99Ms(samples);
     }
 
     /** Records present intervals only while the overlay shows them; switching starts an empty window. */

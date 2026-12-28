@@ -344,7 +344,12 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     public void cancelReconfigure() { reconfigure.cancelReconfigure(); }
     private boolean applyStreamChanges() { return reconfigure.applyStreamChanges(); }
     public void setFrameRate(int fps) { setStreamFrameRateMilliHz(fps * 1000); }
-    @Override public void setStreamFrameRateMilliHz(int fpsMilliHz) { reconfigure.setStreamFrameRateMilliHz(fpsMilliHz); }
+    @Override public void setStreamFrameRateMilliHz(int fpsMilliHz) {
+        int previous = streamFrameRateMilliHz;
+        reconfigure.setStreamFrameRateMilliHz(fpsMilliHz);
+        if (previous != streamFrameRateMilliHz) frameLatencyStats.resetDisplayedIntervals();
+    }
+    public void setDisplayedIntervalsEnabled(boolean enabled) { frameLatencyStats.setDisplayedIntervalsEnabled(enabled); }
     public int getStreamFrameRateMilliHz() { return streamFrameRateMilliHz; }
     public int getContentRateMilliHz() { return hostFrameClock.contentRateMilliHz(); }
     public float[] getFrameRates() { vulkanHelper.drainVulkanPresentReports(vulkanRenderer); return frameLatencyStats.getFrameRates(System.nanoTime()); }
@@ -375,10 +380,21 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         return decoder + "|" + videoFormat + "|" + initialWidth + "x" + initialHeight + "@"
                 + streamFrameRateMilliHz + "|" + prefs.framePacing;
     }
-    public void setRenderTarget(Surface renderTarget, int width, int height) { this.renderTarget = renderTarget; renderWidth = width; renderHeight = height; }
+    public void setRenderTarget(Surface renderTarget, int width, int height) {
+        frameLatencyStats.resetDisplayedIntervals();
+        this.renderTarget = renderTarget;
+        renderWidth = width;
+        renderHeight = height;
+    }
     /** The view behind the render target, null for a TextureView: the system tells it when a picture was written. */
     public void setVideoView(android.view.SurfaceView view) { writtenTimes.setView(view); }
-    public void updateRenderSize(int width, int height) { if (width > 0 && height > 0) { renderWidth = width; renderHeight = height; } }
+    public void updateRenderSize(int width, int height) {
+        if (width > 0 && height > 0 && (renderWidth != width || renderHeight != height)) {
+            frameLatencyStats.resetDisplayedIntervals();
+            renderWidth = width;
+            renderHeight = height;
+        }
+    }
     void noteFrameRendered() {
         pendingRenderedFrames.incrementAndGet();
         if (!pictureShown) pictureShown = true;

@@ -26,4 +26,5 @@
     <string name="stats_video_wire">Video: %1$s Mbps · %2$s trên đường truyền</string>
     <string name="stats_host_send">PC: %1$s ms · %2$s kèm gửi</string>
     <string name="stats_capture_to_display">Từ lúc chụp đến hiển thị: %1$s ms (±%2$s ms)</string>
+    <string name="stats_displayed_interval_p99">Khoảng cách giữa các khung hình hiển thị (P99): %1$s ms</string>
 </resources>
