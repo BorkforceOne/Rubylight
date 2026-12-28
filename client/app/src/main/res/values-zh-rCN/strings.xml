@@ -509,6 +509,7 @@
     <string name="summary_hdr_shield_firmware_update">更新 NVIDIA SHIELD Android TV 上的固件以启用 HDR</string>
     <string name="full_range_vulkan_switched">解码器丢弃了全范围色彩，已切换到 Vulkan 以保持正确的黑位。</string>
     <string name="full_range_vulkan_unavailable">此设备无法显示完整色彩范围，因此暗部可能看起来有所不同。</string>
+    <string name="launch_warning_split_controllers">要使用两个手柄，请在 Nightjar 的手柄设置中选择“独立玩家”，然后在各个游戏中选择不同的手柄。</string>
     <string name="launch_warning_virtual_display_unavailable">电脑的虚拟显示器不可用，因此此串流显示其物理显示器。</string>
     <string name="launch_warning_virtual_display_disabled_by_client">此设备请求使用电脑自身的显示器，因此串流不使用虚拟显示器。</string>
     <string name="frame_warp_update_host">Frame Warp 已关闭：需要最新版本的 Nightjar 和电脑上的串流应用。</string>

@@ -559,7 +559,8 @@ final class GameMenuActions {
         options.launchNotice = com.limelight.nvstream.http.LaunchWarning.text(
                 game.conn.getLaunchWarningCode(), game.conn.getLaunchWarningMessage(),
                 game.getString(R.string.launch_warning_virtual_display_unavailable),
-                game.getString(R.string.launch_warning_virtual_display_disabled_by_client));
+                game.getString(R.string.launch_warning_virtual_display_disabled_by_client),
+                game.getString(R.string.launch_warning_split_controllers));
         options.problems = doctor.problemsText();
         options.problemsReconnect = doctor.reconnectHelps();
         options.colours = doctor.colours();

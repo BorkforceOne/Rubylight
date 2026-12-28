@@ -509,6 +509,7 @@
     <string name="summary_hdr_shield_firmware_update">Обновите прошивку NVIDIA SHIELD Android TV, чтобы включить HDR</string>
     <string name="full_range_vulkan_switched">Декодер не сохранил полный цветовой диапазон. Включён Vulkan, чтобы чёрный цвет отображался правильно.</string>
     <string name="full_range_vulkan_unavailable">Устройство не показывает весь диапазон цветов, поэтому тёмные участки могут выглядеть иначе.</string>
+    <string name="launch_warning_split_controllers">Для двух геймпадов выберите «Отдельные игроки» в настройках геймпадов Nightjar и укажите отдельный геймпад в каждой игре.</string>
     <string name="launch_warning_virtual_display_unavailable">Виртуальный дисплей ПК недоступен, поэтому эта трансляция показывает его физический дисплей.</string>
     <string name="launch_warning_virtual_display_disabled_by_client">Это устройство запросило собственный дисплей ПК, поэтому трансляция не использует виртуальный дисплей.</string>
     <string name="frame_warp_update_host">Frame Warp выключен: нужна текущая версия Nightjar и приложения для трансляции на ПК.</string>

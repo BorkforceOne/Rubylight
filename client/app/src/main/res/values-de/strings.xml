@@ -509,6 +509,7 @@
     <string name="summary_hdr_shield_firmware_update">Aktualisiere die Firmware deines NVIDIA SHIELD Android TV, um HDR zu aktivieren</string>
     <string name="full_range_vulkan_switched">Der Decoder hat den vollen Farbbereich verworfen. Auf Vulkan gewechselt, damit Schwarz stimmt.</string>
     <string name="full_range_vulkan_unavailable">Weil dieses Gerät nicht den gesamten Farbbereich anzeigen kann, können dunkle Bereiche anders aussehen.</string>
+    <string name="launch_warning_split_controllers">Für zwei Controller wähle in Nightjar unter „Controller“ die Option „Getrennte Spieler“ und in jedem Spiel einen anderen Controller.</string>
     <string name="launch_warning_virtual_display_unavailable">Das virtuelle Display des PCs ist nicht verfügbar, deshalb zeigt dieser Stream sein physisches Display.</string>
     <string name="launch_warning_virtual_display_disabled_by_client">Dieses Gerät hat das eigene Display des PCs angefordert, deshalb nutzt der Stream kein virtuelles Display.</string>
     <string name="frame_warp_update_host">Frame Warp ist aus: Es braucht die aktuelle Version von Nightjar und der Streaming-App auf dem PC.</string>

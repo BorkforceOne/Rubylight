@@ -509,6 +509,7 @@
     <string name="summary_hdr_shield_firmware_update">HDR を有効にするには NVIDIA SHIELD Android TV のファームウェアを更新してください</string>
     <string name="full_range_vulkan_switched">デコーダーがフルレンジを適用しないため、黒レベルを正しく保てるように Vulkan に切り替えました。</string>
     <string name="full_range_vulkan_unavailable">このデバイスでは全色域を表示できないため、暗い部分の見え方が変わる場合があります。</string>
+    <string name="launch_warning_split_controllers">コントローラーを2台使うには、Nightjar のコントローラー設定で「プレイヤーを分ける」を選び、各ゲームで別々のコントローラーを選択してください。</string>
     <string name="launch_warning_virtual_display_unavailable">PCの仮想ディスプレイを使用できないため、このストリームは物理ディスプレイを表示します。</string>
     <string name="launch_warning_virtual_display_disabled_by_client">このデバイスがPC本体のディスプレイを要求したため、ストリームは仮想ディスプレイを使用しません。</string>
     <string name="frame_warp_update_host">Frame Warp はオフです: 最新バージョンの Nightjar と PC のストリーミングアプリが必要です。</string>

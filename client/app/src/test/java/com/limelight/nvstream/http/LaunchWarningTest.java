@@ -13,12 +13,12 @@ import org.junit.Test;
 
 public class LaunchWarningTest {
     @Test
-    public void prefersThePcsTextAndKnowsTwoCodes() {
-        assertEquals("Scale lowered.", LaunchWarning.text("display_scale", "Scale lowered.", "u", "d"));
-        assertEquals("u", LaunchWarning.text("virtual_display_unavailable", null, "u", "d"));
-        assertEquals("d", LaunchWarning.text("virtual_display_disabled_by_client", "", "u", "d"));
-        assertNull(LaunchWarning.text("future_code", null, "u", "d"));
-        assertNull(LaunchWarning.text(null, "orphan", "u", "d"));
+    public void keepsHostExplanationsAndKnowsTheDisplayFallbacks() {
+        assertEquals("Scale lowered.", LaunchWarning.text("display_scale", "Scale lowered.", "u", "d", "pair"));
+        assertEquals("u", LaunchWarning.text("virtual_display_unavailable", null, "u", "d", "pair"));
+        assertEquals("d", LaunchWarning.text("virtual_display_disabled_by_client", "", "u", "d", "pair"));
+        assertNull(LaunchWarning.text("future_code", null, "u", "d", "pair"));
+        assertNull(LaunchWarning.text(null, "orphan", "u", "d", "pair"));
     }
 
     @Test

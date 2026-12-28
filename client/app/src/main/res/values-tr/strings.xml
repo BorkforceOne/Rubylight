@@ -509,6 +509,7 @@
     <string name="summary_hdr_shield_firmware_update">HDR’yi etkinleştirmek için NVIDIA SHIELD Android TV’nizin ürün yazılımını güncelleyin</string>
     <string name="full_range_vulkan_switched">Kod çözücü tam aralığı bıraktı. Siyahlar doğru kalsın diye Vulkan\'a geçildi.</string>
     <string name="full_range_vulkan_unavailable">Bu cihaz renk aralığının tamamını gösteremediğinden karanlık alanlar farklı görünebilir.</string>
+    <string name="launch_warning_split_controllers">İki kontrolcü kullanmak için Nightjar’ın kontrolcü ayarlarında “Ayrı oyuncular” seçeneğini belirleyin ve her oyunda farklı bir kontrolcü seçin.</string>
     <string name="launch_warning_virtual_display_unavailable">Bilgisayarın sanal ekranı kullanılamıyor, bu yüzden bu yayın fiziksel ekranını gösteriyor.</string>
     <string name="launch_warning_virtual_display_disabled_by_client">Bu cihaz bilgisayarın kendi ekranını istedi, bu yüzden yayın sanal ekran kullanmıyor.</string>
     <string name="frame_warp_update_host">Frame Warp kapalı: Nightjar’ın ve bilgisayardaki yayın uygulamasının güncel sürümü gerekiyor.</string>

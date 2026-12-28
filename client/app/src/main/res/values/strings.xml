@@ -586,6 +586,7 @@
     <string name="home_setup_dismiss">Dismiss</string>
     <string name="full_range_vulkan_switched">The decoder dropped full color range. Switched to Vulkan to keep black levels right.</string>
     <string name="full_range_vulkan_unavailable">This device can’t show the full color range, so dark areas may look different.</string>
+    <string name="launch_warning_split_controllers">For two controllers, choose Separate players in Nightjar’s Controllers setting and select a different controller in each game.</string>
     <string name="launch_warning_virtual_display_unavailable">The PC’s virtual display is unavailable, so this stream shows its physical display.</string>
     <string name="launch_warning_virtual_display_disabled_by_client">This device asked for the PC’s own display, so the stream does not use a virtual display.</string>
     <string name="frame_warp_update_host">Frame Warp is off: it needs the current version of Nightjar and of the PC’s streaming app.</string>

@@ -509,6 +509,7 @@
     <string name="summary_hdr_shield_firmware_update">Mettez à jour le micrologiciel de votre NVIDIA SHIELD Android TV pour activer le HDR</string>
     <string name="full_range_vulkan_switched">Le décodeur a ignoré la plage complète. Passage à Vulkan pour des noirs corrects.</string>
     <string name="full_range_vulkan_unavailable">Cet appareil n’affiche pas toute la plage de couleurs, ce qui peut modifier les zones sombres.</string>
+    <string name="launch_warning_split_controllers">Pour utiliser deux manettes, choisissez « Joueurs séparés » dans les réglages des manettes de Nightjar et sélectionnez une manette différente dans chaque jeu.</string>
     <string name="launch_warning_virtual_display_unavailable">L’écran virtuel du PC n’est pas disponible, ce stream affiche donc son écran physique.</string>
     <string name="launch_warning_virtual_display_disabled_by_client">Cet appareil a demandé l’écran du PC lui-même, le stream n’utilise donc pas d’écran virtuel.</string>
     <string name="frame_warp_update_host">Frame Warp est désactivé : il faut la version actuelle de Nightjar et de l’application de streaming du PC.</string>

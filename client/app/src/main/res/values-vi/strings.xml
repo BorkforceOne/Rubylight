@@ -509,6 +509,7 @@
     <string name="summary_hdr_shield_firmware_update">Cập nhật phần mềm hệ thống (firmware) của NVIDIA SHIELD Android TV để bật HDR</string>
     <string name="full_range_vulkan_switched">Bộ giải mã đã bỏ dải màu đầy đủ. Đã chuyển sang Vulkan để giữ đúng mức đen.</string>
     <string name="full_range_vulkan_unavailable">Thiết bị này không hiển thị đủ dải màu nên vùng tối có thể trông khác đi.</string>
+    <string name="launch_warning_split_controllers">Để dùng hai tay cầm, chọn “Mỗi tay cầm một người chơi” trong mục cài đặt tay cầm của Nightjar rồi chọn một tay cầm khác nhau trong mỗi trò chơi.</string>
     <string name="launch_warning_virtual_display_unavailable">Màn hình ảo của PC không khả dụng, nên stream này hiển thị màn hình vật lý.</string>
     <string name="launch_warning_virtual_display_disabled_by_client">Thiết bị này đã yêu cầu màn hình riêng của PC, nên stream không dùng màn hình ảo.</string>
     <string name="frame_warp_update_host">Frame Warp đang tắt: cần phiên bản mới nhất của Nightjar và của ứng dụng stream trên PC.</string>

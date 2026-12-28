@@ -740,7 +740,8 @@ final class GameConnection {
                 String warning = com.limelight.nvstream.http.LaunchWarning.text(
                         warningCode, game.conn.getLaunchWarningMessage(),
                         game.getString(R.string.launch_warning_virtual_display_unavailable),
-                        game.getString(R.string.launch_warning_virtual_display_disabled_by_client));
+                        game.getString(R.string.launch_warning_virtual_display_disabled_by_client),
+                        game.getString(R.string.launch_warning_split_controllers));
                 if (warning != null) {
                     if (com.limelight.nvstream.http.LaunchWarning.alert(warningCode, game.prefConfig.disableWarnings)) {
                         game.messages.alert(warning, Toast.LENGTH_LONG);
