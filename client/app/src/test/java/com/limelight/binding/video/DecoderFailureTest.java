@@ -201,6 +201,95 @@ public class DecoderFailureTest {
         assertEquals(2, backoff.recoveriesWithoutFrame());
     }
 
+    private static void awaitParticipant(Thread waiting) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (waiting.isAlive() && waiting.getState() != Thread.State.WAITING &&
+                System.nanoTime() < deadline) Thread.sleep(1);
+        assertEquals(Thread.State.WAITING, waiting.getState());
+    }
+
+    private Thread participant(int flag) {
+        Thread thread = new Thread(() -> renderer.recovery.doCodecRecoveryIfRequired(flag));
+        thread.setDaemon(true);
+        thread.start();
+        return thread;
+    }
+
+    @Test public void stopReleasesInputAndPacingWhileTheRendererIsBlockedInReset() throws Exception {
+        renderer.prefs.framePacing = PreferenceConfiguration.FRAME_PACING_BALANCED;
+        renderer.vsyncPacer.choreographerHandlerThread = new HandlerThread("pacing fixture");
+        CountDownLatch resetting = new CountDownLatch(1), resume = new CountDownLatch(1);
+        ReflectionHelpers.setField(renderer, "recoveryCodec", new NoOpRecovery() {
+            @Override public void reset() {
+                resetting.countDown();
+                try {
+                    resume.await();
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+        failOnce();
+        Thread input = participant(MediaCodecDecoderRenderer.CR_FLAG_INPUT_THREAD);
+        Thread pacing = participant(MediaCodecDecoderRenderer.CR_FLAG_CHOREOGRAPHER);
+        Thread reset = null;
+        try {
+            awaitParticipant(input);
+            awaitParticipant(pacing);
+            reset = participant(MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD);
+            assertTrue(resetting.await(5, TimeUnit.SECONDS));
+            Thread stop = new Thread(renderer::prepareForStop);
+            stop.start();
+            stop.join(2000);
+            assertFalse("stop joined a vendor call", stop.isAlive());
+            input.join(2000);
+            pacing.join(2000);
+            assertFalse(input.isAlive());
+            assertFalse(pacing.isAlive());
+            assertTrue(reset.isAlive());
+            assertEquals(0, renderer.codecRecoveryThreadQuiescedFlags);
+            assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE, renderer.codecRecoveryType.get());
+        } finally {
+            resume.countDown();
+            if (reset != null) reset.join(5000);
+            renderer.vsyncPacer.choreographerHandlerThread = null;
+            input.interrupt();
+            pacing.interrupt();
+        }
+        assertTrue(uncaught.toString(), uncaught.isEmpty());
+    }
+
+    @Test public void stopReleasesWaitingRendererAndRejectsLatePromotions() throws Exception {
+        failOnce();
+        Thread waiting = participant(MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD);
+        try {
+            awaitParticipant(waiting);
+            renderer.prepareForStop();
+            waiting.join(2000);
+            assertFalse(waiting.isAlive());
+            assertEquals(0, renderer.codecRecoveryThreadQuiescedFlags);
+            // The producer checked stopping before stop and is now about to do its CAS.
+            assertFalse(renderer.recovery.promote(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE,
+                    MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET));
+            renderer.session.requestRestart("late resize");
+            assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE, renderer.codecRecoveryType.get());
+        } finally {
+            waiting.interrupt();
+        }
+    }
+
+    @Test public void aLateCallbackCannotPromoteACompletedRecovery() {
+        long old = renderer.recovery.generation();
+        failOnce();
+        recoverOnTheInputThread();
+        assertFalse(renderer.recovery.handleDecoderException(new IllegalStateException(RELEASED), old));
+        assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE, renderer.codecRecoveryType.get());
+        assertFalse(renderer.recovery.promote(old, MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE,
+                MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_FLUSH));
+        failOnce();
+        assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET, renderer.codecRecoveryType.get());
+    }
+
     @Test
     public void aThreadWaitingForARecoveryLeavesOnceItIsDoneEvenIfTheDecoderFailedAgain() throws Exception {
         // The renderer thread has quiesced and waits for the input thread to recover the codec.
@@ -211,11 +300,9 @@ public class DecoderFailureTest {
                 ReflectionHelpers.ClassParameter.from(int.class, renderThread)));
         waiting.setDaemon(true);
         waiting.start();
-        Object monitor = ReflectionHelpers.getField(renderer, "codecRecoveryMonitor");
-        long deadline = System.nanoTime() + 30_000_000_000L;
-        while (waiting.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) Thread.sleep(1);
+        Object monitor = ReflectionHelpers.getField(renderer.recovery, "participants");
         try {
-            assertEquals(Thread.State.TIMED_WAITING, waiting.getState());
+            awaitParticipant(waiting);
             // The input thread recovers, and its next dequeue throws before the waiting thread
             // looked again (a busy CPU): a new recovery is due. Holding the monitor makes that order
             // certain. The waiting thread kept waiting for this one, which needs it to quiesce

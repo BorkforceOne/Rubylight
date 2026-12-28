@@ -194,6 +194,7 @@ final class MediaCodecAsyncMode {
             codec.setCallback(new MediaCodec.Callback() {
                 @Override
                 public void onInputBufferAvailable(MediaCodec mc, int index) {
+                    long recovery = r.recovery.generation();
                     boolean overflow = false;
                     synchronized (callbackFenceLock) {
                         if (!active || r.stopping || pendingFlushCount.get() > 0 ||
@@ -207,7 +208,7 @@ final class MediaCodecAsyncMode {
                     }
                     if (overflow) {
                         LimeLog.warning("Async input buffer queue overflow; flushing decoder");
-                        if (r.codecRecoveryType.compareAndSet(
+                        if (r.recovery.promote(recovery,
                                 MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE,
                                 MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_FLUSH)) {
                             requestQuiesce();
@@ -231,13 +232,14 @@ final class MediaCodecAsyncMode {
 
                 @Override
                 public void onError(MediaCodec mc, CodecException e) {
+                    long recovery = r.recovery.generation();
                     synchronized (callbackFenceLock) {
                         if (!active || r.stopping || pendingFlushCount.get() > 0 ||
                                 generation != codecGeneration.get() || mc != r.videoDecoder) {
                             return;
                         }
                     }
-                    r.recovery.handleDecoderException(e);
+                    r.recovery.handleDecoderException(e, recovery);
                 }
 
                 @Override

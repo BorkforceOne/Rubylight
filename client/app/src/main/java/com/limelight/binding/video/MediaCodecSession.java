@@ -841,7 +841,7 @@ final class MediaCodecSession {
 
     void prepareForStop() {
         // Let the decoding code know to ignore codec exceptions now
-        r.stopping = true;
+        r.recovery.stop();
         SubmitHandoff<MediaCodecDecodeLoop.HandedUnit> handoff = r.submitHandoff;
         if (handoff != null) handoff.close(0);
         if ((r.videoFormat & MoonBridge.VIDEO_FORMAT_MASK_PYROWAVE) != 0) {
@@ -856,10 +856,6 @@ final class MediaCodecSession {
         if (r.rendererThread != null) {
             r.rendererThread.interrupt();
         }
-
-        // A vendor call can hold the recovery monitor indefinitely, even in an ordinary HDR restart.
-        // Waiters recheck the type within a second and the renderer thread was interrupted above.
-        r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
 
         // The output surface may be about to go away, so stop presenting to it now. From the UI this
         // waits for the GPU at most 2.5 s; destroy() on the shutdown worker waits for the rest (#73).
@@ -977,9 +973,9 @@ final class MediaCodecSession {
     void requestRestart(String reason) {
         r.restartReason = reason;
         LimeLog.info("Decoder restart requested: " + reason);
-        if (!r.codecRecoveryType.compareAndSet(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE,
+        if (!r.recovery.promote(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE,
                 MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART)) {
-            r.codecRecoveryType.compareAndSet(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_FLUSH,
+            r.recovery.promote(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_FLUSH,
                     MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART);
         }
         r.asyncMode.requestQuiesce();

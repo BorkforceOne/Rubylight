@@ -384,8 +384,6 @@ final class MediaCodecTelemetry {
         synchronized (r.codecRecoveryMonitor) {
             reason = markDecoderFailed(reason);
             if (reason == null) return;
-            r.codecRecoveryThreadQuiescedFlags = 0;
-            r.codecRecoveryMonitor.notifyAll();
         }
         reportDecoderFailure(reason, cause);
     }
@@ -399,8 +397,7 @@ final class MediaCodecTelemetry {
             }
             r.decoderFailure = reason;
             decoderFailedWithVulkan = r.vulkanRenderer != null;
-            r.stopping = true;
-            r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
+            r.recovery.stop();
             return reason;
         }
     }

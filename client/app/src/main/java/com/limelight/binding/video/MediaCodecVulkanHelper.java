@@ -321,7 +321,7 @@ final class MediaCodecVulkanHelper {
         // freeze on its last frame): end the stream and say why.
         if (!HdrPolicy.handOverAfterVulkanStop(vulkan != null, stopFinished)) {
             vulkanHandoverPending = false;
-            r.stopping = true;
+            r.recovery.stop();
             failVulkan("the renderer did not stop within " + RendererGate.STOP_WAIT_MS +
                     " ms while handing an HDR stream to the standard renderer");
             return false;
