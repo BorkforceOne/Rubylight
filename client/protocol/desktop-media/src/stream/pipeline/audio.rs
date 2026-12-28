@@ -1432,7 +1432,9 @@ impl Audio {
                 &mut headphone_s16le_scratch,
             );
             for headphones in &self.controller_sinks {
-                lock(headphones).headphones_s16le(&headphone_s16le_scratch);
+                let mut headphones = lock(headphones);
+                headphones.set_headphone_floor_us(self.floor_us);
+                headphones.headphones_s16le(&headphone_s16le_scratch);
             }
         }
         self.headphone_pcm_scratch = headphone_scratch;
