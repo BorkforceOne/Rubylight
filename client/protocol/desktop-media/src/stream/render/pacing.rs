@@ -811,6 +811,10 @@ impl Streaming {
             (None, Some(keeper)) if self.keeper_on => keeper.forget(),
             (None, _) => {}
         }
+        // A move drops the beam, but so does measuring the same display again.
+        if let (Some(keeper), Some(probe)) = (self.keeper.as_mut(), self.race_probe.as_ref()) {
+            keeper.on_monitor(probe.moves());
+        }
         if scan_us.is_some() != self.keeper_on {
             self.keeper_on = scan_us.is_some();
             match scan_us {

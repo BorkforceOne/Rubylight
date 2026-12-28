@@ -200,6 +200,8 @@ fn gap_us(interval_us: u64, late_us: i32) -> u64 {
 #[derive(Clone, Debug)]
 pub struct Keeper {
     pub panel: Panel,
+    /// How often the window had moved when `panel` was learned ([`Keeper::on_monitor`]).
+    moves: u32,
     /// When the stream last started a scan: a picture's present, a repeat's or a redraw's.
     last_start_us: Option<u64>,
     /// When the picture on the display was first presented.
@@ -233,6 +235,7 @@ impl Keeper {
     pub fn new(scan_us: u64) -> Self {
         Self {
             panel: Panel::new(scan_us),
+            moves: 0,
             last_start_us: None,
             picture_us: None,
             intervals: [0; INTERVALS],
@@ -259,13 +262,29 @@ impl Keeper {
     pub fn set_scan_us(&mut self, scan_us: u64) {
         let scan_us = scan_us.max(1);
         if scan_us.abs_diff(self.panel.scan_us) * 50 > self.panel.scan_us {
-            *self = Self {
-                repeats: self.repeats,
-                met_scan: self.met_scan,
-                pictures: self.pictures,
-                ..Self::new(scan_us)
-            };
+            self.panel.scan_us = scan_us;
+            self.other_panel();
         }
+    }
+
+    /// The window has moved to another monitor `moves` times (`RaceProbe::moves`). The one it is
+    /// on now may scan as fast as the last and still wait longer or shorter, so after a move what
+    /// was learned about the panel starts over, also when the calibration came in between.
+    pub fn on_monitor(&mut self, moves: u32) {
+        if self.moves != moves {
+            self.moves = moves;
+            self.other_panel();
+        }
+    }
+
+    fn other_panel(&mut self) {
+        *self = Self {
+            moves: self.moves,
+            repeats: self.repeats,
+            met_scan: self.met_scan,
+            pictures: self.pictures,
+            ..Self::new(self.panel.scan_us)
+        };
     }
 
     /// A repeat that was due found a scan under way, begun `since_scan_us` ago: the panel's wait
@@ -318,7 +337,8 @@ impl Keeper {
     }
 
     /// Any other present went out at `at_us` (the overlay, the menu, Frame Warp): it starts a
-    /// scan as well.
+    /// scan as well. So does a repeat that failed, as far as the next one goes: it is not tried
+    /// again at once.
     pub fn redrawn(&mut self, at_us: u64) {
         self.last_start_us = Some(at_us);
     }
@@ -515,7 +535,16 @@ impl Keeper {
         incoming: Option<(u32, u32)>,
         now_us: u64,
     ) -> Option<u64> {
-        let due = self.due_us(next_us.or_else(|| self.next_target_us(incoming)))?;
+        let next = next_us.or_else(|| self.next_target_us(incoming));
+        let due = self.due_us(next)?;
+        // A late wake: this scan would hold back a picture that comes before the panel's own.
+        // One that comes after it waits less for this scan than for the panel's.
+        if let Some(next) = next
+            && now_us.max(due) + self.panel.scan_us > next
+            && next < self.last_start_us? + self.panel.floor_us
+        {
+            return None;
+        }
         if let (Some(stamp), Some(on_time), Some(next)) = (self.anchor, self.on_time_us(), incoming)
             && !spare_scan(
                 stamp,

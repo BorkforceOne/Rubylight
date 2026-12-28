@@ -172,6 +172,8 @@ pub struct RaceProbe {
     calibration: Calibration,
     /// Counts the monitors the probe has measured; a calibration result carries the one it was for.
     generation: u32,
+    /// How often the window moved to another monitor, for what others learned about a display.
+    moves: u32,
     scanline_ok: bool,
     presents: u32,
     check_said: bool,
@@ -217,6 +219,7 @@ impl RaceProbe {
             beam: None,
             calibration: Calibration::default(),
             generation: 0,
+            moves: 0,
             scanline_ok,
             presents: 0,
             check_said: false,
@@ -244,6 +247,12 @@ impl RaceProbe {
     /// What a verdict looks like for a CSV row.
     pub fn report(&self, sample: Option<Sample>) -> ScanReport {
         ScanReport::new(sample, &self.verdict)
+    }
+
+    /// How often the window moved to another monitor. A display measured again where it is does
+    /// not count.
+    pub fn moves(&self) -> u32 {
+        self.moves
     }
 
     /// The overlay's value for the "Beam race" line.
@@ -319,6 +328,7 @@ impl RaceProbe {
             Follow::Moved | Follow::Lost => {
                 // Another display has another scan: whatever was measured is not about this one.
                 self.forget();
+                self.moves += 1;
                 if follow == Follow::Lost {
                     eprintln!(
                         "nightjar: {}: the scan line of the monitor the window moved to cannot be read",
