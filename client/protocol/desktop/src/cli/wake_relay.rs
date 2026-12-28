@@ -297,6 +297,8 @@ pub fn run(relay: &WakeRelay, store: &Store) -> i32 {
             for (name, note) in driver.set_hosts(&listed(&records)) {
                 say(&note_line(&name, &note));
             }
+            // Before the asking: a PC that does not answer holds it up.
+            peer.set_enrollments(driver.enrollments());
             for (id, asking) in driver.due(driver::unix_now()) {
                 let Some(record) = records.iter().find(|entry| entry.shared.unique_id == id) else {
                     continue;

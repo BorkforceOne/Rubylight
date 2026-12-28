@@ -146,6 +146,7 @@ impl Note {
             std::process::id()
         ));
         let mut options = OpenOptions::new();
+        // Linux and macOS: only this user reads the note; Windows keeps it in the user's own profile.
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         // Publish only after locking, so another startup cannot discard a half-written note.
@@ -182,6 +183,7 @@ pub fn run_pending_notes(store: &Store) {
             continue;
         }
         let mut options = OpenOptions::new();
+        // Linux and macOS: never through a link, and a pipe in its place does not block.
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::custom_flags(
             &mut options,
@@ -193,6 +195,7 @@ pub fn run_pending_notes(store: &Store) {
         if file.try_lock().is_err() {
             continue;
         }
+        // Linux and macOS: only this user's own regular file. Windows profiles are private already.
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
@@ -501,6 +504,7 @@ mod tests {
         panic!("{} did not become {expected:?}", path.display());
     }
 
+    // Linux and macOS run commands in sh; the Windows tests write for cmd.
     #[cfg(unix)]
     fn marker_command(path: &Path, word: &str) -> String {
         format!(
@@ -509,11 +513,13 @@ mod tests {
         )
     }
 
+    // Used by the sh tests on Linux and macOS only.
     #[cfg(unix)]
     fn interrupted() -> nightjar_core::session::Interrupt {
         nightjar_core::session::Interrupt::default()
     }
 
+    // sh on Linux and macOS.
     #[cfg(unix)]
     #[test]
     fn a_start_command_runs_as_typed_and_its_failure_is_reported() {
@@ -573,6 +579,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // sh on Linux and macOS.
     #[cfg(unix)]
     #[test]
     fn a_waited_command_blocks_a_little_and_a_slow_one_times_out_without_stopping_the_launch() {
@@ -677,6 +684,7 @@ mod tests {
     fn child_uses_the_players_home() {
         let dir = temp_dir("cwd");
         let marker = dir.join("cwd");
+        // sh on Linux and macOS, cmd on Windows.
         #[cfg(unix)]
         let command = format!("pwd > '{}'", marker.display());
         #[cfg(windows)]
@@ -761,6 +769,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    // sh on Linux and macOS.
     #[cfg(unix)]
     #[test]
     fn retries_and_final_drop_run_one_pair_but_cancel_before_launch_runs_neither() {
@@ -818,6 +827,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    // sh on Linux and macOS.
     #[cfg(unix)]
     #[test]
     fn an_end_without_a_start_still_runs_and_its_note_is_removed_on_a_normal_end() {
@@ -878,6 +888,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // File descriptors of Linux and macOS; Windows inherits no handle unless told to.
     #[cfg(unix)]
     #[test]
     fn a_child_does_not_inherit_another_descriptor() {
