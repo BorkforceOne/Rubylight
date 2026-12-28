@@ -150,14 +150,16 @@ impl Store {
         if new.is_some() && index.contains_key(id) {
             return Err(messages::DUPLICATE);
         }
+        private_dir(dir).map_err(|_| SAVE)?;
+        // Reset only the SDK cache. A custom ZeroTier planet and other
+        // restored files beside it do not belong to the previous node.
+        let state = dir.join("node");
         if new.is_some()
-            && let Err(e) = fs::remove_dir_all(dir)
+            && let Err(e) = fs::remove_dir_all(&state)
             && e.kind() != io::ErrorKind::NotFound
         {
             return Err(SAVE);
         }
-        let state = dir.join("node");
-        private_dir(dir).map_err(|_| SAVE)?;
         private_dir(&state).map_err(|_| SAVE)?;
         if let Some(mut profile) = new {
             profile["identity"] = Value::Null;
@@ -390,6 +392,49 @@ mod tests {
         enroll(&restored, &dir, "tailscale", "");
         assert!(!state.join("tailscaled.state").exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reenrollment_resets_only_the_node_even_after_a_failed_commit() {
+        let dir = fixture();
+        let mock = Arc::new(Mock::default());
+        let store = mock.open();
+        let network = "abcd123456781234";
+        let id = enroll(&store, &dir, "zerotier", network);
+        let state = dir.join("node");
+        let files = ["planet", "removing.json", "profile.json", "restored/note"];
+        fs::create_dir(dir.join("restored")).unwrap();
+        for name in files {
+            fs::write(dir.join(name), name).unwrap();
+        }
+        // Only the Keychain is authoritative on tvOS, including on restore.
+        let profile = json!({"provider":"zerotier","network":network,"acceptRoutes":true});
+        fs::write(state.join("identity.secret"), "old").unwrap();
+        assert_eq!(
+            store.prepare(&dir, &id, Some(profile.clone())),
+            Err(messages::DUPLICATE)
+        );
+        assert!(state.join("identity.secret").exists());
+        store.erase(&id).unwrap();
+        mock.fail.store(true, Ordering::Release);
+        assert_eq!(store.prepare(&dir, &id, Some(profile)), Err(SAVE));
+        assert!(mock.open().members().is_empty());
+        assert!(!state.join("identity.secret").exists());
+
+        mock.fail.store(false, Ordering::Release);
+        fs::write(state.join("identity.public"), "stale").unwrap();
+        assert_eq!(enroll(&mock.open(), &dir, "zerotier", network), id);
+        assert!(state.read_dir().unwrap().next().is_none());
+        let recovered = mock.open();
+        recovered.prepare(&dir, &id, None).unwrap();
+        assert_eq!(
+            recovered.members(),
+            [("zerotier".into(), network.into(), true)]
+        );
+        for name in files {
+            assert_eq!(fs::read_to_string(dir.join(name)).unwrap(), name);
+        }
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
