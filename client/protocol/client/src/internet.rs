@@ -801,7 +801,7 @@ pub mod json {
 /// Managed networks for the local Nightjar application.
 pub mod networks {
     pub use rubylight_traverse::overlay::{
-        available, configure, init, remove, set_enabled, status,
+        available, check_libraries, configure, init, remove, set_enabled, status,
     };
 }
 

@@ -1388,11 +1388,10 @@ class MirrorAndReleaseWorkflows(unittest.TestCase):
         check()
         # No release goes out without the package for LG TVs.
         for version in ('7.9.3', '7.9.3-rc.1'):
-            for required in ('_arm.ipk', 'windows-arm64.zip', 'x86_64.AppImage', '.aab'):
+            for required in ('_arm.ipk', 'windows-arm64.zip', 'x86_64.AppImage', 'linux-aarch64.deb', '.aab'):
                 with self.assertRaises(SystemExit):
                     check(required, version)
-            for optional in ('nightjar-decky.zip', 'linux-aarch64.deb'):
-                check(optional, version)
+            check('nightjar-decky.zip', version)
 
     @unittest.skipUnless(os.name == 'posix' and shutil.which('bash'), 'runs the step with a stand-in for gh')
     def test_an_android_prerelease_ships_the_pictures_of_its_smoke_test(self):
@@ -1766,7 +1765,7 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
                 else:
                     super().do_GET()
 
-        def feed(version, published, *arches):
+        def feed(version, published, *arches, refresh=True):
             work = root / version
             (work / 'linux').mkdir(parents=True)
             (work / 'temp').mkdir()
@@ -1781,7 +1780,7 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
                                          os.environ, PATH=f'{root / "bin"}:{os.environ["PATH"]}', VERSION=version,
                                          RUNNER_TEMP=str(work / 'temp'), GITHUB_STEP_SUMMARY=str(work / 'summary'),
                                          PAGES_BASE_URL=f'http://127.0.0.1:{server.server_port}',
-                                         FLATPAK_GPG_KEY_B64=key, FLATPAK_GPG_KEY_ID=key_id))
+                                         REFRESH=str(refresh).lower(), FLATPAK_GPG_KEY_B64=key, FLATPAK_GPG_KEY_ID=key_id))
             finally:
                 server.shutdown()
                 server.server_close()
@@ -1797,6 +1796,8 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         empty.mkdir()
         run, apps, old = feed('1.0.0', empty, 'x86_64', 'aarch64')
         self.assertEqual((run.returncode, apps), (0, dict(x86_64='1.0.0 x86_64', aarch64='1.0.0 aarch64')), run.stderr)
+        run, _, _ = feed('1.5.0', old, 'x86_64', refresh=False)
+        self.assertNotEqual(run.returncode, 0)
         run, apps, new = feed('2.0.0', old, 'x86_64')
         self.assertEqual((run.returncode, apps), (0, dict(x86_64='2.0.0 x86_64', aarch64='1.0.0 aarch64')), run.stderr)
         self.assertIn('keeps the aarch64 version', run.stdout)
@@ -2211,7 +2212,8 @@ else ostree --repo="$repo" summary -u "${sign[@]}"; fi
         names = {name.replace('{version}', '<version>') for name in optional}
         tails = {name.split('{version}')[1].lstrip('-_') for name in optional if '{version}' in name}
         names |= {tail for tail in tails if not any(name.endswith(tail) for name in required)}
-        self.assertIn('linux-aarch64.deb', names)
+        self.assertTrue(any(name.endswith('linux-aarch64.deb') for name in required))
+        self.assertNotIn('linux-aarch64.deb', names)
 
         def promises(text):
             return [line for line in text.splitlines() if any(name in line for name in names)

@@ -682,6 +682,15 @@ fn default_screenshot_dir(store: &Store) -> PathBuf {
 
 #[cfg(not(any(target_os = "ios", target_os = "tvos")))]
 fn main() {
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--check-private-networks"))
+    {
+        if let Err(provider) = nightjar_core::internet::networks::check_libraries() {
+            eprintln!("nightjar: could not load {provider}");
+            std::process::exit(1);
+        }
+        return;
+    }
     // Before any thread starts and anything loads Vulkan: the loader sees the bundled driver only.
     #[cfg(target_os = "macos")]
     stream::pyrowave_sdk::own_vulkan::prepare_environment();

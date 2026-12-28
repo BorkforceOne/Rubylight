@@ -86,9 +86,10 @@ WantedBy=default.target
 
 ## Private networks
 
-Rubylight for Windows x64 and Linux x64 and Nightjar for Windows x64 and Android include
-Tailscale and ZeroTier for paired streams without a system VPN. These
-memberships belong to the app.
+Rubylight on Windows x64 and Linux x64 includes Tailscale and ZeroTier.
+Nightjar includes both providers on Windows x64, Linux (x64 and ARM64)
+and Android. Memberships belong to the app. A paired stream can use either
+provider without a system VPN.
 The provider can relay the stream, increasing delay and data usage. Existing
 LAN, IPv6 and forwarded connections retain their head start.
 
