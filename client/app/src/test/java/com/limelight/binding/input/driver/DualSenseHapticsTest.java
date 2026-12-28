@@ -1,19 +1,24 @@
 package com.limelight.binding.input.driver;
 
+import android.app.Activity;
 import android.app.Application;
 import android.hardware.usb.UsbDevice;
 import android.hardware.usb.UsbDeviceConnection;
 import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
 
+import com.limelight.binding.input.ControllerHandler;
 import com.limelight.nvstream.NvConnection;
 import com.limelight.nvstream.StreamConfiguration;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.jni.MoonBridge;
+import com.limelight.preferences.PreferenceConfiguration;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
@@ -25,6 +30,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
@@ -118,6 +124,59 @@ public class DualSenseHapticsTest {
     }
 
     @Test
+    public void aFailedWriterLeavesTheSameSlotAvailableForOptInFallbackAndOrdinaryRumble() throws Exception {
+        FailingWaveformBridge.writeFails = new CountDownLatch(1);
+        FailingWaveformBridge.writing = new CountDownLatch(1);
+        CountDownLatch failed = new CountDownLatch(1);
+        DualSenseHaptics playback = new DualSenseHaptics(usbAudio(true), active -> failed.countDown());
+        AtomicInteger motors = new AtomicInteger();
+        DualSenseController pad = new DualSenseController(UsbPads.dualSense("test"), null, 42, null, null) {
+            @Override public void rumble(short low, short high) { motors.set(low | high); }
+            @Override public void stop() { playback.close(); }
+        };
+        pad.capabilities |= MoonBridge.LI_CCAP_HAPTICS_PCM;
+        ReflectionHelpers.setField(pad, "haptics", playback);
+        ReflectionHelpers.setField(pad, "waveformOpenFinished", true);
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            PreferenceConfiguration prefs = new PreferenceConfiguration();
+            prefs.waveformRumbleFallback = true;
+            ControllerHandler handler = new ControllerHandler(activity.get(), new StreamingMicrophone(), null, prefs);
+            try {
+                assertTrue(FailingWaveformBridge.writing.await(5, TimeUnit.SECONDS));
+                handler.deviceAdded(pad);
+                handler.reportControllerState(42, 0, 0, 0, 0, 0, 0, 0);
+                byte[] pcm = new byte[192];
+                for (int i = 1; i < pcm.length; i += 2) pcm[i] = 0x60;
+                handler.handleControllerHaptics((short) 0, 1, pcm);
+                DualSenseHapticsQueue queue = ReflectionHelpers.getField(playback, "queue");
+                assertEquals(48, queue.queuedFrames());
+                assertEquals(0, motors.get());
+                FailingWaveformBridge.writeFails.countDown();
+                assertTrue(failed.await(5, TimeUnit.SECONDS));
+                assertTrue(pad.isWaveformFailed());
+                prefs.waveformRumbleFallback = false;
+                handler.handleControllerHaptics((short) 0, 2, pcm);
+                assertEquals(0, motors.get());
+                prefs.waveformRumbleFallback = true;
+                handler.handleControllerHaptics((short) 0, 3, pcm);
+                assertNotEquals(0, motors.get());
+                handler.handleRumble((short) 0, (short) 12000, (short) 0);
+                int host = motors.get();
+                assertNotEquals(0, host);
+                handler.handleControllerHaptics((short) 0, 4, pcm);
+                assertEquals("ordinary rumble has priority", host, motors.get());
+            } finally {
+                FailingWaveformBridge.writeFails.countDown();
+                handler.destroy();
+            }
+        } finally {
+            FailingWaveformBridge.writeFails.countDown();
+            playback.close();
+            FailingWaveformBridge.writing = null;
+        }
+    }
+
+    @Test
     public void microphoneIsLeftAloneWhereTheKernelCannotReportTheUsbSpeed() throws Exception {
         FailingWaveformBridge.writeFails = new CountDownLatch(1);
         DualSenseUsbAudio audio = usbAudio(true);
@@ -184,6 +243,10 @@ public class DualSenseHapticsTest {
         }
 
         @Override public boolean canSendControllerInput() { return true; }
+        @Override public int sendControllerIdentityEvent(byte slot, int vendor, int product) { return 0; }
+        @Override public int sendControllerArrivalEvent(byte slot, short mask, byte type, int buttons, short caps) { return 0; }
+        @Override public void sendControllerInput(short slot, short mask, int buttons, byte lt, byte rt,
+                                                  short lx, short ly, short rx, short ry) { }
         @Override public boolean controllerMicrophonePermitted() { return true; }
         @Override public boolean isMicrophoneMuted() { return muted; }
     }

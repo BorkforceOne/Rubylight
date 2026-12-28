@@ -6,6 +6,7 @@ import com.limelight.Game;
 import com.limelight.LimeLog;
 import com.limelight.binding.audio.AndroidAudioRenderer;
 import com.limelight.binding.input.driver.AbstractController;
+import com.limelight.binding.input.driver.DualSenseController;
 import com.limelight.binding.input.haptics.WaveformHapticsSink;
 import com.limelight.binding.input.haptics.WaveformPcmToRumbleFallback;
 import com.limelight.nvstream.input.ControllerPacket;
@@ -121,7 +122,9 @@ final class ControllerUsbRouter {
         synchronized (this) {
             if (outputHeld || handler.stopped || !handler.rumbleAllowed || !handler.conn.canSendControllerInput()) return;
             AbstractController controller = handler.waveformControllers.getSlot(controllerNumber);
-            if (controller != null) {
+            // HID remains attached after an isochronous writer fails. Let the normal
+            // companion and opt-in rumble paths handle subsequent PCM for that slot.
+            if (controller != null && !(controller instanceof DualSenseController pad && pad.isWaveformFailed())) {
                 controller.controllerHaptics(sequence, pcm);
                 return;
             }
