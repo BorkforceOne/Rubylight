@@ -812,9 +812,10 @@ impl Presenter {
         }
     }
 
-    /// Whether the picture follows the input: the host's model is locked.
+    /// Whether the picture follows the input: Frame Warp moves the camera now (its model is
+    /// locked by mouse, stick, or gyro, or still fading out).
     pub fn leads(&self) -> bool {
-        self.warp.warps() && self.locked
+        self.warp.leads()
     }
 
     /// Object motion for the last camera draw.

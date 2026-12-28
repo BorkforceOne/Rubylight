@@ -1,7 +1,7 @@
 use super::*;
 use crate::stream::frame_warp_v2::Fill;
 use nightjar_core::frame_warp::{Tag, Tags};
-use nightjar_core::frame_warp_v2::{edge_v2, hud_probe};
+use nightjar_core::frame_warp_v2::{FrameWarpV2Meta, edge_v2, hud_probe};
 
 /// A `warpV2` row with the edge fill's `strength`, the HUD probe's `reach`, and zero homography
 /// cross terms.
@@ -1663,4 +1663,93 @@ fn a_stationary_camera_can_redraw_for_object_motion_and_then_settle() {
         timing.residual_shown = Some(presenter.reprojection().scale().max(0.0));
     }
     assert!(!presenter.repeat_at(last + 82_000, at(last + 82_000), timing, PERIOD));
+}
+
+#[test]
+fn presenter_leads_follow_the_shared_frame_warp_rule() {
+    // Motion cover alone, even with a locked host model, never moves the camera with Frame Warp.
+    let cover = FrameWarp::asking(None, MASK_EDGE, false, true);
+    cover.on_model(locked_mouse());
+    let mut presenter = Presenter::new(cover);
+    presenter.model(&locked_mouse());
+    assert!(!presenter.leads(), "cover alone does not lead");
+
+    // Learning does not lead.
+    let warp = FrameWarp::new(Some(0), MASK_EDGE);
+    warp.on_model(Model::default());
+    let mut presenter = Presenter::new(warp);
+    presenter.model(&Model::default());
+    assert!(!presenter.leads());
+
+    // A mouse or stick lock does.
+    for model in [
+        locked_mouse(),
+        Model {
+            mouse_locked: false,
+            stick_locked: true,
+            ..locked_mouse()
+        },
+    ] {
+        let warp = FrameWarp::new(Some(0), MASK_EDGE);
+        warp.on_model(model);
+        let mut presenter = Presenter::new(warp);
+        presenter.model(&model);
+        assert!(presenter.leads());
+    }
+
+    // So does a gyro-only lock while the host has a model.
+    let warp = FrameWarp::new(Some(0), MASK_EDGE);
+    warp.request(true);
+    warp.on_model(Model::default());
+    warp.on_meta(FrameWarpV2Meta {
+        flags: nightjar_core::frame_warp_v2::meta_flags::GYRO_LOCKED,
+        frame: 1,
+        camera_confidence: u16::MAX,
+        ..FrameWarpV2Meta::default()
+    });
+    let presenter = Presenter::new(warp);
+    assert!(presenter.leads(), "the predictor shifts with the gyro alone");
+}
+
+#[test]
+fn a_lock_lost_between_two_pictures_fades_without_a_jump_and_still_leads() {
+    let warp = moving();
+    let unlocked = Model {
+        generation: 2,
+        ..Model::default()
+    };
+    let mut presenter = Presenter::new(warp.clone());
+    presenter.model(&locked_mouse());
+    presenter.picture(5, 1_000);
+    let start = Instant::now();
+    presenter.draw_at(start);
+    presenter.presented(1_000);
+    let full_at = start + Duration::from_secs(1);
+    let first = presenter.draw_at(full_at);
+    assert!(!first.is_identity());
+    assert!(presenter.leads());
+
+    // The lock goes between the held picture and the next one.
+    warp.on_model(unlocked);
+    presenter.model(&unlocked);
+    let next_at = full_at + Duration::from_micros(16_667);
+    presenter.picture(6, 2_000);
+    let second = presenter.draw_at(next_at);
+    assert!(
+        presenter.leads(),
+        "the fading shift still moves the camera across the pair"
+    );
+    assert!(!second.is_identity());
+    let fade = nightjar_core::frame_warp::FADE.as_micros() as f32;
+    let faded = -20.0 * (1.0 - 16_667.0 / fade) / 1000.0;
+    assert!(
+        (second.shift[0] - faded).abs() < 1e-5,
+        "the shift fades smoothly: {}",
+        second.shift[0]
+    );
+
+    let end_at = next_at + nightjar_core::frame_warp::FADE + Duration::from_millis(1);
+    let end = presenter.draw_at(end_at);
+    assert!(!presenter.leads());
+    assert!(end.is_identity());
 }
