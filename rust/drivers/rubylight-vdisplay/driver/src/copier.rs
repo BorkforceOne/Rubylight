@@ -26,6 +26,7 @@
 //! inside the swap chain's window, which DWM waits on.
 
 pub(crate) mod direct;
+mod runs;
 mod warmup;
 
 #[cfg(test)]
@@ -275,8 +276,8 @@ struct List {
     retained_fence: Option<ID3D12Fence>,
     /// Keep the recorded descriptors and pipeline pinned even if a ring teardown is deferred.
     direct: Option<Arc<direct::Direct>>,
-    /// Ordinal of an RGB copy whose timestamps have not been read yet.
-    timed: Option<u32>,
+    /// The copy or conversion whose timestamps have not been read yet.
+    timed: Option<runs::Sample>,
 }
 
 pub struct Copier {
@@ -284,10 +285,8 @@ pub struct Copier {
     warmup: warmup::Warmup<direct::Pipeline>,
     queue: ID3D12CommandQueue,
     clock: Option<Clock>,
-    /// Unlike the private fence this counts only copies, including the untimed ones.
-    copies: u32,
-    /// The newest finished sample; its `count` is `0` before the first.
-    run: CopyRun,
+    /// Unlike the private fence this counts copies and conversions apart, the untimed ones too.
+    runs: runs::Runs,
     fence: ID3D12Fence,
     drain_event: OwnedHandle,
     value: u64,
@@ -389,12 +388,7 @@ impl Copier {
             kind,
             warmup: warmup::Warmup::default(),
             clock: Clock::new(device, &queue, kind),
-            copies: 0,
-            run: CopyRun {
-                queue: kind,
-                count: 0,
-                micros: 0,
-            },
+            runs: runs::Runs::default(),
             queue,
             fence,
             drain_event,
@@ -456,9 +450,14 @@ impl Copier {
         direct::Direct::new(device, conversion, prepared, LISTS).map(Arc::new)
     }
 
-    /// The newest timed copy that ended, by the card's own clock.
-    pub fn run(&self) -> Option<CopyRun> {
-        (self.run.count != 0).then_some(self.run)
+    /// The newest timed copy that ended, or with `converts` conversion, by the card's own clock.
+    pub fn run(&self, converts: bool) -> Option<CopyRun> {
+        let (count, micros) = self.runs.newest(converts)?;
+        Some(CopyRun {
+            queue: self.kind,
+            count,
+            micros,
+        })
     }
 
     /// Read the times of the lists that ended by `completed`.
@@ -471,11 +470,10 @@ impl Copier {
             let index = (self.next + step) % LISTS;
             let list = &mut self.lists[index];
             if completed >= list.done
-                && let Some(count) = list.timed.take()
+                && let Some(sample) = list.timed.take()
                 && let Some(micros) = clock.micros(index)
             {
-                self.run.count = count;
-                self.run.micros = micros;
+                self.runs.finished(sample, micros);
             }
         }
     }
@@ -524,15 +522,12 @@ impl Copier {
             return Err(CopyError::Busy);
         }
         let now = Instant::now();
-        let clock = self.clock.as_mut().filter(|clock| {
-            direct.is_none()
-                && sample_due(
-                    now,
-                    clock.next_sample,
-                    self.run.micros,
-                    completed < self.value,
-                )
-        });
+        let converts = direct.is_some();
+        let last_us = self.runs.newest(converts).map_or(0, |(_, micros)| micros);
+        let clock = self
+            .clock
+            .as_mut()
+            .filter(|clock| sample_due(now, clock.next_sample, last_us, completed < self.value));
         // SAFETY: the allocator's last submission finished (checked above), and only this
         // worker records on it. Every resource is live for the call and in the common state, where
         // each destination is again at the end (module docs). The queries and the buffer they go
@@ -549,6 +544,12 @@ impl Copier {
             let copies = if let Some(pipeline) = direct {
                 let (target, source) = pairs[0];
                 pipeline.record(&entry.list, self.next, source, target);
+                // The snapshot some conversions carry is none of their time.
+                if let Some(clock) = &clock {
+                    entry
+                        .list
+                        .EndQuery(&clock.heap, D3D12_QUERY_TYPE_TIMESTAMP, first + 1);
+                }
                 &pairs[1..]
             } else {
                 pairs
@@ -565,7 +566,9 @@ impl Copier {
             }
             if let Some(clock) = &clock {
                 let kind = D3D12_QUERY_TYPE_TIMESTAMP;
-                entry.list.EndQuery(&clock.heap, kind, first + 1);
+                if !converts {
+                    entry.list.EndQuery(&clock.heap, kind, first + 1);
+                }
                 let at = u64::from(first) * 8;
                 entry
                     .list
@@ -580,10 +583,8 @@ impl Copier {
             entry.retained.push(ID3D12Resource::clone(destination));
             entry.retained.push(ID3D12Resource::clone(source));
         }
-        if direct.is_none() {
-            self.copies = self.copies.wrapping_add(1).max(1);
-        }
-        entry.timed = clock.is_some().then_some(self.copies);
+        let sample = self.runs.submitted(converts);
+        entry.timed = clock.is_some().then_some(sample);
         if let Some(clock) = clock {
             clock.next_sample = now + Duration::from_millis(100);
         }

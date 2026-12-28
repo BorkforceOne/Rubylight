@@ -19,6 +19,7 @@
 use super::*;
 use crate::compute::Access;
 use butterpollo_media_policy::WarningSink;
+use butterpollo_media_policy::display_copy_times::Work;
 use butterpollo_media_policy::display_swap_chain::{Choice, Event};
 use butterpollo_media_policy::virtual_output::{PushedFrame, PushedFrames};
 #[cfg(test)]
@@ -71,6 +72,8 @@ pub struct Session {
     zero_copy: bool,
     /// Disabled for the session after the driver or host refuses direct conversion.
     direct_allowed: bool,
+    /// The card needs far too long for the running conversions.
+    slow_conversions: bool,
     frame: Arc<crate::timing::Signal>,
     /// Always-on hardware cursor channel (`CAP_HARDWARE_CURSOR`), attached in `Session::new`
     /// whenever the driver advertises support (matching Desktop Duplication `ddx`); `None`
@@ -232,6 +235,7 @@ impl Session {
             wants_handoff,
             zero_copy,
             direct_allowed,
+            slow_conversions: false,
             frame,
             cursor: None,
             last_desktop: None,
@@ -505,14 +509,22 @@ impl Session {
             width: self.ring.layout.width,
             height: self.ring.layout.height,
             format: self.ring.layout.format,
+            converted: fences.direct.map(|conversion| conversion.ten_bit()),
         };
         let run = header.copy_run();
         let drawn = self
             .copy_times
             .picture(fences, shape, run, (seq, meta.acquire_qpc), taken);
-        if self.copy_times.too_slow() {
-            self.control
-                .report(self.monitor.registration, Event::SlowCopies(self.adapter));
+        match self.copy_times.too_slow() {
+            Some(Work::Copy) => self
+                .control
+                .report(self.monitor.registration, Event::SlowCopies(self.adapter)),
+            // RGB first: only its own copies may send the display back to D3D11.
+            Some(Work::Convert) => {
+                self.slow_conversions = true;
+                self.next_check = detected;
+            }
+            None => {}
         }
         let slot = &self.ring.slots[index];
         if self.zero_copy {

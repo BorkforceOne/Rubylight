@@ -14,7 +14,7 @@
 
 use super::{Fences, frame_ring::qpc_micros, qpc_frequency, qpc_now};
 use butterpollo_media_policy::{
-    display_copy_times::{CopyTimes, EVERY, LONGEST, REPORT, SlowCopies, slow},
+    display_copy_times::{CopyTimes, EVERY, LONGEST, REPORT, SlowWork, Work, slow},
     display_swap_chain::path,
     drawing_wait::Drawn,
 };
@@ -66,10 +66,20 @@ impl Picture {
 pub(super) struct Shape {
     pub(super) width: u32,
     pub(super) height: u32,
-    /// The `DXGI_FORMAT`.
+    /// The `DXGI_FORMAT` of the desktop's picture.
     pub(super) format: u32,
+    /// The driver converts it, to P010 when true and else to NV12.
+    pub(super) converted: Option<bool>,
 }
 impl Shape {
+    fn work(self) -> Work {
+        if self.converted.is_some() {
+            Work::Convert
+        } else {
+            Work::Copy
+        }
+    }
+    /// The picture that is read, which limits a conversion as it does a copy.
     fn bytes(self) -> u64 {
         let pixel = match ring::Format::from_wire(self.format) {
             Some(ring::Format::Rgba16F) => 8,
@@ -84,11 +94,17 @@ impl std::fmt::Display for Shape {
             width,
             height,
             format,
+            converted,
         } = self;
         match ring::Format::from_wire(*format) {
-            Some(ring::Format::Bgra8) => write!(f, "{width}x{height} BGRA8"),
-            Some(ring::Format::Rgba16F) => write!(f, "{width}x{height} RGBA16F"),
-            None => write!(f, "{width}x{height} format {format}"),
+            Some(ring::Format::Bgra8) => write!(f, "{width}x{height} BGRA8")?,
+            Some(ring::Format::Rgba16F) => write!(f, "{width}x{height} RGBA16F")?,
+            None => write!(f, "{width}x{height} format {format}")?,
+        }
+        match converted {
+            Some(true) => write!(f, " to P010"),
+            Some(false) => write!(f, " to NV12"),
+            None => Ok(()),
         }
     }
 }
@@ -97,11 +113,11 @@ impl std::fmt::Display for Shape {
 pub(super) struct Sampler {
     due: Instant,
     pictures: Sender<Picture>,
-    slow: SlowCopies,
+    slow: SlowWork,
     /// The card has the PC's memory, so its copies may take longer.
     shared_memory: bool,
-    /// The card was just found to copy far too slowly.
-    too_slow: bool,
+    /// The card was just found to copy or convert far too slowly.
+    too_slow: Option<Work>,
 }
 
 impl Sampler {
@@ -121,15 +137,45 @@ impl Sampler {
         Self {
             due: Instant::now(),
             pictures,
-            slow: SlowCopies::default(),
+            slow: SlowWork::default(),
             shared_memory,
-            too_slow: false,
+            too_slow: None,
         }
     }
 
-    /// Whether the card was found to copy far too slowly since the last call: true once at most.
-    pub(super) fn too_slow(&mut self) -> bool {
-        std::mem::take(&mut self.too_slow)
+    /// What the card was found to do far too slowly since the last call, each once at most.
+    pub(super) fn too_slow(&mut self) -> Option<Work> {
+        self.too_slow.take()
+    }
+
+    /// Another ring: a conversion's first ones are slow again, and what the last ring said is old.
+    pub(super) fn new_ring(&mut self) {
+        self.slow.new_ring();
+    }
+
+    /// Judge the driver's newest finished `run` for a picture of `shape`.
+    fn judge(&mut self, now: Instant, shape: Shape, run: CopyRun) {
+        let limit = slow(shape.bytes(), self.shared_memory);
+        let work = shape.work();
+        let Some(typical) = self.slow.see(work, now, run.count, worked(run), limit) else {
+            return;
+        };
+        self.too_slow = Some(work);
+        let action = match work {
+            Work::Convert => {
+                "this graphics card converts the virtual display's pictures far too slowly in the display driver; Rubylight asks the driver for RGB again"
+            }
+            Work::Copy => {
+                "this graphics card copies the virtual display's pictures far too slowly with D3D12; Rubylight makes the display again and asks the driver for D3D11"
+            }
+        };
+        tracing::warn!(
+            queue = ?run.queue,
+            card_worked_ms = typical.as_secs_f64() * 1000.,
+            limit_ms = limit.as_millis() as u64,
+            picture = %shape,
+            "{action}"
+        );
     }
 
     /// The host took the picture `seq` of `shape`, which the driver got at `acquired`, at `taken`; `run`
@@ -149,18 +195,8 @@ impl Sampler {
             return None;
         }
         self.due = now + EVERY;
-        let limit = slow(shape.bytes(), self.shared_memory);
-        if let Some(run) = run
-            && let Some(typical) = self.slow.see(now, run.count, worked(run), limit)
-        {
-            self.too_slow = true;
-            tracing::warn!(
-                queue = ?run.queue,
-                card_worked_ms = typical.as_secs_f64() * 1000.,
-                limit_ms = limit.as_millis() as u64,
-                picture = %shape,
-                "this graphics card copies the virtual display's pictures far too slowly with D3D12; Rubylight makes the display again and asks the driver for D3D11"
-            );
+        if let Some(run) = run {
+            self.judge(now, shape, run);
         }
         // SAFETY: reads a counter of a live fence.
         let done = unsafe { fences.written.GetCompletedValue() } >= seq;
@@ -197,8 +233,9 @@ fn run(
     // SAFETY: changes only this thread's own priority.
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST) };
     let mut times = CopyTimes::default();
-    // A capture keeps the shape of its first picture: another one opens the capture again.
-    let mut shape = None;
+    // A capture keeps the size and format of its first picture. What the driver does with it can
+    // change, and a line in the log is about one of the two only.
+    let mut shape: Option<Shape> = None;
     let mut queue = None;
     let refresh = refresh_hz
         .filter(|hz| *hz > 0)
@@ -207,44 +244,52 @@ fn run(
     let mut report = Instant::now() + REPORT;
     loop {
         let next = pictures.recv_timeout(report.saturating_duration_since(Instant::now()));
+        let changed =
+            matches!((&next, shape), (Ok(picture), Some(shape)) if picture.shape != shape);
+        let ended = matches!(next, Err(RecvTimeoutError::Disconnected));
+        // Before a picture of another kind is counted, or when it is time.
+        if (changed || ended || Instant::now() >= report)
+            && let Some(shape) = shape
+        {
+            report = Instant::now() + REPORT;
+            if let Some(all) = times.take() {
+                tracing::info!(
+                    output,
+                    gpu,
+                    swap_chain = path(d3d12),
+                    queue = queue.map(tracing::field::debug),
+                    work = ?shape.work(),
+                    picture = %shape,
+                    pictures = all.pictures,
+                    copy_p50_ms = all.p50_ms,
+                    copy_p95_ms = all.p95_ms,
+                    copy_max_ms = all.max_ms,
+                    unfinished = all.unfinished,
+                    ran_p50_ms = all.ran_p50_ms,
+                    ran_max_ms = all.ran_max_ms,
+                    "copy times of the virtual display's pictures"
+                );
+                if !told && refresh.is_some_and(|refresh| all.waits(refresh)) {
+                    told = true;
+                    tracing::warn!(
+                        output,
+                        work = ?shape.work(),
+                        copy_p50_ms = all.p50_ms,
+                        ran_p50_ms = all.ran_p50_ms,
+                        refresh_hz,
+                        "the virtual display's pictures wait longer than one refresh for their turn on the graphics card, which works on them quickly"
+                    );
+                }
+            }
+        } else if Instant::now() >= report {
+            report = Instant::now() + REPORT;
+        }
         if let Ok(picture) = &next {
             shape = Some(picture.shape);
             times.add(picture.took(LONGEST));
             if let Some(run) = picture.run {
                 queue = Some(run.queue);
                 times.add_run(worked(run));
-            }
-        }
-        let ended = matches!(next, Err(RecvTimeoutError::Disconnected));
-        if !ended && Instant::now() < report {
-            continue;
-        }
-        report = Instant::now() + REPORT;
-        if let Some(all) = times.take() {
-            tracing::info!(
-                output,
-                gpu,
-                swap_chain = path(d3d12),
-                queue = queue.map(tracing::field::debug),
-                picture = %shape.map(|shape| shape.to_string()).unwrap_or_default(),
-                pictures = all.pictures,
-                copy_p50_ms = all.p50_ms,
-                copy_p95_ms = all.p95_ms,
-                copy_max_ms = all.max_ms,
-                unfinished = all.unfinished,
-                ran_p50_ms = all.ran_p50_ms,
-                ran_max_ms = all.ran_max_ms,
-                "copy times of the virtual display's pictures"
-            );
-            if !told && refresh.is_some_and(|refresh| all.waits(refresh)) {
-                told = true;
-                tracing::warn!(
-                    output,
-                    copy_p50_ms = all.p50_ms,
-                    ran_p50_ms = all.ran_p50_ms,
-                    refresh_hz,
-                    "the virtual display's pictures wait longer than one refresh for their turn on the graphics card, which copies them quickly"
-                );
             }
         }
         if ended {
@@ -268,12 +313,24 @@ mod tests {
                 width: 3840,
                 height: 2160,
                 format,
+                converted: None,
             }
             .to_string()
         };
         assert_eq!(name(ring::FORMAT_RGBA16F), "3840x2160 RGBA16F");
         assert_eq!(name(ring::FORMAT_BGRA8), "3840x2160 BGRA8");
         assert_eq!(name(24), "3840x2160 format 24");
+        let converted = Shape {
+            width: 3840,
+            height: 2160,
+            format: ring::FORMAT_RGBA16F,
+            converted: Some(true),
+        };
+        assert_eq!(converted.to_string(), "3840x2160 RGBA16F to P010");
+        assert_eq!(
+            (converted.work(), converted.bytes()),
+            (Work::Convert, 3840 * 2160 * 8)
+        );
     }
 
     #[test]
@@ -288,6 +345,7 @@ mod tests {
                 width: 64,
                 height: 64,
                 format: ring::FORMAT_BGRA8,
+                converted: None,
             },
             written: fence.clone(),
             seq: 1,

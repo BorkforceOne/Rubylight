@@ -395,7 +395,7 @@ fn a_full_queue_refuses_a_copy_and_drains_once_the_card_goes_on() {
         let refused = copier.copy(&[(&to, &from)], None);
         assert!(matches!(refused, Err(CopyError::Busy)), "{queue:?}");
         assert!(!copier.try_complete_or_removed(&device), "{queue:?}");
-        assert_eq!(copier.run(), None, "nothing ended yet");
+        assert_eq!(copier.run(false), None, "nothing ended yet");
         // SAFETY: a plain signal of our own fence.
         unsafe { gate.Signal(1).unwrap() };
         assert!(copier.drain_gpu(&device), "{queue:?}");
@@ -403,7 +403,7 @@ fn a_full_queue_refuses_a_copy_and_drains_once_the_card_goes_on() {
         assert!(copier.lists.iter().all(|list| list.retained.is_empty()));
         copier.release_completed();
         if copier.clock.is_some() {
-            let run = copier.run().expect("the copies were timed");
+            let run = copier.run(false).expect("the copies were timed");
             assert_eq!((run.queue, run.count), (queue, LISTS as u32));
             // The wait before them is not part of it.
             assert!(run.micros < 1_000_000, "{run:?}");
@@ -479,7 +479,9 @@ fn untimed_copies_still_advance_the_next_samples_ordinal() {
     for index in 1..=LISTS + 2 {
         let bytes = outside.fill(&from, index as u32);
         // Force a quick queue and a deterministic interval even on a slow software device.
-        copier.run.micros = 300;
+        if let Some((_, micros)) = &mut copier.runs.copies.newest {
+            *micros = 300;
+        }
         let sample = index == 1 || index == LISTS + 2;
         copier.clock.as_mut().unwrap().next_sample = if sample {
             Instant::now()
@@ -490,7 +492,7 @@ fn untimed_copies_still_advance_the_next_samples_ordinal() {
         assert!(copier.drain_gpu(&device));
         copier.release_completed();
         let expected = if sample { index as u32 } else { 1 };
-        assert_eq!(copier.run().unwrap().count, expected);
+        assert_eq!(copier.run(false).unwrap().count, expected);
         assert!(outside.read(&to) == bytes);
     }
 }

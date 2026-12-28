@@ -107,6 +107,45 @@ impl SlowCopies {
     }
 }
 
+/// What the driver does with a picture, and what a card can do far too slowly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Work {
+    /// Copy it as it is. Too slow: the display goes back to D3D11.
+    Copy,
+    /// Convert it for the encoder. Too slow: the driver copies again, and only the copies' own
+    /// times may then send the display back to D3D11.
+    Convert,
+}
+
+/// [`SlowCopies`] for each kind of work, so that neither makes the other look slow.
+#[derive(Debug, Default)]
+pub struct SlowWork {
+    copies: SlowCopies,
+    conversions: SlowCopies,
+}
+impl SlowWork {
+    /// As [`SlowCopies::see`], for the driver's newest finished piece of `work`.
+    pub fn see(
+        &mut self,
+        work: Work,
+        now: Instant,
+        count: u32,
+        ran: Duration,
+        limit: Duration,
+    ) -> Option<Duration> {
+        match work {
+            Work::Copy => &mut self.copies,
+            Work::Convert => &mut self.conversions,
+        }
+        .see(now, count, ran, limit)
+    }
+
+    /// Another ring: its first conversions are slow again, and what the last one said is old.
+    pub fn new_ring(&mut self) {
+        self.conversions = SlowCopies::default();
+    }
+}
+
 /// The pictures timed since the last line in the log.
 #[derive(Debug, Default)]
 pub struct CopyTimes {
@@ -220,6 +259,32 @@ mod tests {
             times.take().map(|all| (all.pictures, all.unfinished)),
             Some((0, 1))
         );
+    }
+
+    #[test]
+    fn slow_conversions_end_the_conversions_and_never_blame_the_copies() {
+        // Sixty pictures a second, looked at as often as the capture does, for ten seconds.
+        fn told(slow: &mut SlowWork, work: Work, from: u32, ms: u64) -> usize {
+            let start = Instant::now() + EVERY * from;
+            (0..40)
+                .filter(|look| {
+                    let ran = Duration::from_millis(ms);
+                    slow.see(work, start + EVERY * *look, (from + look) * 15, ran, SLOW)
+                        .is_some()
+                })
+                .count()
+        }
+        let mut slow = SlowWork::default();
+        assert_eq!(told(&mut slow, Work::Copy, 1, 1), 0);
+        assert_eq!(told(&mut slow, Work::Convert, 41, 30), 1);
+        // Back on RGB the copies are judged by their own times alone, quick or slow.
+        slow.new_ring();
+        assert_eq!(told(&mut slow, Work::Copy, 81, 1), 0);
+        assert_eq!(told(&mut slow, Work::Copy, 121, 30), 1);
+        // Another ring's conversions are judged anew.
+        assert_eq!(told(&mut slow, Work::Convert, 161, 1), 0);
+        slow.new_ring();
+        assert_eq!(told(&mut slow, Work::Convert, 201, 30), 1);
     }
 
     /// On which look a card is told to be too slow that is looked at every `every`, with `copies` more

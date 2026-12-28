@@ -469,9 +469,8 @@ impl OpenRing12 {
                 return self.device_failed(device, d3d12, e.code().0 as u32);
             }
         }
-        if self.direct.is_none()
-            && let Some(run) = copier.run()
-        {
+        // This ring's own kind of work: the host judges conversions apart from RGB copies.
+        if let Some(run) = copier.run(self.direct.is_some()) {
             header.set_copy_run(run);
         }
         header.write_slot(index, make_meta(seq, frame));

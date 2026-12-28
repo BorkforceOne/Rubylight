@@ -183,6 +183,8 @@ impl Session {
         self.pool.forget_source_keys(&old_keys);
         self.compute = self.ring.fences.compute.clone();
         self.consumer = Consumer::new(layout.generation, layout.slot_count);
+        self.slow_conversions = false;
+        self.copy_times.new_ring();
         self.opened = Instant::now();
         self.next_check = self.opened;
         self.counted = (self.opened, Counters::default());
@@ -208,7 +210,10 @@ impl Session {
         if self.ring.fences.direct.is_some()
             && !ordering_failed
             && !queue_stuck
-            && let Some(reason) = direct::refusal(status.0, self.started, self.opened.elapsed())
+            && let Some(reason) = self
+                .slow_conversions
+                .then_some("conversions are too slow")
+                .or_else(|| direct::refusal(status.0, self.started, self.opened.elapsed()))
         {
             self.direct_allowed = false;
             tracing::warn!(

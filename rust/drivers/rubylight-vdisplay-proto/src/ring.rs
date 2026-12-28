@@ -180,7 +180,8 @@ pub enum DirectSetup {
 
 /// The driver's copies: which queue does them and how long the newest finished sample ran, a packed
 /// [`CopyRun`]. Behind the slots, where drivers and hosts before it neither read nor write: `0`
-/// from such a driver, from D3D11, and before the first copy ended.
+/// from such a driver, from D3D11, and before the first copy ended. In a ring made for converted
+/// pictures it is about the conversions, counted for themselves; drivers may leave it `0` there.
 pub const W_COPY_RUN: usize = W_SLOTS + MAX_SLOTS * SLOT_WORDS;
 
 /// Words in a header.

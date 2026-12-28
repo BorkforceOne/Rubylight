@@ -45,6 +45,9 @@ mod frame_retry;
 #[path = "../../rubylight-vdisplay/driver/src/lifecycle.rs"]
 mod lifecycle;
 #[cfg(test)]
+#[path = "../../rubylight-vdisplay/driver/src/copier/runs.rs"]
+mod runs;
+#[cfg(test)]
 #[path = "../../rubylight-vdisplay/driver/src/copier/warmup.rs"]
 mod warmup;
 
