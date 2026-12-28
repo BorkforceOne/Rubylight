@@ -1,10 +1,10 @@
 """Run the smallest set of checks for what changed in this worktree.
 
 usage: python tools/dev.py plan [TOPIC ...] [--base REF] [--paths PATH ...] [--json]
-       python tools/dev.py handoff [RUN] [--windows RUN] [--compact] [--json]
+       python tools/dev.py handoff [RUN] [--windows RUN [RUN]] [--compact] [--json]
        python tools/dev.py handoff --worktrees DIR ... [--json]
        python tools/dev.py team {claim,update,show} BATCH ...
-       python tools/dev.py batch BATCH --expect-head SHA [--base REF] [--windows SUMMARY [--dispatch-macs]]
+       python tools/dev.py batch BATCH --expect-head SHA [--base REF] [--windows SUMMARY [SUMMARY] [--dispatch-macs]]
        python tools/dev.py watch {team,check,release,play} ...
        python tools/dev.py stats --since YYYY-MM-DD [--until YYYY-MM-DD] [--json]
        python tools/dev.py check [--base REF] [--expect-head SHA] [--reuse] [--dry-run] [--fast] [--log-dir DIR]
@@ -2144,8 +2144,12 @@ def format_failure_digest(failed_items, max_lines=DIGEST_MAX_LINES):
     )
 
 
+def check_half(check):
+    return 'rust' if check.kind in ('host', 'client', 'service', 'interop') else 'rest'
+
+
 def check_lane(check):
-    if check.kind in ('host', 'client', 'service', 'interop'):
+    if check_half(check) == 'rust':
         return 'cargo'
     if check.kind in ('python', 'tools', 'client_scripts', 'decky'):
         return 'python'
@@ -2204,6 +2208,7 @@ def main(argv=None):
     parser.add_argument('--target-dir', type=pathlib.Path)
     parser.add_argument('--paths', nargs='*', help='check these files or directories relative to the repository root')
     parser.add_argument('--keep-going', action='store_true', help='run remaining independent checks after a failure')
+    parser.add_argument('--half', choices=('rust', 'rest'), help='run only Cargo checks or only the other checks')
     parser.add_argument('--elsewhere', nargs='+', default=[], metavar='CHECK',
                         help='checks another run of the same commit makes, such as host; listed as SKIP')
     parser.add_argument('--fresh-dependencies', action='store_true', help='force npm ci for web checks')
@@ -2212,6 +2217,8 @@ def main(argv=None):
     parser.add_argument('--pool', type=pathlib.Path,
                         help='warm target pool (default: machine pool with the machine locks, else beside them)')
     args = parser.parse_args(argv)
+    if args.half and (args.command != 'check' or args.elsewhere or args.reuse):
+        parser.error('--half requires check without --elsewhere or --reuse')
     if args.expect_head is not None and (args.command != 'check' or not re.fullmatch('[a-f0-9]{40}', args.expect_head)):
         parser.error('--expect-head requires check and a full 40-character commit SHA')
     if args.reuse:
@@ -2251,13 +2258,15 @@ def main(argv=None):
     else:
         paths = explicit_paths(args.paths, root)
     checks, unchecked = plan(paths, root, fast=args.fast, local=args.local)
+    if args.half:
+        args.elsewhere = [c.name for c in checks if check_half(c) != args.half]
     unknown = set(args.elsewhere) - {check.name for check in checks}
     if unknown:
         parser.error(f'--elsewhere: not planned here: {", ".join(sorted(unknown))}')
     for check in checks:
         if check.name in args.elsewhere:
             check.skip = check.skip or 'made by another run of this commit'
-    if args.elsewhere and all(check.skip for check in checks):
+    if not args.half and args.elsewhere and all(check.skip for check in checks):
         parser.error('--elsewhere: nothing is left to run here')
     slot = 'a checkout-pinned incremental slot' if use_incremental(args) else 'a warm slot'
     where = str(args.target_dir) if args.target_dir else f'{slot} of {args.pool or build_lock.pool_directory(args.lock_directory)}'
@@ -2274,9 +2283,15 @@ def main(argv=None):
         if now != before or not dev_handoff.clean_candidate(root, args.expect_head, now):
             print('Checkout changed while planning checks.', file=sys.stderr)
             return 1
-    if not checks:
+    if not checks and not args.half:
         print('Nothing to check. No verified pass for --reuse.' if args.reuse else 'Nothing to check.')
         return int(args.reuse)
+    empty_half = args.half and all(c.skip for c in checks)
+    if empty_half:
+        # Remote runners recognize "Nothing to check." as a skipped whole run.
+        print('All checks belong to the other half.' if checks else 'Nothing to check.')
+        if args.dry_run:
+            return 0
     if args.dry_run:
         print(f'Plan (Cargo target: {where}; logs in {log_dir}):')
         for check in checks:
@@ -2289,6 +2304,10 @@ def main(argv=None):
         log_dir.mkdir(parents=True, exist_ok=True)
         report = dev_handoff.Report(root, log_dir, before, checks, paths, unchecked, args,
                                     merge_base if args.paths is None else None, verify_inputs)
+        if empty_half:
+            summary = report.finish({})
+            print(f'Logs: {log_dir}')
+            return summary
         return execute_plan(root, args, log_dir, checks, report)
 
     if args.reuse:

@@ -245,6 +245,14 @@ To combine platforms, run `python3 tools/dev.py check --local` on clean Linux an
 python3 tools/dev.py handoff --windows ../windows-summary.json --json
 ```
 
+For two Windows workers, give both the same clean commit, base and options.
+Run `python tools/dev.py check --local --half rust` on one for host, client,
+service and interop Cargo checks. Use `--half rest` on the other for everything
+else, including Android. Each summary stays partial even if one worker has
+nothing to run. Pass both files to `handoff --windows rust.json rest.json`
+or `batch BATCH --expect-head SHA --windows rust.json rest.json`. Both commands
+verify that every planned check passed on its assigned worker.
+
 Use a trusted worker. The command reconstructs both check lists and rejects mismatched, focused or incomplete runs. It cannot authenticate the file. The report keeps the original Linux results and lists the skips covered by Windows under `windows.covered`. Both files stay unchanged.
 
 For the workflow's own Python tests, install the test dependencies
