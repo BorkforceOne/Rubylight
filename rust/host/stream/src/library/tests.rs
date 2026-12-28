@@ -1172,3 +1172,46 @@ fn epic_alias_requires_a_unique_install_and_keeps_its_identity_after_a_rename() 
         (expected, false)
     );
 }
+
+#[test]
+fn epic_cover_repair_follows_the_installation_across_artifacts() {
+    for playnite in [false, true] {
+        let f = Fixture::new();
+        let settings = library::Settings::default();
+        let read = [library::Source::Epic];
+        let mut game = library::epic(include_bytes!(
+            "../../../../core/session/src/library/fixtures/epic.item"
+        ))
+        .unwrap()
+        .unwrap();
+        game.id = "ns:item:old".into();
+        game.cover_url = None;
+        sync_games(&f.host, &settings, vec![game.clone()], &read).unwrap();
+        let uuid = game.uuid();
+        game.id = "ns:item:new".into();
+        let covers = f.host.directory.join("covers");
+        std::fs::create_dir_all(&covers).unwrap();
+        let cover = covers.join(format!("launcher_{}.png", game.uuid()));
+        std::fs::write(&cover, b"png").unwrap();
+        game.cover_url = Some("https://cdn1.epicgames.com/tall.jpg".into());
+        prepare_covers(&f.host, [&mut game]).unwrap();
+        assert_eq!(game.cover.as_ref(), Some(&cover));
+        let mut apps = f.host.app_document.read().unwrap()["apps"]
+            .as_array()
+            .unwrap()
+            .clone();
+        let games = [game];
+        let change = if playnite {
+            library::reconcile_with_playnite(&mut apps, &games, &settings, &read, &[], false)
+        } else {
+            library::reconcile(&mut apps, &games, &settings, &read, &[])
+        };
+        assert_eq!(change.covered, 1);
+        let app = apps.iter().find(|app| app["uuid"] == uuid).unwrap();
+        assert_eq!(app["launcher-id"], "ns:item:old");
+        assert_eq!(
+            app["image-path"],
+            cover.to_string_lossy().replace('\\', "/")
+        );
+    }
+}

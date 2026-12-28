@@ -588,7 +588,7 @@ fn undismiss(document: &mut Value, chosen: Option<&HashSet<String>>) -> usize {
         .and_then(Value::as_object_mut);
     kept.retain(|key| {
         let remove = chosen.is_none_or(|selected| {
-            selected.contains(library::dismissal_identity(key).as_ref())
+            selected.contains(library::install_identity(key).as_ref())
                 || steam
                     .as_ref()
                     .and_then(|map| map[key].as_str())
@@ -659,7 +659,7 @@ pub fn restore(h: &Shared, keys: Option<&[String]>) -> Result<Value> {
     }
     let chosen = keys.map(|keys| {
         keys.iter()
-            .map(|k| library::dismissal_identity(k).into_owned())
+            .map(|k| library::install_identity(k).into_owned())
             .collect::<HashSet<_>>()
     });
     let mut restored = 0;
@@ -1082,7 +1082,7 @@ fn prepare_covers<'a>(
         .map(serde_json::to_value)
         .collect::<Result<_, _>>()?;
     let index = library::AppIndex::new(&apps);
-    let own: HashMap<(&str, &str), bool> = apps
+    let own: HashMap<_, bool> = apps
         .iter()
         .filter_map(|app| {
             // A cover from SteamGridDB only stands in until the launcher has one.
@@ -1090,11 +1090,10 @@ fn prepare_covers<'a>(
                 .as_str()
                 .is_some_and(|path| !path.is_empty())
                 && !butterpollo_session::steamgriddb::fetched_cover(app);
+            let key = app["launcher-source"].as_str()?;
+            let source = library::Source::ALL.into_iter().find(|s| s.key() == key)?;
             Some((
-                (
-                    app["launcher-source"].as_str()?,
-                    app["launcher-id"].as_str()?,
-                ),
+                (source, source.install_key(app["launcher-id"].as_str()?)),
                 covered,
             ))
         })
@@ -1109,7 +1108,7 @@ fn prepare_covers<'a>(
             game.cover = None;
             continue;
         }
-        let wants_cover = match own.get(&(game.source.key(), game.id.as_str())) {
+        let wants_cover = match own.get(&(game.source, game.source.install_key(&game.id))) {
             Some(covered) => !covered,
             None => !index.matches(&apps, game),
         };

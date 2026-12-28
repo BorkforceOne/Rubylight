@@ -85,8 +85,8 @@ pub fn dismissed_key(source: Source, id: &str) -> String {
     format!("{}:{id}", source.key())
 }
 
-/// Only for comparison. Old dismissal lists keep their complete IDs.
-pub fn dismissal_identity(key: &str) -> Cow<'_, str> {
+/// For membership checks only. Saved app, client and dismissal IDs stay intact.
+pub fn install_identity(key: &str) -> Cow<'_, str> {
     if let Some(id) = key.strip_prefix("epic:") {
         return dismissed_key(Source::Epic, &Source::Epic.install_key(id)).into();
     }
@@ -377,7 +377,7 @@ fn add_missing(
     let mut added = 0;
     let mut dismissed_set: FastSet<Cow<'_, str>> =
         FastSet::with_capacity_and_hasher(dismissed.len(), FastBuildHasher::default());
-    dismissed_set.extend(dismissed.iter().map(|key| dismissal_identity(key)));
+    dismissed_set.extend(dismissed.iter().map(|key| install_identity(key)));
     let mut index = AppIndex::for_games(apps, games);
     for game in games {
         if !wanted.contains(&(game.source, game.id.as_str()))
@@ -417,6 +417,11 @@ pub fn reconcile_with_playnite(
         let mut wanted = chosen_with_hasher::<FastBuildHasher>(games, settings, 0);
         wanted.retain(|(source, _)| *source == Source::Epic);
         change.added = add_missing(apps, games, &wanted, dismissed);
+        change.covered = repair_covers(
+            apps,
+            games.iter().filter(|g| g.source == Source::Epic),
+            settings,
+        );
     }
     change
 }
@@ -573,6 +578,16 @@ pub fn reconcile_at(
             change.updated += usize::from(refresh(app, game));
         }
     }
+    change.covered = repair_covers(apps, games.iter(), settings);
+    change
+}
+
+fn repair_covers<'a>(
+    apps: &mut [Value],
+    games: impl Iterator<Item = &'a Game>,
+    settings: &Settings,
+) -> usize {
+    let mut repaired = 0;
     // A cover the launcher has now, for its games' apps that have none: an app synced before
     // the launcher's covers were read, or an import without one. A cover of the user's stays.
     let mut covers: FastMap<(Source, Cow<'_, str>), &Path> = FastMap::default();
@@ -584,7 +599,7 @@ pub fn reconcile_at(
         }
     }
     if covers.is_empty() {
-        return change;
+        return 0;
     }
     for app in apps.iter_mut() {
         let Some(source) = source_of(app) else {
@@ -604,10 +619,10 @@ pub fn reconcile_at(
             if let Some(fields) = app.as_object_mut() {
                 fields.remove(crate::steamgriddb::COVER_FIELD);
             }
-            change.covered += 1;
+            repaired += 1;
         }
     }
-    change
+    repaired
 }
 
 /// Returns `true` if `value` is already the JSON serialization of `launch`,

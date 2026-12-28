@@ -31,7 +31,7 @@ pub use stores::{
 pub(crate) use sync::{AppEdit, PLAYNITE_PREFIX};
 pub use sync::{
     AppIndex, DISMISSED, LAUNCHER_COMMAND, LAUNCHER_NAME, MANAGED, SYNC_OWNER_VERSION, SYNCED_BY,
-    Stamped, SyncChange, chosen, dismissal_identity, dismissal_keys, dismissed_key, hand_over,
+    Stamped, SyncChange, chosen, dismissal_keys, dismissed_key, hand_over, install_identity,
     managed_key, playnite_dismissed_key, prune_uninstalled, reconcile, reconcile_at,
     reconcile_with_playnite, stamp_synced, synced_by,
 };

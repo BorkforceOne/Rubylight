@@ -70,7 +70,7 @@ pub struct Scan {
 impl Scan {
     pub fn new(game_ids: impl IntoIterator<Item = String>) -> Self {
         Self {
-            installed: game_ids.into_iter().collect(),
+            installed: BTreeSet::new(),
             skipped: BTreeSet::new(),
             folders: None,
             played: BTreeMap::new(),
@@ -81,6 +81,7 @@ impl Scan {
             titles: BTreeMap::new(),
             signed_out: BTreeSet::new(),
         }
+        .adding(game_ids)
     }
     /// Also known by title: these installed games, each its source, title and `game_id`.
     pub fn titled(mut self, games: impl IntoIterator<Item = (Source, String, String)>) -> Self {
@@ -308,11 +309,17 @@ impl Scan {
         }))
     }
     pub fn contains(&self, game_id: &str) -> bool {
-        self.installed.contains(game_id)
+        self.installed
+            .contains(crate::library::install_identity(game_id).as_ref())
     }
     /// Also installed: games the launcher scan leaves out, such as Steam tools.
     pub fn adding(mut self, game_ids: impl IntoIterator<Item = String>) -> Self {
-        self.installed.extend(game_ids);
+        self.installed.extend(game_ids.into_iter().map(
+            |id| match crate::library::install_identity(&id) {
+                std::borrow::Cow::Owned(key) => key,
+                std::borrow::Cow::Borrowed(_) => id,
+            },
+        ));
         self
     }
 }

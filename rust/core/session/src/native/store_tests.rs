@@ -183,3 +183,22 @@ fn a_store_unread_at_the_sign_in_screen_keeps_what_the_last_scan_found() {
     assert_eq!(off.clone().carrying(&signed_in).installed(halo), None);
     assert_eq!(locked().carrying(&off).installed(halo), None);
 }
+
+#[test]
+fn epic_artifact_changes_keep_the_installed_tile_and_public_game_id() {
+    let own = app(json!({"name":"Garden","launcher-source":"epic","launcher-id":"Ns:Item:old"}));
+    let current = "epic:ns:item:new".to_owned();
+    for scan in [
+        Scan::new([current.clone()]),
+        Scan::new([]).adding([current.clone()]),
+        Scan::new([])
+            .signed_out([Source::Epic])
+            .carrying(&Scan::new([current])),
+    ] {
+        assert_eq!(installed(&own, &scan), Some(true));
+        assert_eq!(scan.installed("epic:other:Item:old"), Some(false));
+        let result = library(std::slice::from_ref(&own), Some(&scan), None);
+        assert_eq!(result.games[0].game_id.as_deref(), Some("epic:Ns:Item:old"));
+        assert_eq!(result.games[0].installed, Some(true));
+    }
+}
