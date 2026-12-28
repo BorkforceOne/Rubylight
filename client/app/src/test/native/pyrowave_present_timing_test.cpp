@@ -597,9 +597,10 @@ static void testAHeldPictureTooLateMovesOnAndAPauseStartsAnew() {
     assert(late.targetNs == epoch + 60 * ms);
     const auto next = timing.plan(1'020'000, epoch + 41 * ms);
     assert(next.targetNs == epoch + 70 * ms);
-    // Three that come at once: up to two refreshes early wait their turn, a third shows the newest at once.
+    // Three that come at once: up to two refreshes early wait their turn, a third takes the place of the
+    // one before, as the compositor shows none sooner than that.
     assert(timing.plan(1'030'000, epoch + 44 * ms).targetNs == epoch + 80 * ms);
-    assert(timing.plan(1'040'000, epoch + 44 * ms).targetNs == epoch + 60 * ms);
+    assert(timing.plan(1'040'000, epoch + 44 * ms).targetNs == epoch + 80 * ms);
     const auto after = timing.plan(3'000'000, epoch + 2'001 * ms);
     assert(after.targetNs == epoch + 2'020 * ms);
     // Without a host time or a display phase it is shown as it comes.
@@ -692,7 +693,71 @@ static void testHoldingLearnsADisplayThatNeedsLonger() {
     assert(timing.leadNs() == before);
 }
 
+// What a hitch or a hot device added goes again, and is tried more rarely where it was needed.
+static void testHoldingGivesTheAddedDelayBack() {
+    Timing timing;
+    timing.configure(Timing::Mode::Balanced, 8 * ms);
+    timing.holdRefreshes(true);
+    timing.observeVsync(epoch);
+    const int64_t before = timing.leadNs();
+    int64_t frame = 0;
+    auto windows = [&](int count, int every) {
+        for (int i = 0; i < count * 64; ++i, ++frame) {
+            const int64_t target = epoch + frame * 8 * ms;
+            timing.observeShown(target, every > 0 && i % every == 0 ? target + 8 * ms : target);
+        }
+    };
+    windows(2, 4);
+    assert(timing.leadNs() == before + 4 * ms);
+    windows(15, 0);
+    assert(timing.leadNs() == before + 4 * ms);
+    windows(1, 0);
+    assert(timing.leadNs() == before + 2 * ms);
+    // It was needed: twice as long until the next try. One in ten late is no time to try.
+    windows(1, 4);
+    assert(timing.leadNs() == before + 4 * ms);
+    windows(40, 10);
+    assert(timing.leadNs() == before + 4 * ms);
+    windows(31, 0);
+    assert(timing.leadNs() == before + 4 * ms);
+    windows(1, 0);
+    assert(timing.leadNs() == before + 2 * ms);
+    windows(32, 0);
+    assert(timing.leadNs() == before);
+    windows(100, 0);
+    assert(timing.leadNs() == before);
+    // Another refresh rate starts anew
+    windows(1, 4);
+    assert(timing.leadNs() == before + 2 * ms);
+    timing.setRefreshPeriod(16 * ms);
+    assert(timing.leadNs() == 16 * ms + 42 * ms / 10);
+}
+
+// The compositor takes the pictures in turn, so none may ask for an earlier refresh than the last one.
+static void testHeldRefreshesNeverGoBack() {
+    for (auto mode : {Timing::Mode::Immediate, Timing::Mode::Balanced}) {
+        Timing timing;
+        timing.configure(mode, 10 * ms);
+        timing.holdRefreshes(true);
+        timing.observeVsync(epoch);
+        int64_t last = 0;
+        int64_t ready = 0;
+        for (int i = 0; i < 400; ++i) {
+            // Every so often some are held up on the way and then come together
+            const int64_t stall = i % 40 < 5 ? (40 + i % 7) * ms : 0;
+            ready = std::max(ready, epoch + (i - i % 40 % 5 * (stall ? 1 : 0)) * 10 * ms + stall + ms);
+            const auto planned = timing.plan(1'000'000 + i * 10'000, ready);
+            assert(planned.targetNs >= last && planned.targetNs >= ready + timing.leadNs() - 3 * ms / 2);
+            last = planned.targetNs;
+        }
+        // And the delay of the last one is gone again
+        assert(last - ready <= timing.leadNs() + 20 * ms);
+    }
+}
+
 int main() {
+    testHoldingGivesTheAddedDelayBack();
+    testHeldRefreshesNeverGoBack();
     testHeldPicturesKeepTheirRefreshThroughJitter();
     testHeldPicturesKeepTheHostsCadence();
     testAHeldPictureTooLateMovesOnAndAPauseStartsAnew();

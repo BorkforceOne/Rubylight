@@ -315,6 +315,7 @@ void Renderer::presentLoop() {
         bool lutPendingOnly = false;
         bool lensRedraw = false;
         uint32_t below = 0;
+        bool belowNew = false;
         PyroWaveFill fill;
         {
             std::unique_lock<std::mutex> lock(slotMutex);
@@ -359,12 +360,14 @@ void Renderer::presentLoop() {
             if (stopPresenter || failed) return;
             if (redrawVsyncNs != 0) {
                 index = schedule.beginRedraw();
+            } else if (belowAsked != belowAnswered) {
+                // The picture on the layer once more, or while others keep coming the next one instead
+                below = belowAsked;
+                belowNew = schedule.ready() >= 0;
+                if (!belowNew && schedule.held() < 0) schedule.hold(shownSlot);
+                index = belowNew ? schedule.beginPresent() : schedule.beginRedraw();
             } else if (schedule.ready() >= 0) {
                 index = schedule.beginPresent();
-            } else if (belowAsked != belowAnswered) {
-                below = belowAsked;
-                if (schedule.held() < 0) schedule.hold(shownSlot);
-                index = schedule.beginRedraw();
             } else if (pendingLut.hasUpdate) {
                 lutPendingOnly = true;
             } else if (lensRedraw) {
@@ -374,21 +377,22 @@ void Renderer::presentLoop() {
             }
             if (index < 0 && !lutPendingOnly && below == 0) continue;
         }
+        bool ok = true;
         if (below != 0) {
-            const bool drawn = index >= 0 && drawBelow(index);
+            const bool drawn = index >= 0 && drawBelow(index, belowNew, &ok);
             std::lock_guard<std::mutex> lock(slotMutex);
-            schedule.finishPresent();
             belowAnswered = below;
             belowDrawn = drawn;
             belowCv.notify_all();
-            continue;
         }
         if (lutPendingOnly) {
             if (applyPendingLut()) lutRedraw = true;
             continue;
         }
-        const bool ok = redrawVsyncNs != 0 ? (fill.shownNs != 0 ? genFill(index, fill) : redrawSlot(index, redrawVsyncNs))
-                : lensRedraw ? presentAgain(index, warpApi.load(std::memory_order_acquire)) : presentSlot(index);
+        if (below == 0) {
+            ok = redrawVsyncNs != 0 ? (fill.shownNs != 0 ? genFill(index, fill) : redrawSlot(index, redrawVsyncNs))
+                    : lensRedraw ? presentAgain(index, warpApi.load(std::memory_order_acquire)) : presentSlot(index);
+        }
         {
             std::lock_guard<std::mutex> lock(slotMutex);
             schedule.finishPresent();
@@ -505,13 +509,8 @@ bool Renderer::directWanted() const {
 }
 
 // Whether the picture about to be drawn is kept to its refresh (PyroWavePresentTiming::planHeld()).
-// On the layer always, but with Ultra low latency. In the swapchain's queue only for Balanced at 90 Hz
-// and more: at 60 Hz the queue itself adds the delay the hold would need.
-bool Renderer::holdsRefreshes() const {
-    if (directScreen.drawing()) return !directAtOnce;
-    return directAsked && framePacingMode == BALANCED_MODE && generation == nullptr &&
-           warpApi.load(std::memory_order_acquire) == nullptr && presentTiming.periodNs() <= 11'500'000;
-}
+// Only on the layer, and not with Ultra low latency: the swapchain's queue is paced as with the setting off.
+bool Renderer::holdsRefreshes() const { return directScreen.drawing() && !directAtOnce; }
 
 // The swapchain has a picture on its way to the display.
 void Renderer::swapchainShown() {
@@ -521,6 +520,7 @@ void Renderer::swapchainShown() {
     }
     // What it shows is on the display before the layer above goes
     if (directScreen.shown()) directScreen.leave(nowNs() + 3 * presentTiming.periodNs());
+    if (directScreen.leftImages() && waitAllDrawFences()) directScreen.dropImages();
     if (!directAllowed()) return;
     if (++swapchainPictures > DirectScreen::PICTURES_BEFORE - DirectScreen::Buffers::FIRST && !directScreen.prepared()) {
         directScreen.prepare(device, queueFamily, window, swapchainFormat, swapchainExtent, displayExtent,
@@ -541,17 +541,24 @@ bool Renderer::pictureInWindow() {
     return answered && belowDrawn && int32_t(belowAnswered - ask) >= 0;
 }
 
-// The picture on the layer once more, into the window below it.
-bool Renderer::drawBelow(int index) {
+// The picture on the layer once more, or `fresh` the next new one, into the window below it. `ok`: presentSlot()'s answer.
+bool Renderer::drawBelow(int index, bool fresh, bool *ok) {
+    if (fresh) {
+        belowNow = directScreen.shown();
+        belowPresented = !belowNow;
+        *ok = presentSlot(index);
+        belowNow = false;
+        return *ok && belowPresented;
+    }
     if (!directScreen.shown()) return true;
     if (!check(vk.WaitForFences(device, 1, &slots[index].drawFence, VK_TRUE, ACQUIRE_TIMEOUT_NS), "draw below the layer")) {
         return false;
     }
     belowNow = true;
     belowPresented = false;
-    const bool ok = presentAgain(index, nullptr);
+    const bool again = presentAgain(index, nullptr);
     belowNow = false;
-    return ok && belowPresented;
+    return again && belowPresented;
 }
 
 // Runs on the present thread, which owns the swapchain.

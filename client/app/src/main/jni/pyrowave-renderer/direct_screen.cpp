@@ -12,7 +12,7 @@ namespace pyrowave_renderer {
 
 int64_t DirectScreen::SyncFences::signalNs(int fd) const {
     pollfd waiting = {fd, POLLIN, 0};
-    if (poll(&waiting, 1, 0) == 0) return -1;
+    if (poll(&waiting, 1, 0) <= 0) return -1;
     sync_fence_info fences[8] = {};
     sync_file_info info = {};
     info.num_fences = 8;
@@ -54,10 +54,9 @@ void DirectScreen::offer(VkInstance instance, VkPhysicalDevice physical, bool wa
 
 bool DirectScreen::prepare(VkDevice onDevice, uint32_t queueFamily, ANativeWindow *window, VkFormat outputFormat,
                            VkExtent2D size, PyroWaveExtent display, int rotation) {
-    if (!isOffered || refused || leaving != nullptr) return false;
+    if (!isOffered || refused || leaving != nullptr || leftImages()) return false;
     const char *failed = nullptr;
     if (layer == nullptr) {
-        if (images[0].buffer != nullptr) return false;  // It left without retire()
         device = onDevice;
         family = queueFamily;
         format = outputFormat;
@@ -83,6 +82,9 @@ bool DirectScreen::prepare(VkDevice onDevice, uint32_t queueFamily, ANativeWindo
     }
     if (failed != nullptr) {
         giveUp(failed);
+        // Nothing was drawn into them, and nothing shown
+        destroyImages();
+        layer.reset();
         return false;
     }
     return prepared();
@@ -112,8 +114,14 @@ const char *DirectScreen::makePass() {
     return vk.CreateRenderPass(device, &info, nullptr, &pass) == VK_SUCCESS ? nullptr : "no render pass";
 }
 
-// What failed, or null. destroyImages() clears up whatever was made.
+// What failed, or null. A failed one is destroyed.
 const char *DirectScreen::makeImage(Image &out) {
+    const char *failed = fillImage(out);
+    if (failed != nullptr) destroyImage(out);
+    return failed;
+}
+
+const char *DirectScreen::fillImage(Image &out) {
     AHardwareBuffer_Desc desc = {};
     desc.width = extent.width;
     desc.height = extent.height;
@@ -174,17 +182,19 @@ const char *DirectScreen::makeImage(Image &out) {
     return vk.CreateSemaphore(device, &semaphore, nullptr, &out.drawn) == VK_SUCCESS ? nullptr : "no semaphore";
 }
 
+void DirectScreen::destroyImage(Image &image) {
+    if (image.drawn != VK_NULL_HANDLE) vk.DestroySemaphore(device, image.drawn, nullptr);
+    if (image.framebuffer != VK_NULL_HANDLE) vk.DestroyFramebuffer(device, image.framebuffer, nullptr);
+    if (image.view != VK_NULL_HANDLE) vk.DestroyImageView(device, image.view, nullptr);
+    if (image.image != VK_NULL_HANDLE) vk.DestroyImage(device, image.image, nullptr);
+    if (image.memory != VK_NULL_HANDLE) vk.FreeMemory(device, image.memory, nullptr);
+    // The compositor keeps the one it shows
+    if (image.buffer != nullptr) ndk->AHardwareBuffer_release(image.buffer);
+    image = {};
+}
+
 void DirectScreen::destroyImages() {
-    for (Image &image : images) {
-        if (image.drawn != VK_NULL_HANDLE) vk.DestroySemaphore(device, image.drawn, nullptr);
-        if (image.framebuffer != VK_NULL_HANDLE) vk.DestroyFramebuffer(device, image.framebuffer, nullptr);
-        if (image.view != VK_NULL_HANDLE) vk.DestroyImageView(device, image.view, nullptr);
-        if (image.image != VK_NULL_HANDLE) vk.DestroyImage(device, image.image, nullptr);
-        if (image.memory != VK_NULL_HANDLE) vk.FreeMemory(device, image.memory, nullptr);
-        // The compositor keeps the one it shows
-        if (image.buffer != nullptr) ndk->AHardwareBuffer_release(image.buffer);
-        image = {};
-    }
+    for (Image &image : images) destroyImage(image);
     if (pass != VK_NULL_HANDLE) vk.DestroyRenderPass(device, pass, nullptr);
     pass = VK_NULL_HANDLE;
 }
@@ -192,9 +202,15 @@ void DirectScreen::destroyImages() {
 bool DirectScreen::take(int64_t nowNs) {
     if (current >= 0) return true;  // Of a draw that was not submitted
     current = layer->buffers.take(nowNs);
-    if (current < 0 && layer->buffers.canGrow() && makeImage(images[layer->buffers.count()]) == nullptr) {
-        layer->buffers.add();
-        current = layer->buffers.take(nowNs);
+    if (current < 0 && layer->buffers.canGrow()) {
+        const char *failed = makeImage(images[layer->buffers.count()]);
+        if (failed == nullptr) {
+            layer->buffers.add();
+            current = layer->buffers.take(nowNs);
+        } else {
+            layer->buffers.keepCount();
+            LOGW("Direct to screen: stays at %d buffers, %s", layer->buffers.count(), failed);
+        }
     }
     return current >= 0;
 }

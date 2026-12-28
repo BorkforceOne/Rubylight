@@ -83,6 +83,9 @@ public:
     void retire();
     // Takes the layer off the window, at `atNs` or at once for 0. prepare() makes a new one after retire().
     void leave(int64_t atNs);
+    // Whether the layer left without retire(): once its draws have finished, dropImages() frees them.
+    bool leftImages() const { return layer == nullptr && images[0].buffer != nullptr; }
+    void dropImages() { destroyImages(); }
 
 private:
     // Outlives the renderer until the compositor has answered every picture
@@ -109,6 +112,8 @@ private:
     static void onAnswer(void *context, ASurfaceTransactionStats *stats);
     const char *makePass();
     const char *makeImage(Image &out);
+    const char *fillImage(Image &out);
+    void destroyImage(Image &image);
     void destroyImages();
     void barrier(VkCommandBuffer cmd, bool begin) const;
 

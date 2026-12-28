@@ -116,9 +116,25 @@ final class SettingRules {
                 DirectToScreen direct = PreferenceConfiguration.readDirectToScreen(prefs);
                 if (direct == DirectToScreen.OFF) return null;
                 if (direct == DirectToScreen.ON) {
-                    // PyroWave's renderer alone has the layer, for the pacings of pyroWaveMode 0 and 1.
+                    // PyroWave's renderer alone has the layer, for its own pictures as they come or in Balanced
+                    // (DirectScreen::offer and Renderer::directAllowed).
                     if (!pyroWaveChosen(prefs)) return context.getString(R.string.tag_unused_without, PYROWAVE);
-                    return vrrOn(context, prefs) ? unusedWith(context, R.string.title_vrr) : null;
+                    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) {
+                        return context.getString(R.string.controller_test_needs_android_12);
+                    }
+                    if (vrrOn(context, prefs)) return unusedWith(context, R.string.title_vrr);
+                    if (prefs.getBoolean(PreferenceConfiguration.FRAME_WARP_PREF_STRING, false)) {
+                        return unusedWith(context, R.string.title_frame_warp);
+                    }
+                    if (showsAsTheyCome(prefs)) return null;
+                    String pacing = FramePacingChoice.read(prefs);
+                    if (!FramePacingChoice.BALANCED.equals(pacing)) {
+                        return unusedWith(context, FramePacingChoice.CAP_FPS.equals(pacing) ?
+                                R.string.pacing_balanced_alt : R.string.pacing_smoothness);
+                    }
+                    return FrameGenerationChoice.fromPreference(
+                            prefs.getString(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING, null)).on() ?
+                            unusedWith(context, R.string.title_frame_generation) : null;
                 }
                 if (android.os.Build.VERSION.SDK_INT < VideoRendererChoice.MIN_SDK) {
                     return context.getString(R.string.vulkan_reason_api);

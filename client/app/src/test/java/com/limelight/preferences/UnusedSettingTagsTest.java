@@ -35,6 +35,31 @@ public class UnusedSettingTagsTest {
     }
 
     @Test @Config(sdk = 30)
+    public void directToScreenNeedsAndroid12() {
+        prefs.edit().putString("video_format", "forcepyrowave").commit();
+        assertEquals("Needs Android 12 or later.", reason(PreferenceConfiguration.DIRECT_TO_SCREEN_PREF_STRING));
+    }
+
+    @Test @Config(sdk = 34)
+    public void directToScreenIsUsedOnlyWhereTheLayerIs() {
+        String key = PreferenceConfiguration.DIRECT_TO_SCREEN_PREF_STRING;
+        for (String[] pacing : new String[][] {{"ultra", null}, {"latency", null}, {"balanced", null},
+                {"cap-fps", "Not used with Balanced with a frame rate limit"},
+                {"smoothness", "Not used with Smoothest video (more delay)"}}) {
+            prefs.edit().clear().putString("video_format", "forcepyrowave").putString("frame_pacing", pacing[0]).commit();
+            assertEquals(pacing[0], pacing[1], reason(key));
+        }
+        prefs.edit().putString("frame_pacing", "balanced")
+                .putString(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING, "automatic").commit();
+        assertEquals("Not used with Frame generation on this device", reason(key));
+        // Low latency has no predicted pictures
+        prefs.edit().putString("frame_pacing", "latency").commit();
+        assertNull(reason(key));
+        prefs.edit().putBoolean(PreferenceConfiguration.FRAME_WARP_PREF_STRING, true).commit();
+        assertEquals("Not used with Frame Warp", reason(key));
+    }
+
+    @Test @Config(sdk = 34)
     public void directToScreenNamesTheSettingThatPreventsIt() {
         com.limelight.binding.video.DisplayFrameRatePolicy.vrrOfferedOverride = true;
         try {

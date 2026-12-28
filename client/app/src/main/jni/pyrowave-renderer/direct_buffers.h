@@ -43,7 +43,9 @@ public:
     }
 
     int count() const { return count_; }
-    bool canGrow() const { return count_ < MAX; }
+    bool canGrow() const { return count_ < most_; }
+    // One more could not be made: it goes on with these.
+    void keepCount() { most_ = count_; }
 
     // A buffer to draw into, -1 while none is free
     int take(int64_t nowNs) {
@@ -157,6 +159,7 @@ private:
     mutable std::mutex mutex_;
     std::array<Buffer, MAX> buffers_{};
     int count_ = 0;
+    int most_ = MAX;
     int last_ = -1;
     uint32_t lastId_ = 0;
     std::deque<Waiting> waiting_;

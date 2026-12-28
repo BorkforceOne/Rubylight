@@ -64,8 +64,7 @@ public:
         feedbackPhaseNs_ = 0;
         leadNs_ = std::min(kInitialLeadNs, maximumLeadNs());
         clearLearning();
-        heldMoreNs_ = 0;
-        heldCount_ = heldLate_ = 0;
+        clearHeld();
     }
 
     // Use the display's measured cycle, independently of the stream's FPS.
@@ -79,6 +78,7 @@ public:
         if (changed) {
             clearTimeline();
             clearLearning();
+            clearHeld();
             phaseNs_ = 0;
             feedbackPhaseNs_ = 0;
         }
@@ -208,8 +208,18 @@ public:
         if (!hold_ || targetNs <= 0) return;
         if (actualNs - targetNs > periodNs_ / 2) ++heldLate_;
         if (++heldCount_ < kHeldWindow) return;
-        // Pictures that keep missing their refresh: this display's compositor or GPU needs longer
-        if (heldLate_ * 8 >= heldCount_) heldMoreNs_ = std::min(heldMoreNs_ + periodNs_ / 4, periodNs_);
+        // Pictures that keep missing their refresh: this display's compositor or GPU needs longer. Once
+        // they make it for a while less is tried again, more rarely each time that was too little.
+        if (heldLate_ * 8 >= heldCount_) {
+            heldMoreNs_ = std::min(heldMoreNs_ + periodNs_ / 4, periodNs_);
+            if (heldTried_) heldPatience_ = std::min(heldPatience_ * 2, kHeldMostPatience);
+            heldTried_ = false;
+            heldCalm_ = 0;
+        } else if (heldMoreNs_ > 0 && heldLate_ * 32 <= heldCount_ && ++heldCalm_ >= heldPatience_) {
+            heldMoreNs_ = std::max<int64_t>(heldMoreNs_ - periodNs_ / 4, 0);
+            heldTried_ = true;
+            heldCalm_ = 0;
+        }
         heldCount_ = heldLate_ = 0;
     }
     bool phaseMeasured() const { return feedbackPhaseNs_ != 0; }
@@ -250,6 +260,9 @@ private:
     static constexpr int64_t kHeldEarlyNs = 2'000'000;
     static constexpr int64_t kHeldSurplusNs = 100'000'000;
     static constexpr unsigned kHeldWindow = 64;
+    // In windows: about 9 s at 120 fps, and up to 4 minutes
+    static constexpr unsigned kHeldPatience = 16;
+    static constexpr unsigned kHeldMostPatience = 512;
     struct Entry {
         uint32_t id = 0;
         int64_t submittedNs = 0;
@@ -301,6 +314,8 @@ private:
     // for a while (kHeldSurplusNs), they move one back: that picture replaces the last, which jitter
     // alone must not do again and again in Balanced. Low latency gives up some evenness for the delay.
     // Both also take up the difference between the PC's clock and the display's.
+    // None is for an earlier refresh than the last one's: the compositor takes them in turn, so it
+    // shows at that one instead of the last.
     Plan planHeld(int64_t hostUs, int64_t readyNs) {
         if (anchored_ && hostUs == lastHostUs_) return lastPlan_;
         const int64_t leadNs = heldLeadNs();
@@ -326,6 +341,7 @@ private:
                 surplusSinceNs_ = 0;
             }
         }
+        if (anchored_) targetNs = std::max(targetNs, nextVsync(lastPlan_.targetNs - periodNs_ / 2));
         anchored_ = true;
         lastHostUs_ = hostUs;
         lastReadyNs_ = readyNs;
@@ -391,6 +407,12 @@ private:
         nextNeed_ = needCount_ = 0;
         lowerCount_ = 0;
     }
+    void clearHeld() {
+        heldMoreNs_ = 0;
+        heldCount_ = heldLate_ = heldCalm_ = 0;
+        heldPatience_ = kHeldPatience;
+        heldTried_ = false;
+    }
     void anchor(int64_t hostUs, int64_t readyNs) {
         clearTimeline();
         clearLearning();
@@ -411,6 +433,9 @@ private:
     int64_t heldMoreNs_ = 0;
     unsigned heldCount_ = 0;
     unsigned heldLate_ = 0;
+    unsigned heldCalm_ = 0;
+    unsigned heldPatience_ = kHeldPatience;
+    bool heldTried_ = false;
     int64_t surplusSinceNs_ = 0;
     bool anchored_ = false;
     int64_t anchorHostUs_ = 0;

@@ -179,7 +179,7 @@ private:
     bool directWanted() const;
     bool holdsRefreshes() const;
     void swapchainShown();
-    bool drawBelow(int index);
+    bool drawBelow(int index, bool fresh, bool *ok);
     // Display times are still to come
     bool timesPending() const { return !pendingPresents.empty() || directScreen.pending(); }
     bool submitDraw(Slot &slot, uint32_t imageIndex, VkPresentTimeGOOGLE &presentTime,

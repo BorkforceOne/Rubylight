@@ -132,7 +132,18 @@ static void whatIsLeftIsClosedWithIt() {
     assert(state.closed[60] == 1 && state.closed[61] == 1 && state.closed[62] == 1);
 }
 
+static void itGoesOnWithTheBuffersItGot() {
+    Fences::State state;
+    Buffers buffers(Fences{&state});
+    for (int i = 0; i < Buffers::FIRST; ++i) buffers.add();
+    assert(buffers.canGrow());
+    buffers.keepCount();
+    assert(!buffers.canGrow() && buffers.count() == Buffers::FIRST);
+    assert(buffers.take(ms) == 0);
+}
+
 int main() {
+    itGoesOnWithTheBuffersItGot();
     buffersGoRoundOnceTheDisplayLetGo();
     aBufferIsHeldForGoodOnlyUntilTheLayerIsGivenUp();
     picturesAreReportedInTurnWithTheTimeTheyWereSeen();
