@@ -285,8 +285,8 @@ final class AudioBufferPolicy {
 
     /**
      * Adds nativeAudioStats' lowest queued fill of the last window (index 15, -1 when an older
-     * stats array lacks it). While long-pause mode is on, a fill below frames - usualLimit shows
-     * the extra reserve was really used even though no gap was counted.
+     * stats array lacks it). While long-pause mode is on, a fill below frames minus the usual limit (or
+     * the fixed Sound buffer, if larger) shows the extra reserve was really used even though no gap was counted.
      */
     int sample(int underruns, long nowMs, int jitterTargetFrames, int longGaps, int longTargetFrames,
                int lowestFillFrames) {
@@ -311,7 +311,8 @@ final class AudioBufferPolicy {
         }
         if (longPauses && lowestFillFrames >= 0) {
             recordFill(nowMs, lowestFillFrames);
-            if (longActive && lowestFillFrames < Math.max(0, frames - usualLimit)) {
+            // What a fixed Sound buffer holds is no extra
+            if (longActive && lowestFillFrames < Math.max(0, frames - Math.max(usualLimit, maximum))) {
                 lastLongAtMs = nowMs;
                 cleanSinceMs = nowMs;
             }

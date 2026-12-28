@@ -676,6 +676,9 @@ public class AudioBufferPolicyTest {
         for (int i = 1; i <= 3; i++) fixed60.sample(0, 1000L * i, 0, i, LONG_60_MS + 480);
         assertTrue(fixed60.frames() > floor60);
         assertTrue(fixed60.frames() <= AudioBufferPolicy.soundBufferFrames(48000, 80, 192));
+        // Pauses the floor covers by itself are no reason to keep what it grew by.
+        for (int s = 4; s <= 60; s++) fixed60.sample(0, 1000L * s, 0, 3, LONG_60_MS + 480, fixed60.frames() - 2400);
+        assertEquals(floor60, fixed60.frames());
         // A floor of 120 ms is already above the 80 ms long-pause cap: never cut below it.
         AudioBufferPolicy fixed120 = reserve(120);
         int floor120 = AudioBufferPolicy.soundBufferFrames(48000, 120, 192);
