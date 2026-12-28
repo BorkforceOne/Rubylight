@@ -112,6 +112,7 @@ public final class FrontendSync {
                     Map<String, String> covers = store.covers(esde);
                     exporter.export(selection, roms, esde, covers, store);
                     String recordedFingerprint = esde == null || exporter.hasAllCachedCovers(apps) ? fingerprint : null;
+                    exporter.checkShortcutAccess();
                     store.saveIfUnchanged(roms, esde, recordedFingerprint, covers);
                     LimeLog.info("Frontend sync wrote " + apps.size() + " games for " + launcher.label);
                 } catch (FrontendExporter.ShortcutsDeniedException ignored) {

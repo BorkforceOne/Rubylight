@@ -172,6 +172,11 @@ public final class FrontendExporter {
         }
     }
 
+    /** A poll can finish during a provider read, cover download or fingerprint calculation. */
+    public void checkShortcutAccess() throws IOException {
+        if (!GamesOutside.canPublishShortcuts(computer)) throw new ShortcutsDeniedException();
+    }
+
     /** Returns the number of entries written. Either tree may be null except the ROMs one. */
     public int export(List<NvApp> apps, Uri romsTree, Uri esdeTree) throws IOException {
         return export(apps, romsTree, esdeTree, new HashMap<String, String>());
@@ -191,7 +196,7 @@ public final class FrontendExporter {
      */
     public int export(Selection selection, Uri romsTree, Uri esdeTree, Map<String, String> ownCovers,
                       FrontendExportStore store) throws IOException {
-        if (!GamesOutside.canPublishShortcuts(computer)) throw new ShortcutsDeniedException();
+        checkShortcutAccess();
         List<NvApp> apps = selection.apps;
         String previous = store == null ? null : store.legacyFingerprint(romsTree, esdeTree);
         Uri romsRoot = treeRoot(romsTree);
@@ -232,12 +237,16 @@ public final class FrontendExporter {
 
         // Gone first, so a new game may take a removed game's file name.
         for (String gone : staleEntries(entries, exported, apps)) {
+            String name = baseName(gone) + ".png";
+            Uri cover = existingCovers.get(name);
+            String record = ownCovers.get(name);
+            // A denial while checking the cover must spare the entry too. Deleting the entry
+            // can itself block, so verify a removable cover again in case it was edited meanwhile.
+            boolean ours = stillAsWritten(record, cover);
             delete(existing.remove(gone));
             entries.remove(gone);
-            String cover = baseName(gone) + ".png";
-            if (coversDir != null && stillAsWritten(ownCovers.remove(cover), existingCovers.get(cover))) {
-                delete(existingCovers.remove(cover));
-            }
+            if (ours && stillAsWritten(record, cover)) delete(existingCovers.remove(name));
+            if (coversDir != null) ownCovers.remove(name);
         }
 
         Set<String> occupied = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
@@ -292,6 +301,7 @@ public final class FrontendExporter {
                 }
             }
         }
+        checkShortcutAccess();
         return written;
     }
 
@@ -418,6 +428,7 @@ public final class FrontendExporter {
 
     private void delete(Uri document) throws IOException {
         if (document == null) return;
+        checkShortcutAccess();
         try {
             if (!DocumentsContract.deleteDocument(resolver, document)) {
                 throw new IOException("Unable to remove " + document);
@@ -529,7 +540,8 @@ public final class FrontendExporter {
     }
 
     /** Writes the cover into {@code existing} when given (one of ours whose art changed), else a new file. */
-    private Uri copyCover(NvApp app, Uri coversDir, String name, Uri existing, MessageDigest digest) {
+    private Uri copyCover(NvApp app, Uri coversDir, String name, Uri existing, MessageDigest digest) throws IOException {
+        checkShortcutAccess();
         File cached = covers.cover(app);
         // The host's grey placeholder is no cover: the frontend shows its own title card instead.
         if (cached == null || !cached.isFile() || com.limelight.grid.assets.PlaceholderArt.matches(cached)) {
@@ -539,8 +551,7 @@ public final class FrontendExporter {
         Uri target = existing;
         try (InputStream in = new FileInputStream(cached)) {
             if (target == null) target = created = create(coversDir, "image/png", name);
-            try (OutputStream out = resolver.openOutputStream(target, "wt")) {
-                if (out == null) throw new IOException("Unable to write cover");
+            try (OutputStream out = overwrite(target)) {
                 byte[] buffer = new byte[16384];
                 int count;
                 while ((count = in.read(buffer)) != -1) {
@@ -550,6 +561,7 @@ public final class FrontendExporter {
             }
         } catch (IOException | SecurityException e) {
             if (created != null) deleteIncomplete(created);
+            if (e instanceof ShortcutsDeniedException) throw (ShortcutsDeniedException) e;
             LimeLog.warning("Unable to copy cover for " + app.getAppName() + ": " + e.getMessage());
             return null;
         }
@@ -567,6 +579,7 @@ public final class FrontendExporter {
         }
     }
 
+    /** Roll back only a file we just created, even if a denial interrupted its creation. */
     private void deleteIncomplete(Uri document) {
         try {
             if (!DocumentsContract.deleteDocument(resolver, document)) {
@@ -577,11 +590,16 @@ public final class FrontendExporter {
         }
     }
 
+    // Opening with "wt" can truncate immediately. Check first, then finish the opened write.
+    private OutputStream overwrite(Uri file) throws IOException {
+        checkShortcutAccess();
+        OutputStream out = resolver.openOutputStream(file, "wt");
+        if (out == null) throw new IOException("Unable to write " + file);
+        return out;
+    }
+
     private void writeText(Uri file, String text) throws IOException {
-        try (OutputStream out = resolver.openOutputStream(file, "wt")) {
-            if (out == null) {
-                throw new IOException("Unable to write " + file);
-            }
+        try (OutputStream out = overwrite(file)) {
             out.write(text.getBytes(StandardCharsets.UTF_8));
         }
     }
@@ -596,6 +614,7 @@ public final class FrontendExporter {
     }
 
     private Uri create(Uri parent, String mime, String name) throws IOException {
+        checkShortcutAccess();
         Uri created = DocumentsContract.createDocument(resolver, parent, mime, name);
         if (created == null) {
             throw new IOException("Unable to create " + name);

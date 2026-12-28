@@ -140,8 +140,11 @@ public class FrontendSyncTest {
     @Test
     public void aDenialAfterSelectionLeavesThePreviousExportAndItsFolderIntact() throws Exception {
         hostGames("Game", "Racing");
+        cover(2, (byte) 7);
         exported();
         String previous = store.fingerprint();
+        String racing = Files.readString(file("roms/butterpollo/Racing.art").toPath());
+        File picture = file("esde/downloaded_media/butterpollo/covers/Racing.png");
         hostGames("Game");
         FrontendExporter exporter = new FrontendExporter(context, computer);
         FrontendExporter.Selection selection = exporter.selection();
@@ -162,8 +165,17 @@ public class FrontendSyncTest {
             assertNull(exporter.selection().apps);
             assertThrows(FrontendExporter.ShortcutsDeniedException.class, () ->
                     exporter.export(selection, romsTree, esdeTree, store.covers(esdeTree), store));
+
+            // This time the denial arrives inside export, while the provider reads existing entries.
+            reply.permission = -1;
+            GamesOutside.hostAnswered(reply);
+            reply.permission = ComputerDetails.PERMISSION_VIEW;
+            provider.beforeReadOnce = () -> GamesOutside.hostAnswered(reply);
             assertTrue(sync().isEmpty());
+            assertNull(provider.beforeReadOnce);
             assertArrayEquals(new String[] {"Game.art", "Racing.art"}, entries());
+            assertEquals(racing, Files.readString(file("roms/butterpollo/Racing.art").toPath()));
+            assertArrayEquals(new byte[] {7}, Files.readAllBytes(picture.toPath()));
             assertTrue(store.sameFolders(romsTree, esdeTree));
             assertEquals(previous, store.fingerprint());
             assertFalse(store.failed());
@@ -172,6 +184,7 @@ public class FrontendSyncTest {
             GamesOutside.hostAnswered(reply);
             assertTrue(sync().isEmpty());
             assertArrayEquals(new String[] {"Game.art"}, entries());
+            assertFalse(picture.exists());
         } finally {
             GamesOutside.forgetHost(computer.uuid);
         }

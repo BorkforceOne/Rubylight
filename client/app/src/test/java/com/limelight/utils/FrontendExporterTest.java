@@ -16,6 +16,8 @@ import android.provider.DocumentsProvider;
 import com.limelight.grid.assets.ChosenPictures;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.http.NvApp;
+import com.limelight.nvstream.http.PairingManager;
+import com.limelight.outside.GamesOutside;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -95,6 +97,76 @@ public class FrontendExporterTest {
         File cover = CacheHelper.openPath(true, context.getCacheDir(), "boxart", computer.uuid,
                 app.getAssetCacheKey() + ".png");
         Files.write(cover.toPath(), new byte[] {1, 2, 3});
+    }
+
+    private void answer(int permission) {
+        ComputerDetails reply = new ComputerDetails(computer);
+        reply.state = ComputerDetails.State.ONLINE;
+        reply.pairState = PairingManager.PairState.PAIRED;
+        reply.permission = permission;
+        GamesOutside.hostAnswered(reply);
+    }
+
+    @Test
+    public void aDenialDuringManualReadsProtectsTheEntryAndItsCover() throws Exception {
+        cacheCover();
+        java.util.Map<String, String> records = new java.util.HashMap<>();
+        exporter.export(Collections.singletonList(app), romsTree, esdeTree, records);
+        File entry = file("roms/butterpollo/Game.art");
+        File cover = file("esde/downloaded_media/butterpollo/covers/Game.png");
+        String original = Files.readString(entry.toPath());
+        try {
+            computer.name = "Renamed";
+            provider.beforeReadOnce = () -> answer(ComputerDetails.PERMISSION_VIEW);
+            assertThrows(FrontendExporter.ShortcutsDeniedException.class, () ->
+                    exporter.export(Collections.singletonList(app), romsTree, esdeTree, records));
+            assertEquals(original, Files.readString(entry.toPath()));
+
+            computer.name = "PC";
+            provider.readSuffix = "Game.png";
+            app.setArtVersion("2");
+            cacheCover();
+            Files.write(CacheHelper.openPath(false, context.getCacheDir(), "boxart", computer.uuid,
+                    app.getAssetCacheKey() + ".png").toPath(), new byte[] {9});
+            for (boolean remove : new boolean[] {false, true}) {
+                answer(-1);
+                provider.beforeReadOnce = () -> answer(ComputerDetails.PERMISSION_VIEW);
+                assertThrows(FrontendExporter.ShortcutsDeniedException.class, () -> exporter.export(
+                        remove ? Collections.emptyList() : Collections.singletonList(app), romsTree, esdeTree, records));
+                assertNull(provider.beforeReadOnce);
+                assertEquals(original, Files.readString(entry.toPath()));
+                assertArrayEquals(new byte[] {1, 2, 3}, Files.readAllBytes(cover.toPath()));
+            }
+            answer(ComputerDetails.PERMISSION_LAUNCH);
+            exporter.export(Collections.singletonList(app), romsTree, esdeTree, records);
+            assertArrayEquals(new byte[] {9}, Files.readAllBytes(cover.toPath()));
+        } finally {
+            GamesOutside.forgetHost(computer.uuid);
+        }
+    }
+
+    @Test
+    public void aDenialBetweenCreateAndWriteRollsBackOnlyTheIncompleteDocument() throws Exception {
+        cacheCover();
+        try {
+            for (String path : new String[] {"esde/custom_systems/es_systems.xml", "roms/butterpollo/Game.art",
+                    "esde/downloaded_media/butterpollo/covers/Game.png"}) {
+                answer(-1);
+                provider.afterCreate = id -> {
+                    if (path.equals(id)) answer(ComputerDetails.PERMISSION_VIEW);
+                };
+                assertThrows(FrontendExporter.ShortcutsDeniedException.class, () ->
+                        exporter.export(Collections.singletonList(app), romsTree, esdeTree));
+                assertFalse(path, file(path).exists());
+            }
+            assertEquals(exported("host", "Game", 42), Files.readString(file("roms/butterpollo/Game.art").toPath()));
+            provider.afterCreate = null;
+            answer(-1);
+            assertEquals(1, exporter.export(Collections.singletonList(app), romsTree, esdeTree));
+            assertTrue(file("esde/downloaded_media/butterpollo/covers/Game.png").isFile());
+        } finally {
+            GamesOutside.forgetHost(computer.uuid);
+        }
     }
 
     @Test
@@ -399,6 +471,8 @@ public class FrontendExporterTest {
         String failWriteSuffix;
         String failReadOnce;
         Runnable beforeReadOnce;
+        String readSuffix = "";
+        java.util.function.Consumer<String> afterCreate;
         boolean noTimestamp;
 
         @Override public boolean onCreate() { return true; }
@@ -464,6 +538,7 @@ public class FrontendExporterTest {
             try {
                 boolean created = Document.MIME_TYPE_DIR.equals(mimeType) ? document.mkdir() : document.createNewFile();
                 if (!created) throw new FileNotFoundException("Document already exists");
+                if (afterCreate != null) afterCreate.accept(documentId);
                 return documentId;
             } catch (IOException failure) {
                 throw new FileNotFoundException(failure.getMessage());
@@ -478,7 +553,7 @@ public class FrontendExporterTest {
         @Override
         public ParcelFileDescriptor openDocument(String documentId, String mode, CancellationSignal signal)
                 throws FileNotFoundException {
-            if (beforeReadOnce != null && mode.equals("r")) {
+            if (beforeReadOnce != null && mode.equals("r") && documentId.endsWith(readSuffix)) {
                 beforeReadOnce.run();
                 beforeReadOnce = null;
             }
