@@ -272,6 +272,7 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("WifiKeepAwakeVersion", Reading::Read),
     ("HostPlatform", Reading::Read),
     ("RustHostInternetPlayVersion", Reading::Read),
+    ("PrivateNetworksEpoch", Reading::Read),
     (
         "RustHostSessionCount",
         Reading::Ignored("diagnostics for scripts and the release harness"),

@@ -96,6 +96,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <SleepSupported>{sleep}</SleepSupported>\
              <SleepAllowed>0</SleepAllowed>\
              <RustHostInternetPlayVersion>0</RustHostInternetPlayVersion>\
+             <PrivateNetworksEpoch>0</PrivateNetworksEpoch>\
              <Packed444Modes>0</Packed444Modes>\
              <HdrFormats>79</HdrFormats><MaxVideoPacket>8192</MaxVideoPacket>\
              <FecControlVersion>1</FecControlVersion>\

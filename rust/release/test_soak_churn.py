@@ -100,11 +100,11 @@ class ChurnRunner(unittest.TestCase):
                   receiver_hang=False, orphan=False, job_failure=None, binding_failure=None,
                   extra_idle=0, resume_delays=(), hide_first=False, stall_startup=False, resume_capture=CAPTURE):
         with tempfile.TemporaryDirectory() as directory:
-            root = pathlib.Path(directory)
+            root = pathlib.Path(directory).resolve()
             for name in ('butterpollo.exe', 'client.exe', 'gpu_load.exe', 'audio_probe.exe', 'motion_probe.exe',
                          'installed.log'):
                 (root / name).touch()
-            argv = ['soak.py', '--package', directory, '--client', str(root / 'client.exe'),
+            argv = ['soak.py', '--package', str(root), '--client', str(root / 'client.exe'),
                     '--gpu-load', str(root / 'gpu_load.exe'), '--work', str(root / 'work'), '--only', names]
             if 'fault-' in names:
                 debug = root / 'debug/butterpollo.exe'
