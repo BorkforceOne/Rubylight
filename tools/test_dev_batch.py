@@ -67,6 +67,21 @@ class Batch(unittest.TestCase):
                                          '--resume', '--events', '--expect-head', self.head,
                                          '--dispatch', 'macos,ios'], cwd=dev.ROOT)
 
+    def test_batch_requires_both_windows_halves(self):
+        self.pair(partial=True)
+        data = json.loads(self.windows.read_text())
+        files = []
+        for half in ('rust', 'rest'):
+            skipped = [c.name for c in self.remote if dev.check_half(c) != half]
+            rows = [dict(c, result='SKIP', detail='made by another run of this commit')
+                    if c['name'] in skipped else c for c in data['checks']]
+            path = self.windows.with_name(half + '.json')
+            path.write_text(json.dumps(dict(data, half=half, checks=rows, remaining=skipped,
+                                            elsewhere=sorted(skipped), status='partial')))
+            files.append(str(path))
+        self.assertEqual(self.batch('--windows', files[0]), 2)
+        self.assertEqual(self.batch('--windows', *files), 0)
+
     def test_unintegrated_changes_or_missing_checks_never_dispatch(self):
         for change in (dict(status='active'), dict(status='stale'), dict(dirty=True), dict(head='a' * 40)):
             with mock.patch.dict(self.row, change):

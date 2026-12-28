@@ -32,7 +32,7 @@ class Handoff(unittest.TestCase):
         with mock.patch.object(dev, 'plan', side_effect=select, return_value=(planned, [])), \
                 mock.patch.object(dev, 'stage_groups', return_value=[]), \
                 mock.patch.object(dev, 'execute', side_effect=execute, return_value=True), \
-                contextlib.redirect_stdout(io.StringIO()):
+                contextlib.redirect_stdout(io.StringIO()) as self.output:
             return dev.main(['check', '--base', 'HEAD', *args])
 
     def handoff(self, *args, code=0):
@@ -214,6 +214,62 @@ class Handoff(unittest.TestCase):
         data['worktree'] = r'C:\other\checkout'
         run.write_text(json.dumps(data))
         return data
+
+    def test_halves_partition_every_kind_including_future_checks(self):
+        kinds = {'host', 'client', 'service', 'interop', 'gradle', 'future'}
+        ran = {}
+        for half in ('rust', 'rest'):
+            ran[half] = set()
+            def record(check, *args, **kwargs):
+                ran[half].add(check.name)
+                return True
+            self.assertEqual(self.check('--local', '--half', half, execute=record,
+                                        checks=[dev.Check(k, k) for k in sorted(kinds)]), 0)
+            report = self.handoff(code=1)
+            self.assertEqual(report['status'], 'partial')
+            self.assertEqual(report['elsewhere'], sorted(kinds - ran[half]))
+        self.assertEqual(ran['rust'] | ran['rest'], kinds)
+        self.assertFalse(ran['rust'] & ran['rest'])
+        self.assertEqual(ran['rest'], {'gradle', 'future'})
+
+    def test_empty_half_and_its_partner_are_partial_even_with_all_checks_on_one_side(self):
+        for half in ('rust', 'rest'):
+            self.assertEqual(self.check('--local', '--half', half), 0)
+            self.assertEqual(self.handoff(code=1)['status'], 'partial')
+
+    def test_runner_skips_only_a_completely_empty_plan(self):
+        self.assertEqual(self.check('--local', '--half', 'rust'), 0)
+        self.assertNotRegex(self.output.getvalue(), r'Nothing to check\.|0 checks selected|No checks selected')
+        self.assertEqual(self.check('--local', '--half', 'rust', select=lambda *a, **k: ([], [])), 0)
+        self.assertIn('Nothing to check.', self.output.getvalue())
+
+    def test_windows_before_positional_linux_run(self):
+        self.pair()
+        self.assertEqual(self.handoff('--windows', str(self.windows), str(self.linux))['status'], 'passed')
+
+    def test_two_matching_windows_halves_cover_the_plan(self):
+        win = self.pair()
+        files = []
+        plan = dev.plan
+        for half in ('rust', 'rest'):
+            with mock.patch.object(dev_handoff, 'sys', platform='win32'):
+                self.assertEqual(self.check('--local', '--base', win['scope']['base'], '--half', half,
+                                            select=lambda *a, **k: plan(*a, platform='win32', **k)), 0)
+            files.append(str(max((self.logs / 'checkout').glob('*/summary.json'))))
+        args = [str(self.linux), '--windows']
+        self.assertEqual(self.handoff(*args, *reversed(files))['status'], 'passed')
+        for bad in (files[:1], files[:1] * 2, files + files[:1]):
+            self.handoff(*args, *bad, code=2)
+        path = pathlib.Path(files[0])
+        data = json.loads(path.read_text())
+        for change in (dict(head='other'), dict(status='stale'), dict(finished=False), dict(fingerprint='dirty'),
+                       dict(scope=dict(data['scope'], fast=True)), dict(scope=dict(data['scope'], base='other')),
+                       dict(scope=dict(data['scope'], paths=[])), dict(scope=dict(data['scope'], incremental=True)),
+                       dict(checks=data['checks'][1:]), dict(elsewhere=[]),
+                       dict(checks=[dict(c, result='SKIP') for c in data['checks']])):
+            with self.subTest(change=change):
+                path.write_text(json.dumps(dict(data, **change)))
+                self.handoff(*args, *files, code=2)
 
     def test_windows_covers_its_own_skips_and_preserves_original_results(self):
         windows = self.pair()

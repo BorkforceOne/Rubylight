@@ -22,7 +22,8 @@ def main(argv):
     parser.add_argument('batch', type=dev_team.identifier, help='team name and suffix of wip/<batch>')
     parser.add_argument('--expect-head', required=True, type=str.lower, metavar='SHA')
     parser.add_argument('--base', default='origin/main')
-    parser.add_argument('--windows', type=pathlib.Path, help='resume from the latest Linux check and trusted Windows run')
+    parser.add_argument('--windows', nargs='+', type=pathlib.Path,
+                        help='resume with one trusted Windows run or both halves')
     parser.add_argument('--dispatch-macs', action='store_true', help='start missing macOS and iOS checks on the pushed WIP')
     args = parser.parse_args(argv)
     if not re.fullmatch('[0-9a-f]{40}', args.expect_head):

@@ -1,10 +1,10 @@
 """Run the smallest set of checks for what changed in this worktree.
 
 usage: python tools/dev.py plan [TOPIC ...] [--base REF] [--paths PATH ...] [--json]
-       python tools/dev.py handoff [RUN] [--windows RUN] [--compact] [--json]
+       python tools/dev.py handoff [RUN] [--windows RUN [RUN]] [--compact] [--json]
        python tools/dev.py handoff --worktrees DIR ... [--json]
        python tools/dev.py team {claim,update,show} BATCH ...
-       python tools/dev.py batch BATCH --expect-head SHA [--base REF] [--windows SUMMARY [--dispatch-macs]]
+       python tools/dev.py batch BATCH --expect-head SHA [--base REF] [--windows SUMMARY [SUMMARY] [--dispatch-macs]]
        python tools/dev.py watch {team,check,release,play} ...
        python tools/dev.py stats --since YYYY-MM-DD [--until YYYY-MM-DD] [--json]
        python tools/dev.py check [--base REF] [--expect-head SHA] [--reuse] [--dry-run] [--fast] [--log-dir DIR]
@@ -35,7 +35,7 @@ is printed with <=40-line structured failure digests and each check's output in
 Stops queueing new checks after failure unless --keep-going. Exits 1 if any check fails.
 """
 import argparse, ast, concurrent.futures, contextlib, dataclasses, datetime, hashlib, itertools, json, os, pathlib, re, shutil, subprocess, sys, tempfile, threading, time, tomllib, uuid
-import build_lock, code_map, generated_docs, log_digest
+import build_lock, code_map, dev_metrics, generated_docs, log_digest
 from build_lock import StageLease, wait_child
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -156,7 +156,7 @@ RELEASE_INPUTS = ('rust/release/', 'tools/nightjar_notes.py', '.github/workflows
                   '.github/workflows/driver-update.yml') + SERVICE_INPUTS
 # Edits to shared plumbing run the full unittest suite even in --local mode.
 TOOLS_SHARED_PLUMBING = frozenset({
-    'dev.py', 'dev_cargo.py', 'dev.ps1', 'build_lock.py', 'log_digest.py',
+    'dev.py', 'dev_cargo.py', 'dev_metrics.py', 'dev.ps1', 'build_lock.py', 'log_digest.py',
     'release_prep.py', 'requirements-test.txt',
 })
 RELEASE_SHARED_PLUMBING = frozenset({
@@ -1001,14 +1001,14 @@ def stage_groups(check, root, args):
     return []
 
 
-def stage_target(check, taken, root, target_dir=None):
+def stage_target(check, taken, root, target_dir=None, **slot_options):
     """The target dir of a Cargo or Gradle check, claimed for this checkout: its pool slot, else
     --target-dir (the client's and gradle's beside it, the service's inside it). None for other checks."""
     if check.kind not in ('host', 'service', 'client', 'interop', 'gradle'):
         return None
     slot = taken.get('host target') or taken.get('client target') or taken.get('gradle target')
     if slot is not None:
-        return claim_slot(slot.path, root)
+        return claim_slot(slot.path, root, **slot_options)
     if target_dir is None:
         return None
     target = pathlib.Path(target_dir)
@@ -1020,12 +1020,14 @@ def stage_target(check, taken, root, target_dir=None):
     return target
 
 
-def claim_slot(lock, root=ROOT):
+def claim_slot(lock, root=ROOT, metrics=None):
     """Claim the pool slot of lock (<pool>\\<n>.lock, held by the caller) for this checkout and
     return its folder. C:\\src\\rl-env.ps1's Enter-RlSlot calls this too (`dev.py claim-slot`)."""
     lock = pathlib.Path(lock)
     owner_file = lock.with_suffix('.owner')
     previous = build_lock.read(owner_file) if owner_file.exists() else None
+    if metrics is not None and previous and previous.strip():
+        metrics['slot_affinity'] = int(same_path(previous, root))
     since = owner_file.stat().st_mtime if owner_file.exists() else None
     target = lock.with_suffix('')
     owner_file.write_text(os.path.normpath(str(pathlib.Path(root).resolve())), encoding='utf-8')
@@ -1159,16 +1161,12 @@ def _ensure_sccache_server(wrapper, env):
         pass
 
 
-def _is_sccache_wrapper(value):
-    return bool(value) and pathlib.PureWindowsPath(value.replace('/', '\\')).stem.lower() == 'sccache'
-
-
 def apply_sccache(env, start_server=False, incremental=False):
     """Enable sccache automatically when available on PATH, unless incremental or disabled."""
     if incremental or env.get('RUBYLIGHT_INCREMENTAL', '').strip() == '1':
         env['CARGO_INCREMENTAL'] = '1'
         for key in ('RUSTC_WRAPPER', 'CARGO_BUILD_RUSTC_WRAPPER'):
-            if _is_sccache_wrapper(env.get(key)):
+            if dev_metrics.is_sccache_wrapper(env.get(key)):
                 env.pop(key, None)
         return env
     if env.get('RUBYLIGHT_NO_SCCACHE', '').strip() == '1':
@@ -1877,13 +1875,14 @@ def skip_javascript(check, log, reason):
 
 
 def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock_directory=None,
-            local=False, incremental=False):
+            local=False, incremental=False, sample_cache=lambda env: None):
     if not log.exists():
         log.write_text('', encoding='utf-8')
     incr = bool(incremental)
     profile = 'local' if local else None
     if check.kind == 'host':
         env = host_env(target, lock_directory=lock_directory, fast=fast, incremental=incr)
+        sample_cache(env)
         jobs = str(build_lock.cargo_jobs(lock_directory))
         p_args = [a for c in check.items for a in ('-p', c)]
         features = ['--features', ','.join(check.features)] if check.features else []
@@ -1929,6 +1928,7 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
             end_user_idle(root, env, mark)
     if check.kind == 'client':
         env = client_env(target, fast=fast, lock_directory=lock_directory, incremental=incr)
+        sample_cache(env)
         jobs = str(build_lock.cargo_jobs(lock_directory))
         if fast:
             args = [a for crate in check.items for a in ('-p', crate)]
@@ -1971,6 +1971,7 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
                    for command in commands)
     if check.kind == 'interop':
         env = interop_env(target, fast=fast, lock_directory=lock_directory, incremental=incr)
+        sample_cache(env)
         td = ['--target-dir', str(target)]
         jobs = str(build_lock.cargo_jobs(lock_directory))
         manifest = ['--manifest-path', str(root / 'tests/interop/Cargo.toml')]
@@ -1983,6 +1984,7 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
     if check.kind == 'gradle':
         before = os.environ.get('TEMP'), os.environ.get('TMP')
         env = gradle_env(fast=fast, lock_directory=lock_directory, target=target)
+        sample_cache(env)
         normalized = env.get('TEMP') if os.name == 'nt' and env.get('TEMP') and (env.get('TEMP'), env.get('TMP')) != before else None
         if sys.platform == 'linux':
             normalized = env.get('TMPDIR')
@@ -2148,8 +2150,12 @@ def format_failure_digest(failed_items, max_lines=DIGEST_MAX_LINES):
     )
 
 
+def check_half(check):
+    return 'rust' if check.kind in ('host', 'client', 'service', 'interop') else 'rest'
+
+
 def check_lane(check):
-    if check.kind in ('host', 'client', 'service', 'interop'):
+    if check_half(check) == 'rust':
         return 'cargo'
     if check.kind in ('python', 'tools', 'client_scripts', 'decky'):
         return 'python'
@@ -2208,6 +2214,7 @@ def main(argv=None):
     parser.add_argument('--target-dir', type=pathlib.Path)
     parser.add_argument('--paths', nargs='*', help='check these files or directories relative to the repository root')
     parser.add_argument('--keep-going', action='store_true', help='run remaining independent checks after a failure')
+    parser.add_argument('--half', choices=('rust', 'rest'), help='run only Cargo checks or only the other checks')
     parser.add_argument('--elsewhere', nargs='+', default=[], metavar='CHECK',
                         help='checks another run of the same commit makes, such as host; listed as SKIP')
     parser.add_argument('--fresh-dependencies', action='store_true', help='force npm ci for web checks')
@@ -2216,6 +2223,8 @@ def main(argv=None):
     parser.add_argument('--pool', type=pathlib.Path,
                         help='warm target pool (default: machine pool with the machine locks, else beside them)')
     args = parser.parse_args(argv)
+    if args.half and (args.command != 'check' or args.elsewhere or args.reuse):
+        parser.error('--half requires check without --elsewhere or --reuse')
     if args.expect_head is not None and (args.command != 'check' or not re.fullmatch('[a-f0-9]{40}', args.expect_head)):
         parser.error('--expect-head requires check and a full 40-character commit SHA')
     if args.reuse:
@@ -2255,13 +2264,15 @@ def main(argv=None):
     else:
         paths = explicit_paths(args.paths, root)
     checks, unchecked = plan(paths, root, fast=args.fast, local=args.local)
+    if args.half:
+        args.elsewhere = [c.name for c in checks if check_half(c) != args.half]
     unknown = set(args.elsewhere) - {check.name for check in checks}
     if unknown:
         parser.error(f'--elsewhere: not planned here: {", ".join(sorted(unknown))}')
     for check in checks:
         if check.name in args.elsewhere:
             check.skip = check.skip or 'made by another run of this commit'
-    if args.elsewhere and all(check.skip for check in checks):
+    if not args.half and args.elsewhere and all(check.skip for check in checks):
         parser.error('--elsewhere: nothing is left to run here')
     slot = 'a checkout-pinned incremental slot' if use_incremental(args) else 'a warm slot'
     where = str(args.target_dir) if args.target_dir else f'{slot} of {args.pool or build_lock.pool_directory(args.lock_directory)}'
@@ -2278,9 +2289,15 @@ def main(argv=None):
         if now != before or not dev_handoff.clean_candidate(root, args.expect_head, now):
             print('Checkout changed while planning checks.', file=sys.stderr)
             return 1
-    if not checks:
+    if not checks and not args.half:
         print('Nothing to check. No verified pass for --reuse.' if args.reuse else 'Nothing to check.')
         return int(args.reuse)
+    empty_half = args.half and all(c.skip for c in checks)
+    if empty_half:
+        # Remote runners recognize "Nothing to check." as a skipped whole run.
+        print('All checks belong to the other half.' if checks else 'Nothing to check.')
+        if args.dry_run:
+            return 0
     if args.dry_run:
         print(f'Plan (Cargo target: {where}; logs in {log_dir}):')
         for check in checks:
@@ -2293,6 +2310,10 @@ def main(argv=None):
         log_dir.mkdir(parents=True, exist_ok=True)
         report = dev_handoff.Report(root, log_dir, before, checks, paths, unchecked, args,
                                     merge_base if args.paths is None else None, verify_inputs)
+        if empty_half:
+            summary = report.finish({})
+            print(f'Logs: {log_dir}')
+            return summary
         return execute_plan(root, args, log_dir, checks, report)
 
     if args.reuse:
@@ -2324,6 +2345,8 @@ def execute_plan(root, args, log_dir, checks, report):
         safe_say(f'-- {check.name}: {check.describe()}', flush=True)
         log.write_text('', encoding='utf-8')
         wait, start = '', time.monotonic()
+        metrics, cache = {}, dev_metrics.CacheWindow()
+        target = None
         waiting = None
         try:
             # Each stage takes its own lanes; pure Python/static suites take none.
@@ -2333,7 +2356,6 @@ def execute_plan(root, args, log_dir, checks, report):
                                      args.lock_timeout, say=safe_say)
             with waiting or contextlib.nullcontext() as lease:
                 waiting = None
-                target = None
                 if lease and lease.waited >= 1:
                     # Preserve time in the queue even when this stage cannot start.
                     wait = f'{lease.waited:.0f} s'
@@ -2346,7 +2368,7 @@ def execute_plan(root, args, log_dir, checks, report):
                     return
                 if lease:
                     start = time.monotonic()
-                    target = stage_target(check, lease.taken, root, args.target_dir)
+                    target = stage_target(check, lease.taken, root, args.target_dir, metrics=metrics)
                     if target is not None:
                         with targets_lock:
                             targets[check.name] = str(target)
@@ -2354,7 +2376,7 @@ def execute_plan(root, args, log_dir, checks, report):
                             out.write(f'== target {target}\n')
                 ok = execute(check, root, log, target, args.fresh_dependencies,
                              fast=args.fast, lock_directory=args.lock_directory,
-                             local=args.local, incremental=use_incremental(args))
+                             local=args.local, incremental=use_incremental(args), sample_cache=cache.start)
                 if ok and args.reuse and check.kind == 'web':
                     import dev_reuse
                     report.web_install(idx, dev_reuse.npm_lock(root, check.name))
@@ -2368,8 +2390,11 @@ def execute_plan(root, args, log_dir, checks, report):
         if not ok and not args.keep_going:
             stop_event.set()
         result = 'FAIL' if not ok else 'SKIP' if check.skip else 'PASS'
-        report.record(idx, result, f'{time.monotonic() - start:.0f} s', wait,
-                      check.describe() if ok else str(log))
+        took = f'{time.monotonic() - start:.0f} s'
+        if target is not None:
+            metrics.update(cache.delta())
+            metrics.update(dev_metrics.log_metrics(log))
+        report.record(idx, result, took, wait, check.describe() if ok else str(log), metrics=metrics)
 
     def run_build(idx, check):
         with build_sem:
