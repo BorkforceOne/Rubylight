@@ -191,6 +191,7 @@ pub mod monitor_switch;
 pub mod network_pacing;
 pub mod network_path;
 pub mod nvenc;
+pub mod nvenc_444;
 pub mod nvidia_component;
 pub mod nvidia_enhance;
 pub mod os_gate;

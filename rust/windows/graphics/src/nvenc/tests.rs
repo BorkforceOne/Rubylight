@@ -332,6 +332,7 @@ fn state_codec(driver: &Driver) -> u8 {
     }
 }
 
+mod beside_tests;
 mod d3d12_444;
 mod d3d12_focus_tests;
 mod d3d12_teardown;

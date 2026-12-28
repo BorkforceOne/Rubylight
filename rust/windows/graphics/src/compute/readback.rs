@@ -45,13 +45,14 @@ pub(crate) fn buffer(compute: &Compute, source: &ID3D12Resource, size: u64) -> R
     })
 }
 
-/// An NV12, P010 or AYUV picture as stored: each plane row by row, without the rows' padding.
+/// An NV12, P010, AYUV or stacked 10-bit 4:4:4 picture as stored: each plane row by row, without the rows' padding.
 pub(crate) fn picture(compute: &Compute, picture: &ID3D12Resource) -> Result<Vec<u8>> {
     // SAFETY: `picture` is a live resource.
     let desc = unsafe { picture.GetDesc() };
     let (planes, pixel_bytes) = match desc.Format {
         DXGI_FORMAT_NV12 => (2, 1),
         DXGI_FORMAT_AYUV => (1, 4),
+        DXGI_FORMAT_R16_UINT => (1, 2),
         _ => (2, 2),
     };
     let mut layouts = [D3D12_PLACED_SUBRESOURCE_FOOTPRINT::default(); 2];

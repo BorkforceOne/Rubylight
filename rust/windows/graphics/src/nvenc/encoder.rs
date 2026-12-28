@@ -213,8 +213,10 @@ impl Encoder {
         refuse_native_444(&coded)?;
         let mut tuning = Tuning::new(options, &coded)?;
         // 8-bit native 4:4:4 (AYUV) can convert on the D3D12 compute queue and
-        // encode on its D3D12 device (Rubylight #150); 10-bit 4:4:4 stays on
-        // D3D11 + CUDA because NVENC's D3D12 interface refuses YUV444_10BIT.
+        // encode on its D3D12 device (Rubylight #150); 10-bit 4:4:4 encodes in
+        // a CUDA session because NVENC's D3D12 interface refuses YUV444_10BIT,
+        // and converts on the compute queue only through the opt-in path
+        // `beside` after the session opens.
         let compute = compute.filter(|_| supports_compute(&coded));
         // When AV1 10-bit SDR runs on API 12.2+, feed 8-bit NV12 so NVENC's
         // hardware performs 8->10-bit upconversion (`nvEncodeAPI.h:2116-2119`),
@@ -354,6 +356,7 @@ impl Encoder {
             config: config.clone(),
             converter: None,
             compute_fallback: false,
+            beside: Default::default(),
             source: None,
             luminance: [100., 1.],
             overlay: None,
@@ -583,6 +586,7 @@ impl Encoder {
             next_frame = self.session.next,
             asynchronous = self.session.initialize.enableEncodeAsync != 0,
             d3d12 = self.compute.is_some(),
+            converts_on_compute = self.converts_on_compute(),
             d3d12_ring = ?ring,
             surfaces_444 = ?surf_444,
             rtx_pool = ?rtx_pool,
@@ -684,7 +688,7 @@ impl Encoder {
     }
     /// Whether this encoder's frames are converted on the D3D12 compute queue.
     pub fn converts_on_compute(&self) -> bool {
-        self.compute.is_some()
+        self.compute.is_some() || self.beside.wanted()
     }
     /// Record that the caller fell back to the graphics queue because the
     /// D3D12 session failed; later rebuilds must not retry it this stream.
@@ -923,6 +927,50 @@ impl Encoder {
             }
             return self.finish_poll(self.session.pending.len() > 1);
         }
+        let submitted = match self.submit_beside(image, idr)? {
+            Some(submitted) => submitted,
+            None => self.submit_on_graphics(image, idr, source, format_changed)?,
+        };
+        if !focus_active {
+            self.last_converted = Some(CachedConversion::new(
+                image,
+                self.luminance,
+                self.overlay.as_ref(),
+                hdr_max_nits,
+                shareable,
+                submitted.slot,
+                submitted.key,
+                submitted.kept,
+            ));
+        }
+        self.last_submitted = Some(Instant::now());
+        // Before the poll, so the frame it returns carries the newest
+        // finished sample.
+        crate::amf::dynamic::sample(
+            &mut self.dynamic,
+            self.stats.as_mut().map(HdrStatsBox::as_dyn_mut),
+            &self.warnings,
+        );
+        if !self
+            .dynamic
+            .as_deref()
+            .is_some_and(crate::amf::dynamic::Dynamic::is_measuring)
+        {
+            self.stats = None;
+        }
+        if self.dynamic.is_none() {
+            self.session.dynamic_headroom = static_hdr_headroom(&self.session.stream);
+        }
+        self.finish_poll(self.session.pending.len() > 1)
+    }
+    /// `image` converted on the D3D11 graphics queue and on its way to NVENC.
+    fn submit_on_graphics(
+        &mut self,
+        image: &GpuImage,
+        idr: bool,
+        source: (u32, u32, Pixel),
+        format_changed: bool,
+    ) -> Result<beside::Submitted> {
         if format_changed || self.source != Some(source) {
             self.session.clear_inputs()?;
             self.converter = Some(crate::gpu_color::Converter::new(
@@ -953,37 +1001,11 @@ impl Encoder {
         self.attach_focus(idr, None);
         self.session
             .submit(slot, Some(kept.clone()), idr, image.captured)?;
-        if !focus_active {
-            self.last_converted = Some(CachedConversion::new(
-                image,
-                self.luminance,
-                self.overlay.as_ref(),
-                hdr_max_nits,
-                shareable,
-                slot,
-                slot_key,
-                kept,
-            ));
-        }
-        self.last_submitted = Some(Instant::now());
-        // Before the poll, so the frame it returns carries the newest
-        // finished sample.
-        crate::amf::dynamic::sample(
-            &mut self.dynamic,
-            self.stats.as_mut().map(HdrStatsBox::as_dyn_mut),
-            &self.warnings,
-        );
-        if !self
-            .dynamic
-            .as_deref()
-            .is_some_and(crate::amf::dynamic::Dynamic::is_measuring)
-        {
-            self.stats = None;
-        }
-        if self.dynamic.is_none() {
-            self.session.dynamic_headroom = static_hdr_headroom(&self.session.stream);
-        }
-        self.finish_poll(self.session.pending.len() > 1)
+        Ok(beside::Submitted {
+            slot,
+            key: slot_key,
+            kept,
+        })
     }
 }
 

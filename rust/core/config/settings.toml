@@ -426,6 +426,7 @@ keys = [
   "nvenc_min_qp_hevc",
   "nvenc_min_qp_av1",
   "nvenc_realtime_hags",
+  "nvenc_cuda_444_compute",
 ]
 
 [[docs.sections]]
@@ -3689,6 +3690,22 @@ details = "Turn it off if that matters more to you: each picture then takes long
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "toggle" }
 visible_when = { ref = "nvenc" }
+
+[[setting]]
+key = "nvenc_cuda_444_compute"
+part = "video_encoders"
+type = "bool"
+default = false
+advanced = true
+category = "encoders"
+group = "NVIDIA NVENC"
+label = "Prepare NVIDIA 10-bit 4:4:4 beside the game"
+description = "Lets an NVIDIA card convert 10-bit 4:4:4 pictures apart from the game's own graphics work. Leave it off unless such a stream stutters while a game fills the card."
+details = "Only HEVC streams with native 4:4:4 color in HDR or 10-bit use it. The encoder waits for each picture to be ready, which can add delay. Turn it off again if colors look wrong or the picture stutters more. Applies when the next stream starts. If the graphics card or its driver cannot do it, or fails later, the same stream goes on in the usual way and shows the reason."
+inactive_hint = "Applies when encoding with NVIDIA NVENC."
+control = { kind = "toggle" }
+visible_when = { ref = "nvenc" }
+doc_summary = "Converts native 10-bit 4:4:4 pictures apart from the game's graphics work. See [10-bit 4:4:4 beside the game](nvenc.md#10-bit-444-beside-the-game)."
 
 [[setting]]
 key = "output_name"

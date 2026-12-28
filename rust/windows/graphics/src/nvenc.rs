@@ -10,6 +10,7 @@
 //! compute conversion the session runs on its `ID3D12Device` and waits for
 //! each conversion's fence on the GPU (API 12.0, driver 522.25 and newer).
 
+mod beside;
 mod cache;
 mod config;
 mod cuda;
@@ -110,8 +111,8 @@ const TRACED_SUBFRAMES: u8 = 4;
 const DYNAMIC_HEADROOM: usize = 768;
 
 /// Whether NVENC can convert and encode `config` on the D3D12 compute path
-/// (4:2:0, packed 4:4:4, and 8-bit native 4:4:4 AYUV; 10-bit 4:4:4 stays on
-/// D3D11 + CUDA).
+/// (4:2:0, packed 4:4:4, and 8-bit native 4:4:4 AYUV; 10-bit 4:4:4 encodes from
+/// CUDA memory, see [`beside`] for its compute conversion).
 pub(crate) fn supports_compute(config: &Negotiated) -> bool {
     butterpollo_media_policy::nvenc::supports_d3d12_compute(config.yuv444, config.ten_bit())
 }
@@ -146,6 +147,11 @@ enum Kept {
         _fence: Option<ID3D12Fence>,
         fence: *mut c_void,
         value: u64,
+    },
+    /// A compute conversion that CUDA has copied into the slot's input. The slot goes by the
+    /// texture, so the converter must not take it for another picture yet.
+    Imported {
+        _texture: Option<Arc<ID3D12Resource>>,
     },
 }
 struct Slot {
@@ -431,6 +437,8 @@ pub struct Encoder {
     /// The D3D12 session failed and the caller converted on the graphics
     /// queue; later rebuilds keep that choice.
     compute_fallback: bool,
+    /// The compute conversion of native 10-bit 4:4:4 for the CUDA session, if asked for.
+    beside: beside::Beside,
     source: Option<(u32, u32, Pixel)>,
     luminance: [f32; 2],
     /// The couch menu's panel, drawn into GPU frames by the conversion.

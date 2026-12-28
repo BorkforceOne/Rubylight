@@ -125,8 +125,8 @@ const TARGET_UAV_BASE: usize = SLOTS * VIEWS;
 impl Converter {
     pub(crate) fn pack_chroma(&mut self) -> Result<()> {
         anyhow::ensure!(
-            self.layout != OutputLayout::Ayuv,
-            "packed 4:4:4 does not use AYUV targets"
+            !matches!(self.layout, OutputLayout::Ayuv | OutputLayout::Planes444),
+            "packed 4:4:4 does not use native 4:4:4 targets"
         );
         anyhow::ensure!(
             self.focus.is_none(),
@@ -222,7 +222,10 @@ impl Converter {
             let root = root_signature(device, first_uav, uav_count)?;
             let pso = pipeline(device, &root, initial.shader_entry())?;
             let (yuv, planar) = match initial {
-                InitialPipeline::Yuv | InitialPipeline::PackedYuv | InitialPipeline::Ayuv => {
+                InitialPipeline::Yuv
+                | InitialPipeline::PackedYuv
+                | InitialPipeline::Ayuv
+                | InitialPipeline::Planes444 => {
                     (Some((root, pso)), None)
                 }
                 InitialPipeline::Planar => (None, Some((root, pso))),
@@ -490,6 +493,8 @@ impl Drop for Gate {
 #[cfg(test)]
 #[path = "compute/tests/direct.rs"]
 mod direct_tests;
+#[cfg(test)]
+mod planes_tests;
 #[cfg(test)]
 pub(crate) mod readback;
 #[cfg(test)]

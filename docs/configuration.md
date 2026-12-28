@@ -1496,6 +1496,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | NVIDIA NVENC: HEVC minimum QP | `nvenc_min_qp_hevc` | `0` (off) | Minimum quantization parameter for HEVC (0-51; 0 disables). |
 | NVIDIA NVENC: AV1 minimum QP | `nvenc_min_qp_av1` | `0` (off) | Minimum quantization parameter for AV1 (0-255; 0 disables). |
 | NVIDIA NVENC: Realtime GPU priority (HAGS) | `nvenc_realtime_hags` | `true` | Keeps the stream fast and even beside a game that fills the GPU, with hardware GPU scheduling (HAGS) on. It can cost the game a few fps and make other programs stutter or freeze. |
+| NVIDIA NVENC: Prepare NVIDIA 10-bit 4:4:4 beside the game | `nvenc_cuda_444_compute` | `false` | Converts native 10-bit 4:4:4 pictures apart from the game's graphics work. See [10-bit 4:4:4 beside the game](nvenc.md#10-bit-444-beside-the-game). |
 
 ### Sound & controls
 

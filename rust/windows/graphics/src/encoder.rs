@@ -304,6 +304,7 @@ impl Encoder {
                             if compute.is_some() && !encoder.converts_on_compute() {
                                 encoder.mark_compute_fallback();
                             }
+                            encoder.convert_beside(tuning, allow_compute);
                             Self::Nvenc(Box::new(encoder))
                         }
                         Err(error) => return Err(nvenc_failed(error, &image.gpu.display.adapter)),

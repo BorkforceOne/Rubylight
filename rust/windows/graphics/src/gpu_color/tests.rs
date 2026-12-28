@@ -176,7 +176,7 @@ fn make_image(colors: &[[f32; 3]], patch: usize, height: usize) -> Image {
         captured: Instant::now(),
     }
 }
-fn readback(gpu: &Device, texture: &ID3D11Texture2D) -> Result<Vec<u16>> {
+pub(crate) fn readback(gpu: &Device, texture: &ID3D11Texture2D) -> Result<Vec<u16>> {
     // SAFETY: `staging` is a CPU-readable copy of `texture`; each row read lies within the mapped
     // planes (P010 chroma follows luma) and stays valid until Unmap below.
     unsafe {

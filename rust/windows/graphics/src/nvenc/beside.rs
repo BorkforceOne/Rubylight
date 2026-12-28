@@ -1,0 +1,323 @@
+//! Native 10-bit 4:4:4 pictures converted on the D3D12 compute queue, if a person asks for it
+//! (`nvenc_cuda_444_compute`).
+//!
+//! NVENC's D3D12 interface refuses `YUV444_10BIT`, so the session is the same CUDA one either way.
+//! Only its input differs: the converter writes the three planes into a shared texture, the encode
+//! thread waits for that, and CUDA imports the texture and copies it into the memory NVENC reads
+//! ([`cuda::compute`]). A picture that fails anywhere is converted on the graphics queue instead, in
+//! the same session, and so are all that follow.
+
+use super::*;
+use crate::compute::{Compute, Converter, wait_fence_until};
+use butterpollo_media_policy::nvenc_444;
+use cuda::compute::{Importer, Shared, still_running};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+use windows::Win32::Foundation::{GENERIC_ALL, HANDLE};
+
+/// How long one conversion may take before the picture is converted in the usual way.
+const LIMIT: Duration = Duration::from_millis(500);
+
+pub(super) struct Picture<'a> {
+    pub image: &'a GpuImage,
+    pub config: &'a Negotiated,
+    pub luminance: [f32; 2],
+    pub overlay: Option<&'a crate::overlay::Overlay>,
+}
+
+/// A finished conversion.
+pub(super) struct Converted {
+    /// Keeps the converter from writing the next picture into it. None in tests.
+    pub texture: Option<Arc<ID3D12Resource>>,
+    /// The same for the same texture, which lives as long as the converter.
+    pub key: usize,
+    /// The handle is the converter's.
+    pub shared: Shared,
+    /// The conversion's constants, for the HDR statistics.
+    pub values: [u32; 20],
+}
+
+/// [`Planes`], or a test's stand-in. After an error it is only dropped.
+pub(super) trait Convert: Send {
+    fn convert(&mut self, picture: &Picture<'_>) -> Result<Converted>;
+}
+
+/// A picture in the session's hands.
+pub(super) struct Submitted {
+    pub slot: usize,
+    pub key: usize,
+    pub kept: Kept,
+}
+
+#[derive(Default)]
+pub(super) struct Beside {
+    choice: nvenc_444::Beside,
+    path: Option<(Box<dyn Convert>, Importer)>,
+}
+
+impl Beside {
+    pub(super) fn wanted(&self) -> bool {
+        self.choice.wanted()
+    }
+
+    /// Takes `path` into use.
+    pub(super) fn start(
+        &mut self,
+        choice: nvenc_444::Beside,
+        path: Box<dyn Convert>,
+        importer: Importer,
+    ) {
+        self.choice = choice;
+        self.path = Some((path, importer));
+    }
+
+    /// `picture` converted and in one of the session's inputs.
+    fn input(
+        &mut self,
+        session: &mut Session,
+        picture: &Picture<'_>,
+    ) -> Result<(usize, Converted)> {
+        let (path, importer) = self.path.as_mut().context("no compute conversion")?;
+        let converted = path.convert(picture)?;
+        let slot = session.imported_slot(importer, converted.key, converted.shared)?;
+        Ok((slot, converted))
+    }
+}
+
+impl Encoder {
+    /// Has the pictures converted on the compute queue from now on, if the stream is one for it and
+    /// a person asked for it. Failing only leaves a warning.
+    pub(crate) fn convert_beside(&mut self, tuning: &Config, allowed: bool) {
+        let stream = &self.session.stream;
+        let choice = nvenc_444::Beside::new(tuning, stream, self.session.chroma_packing, allowed);
+        if !choice.wanted() {
+            return;
+        }
+        let (width, height) = (stream.width, stream.height);
+        let max_targets = self.tuning.d3d12_max_in_flight() + 2;
+        let started = Instant::now();
+        let made = Planes::new(&self.gpu, tuning, width, height, max_targets).and_then(|planes| {
+            let context = self.session.cuda.as_ref().context("no CUDA session")?;
+            Ok((planes, Importer::new(context)?))
+        });
+        self.conversion_setup += started.elapsed();
+        match made {
+            Ok((planes, importer)) => {
+                tracing::info!(
+                    width,
+                    height,
+                    "NVENC's 10-bit 4:4:4 pictures are converted on the D3D12 compute queue"
+                );
+                self.beside.start(choice, Box::new(planes), importer);
+            }
+            Err(error) => {
+                self.beside.choice = choice;
+                self.stop_beside(&error);
+            }
+        }
+    }
+
+    /// Ends it for this stream and tells the person why.
+    fn stop_beside(&mut self, error: &anyhow::Error) {
+        if let Some((path, _)) = self.beside.path.take() {
+            if still_running(error) {
+                // CUDA may still read the texture.
+                std::mem::forget(path);
+            } else {
+                // It may wait for work that hangs, which must not hold up the next picture. Without
+                // a thread it goes here, and that wait has its limit.
+                let _ = crate::capture::ahead::on_the_side("nvenc-compute-end", move || drop(path));
+            }
+        }
+        // A new encoder of this stream does not try it again.
+        self.mark_compute_fallback();
+        let reason = format!("{error:#}");
+        if let Some(message) = self.beside.choice.stop(&reason) {
+            tracing::warn!(
+                error = %reason,
+                "NVENC's 10-bit 4:4:4 compute conversion stopped; this stream goes on with D3D11 conversion"
+            );
+            self.warnings.set("encoder_conversion", &message);
+        }
+    }
+
+    /// `image` on its way through the compute queue to NVENC. None is the usual way.
+    pub(super) fn submit_beside(
+        &mut self,
+        image: &GpuImage,
+        idr: bool,
+    ) -> Result<Option<Submitted>> {
+        if !self.beside.wanted() {
+            return Ok(None);
+        }
+        match self.try_beside(image, idr) {
+            Ok(submitted) => Ok(Some(submitted)),
+            // The card is gone for either way, and a new encoder may try both again.
+            Err(error) if crate::device_loss::DeviceLost::d3d11(&self.gpu.device).is_some() => {
+                Err(error)
+            }
+            Err(error) => {
+                self.stop_beside(&error);
+                // The session's stream may never move again.
+                if still_running(&error) {
+                    return Err(error);
+                }
+                Ok(None)
+            }
+        }
+    }
+
+    fn try_beside(&mut self, image: &GpuImage, idr: bool) -> Result<Submitted> {
+        anyhow::ensure!(
+            crate::compute::shareable(&image.texture),
+            nvenc_444::NOT_SHARED
+        );
+        let config = self.session.conversion_config(&self.config).clone();
+        let picture = Picture {
+            image,
+            config: &config,
+            luminance: self.luminance,
+            overlay: self.overlay.as_ref(),
+        };
+        let (slot, converted) = self.beside.input(&mut self.session, &picture)?;
+        let kept = Kept::Imported {
+            _texture: converted.texture,
+        };
+        self.attach_focus(idr, None);
+        self.session.submit_frame(
+            slot,
+            Some(kept.clone()),
+            idr,
+            image.captured,
+            None,
+            // `imported_slot` has filled the input.
+            true,
+        )?;
+        if let Some(encoder::HdrStatsBox::Gpu(stats)) = self.stats.as_mut() {
+            // The statistics stay a D3D11 pass, which must find the capture finished.
+            // The picture is with NVENC already, so it must not go there again for their sake.
+            match image.order_d3d11() {
+                Ok(()) => stats.queue_values(image, converted.values),
+                Err(error) => tracing::debug!(%error, "no HDR statistics of this picture"),
+            }
+        }
+        Ok(Submitted {
+            slot,
+            key: converted.key,
+            kept,
+        })
+    }
+
+    #[cfg(test)]
+    pub(super) fn beside_for_test(&mut self, path: Box<dyn Convert>) -> Result<()> {
+        let tuning = Config::parse(&format!("{} = true\n", nvenc_444::SETTING))?;
+        let choice = nvenc_444::Beside::new(&tuning, &self.session.stream, 0, true);
+        anyhow::ensure!(choice.wanted());
+        let importer = Importer::new(self.session.cuda.as_ref().context("no CUDA session")?)?;
+        self.beside.start(choice, path, importer);
+        Ok(())
+    }
+}
+
+/// The real conversion.
+pub(super) struct Planes {
+    /// By texture, which the converter keeps for its life. Dropped after the converter, whose
+    /// textures they name.
+    converter: Converter,
+    handles: Vec<(usize, OwnedHandle, u64)>,
+}
+
+impl Planes {
+    pub(super) fn new(
+        gpu: &Device,
+        tuning: &Config,
+        width: u32,
+        height: u32,
+        max_targets: usize,
+    ) -> Result<Self> {
+        let compute = Compute::for_device_for_config(&gpu.device, tuning)
+            .context("opening the compute queue")?;
+        let mut converter = Converter::new_planes444(compute, width, height)
+            .context("preparing the compute conversion")?;
+        converter.set_max_targets(max_targets);
+        converter
+            .prepare_yuv()
+            .context("making the compute conversion's textures")?;
+        Ok(Self {
+            converter,
+            handles: Vec::new(),
+        })
+    }
+
+    fn shared(&mut self, texture: &ID3D12Resource) -> Result<Shared> {
+        let key = texture.as_raw() as usize;
+        if let Some((_, handle, bytes)) = self.handles.iter().find(|(known, ..)| *known == key) {
+            return Ok(Shared {
+                handle: HANDLE(handle.as_raw_handle()),
+                bytes: *bytes,
+            });
+        }
+        let device = &self.converter.compute().device;
+        // SAFETY: both objects are live, and the texture was committed as shared on this device.
+        // The new NT handle is owned at once.
+        let (handle, bytes) = unsafe {
+            anyhow::ensure!(
+                device.GetNodeCount() == 1,
+                "CUDA can only import a single-node graphics device's texture"
+            );
+            let bytes = device
+                .GetResourceAllocationInfo(0, &[texture.GetDesc()])
+                .SizeInBytes;
+            anyhow::ensure!(
+                bytes != 0 && bytes != u64::MAX,
+                "invalid D3D12 allocation size for the converted picture"
+            );
+            let handle = device.CreateSharedHandle(texture, None, GENERIC_ALL.0, None)?;
+            (OwnedHandle::from_raw_handle(handle.0), bytes)
+        };
+        let shared = Shared {
+            handle: HANDLE(handle.as_raw_handle()),
+            bytes,
+        };
+        self.handles.push((key, handle, bytes));
+        Ok(shared)
+    }
+}
+
+impl Convert for Planes {
+    fn convert(&mut self, picture: &Picture<'_>) -> Result<Converted> {
+        let deadline = Instant::now() + LIMIT;
+        let image = picture.image;
+        let source = self
+            .converter
+            .compute()
+            .open(&image.texture)
+            .context("opening the captured picture on the compute queue")?;
+        let pointer = image
+            .cursor
+            .as_ref()
+            .map(|cursor| self.converter.pointer(cursor))
+            .transpose()
+            .context("preparing the pointer on the compute queue")?;
+        self.converter.values =
+            crate::gpu_color::frame_constants(picture.config, image, picture.luminance);
+        self.converter.set_overlay(picture.overlay);
+        let format = crate::compute::format(image.pixel);
+        let converted = self
+            .converter
+            .convert(&source, format, pointer.as_ref(), image)
+            .context("converting on the compute queue")?;
+        // CUDA knows nothing of D3D12's fences here.
+        wait_fence_until(&converted.fence, converted.value, deadline)
+            .context("waiting for the compute conversion")?;
+        self.converter.release_completed();
+        let shared = self
+            .shared(&converted.texture)
+            .context("sharing the converted picture")?;
+        Ok(Converted {
+            key: converted.texture.as_raw() as usize,
+            texture: Some(converted.texture),
+            shared,
+            values: self.converter.values,
+        })
+    }
+}

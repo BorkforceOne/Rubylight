@@ -242,11 +242,11 @@ impl Converter {
                         Type: D3D12_HEAP_TYPE_DEFAULT,
                         ..Default::default()
                     },
-                    D3D12_HEAP_FLAG_NONE,
+                    self.layout.heap_flags(),
                     &D3D12_RESOURCE_DESC {
                         Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
                         Width: u64::from(self.width),
-                        Height: self.height,
+                        Height: self.layout.rows(self.height),
                         DepthOrArraySize: 1,
                         MipLevels: 1,
                         Format: self.layout.texture_format(),

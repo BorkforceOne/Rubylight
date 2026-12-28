@@ -362,6 +362,21 @@ test('the Intel conversion shows only where Quick Sync encodes on Windows, and i
   assert.ok(!linuxSettings(parts).some(setting => setting.key === beside.key));
 });
 
+test('the NVIDIA 10-bit 4:4:4 conversion shows only where NVENC encodes on Windows, and is off', async () => {
+  const { NATIVE_ENCODERS } = types;
+  const beside = settings.get('nvenc_cuda_444_compute');
+  assert.equal(beside.group, 'NVIDIA NVENC');
+  assert.equal(beside.default, false);
+  assert.equal(beside.advanced, true);
+  assert.equal(beside.visibleWhen({ encoder: 'nvenc', [NATIVE_ENCODERS]: ['nvenc'] }), true);
+  assert.equal(beside.visibleWhen({ encoder: 'auto', [NATIVE_ENCODERS]: ['nvenc'] }), true);
+  for (const encoder of ['amf', 'qsv']) {
+    assert.equal(beside.visibleWhen({ encoder, [NATIVE_ENCODERS]: ['amf', 'nvenc', 'qsv'] }), false, encoder);
+  }
+  const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
+  assert.ok(!linuxSettings(parts).some(setting => setting.key === beside.key));
+});
+
 test('Automatic uses AMF on AMD, NVENC on NVIDIA and QSV on Intel GPUs, on the chosen graphics card', () => {
   const gpu = (name, vendor, pnp_id = null) => ({ name, vendor, dedicated_memory: 0, luid: [1, 0], pnp_id });
   const radeon = gpu('AMD Radeon RX 7900 XT', 0x1002, 'PCI\\VEN_1002&DEV_744C\\1');

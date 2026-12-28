@@ -13,6 +13,8 @@ pub(super) enum InitialPipeline {
     PackedYuv,
     /// 8-bit native 4:4:4 AYUV: `yuv444_ayuv_cs` on `u0` without compiling `yuv420_cs`.
     Ayuv,
+    /// 10-bit native 4:4:4 planes in one texture: `yuv444_planes_cs` on `u0`.
+    Planes444,
     /// PyroWave's three separate planes: `pyro_cs` on `u2..u5` without compiling `yuv420_cs`.
     Planar,
 }
@@ -23,6 +25,7 @@ impl InitialPipeline {
             Self::Yuv => b"yuv420_cs\0",
             Self::PackedYuv => b"chroma_pack_cs\0",
             Self::Ayuv => b"yuv444_ayuv_cs\0",
+            Self::Planes444 => b"yuv444_planes_cs\0",
             Self::Planar => b"pyro_cs\0",
         }
     }
@@ -30,7 +33,7 @@ impl InitialPipeline {
     pub(super) const fn uav_range(self) -> (u32, u32) {
         match self {
             Self::Yuv | Self::PackedYuv => (0, 2),
-            Self::Ayuv => (0, 1),
+            Self::Ayuv | Self::Planes444 => (0, 1),
             Self::Planar => (2, 3),
         }
     }
@@ -85,6 +88,23 @@ impl Converter {
             height,
             OutputLayout::Ayuv,
             InitialPipeline::Ayuv,
+        )
+    }
+
+    /// A compute converter for 10-bit native 4:4:4, whose three planes are below each other in one
+    /// shared texture ([`OutputLayout::Planes444`]).
+    pub(crate) fn new_planes444(compute: Arc<Compute>, width: u32, height: u32) -> Result<Self> {
+        let limit = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+        anyhow::ensure!(
+            width <= limit && height <= limit / 3,
+            "a 10-bit 4:4:4 picture of {width}x{height} does not fit one texture"
+        );
+        Self::new_with_pipeline(
+            compute,
+            width,
+            height,
+            OutputLayout::Planes444,
+            InitialPipeline::Planes444,
         )
     }
 

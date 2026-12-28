@@ -441,6 +441,7 @@ impl Drop for Input {
     }
 }
 
+pub(super) mod compute;
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
@@ -456,6 +457,7 @@ pub(super) mod tests {
         pub(crate) unmap_streams: Vec<usize>,
         pub(crate) async_copy_streams: Vec<usize>,
         pub(crate) sync_copies: usize,
+        pub(crate) allocations: usize,
         pub(crate) events: Vec<&'static str>,
     }
 
@@ -542,7 +544,10 @@ pub(super) mod tests {
     ) -> CUresult {
         // SAFETY: Caller passes live local pointers.
         unsafe {
-            *ptr_out = 0x5005;
+            *ptr_out = with_fake(|f| {
+                f.allocations += 1;
+                (f.allocations * 0x5005) as CUdeviceptr
+            });
             *pitch = width_bytes.next_multiple_of(512);
         }
         0
