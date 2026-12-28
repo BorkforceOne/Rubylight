@@ -1881,6 +1881,8 @@ fn an_open_duo_scrolls_the_list_and_the_rows_apart() {
                 pressed,
                 modifiers: egui::Modifiers::NONE,
             };
+            // The previous click ended at another position. Move without dragging first.
+            f.frame(vec![egui::Event::PointerMoved(from)]);
             f.frame(vec![
                 touch(egui::TouchPhase::Start, from),
                 egui::Event::PointerMoved(from),
@@ -1984,16 +1986,30 @@ fn an_open_duo_scrolls_the_list_and_the_rows_apart() {
         assert_eq!(f.l.settings_view.section, "Expert");
         f.settle();
         let before = f.l.settings_view.section;
-        let released = drag_or_flick(&mut f, left, 75.0, true);
+        let released = drag_or_flick(&mut f, left, 35.0, true);
         f.time -= 0.04;
         f.frame(Vec::new());
         let next = at(&f, "Controller");
         assert!(next > released, "list coasts at {zoom}: {released:?} to {next:?}");
-        click_text(&mut f, "Controller");
+        let target = f
+            .placed
+            .iter()
+            .find(|(name, rect, _)| {
+                SETTINGS_SECTIONS.contains(&name.as_str())
+                    && name != before
+                    && rect.center().x < f.size.x / 2.0
+                    && (0.35..0.65).contains(&(rect.center().y / f.size.y))
+            })
+            .expect("visible section in the middle of the side list")
+            .0
+            .clone();
+        click_text(&mut f, &target);
         assert_eq!(f.l.settings_view.section, before, "first tap stops motion");
+        let stopped = at(&f, &target);
         f.settle();
-        click_text(&mut f, "Controller");
-        assert_eq!(f.l.settings_view.section, "Controller");
+        assert_eq!(at(&f, &target), stopped, "the list stopped at {zoom}");
+        click_text(&mut f, &target);
+        assert_eq!(f.l.settings_view.section, target, "at {zoom}, {stopped:?}");
     }
 }
 
