@@ -249,6 +249,8 @@ pub(super) fn commit_rotated_mode(display_name: &str, ccd_rotation: u32) -> Resu
 }
 /// Width, height and refresh in millihertz.
 pub(super) type Timing = (u32, u32, u32);
+/// Original and observed orientation, with the timing in the observed orientation.
+pub(super) type Observation = (Option<(u32, u32)>, Timing);
 /// Strict, symmetric timing check (same size and refresh within
 /// [`EXACT_RATE_TOLERANCE_MHZ`](butterpollo_media_policy::display_policy::EXACT_RATE_TOLERANCE_MHZ)):
 /// used for exact restoration, settle-drift detection, and explicit fractional targets.
@@ -278,17 +280,33 @@ pub(super) fn format_timing((width, height, rate): Timing) -> String {
 }
 /// The mode a display shows now.
 pub(super) fn current_timing(output: &str) -> Result<Timing> {
+    observed_timing(output, None).map(|(_, mode)| mode)
+}
+
+/// Use the same CCD snapshot for orientation and refresh while Windows is
+/// switching paths. Each observation carries its own current orientation.
+pub(super) fn observed_timing(output: &str, turn: Option<(u32, u32)>) -> Result<Observation> {
     let topology = Topology::query()?;
-    let monitor = topology
-        .basic_monitors()
-        .into_iter()
+    let monitors = topology.basic_monitors();
+    let monitor = monitors
+        .iter()
         .find(|m| m.matches(output))
         .context("display unavailable")?;
     let current = mode(&monitor.display_name)?;
+    let refresh = topology.refresh_in(&monitors, &monitor.device_id)?.0;
+    let rotation = match turn {
+        Some((original, _)) => Some((
+            original,
+            topology
+                .rotations_of(std::slice::from_ref(monitor))
+                .remove(&monitor.device_id)
+                .context("display rotation unavailable")?,
+        )),
+        None => None,
+    };
     Ok((
-        current.dmPelsWidth,
-        current.dmPelsHeight,
-        topology.refresh(&monitor.device_id)?.0,
+        rotation,
+        (current.dmPelsWidth, current.dmPelsHeight, refresh),
     ))
 }
 /// What became of a request for a virtual display's mode. Windows choosing

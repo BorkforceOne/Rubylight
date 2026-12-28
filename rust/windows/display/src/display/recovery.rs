@@ -1,7 +1,7 @@
 //! Saved display layouts and stream settings leases with restoration.
 
 use super::hdr::{HdrAction, hdr_action, hdr_switch, restore_hdr};
-use super::modes::Timing;
+use super::modes::{Observation, Timing};
 use super::*;
 use crate::display_recovery::Pending;
 
@@ -154,8 +154,6 @@ struct Settings {
     /// The mode a physical display's first stream got, also when the display had it
     /// already: a layout can recall another. In the shape `mode` is recorded in.
     held: Option<Timing>,
-    /// A committed layout whose rotation and timing have not both been read.
-    layout_pending: bool,
     color: Option<(Monitor, bool, bool)>,
     /// A physical display's `DISPLAYCONFIG_ROTATION`, (previous, applied).
     rotation: Option<(u32, u32)>,
@@ -268,26 +266,21 @@ fn observe_layout_mode(
 fn arrangement_mode(
     settings: &Settings,
     saved: Timing,
-    live: Option<Timing>,
+    live: Option<Observation>,
     saved_rotation: Option<u32>,
 ) -> Timing {
     let Some(held) = settings.held else {
         return saved;
     };
-    let (original, applied) = settings.mode.unwrap_or((held, held));
+    let original = settings.mode.map_or(held, |(original, _)| original);
     let turn = settings
         .rotation
         .map(|(start, end)| (start, saved_rotation.unwrap_or(end)));
     let observed = match live {
-        Some(now) => before_turn(now, settings.rotation),
+        Some((live_turn, now)) => before_turn(now, live_turn),
         None => before_turn(saved, turn),
     };
-    if crate::display_recovery::restore_mode_needed(
-        settings.mode_requested,
-        observed,
-        applied,
-        settings.mode_from.unwrap_or(original),
-    ) {
+    if owns_timing(settings, observed) {
         if live.is_some() {
             saved
         } else {
@@ -305,9 +298,6 @@ impl Snapshot {
         let mut changed = false;
         for node in self.nodes.iter_mut().filter(|n| n.active) {
             let id = &node.device_id;
-            if ending {
-                guard::observe_pending(id, false);
-            }
             let Some(settings) = crate::lock_unpoisoned(&SETTINGS)
                 .get(id)
                 .filter(|s| s.held.is_some())
@@ -315,15 +305,14 @@ impl Snapshot {
             else {
                 continue;
             };
-            if ending && settings.layout_pending {
-                // Never promote an unverified recall to the saved desktop.
-                continue;
-            }
             let live = if ending {
-                let Ok(now) = super::modes::current_timing(id) else {
-                    continue;
-                };
-                Some(now)
+                match super::modes::observed_timing(id, settings.rotation) {
+                    Ok(observed) => Some(observed),
+                    Err(error) => {
+                        tracing::warn!(id, %error, "could not compare live display timing at teardown");
+                        continue;
+                    }
+                }
             } else {
                 None
             };
@@ -345,20 +334,43 @@ impl Snapshot {
     }
 }
 
-type Observation = (Option<(u32, u32)>, Timing);
+fn owns_timing(settings: &Settings, upright: Timing) -> bool {
+    let Some(held) = settings.held else {
+        return false;
+    };
+    let (original, applied) = settings.mode.unwrap_or((held, held));
+    crate::display_recovery::restore_mode_needed(
+        settings.mode_requested,
+        upright,
+        applied,
+        settings.mode_from.unwrap_or(original),
+    )
+}
 
+/// Only an immediate change from a timing we owned can be attributed to
+/// this layout. A later observation may already be a user's edit.
 fn verify_timing(
     settings: &mut Settings,
-    probe: impl FnMut() -> Result<Observation>,
+    before: Timing,
+    rollback: bool,
+    mut probe: impl FnMut() -> Result<Observation>,
     mut journal: impl FnMut(Timing, Timing, Option<Timing>) -> Result<()>,
     set: impl FnOnce(Timing, Timing) -> Result<()>,
-    read: impl FnOnce() -> Result<Timing>,
 ) -> Result<()> {
     let Some(held) = settings.held else {
         return Ok(());
     };
-    let (turn, now) = probe_layout(settings, probe)?;
-    let Some(wanted) = recalled(Some(held), turn, now) else {
+    let (turn, now) = probe().or_else(|_| probe()).map_err(|error| {
+        error.context("layout timing uncertain; leaving subsequent display changes alone")
+    })?;
+    if timing_matches_exact(before, before_turn(now, turn)) {
+        return Ok(());
+    }
+    anyhow::ensure!(
+        owns_timing(settings, before),
+        "layout changed a manually selected timing; ownership uncertain"
+    );
+    let Some(wanted) = recalled(Some(held), turn, now).filter(|_| !rollback) else {
         return observe_layout_mode(settings, held, now, turn, |before, actual| {
             journal(before, actual, None)
         });
@@ -371,22 +383,14 @@ fn verify_timing(
         turn,
         journal,
         || set(now, wanted),
-        read,
+        || {
+            // The write itself can turn the display. Express the readback
+            // in the request's orientation for apply_physical_mode.
+            let (after, mode) = probe()?;
+            Ok(before_turn(before_turn(mode, after), turn))
+        },
     )?;
     applied
-}
-
-/// A failed first probe has no evidence yet. Retry the whole pair once,
-/// then let the heartbeat or teardown finish the observation. A failure
-/// after the probe belongs to the separate journal/write/readback state.
-fn probe_layout(
-    settings: &mut Settings,
-    mut read: impl FnMut() -> Result<Observation>,
-) -> Result<Observation> {
-    settings.layout_pending = true;
-    let observed = read().or_else(|_| read())?;
-    settings.layout_pending = false;
-    Ok(observed)
 }
 
 /// Windows already changed the timing during the layout. Even if the next
@@ -624,7 +628,6 @@ fn finish_journal(
     if restored {
         release()
     } else if settings.held.is_some()
-        && !settings.layout_pending
         && !settings.mode_requested
         && let Some((original, actual)) = settings.mode
     {
@@ -649,7 +652,7 @@ fn restore_settings(
     restore_rotation: impl FnOnce(u32, u32) -> Result<()>,
     restore_scale: impl FnOnce(u32, u32) -> Result<()>,
 ) -> bool {
-    let mut restored = !settings.layout_pending;
+    let mut restored = true;
     let present = now.is_some_and(|all| all.iter().any(|m| m.device_id == identity));
     let changed = settings.color.is_some()
         || settings.mode.is_some()
@@ -677,7 +680,6 @@ fn restore_settings(
         tracing::warn!(error=%format!("{e:#}"),"display rotation restoration failed");
     }
     if let Some((previous, applied)) = settings.mode
-        && !settings.layout_pending
         && present
         && let Err(e) = restore_mode(previous, applied)
     {
