@@ -1920,7 +1920,7 @@ impl App {
             self.overlay
                 .disk_io
                 .schedule_settings(Instant::now(), true, false);
-            streaming.settings.native_decoding = config::NativeDecoding::Off;
+            streaming.plan.turn_off_native(&mut streaming.settings);
             if let Err(error) = saved {
                 eprintln!("nightjar: saving the decoder override failed: {error}");
                 streaming.show_toast(save_failed_text(self.store.dir()));

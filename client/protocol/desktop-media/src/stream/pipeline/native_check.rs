@@ -3,8 +3,8 @@
 //! codec. A driver can accept a codec and still get pictures wrong; such a GPU stays with FFmpeg.
 //!
 //! The check runs on a thread of its own, which a launch starts while it connects. A panicking
-//! check answers with an error so that later streams never wait for it, and a finished answer is
-//! remembered for this GPU and driver version in `decoder_checks.json` in the config folder.
+//! check answers with an error so that later streams never wait for it. Only completed picture
+//! comparisons go in `decoder_checks.json`. A check that could not run stays out for this process.
 
 use std::collections::BTreeMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -176,6 +176,9 @@ impl Key {
 struct Cached {
     ok: bool,
     reason: String,
+    /// Older failures do not say whether we compared pictures or ran out of resources.
+    #[serde(default)]
+    compared: bool,
 }
 
 impl Cached {
@@ -189,6 +192,9 @@ impl Cached {
 }
 
 fn cache_path() -> Option<PathBuf> {
+    if cfg!(test) {
+        return None;
+    }
     crate::config::config_dir()
         .ok()
         .map(|dir| dir.join("decoder_checks.json"))
@@ -219,37 +225,12 @@ fn write_cache(path: &Path, key: String, entry: Cached) -> std::io::Result<()> {
     crate::config::write_private(path, &serde_json::to_vec_pretty(&cache)?)
 }
 
-/// The remembered answer of `key` for this GPU and driver version, when the check has run before
-/// and the file may be used.
-fn remembered(key: &Key) -> Option<Result<(), String>> {
-    if cfg!(test) || !key.persistable() {
-        return None;
-    }
-    read_cache(&cache_path()?)
+/// The remembered answer for this GPU and driver version.
+fn remembered(path: &Path, key: &Key) -> Option<Result<(), String>> {
+    read_cache(path)
         .get(&key.cache_key())
+        .filter(|entry| entry.ok || entry.compared)
         .map(Cached::answer)
-}
-
-/// Remembers the check's answer for `key`'s GPU and driver version.
-fn remember(key: &Key, answer: &Result<(), String>) {
-    if cfg!(test) || !key.persistable() {
-        return;
-    }
-    let entry = match answer {
-        Ok(()) => Cached {
-            ok: true,
-            reason: String::new(),
-        },
-        Err(reason) => Cached {
-            ok: false,
-            reason: reason.clone(),
-        },
-    };
-    if let Some(path) = cache_path()
-        && let Err(error) = write_cache(&path, key.cache_key(), entry)
-    {
-        eprintln!("nightjar: cannot keep decoder check results: {error}");
-    }
 }
 
 /// The answers so far, none for a check that is still running.
@@ -263,24 +244,22 @@ fn answers() -> MutexGuard<'static, Answers> {
 }
 
 /// What a stream said of the decoder in the meantime ([`refuse`]) stands.
-fn settle(key: Key, answer: Result<(), String>, cache: Option<Key>) {
+fn settle(key: Key, answer: Result<(), String>) -> bool {
     let mut answers = answers();
     let newly = match answers.iter_mut().find(|(asked, _)| *asked == key) {
         Some((_, known)) => {
             let open = known.is_none();
-            known.get_or_insert(answer.clone());
+            known.get_or_insert(answer);
             open
         }
         None => {
-            answers.push((key.clone(), Some(answer.clone())));
+            answers.push((key, Some(answer)));
             true
         }
     };
     drop(answers);
     ANSWERED.notify_all();
-    if newly && let Some(cache) = cache {
-        remember(&cache, &answer);
-    }
+    newly
 }
 
 /// Whether `key` is the first failure to be told to the player in this process.
@@ -312,7 +291,7 @@ pub(super) fn refuse(key: Key, reason: &str) {
 pub(super) fn start(
     key: Key,
     identify: impl FnOnce() -> Result<Key, String> + Send + 'static,
-    mut decode: impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String> + Send + 'static,
+    decode: impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String> + Send + 'static,
 ) {
     {
         let mut entries = answers();
@@ -323,21 +302,36 @@ pub(super) fn start(
     }
     let thread_key = key.clone();
     let thread = std::thread::Builder::new().name("decoder-check".into());
-    if let Err(error) = thread.spawn(move || {
-        let mut cache = None;
-        let answer = catch_unwind(AssertUnwindSafe(|| {
-            let device = identify()?;
-            if let Some(answer) = remembered(&device) {
-                return answer;
-            }
-            let answer = check(&device, &mut decode);
-            cache = Some(device);
-            answer
-        }))
-        .unwrap_or_else(|_| Err("the check panicked before it could answer".into()));
-        settle(thread_key, answer, cache);
-    }) {
-        settle(key, Err(format!("no thread for the check: {error}")), None);
+    if let Err(error) = thread.spawn(move || run_check(thread_key, identify, decode, cache_path)) {
+        settle(key, Err(format!("no thread for the check: {error}")));
+    }
+}
+
+fn run_check(
+    key: Key,
+    identify: impl FnOnce() -> Result<Key, String>,
+    mut decode: impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String>,
+    cache_path: impl FnOnce() -> Option<PathBuf>,
+) {
+    let mut cache = None;
+    let answer = catch_unwind(AssertUnwindSafe(|| {
+        let device = identify()?;
+        let path = device.persistable().then(cache_path).flatten();
+        if let Some(answer) = path.as_deref().and_then(|path| remembered(path, &device)) {
+            return answer;
+        }
+        let compared = check(&device, &mut decode)?;
+        let answer = compared.answer();
+        cache = path.map(|path| (path, device, compared));
+        answer
+    }))
+    .unwrap_or_else(|_| Err("the check panicked before it could answer".into()));
+    // A timeout or a stream refusal wins over a late result. Wake waiters before disk I/O.
+    if settle(key, answer)
+        && let Some((path, device, compared)) = cache
+        && let Err(error) = write_cache(&path, device.cache_key(), compared)
+    {
+        eprintln!("nightjar: cannot keep decoder check results: {error}");
     }
 }
 
@@ -382,13 +376,15 @@ pub(super) fn check_now(
     key: &Key,
     mut decode: impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String>,
 ) -> Result<(), String> {
-    evaluate(key, &mut decode)
+    evaluate(key, &mut decode)?.answer()
 }
 
+/// Only a completed comparison can answer for the device. Setup, decode and readback
+/// errors (including a busy driver's failed surface allocation) can clear on the next launch.
 fn evaluate(
     key: &Key,
     decode: &mut impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String>,
-) -> Result<(), String> {
+) -> Result<Cached, String> {
     for clip in clips_of(key.codec) {
         let parsed =
             crate::mp4::read(clip.bytes).map_err(|error| format!("{}: {error}", clip.name))?;
@@ -402,26 +398,34 @@ fn evaluate(
         let got = checksum(parsed.width as usize, parsed.height as usize, &frames)
             .map_err(|error| format!("{}: {error}", clip.name))?;
         if got != clip.expected {
-            return Err(format!("{}: it decoded a wrong picture", clip.name));
+            return Ok(Cached {
+                ok: false,
+                reason: format!("{}: it decoded a wrong picture", clip.name),
+                compared: true,
+            });
         }
     }
-    Ok(())
+    Ok(Cached {
+        ok: true,
+        reason: String::new(),
+        compared: true,
+    })
 }
 
 fn check(
     key: &Key,
     decode: &mut impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String>,
-) -> Result<(), String> {
+) -> Result<Cached, String> {
     let started = session::now_us();
     let outcome = evaluate(key, decode);
     match &outcome {
-        Ok(()) => eprintln!(
+        Ok(Cached { ok: true, .. }) => eprintln!(
             "nightjar: {}: decodes {:?} right, checked in {} ms",
             key.label,
             key.codec,
             (session::now_us() - started) / 1000
         ),
-        Err(why) => {
+        Ok(Cached { reason: why, .. }) | Err(why) => {
             eprintln!(
                 "nightjar: {}: FFmpeg decodes {:?} here, the check failed: {why}",
                 key.label, key.codec
@@ -644,12 +648,117 @@ pub(super) mod tests {
         assert!(first_told(&Key::new("told", "other gpu", Codec::H264)));
     }
 
+    struct TestCache(PathBuf);
+
+    impl TestCache {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir()
+                .canonicalize()
+                .unwrap()
+                .join(format!("nightjar-check-{name}-{}", std::process::id()));
+            std::fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn path(&self) -> PathBuf {
+            self.0.join("decoder_checks.json")
+        }
+    }
+
+    impl Drop for TestCache {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn an_unsupported_device_stays_out_before_consulting_the_cache() {
+        let local = Key::new("unsupported", "node", Codec::Hevc);
+        run_check(
+            local.clone(),
+            || Err("unsupported codec".into()),
+            |_, _| unreachable!(),
+            || unreachable!(),
+        );
+        assert_eq!(
+            passed(local, |_, _| unreachable!()),
+            Err("unsupported codec".into())
+        );
+    }
+
+    #[test]
+    fn allocation_failure_is_retried_on_the_next_launch_only() {
+        let cache = TestCache::new("retry");
+        // New process-local keys share just the device identity on disk.
+        let identify = || Ok(Key::new("native VA-API", "driver 1", Codec::H264));
+        let local = |launch| Key::new("allocation", launch, Codec::H264);
+        let first = local("first");
+        run_check(
+            first.clone(),
+            identify,
+            |_, _| Err("vaCreateSurfaces failed".into()),
+            || Some(cache.path()),
+        );
+        let failed = answer(first.clone(), Duration::ZERO);
+        assert!(
+            failed
+                .as_ref()
+                .is_err_and(|e| e.contains("vaCreateSurfaces"))
+        );
+        assert_eq!(passed(first, |_, _| unreachable!()), failed);
+        assert!(!cache.path().exists());
+
+        let second = local("second");
+        let mut calls = 0;
+        run_check(
+            second.clone(),
+            identify,
+            |clip, pictures| {
+                calls += 1;
+                decode_software(Codec::H264, clip, pictures)
+            },
+            || Some(cache.path()),
+        );
+        assert_eq!(calls, clips_of(Codec::H264).len());
+        assert_eq!(answer(second, Duration::ZERO), Ok(()));
+        let third = local("third");
+        run_check(
+            third.clone(),
+            identify,
+            |_, _| unreachable!(),
+            || Some(cache.path()),
+        );
+        assert_eq!(answer(third, Duration::ZERO), Ok(()));
+    }
+
+    #[test]
+    fn old_failures_are_rechecked_and_a_verified_mismatch_is_remembered() {
+        let cache = TestCache::new("mismatch");
+        let device = Key::new("native VA-API", "driver 1", Codec::H264);
+        let other = Key::new("native VA-API", "driver 1", Codec::Hevc);
+        let old = serde_json::json!({
+            (device.cache_key()): { "ok": false, "reason": "vaCreateContext failed" },
+            (other.cache_key()): { "ok": true, "reason": "" },
+        });
+        std::fs::write(cache.path(), old.to_string()).unwrap();
+        assert_eq!(remembered(&cache.path(), &device), None);
+        let local = Key::new("mismatch", "first", Codec::H264);
+        run_check(
+            local.clone(),
+            || Ok(device.clone()),
+            |_, _| Ok(Vec::new()),
+            || Some(cache.path()),
+        );
+        let failed = answer(local, Duration::ZERO);
+        assert!(failed.as_ref().is_err_and(|e| e.contains("wrong picture")));
+        assert_eq!(remembered(&cache.path(), &device), Some(failed));
+        assert_eq!(remembered(&cache.path(), &other), Some(Ok(())));
+    }
+
     #[test]
     fn check_results_are_keyed_by_rung_gpu_driver_and_codec() {
-        let dir =
-            std::env::temp_dir().join(format!("nightjar-decoder-cache-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let path = dir.join("decoder_checks.json");
+        let cache = TestCache::new("keys");
+        let path = cache.path();
         let key = Key::new(
             "native VA-API",
             "node=Some(128)|Mesa 26.3.2 GPU",
@@ -671,6 +780,7 @@ pub(super) mod tests {
             Cached {
                 ok: true,
                 reason: String::new(),
+                compared: false,
             },
         )
         .unwrap();
@@ -680,6 +790,7 @@ pub(super) mod tests {
             Cached {
                 ok: false,
                 reason: "refused".into(),
+                compared: true,
             },
         )
         .unwrap();
@@ -691,6 +802,5 @@ pub(super) mod tests {
         );
         assert!(!loaded.contains_key(&other_driver.cache_key()));
         assert!(!loaded.contains_key(&other_codec.cache_key()));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

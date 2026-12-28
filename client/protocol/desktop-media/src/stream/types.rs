@@ -161,6 +161,13 @@ pub enum AudioOnly {
 }
 
 impl LaunchPlan {
+    /// Turn off native decoding for the next start. Both kinds of reconnect clone this plan.
+    /// Keep the choice out of MenuSettings so it cannot override another game's decoder.
+    pub fn turn_off_native(&mut self, live: &mut Settings) {
+        live.native_decoding = crate::config::NativeDecoding::Off;
+        self.settings.native_decoding = live.native_decoding;
+    }
+
     /// Turn an ordinary resume into the one simpler playback attempt for this stream.
     /// Never change a saved choice, the requested codec, or a bitrate set in the menu.
     pub fn recover_video(mut self, restore_trial: impl FnOnce(&mut Self) -> bool) -> Option<Self> {

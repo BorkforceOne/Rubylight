@@ -74,6 +74,33 @@ pub(super) fn launch_plan() -> LaunchPlan {
     }
 }
 
+#[test]
+fn turning_off_native_decoding_survives_manual_and_automatic_rejoin() {
+    use crate::config::NativeDecoding::{Automatic, Off, On};
+
+    let mut plan = launch_plan();
+    plan.settings.native_decoding = Automatic;
+    plan.settings.native_decoders_note = true;
+    let mut live = plan.settings.clone();
+    plan.turn_off_native(&mut live);
+    assert_eq!(live.native_decoding, Off);
+    let menu = MenuSettings::of(&live);
+    for mut next in [
+        rejoin(plan.clone(), AppRole::Stream).unwrap(),
+        automatic_rejoin(&plan, AppRole::Stream, true, false, 60_000, false, true).unwrap(),
+    ] {
+        menu.apply(&mut next.settings);
+        assert_eq!(next.settings.native_decoding, Off);
+    }
+    // Saving other menu settings must leave another game's override alone.
+    let mut other = Settings {
+        native_decoding: On,
+        ..Settings::default()
+    };
+    menu.apply(&mut other);
+    assert_eq!(other.native_decoding, On);
+}
+
 /// A PC that asks for the controllers with the launch, and lets this device use them.
 const PREPARES_CONTROLLERS: &str = r#"<?xml version="1.0" encoding="utf-8"?><root status_code="200"><hostname>PC</hostname><uniqueid>uid</uniqueid><HttpsPort>47984</HttpsPort><ExternalPort>47989</ExternalPort><PairStatus>1</PairStatus><currentgame>7</currentgame><state>SUNSHINE_SERVER_BUSY</state><RustHostVersion>3.0.0</RustHostVersion><Permission>119480064</Permission><ControllerPreparation>1</ControllerPreparation></root>"#;
 
