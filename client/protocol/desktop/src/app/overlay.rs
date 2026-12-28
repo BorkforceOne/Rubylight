@@ -1805,7 +1805,6 @@ pub(crate) fn draw_overlay(
     let live = s.menu_visible
         || leaving
         || overlay.split_panel_shown()
-        || other_hud.is_some()
         || overlay.split_connecting.is_some()
         || audio_only
         || input_only
@@ -1842,6 +1841,7 @@ pub(crate) fn draw_overlay(
         audio_muted_badge,
         touchpad_text,
         overlay.magnifier.drawn_at().filter(|_| !s.capture_wanted),
+        other_hud.map(OtherHudDigest::from_stream),
     );
     if !gui::overlay_must_run(
         gui.overlay_shown(),
@@ -2297,6 +2297,82 @@ pub(crate) fn draw_overlay(
     shortcuts_changed
 }
 
+/// Display fields of the second split-screen side's non-interactive HUD hashed into
+/// `overlay_digest` so split-screen stats stay cached between 1 Hz updates instead of running
+/// egui on every presented video frame.
+#[derive(Clone, Copy)]
+struct OtherHudDigest<'a> {
+    area: Option<[u32; 4]>,
+    overlay_visible: bool,
+    overlay_mode: config::OverlayMode,
+    overlay_corner: config::OverlayCorner,
+    overlay_opacity: u32,
+    overlay_size: u32,
+    app_name: &'a str,
+    host_name: &'a str,
+    overlay: &'a stream::Overlay,
+    toast: Option<&'a str>,
+}
+
+impl<'a> OtherHudDigest<'a> {
+    fn from_stream(o: &'a Streaming) -> Self {
+        Self {
+            area: o.split_view().map(|v| {
+                [
+                    v.area.x.to_bits(),
+                    v.area.y.to_bits(),
+                    v.area.w.to_bits(),
+                    v.area.h.to_bits(),
+                ]
+            }),
+            overlay_visible: o.overlay_visible,
+            overlay_mode: o.overlay_mode,
+            overlay_corner: o.overlay_corner,
+            overlay_opacity: o.overlay_opacity,
+            overlay_size: o.overlay_size,
+            app_name: &o.facts.app_name,
+            host_name: &o.facts.host_name,
+            overlay: &o.overlay,
+            toast: o.toast.as_ref().map(|(t, _)| t.as_str()),
+        }
+    }
+
+    fn hash_into<H: std::hash::Hasher>(&self, hasher: &mut H) {
+        use std::hash::Hash;
+        self.area.hash(hasher);
+        self.overlay_visible.hash(hasher);
+        if self.overlay_visible {
+            std::mem::discriminant(&self.overlay_mode).hash(hasher);
+            std::mem::discriminant(&self.overlay_corner).hash(hasher);
+            (self.overlay_opacity, self.overlay_size).hash(hasher);
+            self.app_name.hash(hasher);
+            self.host_name.hash(hasher);
+            match self.overlay_mode {
+                config::OverlayMode::Micro => {
+                    std::mem::discriminant(&self.overlay.micro.health).hash(hasher);
+                    self.overlay.micro.text.hash(hasher);
+                    self.overlay.notice.hash(hasher);
+                }
+                config::OverlayMode::Compact => {
+                    std::mem::discriminant(&self.overlay.compact.health).hash(hasher);
+                    self.overlay.compact.text.hash(hasher);
+                    self.overlay.notice.hash(hasher);
+                }
+                config::OverlayMode::Debug => {
+                    self.overlay.lines.len().hash(hasher);
+                    for reading in &self.overlay.lines {
+                        reading.shown().hash(hasher);
+                    }
+                }
+                config::OverlayMode::Statistics => {
+                    self.overlay.statistics.hash(hasher);
+                }
+            }
+        }
+        self.toast.hash(hasher);
+    }
+}
+
 /// Digests what the overlay pass draws: the stream's monotonic overlay revision, the title and
 /// toast, the language, the size and scale it draws at (`surface`) and whether a live screen is
 /// up. Equal digests draw the same shapes, so `gui::overlay_must_run` can repaint them without
@@ -2319,6 +2395,7 @@ fn overlay_digest(
     audio_muted_badge: bool,
     touchpad_text: bool,
     lens: Option<[u32; 4]>,
+    other_hud: Option<OtherHudDigest<'_>>,
 ) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -2326,6 +2403,20 @@ fn overlay_digest(
     audio_muted_badge.hash(&mut hasher);
     touchpad_text.hash(&mut hasher);
     lens.hash(&mut hasher);
+    s.split_view()
+        .map(|v| {
+            [
+                v.area.x.to_bits(),
+                v.area.y.to_bits(),
+                v.area.w.to_bits(),
+                v.area.h.to_bits(),
+            ]
+        })
+        .hash(&mut hasher);
+    other_hud.is_some().hash(&mut hasher);
+    if let Some(other) = other_hud {
+        other.hash_into(&mut hasher);
+    }
     s.mobile.controls_pane.is_some().hash(&mut hasher);
     osc_visible.hash(&mut hasher);
     if osc_visible {
@@ -3288,5 +3379,106 @@ mod overlay_font_tests {
             "loading must stay false after superseded List"
         );
         assert!(ctl.switching_to.is_none());
+    }
+
+    #[test]
+    fn split_screen_other_hud_digest_stays_cached_when_unchanged_and_updates_on_change() {
+        use std::hash::{Hash, Hasher};
+
+        let digest_of = |other: Option<OtherHudDigest<'_>>| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            other.is_some().hash(&mut hasher);
+            if let Some(hud) = other {
+                hud.hash_into(&mut hasher);
+            }
+            hasher.finish()
+        };
+
+        let mut overlay = stream::Overlay::default();
+        overlay.compact = stream::overlay::Compact {
+            health: nightjar_policy::overlay::Health::Good,
+            text: "120.0 fps · 4 ms RTT".to_owned(),
+        };
+        overlay.micro = stream::overlay::Compact {
+            health: nightjar_policy::overlay::Health::Good,
+            text: "120 · 4".to_owned(),
+        };
+        overlay.statistics = vec![
+            ("Stream".to_owned(), "1920x1080 · 120 fps".to_owned()),
+            ("Network".to_owned(), "4 ms".to_owned()),
+        ];
+
+        let base = OtherHudDigest {
+            area: Some([
+                960.0f32.to_bits(),
+                0.0f32.to_bits(),
+                960.0f32.to_bits(),
+                1080.0f32.to_bits(),
+            ]),
+            overlay_visible: true,
+            overlay_mode: config::OverlayMode::Compact,
+            overlay_corner: config::OverlayCorner::TopLeft,
+            overlay_opacity: 80,
+            overlay_size: 100,
+            app_name: "Hades",
+            host_name: "DeskPC",
+            overlay: &overlay,
+            toast: None,
+        };
+
+        let d0 = digest_of(Some(base));
+        // Unchanged second-side HUD keeps an identical digest so gui::overlay_must_run stays cached.
+        assert_eq!(d0, digest_of(Some(base)));
+        assert!(!gui::overlay_must_run(Some(d0), d0, false, false, false));
+        assert_ne!(d0, digest_of(None));
+
+        // Changing compact text, toast, corner, size, opacity, title, or area invalidates the cache.
+        let mut updated_overlay = overlay.clone();
+        updated_overlay.compact.text = "119.5 fps · 5 ms RTT".to_owned();
+        let d_text = digest_of(Some(OtherHudDigest {
+            overlay: &updated_overlay,
+            ..base
+        }));
+        assert_ne!(d0, d_text);
+        assert!(gui::overlay_must_run(Some(d0), d_text, false, false, false));
+
+        let d_toast = digest_of(Some(OtherHudDigest {
+            toast: Some("Reconnecting"),
+            ..base
+        }));
+        assert_ne!(d0, d_toast);
+
+        let d_corner = digest_of(Some(OtherHudDigest {
+            overlay_corner: config::OverlayCorner::BottomRight,
+            ..base
+        }));
+        assert_ne!(d0, d_corner);
+
+        let d_area = digest_of(Some(OtherHudDigest {
+            area: Some([
+                0.0f32.to_bits(),
+                540.0f32.to_bits(),
+                1920.0f32.to_bits(),
+                540.0f32.to_bits(),
+            ]),
+            ..base
+        }));
+        assert_ne!(d0, d_area);
+
+        // Statistics mode reflects changes to statistics rows.
+        let stats_base = OtherHudDigest {
+            overlay_mode: config::OverlayMode::Statistics,
+            ..base
+        };
+        let d_stats = digest_of(Some(stats_base));
+        let mut stats_changed = overlay.clone();
+        stats_changed.statistics[1].1 = "9 ms".to_owned();
+        assert_ne!(
+            d_stats,
+            digest_of(Some(OtherHudDigest {
+                overlay: &stats_changed,
+                ..stats_base
+            }))
+        );
     }
 }
