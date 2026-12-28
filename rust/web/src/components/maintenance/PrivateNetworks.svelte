@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import { api, ApiError, type PrivateNetworks } from '../../lib/api';
   import { hostText } from '../../lib/i18n';
   import { poll } from '../../lib/format';
   import Panel from '../Panel.svelte';
+  import { removeNetwork, type NetworkProfile } from './private-networks';
   import { reason } from './util';
 
   // Undefined until the first read, null when this browser cannot manage networks.
@@ -17,6 +18,8 @@
   let problem = $state('');
   let refreshProblem = $state('');
   let sequence = 0;
+  let alive = true;
+  onDestroy(() => (alive = false));
 
   async function refresh() {
     if (busy) return;
@@ -34,21 +37,35 @@
     }
   }
 
-  async function change(remove?: string) {
-    if (busy) return;
+  async function mutate(task: () => Promise<PrivateNetworks>, resetForm: boolean) {
+    if (busy || !alive) return;
     busy = true;
     ++sequence;
     problem = '';
     try {
-      snapshot = await api.health.changeNetwork(remove ? {remove} : {provider, network, acceptRoutes});
+      const next = await task();
+      if (!alive) return;
+      snapshot = next;
       refreshProblem = '';
-      network = '';
-      acceptRoutes = false;
+      if (resetForm) {
+        network = '';
+        acceptRoutes = false;
+      }
     } catch (error) {
+      if (!alive) return;
       problem = hostText(reason(error));
     } finally {
-      busy = false;
+      if (alive) busy = false;
     }
+  }
+
+  async function add() {
+    await mutate(() => api.health.changeNetwork({ provider, network, acceptRoutes }), true);
+  }
+
+  async function remove(profile: NetworkProfile) {
+    if (busy) return;
+    await removeNetwork(profile, (task) => mutate(task, false));
   }
 
   async function signIn(id: string) {
@@ -112,7 +129,7 @@
           {:else}
             <span>{profile.detail || 'Connecting…'}</span>
           {/if}
-          <button type="button" disabled={busy} onclick={() => change(profile.id)}>Remove</button>
+          <button type="button" disabled={busy} onclick={() => remove(profile)}>Remove</button>
         </div>
       {/each}
       {#if supported && !snapshot.enabled}
@@ -130,7 +147,7 @@
             maxlength={provider === 'zerotier' ? 16 : 256} />
         </label>
         <label><input type="checkbox" bind:checked={acceptRoutes} /> Accept subnet routes on this network</label>
-        <button type="button" disabled={busy || (provider === 'zerotier' && !network)} onclick={() => change()}>Add network</button>
+        <button type="button" disabled={busy || (provider === 'zerotier' && !network)} onclick={add}>Add network</button>
       {/if}
       {#if problem || refreshProblem}<p role="alert">{problem || refreshProblem}</p>{/if}
     </div>

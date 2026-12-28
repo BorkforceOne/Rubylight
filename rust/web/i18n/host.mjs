@@ -30,7 +30,9 @@ const PLACES = [
   '../client/protocol/native-api/src/mcp_ipc/assist/proposals.rs',
   '../client/protocol/traverse/src/overlay/messages.rs',
   'windows/io/src/nucleus/session.rs', 'windows/io/src/nucleus/session/launch.rs',
-  'core/config/src', 'core/session/src/log_analysis.rs', 'core/session/src/usbip_doctor.rs', 'core/session/src/quick_suspend',
+  'windows/io/src/split_games.rs', 'windows/io/src/split_games/helper.rs',
+  'host/stream/src/process/split_games.rs',
+  'core/config/src', 'core/session/src/split_games.rs', 'core/session/src/log_analysis.rs', 'core/session/src/usbip_doctor.rs', 'core/session/src/quick_suspend',
   'core/session/src/settings_backup.rs', 'core/session/src/settings_backup', 'core/session/src/device_overrides.rs',
   'core/session/src/library', 'core/session/src/invites.rs', 'core/session/src/nucleus', 'core/session/src/wake',
   'core/session/src/steam/accounts/switch.rs', 'core/session/src/workstation', 'core/session/src/session_state.rs', 'core/session/src/hub_sync.rs',
@@ -63,7 +65,7 @@ const PARTS = new RegExp(`^(${[
   /the Steam Controller|the controller with the on-screen Steam Controller controls/,
   /neither the Rubylight VHF input driver nor .*|(it|the virtual touchpad) could not be plugged in: \{error\}/,
   /did not finish within 120 seconds|could not start \(\{error\}\)|ended with exit code \{code\}/,
-  /Audio capture interrupted .*|Stream ended: \{error\}|DualSense USB attachment failed; .*|Controller setup has not finished: \{value\}|The encoder check failed: \{cause\}|sending silence until .*|reopening audio capture .*|Switch 2 Pro Controller unavailable .*|, or choose \{got\}| of \{value\}/,
+  /Audio capture interrupted .*|Stream ended: \{error\}|DualSense USB attachment failed; .*|Controller setup has not finished: \{value\}|The encoder check failed: \{cause\}|sending silence until .*|reopening audio capture .*|Switch 2 Pro Controller unavailable .*|, or choose \{got\}| of \{value\}|Game \{value\}\. \{text\}/,
 ].map((part) => part.source).join('|')})$`);
 const SKIP = /nucleus\/fake\.rs$|workstation\/session_rate\.rs$/;
 /** Mostly names of games: only what ends as a sentence counts. */

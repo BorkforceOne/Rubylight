@@ -361,6 +361,26 @@ test('private network validation and errors translate while provider details sta
   }
 });
 
+test('two games on one TV errors and runtime notices translate, including Game N prefixes', () => {
+  try {
+    i18n.useLanguage('de', languageFile('de', [], 'console'));
+    assert.equal(
+      i18n.hostText('Two games on one TV requires a Windows host.'),
+      '„Zwei Spiele auf einem Fernseher“ erfordert einen Windows-Host.',
+    );
+    assert.equal(
+      i18n.hostText("Game 1. No game window appeared. Choose the game's own executable and turn on windowed mode."),
+      'Spiel 1. Es ist kein Spielfenster erschienen. Wähle die eigene Programmdatei des Spiels und aktiviere den Fenstermodus.',
+    );
+    assert.equal(
+      i18n.hostText('The shared display is unavailable. Waiting for it to return.'),
+      'Der gemeinsame Bildschirm ist nicht verfügbar. Es wird gewartet, bis er zurückkehrt.',
+    );
+  } finally {
+    inEnglish();
+  }
+});
+
 test('why a game keeps another Steam account or stays closed is said in the language', () => {
   const english = "The game was not started. Steam on the PC still uses the account of the device that played before, and that one goes first. Steam did not close when asked. Close it on the PC, then try again.";
   const refused = 'Background games have stereo sound. Set the sound of this device to stereo, then start the game again.';
