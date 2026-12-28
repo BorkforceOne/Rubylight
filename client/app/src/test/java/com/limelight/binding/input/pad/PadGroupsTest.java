@@ -79,6 +79,18 @@ public class PadGroupsTest extends ModernControllerHarness {
         assertEquals("menu", restored.customButton("k162").groupId);
     }
 
+    @Test public void malformedOpenerCannotAdoptMembersByRepairingItsId() {
+        PadLayout draft = buttons(false);
+        draft.customButton("menu").id = "m!enu";
+        PadLayout wire = PadLayout.parse(draft.serialize());
+        assertNull(wire.customButton("menu"));
+        assertEquals("", wire.customButton("k9").groupId);
+        PadLayout json = new PadLayout();
+        assertTrue(PadCustomButtonCodec.applyJson(json, PadCustomButtonCodec.toJson(draft)));
+        assertNull(json.customButton("menu"));
+        assertEquals("", json.customButton("k9").groupId);
+    }
+
     @Test public void anEmptyGroupDoesNotCatchTheNextPressInPlayOrTest() {
         PadLayout draft = buttons(true);
         for (String id : List.of("k162", "k160", "k9")) draft.removeCustomButton(id);

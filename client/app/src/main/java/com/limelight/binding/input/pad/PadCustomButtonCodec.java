@@ -265,12 +265,14 @@ public final class PadCustomButtonCodec {
         String[] fields = body.split(",", -1);
         if (fields.length < 11) return null;
         try {
-            String id = PadTouchZone.sanitizeId(unescape(fields[0]), null);
+            String rawId = unescape(fields[0]);
+            String id = PadTouchZone.sanitizeId(rawId, null);
             if (id == null) return null;
             PadCustomButton b = new PadCustomButton(id);
             b.shape = PadCustomButton.Shape.valueOf(fields[1].trim().toUpperCase(Locale.ROOT));
             PadCustomButton.BindingKind kind =
                     PadCustomButton.BindingKind.valueOf(fields[2].trim().toUpperCase(Locale.ROOT));
+            if (kind == PadCustomButton.BindingKind.GROUP && !id.equals(rawId)) return null;
             if (!applyBindingSpec(b, kind, fields[3])) return null;
             b.setCenter(Float.parseFloat(fields[4]), Float.parseFloat(fields[5]));
             b.setSize(Float.parseFloat(fields[6]), Float.parseFloat(fields[7]));
@@ -595,6 +597,7 @@ public final class PadCustomButtonCodec {
             b.shape = PadCustomButton.Shape.valueOf(map.str("shape", "round").toUpperCase(Locale.ROOT));
             PadCustomButton.BindingKind kind = PadCustomButton.BindingKind.valueOf(
                     map.str("binding_kind", "key").toUpperCase(Locale.ROOT));
+            if (kind == PadCustomButton.BindingKind.GROUP && !id.equals(map.str("id", ""))) return null;
             Object rawKeys = map.get("keys");
             int[] vks = extractVks(rawKeys);
             if (kind == PadCustomButton.BindingKind.MOUSE_BUTTON) {
