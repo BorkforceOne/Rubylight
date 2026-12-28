@@ -571,6 +571,7 @@ public class GameSirHidControllerTest {
 
     @Test
     public void usbServicePermissionDenialNeverClaimsYellowMode() throws Exception {
+        String before = ReflectionHelpers.callStaticMethod(com.limelight.utils.ProblemReport.class, "usbDriverSection");
         PreferenceManager.getDefaultSharedPreferences(app).edit()
                 .putBoolean("checkbox_usb_driver", true)
                 .putBoolean("checkbox_usb_bind_all", true).commit();
@@ -598,6 +599,8 @@ public class GameSirHidControllerTest {
                     .putExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false));
             UsbPads.await(() -> completed.get() == 1);
             assertEquals(0, UsbPads.Connection.claims.get());
+            assertEquals(before, ReflectionHelpers.<String>callStaticMethod(
+                    com.limelight.utils.ProblemReport.class, "usbDriverSection"));
             assertEquals(0, UsbPads.Connection.closes.get());
             List<AbstractController> controllers =
                     ReflectionHelpers.getField(service.get(), "controllers");

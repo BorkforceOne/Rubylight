@@ -24,6 +24,19 @@ import static org.junit.Assert.assertTrue;
 public class ProblemReportHeaderTest {
     private static final long TIME = 1_793_962_338_750L; // 2026-11-06T...: only the format matters
 
+    @Test public void reportIncludesOnlyTheEightMostRecentUsbDriverSelections() throws Exception {
+        try (var controller = Robolectric.buildActivity(Activity.class).create()) {
+            Activity activity = controller.get();
+            for (int i = 0; i < 9; i++) ProblemReport.recordUsbDriver("Xbox 360 255/93/" + i + "[IN,OUT]");
+            ProblemReport.write(activity);
+            String report = Files.readString(activity.getCacheDir().toPath()
+                    .resolve(ProblemReport.REPORT_ROOT).resolve(ProblemReport.REPORT_NAME));
+            assertTrue(report.contains("Recent USB controller drivers"));
+            assertFalse(report.contains("Xbox 360 255/93/0[IN,OUT]"));
+            for (int i = 1; i < 9; i++) assertTrue(report.contains("Xbox 360 255/93/" + i + "[IN,OUT]"));
+        }
+    }
+
     @Test public void reportOmitsWakeRelayAssignments() throws Exception {
         try (var controller = Robolectric.buildActivity(Activity.class).create()) {
             Activity activity = controller.get();
