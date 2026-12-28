@@ -1,7 +1,7 @@
 //! Optional Gamescope for a private launch. Only the matching compositor, helper and
 //! Vulkan layer understand this combination of fractional refresh, pacing and HDR.
-use super::{Command, CommandCancellation, Path, PathBuf, Rate, Result, find_program};
-use std::{env, time::Duration};
+use super::{BTreeMap, Command, CommandCancellation, Path, PathBuf, Rate, Result, find_program};
+use std::{env, ffi::OsString, time::Duration};
 
 /// How long a compositor may take until it names its picture and its display.
 const START: Duration = Duration::from_secs(15);
@@ -21,28 +21,53 @@ fn package(binary: PathBuf) -> Option<PathBuf> {
     Some(binary)
 }
 
-fn prepend(dir: &Path, key: &str) -> Option<std::ffi::OsString> {
-    let current = env::var_os(key);
-    env::join_paths(
-        std::iter::once(dir.to_owned()).chain(current.iter().flat_map(env::split_paths)),
-    )
-    .ok()
-}
-
 fn private(binary: PathBuf) -> Option<Command> {
     let binary = package(binary)?;
-    let dir = binary.parent()?;
-    let mut command = Command::new(&binary);
-    // Gamescope calls gamescopereaper by name. Its nested game enables the implicit
-    // layer. Suppress the distro layer only inside this process tree.
-    command
-        .env("PATH", prepend(dir, "PATH")?)
-        .env(
-            "VK_ADD_IMPLICIT_LAYER_PATH",
-            prepend(dir, "VK_ADD_IMPLICIT_LAYER_PATH")?,
-        )
-        .env("DISABLE_GAMESCOPE_WSI", "1");
-    Some(command)
+    // A directory containing a colon cannot be a search path entry.
+    env::join_paths([binary.parent()?]).ok()?;
+    Some(Command::new(binary))
+}
+
+fn value(extras: &BTreeMap<String, String>, key: &str) -> Option<OsString> {
+    extras
+        .get(key)
+        .map(OsString::from)
+        .or_else(|| env::var_os(key))
+}
+
+/// Apply after the game's environment. Gamescope finds its reaper by name and
+/// its children need the matching implicit layer instead of the distro copy.
+pub(in crate::process::spawn) fn private_environment(
+    command: &mut Command,
+    dir: &Path,
+    extras: &BTreeMap<String, String>,
+) -> Result<()> {
+    for key in ["PATH", "VK_ADD_IMPLICIT_LAYER_PATH"] {
+        let current = value(extras, key);
+        let paths =
+            std::iter::once(dir.to_owned()).chain(current.iter().flat_map(env::split_paths));
+        command.env(key, env::join_paths(paths)?);
+    }
+    command.env("DISABLE_GAMESCOPE_WSI", "1");
+    Ok(())
+}
+
+pub(super) fn game_env(
+    command: &mut Command,
+    layer: Option<&Path>,
+    extras: &BTreeMap<String, String>,
+) {
+    command.arg("/usr/bin/env");
+    // Only the reaper needs the private bin directory. Keep the layer for the game.
+    if layer.is_some() {
+        if let Some(path) = value(extras, "PATH") {
+            let mut assignment = OsString::from("PATH=");
+            assignment.push(path);
+            command.arg(assignment);
+        } else {
+            command.args(["-u", "PATH"]);
+        }
+    }
 }
 
 pub(super) fn launch<T>(
@@ -197,6 +222,46 @@ fn gamescope_requires_the_matching_helper_and_layer() {
     )
     .unwrap();
     assert_eq!(package(binary.clone()), Some(binary));
+}
+
+#[test]
+fn private_gamescope_and_game_receive_their_own_paths() {
+    use super::{Job, Lifetime, Process, Read, Stdio};
+    let dir = Path::new("/private");
+    let mut command = Command::new("/bin/sh");
+    command.args([
+        "-c",
+        r#"echo "$PATH"
+echo "$VK_ADD_IMPLICIT_LAYER_PATH"
+echo "$DISABLE_GAMESCOPE_WSI"
+exec "$@""#,
+        "gamescope",
+    ]);
+    let extras = [
+        ("PATH".into(), "/game/bin:/usr/bin".into()),
+        ("VK_ADD_IMPLICIT_LAYER_PATH".into(), "/game/layers".into()),
+        ("DISABLE_GAMESCOPE_WSI".into(), "0".into()),
+    ]
+    .into();
+    game_env(&mut command, Some(dir), &extras);
+    command.args(["/usr/bin/printenv", "PATH", "VK_ADD_IMPLICIT_LAYER_PATH"]);
+    let (_child, (_, output, _)) = Process::start(
+        command,
+        None,
+        &extras,
+        Lifetime::Gamescope(Job::new(false), Some(dir)),
+        Stdio::piped,
+    )
+    .unwrap();
+    let mut actual = String::new();
+    output.unwrap().read_to_string(&mut actual).unwrap();
+    let dir = dir.display();
+    assert_eq!(
+        actual,
+        format!(
+            "{dir}:/game/bin:/usr/bin\n{dir}:/game/layers\n1\n/game/bin:/usr/bin\n{dir}:/game/layers\n"
+        )
+    );
 }
 
 #[test]

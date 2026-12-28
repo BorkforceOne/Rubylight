@@ -64,11 +64,11 @@ pub fn user_environment() -> Result<BTreeMap<String, String>> {
         .collect())
 }
 
-enum Lifetime {
+enum Lifetime<'a> {
     /// Ends with its owner.
     Owned,
     /// An owned compositor, with a private display and startup pipe.
-    Gamescope(Job),
+    Gamescope(Job, Option<&'a Path>),
     /// Outlives the host: started in a systemd scope of its own where there is one.
     Detached,
 }
@@ -150,15 +150,11 @@ impl Process {
         mut command: Command,
         directory: Option<&Path>,
         extras: &BTreeMap<String, String>,
-        lifetime: Lifetime,
+        lifetime: Lifetime<'_>,
         stdio: impl Fn() -> Stdio,
     ) -> Result<(Self, Pipes)> {
         let detached = matches!(lifetime, Lifetime::Detached);
-        let headless = matches!(lifetime, Lifetime::Gamescope(_));
-        let mut job = match lifetime {
-            Lifetime::Gamescope(job) => job,
-            _ => Job::new(!detached),
-        };
+        let headless = matches!(lifetime, Lifetime::Gamescope(..));
         for name in HOST_ONLY {
             command.env_remove(name);
         }
@@ -168,6 +164,15 @@ impl Process {
             }
             command.env(key, value);
         }
+        let mut job = match lifetime {
+            Lifetime::Gamescope(job, layer) => {
+                if let Some(dir) = layer {
+                    headless::private_environment(&mut command, dir, extras)?;
+                }
+                job
+            }
+            _ => Job::new(!detached),
+        };
         command.env(MARKER, &job.group.marker);
         if let Some(directory) = directory {
             anyhow::ensure!(
@@ -327,7 +332,7 @@ impl Process {
         directory: Option<&Path>,
         elevated: bool,
         extras: &BTreeMap<String, String>,
-        lifetime: Lifetime,
+        lifetime: Lifetime<'_>,
     ) -> Result<Self> {
         if command.contains('\0') {
             bail!("shell command contains NUL");
@@ -335,7 +340,7 @@ impl Process {
         Target::User { elevated }.allowed()?;
         let shell = std::ffi::OsStr::new("/bin/sh");
         let mut line = match lifetime {
-            Lifetime::Owned | Lifetime::Gamescope(_) => Command::new(shell),
+            Lifetime::Owned | Lifetime::Gamescope(..) => Command::new(shell),
             Lifetime::Detached => outside_unit(shell),
         };
         line.arg("-c").arg(shell_command(command));

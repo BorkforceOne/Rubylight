@@ -2,6 +2,8 @@
 //! launch ends its display, game and launchers together, even across a disconnect.
 mod compositor;
 
+pub(super) use compositor::private_environment;
+
 use super::{Job, Lifetime, Process};
 use crate::process::{
     CommandCancellation, command_arguments, command_target, find_program,
@@ -237,23 +239,19 @@ impl Process {
             command
                 .args(["--backend", "headless", "--expose-wayland"])
                 .args(["-W", &width, "-H", &height, "-w", &width, "-h", &height]);
-            match steam {
-                Some(Steam::Controller) => {
-                    command.arg("-e");
-                }
-                // As gamescope does for `-e`: Steam opens a game's web links in the stream, where a
-                // browser would open them on the desktop.
-                Some(Steam::Desktop) => {
-                    command.env("SRT_URLOPEN_PREFER_STEAM", "1");
-                }
-                None => {}
+            if matches!(steam, Some(Steam::Controller)) {
+                command.arg("-e");
             }
             // The game cannot supply messages on the compositor's discovery pipe. Pass every
             // argument literally, including ROM names and imported commands.
             command.args(["--", "/bin/sh", "-c", "exec \"$@\" 2>&1", "rubylight"]);
             // Scope the output to the game, leaving gamescope's video node and the desktop alone.
+            compositor::game_env(&mut command, layer, environment);
+            if matches!(steam, Some(Steam::Desktop)) {
+                // As with -e, open web links in Steam instead of the desktop browser.
+                command.arg("SRT_URLOPEN_PREFER_STEAM=1");
+            }
             command
-                .arg("/usr/bin/env")
                 .arg(format!("PULSE_SINK={sink}"))
                 .arg(format!("PIPEWIRE_NODE={sink}"));
             if let Some(name) = profile {
@@ -269,7 +267,7 @@ impl Process {
                 command,
                 directory,
                 environment,
-                Lifetime::Gamescope(job),
+                Lifetime::Gamescope(job, layer),
                 Stdio::null,
             )?;
             let mut output = output.context("Missing gamescope startup pipe")?;
