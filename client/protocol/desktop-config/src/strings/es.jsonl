@@ -3483,6 +3483,7 @@
 ["Network ID (16 hex digits)", "ID de red (16 dígitos hexadecimales)"]
 ["Accept subnet routes", "Aceptar rutas de subred"]
 ["Sign in", "Iniciar sesión"]
+["Scan this code with your phone to sign in.", "Escanea este código con el teléfono para iniciar sesión."]
 ["Approve this device in the network console.", "Autoriza este dispositivo en la consola de red."]
 ["Sound buffer", "Búfer de sonido"]
 ["Choose Automatic to hold only the sound late packets need, or a fixed least buffer if sound still crackles on a busy Wi-Fi. A larger buffer covers longer pauses, but sound then comes later than the picture by that much; applies to the next stream.", "Elige Automático para retener solo el sonido que necesitan los paquetes tardíos, o un búfer mínimo fijo si el sonido aún chasquea en una Wi-Fi ocupada. Un búfer mayor cubre pausas más largas, pero el sonido llega entonces más tarde que la imagen por ese tiempo; se aplica a la siguiente transmisión."]

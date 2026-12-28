@@ -3483,6 +3483,7 @@
 ["Network ID (16 hex digits)", "ID mạng (16 chữ số thập lục phân)"]
 ["Accept subnet routes", "Chấp nhận tuyến mạng con"]
 ["Sign in", "Đăng nhập"]
+["Scan this code with your phone to sign in.", "Quét mã này bằng điện thoại để đăng nhập."]
 ["Approve this device in the network console.", "Phê duyệt thiết bị này trong bảng điều khiển mạng."]
 ["Sound buffer", "Bộ đệm âm thanh"]
 ["Choose Automatic to hold only the sound late packets need, or a fixed least buffer if sound still crackles on a busy Wi-Fi. A larger buffer covers longer pauses, but sound then comes later than the picture by that much; applies to the next stream.", "Chọn Tự động để giữ đúng lượng âm thanh các gói đến muộn cần, hoặc bộ đệm tối thiểu cố định nếu âm thanh vẫn rè khi Wi-Fi đông. Bộ đệm lớn hơn che các khoảng dừng dài hơn, nhưng khi đó âm thanh đến muộn hơn hình ảnh đúng bằng khoảng đó; áp dụng từ phiên stream sau."]

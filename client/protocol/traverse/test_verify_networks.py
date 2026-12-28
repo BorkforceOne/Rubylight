@@ -68,6 +68,16 @@ class NetworkPayloadTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unexpected tsnet build"):
                 check_payload(name, elf, record.replace(b"linux", b"android"), arch, "linux")
 
+    def test_webos_requires_arm32_and_the_go_resolver(self):
+        elf = b"\x7fELF\x01\x01" + bytes(10) + b"\x03\0\x28\0" + self.pe
+        inventory = self.inventory.replace("windows amd64", "linux arm")
+        name = "lib/librltsnet.so"
+        check_inventory(name, elf, inventory.replace(TAGS, TAGS + ",netgo"), "arm", "webos")
+        with self.assertRaisesRegex(ValueError, "unexpected tsnet build"):
+            check_inventory(name, elf, inventory, "arm", "webos")
+        with self.assertRaisesRegex(ValueError, "32-bit ARM"):
+            check_inventory(name, elf[:4] + b"\x02" + elf[5:], inventory, "arm", "webos")
+
     def test_linux_rejects_symlinked_provider(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp)

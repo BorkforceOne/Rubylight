@@ -97,7 +97,6 @@ const HIDDEN: &[&str] = &[
     "client_roaming",
     "jumbo_frames",
     "wifi_keepawake",
-    "internet_play",
     "wake_on_lan",
     "compact_overlay_device_info",
     "floating_stream_button",
@@ -250,6 +249,8 @@ pub(super) fn is_apple_tv_only(id: &str) -> bool {
 pub(super) fn hides(id: &str) -> bool {
     if cfg!(target_os = "tvos") {
         APPLE_TV_HIDDEN.contains(&id) || super::ios::hides(id)
+    } else if id == "internet_play" {
+        crate::platform_hooks::PRIVATE_NETWORKS.get().is_none()
     } else {
         HIDDEN.contains(&id)
     }

@@ -3483,6 +3483,7 @@
 ["Network ID (16 hex digits)", "네트워크 ID(16진수 16자리)"]
 ["Accept subnet routes", "서브넷 경로 허용"]
 ["Sign in", "로그인"]
+["Scan this code with your phone to sign in.", "휴대전화로 이 코드를 스캔하여 로그인하세요."]
 ["Approve this device in the network console.", "네트워크 콘솔에서 이 기기를 승인하세요."]
 ["Sound buffer", "사운드 버퍼"]
 ["Choose Automatic to hold only the sound late packets need, or a fixed least buffer if sound still crackles on a busy Wi-Fi. A larger buffer covers longer pauses, but sound then comes later than the picture by that much; applies to the next stream.", "지연된 패킷에 필요한 만큼만 소리를 유지하려면 자동을, 붐비는 Wi-Fi에서 소리가 계속 끊기면 고정 최소 버퍼를 선택하세요. 버퍼가 클수록 더 긴 간격을 메우지만 그만큼 소리가 화면보다 늦게 들립니다; 다음 스트림부터 적용됩니다."]

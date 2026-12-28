@@ -134,6 +134,14 @@ fetch_opus() {
 
 version="$(sed -n 's/.*versionName "\(.*\)".*/\1/p' "$root/app/build.gradle" | head -1)"
 extra=()
+if [[ ${RUBYLIGHT_NETWORK_SDKS:-0} == 1 ]]; then
+    extra+=(--notice "$root/CONTRIBUTORS.md")
+    networks="$target_root/webos-networks"
+    python3 "$here/traverse/webos_networks.py" "$networks"
+    for lib in librltsnet.so libzt.so; do
+        extra+=(--lib "$networks/$lib" --notice "$networks/$lib.notices.txt")
+    done
+fi
 if [ -n "${NIGHTJAR_WEBOS_OPUS:-}" ]; then
     extra+=(--lib "$NIGHTJAR_WEBOS_OPUS")
 else

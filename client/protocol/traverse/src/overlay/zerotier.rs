@@ -134,6 +134,11 @@ pub(super) fn available(path: &Path) -> bool {
     load(path, false).is_ok()
 }
 
+pub(super) fn probe(path: &Path) -> bool {
+    // Acquiring the idle service calls rubylight_zt_idle without creating a node.
+    acquire(path).is_ok()
+}
+
 #[cfg(target_os = "windows")]
 pub(super) fn check_socket_abi(path: &Path) -> io::Result<()> {
     const SERVICE_ERROR: SSize = -2;

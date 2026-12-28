@@ -72,6 +72,15 @@ pub const APP_ID: &str = "com.butterpollo.nightjar";
 
 #[cfg(target_os = "linux")]
 fn main() {
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new("--check-private-networks"))
+    {
+        if let Err(provider) = nightjar_core::internet::networks::check_libraries() {
+            eprintln!("nightjar: could not load {provider}");
+            std::process::exit(1);
+        }
+        return;
+    }
     std::process::exit(run());
 }
 
@@ -97,7 +106,7 @@ fn local_day(secs: u64) -> i64 {
 
 #[cfg(target_os = "linux")]
 fn register_platform_hooks() {
-    nightjar_desktop_config::register_internet_hook(nightjar_core::internet::set_enabled);
+    nightjar_desktop_config::register_internet_hook(app::internet_play);
     nightjar_desktop_ui::platform_hooks::register(platform_hooks());
 }
 

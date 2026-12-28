@@ -16,6 +16,8 @@ in src/NodeService.cpp and ZeroTierOne's osdep/OSUtils.cpp and OSUtils.hpp.
 See the patch in
 client/protocol/traverse/libzt/rubylight.patch, rust/THIRD_PARTY.md and
 the dependency notices and source archive accompanying the SDKs.
+The 2026-12-28 webOS build targets ARM glibc 2.24. Nightjar's TV sign-in
+uses Project Nayuki's qrcodegen 1.8.0 (MIT, see client/CONTRIBUTORS.md).
 
 ©2018 Valve Corporation. Steam and the Steam logo are trademarks and/or
 registered trademarks of Valve Corporation in the U.S. and/or other countries. All

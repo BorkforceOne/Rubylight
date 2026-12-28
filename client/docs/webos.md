@@ -83,6 +83,14 @@ For catalog maintainers, every stable release has `com.butterpollo.nightjar.mani
 
 Developer Mode expires after 50 hours unless you extend it in the Developer Mode app. Dev Manager can extend it for you.
 
+## Private networks
+
+In **Streaming**, turn on **Play over the internet** and open **Private networks**.
+Add the same network as the PC. For Tailscale, select **Sign in** and scan
+the code with your phone. Keep the code private and close it when done.
+For ZeroTier, enter the 16-digit network ID and approve the TV in the network
+console. Leaving the app suspends membership until you return.
+
 ## Build the .ipk
 
 On Linux or macOS, with [rustup](https://rustup.rs), [zig](https://ziglang.org) 0.15.2 and CMake installed:
@@ -90,6 +98,10 @@ On Linux or macOS, with [rustup](https://rustup.rs), [zig](https://ziglang.org) 
 ```bash
 protocol/build-webos.sh
 ```
+
+To include both providers, install Go 1.27.5 and Git, then run
+`RUBYLIGHT_NETWORK_SDKS=1 protocol/build-webos.sh`. CI checks the final
+package using QEMU with the ARM glibc 2.24 loader.
 
 - **Output:** `protocol/target/webos/com.butterpollo.nightjar_<version>_arm.ipk`. The version is the Android app's `versionName`.
 - **No LG SDK needed:** zig cross-compiles and links for the TV's 32-bit ARM userland, against the system library (glibc 2.24) of webOS 4, so that the app starts there too. The app opens NDL DirectMedia and libopus from the TV at run time.

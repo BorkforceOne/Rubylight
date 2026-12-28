@@ -96,6 +96,10 @@ fn library(provider: &str) -> Option<PathBuf> {
     if cfg!(target_os = "macos") && dir.ends_with("Contents/MacOS") {
         return Some(dir.parent()?.join("Frameworks").join(name));
     }
+    // The 32-bit ARM webOS package keeps its shared libraries under lib/.
+    if cfg!(all(target_os = "linux", target_arch = "arm", target_abi = "eabi")) {
+        return Some(dir.join("lib").join(name));
+    }
     Some(dir.join(name))
 }
 
@@ -126,11 +130,18 @@ fn installed(provider: &str, path: &Path) -> bool {
         }
 }
 
-/// Explicit packaging check. Resolve the real ABI without opening profiles or joining networks.
+/// Explicit packaging check. Call both SDKs without opening profiles or joining networks.
 pub fn check_libraries() -> Result<(), &'static str> {
     for provider in ["tailscale", "zerotier"] {
         let path = library(provider).ok_or(provider)?;
-        if !installed(provider, &path) || !usable(provider, &path) {
+        if !installed(provider, &path) {
+            return Err(provider);
+        }
+        let ready = match provider {
+            "tailscale" => tailscale::probe(&path),
+            _ => zerotier::probe(&path),
+        };
+        if !ready {
             return Err(provider);
         }
         #[cfg(target_os = "windows")]

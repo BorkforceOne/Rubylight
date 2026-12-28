@@ -173,7 +173,11 @@ impl<'a> App<'a> {
     }
 
     pub fn sdl_event(&mut self, e: &SdlEvent) {
-        self.background = background_after(self.background, e);
+        let background = background_after(self.background, e);
+        if self.background != background {
+            self.background = background;
+            super::network_background(background);
+        }
         match e.kind() {
             sdl::USEREVENT => {}
             sdl::QUIT | sdl::APP_TERMINATING => self.quit = true,

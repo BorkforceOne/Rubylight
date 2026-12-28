@@ -70,7 +70,7 @@ def checkout(work):
     (work / "REVISIONS").write_text("\n".join(records) + "\n", encoding="utf-8")
 
 
-def build(work, output, android_abi):
+def build(work, output, android_abi, webos=False):
     def run(*args):
         subprocess.run(args, cwd=work, check=True)
 
@@ -83,7 +83,8 @@ def build(work, output, android_abi):
     patch = Path(__file__).with_name("rubylight.patch").read_text(encoding="utf-8")
     subprocess.run(["git", "apply", "-"], cwd=work, input=patch.encode(), check=True)
 
-    windows = sys.platform == "win32" and not android_abi
+    native = not (android_abi or webos)
+    windows = sys.platform == "win32" and native
     options = [
         "-DCMAKE_BUILD_TYPE=Release", "-DCMAKE_POLICY_VERSION_MINIMUM=3.5",
         "-DALLOW_INSTALL_TARGET=OFF", "-DBUILD_STATIC_LIB=OFF",
@@ -94,7 +95,7 @@ def build(work, output, android_abi):
         "-DCMAKE_CXX_FLAGS=" + ("/std:c++17 /FIstdexcept /DOMIT_JSON_SUPPORT=1" if windows else "-include stdexcept"),
     ]
     arch = os.getenv("GOARCH")
-    if sys.platform == "darwin" and not android_abi and arch:
+    if sys.platform == "darwin" and native and arch:
         target = {"amd64": "x86_64", "arm64": "arm64"}[arch]
         options.append(f"-DCMAKE_OSX_ARCHITECTURES={target}")
     if windows:
@@ -120,7 +121,7 @@ def build(work, output, android_abi):
     name = "libzt.so"
     if windows:
         name = "zt-shared.dll"
-    elif sys.platform == "darwin" and not android_abi:
+    elif sys.platform == "darwin" and native:
         name = "libzt.dylib"
     (library,) = (work / "build").rglob(name)
     destination = output / ("libzt-shared.dll" if windows else name)
@@ -140,7 +141,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--android-abi", choices=["arm64-v8a", "armeabi-v7a", "x86", "x86_64"])
+    parser.add_argument("--webos", action="store_true")
     args = parser.parse_args()
     args.output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=args.output, prefix="zt-") as directory:
-        build(Path(directory).resolve(), args.output.resolve(), args.android_abi)
+        build(Path(directory).resolve(), args.output.resolve(), args.android_abi, args.webos)

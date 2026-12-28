@@ -3483,6 +3483,7 @@
 ["Network ID (16 hex digits)", "网络 ID（16 位十六进制数）"]
 ["Accept subnet routes", "接受子网路由"]
 ["Sign in", "登录"]
+["Scan this code with your phone to sign in.", "用手机扫描此二维码即可登录。"]
 ["Approve this device in the network console.", "在网络控制台中批准此设备。"]
 ["Sound buffer", "声音缓冲"]
 ["Choose Automatic to hold only the sound late packets need, or a fixed least buffer if sound still crackles on a busy Wi-Fi. A larger buffer covers longer pauses, but sound then comes later than the picture by that much; applies to the next stream.", "选择“自动”只保留延迟数据包所需的音频，若在繁忙的 Wi-Fi 上声音仍爆音，可选择固定的最小缓冲。更大的缓冲能覆盖更长的停顿，但声音会比画面晚同样多的时间；从下一次串流起生效。"]

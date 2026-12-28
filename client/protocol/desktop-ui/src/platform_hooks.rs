@@ -5,6 +5,7 @@
 #[cfg(test)]
 use std::cell::Cell;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, OnceLock};
 
@@ -71,6 +72,17 @@ pub struct PrivateNetworks {
 }
 
 pub static PRIVATE_NETWORKS: OnceLock<PrivateNetworks> = OnceLock::new();
+
+static LOGIN_GENERATION: AtomicUsize = AtomicUsize::new(0);
+
+/// Invalidate a revealed sign-in code even if the app draws no frames while hidden.
+pub fn hide_network_login() {
+    LOGIN_GENERATION.fetch_add(1, Ordering::Relaxed);
+}
+
+pub(crate) fn login_generation() -> usize {
+    LOGIN_GENERATION.load(Ordering::Relaxed)
+}
 
 /// Callbacks provided by `nightjar-desktop` (or `nightjar-webos`) at startup for hardware/platform queries.
 #[derive(Clone, Copy)]

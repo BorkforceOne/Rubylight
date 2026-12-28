@@ -754,6 +754,16 @@ fn host_record_from_entry_preserves_shared_and_extra_fields() {
 }
 
 #[test]
+fn saving_in_the_background_cannot_restart_a_membership() {
+    use super::{memberships_enabled, network_background};
+    network_background(true);
+    assert!(!memberships_enabled(true));
+    network_background(false);
+    assert!(!memberships_enabled(false));
+    assert!(memberships_enabled(true));
+}
+
+#[test]
 fn controllers_play_the_app_in_front_until_nightjar_is_back() {
     use super::command::may_start;
     use crate::sdl;

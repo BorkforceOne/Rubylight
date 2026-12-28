@@ -53,6 +53,18 @@ def problems(files=None, **reports):
 
 
 class PackageProblemsTest(unittest.TestCase):
+    def test_network_build_requires_both_libraries_with_their_own_sonames(self):
+        files = dict(FILES)
+        reports = {BINARY: PROGRAM, FILES[checker.SDL]: SDL, FILES[checker.OPUS]: OPUS}
+        for path in checker.NETWORKS:
+            files[path] = b"\x7fELF " + path.encode()
+            reports[files[path]] = HEADER + SONAME.format(Path(path).name)
+        self.assertEqual(checker.package_problems(files, inspect=reports.get, networks=True), [])
+        self.assertEqual(len(checker.package_problems(files, inspect=reports.get)), 2)
+        files.pop("lib/libzt.so")
+        self.assertEqual(checker.package_problems(files, inspect=reports.get, networks=True),
+                         ["lib/libzt.so is missing"])
+
     def test_a_real_package_passes(self):
         self.assertEqual(problems(), [])
 

@@ -3483,6 +3483,7 @@
 ["Network ID (16 hex digits)", "ID du réseau (16 chiffres hexadécimaux)"]
 ["Accept subnet routes", "Accepter les routes de sous-réseau"]
 ["Sign in", "Se connecter"]
+["Scan this code with your phone to sign in.", "Scannez ce code avec votre téléphone pour vous connecter."]
 ["Approve this device in the network console.", "Autorisez cet appareil dans la console du réseau."]
 ["Sound buffer", "Tampon sonore"]
 ["Choose Automatic to hold only the sound late packets need, or a fixed least buffer if sound still crackles on a busy Wi-Fi. A larger buffer covers longer pauses, but sound then comes later than the picture by that much; applies to the next stream.", "Choisissez Automatique pour ne garder que le son nécessaire aux paquets en retard, ou un tampon minimal fixe si le son craque encore sur un Wi-Fi chargé. Un tampon plus grand couvre des pauses plus longues, mais le son arrive alors plus tard que l’image d’autant ; s’applique à la prochaine diffusion."]

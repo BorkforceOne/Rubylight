@@ -3483,6 +3483,7 @@
 ["Network ID (16 hex digits)", "ID мережі (16 шістнадцяткових цифр)"]
 ["Accept subnet routes", "Приймати маршрути підмереж"]
 ["Sign in", "Увійти"]
+["Scan this code with your phone to sign in.", "Щоб увійти, відскануйте цей код телефоном."]
 ["Approve this device in the network console.", "Схваліть цей пристрій у консолі мережі."]
 ["Sound buffer", "Звуковий буфер"]
 ["Choose Automatic to hold only the sound late packets need, or a fixed least buffer if sound still crackles on a busy Wi-Fi. A larger buffer covers longer pauses, but sound then comes later than the picture by that much; applies to the next stream.", "Виберіть «Автоматично», щоб тримати лише стільки звуку, скільки потрібно запізнілим пакетам, або фіксований мінімальний буфер, якщо звук усе ще тріщить у завантаженому Wi-Fi. Більший буфер покриває довші паузи, але тоді звук приходить пізніше за зображення на цю саму величину; діє з наступного стріму."]

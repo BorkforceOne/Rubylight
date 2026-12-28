@@ -3483,6 +3483,7 @@
 ["Network ID (16 hex digits)", "ID rete (16 cifre esadecimali)"]
 ["Accept subnet routes", "Accetta percorsi di sottorete"]
 ["Sign in", "Accedi"]
+["Scan this code with your phone to sign in.", "Scansiona questo codice con il telefono per accedere."]
 ["Approve this device in the network console.", "Approva questo dispositivo nella console di rete."]
 ["Sound buffer", "Buffer audio"]
 ["Choose Automatic to hold only the sound late packets need, or a fixed least buffer if sound still crackles on a busy Wi-Fi. A larger buffer covers longer pauses, but sound then comes later than the picture by that much; applies to the next stream.", "Scegli Automatico per tenere solo l'audio necessario ai pacchetti in ritardo, o un buffer minimo fisso se l'audio scoppietta ancora su un Wi-Fi affollato. Un buffer più grande copre pause più lunghe, ma l'audio arriva poi più tardi dell'immagine di altrettanto; vale dal prossimo streaming."]

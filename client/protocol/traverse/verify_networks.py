@@ -8,13 +8,14 @@ import struct
 import tarfile
 import zipfile
 
-from build_networks import ROOT, TAGS
+from build_networks import ROOT, TAGS, WEBOS_TAGS
 from libzt.build import REVISION
 
 
 def check_inventory(library, binary, record, arch, platform=None):
     # The notice follows the payload through signing. Check the target against
     # the executable itself and the linked module inventory against the lock.
+    tags = TAGS
     if library.endswith(".dll"):
         platform = "windows"
         pe = int.from_bytes(binary[60:64], "little")
@@ -33,6 +34,10 @@ def check_inventory(library, binary, record, arch, platform=None):
         machine = {"arm64": 183, "amd64": 62}[arch]
         if binary[:6] != b"\x7fELF\x02\x01" or binary[16:20] != struct.pack("<HH", 3, machine):
             raise ValueError(f"{library}: wrong Linux architecture or library type")
+    elif platform == "webos":
+        if arch != "arm" or binary[:6] != b"\x7fELF\x01\x01" or binary[16:20] != struct.pack("<HH", 3, 40):
+            raise ValueError(f"{library}: expected a 32-bit ARM shared library")
+        platform, tags = "linux", WEBOS_TAGS
     elif platform != "darwin":
         platform = "android"
         arch, machine = {"arm64-v8a": ("arm64", 183), "armeabi-v7a": ("arm", 40),
@@ -50,7 +55,7 @@ def check_inventory(library, binary, record, arch, platform=None):
         pins = set((ROOT / "tsnet/go.sum").read_text(encoding="utf-8").splitlines())
         head = record.partition("\n--- ")[0].splitlines()
         modules = [line for line in head if " h1:" in line]
-        if (f"go1.27.5 {platform} {arch}" not in head or f"Build tags {TAGS}" not in head
+        if (f"go1.27.5 {platform} {arch}" not in head or f"Build tags {tags}" not in head
                 or not any(line.startswith("tailscale.com v1.106.8 ") for line in modules)):
             raise ValueError(f"{library}: unexpected tsnet build")
         # The pinned Go linker embeds one tab-separated dep record per linked

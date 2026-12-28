@@ -36,3 +36,7 @@ For Android, set `ANDROID_NDK_HOME` and run
 targets. Both scripts patch a temporary copy and emit the libraries and
 notices. Go reports vendored dependencies without module checksums in
 binary metadata. See `tsnet/go.sum` for the upstream checksums.
+
+For the 32-bit ARM webOS build, install Zig 0.15.2 and run
+`python3 webos_networks.py ../sdk`. The 2026-12-28 TV build uses the Go DNS
+resolver and glibc 2.24 with the ARM soft-float calling convention.

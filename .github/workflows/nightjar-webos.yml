@@ -25,6 +25,7 @@ on:
       - 'client/protocol/Cargo.lock'
       - 'client/protocol/build-webos.sh'
       - 'client/app/build.gradle'
+      - 'client/CONTRIBUTORS.md'
       - 'client/scripts/*webos*'
       - 'client/.github/actions/webos-package/**'
       - '.github/workflows/nightjar-webos.yml'
@@ -77,6 +78,8 @@ jobs:
     needs: gate
     if: needs.gate.outputs.green != 'true'
     name: Package for LG TVs
+    env:
+      RUBYLIGHT_NETWORK_SDKS: '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -86,6 +89,9 @@ jobs:
       - name: Test the packaging scripts
         working-directory: client/scripts
         run: python3 -m unittest test_package_webos test_check_webos_package test_gen_webos_repo
+      - name: Test private network SDK packaging
+        working-directory: client/protocol/traverse
+        run: python3 -m unittest test_webos_networks test_verify_networks
       - name: Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
       # Compiled dependencies, after the toolchain.

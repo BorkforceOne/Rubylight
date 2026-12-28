@@ -24,7 +24,8 @@ def check(path):
         def content(name):
             return tar.extractfile("network-sdk-sources/" + name).read()
 
-        for name in ("build_networks.py", "build_android.py", "libzt/build.py", "libzt/rubylight.patch",
+        for name in ("build_networks.py", "build_android.py", "webos_networks.py",
+                     "libzt/build.py", "libzt/rubylight.patch",
                      "tsnet/main.go", "tsnet/interfaces_android.go", "tsnet/go.mod", "tsnet/go.sum"):
             if content(name) != (ROOT / name).read_bytes():
                 raise ValueError(f"Stale {name}")

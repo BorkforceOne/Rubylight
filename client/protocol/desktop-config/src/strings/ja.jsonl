@@ -3483,6 +3483,7 @@
 ["Network ID (16 hex digits)", "ネットワーク ID（16 桁の 16 進数）"]
 ["Accept subnet routes", "サブネットルートを受け入れる"]
 ["Sign in", "ログイン"]
+["Scan this code with your phone to sign in.", "スマートフォンでこのコードを読み取ってサインインしてください。"]
 ["Approve this device in the network console.", "ネットワークの管理画面でこのデバイスを承認してください。"]
 ["Sound buffer", "サウンドバッファ"]
 ["Choose Automatic to hold only the sound late packets need, or a fixed least buffer if sound still crackles on a busy Wi-Fi. A larger buffer covers longer pauses, but sound then comes later than the picture by that much; applies to the next stream.", "遅れたパケットに必要な分だけ音を保持するには「自動」を、混雑した Wi-Fi で音がまだ途切れる場合は固定の最小バッファを選びます。バッファを大きくするとより長い間隔を補えますが、その分だけ音が映像より遅れて届きます；次回のストリームから適用されます。"]

@@ -10,7 +10,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from build_networks import ROOT, TAGS, prepare_go
+from build_networks import ROOT, TAGS, WEBOS_TAGS, prepare_go
 from libzt.build import checkout
 
 
@@ -30,9 +30,12 @@ def collect_go(sdk):
     (vendor / "github.com/go-json-experiment/json/api.png").unlink()
     for system in ("windows", "darwin", "linux", "android"):
         archs = ("amd64", "arm64", "arm", "386") if system == "android" else ("amd64", "arm64")
+        if system == "linux":
+            archs += ("arm",)
         for arch in archs:
-            subprocess.run(["go", "list", "-mod=vendor", "-deps", "-tags", TAGS, "."],
-                           cwd=tsnet, env=dict(env, GOOS=system, GOARCH=arch, GOPROXY="off"),
+            tags = WEBOS_TAGS if (system, arch) == ("linux", "arm") else TAGS
+            subprocess.run(["go", "list", "-mod=vendor", "-deps", "-tags", tags, "."],
+                           cwd=tsnet, env=dict(env, GOOS=system, GOARCH=arch, GOARM="7", GOPROXY="off"),
                            check=True, stdout=subprocess.DEVNULL)
 
 
@@ -88,7 +91,8 @@ def bundle(output):
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         sdk = Path(temp) / "network-sdk-sources"
         for name in (
-            "build_networks.py", "build_android.py", "libzt/build.py", "libzt/rubylight.patch",
+            "build_networks.py", "build_android.py", "webos_networks.py",
+            "libzt/build.py", "libzt/rubylight.patch",
             "libzt/README.md", "tsnet/README.md", "tsnet/notices.py", "tsnet/go.mod",
             "tsnet/go.sum", "tsnet/main.go", "tsnet/interfaces_android.go", "tsnet/main_test.go",
         ):

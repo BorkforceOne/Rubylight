@@ -1072,6 +1072,7 @@ jobs:
     permissions:
       contents: read
     env:
+      RUBYLIGHT_NETWORK_SDKS: '1'
       VERSION: ${{ needs.preflight.outputs.version }}
       # Pinned to the host's compiler (rust-toolchain.toml in the Rubylight repo), as macos/ios.
       RUSTUP_TOOLCHAIN: '1.98.1-x86_64-unknown-linux-gnu'
@@ -1200,6 +1201,7 @@ jobs:
             scripts/gen_flatpak_repo_meta.py
             scripts/apple_release.py
             scripts/gen_webos_repo.py
+            scripts/check_webos_package.py
             scripts/gen_packages.py
             scripts/gen_homebrew_cask.py
             protocol/traverse
@@ -1375,6 +1377,7 @@ jobs:
           PY
       - name: Verify final network packages and source, including promoted builds
         run: |
+          python3 scripts/check_webos_package.py "webos/com.butterpollo.nightjar_${VERSION}_arm.ipk" --max-glibc 2.24 --version "$VERSION" --networks
           python3 protocol/traverse/test_network_sources.py android/nightjar-network-sdk-sources.tar.gz
           python3 protocol/traverse/verify_networks.py linux-tar "desktop/nightjar-desktop-$VERSION-linux-x86_64.tar.gz" --linux-arch amd64
           python3 protocol/traverse/verify_networks.py linux-tar "desktop/nightjar-desktop-$VERSION-linux-aarch64.tar.gz" --linux-arch arm64

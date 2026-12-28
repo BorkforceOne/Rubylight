@@ -1408,6 +1408,7 @@ impl Launcher {
             before_window_mode,
             before_windowed_launcher,
             before_wake_relay,
+            before_internet_play,
             before_mcp_enabled,
             before_troubleshooting,
             before_sharp_color,
@@ -1415,6 +1416,7 @@ impl Launcher {
             s.window_mode,
             s.windowed_launcher,
             s.wake_relay,
+            s.internet_play,
             s.mcp_computer_use_enabled,
             s.mcp_troubleshooting_enabled,
             sharp_color(s),
@@ -1585,13 +1587,13 @@ impl Launcher {
         if before_digest.is_some_and(|before| s.digest() != before) {
             self.settings_dirty = true;
         }
-        // The Window row moves the launcher's own window at once, as Fullscreen moves a stream's;
-        // the other rows wait for the page to close. A PC's, game's or profile's Window value is
-        // theirs alone and acts when it streams.
+        // Apply device-wide changes while the page is open. Private networks
+        // must see the Internet Play switch before the user chooses Add.
         if !layered
             && (s.window_mode != before_window_mode
                 || s.windowed_launcher != before_windowed_launcher
                 || s.wake_relay != before_wake_relay
+                || s.internet_play != before_internet_play
                 || s.mcp_computer_use_enabled != before_mcp_enabled
                 || s.mcp_troubleshooting_enabled != before_troubleshooting)
         {

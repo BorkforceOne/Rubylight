@@ -15,9 +15,11 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
+use nightjar_core::internet::{self, networks};
 use nightjar_core::session::Interrupt;
 use nightjar_core::wol::Wakes;
 use nightjar_desktop_config::config::{MouseMode, Settings, Store};
@@ -28,6 +30,7 @@ use nightjar_desktop_ui::hosts_model::{
 use nightjar_desktop_ui::input_source::InputSource;
 use nightjar_desktop_ui::nav_repeat::NavRepeat;
 use nightjar_desktop_ui::pads_view::PadsView;
+use nightjar_desktop_ui::platform_hooks::{PRIVATE_NETWORKS, PrivateNetworks};
 use nightjar_desktop_ui::ui::{Command, ConnectingView, Launcher};
 use nightjar_policy::hosts::HostReachState;
 use nightjar_policy::http::{App as HostApp, Feature, ServerInfo};
@@ -52,6 +55,45 @@ mod tips;
 use input::StreamInputMode;
 pub(crate) use input::background_after;
 use overlay::Overlay;
+
+// Store calls its process-wide hook on reads and saves, including the save on leaving the app.
+static BACKGROUND: AtomicBool = AtomicBool::new(false);
+
+fn memberships_enabled(on: bool) -> bool {
+    on && !BACKGROUND.load(Ordering::Relaxed)
+}
+
+pub(crate) fn internet_play(on: bool) {
+    internet::set_enabled(on);
+    networks::set_enabled(memberships_enabled(on));
+}
+
+fn network_background(background: bool) {
+    if background {
+        nightjar_desktop_ui::platform_hooks::hide_network_login();
+    }
+    BACKGROUND.store(background, Ordering::Relaxed);
+    networks::set_enabled(memberships_enabled(internet::enabled()));
+}
+
+fn open_networks(store: &Store) {
+    if option_env!("RUBYLIGHT_NETWORK_SDKS") != Some("1") || store.is_read_only() {
+        return;
+    }
+    if let Err(error) = networks::init(store.dir()) {
+        logf!("could not open private networks: {error}");
+        return;
+    }
+    let _ = PRIVATE_NETWORKS.set(PrivateNetworks {
+        tailscale: networks::available("tailscale"),
+        zerotier: networks::available("zerotier"),
+        configure: networks::configure,
+        remove: networks::remove,
+        status: networks::status,
+        // The TV shows a QR code in the settings panel.
+        sign_in: |_| Err("Could not open the link".into()),
+    });
+}
 
 /// Maximum number of ready box-art GPU textures retained in VRAM on the TV before LRU eviction.
 const MAX_COVER_TEXTURES: usize = 56;
@@ -540,6 +582,7 @@ impl<'a> App<'a> {
         let _ = std::fs::remove_file(dir.join("webos_settings.json"));
         let first_start = !dir.join("settings.json").exists();
         let store = Store::at(dir).map_err(|e| e.to_string())?;
+        open_networks(&store);
         let mut settings: Settings = store.settings();
         if !settings.stream_tips
             && let Err(error) = store.disable_tips(std::iter::empty())
@@ -861,6 +904,7 @@ impl<'a> App<'a> {
             logf!("saving settings failed: {e}");
         }
         self.hosts.shutdown();
+        network_background(true);
     }
 }
 

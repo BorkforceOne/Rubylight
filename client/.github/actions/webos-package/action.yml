@@ -32,6 +32,21 @@ runs:
         mkdir -p "$RUNNER_TEMP/zig"
         tar -xf "$archive" -C "$RUNNER_TEMP/zig"
         echo "folder=$RUNNER_TEMP/zig/zig-x86_64-linux-$version" >> "$GITHUB_OUTPUT"
+    - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+      if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+      with:
+        go-version: '1.27.5'
+        cache: false
+    - name: Prepare the ARM glibc 2.24 loader for the private network check
+      if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends qemu-user
+        curl --fail --location --retry 3 -o "$RUNNER_TEMP/armel.deb" \
+          'https://archive.debian.org/debian/pool/main/g/glibc/libc6_2.24-11+deb9u4_armel.deb'
+        echo "601950cfcf0e9f705d9a2bff65351dd6e86759cb6573d5ca6ba6cbe98ffaf5d8  $RUNNER_TEMP/armel.deb" | sha256sum -c -
+        dpkg-deb -x "$RUNNER_TEMP/armel.deb" "$RUNNER_TEMP/armel"
     - name: Build and check the package
       id: build
       shell: bash
@@ -47,6 +62,10 @@ runs:
           bash protocol/build-webos.sh
           package=$(ls protocol/target/webos/com.butterpollo.nightjar_*_arm.ipk)
           ls -lh "$package"
-          python3 scripts/check_webos_package.py "$package" --max-glibc 2.24 ${VERSION:+--version "$VERSION"}
+          extra=()
+          if [[ ${RUBYLIGHT_NETWORK_SDKS:-0} == 1 ]]; then
+            extra+=(--networks --sysroot "$RUNNER_TEMP/armel")
+          fi
+          python3 scripts/check_webos_package.py "$package" --max-glibc 2.24 ${VERSION:+--version "$VERSION"} "${extra[@]}"
           echo "package=$package" >> "$GITHUB_OUTPUT"
         } 2>&1 | tee "$RUNNER_TEMP/webos-package.log"

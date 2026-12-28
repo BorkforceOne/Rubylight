@@ -10,6 +10,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent
 TAGS = "ts_omit_logtail,ts_omit_webclient,ts_omit_debugeventbus"
+# The TV image does not guarantee glibc's optional libresolv.so.2.
+WEBOS_TAGS = TAGS + ",netgo"
 
 
 def prepare_go(tsnet, env, offline=False):
@@ -22,23 +24,23 @@ def prepare_go(tsnet, env, offline=False):
             subprocess.run(["go", "mod", action], check=True, env=env, cwd=tsnet)
 
 
-def build_tsnet(library, env):
+def build_tsnet(library, env, *, tags=TAGS, ldflags=None):
     def run(*cmd, stdout=None):
         subprocess.run(cmd, check=True, env=env, cwd=ROOT / "tsnet", stdout=stdout)
 
     offline = env.get("NETWORK_SDK_OFFLINE") == "1"
     prepare_go(ROOT / "tsnet", env, offline)
     run("go", "build", "-mod=vendor" if offline else "-mod=readonly", "-trimpath", "-buildvcs=false",
-        "-tags", TAGS, "-buildmode=c-shared",
+        "-tags", tags, "-buildmode=c-shared", *([f"-ldflags={ldflags}"] if ldflags else []),
         "-o", library, ".")
     with library.with_name(library.name + ".notices.txt").open("wb") as notices:
         run(sys.executable, ROOT / "tsnet/notices.py", library, stdout=notices)
 
 
-def stage(output, android_abi=None, go_env=None):
+def stage(output, android_abi=None, go_env=None, *, tags=TAGS, ldflags=None, toolchain=None):
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    target = "linux" if android_abi else sys.platform
+    target = "linux" if android_abi or toolchain else sys.platform
     name = {"win32": "rltsnet.dll", "darwin": "librltsnet.dylib",
             "linux": "librltsnet.so"}[target]
     zt = {"win32": "libzt-shared.dll", "darwin": "libzt.dylib",
@@ -49,10 +51,14 @@ def stage(output, android_abi=None, go_env=None):
         dest = Path(temp)
         env = dict(os.environ, CGO_ENABLED="1", GOTOOLCHAIN="local", GOWORK="off",
                    GOTMPDIR=temp, TMPDIR=temp, TMP=temp, TEMP=temp)
+        if toolchain:
+            env["CMAKE_TOOLCHAIN_FILE"] = str(toolchain)
         if target == "win32" and os.environ.get("NETWORK_CC"):
             go_env = {"CC": os.environ["NETWORK_CC"]}
-        build_tsnet(dest / name, {**env, **(go_env or {})})
+        build_tsnet(dest / name, {**env, **(go_env or {})}, tags=tags, ldflags=ldflags)
         args = ["--android-abi", android_abi] if android_abi else []
+        if toolchain:
+            args.append("--webos")
         subprocess.run([sys.executable, ROOT / "libzt/build.py", dest, *args], env=env, check=True)
         for lib in (name, zt):
             digest = hashlib.sha256((dest / lib).read_bytes()).hexdigest()

@@ -87,8 +87,8 @@ WantedBy=default.target
 ## Private networks
 
 Rubylight on Windows x64 and Linux x64 includes Tailscale and ZeroTier.
-Nightjar includes both providers on Windows, Linux and macOS (x64 and ARM64)
-and Android. Memberships belong to the app. A paired stream can use either
+Nightjar includes both providers on Windows, Linux and macOS (x64 and ARM64),
+Android and LG webOS. Memberships belong to the app. A paired stream can use either
 provider without a system VPN.
 The provider can relay the stream, increasing delay and data usage. Existing
 LAN, IPv6 and forwarded connections retain their head start.
@@ -99,7 +99,8 @@ LAN, IPv6 and forwarded connections retain their head start.
    network ID and approve the displayed node in your controller. The device
    needs an assigned IPv4 address. Leave subnet routes off unless needed.
 3. In Nightjar open **Streaming → Private networks**. Join the same network
-   and complete authorization for this second device. Tailscale and ZeroTier
+   and complete authorization for this second device. On the TV, select
+   **Sign in** and scan the Tailscale code privately with a phone. Tailscale and ZeroTier
    can run together. Only one ZeroTier network can be active per app.
 4. Once both show an address, restart Nightjar at home and connect to the PC
    so the paired client learns its addresses. Pair locally first if needed.
@@ -134,6 +135,6 @@ provider addresses. ZeroTier's SDK does not identify a peer reliably from its
 assigned IP, so its path indication remains unknown.
 
 Build instructions and dependency records are in [libzt](../client/protocol/traverse/libzt/README.md)
-and [tsnet](../client/protocol/traverse/tsnet/README.md). Desktop packaging
+and [tsnet](../client/protocol/traverse/tsnet/README.md). Desktop and webOS packaging
 requires `RUBYLIGHT_NETWORK_SDKS=1`. Android takes the explicit `overlaySdk`
 staging directory. Other targets require separate validation builds.

@@ -1,7 +1,7 @@
 //! Device-wide membership management alongside Play over the internet.
 
 use super::*;
-use crate::platform_hooks::{PRIVATE_NETWORKS, PrivateNetworks};
+use crate::platform_hooks::{PRIVATE_NETWORKS, PrivateNetworks, login_generation};
 use serde_json::Value;
 use std::sync::{Arc, OnceLock};
 
@@ -13,6 +13,50 @@ struct Edit {
     result: OnceLock<Result<(), String>>,
 }
 
+#[derive(Clone)]
+struct LoginCode {
+    profile: String,
+    link: String,
+    image: egui::TextureHandle,
+    pass: u64,
+    generation: usize,
+}
+
+impl LoginCode {
+    fn new(ctx: &egui::Context, profile: &str, link: &str) -> Option<Self> {
+        use qrcodegen::{QrCode, QrCodeEcc};
+        if !link.starts_with("https://") {
+            return None;
+        }
+        let qr = QrCode::encode_binary(link.as_bytes(), QrCodeEcc::Low).ok()?;
+        // One texel per module, with a four-module quiet zone on every side.
+        let side = qr.size() as usize + 8;
+        let mut pixels = egui::ColorImage::filled([side, side], egui::Color32::WHITE);
+        for y in 0..qr.size() {
+            for x in 0..qr.size() {
+                if qr.get_module(x, y) {
+                    pixels[(x as usize + 4, y as usize + 4)] = egui::Color32::BLACK;
+                }
+            }
+        }
+        Some(Self {
+            profile: profile.to_owned(),
+            link: link.to_owned(),
+            image: ctx.load_texture("sign in", pixels, egui::TextureOptions::NEAREST),
+            pass: ctx.cumulative_pass_nr(),
+            generation: login_generation(),
+        })
+    }
+
+    fn show(&mut self, ui: &mut Ui) -> egui::Response {
+        self.pass = ui.ctx().cumulative_pass_nr();
+        ui.label(tr("Scan this code with your phone to sign in."));
+        let module = self.image.size_vec2().x / ui.pixels_per_point();
+        let side = (ui.available_width().min(300.0) / module).floor().max(1.0) * module;
+        ui.image((self.image.id(), egui::Vec2::splat(side)))
+    }
+}
+
 #[derive(Clone, Default)]
 struct Form {
     open: bool,
@@ -22,6 +66,7 @@ struct Form {
     confirm: Option<String>,
     error: Option<String>,
     pending: Option<Arc<Edit>>,
+    code: Option<LoginCode>,
     saved: bool,
     profiles: Arc<Vec<Value>>,
     refresh_at: f64,
@@ -67,13 +112,18 @@ pub(super) fn show(ui: &mut Ui, settings: &mut Settings, rows: &mut Rows<'_>) {
             },
         );
         if row.is_some() && form.open {
-            panel(ui, hooks, &mut form);
+            panel(ui, hooks, &mut form, rows.tv);
+        } else {
+            form.code = None;
         }
     }
     ui.data_mut(|d| d.insert_temp(id, form));
 }
 
-fn panel(ui: &mut Ui, hooks: &PrivateNetworks, form: &mut Form) {
+fn panel(ui: &mut Ui, hooks: &PrivateNetworks, form: &mut Form, tv: bool) {
+    // On webOS an idle launcher needs a deadline even while an edit is pending.
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_secs(1));
     if let Some(edit) = &form.pending {
         let Some(result) = edit.result.get() else {
             group_row(ui, |ui| {
@@ -99,8 +149,17 @@ fn panel(ui: &mut Ui, hooks: &PrivateNetworks, form: &mut Form) {
             return;
         }
     }
-    ui.ctx()
-        .request_repaint_after(std::time::Duration::from_secs(1));
+    // A code authorizes this TV. Require another click after leaving the page,
+    // after authorization, or when the provider replaces a pending link.
+    if let Some(code) = &form.code
+        && (code.generation != login_generation()
+            || ui.ctx().cumulative_pass_nr() > code.pass + 1
+            || !form.profiles.iter().any(|p| {
+                p["id"] == code.profile && p["state"] == "login" && p["detail"] == code.link
+            }))
+    {
+        form.code = None;
+    }
     group_row(ui, |ui| {
         if hooks.tailscale || hooks.zerotier {
             form.add(ui, hooks);
@@ -109,7 +168,7 @@ fn panel(ui: &mut Ui, hooks: &PrivateNetworks, form: &mut Form) {
             ui.colored_label(*WARN, error);
         }
         for profile in form.profiles.clone().iter() {
-            form.profile(ui, hooks, profile);
+            form.profile(ui, hooks, profile, tv);
         }
     });
 }
@@ -179,7 +238,7 @@ impl Form {
         }
     }
 
-    fn profile(&mut self, ui: &mut Ui, hooks: &PrivateNetworks, profile: &Value) {
+    fn profile(&mut self, ui: &mut Ui, hooks: &PrivateNetworks, profile: &Value, tv: bool) {
         let Some(id) = profile["id"].as_str() else {
             return;
         };
@@ -198,6 +257,25 @@ impl Form {
                 ui.label(tr("Accept subnet routes"));
             }
             match profile["state"].as_str().unwrap_or_default() {
+                "login" if tv => {
+                    let shown = self.code.as_ref().is_some_and(|code| code.profile == id);
+                    let button = quiet_button(ui, if shown { en("Close") } else { en("Sign in") });
+                    if button.clicked() {
+                        self.code = if shown {
+                            None
+                        } else {
+                            LoginCode::new(ui.ctx(), id, detail)
+                        };
+                        self.error = (!shown && self.code.is_none())
+                            .then(|| tr("Could not open the link").into());
+                    }
+                    if let Some(code) = self.code.as_mut().filter(|code| code.profile == id) {
+                        let image = code.show(ui);
+                        if button.clicked() {
+                            image.scroll_to_me(None);
+                        }
+                    }
+                }
                 "login" => {
                     if quiet_button(ui, en("Sign in")).clicked() {
                         self.error = (!detail.starts_with("https://")
@@ -257,9 +335,8 @@ mod tests {
         assert_ne!(worker, std::thread::current().id());
     }
 
-    #[test]
-    fn a_missing_provider_still_allows_removal_and_never_draws_the_login_url() {
-        let hooks = PrivateNetworks {
+    fn pending_login() -> PrivateNetworks {
+        PrivateNetworks {
             tailscale: false,
             zerotier: false,
             status: || {
@@ -268,12 +345,84 @@ mod tests {
             sign_in: |_| panic!(),
             configure: |_, _, _| panic!(),
             remove: |_| panic!(),
+        }
+    }
+
+    #[test]
+    fn a_tv_reveals_only_the_requested_code_until_the_link_changes() {
+        let hooks = pending_login();
+        let ctx = egui::Context::default();
+        let mut form = Form::default();
+        let draw = |form: &mut Form, events| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| panel(ui, &hooks, form, true))
         };
+        let frame = draw(&mut form, vec![]);
+        assert!(form.code.is_none());
+        let pos = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == tr("Sign in") => {
+                    Some(t.pos + t.galley.size() * 0.5)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        draw(
+            &mut form,
+            vec![egui::Event::PointerMoved(pos), button(true), button(false)],
+        );
+        draw(&mut form, vec![]);
+        assert!(form.code.is_some());
+        crate::platform_hooks::hide_network_login();
+        draw(&mut form, vec![]);
+        assert!(form.code.is_none());
+        draw(&mut form, vec![button(true), button(false)]);
+        assert!(form.code.is_some());
+        Arc::make_mut(&mut form.profiles)[0]["detail"] = "https://example.invalid/replaced".into();
+        draw(&mut form, vec![]);
+        assert!(form.code.is_none());
+        assert!(LoginCode::new(&ctx, "a", "http://example.invalid").is_none());
+        let long = format!("https://example.invalid/{}", "a".repeat(8192));
+        assert!(LoginCode::new(&ctx, "a", &long).is_none());
+    }
+
+    #[test]
+    fn pending_edits_schedule_a_repaint_on_an_idle_tv() {
+        let hooks = pending_login();
+        let ctx = egui::Context::default();
+        let mut form = Form {
+            pending: Some(Arc::new(Edit {
+                adding: true,
+                result: OnceLock::new(),
+            })),
+            ..Default::default()
+        };
+        for _ in 0..4 {
+            let frame = ctx.run_ui(Default::default(), |ui| panel(ui, &hooks, &mut form, true));
+            let delay = frame.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            assert!(delay <= std::time::Duration::from_secs(1));
+        }
+    }
+
+    #[test]
+    fn a_missing_provider_still_allows_removal_and_never_draws_the_login_url() {
+        let hooks = pending_login();
         let ctx = egui::Context::default();
         let mut form = Form::default();
         for _ in 0..2 {
             let mut frame = ctx.run_ui(Default::default(), |ui| {
-                panel(ui, &hooks, &mut form);
+                panel(ui, &hooks, &mut form, false);
             });
             frame.textures_delta.clear();
             let text = frame

@@ -23,6 +23,12 @@ pub(super) fn available(path: &Path) -> bool {
     load(path).is_ok()
 }
 
+pub(super) fn probe(path: &Path) -> bool {
+    // SAFETY: two empty C strings. The shim rejects a non-absolute state
+    // path before creating a node. Calling into Go waits for runtime startup.
+    load(path).is_ok_and(|api| unsafe { (api.start)(c"".as_ptr(), c"".as_ptr()) == 0 })
+}
+
 fn load(path: &Path) -> io::Result<Api> {
     // The Go runtime outlives individual nodes. Never dlclose it, even if a
     // symbol is missing, or load a second copy into this process.
