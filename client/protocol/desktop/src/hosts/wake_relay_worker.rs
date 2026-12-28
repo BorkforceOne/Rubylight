@@ -88,7 +88,7 @@ impl WakeRelayController {
                 read_only,
                 waker,
                 crate::hosts::device_name(),
-                false,
+                crate::second_screen::this_process(),
             ),
         }
     }
@@ -117,12 +117,6 @@ impl WakeRelayController {
 
     pub fn stop_and_join(&mut self) {
         self.inner.stop_and_join();
-    }
-}
-
-impl Drop for WakeRelayController {
-    fn drop(&mut self) {
-        self.stop_and_join();
     }
 }
 

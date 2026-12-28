@@ -307,7 +307,7 @@ pub fn run(relay: &WakeRelay, store: &Store) -> i32 {
                     asking,
                     relay.name.as_deref(),
                     &device_name,
-                    false,
+                    crate::second_screen::this_process(),
                 );
                 if let Some(note) = driver.on_result(&id, outcome, driver::unix_now()) {
                     say(&note_line(&display_name(&record.shared), &note));
@@ -345,7 +345,7 @@ fn leave(saved: &saved::Saved, identity: &Arc<ClientIdentity>, store: &Store) ->
         store.dir(),
         store.is_read_only(),
         &crate::hosts::device_name(),
-        false,
+        crate::second_screen::this_process(),
     );
     for step in &report.steps {
         match step {

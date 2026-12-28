@@ -86,7 +86,7 @@ pub fn try_acquire_process_lock(dir: &Path) -> io::Result<Option<RelayProcessLoc
     }
 }
 
-pub trait RelayPeerHandle: Send {
+pub trait RelayPeerHandle: Send + Sync {
     fn set_enrollments(&self, enrollments: Vec<super::driver::Enrollment>);
     fn status(&self) -> RelayStatus;
     fn stop(&self);
@@ -200,6 +200,7 @@ struct SharedState {
     enabled: bool,
     streaming: bool,
     shutdown: bool,
+    peer: Option<std::sync::Weak<dyn RelayPeerHandle>>,
     worker_done: bool,
     identity: Option<Arc<ClientIdentity>>,
     reenroll_seq: u64,
@@ -358,10 +359,15 @@ impl WakeRelayController {
     /// Ends the worker, waiting at most [`STOP_WAIT`]. A worker asking a PC that sleeps hears
     /// nothing for many seconds; one still busy then ends by itself or with the process.
     pub fn stop_and_join(&mut self) {
-        {
+        // The worker can be waiting for an HTTP reply. Stop the network peer now.
+        let peer = {
             let mut st = self.shared.lock().unwrap_or_else(|e| e.into_inner());
             st.shutdown = true;
             st.enabled = false;
+            st.peer.take().and_then(|peer| peer.upgrade())
+        };
+        if let Some(peer) = peer {
+            peer.stop();
         }
         self.stop_flag.store(true, Ordering::Release);
         self.notify_worker();
@@ -422,7 +428,7 @@ impl Drop for WakeRelayController {
 
 struct ActiveRelay {
     driver: Driver,
-    peer: Option<Box<dyn RelayPeerHandle>>,
+    peer: Option<Arc<dyn RelayPeerHandle>>,
     _lock: RelayProcessLock,
     last_hosts_sync: Option<Instant>,
 }
@@ -640,27 +646,33 @@ fn run_worker_loop(
                 wait_streaming_wake(wake, shared, stop_flag);
                 continue;
             }
-            if relay.peer.is_some() && !backend.has_lan() {
+            if !backend.has_lan() {
                 if let Some(peer) = relay.peer.take() {
                     last_peer_status = peer.status();
                     peer.stop();
                 }
+                let next = WorkerStatus {
+                    running: false,
+                    problem: Some(Problem::NoLan),
+                    has_saved: driver_has_saved(&relay.driver),
+                    ..WorkerStatus::default()
+                };
+                update_view(shared, waker, next);
+                wait_for(wake, CONFLICT_RETRY);
+                continue;
             }
             if relay.peer.is_none() {
-                if !backend.has_lan() {
-                    let next = WorkerStatus {
-                        running: false,
-                        problem: Some(Problem::NoLan),
-                        has_saved: driver_has_saved(&relay.driver),
-                        ..WorkerStatus::default()
-                    };
-                    update_view(shared, waker, next);
-                    wait_for(wake, CONFLICT_RETRY);
-                    continue;
-                }
                 match backend.start_peer() {
                     Ok(peer) => {
-                        peer.set_enrollments(relay.driver.enrollments());
+                        let peer: Arc<dyn RelayPeerHandle> = peer.into();
+                        let mut st = shared.lock().unwrap_or_else(|e| e.into_inner());
+                        if st.shutdown || !st.enabled || st.streaming {
+                            drop(st);
+                            peer.stop();
+                            continue;
+                        }
+                        st.peer = Some(Arc::downgrade(&peer));
+                        relay.last_hosts_sync = None;
                         relay.peer = Some(peer);
                     }
                     Err(e) => {
@@ -688,6 +700,10 @@ fn run_worker_loop(
                         .map(|r| (r.shared.unique_id.clone(), relay::display_name(&r.shared)))
                         .collect();
                     let _ = relay.driver.set_hosts(&listed);
+                    // Validate saved targets on every start/resume, before an RPC can block.
+                    if let Some(peer) = &relay.peer {
+                        peer.set_enrollments(relay.driver.enrollments());
+                    }
                     relay.last_hosts_sync = Some(Instant::now());
                     for (id, asking) in relay.driver.due(driver::unix_now()) {
                         let st = shared.lock().unwrap_or_else(|e| e.into_inner());
@@ -708,7 +724,7 @@ fn run_worker_loop(
                 }
             }
             if relay.driver.take_changed() {
-                if let Some(peer) = relay.peer.as_ref() {
+                if let Some(peer) = relay.peer.as_ref().filter(|_| identity.is_some()) {
                     peer.set_enrollments(relay.driver.enrollments());
                 }
                 if let Err(e) = backend.save_saved(dir, &relay.driver.saved()) {

@@ -351,6 +351,38 @@ fn quitting_does_not_wait_for_a_pc_that_does_not_answer() {
         "the worker waited {:?} for the PC",
         started.elapsed()
     );
+    assert!(backend.peer.stopped.load(Ordering::SeqCst) > 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn saved_target_is_never_published_after_unpairing() {
+    let dir = temp_dir("unpaired");
+    let backend = FakeBackend::new(false);
+    let id = Some(Arc::new(ClientIdentity::generate().expect("a key")));
+    let mut ctrl =
+        WakeRelayController::with_backend(dir.clone(), false, Arc::new(|| {}), backend.clone());
+    *backend.paired.lock().unwrap() = vec![entry("pc", "PC", "desktop.local")];
+    *backend.enroll_outcome.lock().unwrap() = Some(Outcome::Assigned(Box::new(assignment("pc"))));
+    ctrl.sync(true, false, id.clone());
+    wait_until(|| ctrl.status().has_saved);
+    ctrl.sync(true, true, id.clone());
+    wait_until(|| ctrl.status().paused_for_stream);
+    backend.paired.lock().unwrap().clear();
+    backend.peer.enrollments.lock().unwrap().clear();
+    ctrl.sync(true, false, id);
+    wait_until(|| !ctrl.status().paused_for_stream);
+    ctrl.stop_and_join();
+    assert!(
+        backend
+            .peer
+            .enrollments
+            .lock()
+            .unwrap()
+            .iter()
+            .all(Vec::is_empty)
+    );
+    assert!(saved::load(&dir).unwrap().hosts.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }
 
