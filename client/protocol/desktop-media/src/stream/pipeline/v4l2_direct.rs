@@ -193,6 +193,22 @@ impl Mapped {
         Ok(Self { ptr, len })
     }
 
+    // DMA-BUF exporters may require explicit cache maintenance even after dequeue.
+    // DMA_BUF_IOCTL_SYNC = _IOW('b', 0, struct dma_buf_sync), one u64 flags field.
+    fn sync(fd: std::os::unix::io::RawFd, end: bool) -> Result<(), String> {
+        let flags: u64 = 1 | if end { 4 } else { 0 }; // READ | (END or START)
+        loop {
+            // SAFETY: the capture lease owns fd and flags is the complete ioctl argument.
+            if unsafe { libc::ioctl(fd, libc::_IOW::<u64>(b'b' as _, 0), &flags) } == 0 {
+                return Ok(());
+            }
+            let error = std::io::Error::last_os_error();
+            if !matches!(error.raw_os_error(), Some(libc::EINTR | libc::EAGAIN)) {
+                return Err(format!("synchronizing capture buffer: {error}"));
+            }
+        }
+    }
+
     fn bytes(&self, offset: usize, len: usize) -> Result<&[u8], String> {
         if offset.checked_add(len).is_none_or(|end| end > self.len) {
             return Err("the capture buffer is smaller than its layout says".into());
@@ -225,25 +241,21 @@ fn lease_nv12(
         .dmabuf_layers()
         .ok_or("the capture lease has no NV12 layers")?;
     let planes = lease.planes();
-    let luma = layers[0];
-    let chroma = layers[1];
-    let luma_plane = planes
-        .get(luma.object)
-        .ok_or("the luma layer names no capture plane")?;
-    let chroma_plane = planes
-        .get(chroma.object)
-        .ok_or("the chroma layer names no capture plane")?;
-    let mapped_luma = Mapped::new(luma_plane.fd, luma_plane.layout.size as usize)?;
-    let mapped_chroma = Mapped::new(chroma_plane.fd, chroma_plane.layout.size as usize)?;
     let mut nv12 = Vec::with_capacity(width * height * 3 / 2);
-    for y in 0..height {
-        let offset = luma.offset as usize + y * luma.pitch as usize;
-        nv12.extend_from_slice(mapped_luma.bytes(offset, width)?);
-    }
-    let chroma_height = height.div_ceil(2);
-    for y in 0..chroma_height {
-        let offset = chroma.offset as usize + y * chroma.pitch as usize;
-        nv12.extend_from_slice(mapped_chroma.bytes(offset, width)?);
+    for (layer, rows) in [(layers[0], height), (layers[1], height.div_ceil(2))] {
+        let plane = planes.get(layer.object).ok_or("missing capture plane")?;
+        let mapping = Mapped::new(plane.fd, plane.layout.size as usize)?;
+        Mapped::sync(plane.fd, false)?;
+        let copied = (0..rows).try_for_each(|y| {
+            let offset = y
+                .checked_mul(layer.pitch as usize)
+                .and_then(|row| row.checked_add(layer.offset as usize))
+                .ok_or("capture plane offset overflow")?;
+            nv12.extend_from_slice(mapping.bytes(offset, width)?);
+            Ok::<_, String>(())
+        });
+        Mapped::sync(plane.fd, true)?;
+        copied?;
     }
     Ok(nv12)
 }
