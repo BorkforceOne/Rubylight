@@ -1,6 +1,6 @@
 //! Journal replay and per-display restoration after a host crash or interrupted session.
 
-use super::{Entry, Journal, Mode, RecoveryHooks, dpi, hooks, put_back};
+use super::{Entry, Journal, ManualDisplay, Mode, RecoveryHooks, dpi, hooks};
 use crate::display::{Monitor, Snapshot, Topology};
 use anyhow::{Context, Result, bail};
 use butterpollo_media_policy::topology::Node;
@@ -134,6 +134,8 @@ pub(super) struct Replay<'a> {
     pub arrange: &'a dyn Fn(&Snapshot, &[Node]) -> Result<()>,
     pub active: &'a dyn Fn() -> Result<Vec<Monitor>>,
     pub available: &'a dyn Fn() -> Result<Vec<Monitor>>,
+    pub rotation: &'a dyn Fn(&str) -> Result<u32>,
+    pub set_rotation: &'a dyn Fn(&str, u32) -> Result<()>,
     pub timing: &'a RestoreTiming<'a>,
 }
 
@@ -154,6 +156,8 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
             arrange: &crate::display_arrangement::restore_arrangement,
             active: &|| Topology::query()?.recovery_monitors(),
             available: &|| Topology::query_all()?.available_for_recovery(),
+            rotation: &crate::display::rotation,
+            set_rotation: &crate::display::set_rotation,
             timing: &crate::display::restore_recorded_mode,
         },
     )
@@ -344,16 +348,18 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
             };
             step(&what("HDR"), restored(&mut pending.hdr, result));
         }
+        let mut completed = ManualDisplay::default();
         restore_turned(
             entry,
             pending,
             |previous, applied| {
-                put_back(
-                    crate::display::rotation(id),
-                    previous,
-                    applied,
-                    |previous| crate::display::set_rotation(id, previous),
-                )
+                let mut current = (desktop.rotation)(id)?;
+                if current == applied {
+                    (desktop.set_rotation)(id, previous)?;
+                    current = previous;
+                }
+                completed.turn = Some((previous, current));
+                Ok(())
             },
             |previous, applied| {
                 let name = crate::display::Topology::current_name(id)?;
@@ -369,15 +375,16 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
                 Ok(())
             },
             |previous, applied, reference| {
-                (desktop.timing)(
+                let manual = (desktop.timing)(
                     id,
                     previous,
                     applied,
                     entry.mode_rate_requested,
                     entry.mode_from,
                     reference,
-                )
-                .map(|_| ())
+                )?;
+                completed.timing = Some((manual.unwrap_or(previous), reference));
+                Ok(())
             },
             |setting, result| step(&what(setting), result),
         );
@@ -397,6 +404,11 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
                     }),
                 ),
             );
+        }
+        // A failed arrangement can still wake a display that was absent
+        // from the first snapshot. Carry its result into any remaining layout.
+        if !entry.virtual_display && completed.changed() {
+            completed.remember(&mut kept, id, stale_only);
         }
     }
     step(
@@ -437,39 +449,26 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
             Ok(())
         })(),
     );
-    for (id, entry) in journal
-        .entries
-        .iter()
-        .filter(|(_, e)| !stale_only || e.stale)
-    {
-        // An entry expired above is no longer kept; its activation/baseline
-        // steps are not replayed for a display that is gone for good.
-        let Some(pending) = kept.entries.get_mut(id) else {
-            continue;
-        };
-        if let Some((before, applied)) = &entry.activation {
+    for pending in kept.entries.values_mut().filter(|e| !stale_only || e.stale) {
+        if let Some((before, applied)) = &pending.activation {
+            let result = pending.passes.run(before, forget, found, || {
+                if applied.is_empty() || crate::display_arrangement::unchanged(applied)? {
+                    before.restore()?;
+                }
+                Ok(())
+            });
             step(
                 "display activation",
-                restored(
-                    &mut pending.activation,
-                    pending.passes.run(before, forget, found, || {
-                        if applied.is_empty() || crate::display_arrangement::unchanged(applied)? {
-                            before.restore()?;
-                        }
-                        Ok(())
-                    }),
-                ),
+                restored(&mut pending.activation, result),
             );
         }
-        if let Some((snapshot, excluded)) = &entry.baseline {
+        if let Some((snapshot, excluded)) = &pending.baseline {
+            let result = pending.passes.run(snapshot, forget, found, || {
+                snapshot.restore_excluding(excluded)
+            });
             step(
                 "saved display layout",
-                restored(
-                    &mut pending.baseline,
-                    pending.passes.run(snapshot, forget, found, || {
-                        snapshot.restore_excluding(excluded)
-                    }),
-                ),
+                restored(&mut pending.baseline, result),
             );
         }
     }
@@ -660,7 +659,7 @@ pub(super) fn before_layout_replay(
         let found = entry.map(Entry::pending_settings).unwrap_or_default();
         let mut left = found.clone();
         let mode = live.observe_pending(id, &mut left);
-        let mut manual = super::ManualDisplay::observed(&found, &left, Some(turn), mode);
+        let mut manual = ManualDisplay::observed(&found, &left, Some(turn), mode);
         // A previous attempt can already have relinquished the turn. The
         // mode still has a reference, but it does not own the current turn.
         let mut layouts = journal.entries.values().filter(|e| !stale_only || e.stale);

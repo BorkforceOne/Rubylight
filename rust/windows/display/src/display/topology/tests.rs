@@ -52,6 +52,15 @@ impl Topology {
             str::to_owned,
         )
     }
+
+    pub(crate) fn failed_rotation_write(id: &str, rotation: u32, source: bool) -> Result<()> {
+        Self::active_tv().apply_rotations(
+            &std::collections::BTreeMap::from([(id.into(), rotation)]),
+            |t| t.fail_name_packet(source),
+            |_| panic!("incomplete route reached CCD"),
+            |_, _| panic!("incomplete route reached GDI"),
+        )
+    }
 }
 
 fn swap_during_ccd(ccd: Result<()>) -> Result<()> {

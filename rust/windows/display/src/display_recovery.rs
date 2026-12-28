@@ -121,8 +121,8 @@ struct Entry {
     /// absent (see [`restore::expired_absent`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     absent_since_unix_ms: Option<u64>,
-    /// Settings now chosen by the user. A layout can outlive the individual
-    /// lease or a crash can interrupt replay after the first manual edit.
+    /// Follow the current desktop for these settings once their individual
+    /// leases are gone. A layout can outlive a successful restore or a manual edit.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     manual_turns: BTreeSet<String>,
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
@@ -451,16 +451,19 @@ fn adopt_in(
     mode: Option<Mode>,
 ) {
     forget_changed(live_entry(journal, id, output), found, left);
-    ManualDisplay::observed(found, left, rotation, mode).remember(journal, id, false);
+    let manual = ManualDisplay::observed(found, left, rotation, mode);
+    if manual.changed() {
+        manual.remember(journal, id, false);
+    }
 }
 
-/// Changes that belong to the user. Both the individual entry and any
-/// pending layout must agree before the next display change.
+/// Desktop settings to keep after a manual edit or a completed restore.
+/// Any remaining layout must agree with the individual display.
 #[derive(Default)]
 pub(crate) struct ManualDisplay {
-    /// Original and manually selected Windows rotations.
+    /// Original and final Windows rotations.
     pub turn: Option<(u32, u32)>,
-    /// Manual timing and the orientation its dimensions are expressed in.
+    /// Final timing and the orientation its dimensions are expressed in.
     pub timing: Option<(Mode, Option<u32>)>,
 }
 
@@ -497,26 +500,35 @@ impl ManualDisplay {
     }
 
     fn remember(&self, journal: &mut Journal, id: &str, stale_only: bool) -> bool {
-        if !self.changed() {
-            return false;
-        }
         let mut changed = false;
-        let mut released_turn = false;
-        let mut restoring_mode = false;
+        let mut turn = self.turn;
+        let mut timing = self.timing;
         if let Some(entry) = journal.entries.get_mut(id) {
             if let Some((original, _)) = self.turn {
-                restoring_mode = entry.mode_rate.is_some();
-                if restoring_mode {
+                if entry.mode_rate.is_some() {
                     changed |= entry.mode_rotation.is_none();
                     entry.mode_rotation.get_or_insert(original);
                 }
-                released_turn = entry.rotation.take().is_some();
-                changed |= released_turn;
+                changed |= entry.rotation.take().is_some();
             }
             if self.timing.is_some() {
                 changed |= entry.mode_rate.is_some();
                 entry.clear_timing();
             }
+            // A layout retry must agree with the individual restore, even
+            // when only the individual write succeeded on the last pass.
+            if let Some((original, _)) = entry.rotation {
+                turn = Some((original, original));
+            }
+            if let Some((original, _)) = entry.mode_rate {
+                timing = Some((
+                    original,
+                    entry.mode_rotation.or(entry.rotation.map(|r| r.0)),
+                ));
+            }
+        }
+        if turn.is_none() && timing.is_none() {
+            return changed;
         }
         for entry in journal
             .entries
@@ -534,19 +546,15 @@ impl ManualDisplay {
                 if !before.nodes.iter().any(|node| node.device_id == id) {
                     continue;
                 }
-                if let Some((original, turn)) = self.turn {
-                    let turned = before.remember_rotation(id, original, turn);
-                    if turned || released_turn {
-                        entry.manual_turns.insert(id.to_owned());
-                        // If the individual mode succeeds before the layout,
-                        // preserve later edits once that lease has gone too.
-                        if restoring_mode {
-                            entry.manual_timings.insert(id.to_owned());
-                        }
-                        changed = true;
-                    }
+                // A timing can be the last record of a relinquished turn,
+                // including when this display woke after the first snapshot.
+                if turn.is_some() || timing.is_some_and(|(_, reference)| reference.is_some()) {
+                    changed |= entry.manual_turns.insert(id.to_owned());
                 }
-                if let Some((mode, reference)) = self.timing {
+                if let Some((original, current)) = turn {
+                    changed |= before.remember_rotation(id, original, current);
+                }
+                if let Some((mode, reference)) = timing {
                     changed |= entry.manual_timings.insert(id.to_owned());
                     changed |= before.remember_timing(id, mode, reference);
                 }

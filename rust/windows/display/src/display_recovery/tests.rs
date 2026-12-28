@@ -1258,6 +1258,9 @@ mod startup_replay {
         Available,
         Absent,
         Refused,
+        WakeOnRefusal,
+        SetSource,
+        SetTarget,
     }
 
     #[derive(Default)]
@@ -1265,6 +1268,7 @@ mod startup_replay {
         writes: RefCell<Vec<(u32, u32, u32)>>,
         checkpoint: RefCell<Vec<u8>>,
         readbacks: Cell<usize>,
+        turns: RefCell<Vec<u32>>,
     }
 
     fn once(directory: &Path, name: &str) -> Result<()> {
@@ -1274,11 +1278,19 @@ mod startup_replay {
 
     impl Desktop {
         fn replay(&self, path: &Path, turn: u32, size: (u32, u32), fault: Fault) -> Result<()> {
+            let current = Cell::new(turn);
+            let size = Cell::new(size);
             let capture = || {
                 if matches!(fault, Fault::Source | Fault::Target) {
                     Topology::failed_active_name(fault == Fault::Source)?;
                 }
-                shown(turn, size)
+                if fault == Fault::WakeOnRefusal && self.checkpoint.borrow().is_empty() {
+                    return crate::display::Snapshot::decode(&serde_json::json!({
+                        "topology":[["desk"]], "primary":"desk", "layouts":{"desk":{"rotation":0}},
+                        "modes":{"desk":{"w":1920,"h":1080,"num":60,"den":1}}
+                    }));
+                }
+                shown(current.get(), size.get())
             };
             restore::replay(
                 path,
@@ -1296,10 +1308,18 @@ mod startup_replay {
                             applied
                         ));
                         self.checkpoint.replace(std::fs::read(path)?);
-                        if fault == Fault::Refused {
+                        if matches!(
+                            fault,
+                            Fault::Refused
+                                | Fault::WakeOnRefusal
+                                | Fault::SetSource
+                                | Fault::SetTarget
+                        ) {
                             bail!("layout refused");
                         }
                         let node = before.nodes.iter().find(|n| n.device_id == "tv").unwrap();
+                        current.set(before.rotation["tv"]);
+                        size.set((node.mode.width, node.mode.height));
                         self.writes.borrow_mut().push((
                             before.rotation["tv"],
                             node.mode.width,
@@ -1317,10 +1337,32 @@ mod startup_replay {
                         Fault::Absent => Ok(vec![]),
                         _ => Ok(vec![monitor("tv", 1, false)]),
                     },
+                    rotation: &|_| Ok(current.get()),
+                    set_rotation: &|id, rotation| {
+                        if matches!(fault, Fault::SetSource | Fault::SetTarget) {
+                            return Topology::failed_rotation_write(
+                                id,
+                                rotation,
+                                fault == Fault::SetSource,
+                            );
+                        }
+                        self.turns.borrow_mut().push(rotation);
+                        if current.get().abs_diff(rotation) % 2 == 1 {
+                            let (w, h) = size.get();
+                            size.set((h, w));
+                        }
+                        current.set(rotation);
+                        Ok(())
+                    },
                     timing: &|id, previous, applied, requested, from, reference| {
                         assert_eq!((id, previous, applied), ("tv", MODES.0, MODES.1));
                         assert_eq!((requested, from, reference), (false, None, Some(1)));
                         self.readbacks.set(self.readbacks.get() + 1);
+                        size.set(if current.get() % 2 == 1 {
+                            (previous.0, previous.1)
+                        } else {
+                            (previous.1, previous.0)
+                        });
                         Ok(None)
                     },
                 },
@@ -1407,6 +1449,81 @@ mod startup_replay {
             );
             assert_eq!(desktop.writes.borrow()[1], expected);
             assert_eq!(desktop.readbacks.get(), reads);
+            assert!(read_journal(&path)?.entries.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn layout_retry_respects_a_completed_turn_and_an_unchanged_legacy_turn() -> Result<()> {
+        for (initial, next, fault) in [
+            (2, 1, Fault::Refused),
+            (4, 3, Fault::Refused),
+            (2, 1, Fault::WakeOnRefusal),
+            (4, 3, Fault::WakeOnRefusal),
+        ] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("display-recovery.json");
+            let mut journal: Journal = serde_json::from_slice(&exclusive_tv()?)?;
+            if initial == 4 {
+                // Older checkpoints relinquished the manual turn without
+                // recording it anywhere except the saved layout.
+                let tv = journal.entries.get_mut("tv").unwrap();
+                tv.rotation = None;
+                tv.mode_rotation = Some(1);
+                saved_arrangement(&mut journal)
+                    .unwrap()
+                    .rotation
+                    .insert("tv".into(), 4);
+            }
+            butterpollo_session::state::write_json(&path, &journal)?;
+            let desktop = Desktop::default();
+            let pending = AtomicBool::new(false);
+            let first = initialize_in_with(&path, &pending, |p| {
+                desktop.replay(p, initial, (1440, 2560), fault)
+            })?;
+            assert!(first.is_some());
+            let mut left = read_journal(&path)?;
+            assert!(!left.entries.contains_key("tv"));
+            assert_eq!(
+                saved_arrangement(&mut left).unwrap().rotation["tv"],
+                if initial == 2 { 1 } else { 4 }
+            );
+            assert!(recover_pending_at_with(&path, &pending, |p| {
+                desktop.replay(p, next, (1920, 1080), Fault::None)
+            })?);
+            assert_eq!(*desktop.writes.borrow(), [(next, 1920, 1080)]);
+            assert_eq!(desktop.turns.borrow().len(), usize::from(initial == 2));
+            assert_eq!(desktop.readbacks.get(), 1);
+            assert!(read_journal(&path)?.entries.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rotation_write_lookup_failure_keeps_the_turn_and_timing_pending() -> Result<()> {
+        for fault in [Fault::SetSource, Fault::SetTarget] {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("display-recovery.json");
+            std::fs::write(&path, exclusive_tv()?)?;
+            let desktop = Desktop::default();
+            let pending = AtomicBool::new(false);
+            let first = initialize_in_with(&path, &pending, |p| {
+                desktop.replay(p, 2, (1440, 2560), fault)
+            })?
+            .unwrap();
+            assert!(first.to_string().contains("name query failed"));
+            let journal = read_journal(&path)?;
+            assert_eq!(journal.entries["tv"].rotation, Some((1, 2)));
+            assert_eq!(journal.entries["tv"].mode_rate, Some(MODES));
+            assert_eq!(desktop.readbacks.get(), 0);
+            assert!(desktop.turns.borrow().is_empty());
+            assert!(recover_pending_at_with(&path, &pending, |p| {
+                desktop.replay(p, 2, (1440, 2560), Fault::None)
+            })?);
+            assert_eq!(*desktop.writes.borrow(), [(1, 1920, 1080)]);
+            assert!(desktop.turns.borrow().is_empty());
+            assert_eq!(desktop.readbacks.get(), 1);
             assert!(read_journal(&path)?.entries.is_empty());
         }
         Ok(())
