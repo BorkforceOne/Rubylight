@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths:
       - 'client/protocol/**'
+      - 'client/design/sounds/**'
       - 'client/scripts/**'
       - 'client/app/build.gradle'
       - 'client/app/src/main/assets/pyrowave_notices.txt'
@@ -21,6 +22,7 @@ on:
   pull_request:
     paths:
       - 'client/protocol/**'
+      - 'client/design/sounds/**'
       - 'client/scripts/**'
       - 'client/app/build.gradle'
       - 'client/app/src/main/assets/pyrowave_notices.txt'

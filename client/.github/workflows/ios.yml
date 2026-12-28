@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - 'protocol/**'
+      - 'design/sounds/**'
       - 'scripts/**'
       - 'app/build.gradle'
       - 'app/src/main/assets/pyrowave_notices.txt'

@@ -9,6 +9,7 @@ on:
     branches: [main, 'wip/**']
     paths: &paths
       - 'client/protocol/**'
+      - 'client/design/sounds/**'
       - 'client/app/build.gradle'
       - 'client/.github/actions/windows-libraries/**'
       - '.github/workflows/nightjar-windows-arm64.yml'

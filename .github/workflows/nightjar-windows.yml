@@ -9,6 +9,7 @@ on:
     branches: [main, 'wip/**']
     paths: &paths
       - 'client/protocol/**'
+      - 'client/design/sounds/**'
       - 'client/scripts/build-pyrowave-sdk.ps1'
       - 'client/app/build.gradle'
       - 'client/app/src/main/assets/pyrowave_notices.txt'

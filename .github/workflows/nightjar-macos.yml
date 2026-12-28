@@ -10,6 +10,7 @@ on:
     branches: [main]
     paths:
       - 'client/protocol/**'
+      - 'client/design/sounds/**'
       - 'client/scripts/**'
       - 'client/packaging/homebrew/**'
       - 'client/app/build.gradle'
@@ -39,6 +40,7 @@ on:
   pull_request:
     paths:
       - 'client/protocol/**'
+      - 'client/design/sounds/**'
       - 'client/scripts/**'
       - 'client/packaging/homebrew/**'
       - 'client/app/build.gradle'
