@@ -1,2 +1,2 @@
 ## en
-- Android TV can now be the wake relay for your PCs from away: turn on **Settings → Streaming → Remote wake relay** in the GitHub build. It runs in standby with a quiet notification and pauses while you stream.
+- With the GitHub build, an Android TV box can wake your paired PCs while you’re away. Turn on **Settings → Streaming → More → Remote wake relay** and keep the box connected in standby. The relay pauses while you stream.

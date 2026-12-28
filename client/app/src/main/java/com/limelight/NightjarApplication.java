@@ -48,13 +48,14 @@ public class NightjarApplication extends Application {
         AppStart.whenUsable(() -> com.limelight.binding.usb.UsbForwarding.syncPersistentPermission(this));
         if (WakeRelayHost.supportedInThisProcess(this)) {
             wakeRelaySetting = (prefs, key) -> {
-                if (SettingsCatalogGen.WAKE_RELAY_PREF_STRING.equals(key)) {
+                if (key == null || SettingsCatalogGen.WAKE_RELAY_PREF_STRING.equals(key)) {
                     WakeRelayHost.sync(this);
                 }
             };
             PreferenceManager.getDefaultSharedPreferences(this)
                     .registerOnSharedPreferenceChangeListener(wakeRelaySetting);
-            WakeRelayHost.sync(this);
+            // A widget or another background component can also create this process.
+            AppStart.whenUsable(() -> WakeRelayHost.start(this));
         }
     }
 }

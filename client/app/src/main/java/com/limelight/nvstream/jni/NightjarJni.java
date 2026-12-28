@@ -970,18 +970,6 @@ public final class NightjarJni {
         nativeWakeRelayHostSync(handle, enabled, streaming);
     }
 
-    public static void wakeRelayHostReenroll(long handle) {
-        if (handle <= 0) return;
-        ensureLoaded();
-        nativeWakeRelayHostReenroll(handle);
-    }
-
-    public static void wakeRelayHostLeave(long handle) {
-        if (handle <= 0) return;
-        ensureLoaded();
-        nativeWakeRelayHostLeave(handle);
-    }
-
     /** The worker's JSON status, without secrets. */
     public static String wakeRelayHostStatus(long handle) {
         if (handle <= 0) return "{}";
@@ -998,10 +986,6 @@ public final class NightjarJni {
     private static native long nativeWakeRelayHostOpen(String filesDir, String deviceName);
 
     private static native void nativeWakeRelayHostSync(long handle, boolean enabled, boolean streaming);
-
-    private static native void nativeWakeRelayHostReenroll(long handle);
-
-    private static native void nativeWakeRelayHostLeave(long handle);
 
     private static native String nativeWakeRelayHostStatus(long handle);
 

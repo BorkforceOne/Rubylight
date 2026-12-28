@@ -391,28 +391,9 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeWakeRel
     let dir = RELAY_HOSTS.with(handle, |host| host.dir.clone());
     let identity = dir.as_deref().and_then(identity_at);
     RELAY_HOSTS.with(handle, |host| {
-        host.controller.sync(enabled != 0, streaming != 0, identity);
+        host.controller
+            .sync(enabled != 0 && identity.is_some(), streaming != 0, identity);
     });
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeWakeRelayHostReenroll(
-    _: JNIEnv,
-    _: JClass,
-    handle: jlong,
-) {
-    RELAY_HOSTS.with(handle, |host| host.controller.reenroll());
-}
-
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeWakeRelayHostLeave(
-    _: JNIEnv,
-    _: JClass,
-    handle: jlong,
-) {
-    let dir = RELAY_HOSTS.with(handle, |host| host.dir.clone());
-    let identity = dir.as_deref().and_then(identity_at);
-    RELAY_HOSTS.with(handle, |host| host.controller.request_leave(identity));
 }
 
 #[unsafe(no_mangle)]
@@ -436,7 +417,8 @@ pub extern "system" fn Java_com_limelight_nvstream_jni_NightjarJni_nativeWakeRel
     _: JClass,
     handle: jlong,
 ) {
-    RELAY_HOSTS.with(handle, |host| host.controller.stop_and_join());
+    // Removal invalidates the token first. The last outstanding borrow drops the controller
+    // and stops its worker, including when a sync raced this close.
     RELAY_HOSTS.remove(handle);
 }
 

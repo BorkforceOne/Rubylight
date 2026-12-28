@@ -47,8 +47,10 @@ public final class WakeRelayHost {
             return Application.getProcessName();
         }
         ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
-        if (manager != null) {
-            for (ActivityManager.RunningAppProcessInfo info : manager.getRunningAppProcesses()) {
+        java.util.List<ActivityManager.RunningAppProcessInfo> processes =
+                manager == null ? null : manager.getRunningAppProcesses();
+        if (processes != null) {
+            for (ActivityManager.RunningAppProcessInfo info : processes) {
                 if (info.pid == Process.myPid()) return info.processName;
             }
         }
@@ -58,7 +60,7 @@ public final class WakeRelayHost {
     /** Only the main process follows the setting and owns the service; stream processes just send tokens. */
     public static boolean isMainProcess(Context context) {
         String name = processName(context);
-        return name == null || name.equals(context.getPackageName());
+        return context.getPackageName().equals(name);
     }
 
     /** Whether this process is the one that listens to the setting and starts the service. */
@@ -75,7 +77,7 @@ public final class WakeRelayHost {
     }
 
     public static void start(Context context) {
-        if (!enabled(context)) {
+        if (!enabled(context) || serviceWanted) {
             return;
         }
         serviceWanted = true;
@@ -89,23 +91,15 @@ public final class WakeRelayHost {
     }
 
     public static void stop(Context context) {
-        try {
-            if (supported(context) && (serviceWanted || WakeRelayService.alive)) {
-                // A start may still be under way: a stop action reaches onStartCommand, which enters
-                // the foreground before stopping, as startForegroundService requires.
-                serviceWanted = false;
-                ContextCompat.startForegroundService(context,
-                        new Intent(context, WakeRelayService.class).setAction(WakeRelayService.ACTION_STOP));
-                return;
-            }
-        } catch (RuntimeException e) {
-            LimeLog.warning("Wake relay: the stop action could not be sent: " + e);
-        }
+        // A pending start observes the disabled preference itself. Never cancel it with
+        // stopService before it has had a chance to promote the service.
+        if (!serviceWanted && !WakeRelayService.alive) return;
         serviceWanted = false;
         try {
-            context.stopService(new Intent(context, WakeRelayService.class));
+            context.startService(new Intent(context, WakeRelayService.class)
+                    .setAction(WakeRelayService.ACTION_STOP));
         } catch (RuntimeException e) {
-            LimeLog.warning("Wake relay: the service could not be stopped: " + e);
+            LimeLog.warning("Wake relay: the stop action could not be sent: " + e);
         }
     }
 

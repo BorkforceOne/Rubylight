@@ -28,7 +28,6 @@ import com.limelight.nvstream.jni.NightjarJni;
 import com.limelight.preferences.SettingsCatalogGen;
 import com.limelight.preferences.StreamSettings;
 
-import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -77,9 +76,10 @@ public final class WakeRelayService extends Service {
     /** Whether this process has a live service object (possibly just started, before onStartCommand). */
     static volatile boolean alive;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final Set<String> streams = Collections.synchronizedSet(new LinkedHashSet<String>());
+    private final Set<String> streams = new LinkedHashSet<>();
     private volatile long relay;
     private volatile boolean running;
+    private volatile int latestStart;
     private volatile boolean closed;
     private boolean foregroundStarted;
     private ExecutorService worker;
@@ -121,7 +121,7 @@ public final class WakeRelayService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (closed) return START_NOT_STICKY;
+        latestStart = startId;
         String action = intent == null ? ACTION_START : intent.getAction();
         if (ACTION_STREAM_STARTED.equals(action)) {
             String token = intent.getStringExtra(EXTRA_TOKEN);
@@ -132,62 +132,47 @@ public final class WakeRelayService extends Service {
         }
         boolean streaming = !streams.isEmpty();
         // Every startForegroundService must be answered with startForeground before any stop.
-        if (!foregroundStarted) {
-            if (!enterForeground(streaming)) {
-                shutdown();
-                stopSelf();
-                return START_NOT_STICKY;
-            }
-        } else {
-            updateNotification(streaming);
+        if (!enterForeground(streaming)) {
+            shutdown();
+            stopSelf(startId);
+            return START_NOT_STICKY;
         }
         if (ACTION_TURN_OFF.equals(action)) {
             PreferenceManager.getDefaultSharedPreferences(this).edit()
                     .putBoolean(SettingsCatalogGen.WAKE_RELAY_PREF_STRING, false).apply();
             shutdown();
-            stopSelf();
+            stopSelf(startId);
             return START_NOT_STICKY;
         }
         if (ACTION_STOP.equals(action) || !WakeRelayHost.enabled(this)) {
             shutdown();
-            stopSelf();
+            stopSelf(startId);
             return START_NOT_STICKY;
         }
         running = true;
-        final String filesDir = getFilesDir().getAbsolutePath();
-        final String name = deviceName();
-        final boolean streamingNow = streaming;
         worker.execute(() -> {
-            if (closed || !running) return;
-            long handle = relay;
-            if (handle == 0) {
-                try {
-                    handle = engine.open(filesDir, name);
-                } catch (LinkageError e) {
-                    handle = 0;
-                }
-                relay = handle;
-            }
-            if (handle == 0) {
-                main.post(this::relayFailed);
-                return;
-            }
+            if (closed || !running || latestStart != startId) return;
             try {
-                engine.sync(handle, true, streamingNow);
-            } catch (LinkageError e) {
-                main.post(this::relayFailed);
-                return;
+                if (relay == 0) relay = engine.open(getFilesDir().getAbsolutePath(), deviceName());
+                if (closed || !running || latestStart != startId) return;
+                if (relay == 0) {
+                    main.post(() -> relayFailed(startId));
+                    return;
+                }
+                engine.sync(relay, true, streaming);
+                main.post(this::updateWifiLock);
+            } catch (LinkageError | RuntimeException e) {
+                main.post(() -> relayFailed(startId));
             }
-            main.post(this::updateWifiLock);
         });
         return START_STICKY;
     }
 
-    private void relayFailed() {
-        if (closed || !running) return;
+    private void relayFailed(int startId) {
+        if (closed || !running || latestStart != startId) return;
         LimeLog.warning("Wake relay: the engine is unavailable");
         shutdown();
-        stopSelf();
+        stopSelf(startId);
     }
 
     @Override
@@ -195,6 +180,7 @@ public final class WakeRelayService extends Service {
         if (!closed) {
             closed = true;
             alive = false;
+            WakeRelayHost.serviceWanted = false;
             if (networkCallback != null && connMgr != null) {
                 try {
                     connMgr.unregisterNetworkCallback(networkCallback);
@@ -219,8 +205,8 @@ public final class WakeRelayService extends Service {
 
     private boolean enterForeground(boolean streaming) {
         try {
-            createChannel();
-            int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            if (!foregroundStarted) createChannel();
+            int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
                     ? ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE : 0;
             ServiceCompat.startForeground(this, NOTIFICATION, notification(streaming), type);
             foregroundStarted = true;
@@ -228,14 +214,6 @@ public final class WakeRelayService extends Service {
         } catch (RuntimeException e) {
             LimeLog.warning("Wake relay: the foreground service was refused: " + e);
             return false;
-        }
-    }
-
-    private void updateNotification(boolean streaming) {
-        if (!foregroundStarted) return;
-        NotificationManager manager = getSystemService(NotificationManager.class);
-        if (manager != null) {
-            manager.notify(NOTIFICATION, notification(streaming));
         }
     }
 

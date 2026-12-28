@@ -28,6 +28,8 @@ import org.robolectric.annotation.Config;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 
 /** Android TV wake relay: the switch's availability, restart after boot, and pause while streaming. */
 @RunWith(RobolectricTestRunner.class)
@@ -36,7 +38,7 @@ public class WakeRelayHostTest {
     private final Application app = RuntimeEnvironment.getApplication();
     private WakeRelayService.Engine originalEngine;
 
-    private static final class FakeEngine implements WakeRelayService.Engine {
+    private static class FakeEngine implements WakeRelayService.Engine {
         final List<String> events = Collections.synchronizedList(new ArrayList<>());
         final List<Boolean> streaming = Collections.synchronizedList(new ArrayList<>());
         volatile boolean onMainThread;
@@ -125,6 +127,10 @@ public class WakeRelayHostTest {
         PreferenceManager.getDefaultSharedPreferences(app).edit()
                 .putBoolean(SettingsCatalogGen.WAKE_RELAY_PREF_STRING, true).commit();
         assertFalse("a phone never starts the relay", WakeRelayHost.enabled(app));
+        WakeRelayHost.sync(app);
+        WakeRelayHost.noteStreaming(app, "phone", true);
+        new WakeRelayBootReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
+        org.junit.Assert.assertNull(shadowOf(app).getNextStartedService());
     }
 
     @Test
@@ -140,7 +146,8 @@ public class WakeRelayHostTest {
     @Test
     @Config(qualifiers = "television")
     public void relayListenerRunsOnlyInTheMainProcess() {
-        assertTrue(WakeRelayHost.supportedInThisProcess(app));
+        assertEquals(app.getPackageName().equals(Application.getProcessName()),
+                WakeRelayHost.supportedInThisProcess(app));
         WakeRelayHost.processNameForTest = app.getPackageName() + ":split1";
         assertTrue("the TV build still supports the relay", WakeRelayHost.supported(app));
         assertFalse(WakeRelayHost.isMainProcess(app));
@@ -153,6 +160,8 @@ public class WakeRelayHostTest {
     @Config(qualifiers = "television")
     public void bootStartsWithTheSwitchOnAndDoesNothingWhenOff() {
         new WakeRelayBootReceiver().onReceive(app, new Intent(Intent.ACTION_BOOT_COMPLETED));
+        WakeRelayHost.sync(app);
+        WakeRelayHost.noteStreaming(app, "tv", true);
         Intent off = shadowOf(app).getNextStartedService();
         assertTrue(off == null);
 
@@ -182,7 +191,7 @@ public class WakeRelayHostTest {
     }
 
     @Test
-    @Config(qualifiers = "television")
+    @Config(sdk = {26, 28}, qualifiers = "television")
     public void stopActionStillEntersForegroundBeforeStopping() {
         FakeEngine fake = new FakeEngine();
         WakeRelayService.engine = fake;
@@ -197,7 +206,7 @@ public class WakeRelayHostTest {
     }
 
     @Test
-    @Config(qualifiers = "television")
+    @Config(sdk = {28, 34}, qualifiers = "television")
     public void servicePausesWhileStreamingResumesAndStopsCleanly() {
         PreferenceManager.getDefaultSharedPreferences(app).edit()
                 .putBoolean(SettingsCatalogGen.WAKE_RELAY_PREF_STRING, true).commit();
@@ -208,6 +217,10 @@ public class WakeRelayHostTest {
 
         assertEquals(Service.START_STICKY,
                 service.onStartCommand(action(WakeRelayService.ACTION_START), 0, 1));
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            assertEquals(android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                    service.getForegroundServiceType());
+        }
         waitUntil("started", () -> fake.streamingNow().equals(List.of(false)));
         assertFalse("engine work stays off the main thread", fake.onMainThread);
         assertEquals(List.of("open", "sync"), fake.eventLog());
@@ -264,5 +277,44 @@ public class WakeRelayHostTest {
         assertFalse(PreferenceManager.getDefaultSharedPreferences(app)
                 .getBoolean(SettingsCatalogGen.WAKE_RELAY_PREF_STRING, true));
         service.onDestroy();
+    }
+
+    @Test
+    @Config(sdk = 34, qualifiers = "television")
+    public void disabledStickyRestartStopsOnlyItsOwnStartId() {
+        WakeRelayService service = Robolectric.buildService(WakeRelayService.class).create().get();
+        assertEquals(Service.START_NOT_STICKY, service.onStartCommand(null, 0, 7));
+        assertEquals(7, shadowOf(service).getStopSelfId());
+        assertTrue(shadowOf(service).isForegroundStopped());
+        service.onDestroy();
+    }
+
+    @Test
+    @Config(qualifiers = "television")
+    public void stopDuringOpenClosesOnceWithoutStartingTheWorker() throws Exception {
+        PreferenceManager.getDefaultSharedPreferences(app).edit()
+                .putBoolean(SettingsCatalogGen.WAKE_RELAY_PREF_STRING, true).commit();
+        CountDownLatch opening = new CountDownLatch(1);
+        CountDownLatch resume = new CountDownLatch(1);
+        FakeEngine fake = new FakeEngine() {
+            @Override public long open(String dir, String name) {
+                opening.countDown();
+                try {
+                    assertTrue(resume.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                return super.open(dir, name);
+            }
+        };
+        WakeRelayService.engine = fake;
+        WakeRelayService service = Robolectric.buildService(WakeRelayService.class).create().get();
+        service.onStartCommand(action(WakeRelayService.ACTION_START), 0, 1);
+        assertTrue(opening.await(5, TimeUnit.SECONDS));
+        service.onStartCommand(action(WakeRelayService.ACTION_STOP), 0, 2);
+        service.onDestroy();
+        resume.countDown();
+        waitUntil("closed", () -> fake.stopped == 1);
+        assertEquals(List.of("open", "stop"), fake.eventLog());
     }
 }

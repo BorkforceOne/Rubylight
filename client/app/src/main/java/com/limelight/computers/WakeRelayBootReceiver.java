@@ -13,8 +13,6 @@ public final class WakeRelayBootReceiver extends BroadcastReceiver {
                 && !Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)) {
             return;
         }
-        if (WakeRelayHost.enabled(context)) {
-            WakeRelayHost.start(context);
-        }
+        WakeRelayHost.start(context);
     }
 }

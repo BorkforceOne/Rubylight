@@ -49,6 +49,16 @@ public class SettingsRowCountTest {
     static final int ROWS_AT_DEFAULTS = 134;
 
     @Test
+    @Config(qualifiers = "en-television")
+    public void tvShowsWakeRelayOnlyInTheGitHubBuild() {
+        try (ActivityController<StreamSettings> controller = Robolectric.buildActivity(StreamSettings.class).setup()) {
+            PreferenceScreen screen = open(controller.get(), "streaming").getPreferenceScreen();
+            org.junit.Assert.assertEquals(com.limelight.BuildConfig.WAKE_RELAY_HOST,
+                    screen.findPreference(SettingsCatalogGen.WAKE_RELAY_PREF_STRING) != null);
+        }
+    }
+
+    @Test
     public void rowCountsAtTheDefaults() {
         boolean print = System.getenv("NIGHTJAR_ROW_COUNTS") != null;
         shadowOf(context().getPackageManager()).setSystemFeature(PackageManager.FEATURE_TOUCHSCREEN, true);
@@ -73,6 +83,7 @@ public class SettingsRowCountTest {
                 unique.addAll(rows);
                 if (print) System.out.println("ROWS " + section + " " + rows.size() + " " + rows);
             }
+            org.junit.Assert.assertFalse(unique.contains(SettingsCatalogGen.WAKE_RELAY_PREF_STRING));
             org.junit.Assert.assertFalse(unique.contains(SettingRules.STEAMGRIDDB));
             org.junit.Assert.assertFalse(unique.contains(SettingRules.IGDB_ID));
             org.junit.Assert.assertFalse(unique.contains(SettingRules.IGDB_SECRET));
