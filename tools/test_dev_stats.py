@@ -122,6 +122,16 @@ class CheckStats(unittest.TestCase):
                 if expected:
                     self.assertIn('recompilations median 10 to 15', alerts[0])
 
+    def test_incremental_shared_and_unknown_modes_are_separate(self):
+        rows = self.history([30] * 5 + [50] * 3)
+        for record in rows[:5]:
+            record['scope']['incremental'] = False
+        for mode in (None, True):
+            if mode is not None:
+                for record in rows[5:]:
+                    record['scope']['incremental'] = mode
+            self.assertEqual(dev_stats.build_health(rows)['comparisons'], 0)
+
     def test_insufficient_or_mismatched_history_never_triggers(self):
         rows = self.history([30] * 5 + [50] * 3, executed=20)
         self.assertEqual(dev_stats.build_health(rows[1:])['comparisons'], 0)

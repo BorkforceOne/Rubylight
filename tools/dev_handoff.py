@@ -85,14 +85,14 @@ class Report:
             head=head, fingerprint=fingerprint, worktree=str(root), platform=sys.platform,
             started_at=datetime.datetime.now(datetime.timezone.utc).isoformat(),
             scope=dict(paths=args.paths, base=args.base if args.paths is None else None,
-                       merge_base=merge_base, local=args.local, fast=args.fast),
+                       merge_base=merge_base, local=args.local, fast=args.fast, incremental=dev.use_incremental(args)),
             paths=paths, unchecked=unchecked, elsewhere=sorted(set(args.elsewhere)),
             targets={}, finished=False, status='incomplete',
             checks=[dict(selection(c, args.fast), result='SKIP' if c.skip else 'PENDING',
                          time='', wait='', detail=c.skip) for c in checks])
         if args.half:
             self.data['half'] = args.half
-            self.data['scope'].update(incremental=dev.use_incremental(args), keep_going=args.keep_going,
+            self.data['scope'].update(keep_going=args.keep_going,
                                       fresh_dependencies=args.fresh_dependencies)
         if args.expect_head:
             self.data['scope']['expect_head'] = args.expect_head

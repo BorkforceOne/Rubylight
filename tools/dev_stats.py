@@ -96,7 +96,8 @@ def build_health(summaries):
                     hit_rates.append(100 * hits / (hits + misses))
             if stamp and isinstance(scope, dict):
                 selection = [check.get(k) for k in ('kind', 'coverage', 'items', 'check_only', 'binary', 'features')]
-                key = json.dumps([run.get('platform'), scope.get('local'), scope.get('fast'), selection])
+                key = json.dumps([run.get('platform'), scope.get('local'), scope.get('fast'),
+                                  scope.get('incremental'), selection])
                 groups[name, key].append((stamp, seconds, build, reuse, repeats))
 
     if slots:
