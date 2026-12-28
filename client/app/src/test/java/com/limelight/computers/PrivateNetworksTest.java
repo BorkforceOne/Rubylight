@@ -21,6 +21,8 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import androidx.appcompat.app.AlertDialog;
+
 import com.google.zxing.BinaryBitmap;
 import com.google.zxing.PlanarYUVLuminanceSource;
 import com.google.zxing.common.HybridBinarizer;
@@ -39,7 +41,9 @@ import org.robolectric.shadows.ShadowDialog;
 import org.robolectric.shadows.ShadowLooper;
 import org.robolectric.shadows.ShadowPackageManager;
 
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
@@ -486,6 +490,173 @@ public class PrivateNetworksTest {
                                 : screen.getString(R.string.private_networks_error_login),
                         problem.getText().toString());
                 dialog.dismiss();
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "television")
+    public void tvQrSignInWithRefreshOpensFreshLinkAndStaysOpen() throws Exception {
+        try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
+            Screen screen = controller.get();
+            String oldUrl = "https://example.invalid/tv-old";
+            String freshUrl = "https://example.invalid/tv-fresh";
+            AtomicReference<String> status = new AtomicReference<>(login(oldUrl));
+            new PrivateNetworks(screen, false, false, status::get, id -> {
+                assertEquals("a", id);
+                status.set(login(freshUrl));
+                return freshUrl;
+            });
+            Dialog main = ShadowDialog.getLatestDialog();
+            try {
+                LinearLayout rows = main.findViewById(R.id.network_memberships);
+                rows.getChildAt(1).performClick();
+                long deadline = System.currentTimeMillis() + 3000;
+                Dialog code = main;
+                while (code == main && System.currentTimeMillis() < deadline) {
+                    shadowOf(Looper.getMainLooper()).idle();
+                    code = ShadowDialog.getLatestDialog();
+                    if (code == main) Thread.sleep(10);
+                }
+                assertNotSame("TV sign-in must open a QR dialog", main, code);
+                assertTrue(code.isShowing());
+                assertNull(shadowOf(screen).getNextStartedActivity());
+                ImageView picture = code.findViewById(R.id.network_login_code);
+                assertNotNull(picture);
+                Bitmap bitmap = ((BitmapDrawable) picture.getDrawable()).getBitmap();
+                assertEquals(freshUrl, decode(bitmap));
+
+                ShadowLooper.idleMainLooper(1100, TimeUnit.MILLISECONDS);
+                assertTrue("refresh with matching fresh URL must keep the QR dialog open", code.isShowing());
+
+                status.set(online("100.64.0.2"));
+                ShadowLooper.idleMainLooper(1100, TimeUnit.MILLISECONDS);
+                assertFalse("sign-in completion closes the QR dialog", code.isShowing());
+                assertTrue(main.isShowing());
+            } finally {
+                main.dismiss();
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "television")
+    public void rapidDoubleClickOnSignInTriggersLoginOnlyOnce() throws Exception {
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
+            Screen screen = controller.get();
+            String freshUrl = "https://example.invalid/tv-once";
+            AtomicReference<String> status = new AtomicReference<>(login("https://example.invalid/tv-old"));
+            new PrivateNetworks(screen, false, false, status::get, id -> {
+                calls.incrementAndGet();
+                entered.countDown();
+                try {
+                    release.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                status.set(login(freshUrl));
+                return freshUrl;
+            });
+            Dialog main = ShadowDialog.getLatestDialog();
+            try {
+                LinearLayout rows = main.findViewById(R.id.network_memberships);
+                View signIn = rows.getChildAt(1);
+                signIn.performClick();
+                assertFalse("sign-in button should disable while a request is in flight", signIn.isEnabled());
+                signIn.performClick();
+                signIn.performClick();
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+
+                // A polling tick while login.apply is in flight must neither re-enable nor cancel it.
+                ShadowLooper.idleMainLooper(1100, TimeUnit.MILLISECONDS);
+                assertFalse(signIn.isEnabled());
+
+                release.countDown();
+                long deadline = System.currentTimeMillis() + 3000;
+                Dialog code = main;
+                while (code == main && System.currentTimeMillis() < deadline) {
+                    shadowOf(Looper.getMainLooper()).idle();
+                    code = ShadowDialog.getLatestDialog();
+                    if (code == main) Thread.sleep(10);
+                }
+                shadowOf(Looper.getMainLooper()).idle();
+                assertEquals(1, calls.get());
+                assertNotSame(main, code);
+                assertTrue(code.isShowing());
+                assertTrue("sign-in button re-enables once login.apply finishes", signIn.isEnabled());
+                ImageView picture = code.findViewById(R.id.network_login_code);
+                assertNotNull(picture);
+                Bitmap bitmap = ((BitmapDrawable) picture.getDrawable()).getBitmap();
+                assertEquals(freshUrl, decode(bitmap));
+            } finally {
+                release.countDown();
+                main.dismiss();
+            }
+        }
+    }
+
+    @Test @Config(qualifiers = "television")
+    public void removingProfileWhileSignInIsInFlightSuppressesStaleQrDialog() throws Exception {
+        CountDownLatch loginEntered = new CountDownLatch(1);
+        CountDownLatch releaseLogin = new CountDownLatch(1);
+        CountDownLatch removeDone = new CountDownLatch(1);
+        AtomicInteger removeCalls = new AtomicInteger();
+        try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
+            Screen screen = controller.get();
+            AtomicReference<String> status = new AtomicReference<>(login("https://example.invalid/tv-old"));
+            new PrivateNetworks(screen, false, false, status::get, id -> {
+                loginEntered.countDown();
+                try {
+                    releaseLogin.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return "https://example.invalid/tv-stale";
+            }, id -> {
+                assertEquals("a", id);
+                removeCalls.incrementAndGet();
+                status.set("[]");
+                removeDone.countDown();
+                return "";
+            });
+            Dialog main = ShadowDialog.getLatestDialog();
+            try {
+                LinearLayout rows = main.findViewById(R.id.network_memberships);
+                TextView problem = main.findViewById(R.id.network_problem);
+                rows.getChildAt(1).performClick();
+                assertTrue(loginEntered.await(5, TimeUnit.SECONDS));
+
+                // Click Remove and confirm while login.apply is still blocked on EDITS.
+                rows.getChildAt(2).performClick();
+                Dialog confirm = ShadowDialog.getLatestDialog();
+                assertNotSame(main, confirm);
+                assertTrue(confirm instanceof AlertDialog);
+                ((AlertDialog) confirm).getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                shadowOf(Looper.getMainLooper()).idle();
+                assertEquals(View.GONE, rows.getVisibility());
+                assertEquals(View.VISIBLE, problem.getVisibility());
+                assertEquals(screen.getString(R.string.native_applying), problem.getText().toString());
+
+                releaseLogin.countDown();
+                assertTrue(removeDone.await(5, TimeUnit.SECONDS));
+                long deadline = System.currentTimeMillis() + 3000;
+                while (rows.getVisibility() != View.VISIBLE && System.currentTimeMillis() < deadline) {
+                    shadowOf(Looper.getMainLooper()).idle();
+                    Thread.sleep(10);
+                }
+                shadowOf(Looper.getMainLooper()).idle();
+                assertEquals(1, removeCalls.get());
+                assertEquals(View.VISIBLE, rows.getVisibility());
+                assertEquals(0, rows.getChildCount());
+                for (Dialog shown : ShadowDialog.getShownDialogs()) {
+                    assertNull("stale login.apply must never open a QR dialog after edit()",
+                            shown.findViewById(R.id.network_login_code));
+                }
+                assertTrue(main.isShowing());
+            } finally {
+                releaseLogin.countDown();
+                main.dismiss();
             }
         }
     }

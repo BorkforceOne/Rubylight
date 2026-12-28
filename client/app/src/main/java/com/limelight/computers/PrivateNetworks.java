@@ -39,6 +39,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Function;
@@ -98,7 +100,7 @@ public final class PrivateNetworks {
 
     public static void show(Activity activity) {
         new PrivateNetworks(activity, tailscale, zerotier, NightjarJni::privateNetworksStatus,
-                NightjarJni::privateNetworksLogin);
+                NightjarJni::privateNetworksLogin, NightjarJni::privateNetworksRemove);
     }
 
     private final Activity activity;
@@ -108,22 +110,34 @@ public final class PrivateNetworks {
     private final TextView problem;
     private final Supplier<String> read;
     private final Function<String, String> login;
+    private final Function<String, String> remove;
     private final EditText network;
     private final CheckBox routes;
     private final Runnable poll = this::refresh;
+    private final List<Button> signInButtons = new ArrayList<>();
     private String previous;
     private AlertDialog loginDialog;
     private String loginProfile;
     private String loginUrl;
+    private boolean editing;
+    private boolean signingIn;
+    private String signingInProfile;
+    private int signInGeneration;
 
     PrivateNetworks(Activity activity, boolean tailscale, boolean zerotier, Supplier<String> read) {
-        this(activity, tailscale, zerotier, read, null);
+        this(activity, tailscale, zerotier, read, null, NightjarJni::privateNetworksRemove);
     }
 
     PrivateNetworks(Activity activity, boolean tailscale, boolean zerotier, Supplier<String> read,
                     Function<String, String> login) {
+        this(activity, tailscale, zerotier, read, login, NightjarJni::privateNetworksRemove);
+    }
+
+    PrivateNetworks(Activity activity, boolean tailscale, boolean zerotier, Supplier<String> read,
+                    Function<String, String> login, Function<String, String> remove) {
         this.read = read;
         this.login = login;
+        this.remove = remove;
         this.activity = activity;
         View content = activity.getLayoutInflater().inflate(R.layout.private_networks, null);
         form = content.findViewById(R.id.network_form);
@@ -157,12 +171,15 @@ public final class PrivateNetworks {
                 .setView(content).setNegativeButton(R.string.host_details_close, null).create();
         UiHelper.showDialog(activity, dialog, d -> {
             memberships.removeCallbacks(poll);
-            closeLoginCode();
+            cancelSignIn();
         });
         refresh();
     }
 
     private void edit(Supplier<String> action, boolean adding) {
+        if (editing) return;
+        editing = true;
+        cancelSignIn();
         // Let the SDK finish leaving before offering another join for the same identity.
         memberships.removeCallbacks(poll);
         int visibility = form.getVisibility();
@@ -173,6 +190,7 @@ public final class PrivateNetworks {
         EDITS.execute(() -> {
             String error = action.get();
             activity.runOnUiThread(() -> {
+                editing = false;
                 if (!dialog.isShowing()) return;
                 form.setVisibility(visibility);
                 memberships.setVisibility(View.VISIBLE);
@@ -199,6 +217,12 @@ public final class PrivateNetworks {
             JSONArray profiles = new JSONArray(status);
             if (!tailscale && !zerotier) OFFERED.setValue(profiles.length() != 0);
             if (loginDialog != null && !loginPending(profiles)) closeLoginCode();
+            if (signingIn && !profileNeedsLogin(profiles, signingInProfile)) {
+                signingIn = false;
+                signingInProfile = null;
+                signInGeneration++;
+            }
+            signInButtons.clear();
             memberships.removeAllViews();
             for (int i = 0; i < profiles.length(); i++) profile(profiles.getJSONObject(i));
             previous = status;
@@ -207,6 +231,18 @@ public final class PrivateNetworks {
             problem.setText(R.string.ws_files_state_failed);
             problem.setVisibility(View.VISIBLE);
         }
+    }
+
+    private static boolean profileNeedsLogin(JSONArray profiles, String profileId) {
+        if (profileId == null) return false;
+        for (int i = 0; i < profiles.length(); i++) {
+            JSONObject profile = profiles.optJSONObject(i);
+            if (profile != null && profileId.equals(profile.optString("id"))
+                    && "login".equals(profile.optString("state"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private boolean loginPending(JSONArray profiles) {
@@ -305,21 +341,38 @@ public final class PrivateNetworks {
         if (!status.isEmpty()) summary.append("\n" + status);
         memberships.addView(summary);
         if ("login".equals(state)) {
-            action(again ? R.string.private_networks_login_again : R.string.private_networks_login,
+            Button signInButton = action(again ? R.string.private_networks_login_again : R.string.private_networks_login,
                     v -> signIn(id, detail));
+            signInButton.setEnabled(!signingIn);
+            signInButtons.add(signInButton);
         }
         action(R.string.profiles_home_remove, v -> UiHelper.showDialog(activity,
                 new NavigationDialogBuilder(activity).startOnCancel().setTitle(name.trim())
                         .setPositiveButton(R.string.profiles_home_remove,
-                                (d, which) -> edit(() -> NightjarJni.privateNetworksRemove(id), false))
+                                (d, which) -> edit(() -> remove.apply(id), false))
                         .setNegativeButton(android.R.string.cancel, null).create()));
     }
 
-    private void action(int label, View.OnClickListener click) {
+    private Button action(int label, View.OnClickListener click) {
         Button button = (Button) activity.getLayoutInflater().inflate(R.layout.settings_button, memberships, false);
         button.setText(label);
         button.setOnClickListener(click);
         memberships.addView(button);
+        return button;
+    }
+
+    private void setSignInButtonsEnabled(boolean enabled) {
+        for (Button button : signInButtons) {
+            button.setEnabled(enabled);
+        }
+    }
+
+    private void cancelSignIn() {
+        signingIn = false;
+        signingInProfile = null;
+        signInGeneration++;
+        setSignInButtonsEnabled(true);
+        closeLoginCode();
     }
 
     private boolean television() {
@@ -334,15 +387,23 @@ public final class PrivateNetworks {
     }
 
     private void signIn(String profileId, String url) {
+        if (signingIn || editing) return;
         if (login == null) {
             openUrl(profileId, url);
             return;
         }
+        signingIn = true;
+        signingInProfile = profileId;
+        int generation = ++signInGeneration;
+        setSignInButtonsEnabled(false);
         problem.setVisibility(View.GONE);
         EDITS.execute(() -> {
             String fresh = login.apply(profileId);
             activity.runOnUiThread(() -> {
-                if (!dialog.isShowing()) return;
+                if (generation != signInGeneration || !dialog.isShowing()) return;
+                signingIn = false;
+                signingInProfile = null;
+                setSignInButtonsEnabled(true);
                 if (fresh != null && fresh.startsWith("https://")) {
                     openUrl(profileId, fresh);
                 } else {
