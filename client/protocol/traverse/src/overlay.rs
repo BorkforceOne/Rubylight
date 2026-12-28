@@ -329,9 +329,7 @@ fn prepare(dir: &Path, new: Option<Value>) -> Result<bool, &'static str> {
     }
     if let Some(data) = new {
         use io::Write as _;
-        // Even a record we could not parse must never be overwritten.
-        fs::File::create_new(dir.join("profile.json"))
-            .and_then(|mut file| file.write_all(data.to_string().as_bytes()))
+        inventory::publish_profile(dir, |file| file.write_all(data.to_string().as_bytes()))
             .map_err(|_| messages::SAVE)?;
     }
     Ok(removing)

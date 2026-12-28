@@ -288,3 +288,42 @@ fn malformed_metadata_is_not_replaced_by_another_save() {
         assert_eq!(fs::read(dir.join("node/identity")).unwrap(), b"original");
     });
 }
+
+#[test]
+fn interrupted_or_failed_first_save_can_retry_without_overwriting() {
+    isolated(|root| {
+        let dir = directory(root, X);
+        let record = dir.join("profile.json");
+        const INTERRUPT: &str = "RUBYLIGHT_TEST_INTERRUPT_SAVE";
+        if env::var_os(INTERRUPT).is_some() {
+            publish_profile(&dir, |file| {
+                file.write_all(b"{")?;
+                std::process::exit(86);
+            })
+            .unwrap();
+        }
+        fs::create_dir_all(dir.join("node")).unwrap();
+        let outcome = process(root).env(INTERRUPT, "1").output().unwrap();
+        assert_eq!(outcome.status.code(), Some(86));
+        assert!(
+            !record.exists(),
+            "an interrupted write published partial metadata"
+        );
+        let failed = publish_profile(&dir, |file| {
+            file.write_all(b"{")?;
+            Err(io::Error::other("write failed"))
+        });
+        assert!(failed.is_err() && !record.exists());
+
+        init(root).unwrap();
+        set_enabled(true);
+        configure("zerotier", X, true).unwrap();
+        let original = fs::read(&record).unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&original).unwrap()["network"],
+            X
+        );
+        assert!(publish_profile(&dir, |file| file.write_all(b"replacement")).is_err());
+        assert_eq!(fs::read(record).unwrap(), original);
+    });
+}

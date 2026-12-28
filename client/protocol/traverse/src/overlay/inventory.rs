@@ -8,6 +8,23 @@ use super::*;
 ))]
 mod tests;
 
+pub(super) fn publish_profile(
+    dir: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
+    // A crash can strand a scratch file. Never reuse that name or replace
+    // an existing record, even one we could not parse.
+    let nonce = u64::from_ne_bytes(crypto::random());
+    let scratch = dir.join(format!("profile-{nonce:016x}.tmp"));
+    let mut file = fs::File::create_new(&scratch)?;
+    let written = write(&mut file).and_then(|()| file.sync_all());
+    drop(file);
+    // A same-directory hard link publishes all bytes in one no-replace step.
+    let published = written.and_then(|()| fs::hard_link(&scratch, dir.join("profile.json")));
+    let _ = fs::remove_file(scratch);
+    published
+}
+
 impl Registry {
     // Take edits first, then the short-lived inventory lock. Identity leases
     // are always nonblocking and outlive both. Never wait here for an SDK.
