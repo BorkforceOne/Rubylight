@@ -229,6 +229,7 @@ final class GamePhysicalTouchpad {
         int actionIndex = event.getActionIndex();
         int pointerCount = event.getPointerCount();
         TrackpadContext context = actionIndex < touchpadContextMap.length ? touchpadContextMap[actionIndex] : null;
+        touchpadContextMap[0].observeThreeFingerTap(event, 1f);
 
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_POINTER_DOWN:

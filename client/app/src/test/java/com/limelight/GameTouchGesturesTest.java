@@ -303,6 +303,15 @@ public class GameTouchGesturesTest {
 
     @Test
     public void threeFingerMiddleClickWorksWhicheverFingerLiftsFirst() {
+        checkThreeFingerGesture(-1);
+    }
+
+    @Test public void movingASecondaryFingerCancelsMiddleClickForEveryLiftOrder() {
+        checkThreeFingerGesture(1);
+        checkThreeFingerGesture(2);
+    }
+
+    private void checkThreeFingerGesture(int moving) {
         for (int firstLift = 0; firstLift < 3; firstLift++) {
             RecordingConnection connection = new RecordingConnection();
             Game game = game(connection);
@@ -313,6 +322,12 @@ public class GameTouchGesturesTest {
             dispatch(container, MotionEvent.ACTION_DOWN, 0, new int[] {0}, a);
             dispatch(container, MotionEvent.ACTION_POINTER_DOWN, 1, new int[] {0, 1}, a, b);
             dispatch(container, MotionEvent.ACTION_POINTER_DOWN, 2, new int[] {0, 1, 2}, a, b, c);
+            if (moving >= 0) {
+                float[] finger = moving == 1 ? b : c;
+                finger[0] += 300;
+                dispatchAt(container, MotionEvent.ACTION_MOVE, 0, new int[] {0, 1, 2}, 1030, 0, a, b, c);
+                finger[0] -= 300;
+            }
             dispatchAt(container, MotionEvent.ACTION_POINTER_UP, firstLift, new int[] {0, 1, 2},
                     1050, 0, a, b, c);
             int[] restIds;
@@ -330,7 +345,8 @@ public class GameTouchGesturesTest {
             dispatchAt(container, MotionEvent.ACTION_POINTER_UP, 0, restIds, 1070, 0, rest);
             dispatchAt(container, MotionEvent.ACTION_UP, 0, new int[] {restIds[1]}, 1090, 0, rest[1]);
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(150, TimeUnit.MILLISECONDS);
-            assertEquals("first lift " + firstLift, java.util.Arrays.asList("down 2", "up 2"),
+            assertEquals("moved " + moving + ", first lift " + firstLift,
+                    moving < 0 ? java.util.Arrays.asList("down 2", "up 2") : java.util.Collections.emptyList(),
                     connection.buttons);
         }
     }

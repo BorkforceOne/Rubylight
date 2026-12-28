@@ -420,6 +420,9 @@ final class GameFingerTouchHandler {
         int eventY = (int)(event.getY(actionIndex) * coordScale + yOffset);
 
         TouchContext context = getTouchContext(actionIndex);
+        if (touchContextMap[0] instanceof TrackpadContext) {
+            ((TrackpadContext) touchContextMap[0]).observeThreeFingerTap(event, coordScale);
+        }
 
         switch (event.getActionMasked())
         {

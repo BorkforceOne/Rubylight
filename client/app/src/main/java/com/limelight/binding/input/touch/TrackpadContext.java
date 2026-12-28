@@ -3,6 +3,7 @@ package com.limelight.binding.input.touch;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Choreographer;
+import android.view.MotionEvent;
 import android.view.View;
 
 import com.limelight.nvstream.NvConnection;
@@ -66,6 +67,8 @@ public class TrackpadContext implements TouchContext {
     public static final class GestureState {
         boolean scrolled;
         boolean middleClicked;
+        boolean moved;
+        final float[] startX = new float[3], startY = new float[3];
     }
 
     private GestureState gestureState = new GestureState();
@@ -379,6 +382,31 @@ public class TrackpadContext implements TouchContext {
         return actionIndex;
     }
 
+    /** Only the first two fingers have move contexts. Watch all three until the first lift,
+     * including batched samples and the final coordinates carried by POINTER_UP. */
+    public void observeThreeFingerTap(MotionEvent event, float scale) {
+        if (event.getPointerCount() != 3 || gestureState.moved) return;
+        if (event.getActionMasked() == MotionEvent.ACTION_POINTER_DOWN) {
+            for (int finger = 0; finger < 3; finger++) {
+                gestureState.startX[finger] = event.getX(finger);
+                gestureState.startY[finger] = event.getY(finger);
+            }
+            return;
+        }
+        int history = event.getHistorySize();
+        for (int i = 0; i <= history; i++) {
+            for (int finger = 0; finger < 3; finger++) {
+                float x = i == history ? event.getX(finger) : event.getHistoricalX(finger, i);
+                float y = i == history ? event.getY(finger) : event.getHistoricalY(finger, i);
+                if (Math.abs(x - gestureState.startX[finger]) * scale > tapSlop ||
+                        Math.abs(y - gestureState.startY[finger]) * scale > tapSlop) {
+                    gestureState.moved = true;
+                    return;
+                }
+            }
+        }
+    }
+
     private boolean isWithinTapBounds(int touchX, int touchY) {
         int xDelta = Math.abs(touchX - originalTouchX);
         int yDelta = Math.abs(touchY - originalTouchY);
@@ -421,7 +449,8 @@ public class TrackpadContext implements TouchContext {
      * this for the second or third finger; the primary finger keeps its existing touchDownEvent path.
      */
     public boolean middleTapAfterLift(long eventTime) {
-        if (cancelled || pointerCount != 2 || maxPointerCountInGesture != 3 || gestureState.middleClicked) {
+        if (cancelled || pointerCount != 2 || maxPointerCountInGesture != 3
+                || gestureState.moved || gestureState.middleClicked) {
             return false;
         }
         long elapsed = eventTime - originalTouchTime;
@@ -473,6 +502,7 @@ public class TrackpadContext implements TouchContext {
             if (pointerCount <= 1) {
                 gestureState.scrolled = false;
                 gestureState.middleClicked = false;
+                gestureState.moved = false;
             }
             handler.removeCallbacks(scrollTransitionRunnable);
             isScrollTransitioning = false;
@@ -507,7 +537,8 @@ public class TrackpadContext implements TouchContext {
                     && !isClickPending
                     && elapsed >= 0
                     && elapsed <= TAP_TIME_THRESHOLD;
-            if (pointerCount == 2 && maxPointerCountInGesture == 3 && !gestureState.middleClicked && tapEligible) {
+            if (pointerCount == 2 && maxPointerCountInGesture == 3 && !gestureState.moved
+                    && !gestureState.middleClicked && tapEligible) {
                 sendHeldMultiTapClick(MouseButtonPacket.BUTTON_MIDDLE);
                 isClickPending = false;
                 isDblClickPending = false;
@@ -608,6 +639,7 @@ public class TrackpadContext implements TouchContext {
             long deltaTime = eventTime - lastMoveTime;
 
             checkForConfirmedMove(eventX, eventY);
+            if (confirmedMove) gestureState.moved = true;
 
             if (isDblClickPending) {
                 isDblClickPending = false;
