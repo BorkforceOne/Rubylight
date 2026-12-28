@@ -324,6 +324,7 @@ impl Counters {
 
 fn udp(address: SocketAddr) -> Result<UdpSocket> {
     let socket = UdpSocket::bind(address).with_context(|| format!("bind {address}"))?;
+    #[cfg(windows)]
     butterpollo_win_io::net::configure_udp(&socket)?;
     socket2::SockRef::from(&socket).set_recv_buffer_size(16 << 20)?;
     Ok(socket)
@@ -426,6 +427,7 @@ fn downward_shaped(
 ) -> Result<()> {
     // A switch port is never descheduled: keep the link's clock ahead of
     // builds and other load on the test machine.
+    #[cfg(windows)]
     let _priority = butterpollo_win_graphics::capture::Priority::new();
     let mut buffer = vec![0; 65536];
     let mut queue: VecDeque<(Instant, Instant, Vec<u8>)> = VecDeque::new();
