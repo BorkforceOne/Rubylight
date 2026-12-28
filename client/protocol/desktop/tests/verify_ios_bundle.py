@@ -408,14 +408,16 @@ def main():
     parser.add_argument("--arch", choices=("arm64", "x86_64"), default="arm64")
     parser.add_argument("--max-minos", default="16.0")
     parser.add_argument(
-        "--top-shelf", action="store_true",
-        help="with --platform tvos: require the prototype Top Shelf extension (otherwise no PlugIns)")
+        "--top-shelf", action=argparse.BooleanOptionalAction,
+        help="require the Top Shelf extension on Apple TV (default on, disable for single-profile builds)")
     parser.add_argument("--bundle-id", help="expected Apple TV app identifier after re-signing")
     args = parser.parse_args()
     if args.bundle_id and args.platform != "tvos":
         parser.error("--bundle-id needs --platform tvos")
-    if args.top_shelf and args.platform != "tvos":
+    if args.top_shelf is not None and args.platform != "tvos":
         parser.error("--top-shelf needs --platform tvos")
+    if args.top_shelf is None:
+        args.top_shelf = args.platform == "tvos"
     max_minos = parse_version_tuple(args.max_minos)
     if args.target.suffix.lower() == ".ipa":
         verify_ipa(args.target, platform=args.platform, arch=args.arch, max_minos=max_minos,

@@ -205,16 +205,22 @@ class TopShelfTests(unittest.TestCase):
                        "containerURL", "FileManager", "Keychain"):
             self.assertNotIn(banned, source)
 
-    def test_prototype_names_miss_the_release_globs_and_keep_the_normal_ones(self):
+    def test_only_the_top_shelf_build_matches_the_release_glob(self):
         target = Path("target")
-        app, ipa = package_ios.output_paths(target, "8.1.6", "tvos", "arm64", False)
-        self.assertEqual((app, ipa), (target / "Nightjar.app", target / "Nightjar-8.1.6-tvos-arm64.ipa"))
-        prototype_app, prototype = package_ios.output_paths(target, "8.1.6", "tvos", "arm64", True)
-        self.assertNotEqual(prototype_app, app)
-        self.assertEqual(prototype.name, "Nightjar-8.1.6-tvos-topshelf-prototype-arm64.ipa")
-        # The glob .github/workflows/nightjar-ios.yml verifies and uploads.
+        app, ipa = package_ios.output_paths(target, "8.1.7", "tvos", "arm64", True)
+        self.assertEqual((app, ipa), (target / "Nightjar.app", target / "Nightjar-8.1.7-tvos-arm64.ipa"))
+        single, static = package_ios.output_paths(target, "8.1.7", "tvos", "arm64", False)
+        self.assertNotEqual(single, app)
+        self.assertEqual(static.name, "Nightjar-8.1.7-tvos-static-arm64.ipa")
         self.assertTrue(fnmatch.fnmatchcase(ipa.name, "Nightjar-*-tvos-arm64.ipa"))
-        self.assertFalse(fnmatch.fnmatchcase(prototype.name, "Nightjar-*-tvos-arm64.ipa"))
+        self.assertFalse(fnmatch.fnmatchcase(static.name, "Nightjar-*-tvos-arm64.ipa"))
+
+    def test_tv_verifier_requires_the_extension_by_default(self):
+        for flag, required in (([], True), (["--top-shelf"], True), (["--no-top-shelf"], False)):
+            argv = ["verify", "Nightjar.ipa", "--platform", "tvos", *flag]
+            with mock.patch.object(sys, "argv", argv), mock.patch.object(verify_ios_bundle, "verify_ipa") as check:
+                verify_ios_bundle.main()
+                self.assertEqual(check.call_args.kwargs["top_shelf"], required)
 
     def test_top_shelf_flags_need_apple_tv(self):
         for module, argv in ((package_ios, ["package-ios.py", "--top-shelf"]),
@@ -227,7 +233,7 @@ class TopShelfTests(unittest.TestCase):
 
     @unittest.skipUnless(importlib.util.find_spec("fcntl"), "the packager locks its target with fcntl")
     @mock.patch.object(sys, "platform", "darwin")
-    def test_packager_adds_the_extension_only_with_the_flag(self):
+    def test_packager_adds_the_extension_unless_opted_out(self):
         for top_shelf in (False, True):
             with self.subTest(top_shelf=top_shelf), tempfile.TemporaryDirectory() as work:
                 root = Path(work)
@@ -243,7 +249,7 @@ class TopShelfTests(unittest.TestCase):
                     message = {"reason": "build-script-executed", "env": [["NIGHTJAR_VERSION", "8.1.6"]]}
                     return mock.Mock(returncode=0, stdout=json.dumps(message))
 
-                argv = ["package-ios.py", "--tvos", "--ipa"] + (["--top-shelf"] if top_shelf else [])
+                argv = ["package-ios.py", "--tvos", "--ipa"] + ([] if top_shelf else ["--no-top-shelf"])
                 metadata = json.dumps({"target_directory": str(root)})
                 with mock.patch.object(sys, "argv", argv), \
                         mock.patch.dict(package_ios.os.environ), \

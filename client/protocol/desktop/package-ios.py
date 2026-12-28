@@ -47,7 +47,7 @@ PLATFORMS = {
 TVOS_TOOLCHAIN = os.environ.get("NIGHTJAR_TVOS_TOOLCHAIN", "nightly")
 # Obsidian Ruby, the launch screen's colour, behind the Apple TV icon and Top Shelf art.
 BACKGROUND_RGB = (0x0B, 0x0A, 0x0E)
-# The --top-shelf prototype's cards, square sectioned items at the sizes of Apple's Top Shelf guidelines.
+# Apple TV shortcut cards, square sectioned items at the sizes of Apple's Top Shelf guidelines.
 TOP_SHELF_CARDS = ("continue", "games", "pcs")
 TOP_SHELF_ART_SIZES = {"1x": 608, "2x": 1216}
 TOP_SHELF_NAME = "NightjarTopShelf"
@@ -672,10 +672,10 @@ def check_principal_class(binary, name):
 
 
 def output_paths(target, version, platform, arch, top_shelf):
-    """Where the app and the .ipa go. The prototype has its own places, which the release names never match."""
-    if top_shelf:
-        return (target / "topshelf-prototype/Nightjar.app",
-                target / f"Nightjar-{version}-{platform}-topshelf-prototype-{arch}.ipa")
+    """Keep single-profile builds out of the release glob."""
+    if platform == "tvos" and not top_shelf:
+        return (target / "static-only/Nightjar.app",
+                target / f"Nightjar-{version}-{platform}-static-{arch}.ipa")
     return target / "Nightjar.app", target / f"Nightjar-{version}-{platform}-{arch}.ipa"
 
 
@@ -734,13 +734,15 @@ def main():
     )
     parser.add_argument(
         "--top-shelf",
-        action="store_true",
-        help="with --tvos: add the prototype Top Shelf extension with three generic shortcuts",
+        action=argparse.BooleanOptionalAction,
+        help="include the Top Shelf extension on Apple TV (default on, disable for single-profile builds)",
     )
     args = parser.parse_args()
-    if args.top_shelf and not args.tvos:
+    if args.top_shelf is not None and not args.tvos:
         parser.error("--top-shelf is for the Apple TV app: add --tvos")
 
+    if args.top_shelf is None:
+        args.top_shelf = args.tvos
     platform = "tvos" if args.tvos else "ios"
     spec = PLATFORMS[platform]
     if sys.platform != "darwin":
