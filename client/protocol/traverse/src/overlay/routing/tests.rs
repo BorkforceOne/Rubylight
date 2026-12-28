@@ -107,6 +107,7 @@ fn profile(provider: &str, network: &str) -> Arc<Profile> {
         routes: Routes::new(),
         status: Mutex::new(super::super::Status::Connecting),
         removing: AtomicBool::new(false),
+        ready: true,
         _lease: None,
         worker: Mutex::new(None),
     })

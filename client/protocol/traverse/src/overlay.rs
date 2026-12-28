@@ -87,6 +87,7 @@ struct Profile {
     socket: RwLock<Option<Arc<dyn PacketSocket>>>,
     routes: routing::Routes,
     removing: AtomicBool,
+    ready: bool,
     // Only the process with a lease may run, prepare or remove this identity.
     _lease: Option<lifecycle::Lease>,
     worker: Mutex<Option<thread::JoinHandle<()>>>,
@@ -342,11 +343,6 @@ fn initialize(root: &Path, host: bool) -> Result<(), String> {
     }
     #[cfg(target_os = "tvos")]
     let store = keychain::get()?;
-    #[cfg(target_os = "tvos")]
-    let saved = {
-        keychain::recover(&root, store);
-        store.members()
-    };
     let reg = Registry {
         root: root.clone(),
         host,
@@ -361,11 +357,7 @@ fn initialize(root: &Path, host: bool) -> Result<(), String> {
     // Keep the registry private until restore succeeds. A failed initialization
     // must not expose a partial list to foreground or settings callbacks.
     #[cfg(target_os = "tvos")]
-    for (provider, network, routes) in saved {
-        if let Err(error) = add(&reg, &provider, &network, routes, false) {
-            eprintln!("nightjar: could not restore private network: {error}");
-        }
-    }
+    restore_keychain(&reg, store);
     #[cfg(not(target_os = "tvos"))]
     reg.refresh()?;
     if REGISTRY.set(reg).is_err() {
@@ -434,6 +426,58 @@ fn prepare(dir: &Path, new: Option<Value>) -> Result<bool, &'static str> {
     Ok(removing)
 }
 
+#[cfg(any(target_os = "tvos", test))]
+fn restore_keychain(reg: &Registry, store: &keychain::Store) {
+    keychain::recover(&reg.root, store);
+    for (provider, network, routes) in store.members() {
+        if let Err(error) = add(reg, &provider, &network, routes, false) {
+            eprintln!("nightjar: could not restore private network: {error}");
+        }
+    }
+}
+
+#[cfg(any(target_os = "tvos", test))]
+fn open_keychain(
+    store: &keychain::Store,
+    root: &Path,
+    dir: &Path,
+    id: &str,
+    new: Option<Value>,
+) -> Result<(Option<fs::File>, bool, Status), &'static str> {
+    let save = new.is_some();
+    let lease = private_dir(root)
+        .map_err(|_| messages::DIRECTORY)
+        .and_then(|()| lifecycle::lease(root, id));
+    match lease {
+        Ok(file) => match store.prepare(dir, id, new) {
+            Ok(()) => Ok((Some(file), true, Status::Connecting)),
+            Err(error) if save => Err(error),
+            // Keep a saved entry visible and removable when cache restore fails.
+            Err(error) => Ok((Some(file), false, Status::Error(error))),
+        },
+        Err(error) if save => Err(error),
+        Err(error) => Ok((None, false, Status::Error(error))),
+    }
+}
+
+#[cfg(not(target_os = "tvos"))]
+fn open_inventory(
+    root: &Path,
+    dir: &Path,
+    id: &str,
+    new: Option<Value>,
+) -> Result<(Option<fs::File>, bool, bool, Status), String> {
+    let save = new.is_some();
+    private_dir(root).map_err(|_| messages::DIRECTORY)?;
+    let lease = lifecycle::lease(root, id);
+    match lease.and_then(|file| Ok((file, prepare(dir, new)?))) {
+        Ok((file, removing)) => Ok((Some(file), removing, true, Status::Error(messages::OFF))),
+        Err(error) if save => Err(error.into()),
+        // A saved record counts even when we cannot open its identity.
+        Err(error) => Ok((None, false, false, Status::Error(error))),
+    }
+}
+
 fn add(
     reg: &Registry,
     provider: &str,
@@ -462,7 +506,17 @@ fn open_profile(
     if save && !installed(provider, &library) {
         return Err(messages::MISSING.into());
     }
-    if save || cfg!(target_os = "tvos") {
+    let check_limits = {
+        #[cfg(any(target_os = "tvos", test))]
+        {
+            save || reg.keychain.is_some()
+        }
+        #[cfg(not(any(target_os = "tvos", test)))]
+        {
+            save
+        }
+    };
+    if check_limits {
         let list = reg.profiles.lock().unwrap();
         if list.len() >= LIMIT {
             return Err(messages::LIMIT.into());
@@ -480,26 +534,23 @@ fn open_profile(
     }
     let dir = reg.root.join(&id);
     let state = dir.join("node");
-    private_dir(&reg.root).map_err(|_| messages::DIRECTORY)?;
     let new =
         save.then(|| json!({"provider":provider,"network":network,"acceptRoutes":accept_routes}));
-    let lease = lifecycle::lease(&reg.root, &id);
     #[cfg(target_os = "tvos")]
-    let (lease, removing, status) = {
-        let file = lease?;
-        keychain::get()?.prepare(&dir, &id, new)?;
-        // The Keychain commit is authoritative. A missing cache link can
-        // prevent recursive cleanup, but cannot undo a durable enrollment.
-        let _ = lifecycle::bind_cache(&dir);
-        (Some(file), false, Status::Connecting)
+    let (lease, removing, ready, status) = {
+        let store = reg.keychain.ok_or(messages::UNAVAILABLE)?;
+        let (lease, ready, status) = open_keychain(store, &reg.root, &dir, &id, new)?;
+        (lease, false, ready, status)
     };
-    #[cfg(not(target_os = "tvos"))]
-    let (lease, removing, status) = match lease.and_then(|file| Ok((file, prepare(&dir, new)?))) {
-        Ok((file, removing)) => (Some(file), removing, Status::Error(messages::OFF)),
-        Err(error) if save => return Err(error.into()),
-        // A saved record counts even when we cannot open its identity.
-        Err(error) => (None, false, Status::Error(error)),
+    #[cfg(all(test, not(target_os = "tvos")))]
+    let (lease, removing, ready, status) = if let Some(store) = reg.keychain {
+        let (lease, ready, status) = open_keychain(store, &reg.root, &dir, &id, new)?;
+        (lease, false, ready, status)
+    } else {
+        open_inventory(&reg.root, &dir, &id, new)?
     };
+    #[cfg(not(any(target_os = "tvos", test)))]
+    let (lease, removing, ready, status) = open_inventory(&reg.root, &dir, &id, new)?;
     let planet = dir.join("planet");
     let planet = (provider == "zerotier" && planet.is_file()).then_some(planet);
     let config = Config {
@@ -511,6 +562,18 @@ fn open_profile(
         accept_routes,
         stop: Arc::new(AtomicBool::new(false)),
     };
+    #[cfg(target_os = "tvos")]
+    let lease = lease.map(lifecycle::Lease::keychain);
+    #[cfg(all(test, not(target_os = "tvos")))]
+    let lease = lease.map(|file| {
+        if reg.keychain.is_some() {
+            lifecycle::Lease::keychain(file)
+        } else {
+            lifecycle::Lease::new(file, &dir, removing)
+        }
+    });
+    #[cfg(not(any(target_os = "tvos", test)))]
+    let lease = lease.map(|file| lifecycle::Lease::new(file, &dir, removing));
     Ok(Arc::new(Profile {
         id,
         provider: provider.into(),
@@ -519,16 +582,8 @@ fn open_profile(
         socket: RwLock::new(None),
         routes: routing::Routes::new(),
         removing: AtomicBool::new(removing),
-        _lease: lease.map(|file| {
-            #[cfg(target_os = "tvos")]
-            {
-                lifecycle::Lease::keychain(file)
-            }
-            #[cfg(not(target_os = "tvos"))]
-            {
-                lifecycle::Lease::new(file, &dir, removing)
-            }
-        }),
+        ready,
+        _lease: lease,
         worker: Mutex::new(None),
     }))
 }

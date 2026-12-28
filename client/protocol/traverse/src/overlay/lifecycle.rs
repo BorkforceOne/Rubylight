@@ -403,7 +403,8 @@ fn erase_files(dir: &Path, marker: Option<PathBuf>, expected: Option<&str>) -> i
 
 impl Profile {
     fn can_start(&self) -> bool {
-        self._lease.is_some()
+        self.ready
+            && self._lease.is_some()
             && !self.config.stop.load(Ordering::Acquire)
             && !self.removing.load(Ordering::Acquire)
     }
@@ -573,7 +574,7 @@ impl Registry {
     }
 
     #[cfg(any(target_os = "tvos", test))]
-    fn stop_keychain(&'static self, p: &Arc<Profile>) {
+    pub(super) fn stop_keychain(&'static self, p: &Arc<Profile>) {
         if p.config.stop.swap(true, Ordering::AcqRel) {
             return;
         }
@@ -763,7 +764,7 @@ impl Registry {
     pub(super) fn remove(&'static self, id: &str, timeout: Duration) -> Result<(), String> {
         #[cfg(target_os = "tvos")]
         {
-            return self.remove_keychain(id, timeout);
+            self.remove_keychain(id, timeout)
         }
         #[cfg(not(target_os = "tvos"))]
         {
@@ -849,6 +850,7 @@ mod tests {
             routes: routing::Routes::new(),
             status: Mutex::new(Status::Connecting),
             removing: AtomicBool::new(false),
+            ready: true,
             _lease: Some(Lease::new(lease(&root, &id).unwrap(), &dir, false)),
             worker: Mutex::new(None),
         });

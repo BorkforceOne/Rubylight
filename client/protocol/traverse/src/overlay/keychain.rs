@@ -86,6 +86,54 @@ fn valid(provider: &str, data: &str) -> bool {
             !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit())))
 }
 
+fn tailscale_field_matches(bytes: &[u8], key: &[u8], min_partial: usize) -> bool {
+    let ws = |b: u8| matches!(b, b' ' | b'\t' | b'\r' | b'\n');
+    if bytes.iter().copied().find(|&b| !ws(b)) != Some(b'{') {
+        return false;
+    }
+    for field in [
+        b"\"_machinekey\"".as_slice(),
+        b"\"_machinekeyset\"".as_slice(),
+    ] {
+        let mut pos = 0;
+        while let Some(rel) = bytes[pos..].windows(field.len()).position(|w| w == field) {
+            let start = pos + rel;
+            pos = start + field.len();
+            let before = bytes[..start].iter().rev().copied().find(|&b| !ws(b));
+            if !matches!(before, Some(b'{' | b',')) {
+                continue;
+            }
+            let after_field = &bytes[pos..];
+            let Some(colon) = after_field.iter().position(|&b| !ws(b)) else {
+                continue;
+            };
+            if after_field[colon] != b':' {
+                continue;
+            }
+            let after_colon = &after_field[colon + 1..];
+            let Some(quote) = after_colon.iter().position(|&b| !ws(b)) else {
+                continue;
+            };
+            if after_colon[quote] != b'"' {
+                continue;
+            }
+            let rest = &after_colon[quote + 1..];
+            if rest.strip_prefix(key).is_some_and(|t| t.starts_with(b"\""))
+                || (rest.len() >= min_partial && key.starts_with(rest))
+            {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn zerotier_public_start(expected: &str) -> Option<usize> {
+    let first = expected.find(':')?;
+    let second = expected[first + 1..].find(':')?;
+    Some(first + second + 2)
+}
+
 fn matches_identity(provider: &str, expected: &str, bytes: &[u8]) -> bool {
     if !valid(provider, expected) {
         return false;
@@ -96,29 +144,13 @@ fn matches_identity(provider: &str, expected: &str, bytes: &[u8]) -> bool {
                 return false;
             };
             if let Ok(text) = std::str::from_utf8(bytes)
-                && machine_key(text).as_deref() == Some(key.as_str())
+                && let Some(found) = machine_key(text)
             {
-                return true;
+                return found == key;
             }
-            let Ok(quoted) = serde_json::to_string(&key) else {
-                return false;
-            };
-            let Some(offset) = expected.find(&quoted) else {
-                return false;
-            };
-            let key_start = offset + 1;
-            let key_end = offset + quoted.len();
-            // A complete key in the same serialized field, even if the rest of
-            // a temporary file is truncated or has newer preferences.
-            if bytes.len() >= key_end && expected.as_bytes().starts_with(&bytes[..key_end]) {
-                return true;
-            }
-            // A file truncated inside our key is ours only if it is a prefix of
-            // our saved state and holds enough of the key to rule out a chance
-            // match with another node.
-            bytes.len() >= key_start + PARTIAL_KEY
-                && bytes.len() < key_end
-                && expected.as_bytes().starts_with(bytes)
+            // Match truncated or reordered JSON that carries our full machine key
+            // or a prefix of at least PARTIAL_KEY bytes inside the key field.
+            tailscale_field_matches(bytes, key.as_bytes(), PARTIAL_KEY)
         }
         "zerotier" => {
             let Ok(text) = std::str::from_utf8(bytes) else {
@@ -128,10 +160,12 @@ fn matches_identity(provider: &str, expected: &str, bytes: &[u8]) -> bool {
             if trimmed == expected && valid(provider, trimmed) {
                 return true;
             }
-            let Some(secret_start) = expected.rfind(':').map(|index| index + 1) else {
+            // Match once at least PARTIAL_KEY (128 bits) of the 512-bit public key
+            // is present, covering files truncated in the public or early secret key.
+            let Some(public_start) = zerotier_public_start(expected) else {
                 return false;
             };
-            bytes.len() >= secret_start + PARTIAL_KEY
+            bytes.len() >= public_start + PARTIAL_KEY
                 && bytes.len() < expected.len()
                 && expected.as_bytes().starts_with(bytes)
         }
@@ -139,7 +173,37 @@ fn matches_identity(provider: &str, expected: &str, bytes: &[u8]) -> bool {
     }
 }
 
-fn walk_regular_files(dir: &Path, visit: &mut impl FnMut(&Path, &fs::Metadata)) -> io::Result<()> {
+fn is_empty_state(name: &str, bytes: &[u8]) -> bool {
+    bytes.is_empty()
+        || (name == "tailscaled.state"
+            && std::str::from_utf8(bytes).is_ok_and(|text| {
+                serde_json::from_str::<Index>(text).is_ok_and(|map| map.is_empty())
+            }))
+}
+
+fn is_truncated_canonical(provider: &str, expected: &str, bytes: &[u8]) -> bool {
+    if !valid(provider, expected) || bytes.is_empty() {
+        return false;
+    }
+    if std::str::from_utf8(bytes)
+        .is_ok_and(|text| valid("tailscale", text) || valid("zerotier", text))
+    {
+        return false;
+    }
+    match provider {
+        "tailscale" => {
+            let Some(key) = machine_key(expected) else {
+                return false;
+            };
+            (bytes.len() < expected.len() && expected.as_bytes().starts_with(bytes))
+                || tailscale_field_matches(bytes, key.as_bytes(), 1)
+        }
+        "zerotier" => bytes.len() < expected.len() && expected.as_bytes().starts_with(bytes),
+        _ => false,
+    }
+}
+
+fn walk_regular_files(dir: &Path, visit: &mut impl FnMut(&Path)) -> io::Result<()> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let path = entry.path();
@@ -148,7 +212,7 @@ fn walk_regular_files(dir: &Path, visit: &mut impl FnMut(&Path, &fs::Metadata)) 
             result => result?,
         };
         if meta.is_file() {
-            visit(&path, &meta);
+            visit(&path);
         } else if meta.is_dir() {
             walk_regular_files(&path, visit)?;
         }
@@ -156,25 +220,25 @@ fn walk_regular_files(dir: &Path, visit: &mut impl FnMut(&Path, &fs::Metadata)) 
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 thread_local! {
     static SCANS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn reset_scan_count() {
     SCANS.with(|count| count.set(0));
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(super) fn scan_count() -> usize {
     SCANS.with(|count| count.get())
 }
 
 // Regular files in the node and in direct subfolders of the network folder.
 // Symlinks are skipped, never followed.
-fn visit_regular_files(dir: &Path, visit: &mut impl FnMut(&Path, &fs::Metadata)) -> io::Result<()> {
-    #[cfg(test)]
+fn visit_regular_files(dir: &Path, visit: &mut impl FnMut(&Path)) -> io::Result<()> {
+    #[cfg(all(test, unix))]
     SCANS.with(|count| count.set(count.get() + 1));
     let meta = match dir.symlink_metadata() {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -212,7 +276,7 @@ fn visit_regular_files(dir: &Path, visit: &mut impl FnMut(&Path, &fs::Metadata))
                 result => result?,
             };
             if meta.is_file() {
-                visit(&path, &meta);
+                visit(&path);
             }
         }
     }
@@ -220,18 +284,29 @@ fn visit_regular_files(dir: &Path, visit: &mut impl FnMut(&Path, &fs::Metadata))
 }
 
 fn contains_credentials(dir: &Path) -> io::Result<bool> {
+    let node = dir.join("node");
+    match node.symlink_metadata() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
+        Err(error) => return Err(error),
+    }
     let mut found = false;
-    let mut check = |path: &Path, _meta: &fs::Metadata| {
+    let mut check = |path: &Path| {
         if found {
             return;
         }
         let name = path.file_name().unwrap_or_default();
-        if name == "tailscaled.state" || name == "identity.secret" {
-            found = true;
-            return;
-        }
         match fs::read(path) {
             Ok(bytes) => {
+                if let Some(name) = name.to_str()
+                    && matches!(name, "tailscaled.state" | "identity.secret")
+                {
+                    if !is_empty_state(name, &bytes) {
+                        found = true;
+                    }
+                    return;
+                }
                 if let Ok(text) = std::str::from_utf8(&bytes)
                     && (valid("tailscale", text) || valid("zerotier", text))
                 {
@@ -242,7 +317,7 @@ fn contains_credentials(dir: &Path) -> io::Result<bool> {
             Err(_) => found = true,
         }
     };
-    visit_regular_files(dir, &mut check)?;
+    walk_regular_files(&node, &mut check)?;
     Ok(found)
 }
 
@@ -264,7 +339,7 @@ fn deletion_blocked() -> bool {
 fn scan_and_delete(dir: &Path, provider: &str, identity: &str) -> io::Result<()> {
     let mut failure = None;
     let walk = {
-        let mut remove_matches = |path: &Path, _meta: &fs::Metadata| {
+        let mut remove_matches = |path: &Path| {
             let bytes = match fs::read(path) {
                 Ok(bytes) => bytes,
                 Err(error) if error.kind() == io::ErrorKind::NotFound => return,
@@ -311,6 +386,46 @@ fn scan_and_delete(dir: &Path, provider: &str, identity: &str) -> io::Result<()>
     }
 }
 
+fn remove_canonical_fragment(dir: &Path, provider: &str, identity: Option<&str>) -> io::Result<()> {
+    let name = filename(provider);
+    for folder in [dir, &dir.join("node")] {
+        match folder.symlink_metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Ok(meta) if meta.is_dir() => {}
+            Ok(_) => return Ok(()),
+            Err(error) => return Err(error),
+        }
+    }
+    let path = dir.join("node").join(name);
+    match path.symlink_metadata() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => return Ok(()),
+        Err(error) => return Err(error),
+    }
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if !is_empty_state(name, &bytes)
+        && !identity.is_some_and(|expected| is_truncated_canonical(provider, expected, &bytes))
+    {
+        return Ok(());
+    }
+    #[cfg(test)]
+    if deletion_blocked() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "delete blocked",
+        ));
+    }
+    match fs::remove_file(&path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 // Remove every copy of the key we can identify by content, then clear the
 // whole node only when both ownership markers still prove it is ours.
 fn cleanup_identity(dir: &Path, provider: &str, identity: Option<&str>) -> io::Result<()> {
@@ -320,6 +435,7 @@ fn cleanup_identity(dir: &Path, provider: &str, identity: Option<&str>) -> io::R
         }
         scan_and_delete(dir, provider, identity)?;
     }
+    remove_canonical_fragment(dir, provider, identity)?;
     lifecycle::clear_verified_cache(dir)?;
     Ok(())
 }
@@ -770,6 +886,7 @@ mod tests {
             socket: RwLock::new(None),
             routes: routing::Routes::new(),
             removing: AtomicBool::new(false),
+            ready: true,
             _lease: Some(lifecycle::Lease::keychain(life)),
             worker: Mutex::new(None),
         })
@@ -1242,7 +1359,7 @@ mod tests {
                 identity[..start + key_chars].to_owned()
             }
             "zerotier" => {
-                let start = identity.rfind(':').unwrap() + 1;
+                let start = zerotier_public_start(identity).unwrap();
                 identity[..start + key_chars].to_owned()
             }
             _ => unreachable!(),
@@ -2205,5 +2322,334 @@ mod tests {
         ] {
             assert!(Store::load(|_| result, |_, _| panic!()).is_err());
         }
+    }
+
+    #[test]
+    fn tailscale_truncated_temp_with_reordered_keys_is_deleted() {
+        let root = fixture();
+        let mock = Arc::new(Mock::default());
+        let store = leaked_store(&mock);
+        let (reg, p) = enroll_tvos(&root, store, "tailscale", "");
+        let id = p.id.clone();
+        let dir = root.join(&id);
+        let state = dir.join("node");
+        let identity = test_identity("tailscale", 1);
+        let other = test_identity("tailscale", 2);
+        let our_key = machine_key(&identity).unwrap();
+        let other_key = machine_key(&other).unwrap();
+        save_key(store, &p, "tailscale", &identity);
+
+        let full_reordered = state.join("tailscaled.state.tmp101");
+        let partial_reordered = state.join("tailscaled.state.tmp102");
+        let keyset_reordered = state.join("tailscaled.state.tmp103");
+        let other_partial = state.join("tailscaled.state.tmp104");
+        let other_complete = state.join("tailscaled.state.tmp105");
+        fs::write(
+            &full_reordered,
+            format!(
+                "{{\n\t\"_current-profile\": \"NWY2\",\n\t\"_daemon\": \"YWJj\",\n\t\"_machinekey\": \"{our_key}\",\n\t\"_profiles\": \"eHl6"
+            ),
+        )
+        .unwrap();
+        fs::write(
+            &partial_reordered,
+            format!(
+                "{{\n\t\"_current-profile\": \"NWY2\",\n\t\"_machinekey\": \"{}",
+                &our_key[..40]
+            ),
+        )
+        .unwrap();
+        fs::write(
+            &keyset_reordered,
+            format!(
+                "{{\n\t\"_debug_flag\": \"MQ==\",\n\t\"_machinekeyset\": \"{our_key}\",\n\t\"_profiles\": \"eHl6"
+            ),
+        )
+        .unwrap();
+        fs::write(
+            &other_partial,
+            format!(
+                "{{\n\t\"_current-profile\": \"NWY2\",\n\t\"_machinekey\": \"{}",
+                &other_key[..40]
+            ),
+        )
+        .unwrap();
+        fs::write(
+            &other_complete,
+            format!(
+                "{{\n\t\"_current-profile\": \"NWY2\",\n\t\"_machinekey\": \"{other_key}\",\n\t\"_profiles\": \"eHl6"
+            ),
+        )
+        .unwrap();
+        fs::remove_file(dir.join(".rubylight-node")).unwrap();
+        fs::remove_file(state.join(".rubylight-node")).unwrap();
+
+        reg.remove_keychain(&id, Duration::ZERO).unwrap();
+        assert!(member_list(&mock).is_empty());
+        assert!(!full_reordered.exists());
+        assert!(!partial_reordered.exists());
+        assert!(!keyset_reordered.exists());
+        assert!(other_partial.is_file());
+        assert!(other_complete.is_file());
+        assert!(!has_key_under(&root, "tailscale", &identity));
+        drop(p);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn reenrollment_succeeds_after_empty_state_cancel_and_foreign_archive() {
+        // Path A: cancel Tailscale before login on an unverified node after tsnet wrote "{}".
+        {
+            let root = fixture();
+            let mock = Arc::new(Mock::default());
+            let store = leaked_store(&mock);
+            let (reg, p) = enroll_tvos(&root, store, "tailscale", "");
+            let id = p.id.clone();
+            let dir = root.join(&id);
+            let state = dir.join("node");
+            fs::write(state.join("notes"), "keep me").unwrap();
+            fs::write(state.join("tailscaled.state"), "{}").unwrap();
+            fs::remove_file(dir.join(".rubylight-node")).unwrap();
+            fs::remove_file(state.join(".rubylight-node")).unwrap();
+
+            reg.remove_keychain(&id, Duration::ZERO).unwrap();
+            assert!(!state.join("tailscaled.state").exists());
+            assert_eq!(fs::read_to_string(state.join("notes")).unwrap(), "keep me");
+            drop(p);
+
+            let (reg, p) = enroll_tvos(&root, store, "tailscale", "");
+            assert_eq!(member_list(&mock).len(), 1);
+            reg.remove_keychain(&id, Duration::ZERO).unwrap();
+            drop(p);
+            fs::remove_dir_all(&root).unwrap();
+        }
+
+        // Path B: 0-byte identity.secret and <32-char truncated canonical state on unverified node.
+        for (provider, network) in PROVIDERS {
+            let root = fixture();
+            let mock = Arc::new(Mock::default());
+            let store = leaked_store(&mock);
+            let (reg, p) = enroll_tvos(&root, store, provider, network);
+            let id = p.id.clone();
+            let dir = root.join(&id);
+            let state = dir.join("node");
+            let identity = test_identity(provider, 3);
+            save_key(store, &p, provider, &identity);
+            let tiny = match provider {
+                "tailscale" => {
+                    let key = machine_key(&identity).unwrap();
+                    format!("{{\"_machinekey\":\"{}", &key[..10])
+                }
+                _ => identity[..23].to_owned(),
+            };
+            fs::write(key_file(&state, provider), &tiny).unwrap();
+            fs::remove_file(dir.join(".rubylight-node")).unwrap();
+            fs::remove_file(state.join(".rubylight-node")).unwrap();
+
+            reg.remove_keychain(&id, Duration::ZERO).unwrap();
+            assert!(!key_file(&state, provider).exists());
+            drop(p);
+
+            let (reg, p) = enroll_tvos(&root, store, provider, network);
+            assert_eq!(member_list(&mock).len(), 1);
+            fs::write(key_file(&state, provider), "").unwrap();
+            reg.remove_keychain(&id, Duration::ZERO).unwrap();
+            assert!(!key_file(&state, provider).exists());
+            drop(p);
+            fs::remove_dir_all(&root).unwrap();
+        }
+
+        // Path C: sibling subfolder dir/archive/ holds another network's valid key.
+        for (provider, network) in PROVIDERS {
+            let root = fixture();
+            let mock = Arc::new(Mock::default());
+            let store = leaked_store(&mock);
+            let (reg, p) = enroll_tvos(&root, store, provider, network);
+            let id = p.id.clone();
+            let dir = root.join(&id);
+            let state = dir.join("node");
+            let identity = test_identity(provider, 4);
+            let other = test_identity(provider, 5);
+            save_key(store, &p, provider, &identity);
+            fs::create_dir_all(dir.join("archive")).unwrap();
+            fs::write(dir.join("archive/other"), &other).unwrap();
+            fs::write(dir.join("archive/tailscaled.state"), &other).unwrap();
+            fs::remove_file(dir.join(".rubylight-node")).unwrap();
+            fs::remove_file(state.join(".rubylight-node")).unwrap();
+
+            reg.remove_keychain(&id, Duration::ZERO).unwrap();
+            assert!(!has_key_under(&root, provider, &identity));
+            assert!(fs::read(dir.join("archive/other")).unwrap() == other.as_bytes());
+            drop(p);
+
+            let (reg, p) = enroll_tvos(&root, store, provider, network);
+            assert_eq!(member_list(&mock).len(), 1);
+            assert!(fs::read(dir.join("archive/other")).unwrap() == other.as_bytes());
+            assert!(fs::read(dir.join("archive/tailscaled.state")).unwrap() == other.as_bytes());
+            reg.remove_keychain(&id, Duration::ZERO).unwrap();
+            drop(p);
+            fs::remove_dir_all(&root).unwrap();
+        }
+    }
+
+    #[test]
+    fn zerotier_truncated_public_and_early_secret_are_deleted() {
+        let root = fixture();
+        let mock = Arc::new(Mock::default());
+        let store = leaked_store(&mock);
+        let (reg, p) = enroll_tvos(&root, store, "zerotier", "1122334455667788");
+        let id = p.id.clone();
+        let dir = root.join(&id);
+        let state = dir.join("node");
+        let identity = test_identity("zerotier", 6);
+        let other = test_identity("zerotier", 7);
+        save_key(store, &p, "zerotier", &identity);
+
+        // Format: <10-hex id>:0:<128-hex public>:<128-hex secret>
+        // Bytes 0..13 = id:0:, 13..141 = public, 141 = :, 142..270 = secret.
+        let pub_40 = state.join("restoring-pub");
+        let early_secret = state.join("restoring-early-secret");
+        let short_pub = state.join("short-pub");
+        let other_pub = state.join("other-pub");
+        fs::write(&pub_40, &identity[..13 + 40]).unwrap();
+        fs::write(&early_secret, &identity[..142 + 10]).unwrap();
+        fs::write(&short_pub, &identity[..13 + 10]).unwrap();
+        fs::write(&other_pub, &other[..13 + 40]).unwrap();
+        fs::remove_file(dir.join(".rubylight-node")).unwrap();
+        fs::remove_file(state.join(".rubylight-node")).unwrap();
+
+        reg.remove_keychain(&id, Duration::ZERO).unwrap();
+        assert!(member_list(&mock).is_empty());
+        assert!(!pub_40.exists());
+        assert!(!early_secret.exists());
+        assert!(short_pub.is_file());
+        assert!(other_pub.is_file());
+        assert!(!has_key_under(&root, "zerotier", &identity));
+        drop(p);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn failed_startup_restore_keeps_profile_visible_removable_and_enforces_limits() {
+        for mode in ["full_disk", "foreign_key"] {
+            let root = fixture();
+            let mock = Arc::new(Mock::default());
+            let store = leaked_store(&mock);
+            let zt_net = "1122334455667788";
+            let (reg_zt, p_zt) = enroll_tvos(&root, store, "zerotier", zt_net);
+            let (reg_ts, p_ts) = enroll_tvos(&root, store, "tailscale", "");
+            let id_zt = p_zt.id.clone();
+            let id_ts = p_ts.id.clone();
+            let key_zt = test_identity("zerotier", 10);
+            let key_ts = test_identity("tailscale", 10);
+            let foreign = test_identity("zerotier", 11);
+            save_key(store, &p_zt, "zerotier", &key_zt);
+            save_key(store, &p_ts, "tailscale", &key_ts);
+            close(reg_zt, p_zt);
+            close(reg_ts, p_ts);
+
+            let zt_dir = root.join(&id_zt);
+            let zt_state = zt_dir.join("node");
+            if mode == "full_disk" {
+                fs::remove_dir_all(&zt_dir).unwrap();
+                fail_disk_writes(true);
+            } else {
+                fs::remove_dir_all(&zt_state).unwrap();
+                fs::create_dir_all(&zt_state).unwrap();
+                fs::write(key_file(&zt_state, "zerotier"), &foreign).unwrap();
+            }
+
+            let store = leaked_store(&mock);
+            let reg = tvos_registry(&root, store, Vec::new());
+            restore_keychain(reg, store);
+            if mode == "full_disk" {
+                fail_disk_writes(false);
+            }
+
+            let list = reg.profiles.lock().unwrap().clone();
+            assert_eq!(list.len(), 2);
+            let zt = list.iter().find(|p| p.id == id_zt).unwrap().clone();
+            let ts = list.iter().find(|p| p.id == id_ts).unwrap().clone();
+            assert!(matches!(zt.display_status(), Status::Error(messages::SAVE)));
+            assert!(zt.check_lease().is_ok());
+            assert!(matches!(ts.display_status(), Status::Error(messages::OFF)));
+
+            // Enabling networking must never start a worker or clear the restore error.
+            reg.enabled.store(true, Ordering::Release);
+            reg.resume(&zt);
+            assert!(zt.worker.lock().unwrap().is_none());
+            assert!(matches!(zt.display_status(), Status::Error(messages::SAVE)));
+            reg.stop_keychain(&zt);
+            assert!(matches!(zt.display_status(), Status::Error(messages::SAVE)));
+
+            // Limits and duplicate detection still see the failed saved network.
+            assert_eq!(
+                open_profile(reg, "zerotier", "2233445566778899", false, false).err(),
+                Some(messages::ZEROTIER_LIMIT.into())
+            );
+            assert_eq!(
+                open_profile(reg, "zerotier", zt_net, false, false).err(),
+                Some(messages::ZEROTIER_LIMIT.into())
+            );
+
+            // User can still remove the failed network (even on a full disk).
+            if mode == "full_disk" {
+                fail_disk_writes(true);
+            }
+            let removed = reg.remove_keychain(&id_zt, Duration::ZERO);
+            if mode == "full_disk" {
+                fail_disk_writes(false);
+            }
+            removed.unwrap();
+            assert_eq!(reg.profiles.lock().unwrap().len(), 1);
+            assert_eq!(member_list(&mock).len(), 1);
+            assert_eq!(member_list(&mock)[0].0, "tailscale");
+            if mode == "foreign_key" {
+                assert!(fs::read(key_file(&zt_state, "zerotier")).unwrap() == foreign.as_bytes());
+            }
+
+            reg.remove_keychain(&id_ts, Duration::ZERO).unwrap();
+            drop(zt);
+            drop(ts);
+            fs::remove_dir_all(&root).unwrap();
+        }
+
+        // A failed Tailscale startup restore also stays visible, reports DUPLICATE,
+        // refuses worker start, and remains removable while preserving the foreign key.
+        let root = fixture();
+        let mock = Arc::new(Mock::default());
+        let store = leaked_store(&mock);
+        let (reg_ts, p_ts) = enroll_tvos(&root, store, "tailscale", "");
+        let id_ts = p_ts.id.clone();
+        let key_ts = test_identity("tailscale", 12);
+        let foreign = test_identity("tailscale", 13);
+        save_key(store, &p_ts, "tailscale", &key_ts);
+        close(reg_ts, p_ts);
+        let ts_state = root.join(&id_ts).join("node");
+        fs::remove_dir_all(&ts_state).unwrap();
+        fs::create_dir_all(&ts_state).unwrap();
+        fs::write(key_file(&ts_state, "tailscale"), &foreign).unwrap();
+
+        let store = leaked_store(&mock);
+        let reg = tvos_registry(&root, store, Vec::new());
+        restore_keychain(reg, store);
+        let list = reg.profiles.lock().unwrap().clone();
+        assert_eq!(list.len(), 1);
+        let ts = list[0].clone();
+        assert!(matches!(ts.display_status(), Status::Error(messages::SAVE)));
+        reg.enabled.store(true, Ordering::Release);
+        reg.resume(&ts);
+        assert!(ts.worker.lock().unwrap().is_none());
+        assert!(matches!(ts.display_status(), Status::Error(messages::SAVE)));
+        assert_eq!(
+            open_profile(reg, "tailscale", "", false, false).err(),
+            Some(messages::DUPLICATE.into())
+        );
+        reg.remove_keychain(&id_ts, Duration::ZERO).unwrap();
+        assert!(reg.profiles.lock().unwrap().is_empty());
+        assert!(member_list(&mock).is_empty());
+        assert!(fs::read(key_file(&ts_state, "tailscale")).unwrap() == foreign.as_bytes());
+        drop(ts);
+        fs::remove_dir_all(&root).unwrap();
     }
 }
