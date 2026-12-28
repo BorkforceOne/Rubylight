@@ -308,6 +308,7 @@ final class ControllerButtonRouter {
             ControllerHandler.RadialWheelHost wheel = handler.radialWheelHost;
             if (wheel != null) {
                 boolean repeat = event.getRepeatCount() > 0;
+                if (wheel.continuingDismissedStart(context, repeat)) return true;
                 if (!repeat) {
                     endStartTap(context);
                 }

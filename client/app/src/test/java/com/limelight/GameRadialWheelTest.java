@@ -5,7 +5,9 @@ import android.os.Looper;
 import android.preference.PreferenceManager;
 import android.view.KeyEvent;
 
+import com.limelight.binding.input.ControllerHandler;
 import com.limelight.binding.input.StartRadialWheelState;
+import com.limelight.nvstream.input.ControllerPacket;
 import com.limelight.binding.input.WheelSlots;
 import com.limelight.ui.RadialQuickWheelView;
 
@@ -167,6 +169,39 @@ public class GameRadialWheelTest {
         pushUpAndLetGo();
         assertTrue(connection.keys.isEmpty());
         assertFalse(game.radialWheel.isOverlayVisible());
+    }
+
+    @Test public void startAfterRecaptureReleasesChordsAndTapsButIgnoresTheOldHold() {
+        shadowOf(game.getApplication()).declareComponentUnbindable(
+                new android.content.ComponentName("com.nvidia.blakepairing", "com.nvidia.blakepairing.AccessoryService"));
+        game.prefConfig.gamepadRadialWheel = true;
+        game.radialWheel.bindView(new RadialQuickWheelView(game));
+        ControllerHandler handler = new ControllerHandler(game, connection, game, game.prefConfig);
+        handler.setRadialWheelHost(game.radialWheel);
+        int start = KeyEvent.KEYCODE_BUTTON_START, a = KeyEvent.KEYCODE_BUTTON_A;
+        int play = ControllerPacket.PLAY_FLAG, face = ControllerPacket.A_FLAG;
+        try {
+            for (int scenario = 0; scenario < 3; scenario++) {
+                handler.handleButtonDown(key(start, KeyEvent.ACTION_DOWN, 0));
+                handler.setInputEnabled(false);
+                if (scenario != 2) handler.handleButtonUp(key(start, KeyEvent.ACTION_UP, 0));
+                handler.setInputEnabled(true);
+                connection.controllerButtons.clear();
+                if (scenario != 1) handler.handleButtonDown(key(a, KeyEvent.ACTION_DOWN, 0));
+                handler.handleButtonDown(key(start, KeyEvent.ACTION_DOWN, scenario == 2 ? 1 : 0));
+                handler.handleButtonUp(key(start, KeyEvent.ACTION_UP, 0));
+                if (scenario != 1) handler.handleButtonUp(key(a, KeyEvent.ACTION_UP, 0));
+                idle(500);
+                assertEquals("scenario " + scenario, scenario == 0 ? java.util.Arrays.asList(face, face | play, face, 0)
+                        : java.util.Arrays.asList(scenario == 1 ? play : face, 0), connection.controllerButtons);
+            }
+        } finally {
+            handler.destroy();
+        }
+    }
+
+    private static KeyEvent key(int code, int action, int repeat) {
+        return new KeyEvent(1000, action == KeyEvent.ACTION_DOWN ? 1000 : 1100, action, code, repeat, 0, 0, 0);
     }
 
     @Test public void releasingInputCancelsAPendingStartHold() {

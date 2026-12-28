@@ -121,6 +121,11 @@ final class GameRadialWheel implements ControllerHandler.RadialWheelHost {
         return state.isDisconnectCountdownActive();
     }
 
+    @Override
+    public boolean continuingDismissedStart(Object owner, boolean repeat) {
+        return state.continuingDismissedStart(owner, repeat);
+    }
+
     /** Called by {@link com.limelight.binding.input.ControllerHandler} when Start goes down. */
     @Override
     public StartRadialWheelState.StartDownAction onStartDown(Object owner, boolean repeat) {

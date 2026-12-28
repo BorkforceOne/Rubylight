@@ -332,6 +332,7 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
 
     /** Host bridge for the "Hold Start" 8-sector radial quick wheel during a stream. */
     public interface RadialWheelHost {
+        default boolean continuingDismissedStart(Object owner, boolean repeat) { return false; }
         StartRadialWheelState.StartDownAction onStartDown(Object owner, boolean repeat);
         boolean onChord(Object owner);
         StartRadialWheelState.StartUpAction onStartUp(Object owner);

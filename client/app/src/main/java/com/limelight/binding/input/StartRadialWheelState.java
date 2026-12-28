@@ -128,6 +128,16 @@ public final class StartRadialWheelState {
         return lastCommittedPlace;
     }
 
+    /** A fresh Android key down proves the dismissed press ended while we lacked focus.
+     * Check before routing chords, which bypass the wheel but still send their release here. */
+    public synchronized boolean continuingDismissedStart(Object candidate, boolean repeat) {
+        if (phase != Phase.SWALLOW_UNTIL_UP || owner != candidate) return false;
+        if (repeat) return true;
+        phase = Phase.IDLE;
+        owner = null;
+        return false;
+    }
+
     /**
      * Handles a Start button press for {@code candidate}. When {@code enabled} is false, Start
      * always passes straight through with zero delay.
