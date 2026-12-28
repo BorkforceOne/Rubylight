@@ -31,6 +31,7 @@
     <string name="private_networks_login">로그인</string>
     <string name="private_networks_approve">네트워크 콘솔에서 이 기기를 승인하세요.</string>
     <string name="private_networks_browser">링크를 열 수 없습니다</string>
+    <string name="private_networks_scan">휴대전화로 이 코드를 스캔하여 로그인하세요.</string>
     <string name="private_networks_error_zerotier_id">관리형 ZeroTier 네트워크의 16자리 ID를 입력하세요</string>
     <string name="private_networks_error_provider">Tailscale(기본 조정 서버 또는 HTTPS 조정 서버 사용) 또는 ZeroTier를 선택하세요</string>
     <string name="private_networks_error_unavailable">네트워크를 사용할 수 없습니다</string>

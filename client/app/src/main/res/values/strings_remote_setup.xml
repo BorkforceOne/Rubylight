@@ -31,6 +31,7 @@
     <string name="private_networks_login">Sign in</string>
     <string name="private_networks_approve">Approve this device in the network console.</string>
     <string name="private_networks_browser">Could not open the link</string>
+    <string name="private_networks_scan">Scan this code with your phone to sign in.</string>
     <string name="private_networks_error_zerotier_id">Enter a managed 16-digit ZeroTier network ID</string>
     <string name="private_networks_error_provider">Choose Tailscale with its default or an HTTPS coordination server, or ZeroTier</string>
     <string name="private_networks_error_unavailable">Networks are unavailable</string>

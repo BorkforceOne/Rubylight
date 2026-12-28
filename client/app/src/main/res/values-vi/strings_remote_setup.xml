@@ -31,6 +31,7 @@
     <string name="private_networks_login">Đăng nhập</string>
     <string name="private_networks_approve">Phê duyệt thiết bị này trong bảng điều khiển mạng.</string>
     <string name="private_networks_browser">Không thể mở liên kết</string>
+    <string name="private_networks_scan">Quét mã này bằng điện thoại để đăng nhập.</string>
     <string name="private_networks_error_zerotier_id">Nhập ID gồm 16 chữ số của mạng ZeroTier được quản lý</string>
     <string name="private_networks_error_provider">Chọn Tailscale (dùng máy chủ điều phối mặc định hoặc máy chủ điều phối qua HTTPS) hoặc ZeroTier</string>
     <string name="private_networks_error_unavailable">Không thể sử dụng các mạng</string>

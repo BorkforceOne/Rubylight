@@ -31,6 +31,7 @@
     <string name="private_networks_login">Oturum aç</string>
     <string name="private_networks_approve">Ağ konsolunda bu cihazı onaylayın.</string>
     <string name="private_networks_browser">Bağlantı açılamadı</string>
+    <string name="private_networks_scan">Oturum açmak için bu kodu telefonunuzla tarayın.</string>
     <string name="private_networks_error_zerotier_id">Yönetilen bir ZeroTier ağının 16 basamaklı ağ kimliğini girin</string>
     <string name="private_networks_error_provider">Tailscale için varsayılan sunucuyu veya bir HTTPS denetim sunucusunu seçin ya da ZeroTier kullanın</string>
     <string name="private_networks_error_unavailable">Ağlar kullanılamıyor</string>

@@ -3,12 +3,22 @@ package com.limelight.computers;
 
 import android.app.Application;
 import android.app.Dialog;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.graphics.drawable.BitmapDrawable;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.google.zxing.BinaryBitmap;
+import com.google.zxing.PlanarYUVLuminanceSource;
+import com.google.zxing.common.HybridBinarizer;
+import com.google.zxing.qrcode.QRCodeReader;
 import com.limelight.R;
 import com.limelight.ui.ToolbarIconTintTest.Screen;
 
@@ -16,8 +26,13 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowDialog;
+import org.robolectric.shadows.ShadowLooper;
+
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
@@ -58,6 +73,39 @@ public class PrivateNetworksTest {
         }
     }
 
+    private static String login(String url) {
+        return "[{\"id\":\"a\",\"provider\":\"tailscale\",\"state\":\"login\",\"detail\":\"" + url + "\"}]";
+    }
+
+    private static String online(String address) {
+        return "[{\"id\":\"a\",\"provider\":\"tailscale\",\"state\":\"online\",\"detail\":\"" + address + "\"}]";
+    }
+
+    private static View findText(View view, String text) {
+        if (view instanceof TextView && text.contentEquals(((TextView) view).getText())) return view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) view;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = findText(group.getChildAt(i), text);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
+    private static String decode(Bitmap bitmap) throws Exception {
+        int width = bitmap.getWidth(), height = bitmap.getHeight();
+        byte[] luminance = new byte[width * height];
+        for (int y = 0; y < height; y++) {
+            for (int x = 0; x < width; x++) {
+                int pixel = bitmap.getPixel(x, y);
+                luminance[y * width + x] = (byte) ((Color.red(pixel) + Color.green(pixel) + Color.blue(pixel)) / 3);
+            }
+        }
+        return new QRCodeReader().decode(new BinaryBitmap(new HybridBinarizer(
+                new PlanarYUVLuminanceSource(luminance, width, height, 0, 0, width, height, false)))).getText();
+    }
+
     @Test public void existingMembershipCanBeRemovedAndOpensItsLoginOnlyOnRequest() {
         try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
             Screen screen = controller.get();
@@ -72,6 +120,124 @@ public class PrivateNetworksTest {
             rows.getChildAt(1).performClick();
             assertEquals("https://example.invalid/once", shadowOf(screen).getNextStartedActivity().getDataString());
             dialog.dismiss();
+        }
+    }
+
+    @Test public void browserPresentStillOpensTheSignInLinkWithoutShowingACode() {
+        try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
+            Screen screen = controller.get();
+            String url = "https://example.invalid/once";
+            new PrivateNetworks(screen, false, false, () -> login(url));
+            Dialog main = ShadowDialog.getLatestDialog();
+            LinearLayout rows = main.findViewById(R.id.network_memberships);
+            rows.getChildAt(1).performClick();
+            Intent opened = shadowOf(screen).getNextStartedActivity();
+            assertNotNull(opened);
+            assertEquals(url, opened.getDataString());
+            assertSame("the browser path keeps the same dialog", main, ShadowDialog.getLatestDialog());
+            assertNull(findText(main.getWindow().getDecorView(), "Scan this code with your phone to sign in."));
+            main.dismiss();
+        }
+    }
+
+    @Test public void noBrowserShowsTheSignInLinkAsQRCodeAndBackClosesIt() throws Exception {
+        try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
+            Screen screen = controller.get();
+            String url = "https://example.invalid/once";
+            AtomicReference<String> status = new AtomicReference<>(login(url));
+            new PrivateNetworks(screen, false, false, status::get);
+            Dialog main = ShadowDialog.getLatestDialog();
+            shadowOf(RuntimeEnvironment.getApplication()).checkActivities(true);
+            try {
+                LinearLayout rows = main.findViewById(R.id.network_memberships);
+                rows.getChildAt(1).performClick();
+                Dialog code = ShadowDialog.getLatestDialog();
+                assertNotSame("no browser must show a QR dialog", main, code);
+                assertTrue(code.isShowing());
+                assertNull(findText(main.getWindow().getDecorView(), "Could not open the link"));
+                assertNotNull(findText(code.getWindow().getDecorView(),
+                        "Scan this code with your phone to sign in."));
+                assertNotNull("the dialog offers a close button for a remote",
+                        findText(code.getWindow().getDecorView(), "Close"));
+                ImageView picture = code.findViewById(R.id.network_login_code);
+                assertNotNull(picture);
+                Bitmap bitmap = ((BitmapDrawable) picture.getDrawable()).getBitmap();
+                assertEquals(url, decode(bitmap));
+
+                code.onBackPressed();
+                ShadowLooper.idleMainLooper();
+                assertFalse(code.isShowing());
+                assertTrue(main.isShowing());
+                ShadowLooper.idleMainLooper(1100, TimeUnit.MILLISECONDS);
+                assertFalse(ShadowDialog.getLatestDialog().isShowing());
+                assertFalse(code.isShowing());
+            } finally {
+                shadowOf(RuntimeEnvironment.getApplication()).checkActivities(false);
+                main.dismiss();
+            }
+        }
+    }
+
+    @Test public void signInSuccessAndReplacedLinkCloseTheQRCode() {
+        try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
+            Screen screen = controller.get();
+            AtomicReference<String> status = new AtomicReference<>(login("https://example.invalid/one"));
+            new PrivateNetworks(screen, false, false, status::get);
+            Dialog main = ShadowDialog.getLatestDialog();
+            shadowOf(RuntimeEnvironment.getApplication()).checkActivities(true);
+            try {
+                LinearLayout rows = main.findViewById(R.id.network_memberships);
+                rows.getChildAt(1).performClick();
+                Dialog first = ShadowDialog.getLatestDialog();
+                assertNotSame(main, first);
+                assertTrue(first.isShowing());
+
+                status.set(online("100.64.0.2"));
+                ShadowLooper.idleMainLooper(1100, TimeUnit.MILLISECONDS);
+                assertFalse("sign-in success closes the code", first.isShowing());
+                assertTrue(main.isShowing());
+
+                status.set(login("https://example.invalid/two"));
+                ShadowLooper.idleMainLooper(1100, TimeUnit.MILLISECONDS);
+                rows = main.findViewById(R.id.network_memberships);
+                assertEquals(3, rows.getChildCount());
+                rows.getChildAt(1).performClick();
+                Dialog second = ShadowDialog.getLatestDialog();
+                assertNotSame(main, second);
+                assertTrue(second.isShowing());
+
+                status.set(login("https://example.invalid/three"));
+                ShadowLooper.idleMainLooper(1100, TimeUnit.MILLISECONDS);
+                assertFalse("a replaced or expired link closes the code", second.isShowing());
+                assertTrue(main.isShowing());
+            } finally {
+                shadowOf(RuntimeEnvironment.getApplication()).checkActivities(false);
+                main.dismiss();
+            }
+        }
+    }
+
+    @Test public void recreatingActivityClosesTheSignInQRCode() {
+        AtomicReference<String> status = new AtomicReference<>(login("https://example.invalid/once"));
+        try (var controller = Robolectric.buildActivity(Screen.class).setup()) {
+            new PrivateNetworks(controller.get(), false, false, status::get);
+            Dialog main = ShadowDialog.getLatestDialog();
+            shadowOf(RuntimeEnvironment.getApplication()).checkActivities(true);
+            try {
+                LinearLayout rows = main.findViewById(R.id.network_memberships);
+                rows.getChildAt(1).performClick();
+                Dialog code = ShadowDialog.getLatestDialog();
+                assertNotSame(main, code);
+                assertTrue(code.isShowing());
+
+                controller.recreate();
+                assertFalse(code.isShowing());
+                assertFalse(main.isShowing());
+                ShadowLooper.idleMainLooper(1100, TimeUnit.MILLISECONDS);
+                assertFalse(ShadowDialog.getLatestDialog().isShowing());
+            } finally {
+                shadowOf(RuntimeEnvironment.getApplication()).checkActivities(false);
+            }
         }
     }
 }

@@ -31,6 +31,7 @@
     <string name="private_networks_login">Войти</string>
     <string name="private_networks_approve">Одобрите это устройство в консоли сети.</string>
     <string name="private_networks_browser">Не удалось открыть ссылку</string>
+    <string name="private_networks_scan">Чтобы войти, отсканируйте этот код телефоном.</string>
     <string name="private_networks_error_zerotier_id">Введите 16-значный идентификатор управляемой сети ZeroTier</string>
     <string name="private_networks_error_provider">Выберите Tailscale (сервер координации по умолчанию или сервер координации с HTTPS) или ZeroTier</string>
     <string name="private_networks_error_unavailable">Сети недоступны</string>

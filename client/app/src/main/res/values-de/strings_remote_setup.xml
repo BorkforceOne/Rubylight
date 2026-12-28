@@ -31,6 +31,7 @@
     <string name="private_networks_login">Anmelden</string>
     <string name="private_networks_approve">Bestätige dieses Gerät in der Netzwerkkonsole.</string>
     <string name="private_networks_browser">Link konnte nicht geöffnet werden</string>
+    <string name="private_networks_scan">Scanne diesen Code mit deinem Smartphone, um dich anzumelden.</string>
     <string name="private_networks_error_zerotier_id">Gib die 16-stellige ID eines verwalteten ZeroTier-Netzwerks ein</string>
     <string name="private_networks_error_provider">Wähle Tailscale mit dem Standardserver oder einem HTTPS-Steuerungsserver oder wähle ZeroTier</string>
     <string name="private_networks_error_unavailable">Netzwerke sind nicht verfügbar</string>

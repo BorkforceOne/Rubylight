@@ -31,6 +31,7 @@
     <string name="private_networks_login">登入</string>
     <string name="private_networks_approve">請在網路管理介面核准這部裝置。</string>
     <string name="private_networks_browser">無法打開連結</string>
+    <string name="private_networks_scan">使用手機掃描此行動條碼即可登入。</string>
     <string name="private_networks_error_zerotier_id">請輸入受管理的 ZeroTier 網路的 16 位 ID</string>
     <string name="private_networks_error_provider">請選擇 Tailscale（使用預設協調伺服器或 HTTPS 協調伺服器）或 ZeroTier</string>
     <string name="private_networks_error_unavailable">網路無法使用</string>

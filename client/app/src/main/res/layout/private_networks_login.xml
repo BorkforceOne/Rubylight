@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:orientation="vertical" android:gravity="center_horizontal"
+    android:paddingStart="@dimen/space_l" android:paddingEnd="@dimen/space_l"
+    android:paddingTop="@dimen/space_s" android:paddingBottom="@dimen/space_s">
+    <TextView android:id="@+id/network_login_help"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center" android:textAppearance="@style/TextAppearance.Nightjar.Body"
+        android:text="@string/private_networks_scan" />
+    <ImageView android:id="@+id/network_login_code"
+        android:layout_width="220dp" android:layout_height="220dp"
+        android:layout_marginTop="@dimen/space_m" android:scaleType="fitCenter"
+        android:focusable="false" android:importantForAccessibility="no"
+        android:contentDescription="@null" />
+</LinearLayout>

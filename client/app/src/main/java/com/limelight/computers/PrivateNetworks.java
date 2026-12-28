@@ -6,12 +6,14 @@ import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.preference.PreferenceManager;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RadioGroup;
 import android.widget.TextView;
@@ -23,6 +25,7 @@ import androidx.lifecycle.MutableLiveData;
 import com.limelight.BuildConfig;
 import com.limelight.R;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.preferences.QrCodes;
 import com.limelight.nvstream.jni.NightjarJni;
 import com.limelight.ui.NavigationDialogBuilder;
 import com.limelight.utils.UiHelper;
@@ -102,6 +105,9 @@ public final class PrivateNetworks {
     private final CheckBox routes;
     private final Runnable poll = this::refresh;
     private String previous;
+    private AlertDialog loginDialog;
+    private String loginProfile;
+    private String loginUrl;
 
     PrivateNetworks(Activity activity, boolean tailscale, boolean zerotier, Supplier<String> read) {
         this.read = read;
@@ -136,7 +142,10 @@ public final class PrivateNetworks {
         });
         dialog = new NavigationDialogBuilder(activity).setTitle(R.string.private_networks_title)
                 .setView(content).setNegativeButton(R.string.host_details_close, null).create();
-        UiHelper.showDialog(activity, dialog, d -> memberships.removeCallbacks(poll));
+        UiHelper.showDialog(activity, dialog, d -> {
+            memberships.removeCallbacks(poll);
+            closeLoginCode();
+        });
         refresh();
     }
 
@@ -176,6 +185,7 @@ public final class PrivateNetworks {
         try {
             JSONArray profiles = new JSONArray(status);
             if (!tailscale && !zerotier) OFFERED.setValue(profiles.length() != 0);
+            if (loginDialog != null && !loginPending(profiles)) closeLoginCode();
             memberships.removeAllViews();
             for (int i = 0; i < profiles.length(); i++) profile(profiles.getJSONObject(i));
             previous = status;
@@ -184,6 +194,18 @@ public final class PrivateNetworks {
             problem.setText(R.string.ws_files_state_failed);
             problem.setVisibility(View.VISIBLE);
         }
+    }
+
+    private boolean loginPending(JSONArray profiles) {
+        for (int i = 0; i < profiles.length(); i++) {
+            JSONObject profile = profiles.optJSONObject(i);
+            if (profile != null && loginProfile.equals(profile.optString("id"))
+                    && "login".equals(profile.optString("state"))
+                    && loginUrl.equals(profile.optString("detail"))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     // Only the app's fixed validation and lifecycle messages are translation keys.
@@ -268,7 +290,7 @@ public final class PrivateNetworks {
         if (profile.optBoolean("acceptRoutes")) summary.append("\n" + activity.getString(R.string.private_networks_routes));
         if (!status.isEmpty()) summary.append("\n" + status);
         memberships.addView(summary);
-        if ("login".equals(state)) action(R.string.private_networks_login, v -> signIn(detail));
+        if ("login".equals(state)) action(R.string.private_networks_login, v -> signIn(id, detail));
         action(R.string.profiles_home_remove, v -> UiHelper.showDialog(activity,
                 new NavigationDialogBuilder(activity).startOnCancel().setTitle(name.trim())
                         .setPositiveButton(R.string.profiles_home_remove,
@@ -283,7 +305,8 @@ public final class PrivateNetworks {
         memberships.addView(button);
     }
 
-    private void signIn(String url) {
+    private void signIn(String profileId, String url) {
+        closeLoginCode();
         if (url.startsWith("https://")) {
             try {
                 activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))
@@ -293,7 +316,43 @@ public final class PrivateNetworks {
                 // A TV may have no browser.
             }
         }
-        problem.setText(R.string.private_networks_browser);
-        problem.setVisibility(View.VISIBLE);
+        Bitmap code = url.startsWith("https://") ? QrCodes.encode(url, 512) : null;
+        if (code == null) {
+            problem.setText(R.string.private_networks_browser);
+            problem.setVisibility(View.VISIBLE);
+            return;
+        }
+        problem.setVisibility(View.GONE);
+        View content = activity.getLayoutInflater().inflate(R.layout.private_networks_login, null);
+        ((ImageView) content.findViewById(R.id.network_login_code)).setImageBitmap(code);
+        loginProfile = profileId;
+        loginUrl = url;
+        loginDialog = new NavigationDialogBuilder(activity)
+                .setTitle(R.string.private_networks_login)
+                .setView(content)
+                .setPositiveButton(R.string.host_details_close, null)
+                .create();
+        AlertDialog shown = loginDialog;
+        UiHelper.showDialog(activity, shown, d -> {
+            if (loginDialog == d) {
+                loginDialog = null;
+                loginProfile = null;
+                loginUrl = null;
+            }
+        });
+    }
+
+    private void closeLoginCode() {
+        AlertDialog code = loginDialog;
+        loginDialog = null;
+        loginProfile = null;
+        loginUrl = null;
+        if (code != null) {
+            try {
+                code.dismiss();
+            } catch (IllegalArgumentException ignored) {
+                // The activity is already tearing its windows down.
+            }
+        }
     }
 }

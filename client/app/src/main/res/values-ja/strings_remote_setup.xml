@@ -31,6 +31,7 @@
     <string name="private_networks_login">ログイン</string>
     <string name="private_networks_approve">ネットワークの管理画面でこのデバイスを承認してください。</string>
     <string name="private_networks_browser">リンクを開けませんでした</string>
+    <string name="private_networks_scan">スマートフォンでこのコードを読み取ってサインインしてください。</string>
     <string name="private_networks_error_zerotier_id">管理対象の ZeroTier ネットワークの 16 桁の ID を入力してください</string>
     <string name="private_networks_error_provider">Tailscale（既定の調整サーバーまたは HTTPS の調整サーバーを使用）か ZeroTier を選択してください</string>
     <string name="private_networks_error_unavailable">ネットワークを利用できません</string>

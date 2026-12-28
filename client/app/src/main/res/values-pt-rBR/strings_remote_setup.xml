@@ -31,6 +31,7 @@
     <string name="private_networks_login">Entrar</string>
     <string name="private_networks_approve">Aprove este dispositivo no console da rede.</string>
     <string name="private_networks_browser">Não foi possível abrir o link</string>
+    <string name="private_networks_scan">Leia este código com o celular para entrar.</string>
     <string name="private_networks_error_zerotier_id">Insira o ID de 16 dígitos de uma rede gerenciada do ZeroTier</string>
     <string name="private_networks_error_provider">Escolha o Tailscale com o servidor padrão ou com um servidor de controle HTTPS, ou escolha o ZeroTier</string>
     <string name="private_networks_error_unavailable">As redes estão indisponíveis</string>

@@ -31,6 +31,7 @@
     <string name="private_networks_login">Se connecter</string>
     <string name="private_networks_approve">Autorisez cet appareil dans la console du réseau.</string>
     <string name="private_networks_browser">Impossible d’ouvrir le lien</string>
+    <string name="private_networks_scan">Scannez ce code avec votre téléphone pour vous connecter.</string>
     <string name="private_networks_error_zerotier_id">Saisissez l’ID à 16 chiffres d’un réseau ZeroTier géré</string>
     <string name="private_networks_error_provider">Choisissez Tailscale avec le serveur par défaut ou un serveur de contrôle HTTPS, ou choisissez ZeroTier</string>
     <string name="private_networks_error_unavailable">Les réseaux sont indisponibles</string>

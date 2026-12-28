@@ -31,6 +31,7 @@
     <string name="private_networks_login">Iniciar sesión</string>
     <string name="private_networks_approve">Autoriza este dispositivo en la consola de red.</string>
     <string name="private_networks_browser">No se pudo abrir el enlace</string>
+    <string name="private_networks_scan">Escanea este código con el teléfono para iniciar sesión.</string>
     <string name="private_networks_error_zerotier_id">Introduce el ID de 16 dígitos de una red administrada de ZeroTier</string>
     <string name="private_networks_error_provider">Elige Tailscale con el servidor predeterminado o con un servidor de control HTTPS, o elige ZeroTier</string>
     <string name="private_networks_error_unavailable">Las redes no están disponibles</string>

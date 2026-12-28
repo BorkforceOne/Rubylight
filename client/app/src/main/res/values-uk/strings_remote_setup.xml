@@ -31,6 +31,7 @@
     <string name="private_networks_login">Увійти</string>
     <string name="private_networks_approve">Схваліть цей пристрій у консолі мережі.</string>
     <string name="private_networks_browser">Не вдалося відкрити посилання</string>
+    <string name="private_networks_scan">Щоб увійти, відскануйте цей код телефоном.</string>
     <string name="private_networks_error_zerotier_id">Введіть 16-значний ідентифікатор керованої мережі ZeroTier</string>
     <string name="private_networks_error_provider">Виберіть Tailscale (стандартний сервер координації або сервер координації з HTTPS) чи ZeroTier</string>
     <string name="private_networks_error_unavailable">Мережі недоступні</string>
