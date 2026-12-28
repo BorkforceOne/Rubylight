@@ -675,7 +675,8 @@ bool Renderer::presentSlot(int index) {
     frameWarpStill(warpOut);
     int32_t warpCode = FRAME_WARP_INACTIVE;
     uint32_t warpSeq = 0;
-    if (warp != nullptr) warpCode = setWarpShift(index, warp, warpMask, warpOut, &warpSeq);
+    bool warpLeads = false;
+    if (warp != nullptr) warpCode = setWarpShift(index, warp, warpMask, warpOut, &warpSeq, &warpLeads);
 
     VkPresentTimeGOOGLE presentTime = {0, uint64_t(timing.desiredPresentNs)};
     VkResult presented;
@@ -686,7 +687,7 @@ bool Renderer::presentSlot(int index) {
     const bool shown = presented == VK_SUCCESS || presented == VK_SUBOPTIMAL_KHR;
     if (warp != nullptr) {
         warpSlots[index].generation = warpSlots[index].writing;
-        if (shown) warpShown(index, warpOut, warpCode, warpSeq, timing.paced ? timing.targetNs : 0, true);
+        if (shown) warpShown(index, warpOut, warpCode, warpSeq, timing.paced ? timing.targetNs : 0, true, warpLeads);
     }
     pushRelease(ptsUs, shown ? releasedNs : 0, shown);
     if (shown) {

@@ -11,7 +11,7 @@
 extern "C" {
 #endif
 
-#define FRAME_WARP_API_VERSION 4
+#define FRAME_WARP_API_VERSION 5
 
 // The floats warp() and peek() write
 #define FRAME_WARP_FLOATS 12
@@ -58,6 +58,9 @@ typedef struct FrameWarpApi {
     // 1 while the shift may change without new input: the tracked right stick is deflected (its turn
     // grows), or the picture on screen may have to stand in for a missing one (motion cover). Else 0.
     int32_t (*stick_deflected)(void);
+    // 1 while Frame Warp moves the camera: the stream asked for it and the host's model is locked
+    // (mouse, stick or gyro) or still fading out; 0 for motion cover alone or without a stream.
+    int32_t (*leads)(void);
 } FrameWarpApi;
 
 // The table at `address` when it is one this build understands, else null.

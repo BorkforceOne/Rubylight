@@ -563,3 +563,56 @@ fn pack_r8_matches_bit_reference_across_word_and_tail_widths() {
         assert_eq!(actual, expected, "mismatch for {width}x{height}");
     }
 }
+
+#[test]
+fn the_c_table_reports_leads_only_where_frame_warp_moves_the_camera() {
+    let _serial = crate::engine::tests_serial();
+    end();
+    assert_eq!((API.leads)(), 0, "no stream, no leads");
+
+    // Smooth over lost frames alone: armed for redraws, but never less-camera.
+    let cover = FrameWarp::asking(None, MASK_MAX_WIDTH, false, true);
+    begin(Some(cover.clone()));
+    cover.on_model(model(true, false));
+    let drawn = cover.warp_at(1, Instant::now() + Duration::from_secs(10));
+    assert_eq!(encode_warp(&drawn).0, WARP_NO_MASK, "redraws stay armed");
+    assert_eq!((API.leads)(), 0, "cover alone never leads");
+
+    // Learning does not lead; stick or mouse lock does.
+    let warp = FrameWarp::asking(Some(0), MASK_MAX_WIDTH, true, false);
+    begin(Some(warp.clone()));
+    warp.request(true);
+    warp.on_model(model(false, false));
+    assert_eq!((API.leads)(), 0, "learning");
+    warp.on_model(model(true, false));
+    assert_eq!((API.leads)(), 1, "mouse lock");
+
+    // Gyro-only lock leads once a model is present.
+    let gyro = FrameWarp::asking(Some(0), MASK_MAX_WIDTH, true, false);
+    begin(Some(gyro.clone()));
+    gyro.request(true);
+    gyro.on_meta(FrameWarpV2Meta {
+        flags: meta_flags::GYRO_LOCKED,
+        frame: 1,
+        ..FrameWarpV2Meta::default()
+    });
+    assert_eq!((API.leads)(), 0, "no model to shift");
+    gyro.on_model(model(false, false));
+    assert_eq!((API.leads)(), 1, "gyro lock");
+
+    // Losing the lock keeps the rule through the fade, then drops it at zero.
+    let base = Instant::now() + Duration::from_secs(10);
+    gyro.warp_at(2, base);
+    gyro.warp_at(2, base + Duration::from_millis(200));
+    gyro.on_meta(FrameWarpV2Meta {
+        flags: 0,
+        frame: 3,
+        ..FrameWarpV2Meta::default()
+    });
+    gyro.warp_at(2, base + Duration::from_millis(300));
+    assert_eq!((API.leads)(), 1, "still fading, still leads");
+    gyro.warp_at(2, base + Duration::from_millis(400));
+    assert_eq!((API.leads)(), 0, "fade over, no longer leads");
+    end();
+    assert_eq!((API.leads)(), 0);
+}

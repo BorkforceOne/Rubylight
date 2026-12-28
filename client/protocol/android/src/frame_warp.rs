@@ -40,7 +40,7 @@ pub const MASK_MAX_WIDTH: u16 = 1024;
 pub const FRAME_RING: usize = 128;
 
 /// [`FrameWarpApi::version`]; `frame_warp_api.h` checks it.
-pub const API_VERSION: u32 = 4;
+pub const API_VERSION: u32 = 5;
 /// The floats `warp` and `peek` write: the centre's shift as fractions of the picture (x, y) and
 /// in picture pixels (x, y), then the lens terms `[k.x, k.y, h00, h11]`
 /// (`nightjar_core::frame_warp::source_homography`), then the shader row ([`Warp::v2`]: the edge
@@ -319,6 +319,12 @@ pub fn peek_for(frame: Option<u32>) -> (i32, [f32; WARP_FLOATS]) {
 /// input was sent since.
 pub fn input_seq() -> u32 {
     with_current(|warp| warp.map_or(0, FrameWarp::input_seq))
+}
+
+/// Whether Frame Warp moves the camera now: the shared rule (`FrameWarp::leads`), false without
+/// a stream or with motion cover alone.
+pub fn leads() -> bool {
+    with_current(|warp| warp.is_some_and(FrameWarp::leads))
 }
 
 /// Whether the shift may change without new input: the tracked right stick is deflected, whose
@@ -606,6 +612,8 @@ pub struct FrameWarpApi {
     pub input_seq: extern "C" fn() -> u32,
     /// [`stick_deflected`]: 1 while the shift may change without new input, else 0.
     pub stick_deflected: extern "C" fn() -> i32,
+    /// [`leads`]: 1 while Frame Warp moves the camera (locked or fading), else 0.
+    pub leads: extern "C" fn() -> i32,
 }
 
 pub static API: FrameWarpApi = FrameWarpApi {
@@ -616,6 +624,7 @@ pub static API: FrameWarpApi = FrameWarpApi {
     peek: api_peek,
     input_seq: api_input_seq,
     stick_deflected: api_stick_deflected,
+    leads: api_leads,
 };
 
 extern "C" fn api_frame_for_pts(pts_us: i64) -> i64 {
@@ -628,6 +637,10 @@ extern "C" fn api_input_seq() -> u32 {
 
 extern "C" fn api_stick_deflected() -> i32 {
     i32::from(stick_deflected())
+}
+
+extern "C" fn api_leads() -> i32 {
+    i32::from(leads())
 }
 
 /// # Safety

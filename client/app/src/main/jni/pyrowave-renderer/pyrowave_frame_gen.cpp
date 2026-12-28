@@ -161,7 +161,7 @@ void Renderer::genPicture(int index, int64_t shownNs, bool sentAgain) {
     picture.width = width;
     picture.height = height;
     picture.searchTimeNs = timeNs;
-    picture.frameWarp = warpDrawn.active;
+    picture.frameWarp = warpDrawn.leads;
     picture.onlyCompare = !fills && !repeats;
     picture.decoded.id = gen.pictures;
     std::atomic<int> *reads = &gen.reads[size_t(index)];

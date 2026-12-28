@@ -160,7 +160,7 @@ void VulkanRenderer::genPicture(const FramePtr& frame, const ImportedBuffer& imp
     picture.width = imported.width;
     picture.height = imported.height;
     picture.searchTimeNs = timeNs;
-    picture.frameWarp = warpDrawn_.active;
+    picture.frameWarp = warpDrawn_.leads;
     // The luma as the stream has it, back from the R'G'B' the sampler makes
     static constexpr float kWeights[3][3] = {
             {0.299f, 0.587f, 0.114f}, {0.2126f, 0.7152f, 0.0722f}, {0.2627f, 0.6780f, 0.0593f}};

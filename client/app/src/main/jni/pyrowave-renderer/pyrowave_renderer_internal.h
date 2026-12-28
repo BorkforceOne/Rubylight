@@ -216,8 +216,8 @@ private:
         return 0;
     }
 
-    int32_t setWarpShift(int index, const FrameWarpApi *warp, int32_t mask, float *out, uint32_t *seq);
-    void warpShown(int index, const float *out, int32_t code, uint32_t seq, int64_t dueNs, bool newPicture);
+    int32_t setWarpShift(int index, const FrameWarpApi *warp, int32_t mask, float *out, uint32_t *seq, bool *leads);
+    void warpShown(int index, const float *out, int32_t code, uint32_t seq, int64_t dueNs, bool newPicture, bool leads);
     bool redrawSlot(int index, int64_t vsyncNs);
     bool presentAgain(int index, const FrameWarpApi *warp, int64_t fillNs = 0, int64_t desiredNs = 0,
                       bool *stale = nullptr);

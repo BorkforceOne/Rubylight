@@ -264,6 +264,24 @@ public class PyroWaveFrameWarpWiringTest {
         }
     }
 
+    // Frame generation leaves the camera to Frame Warp only where its shared rule really moves it;
+    // the drawn-picture flag stays on active for present redraws.
+    @Test
+    public void frameGenerationUsesTheSharedLeadsRuleInBothRenderers() throws Exception {
+        String vulkanGen = read("src/main/jni/vulkan/vulkan_renderer_frame_gen.cpp");
+        assertTrue(vulkanGen.contains("picture.frameWarp = warpDrawn_.leads;"));
+        assertFalse(vulkanGen.contains("picture.frameWarp = warpDrawn_.active;"));
+        String pyroGen = read("src/main/jni/pyrowave-renderer/pyrowave_frame_gen.cpp");
+        assertTrue(pyroGen.contains("picture.frameWarp = warpDrawn.leads;"));
+        assertFalse(pyroGen.contains("picture.frameWarp = warpDrawn.active;"));
+        String vulkanFrame = read("src/main/jni/vulkan/vulkan_renderer_frame.cpp");
+        assertTrue(vulkanFrame.contains("warpLeads = warpApi_->leads() != 0;"));
+        assertTrue(vulkanFrame.contains("warpDrawn_.note(warpCode, warpOut, warpSeq, warpLeads);"));
+        String pyroWarp = read("src/main/jni/pyrowave-renderer/pyrowave_warp.cpp");
+        assertTrue(pyroWarp.contains("*leads = warp->leads() != 0;"));
+        assertTrue(pyroWarp.contains("warpDrawn.note(code, out, seq, leads);"));
+    }
+
     // Without Frame Warp nothing new runs: the plain pipelines, no set 1, no redraws
     @Test
     public void withoutFrameWarpThePlainPassesDraw() throws Exception {

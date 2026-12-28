@@ -63,10 +63,11 @@ int64_t Renderer::nextWarpVsync(int64_t now) const {
 // signalled, so the GPU is not reading it). The HUD stays in place only where the host's mask
 // for this shift is the one the draw reads (`mask`). Returns warp()'s code; `seq` gets the
 // input count read before it, so input sent meanwhile shows as new at the next vsync.
-int32_t Renderer::setWarpShift(int index, const FrameWarpApi *warp, int32_t mask, float *out, uint32_t *seq) {
+int32_t Renderer::setWarpShift(int index, const FrameWarpApi *warp, int32_t mask, float *out, uint32_t *seq, bool *leads) {
     WarpSlot &slot = warpSlots[index];
     *seq = warp->input_seq();
     const int32_t code = warp->warp(slot.frameNumber, out);
+    *leads = warp->leads() != 0;
     if (code == FRAME_WARP_INACTIVE) frameWarpStill(out);
     slot.shiftMapped[0] = out[0];
     slot.shiftMapped[1] = out[1];
@@ -84,8 +85,8 @@ int32_t Renderer::setWarpShift(int index, const FrameWarpApi *warp, int32_t mask
 // input count `seq` (setWarpShift()); `newPicture` unless it was a redraw. Where redraws can be
 // replaced, it is kept to draw again until a newer picture is ready (PyroWaveSchedule::hold).
 // `dueNs` is the vsync a paced present asked for, else 0.
-void Renderer::warpShown(int index, const float *out, int32_t code, uint32_t seq, int64_t dueNs, bool newPicture) {
-    warpDrawn.note(code, out, seq);
+void Renderer::warpShown(int index, const float *out, int32_t code, uint32_t seq, int64_t dueNs, bool newPicture, bool leads) {
+    warpDrawn.note(code, out, seq, leads);
     if (newPicture) warpLookAfterPicture = true;
     warpLastPresentNs = nowNs();
     warpDueNs = dueNs;
@@ -173,8 +174,9 @@ bool Renderer::presentAgain(int index, const FrameWarpApi *warp, int64_t fillNs,
     float warpOut[FRAME_WARP_FLOATS];
     frameWarpStill(warpOut);
     uint32_t warpSeq = 0;
+    bool warpLeads = false;
     int32_t warpCode = FRAME_WARP_INACTIVE;
-    if (warp != nullptr) warpCode = setWarpShift(index, warp, warpMask, warpOut, &warpSeq);
+    if (warp != nullptr) warpCode = setWarpShift(index, warp, warpMask, warpOut, &warpSeq, &warpLeads);
 
     VkPresentTimeGOOGLE presentTime = {0, 0};
     if (displayTimingSupported && presentMode.load(std::memory_order_relaxed) != VK_PRESENT_MODE_MAILBOX_KHR) {
@@ -186,7 +188,7 @@ bool Renderer::presentAgain(int index, const FrameWarpApi *warp, int64_t fillNs,
     const bool shown = presented == VK_SUCCESS || presented == VK_SUBOPTIMAL_KHR;
     if (warp != nullptr) {
         warpSlots[index].generation = warpSlots[index].writing;
-        if (shown) warpShown(index, warpOut, warpCode, warpSeq, desiredNs != 0 ? fillNs : 0, false);
+        if (shown) warpShown(index, warpOut, warpCode, warpSeq, desiredNs != 0 ? fillNs : 0, false, warpLeads);
     }
     if (generation && shown) {
         generation->schedule.onDrawn(genPhase);

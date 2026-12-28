@@ -344,9 +344,11 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
     float warpOut[FRAME_WARP_FLOATS];
     frameWarpStill(warpOut);
     uint32_t warpSeq = 0;
+    bool warpLeads = false;
     if (warpApi_) {
         warpSeq = warpApi_->input_seq();
         warpCode = warpApi_->warp(frame->frameNumber, warpOut);
+        warpLeads = warpApi_->leads() != 0;
         if (warpCode == FRAME_WARP_INACTIVE) {
             frameWarpStill(warpOut);
         }
@@ -546,7 +548,7 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
     const bool shown = result == VK_SUCCESS || result == VK_SUBOPTIMAL_KHR;
     if (draw.transitionToShared && shown) sharedImagePresented_ = true;
     if (warpApi_ && shown && !below) {
-        warpDrawn_.note(warpCode, warpOut, warpSeq);
+        warpDrawn_.note(warpCode, warpOut, warpSeq, warpLeads);
         // A present for a later vsync is asked for half a vsync ahead of it (PresentScheduler)
         warpDueNs_ = !onArrival && presentTime.desiredPresentTime != 0 ?
                 static_cast<int64_t>(presentTime.desiredPresentTime) + currentPeriodNs_ / 2 : 0;

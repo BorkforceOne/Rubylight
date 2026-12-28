@@ -48,13 +48,16 @@ int32_t fakeMask(int32_t known, uint32_t *width, uint32_t *height, uint8_t *cell
 
 uint32_t fakeInputSeq = 0;
 int32_t fakeStick = 0;
+int32_t fakeLeadsValue = 0;
 
 uint32_t fakeInput() { return fakeInputSeq; }
 
 int32_t fakeStickDeflected() { return fakeStick; }
 
+int32_t fakeLeads() { return fakeLeadsValue; }
+
 const FrameWarpApi api = {FRAME_WARP_API_VERSION, fakeFrameForPts, fakeWarp, fakeMask, fakeWarp,
-                          fakeInput, fakeStickDeflected};
+                          fakeInput, fakeStickDeflected, fakeLeads};
 
 void sendMask(int32_t generation, uint32_t width, uint32_t height, uint8_t fill) {
     host.generation = generation;
@@ -147,14 +150,14 @@ void looksAgainOnlyWhileLockedAndSomethingMoves() {
     assert(!drawn.mayMove(&api));
     float still[FRAME_WARP_FLOATS];
     frameWarpStill(still);
-    drawn.note(FRAME_WARP_INACTIVE, still, 10);
+    drawn.note(FRAME_WARP_INACTIVE, still, 10, false);
     fakeInputSeq = 11;
     fakeStick = 1;
     assert(!drawn.mayMove(&api));
 
     // Locked, at rest: only new input or a deflected stick
     fakeStick = 0;
-    drawn.note(FRAME_WARP_NO_MASK, still, 11);
+    drawn.note(FRAME_WARP_NO_MASK, still, 11, true);
     assert(drawn.active);
     assert(!drawn.mayMove(&api));
     fakeInputSeq = 12;
@@ -166,7 +169,7 @@ void looksAgainOnlyWhileLockedAndSomethingMoves() {
 
     // A shift on screen can still move (the turn in flight, a fade out)
     const float turning[FRAME_WARP_FLOATS] = {0.01f, 0.0f, 19.2f, 0.0f, 0.02f, 0.0f, 1.0f, 1.0002f};
-    drawn.note(3, turning, 11);
+    drawn.note(3, turning, 11, true);
     assert(drawn.px[0] == 19.2f && drawn.px[1] == 0.0f);
     assert(drawn.mayMove(&api));
     assert(!drawn.moved(true, turning));
@@ -174,20 +177,20 @@ void looksAgainOnlyWhileLockedAndSomethingMoves() {
     std::memcpy(stopped, turning, sizeof(stopped));
     stopped[7] = 1.0f;
     assert(drawn.moved(true, stopped)); // Same centre, stopped along a vertical scan.
-    drawn.note(3, stopped, 11);
+    drawn.note(3, stopped, 11, true);
     stopped[6] = 1.002f;
     assert(drawn.moved(true, stopped)); // The panel turned sideways.
 
     // Pure roll / off-diagonal homography cross terms (out[10], out[11]) also keep redraws active
     const float rolling[FRAME_WARP_FLOATS] = {0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
                                               1.0f, 1.0f, 0.35f, 2.0f, -0.02f, 0.05f};
-    drawn.note(FRAME_WARP_NO_MASK, rolling, 11);
+    drawn.note(FRAME_WARP_NO_MASK, rolling, 11, true);
     assert(drawn.px[0] == 0.0f && drawn.px[1] == 0.0f);
     assert(drawn.cross[0] == -0.02f && drawn.cross[1] == 0.05f);
     assert(drawn.mayMove(&api));
 
     // An inactive draw keeps no shift or cross terms
-    drawn.note(FRAME_WARP_INACTIVE, rolling, 11);
+    drawn.note(FRAME_WARP_INACTIVE, rolling, 11, false);
     assert(!drawn.active && drawn.px[0] == 0.0f && drawn.cross[0] == 0.0f && drawn.cross[1] == 0.0f);
 }
 
@@ -211,7 +214,7 @@ void aPictureDrawnAsItIsHasNoShiftAndAFlatPicturesLens() {
     }
     assert(api.warp(3, answered) == FRAME_WARP_INACTIVE);
     assert(std::memcmp(answered, expected, sizeof(expected)) == 0);
-    assert(api.version == 4);
+    assert(api.version == 5);
 }
 
 void theShaderRowIsTheLastFourFloats() {
@@ -252,6 +255,37 @@ void thePictureLeavesOutAnEncodersPadding() {
     assert(unknown.right == 2240);
 }
 
+
+// Frame generation uses leads() for the less-camera choice; redraws stay on active, so a lock
+// lost between two pictures keeps redrawing the fading shift (active and leads agree during
+// the fade, and cover-only armed draws stay active without leading).
+void leadsStaysSeparateFromRedraws() {
+    FrameWarpDrawn drawn;
+    float still[FRAME_WARP_FLOATS];
+    frameWarpStill(still);
+    fakeInputSeq = 1;
+    fakeStick = 0;
+    fakeLeadsValue = 0;
+    drawn.note(FRAME_WARP_NO_MASK, still, 1, false); // cover alone: armed redraw, no lead
+    assert(drawn.active && !drawn.leads);
+    assert(!drawn.mayMove(&api));
+    drawn.note(FRAME_WARP_NO_MASK, still, 2, true); // locked at rest: leads, redraws only on input
+    assert(drawn.active && drawn.leads);
+    const float turning[FRAME_WARP_FLOATS] = {0.01f, 0.0f, 19.2f, 0.0f, 0.02f, 0.0f, 1.0f, 1.0002f};
+    drawn.note(3, turning, 3, true);
+    assert(drawn.active && drawn.leads && drawn.mayMove(&api));
+    // Between two pictures of a pair the lock is lost: the shift fades on active while the rule
+    // still leads the pair, then both rest once the fade is over.
+    drawn.note(3, turning, 4, true);
+    assert(drawn.active && drawn.leads && drawn.mayMove(&api));
+    drawn.note(FRAME_WARP_INACTIVE, still, 5, false);
+    assert(!drawn.active && !drawn.leads && !drawn.mayMove(&api));
+    fakeLeadsValue = 1;
+    assert(api.leads() == 1);
+    fakeLeadsValue = 0;
+    assert(api.leads() == 0);
+}
+
 } // namespace
 
 int main() {
@@ -264,5 +298,6 @@ int main() {
     aPictureDrawnAsItIsHasNoShiftAndAFlatPicturesLens();
     theShaderRowIsTheLastFourFloats();
     thePictureLeavesOutAnEncodersPadding();
+    leadsStaysSeparateFromRedraws();
     return 0;
 }

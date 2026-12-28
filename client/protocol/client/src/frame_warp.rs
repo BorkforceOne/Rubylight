@@ -361,6 +361,18 @@ impl FrameWarp {
         self.warps.load(Ordering::Acquire)
     }
 
+    /// Whether Frame Warp moves the camera now: it was asked for, and the predictor shifts with
+    /// a locked model (mouse, stick, or gyro) or the fade-out of one. Motion cover alone or an
+    /// armed present never sets it.
+    pub fn leads(&self) -> bool {
+        self.leads_at(Instant::now())
+    }
+
+    /// [`Self::leads`] at `at`.
+    pub fn leads_at(&self, at: Instant) -> bool {
+        self.warps() && self.predictor().leads(self.us(at))
+    }
+
     /// Whether the stream asks for motion cover.
     pub fn covers(&self) -> bool {
         self.covers.load(Ordering::Acquire)
@@ -895,6 +907,19 @@ impl Predictor {
 
     pub fn is_locked(&self) -> bool {
         (self.v2.gyro_locked() && self.model.is_some()) || self.model.is_some_and(|m| m.locked())
+    }
+
+    /// Whether the predictor moves the camera at `now_us`: a locked model (mouse, stick, or
+    /// gyro), or a locked one still fading out with a shift above zero.
+    pub fn leads(&self, now_us: u64) -> bool {
+        if self.is_locked() {
+            return true;
+        }
+        if self.fading.is_none() || self.weight <= 0.0 {
+            return false;
+        }
+        let elapsed = self.weight_at_us.map_or(0, |at| now_us.saturating_sub(at));
+        self.weight - elapsed as f32 / FADE.as_micros() as f32 > 0.0
     }
 
     pub fn on_model(&mut self, model: Model) {

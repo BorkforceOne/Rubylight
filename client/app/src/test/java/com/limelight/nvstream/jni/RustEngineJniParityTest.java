@@ -495,7 +495,7 @@ public class RustEngineJniParityTest {
         // [kx, ky, h00, h11], then the shader row [edge, probe, h01, h10]. A renderer that read them in
         // another order would turn the picture by its shift in pixels.
         String rust = read("frame_warp.rs");
-        assertTrue(rust.contains("pub const API_VERSION: u32 = 4;"));
+        assertTrue(rust.contains("pub const API_VERSION: u32 = 5;"));
         assertTrue(rust.contains("pub const WARP_FLOATS: usize = 12;"));
         String rustCompact = rust.replaceAll("\\s+", " ");
         assertTrue(rustCompact.contains("pub const WARP_STILL: [f32; WARP_FLOATS] = [ "
@@ -556,7 +556,7 @@ public class RustEngineJniParityTest {
 
     @Test public void frameWarpTableHasTheSameFieldsInTheSameOrderInRustAndC() throws IOException {
         assertTableFields("FrameWarpApi", "frame_warp.rs", "frame_warp_api.h",
-                "version", "frame_for_pts", "warp", "mask", "peek", "input_seq", "stick_deflected");
+                "version", "frame_for_pts", "warp", "mask", "peek", "input_seq", "stick_deflected", "leads");
     }
 
     @Test public void frameGenerationTableHasTheSameFieldsInTheSameOrderInRustAndC() throws IOException {
