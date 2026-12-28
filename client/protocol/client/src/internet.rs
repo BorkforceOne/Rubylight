@@ -47,6 +47,12 @@ struct Entry {
     beside: bool,
 }
 
+impl Entry {
+    fn cooling_down(&self, now: Instant) -> bool {
+        now.duration_since(self.tunnel.retry_since().unwrap_or(self.started)) < RETRY_AFTER
+    }
+}
+
 static TUNNELS: LazyLock<Mutex<HashMap<String, Entry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
@@ -146,16 +152,8 @@ pub fn start_beside(host_id: &str, info: &InternetPlay, poll: &PollCancel) {
 /// Ends a path that still runs beside the rounds: the host answered at one of its own addresses, or
 /// no more rounds follow. One that a round waits for or came through on stays.
 pub fn end_beside(host_id: &str) {
-    let ended = {
-        let mut tunnels = TUNNELS.lock().unwrap();
-        // One that failed stays for its cooldown.
-        tunnels
-            .get(host_id)
-            .is_some_and(|entry| entry.beside && entry.tunnel.is_active())
-            .then(|| tunnels.remove(host_id))
-            .flatten()
-    };
-    stop_taken(ended.map(|entry| entry.tunnel));
+    // One that failed stays for its cooldown.
+    cancel_attempt(host_id, |entry| entry.beside && entry.tunnel.is_active());
 }
 
 /// How the punched path to `host_id` stands, for the words of a round that does not wait for it
@@ -205,8 +203,7 @@ fn reserve_tunnel(
                 entry.beside &= beside;
                 return Ok(entry.tunnel.clone());
             }
-            let cooldown_since = entry.tunnel.retry_since().unwrap_or(entry.started);
-            if cooldown_since.elapsed() < RETRY_AFTER {
+            if entry.cooling_down(Instant::now()) {
                 retry = Some(&entry.tunnel);
             }
         }
@@ -386,15 +383,26 @@ pub(crate) fn take(host_id: &str) -> Option<ClientTunnel> {
 
 /// A delayed cancellation can only detach the attempt it was waiting on.
 fn stop_attempt(host_id: &str, attempt: &ClientTunnel) {
+    cancel_attempt(host_id, |entry| entry.tunnel.same_attempt(attempt));
+}
+
+/// Cancelling the private continuation does not cancel the original failure.
+/// A renewal or an explicit stop still invalidates the entire entry.
+fn cancel_attempt(host_id: &str, matches: impl FnOnce(&Entry) -> bool) {
     let mut tunnels = TUNNELS.lock().unwrap();
-    if tunnels
-        .get(host_id)
-        .is_some_and(|e| e.tunnel.same_attempt(attempt))
+    let Some(entry) = tunnels.get_mut(host_id).filter(|entry| matches(entry)) else {
+        return;
+    };
+    let old = if !entry.retired
+        && let Some(failed) = entry.tunnel.take_retry_failure()
     {
-        let old = tunnels.remove(host_id);
-        drop(tunnels);
-        stop_taken(old.map(|e| e.tunnel));
-    }
+        entry.beside = false;
+        std::mem::replace(&mut entry.tunnel, failed)
+    } else {
+        tunnels.remove(host_id).unwrap().tunnel
+    };
+    drop(tunnels);
+    old.stop();
 }
 
 /// Stops a tunnel previously detached via [`take`]. Call with no manager locks held.
@@ -1054,6 +1062,18 @@ mod tests {
         still_blocked(&info);
         info.enabled = false;
         still_blocked(&info);
+        // A private continuation can have a much later start. The public
+        // failure still sets both sides of the retry boundary.
+        let failure = first.retry_since().unwrap();
+        let late = Entry {
+            tunnel: first,
+            started: failure + Duration::from_secs(55),
+            retired: false,
+            beside: true,
+        };
+        let retry = failure + RETRY_AFTER;
+        assert!(late.cooling_down(retry - Duration::from_millis(1)));
+        assert!(!late.cooling_down(retry));
         stop(id);
     }
 

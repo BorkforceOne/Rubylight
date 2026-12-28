@@ -132,7 +132,7 @@ impl ClientTunnel {
         mut discovery: Discovery,
     ) -> Result<(), String> {
         let mut probes = (!discovery.targets.is_empty())
-            .then(|| Probes::new(node, keys, &discovery.targets, &mut discovery.tried));
+            .then(|| Probes::new(node, keys, &discovery.targets, &discovery.tried));
         let mut live = None;
         while !self.stopped() {
             // A late provider continues the same discovery. It does not get
@@ -287,19 +287,10 @@ impl ClientTunnel {
                         if let Some(active) = &native.known {
                             active.tunnel.close("no path");
                         }
-                        if !discovery.targets.is_empty() {
+                        if public_allowed && !discovery.targets.is_empty() {
                             drop(probes);
-                            // A link lost during the head start has still used
-                            // its one reservation. Keep other identities eligible.
-                            if let Some(route) = discovery.reserved.take()
-                                && !discovery.tried.contains(&route)
-                            {
-                                discovery.tried.push(route);
-                            }
-                            discovery
-                                .public_failure
-                                .get_or_insert_with(|| (Instant::now(), reason.clone()));
-                            let _ = self.shared.remaining.set(Box::new(discovery));
+                            discovery.public_failure = Some((Instant::now(), reason.clone()));
+                            *self.shared.remaining.lock().unwrap() = Some(Box::new(discovery));
                         }
                         return Err(reason.clone());
                     }
@@ -320,6 +311,7 @@ impl ClientTunnel {
                 Status::Connected { .. }
             ) {
                 discovery.public_failure = None;
+                discovery.reserved = None;
             }
             self.set(Status::LookingUp);
             node.clear_handler();

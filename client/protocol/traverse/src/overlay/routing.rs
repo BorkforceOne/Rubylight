@@ -291,7 +291,7 @@ pub(crate) struct Probes<'a> {
     node: &'a Node,
     keys: &'a Keys,
     targets: &'a [Destination],
-    tried: &'a mut Vec<Destination>,
+    tried: &'a Mutex<Vec<Destination>>,
     pending: Vec<Probe>,
 }
 
@@ -300,7 +300,7 @@ impl<'a> Probes<'a> {
         node: &'a Node,
         keys: &'a Keys,
         targets: &'a [Destination],
-        tried: &'a mut Vec<Destination>,
+        tried: &'a Mutex<Vec<Destination>>,
     ) -> Self {
         Self {
             node,
@@ -341,16 +341,17 @@ fn probe(
     node: &Node,
     keys: &Keys,
     targets: &[Destination],
-    tried: &mut Vec<Destination>,
+    tried: &Mutex<Vec<Destination>>,
 ) -> Option<Probe> {
     if targets.is_empty() {
         return None;
     }
     let profiles = profiles();
     let mut ready = vec![];
+    let mut tried = tried.lock().unwrap();
     for target in targets {
         for profile in &profiles {
-            if let Some(route) = target.ready(profile, tried) {
+            if let Some(route) = target.ready(profile, &tried) {
                 tried.push(route);
                 ready.push((
                     profile,
@@ -360,6 +361,7 @@ fn probe(
             }
         }
     }
+    drop(tried);
     if ready.is_empty() {
         return None;
     }

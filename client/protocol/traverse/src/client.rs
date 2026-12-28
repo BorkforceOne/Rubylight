@@ -14,7 +14,7 @@ use crate::{
 use std::{
     net::{IpAddr, SocketAddr},
     sync::{
-        Arc, Mutex, OnceLock,
+        Arc, Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -249,7 +249,8 @@ fn poll_lookup(
 #[derive(Clone, Default)]
 struct Discovery {
     targets: Vec<Destination>,
-    tried: Vec<Destination>,
+    // A cancellation can interrupt a challenge before the worker returns.
+    tried: Arc<Mutex<Vec<Destination>>>,
     reserved: Option<Destination>,
     public_failure: Option<(Instant, String)>,
 }
@@ -263,8 +264,9 @@ struct Shared {
     tunnel: Mutex<Option<Tunnel>>,
     node: Mutex<Option<Node>>,
     ended_at: Mutex<Option<Instant>>,
-    // Recorded only when discovery exhausted its paths, before publishing Failed.
-    remaining: OnceLock<Box<Discovery>>,
+    // A private continuation inherits this before launch. Only an established
+    // connection supersedes the original public failure.
+    remaining: Mutex<Option<Box<Discovery>>>,
     stop: AtomicBool,
 }
 
@@ -307,11 +309,20 @@ impl ClientTunnel {
         previous: Option<&Self>,
     ) -> Option<(Self, impl FnOnce(ClientConfig) + use<>)> {
         let discovery = if let Some(previous) = previous {
-            if previous.stopped() || networks.is_empty() {
+            if previous.stopped() || networks.is_empty() || previous.is_active() {
                 return None;
             }
-            let failed = previous.shared.remaining.get()?.as_ref();
-            let route = Destination::first_ready(&failed.targets, networks, &failed.tried)?;
+            let remaining = previous.shared.remaining.lock().unwrap();
+            let failed = remaining.as_deref()?;
+            let mut tried = failed.tried.lock().unwrap();
+            // Even a cancellation or a lost socket during the head start
+            // spends the route that caused this reservation.
+            if let Some(route) = &failed.reserved
+                && !tried.contains(route)
+            {
+                tried.push(route.clone());
+            }
+            let route = Destination::first_ready(&failed.targets, networks, &tried)?;
             let mut pending = failed.clone();
             pending.targets.retain(|d| networks.contains(d));
             pending.reserved = Some(route);
@@ -326,6 +337,17 @@ impl ClientTunnel {
     }
 
     fn prepare_discovery(discovery: Discovery) -> (Self, impl FnOnce(ClientConfig)) {
+        let remaining = discovery
+            .reserved
+            .is_some()
+            .then(|| Box::new(discovery.clone()));
+        let tunnel = Self::new(remaining);
+        (tunnel.clone(), move |config| {
+            tunnel.launch(config, discovery)
+        })
+    }
+
+    fn new(remaining: Option<Box<Discovery>>) -> Self {
         let shared = Arc::new(Shared {
             #[cfg(test)]
             lookups: Default::default(),
@@ -335,13 +357,22 @@ impl ClientTunnel {
             tunnel: Mutex::new(None),
             node: Mutex::new(None),
             ended_at: Mutex::new(None),
-            remaining: OnceLock::new(),
+            remaining: Mutex::new(remaining),
             stop: AtomicBool::new(false),
         });
-        let tunnel = Self { shared };
-        (tunnel.clone(), move |config| {
-            tunnel.launch(config, discovery)
-        })
+        Self { shared }
+    }
+
+    /// Detach the prior failed poll before stopping a private continuation.
+    /// Its worker and sockets belong only to the handle being stopped.
+    pub fn take_retry_failure(&self) -> Option<Self> {
+        let mut remaining = self.shared.remaining.lock().unwrap();
+        let pending = remaining.as_ref()?;
+        pending.reserved.as_ref()?;
+        let reason = pending.public_failure.as_ref()?.1.clone();
+        let failed = Self::new(remaining.take());
+        failed.set(Status::Failed(reason));
+        Some(failed)
     }
 
     fn launch(self, config: ClientConfig, discovery: Discovery) {
@@ -417,7 +448,9 @@ impl ClientTunnel {
     pub fn retry_since(&self) -> Option<Instant> {
         self.shared
             .remaining
-            .get()
+            .lock()
+            .unwrap()
+            .as_ref()
             .and_then(|d| d.public_failure.as_ref())
             .map(|(at, _)| *at)
             .or_else(|| self.ended_at())
@@ -507,6 +540,7 @@ impl ClientTunnel {
     }
 
     fn wait_connected(&self, path: &Path, local: IpAddr, peer: SocketAddr) {
+        self.shared.remaining.lock().unwrap().take();
         self.set(Status::Connected {
             address: local,
             peer,

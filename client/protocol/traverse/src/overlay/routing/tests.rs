@@ -335,12 +335,23 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     };
     let advertised = std::slice::from_ref(&target);
     let early = before_address(advertised);
+    let busy = before_address(advertised);
     let unanswered = [Destination {
         id: other.id.clone(),
         addr: server,
     }];
     let waiting = before_address(&unanswered);
     let flapping = before_address(&unanswered);
+    let silent_peers = [
+        server,
+        "192.0.2.3:47998".parse().unwrap(),
+        "192.0.2.4:47998".parse().unwrap(),
+    ]
+    .map(|addr| Destination {
+        id: other.id.clone(),
+        addr,
+    });
+    let cancelled = before_address(&silent_peers);
     let retry = || ClientTunnel::prepare_for_poll(advertised, Some(&early));
     assert!(retry().is_none());
     *p.status.lock().unwrap() = super::super::Status::ApprovalPending;
@@ -406,9 +417,52 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     changed.addr = "192.0.2.9:47998".parse().unwrap();
     assert!(ClientTunnel::prepare_for_poll(&[], Some(&early)).is_none());
     assert!(ClientTunnel::prepare_for_poll(&[changed], Some(&early)).is_none());
+
+    // A direct answer during the head start spends only the reserved route.
+    // Stopping the next attempt after its challenge spends both other routes.
+    let resume = |prior| ClientTunnel::prepare_for_poll(&silent_peers, Some(prior)).unwrap();
+    let (pending, launch) = resume(&cancelled);
+    let saved = pending.take_retry_failure().unwrap();
+    pending.stop();
+    launch(private());
+    assert_eq!(pending.status(), Status::Stopped);
+    assert_eq!(saved.status(), cancelled.status());
+    assert_eq!(saved.retry_since(), cancelled.retry_since());
+    assert!(ClientTunnel::prepare_for_poll(&silent_peers[..1], Some(&saved)).is_none());
+    let (sent, launch) = resume(&saved);
+    launch(private());
+    wait_for(|| ignored.try_iter().any(|(to, _)| to == silent_peers[2].addr));
+    let kept = sent.take_retry_failure().unwrap();
+    sent.stop();
+    assert_eq!(sent.lookup_count(), 0);
+    assert_eq!(kept.retry_since(), cancelled.retry_since());
+    assert!(ClientTunnel::prepare_for_poll(&silent_peers, Some(&kept)).is_none());
+
+    // A private reply may be valid even when another local path owns the
+    // ports. Its bind error must not restart the public cooldown.
+    let local = crate::tunnel::bindable_loopback(ClientConfig::loopback_for(&private().host_id));
+    let held = std::net::TcpListener::bind((local, ports.http)).unwrap();
+    let (blocked, launch) = ClientTunnel::prepare_for_poll(advertised, Some(&busy)).unwrap();
+    launch(private());
+    wait_for(|| !blocked.is_active());
+    assert!(
+        matches!(blocked.status(), Status::Failed(reason) if reason.contains("ports are already in use"))
+    );
+    assert_eq!(blocked.lookup_count(), 0);
+    assert_eq!(
+        blocked.retry_since(),
+        busy.retry_since(),
+        "private bind moved public retry time"
+    );
+    assert!(ClientTunnel::prepare_for_poll(advertised, Some(&blocked)).is_none());
+    blocked.stop();
+    busy.stop();
+    drop(held);
     let (resumed, launch) = retry().expect("ready after discovery failed");
     launch(private());
     connected(&resumed, address(slot, server));
+    assert!(resumed.take_retry_failure().is_none());
+    assert_eq!(resumed.retry_since(), None);
     assert_eq!(resumed.lookup_count(), 0);
     assert!(!resumed.published());
     host.expire_peer_for_test();
@@ -418,6 +472,7 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
         1,
         "an established path still recovers normally"
     );
+    assert!(resumed.retry_since() > early.retry_since());
     resumed.stop();
     early.stop();
     wait_for(|| host.status().paths.is_empty());
@@ -496,10 +551,10 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     // An invite cannot use a private network without explicit admission.
     host.set_devices(vec![phone.clone()]);
     let unpaired = Node::bind("127.0.0.1:0".parse().unwrap(), vec![]).unwrap();
-    let mut tried = Vec::new();
+    let tried = Mutex::new(Vec::new());
     let targets = std::slice::from_ref(&target);
-    let unanswered = probe(&unpaired, &Keys::new(secret), targets, &mut tried).unwrap();
-    assert!(probe(&unpaired, &Keys::new(secret), targets, &mut tried).is_none());
+    let unanswered = probe(&unpaired, &Keys::new(secret), targets, &tried).unwrap();
+    assert!(probe(&unpaired, &Keys::new(secret), targets, &tried).is_none());
     wait_for(|| match unanswered.poll() {
         Poll::Ready(reply) => {
             assert!(reply.is_none());
