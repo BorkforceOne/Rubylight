@@ -233,6 +233,8 @@ final class GameConnection {
 
     void noteVideoDisplay(Display display, boolean removed) {
         game.videoDisplayOff = removed || !display.isValid() || display.getState() != Display.STATE_ON;
+        AndroidAudioRenderer audio = game.audioRenderer;
+        if (audio != null) audio.noteVideoMode(game.videoDisplayOff ? 0 : display.getMode().getModeId());
         game.stagedExit.onDisplayChanged(SystemClock.uptimeMillis());
     }
 
@@ -877,6 +879,7 @@ final class GameConnection {
             AndroidAudioRenderer androidAudio = renderers.audio instanceof AndroidAudioRenderer
                     ? (AndroidAudioRenderer) renderers.audio : null;
             if (androidAudio != null) {
+                androidAudio.noteVideoMode(game.videoOutput.getVideoDisplay().getMode().getModeId());
                 androidAudio.setLocalVolume(game.localStreamVolumePct / 100f);
                 androidAudio.setLocalMuted(game.localStreamMuted);
             }

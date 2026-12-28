@@ -21,6 +21,15 @@ public class RedactedLogTest {
                 log.snapshot());
     }
 
+    @Test public void surroundRouteSamplesSurviveFilteringWithoutOpeningUpAudioTrackLogs() {
+        RedactedLog log = new RedactedLog();
+        String sample = "Surround route: ms=2031 channels=6 preference=auto route=hdmi idChanged=true "
+                + "listedMax=8 directEligible=1 modeChanged=true head=93234 request=default";
+        log.add("INFO", "AudioTrack: raw device name, address and routing details");
+        log.add("INFO", sample);
+        assertEquals("INFO " + sample, log.snapshot());
+    }
+
     @Test public void streamingEngineSelectionSurvivesReportFiltering() {
         RedactedLog log = new RedactedLog();
         log.add("INFO", "Streaming engine: Rust (nightjar-core)");

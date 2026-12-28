@@ -61,13 +61,15 @@ final class AudioOutputSupport {
     }
 
     /** Has a playing track use {@code device}, or Android's own choice with null. */
-    static void moveTrack(AudioTrack track, AudioDeviceInfo device) {
-        if (track == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+    static boolean moveTrack(AudioTrack track, AudioDeviceInfo device) {
+        if (track == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false;
         try {
-            if (!track.setPreferredDevice(device)) LimeLog.warning("Audio output: Android refused to move the track");
+            if (track.setPreferredDevice(device)) return true;
+            LimeLog.warning("Audio output: Android refused to move the track");
         } catch (RuntimeException released) {
-            LimeLog.warning("Audio output: the track could not move: " + released.getMessage());
+            LimeLog.warning("Audio output: the track could not move");
         }
+        return false;
     }
 
     /** Normalizes a stored {@code audio_output_device} preference value to one of the supported modes. */

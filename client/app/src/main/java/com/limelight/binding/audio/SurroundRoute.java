@@ -1,0 +1,186 @@
+/** Bounded HDMI observations for one playing surround PCM track. */
+package com.limelight.binding.audio;
+
+import android.content.Context;
+import android.media.AudioDeviceInfo;
+import android.media.AudioRouting;
+import android.media.AudioTrack;
+import android.os.Handler;
+import android.os.Looper;
+
+import com.limelight.LimeLog;
+
+import java.util.concurrent.atomic.AtomicBoolean;
+
+final class SurroundRoute implements AudioRouting.OnRoutingChangedListener {
+    // At play, six one-second samples. A late notification arms three more, never a polling loop.
+    private static final int STARTUP = 7, AFTER_CHANGE = 3;
+    private final AndroidAudioRenderer renderer;
+    private final Context context;
+    private final AudioTrack track;
+    private final long started;
+    // Each track gets its own flag. Even a queued callback from a released track can only set its old flag.
+    private final AtomicBoolean changed = new AtomicBoolean();
+    private Runnable stopDevices;
+    private int remaining = STARTUP, logsLeft = 12;
+    private int mode, lastDevice, lastHdmi, pinned, retried = -1;
+    private int initialDirect = -1, lastDirect = -1;
+    private long modeUntil;
+    private String request;
+    private int candidate;
+    private String reason;
+    private String settled;
+    int listedChannels;
+
+    SurroundRoute(AndroidAudioRenderer renderer, Context context, AudioTrack track,
+                  AudioDeviceInfo preferred, boolean accepted) {
+        this.renderer = renderer;
+        this.context = context;
+        this.track = track;
+        started = renderer.uptimeMillis();
+        mode = renderer.videoModeId;
+        pinned = preferred != null && accepted ? preferred.getId() : 0;
+        request = !accepted ? "refused" : preferred == null ? "default" : "accepted";
+        Handler main = new Handler(Looper.getMainLooper());
+        try {
+            track.addOnRoutingChangedListener(this, main);
+        } catch (RuntimeException unavailable) {
+            // The startup samples and device notifications still work.
+        }
+        try {
+            // Also covers a removed sink when the playing track keeps reporting its old route.
+            stopDevices = SpatialSound.watch(context, main, () -> changed.set(true));
+        } catch (RuntimeException unavailable) {
+            // Optional on devices without the audio service.
+        }
+    }
+
+    @Override public void onRoutingChanged(AudioRouting router) {
+        if (router == track) changed.set(true);
+    }
+
+    void close() {
+        try {
+            track.removeOnRoutingChangedListener(this);
+        } catch (RuntimeException ignored) {}
+        try {
+            if (stopDevices != null) stopDevices.run();
+        } catch (RuntimeException ignored) {}
+    }
+
+    boolean due() {
+        return remaining > 0 || changed.get() || mode != renderer.videoModeId;
+    }
+
+    private static int listedMaximum(AudioDeviceInfo output) {
+        int maximum = 0;
+        try {
+            // Counts can include Dolby. They do not measure PCM on the wire.
+            if (output != null) {
+                for (int count : output.getChannelCounts()) maximum = Math.max(maximum, count);
+            }
+        } catch (RuntimeException unavailable) {}
+        return maximum;
+    }
+
+    // Resolve again for Automatic's controller exception and ARC priority. Only a different
+    // preferred ID can move a track. A previously refused request may be tried once after play.
+    private boolean requestReplacementOrKeepAuto(String preference, boolean automatic) {
+        AudioDeviceInfo target = renderer.preferredOutputDevice();
+        if (target == null && automatic && pinned == 0) return true;
+        if (!automatic && (target == null || !AudioOutputSupport.isHdmi(target.getType()))) return false;
+        int id = target == null ? 0 : target.getId();
+        if (id != lastHdmi && id != pinned && id != retried && renderer.stillUsingOutput(preference)) {
+            retried = id;
+            boolean accepted = AudioOutputSupport.moveTrack(track, target);
+            if (accepted) pinned = id;
+            request = accepted ? "retry-accepted" : "retry-refused";
+        }
+        return false;
+    }
+
+    void sample(String preference, AudioDeviceInfo routed, int[][] attached) {
+        long now = renderer.uptimeMillis();
+        int currentMode = renderer.videoModeId;
+        boolean modeChanged = mode != 0 && currentMode != 0 && currentMode != mode;
+        boolean event = changed.getAndSet(false) || currentMode != mode;
+        if (event) {
+            remaining = Math.max(remaining, AFTER_CHANGE);
+            candidate = 0;
+        }
+        if (mode != currentMode) {
+            mode = currentMode;
+            modeUntil = modeChanged ? now + AFTER_CHANGE * 1000L : 0;
+        }
+        boolean start = remaining == STARTUP;
+        remaining--;
+        int type = routed == null ? -1 : routed.getType();
+        int id = routed == null ? 0 : routed.getId();
+        boolean hdmi = AudioOutputSupport.isHdmi(type);
+        boolean automatic = AudioOutputSupport.OUTPUT_AUTO.equals(preference);
+        boolean idChanged = id != 0 && lastDevice != 0 && lastDevice != id;
+        boolean newRoute = id != lastDevice;
+        if (id != 0) lastDevice = id;
+        if (hdmi) lastHdmi = id;
+        else if (routed != null && lastHdmi != 0 &&
+                !(automatic && AudioOutputSupport.routedToController(context, routed))) lastHdmi = 0;
+
+        int replacement = 0;
+        boolean present = false;
+        for (int[] output : attached) {
+            if (!AudioOutputSupport.isHdmi(output[1])) continue;
+            if (output[0] == lastHdmi) present = true;
+            else replacement = output[0];
+        }
+        int maximum = listedMaximum(routed);
+        int direct = hdmi || (routed == null && replacement != 0) ? renderer.directEligibility(track) : -1;
+        if (start) initialDirect = direct;
+        if (!renderer.stillUsingOutput(preference)) return;
+
+        int next = 0;
+        String why = null;
+        if (!start && now - started >= 1000 && !present && replacement != 0 &&
+                (automatic ? lastHdmi != 0 : AudioOutputSupport.OUTPUT_HDMI.equals(preference))) {
+            if (requestReplacementOrKeepAuto(preference, automatic) && (hdmi || routed == null)) {
+                // Asking again for Android's default cannot invalidate an already unpinned track.
+                next = replacement;
+                why = "stale-hdmi";
+            }
+        } else if (automatic && pinned == 0 && hdmi && present && modeUntil > 0 && now <= modeUntil &&
+                initialDirect == 0 && direct == 1) {
+            // The exact PCM format became eligible on Android's default route after a mode switch.
+            // Neither a mode change nor an advertised channel count alone justifies interrupting audio.
+            next = id;
+            why = "direct-available";
+        }
+        settled = next != 0 && next == candidate && why.equals(reason) ? why : null;
+        candidate = next;
+        reason = why;
+        if (logsLeft > 0 && (event || newRoute || maximum != listedChannels || direct != lastDirect ||
+                request != null || remaining == 0 || remaining == STARTUP - 2 || settled != null)) {
+            logsLeft--;
+            logSample(now, preference, type, idChanged, maximum, direct, modeChanged);
+        }
+        request = null;
+        listedChannels = maximum;
+        lastDirect = direct;
+    }
+
+    private void logSample(long now, String preference, int type, boolean idChanged,
+                           int maximum, int direct, boolean modeChanged) {
+        long head = -1;
+        try {
+            head = Integer.toUnsignedLong(track.getPlaybackHeadPosition());
+        } catch (RuntimeException unavailable) {}
+        String route = type < 0 ? "unknown" : AudioDiagnostics.typeName(type);
+        LimeLog.info("Surround route: ms=" + (now - started) + " channels=" + renderer.channels
+                + " preference=" + preference + " route=" + route + " idChanged=" + idChanged
+                + " listedMax=" + maximum + " directEligible=" + direct + " modeChanged=" + modeChanged
+                + " head=" + head + " request=" + (request == null ? "none" : request));
+    }
+
+    String settledReason() {
+        return !changed.get() && mode == renderer.videoModeId && renderer.stillUsingOutput(AudioOutputSupport.OUTPUT_AUTO)
+                ? settled : null;
+    }
+}

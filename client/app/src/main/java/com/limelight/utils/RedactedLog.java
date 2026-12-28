@@ -93,6 +93,7 @@ public final class RedactedLog {
             "Compositor keepalive", "CompositorWatch:", "Dolby Vision decoder ", "Microphone", "PC stream profiles", "Present mode",
             "PyroWave", "Phase lock", "Low latency", "Automatic codec", "Streaming engine", "Device controls bitrate",
             "DualSense USB ", "USB controller announcement ", "USB: ", "Controller rumble:", "Audio output:", "Audio track configuration:",
+            "Surround route: ",
             "Video receive buffer", "Stream summary", "System keys capture", "HDR screen brightness override", "Work: "};
 
     public RedactedLog() {

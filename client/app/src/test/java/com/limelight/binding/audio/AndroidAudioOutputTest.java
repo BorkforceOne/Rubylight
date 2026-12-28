@@ -7,7 +7,9 @@ import android.media.AudioAttributes;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioRouting;
 import android.media.AudioTrack;
+import android.os.Handler;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -232,18 +234,39 @@ public class AndroidAudioOutputTest {
         int bufferFrames, startThreshold, underruns;
         boolean refusesSize;
         int playbackHead;
-        int writes;
+        int writes, plays;
         Runnable duringWrite, duringHeadRead;
         Integer writeResult;
         AudioDeviceInfo routed;
+        boolean acceptBeforePlay;
+        boolean routeReadFails;
+        AudioRouting.OnRoutingChangedListener listener;
         final List<AudioDeviceInfo> requests = new ArrayList<>();
 
-        @Override public AudioDeviceInfo getRoutedDevice() { return routed; }
+        @Override public AudioDeviceInfo getRoutedDevice() {
+            if (routeReadFails) throw new IllegalStateException("no route information");
+            return routed;
+        }
+
+        @Override public void play() {
+            plays++;
+            super.play();
+        }
+
+        @Override public void addOnRoutingChangedListener(AudioRouting.OnRoutingChangedListener change, Handler handler) {
+            assertNull(listener);
+            listener = change;
+        }
+
+        @Override public void removeOnRoutingChangedListener(AudioRouting.OnRoutingChangedListener change) {
+            assertSame(listener, change);
+            listener = null;
+        }
 
         @Override public boolean setPreferredDevice(AudioDeviceInfo device) {
             requests.add(device);
             // A request before play() can fail. The test controls when the route actually changes.
-            return getPlayState() == PLAYSTATE_PLAYING;
+            return acceptBeforePlay || getPlayState() == PLAYSTATE_PLAYING;
         }
 
         RecordingTrack(int channelConfig, int sampleRate, int bufferBytes, int channels) {
@@ -305,6 +328,11 @@ public class AndroidAudioOutputTest {
         int recreations;
         boolean refusesSize;
         boolean abortDuringCreate;
+        boolean acceptBeforePlay;
+        int perfMode = AudioBufferPolicy.PERF_LOW_LATENCY;
+        int eligibility = -1, probes;
+        AudioDeviceInfo routeAtPlay;
+        Runnable duringProbe;
 
         AudioDeviceInfo output;
         int[][] attached;
@@ -328,8 +356,8 @@ public class AndroidAudioOutputTest {
 
         void playSecond() {
             now += 1000;
-            createdTracks.get(0).playbackHead += 240;
-            playDecodedAudio(new short[240 * 6], 240 * 6);
+            createdTracks.get(createdTracks.size() - 1).playbackHead += 240;
+            playDecodedAudio(new short[240 * channels], 240 * channels);
         }
 
         // The channels AAudio was asked for, each time; it has no output here, so a track plays.
@@ -345,12 +373,25 @@ public class AndroidAudioOutputTest {
         @Override int outputFramesPerBuffer() { return burst; }
         @Override int pendingAudioMs() { return pendingMs; }
         @Override long uptimeMillis() { return now; }
-        @Override int trackPerformanceMode() { return AudioBufferPolicy.PERF_LOW_LATENCY; }
+        @Override int trackPerformanceMode() { return perfMode; }
+
+        @Override int directEligibility(AudioTrack track) {
+            assertSame(createdTracks.get(createdTracks.size() - 1), track);
+            probes++;
+            if (duringProbe != null) duringProbe.run();
+            return eligibility;
+        }
 
         @Override AudioTrack createAudioTrack(int channelConfig, int sampleRate, int bufferSize, boolean lowLatency) {
+            if (!createdTracks.isEmpty()) {
+                assertEquals("release the old track before opening another",
+                        AudioTrack.STATE_UNINITIALIZED, createdTracks.get(createdTracks.size() - 1).getState());
+            }
             requestedLowLatency.add(lowLatency);
             requestedBufferBytes.add(bufferSize);
             RecordingTrack created = new RecordingTrack(channelConfig, sampleRate, bufferSize, channels);
+            created.routed = routeAtPlay;
+            created.acceptBeforePlay = acceptBeforePlay;
             created.refusesSize = refusesSize;
             createdTracks.add(created);
             if (abortDuringCreate) abortPlayback();
@@ -410,7 +451,19 @@ public class AndroidAudioOutputTest {
         renderer.cleanup();
     }
 
-    @Test public void automaticAsksForTheDefaultAgainOnlyWhenTheOldHdmiIsGone() {
+    @Test public void acceptedHdmiPreferenceIsNotReappliedWhenTheRouteIsUnresolved() {
+        MultichannelProbeRenderer renderer = new MultichannelProbeRenderer(RuntimeEnvironment.getApplication(), "hdmi");
+        renderer.output = output(AudioDeviceInfo.TYPE_HDMI, 12);
+        renderer.acceptBeforePlay = true;
+        assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+        RecordingTrack track = renderer.createdTracks.get(0);
+        for (int i = 0; i < 10; i++) renderer.playSecond();
+        assertEquals(List.of(renderer.output), track.requests);
+        assertEquals(0, renderer.recreations);
+        renderer.cleanup();
+    }
+
+    @Test public void automaticReopensOnceAfterAConfirmedStaleHdmiWithoutPinning() {
         MultichannelProbeRenderer renderer = new MultichannelProbeRenderer(RuntimeEnvironment.getApplication());
         renderer.attached = new int[][] {{12, AudioDeviceInfo.TYPE_HDMI}};
         assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
@@ -419,10 +472,176 @@ public class AndroidAudioOutputTest {
         renderer.playSecond();
         renderer.attached = new int[][] {{17, AudioDeviceInfo.TYPE_HDMI}};
         track.routed = null;
+        track.routeReadFails = true;
         renderer.playSecond();
         renderer.playSecond();
-        assertEquals(1, track.requests.size());
-        assertNull(track.requests.get(0));
+        assertEquals(0, renderer.recreations);
+        track.routeReadFails = false;
+        renderer.playSecond();
+        assertEquals(0, renderer.recreations);
+        assertTrue("setting the default again cannot invalidate an unpinned track", track.requests.isEmpty());
+        renderer.playSecond();
+        assertEquals(1, renderer.recreations);
+        RecordingTrack replacement = renderer.createdTracks.get(1);
+        assertEquals(AudioTrack.STATE_UNINITIALIZED, track.getState());
+        assertEquals(track.getChannelConfiguration(), replacement.getChannelConfiguration());
+        assertEquals(6, replacement.getChannelCount());
+        replacement.routed = output(AudioDeviceInfo.TYPE_HDMI, 17);
+        renderer.playSecond();
+        renderer.attached = new int[][] {{19, AudioDeviceInfo.TYPE_HDMI}};
+        for (int i = 0; i < 10; i++) renderer.playSecond();
+        assertEquals(1, renderer.recreations);
+        assertTrue(replacement.requests.isEmpty());
+        renderer.cleanup();
+    }
+
+    @Test public void lateRouteEventFollowsExplicitHdmiAndCannotOutliveTheTrack() {
+        MultichannelProbeRenderer renderer = new MultichannelProbeRenderer(RuntimeEnvironment.getApplication(), "hdmi");
+        renderer.output = output(AudioDeviceInfo.TYPE_HDMI, 12);
+        assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+        RecordingTrack track = renderer.createdTracks.get(0);
+        track.routed = renderer.output;
+        for (int i = 0; i < 10; i++) renderer.playSecond();
+        AudioRouting.OnRoutingChangedListener listener = track.listener;
+        assertNotNull(listener);
+        renderer.output = output(AudioDeviceInfo.TYPE_HDMI_ARC, 16);
+        listener.onRoutingChanged(track);
+        assertEquals("the callback must not touch the live track", 1, track.requests.size());
+        for (int i = 0; i < 8; i++) renderer.playSecond();
+        assertEquals(2, track.requests.size());
+        assertSame(renderer.output, track.requests.get(1));
+        assertEquals(0, renderer.recreations);
+        renderer.stop();
+        assertNull(track.listener);
+        listener.onRoutingChanged(track);
+        renderer.playSecond();
+        assertEquals(2, track.requests.size());
+        renderer.cleanup();
+    }
+
+    private static MultichannelProbeRenderer automaticHdmi(int eligibility) {
+        MultichannelProbeRenderer renderer = new MultichannelProbeRenderer(RuntimeEnvironment.getApplication());
+        renderer.routeAtPlay = output(AudioDeviceInfo.TYPE_HDMI, 12789);
+        ReflectionHelpers.setField(ReflectionHelpers.getField(renderer.routeAtPlay, "mPort"),
+                "mChannelMasks", new int[]{AudioFormat.CHANNEL_OUT_7POINT1_SURROUND});
+        renderer.attached = new int[][] {{12789, AudioDeviceInfo.TYPE_HDMI}};
+        renderer.perfMode = AudioBufferPolicy.PERF_NONE;
+        renderer.burst = 256;
+        renderer.eligibility = eligibility;
+        renderer.noteVideoMode(10);
+        return renderer;
+    }
+
+    @Test @Config(sdk = 30)
+    public void directPcmBecomingAvailableAfterAModeSwitchReopensOnceWithTheSameMask() {
+        for (int channels : new int[]{6, 8}) {
+            MultichannelProbeRenderer renderer = automaticHdmi(0);
+            renderer.minBytes = 1540 * channels * 2;
+            var layout = new com.limelight.nvstream.jni.MoonBridge.AudioConfiguration(channels,
+                    channels == 6 ? 0x3f : 0x63f);
+            for (int stream = 0; stream < 2; stream++) {
+                renderer.eligibility = 0;
+                renderer.noteVideoMode(10);
+                assertEquals(0, renderer.setup(layout, 48000, 240));
+                RecordingTrack first = renderer.createdTracks.get(stream * 2);
+                AudioRouting.OnRoutingChangedListener old = first.listener;
+                // First at startup, then long after the startup checks, without changing device ID.
+                for (int i = 0; i < stream * 12; i++) renderer.playSecond();
+                renderer.noteVideoMode(11);
+                renderer.eligibility = 1;
+                renderer.playSecond();
+                assertEquals(stream, renderer.recreations);
+                renderer.playSecond();
+                assertEquals(stream + 1, renderer.recreations);
+                RecordingTrack next = renderer.createdTracks.get(stream * 2 + 1);
+                assertNull(first.listener);
+                assertEquals(channels, next.getChannelCount());
+                assertEquals(first.getChannelConfiguration(), next.getChannelConfiguration());
+                assertTrue(first.requests.isEmpty());
+                assertTrue(next.requests.isEmpty());
+                for (int i = 0; i < 10; i++) renderer.playSecond();
+                int probes = renderer.probes;
+                old.onRoutingChanged(first);
+                renderer.playSecond();
+                assertEquals("a callback from a released track cannot restart sampling", probes, renderer.probes);
+                assertEquals(stream + 1, renderer.recreations);
+                renderer.cleanup();
+                assertNull(next.listener);
+            }
+        }
+        String report = com.limelight.LimeLog.getRedactedLog();
+        assertTrue(report, report.contains("modeChanged=true head=240"));
+        assertTrue(report, report.contains("Surround route: reopen=direct-available success=true"));
+        for (String line : report.split("\n")) {
+            if (line.contains("Surround route:")) {
+                assertFalse(line, line.contains("12789"));
+                assertFalse(line, line.contains("Test output"));
+            }
+        }
+    }
+
+    @Test public void stableEligibilityOrAnUnconfirmedChangeLeavesAPlayingHdmiTrackAlone() {
+        for (int initial : new int[] {-1, 0, 1}) {
+            MultichannelProbeRenderer renderer = automaticHdmi(initial);
+            assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+            RecordingTrack track = renderer.createdTracks.get(0);
+            renderer.playSecond();
+            renderer.noteVideoMode(11);
+            renderer.playSecond();
+            // Listed capacity can include Dolby. An already completed reroute is not stale.
+            track.routed = output(AudioDeviceInfo.TYPE_HDMI, 17);
+            ReflectionHelpers.setField(ReflectionHelpers.getField(track.routed, "mPort"),
+                    "mChannelMasks", new int[]{AudioFormat.CHANNEL_OUT_7POINT1_SURROUND});
+            renderer.attached = new int[][] {{17, AudioDeviceInfo.TYPE_HDMI}};
+            renderer.eligibility = 1;
+            renderer.playSecond();
+            renderer.eligibility = initial;
+            for (int i = 0; i < 10; i++) renderer.playSecond();
+            int probes = renderer.probes;
+            renderer.eligibility = 1;
+            for (int i = 0; i < 30; i++) renderer.playSecond();
+            assertEquals(probes, renderer.probes);
+            track.listener.onRoutingChanged(track);
+            for (int i = 0; i < 6; i++) renderer.playSecond();
+            assertEquals(probes + 3, renderer.probes);
+            assertEquals(0, renderer.recreations);
+            assertTrue(track.requests.isEmpty());
+            assertTrue(audioReport(), audioReport().contains("outputListedMaxChannels=8"));
+            renderer.cleanup();
+        }
+    }
+
+    @Test public void aNewOutputPreferenceOrStopCancelsAnInFlightHdmiRecheck() {
+        for (boolean stopping : new boolean[] {false, true}) {
+            MultichannelProbeRenderer renderer = automaticHdmi(0);
+            assertEquals(0, renderer.setup(SURROUND_51, 48000, 240));
+            RecordingTrack track = renderer.createdTracks.get(0);
+            renderer.noteVideoMode(11);
+            renderer.eligibility = 1;
+            renderer.playSecond();
+            renderer.duringProbe = stopping ? renderer::abortPlayback : () -> renderer.setOutputPreference("bluetooth");
+            renderer.playSecond();
+            renderer.duringProbe = null;
+            if (!stopping) {
+                renderer.output = track.routed = output(AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, 18);
+                for (int i = 0; i < 8; i++) renderer.playSecond();
+                assertEquals(List.of(renderer.output), track.requests);
+                assertTrue(audioReport(), audioReport().contains("route=bluetooth-a2dp"));
+            }
+            assertEquals(0, renderer.recreations);
+            renderer.cleanup();
+        }
+    }
+
+    @Test public void stereoDoesNotMonitorOrReopenSurroundRoutes() {
+        MultichannelProbeRenderer renderer = automaticHdmi(0);
+        assertEquals(0, renderer.setup(STEREO, 48000, 240));
+        renderer.noteVideoMode(11);
+        renderer.eligibility = 1;
+        for (int i = 0; i < 10; i++) renderer.playSecond();
+        assertEquals(0, renderer.probes);
+        assertEquals(0, renderer.recreations);
+        assertNull(renderer.createdTracks.get(0).listener);
         renderer.cleanup();
     }
 
@@ -519,6 +738,7 @@ public class AndroidAudioOutputTest {
         assertEquals(0, placed.setup(SURROUND_51, 48000, 240));
         assertEquals(List.of(), placed.nativeOpens);
         assertEquals("Android places what a track plays", 1, placed.createdTracks.size());
+        assertNull(placed.createdTracks.get(0).listener);
         placed.cleanup();
         // Stereo keeps the low-latency way.
         placed.setup(STEREO, 48000, 240);
@@ -614,6 +834,8 @@ public class AndroidAudioOutputTest {
         renderer.abortDuringCreate = true;
         assertFalse(renderer.recreateAudioTrack());
         assertEquals(2, renderer.createdTracks.size());
+        assertEquals(1, renderer.createdTracks.get(0).plays);
+        assertEquals(0, renderer.createdTracks.get(1).plays);
         assertEquals(AudioTrack.STATE_UNINITIALIZED, renderer.createdTracks.get(1).getState());
         renderer.cleanup();
     }

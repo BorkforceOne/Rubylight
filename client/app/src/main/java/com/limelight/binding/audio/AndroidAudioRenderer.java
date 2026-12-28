@@ -27,6 +27,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
     private volatile String audioOutputDevice;
     // Another output was picked while the stream plays; the audio thread moves the sound there.
     private volatile boolean outputPicked;
+    volatile int videoModeId;
     // "Play sound as media": AudioOutputSupport.pcmAttributes.
     private final boolean asMedia;
     // "Sound buffer" fixed floor in ms; 0 for Automatic.
@@ -177,6 +178,29 @@ public class AndroidAudioRenderer implements AudioRenderer {
         if (next.equals(audioOutputDevice)) return;
         audioOutputDevice = next;
         outputPicked = true;
+    }
+
+    /** The active video display's mode, or zero when it is off. Only the writer acts on changes. */
+    public void noteVideoMode(int modeId) {
+        videoModeId = modeId;
+    }
+
+    boolean stillUsingOutput(String preference) {
+        return !stopRequested && !outputPicked && preference.equals(audioOutputDevice);
+    }
+
+    /** Direct eligibility of this PCM format and usage, not the mixer path actually used or the AVR input. */
+    int directEligibility(AudioTrack track) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                return AudioManager.getDirectPlaybackSupport(track.getFormat(), track.getAudioAttributes())
+                        == AudioManager.DIRECT_PLAYBACK_NOT_SUPPORTED ? 0 : 1;
+            }
+            return AudioTrack.isDirectPlaybackSupported(track.getFormat(), track.getAudioAttributes()) ? 1 : 0;
+        } catch (RuntimeException unavailable) {
+            return -1;
+        }
     }
 
     // On the audio thread. Another device can play at another rate, so AAudio opens again on it; a track moves as it plays.
@@ -1184,6 +1208,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
         abortPlayback();
         synchronized (this) {
             stopped = true;
+            audioTrack.stopRouteChecks();
             audioTrack.setAudioFxWanted(false);
         }
     }
