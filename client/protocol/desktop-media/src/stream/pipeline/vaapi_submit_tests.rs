@@ -732,6 +732,30 @@ fn vaapi_fallback_keeps_a_new_decoder_on_ffmpeg() {
     );
 }
 
+/// FFmpeg VA-API with memory output so we can inspect the exact samples queued for display.
+fn ffmpeg_picture(shared: &Shared, number: u32, size: (usize, usize)) -> Option<Vec<u8>> {
+    let mut frames = lock(&shared.frames);
+    let decoded = frames.pop_front()?;
+    assert!(frames.is_empty());
+    assert_eq!(decoded.number, number);
+    let info = decoded.picture.frame().unwrap().info();
+    assert_eq!(info.kind, media::FRAME_NV12);
+    let (width, height) = size;
+    assert_eq!((info.width as usize, info.height as usize), size);
+    let mut pixels = Vec::with_capacity(width * height * 3 / 2);
+    for (plane, rows) in [(0, height), (1, height / 2)] {
+        let stride = usize::try_from(info.linesize[plane]).unwrap();
+        assert!(stride >= width);
+        for row in 0..rows {
+            // SAFETY: decoded owns the mapped NV12 planes for all visible rows.
+            pixels.extend_from_slice(unsafe {
+                std::slice::from_raw_parts(info.data[plane].add(row * stride), width)
+            });
+        }
+    }
+    Some(pixels)
+}
+
 #[test]
 #[ignore = "requires a VA-API device and libva (Linux host/NUC)"]
 fn vaapi_damaged_frames_do_not_panic_or_show_wrong_pictures() {
@@ -759,24 +783,59 @@ fn vaapi_damaged_frames_do_not_panic_or_show_wrong_pictures() {
             assert_eq!(pair.software.drain(), 0);
             pair.receive();
             let samples = damaged.samples.iter().collect::<Vec<_>>();
-            let mut requested = false;
-            let frames = stream_frames(format_of(codec), &samples, |index| index % 20 == 0);
-            assert_eq!(frames.len(), samples.len());
-            for frame in frames {
-                requested |= pair.native.submit(&frame) == DecodeStatus::NeedIdr;
-                if pair.native.vaapi_direct.is_none() {
-                    break;
+            let shared = Shared::new(Arc::new(|| {}), 8);
+            let mut ffmpeg = Decoder::new(shared.clone(), Hardware::Vaapi)
+                .with_native_decoding(NativeDecoding::Off);
+            ffmpeg
+                .setup_with_notice(&pair.native.setup.unwrap(), true)
+                .unwrap();
+            let mut requests = [0; 2];
+            let mut wrong = [0; 2];
+            for frame in stream_frames(format_of(codec), &samples, |index| index % 20 == 0) {
+                let number = frame.number;
+                let label = format!("{name} removed slice {slice:?} frame {number}");
+                let reference = ffmpeg.submit(&frame);
+                let native = pair.native.submit(&frame);
+                assert!(matches!(
+                    ffmpeg.decoder.as_ref().unwrap().hardware,
+                    Hardware::Vaapi
+                ));
+                assert!(
+                    pair.native.vaapi_direct.is_some(),
+                    "{label}: native fallback"
+                );
+                requests[0] += usize::from(reference == DecodeStatus::NeedIdr);
+                requests[1] += usize::from(native == DecodeStatus::NeedIdr);
+                let baseline = ffmpeg_picture(&shared, number, size);
+                let expected = &pair.pictures[&i64::from(number)];
+                let clean = baseline.as_ref() == Some(expected);
+                wrong[0] += usize::from(baseline.is_some() && !clean);
+                if reference == DecodeStatus::NeedIdr && native != DecodeStatus::NeedIdr {
+                    failures.push(format!("{label}: missed recovery request"));
                 }
-                if !lock(&pair.shared.frames).is_empty()
-                    && let Err(why) = pair.compare_picture(frame.number)
-                {
-                    failures.push(format!("{name} removed slice {slice:?}: {why}"));
-                    break;
+                let mut queue = lock(&pair.shared.frames);
+                let Some(decoded) = queue.pop_front() else {
+                    if clean || (baseline.is_some() && native != DecodeStatus::NeedIdr) {
+                        failures.push(format!("{label}: missing picture"));
+                    }
+                    continue;
+                };
+                assert!(queue.is_empty());
+                drop(queue);
+                assert_eq!(decoded.number, number);
+                let lease = decoded.picture.vaapi_lease().unwrap();
+                let pixels = read_nv12(lease, size.0, size.1).unwrap();
+                // Report every mismatch, even when both hardware paths show identical damage.
+                if &pixels != expected {
+                    wrong[1] += 1;
+                    eprintln!("{label}: wrong native picture");
+                    if baseline.as_ref() != Some(&pixels) {
+                        failures.push(format!("{label}: wrong picture differs from FFmpeg"));
+                    }
                 }
             }
-            if !requested && pair.native.vaapi_direct.is_some() {
-                failures.push(format!("{name} removed slice {slice:?}: no recovery"));
-            }
+            eprintln!("{name} {slice:?} [FFmpeg, native] wrong={wrong:?} requests={requests:?}");
+            ffmpeg.cleanup();
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));

@@ -32,8 +32,6 @@ use nightjar_core::video::Frame;
 use sdl3_sys::everything::*;
 
 use super::chip_time::ChipClock;
-#[cfg(target_os = "linux")]
-use super::native_check;
 use super::native_common::{
     AllCodecParsers, Losses, ParseErrorCtx, Parsed, arm_stall_since, check_stall_unless_waiting,
     finish_rebuild, frame_pts, handle_parse_error, meta_color_range_for, meta_color_space_for,
@@ -169,142 +167,6 @@ unsafe fn shared_device(
     _held: u32,
 ) -> Result<SharedDevice, String> {
     Err("native Vulkan device sharing is Linux-only (presenter not wired here)".into())
-}
-
-/// The GPU and driver version a Vulkan video check result belongs to.
-#[cfg(target_os = "linux")]
-pub(super) fn check_key(gpu: *mut c_void, codec: Codec) -> native_check::Key {
-    let device = if gpu.is_null() {
-        "vulkan".to_owned()
-    } else {
-        // SAFETY: the renderer keeps its device alive while checks run.
-        let identity = unsafe {
-            crate::linux_video::vulkan_check_device(
-                gpu.cast::<sdl3_sys::everything::SDL_GPUDevice>(),
-            )
-        };
-        match identity {
-            Ok(identity) => identity,
-            Err(error) => format!("unknown:{error}"),
-        }
-    };
-    native_check::Key::new(LABEL, device, codec)
-}
-
-#[cfg(target_os = "linux")]
-enum CheckSession {
-    H264(Box<H264Session>),
-    Hevc(Box<HevcSession>),
-    Av1(Box<Av1Session>),
-}
-
-/// Decodes the first `pictures` access units of `clip` with Vulkan Video on the renderer's GPU
-/// and returns every shown picture as tight NV12 at the clip's visible size.
-#[cfg(target_os = "linux")]
-fn decode_clips(
-    gpu: *mut c_void,
-    codec: Codec,
-) -> impl FnMut(&crate::mp4::Clip, usize) -> Result<Vec<Vec<u8>>, String> {
-    move |clip, pictures| {
-        const CAPACITY: usize = 8 << 20;
-        let mut parsers = AllCodecParsers::new();
-        let mut session: Option<CheckSession> = None;
-        let mut frames = Vec::new();
-        for au in clip.samples.iter().take(pictures) {
-            let parsed_pictures = parsers
-                .parse_access_unit(codec, au)
-                .map_err(|error| error.to_string())?;
-            for parsed in &parsed_pictures {
-                if session.is_none() {
-                    // SAFETY: the renderer keeps its device alive while checks run.
-                    let shared = unsafe { shared_device(gpu, codec, 8) }?;
-                    let opened = match parsed {
-                        Parsed::H264(info) => {
-                            H264Session::open_on_device(&info.params, CAPACITY, shared)
-                                .map(|session| CheckSession::H264(Box::new(session)))
-                                .map_err(|error| error.to_string())
-                        }
-                        Parsed::Hevc(info) => {
-                            HevcSession::open_on_device(&info.params, CAPACITY, shared)
-                                .map(|session| CheckSession::Hevc(Box::new(session)))
-                                .map_err(|error| error.to_string())
-                        }
-                        Parsed::Av1(info) => {
-                            Av1Session::open_on_device(&info.params, CAPACITY, shared)
-                                .map(|session| CheckSession::Av1(Box::new(session)))
-                                .map_err(|error| error.to_string())
-                        }
-                    };
-                    session = Some(opened?);
-                }
-                let current = session.as_mut().expect("opened above");
-                let mut push_picture = |first: Vec<u8>, second: Vec<u8>| {
-                    let mut nv12 = first;
-                    nv12.extend_from_slice(&second);
-                    frames.push(nv12);
-                };
-                match (current, parsed) {
-                    (CheckSession::H264(session), Parsed::H264(info)) => {
-                        let decoded = session
-                            .decode_picture(au, info)
-                            .map_err(|error| error.to_string())?;
-                        let image = decoded.output_image;
-                        let plane0 = session
-                            .copy_plane_to_host(image, 0)
-                            .map_err(|error| error.to_string())?;
-                        let plane1 = session
-                            .copy_plane_to_host(image, 1)
-                            .map_err(|error| error.to_string())?;
-                        drop(decoded);
-                        push_picture(plane0, plane1);
-                    }
-                    (CheckSession::Hevc(session), Parsed::Hevc(info)) => {
-                        let Some(decoded) = session
-                            .decode_picture(au, info)
-                            .map_err(|error| error.to_string())?
-                        else {
-                            continue;
-                        };
-                        let image = decoded.output_image;
-                        let plane0 = session
-                            .copy_plane_to_host(image, 0)
-                            .map_err(|error| error.to_string())?;
-                        let plane1 = session
-                            .copy_plane_to_host(image, 1)
-                            .map_err(|error| error.to_string())?;
-                        drop(decoded);
-                        push_picture(plane0, plane1);
-                    }
-                    (CheckSession::Av1(session), Parsed::Av1(info)) => {
-                        let decoded = session
-                            .decode_picture(au, info)
-                            .map_err(|error| error.to_string())?;
-                        if !(info.frame.show_frame || info.frame.show_existing_frame) {
-                            continue;
-                        }
-                        let image = decoded.output_image;
-                        let plane0 = session
-                            .copy_plane_to_host(image, 0)
-                            .map_err(|error| error.to_string())?;
-                        let plane1 = session
-                            .copy_plane_to_host(image, 1)
-                            .map_err(|error| error.to_string())?;
-                        drop(decoded);
-                        push_picture(plane0, plane1);
-                    }
-                    _ => return Err("the codec changed".into()),
-                }
-            }
-        }
-        Ok(frames)
-    }
-}
-
-/// Whether the GPU decodes the built-in clips right, remembered once for this GPU and driver
-/// version, or why not.
-#[cfg(target_os = "linux")]
-pub(super) fn device_decodes_right(gpu: *mut c_void, codec: Codec) -> Result<(), String> {
-    native_check::passed_on_stream(check_key(gpu, codec), decode_clips(gpu, codec))
 }
 
 /// The native rung's pure gate: native decoders on (the shared resolver's verdict:
@@ -633,15 +495,6 @@ impl VkDirect {
             chip: ChipClock::default(),
             shapes: Vec::with_capacity(4),
         }
-    }
-
-    /// Leaves the GPU's decoder out of streams after this one for the rest of this process,
-    /// and returns the key it refused.
-    #[cfg(target_os = "linux")]
-    pub(super) fn leave_out(&self, reason: &str) -> native_check::Key {
-        let key = check_key(self.gpu as *mut c_void, self.codec);
-        native_check::refuse(key.clone(), reason);
-        key
     }
 
     /// Drops the session and the active codec's parser state for an in-rung

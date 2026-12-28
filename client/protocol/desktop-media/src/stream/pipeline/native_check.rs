@@ -374,19 +374,6 @@ fn answer(key: Key, patience: Duration) -> Result<(), String> {
     result
 }
 
-/// Vulkan borrows SDL's device. The stream must finish checking it before the renderer can
-/// be destroyed. Never hand a borrowed device or a shared Vulkan queue to a detached thread.
-#[cfg(target_os = "linux")]
-pub(super) fn passed_on_stream(
-    key: Key,
-    decode: impl FnMut(&Clip, usize) -> Result<Vec<Vec<u8>>, String>,
-) -> Result<(), String> {
-    if begin(&key) {
-        run_check(key.clone(), decode);
-    }
-    answer(key, PATIENCE)
-}
-
 /// [`start`] and its answer. Streams after the first get the same one.
 pub(super) fn passed(
     key: Key,

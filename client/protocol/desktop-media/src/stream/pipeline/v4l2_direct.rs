@@ -48,8 +48,6 @@ use nightjar_core::video::FrameType;
 use super::Decoded;
 use super::Shared;
 #[cfg(target_os = "linux")]
-use super::native_check;
-#[cfg(target_os = "linux")]
 use super::native_common::{
     DmabufMetaInput, ParseErrorCtx, Parsed, arm_stall_since, build_dmabuf_meta,
     check_stall_unless_waiting, finish_rebuild, frame_pts, handle_parse_error,
@@ -128,232 +126,6 @@ pub(super) fn decoder_name(codec: Codec) -> &'static str {
     }
 }
 
-/// Whether a V4L2 M2M decoder node offering `codec` -> NV12 exists (the rung's probe,
-/// `v4l2_decode::probe_all` over `/dev/video*`): the rung preempts FFmpeg's order
-/// only when this finds a device. Linux-only ioctls; false everywhere else.
-#[cfg(target_os = "linux")]
-pub(super) fn probe_found(codec: Codec) -> bool {
-    use crate::native_decode::v4l2_decode::{PIX_FMT_NV12, probe_all};
-    !probe_all(codec, PIX_FMT_NV12).is_empty()
-}
-
-/// Non-Linux: no V4L2 node can be probed (see [`probe_found`]).
-#[cfg(not(target_os = "linux"))]
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-pub(super) fn probe_found(_codec: Codec) -> bool {
-    false
-}
-
-/// The GPU node, driver and card a V4L2 check result belongs to.
-#[cfg(target_os = "linux")]
-pub(super) fn check_key_for(codec: Codec) -> native_check::Key {
-    use crate::native_decode::v4l2_decode::{PIX_FMT_NV12, find_device, probe_device};
-    let device = find_device(codec, PIX_FMT_NV12)
-        .ok()
-        .and_then(|path| probe_device(&path).ok())
-        .map(|info| {
-            format!(
-                "{}|{}|{}|{}",
-                info.driver, info.version, info.card, info.path
-            )
-        })
-        .unwrap_or_else(|| "none".into());
-    native_check::Key::new(LABEL, device, codec)
-}
-
-#[cfg(target_os = "linux")]
-struct Mapped {
-    ptr: *mut libc::c_void,
-    len: usize,
-}
-
-#[cfg(target_os = "linux")]
-impl Mapped {
-    fn new(fd: std::os::unix::io::RawFd, len: usize) -> Result<Self, String> {
-        if len == 0 {
-            return Err("empty capture buffer".into());
-        }
-        // SAFETY: a fresh read-only mapping of the lease's own DMA-BUF fd.
-        let ptr = unsafe {
-            libc::mmap(
-                std::ptr::null_mut(),
-                len,
-                libc::PROT_READ,
-                libc::MAP_SHARED,
-                fd,
-                0,
-            )
-        };
-        if ptr == libc::MAP_FAILED {
-            return Err(format!(
-                "mapping the capture buffer failed: {}",
-                std::io::Error::last_os_error()
-            ));
-        }
-        Ok(Self { ptr, len })
-    }
-
-    // DMA-BUF exporters may require explicit cache maintenance even after dequeue.
-    // DMA_BUF_IOCTL_SYNC = _IOW('b', 0, struct dma_buf_sync), one u64 flags field.
-    fn sync(fd: std::os::unix::io::RawFd, end: bool) -> Result<(), String> {
-        let flags: u64 = 1 | if end { 4 } else { 0 }; // READ | (END or START)
-        loop {
-            // SAFETY: the capture lease owns fd and flags is the complete ioctl argument.
-            if unsafe { libc::ioctl(fd, libc::_IOW::<u64>(b'b' as _, 0), &flags) } == 0 {
-                return Ok(());
-            }
-            let error = std::io::Error::last_os_error();
-            if !matches!(error.raw_os_error(), Some(libc::EINTR | libc::EAGAIN)) {
-                return Err(format!("synchronizing capture buffer: {error}"));
-            }
-        }
-    }
-
-    fn bytes(&self, offset: usize, len: usize) -> Result<&[u8], String> {
-        if offset.checked_add(len).is_none_or(|end| end > self.len) {
-            return Err("the capture buffer is smaller than its layout says".into());
-        }
-        // SAFETY: offset..offset+len is inside the mapping.
-        Ok(unsafe { std::slice::from_raw_parts(self.ptr.cast::<u8>().add(offset), len) })
-    }
-}
-
-#[cfg(target_os = "linux")]
-impl Drop for Mapped {
-    fn drop(&mut self) {
-        // SAFETY: the mapping was made in `new` and lives only in this guard.
-        unsafe {
-            libc::munmap(self.ptr, self.len);
-        }
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn lease_nv12(
-    lease: &crate::native_decode::v4l2_decode::OutputLease,
-    width: usize,
-    height: usize,
-) -> Result<Vec<u8>, String> {
-    if width % 2 != 0 {
-        return Err("odd visible width in an NV12 check clip".into());
-    }
-    let layers = lease
-        .dmabuf_layers()
-        .ok_or("the capture lease has no NV12 layers")?;
-    let planes = lease.planes();
-    let mut nv12 = Vec::with_capacity(width * height * 3 / 2);
-    for (layer, rows) in [(layers[0], height), (layers[1], height.div_ceil(2))] {
-        let plane = planes.get(layer.object).ok_or("missing capture plane")?;
-        let mapping = Mapped::new(plane.fd, plane.layout.size as usize)?;
-        Mapped::sync(plane.fd, false)?;
-        let copied = (0..rows).try_for_each(|y| {
-            let offset = y
-                .checked_mul(layer.pitch as usize)
-                .and_then(|row| row.checked_add(layer.offset as usize))
-                .ok_or("capture plane offset overflow")?;
-            nv12.extend_from_slice(mapping.bytes(offset, width)?);
-            Ok::<_, String>(())
-        });
-        Mapped::sync(plane.fd, true)?;
-        copied?;
-    }
-    Ok(nv12)
-}
-
-/// Decodes the first `pictures` access units of `clip` with the first V4L2 M2M decoder node and
-/// returns every shown picture as tight NV12.
-#[cfg(target_os = "linux")]
-fn decode_clips(
-    codec: Codec,
-) -> impl FnMut(&crate::mp4::Clip, usize) -> Result<Vec<Vec<u8>>, String> + Send + 'static {
-    move |clip, pictures| {
-        use crate::native_decode::v4l2_decode::{Session, SessionParams, V4l2DecodeError};
-        if codec == Codec::Av1 {
-            return Err("V4L2 M2M decodes H.264 and HEVC only".into());
-        }
-        let mut parsers = H264HevcParsers::new();
-        let mut session: Option<Session> = None;
-        let mut frames = Vec::new();
-        let mut expected = 0usize;
-        let timestamp = |index: usize| index as i64 * 16_667;
-        let drain_one = |session: &Session, frames: &mut Vec<Vec<u8>>| -> Result<(), String> {
-            let picture = session.next_picture().map_err(|error| error.to_string())?;
-            frames.push(lease_nv12(
-                &picture.lease,
-                usize::from(clip.width),
-                usize::from(clip.height),
-            )?);
-            Ok(())
-        };
-        for (index, au) in clip.samples.iter().take(pictures).enumerate() {
-            let parsed = parsers
-                .parse_access_unit(codec, au)
-                .map_err(|error| error.to_string())?;
-            let params = match &parsed {
-                Parsed::H264(info) => SessionParams::h264(&info.params),
-                Parsed::Hevc(info) => SessionParams::hevc(&info.params),
-                Parsed::Av1(_) => return Err("V4L2 M2M decodes H.264 and HEVC only".into()),
-            }
-            .map_err(|error| error.to_string())?;
-            if session.is_none() {
-                session = Some(Session::open_first(params).map_err(|error| error.to_string())?);
-            }
-            let shown = !matches!(&parsed, Parsed::Hevc(info) if !info.pic_output_flag);
-            let current = session.as_ref().expect("opened above");
-            let mut queue = current.queue_picture(au, timestamp(index));
-            while matches!(queue, Err(V4l2DecodeError::PipelineFull)) {
-                drain_one(current, &mut frames)?;
-                queue = current.queue_picture(au, timestamp(index));
-            }
-            queue.map_err(|error| error.to_string())?;
-            if shown {
-                expected += 1;
-            }
-            while let Some(picture) = current
-                .try_next_picture()
-                .map_err(|error| error.to_string())?
-            {
-                frames.push(lease_nv12(
-                    &picture.lease,
-                    usize::from(clip.width),
-                    usize::from(clip.height),
-                )?);
-            }
-        }
-        let current = session.as_ref().expect("opened above");
-        while frames.len() < expected {
-            drain_one(current, &mut frames)?;
-            while let Some(picture) = current
-                .try_next_picture()
-                .map_err(|error| error.to_string())?
-            {
-                frames.push(lease_nv12(
-                    &picture.lease,
-                    usize::from(clip.width),
-                    usize::from(clip.height),
-                )?);
-            }
-        }
-        Ok(frames)
-    }
-}
-
-/// Whether the V4L2 decoder gets the clips right, remembered once for this device and codec.
-#[cfg(target_os = "linux")]
-pub(super) fn device_decodes_right(codec: Codec) -> Result<(), String> {
-    native_check::passed(check_key_for(codec), decode_clips(codec))
-}
-
-/// Asks in the background for the codecs V4L2 decodes most streams with.
-#[cfg(target_os = "linux")]
-pub(super) fn check_ahead() {
-    for codec in [Codec::Hevc, Codec::H264] {
-        if probe_found(codec) {
-            native_check::start(check_key_for(codec), decode_clips(codec));
-        }
-    }
-}
-
 /// An access unit queued on the OUTPUT queue and not yet matched by a dequeued
 /// picture: the FIFO a display-order picture is attributed to (the driver reorders).
 #[cfg(target_os = "linux")]
@@ -403,6 +175,7 @@ struct OpenedKey {
 /// a key frame, as the other drivers' session-less states do.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(super) struct V4l2Direct {
+    node: String,
     setup: VideoSetup,
     shared: Arc<Shared>,
     codec: Codec,
@@ -430,10 +203,11 @@ pub(super) struct V4l2Direct {
 
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 impl V4l2Direct {
-    pub(super) fn new(setup: VideoSetup, shared: Arc<Shared>) -> Self {
+    pub(super) fn new(setup: VideoSetup, shared: Arc<Shared>, node: String) -> Self {
         let last_decoded_count = shared.counters.decoded.load(Ordering::Relaxed);
         let codec = native_codec_of(&setup);
         Self {
+            node,
             setup,
             shared,
             codec,
@@ -451,15 +225,6 @@ impl V4l2Direct {
             said_full: false,
             rebuilds: 0,
         }
-    }
-
-    /// Leaves this device's decoder out of streams after this one for the rest of this process,
-    /// and returns the key it refused.
-    #[cfg(target_os = "linux")]
-    pub(super) fn leave_out(&self, reason: &str) -> native_check::Key {
-        let key = check_key_for(self.codec);
-        native_check::refuse(key.clone(), reason);
-        key
     }
 
     /// Submits one access unit. `Err(reason)` means the native path cannot run for
@@ -707,7 +472,7 @@ impl V4l2Direct {
             };
 
             if self.session.is_none() {
-                let session = Session::open_first(params)
+                let session = Session::open(&self.node, params)
                     .map_err(|error| format!("native V4L2 session refused: {error}"))?;
                 eprintln!(
                     "nightjar: video decoder {} ({})",

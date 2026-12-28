@@ -147,6 +147,19 @@ pub(super) fn native_decoding_for(setting: NativeDecoding) -> NativeDecoding {
     resolve_native_decoding(native_env_override_cached(), setting)
 }
 
+/// The check clips cover only unpacked 8-bit 4:2:0. Explicit On retains each
+/// backend's full format support.
+#[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "tvos")))]
+fn native_for_format(mode: NativeDecoding, format: u32, packed: bool) -> NativeDecoding {
+    if mode == NativeDecoding::Automatic
+        && (packed || format & (VIDEO_FORMAT_MASK_10BIT | VIDEO_FORMAT_MASK_YUV444) != 0)
+    {
+        NativeDecoding::Off
+    } else {
+        mode
+    }
+}
+
 /// Checks native decoding on `hardware`'s device in the background while a launch connects, so
 /// that the first stream need not wait for it. Only `Automatic` tests the GPU; `On` tries every
 /// native rung directly and `Off` none.
@@ -159,7 +172,6 @@ pub fn check_native_ahead(setting: NativeDecoding, hardware: Hardware) {
     match hardware {
         Hardware::Auto(gpu, _) if gpu.is_null() => {
             vaapi_direct::check_ahead(media::vaapi_node(hardware).minor());
-            v4l2_direct::check_ahead();
         }
         Hardware::Vaapi => vaapi_direct::check_ahead(media::vaapi_node(hardware).minor()),
         _ => {}
@@ -643,16 +655,7 @@ impl Decoder {
     /// Drops the native Vulkan video decoder for this stream.
     #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "tvos")))]
     pub(super) fn fallback_from_vk_direct(&mut self, reason: &str) {
-        #[cfg(target_os = "linux")]
-        if let Some(driver) = self.vk_direct.take()
-            && native_decoding_for(self.native_decoding) == NativeDecoding::Automatic
-        {
-            native_check::first_told(&driver.leave_out(reason));
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            self.vk_direct = None;
-        }
+        self.vk_direct = None;
         self.vk_refused = true;
         self.leave_native("native Vulkan video", reason);
     }
@@ -660,11 +663,7 @@ impl Decoder {
     /// Drops the native V4L2 decoder for this stream.
     #[cfg(target_os = "linux")]
     pub(super) fn fallback_from_v4l2_direct(&mut self, reason: &str) {
-        if let Some(driver) = self.v4l2_direct.take()
-            && native_decoding_for(self.native_decoding) == NativeDecoding::Automatic
-        {
-            native_check::first_told(&driver.leave_out(reason));
-        }
+        self.v4l2_direct = None;
         self.v4l2_refused = true;
         self.leave_native("native V4L2", reason);
     }
@@ -1278,10 +1277,14 @@ impl Decoder {
         // return to FFmpeg, not install another native decoder in the middle of
         // fallback (which expects a populated FFmpeg slot).
         #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "tvos")))]
-        let native = native_decoding_for(self.native_decoding);
+        let native = native_for_format(
+            native_decoding_for(self.native_decoding),
+            setup.format,
+            setup.chroma_packing != 0,
+        );
         // Display planes take FFmpeg's frames only (`kms_scanout`).
         #[cfg(target_os = "linux")]
-        let mut native =
+        let native =
             if self.v4l2_refused || self.vk_refused || self.vaapi_refused || self.kms_planes {
                 NativeDecoding::Off
             } else {
@@ -1419,7 +1422,6 @@ impl Decoder {
                                     &vaapi_direct::check_key(node, codec),
                                     &why,
                                 );
-                                native = NativeDecoding::Off;
                                 false
                             }
                         }
@@ -1470,33 +1472,14 @@ impl Decoder {
                 && !self.v4l2_refused
                 && self.dmabuf
                 && matches!(self.hardware, Hardware::Auto(..));
-            let device_found =
-                native != NativeDecoding::Off && shape && v4l2_direct::probe_found(native_codec);
-            let native_on = match native {
-                NativeDecoding::Off => false,
-                NativeDecoding::On => device_found,
-                NativeDecoding::Automatic => {
-                    if device_found {
-                        match v4l2_direct::device_decodes_right(native_codec) {
-                            Ok(()) => true,
-                            Err(why) => {
-                                say_native_check_failed(
-                                    &self.shared,
-                                    "native V4L2",
-                                    &v4l2_direct::check_key_for(native_codec),
-                                    &why,
-                                );
-                                native = NativeDecoding::Off;
-                                false
-                            }
-                        }
-                    } else {
-                        false
-                    }
-                }
-            };
+            // V4L2 and Vulkan require explicit opt-in until hardware validation.
+            use crate::native_decode::v4l2_decode::{PIX_FMT_NV12, find_device};
+            let node = (native == NativeDecoding::On && shape)
+                .then(|| find_device(native_codec, PIX_FMT_NV12).ok())
+                .flatten();
+            let device_found = node.is_some();
             if v4l2_direct::rung_eligible(
-                native_on,
+                native == NativeDecoding::On,
                 native_codec,
                 ten_bit,
                 chroma444,
@@ -1512,12 +1495,13 @@ impl Decoder {
                 self.v4l2_direct = Some(v4l2_direct::V4l2Direct::new(
                     *setup,
                     Arc::clone(&self.shared),
+                    node.expect("eligible V4L2 node"),
                 ));
                 return Ok(());
             }
             let vk_gpu_present = matches!(self.hardware, Hardware::Auto(gpu, _) | Hardware::Vulkan(gpu) if !gpu.is_null());
             let vk_next = vk_direct::rung_eligible(
-                native == NativeDecoding::On || native_on,
+                native == NativeDecoding::On,
                 native_codec,
                 ten_bit,
                 chroma444,
@@ -1601,36 +1585,7 @@ impl Decoder {
                 self.vk_refused,
                 presenter_ready,
             );
-            let native_on = match native {
-                NativeDecoding::Off => false,
-                NativeDecoding::On => eligible,
-                NativeDecoding::Automatic => {
-                    #[cfg(target_os = "linux")]
-                    {
-                        if eligible {
-                            match vk_direct::device_decodes_right(gpu, native_codec) {
-                                Ok(()) => true,
-                                Err(why) => {
-                                    say_native_check_failed(
-                                        &self.shared,
-                                        "native Vulkan video",
-                                        &vk_direct::check_key(gpu, native_codec),
-                                        &why,
-                                    );
-                                    false
-                                }
-                            }
-                        } else {
-                            false
-                        }
-                    }
-                    #[cfg(not(target_os = "linux"))]
-                    {
-                        false
-                    }
-                }
-            };
-            if native_on {
+            if native == NativeDecoding::On && eligible {
                 // The session (and its mode) opens on the first access unit in
                 // `vk_direct`; the name is already the native decoder's.
                 let name = match native_codec {
@@ -2022,6 +1977,24 @@ mod cleanup_tests {
     use super::*;
 
     #[test]
+    #[cfg(not(any(target_os = "macos", target_os = "ios", target_os = "tvos")))]
+    fn automatic_only_uses_the_checked_nv12_format() {
+        use NativeDecoding::{Automatic, Off, On};
+        use nightjar_core::sdp::{VIDEO_FORMAT_AV1_MAIN8, VIDEO_FORMAT_H264, VIDEO_FORMAT_H265};
+        for format in [VIDEO_FORMAT_H264, VIDEO_FORMAT_H265, VIDEO_FORMAT_AV1_MAIN8] {
+            assert_eq!(native_for_format(Automatic, format, false), Automatic);
+            for (flags, packed) in [
+                (VIDEO_FORMAT_MASK_10BIT, false),
+                (VIDEO_FORMAT_MASK_YUV444, false),
+                (0, true),
+            ] {
+                assert_eq!(native_for_format(Automatic, format | flags, packed), Off);
+                assert_eq!(native_for_format(On, format | flags, packed), On);
+            }
+        }
+    }
+
+    #[test]
     fn native_decoding_require_the_builder_and_it_sets_the_choice() {
         let shared = Shared::new(Arc::new(|| {}), 8);
         let decoder = Decoder::new(shared.clone(), Hardware::None);
@@ -2287,7 +2260,7 @@ mod rung_frame_failed_tests {
         decoder.vk_direct = Some(vulkan);
         assert!(decoder.recovers_with_rfi());
         let mut decoder = Decoder::new(shared.clone(), Hardware::None);
-        decoder.v4l2_direct = Some(v4l2_direct::V4l2Direct::new(setup, shared));
+        decoder.v4l2_direct = Some(v4l2_direct::V4l2Direct::new(setup, shared, String::new()));
         assert!(!decoder.recovers_with_rfi());
     }
 
@@ -2425,7 +2398,11 @@ mod rung_frame_failed_tests {
         let setup = rung_setup();
         decoder.setup(&setup).unwrap();
         decoder.decoder = None;
-        decoder.v4l2_direct = Some(v4l2_direct::V4l2Direct::new(setup, shared.clone()));
+        decoder.v4l2_direct = Some(v4l2_direct::V4l2Direct::new(
+            setup,
+            shared.clone(),
+            String::new(),
+        ));
         assert_run_keeps_rung_then_falls_back(
             &mut decoder,
             &shared,
