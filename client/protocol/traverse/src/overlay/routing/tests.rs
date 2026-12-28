@@ -165,6 +165,33 @@ fn revoked_or_failed_socket_withdraws_address_and_recovery_uses_a_fresh_slot() {
     }
 }
 
+/// Simulate a native route that only becomes available on the fresh
+/// client session after provider failure. No delay or timer drives the switch.
+fn native_on_retry(host: SocketAddr) -> Node {
+    let gate = Node::bind("127.0.0.1:0".parse().unwrap(), vec![]).unwrap();
+    let socket = gate.clone();
+    let blocked = Mutex::new(None);
+    let client = Mutex::new(None);
+    gate.set_handler(Box::new(move |data, from| {
+        if from == host {
+            if let Some(peer) = *client.lock().unwrap() {
+                socket.send(peer, data);
+            }
+        } else {
+            if let Some(session) = wire::punch_session(data) {
+                if *blocked.lock().unwrap().get_or_insert(session) == session {
+                    return;
+                }
+                *client.lock().unwrap() = Some(from);
+            }
+            if *client.lock().unwrap() == Some(from) {
+                socket.send(host, data);
+            }
+        }
+    }));
+    gate
+}
+
 #[test]
 fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     let server = "192.0.2.1:47998".parse().unwrap();
@@ -263,7 +290,15 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     };
     host.set_devices(vec![phone.clone()]);
     let unpaired = Node::bind("127.0.0.1:0".parse().unwrap(), vec![]).unwrap();
-    assert!(probe(&unpaired, &Keys::new(secret), std::slice::from_ref(&target)).is_none());
+    let unanswered = probe(&unpaired, &Keys::new(secret), std::slice::from_ref(&target)).unwrap();
+    wait_for(|| match unanswered.poll() {
+        Poll::Ready(reply) => {
+            assert!(reply.is_none());
+            true
+        }
+        Poll::Pending => false,
+    });
+    drop(unanswered);
     unpaired.stop();
     host.set_devices_with_networks(
         vec![Device {
@@ -274,7 +309,7 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
         &["phone".to_owned()],
     );
     let native = host.local_addr().unwrap();
-    let connect = |session| {
+    let start_with = |session, endpoint, stun_servers| {
         let (client, start) = ClientTunnel::prepare_with_networks(vec![
             target.clone(),
             Destination {
@@ -287,24 +322,64 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
             secret,
             known: Some(HostInfo {
                 session: Some(session),
-                endpoints: vec![native],
+                endpoints: vec![endpoint],
                 ports,
                 nat: Nat::None,
             }),
-            stun_servers: vec![],
+            stun_servers,
             bootstrap: vec![],
             head_start: Duration::ZERO,
         });
         client
     };
+    let connect = |session| start_with(session, native, vec![]);
     let connected = |client: &ClientTunnel, expected: SocketAddr| {
         wait_for(|| matches!(client.status(), Status::Connected {peer,..} if peer == expected));
     };
-    let failed = connect(host.session());
-    connected(&failed, native);
+    // A provider with an authenticated answer but dropped tunnel packets still
+    // refreshes the session for a native retry.
+    let blocked = |session| {
+        let gate = native_on_retry(native);
+        let client = start_with(session, gate.local_addr().unwrap(), vec![]);
+        (client, gate)
+    };
+    let (failed, gate) = blocked([42; 16]);
+    connected(&failed, gate.local_addr().unwrap());
     failed.stop();
+    wait_for(|| host.status().paths.is_empty());
+    gate.stop();
     lose_punches.store(false, Ordering::Release);
-    let stale = connect([42; 16]);
+    // Both routes work, including a provider that responds immediately.
+    for session in [host.session(), [42; 16]] {
+        let direct = connect(session);
+        connected(&direct, native);
+        direct.stop();
+        wait_for(|| host.status().paths.is_empty());
+    }
+    // An unreachable native endpoint must not prevent a provider from
+    // connecting. Observe the actual native punch and STUN request even
+    // though the provider wins and stays up.
+    let sink = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let stun = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let relayed = start_with(
+        host.session(),
+        sink.local_addr().unwrap(),
+        vec![stun.local_addr().unwrap().to_string()],
+    );
+    connected(&relayed, address(slot, server));
+    let received = |socket: &std::net::UdpSocket| {
+        let mut packet = [0; 1024];
+        socket
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let (size, _) = socket.recv_from(&mut packet).unwrap();
+        packet[..size].to_vec()
+    };
+    assert!(wire::punch_session(&received(&sink)).is_some());
+    assert!(crate::stun::is_stun(&received(&stun)));
+    connected(&relayed, address(slot, server));
+    relayed.stop();
+    let stale = start_with([42; 16], sink.local_addr().unwrap(), vec![]);
     connected(&stale, address(slot, server));
     host.set_devices(vec![]);
     assert!(host.status().paths.is_empty());
@@ -312,20 +387,22 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     host.set_devices_with_networks(vec![phone], &["phone".to_owned()]);
     // Only the client times out. Neither membership has been removed on the
     // device, and a close from a no-longer-reachable host cannot get through.
-    let isolated = connect(host.session());
+    let (isolated, gate) = blocked(host.session());
     connected(&isolated, address(slot, server));
     lose_punches.store(true, Ordering::Release);
     isolated.expire_peer_for_test();
-    connected(&isolated, native);
+    connected(&isolated, gate.local_addr().unwrap());
     isolated.stop();
+    wait_for(|| host.status().paths.is_empty());
+    gate.stop();
     lose_punches.store(false, Ordering::Release);
-    let client = connect([42; 16]);
+    let (client, gate) = blocked([42; 16]);
     connected(&client, address(slot, server));
     super::super::remove(&other.id).unwrap();
     connected(&client, address(slot, server));
     super::super::remove(&p.id).unwrap();
     assert!(socket_for(address(slot, server)).is_none());
-    connected(&client, native);
+    connected(&client, gate.local_addr().unwrap());
     assert!(
         !host
             .status()
@@ -334,6 +411,7 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
             .any(|path| path.connected && path.peer.is_some_and(is_virtual))
     );
     client.stop();
+    gate.stop();
     host.stop();
     link.join().unwrap();
     std::fs::remove_dir(root).unwrap();

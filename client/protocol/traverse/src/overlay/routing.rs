@@ -17,7 +17,9 @@ use std::{
         atomic::{AtomicU32, Ordering},
         mpsc,
     },
-    time::Duration,
+    task::Poll,
+    thread,
+    time::{Duration, Instant},
 };
 
 const PREFIX: u128 = 0x0100_0000_0000_0000_0000_0000_0000_0000;
@@ -231,9 +233,38 @@ fn register(profile: &Profile, peer: SocketAddr, rx: Receiver) {
     clients.push((peer, rx));
 }
 
+const PROBE_INTERVAL: Duration = Duration::from_millis(300);
+const PROBE_ROUNDS: u32 = 5;
+
+pub(crate) struct Probe {
+    replies: mpsc::Receiver<Record>,
+    peers: Vec<SocketAddr>,
+    deadline: Instant,
+    // Dropping the probe wakes the sender, even if a native tunnel stays up.
+    _cancel: mpsc::Sender<()>,
+}
+
+impl Probe {
+    pub(crate) fn poll(&self) -> Poll<Option<Record>> {
+        match self.replies.try_recv() {
+            Ok(mut found) => {
+                // Race authenticated punches on the other matching memberships too.
+                for peer in &self.peers {
+                    if !found.endpoints.contains(peer) {
+                        found.endpoints.push(*peer);
+                    }
+                }
+                Poll::Ready(Some(found))
+            }
+            Err(mpsc::TryRecvError::Empty) if Instant::now() < self.deadline => Poll::Pending,
+            Err(_) => Poll::Ready(None),
+        }
+    }
+}
+
 /// Send the current challenge on admitted networks only. A stale public directory entry
 /// cannot override the live, paired answer. No server name or key leaves in clear text.
-pub(crate) fn probe(node: &Node, keys: &Keys, targets: &[Destination]) -> Option<Record> {
+pub(crate) fn probe(node: &Node, keys: &Keys, targets: &[Destination]) -> Option<Probe> {
     if targets.is_empty() {
         return None;
     }
@@ -283,24 +314,31 @@ pub(crate) fn probe(node: &Node, keys: &Keys, targets: &[Destination]) -> Option
     if peers.is_empty() {
         return None;
     }
-    for _ in 0..5 {
-        if node.is_stopped() {
-            break;
-        }
-        for &peer in &peers {
-            let _ = send(peer, &request);
-        }
-        if let Ok(mut found) = rx.recv_timeout(Duration::from_millis(300)) {
-            // Race authenticated punches on the other matching memberships too.
-            for peer in &peers {
-                if !found.endpoints.contains(peer) {
-                    found.endpoints.push(*peer);
+    let (cancel, stopped) = mpsc::channel();
+    let probe = Probe {
+        replies: rx,
+        peers: peers.clone(),
+        deadline: Instant::now() + PROBE_INTERVAL * PROBE_ROUNDS,
+        _cancel: cancel,
+    };
+    let node = node.clone();
+    thread::Builder::new()
+        .name("private network probe".into())
+        .spawn(move || {
+            for _ in 0..PROBE_ROUNDS {
+                for &peer in &peers {
+                    if node.is_stopped() || stopped.try_recv() != Err(mpsc::TryRecvError::Empty) {
+                        return;
+                    }
+                    let _ = send(peer, &request);
+                }
+                if stopped.recv_timeout(PROBE_INTERVAL) != Err(mpsc::RecvTimeoutError::Timeout) {
+                    break;
                 }
             }
-            return Some(found);
-        }
-    }
-    None
+        })
+        .ok()?;
+    Some(probe)
 }
 
 #[cfg(test)]

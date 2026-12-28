@@ -21,6 +21,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod discovery;
+
 /// What a device learned about the host on the LAN (`/internet-play/v1`): used while the DHT
 /// has nothing newer.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -256,6 +258,16 @@ fn look_up(node: &Node, keys: &Keys, live: Option<LiveSession>) -> mpsc::Receive
     receiver
 }
 
+fn poll_lookup(lookup: &mut Option<mpsc::Receiver<Option<Record>>>) -> Option<Record> {
+    let found = match lookup.as_ref()?.try_recv() {
+        Ok(found) => found,
+        Err(mpsc::TryRecvError::Disconnected) => None,
+        Err(mpsc::TryRecvError::Empty) => return None,
+    };
+    *lookup = None;
+    found
+}
+
 struct Shared {
     status: Mutex<Status>,
     tunnel: Mutex<Option<Tunnel>>,
@@ -411,49 +423,16 @@ impl ClientTunnel {
         *self.shared.node.lock().unwrap() = Some(node.clone());
         let keys = Keys::new(config.secret);
         let local = tunnel::bindable_loopback(ClientConfig::loopback_for(&config.host_id));
-        // A live provider reply names the current host session even if the PC restarted.
-        // Keep native endpoints separate, but carry the authenticated session
-        // across to the native attempt if the provider disappears.
-        let mut live = None;
-        if let Some(found) = crate::overlay::probe(&node, &keys, networks) {
-            live = Some(LiveSession::learn(&found, config.known.as_mut()));
-            let path = self.open_path_retrying(
-                &node,
-                &keys,
-                crate::crypto::random(),
-                local,
-                Target::from_record(found),
-            )?;
-            self.wait_for_fallback(&path, local)?;
-            if self.stopped() {
-                return Ok(());
-            }
-            self.set(Status::LookingUp);
-            node.clear_handler();
-            self.shared.tunnel.lock().unwrap().take();
-        }
-        if self.stopped() {
+        let Some(discovery::Native {
+            client_session,
+            mut lookup,
+            known,
+            answers,
+            live,
+        }) = self.discover(&node, &keys, local, &mut config, networks)?
+        else {
             return Ok(());
-        }
-        let client_session = crate::crypto::random();
-        let mut lookup = Some(look_up(&node, &keys, live));
-        // What the LAN told is punched at once, while STUN and the DHT are asked: the punches
-        // open this device's NAT towards the PC early. The PC's record, when it names another
-        // session, replaces it.
-        let known = match config.known.as_ref().and_then(Target::known) {
-            Some(target) => {
-                if self.stopped() {
-                    return Ok(());
-                }
-                Some(self.open_path_retrying(&node, &keys, client_session, local, target)?)
-            }
-            None => None,
         };
-
-        if self.stopped() {
-            return Ok(());
-        }
-        let answers = node.stun(&config.stun_servers);
         let mut own: Vec<SocketAddr> = Vec::new();
         for answer in &answers {
             if !own.contains(answer) {
@@ -543,13 +522,7 @@ impl ClientTunnel {
         while !self.stopped() {
             match path.tunnel.state() {
                 State::Connected(peer) => {
-                    self.set(Status::Connected {
-                        address: local,
-                        peer,
-                        ports: path.target.ports,
-                    });
-                    // Until the path closes ([`ClientTunnel::stop`], the PC, or no more use).
-                    path.tunnel.wait_closed();
+                    self.wait_connected(&path, local, peer);
                     return Ok(());
                 }
                 State::Closed(reason) => {
@@ -558,17 +531,7 @@ impl ClientTunnel {
                 }
                 State::Punching => {}
             }
-            let found = match lookup.as_ref().map(mpsc::Receiver::try_recv) {
-                Some(Ok(found)) => {
-                    lookup = None;
-                    found
-                }
-                Some(Err(mpsc::TryRecvError::Disconnected)) => {
-                    lookup = None;
-                    None
-                }
-                Some(Err(mpsc::TryRecvError::Empty)) | None => None,
-            };
+            let found = poll_lookup(&mut lookup);
             if let Some(target) = found.map(Target::from_record) {
                 if target.session == path.target.session {
                     path.tunnel
@@ -601,23 +564,31 @@ impl ClientTunnel {
         })
     }
 
+    fn wait_connected(&self, path: &Path, local: IpAddr, peer: SocketAddr) {
+        self.set(Status::Connected {
+            address: local,
+            peer,
+            ports: path.target.ports,
+        });
+        path.tunnel.wait_closed();
+    }
+
     /// A peer can connect and close between two observations. Inspect the
     /// terminal reason in the same place whether or not we saw Connected.
-    fn wait_for_fallback(&self, path: &Path, local: IpAddr) -> Result<(), String> {
+    /// Retry only a provider failure, never a direct path that won the race.
+    fn wait_for_fallback(&self, path: &Path, local: IpAddr) -> Result<bool, String> {
         const NO_PUNCH: &str = "private network unavailable";
         let deadline = Instant::now() + Duration::from_secs(2);
         while !self.stopped() {
             match path.tunnel.state() {
                 State::Connected(peer) => {
-                    self.set(Status::Connected {
-                        address: local,
-                        peer,
-                        ports: path.target.ports,
-                    });
-                    path.tunnel.wait_closed();
+                    self.wait_connected(path, local, peer);
+                    if !crate::overlay::is_virtual(peer) {
+                        return Ok(false);
+                    }
                 }
                 State::Closed(reason) if retry_native(&reason) || reason == NO_PUNCH => {
-                    return Ok(());
+                    return Ok(true);
                 }
                 State::Closed(reason) => {
                     return Err(format!("the connection over the internet ended: {reason}"));
@@ -629,7 +600,7 @@ impl ClientTunnel {
                 State::Punching => thread::sleep(Duration::from_millis(20)),
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     /// Starts punching `target`, retrying briefly on `AddrInUse` while a previous tunnel's
