@@ -135,10 +135,10 @@ class LaptopHostScripts(unittest.TestCase):
         self.assertIn('Rename-Item "$Package.old" $leaf', swap)
         # The installed host must answer, or its service must be stopped.
         self.assertIn('Get-Service ApolloService', start)
-        # Idle: user_idle.py on both machines, never Windows' own idle time on the laptop.
+        # Idle: laptop still uses user_idle.py, never Windows' own idle time; gaming-pc does not gate on idle.
         self.assertIn('user_idle.idle()', host)
         self.assertNotIn('GetLastInputInfo', host)
-        self.assertIn('user_idle.idle()', pc)
+        self.assertNotIn('Test-PcIdle', pc)
 
     def test_a_failed_leg_looks_for_a_hang_before_the_next_codec(self):
         pc = self.read('laptop-host.ps1')
@@ -148,11 +148,11 @@ class LaptopHostScripts(unittest.TestCase):
         self.assertIn('return 3', failed)
         self.assertIn("'unknown'", failed)
 
-    def test_each_leg_rechecks_this_pc_and_the_rig_and_a_running_task_holds_the_laptop(self):
+    def test_each_leg_rechecks_the_rig_and_a_running_task_holds_the_laptop(self):
         pc, start, host = (self.read(n) for n in self.SCRIPTS)
         at = pc.index('foreach ($codec in $Codecs) {')
         before_leg = pc[at:pc.index('pyrowave-loopback.ps1', at)]
-        self.assertIn('Test-PcIdle', before_leg)
+        self.assertNotIn('Test-PcIdle', before_leg)
         self.assertIn('rig-ours=yes', before_leg)
         self.assertIn('rig-ours=', start)
         # The last run's task still running is the lock held, checked before anything is changed.
@@ -167,6 +167,10 @@ class LaptopHostScripts(unittest.TestCase):
 
 
 class Preconditions(unittest.TestCase):
+    def test_idle_precondition_does_not_block_gaming_pc(self):
+        self.assertEqual(run.probes()['idle'], ())
+        self.assertEqual(run.check(['idle']), [])
+
     def test_every_probe_of_a_precondition_runs_and_a_broken_probe_fails(self):
         def broken():
             raise OSError('no')

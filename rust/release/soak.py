@@ -97,7 +97,7 @@ def wait_idle(host_pid=None, overlap_log=None):
                 raise AssertionError('another isolated stream test is running')
             return
         except (AssertionError, requests.RequestException) as error:
-            _safe_print(f'PAUSED: installed host is not confirmed idle: {error}', flush=True)
+            _safe_print(f'PAUSED: waiting for isolated stream overlap to clear: {error}', flush=True)
             time.sleep(5)
 
 

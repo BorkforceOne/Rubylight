@@ -1,8 +1,7 @@
 """Isolated release fixture setup, shared by e2e and the soak runner."""
 import hashlib, json, os, pathlib, shutil, subprocess, sys
-import xml.etree.ElementTree as ET
 import requests
-from e2e_result import active_clients, display_refresh
+from e2e_result import display_refresh
 
 INSTALLED_LOG = pathlib.Path(r'C:\ProgramData\Butterpollo\config\logs\butterpollo.log')
 
@@ -19,18 +18,8 @@ def stage_fault_host(package, binary, directory):
 
 
 def installed_idle():
-    if INSTALLED_LOG.exists():
-        assert not active_clients(INSTALLED_LOG.read_text(errors='replace')), 'the installed host log has an active stream'
-    plain = requests.Session(); plain.trust_env = False
-    try:
-        info = ET.fromstring(plain.get('http://127.0.0.1:47989/serverinfo', timeout=3).text)
-    except requests.ConnectionError:
-        # Cleanly stopped installed host (matching tools/hw/run.py): no stream to interrupt.
-        return
-    assert info.findtext('state') == 'SUNSHINE_SERVER_FREE', 'the installed host is streaming'
-    assert info.findtext('RustHostSessionCount') in (None, '0'), 'the installed host has a session'
-    assert info.findtext('RustHostPendingSessionCount') in (None, '0'), 'the installed host has a pending session'
-    assert info.findtext('RustHostApplicationActive') in (None, '0'), 'the installed host runs an app'
+    """Compatibility no-op: isolated checks on gaming-pc never wait for or gate on the installed host being idle."""
+    return
 
 
 # Below this the tone the host captures from the sink is near silent.

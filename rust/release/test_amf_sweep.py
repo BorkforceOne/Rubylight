@@ -217,13 +217,11 @@ $script:gpu.Problem='22'; Expect-Stop 'Radeon'; $script:gpu.Problem='CM_PROB_NON
 $script:reports=@(@{path='new.dmp'; signature='1'}); Expect-Stop 'WATCHDOG'
 $initialReports['new.dmp']='1'; Assert-Safe 'old report'
 $script:reports[0].signature='2'; Expect-Stop 'WATCHDOG'; $script:reports=@()
-$script:xml='<root><RustHostSessionCount>0</RustHostSessionCount></root>'; Expect-Stop 'missing'
-$script:xml='<root><RustHostSessionCount>0</RustHostSessionCount><RustHostPendingSessionCount>1</RustHostPendingSessionCount></root>'; Expect-Stop 'busy'
-$script:xml='<root><RustHostSessionCount>0</RustHostSessionCount><RustHostPendingSessionCount>0</RustHostPendingSessionCount></root>'
-[AmfSweepWindows]::Windows=@([pscustomobject]@{Pid=99;Title='game'}); Expect-Stop 'Fullscreen'
-[AmfSweepWindows]::Windows=@()
+# Active installed-host sessions, unreachable serverinfo, or fullscreen apps never block gaming-pc sweeps.
+$script:xml='<root><RustHostSessionCount>1</RustHostSessionCount><RustHostPendingSessionCount>1</RustHostPendingSessionCount></root>'
+[AmfSweepWindows]::Windows=@([pscustomobject]@{Pid=99;Title='game'})
 function Invoke-WebRequest { throw 'unreachable installed host' }
-Expect-Stop 'unreachable'
+Assert-Safe 'in-use gaming-pc allowed'
 $log = Join-Path $Work 'gpu.log'
 [IO.File]::WriteAllText($log, 'device rem')
 $watchedLogs[$log]=0L

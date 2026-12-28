@@ -274,7 +274,8 @@ def take_gpu_lock(owner, lock=None, deadline=1800, poll=3, warn=60, clock=time.m
 
 def probes(lock_owner=None):
     return {
-        'idle': (probe_serverinfo, probe_input_idle, probe_fullscreen),
+        # Never wait for or block on gaming-pc user idle, fullscreen apps, Nightjar, or installed-host sessions.
+        'idle': (),
         'isolated-ports': (probe_ports,),
         'system': (probe_system_task,),
         'gpu-lock': (lambda: probe_gpu_lock(ours=lock_owner),),

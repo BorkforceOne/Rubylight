@@ -22,20 +22,17 @@
 # that folder. The profile in <LaptopRoot>\profile is kept between runs, so the pairing with
 # -ClientProfile survives.
 #
-# Refuses first when this PC's user is not idle (rust/release/user_idle.py: no input for 10 minutes,
-# as tools/hw/run.py's idle precondition), since Nightjar takes this PC's monitor. On the laptop it
-# takes C:\src\butterpollo-release\LAPTOP-LOCK (shared with the PC-host smoke test,
+# On the laptop it takes C:\src\butterpollo-release\LAPTOP-LOCK (shared with the PC-host smoke test,
 # rust/release/smoke.ps1; waits up to -WaitMinutes while another run holds it, never breaks it;
 # released by the laptop side when its host ends) and, for as long as the host runs, the laptop's
 # BUILD-LOCK (tools/build_lock.py), so heavy builds there wait; -NoQuiet leaves the build lock
 # alone. It refuses when nobody or another user is at the laptop's console, when that user was
 # active in the last -IdleSeconds (user_idle.py on the laptop), or when the laptop's installed host
 # has a session or does not answer while its service runs. On this PC pyrowave-loopback.ps1 takes
-# GPU-LOCK itself and refuses while this PC's installed host has a session.
+# GPU-LOCK itself (without waiting for this PC to be idle or unused).
 # Exit codes: 0 done, 2 a leg failed (or the laptop rig did not start, or the hang search could not
-# read the laptop's log), 3 AMD encoder hang suspected (stop and investigate, never retry), 4 this
-# PC's user or the laptop is busy, locked, building or not idle (or this PC's installed host has a
-# session).
+# read the laptop's log), 3 AMD encoder hang suspected (stop and investigate, never retry), 4 the
+# laptop is busy, locked, building or not idle.
 #Requires -Version 7
 param(
     [string]$Laptop = 'ramaz@192.168.4.12',
@@ -73,8 +70,6 @@ $scp = 'C:\Windows\System32\OpenSSH\scp.exe'
 $repo = (Resolve-Path "$PSScriptRoot\..\..").Path
 $remoteRoot = $LaptopRoot -replace '\\', '/'
 $remotePackage = $LaptopPackage.TrimEnd('\') -replace '\\', '/'
-# This PC's idle rule, as tools/hw/run.py's idle precondition (IDLE_SECONDS).
-$pcIdleSeconds = 600
 New-Item -ItemType Directory -Force $Out | Out-Null
 # Per run: start.ps1 -Stop and -ClearNew touch only what carries this exact owner.
 $runOwner = "$Owner-$PID"
@@ -127,22 +122,10 @@ function Test-LaptopHang($Mark) {
     if ($hangs) { 'hang' } else { 'clean' }
 }
 
-# $null when this PC's user has been away long enough, else why not (user_idle.py; stderr is not parsed).
-function Test-PcIdle {
-    $idleLine = ((& python -c "import sys; sys.path.insert(0, r'$repo\rust\release'); import user_idle; a, r = user_idle.idle(); print('%.0f %s' % (a, user_idle.describe(a, r)))" 2>$null) -join ' ').Trim()
-    if ($LASTEXITCODE -or $idleLine -notmatch '^(\d+) (.*)$') { return "this PC's idle time could not be measured: '$idleLine' (exit $LASTEXITCODE)" }
-    if ([int]$Matches[1] -lt $pcIdleSeconds) { return "this PC's user is not idle ($($Matches[2]); needs $($pcIdleSeconds / 60) min)" }
-    $null
-}
-
 function Invoke-Rig {
     $rigTaken = $false; $rigUp = $false; $code = 0; $mark = $null
     $ownerArgs = @("-Package '$LaptopPackage'", "-Owner '$runOwner'")
     try {
-        # --- This PC: Nightjar takes its monitor -------------------------------------------
-        $busy = Test-PcIdle
-        if ($busy) { Write-Host "${busy}: not starting"; return 4 }
-
         # --- Deploy: the repo is the source of the laptop's scripts ---------------------------
         & $ssh $Laptop "New-Item -ItemType Directory -Force $LaptopRoot | Out-Null" | Out-Host
         if ($LASTEXITCODE) { Write-Host "the laptop ($Laptop) is not reachable over ssh"; return 2 }
@@ -227,9 +210,6 @@ function Invoke-Rig {
             }
             if ($ClientB) { $leg.ClientB = $ClientB }
             if ($Order) { $leg.Order = $Order }
-            # The waits before a leg (the laptop lock, GPU-LOCK, earlier legs) can last an hour.
-            $busy = Test-PcIdle
-            if ($busy) { Write-Host "${busy}: stopping before the $codec leg"; return 4 }
             # 4: the rig must still be this run's (it may have outlived its -Seconds and another run
             # started its host on the same port and profile).
             $check = Invoke-Start @("-Root '$LaptopRoot'", "-Package '$LaptopPackage'", "-Owner '$runOwner'", '-Info')

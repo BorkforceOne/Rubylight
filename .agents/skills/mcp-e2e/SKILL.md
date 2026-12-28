@@ -11,7 +11,7 @@ Process control, config changes, fault injection and GPU/stream tests require an
 
 ## Isolated run
 
-1. Build with `python3 tools/mcp.py build --release` (shared pool). `python3 tools/mcp.py print-config` shows default tools. Keep diagnostics opt-in. Run `python3 tools/mcp_e2e.py check-idle` before streams on Windows. Use short TEMP/TMP and interactive session 1 for GUI, capture or input.
+1. Build with `python3 tools/mcp.py build --release` (shared pool). `python3 tools/mcp.py print-config` shows default tools. Keep diagnostics opt-in. Never wait for `gaming-pc` to be idle, unused, or for Nightjar to be closed before isolated streams. Use short TEMP/TMP and interactive session 1 for GUI, capture or input.
 2. Follow the [launch example](../../../docs/mcp-computer-use.md#isolated-e2e--windows-worker-workflow). Use a fresh profile, absolute executables and unique endpoints. Both processes need matching `RUBYLIGHT_RUN_ID` and `--enable-mcp-bridge`. Host takes `--config-dir`, `--port 48523` and `--mcp-pipe` or `--mcp-socket`. Nightjar takes `--mcp-socket`, `NIGHTJAR_MCP_RUN_ID` and `NIGHTJAR_CONFIG_DIR`, never profile/config CLI flags. All derived ports must stay within 48518–48599.
 3. Create and validate the manifest. Match endpoints and run ID on every connection. No fallback to default bridges. Before destructive actions require matching PID, canonical executable and OS creation timestamp.
 

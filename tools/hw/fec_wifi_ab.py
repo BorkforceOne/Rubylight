@@ -251,11 +251,8 @@ def take_locks(wait_s):
 
 
 def installed_host_idle():
-    text = urllib.request.urlopen('http://127.0.0.1:47989/serverinfo', timeout=10).read().decode()
-    active = re.search(r'<RustHostSessionCount>(\d+)<', text)
-    pending = re.search(r'<RustHostPendingSessionCount>(\d+)<', text)
-    if not active or not pending or active[1] != '0' or pending[1] != '0':
-        raise SystemExit(f'installed host is not idle: {active and active[1]}/{pending and pending[1]}')
+    """Compatibility no-op: isolated checks on gaming-pc never wait for or gate on the installed host being idle."""
+    return
 
 
 def our_hosts():

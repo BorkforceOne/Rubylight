@@ -69,22 +69,7 @@ if ($Order -match 'B' -and -not $ClientB) { throw 'Order names B but -ClientB is
 if ($PresentMon -and -not (Test-Path $PresentMon)) { throw "PresentMon not found at $PresentMon" }
 New-Item -ItemType Directory -Force $Out | Out-Null
 
-# --- Idle check and GPU lock ----------------------------------------------------------------
-try {
-    $info = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 http://127.0.0.1:47989/serverinfo).Content
-    foreach ($key in 'RustHostSessionCount', 'RustHostPendingSessionCount') {
-        if ($info -notmatch "<$key>0</$key>") { Write-Host "not idle: $key is not 0"; exit 4 }
-    }
-} catch {
-    # A running installed host that does not answer may be mid-stream or hung: not idle. Without
-    # the service (or with it stopped) there is no installed host to disturb.
-    $service = Get-Service ApolloService -ErrorAction SilentlyContinue
-    if ($service -and $service.Status -ne 'Stopped') {
-        Write-Host "not idle: the installed host (service $($service.Status)) does not answer on 47989 ($($_.Exception.Message))"; exit 4
-    }
-    Write-Host 'no installed host service running; treating the PC as idle'
-}
-
+# --- GPU lock (never waits for installed-host idle on gaming-pc) ----------------------------
 # The lock is created, not checked then written, so two agents cannot both get it.
 $deadline = (Get-Date).AddMinutes(60)
 while ($true) {
@@ -101,13 +86,6 @@ while ($true) {
         Start-Sleep -Milliseconds 500
     }
 }
-# Another agent may have started a stream while we waited: look again, now that the lock is ours.
-try {
-    $info = (Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 http://127.0.0.1:47989/serverinfo).Content
-    foreach ($key in 'RustHostSessionCount', 'RustHostPendingSessionCount') {
-        if ($info -notmatch "<$key>0</$key>") { Remove-Item $Lock -Force; Write-Host "not idle after the lock: $key"; exit 4 }
-    }
-} catch { }
 
 $hostProcess = $null; $anim = $null; $meter = $null; $probe = $null
 try {

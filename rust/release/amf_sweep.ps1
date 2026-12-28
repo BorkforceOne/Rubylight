@@ -130,33 +130,9 @@ function Assert-Safe([string] $Reason) {
         $gpu | Add-Content -LiteralPath "$Work\safety.jsonl"
         throw "Radeon error or new/changed WATCHDOG report: $gpu"
     }
-    $info = [xml](Invoke-WebRequest 'http://127.0.0.1:47989/serverinfo' -NoProxy -TimeoutSec 3).Content
-    $sessions = [string]$info.root.RustHostSessionCount
-    $pending = [string]$info.root.RustHostPendingSessionCount
-    $fullscreen = @([AmfSweepWindows]::Find())
-    if ($worker -and $fullscreen.Count) {
-        # Only this sweep's motion renderer may cover a display during a run.
-        $processes = @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId, ExecutablePath)
-        $owned = [Collections.Generic.HashSet[uint32]]::new()
-        [void]$owned.Add($worker.Id)
-        do {
-            $added = $false
-            foreach ($process in $processes) {
-                if ($owned.Contains($process.ParentProcessId) -and $owned.Add($process.ProcessId)) { $added = $true }
-            }
-        } while ($added)
-        $fullscreen = @($fullscreen | Where-Object {
-            $window = $_
-            $renderer = $processes | Where-Object { $_.ProcessId -eq $window.Pid -and $_.ExecutablePath -eq "$artifact\bench-rc21\tools\motion_probe.exe" }
-            !($owned.Contains($window.Pid) -and $renderer)
-        })
-    }
-    $observation = [ordered]@{ utc = [DateTime]::UtcNow.ToString('o'); reason = $Reason; sessions = $sessions;
-        pending = $pending; radeon = $radeon; watchdog = $newReports; fullscreen = $fullscreen }
+    $observation = [ordered]@{ utc = [DateTime]::UtcNow.ToString('o'); reason = $Reason;
+        radeon = $radeon; watchdog = $newReports }
     $observation | ConvertTo-Json -Compress -Depth 6 | Add-Content -LiteralPath "$Work\safety.jsonl"
-    $state = $observation | ConvertTo-Json -Compress -Depth 6
-    if ($sessions -ne '0' -or $pending -ne '0') { throw "Installed host is busy or session counts are missing: $state" }
-    if ($fullscreen.Count) { throw "Fullscreen application may be a game: $state" }
 }
 
 try {

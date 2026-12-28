@@ -115,14 +115,6 @@ Initialize-CheckLocks $LockDirectory -GpuLockHeld:$GpuLockHeld
 $releaseLock = Enter-CheckRunLock
 $priority = $null
 try {
-# The stream checks refuse to run beside a busy installed host; say so before
-# minutes of downloads and fixture builds.
-try {
-    & $python -c "import sys; sys.path.insert(0, r'$tools'); import e2e_host; e2e_host.installed_idle()"
-} catch {
-    throw 'The installed host is streaming or runs an app started from Moonlight. Disconnect and close it, then run the check again.'
-}
-
 Step $(if ($unpublished) { "copy $Version from $unpublished" } else { "download $Version" })
 Remove-Item -Recurse -Force $out -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force $out, $qa | Out-Null

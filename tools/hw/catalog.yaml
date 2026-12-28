@@ -15,8 +15,10 @@
 #                  devices through ssh). {{name}} takes vars below, -Var name=value,
 #                  {{out}} (the case's output dir) or {{repo}} (the checkout).
 #   preconditions  checked on this PC before the case, in this order:
-#                    idle            serverinfo session counts 0 (or no host), no
-#                                    input for 10 minutes, no fullscreen app
+#                    idle            accepted for catalog compatibility; does
+#                                    not wait for or gate on user idle,
+#                                    fullscreen apps, Nightjar, or installed
+#                                    host sessions on gaming-pc
 #                    isolated-ports  nothing listens on 48123 or 48518-48544
 #                    system          the ButterpolloReleaseElevated task exists
 #                                    (rust/release/elevation.ps1) for SYSTEM steps

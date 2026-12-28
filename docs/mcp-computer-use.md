@@ -172,11 +172,8 @@ Linux requires an active, unlocked desktop and cannot provide an isolated specta
 
 See [`.agents/skills/mcp-e2e/SKILL.md`](../.agents/skills/mcp-e2e/SKILL.md) for the step-by-step agent skill.
 
-1. **Check installed host is idle (Windows):**
-   ```powershell
-   python tools/mcp_e2e.py check-idle
-   ```
-   Delegates to `rust/release/e2e_host.installed_idle()`. Never touch the installed service or `C:\ProgramData\Butterpollo\config`.
+1. **Isolate from the installed host (Windows):**
+   Isolated runs on `gaming-pc` do not wait for user idle, an idle installed host, or Nightjar to be closed (`tools/mcp_e2e.py check-idle` is a non-blocking compatibility check). Never touch the installed service or `C:\ProgramData\Butterpollo\config`.
 2. **Launch isolated candidates with matching `RUBYLIGHT_RUN_ID` and create/validate the `RunManifest`:**
    ```powershell
    $RunId = "e2e-run-1"

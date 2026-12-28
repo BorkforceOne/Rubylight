@@ -5,7 +5,7 @@ description: Validate packaged hosts with isolated streams, protocol checks, soa
 
 # Isolated streaming
 
-- Require `e2e_host.installed_idle()` before GPU/stream tests. Use a test-owned host, fresh profile and loopback ports (E2E HTTP 48523, soak HTTP 48723). Never modify or restart the installed service for tests.
+- Never wait for `gaming-pc` to be idle, unused, or for Nightjar to be closed before isolated GPU/stream tests. Use a test-owned host, fresh profile and loopback ports (E2E HTTP 48523, soak HTTP 48723). Never modify or restart the installed service for tests.
 - **Exit 3 means AMD hang. Stop immediately, never retry.** Check `result.json` → `gpu_hang`, `config/logs/butterpollo.log`, LiveKernelReports and Device Manager Code 31. Installed log is `C:\ProgramData\Butterpollo\config\logs\butterpollo.log`. Never stream on a resetting GPU.
 - Use short Windows TEMP/TMP (`D:\t`). Keep GPU-LOCK, BUILD-LOCK, RELEASE-LOCK and PRIORITY intact. Use `tools/dev.py cargo` and `tools/build_lock.py` for web builds. Machine settings and fixtures live under `C:\src\butterpollo-release`.
 

@@ -10,8 +10,8 @@ Use unit, fake-device and interop tests first. Keep addresses, serials and login
 ## Batch
 
 - Inspect commands and release/package variables in `tools/hw/catalog.yaml`. Preview `tools\hw\run.ps1 -Batch <device> -Only <id>,<id> -DryRun` with any `-Var name=value` overrides. Run only the reviewed, authorized selection. Keep `-Only` and omit `-DryRun`. Exclude manual and pending cases.
-- Never run unfiltered batches. Desktop `release-check` installs over the host despite `-NoUpload`. Require explicit approval and an idle machine for install or restart checks.
-- Failed idle, port, system or GPU checks halt the batch. Never break locks. Fix blockers before rerunning only failed/blocked cases. Judge REVIEW against `pass`. Report NOT RUN separately.
+- Never run unfiltered batches. Desktop `release-check` installs over the host despite `-NoUpload`. Require explicit approval for install or restart checks. Never wait for `gaming-pc` to be idle, unused, or for Nightjar to be closed.
+- Failed port, system or GPU-lock checks halt the batch. Never break locks. Fix blockers before rerunning only failed/blocked cases. Judge REVIEW against `pass`. Report NOT RUN separately.
 
 ## Windows
 
