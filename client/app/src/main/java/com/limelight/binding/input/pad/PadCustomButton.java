@@ -124,6 +124,14 @@ public final class PadCustomButton {
     public boolean dragAim;
     /** Optional geometric vector icon drawn on the button (#294). */
     public Icon icon = Icon.NONE;
+    private static final java.util.regex.Pattern PICTURE_ID = java.util.regex.Pattern.compile("[A-Za-z0-9_-]{43}");
+    String picture = "";
+
+    public String pictureId() { return picture; }
+
+    public void setPicture(String id) {
+        picture = id != null && PICTURE_ID.matcher(id).matches() ? id : "";
+    }
     /** Per-button haptic feedback style (#294). */
     public PadHapticStyle haptic = PadHapticStyle.INHERIT;
     /** Optional secondary action fired simultaneously (or deferred on UP when {@code SWITCH_LAYOUT}) (#294). */
@@ -454,6 +462,7 @@ public final class PadCustomButton {
         switchPresetId = PadNamedPresets.sanitizeId(other.switchPresetId);
         switchToggleBack = other.switchToggleBack;
         groupId = other.groupId;
+        picture = other.picture;
         closeAfterPress = other.closeAfterPress;
         setCenter(other.cx, other.cy);
         setSize(other.widthScale, other.heightScale);

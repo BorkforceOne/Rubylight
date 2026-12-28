@@ -58,6 +58,7 @@ final class PadSkin70 {
     /** The shape {@link #slab} last drew, sunk by its press; scratch for {@link #glowSlab} and callers otherwise. */
     final RectF inner = new RectF();
     /** Reusable scratch path and rect for zero-allocation custom button vector icon drawing (#294). */
+    final PadPictures.Cache pictures = new PadPictures.Cache();
     final Path iconPath = new Path();
     final RectF iconRect = new RectF();
     private final RectF rect = new RectF();

@@ -163,6 +163,9 @@ final class PadCustomOverlay {
         List<PadTouchZone> zones = layout.touchZones();
         List<PadCustomButton> buttons = layout.customButtons();
         configureAimFromZones(zones);
+        skin.pictures.prepare(PadNamedPresets.store(context), layout, () -> {
+            for (PadCustomButtonView view : buttonViews) view.invalidate();
+        });
         PadTouchZoneHandler.StickSink aimStickSink = stickSink(LOOK_STICK_SLOTS[0]);
         aimForwarder.setSinks(pointerOut, aimStickSink);
         if (zones.isEmpty() && buttons.isEmpty()) return;

@@ -195,4 +195,9 @@
     <string name="pad_group_press">Mở nhóm rồi đóng sau một lần nhấn</string>
     <string name="pad_group_outside">Mở nhóm cho đến khi chạm ra ngoài</string>
     <string name="pad_group_close">Đóng nhóm</string>
+    <string name="pad_picture">Ảnh</string>
+    <string name="pad_picture_choose">Chọn ảnh</string>
+    <string name="pad_picture_warning">Hãy lưu bố cục trước. Chuyển ứng dụng có thể kết thúc phiên phát.</string>
+    <string name="pad_picture_failed">Không thể dùng ảnh này. Hãy thử tệp JPEG hoặc PNG nhỏ hơn.</string>
+    <string name="pad_picture_full">Không đủ chỗ cho ảnh nút mới.</string>
 </resources>

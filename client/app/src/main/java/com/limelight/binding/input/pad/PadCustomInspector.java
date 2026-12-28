@@ -371,6 +371,7 @@ final class PadCustomInspector {
                 if (target == null) return;
                 editor.recordCheckpoint();
                 target.setIcon(picked);
+                target.setPicture(null);
                 editor.notifyEdited();
             }));
         });
@@ -389,6 +390,10 @@ final class PadCustomInspector {
         styleRow.addView(iconSummaryButton, weightLp(gap));
         styleRow.addView(hapticSummaryButton, weightLp(0));
         kbmSection.addView(styleRow, marginLp(0, 0, 0, gap));
+
+        TextView picture = makeChip(context.getString(R.string.pad_picture_choose));
+        picture.setOnClickListener(v -> editor.choosePicture());
+        kbmSection.addView(picture, marginLp(0, 0, 0, gap));
 
         PadCustomButton.Shape[] shapes = PadCustomButton.Shape.values();
         int[] shapeLabels = {
@@ -556,7 +561,8 @@ final class PadCustomInspector {
         }
         secondarySummaryButton.setText(context.getString(R.string.pad_kbm_secondary_action) + ": " + secText);
         iconSummaryButton.setText(context.getString(R.string.pad_icon_title) + ": "
-                + PadStylePickers.iconLabel(context, button.icon));
+                + (button.picture.isEmpty() ? PadStylePickers.iconLabel(context, button.icon)
+                : context.getString(R.string.pad_picture)));
         hapticSummaryButton.setText(context.getString(R.string.pad_haptic_title) + ": "
                 + PadStylePickers.hapticSummary(context, button.haptic));
         PadCustomButton.Shape[] shapes = PadCustomButton.Shape.values();

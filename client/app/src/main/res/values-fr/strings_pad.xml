@@ -195,4 +195,9 @@
     <string name="pad_group_press">Ouvrir un groupe et le fermer après un appui</string>
     <string name="pad_group_outside">Garder le groupe ouvert jusqu’à un appui en dehors</string>
     <string name="pad_group_close">Fermer le groupe</string>
+    <string name="pad_picture">Image</string>
+    <string name="pad_picture_choose">Choisir une image</string>
+    <string name="pad_picture_warning">Enregistrez d’abord votre disposition. Changer d’application peut arrêter la diffusion.</string>
+    <string name="pad_picture_failed">Impossible d’utiliser cette image. Essayez un fichier JPEG ou PNG plus petit.</string>
+    <string name="pad_picture_full">Plus de place pour les images de boutons.</string>
 </resources>

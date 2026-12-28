@@ -195,4 +195,9 @@
     <string name="pad_group_press">打开按钮组，按一次按钮后关闭</string>
     <string name="pad_group_outside">打开按钮组，点按组外时关闭</string>
     <string name="pad_group_close">关闭按钮组</string>
+    <string name="pad_picture">图片</string>
+    <string name="pad_picture_choose">选择图片</string>
+    <string name="pad_picture_warning">请先保存布局。切换应用可能会结束串流。</string>
+    <string name="pad_picture_failed">无法使用此图片。请尝试较小的 JPEG 或 PNG 文件。</string>
+    <string name="pad_picture_full">没有足够空间存储更多按钮图片。</string>
 </resources>

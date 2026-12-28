@@ -195,4 +195,9 @@
     <string name="pad_group_press">Відкрити групу й закрити після одного натискання</string>
     <string name="pad_group_outside">Відкрити групу й закрити після дотику поза нею</string>
     <string name="pad_group_close">Закрити групу</string>
+    <string name="pad_picture">Зображення</string>
+    <string name="pad_picture_choose">Вибрати зображення</string>
+    <string name="pad_picture_warning">Спершу збережіть розкладку. Перехід до іншої програми може завершити трансляцію.</string>
+    <string name="pad_picture_failed">Не вдалося використати зображення. Спробуйте менший файл JPEG або PNG.</string>
+    <string name="pad_picture_full">Бракує місця для зображень кнопок.</string>
 </resources>

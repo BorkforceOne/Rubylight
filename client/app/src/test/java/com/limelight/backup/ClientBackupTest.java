@@ -13,6 +13,9 @@ import android.net.Uri;
 import android.preference.PreferenceManager;
 
 import com.limelight.R;
+import com.limelight.binding.input.pad.PadCustomButton;
+import com.limelight.binding.input.pad.PadLayout;
+import com.limelight.binding.input.pad.PadPictures;
 import com.limelight.binding.input.GamepadStickCalibration;
 import com.limelight.preferences.PreferenceConfiguration;
 
@@ -75,6 +78,28 @@ public class ClientBackupTest {
             //noinspection ResultOfMethodCallIgnored
             idFile.delete();
         }
+    }
+
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void fullBackupRestoresButtonPictureAlongsideLayout() throws Exception {
+        SharedPreferences store = context.getSharedPreferences("osc_modern", Context.MODE_PRIVATE);
+        android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888);
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bytes);
+        String encoded = Base64.getEncoder().encodeToString(bytes.toByteArray());
+        PadCustomButton button = new PadCustomButton("fire");
+        button.setPicture(PadPictures.id(encoded));
+        PadLayout layout = new PadLayout();
+        layout.addCustomButton(button);
+        String key = PadPictures.PREFIX + button.pictureId();
+        store.edit().putString(key, encoded).putString("layout", layout.serialize()).commit();
+        char[] password = "test-backup".toCharArray();
+        String encrypted = manager.exportEncrypted(password, false, FAST_TEST_ITERATIONS);
+        store.edit().clear().commit();
+        manager.restoreEncrypted(encrypted, password, false);
+        String id = PadLayout.parse(store.getString("layout", null)).customButton("fire").pictureId();
+        assertNotNull(PadPictures.decode(id, store.getString(key, null)));
     }
 
     @Test

@@ -195,4 +195,9 @@
     <string name="pad_group_press">グループを開き、ボタンを一度押すと閉じる</string>
     <string name="pad_group_outside">グループを開き、外側をタップするまで表示する</string>
     <string name="pad_group_close">グループを閉じる</string>
+    <string name="pad_picture">画像</string>
+    <string name="pad_picture_choose">画像を選択</string>
+    <string name="pad_picture_warning">先にレイアウトを保存してください。アプリを切り替えると配信が終了することがあります。</string>
+    <string name="pad_picture_failed">この画像は使えません。小さい JPEG または PNG をお試しください。</string>
+    <string name="pad_picture_full">ボタン画像の保存容量が足りません。</string>
 </resources>

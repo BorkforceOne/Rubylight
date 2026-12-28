@@ -82,7 +82,7 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
         OnGenericMotionListener, OnTouchListener, NvConnectionListener,
         OnSystemUiVisibilityChangeListener, GameGestures, StreamView.InputCallbacks,
         PerfOverlayListener, UsbDriverService.UsbDriverStateListener, View.OnKeyListener,
-        com.limelight.ui.StreamWindow {
+        com.limelight.ui.StreamWindow, com.limelight.binding.input.pad.PadPicturePicker.Host {
     // Each concern of the stream lives in a helper that holds this activity.
     final GameOverlays overlays = new GameOverlays(this);
     final GameKeyboardInput keyboardInput = new GameKeyboardInput(this);
@@ -1100,6 +1100,13 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     @Override
     public boolean isDebugOverlay() {
         return overlays.isDebugOverlay();
+    }
+
+    @Override
+    public void onPadPicturePicker(boolean open) {
+        // Entering picture-in-picture closes the layout editor and discards its draft.
+        suppressPipRefCount += open ? 1 : -1;
+        videoOutput.updatePipAutoEnter();
     }
 
     @Override

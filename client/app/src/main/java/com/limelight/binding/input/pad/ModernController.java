@@ -909,9 +909,10 @@ public final class ModernController {
                 unbindPresetForThisGame();
                 load();
             } else {
-                save(closing.draft(), closing.perGame(), closing.forController() ? editTarget : null);
+                save(closing.draftForSave(), closing.perGame(), closing.forController() ? editTarget : null);
             }
         } else load(); // Cancel after a rotation shows the new orientation's saved layout, not the old one.
+        PadPictures.removeUnused(store);
         // Cancel also restores the glyphs and pointer mode the editor previewed.
         overlay.sync(layout, shown, false, prefs.oscOpacity / 100f);
         applyAppearance();

@@ -560,13 +560,14 @@ final class PadCustomButtonView extends View {
         float sunk = skin.sink(pressLevel);
         float innerMin = Math.max(8f * skin.density, minSide - 2f * edge - 2f * sunk);
         float innerWidth = Math.max(8f * skin.density, width - 2f * edge - 2f * sunk);
-        boolean hasIcon = button.icon != null && button.icon != PadCustomButton.Icon.NONE;
+        android.graphics.Bitmap picture = button.picture.isEmpty() ? null : skin.pictures.icons.get(button.picture);
+        boolean hasIcon = picture != null || button.icon != null && button.icon != PadCustomButton.Icon.NONE;
         if (hasIcon) {
             boolean hasCaption = button.label != null && !button.label.isEmpty();
             if (hasCaption) {
                 String text = button.effectiveLabel();
                 float iconCy = button.toggle ? cy - innerMin * 0.16f : cy - innerMin * 0.12f;
-                PadCustomIcons.draw(canvas, skin, button.icon, cx, iconCy, innerMin * 0.23f);
+                PadCustomIcons.draw(canvas, skin, button.icon, picture, cx, iconCy, innerMin * 0.23f);
                 float captionSize = innerMin * 0.20f;
                 float measured = Math.max(1f, skin.textWidth(text, captionSize));
                 float fit = Math.min(1f, (innerWidth * 0.78f) / measured);
@@ -574,7 +575,7 @@ final class PadCustomButtonView extends View {
                 skin.text(canvas, text, cx, captionY, Math.max(8f * skin.density, captionSize * fit));
             } else {
                 float iconCy = button.toggle ? cy - innerMin * 0.08f : cy;
-                PadCustomIcons.draw(canvas, skin, button.icon, cx, iconCy, innerMin * 0.30f);
+                PadCustomIcons.draw(canvas, skin, button.icon, picture, cx, iconCy, innerMin * 0.30f);
             }
         } else {
             String text = button.effectiveLabel();

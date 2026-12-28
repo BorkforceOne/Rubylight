@@ -230,7 +230,7 @@ public final class PadPresetDialog {
                     if (existing != null) {
                         showOverwriteConfirm(context, editor, existing, true, name);
                     } else {
-                        PadNamedPresets.create(editor.store(), name, editor.isLandscape(), editor.draft());
+                        PadNamedPresets.create(editor.store(), name, editor.isLandscape(), editor.draftForSave());
                     }
                 })
                 .create());
@@ -252,13 +252,13 @@ public final class PadPresetDialog {
                         entry.name))
                 .setNegativeButton(android.R.string.cancel, null)
                 .setPositiveButton(R.string.pad_preset_overwrite, (dialog, which) -> {
-                    if (PadNamedPresets.overwrite(editor.store(), entry.id, editor.isLandscape(), editor.draft()) != null) {
+                    if (PadNamedPresets.overwrite(editor.store(), entry.id, editor.isLandscape(), editor.draftForSave()) != null) {
                         editor.onPresetOverwritten(entry.id);
                     }
                 });
         if (offerSaveAsNew) {
             builder.setNeutralButton(R.string.pad_preset_save_as_new, (dialog, which) ->
-                    PadNamedPresets.create(editor.store(), requestedName, editor.isLandscape(), editor.draft()));
+                    PadNamedPresets.create(editor.store(), requestedName, editor.isLandscape(), editor.draftForSave()));
         }
         editor.showSubDialog(builder.create());
     }

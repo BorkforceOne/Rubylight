@@ -195,4 +195,9 @@
     <string name="pad_group_press">Grubu aç ve bir basıştan sonra kapat</string>
     <string name="pad_group_outside">Grubu aç ve dışına dokunana kadar açık tut</string>
     <string name="pad_group_close">Grubu kapat</string>
+    <string name="pad_picture">Resim</string>
+    <string name="pad_picture_choose">Resim seç</string>
+    <string name="pad_picture_warning">Önce düzeni kaydedin. Uygulama değiştirmek yayını sonlandırabilir.</string>
+    <string name="pad_picture_failed">Bu resim kullanılamıyor. Daha küçük bir JPEG veya PNG deneyin.</string>
+    <string name="pad_picture_full">Daha fazla düğme resmi için yer yok.</string>
 </resources>

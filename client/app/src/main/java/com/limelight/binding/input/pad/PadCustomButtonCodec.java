@@ -66,7 +66,7 @@ public final class PadCustomButtonCodec {
             boolean hasIcon = b.icon != null && b.icon != PadCustomButton.Icon.NONE;
             boolean hasHaptic = b.haptic != null && !b.haptic.isDefault();
             boolean hasSecondary = b.secondary != null;
-            boolean hasGroup = !b.groupId.isEmpty();
+            boolean hasGroup = !b.groupId.isEmpty() || !b.picture.isEmpty();
             if (hasIcon || hasHaptic || hasSecondary || hasGroup) {
                 out.append(',').append(hasIcon ? b.icon.token() : "");
             }
@@ -77,6 +77,7 @@ public final class PadCustomButtonCodec {
                 out.append(',').append(hasSecondary ? b.secondary.formatWire() : "");
             }
             if (hasGroup) out.append(',').append(escape(b.groupId));
+            if (!b.picture.isEmpty()) out.append(',').append(b.picture);
         }
     }
 
@@ -151,6 +152,7 @@ public final class PadCustomButtonCodec {
     private static boolean sameCustomButtonFields(PadCustomButton a, PadCustomButton b) {
         if (!java.util.Objects.equals(a.id, b.id)
                 || a.shape != b.shape
+                || !a.picture.equals(b.picture)
                 || !a.groupId.equals(b.groupId)
                 || a.bindingKind != b.bindingKind
                 || a.opacity != b.opacity
@@ -283,6 +285,7 @@ public final class PadCustomButtonCodec {
             if (fields.length >= 15 && !fields[14].isEmpty()) {
                 b.secondary = PadButtonAction.parseWire(fields[14]);
             }
+            if (fields.length > 16) b.setPicture(fields[16]);
             if (fields.length > 15) b.groupId = PadTouchZone.sanitizeId(unescape(fields[15]), "");
             if (kind == PadCustomButton.BindingKind.GROUP) b.setGroup(b.closeAfterPress);
             return b;
@@ -472,6 +475,7 @@ public final class PadCustomButtonCodec {
             jsonField(sb, "haptic", b.haptic != null ? b.haptic.format() : "").append(',');
             jsonField(sb, "switch_preset_id", b.switchPresetId != null ? b.switchPresetId : "").append(',');
             jsonBool(sb, "switch_toggle_back", b.switchToggleBack);
+            if (!b.picture.isEmpty()) jsonField(sb.append(','), "picture", b.picture);
             if (!b.groupId.isEmpty()) jsonField(sb.append(','), "group", b.groupId);
             if (b.bindingKind == PadCustomButton.BindingKind.GROUP) {
                 jsonBool(sb.append(','), "close_after_press", b.closeAfterPress);
@@ -605,6 +609,7 @@ public final class PadCustomButtonCodec {
             if (!secondaryWire.isEmpty()) {
                 b.secondary = PadButtonAction.parseWire(secondaryWire);
             }
+            b.setPicture(map.str("picture", ""));
             b.groupId = PadTouchZone.sanitizeId(map.str("group", ""), "");
             if (kind == PadCustomButton.BindingKind.GROUP) b.setGroup(map.bool("close_after_press", true));
             return b;

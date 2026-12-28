@@ -195,4 +195,9 @@
     <string name="pad_group_press">Apri un gruppo e chiudilo dopo un tocco</string>
     <string name="pad_group_outside">Apri un gruppo e tienilo aperto finché non tocco fuori</string>
     <string name="pad_group_close">Chiudi gruppo</string>
+    <string name="pad_picture">Immagine</string>
+    <string name="pad_picture_choose">Scegli un’immagine</string>
+    <string name="pad_picture_warning">Salva prima la disposizione. Cambiare app può interrompere lo streaming.</string>
+    <string name="pad_picture_failed">Impossibile usare questa immagine. Prova un JPEG o PNG più piccolo.</string>
+    <string name="pad_picture_full">Spazio insufficiente per altre immagini dei pulsanti.</string>
 </resources>

@@ -9,6 +9,7 @@ import com.limelight.binding.input.pad.PadCustomButton;
 import com.limelight.binding.input.pad.PadLayout;
 import com.limelight.binding.input.pad.PadNamedPresets;
 import com.limelight.binding.input.pad.PadTouchZone;
+import com.limelight.binding.input.pad.PadPictures;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -70,6 +71,7 @@ final class TouchPresetTransfer {
             require(ids.put(entry.id, "_" + ids.size()) == null);
         }
         JSONArray rows = new JSONArray();
+        Set<String> referenced = new TreeSet<>();
         int remaining = MAX_BACKUP_FILE_BYTES;
         for (PadNamedPresets.Entry entry : entries) {
             try {
@@ -82,14 +84,21 @@ final class TouchPresetTransfer {
                 remaining -= (land == null ? 0 : land.length()) + (port == null ? 0 : port.length());
                 require(remaining >= 0);
                 rows.put(new JSONArray().put(ids.get(entry.id)).put(entry.name).put(entry.updatedAtMs)
-                        .put(checkedLayout(land, ids)).put(checkedLayout(port, ids)));
+                        .put(checkedLayout(land, ids, referenced)).put(checkedLayout(port, ids, referenced)));
             } catch (MissingTarget e) {
                 throw e;
             } catch (IOException e) {
                 throw new InvalidPreset(entry.name, e);
             }
         }
-        byte[] raw = new JSONObject().put(SCHEMA, rows).toString().getBytes(StandardCharsets.UTF_8);
+        JSONObject document = new JSONObject().put(SCHEMA, rows);
+        JSONArray pictures = new JSONArray();
+        for (String id : referenced) {
+            Object value = snapshot.get(PadPictures.PREFIX + id);
+            if (value instanceof String && PadPictures.decode(id, (String) value) != null) pictures.put(value);
+        }
+        if (pictures.length() > 0) document.put("pictures", pictures);
+        byte[] raw = document.toString().getBytes(StandardCharsets.UTF_8);
         try {
             // Even before the envelope header, base64 expands the payload by at least 4/3.
             require(raw.length <= MAX_BACKUP_FILE_BYTES * 3 / 4);
@@ -121,6 +130,7 @@ final class TouchPresetTransfer {
     // Read a fixed-depth schema. Reject extra fields, duplicate IDs, type coercion and trailing data.
     private static Preview read(SharedPreferences store, String json) throws IOException {
         List<Addition> additions = new ArrayList<>();
+        Map<String, String> pictures = new HashMap<>();
         Set<String> names = existingNames(store);
         Map<String, String> ids = new HashMap<>();
         try (JsonReader in = new JsonReader(new StringReader(json))) {
@@ -151,17 +161,29 @@ final class TouchPresetTransfer {
                 additions.add(new Addition(id, name, uniqueName(names, name), updated, land, port));
             }
             in.endArray();
+            if (in.hasNext()) {
+                require("pictures".equals(in.nextName()));
+                in.beginArray();
+                while (in.hasNext()) {
+                    String encoded = string(in);
+                    String id = PadPictures.id(encoded);
+                    require(pictures.put(id, encoded) == null && PadPictures.decode(id, encoded) != null);
+                }
+                in.endArray();
+            }
             in.endObject();
             require(!additions.isEmpty() && in.peek() == JsonToken.END_DOCUMENT);
         } catch (IllegalStateException | NumberFormatException e) {
             throw new IOException("Invalid touch preset data", e);
         }
+        Set<String> referenced = new TreeSet<>();
         // All IDs must be allocated before resolving forward references and cycles.
         for (Addition addition : additions) {
-            addition.land = checkedLayout(addition.land, ids);
-            addition.port = checkedLayout(addition.port, ids);
+            addition.land = checkedLayout(addition.land, ids, referenced);
+            addition.port = checkedLayout(addition.port, ids, referenced);
         }
-        return new Preview(additions);
+        require(referenced.containsAll(pictures.keySet()));
+        return new Preview(additions, pictures);
     }
 
     private static String string(JsonReader in) throws IOException {
@@ -175,7 +197,7 @@ final class TouchPresetTransfer {
         return null;
     }
 
-    private static String checkedLayout(String wire, Map<String, String> ids) throws IOException {
+    private static String checkedLayout(String wire, Map<String, String> ids, Set<String> referenced) throws IOException {
         if (wire == null) return null;
         require(wire.length() <= MAX_LAYOUT && (wire.startsWith("v1") || wire.startsWith("v2")));
         PadLayout layout = PadLayout.parse(wire);
@@ -185,6 +207,7 @@ final class TouchPresetTransfer {
         String v1 = wire.startsWith("v2") ? "v1" + wire.substring(2) : wire;
         require(canonical.equals(v1) || matchesRoundedControls(layout, v1));
         for (PadCustomButton button : layout.customButtons()) {
+            if (!button.pictureId().isEmpty()) referenced.add(button.pictureId());
             if (button.bindingKind == SWITCH_LAYOUT) {
                 button.switchPresetId = target(ids, button.switchPresetId);
             }
@@ -295,7 +318,10 @@ final class TouchPresetTransfer {
     static final class Preview {
         private final List<Addition> additions;
 
-        private Preview(List<Addition> additions) {
+        private final Map<String, String> pictures;
+
+        private Preview(List<Addition> additions, Map<String, String> pictures) {
+            this.pictures = pictures;
             this.additions = additions;
         }
 
@@ -318,6 +344,12 @@ final class TouchPresetTransfer {
                 Set<String> names = existingNames(store);
                 for (Addition a : additions) require(available(store, a.id) && names.add(a.name));
                 SharedPreferences.Editor edit = store.edit();
+                if (!pictures.isEmpty()) {
+                    require(PadPictures.fits(store.getAll(), pictures));
+                    for (Map.Entry<String, String> p : pictures.entrySet()) {
+                        edit.putString(PadPictures.PREFIX + p.getKey(), p.getValue());
+                    }
+                }
                 for (Addition a : additions) {
                     edit.putString(metaKey(a.id), PadNamedPresets.formatMeta(a.updated, a.name));
                     if (a.land != null) edit.putString(layoutKey(a.id, true), a.land);

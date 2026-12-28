@@ -1,0 +1,114 @@
+/** The picker stores a bounded, rotated thumbnail and keeps the original off disk and out of layouts. */
+package com.limelight.binding.input.pad;
+
+import android.app.Application;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.media.ExifInterface;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 33, application = Application.class, qualifiers = "w800dp-h360dp-land-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public class PadPicturesTest extends ModernControllerHarness {
+    private static String picture() throws IOException {
+        Bitmap bitmap = Bitmap.createBitmap(640, 320, Bitmap.Config.ARGB_8888);
+        bitmap.eraseColor(Color.BLUE);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
+        return PadPictures.thumbnail(new ByteArrayInputStream(out.toByteArray()));
+    }
+
+    @Test public void pictureIsBoundedAndCopiesKeepOnlyTheReference() throws Exception {
+        String encoded = picture();
+        String id = PadPictures.id(encoded);
+        Bitmap thumbnail = PadPictures.decode(id, encoded);
+        assertNotNull(thumbnail);
+        assertEquals(96, thumbnail.getWidth());
+        assertEquals(96, thumbnail.getHeight());
+        assertEquals(Color.BLUE, thumbnail.getPixel(48, 48));
+        assertEquals(Color.TRANSPARENT, thumbnail.getPixel(48, 3));
+        PadCustomButton button = new PadCustomButton("icon");
+        button.setIcon(PadCustomButton.Icon.FIRE);
+        button.setPicture(id);
+        PadLayout layout = new PadLayout();
+        layout.addCustomButton(button.duplicate("copy"));
+        String wire = layout.copy().serialize();
+        assertFalse(wire.contains(encoded));
+        PadCustomButton copy = PadLayout.parse(wire).customButton("copy");
+        assertEquals(id, copy.pictureId());
+        assertNull(PadPictures.decode(id, null));
+        assertNull(PadPictures.decode(id, encoded + "broken"));
+        assertEquals(PadCustomButton.Icon.FIRE, copy.icon);
+        copy.setPicture("content://private/picture");
+        assertEquals("", copy.pictureId());
+        PadLayout json = new PadLayout();
+        assertTrue(PadCustomButtonCodec.applyJson(json, PadCustomButtonCodec.toJson(layout)));
+        assertEquals(wire, json.serialize());
+    }
+
+    @Test public void rotationAndReflectionFollowExif() {
+        float[] points = {5, 2};
+        PadPictures.orientation(ExifInterface.ORIENTATION_ROTATE_90).mapPoints(points);
+        assertArrayEquals(new float[]{-2, 5}, points, .01f);
+        PadPictures.orientation(ExifInterface.ORIENTATION_TRANSVERSE).mapPoints(points);
+        assertArrayEquals(new float[]{-5, 2}, points, .01f);
+    }
+
+    @Test public void invalidAndOversizedSourcesAreRejected() {
+        assertThrows(IOException.class, () -> PadPictures.thumbnail(new ByteArrayInputStream(new byte[8])));
+        assertThrows(IOException.class, () -> PadPictures.thumbnail(
+                new ByteArrayInputStream(new byte[12 * 1024 * 1024 + 1])));
+    }
+
+    @Test public void cancelFromTheDocumentPickerKeepsTheOriginalButton() {
+        android.app.Activity activity = (android.app.Activity) frame.getContext();
+        PadPicturePicker.open(activity, encoded -> fail("Cancelled selection applied"));
+        PadPicturePicker picker = (PadPicturePicker) activity.getFragmentManager().findFragmentByTag("padPicture");
+        assertNotNull(picker);
+        picker.onActivityResult(1, android.app.Activity.RESULT_CANCELED, null);
+        activity.getFragmentManager().executePendingTransactions();
+        assertNull(activity.getFragmentManager().findFragmentByTag("padPicture"));
+    }
+
+    @Test public void deletingOneCopyKeepsTheThumbnailUntilTheLastLayoutLetsGo() throws Exception {
+        android.content.SharedPreferences store = PadNamedPresets.store(frame.getContext());
+        String encoded = picture();
+        String id = PadPictures.id(encoded);
+        PadLayout layout = new PadLayout();
+        PadCustomButton button = new PadCustomButton("key");
+        button.setPicture(id);
+        layout.addCustomButton(button);
+        store.edit().putString(PadPictures.PREFIX + id, encoded)
+                .putString("portrait", layout.serialize()).putString("landscape", layout.copy().serialize()).commit();
+        store.edit().remove("portrait").commit();
+        PadPictures.removeUnused(store);
+        assertTrue(store.contains(PadPictures.PREFIX + id));
+        store.edit().remove("landscape").commit();
+        PadPictures.removeUnused(store);
+        assertFalse(store.contains(PadPictures.PREFIX + id));
+    }
+
+    @Test public void cancelledEditDoesNotSaveThePicture() throws Exception {
+        ModernController pad = controller(GAME);
+        pad.startEditing();
+        PadEditor editor = (PadEditor) frame.getChildAt(frame.getChildCount() - 1);
+        editor.addCustomButton();
+        String encoded = picture();
+        editor.acceptPicture(editor.selectedButton(), encoded);
+        assertEquals(PadPictures.id(encoded), editor.selectedButton().pictureId());
+        pad.finishEditing(false);
+        assertFalse(editor.store().contains(PadPictures.PREFIX + PadPictures.id(encoded)));
+    }
+}

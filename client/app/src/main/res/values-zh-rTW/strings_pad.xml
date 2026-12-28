@@ -195,4 +195,9 @@
     <string name="pad_group_press">開啟群組，按一次按鈕後關閉</string>
     <string name="pad_group_outside">開啟群組，點按群組外時關閉</string>
     <string name="pad_group_close">關閉群組</string>
+    <string name="pad_picture">圖片</string>
+    <string name="pad_picture_choose">選擇圖片</string>
+    <string name="pad_picture_warning">請先儲存配置。切換應用程式可能會結束串流。</string>
+    <string name="pad_picture_failed">無法使用此圖片。請嘗試較小的 JPEG 或 PNG 檔案。</string>
+    <string name="pad_picture_full">沒有足夠空間儲存更多按鈕圖片。</string>
 </resources>

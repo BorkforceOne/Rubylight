@@ -12,6 +12,7 @@ import com.limelight.binding.input.pad.PadLayout;
 import com.limelight.binding.input.pad.PadLayoutKeys;
 import com.limelight.binding.input.pad.PadNamedPresets;
 import com.limelight.binding.input.pad.PadTouchZone;
+import com.limelight.binding.input.pad.PadPictures;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -59,6 +60,31 @@ public class TouchPresetTransferTest {
 
     private static String row(String id, String layout) {
         return new JSONArray().put(id).put("Name").put(42).put(layout).put(JSONObject.NULL).toString();
+    }
+
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void onlyReferencedThumbnailsTravelWithAPreset() throws Exception {
+        android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888);
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bytes);
+        String encoded = android.util.Base64.encodeToString(bytes.toByteArray(), android.util.Base64.NO_WRAP);
+        PadCustomButton button = new PadCustomButton("fire");
+        button.setPicture(PadPictures.id(encoded));
+        PadLayout layout = new PadLayout();
+        layout.addCustomButton(button);
+        PadNamedPresets.create(store, "Pictures", true, layout);
+        String key = PadPictures.PREFIX + button.pictureId();
+        store.edit().putString(key, encoded).putString(PadPictures.PREFIX + "other", "private").commit();
+        String file = TouchPresetTransfer.export(store, password);
+        store.edit().clear().commit();
+        TouchPresetTransfer.Preview preview = TouchPresetTransfer.prepare(store, file, password);
+        assertTrue(store.getAll().isEmpty());
+        preview.apply(store);
+        assertEquals(encoded, store.getString(key, null));
+        assertFalse(store.contains(PadPictures.PREFIX + "other"));
+        String id = PadNamedPresets.findByName(store, "Pictures").id;
+        assertEquals(layout.serialize(), PadNamedPresets.readLayout(store, id, true).serialize());
     }
 
     @Test

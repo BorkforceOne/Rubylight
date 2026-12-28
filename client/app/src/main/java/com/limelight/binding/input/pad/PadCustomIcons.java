@@ -14,6 +14,16 @@ final class PadCustomIcons {
     private PadCustomIcons() {
     }
 
+    static void draw(Canvas canvas, PadSkin70 skin, PadCustomButton.Icon fallback, android.graphics.Bitmap picture,
+                     float cx, float cy, float r) {
+        if (picture == null) {
+            draw(canvas, skin, fallback, cx, cy, r);
+            return;
+        }
+        skin.iconRect.set(cx - r, cy - r, cx + r, cy + r);
+        canvas.drawBitmap(picture, null, skin.iconRect, skin.fill(android.graphics.Color.WHITE));
+    }
+
     /** Draws {@code icon} centered at ({@code cx}, {@code cy}) within radius {@code r}; no-op for {@code NONE}. */
     static void draw(Canvas canvas, PadSkin70 skin, PadCustomButton.Icon icon, float cx, float cy, float r) {
         if (canvas == null || skin == null || icon == null || icon == PadCustomButton.Icon.NONE || r <= 0f) {
