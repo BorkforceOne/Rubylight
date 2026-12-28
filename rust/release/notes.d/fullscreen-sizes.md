@@ -1,1 +1,0 @@
-- **Larger menus in older games.** On a virtual display, choose a lower resolution in games that support fullscreen mode switching while keeping your desktop at native resolution. Rubylight automatically offers 75% and 50% sizes where they fit, including a 1512×945 option on 3024×1964 displays.

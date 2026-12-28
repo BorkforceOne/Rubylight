@@ -25,6 +25,7 @@ Rubylight, called Butterpollo until rc.29, is written in Rust: host, native help
 - **Automatic settings.** Adjust individual choices in each group and see which ones you’ve overridden. Reset error correction or the display restore delay to let Rubylight adapt again.
 - **Back grip combinations.** Make one grip press several buttons and triggers together. Set it for one game or all games.
 - **Stick touch from movement.** Choose how far a stick moves before the virtual Steam Controller reports a touch, for all games or one. The default is 10%, and 0 turns simulated touch off.
+- **Larger menus in older games.** On a virtual display, choose a lower resolution in games that support fullscreen mode switching while your desktop stays at native resolution. Rubylight offers 75% and 50% sizes where they fit, including 1512×945 on 3024×1964 displays.
 - **Private games on Linux.** The optional Rubylight Gamescope package adds HDR and fractional refresh rates. In our measurements, a game using V-Sync at 120 fps reached the stream in 2.8 ms instead of 23.4 ms.
 
 #### Picture and sound
