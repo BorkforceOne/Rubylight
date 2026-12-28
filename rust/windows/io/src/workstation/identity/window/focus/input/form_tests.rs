@@ -380,12 +380,42 @@ impl Work {
         event
     }
 
+    #[track_caller]
     fn pin_pointer(&self, at: (u32, u32)) -> Result<FocusPin> {
+        self.uncovered(at);
         let (x, y) = self.point(at);
         match self.desktop {
             None => self.window.pin_pointer_target(x, y),
             Some(_) => self.window.pin_desktop_pointer((0, 0), x, y),
         }
+    }
+
+    /// Another program's window over the form gets its clicks, and that says nothing about the input.
+    /// Windows does that by itself: its firewall asks about each fresh test program that opens a port,
+    /// and dims the whole screen until somebody answers.
+    #[track_caller]
+    fn uncovered(&self, (x, y): (u32, u32)) {
+        let (width, height) = self.window.size();
+        if x >= width || y >= height {
+            return;
+        }
+        let (left, top) = self.window.client_origin();
+        let at = POINT {
+            x: left + x as i32,
+            y: top + y as i32,
+        };
+        let (mut class, mut owner) = ([0u16; 64], 0);
+        // SAFETY: a look at whatever window is there, into live locals.
+        let length = unsafe {
+            let over = WindowFromPoint(at);
+            GetWindowThreadProcessId(over, Some(&mut owner));
+            GetClassNameW(over, &mut class)
+        };
+        assert!(
+            owner == 0 || owner == std::process::id(),
+            "a {:?} window of process {owner} lies over the form",
+            String::from_utf16_lossy(&class[..length as usize])
+        );
     }
 
     fn pinned(&self, at: Option<(u32, u32)>) -> bool {
