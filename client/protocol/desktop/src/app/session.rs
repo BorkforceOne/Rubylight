@@ -1885,6 +1885,41 @@ impl App {
         if let Some(action) = self.overlay.pending_radial_action.take() {
             self.apply_radial_pointer_action(action);
         }
+        if std::mem::take(&mut self.overlay.turn_off_native)
+            && let Some((streaming, _)) = self.streaming.as_mut()
+        {
+            let network = self
+                .launcher
+                .network
+                .kind(&self.launcher.profiles.home_wifi);
+            let app = streaming.app();
+            let saved = match config::turn_off_native(
+                (&app.uuid, app.id),
+                self.hosts
+                    .get_mut(streaming.host_id)
+                    .map(|host| &mut host.record),
+                self.launcher.profiles.profile_mut(network),
+                &mut self.launcher.settings,
+            ) {
+                Some(config::DecoderOverrideFile::Hosts) => save_hosts(&self.store, &self.hosts),
+                Some(config::DecoderOverrideFile::Profiles) => {
+                    self.store.save_profiles(&self.launcher.profiles)
+                }
+                None => Ok(()),
+            };
+            self.overlay
+                .disk_io
+                .schedule_settings(Instant::now(), true, false);
+            streaming.settings.native_decoding = config::NativeDecoding::Off;
+            if let Err(error) = saved {
+                eprintln!("nightjar: saving the decoder override failed: {error}");
+                streaming.show_toast(save_failed_text(self.store.dir()));
+            } else {
+                streaming.show_toast(tr(
+                    "Native decoders are off. FFmpeg will decode the next stream.",
+                ));
+            }
+        }
         if std::mem::take(&mut self.overlay.screenshot_after_menu) {
             self.screenshot_requested = true;
             if let Some((s, _)) = self.streaming.as_mut() {

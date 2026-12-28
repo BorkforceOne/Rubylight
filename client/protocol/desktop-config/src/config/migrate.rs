@@ -3,7 +3,8 @@
 use serde::Deserialize;
 
 use super::{
-    DEADZONE, DISPLAY_SCALES, FramePacing, MIC_GAIN, MIC_GAIN_STEP, RENDER_SCALE, Settings,
+    DEADZONE, DISPLAY_SCALES, FramePacing, MIC_GAIN, MIC_GAIN_STEP, NativeDecoding, RENDER_SCALE,
+    Settings,
 };
 
 pub(super) fn render_scale<'de, D: serde::Deserializer<'de>>(
@@ -132,7 +133,38 @@ pub(super) fn migrate_raw_settings(values: &mut serde_json::Map<String, serde_js
         }
         values.insert("settings_version".to_owned(), 6.into());
     }
+    // Off was the switch's default, as Automatic is the choice's. On Linux that
+    // decodes natively once the GPU passes its check, which is new to whoever used an earlier
+    // version.
+    let earlier = !values.contains_key("native_decoding");
+    let old_on = values
+        .get("native_decoders")
+        .and_then(serde_json::Value::as_bool)
+        == Some(true);
+    fold_native_decoders(values, NativeDecoding::Automatic);
+    let automatic = serde_json::json!(NativeDecoding::Automatic);
+    let choice = values
+        .entry("native_decoding")
+        .or_insert_with(|| automatic.clone());
+    let tell = earlier && !old_on && cfg!(target_os = "linux") && *choice == automatic;
+    values.entry("native_decoders_note").or_insert(tell.into());
     fold_earlier_keys(values);
+}
+
+/// The switch `native_decoders` of earlier versions as `native_decoding`: on meant every native
+/// decoder and still does, `off` is what off means in that layer. A value saved under the new key
+/// wins.
+pub(super) fn fold_native_decoders(
+    values: &mut serde_json::Map<String, serde_json::Value>,
+    off: NativeDecoding,
+) {
+    let saved = values.remove("native_decoders");
+    if let Some(on) = saved.and_then(|value| value.as_bool()) {
+        let choice = if on { NativeDecoding::On } else { off };
+        values
+            .entry("native_decoding")
+            .or_insert_with(|| serde_json::json!(choice));
+    }
 }
 
 /// The CPU was a Mac's PyroWave decoder up to 8.1.2 and every save wrote it with all settings, so a
@@ -172,11 +204,13 @@ pub(super) fn tidy_layer(saved: &mut serde_json::Value) {
 
 /// Carries what earlier versions saved under other keys over to today's, in any layer: the main
 /// settings, a profile's, a PC's, a game's or an import's. Then drops the keys nothing reads any more.
+/// A layer's old off switch stays off: only the main settings' old off becomes `Automatic`.
 pub(super) fn fold_earlier_keys(values: &mut serde_json::Map<String, serde_json::Value>) {
     fold_sharp_color(values);
     fold_lower_bitrate(values);
     fold_overlay_opacity(values);
     fold_ultra(values);
+    fold_native_decoders(values, NativeDecoding::Off);
     drop_retired_keys(values);
 }
 

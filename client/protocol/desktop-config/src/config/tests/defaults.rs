@@ -1617,3 +1617,107 @@ fn a_list_without_ultra_low_latency_marks_low_latency_for_it() {
     }
     assert!(FramePacing::ALL.contains(&FramePacing::Ultra.offered()));
 }
+
+/// Whoever had the switch on keeps every native decoder. Its off was the default and becomes the
+/// default choice, except where it was chosen for a PC, a game or a profile.
+#[test]
+fn the_native_decoders_switch_becomes_a_choice_and_says_once_that_the_default_changed() {
+    use super::super::NativeDecoding::{Automatic, Off, On};
+    let default_note = cfg!(target_os = "linux");
+    let dir = std::env::temp_dir().join(format!("nightjar-native-migrate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let store = Store::at(dir.clone()).unwrap();
+    let file = dir.join("settings.json");
+    let choice = |s: &Settings| (s.native_decoding, s.native_decoders_note);
+    assert_eq!(
+        choice(&store.settings()),
+        (Automatic, default_note),
+        "a new install"
+    );
+    for (saved, expected) in [
+        (r#"{"native_decoders":true}"#, (On, false)),
+        (r#"{"native_decoders":false}"#, (Automatic, default_note)),
+        (r#"{"fps":90}"#, (Automatic, default_note)),
+        (
+            r#"{"native_decoders":true,"native_decoding":"Off"}"#,
+            (Off, false),
+        ),
+        (r#"{"native_decoding":"Automatic"}"#, (Automatic, false)),
+    ] {
+        std::fs::write(&file, saved).unwrap();
+        let loaded = store.settings();
+        assert_eq!(choice(&loaded), expected, "{saved}");
+        // Saved whole, or with the note cleared: neither asks for it again.
+        store.save_settings(&loaded).unwrap();
+        assert_eq!(store.settings(), loaded, "{saved}");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains(r#""native_decoders":"#), "{text}");
+        let mut cleared = loaded.clone();
+        cleared.native_decoders_note = false;
+        store.save_settings(&cleared).unwrap();
+        assert_eq!(choice(&store.settings()), (expected.0, false), "{saved}");
+        std::fs::write(&file, saved).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+
+    let base = |native_decoding| Settings {
+        native_decoding,
+        ..Settings::default()
+    };
+    for (saved, over_on, over_off) in [
+        ("{}", On, Off),
+        (r#"{"native_decoders":true}"#, On, On),
+        (r#"{"native_decoders":false}"#, Off, Off),
+        (r#"{"native_decoding":"Automatic"}"#, Automatic, Automatic),
+    ] {
+        let layer: Overrides = serde_json::from_str(saved).unwrap();
+        assert_eq!(layer.apply(&base(On)).native_decoding, over_on, "{saved}");
+        assert_eq!(layer.apply(&base(Off)).native_decoding, over_off, "{saved}");
+    }
+}
+
+#[test]
+fn turn_off_native_reaches_the_effective_override() {
+    for choice in [NativeDecoding::Automatic, NativeDecoding::On] {
+        for depth in 0..=3 {
+            let mut main = Settings {
+                native_decoding: choice,
+                ..Settings::default()
+            };
+            let mut own = Overrides::default();
+            own.capture(&main, &["native_decoding"]);
+            let mut profile = Profile::new(1, "Travel", Overrides::default());
+            let mut pc = HostRecord::default();
+            if depth >= 1 {
+                profile.settings = own.clone();
+            }
+            if depth >= 2 {
+                pc.settings = Some(own.clone());
+            }
+            if depth == 3 {
+                pc.save_app_settings("game", 7, own.clone());
+            }
+            let file = turn_off_native(("game", 7), Some(&mut pc), Some(&mut profile), &mut main);
+            assert_eq!(
+                file,
+                match depth {
+                    0 => None,
+                    1 => Some(DecoderOverrideFile::Profiles),
+                    _ => Some(DecoderOverrideFile::Hosts),
+                }
+            );
+            assert_eq!(main.native_decoding, NativeDecoding::Off);
+            let base = pc.settings(&profile.settings.apply(&main));
+            let next = pc
+                .app_settings("game", 7)
+                .map_or_else(|| base.clone(), |game| game.apply(&base));
+            assert_eq!(next.native_decoding, NativeDecoding::Off);
+            if depth >= 2 {
+                assert_eq!(profile.settings, own);
+            }
+            if depth == 3 {
+                assert_eq!(pc.settings, Some(own));
+            }
+        }
+    }
+}

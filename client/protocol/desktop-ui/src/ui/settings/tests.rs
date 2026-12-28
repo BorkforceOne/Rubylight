@@ -196,16 +196,16 @@ fn every_listed_row_names_a_setting_and_says_its_value() {
         ),
         "On"
     );
-    assert_eq!(value(Settings::default(), "native_decoders"), "Off");
+    assert_eq!(value(Settings::default(), "native_decoding"), "Automatic");
     assert_eq!(
         value(
             Settings {
-                native_decoders: true,
+                native_decoding: crate::config::NativeDecoding::Off,
                 ..Settings::default()
             },
-            "native_decoders"
+            "native_decoding"
         ),
-        "On"
+        "Off"
     );
     assert_eq!(
         value(Settings::default(), "network_grace_ms"),

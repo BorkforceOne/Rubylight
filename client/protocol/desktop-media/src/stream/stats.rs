@@ -318,6 +318,12 @@ fn decoder_stats(timing: &pipeline::DecodeWindow, decode_ms: Option<f32>) -> Sta
 }
 
 impl Streaming {
+    /// Whether one of Nightjar's own decoders has the stream, not FFmpeg
+    /// (`pipeline::Decoder::install_native`).
+    pub fn decodes_natively(&self) -> bool {
+        lock(&self.shared.decoder_name).ends_with("(direct)")
+    }
+
     /// Recomputes the overlay text once a second. Returns whether it changed.
     pub fn update_overlay(&mut self) -> bool {
         let started = *self.window.started.get_or_insert_with(Instant::now);
@@ -462,7 +468,13 @@ impl Streaming {
                 .as_deref(),
             }),
         ));
-        lines.push(("Decoder".into(), lock(&self.shared.decoder_name).clone()));
+        let mut decoder = lock(&self.shared.decoder_name).clone();
+        if self.shared.native_fallback.load(Ordering::Relaxed)
+            && !matches!(decoder.as_str(), "openh264" | "libde265" | "rav1d")
+        {
+            decoder = format!("FFmpeg ({decoder})");
+        }
+        lines.push(("Decoder".into(), decoder));
         if self.settings.upscaling != config::Upscaling::Bilinear {
             lines.push(("Upscaling".into(), self.upscaling_line()));
         }

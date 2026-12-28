@@ -1200,6 +1200,20 @@ The picture is the decoder's reference for the next frame, and the renderer need
 
 An earlier pair had pointed at the copy: VA-API pictures sampled in place took 6.66 and 6.29 ms of the render engine a picture (63.1 and 120.2 shown a second), Vulkan video copied 8.43 and 8.28 ms (82.8 and 113.2). The 1.8 to 2.0 ms between them are not the copy, then; what they are (Vulkan video's own decode on this driver is the candidate) is not separated. Not measured: NVIDIA, where Vulkan video is the route by default, and a Radeon.
 
+## December 22: Nightjar's own VA-API decoder against FFmpeg's
+
+Asked: does native decoding hold its own on two devices (the decode half of gate M4 in [the parity plan](../docs/designs/30-r71-parity.md)). `nightjar --check-decoders`, release build, FFmpeg 9.1: the bundled 1080p clips at 60 pictures a second, FFmpeg, native, native, FFmpeg in turn, from handing over a picture until the GPU has finished it, key frames left out. p50 / p95 / p99 in ms.
+
+| Device | Codec | Native | FFmpeg |
+| --- | --- | ---: | ---: |
+| Iris Plus 655, iHD 25.2.3, idle (460 pictures each) | H.264 | **1.85 / 2.69 / 3.86** | 1.98 / 2.85 / 4.17 |
+| | HEVC | **1.98 / 2.70 / 3.95** | 2.25 / 2.93 / 4.18 |
+| Radeon 780M, Mesa 26.3.2, `lowlatencydec` (median of six runs, 2760 pictures each) | H.264 | **1.23 / 2.59** / 5.14 | 1.29 / 2.74 / **4.37** |
+| | HEVC | **1.59 / 3.34 / 5.19** | 1.65 / 3.41 / 5.53 |
+| | AV1 | **1.67 / 3.52 / 6.41** | 1.70 / 3.76 / 6.96 |
+
+The Radeon's PC was building at a load of 48 to 110 during the runs, which shows in the tails: over ten runs its H.264 p99 was better natively in five. AV1 waits for a second GPU that decodes it. Not measured: a whole stream, 4K, 120 pictures a second, 10-bit.
+
 ## November 11: what a full optimization review left
 
 Five read-only reviews (host capture and encode; host send, audio and input; Nightjar's protocol crate; Nightjar desktop; Nightjar Android) listed what remained after the November 10 work, each checked against this file first. Everything was built, measured where our hardware reaches, and kept only if it measured no worse. Host fixtures: B = this batch's package, A = the Rubylight 3.11.8 package; RX 7900 XT and Ryzen 7 5800X3D, isolated test host on loopback, the independent receiver with D3D11VA, `e2e.py --record --skip-first 5`, 45 s per run, ABBA. Times in ms, median / p95 / p99. Device runs used the 780M laptop (Nightjar desktop on Windows) and the NUC (Iris 655, Nightjar desktop under headless sway), both against an isolated host on the PC.

@@ -18,7 +18,7 @@ const HIDDEN: &[&str] = &[
     "hdr_calibration",
     "color_lut",
     "prefer_yuv444",
-    "native_decoders",
+    "native_decoding",
     "frame_warp",
     "motion_cover",
     "frame_generation",

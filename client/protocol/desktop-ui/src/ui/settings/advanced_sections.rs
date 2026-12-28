@@ -82,10 +82,18 @@ pub(super) fn draw_advanced_sections(
         ui,
         s,
         rows,
-        &["native_decoders"],
+        &["native_decoding"],
         "Native decoders",
-        "Uses the built-in hardware decoders instead of FFmpeg where available, and falls back to FFmpeg automatically when a stream cannot use it. Turn this off if playback glitches on your GPU; the change applies from the next stream.",
-        |ui, s| toggle(ui, &mut s.native_decoders),
+        "Automatic uses native VA-API on Linux after a GPU check and FFmpeg on Windows. On tries native decoders without checking. If the picture stutters, choose Off to use FFmpeg from the next stream.",
+        |ui, s| {
+            widgets::choice(
+                ui,
+                "native_decoding",
+                &mut s.native_decoding,
+                crate::config::NativeDecoding::ALL,
+                |v| tr(v.label()),
+            )
+        },
     );
     // Linux only, for the whole app: a console or kiosk box draws straight to the display (`kms`).
     if cfg!(target_os = "linux") && local_tools {

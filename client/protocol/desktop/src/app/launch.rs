@@ -1310,9 +1310,7 @@ impl App {
         let refused_now = self.full_chroma_off == Some(ChromaRetry::HostRefused(host_id));
         let (hardware, size) = (self.hardware(&settings), (settings.width, settings.height));
         #[cfg(target_os = "linux")]
-        if crate::dmabuf::renderer_imports(self.renderer) {
-            stream::pipeline::check_native_ahead(settings.native_decoders, hardware);
-        }
+        stream::pipeline::check_native_ahead(settings.native_decoding, hardware);
         // It tries the codec's own 4:4:4 first: what this device decodes of it, and of the plain
         // formats, as a stream without packing has them. Offers follow what the decoder decodes
         // here, not what it is said to. The checks decode on a worker (`LaunchProbe`): a driver

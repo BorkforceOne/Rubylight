@@ -271,7 +271,7 @@ pub(super) const SECTION_KEYS: [&[&[&str]]; SECTION_COUNT] = [
         &["hdr_format"],
         &["prefer_yuv444"],
         &["sdr_10bit"],
-        &["native_decoders"],
+        &["native_decoding"],
         &["display_output"],
         &["steamos_dock_vrr_recovery"],
         &["mcp_troubleshooting_enabled"],

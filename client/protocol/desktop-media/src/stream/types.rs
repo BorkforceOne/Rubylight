@@ -194,7 +194,7 @@ impl LaunchPlan {
         settings.hdr = false;
         settings.sdr_10bit = false;
         settings.prefer_yuv444 = false;
-        settings.native_decoders = false;
+        settings.native_decoding = crate::config::NativeDecoding::Off;
         settings.vrr = false;
         settings.frame_generation = FrameGeneration::Off;
         settings.frame_warp = false;
