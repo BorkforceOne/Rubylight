@@ -202,3 +202,14 @@ fn epic_artifact_changes_keep_the_installed_tile_and_public_game_id() {
         assert_eq!(result.games[0].installed, Some(true));
     }
 }
+
+#[test]
+fn an_epic_playnite_rename_cannot_borrow_a_second_games_store_id() {
+    let scan = Scan::from_games(&[
+        launcher(Source::Epic, "original", "Garden"),
+        launcher(Source::Epic, "other", "Sunset"),
+    ]);
+    let renamed = app(json!({"name":"Sunset", "playnite-name":"Garden",
+        "playnite-id":"p1","playnite-plugin-name":"Epic"}));
+    assert_eq!(scan.playnite_store(&renamed).unwrap().1, "epic:original");
+}

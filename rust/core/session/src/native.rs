@@ -114,7 +114,11 @@ impl Scan {
         };
         text("playnite-id")?;
         let source = Source::of_playnite_plugin(text("playnite-plugin-name")?)?;
-        let title = crate::library::name_key(&app.name);
+        let title = crate::library::name_key(if source == Source::Epic {
+            text("playnite-name").unwrap_or(&app.name)
+        } else {
+            &app.name
+        });
         let game_id = self
             .titles
             .get(&(source.key().to_owned(), title))?
