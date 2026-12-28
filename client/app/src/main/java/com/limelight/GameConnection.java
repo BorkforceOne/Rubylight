@@ -779,7 +779,13 @@ final class GameConnection {
                 game.bitrateHandler.postDelayed(game.showStreamMenuHint, 1500);
             }
         });
+        // The saved PC key and display name belong to this device. Only the live host
+        // knows whether this stream may publish a game shortcut or TV card.
+        if (game.conn == null) return;
+        ComputerDetails live = game.conn.getHostDetails();
         ComputerDetails computer = new ComputerDetails();
+        computer.pairState = live.pairState;
+        computer.permission = live.permission;
         computer.name = game.pcName;
         computer.uuid = game.getIntent().getStringExtra(Game.EXTRA_PC_UUID);
         ShortcutHelper shortcutHelper = new ShortcutHelper(game);
