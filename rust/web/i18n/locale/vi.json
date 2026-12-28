@@ -1712,7 +1712,7 @@
 "Encoding stopped making progress": "Việc mã hóa không tiến triển nữa",
 "Encoding time": "Thời gian mã hóa",
 "Encoding: {encodeMeanMs} ms average, 95% under {encodeP95Ms} ms": "Mã hóa: trung bình {encodeMeanMs} ms, 95% dưới {encodeP95Ms} ms",
-"Encrypts stream traffic on your local network (including Tailscale). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "Mã hóa dữ liệu stream trong mạng cục bộ (gồm cả Tailscale). “Tắt” giảm tải CPU trên thiết bị chậm; “Bắt buộc” chặn thiết bị không mã hóa.",
+"Encrypts stream traffic on your local network (including a system Tailscale VPN). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "Mã hóa dữ liệu stream trong mạng cục bộ (gồm cả VPN Tailscale của hệ thống). “Tắt” giảm tải CPU trên thiết bị chậm; “Bắt buộc” chặn thiết bị không mã hóa.",
 "Encrypts streams outside your local network. Off sends unencrypted video over the internet; Required blocks clients without encryption.": "Mã hóa stream bên ngoài mạng cục bộ. “Tắt” gửi video không mã hóa qua internet; “Bắt buộc” chặn thiết bị không mã hóa.",
 "End": "End",
 "End Work": "Kết thúc Làm việc",

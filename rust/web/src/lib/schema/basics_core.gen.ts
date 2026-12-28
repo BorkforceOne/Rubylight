@@ -452,7 +452,7 @@ export const settings: Setting[] = [
   {
     key: 'lan_encryption_mode',
     label: 'Local network encryption',
-    description: 'Encrypts stream traffic on your local network (including Tailscale). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.',
+    description: 'Encrypts stream traffic on your local network (including a system Tailscale VPN). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.',
     details: 'Required rejects clients that cannot encrypt video and audio. Off disables stream encryption on local connections.',
     category: 'network',
     group: 'Streams',

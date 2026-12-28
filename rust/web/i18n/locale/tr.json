@@ -1712,7 +1712,7 @@
 "Encoding stopped making progress": "Kodlama ilerlemiyor",
 "Encoding time": "Kodlama süresi",
 "Encoding: {encodeMeanMs} ms average, 95% under {encodeP95Ms} ms": "Kodlama: ortalama {encodeMeanMs} ms, %95’i {encodeP95Ms} ms altında",
-"Encrypts stream traffic on your local network (including Tailscale). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "Yerel ağınızdaki (Tailscale dahil) yayın trafiğini şifreler. “Kapalı”, yavaş istemcilerde fazladan CPU yükünü önler; “Zorunlu”, şifreleme kullanmayan istemcileri engeller.",
+"Encrypts stream traffic on your local network (including a system Tailscale VPN). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "Yerel ağınızdaki (sistem Tailscale VPN'i dahil) yayın trafiğini şifreler. “Kapalı”, yavaş istemcilerde fazladan CPU yükünü önler; “Zorunlu”, şifreleme kullanmayan istemcileri engeller.",
 "Encrypts streams outside your local network. Off sends unencrypted video over the internet; Required blocks clients without encryption.": "Yerel ağınızın dışındaki yayınları şifreler. “Kapalı”, videoyu internet üzerinden şifresiz gönderir; “Zorunlu”, şifreleme kullanmayan istemcileri engeller.",
 "End": "End",
 "End Work": "İş oturumunu sonlandır",

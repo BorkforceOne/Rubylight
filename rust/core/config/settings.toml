@@ -1339,7 +1339,7 @@ default = 0
 category = "network"
 group = "Streams"
 label = "Local network encryption"
-description = "Encrypts stream traffic on your local network (including Tailscale). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients."
+description = "Encrypts stream traffic on your local network (including a system Tailscale VPN). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients."
 details = "Required rejects clients that cannot encrypt video and audio. Off disables stream encryption on local connections."
 validate = { kind = "int_range", min = 0, max = 2, error = "lan_encryption_mode must be between 0 and 2" }
 control = { kind = "select", options_ref = "encryption" }

@@ -1712,7 +1712,7 @@
 "Encoding stopped making progress": "Кодирование остановилось",
 "Encoding time": "Время кодирования",
 "Encoding: {encodeMeanMs} ms average, 95% under {encodeP95Ms} ms": "Кодирование: в среднем {encodeMeanMs} мс, 95% меньше {encodeP95Ms} мс",
-"Encrypts stream traffic on your local network (including Tailscale). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "Шифрует трафик трансляции в локальной сети (включая Tailscale). «Выкл.» избавляет слабые клиенты от лишней нагрузки на CPU; «Обязательно» не допускает клиентов без шифрования.",
+"Encrypts stream traffic on your local network (including a system Tailscale VPN). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "Шифрует трафик трансляции в локальной сети (включая системный VPN Tailscale). «Выкл.» избавляет слабые клиенты от лишней нагрузки на CPU; «Обязательно» не допускает клиентов без шифрования.",
 "Encrypts streams outside your local network. Off sends unencrypted video over the internet; Required blocks clients without encryption.": "Шифрует трансляции за пределами локальной сети. «Выкл.» отправляет видео через интернет без шифрования; «Обязательно» не допускает клиентов без шифрования.",
 "End": "End",
 "End Work": "Завершить сеанс «Работа»",

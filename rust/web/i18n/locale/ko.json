@@ -1712,7 +1712,7 @@
 "Encoding stopped making progress": "인코딩이 진행되지 않습니다",
 "Encoding time": "인코딩 시간",
 "Encoding: {encodeMeanMs} ms average, 95% under {encodeP95Ms} ms": "인코딩: 평균 {encodeMeanMs} ms, 95%가 {encodeP95Ms} ms 미만",
-"Encrypts stream traffic on your local network (including Tailscale). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "로컬 네트워크(Tailscale 포함)의 스트림 트래픽을 암호화합니다. ‘사용 안함’은 느린 클라이언트의 CPU 부하를 줄이고, ‘필수’는 암호화하지 않는 클라이언트를 차단합니다.",
+"Encrypts stream traffic on your local network (including a system Tailscale VPN). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "로컬 네트워크(시스템 Tailscale VPN 포함)의 스트림 트래픽을 암호화합니다. ‘사용 안함’은 느린 클라이언트의 CPU 부하를 줄이고, ‘필수’는 암호화하지 않는 클라이언트를 차단합니다.",
 "Encrypts streams outside your local network. Off sends unencrypted video over the internet; Required blocks clients without encryption.": "로컬 네트워크 밖의 스트림을 암호화합니다. ‘사용 안함’은 암호화되지 않은 영상을 인터넷으로 보내고, ‘필수’는 암호화를 지원하지 않는 클라이언트를 차단합니다.",
 "End": "End",
 "End Work": "업무 종료",

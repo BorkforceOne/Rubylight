@@ -1712,7 +1712,7 @@
 "Encoding stopped making progress": "Kodowanie przestało się posuwać",
 "Encoding time": "Czas kodowania",
 "Encoding: {encodeMeanMs} ms average, 95% under {encodeP95Ms} ms": "Kodowanie: średnio {encodeMeanMs} ms, 95% poniżej {encodeP95Ms} ms",
-"Encrypts stream traffic on your local network (including Tailscale). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "Szyfruje strumienie w sieci lokalnej (także przez Tailscale). „Wył.” oszczędza pracę procesora wolniejszych urządzeń; „Wymagane” blokuje urządzenia bez szyfrowania.",
+"Encrypts stream traffic on your local network (including a system Tailscale VPN). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "Szyfruje strumienie w sieci lokalnej (także przez systemowy VPN Tailscale). „Wył.” oszczędza pracę procesora wolniejszych urządzeń; „Wymagane” blokuje urządzenia bez szyfrowania.",
 "Encrypts streams outside your local network. Off sends unencrypted video over the internet; Required blocks clients without encryption.": "Szyfruje strumienie poza siecią lokalną. „Wył.” wysyła obraz przez internet bez szyfrowania; „Wymagane” blokuje urządzenia bez szyfrowania.",
 "End": "End",
 "End Work": "Zakończ sesję „Praca”",

@@ -1712,7 +1712,7 @@
 "Encoding stopped making progress": "編碼停止進行",
 "Encoding time": "編碼時間",
 "Encoding: {encodeMeanMs} ms average, 95% under {encodeP95Ms} ms": "編碼：平均 {encodeMeanMs} ms，95% 低於 {encodeP95Ms} ms",
-"Encrypts stream traffic on your local network (including Tailscale). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "加密區域網路（包括 Tailscale）上的串流流量。「關閉」可避免較慢的用戶端增加 CPU 負擔；「必要」會封鎖未加密的用戶端。",
+"Encrypts stream traffic on your local network (including a system Tailscale VPN). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "加密區域網路（包括系統 Tailscale VPN）上的串流流量。「關閉」可避免較慢的用戶端增加 CPU 負擔；「必要」會封鎖未加密的用戶端。",
 "Encrypts streams outside your local network. Off sends unencrypted video over the internet; Required blocks clients without encryption.": "加密區域網路以外的串流。「關閉」會在網際網路上傳送未加密的視訊；「必要」會封鎖不支援加密的用戶端。",
 "End": "End",
 "End Work": "結束工作",

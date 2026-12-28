@@ -1712,7 +1712,7 @@
 "Encoding stopped making progress": "Кодування зупинилося",
 "Encoding time": "Час кодування",
 "Encoding: {encodeMeanMs} ms average, 95% under {encodeP95Ms} ms": "Кодування: у середньому {encodeMeanMs} мс, 95% нижче {encodeP95Ms} мс",
-"Encrypts stream traffic on your local network (including Tailscale). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "Шифрує трансляцію в локальній мережі (зокрема через Tailscale). «Вимкнено» зменшує навантаження на CPU слабших клієнтів; «Обов’язково» блокує клієнтів без шифрування.",
+"Encrypts stream traffic on your local network (including a system Tailscale VPN). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "Шифрує трансляцію в локальній мережі (зокрема через системний VPN Tailscale). «Вимкнено» зменшує навантаження на CPU слабших клієнтів; «Обов’язково» блокує клієнтів без шифрування.",
 "Encrypts streams outside your local network. Off sends unencrypted video over the internet; Required blocks clients without encryption.": "Шифрує трансляції поза локальною мережею. З «Вимкнено» відео йде через інтернет без шифрування; «Обов’язково» блокує клієнтів без шифрування.",
 "End": "End",
 "End Work": "Завершити сеанс «Робота»",

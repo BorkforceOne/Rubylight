@@ -1712,7 +1712,7 @@
 "Encoding stopped making progress": "La codificación dejó de avanzar",
 "Encoding time": "Tiempo de codificación",
 "Encoding: {encodeMeanMs} ms average, 95% under {encodeP95Ms} ms": "Codificación: {encodeMeanMs} ms de media, 95 % por debajo de {encodeP95Ms} ms",
-"Encrypts stream traffic on your local network (including Tailscale). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "Cifra el tráfico de las transmisiones en tu red local (incluido Tailscale). Desactivado evita trabajo extra de CPU en clientes lentos; Obligatorio bloquea los clientes sin cifrado.",
+"Encrypts stream traffic on your local network (including a system Tailscale VPN). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "Cifra el tráfico de las transmisiones en tu red local (incluida una VPN de Tailscale del sistema). Desactivado evita trabajo extra de CPU en clientes lentos; Obligatorio bloquea los clientes sin cifrado.",
 "Encrypts streams outside your local network. Off sends unencrypted video over the internet; Required blocks clients without encryption.": "Cifra las transmisiones fuera de tu red local. Desactivado envía vídeo sin cifrar por internet; Obligatorio bloquea los clientes sin cifrado.",
 "End": "Fin",
 "End Work": "Finalizar Trabajo",

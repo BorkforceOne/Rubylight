@@ -1712,7 +1712,7 @@
 "Encoding stopped making progress": "エンコードが進まなくなりました",
 "Encoding time": "エンコード時間",
 "Encoding: {encodeMeanMs} ms average, 95% under {encodeP95Ms} ms": "エンコード: 平均 {encodeMeanMs} ms、95% が {encodeP95Ms} ms 未満",
-"Encrypts stream traffic on your local network (including Tailscale). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "ローカルネットワーク（Tailscale を含む）でのストリームの通信を暗号化します。「オフ」は、低速なクライアントの余分な CPU 負荷を避けます。「必須」は、暗号化しないクライアントをブロックします。",
+"Encrypts stream traffic on your local network (including a system Tailscale VPN). Off avoids extra CPU work on slower clients; Required blocks unencrypted clients.": "ローカルネットワーク（システムの Tailscale VPN を含む）でのストリームの通信を暗号化します。「オフ」は、低速なクライアントの余分な CPU 負荷を避けます。「必須」は、暗号化しないクライアントをブロックします。",
 "Encrypts streams outside your local network. Off sends unencrypted video over the internet; Required blocks clients without encryption.": "ローカルネットワークの外とのストリームを暗号化します。「オフ」では、暗号化されていない映像がインターネットに送られます。「必須」は、暗号化しないクライアントをブロックします。",
 "End": "End",
 "End Work": "仕事を終了",
