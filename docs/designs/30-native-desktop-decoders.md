@@ -62,11 +62,17 @@ closed GOPs after receiver holdback. They do not measure live packet loss, prese
 
 Separate 64-frame recordings from Rubylight on the RX 7900 XT cover the host's AMF header
 rewrites. FFmpeg matched all 56 surviving pictures of each codec after omitting 5–8 and 17–20.
-The RX 7900 XT with D3D12 and the Linux 780M with VA-API matched every surviving picture
+Both Windows GPUs with D3D12 and the Linux 780M with VA-API matched every surviving picture
 against software decoding of the complete recordings. VA-API also passed the 45 closed-GOP
-cases, surface exhaustion, resizing with outstanding leases and fallback on repeated missing
-references. On Mesa 26.3.2, a directly submitted truncated H.264 frame produced a wrong
-picture without a driver error. The damaged-frame check remains a release blocker.
+cases, surface exhaustion, resizing with outstanding leases, a resize after a missing reference
+and a withheld GOP, and fallback on repeated missing references. Nine additional HEVC
+streams with short- and long-term references matched all 510 software pictures.
+
+**Release blocker.** On Mesa 26.3.2 the decoder rejected a missing initial H.264 slice, but
+silently displayed incorrect pixels when the third or fourth slice was removed, or when any
+of the five H.264 and HEVC clips was truncated. These tests inject damaged access units after
+packet assembly. Normal packet loss drops the incomplete frame before it reaches the decoder.
+The clean built-in checks do not detect this failure.
 See [fixture instructions](../../client/protocol/desktop-media/tests/fixtures/evidence/README.md).
 The Intel fixture in media-policy contains slice headers only. Full QSV and NVENC recordings,
 the complete repair-distance matrix and live shaped-link comparisons remain unverified.
