@@ -183,6 +183,11 @@ fn the_gyro_turn_the_frame_lacks_shifts_it() {
     v2.on_meta(FrameWarpV2Meta { flags: 0, ..locked }, 1_000 * MS);
     assert_eq!(v2.gyro_shift(7, 1_000 * MS), [0.0; 2], "not locked");
     v2.on_meta(FrameWarpV2Meta { frame: 8, ..locked }, 1_000 * MS);
+    assert_eq!(
+        v2.gyro_shift_fading(7, 1_000 * MS, 16_667, false).1,
+        [0.0; 2],
+        "a lock on the next picture does not unlock prediction on this one"
+    );
     let shift = v2.gyro_shift(8, 1_000 * MS);
     let expected = gain[0] * 90.0 * RADIANS_PER_DEGREE * 0.2;
     let (_, rate) = v2.gyro_shift_fading(8, 1_000 * MS, 16_667, false);

@@ -529,6 +529,7 @@ impl V2 {
         // Unlike a stick, a gyro stops reporting if samples are lost. Do not bend the
         // picture on a stale reading, a substitute meta or a fading lock.
         let rate = if !allow_fading
+            && gain_meta.has(meta_flags::GYRO_LOCKED)
             && ahead_frames == 0
             && start < now_us
             && now_us

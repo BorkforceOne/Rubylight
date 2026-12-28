@@ -322,9 +322,22 @@ impl<G> Presenting<G> {
         self.shared.draw(at_us, &self.screen, covered || !moves)
     }
 
+    /// Only a usable search on this exact pair can change a stationary view.
+    pub fn residual_ready(&self, now_us: u64) -> bool {
+        self.current
+            && self.shared.on()
+            && self.shared.schedule.adjacent_pair()
+            && self.shared.schedule.phase_at(now_us, &self.screen) > 0.0
+    }
+
     /// Apply Motion Cover's choice only at the shader boundary. The presentation
     /// scheduler still sees ordinary time in picture periods.
     pub fn draw_phase(&mut self, at_us: u64, new: bool, plan: Plan) -> f32 {
+        let plan = if plan != Plan::Ordinary && (new || !self.shared.schedule.adjacent_pair()) {
+            Plan::CameraOnly
+        } else {
+            plan
+        };
         plan.shader_phase(self.phase(at_us, new, plan == Plan::CameraOnly))
     }
 

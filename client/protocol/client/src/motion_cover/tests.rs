@@ -253,3 +253,18 @@ fn the_draw_owns_its_residual_until_the_next_draw() {
     cover.place(32, at + DELAY, true);
     assert_eq!(cover.reprojection(), Plan::Ordinary);
 }
+
+#[test]
+fn no_object_prediction_from_a_pair_that_skipped_a_picture() {
+    let mut cover = Cover::default();
+    for frame in 1..=24 {
+        cover.on_moves(&message(frame, |_| Step::Still), sent(frame));
+        if frame <= 20 && frame != 19 {
+            cover.place(frame, sent(frame) + DELAY, true);
+        }
+    }
+    let now = sent(22) + 10_000;
+    assert!(!cover.residual_changed(now));
+    assert!(cover.place(20, now, true).is_some());
+    assert_eq!(cover.reprojection(), Plan::CameraOnly);
+}

@@ -66,7 +66,7 @@ int32_t repeatsAny(const FrameGenRepeats* repeats) { return repeats->longest() >
 int32_t isNew(float differ, float moved) { return differ > 0.002f || moved > 0.002f ? 1 : 0; }
 
 const FrameGenApi kApi {FRAME_GEN_API_VERSION, nullptr, phase, worthIt, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, repeatsNew,
-                        repeatsFree, repeatsExpects, repeatsCame, repeatsTold, repeatsGoOn, repeatsAny, isNew, nullptr};
+                        repeatsFree, repeatsExpects, repeatsCame, repeatsTold, repeatsGoOn, repeatsAny, isNew, nullptr, []() -> int32_t { return 1; }};
 
 // The stream's picture `number`, new unless it is `again`
 void comes(FillSchedule& fill, int64_t number, int64_t ptsNs, int64_t shownNs, bool again = false) {
@@ -119,6 +119,9 @@ void aMissingPictureMovesOnOnceThenTheRealOneComesBack() {
     fill.onDrawn(1.0f);
     // No further
     assert(!fill.fills(vsync + 4 * kRefresh120, kRefresh120));
+    // A cover weight change needs this refresh even at a fixed phase.
+    assert(fill.fills(vsync + 4 * kRefresh120, kRefresh120, true));
+    assert(!fill.fills(vsync + 4 * kRefresh120, kPeriod60, true));
     assert(fill.pending(vsync + 4 * kRefresh120));
     // The view stopped: it ends where it is, not where it would have gone
     const int64_t later = vsync + 7 * kRefresh120;
@@ -289,6 +292,17 @@ void aStampBeforeTheOneItFollowsIsNoTime() {
 }  // namespace
 
 int main() {
+    {
+        int64_t vsync = 0;
+        FillSchedule fill = at60(&vsync);
+        assert(fill.adjacentPair());
+        comes(fill, 7, 5000 * kMs + 6 * kPeriod60, vsync + kPeriod60, true);
+        assert(!fill.adjacentPair());
+        comes(fill, 8, 5000 * kMs + 7 * kPeriod60, vsync + 2 * kPeriod60);
+        assert(!fill.adjacentPair());
+        comes(fill, 9, 5000 * kMs + 8 * kPeriod60, vsync + 3 * kPeriod60);
+        assert(fill.adjacentPair());
+    }
     aRefreshBetweenTwoPicturesIsFilledHalfway();
     nothingIsFilledWithoutRoomOrMotion();
     aMissingPictureMovesOnOnceThenTheRealOneComesBack();

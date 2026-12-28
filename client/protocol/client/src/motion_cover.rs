@@ -71,6 +71,7 @@ pub struct Cover {
     usual_us: Option<u64>,
     /// The picture on the screen and when it was first drawn.
     shown: Option<(u32, u64)>,
+    consecutive: bool,
     /// The frame the last draw showed, while it was another than the picture's own.
     covering: Option<u32>,
     plan: Plan,
@@ -86,6 +87,7 @@ impl Default for Cover {
             delays: VecDeque::with_capacity(DELAYS),
             usual_us: None,
             shown: None,
+            consecutive: false,
             covering: None,
             plan: Plan::default(),
             status: Status::default(),
@@ -157,6 +159,9 @@ impl Cover {
         if self.shown.is_some_and(|(shown, _)| shown == frame) {
             return;
         }
+        self.consecutive = self
+            .shown
+            .is_some_and(|(previous, _)| previous.wrapping_add(1) == frame);
         self.shown = Some((frame, now_us));
         let Some(&(_, came_us)) = self.arrivals.iter().find(|&&(number, _)| number == frame) else {
             return;
@@ -203,16 +208,7 @@ impl Cover {
         if drawn {
             self.note_drawn(frame, now_us);
         }
-        // It takes half a frame more to begin with, so that a picture a little late is not moved
-        // for a moment.
-        let start_us = match self.covering {
-            Some(_) => now_us,
-            None => now_us.saturating_sub(self.period_us / 2),
-        };
-        let placed = self
-            .due(start_us)
-            .filter(|&due| after(due, frame))
-            .and_then(|due| self.reach(frame, due));
+        let placed = self.placement(frame, now_us);
         if drawn {
             if let Some(placed) = placed {
                 let since = match self.covering {
@@ -228,17 +224,46 @@ impl Cover {
                 }
             }
             self.covering = placed.map(|placed| placed.target);
-            self.plan = match (self.covering, self.shown) {
-                (Some(target), Some((_, shown))) => Plan::cover(
-                    now_us.saturating_sub(shown),
-                    u64::from(target.wrapping_sub(frame)) * self.period_us,
-                    self.step(frame),
-                    self.step(target),
-                ),
-                _ => Plan::default(),
-            };
+            self.plan = self.plan_for(frame, now_us, placed);
         }
         placed
+    }
+
+    fn placement(&self, frame: u32, now_us: u64) -> Option<Placed> {
+        // It takes half a frame more to begin with, so that a picture a little late is not moved
+        // for a moment.
+        let start_us = match self.covering {
+            Some(_) => now_us,
+            None => now_us.saturating_sub(self.period_us / 2),
+        };
+        self.due(start_us)
+            .filter(|&due| after(due, frame))
+            .and_then(|due| self.reach(frame, due))
+    }
+
+    fn plan_for(&self, frame: u32, now_us: u64, placed: Option<Placed>) -> Plan {
+        let (Some(placed), Some((_, shown))) = (placed, self.shown) else {
+            return Plan::Ordinary;
+        };
+        if !self.consecutive {
+            return Plan::CameraOnly;
+        }
+        Plan::cover(
+            now_us.saturating_sub(shown),
+            u64::from(placed.target.wrapping_sub(frame)) * self.period_us,
+            self.step(frame),
+            self.step(placed.target),
+        )
+    }
+
+    /// The camera can stand still while an object moves. Only request a redraw
+    /// when the weight actually changes, including the final return to zero.
+    pub(crate) fn residual_changed(&self, now_us: u64) -> bool {
+        let Some((frame, _)) = self.shown else {
+            return false;
+        };
+        let next = self.plan_for(frame, now_us, self.placement(frame, now_us));
+        next.scale().max(0.0) != self.plan.scale().max(0.0)
     }
 
     /// `frame` moved on as far toward `due` as the moves known lead.

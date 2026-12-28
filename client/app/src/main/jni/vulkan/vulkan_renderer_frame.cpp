@@ -353,7 +353,7 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
         // residual-vector selector, after latching this draw's camera.
         if (gen) {
             const float scale = config_.frameGen->cover_scale();
-            if (scale < 0.0f) pc.params2[3] = 0.0f;
+            if (scale < 0.0f || (scale > 0.0f && (!again || !genSchedule_.adjacentPair()))) pc.params2[3] = 0.0f;
             else if (scale > 0.0f) pc.params2[3] = 2.0f + genPhase * scale;
         }
         pc.warp[0] = warpOut[0];

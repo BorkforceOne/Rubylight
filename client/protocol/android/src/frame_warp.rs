@@ -203,6 +203,15 @@ pub fn current() -> Option<Arc<FrameWarp>> {
     read_current().warp.clone()
 }
 
+/// Use the same scanout time as a camera peek without advancing the draw.
+pub(crate) fn residual_changed() -> bool {
+    let guard = read_current();
+    guard
+        .warp
+        .as_deref()
+        .is_some_and(|warp| warp.residual_changed(Instant::now() + guard.scanout.lead))
+}
+
 /// Motion beside the camera transform written to the renderer on its last draw.
 pub(crate) fn reprojection() -> nightjar_core::reprojection::Plan {
     with_current(|warp| warp.map_or_else(Default::default, FrameWarp::reprojection))

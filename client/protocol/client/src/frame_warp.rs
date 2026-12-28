@@ -427,6 +427,12 @@ impl FrameWarp {
         }
     }
 
+    /// Whether a held picture with usable optical flow needs a new draw even
+    /// when the view is stationary. Like a peek, this never counts a present.
+    pub fn residual_changed(&self, at: Instant) -> bool {
+        self.covers() && self.cover().residual_changed(self.us(at))
+    }
+
     /// How long after a picture motion cover can move it on ([`Cover::longest_us`]).
     pub fn longest_cover_us(&self) -> u64 {
         self.cover().longest_us()

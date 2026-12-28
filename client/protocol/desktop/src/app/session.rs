@@ -2381,6 +2381,7 @@ impl App {
             SDL_EVENT_WINDOW_HDR_STATE_CHANGED
                 | SDL_EVENT_WINDOW_DISPLAY_CHANGED
                 | SDL_EVENT_DISPLAY_CURRENT_MODE_CHANGED
+                | SDL_EVENT_DISPLAY_ORIENTATION
         ) && !headroom_only
             && let Some((streaming, _)) = self.streaming.as_mut()
         {

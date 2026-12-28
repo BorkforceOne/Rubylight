@@ -359,6 +359,8 @@ use mesh::{LENS_ERROR, MAX_LENS_CELLS, lens_bend, lens_cells};
 /// When the display waits and when the next picture is expected, for `Repeat::decide`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Timing {
+    /// This refresh can draw motion relative to the camera.
+    pub object_motion: bool,
     pub refresh_us: u64,
     /// The present waits for the refresh (V-Sync): a repeat must leave the next picture's refresh to it.
     pub vsync: bool,
@@ -434,7 +436,8 @@ impl Repeat {
         cross: [f32; 2],
         timing: Timing,
     ) -> bool {
-        self.decide_outcome(now_us, pixels, cross, [0.0; 2], timing) == RepeatDecision::Redraw
+        self.decide_outcome(now_us, pixels, cross, [0.0; 2], false, timing)
+            == RepeatDecision::Redraw
     }
 
     fn decide_outcome(
@@ -443,6 +446,7 @@ impl Repeat {
         pixels: [f32; 2],
         cross: [f32; 2],
         diagonal: [f32; 2],
+        objects_changed: bool,
         timing: Timing,
     ) -> RepeatDecision {
         let refresh = timing.refresh_us.max(1);
@@ -466,7 +470,12 @@ impl Repeat {
         let cross_within = cdx * cdx + cdy * cdy < REPEAT_CROSS * REPEAT_CROSS;
         let diagonal_within = (diagonal[0] - self.last_diagonal[0]).abs() < REPEAT_CROSS
             && (diagonal[1] - self.last_diagonal[1]).abs() < REPEAT_CROSS;
-        if !returning_to_identity && moved_within && cross_within && diagonal_within {
+        if !objects_changed
+            && !returning_to_identity
+            && moved_within
+            && cross_within
+            && diagonal_within
+        {
             self.next_check_us = now_us + refresh;
             return RepeatDecision::Unchanged;
         }
@@ -608,7 +617,11 @@ impl Presenter {
         self.display_changed = false;
         // SAFETY: the live window above, and SDL restricts the display queries to the main thread.
         unsafe {
-            if SDL_IsMainThread() {
+            // SDL substitutes landscape for both answers on drivers that do
+            // not report rotation. Those must keep the midpoint prediction.
+            if SDL_IsMainThread()
+                && matches!(crate::sdl::video_driver().as_str(), "windows" | "wayland")
+            {
                 let display = SDL_GetDisplayForWindow(window);
                 self.scanout.rotation = rotation(
                     SDL_GetNaturalDisplayOrientation(display),
@@ -746,11 +759,8 @@ impl Presenter {
         }
         self.cover_over = now_us > held.ready_us.saturating_add(self.warp.longest_cover_us());
         let expected = held.ready_us.saturating_add(frame_us);
-        let next_picture_us = Some(
-            timing
-                .next_picture_us
-                .map_or(expected, |waiting| waiting.min(expected)),
-        );
+        // A queued picture owns its refresh even when the expected one was lost.
+        let next_picture_us = timing.next_picture_us.or(Some(expected));
         // Sample `input_seq` BEFORE peeking so concurrent input arriving during or after the peek
         // always invalidates any stationary disarm recorded below.
         let seq_before = self.warp.input_seq();
@@ -767,6 +777,7 @@ impl Presenter {
             peek_pixels,
             peek_cross,
             [peeked.lens[2] - 1.0, peeked.lens[3] - 1.0],
+            timing.object_motion && self.warp.residual_changed(now + self.scanout.lead),
             Timing {
                 next_picture_us,
                 ..timing

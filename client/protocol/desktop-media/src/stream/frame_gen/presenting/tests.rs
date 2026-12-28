@@ -759,3 +759,25 @@ fn a_redraw_waits_for_the_pictures_of_a_slower_game_too() {
     );
     assert_eq!(own.redraw_waits_us(at + 2 * 16_666, None), None, "paused");
 }
+
+#[test]
+fn a_repeat_or_skip_invalidates_the_pair_for_motion_cover() {
+    let mut own = on(8_333, Shows::AtOnce);
+    for (number, again, expected) in [
+        (1, false, false),
+        (2, false, true),
+        (3, true, false),
+        (4, false, false),
+        (5, false, true),
+        (7, false, false),
+    ] {
+        let time = number as u64 * 16_667;
+        own.shared.schedule.picture(number, time, time, 0, again);
+        own.shared.schedule.told(number, again);
+        assert_eq!(
+            own.shared.schedule.adjacent_pair(),
+            expected,
+            "frame {number}"
+        );
+    }
+}
