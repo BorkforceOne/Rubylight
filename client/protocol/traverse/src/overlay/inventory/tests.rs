@@ -28,10 +28,18 @@ fn process(root: &Path) -> Command {
 fn isolated(check: impl FnOnce(&Path)) {
     if let Some(root) = env::var_os(ROOT) {
         let root = Path::new(&root);
-        FAKE_PROVIDERS.set(()).unwrap();
-        if let Ok(role) = env::var(PEER) {
+        let role = env::var(PEER).ok();
+        let writer = matches!(role.as_deref(), Some(X | Y));
+        FAKE_PROVIDERS
+            .set(if writer { pause_writer } else { || {} })
+            .unwrap();
+        if let Some(role) = role {
             init(root).unwrap();
             set_enabled(true);
+            if writer {
+                configure("zerotier", &role, role == X).unwrap();
+                fs::write(directory(root, &role).join("node/identity"), &role).unwrap();
+            }
             if role == "hold" {
                 configure("zerotier", X, true).unwrap();
                 fs::write(directory(root, X).join("node/identity"), "original").unwrap();
@@ -48,7 +56,7 @@ fn isolated(check: impl FnOnce(&Path)) {
                 "interrupt" => {
                     interrupt_removal();
                 }
-                "add" => competing_save(root, X, Y),
+                winner @ (X | Y) => assert_enrolled(root, winner),
                 "" => (),
                 _ => panic!("unexpected action"),
             }
@@ -79,24 +87,43 @@ struct Peer(Child);
 impl Drop for Peer {
     fn drop(&mut self) {
         // wait() closes stdin before joining, even when the other role panics.
-        assert!(self.0.wait().unwrap().success());
+        let status = self.0.wait().unwrap();
+        if !thread::panicking() {
+            assert!(status.success());
+        }
+    }
+}
+
+impl Peer {
+    fn wait_for(&mut self, event: &str) {
+        let stdout = BufReader::new(self.0.stdout.as_mut().unwrap());
+        // A peer waits for stdin after each event. Fail on the wrong one
+        // instead of waiting for a line it cannot send until we reply.
+        let line = stdout
+            .lines()
+            .map(Result::unwrap)
+            .find(|line| line.contains("peer "));
+        assert!(
+            line.as_deref().is_some_and(|s| s.ends_with(event)),
+            "expected {event}, got {line:?}"
+        );
     }
 }
 
 fn peer(root: &Path, role: &str) -> Peer {
-    let mut child = process(root)
+    let child = process(root)
         .env(PEER, role)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    let stdout = BufReader::new(child.stdout.as_mut().unwrap());
-    assert!(
-        stdout
-            .lines()
-            .any(|line| line.unwrap().ends_with("peer ready"))
-    );
-    Peer(child)
+    let mut peer = Peer(child);
+    peer.wait_for(if matches!(role, X | Y) {
+        "peer saving"
+    } else {
+        "peer ready"
+    });
+    peer
 }
 
 fn rows() -> Vec<Value> {
@@ -207,29 +234,43 @@ fn an_already_open_profile_checks_later_saves_before_adding() {
     });
 }
 
-fn competing_save(root: &Path, choice: &str, other: &str) {
-    let Err(error) = configure("zerotier", choice, false) else {
-        assert!(directory(root, choice).join("profile.json").is_file());
-        assert!(!directory(root, other).exists());
-        return;
-    };
-    // Both processes must agree on one committed record. A busy editor can
-    // outlast EDIT_WAIT, so synchronize on its actual commit before checking
-    // the final rejection instead of assuming a maximum disk flush time.
-    let reg = REGISTRY.get().unwrap();
-    let guard = reg.lock_inventory(Duration::from_secs(10)).unwrap();
-    assert!(!directory(root, choice).exists());
-    assert!(directory(root, other).join("profile.json").is_file());
-    drop(guard);
-    assert!(matches!(
-        error.as_str(),
-        messages::IN_USE | messages::ZEROTIER_LIMIT
-    ));
+// The first provider check in configure runs after taking the inventory lock
+// and before creating the node. Subsequent checks include worker startup.
+fn pause_writer() {
+    static FIRST: std::sync::Once = std::sync::Once::new();
+    FIRST.call_once(|| {
+        println!("peer saving");
+        let mut action = String::new();
+        io::stdin().read_line(&mut action).unwrap();
+        assert_eq!(action.trim(), "publish");
+    });
+}
+
+fn assert_enrolled(root: &Path, winner: &str) {
+    let loser = if winner == X { Y } else { X };
     assert_eq!(
-        configure("zerotier", choice, false).unwrap_err(),
+        configure("zerotier", loser, loser == X).unwrap_err(),
         messages::ZEROTIER_LIMIT
     );
-    assert!(!directory(root, choice).exists());
+    let dir = directory(root, winner);
+    let expected = json!({"provider":"zerotier","network":winner,"acceptRoutes":winner == X});
+    assert_eq!(
+        fs::read(dir.join("profile.json")).unwrap(),
+        expected.to_string().as_bytes()
+    );
+    assert_eq!(
+        fs::read(dir.join("node/identity")).unwrap(),
+        winner.as_bytes()
+    );
+    assert!(!dir.join("removing.json").exists());
+    assert!(!directory(root, loser).exists());
+    assert_eq!(
+        rows(),
+        [
+            json!({"id":selector("zerotier", winner), "provider":"zerotier", "network":winner,
+            "acceptRoutes":winner == X, "state":"approve", "detail":""})
+        ]
+    );
 }
 
 #[test]
@@ -237,12 +278,36 @@ fn competing_adds_to_an_empty_inventory_save_exactly_one_network() {
     isolated(|root| {
         init(root).unwrap();
         set_enabled(true);
-        let mut writer = peer(root, "wait");
-        writeln!(writer.0.stdin.as_mut().unwrap(), "add").unwrap();
-        competing_save(root, Y, X);
-        drop(writer);
-        assert_ne!(directory(root, X).exists(), directory(root, Y).exists());
-        assert_eq!(rows().len(), 1);
+        for (winner, loser) in [(X, Y), (Y, X)] {
+            let mut writer = peer(root, winner);
+            let started = Instant::now();
+            assert_eq!(
+                configure("zerotier", loser, loser == X).unwrap_err(),
+                messages::IN_USE
+            );
+            assert!(started.elapsed() >= EDIT_WAIT);
+            assert!(!directory(root, X).exists() && !directory(root, Y).exists());
+            writeln!(writer.0.stdin.as_mut().unwrap(), "publish").unwrap();
+            writer.wait_for("peer ready");
+            // The inventory is available, but the writer still owns the node.
+            assert_eq!(
+                configure("zerotier", loser, loser == X).unwrap_err(),
+                messages::ZEROTIER_LIMIT
+            );
+            let busy = rows();
+            assert_eq!(busy.len(), 1);
+            assert_eq!(busy[0]["network"], winner);
+            assert_eq!(busy[0]["detail"], messages::IN_USE);
+            drop(writer);
+
+            // Reopen from disk in a fresh process before this one takes over.
+            let mut reader = peer(root, "reopen");
+            writeln!(reader.0.stdin.as_mut().unwrap(), "{winner}").unwrap();
+            drop(reader);
+            assert_enrolled(root, winner);
+            remove(&selector("zerotier", winner)).unwrap();
+            assert!(rows().is_empty());
+        }
     });
 }
 

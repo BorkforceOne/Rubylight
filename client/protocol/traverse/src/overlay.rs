@@ -33,7 +33,7 @@ const PORT: u16 = 47998;
 const LIMIT: usize = 8;
 static REGISTRY: OnceLock<Registry> = OnceLock::new();
 #[cfg(test)]
-static FAKE_PROVIDERS: OnceLock<()> = OnceLock::new();
+static FAKE_PROVIDERS: OnceLock<fn()> = OnceLock::new();
 
 pub struct Config {
     pub library: PathBuf,
@@ -134,7 +134,8 @@ pub fn available(provider: &str) -> bool {
 
 fn installed(provider: &str, path: &Path) -> bool {
     #[cfg(test)]
-    if FAKE_PROVIDERS.get().is_some() {
+    if let Some(check) = FAKE_PROVIDERS.get() {
+        check();
         return true;
     }
     // Cargo tracks option_env!, including across incremental builds. Leftover
