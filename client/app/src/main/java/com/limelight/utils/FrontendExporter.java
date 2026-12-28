@@ -9,6 +9,7 @@ import android.provider.DocumentsContract.Document;
 
 import com.limelight.BuildConfig;
 import com.limelight.LimeLog;
+import com.limelight.R;
 import com.limelight.grid.assets.CachedAppAssetLoader;
 import com.limelight.grid.assets.ChosenPictures;
 import com.limelight.grid.assets.DiskAssetLoader;
@@ -69,15 +70,20 @@ public final class FrontendExporter {
 
     /** Apps from the cached host list, without the ones hidden in the app grid. */
     public List<NvApp> loadApps() {
+        List<NvApp> apps = loadVisible();
+        return apps != null ? apps : new ArrayList<>();
+    }
+
+    /** Null unless a nonempty catalogue was read. Hiding every game gives an empty list. */
+    private List<NvApp> loadVisible() {
+        if (!computer.allowsGameShortcuts()) return null;
         List<NvApp> apps = new ArrayList<>();
-        if (!computer.allowsGameShortcuts()) return apps;
         try {
             String raw = CacheHelper.readInputStreamToString(
                     CacheHelper.openCacheFileForInput(context.getCacheDir(), "applist", computer.uuid));
-            if (raw.isEmpty()) {
-                return apps;
-            }
+            if (raw.isEmpty()) return null;
             List<NvApp> listed = NvHTTP.getAppListByReader(new StringReader(raw), computer.caps);
+            if (listed.isEmpty()) return null;
             // An export follows a changed list, maybe before anything else saw a hidden game's new app id.
             HiddenStore.Listing games = new HiddenStore.Listing();
             for (NvApp app : listed) {
@@ -91,14 +97,33 @@ public final class FrontendExporter {
             }
         } catch (IOException | XmlPullParserException e) {
             LimeLog.info("No cached app list for frontend export: " + e.getMessage());
+            return null;
         }
         return apps;
     }
 
-    /** Those of {@link #loadApps} the player wants in launchers; null when the favourites cannot be read. */
-    public List<NvApp> chosen(List<NvApp> apps) {
-        return FrontendExportStore.onlyFavourites(context, computer.uuid)
-                ? ConsoleRepository.starred(context, computer.uuid, apps) : apps;
+    public static final class Selection {
+        public final List<NvApp> apps;
+        public final int error;
+
+        private Selection(List<NvApp> apps, int error) {
+            this.apps = apps;
+            this.error = error;
+        }
+    }
+
+    /** Only a readable favourites selection may clear an existing export. */
+    public Selection selection() {
+        List<NvApp> apps = loadVisible();
+        boolean favourites = FrontendExportStore.onlyFavourites(context, computer.uuid);
+        if (apps == null || (!favourites && apps.isEmpty())) {
+            return new Selection(null, R.string.frontend_export_no_apps);
+        }
+        if (favourites) {
+            apps = ConsoleRepository.starred(context, computer.uuid, apps);
+            if (apps == null) return new Selection(null, R.string.frontend_favourites_unreadable);
+        }
+        return new Selection(apps, 0);
     }
 
     /** Fetches covers the app grid never loaded from the PC while exporting. */

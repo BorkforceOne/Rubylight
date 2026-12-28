@@ -178,14 +178,13 @@ final class HostFrontendExporter {
 
     private void chooseFrontendFolder() {
         FrontendExporter exporter = new FrontendExporter(activity, activity.computer);
-        List<NvApp> all = exporter.loadApps(), chosen = exporter.chosen(all);
-        if (chosen == null) {
-            Toast.makeText(activity, R.string.frontend_favourites_unreadable, Toast.LENGTH_LONG).show();
+        FrontendExporter.Selection selection = exporter.selection();
+        if (selection.error != 0) {
+            Toast.makeText(activity, selection.error, Toast.LENGTH_LONG).show();
             return;
         }
-        if (all.isEmpty() || (chosen.isEmpty() && frontendStore().romsTree() == null)) {
-            Toast.makeText(activity, all.isEmpty() ? R.string.frontend_export_no_apps : R.string.frontend_export_no_favourites,
-                    Toast.LENGTH_LONG).show();
+        if (selection.apps.isEmpty() && frontendStore().romsTree() == null) {
+            Toast.makeText(activity, R.string.frontend_export_no_favourites, Toast.LENGTH_LONG).show();
             return;
         }
         exporting = true;
@@ -262,9 +261,8 @@ final class HostFrontendExporter {
         }
         if (store.sameFolders(romsTree, esdeTree) && FrontendExportStore.onlyFavourites(activity, hostUuid)) {
             FrontendExporter exporter = new FrontendExporter(activity, target);
-            List<NvApp> all = exporter.loadApps();
-            List<NvApp> chosen = exporter.chosen(all);
-            if (!all.isEmpty() && chosen != null && chosen.isEmpty()) {
+            List<NvApp> chosen = exporter.selection().apps;
+            if (chosen != null && chosen.isEmpty()) {
                 UiHelper.showDialog(activity, new NavigationDialogBuilder(activity)
                         .setTitle(launcher.label)
                         .setMessage(R.string.frontend_favourites_clear)
@@ -290,10 +288,9 @@ final class HostFrontendExporter {
             try {
                 FrontendExporter exporter = new FrontendExporter(appContext, target);
                 exporter.downloadMissingCovers(new IdentityManager(appContext).getUniqueId());
-                List<NvApp> all = exporter.loadApps();
-                List<NvApp> apps = exporter.chosen(all);
-                if (all.isEmpty()) message = appContext.getString(R.string.frontend_export_no_apps);
-                else if (apps == null) message = appContext.getString(R.string.frontend_favourites_unreadable);
+                FrontendExporter.Selection selection = exporter.selection();
+                List<NvApp> apps = selection.apps;
+                if (selection.error != 0) message = appContext.getString(selection.error);
                 else if (apps.isEmpty() && (!confirmedEmpty || !store.sameFolders(romsTree, esdeTree))) {
                     message = appContext.getString(R.string.frontend_export_no_favourites);
                 }

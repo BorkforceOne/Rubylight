@@ -542,6 +542,16 @@ public class PcSettingsTest {
     @Test
     @Config(sdk = 25)
     public void regrantAfterLastUnstarCanClearAnExistingExport() throws Exception {
+        regrantEmptyExport(false);
+    }
+
+    @Test
+    @Config(sdk = 25)
+    public void regrantAfterHidingTheLastGameCanClearAnExistingExport() throws Exception {
+        regrantEmptyExport(true);
+    }
+
+    private void regrantEmptyExport(boolean hide) throws Exception {
         java.io.File root = java.nio.file.Files.createTempDirectory("regrant").toFile();
         Uri roms = registerRomsFolder(root);
         int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
@@ -558,11 +568,12 @@ public class PcSettingsTest {
         FrontendExportStore.setOnlyFavourites(app, id, true);
         FrontendExportStore store = new FrontendExportStore(app, id, FrontendLauncher.BEACON);
         com.limelight.utils.FrontendExporter exporter = new com.limelight.utils.FrontendExporter(app, pc);
-        exporter.export(exporter.chosen(exporter.loadApps()), roms, null);
+        exporter.export(exporter.loadApps(), roms, null);
         store.save(roms, null);
         java.io.File tile = new java.io.File(root, "roms/butterpollo/Game.art");
         assertTrue(tile.isFile());
         app.getContentResolver().releasePersistableUriPermission(roms, flags);
+        if (hide) new com.limelight.nativeapi.HiddenStore.Preferences(app).set(id, 2, "", true);
         stars.setFavourite(id, "PC", "", 2, "Game", false);
         com.limelight.utils.FrontendSync.favouritesChanged(app, pc);
         for (int i = 0; i < 700 && !store.failed(); i++) Thread.sleep(10);
@@ -583,7 +594,10 @@ public class PcSettingsTest {
                     new Intent().setData(roms).addFlags(flags));
             Shadows.shadowOf(Looper.getMainLooper()).idle();
             assertTrue(tile.isFile());
-            ((AlertDialog) ShadowDialog.getLatestDialog()).getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+            AlertDialog clear = (AlertDialog) ShadowDialog.getLatestDialog();
+            assertEquals(app.getString(R.string.frontend_favourites_clear),
+                    ((TextView) clear.findViewById(android.R.id.message)).getText().toString());
+            clear.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
             for (int i = 0; i < 500 && store.failed(); i++) {
                 Thread.sleep(10);
                 Shadows.shadowOf(Looper.getMainLooper()).idle();
