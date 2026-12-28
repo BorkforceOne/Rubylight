@@ -70,19 +70,20 @@ pub(super) fn repair_then_lay_out(
 struct LayoutModes(Vec<(String, (u32, u32, u32))>);
 
 impl LayoutModes {
-    fn capture(state: &State, joining: Option<&str>) -> Self {
+    fn capture(state: &mut State, joining: Option<&str>) -> Result<Self> {
         let ids = state
             .owners
             .iter()
             .map(|(id, _)| id.as_str())
             .filter(|id| Some(*id) != joining)
             .chain(joining);
-        Self(
-            ids.filter_map(|id| {
-                crate::display::Guard::before_layout(id).map(|before| (id.to_owned(), before))
-            })
-            .collect(),
-        )
+        let mut modes = Vec::new();
+        for id in ids {
+            if let Some(before) = crate::display::Guard::before_layout(id, state.before.as_mut())? {
+                modes.push((id.to_owned(), before));
+            }
+        }
+        Ok(Self(modes))
     }
 
     fn verify(self, rollback: Option<&str>) -> Result<()> {
@@ -145,7 +146,7 @@ impl Lease {
             .map(|m| m.device_id.clone())
             .collect();
         let mut state = crate::lock_unpoisoned(state());
-        let modes = LayoutModes::capture(&state, Some(&target_id));
+        let modes = LayoutModes::capture(&mut state, Some(&target_id))?;
         let before = Topology::layout_writes();
         let mut result = Self::acquire_inner(
             &mut state,
@@ -468,8 +469,8 @@ impl Lease {
         match step {
             FollowStep::Nothing => Ok(false),
             FollowStep::SwitchOffStrays => {
+                let modes = LayoutModes::capture(state, None)?;
                 let before = state.before.as_ref().map_or(&[][..], |b| &b.nodes);
-                let modes = LayoutModes::capture(state, None);
                 let switched = Topology::verified_layout(
                     || {
                         Topology::query()
@@ -496,7 +497,7 @@ impl Lease {
             }
             FollowStep::LayOut => {
                 let arrangement = state.arrangement.unwrap_or(self.arrangement);
-                let modes = LayoutModes::capture(state, None);
+                let modes = LayoutModes::capture(state, None)?;
                 let result = Topology::verified_layout(
                     || lay_out_after_wake(state, arrangement),
                     || modes.verify(None),
@@ -567,7 +568,7 @@ impl Lease {
     /// original restoration snapshot and recovery journal.
     pub fn reapply(&self, output: &str, retained: &[String]) -> Result<()> {
         let mut state = crate::lock_unpoisoned(state());
-        let modes = LayoutModes::capture(&state, None);
+        let modes = LayoutModes::capture(&mut state, None)?;
         Topology::verified_layout(
             || self.reapply_inner(&mut state, output, retained),
             || modes.verify(None),
@@ -653,7 +654,7 @@ impl Lease {
         retained: &[String],
     ) -> Result<Option<String>> {
         let mut state = crate::lock_unpoisoned(state());
-        let modes = LayoutModes::capture(&state, None);
+        let modes = LayoutModes::capture(&mut state, None)?;
         Topology::verified_layout(
             || {
                 let arrangement = state.arrangement.unwrap_or(self.arrangement);
@@ -781,7 +782,7 @@ impl Drop for Lease {
                 let arrangement = state.arrangement.unwrap_or(self.arrangement);
                 let as_applied = left_as_applied(|| unchanged(&state.applied));
                 let result = display_left(&mut state, &target, as_applied, |state| {
-                    let modes = LayoutModes::capture(state, None);
+                    let modes = LayoutModes::capture(state, None)?;
                     Topology::verified_layout(
                         || apply(state, arrangement, Some(&target)),
                         || modes.verify(None),

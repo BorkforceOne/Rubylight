@@ -285,7 +285,7 @@ pub(super) fn current_timing(output: &str) -> Result<Timing> {
 
 /// Use the same CCD snapshot for orientation and refresh while Windows is
 /// switching paths. Each observation carries its own current orientation.
-pub(super) fn observed_timing(output: &str, turn: Option<(u32, u32)>) -> Result<Observation> {
+pub(super) fn observed_timing(output: &str, reference: Option<u32>) -> Result<Observation> {
     let topology = Topology::query()?;
     let monitors = topology.basic_monitors();
     let monitor = monitors
@@ -294,8 +294,8 @@ pub(super) fn observed_timing(output: &str, turn: Option<(u32, u32)>) -> Result<
         .context("display unavailable")?;
     let current = mode(&monitor.display_name)?;
     let refresh = topology.refresh_in(&monitors, &monitor.device_id)?.0;
-    let rotation = match turn {
-        Some((original, _)) => Some((
+    let rotation = match reference {
+        Some(original) => Some((
             original,
             topology
                 .rotations_of(std::slice::from_ref(monitor))

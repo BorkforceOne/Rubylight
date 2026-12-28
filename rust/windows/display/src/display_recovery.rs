@@ -49,6 +49,9 @@ struct Entry {
     mode_rate_requested: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mode_from: Option<Mode>,
+    /// Reference orientation for physical timings, independent of rotation ownership.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mode_rotation: Option<u32>,
     hdr: Option<(bool, bool)>,
     #[serde(default)]
     position: Option<(
@@ -137,6 +140,7 @@ impl Entry {
             mode_rate: self.mode_rate,
             mode_rate_requested: self.mode_rate_requested,
             mode_from: self.mode_from,
+            mode_rotation: self.mode_rotation,
             position: self.position,
             external: self.external,
             audio: self.audio,
@@ -444,6 +448,7 @@ fn forget_changed(e: &mut Entry, found: &Pending, left: &Pending) {
         e.mode_rate = None;
         e.mode_rate_requested = false;
         e.mode_from = None;
+        e.mode_rotation = None;
     }
     if found.rotation != left.rotation {
         e.rotation = None;
@@ -544,39 +549,58 @@ pub fn mode(id: &str, output: &str, before: Mode, applied: Mode) -> Result<()> {
     })
 }
 
-pub fn mode_rate(id: &str, output: &str, before: Mode, applied: Mode) -> Result<()> {
-    change(id, output, |e| {
-        e.mode_rate = Some((
-            e.mode_rate.map_or(before, |(original, _)| original),
-            applied,
-        ));
-        e.mode_rate_requested = false;
-        e.mode_from = None;
-    })
+/// Keep the manual baseline and the arrangement consistent across a crash.
+/// A failed journal write stops the layout before Windows can replace it.
+pub(crate) fn manual_mode(id: &str, mode: Mode, reference: Option<u32>) -> Result<()> {
+    change_journal(|journal| remember_manual(journal, id, mode, reference))
 }
 
-/// Journal the mode a stream is about to apply, before the apply. A crash
-/// after this but before the mode the display actually took is recorded
-/// leaves this requested value behind; recovery restores the original then
-/// rather than requiring an exact match, which it cannot.
-pub fn mode_rate_requested(
+fn remember_manual(journal: &mut Journal, id: &str, mode: Mode, reference: Option<u32>) {
+    if let Some(entry) = journal.entries.get_mut(id) {
+        entry.mode_rate = None;
+        entry.mode_rate_requested = false;
+        entry.mode_from = None;
+        entry.mode_rotation = None;
+    }
+    if let Some((before, _)) = journal
+        .entries
+        .get_mut("display-arrangement")
+        .and_then(|e| e.arrangement.as_mut())
+    {
+        before.remember_timing(id, mode, reference);
+    }
+}
+
+pub(crate) fn record_mode(
     id: &str,
     output: &str,
     before: Mode,
-    requested: Mode,
-    from: Mode,
+    applied: Mode,
+    pending_from: Option<Mode>,
+    reference: Option<u32>,
 ) -> Result<()> {
     change(id, output, |e| {
-        e.mode_rate = Some((
-            e.mode_rate.map_or(before, |(original, _)| original),
-            requested,
-        ));
-        e.mode_rate_requested = true;
-        e.mode_from = (from != before).then_some(from);
+        note_mode(e, before, applied, pending_from, reference)
     })
 }
 
-/// [`mode_rate_requested`], or [`mode_rate`] once the mode landed, for a virtual display. The
+fn note_mode(
+    e: &mut Entry,
+    before: Mode,
+    applied: Mode,
+    pending_from: Option<Mode>,
+    reference: Option<u32>,
+) {
+    e.mode_rate = Some((
+        e.mode_rate.map_or(before, |(original, _)| original),
+        applied,
+    ));
+    e.mode_rate_requested = pending_from.is_some();
+    e.mode_from = pending_from.filter(|from| *from != before);
+    e.mode_rotation = reference;
+}
+
+/// Like [`record_mode`] for a virtual display. The
 /// entry carries its mark ([`mark_virtual`]) from the first write on, so a host that dies in
 /// between never leaves it waiting for a display that departed with the host.
 pub fn virtual_mode(
@@ -599,6 +623,7 @@ fn note_virtual_mode(e: &mut Entry, before: Mode, applied: Mode, requested: bool
     ));
     e.mode_rate_requested = requested;
     e.mode_from = None;
+    e.mode_rotation = None;
 }
 
 pub fn hdr(id: &str, output: &str, before: bool, applied: bool) -> Result<()> {
@@ -756,6 +781,7 @@ pub struct Pending {
     pub mode_requested: bool,
     /// A repair can start at a mode Windows recalled, distinct from the original desktop.
     pub mode_from: Option<Mode>,
+    pub mode_rotation: Option<u32>,
     pub profile: Option<(Option<String>, String)>,
     /// `DISPLAYCONFIG_ROTATION`s.
     pub rotation: Option<(u32, u32)>,
@@ -791,6 +817,7 @@ pub(crate) fn pending_in(path: &Path, id: &str) -> Result<Pending> {
             mode: entry.mode_rate,
             mode_requested: entry.mode_rate_requested,
             mode_from: entry.mode_from,
+            mode_rotation: entry.mode_rotation,
             profile: entry
                 .profile
                 .as_ref()
@@ -832,6 +859,7 @@ fn release_in_journal(path: &Path, id: &str) -> Result<Journal> {
         entry.mode_rate = None;
         entry.mode_rate_requested = false;
         entry.mode_from = None;
+        entry.mode_rotation = None;
         entry.hdr = None;
         entry.rotation = None;
         entry.scale = None;

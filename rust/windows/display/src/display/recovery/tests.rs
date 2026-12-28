@@ -1241,3 +1241,114 @@ fn layout_ownership_follows_the_display_and_its_live_rotation() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn manual_baselines_survive_layout_recall_without_a_rotation_lease() -> Result<()> {
+    use std::cell::Cell;
+    let desktop = (1920, 1080, 60000);
+    let stream = (3840, 2160, 60000);
+    let manual = (2560, 1440, 120000);
+    for (reference, current) in [(1, 1), (1, 2), (2, 1)] {
+        let turn = Some((reference, current));
+        let shown = |m| before_turn(m, turn);
+        for edited in [false, true] {
+            for fail in ["none", "positions", "mode", "readback"] {
+                let mut settings = Settings {
+                    held: Some(stream),
+                    mode: Some((desktop, stream)),
+                    mode_rotation: Some(reference),
+                    ..Default::default()
+                };
+                let pre = if edited { manual } else { stream };
+                let mut baseline = desktop;
+                adopt_manual(&mut settings, pre, || {
+                    baseline = pre;
+                    Ok(())
+                })?;
+                let live = Cell::new(shown(stream));
+                let mut writes = 0;
+                let mut durable = None;
+                let result = Topology::verified_layout(
+                    || {
+                        Topology::layout_written();
+                        anyhow::ensure!(fail != "positions", "positions");
+                        Ok(())
+                    },
+                    || {
+                        verify_timing(
+                            &mut settings,
+                            pre,
+                            false,
+                            || {
+                                anyhow::ensure!(
+                                    fail != "readback" || live.get() == shown(stream),
+                                    "unreadable"
+                                );
+                                Ok((turn, live.get()))
+                            },
+                            |old, mode, from| {
+                                durable = Some((old, mode, from));
+                                Ok(())
+                            },
+                            |_, wanted| {
+                                assert_eq!(wanted, shown(manual));
+                                writes += 1;
+                                if matches!(fail, "mode" | "readback") {
+                                    live.set(shown((2560, 1440, 60000)));
+                                    anyhow::bail!("rate refused");
+                                }
+                                live.set(wanted);
+                                Ok(())
+                            },
+                        )
+                    },
+                );
+                assert_eq!(
+                    result.is_err(),
+                    fail == "positions" || (edited && fail != "none")
+                );
+                assert_eq!(writes, usize::from(edited));
+                assert_eq!(settings.rotation, None);
+                let expected = if edited { manual } else { desktop };
+                assert_eq!(
+                    arrangement_mode(
+                        &settings,
+                        baseline,
+                        Some((turn, live.get())),
+                        Some(reference)
+                    ),
+                    expected
+                );
+                let (old, applied) = settings.mode.unwrap();
+                assert_eq!(
+                    restore_target(
+                        (turn, live.get()),
+                        old,
+                        applied,
+                        settings.mode_requested,
+                        settings.mode_from
+                    ),
+                    Some(shown(expected))
+                );
+                if edited {
+                    let (old, applied, from) = durable.unwrap();
+                    assert_eq!(
+                        restore_target((turn, live.get()), old, applied, from.is_some(), from),
+                        Some(shown(manual))
+                    );
+                }
+                assert_eq!(
+                    restore_target(
+                        (turn, shown((1280, 720, 60000))),
+                        old,
+                        applied,
+                        settings.mode_requested,
+                        settings.mode_from
+                    ),
+                    None
+                );
+            }
+        }
+    }
+    Ok(())
+}
