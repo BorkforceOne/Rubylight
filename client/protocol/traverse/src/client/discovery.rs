@@ -281,13 +281,7 @@ impl ClientTunnel {
                         return Err(reason.clone());
                     }
                 }
-                thread::sleep(
-                    if probes.as_ref().is_some_and(Probes::pending) || provider.is_some() {
-                        Duration::from_millis(10)
-                    } else {
-                        Duration::from_millis(50)
-                    },
-                );
+                thread::sleep(Duration::from_millis(10));
             };
 
             // Keep the authenticated session for a native retry, never the
