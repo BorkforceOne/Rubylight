@@ -97,10 +97,15 @@ impl Registry {
         }
     }
 
-    fn finish(&self, p: &Arc<Profile>) {
+    pub(super) fn finish(&self, p: &Arc<Profile>) {
         p.config.stop.store(false, Ordering::Release);
         if p.removing.load(Ordering::Acquire) {
-            if fs::remove_dir_all(self.root.join(&p.id)).is_ok() {
+            // Keep the marker until the identity is gone. An open Windows file
+            // can prevent deletion, and must not interrupt unrelated restores.
+            let state = fs::remove_dir_all(&p.config.state);
+            if (state.is_ok() || state.is_err_and(|e| e.kind() == io::ErrorKind::NotFound))
+                && fs::remove_dir_all(self.root.join(&p.id)).is_ok()
+            {
                 self.profiles
                     .lock()
                     .unwrap()

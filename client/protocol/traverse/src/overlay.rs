@@ -191,20 +191,14 @@ fn initialize(root: &Path, host: bool) -> Result<(), String> {
             continue;
         }
         let dir = entry.path();
-        // A previous process may have exited during asynchronous shutdown.
-        if dir.join("removing.json").is_file() {
-            if let Some(id) = entry.file_name().to_str()
-                && id.len() == 32
-                && id.bytes().all(|c| c.is_ascii_hexdigit())
-                && let Ok(_lease) = lifecycle::lease(&root, id)
-                && dir.join("removing.json").is_file()
-                && !dir.join("profile.json").exists()
-            {
-                fs::remove_dir_all(&dir).map_err(|_| "Cannot finish removing network")?;
-            }
-            continue;
-        }
-        let Ok(bytes) = fs::read(dir.join("profile.json")) else {
+        // A previous process may have exited during shutdown. Recover the
+        // removal under the same exclusive lease as an ordinary profile.
+        let record = if dir.join("removing.json").is_file() {
+            "removing.json"
+        } else {
+            "profile.json"
+        };
+        let Ok(bytes) = fs::read(dir.join(record)) else {
             continue;
         };
         let Ok(data) = serde_json::from_slice::<Value>(&bytes) else {
@@ -260,11 +254,17 @@ fn add(provider: &str, network: &str, accept_routes: bool, save: bool) -> Result
     let state = dir.join("node");
     private_dir(&reg.root).map_err(|_| "Cannot create network directory")?;
     let lease = lifecycle::lease(&reg.root, &id)?;
-    if dir.join("removing.json").exists() || !save && !dir.join("profile.json").is_file() {
+    let removing = dir.join("removing.json").is_file();
+    if removing && (save || dir.join("profile.json").exists()) {
         return Err("Network is being removed".into());
     }
-    for d in [&dir, &state] {
-        private_dir(d).map_err(|_| "Cannot create network directory")?;
+    if !removing {
+        if !save && !dir.join("profile.json").is_file() {
+            return Err("Network was removed".into());
+        }
+        for d in [&dir, &state] {
+            private_dir(d).map_err(|_| "Cannot create network directory")?;
+        }
     }
     if save {
         let data = json!({"provider":provider,"network":network,"acceptRoutes":accept_routes});
@@ -289,12 +289,16 @@ fn add(provider: &str, network: &str, accept_routes: bool, save: bool) -> Result
         status: Mutex::new(Status::Connecting),
         socket: RwLock::new(None),
         routes: routing::Routes::new(),
-        removing: AtomicBool::new(false),
+        removing: AtomicBool::new(removing),
         _lease: Some(lease),
         worker: Mutex::new(None),
     });
     reg.profiles.lock().unwrap().push(profile.clone());
-    reg.resume(&profile);
+    if removing {
+        reg.finish(&profile);
+    } else {
+        reg.resume(&profile);
+    }
     Ok(())
 }
 
