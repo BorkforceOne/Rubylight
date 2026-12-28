@@ -152,8 +152,7 @@ pub fn start_beside(host_id: &str, info: &InternetPlay, poll: &PollCancel) {
 /// Ends a path that still runs beside the rounds: the host answered at one of its own addresses, or
 /// no more rounds follow. One that a round waits for or came through on stays.
 pub fn end_beside(host_id: &str) {
-    // One that failed stays for its cooldown.
-    cancel_attempt(host_id, |entry| entry.beside && entry.tunnel.is_active());
+    cancel_attempt(host_id, |entry| entry.beside);
 }
 
 /// How the punched path to `host_id` stands, for the words of a round that does not wait for it
@@ -398,8 +397,11 @@ fn cancel_attempt(host_id: &str, matches: impl FnOnce(&Entry) -> bool) {
     {
         entry.beside = false;
         std::mem::replace(&mut entry.tunnel, failed)
-    } else {
+    } else if entry.tunnel.is_active() {
         tunnels.remove(host_id).unwrap().tunnel
+    } else {
+        // The worker failed before cancellation. Keep its reason and cooldown.
+        return;
     };
     drop(tunnels);
     old.stop();
@@ -1055,6 +1057,10 @@ mod tests {
             assert_eq!(blocked.err().as_deref(), Some(UDP_BLOCKED));
             assert!(TUNNELS.lock().unwrap()[id].tunnel.same_attempt(&first));
         };
+        still_blocked(&info);
+        // A waiter may notice cancellation after the worker published its
+        // terminal result. The next poll must still see that failure.
+        stop_attempt(id, &first);
         still_blocked(&info);
         info.networks = rubylight_traverse::overlay::Destination::parse(&serde_json::json!([{
             "id": "11111111111111111111111111111111", "address": "192.0.2.1:47998"

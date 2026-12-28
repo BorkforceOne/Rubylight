@@ -423,6 +423,25 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
     assert!(ClientTunnel::prepare_for_poll(&[], Some(&early)).is_none());
     assert!(ClientTunnel::prepare_for_poll(&[changed], Some(&early)).is_none());
 
+    // The peer explicitly ended a late path after acknowledging it. Even
+    // though another paired destination is now online, it must stay closed.
+    let peers = [unanswered[0].clone(), target.clone()];
+    assert_eq!(
+        Destination::first_ready(&peers, &peers, &peers[..1]),
+        Some(target.clone())
+    );
+    for cancel in [false, true] {
+        let closed =
+            ClientTunnel::peer_shutdown_for_test(&peers, early.retry_since().unwrap(), cancel);
+        assert_eq!(closed.lookup_count(), 0);
+        assert!(
+            ClientTunnel::prepare_for_poll(&peers, Some(&closed)).is_none(),
+            "the next poll challenged another destination after an established peer closed"
+        );
+        assert_eq!(closed.retry_since(), closed.ended_at());
+        closed.stop();
+    }
+
     // A direct answer during the head start spends only the reserved route.
     // Stopping the next attempt after its challenge spends both other routes.
     let resume = |prior| ClientTunnel::prepare_for_poll(&silent_peers, Some(prior)).unwrap();

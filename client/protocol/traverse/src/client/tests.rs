@@ -149,6 +149,14 @@ impl ClientTunnel {
         let tunnel = self.shared.tunnel.lock().unwrap().clone().unwrap();
         tunnel.close(tunnel::PEER_TIMEOUT);
     }
+
+    pub(crate) fn peer_shutdown_for_test(
+        targets: &[Destination],
+        failed_at: Instant,
+        cancel_before_poll: bool,
+    ) -> Self {
+        close_before_poll(10, true, &[], targets, Some(failed_at), cancel_before_poll)
+    }
 }
 
 #[test]
@@ -220,36 +228,63 @@ fn fallback_keeps_the_live_session_against_a_stale_signed_directory() {
 
 #[test]
 fn authenticated_close_before_first_connected_poll_does_not_retry_native() {
-    let reason = close_before_poll(true, &[]).unwrap_err();
-    assert!(reason.contains("the other side ended the connection"));
+    check_close_before_poll(8, &[]);
 }
 
 #[test]
 fn private_retry_close_before_first_poll_recovers_only_an_established_path() {
-    assert_eq!(close_before_poll(false, crate::overlay::RETRY).unwrap(), 0);
-    assert_eq!(close_before_poll(true, crate::overlay::RETRY).unwrap(), 1);
+    check_close_before_poll(9, crate::overlay::RETRY);
 }
 
-fn close_before_poll(acknowledge: bool, close: &[u8]) -> Result<usize, String> {
+fn check_close_before_poll(place: u16, close: &[u8]) {
+    let targets = Destination::parse(&serde_json::json!([{
+        "id": "11111111111111111111111111111111", "address": "192.0.2.1:47998"
+    }]));
+    let earlier = Instant::now() - Duration::from_secs(5);
+    for failure in [None, Some(earlier)] {
+        for ack in [false, true] {
+            let client = close_before_poll(place, ack, close, &targets, failure, false);
+            let inherited = failure.is_some() && !ack;
+            let recover = close == crate::overlay::RETRY && !inherited;
+            assert_eq!(client.lookup_count(), usize::from(recover));
+            if close.is_empty() {
+                assert!(matches!(client.status(), Status::Failed(reason)
+                    if reason.contains("the other side ended the connection")));
+            } else {
+                assert_eq!(client.status(), Status::Failed(UDP_BLOCKED.into()));
+            }
+            assert_eq!(
+                client.retry_since().unwrap() == earlier,
+                inherited,
+                "ack={ack}, previous failure={failure:?}, close={close:?}"
+            );
+            client.stop();
+        }
+    }
+}
+
+fn close_before_poll(
+    place: u16,
+    acknowledge: bool,
+    close: &[u8],
+    targets: &[Destination],
+    failed_at: Option<Instant>,
+    cancel_before_poll: bool,
+) -> ClientTunnel {
     use crate::wire::{Kind, Sealer};
     let slot = "close-before-poll";
     let local = tunnel::bindable_loopback(ClientConfig::loopback_for(slot));
-    let retry_close = close == crate::overlay::RETRY;
-    let (_held, ports) = held(if retry_close { 9 } else { 8 });
+    let (_held, ports) = held(place);
     let node = Node::bind("127.0.0.1:0".parse().unwrap(), vec![]).unwrap();
-    let mut discovery = Discovery::default();
-    let failed_at = Instant::now();
-    if retry_close {
-        // The late provider already answered the challenge. Public discovery
-        // failed earlier and stays in cooldown until a path connects.
-        let targets = Destination::parse(&serde_json::json!([{
-            "id": "11111111111111111111111111111111", "address": "192.0.2.1:47998"
-        }]));
-        discovery.reserved = Some(targets[0].clone());
-        discovery.tried.lock().unwrap().push(targets[0].clone());
-        discovery.targets = targets;
-        discovery.public_failure = Some((failed_at, UDP_BLOCKED.into()));
-    }
+    // One provider already answered. A late continuation is still under
+    // the first public failure's cooldown until a path connects.
+    let mut discovery = Discovery {
+        targets: targets.to_vec(),
+        reserved: failed_at.map(|_| targets[0].clone()),
+        public_failure: failed_at.map(|at| (at, UDP_BLOCKED.into())),
+        ..Default::default()
+    };
+    discovery.tried.lock().unwrap().push(targets[0].clone());
     let (client, _launch) = ClientTunnel::prepare_discovery(discovery.clone());
     let keys = Keys::new([0x5a; 32]);
     let session = [1; 16];
@@ -273,19 +308,33 @@ fn close_before_poll(acknowledge: bool, close: &[u8]) -> Result<usize, String> {
     path.tunnel
         .receive(&mut sealer.seal(Kind::Close, 0, close), peer);
     assert_eq!(client.status(), Status::Punching);
-    let retry = client.wait_for_fallback(&path, local, None);
-    if retry_close {
-        assert_eq!(retry, Ok(true));
-        client.resume_discovery(&node, &path, &mut discovery);
-        assert_eq!(client.retry_since(), (!acknowledge).then_some(failed_at));
-        let mut offline = config(slot, ports);
-        offline.known = None;
-        assert_eq!(
-            client.discover(&node, &keys, local, &mut offline, discovery),
-            Err(UDP_BLOCKED.to_owned())
-        );
+    if cancel_before_poll {
+        assert!(client.take_retry_failure().is_none());
+        assert!(!client.is_active());
     }
-    client.stop();
+    let reason = match client.wait_for_fallback(&path, local, None) {
+        Ok(true) => {
+            assert_eq!(close, crate::overlay::RETRY);
+            client.resume_discovery(&node, &path, &mut discovery);
+            assert_eq!(client.retry_since(), failed_at.filter(|_| !acknowledge));
+            let mut offline = config(slot, ports);
+            offline.known = None;
+            client
+                .discover(&node, &keys, local, &mut offline, discovery)
+                .unwrap_err()
+        }
+        Ok(false) => panic!("the path was not cancelled"),
+        Err(reason) => {
+            if acknowledge {
+                // A cancellation here must already see the terminal close,
+                // before the worker returns its error to the launcher.
+                assert_eq!(client.status(), Status::Failed(reason.clone()));
+                assert!(client.take_retry_failure().is_none());
+            }
+            reason
+        }
+    };
+    client.set(Status::Failed(reason));
     node.stop();
-    retry.map(|_| client.lookup_count())
+    client
 }

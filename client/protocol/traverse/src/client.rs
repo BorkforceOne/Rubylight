@@ -281,6 +281,8 @@ fn retry_native(reason: &str) -> bool {
     matches!(reason, crate::overlay::LOST | tunnel::PEER_TIMEOUT)
 }
 
+const NO_PUNCH: &str = "private network unavailable";
+
 impl ClientTunnel {
     /// Starts connecting in the background; [`ClientTunnel::status`] tells how it goes.
     pub fn start(config: ClientConfig) -> Self {
@@ -367,6 +369,15 @@ impl ClientTunnel {
     /// Its worker and sockets belong only to the handle being stopped.
     pub fn take_retry_failure(&self) -> Option<Self> {
         let mut remaining = self.shared.remaining.lock().unwrap();
+        if !self.is_active() {
+            return None;
+        }
+        // A cancelled waiter can observe a peer shutdown before the worker.
+        if let Some(tunnel) = self.shared.tunnel.lock().unwrap().as_ref()
+            && let State::Closed(reason) = tunnel.state()
+        {
+            let _ = self.record_close(tunnel, &reason, &mut remaining);
+        }
         let pending = remaining.as_ref()?;
         pending.reserved.as_ref()?;
         let reason = pending.public_failure.as_ref()?.1.clone();
@@ -549,6 +560,26 @@ impl ClientTunnel {
         path.tunnel.wait_closed();
     }
 
+    /// An acknowledgement and a close can arrive between two polls. Publish
+    /// the terminal result under the same lock as cancellation so it cannot
+    /// restore the old failure or leave an empty slot for public discovery.
+    fn record_close(
+        &self,
+        tunnel: &Tunnel,
+        reason: &str,
+        remaining: &mut Option<Box<Discovery>>,
+    ) -> Option<String> {
+        if retry_native(reason) || reason == NO_PUNCH {
+            return None;
+        }
+        let reason = format!("the connection over the internet ended: {reason}");
+        if tunnel.outer_revision() != 0 {
+            self.set(Status::Failed(reason.clone()));
+            remaining.take();
+        }
+        Some(reason)
+    }
+
     /// A peer can connect and close between two observations. Inspect the
     /// terminal reason in the same place whether or not we saw Connected.
     /// Retry only a provider failure, never a direct path that won the race.
@@ -558,7 +589,6 @@ impl ClientTunnel {
         local: IpAddr,
         mut probes: Option<crate::overlay::Probes<'_>>,
     ) -> Result<bool, String> {
-        const NO_PUNCH: &str = "private network unavailable";
         let deadline = Instant::now() + Duration::from_secs(2);
         while !self.stopped() {
             match path.tunnel.state() {
@@ -569,11 +599,11 @@ impl ClientTunnel {
                         return Ok(false);
                     }
                 }
-                State::Closed(reason) if retry_native(&reason) || reason == NO_PUNCH => {
-                    return Ok(true);
-                }
                 State::Closed(reason) => {
-                    return Err(format!("the connection over the internet ended: {reason}"));
+                    let mut remaining = self.shared.remaining.lock().unwrap();
+                    return self
+                        .record_close(&path.tunnel, &reason, &mut remaining)
+                        .map_or(Ok(true), Err);
                 }
                 State::Punching if Instant::now() >= deadline => {
                     // close preserves a peer's reason if shutdown won the race.
