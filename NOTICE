@@ -132,6 +132,18 @@ VulkanRendererBridge.java (client/app/src/main/java/com/limelight/binding/video/
 as client/app/src/main/jni/vulkan/SOURCE records. The shipped notice is in
 client/app/src/main/assets/pyrowave_notices.txt.
 
+Nightjar reprojection changes, 2026-12-28
+
+RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly Butterpollo)
+updated input timing, frame recovery and edge sampling in Nightjar. Under
+client/app/src/main, this changes the Moonlight Android video path by Cameron Gutman
+and contributors (java/com/limelight/binding/video/MediaCodecDecoderRenderer.java
+and GlesUpscaler.java), MoreOrLessSoftware's Vulkan path (jni/vulkan/vulkan_renderer_frame.cpp
+and vulkan_renderer_loop.cpp, shaders/video_warp.frag), and joemossjr16's PyroWave path (jni/pyrowave-renderer/
+pyrowave_warp.cpp and shaders/planar_csc.frag). These changes retain GPL-3.0.
+The PyroWave shaders/sgsr.frag adaptation retains the Qualcomm Innovation Center,
+Inc. BSD-3-Clause notice in client/app/src/main/assets/NOTICE-SGSR1.txt.
+
 KosmicKrisp and the Vulkan loader (Nightjar for macOS)
 
 Nightjar for macOS on Apple silicon bundles libvulkan_kosmickrisp.dylib, the
