@@ -369,8 +369,13 @@ private:
         const int64_t leadNs = heldLeadNs();
         // At e.g. 75 fps on 120 Hz, advance the unrounded clock by 1.6 refreshes.
         // Adding two to each rounded target eventually schedules two pictures together.
-        const bool fractional = screenMuchFaster() && heldRefreshes() == 1;
-        int64_t idealNs = readyNs + leadNs + networkHoldNs_;
+        // Keep integral multiples (including 24 fps on 120 or 144 Hz) stable
+        // through timestamp noise and the small difference between nominal clocks.
+        const int64_t remainder = streamIntervalNs_ % periodNs_;
+        const bool fractional = screenMuchFaster() &&
+                std::min(remainder, periodNs_ - remainder) > streamIntervalNs_ / 200;
+        const int64_t earliestNs = readyNs + leadNs + networkHoldNs_;
+        int64_t idealNs = earliestNs;
         int64_t targetNs = nextVsync(idealNs);
         if (anchored_ && hostUs > lastHostUs_ && hostUs - lastHostUs_ < pauseGapNs() / 1000 &&
             readyNs >= lastReadyNs_ && readyNs - lastReadyNs_ < pauseGapNs()) {
@@ -389,12 +394,22 @@ private:
                 } else if (surplusSinceNs_ == 0) {
                     surplusSinceNs_ = readyNs;
                 } else if (readyNs - surplusSinceNs_ >= kHeldSurplusNs) {
-                    targetNs -= periodNs_;
-                    idealNs -= periodNs_;
+                    targetNs = fractional ? nextVsync(earliestNs) : keptNs - periodNs_;
+                    idealNs = earliestNs;
                     surplusSinceNs_ = 0;
                 }
             } else {
                 surplusSinceNs_ = 0;
+            }
+            if (fractional) {
+                // A late picture or a recovered refresh can put two on the same slot.
+                // Keep the shorter cadence step where it fits, or at least one
+                // refresh, without exceeding the compositor's two-refresh queue.
+                const int64_t previousNs = nextVsync(lastPlan_.targetNs - periodNs_ / 2);
+                const int64_t shortestNs = previousNs + streamIntervalNs_ - remainder;
+                const int64_t limitNs = earliestNs + periodNs_ * 2 + kHeldEarlyNs;
+                const int64_t nextNs = shortestNs <= limitNs ? shortestNs : previousNs + periodNs_;
+                if (nextNs <= limitNs) targetNs = std::max(targetNs, nextNs);
             }
         }
         if (anchored_) targetNs = std::max(targetNs, nextVsync(lastPlan_.targetNs - periodNs_ / 2));

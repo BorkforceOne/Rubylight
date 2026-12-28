@@ -616,6 +616,52 @@ static void testHeldPicturesKeepFractionalCadence() {
     }
 }
 
+static void testHeldPicturesRecoverWithoutSharingARefresh() {
+    for (const auto &[fps, hz, late, delayNs, phase] : {
+            std::tuple{60, 100, 1, 11 * ms, 0}, {75, 120, 3, 8 * ms, 0}, {45, 120, 2, 12 * ms, 0},
+            {24, 60, 1, 37'500'000, 0}, {45, 144, 3, 8'888'888, 2}}) {
+        Timing timing;
+        const int64_t period = 1'000'000'000 / hz;
+        timing.configure(Timing::Mode::Balanced, period);
+        timing.setStreamInterval(1'000'000'000 / fps);
+        timing.holdRefreshes(true);
+        timing.observeVsync(epoch + period * phase / 12);
+        int64_t last = 0;
+        for (int i = 0; i <= 300; ++i) {
+            const int64_t us = i * 1'000'000LL / fps;
+            const int64_t ready = epoch + us * 1000 + (i == late ? delayNs : 0);
+            const auto plan = timing.plan(1'000'000 + us, ready);
+            assert(plan.targetNs > last);
+            if (i > late + 2) {
+                const int64_t step = plan.targetNs - last;
+                assert(step == hz / fps * period || step == (hz / fps + 1) * period);
+            }
+            if (i > fps) assert(plan.targetNs - ready < timing.leadNs() + period);
+            last = plan.targetNs;
+        }
+    }
+}
+
+// 24 fps on 120 and 144 Hz are exact multiples too, even though the
+// Smoothest video cushion only covers up to four refreshes.
+static void testHeldPicturesAboveFourRefreshes() {
+    for (const auto hz : {120, 144}) {
+        const int64_t period = 1'000'000'000 / hz;
+        Timing timing;
+        timing.configure(Timing::Mode::Balanced, period);
+        timing.setStreamInterval(1'000'000'000 / 24);
+        timing.holdRefreshes(true);
+        timing.observeVsync(epoch + period / 2);
+        int64_t last = 0;
+        for (int i = 0; i <= 300; ++i) {
+            const int64_t us = i * 1'000'000LL / 24 + i % 2 * 100;
+            const auto plan = timing.plan(1'000'000 + us, epoch + us * 1000);
+            if (i) assert(plan.targetNs - last == period * (hz / 24));
+            last = plan.targetNs;
+        }
+    }
+}
+
 static void testAHeldPictureTooLateMovesOnAndAPauseStartsAnew() {
     Timing timing;
     timing.configure(Timing::Mode::Balanced, 10 * ms);
@@ -1050,6 +1096,8 @@ int main() {
     testHeldPicturesKeepTheirRefreshThroughJitter();
     testHeldPicturesKeepTheHostsCadence();
     testHeldPicturesKeepFractionalCadence();
+    testHeldPicturesRecoverWithoutSharingARefresh();
+    testHeldPicturesAboveFourRefreshes();
     testAHeldPictureTooLateMovesOnAndAPauseStartsAnew();
     testHeldPicturesGiveBackTheDelayOfAHitch();
     testTheDelayIsGivenBackAfterAsLongOnAFastScreen();
