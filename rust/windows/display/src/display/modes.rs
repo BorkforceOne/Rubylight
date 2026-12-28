@@ -320,21 +320,36 @@ pub(super) fn current_timing(output: &str) -> Result<Timing> {
 /// Use the same CCD snapshot for orientation and refresh while Windows is
 /// switching paths. Each observation carries its own current orientation.
 pub(super) fn observed_timing(output: &str, reference: Option<u32>) -> Result<Observation> {
-    let (rotation, timing) = timing_and_rotation(output, reference.is_some())?;
+    let (rotation, timing) = timing_and_rotation(output, reference.is_some(), None)?;
     Ok((reference.zip(rotation), timing))
+}
+
+fn timing_monitor<'a>(
+    monitors: &'a [Monitor],
+    output: &str,
+    expected_name: Option<&str>,
+) -> Result<&'a Monitor> {
+    let monitor = monitors
+        .iter()
+        .find(|m| m.matches(output))
+        .context("display unavailable")?;
+    // GDI enumerates modes by name. A hotplug can give that name to another display.
+    anyhow::ensure!(
+        expected_name.is_none_or(|name| monitor.display_name.eq_ignore_ascii_case(name)),
+        "display name changed during acquisition"
+    );
+    Ok(monitor)
 }
 
 /// On acquisition the reference orientation may itself come from this probe.
 pub(super) fn timing_and_rotation(
     output: &str,
     need_rotation: bool,
+    expected_name: Option<&str>,
 ) -> Result<(Option<u32>, Timing)> {
     let topology = Topology::query()?;
     let monitors = topology.basic_monitors();
-    let monitor = monitors
-        .iter()
-        .find(|m| m.matches(output))
-        .context("display unavailable")?;
+    let monitor = timing_monitor(&monitors, output, expected_name)?;
     let current = mode(&monitor.display_name)?;
     let refresh = topology.refresh_in(&monitors, &monitor.device_id)?.0;
     let rotation = if need_rotation {
@@ -536,6 +551,23 @@ pub fn highest_refresh(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn acquisition_stops_if_windows_reassigned_the_selected_display_name() -> Result<()> {
+        let chosen = monitor("tv", 1, false);
+        let mut other = monitor("other", 2, false);
+        other.display_name = r"\\.\DISPLAY2".into();
+        let mut current = [chosen.clone(), other];
+        let resolve = |monitors: &[Monitor]| {
+            timing_monitor(monitors, &chosen.device_id, Some(&chosen.display_name)).map(|_| ())
+        };
+        resolve(&current)?;
+        let [tv, other] = &mut current;
+        std::mem::swap(&mut tv.display_name, &mut other.display_name);
+        assert!(other.matches(&chosen.display_name));
+        assert!(resolve(&current).is_err());
+        Ok(())
+    }
+
     #[test]
     fn custom_scaling_never_becomes_a_restorable_step() {
         let mut value = DpiGet {

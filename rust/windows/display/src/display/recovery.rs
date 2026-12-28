@@ -218,18 +218,24 @@ fn still_left(
 /// Recheck ownership whenever a probe succeeds, including the one used to
 /// plan a new stream. A failed earlier probe can leave a manual edit unresolved.
 fn retain_timing(left: &mut Pending, rotation: Option<u32>, mode: impl FnOnce() -> Result<Timing>) {
+    // Older entries used the rotation lease as their only mode reference.
+    // Keep that reference even when a manual turn ends the rotation lease.
+    let reference = left.mode_rotation.or(left.rotation.map(|r| r.0));
     left.rotation = left.rotation.filter(|(original, applied)| {
         original != applied && rotation.is_none_or(|now| now == *applied)
     });
     let Some((original, applied)) = left.mode else {
         return;
     };
+    if left.rotation.is_none() {
+        left.mode_rotation = reference;
+    }
     if original != applied || left.mode_requested {
-        if left.mode_rotation.is_some() && rotation.is_none() {
+        let Ok(now) = mode() else { return };
+        if reference.is_some() && rotation.is_none() {
             return;
         }
-        let Ok(now) = mode() else { return };
-        let turn = left.mode_rotation.zip(rotation).or(left.rotation);
+        let turn = reference.zip(rotation);
         if crate::display_recovery::restore_mode_needed(
             left.mode_requested,
             before_turn(now, turn),

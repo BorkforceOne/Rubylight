@@ -9,9 +9,10 @@ pub(crate) fn adopt_mode_in<'a>(
     found: &Pending,
     left: &Pending,
     reference: Option<u32>,
+    observed: (u32, Mode),
 ) -> Result<impl FnMut(Mode, Mode, Option<Mode>) -> Result<()> + 'a> {
     update_journal_at(path, 0, 0, |journal| {
-        forget_changed(journal.entries.get_mut(id).unwrap(), found, left);
+        adopt_in(journal, id, "TV", found, left, Some(observed));
     })?;
     Ok(move |before, applied, pending| {
         update_journal_at(path, 0, 0, |journal| {

@@ -417,16 +417,18 @@ fn recover_pending_at_with(
 }
 
 fn change(id: &str, output: &str, update: impl FnOnce(&mut Entry)) -> Result<()> {
-    change_journal(|journal| {
-        let entry = journal.entries.entry(id.into()).or_default();
-        entry.output = output.into();
-        entry.stale = false;
-        // Recording a change for a display that is here now ends any
-        // absent-everywhere window recovery had counted against it.
-        entry.absent_since_unix_ms = None;
-        entry.passes = Default::default();
-        update(entry);
-    })
+    change_journal(|journal| update(live_entry(journal, id, output)))
+}
+
+fn live_entry<'a>(journal: &'a mut Journal, id: &str, output: &str) -> &'a mut Entry {
+    let entry = journal.entries.entry(id.into()).or_default();
+    entry.output = output.into();
+    entry.stale = false;
+    // Recording a change for a display that is here now ends any
+    // absent-everywhere window recovery had counted against it.
+    entry.absent_since_unix_ms = None;
+    entry.passes = Default::default();
+    entry
 }
 
 /// Take over the entry an earlier stream left for `id`, before a new stream changes the
@@ -434,10 +436,40 @@ fn change(id: &str, output: &str, update: impl FnOnce(&mut Entry)) -> Result<()>
 /// `found` only what is `left` stays. A setting somebody changed since is theirs, and as
 /// an entry's original wins over a newer one, it would come back over that change.
 pub fn adopt(id: &str, output: &str, found: &Pending, left: &Pending) -> Result<()> {
+    adopt_observed(id, output, found, left, None)
+}
+
+/// As `adopt`, with the latest physical rotation and timing in that orientation.
+pub(crate) fn adopt_observed(
+    id: &str,
+    output: &str,
+    found: &Pending,
+    left: &Pending,
+    observed: Option<(u32, Mode)>,
+) -> Result<()> {
     if PATH.get().is_none() {
         return Ok(());
     }
-    change(id, output, |e| forget_changed(e, found, left))
+    change_journal(|journal| adopt_in(journal, id, output, found, left, observed))
+}
+
+fn adopt_in(
+    journal: &mut Journal,
+    id: &str,
+    output: &str,
+    found: &Pending,
+    left: &Pending,
+    observed: Option<(u32, Mode)>,
+) {
+    forget_changed(live_entry(journal, id, output), found, left);
+    // Recovery replays the arrangement first. Save the manual timing there in
+    // the same transaction that relinquishes the previous mode.
+    if found.mode.is_some()
+        && left.mode.is_none()
+        && let Some((rotation, mode)) = observed
+    {
+        remember_manual(journal, id, mode, Some(rotation));
+    }
 }
 
 fn forget_changed(e: &mut Entry, found: &Pending, left: &Pending) {
@@ -449,6 +481,8 @@ fn forget_changed(e: &mut Entry, found: &Pending, left: &Pending) {
         e.mode_rate_requested = false;
         e.mode_from = None;
         e.mode_rotation = None;
+    } else if found.mode_rotation != left.mode_rotation {
+        e.mode_rotation = left.mode_rotation;
     }
     if found.rotation != left.rotation {
         e.rotation = None;
@@ -704,7 +738,7 @@ pub fn pending_arrangement() -> Result<Option<crate::display::Snapshot>> {
     read_pending_arrangement(path)
 }
 
-fn read_pending_arrangement(path: &Path) -> Result<Option<crate::display::Snapshot>> {
+pub(crate) fn read_pending_arrangement(path: &Path) -> Result<Option<crate::display::Snapshot>> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
