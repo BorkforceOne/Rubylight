@@ -118,7 +118,6 @@ impl<'a> App<'a> {
     pub(super) fn release_stream_inputs(&mut self) {
         self.release_shortcut();
         let keys = std::mem::take(&mut self.held_keys);
-        let mouse = std::mem::take(&mut self.pads.held_mouse_buttons);
         if let Some(running) = &self.running {
             let pads = &mut self.pads;
             running.session.input(|q| {
@@ -126,10 +125,9 @@ impl<'a> App<'a> {
                 for vk in keys {
                     let _ = q.send_keyboard(0x8000 | vk, false, 0, 0);
                 }
-                for button in mouse.into_keys() {
-                    let _ = q.send_mouse_button(button, false);
-                }
             });
+        } else {
+            self.pads.held_mouse_buttons.clear();
         }
         self.pads.stop_rumble(self.sdl);
     }

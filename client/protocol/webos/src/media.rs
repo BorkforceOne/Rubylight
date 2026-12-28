@@ -1000,7 +1000,7 @@ struct LegacyVideo {
     owner: Option<u64>,
     /// A single picture from the replacement must not buy another restart.
     reopened: bool,
-    /// Watch large modes and callback-capable decoders until their first picture.
+    /// Only modes above 1080p60 need evidence that the TV can show them.
     watched: Option<(Mode, PictureWatch)>,
     /// The bitrate the stream was started with.
     kbps: u32,
@@ -1071,8 +1071,7 @@ impl LegacyVideo {
             return Err(-1);
         }
         *self.shared.codec.lock().unwrap_or_else(|p| p.into_inner()) = "H.264";
-        let mode = Mode::of(setup);
-        let large = mode.filter(|mode| mode.above_safe());
+        let large = Mode::of(setup).filter(|mode| mode.above_safe());
         let area = fit_area(setup.width, setup.height);
         let opened = legacy.open_video(
             crate::APP_ID,
@@ -1091,9 +1090,9 @@ impl LegacyVideo {
                     .video_area
                     .lock()
                     .unwrap_or_else(|p| p.into_inner()) = Some(area);
-                self.watched = mode
-                    .filter(|mode| mode.above_safe() || legacy.shows_pictures(owner).is_some())
-                    .map(|mode| (mode, PictureWatch::default()));
+                // Ordinary playback can be healthy even when a registered callback stays
+                // silent. Only sustained play errors trigger recovery in those modes.
+                self.watched = large.map(|mode| (mode, PictureWatch::default()));
             }
             (Err(e), Some(mode)) if legacy.opens_1080p(crate::APP_ID) => {
                 logf!("video: {e}");
@@ -1124,10 +1123,6 @@ impl LegacyVideo {
             return false;
         };
         let mode = *mode;
-        // Below the large modes, refusals have their own startup and restart deadlines.
-        if !taken && !mode.above_safe() {
-            return false;
-        }
         match watch.given(taken, legacy.shows_pictures(owner), now_us) {
             Screen::Unchanged => false,
             Screen::Lit(us) => {
@@ -1137,13 +1132,6 @@ impl LegacyVideo {
                     us / 1000
                 );
                 false
-            }
-            Screen::Black if !mode.above_safe() => {
-                // A missing callback is no evidence for lowering the TV's decoder limit.
-                self.owner = None;
-                legacy.close_video_if_owner(owner);
-                self.shared.legacy_stopped(None);
-                true
             }
             Screen::Black => {
                 let refused = if decoder_limit::beyond_documented(mode, self.kbps) {
@@ -2231,21 +2219,63 @@ mod tests {
     }
 
     #[test]
-    fn legacy_1080p_startup_needs_a_picture_when_callbacks_are_available() {
+    fn large_legacy_streams_still_require_a_picture_report_when_available() {
         let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-        let legacy = fake_legacy(1920);
-        let mut video = legacy_1080p_stream(&legacy);
+        let legacy = fake_legacy(3840);
+        let (mut video, setup, limit) = large_legacy_stream(20_000);
+        video.setup_with(&legacy, limit, &setup).unwrap();
         let owner = video.owner.unwrap();
-        assert_eq!(legacy.shows_pictures(owner), Some(false));
         for n in 0..60 {
             legacy.play_video(owner, &[1]).unwrap();
             assert!(!video.stays_black(&legacy, true, n * 16_667));
         }
         assert!(video.stays_black(&legacy, true, 5_000_000));
-        assert!(video.owner.is_none());
-        assert!(legacy.play_video(owner, &[1]).is_err());
-        assert!(matches!(video.shared.take_failure(), Some(MediaFailure::Other(_))));
-        assert!(refused().is_empty());
+        assert_eq!(refused(), ["3840x2160@60"]);
+        assert!(matches!(video.shared.take_failure(), Some(MediaFailure::Video(_))));
+    }
+
+    #[test]
+    fn ordinary_legacy_streams_survive_silent_and_late_picture_reports() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        for (width, height) in [(1280, 720), (1920, 1080)] {
+            for late_report in [false, true] {
+                let legacy = fake_legacy(1920);
+                let (mut video, mut setup, limit) = large_legacy_stream(20_000);
+                setup.width = width;
+                setup.height = height;
+                video.setup_with(&legacy, limit, &setup).unwrap();
+                let owner = video.owner.unwrap();
+                assert_eq!(legacy.shows_pictures(owner), Some(false));
+                // Keep feeding past both the picture count and the five-second deadline.
+                for n in 0..420 {
+                    legacy.play_video(owner, &[1]).unwrap();
+                    if late_report && n == 360 {
+                        report_picture(owner);
+                    }
+                    assert!(!video.stays_black(&legacy, true, n * 16_667));
+                }
+                assert_eq!(legacy.shows_pictures(owner), Some(late_report));
+                assert_eq!(video.owner, Some(owner));
+                assert!(!video.reopened && !video.shared.stalled());
+                assert!(video.shared.take_failure().is_none());
+                assert!(refused().is_empty());
+
+                // Actual sustained refusals still get one restart after a silent startup.
+                if !late_report {
+                    let mut frame = Frame::default();
+                    frame.frame_type = FrameType::Idr;
+                    assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+                    let replacement = reopen_stalled(&mut video, &legacy);
+                    assert!(video.reopened);
+                    assert_eq!(video.submit_with(&legacy, &frame), DecodeStatus::Ok);
+                    report_picture(replacement);
+                    assert!(video.shared.take_failure().is_none());
+                    assert!(!video.shared.stalled());
+                    assert!(refused().is_empty());
+                }
+                legacy.close_video();
+            }
+        }
     }
 
     #[test]
