@@ -261,6 +261,29 @@ public class FrontendSyncTest {
     }
 
     @Test
+    public void aShortcutRecreatedDuringDeletionKeepsItsCover() throws Exception {
+        hostGames("Game", "Racing");
+        cover(2, (byte) 2);
+        exported();
+        File entry = file("roms/butterpollo/Racing.art");
+        provider.afterDelete = id -> {
+            if (id.endsWith("/Racing.art")) {
+                try {
+                    Files.writeString(entry.toPath(), "another shortcut");
+                } catch (java.io.IOException e) {
+                    throw new AssertionError(e);
+                }
+            }
+        };
+        hostGames("Game");
+        assertTrue(sync().isEmpty());
+        assertEquals("another shortcut", Files.readString(entry.toPath()));
+        File picture = file("esde/downloaded_media/butterpollo/covers/Racing.png");
+        assertArrayEquals(new byte[] {2}, Files.readAllBytes(picture.toPath()));
+        assertFalse(store.covers(esdeTree).containsKey("Racing.png"));
+    }
+
+    @Test
     public void anEditedCoverOrARecreatedShortcutPreventsDeferredRemoval() throws Exception {
         try {
             File picture = interruptRemoval();

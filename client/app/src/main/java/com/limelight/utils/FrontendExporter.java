@@ -252,6 +252,7 @@ public final class FrontendExporter {
         }
 
         // Gone first, so a new game may take a removed game's file name.
+        Set<String> occupied = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         boolean sameFolders = store != null && store.sameFolders(romsTree, esdeTree);
         for (String gone : staleEntries(entries, exported.keySet(), apps)) {
             String name = baseName(gone) + ".png";
@@ -264,15 +265,20 @@ public final class FrontendExporter {
             if (!exported.get(gone).equals(readEntry(existing.get(gone)))) continue;
             delete(existing.remove(gone));
             entries.remove(gone);
-            if (ours && stillAsWritten(record, cover)) {
-                if (sameFolders) ownCovers.put(name, record + ENTRY_REMOVED);
-                delete(existingCovers.remove(name));
-                mediaChanged = true;
+            occupied.remove(gone);
+            if (ours) {
+                // A writer can recreate the shortcut inside deleteDocument. SAF cannot make
+                // this listing, the final cover read and the cover deletion atomic.
+                occupied.addAll(listChildren(romsTree, systemDir).keySet());
+                if (!occupied.contains(gone) && stillAsWritten(record, cover)) {
+                    if (sameFolders) ownCovers.put(name, record + ENTRY_REMOVED);
+                    delete(existingCovers.remove(name));
+                    mediaChanged = true;
+                }
             }
             if (coversDir != null) ownCovers.remove(name);
         }
 
-        Set<String> occupied = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
         occupied.addAll(existing.keySet());
         int written = 0;
         for (NvApp app : apps) {
