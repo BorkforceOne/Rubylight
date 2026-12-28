@@ -398,14 +398,14 @@ private:
                 targetNs = keptNs;
                 idealNs = mappedNs;
             } else if (fractional) {
-                // Restore the clock from before the miss if it still fits the usual
-                // tolerance. One arrival's jitter could otherwise shift every later target.
+                // Restore the clock from before the first miss when it fits again.
+                // Another miss or a partial recovery changes the remaining shift.
                 const int64_t beforeMissNs = mappedNs - missShiftNs_;
                 if (missShiftNs_ > 0 && std::abs(beforeMissNs - earliestNs) <= kHeldLateNs) {
                     idealNs = beforeMissNs;
                     targetNs = nextVsync(idealNs);
                 }
-                missShiftNs_ = std::max<int64_t>(0, earliestNs - mappedNs);
+                missShiftNs_ = std::max<int64_t>(0, idealNs - beforeMissNs);
             } else if (recover) {
                 targetNs = keptNs - periodNs_;
             }

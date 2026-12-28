@@ -617,9 +617,14 @@ static void testHeldPicturesKeepFractionalCadence() {
 }
 
 static void checkHeldPictureRecovery(int phase, int64_t jitterNs) {
-    for (const auto &[fps, hz, late, delayNs] : {
-            std::tuple{60, 100, 1, 11 * ms}, {75, 120, 3, 8 * ms}, {45, 120, 2, 12 * ms},
-            {24, 60, 1, 37'500'000}, {45, 144, 3, 8'888'888}, {50, 120, 1, 6 * ms}}) {
+    struct Case { int fps, hz, late; int64_t delayNs, frameOneDelayNs = 0; };
+    for (const auto &[fps, hz, late, delayNs, frameOneDelayNs] : {
+            Case{60, 100, 1, 11 * ms}, {75, 120, 3, 8 * ms}, {45, 120, 2, 12 * ms},
+            {24, 60, 1, 37'500'000}, {45, 144, 3, 8'888'888}, {50, 120, 1, 6 * ms},
+            // A second miss before the first delay has been given back.
+            {75, 120, 3, 9 * ms, 3 * ms}, {50, 120, 3, 15 * ms, 6 * ms},
+            // A smaller delay on the next picture forces only part of the shift back.
+            {45, 120, 2, 6 * ms, 21 * ms}}) {
         Timing timing;
         const int64_t period = 1'000'000'000 / hz;
         timing.configure(Timing::Mode::Balanced, period);
@@ -632,7 +637,7 @@ static void checkHeldPictureRecovery(int phase, int64_t jitterNs) {
             const int64_t us = i * 1'000'000LL / fps;
             const int64_t onTime = epoch + us * 1000 + i % 7 * jitterNs;
             const auto expected = clean.plan(1'000'000 + us, onTime);
-            const int64_t ready = onTime + (i == late ? delayNs : 0);
+            const int64_t ready = onTime + (i == late ? delayNs : 0) + (i == 1 ? frameOneDelayNs : 0);
             const auto plan = timing.plan(1'000'000 + us, ready);
             assert(plan.targetNs > last);
             const int64_t slack = plan.targetNs - ready - timing.leadNs();
@@ -671,8 +676,9 @@ static void testFractionalRecoveryNeedsSustainedSurplus() {
             const bool resumed = pause && i >= 10;
             const int64_t us = i * 20'000 + (resumed ? 1'000'000 : 0);
             const int64_t onTime = epoch + us * 1000;
-            const int64_t delay = resumed ? 5 * ms : 6 * ms;
-            const auto plan = timing.plan(1'000'000 + us, onTime + (i == 1 || i == 10 ? delay : 0));
+            const int64_t delay = i < 5 ? 3 * ms : (resumed ? 5 * ms : 6 * ms);
+            const bool late = i == 1 || i == 5 || i == 10;
+            const auto plan = timing.plan(1'000'000 + us, onTime + (late ? delay : 0));
             // Picture 11 starts the new run. Fifteen pictures later it has lasted 300 ms.
             assert(plan.idealNs == onTime + timing.leadNs() + (i >= 1 && i < 26 ? delay : 0));
         }
