@@ -500,8 +500,9 @@ pub(super) fn debug_hardware(metrics: &HardwareMetrics, lines: &mut DebugReading
                 &reading(r, "gpu_fan_percent", 1),
             ],
         );
-        lines.phrase(
+        lines.phrase_as(
             en("Power"),
+            en("Power consumption"),
             en("GPU: {0} W · Board: {1} W"),
             &[
                 &reading(r, "gpu_power_w", 1),
@@ -991,6 +992,23 @@ mod tests {
         assert_eq!(video_mbps(6_250_000, 1.0), Some(50.0));
         assert_eq!(video_mbps(6_250_000, 2.0), Some(25.0));
         assert_eq!(video_mbps(1, 0.0), None);
+    }
+
+    #[test]
+    fn debug_gpu_watts_use_a_consumption_label_and_keep_the_report_key() {
+        let sample = HardwareMetrics::parse(
+            r#"{"version":1,"sampled_at_unix_ms":1,"interval_ms":1000,"cpu":{},
+            "gpus":[{"id":0,"name":"GPU","metrics":{"gpu_power_w":12.5,"gpu_board_power_w":20}}]}"#,
+        )
+        .unwrap();
+        with_lang(Lang::De, || {
+            let mut debug = DebugReadings::new(Vec::new(), true);
+            debug_hardware(&sample, &mut debug);
+            let power = debug.rows.iter().find(|r| r.report().0 == "Power").unwrap();
+            assert_eq!(power.report().1, "GPU: 12.5 W · Board: 20.0 W");
+            assert_eq!(power.shown().0, "Leistungsaufnahme");
+            assert!(power.shown().1.contains("12.5 W"));
+        });
     }
 
     #[test]

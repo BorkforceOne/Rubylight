@@ -15,7 +15,7 @@ pub const HOST_NOTICE: &str = en("4:4:4 full color is not available from this PC
 pub const DEVICE_NOTICE: &str = en("4:4:4 full color is not available on this device. Starting without it.");
 
 /// The decoder's reason, for the log, when Linux has no GPU renderer to draw either way with.
-const NO_GPU_RENDERER: &str = "no GPU renderer";
+pub(crate) const NO_GPU_RENDERER: &str = en("no GPU renderer");
 
 /// Why native 4:4:4 was skipped when packed full chroma was picked, formatted for the stream log.
 fn native_refusal_summary(why: &Why) -> String {

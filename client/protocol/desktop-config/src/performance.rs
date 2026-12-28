@@ -11,7 +11,7 @@ use crate::strings::{Lang, current, en, fill, tr};
 pub struct Reading {
     key: Cow<'static, str>,
     value: String,
-    label: Option<&'static str>,
+    label: Option<(Lang, &'static str)>,
     translation: Option<String>,
 }
 
@@ -22,7 +22,7 @@ impl Reading {
 
     pub fn shown(&self) -> (&str, &str) {
         (
-            self.label.unwrap_or(&self.key),
+            self.label.map_or(self.key.as_ref(), |(_, label)| label),
             self.translation.as_deref().unwrap_or(&self.value),
         )
     }
@@ -43,11 +43,11 @@ impl Readings {
         }
     }
 
-    /// A tick taken with Debug hidden has only the English report. Show
-    /// “Measuring…” until the next tick instead of flashing it on screen.
+    /// Hidden samples carry only the English report. After a language
+    /// change, wait for a sample prepared in the new language.
     pub fn panel(rows: &[Reading]) -> Option<(&str, &[Reading])> {
         let (heading, lines) = rows.split_first()?;
-        if heading.label.is_none() && current() != Lang::En {
+        if heading.label.map_or(Lang::En, |(lang, _)| lang) != current() {
             return None;
         }
         Some((heading.shown().1, lines))
@@ -58,10 +58,23 @@ impl Readings {
     }
 
     pub fn push(&mut self, key: &'static str, value: String, translation: Option<String>) {
+        self.push_as(key, key, value, translation);
+    }
+
+    fn push_as(
+        &mut self,
+        key: &'static str,
+        label: &'static str,
+        value: String,
+        translation: Option<String>,
+    ) {
         self.rows.push(Reading {
             key: Cow::Borrowed(key),
             value,
-            label: self.translate.then(|| tr(key)),
+            label: self.translate.then(|| {
+                let lang = current();
+                (lang, crate::strings::translate(lang, label))
+            }),
             translation,
         });
     }
@@ -77,8 +90,19 @@ impl Readings {
     }
 
     pub fn phrase(&mut self, key: &'static str, template: &'static str, args: &[&dyn Display]) {
+        self.phrase_as(key, key, template, args);
+    }
+
+    /// The English report can use a short key that has another meaning in menus.
+    pub fn phrase_as(
+        &mut self,
+        key: &'static str,
+        label: &'static str,
+        template: &'static str,
+        args: &[&dyn Display],
+    ) {
         let translation = self.translate.then(|| fill(tr(template), args));
-        self.push(key, fill(template, args), translation);
+        self.push_as(key, label, fill(template, args), translation);
     }
 
     pub fn frames(&mut self, received: f64, decoded: f64, shown: f64) {
@@ -106,6 +130,22 @@ impl Readings {
 mod tests {
     use super::*;
     use crate::strings::with_lang;
+
+    #[test]
+    fn debug_withholds_a_sample_after_the_language_changes() {
+        let rows = with_lang(Lang::De, || {
+            let mut debug = Readings::new(Vec::new(), true);
+            debug.plain("Stream", "AV1".to_owned());
+            debug.frames(90.0, 89.0, 88.0);
+            assert!(Readings::panel(&debug.rows).is_some());
+            debug.rows
+        });
+        for lang in [Lang::Fr, Lang::En] {
+            with_lang(lang, || {
+                assert!(Readings::panel(&rows).is_none(), "{lang:?}")
+            });
+        }
+    }
 
     #[test]
     fn debug_translates_at_the_tick_and_never_changes_report_or_hidden_text() {

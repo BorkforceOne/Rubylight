@@ -9,6 +9,76 @@ use nightjar_desktop_config::performance::Readings;
 use nightjar_policy::color_lut::StreamTransfer;
 use nightjar_policy::video_codec::picture::{self, Picture};
 
+fn picture_details(picture: Picture<'_>) -> (&'static str, u8) {
+    // Packed full chroma travels as 4:2:0, but the picture shown is 4:4:4.
+    let chroma = if picture.packed {
+        en("4:4:4 (packed)")
+    } else if picture.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_YUV444 != 0 {
+        "4:4:4"
+    } else {
+        "4:2:0"
+    };
+    let bit_depth = if picture.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_10BIT != 0 {
+        10
+    } else {
+        8
+    };
+    (chroma, bit_depth)
+}
+
+/// Keep device-specific decoder errors verbatim. The other reasons are
+/// the report phrases returned by sharp_color::without_444.
+fn shown_444_reason(part: &str) -> &str {
+    const REASONS: &[&str] = &[
+        en("this device decodes no native 4:4:4"),
+        crate::full_chroma::NO_GPU_RENDERER,
+        en("the PC offers no native 4:4:4"),
+        en("the PC and this device share no native 4:4:4 for this codec"),
+        en("HDR goes before native 4:4:4"),
+        en("packed 4:4:4 failed earlier in this session"),
+        en("the PC refused packed 4:4:4 before"),
+        en("the PC offers no packed mode"),
+        en("no packed mode passed this device's check"),
+        en("the PC and this device share no packed mode"),
+        en("the PC and this device share no 10-bit packed mode"),
+        en("the PC's packed modes aren't known, and HDR needs a 10-bit one"),
+        en("PyroWave is chosen, so no other 4:4:4 is asked for"),
+    ];
+    if REASONS.contains(&part) {
+        tr(part)
+    } else {
+        part
+    }
+}
+
+fn shown_picture(picture: Picture<'_>) -> String {
+    let (chroma, bit_depth) = picture_details(picture);
+    let mut shown = String::with_capacity(if picture.without_444.is_some() {
+        256
+    } else {
+        80
+    });
+    shown.push_str(tr(chroma));
+    shown.push(' ');
+    crate::strings::fill_into(&mut shown, tr("{}-bit"), &[&bit_depth]);
+    shown.push_str(", ");
+    shown.push_str(picture.hdr.unwrap_or("SDR"));
+    if chroma == "4:2:0" {
+        if picture.offered_444 {
+            shown.push_str(" (");
+            shown.push_str(tr("the PC chose 4:2:0"));
+            shown.push(')');
+        } else if let Some(reason) = picture.without_444 {
+            shown.push_str(tr(" (4:4:4 unavailable)"));
+            for part in reason.split("; ").filter(|part| !part.is_empty()) {
+                shown.push_str(" · ");
+                shown.push_str(shown_444_reason(part));
+            }
+        }
+    }
+    shown
+}
+
 /// The HDR format of the pictures shown, for Debug's "Picture" line; None for SDR. `packed`: a
 /// packed 4:4:4 stream's own words. `static_only`: the "HDR format" setting is "HDR10 only".
 /// `peak`: the last picture's HDR10+ peak, which not every way to the screen reads. So without
@@ -565,19 +635,7 @@ impl Streaming {
             without_444: self.plan.without_444.as_deref(),
             hdr: hdr.as_deref(),
         };
-        // Packed full chroma travels as 4:2:0, but the picture shown is 4:4:4.
-        let chroma = if packed {
-            en("4:4:4 (packed)")
-        } else if f.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_YUV444 != 0 {
-            "4:4:4"
-        } else {
-            "4:2:0"
-        };
-        let bit_depth = if f.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_10BIT != 0 {
-            10
-        } else {
-            8
-        };
+        let (chroma, bit_depth) = picture_details(picture);
         let shown = lines.translate.then(|| {
             let hdr = hdr_words(
                 Wording::Shown,
@@ -586,16 +644,10 @@ impl Streaming {
                 static_only,
                 peak,
             );
-            let mut shown = String::with_capacity(80);
-            shown.push_str(tr(chroma));
-            shown.push(' ');
-            crate::strings::fill_into(&mut shown, tr("{}-bit"), &[&bit_depth]);
-            shown.push_str(", ");
-            shown.push_str(hdr.as_deref().unwrap_or("SDR"));
-            if chroma == "4:2:0" && (picture.offered_444 || picture.without_444.is_some()) {
-                shown.push_str(tr(" (4:4:4 unavailable)"));
-            }
-            shown
+            shown_picture(Picture {
+                hdr: hdr.as_deref(),
+                ..picture
+            })
         });
         lines.push(en("Picture"), picture::report(picture), shown);
         let decoder = lock(&self.shared.decoder).clone();
@@ -1554,6 +1606,40 @@ mod host_line_tests {
 #[cfg(test)]
 mod picture_tests {
     use super::*;
+
+    #[test]
+    fn debug_picture_distinguishes_the_pcs_choice_from_a_decoder_refusal() {
+        use crate::strings::{Lang, with_lang};
+        let host = Picture {
+            offered_444: true,
+            ..Picture::default()
+        };
+        let local = Picture {
+            without_444: Some(
+                "this device decodes no native 4:4:4; no packed mode passed this device's check",
+            ),
+            ..Picture::default()
+        };
+        with_lang(Lang::De, || {
+            assert_eq!(
+                picture::report(host),
+                "4:2:0 8-bit (4:4:4 not used: the PC chose 4:2:0), SDR"
+            );
+            assert_eq!(
+                picture::report(local),
+                "4:2:0 8-bit (4:4:4 not used: this device decodes no native 4:4:4; no packed mode passed this device's check), SDR"
+            );
+            assert!(shown_picture(host).contains("der PC hat 4:2:0 gewählt"));
+            let shown = shown_picture(local);
+            assert!(shown.contains("dieses Gerät kann natives 4:4:4 nicht dekodieren"));
+            assert!(shown.contains("kein gepackter Modus hat den Gerätetest bestanden"));
+            let driver = Picture {
+                without_444: Some("HEVC 4:4:4 / VideoToolbox (-12906)"),
+                ..local
+            };
+            assert!(shown_picture(driver).contains("VideoToolbox (-12906)"));
+        });
+    }
 
     /// nightjar#360: a report names the HDR format, not only that HDR is on.
     #[test]
