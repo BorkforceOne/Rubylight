@@ -10,7 +10,7 @@ use butterpollo_stream::{
 use butterpollo_web::{native_api, web};
 use butterpollo_webrtc::WebRtcRuntime;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, atomic::Ordering},
     time::{Duration, Instant},
 };
@@ -595,24 +595,15 @@ async fn run_logged(
     if butterpollo_win_io::process::is_system() {
         let files =
             butterpollo_session::state::ProfileFiles::new(&h.config.read().unwrap(), &h.directory);
-        let private =
-            butterpollo_session::private_files::Private::of(&h.directory, files.private());
-        let mut paths = private.folders;
-        if installed {
-            // `Host::load` told the saves about them.
-            paths.extend(files.private());
-            paths.extend(private.files);
-            paths.extend(private.previous);
-        } else {
-            // A test host's dumps are for whoever runs it.
-            paths.retain(|path| !path.ends_with("crashes"));
-        }
-        paths.sort();
-        paths.dedup();
-        for path in paths.into_iter().filter(|path| path.exists()) {
-            if let Err(error) = butterpollo_win_io::process::restrict_to_administrators(&path) {
-                tracing::warn!(%error, path = %path.display(), "the permissions could not be repaired");
-            }
+        let networks_error = secure_private_profile(
+            &h.directory,
+            &files.private(),
+            installed,
+            butterpollo_win_io::process::restrict_to_administrators,
+            butterpollo_win_io::process::create_folder_administrators_only,
+        );
+        if let Some(reason) = networks_error {
+            *h.private_networks_error.lock().unwrap() = Some(reason);
         }
     }
     // A SteamGridDB key typed into sunshine.conf moves to the credentials folder.
@@ -1163,6 +1154,75 @@ async fn run_logged(
     tracing::info!(reason, exit_code = 0u32, "host exiting");
     Ok(ExitAction::Return)
 }
+/// Locks the profile's private folders to administrators and ensures the installed service's
+/// networks folder exists before any provider can open it. Returns why networks must stay closed.
+fn secure_private_profile(
+    directory: &Path,
+    named: &[PathBuf],
+    installed: bool,
+    restrict: impl Fn(&Path) -> anyhow::Result<()>,
+    create: impl Fn(&Path) -> std::io::Result<()>,
+) -> Option<String> {
+    let networks = directory.join("networks");
+    let mut networks_error = None;
+    if installed {
+        match create(&networks) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => {
+                tracing::warn!(%error, path = %networks.display(), "the private networks folder could not be created");
+                networks_error = Some(format!(
+                    "The private networks folder could not be created: {error}"
+                ));
+            }
+        }
+    }
+    let private = butterpollo_session::private_files::Private::of(directory, named.to_vec());
+    let mut paths = private.folders;
+    if installed {
+        // `Host::load` told the saves about them.
+        paths.extend(private.files);
+        paths.extend(private.previous);
+    } else {
+        // A test host's dumps belong to whoever runs it, and its networks folder stays usable.
+        paths.retain(|path| !path.ends_with("crashes") && path != &networks);
+    }
+    paths.sort();
+    paths.dedup();
+    for path in paths.into_iter().filter(|path| path.exists()) {
+        if installed && path == networks {
+            match std::fs::symlink_metadata(&path) {
+                Ok(meta) if meta.is_dir() => {}
+                Ok(_) => {
+                    let reason = format!(
+                        "The private networks folder {} is not a plain folder",
+                        path.display()
+                    );
+                    tracing::warn!(path = %path.display(), "the private networks folder is not a plain folder");
+                    networks_error = Some(reason);
+                    continue;
+                }
+                Err(error) => {
+                    tracing::warn!(%error, path = %path.display(), "the private networks folder could not be inspected");
+                    networks_error = Some(format!(
+                        "The private networks folder could not be inspected: {error}"
+                    ));
+                    continue;
+                }
+            }
+        }
+        if let Err(error) = restrict(&path) {
+            tracing::warn!(%error, path = %path.display(), "the permissions could not be repaired");
+            if installed && path == networks {
+                networks_error = Some(format!(
+                    "The private networks folder could not be locked: {error:#}"
+                ));
+            }
+        }
+    }
+    networks_error
+}
+
 /// What the host's own waits at a service stop take together, at most: under the 20 s after
 /// which the service ends it, with room for the steps that do not wait.
 const SHUTDOWN_WAITS: Duration = Duration::from_secs(17);
@@ -1526,5 +1586,172 @@ mod shutdown_tests {
             "early line must precede live line: {contents}"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod private_profile_tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    fn profile() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "butterpollo-private-profile-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn secure(
+        directory: &Path,
+        installed: bool,
+        restrict: impl Fn(&Path) -> anyhow::Result<()>,
+        create: impl Fn(&Path) -> std::io::Result<()>,
+    ) -> Option<String> {
+        secure_private_profile(directory, &[], installed, restrict, create)
+    }
+
+    #[cfg(windows)]
+    fn icacls(path: &Path, args: &[&str]) {
+        let output = std::process::Command::new("icacls")
+            .arg(path)
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "icacls {} {args:?}: {}",
+            path.display(),
+            String::from_utf8_lossy(&output.stdout)
+        );
+    }
+
+    #[cfg(windows)]
+    fn names_users(path: &Path) -> bool {
+        let output = std::process::Command::new("icacls")
+            .arg(path)
+            .args(["/findsid", "*S-1-5-32-545", "/Q"])
+            .output()
+            .unwrap();
+        let text = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        text.contains(&path.display().to_string())
+    }
+
+    #[test]
+    fn an_installed_host_creates_and_locks_a_missing_networks_folder() {
+        #[cfg(windows)]
+        if !butterpollo_win_io::process::elevated().unwrap_or(false) {
+            return;
+        }
+        let directory = profile();
+        let networks = directory.join("networks");
+        assert!(!networks.exists());
+        let result = secure(
+            &directory,
+            true,
+            butterpollo_win_io::process::restrict_to_administrators,
+            butterpollo_win_io::process::create_folder_administrators_only,
+        );
+        assert_eq!(result, None);
+        assert!(networks.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&networks).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        #[cfg(windows)]
+        assert!(!names_users(&networks));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn an_installed_host_locks_an_existing_open_networks_folder_and_its_key() {
+        #[cfg(windows)]
+        if !butterpollo_win_io::process::elevated().unwrap_or(false) {
+            return;
+        }
+        let directory = profile();
+        let networks = directory.join("networks");
+        let key = networks.join("node/tailscaled.state");
+        std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+        std::fs::write(&key, b"secret").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&networks, std::fs::Permissions::from_mode(0o777)).unwrap();
+            std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o666)).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            icacls(
+                &networks,
+                &["/grant", "*S-1-5-32-545:(OI)(CI)(RX)", "/T", "/Q"],
+            );
+            assert!(names_users(&networks) && names_users(&key));
+        }
+        let result = secure(
+            &directory,
+            true,
+            butterpollo_win_io::process::restrict_to_administrators,
+            butterpollo_win_io::process::create_folder_administrators_only,
+        );
+        assert_eq!(result, None);
+        assert_eq!(std::fs::read(&key).unwrap(), b"secret");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&networks).unwrap().permissions().mode() & 0o077,
+                0
+            );
+            assert_eq!(
+                std::fs::metadata(&key).unwrap().permissions().mode() & 0o077,
+                0
+            );
+        }
+        #[cfg(windows)]
+        assert!(!names_users(&networks) && !names_users(&key));
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn an_installed_host_refuses_networks_when_the_folder_cannot_be_locked() {
+        let directory = profile();
+        let result = secure(
+            &directory,
+            true,
+            |_| anyhow::bail!("access denied"),
+            |path| std::fs::create_dir_all(path),
+        );
+        assert!(
+            result
+                .as_deref()
+                .is_some_and(|reason| reason.contains("access denied")),
+            "{result:?}"
+        );
+        let _ = std::fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn a_test_host_running_as_system_does_not_create_or_lock_networks() {
+        let directory = profile();
+        let networks = directory.join("networks");
+        let result = secure(
+            &directory,
+            false,
+            |path| panic!("test host locked {}", path.display()),
+            |path| -> std::io::Result<()> { panic!("test host created {}", path.display()) },
+        );
+        assert_eq!(result, None);
+        assert!(!networks.exists());
+        let _ = std::fs::remove_dir_all(&directory);
     }
 }

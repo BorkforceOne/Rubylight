@@ -9,7 +9,7 @@
   // Undefined until the first read, null when this browser cannot manage networks.
   let snapshot = $state<PrivateNetworks | null>();
   let supported = $derived(snapshot?.tailscale || snapshot?.zerotier);
-  let visible = $derived(supported || snapshot?.profiles.length);
+  let visible = $derived(supported || snapshot?.profiles.length || snapshot?.error);
   let provider = $state('tailscale');
   let network = $state('');
   let acceptRoutes = $state(false);
@@ -60,6 +60,7 @@
   <Panel title="Private networks" level={3}
     description="Join the same network in Nightjar. After both devices join, restart Nightjar and connect at home so it learns this PC’s address.">
     <div class="stack">
+      {#if snapshot.error}<p role="alert">{hostText(snapshot.error)}</p>{/if}
       <p class="muted">One ZeroTier network can be active alongside Tailscale. Removing a network disconnects its streams and deletes this app’s local network identity.</p>
       {#each snapshot.profiles as profile (profile.id)}
         <div class="membership">

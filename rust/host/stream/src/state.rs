@@ -87,6 +87,8 @@ pub struct Host {
     pub(crate) teardown_wait: Mutex<Option<std::time::Duration>>,
     pub directory: PathBuf,
     pub config_path: PathBuf,
+    /// Why the installed host left private networks closed, when the networks folder could not be locked.
+    pub private_networks_error: Mutex<Option<String>>,
     pub paired_path: PathBuf,
     pub credentials_path: PathBuf,
     pub apps_path: PathBuf,

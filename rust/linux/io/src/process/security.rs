@@ -144,7 +144,7 @@ impl std::fmt::Display for ReparsePoint {
 }
 impl std::error::Error for ReparsePoint {}
 
-/// Give only the host's user access to `folder` and the files in it.
+/// Give only the host's user access to `folder` and everything in it.
 pub fn restrict_to_administrators(folder: &Path) -> Result<()> {
     let checked =
         open_unfollowed(folder, true).with_context(|| format!("opening {}", folder.display()))?;
@@ -155,7 +155,9 @@ pub fn restrict_to_administrators(folder: &Path) -> Result<()> {
         if kind.is_symlink() {
             return Err(ReparsePoint(entry.path()).into());
         }
-        if kind.is_file() {
+        if kind.is_dir() {
+            restrict_to_administrators(&entry.path())?;
+        } else if kind.is_file() {
             let file = open_unfollowed(&entry.path(), false)?;
             let mode = file.metadata()?.mode() & 0o700;
             file.set_permissions(Permissions::from_mode(mode))?;

@@ -689,6 +689,10 @@ pub fn describe(h: &Shared, certificate: &str) -> Result<Value> {
 /// Called only from the signed-in, local console. Login URLs never enter device status.
 pub fn networks(h: &Shared, change: Option<&Value>) -> Result<Value> {
     use traverse::overlay;
+    let unavailable = h.private_networks_error.lock().unwrap().clone();
+    if let Some(reason) = &unavailable {
+        anyhow::ensure!(change.is_none(), "Private networks are closed: {reason}");
+    }
     if let Some(data) = change {
         if let Some(id) = data["remove"].as_str() {
             overlay::remove(id).map_err(anyhow::Error::msg)?;
@@ -706,12 +710,16 @@ pub fn networks(h: &Shared, change: Option<&Value>) -> Result<Value> {
         }
     }
     let profiles: Value = serde_json::from_str(&overlay::status())?;
-    Ok(json!({
+    let mut answer = json!({
         "profiles": profiles,
         "enabled": enabled(&h.config_snapshot()),
         "tailscale": overlay::available("tailscale"),
         "zerotier": overlay::available("zerotier"),
-    }))
+    });
+    if let Some(reason) = unavailable {
+        answer["error"] = Value::String(reason);
+    }
+    Ok(answer)
 }
 
 /// The rendezvous's handle for the host's end; stops whatever runs through [`InternetPlay::stop`].
@@ -777,7 +785,10 @@ pub fn refresh_networks(h: &Shared) {
     // A delayed refresh must not re-enable a membership after shutdown.
     let bind = BIND.lock().unwrap();
     traverse::overlay::set_enabled(
-        bind.is_some() && !h.stop.load(Ordering::Acquire) && enabled(&h.config_snapshot()),
+        bind.is_some()
+            && !h.stop.load(Ordering::Acquire)
+            && h.private_networks_error.lock().unwrap().is_none()
+            && enabled(&h.config_snapshot()),
     );
 }
 
@@ -785,6 +796,7 @@ pub fn refresh_networks(h: &Shared) {
 /// over the internet is on or an invite needs them. None on a host that listens on this PC only.
 pub fn start(h: Shared, bind: IpAddr) -> Option<InternetPlay> {
     if let Some(root) = h.config_path.parent()
+        && h.private_networks_error.lock().unwrap().is_none()
         && let Err(error) = traverse::overlay::init_host(root)
     {
         tracing::warn!(%error,"Could not restore private networks");

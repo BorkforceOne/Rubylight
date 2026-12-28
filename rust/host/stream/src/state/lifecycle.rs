@@ -879,6 +879,7 @@ impl Host {
             teardown_wait: Mutex::new(None),
             directory,
             config_path,
+            private_networks_error: Mutex::new(None),
             paired_path,
             credentials_path,
             apps_path,

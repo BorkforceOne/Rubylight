@@ -462,3 +462,19 @@ mod lan_priority_tests {
         assert!(!outer_ipv6_of(&routes, shared, true));
     }
 }
+
+#[test]
+fn a_failed_network_lock_keeps_networks_closed_and_says_why() {
+    let fixture = crate::state::test_support::Fixture::new();
+    let reason = "The private networks folder could not be locked: access denied";
+    *fixture.host.private_networks_error.lock().unwrap() = Some(reason.to_owned());
+    let answer = networks(&fixture.host, None).unwrap();
+    assert_eq!(answer["profiles"], json!([]));
+    assert_eq!(answer["error"], reason);
+    let refused = networks(
+        &fixture.host,
+        Some(&json!({"provider": "tailscale", "network": ""})),
+    )
+    .unwrap_err();
+    assert!(refused.to_string().contains(reason), "{refused}");
+}

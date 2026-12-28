@@ -365,6 +365,7 @@ export interface PrivateNetworks {
   tailscale: boolean;
   zerotier: boolean;
   profiles: Array<{id: string; provider: string; network: string; state: string; detail: string}>;
+  error?: string;
 }
 
 const get = <T>(path: string, timeout = REQUEST_TIMEOUT_MS) => json<T>('GET', path, undefined, timeout);
