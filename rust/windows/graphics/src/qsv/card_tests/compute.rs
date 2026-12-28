@@ -406,14 +406,45 @@ fn gpu_compute_conversion_matches_the_usual_one() -> Result<()> {
             }
         }
     }
-    // Verify `Path::new` selects direct shared UAV output on this GPU (zero staging copy).
-    let sample_cfg = stream(1, false);
-    let direct_path = d3d12::Path::new(&gpu, &sample_cfg, &sample_cfg)?;
+    // Verify `Path::new` selects direct shared UAV output on this GPU for both NV12 and P010
+    // (zero staging copy), and `set_external_target` rejects mismatches without poisoning fallback.
+    for hdr in [false, true] {
+        let sample_cfg = stream(1, hdr);
+        let direct_path = d3d12::Path::new(&gpu, &sample_cfg, &sample_cfg)?;
+        assert!(
+            direct_path.is_direct(),
+            "expected direct shared UAV output on this GPU (hdr={hdr})"
+        );
+        drop(direct_path);
+    }
+    let compute = Compute::for_device(&gpu.device)?;
+    let d3d11_1: windows::Win32::Graphics::Direct3D11::ID3D11Device1 = gpu.device.cast()?;
+    let (_wrong_d3d11, wrong_d3d12, _wrong_handle) = compute.share_texture_uav(
+        &d3d11_1,
+        128,
+        64,
+        windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12,
+        crate::compute::Access::Simultaneous,
+    )?;
+    let mut converter = crate::compute::Converter::new(compute.clone(), 64, 64, false)?;
     assert!(
-        direct_path.is_direct(),
-        "expected direct shared UAV output on this GPU"
+        converter.set_external_target(wrong_d3d12.clone()).is_err(),
+        "mismatched dimensions must be rejected"
     );
-    drop(direct_path);
+    // Rejection must leave `Converter` clean so staged `prepare_yuv()` succeeds, and a second
+    // registration after `prepare_yuv()` must be rejected.
+    converter.prepare_yuv()?;
+    let (_right_d3d11, right_d3d12, _right_handle) = compute.share_texture_uav(
+        &d3d11_1,
+        64,
+        64,
+        windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_NV12,
+        crate::compute::Access::Simultaneous,
+    )?;
+    assert!(
+        converter.set_external_target(right_d3d12).is_err(),
+        "external target registration after prepare_yuv must be rejected"
+    );
     assert!(recorded.snapshot().is_empty(), "{:?}", recorded.snapshot());
     Ok(())
 }

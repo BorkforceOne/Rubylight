@@ -58,6 +58,11 @@ pub(super) trait Convert: Send {
     /// Puts `picture` into `destination`, a texture of Quick Sync's D3D11 device. D3D11 work that
     /// follows finds it there.
     fn convert(&mut self, picture: &Picture<'_>, destination: &ID3D11Texture2D) -> Result<()>;
+
+    /// Whether conversion writes directly into the shared texture without an intermediate D3D12 copy.
+    fn is_direct(&self) -> bool {
+        false
+    }
 }
 
 /// [`Path::open`], or a test's stand-in. Runs on a thread of its own.
@@ -159,6 +164,7 @@ impl Beside {
                         width = coded.width,
                         height = coded.height,
                         ten_bit = coded.ten_bit(),
+                        direct = path.is_direct(),
                         "Intel Quick Sync's pictures are converted on the D3D12 compute queue from now on"
                     );
                     self.state = State::Ready(path);
@@ -335,7 +341,7 @@ impl Path {
                 Ok((shared, target, _)) => match converter.set_external_target(target.clone()) {
                     Ok(()) => (shared, Output::Direct { target }),
                     Err(error) => {
-                        tracing::debug!(
+                        tracing::info!(
                             %error,
                             "Quick Sync direct shared UAV target registration failed; falling back to staged copy"
                         );
@@ -343,7 +349,7 @@ impl Path {
                     }
                 },
                 Err(error) => {
-                    tracing::debug!(
+                    tracing::info!(
                         %error,
                         "driver refused shared UAV NV12/P010 texture for Quick Sync; falling back to staged copy"
                     );
@@ -447,6 +453,10 @@ impl Path {
 }
 
 impl Convert for Path {
+    fn is_direct(&self) -> bool {
+        matches!(self.output, Output::Direct { .. })
+    }
+
     fn convert(&mut self, picture: &Picture<'_>, destination: &ID3D11Texture2D) -> Result<()> {
         if self.reads > 0 {
             // Passed long ago, unless the encoder failed with the last picture.

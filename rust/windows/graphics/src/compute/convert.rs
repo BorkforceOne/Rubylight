@@ -277,20 +277,43 @@ impl Converter {
     }
     /// Register an externally created D3D12 texture (such as a shared NV12/P010 output) as the
     /// converter's sole target so conversion writes directly into it without a staging copy.
-    pub fn set_external_target(&mut self, texture: ID3D12Resource) -> Result<()> {
+    pub(crate) fn set_external_target(&mut self, texture: ID3D12Resource) -> Result<()> {
+        self.check_yuv_support()?;
         anyhow::ensure!(
             self.targets.is_empty(),
             "external target must be registered before allocating internal targets"
         );
+        // SAFETY: `texture` is a live D3D12 resource.
+        let desc = unsafe { texture.GetDesc() };
+        anyhow::ensure!(
+            desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
+                && desc.Width == u64::from(self.width)
+                && desc.Height == self.height
+                && desc.Format == self.layout.texture_format()
+                && desc
+                    .Flags
+                    .contains(D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS),
+            "external target descriptor does not match converter layout ({}x{}, {:?})",
+            self.width,
+            self.height,
+            self.layout.texture_format(),
+        );
         crate::amf::gpu::set_resource_state(&texture, D3D12_RESOURCE_STATE_COMMON)?;
         // SAFETY: `self.compute.device` is live and `self.heap` has space for target 0's UAVs.
         unsafe {
+            let fence = self.compute.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
             self.targets.push(Target {
                 texture: Arc::new(texture),
-                fence: self.compute.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?,
+                fence,
                 value: 0,
             });
             self.create_target_uavs(0);
+        }
+        if let Some(loss) = crate::device_loss::DeviceLost::d3d12(&self.compute.device) {
+            self.targets.pop();
+            self.compute.retire();
+            return Err(anyhow::Error::new(loss)
+                .context("D3D12 device rejected UAV views on shared output target"));
         }
         self.max_targets = 1;
         Ok(())

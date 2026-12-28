@@ -141,10 +141,8 @@ impl Converter {
         self.packs_chroma = true;
         Ok(())
     }
-    /// Probe view formats and the actual target allocation before AMF or NVENC
-    /// initializes its D3D12 context, so unsupported devices fall back once.
-    /// PyroWave uses separate R8/R16 planes and does not need this YUV probe.
-    pub(crate) fn prepare_yuv(&mut self) -> Result<()> {
+    /// Verify that the device is active and supports the target texture and typed UAV plane formats.
+    pub(super) fn check_yuv_support(&self) -> Result<()> {
         self.compute.ensure_active()?;
         require_format_support(
             &self.compute.device,
@@ -160,6 +158,13 @@ impl Converter {
                 D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE,
             )?;
         }
+        Ok(())
+    }
+    /// Probe view formats and the actual target allocation before AMF or NVENC
+    /// initializes its D3D12 context, so unsupported devices fall back once.
+    /// PyroWave uses separate R8/R16 planes and does not need this YUV probe.
+    pub(crate) fn prepare_yuv(&mut self) -> Result<()> {
+        self.check_yuv_support()?;
         let _ = self.target()?;
         if self.layout == OutputLayout::Ayuv {
             // `target()` created the R8G8B8A8_UINT UAV on DXGI_FORMAT_AYUV;

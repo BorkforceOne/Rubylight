@@ -40,7 +40,7 @@ Quick Sync's colour conversion is a D3D11 shader that Intel's driver translates 
 
 ## Conversion beside the game
 
-**Prepare Intel pictures beside the game** (`quicksync_d3d12_conversion`, in **Settings → Expert → Encoder**) converts pictures on the graphics card's compute queue. It is off by default. The usual conversion shares the graphics queue with the game, so a game that fills the card can hold it up. The price is one more copy of each picture, and a card that is full may still be late. It was not measured on Intel hardware, so turn it on only if the stream stutters while a game fills an Intel card, and compare.
+**Prepare Intel pictures beside the game** (`quicksync_d3d12_conversion`, in **Settings → Expert → Encoder**) converts pictures on the graphics card's compute queue. It is off by default. The usual conversion shares the graphics queue with the game, so a game that fills the card can hold it up. The price is copying the converted picture from the shared texture into Quick Sync's D3D11 input (plus a D3D12 staging copy if the driver refuses UAV writes on shared NV12/P010), and a card that is full may still be late. It was not measured on Intel hardware, so turn it on only if the stream stutters while a game fills an Intel card, and compare.
 
 It applies when the next stream starts. The first pictures are converted in the usual way while the driver translates the compute shader. From then on the compute shader writes directly into a texture that Direct3D 11 and Direct3D 12 share (or copies into it if the driver refuses UAV writes on a shared NV12/P010 texture), and D3D11 copies the visible area into Quick Sync's input. The host waits for the compute work of each picture, at most half a second, before Quick Sync gets to see it.
 
