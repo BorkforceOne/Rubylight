@@ -1,0 +1,1 @@
+- **Sync now** picks up new and reinstalled Epic games even before Playnite refreshes its library. Rubylight keeps Epic entries when the launcher is unavailable and defers cleanup for a running Epic or Playnite game.

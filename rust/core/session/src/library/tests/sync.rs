@@ -694,3 +694,65 @@ fn playnite_leaves_launcher_cleanup_to_each_readable_store() {
     assert_eq!(apps[0]["cmd"], "custom");
     assert_eq!(apps[1]["name"], "Manual");
 }
+
+#[test]
+fn sync_now_fills_missing_epic_installs_beside_playnite_without_duplicates() {
+    let settings = Settings::default();
+    let mut apps = Vec::new();
+    let games = [epic_game(), mirage()];
+    let read = [Source::Epic, Source::Ubisoft];
+    let sync = |apps: &mut Vec<Value>,
+                games: &[Game],
+                read: &[Source],
+                dismissed: &[String],
+                automatic| {
+        reconcile_with_playnite(apps, games, &settings, read, dismissed, automatic)
+    };
+    assert!(!sync(&mut apps, &games, &read, &[], true).changed());
+    assert!(!sync(&mut apps, &games, &[], &[], false).changed());
+    assert_eq!(sync(&mut apps, &games, &read, &[], false).added, 1);
+    let original = apps.clone();
+    assert!(games[0].matches(&apps[0]));
+    assert!(!sync(&mut apps, &games, &read, &[], false).changed());
+    assert!(!sync(&mut apps, &[], &[], &[], false).changed());
+    assert_eq!(sync(&mut apps, &[], &read, &[], true).removed, 1);
+    assert_eq!(sync(&mut apps, &games, &read, &[], false).added, 1);
+    assert_eq!(apps, original);
+    let dismissed = dismissal_keys(&apps.pop().unwrap());
+    assert!(!sync(&mut apps, &games, &read, &dismissed, false).changed());
+    apps.push(json!({"name":"Étoile", "playnite-id":"p1", "playnite-plugin-name":"Epic Library"}));
+    assert!(!sync(&mut apps, &games, &read, &[], false).changed());
+    assert_eq!(apps.len(), 1);
+}
+
+#[test]
+fn epic_unavailability_cannot_prove_an_uninstall() {
+    let settings = Settings::default();
+    let mut apps = Vec::new();
+    reconcile(&mut apps, &[epic_game()], &settings, &[Source::Epic], &[]);
+    for (available, signed_out, error) in [
+        (false, false, false),
+        (true, true, false),
+        (true, false, true),
+        (true, false, false),
+    ] {
+        let discovery = Discovery::scan(&settings, |status, _| {
+            status.signed_out = signed_out;
+            if error {
+                status.errors.push("unreadable manifest".into());
+            }
+            available
+        });
+        let read: Vec<_> = discovery
+            .sources
+            .iter()
+            .filter(|s| s.read_for_sync())
+            .map(|s| s.source)
+            .collect();
+        let change = reconcile_with_playnite(&mut apps, &[], &settings, &read, &[], false);
+        assert_eq!(
+            change.removed,
+            usize::from(available && !signed_out && !error)
+        );
+    }
+}

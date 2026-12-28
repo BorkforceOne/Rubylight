@@ -807,8 +807,8 @@ fn corrupt_downloads_keep_accumulating_conversion_failures() {
 
 /// `POST /api/library/sync` (Sync now): every installed game of the launchers that are on joins
 /// the library as each launcher's options choose, as Steam's Sync now does whether or not it
-/// syncs automatically (see `library::reconcile`). While Playnite syncs the library, it is
-/// the only importer. Store scans still retire their own uninstalls.
+/// syncs automatically (see `library::reconcile`). Playnite handles automatic imports when
+/// enabled. Sync now also checks Epic for installs missing from Playnite.
 pub fn sync(h: &Shared) -> Result<Value> {
     sync_with(h, false)
 }
@@ -848,7 +848,7 @@ fn sync_with(h: &Shared, automatic: bool) -> Result<Value> {
         let read = discovery
             .sources
             .iter()
-            .filter(|status| !matches!(status.state, "error" | "disabled") && !status.signed_out)
+            .filter(|status| status.read_for_sync())
             .map(|status| status.source)
             .collect();
         (discovery.games, read)
@@ -868,6 +868,26 @@ fn sync_with(h: &Shared, automatic: bool) -> Result<Value> {
     }
     Ok(result)
 }
+/// A disconnected game can still be running. Defer cleanup for its source
+/// until a later sync, including while a launch holds the current app lock.
+pub(crate) fn can_prune(
+    h: &Shared,
+    belongs: impl Fn(&butterpollo_session::state::App) -> bool,
+) -> bool {
+    let Some(current) = h.try_current_app() else {
+        return false;
+    };
+    let Some(id) = current.as_ref().map(|app| app.id) else {
+        return true;
+    };
+    drop(current);
+    !h.apps
+        .read()
+        .unwrap()
+        .iter()
+        .any(|app| app.id() == id && belongs(app))
+}
+
 /// One sync at a time, Sync now's and the tick's: an older discovery reconciling last would remove
 /// an app a newer one just added.
 static SYNC: Mutex<()> = Mutex::new(());
@@ -896,12 +916,34 @@ fn sync_discovering_reported(
     // automatic sync only touches sources with `auto_sync` enabled: narrow before scanning
     // disk to avoid redundant full Steam and disabled-launcher rescans.
     keeping.steam = false;
-    let (games, read) = discover(&keeping);
+    let (mut games, read) = discover(&keeping);
+    if let Some(epic) = keeping.sources.get_mut(&library::Source::Epic)
+        && !can_prune(h, |app| {
+            app.extra.get("launcher-source").and_then(Value::as_str) == Some("epic")
+        })
+    {
+        epic.remove_uninstalled = false;
+    }
     let (change, kept) = if playnite {
         let mut change = library::SyncChange::default();
         let mut kept = KeptUninstalled::default();
-        crate::steam::update_apps(h, |apps| {
-            change = library::prune_uninstalled(apps, &games, &keeping, &read);
+        if !automatic && read.contains(&library::Source::Epic) {
+            prepare_covers(
+                h,
+                games
+                    .iter_mut()
+                    .filter(|g| g.source == library::Source::Epic),
+            )?;
+        }
+        crate::steam::update_library(h, |apps, document| {
+            change = library::reconcile_with_playnite(
+                apps,
+                &games,
+                &keeping,
+                &read,
+                &dismissed(document),
+                automatic,
+            );
             kept = kept_uninstalled(apps, &games, &keeping, &read);
             change.changed()
         })?;
@@ -923,7 +965,10 @@ fn sync_discovering_reported(
 /// one whose own app (by `launcher-source` and `launcher-id`) has no cover. Any other game's
 /// cover is dropped, so only a converted cover reaches the library. True when covers wait for
 /// the next pass.
-fn prepare_covers(h: &Shared, games: &mut [library::Game]) -> Result<bool> {
+fn prepare_covers<'a>(
+    h: &Shared,
+    games: impl IntoIterator<Item = &'a mut library::Game>,
+) -> Result<bool> {
     let apps: Vec<Value> = h
         .apps
         .read()

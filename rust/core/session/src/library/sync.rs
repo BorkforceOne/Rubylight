@@ -359,6 +359,57 @@ fn edited_outside(app: &Value) -> bool {
         || name_baseline.is_some_and(|base| base != app["name"].as_str().unwrap_or(""))
 }
 
+fn add_missing(
+    apps: &mut Vec<Value>,
+    games: &[Game],
+    wanted: &FastSet<(Source, &str)>,
+    dismissed: &[String],
+) -> usize {
+    let mut added = 0;
+    let mut dismissed_set: FastSet<&str> =
+        FastSet::with_capacity_and_hasher(dismissed.len(), FastBuildHasher::default());
+    dismissed_set.extend(dismissed.iter().map(String::as_str));
+    let mut index = AppIndex::new(apps);
+    for game in games {
+        if !wanted.contains(&(game.source, game.id.as_str()))
+            || (!dismissed_set.is_empty()
+                && dismissed_set.contains(dismissed_key(game.source, &game.id).as_str()))
+            || index.matches(apps, game)
+        {
+            continue;
+        }
+        if let Ok(mut app) = game.app() {
+            app[MANAGED] = json!("auto");
+            app[SYNCED_BY] = json!("launcher");
+            // A later game finds the app just added, as it found the others.
+            index.add(apps.len(), &app);
+            apps.push(app);
+            added += 1;
+        }
+    }
+    added
+}
+
+/// Playnite handles automatic imports. On Sync now, fill gaps in its Epic catalog
+/// from the local manifests, without updating or replacing existing apps.
+pub fn reconcile_with_playnite(
+    apps: &mut Vec<Value>,
+    games: &[Game],
+    settings: &Settings,
+    read: &[Source],
+    dismissed: &[String],
+    automatic: bool,
+) -> SyncChange {
+    let mut change = prune_uninstalled(apps, games, settings, read);
+    if !automatic && read.contains(&Source::Epic) {
+        // Epic does not record play history, so selection is independent of the clock.
+        let mut wanted = chosen_with_hasher::<FastBuildHasher>(games, settings, 0);
+        wanted.retain(|(source, _)| *source == Source::Epic);
+        change.added = add_missing(apps, games, &wanted, dismissed);
+    }
+    change
+}
+
 /// Playnite supplies new games, but it does not own apps an earlier launcher
 /// sync created. Only retire those proved absent by their own store.
 pub fn prune_uninstalled(
@@ -449,27 +500,7 @@ pub fn reconcile_at(
         }
     });
     change.removed = before - apps.len();
-    let mut dismissed_set: FastSet<&str> =
-        FastSet::with_capacity_and_hasher(dismissed.len(), FastBuildHasher::default());
-    dismissed_set.extend(dismissed.iter().map(String::as_str));
-    let mut index = AppIndex::new(apps);
-    for game in games {
-        if !wanted.contains(&(game.source, game.id.as_str()))
-            || (!dismissed_set.is_empty()
-                && dismissed_set.contains(dismissed_key(game.source, &game.id).as_str()))
-            || index.matches(apps, game)
-        {
-            continue;
-        }
-        if let Ok(mut app) = game.app() {
-            app[MANAGED] = json!("auto");
-            app[SYNCED_BY] = json!("launcher");
-            // A later game finds the app just added, as it found the others.
-            index.add(apps.len(), &app);
-            apps.push(app);
-            change.added += 1;
-        }
-    }
+    change.added = add_missing(apps, games, &wanted, dismissed);
     // Refresh the apps this sync owns and still has: their launch fields follow the
     // launcher's game, as Steam's sync rewrites its apps, but only while the app still
     // carries the command the sync gave it ([`LAUNCHER_COMMAND`]). An app edited

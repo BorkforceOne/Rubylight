@@ -22,6 +22,16 @@ pub struct SourceStatus {
     #[serde(skip)]
     pub signed_out: bool,
 }
+impl SourceStatus {
+    /// A missing Epic protocol registration makes the launcher unavailable. An
+    /// empty scan then cannot establish that its games have been uninstalled.
+    pub fn read_for_sync(&self) -> bool {
+        !self.signed_out
+            && !matches!(self.state, "error" | "disabled")
+            && (self.source != Source::Epic || self.state == "available")
+    }
+}
+
 pub struct Discovery {
     pub sources: Vec<SourceStatus>,
     pub games: Vec<Game>,

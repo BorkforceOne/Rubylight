@@ -988,3 +988,19 @@ fn a_server_that_wants_fewer_requests_costs_no_game_its_next_try() {
     }
     assert_eq!(asked.get(), 5);
 }
+
+#[test]
+fn disconnected_running_game_defers_its_sources_cleanup() {
+    let f = Fixture::new();
+    let app = f.host.apps.read().unwrap()[0].clone();
+    let running = crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+    let owns = |candidate: &butterpollo_session::state::App| candidate.id() == app.id();
+    let mut current = f.host.current_app.lock().unwrap();
+    assert!(!can_prune(&f.host, owns));
+    *current = Some(running);
+    drop(current);
+    assert!(!can_prune(&f.host, owns));
+    assert!(can_prune(&f.host, |_| false));
+    f.host.current_app.lock().unwrap().take();
+    assert!(can_prune(&f.host, owns));
+}
