@@ -1545,3 +1545,79 @@ fn virtual_join_remembers_the_manual_timing_before_driver_arrival() -> Result<()
     }
     Ok(())
 }
+
+#[test]
+fn final_removal_defends_manual_timing_and_reuses_creation_evidence() -> Result<()> {
+    use std::cell::Cell;
+    let stream = (3840, 2160, 60000);
+    let manual = (2560, 1440, 120000);
+    let recalled = (1920, 1080, 60000);
+    for nested in [false, true] {
+        let live = Cell::new(manual);
+        let mut settings = Settings {
+            held: Some(stream),
+            ..Default::default()
+        };
+        let mut saved = stream;
+        let repairs = Cell::new(0);
+        let capture = || -> Result<_> {
+            let before = live.get();
+            adopt_manual(&mut settings, before, || {
+                saved = before;
+                Ok(())
+            })?;
+            let (live, repairs) = (&live, &repairs);
+            Ok(Topology::verify_on_drop(move || {
+                verify_timing(
+                    &mut settings,
+                    before,
+                    false,
+                    || Ok((None, live.get())),
+                    |_, _, _| Ok(()),
+                    |_, wanted| {
+                        repairs.set(repairs.get() + 1);
+                        live.set(wanted);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            }))
+        };
+        let remove = || {
+            Topology::layout_written();
+            live.set(recalled);
+        };
+        if nested {
+            let _arrival = capture()?;
+            Topology::layout_written();
+            live.set(stream);
+            Topology::with_removal(
+                || -> Result<()> { panic!("recaptured during rollback") },
+                remove,
+            );
+        } else {
+            Topology::with_removal(capture, remove);
+        }
+        assert_eq!(saved, manual);
+        assert_eq!(live.get(), manual);
+        assert_eq!(repairs.get(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn failed_capture_still_removes_and_does_not_suppress_the_next_guard() {
+    let mut removed = false;
+    Topology::with_removal(
+        || -> Result<()> { anyhow::bail!("journal unavailable") },
+        || removed = true,
+    );
+    assert!(removed);
+
+    let mut verified = false;
+    Topology::with_removal(
+        || Ok(Topology::verify_on_drop(|| verified = true)),
+        Topology::layout_written,
+    );
+    assert!(verified);
+}

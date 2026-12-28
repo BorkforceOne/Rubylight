@@ -798,7 +798,10 @@ impl VirtualDisplay {
 }
 impl Drop for VirtualDisplay {
     fn drop(&mut self) {
-        DisplayProvider::remove(&self.driver, self.id);
+        Topology::with_removal(
+            || crate::display_arrangement::virtual_arrival(None),
+            || DisplayProvider::remove(&self.driver, self.id),
+        );
         rubylight_vdd::unregister_registration(self.registration);
         swap_chain::removed(self.registration);
     }

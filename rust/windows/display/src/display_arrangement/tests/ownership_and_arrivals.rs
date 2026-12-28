@@ -39,8 +39,16 @@ fn a_lease_that_ends_beside_others_drops_what_remains_of_it_without_its_lock() {
     struct Remains(Arc<std::sync::atomic::AtomicBool>);
     impl Drop for Remains {
         fn drop(&mut self) {
-            assert_eq!(state().try_lock().map(|s| s.users).ok(), Some(1));
-            self.0.store(true, Ordering::SeqCst);
+            Topology::with_removal(
+                || {
+                    assert!(state().try_lock().is_ok());
+                    virtual_arrival(None)
+                },
+                || {
+                    assert_eq!(state().try_lock().map(|s| s.users).ok(), Some(1));
+                    self.0.store(true, Ordering::SeqCst);
+                },
+            );
         }
     }
     let _shared = SHARED_STATE.lock().unwrap();
