@@ -97,8 +97,13 @@ def build(work, output, android_abi):
     if sys.platform == "darwin" and not android_abi and arch:
         target = {"amd64": "x86_64", "arm64": "arm64"}[arch]
         options.append(f"-DCMAKE_OSX_ARCHITECTURES={target}")
-    if windows and arch == "arm64":
-        options.extend(["-A", "ARM64"])
+    if windows:
+        # A clean PC may have no Visual C++ Redistributable. libzt requests
+        # CMake 3.0, so select CMP0091 before its first project() call.
+        options.extend(["-DCMAKE_POLICY_DEFAULT_CMP0091=NEW",
+                        "-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded"])
+        if arch == "arm64":
+            options.extend(["-A", "ARM64"])
     if android_abi:
         ndk = Path(os.environ["ANDROID_NDK_HOME"]).resolve()
         options.extend([
