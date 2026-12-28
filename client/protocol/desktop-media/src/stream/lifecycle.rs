@@ -222,20 +222,11 @@ impl Streaming {
                 vrr_sync.label()
             );
         }
-        // `NIGHTJAR_VRR_LFC=1` has the stream repeat pictures for a VRR panel itself
-        // (`lfc::Keeper`), `count` only counts the pictures that meet a scan under way; without
-        // it the stream reads no scan line for this. The scan line is read on Windows.
-        let lfc_mode = std::env::var("NIGHTJAR_VRR_LFC").ok();
-        let lfc_repeats = lfc_mode
-            .as_deref()
-            .is_some_and(|mode| connect::flag_value(mode) == Some(true));
-        let lfc_counts = lfc_mode
-            .as_deref()
-            .is_some_and(|mode| mode.trim().eq_ignore_ascii_case("count"));
-        let vrr_lfc = cfg!(windows)
-            && connecting.plan.vrr
-            && connecting.pacing != PacingMode::Vsync
-            && (lfc_repeats || lfc_counts);
+        // Whether the stream repeats pictures for a VRR panel itself (`lfc::Repeats`), from the
+        // scan line, which is read on Windows.
+        let repeats = lfc::Repeats::choose(std::env::var("NIGHTJAR_VRR_LFC").ok().as_deref());
+        let vrr_lfc =
+            cfg!(windows) && connecting.plan.vrr && repeats.runs(connecting.pacing, vrr_sync);
         if matches!(vrr_sync, present::VrrSync::Scan | present::VrrSync::Blank) && !vrr_check {
             eprintln!(
                 "nightjar: VRR sync {} reads the scan line; the display check's verdict changes no pacing on this stream",
@@ -435,7 +426,7 @@ impl Streaming {
             scan_settles: env_flag("NIGHTJAR_VRR_SETTLE") != Some(false),
             keeper: None,
             keeper_on: false,
-            keeper_repeats: lfc_repeats,
+            repeats,
             flip_guard: present::FlipGuard::default(),
             overlay_visible: settings.overlay,
             virtual_keyboard_visible: false,

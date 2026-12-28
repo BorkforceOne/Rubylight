@@ -753,7 +753,7 @@ impl Streaming {
             || (probe
                 && self.pacer.mode == PacingMode::HostTimes
                 && self.keeper_on
-                && self.keeper_repeats);
+                && self.repeats.by_stream());
         if holds {
             // SAFETY: a live renderer.
             self.direct_motion.presenting(Some(
@@ -1705,11 +1705,9 @@ impl Streaming {
             .filter(|_| self.keeper_on && !flipped.refused && !flipped.present_failed)
         {
             match &picture {
-                Some(p) => keeper.picture(
-                    flipped.issued_us,
-                    (p.decoded.number, p.decoded.rtp),
-                    p.present_us,
-                ),
+                Some(p) => {
+                    keeper.picture(flipped.issued_us, (p.decoded.number, p.decoded.rtp));
+                }
                 None if kept => keeper.repeated(flipped.issued_us),
                 None => keeper.redrawn(flipped.issued_us),
             }

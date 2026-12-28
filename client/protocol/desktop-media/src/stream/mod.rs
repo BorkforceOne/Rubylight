@@ -524,11 +524,8 @@ pub struct Streaming {
     /// The keeper repeats now: the stream tears whole pictures onto a display the check found
     /// refreshing on present.
     keeper_on: bool,
-    /// True under `NIGHTJAR_VRR_LFC=1` only. On screen the repeats spared pictures a scan under way
-    /// on the steadiest content alone and the waits cost cadence everywhere (README, "Low frame
-    /// rates on a VRR display"), so there is no keeper by default; under `count` it counts the
-    /// pictures that met a scan, repeats none and no picture waits for a scan's end.
-    keeper_repeats: bool,
+    /// Whether the keeper repeats pictures, only counts the ones that met a scan, or stays off.
+    repeats: lfc::Repeats,
     /// The flip history of `VrrSync::Blank`: its last present and how each present was latched.
     flip_guard: present::FlipGuard,
     pub overlay_visible: bool,
