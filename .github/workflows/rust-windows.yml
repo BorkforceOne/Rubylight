@@ -760,6 +760,13 @@ jobs:
       - name: Verify the private network libraries and notices in the host zip
         if: env.RUBYLIGHT_NETWORK_SDKS == '1'
         run: python client/protocol/traverse/verify_networks.py host "$env:RUNNER_TEMP\butterpollo-rust-target\butterpollo-rust-release.zip"
+      - name: Load both private network libraries from the Windows host distribution
+        if: env.RUBYLIGHT_NETWORK_SDKS == '1'
+        run: |
+          $dist = Join-Path $env:RUNNER_TEMP 'butterpollo-rust-target\butterpollo-rust-release'
+          $env:PATH = "$env:WINDIR\System32;$env:WINDIR"
+          $probe = Start-Process (Join-Path $dist 'butterpollo.exe') -ArgumentList '--check-private-networks' -WorkingDirectory $dist -Wait -PassThru
+          if ($probe.ExitCode -ne 0) { throw "Windows host failed to load both private network libraries (exit $($probe.ExitCode))" }
       # SignPath signs a file only when its version information names
       # Rubylight and the release; every build checks that it would.
       - name: Check release binary metadata
