@@ -264,6 +264,106 @@ fn conflicting_old_memberships_require_an_explicit_choice() {
 }
 
 #[test]
+fn overflow_cannot_hide_a_zerotier_conflict_before_or_after_removal() {
+    isolated(|root| {
+        for i in 0..7 {
+            saved(root, "tailscale", &format!("https://{i}.invalid"));
+        }
+        saved(root, "zerotier", X);
+        saved(root, "zerotier", Y);
+        init(root).unwrap();
+        set_enabled(true);
+        for count in [7, 6] {
+            let list = rows();
+            assert_eq!(list.len(), count + 2);
+            assert_eq!(
+                list.iter().filter(|v| v["state"] == "approve").count(),
+                count
+            );
+            assert_eq!(
+                list.iter()
+                    .filter(|v| v["detail"] == messages::ZEROTIER_LIMIT)
+                    .count(),
+                2
+            );
+            if count == 7 {
+                remove(&selector("tailscale", "https://0.invalid")).unwrap();
+            }
+        }
+        remove(&selector("zerotier", Y)).unwrap();
+        assert!(rows().iter().all(|v| v["state"] == "approve"));
+    });
+}
+
+#[test]
+fn overflow_remains_visible_without_starting_extra_workers() {
+    isolated(|root| {
+        for i in 0..=LIMIT {
+            saved(root, "tailscale", &format!("https://{i}.invalid"));
+        }
+        init(root).unwrap();
+        set_enabled(true);
+        let list = rows();
+        assert_eq!(list.len(), LIMIT + 1);
+        assert_eq!(
+            list.iter().filter(|v| v["state"] == "approve").count(),
+            LIMIT
+        );
+        assert!(list.iter().any(|v| v["detail"] == messages::LIMIT));
+        let active = list.iter().find(|v| v["state"] == "approve").unwrap();
+        remove(active["id"].as_str().unwrap()).unwrap();
+        assert_eq!(rows().len(), LIMIT);
+        assert!(rows().iter().all(|v| v["state"] == "approve"));
+    });
+}
+
+#[test]
+fn late_conflict_drains_a_running_worker_before_reusing_its_identity() {
+    isolated(|root| {
+        drop(peer(root, "hold"));
+        init(root).unwrap();
+        set_enabled(true);
+        let p = profiles().pop().unwrap();
+        *p.status.lock().unwrap() = Status::Online("192.0.2.1:47998".parse().unwrap());
+        let (release, wait) = std::sync::mpsc::channel::<()>();
+        *p.worker.lock().unwrap() = Some(thread::spawn(move || {
+            let _ = wait.recv();
+        }));
+        set_enabled(true);
+        assert_eq!(rows()[0]["state"], "online");
+        saved(root, "zerotier", Y);
+        while_held(release, || {
+            set_enabled(true);
+            assert!(p.config.stop.load(Ordering::Acquire));
+            assert_eq!(destinations(), json!([]));
+            set_enabled(false);
+            set_enabled(true);
+            assert!(matches!(
+                p.display_status(),
+                Status::Error(messages::STOPPING)
+            ));
+            assert!(lifecycle::lease(&root.join("networks"), &p.id).is_err());
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !matches!(p.display_status(), Status::Error(messages::ZEROTIER_LIMIT)) {
+            assert!(
+                Instant::now() < deadline,
+                "conflicting worker did not retire"
+            );
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(
+            rows()
+                .iter()
+                .all(|v| v["detail"] == messages::ZEROTIER_LIMIT)
+        );
+        remove(&selector("zerotier", Y)).unwrap();
+        assert_recovered(root);
+        assert!(Arc::ptr_eq(&p, &profiles()[0]));
+    });
+}
+
+#[test]
 fn failure_to_open_the_saved_node_cannot_bypass_the_limit() {
     isolated(|root| {
         let node = saved(root, "zerotier", X);

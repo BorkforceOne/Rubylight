@@ -315,8 +315,12 @@ pub fn configure(provider: &str, network: &str, accept_routes: bool) -> Result<(
         return Err(messages::ENABLE.into());
     }
     #[cfg(not(target_os = "tvos"))]
-    if !reg.restore()? {
-        return Err(messages::SAVE.into());
+    {
+        let complete = reg.restore()?;
+        reg.reconcile();
+        if !complete {
+            return Err(messages::SAVE.into());
+        }
     }
     add(reg, provider, network.trim(), accept_routes, true)
 }
@@ -402,7 +406,7 @@ fn open_profile(
     };
     #[cfg(not(target_os = "tvos"))]
     let (lease, removing, status) = match lease.and_then(|file| Ok((file, prepare(&dir, new)?))) {
-        Ok((file, removing)) => (Some(file), removing, Status::Connecting),
+        Ok((file, removing)) => (Some(file), removing, Status::Error(messages::OFF)),
         Err(error) if save => return Err(error.into()),
         // A saved record counts even when we cannot open its identity.
         Err(error) => (None, false, Status::Error(error)),

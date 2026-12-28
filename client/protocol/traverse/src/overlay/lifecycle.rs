@@ -20,6 +20,12 @@ pub(super) fn lease(root: &Path, id: &str) -> Result<fs::File, &'static str> {
 }
 
 impl Profile {
+    fn can_start(&self) -> bool {
+        self._lease.is_some()
+            && !self.config.stop.load(Ordering::Acquire)
+            && !self.removing.load(Ordering::Acquire)
+    }
+
     // A profile restored without its lease only reports why it is unavailable.
     pub(super) fn check_lease(&self) -> Result<(), &'static str> {
         if self._lease.is_some() {
@@ -39,6 +45,29 @@ impl Profile {
     }
 }
 
+// An older build could save competing networks. Show all the rows, reserve
+// no worker slots for conflicting ZeroTier nodes, and never pick one to run.
+fn activation_error(list: &[Arc<Profile>], p: &Profile) -> Option<&'static str> {
+    let conflict = list
+        .iter()
+        .filter(|row| row.provider == "zerotier")
+        .nth(1)
+        .is_some();
+    if conflict && p.provider == "zerotier" {
+        return Some(messages::ZEROTIER_LIMIT);
+    }
+    if list.len() > LIMIT
+        && !list
+            .iter()
+            .filter(|row| !conflict || row.provider != "zerotier")
+            .take(LIMIT)
+            .any(|row| row.id == p.id)
+    {
+        return Some(messages::LIMIT);
+    }
+    None
+}
+
 impl Registry {
     pub(super) fn set_enabled(&'static self, enabled: bool) {
         #[cfg(not(target_os = "tvos"))]
@@ -49,13 +78,14 @@ impl Registry {
             return;
         }
         let _edit = self.edits.lock().unwrap();
+        if self.enabled.load(Ordering::Acquire) == enabled {
+            return;
+        }
         #[cfg(not(target_os = "tvos"))]
         if enabled {
             let _ = self.refresh();
         }
-        if self.enabled.swap(enabled, Ordering::AcqRel) == enabled {
-            return;
-        }
+        self.enabled.store(enabled, Ordering::Release);
         let list = self.profiles.lock().unwrap().clone();
         for p in list {
             if enabled {
@@ -66,30 +96,41 @@ impl Registry {
         }
     }
 
+    // Called under edits after publishing a new snapshot. Leave healthy,
+    // connecting and failed workers alone unless they have lost eligibility.
+    #[cfg(not(target_os = "tvos"))]
+    pub(super) fn reconcile(&'static self) {
+        if !self.enabled.load(Ordering::Acquire) {
+            return;
+        }
+        let list = self.profiles.lock().unwrap().clone();
+        for p in &list {
+            if !p.can_start() {
+                continue;
+            }
+            if matches!(
+                *p.status.lock().unwrap(),
+                Status::Error(messages::OFF | messages::ZEROTIER_LIMIT | messages::LIMIT)
+            ) {
+                self.resume(p);
+            } else if activation_error(&list, p).is_some() {
+                self.stop(p);
+            }
+        }
+    }
+
     // All transitions are serialized by edits. A retiring worker owns the
     // profile until its final callback, even across a quick off/on toggle.
     pub(super) fn resume(&self, p: &Arc<Profile>) {
-        if p.check_lease().is_err()
-            || p.config.stop.load(Ordering::Acquire)
-            || p.removing.load(Ordering::Acquire)
-        {
+        if !p.can_start() {
             return;
         }
         if !self.enabled.load(Ordering::Acquire) {
             *p.status.lock().unwrap() = Status::Error(messages::OFF);
             return;
         }
-        // An older build could save competing networks. Never choose an
-        // identity based on directory iteration order.
-        if p.provider == "zerotier"
-            && self
-                .profiles
-                .lock()
-                .unwrap()
-                .iter()
-                .any(|other| other.provider == "zerotier" && other.id != p.id)
-        {
-            *p.status.lock().unwrap() = Status::Error(messages::ZEROTIER_LIMIT);
+        if let Some(reason) = activation_error(&self.profiles.lock().unwrap(), p) {
+            *p.status.lock().unwrap() = Status::Error(reason);
             return;
         }
         if !installed(&p.provider, &p.config.library) {

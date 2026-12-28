@@ -106,9 +106,11 @@ impl Registry {
 
     // Settings poll for status. Keep the last snapshot while another process
     // is saving a membership or the shutdown thread is finishing a removal.
-    pub(super) fn refresh_if_idle(&self) {
-        if let Ok(_edit) = self.edits.try_lock() {
-            let _ = self.refresh();
+    pub(super) fn refresh_if_idle(&'static self) {
+        if let Ok(_edit) = self.edits.try_lock()
+            && self.refresh().is_ok()
+        {
+            self.reconcile();
         }
     }
 
@@ -131,9 +133,6 @@ impl Registry {
         next.retain(|p| p.check_lease().is_ok() && !self.finish_pending(p));
         let owned = next.len();
         for entry in fs::read_dir(&self.root).map_err(|_| messages::DIRECTORY)? {
-            if next.len() == LIMIT {
-                break;
-            }
             let Ok(entry) = entry else {
                 complete = false;
                 continue;
@@ -189,18 +188,13 @@ impl Registry {
                 }
             }
         }
-        // Publish the full inventory before deciding whether ZeroTier can run.
-        *self.profiles.lock().unwrap() = next.clone();
-        for (index, p) in next.iter().enumerate() {
-            if index >= owned
-                || matches!(
-                    *p.status.lock().unwrap(),
-                    Status::Error(messages::ZEROTIER_LIMIT)
-                )
-            {
-                self.resume(p);
-            }
+        // Old writers could exceed the limit. Keep the existing workers first
+        // and give newly discovered records a stable order across restarts.
+        if next.len() > LIMIT {
+            next[owned..].sort_unstable_by(|a, b| a.id.cmp(&b.id));
         }
+        // Never start a worker before we know the entire saved inventory.
+        *self.profiles.lock().unwrap() = next;
         Ok(complete)
     }
 }
