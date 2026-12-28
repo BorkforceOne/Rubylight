@@ -1,9 +1,49 @@
-"""Verify SDK payloads in unsigned Windows zips and signed Android releases."""
+"""Verify SDK payloads in Windows and Android packages, including signed and promoted builds."""
 
 import argparse
 import hashlib
 from pathlib import Path
+import struct
 import zipfile
+
+from build_networks import ROOT, TAGS
+from libzt.build import REVISION
+
+
+def check_inventory(library, binary, record, windows_arch):
+    # The notice follows the payload through signing. Check the target against
+    # the executable itself and the linked module inventory against the lock.
+    if library.endswith(".dll"):
+        platform, arch = "windows", windows_arch
+        pe = int.from_bytes(binary[60:64], "little")
+        machine = 0x8664 if arch == "amd64" else 0xAA64
+        if binary[:2] != b"MZ" or binary[pe:pe+6] != b"PE\0\0" + struct.pack("<H", machine):
+            raise ValueError(f"{library}: wrong Windows architecture")
+    else:
+        platform = "android"
+        arch, machine = {"arm64-v8a": ("arm64", 183), "armeabi-v7a": ("arm", 40),
+                         "x86": ("386", 3), "x86_64": ("amd64", 62)}[library.split("/")[-2]]
+        if binary[:4] != b"\x7fELF" or binary[18:20] != struct.pack("<H", machine):
+            raise ValueError(f"{library}: wrong Android architecture")
+
+    if "rltsnet" in library:
+        pins = set((ROOT / "tsnet/go.sum").read_text(encoding="utf-8").splitlines())
+        head = record.partition("\n--- ")[0].splitlines()
+        modules = [line for line in head if " h1:" in line]
+        if (f"go1.27.5 {platform} {arch}" not in head or f"Build tags {TAGS}" not in head
+                or not any(line.startswith("tailscale.com v1.106.8 ") for line in modules)):
+            raise ValueError(f"{library}: unexpected tsnet build")
+        for line in modules:
+            if line not in pins or f"--- {line.split()[0]}/" not in record:
+                raise ValueError(f"{library}: missing module pin or license for {line}")
+    else:
+        for required_notice in (REVISION, "c53c6bd9c320ea839c525972d8afba448a58606e ext/ZeroTierOne",
+                                "32708c0a8b140efb545cc35101ee5fdeca6d6489 ext/lwip",
+                                "4fd612c9c72dfcd1db6618bd59c1a17d9f5b55f8 ext/lwip-contrib",
+                                "Rubylight changes,", "Apache License", "Yann Collet",
+                                "Cameron Desrochers", "Swedish Institute"):
+            if required_notice not in record:
+                raise ValueError(f"{library}: missing {required_notice}")
 
 
 def required(package):
@@ -21,7 +61,7 @@ def required(package):
         raise ValueError(f"Unknown package type: {package}")
 
 
-def verify(package, path):
+def verify(package, path, windows_arch="amd64"):
     with zipfile.ZipFile(path) as archive:
         files = {}
         for entry in archive.infolist():
@@ -33,13 +73,15 @@ def verify(package, path):
             for item in (library, notices):
                 if item not in files or not files[item].file_size:
                     raise ValueError(f"{path}: missing or empty {item}")
-            digest = hashlib.sha256(archive.read(files[library])).hexdigest()
+            binary = archive.read(files[library])
+            digest = hashlib.sha256(binary).hexdigest()
             name = library.rsplit("/", 1)[-1]
             record = archive.read(files[notices]).decode("utf-8").splitlines()
             if not record or record[0] != f"{name} SHA256 {digest}":
                 raise ValueError(f"{path}: {notices} does not match {library}")
             if not any(line.startswith("--- ") for line in record):
                 raise ValueError(f"{path}: no license inventory for {library}")
+            check_inventory(library, binary, "\n".join(record), windows_arch)
             print(f"{library} matched {notices}")
 
 
@@ -47,5 +89,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("package", choices=["host", "windows", "apk", "aab"])
     parser.add_argument("path", type=Path)
+    parser.add_argument("--windows-arch", choices=("amd64", "arm64"), default="amd64")
     args = parser.parse_args()
-    verify(args.package, args.path)
+    verify(args.package, args.path, args.windows_arch)
