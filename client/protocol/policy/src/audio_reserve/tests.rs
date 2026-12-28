@@ -686,6 +686,25 @@ fn what_long_pauses_needed_goes_a_packet_at_a_time_once_they_stop() {
     assert!(!noted.learned.reserve.long_ebbs);
 }
 
+#[test]
+fn the_long_limit_ends_with_every_sound_buffer() {
+    let pauses: Vec<i64> = (0..120)
+        .map(|second| if second < 40 { 75 } else { 0 })
+        .collect();
+    let packets = paused_stream(pauses.len() as i64, &pauses);
+    for buffer in SoundBuffer::ALL {
+        let mut learned = Learned::new(10_000);
+        learned.reserve.set_floor_us(buffer.floor_us());
+        play(&mut learned, &packets, 10_000, 0.0, 30_000_000, None);
+        assert!(!learned.reserve.long_ebbs, "{buffer:?}");
+        assert_eq!(
+            learned.reserve.max_lateness(120_000_000),
+            COVER_US.max(i64::from(buffer.floor_us())),
+            "{buffer:?}"
+        );
+    }
+}
+
 /// On-time pairs, with one stop of `stall_us` at `at_us` whose packets arrive all at once.
 fn one_stall(seconds: i64, at_us: i64, stall_us: i64) -> Vec<Packet> {
     let mut random = Random(0x51ed_2b9f_4c8d_1e27);

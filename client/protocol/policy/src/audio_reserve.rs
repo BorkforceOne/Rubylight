@@ -436,6 +436,7 @@ impl Reserve {
         let at = self.margins.len() * 9 / 10;
         let top = *self.margins.select_nth_unstable(at).1;
         let mut jumped = false;
+        let mut piled = 0;
         if let Some(usual) = self.usual_top() {
             let up = usual + MOVED_US;
             self.above = if top > up { self.above + 1 } else { 0 };
@@ -450,6 +451,7 @@ impl Reserve {
                 let level = recent.map(|second| second.top).fold(top, i64::min);
                 let by = (level - usual).max(0);
                 jumped = by >= self.packet_us;
+                piled = by;
                 self.move_level(by, up);
             }
         }
@@ -498,8 +500,9 @@ impl Reserve {
             self.long_ebbs = true;
         } else {
             self.long_repeats = false;
-            // Below the usual limit again, or it never got above it.
-            self.long_ebbs &= top + self.moved > self.cover_us + SAFE_US + HOST_PERIOD_US;
+            // Back at the usual limit or at "Sound buffer", or it never got above them.
+            let rest = self.cover_us.max(self.floor_us);
+            self.long_ebbs &= top + self.moved > rest + SAFE_US + HOST_PERIOD_US;
         }
         let (Some(usual), Some(needed)) = (self.usual_top(), self.needed_low(long_repeated)) else {
             return;
@@ -518,9 +521,15 @@ impl Reserve {
             self.trim = 1;
             self.since_trim = 0;
         } else if jumped || (self.seconds.len() >= SETTLE && self.since_trim >= TRIM_SECONDS) {
-            // What piled up in a pause goes at once, everything else a packet at a time.
+            // What piled up in a pause goes at once, everything else a packet at a time, also what
+            // long pauses still held then.
             self.trim = if jumped {
-                (spare / self.packet_us) as u32
+                let at_once = if self.long_ebbs {
+                    spare.min(piled)
+                } else {
+                    spare
+                };
+                (at_once / self.packet_us) as u32
             } else {
                 1
             };
