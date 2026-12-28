@@ -435,8 +435,10 @@ final class GameFingerTouchHandler {
             break;
         case MotionEvent.ACTION_POINTER_UP:
         case MotionEvent.ACTION_UP:
+            boolean palm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0;
             if (context != null) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0) {
+                if (palm) {
                     context.cancelTouch();
                 }
                 else {
@@ -447,7 +449,7 @@ final class GameFingerTouchHandler {
             for (TouchContext touchContext : touchContextMap) {
                 touchContext.setPointerCount(event.getPointerCount() - 1);
             }
-            if (actionIndex > 0 && event.getPointerCount() == 3
+            if (actionIndex > 0 && event.getPointerCount() == 3 && !palm
                     && touchContextMap[0] instanceof TrackpadContext) {
                 ((TrackpadContext) touchContextMap[0]).middleTapAfterLift(event.getEventTime());
             }

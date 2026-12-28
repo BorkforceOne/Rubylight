@@ -244,8 +244,10 @@ final class GamePhysicalTouchpad {
                 break;
             case MotionEvent.ACTION_POINTER_UP:
             case MotionEvent.ACTION_UP:
+                boolean palm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0;
                 if (context != null) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && (event.getFlags() & MotionEvent.FLAG_CANCELED) != 0) {
+                    if (palm) {
                         context.cancelTouch();
                     }
                     else {
@@ -258,7 +260,7 @@ final class GamePhysicalTouchpad {
                 if (pointerCount <= 1) {
                     activeFallbackTouchpad = false;
                 }
-                if (actionIndex > 0 && pointerCount == 3) {
+                if (actionIndex > 0 && pointerCount == 3 && !palm) {
                     touchpadContextMap[0].middleTapAfterLift(event.getEventTime());
                 }
                 if (context == null) {

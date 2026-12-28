@@ -335,6 +335,26 @@ public class GameTouchGesturesTest {
         }
     }
 
+    /** Android 13 takes a finger back that turns out to be a palm: that is no lift. */
+    @Test @Config(sdk = 33)
+    public void aThirdFingerTakenBackAsAPalmDoesNotClickInTouchpadMode() {
+        for (int palm : new int[] {1, 2}) {
+            RecordingConnection connection = new RecordingConnection();
+            Game game = game(connection);
+            PreferenceConfiguration config = touchConfig(game, TouchMode.TOUCHPAD);
+            config.threeFingerTap = config.fourFingerTap = "none";
+            FrameLayout container = gestureContainer(game);
+            float[] a = point(0), b = point(1), c = point(2);
+            dispatch(container, MotionEvent.ACTION_DOWN, 0, new int[] {0}, a);
+            dispatch(container, MotionEvent.ACTION_POINTER_DOWN, 1, new int[] {0, 1}, a, b);
+            dispatch(container, MotionEvent.ACTION_POINTER_DOWN, 2, new int[] {0, 1, 2}, a, b, c);
+            dispatchAt(container, MotionEvent.ACTION_POINTER_UP, palm, new int[] {0, 1, 2},
+                    1050, MotionEvent.FLAG_CANCELED, a, b, c);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(150, TimeUnit.MILLISECONDS);
+            assertTrue("palm " + palm + ": " + connection.buttons, connection.buttons.isEmpty());
+        }
+    }
+
     @Test
     public void aBriefThirdFingerDuringTwoFingerTapDoesNotClickInTouchpadMode() {
         RecordingConnection connection = new RecordingConnection();
