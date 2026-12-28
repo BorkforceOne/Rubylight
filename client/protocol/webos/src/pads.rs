@@ -664,7 +664,7 @@ impl Pads {
         held
     }
 
-    /// Releases every held button, stick, trigger, controller-mouse button and touchpad contact on
+    /// Releases every held button, stick, trigger, mouse button and touchpad contact on
     /// the PC, and ends a turn of the gyro (when opening the Control Center or ending a stream).
     pub fn release(&mut self, queue: &mut InputQueue) {
         for pad in self.pads.values_mut() {
@@ -676,7 +676,10 @@ impl Pads {
             pad.guide = Guide::Up;
             pad.report = Report::default();
         }
-        self.sync_mouse_buttons(queue);
+        // Cancel all sources together so each held button goes up exactly once.
+        for button in std::mem::take(&mut self.held_mouse_buttons).into_keys() {
+            let _ = queue.send_mouse_button(button, false);
+        }
         for (&id, pad) in &self.pads {
             self.send(queue, id);
             if self.sends()
@@ -1641,6 +1644,41 @@ mod tests {
         assert!(right_clicks(&mut queue).is_empty());
         pads.mouse_off(&mut queue);
         assert_eq!(right_clicks(&mut queue), [false]);
+        pads.release(&mut queue);
+        assert!(right_clicks(&mut queue).is_empty());
+    }
+
+    #[test]
+    fn cancelling_all_mouse_sources_releases_once_and_ignores_late_releases() {
+        use crate::input::ButtonSource::{Mouse, Remote};
+        let mut pads = Pads::default();
+        pads.pads.insert(1, test_pad(1, 0, 0));
+        pads.touchpad_as_mouse = true;
+        let mut queue = InputQueue::new(&HostCapabilities::default());
+        assert!(pads.toggle_mouse(&mut queue));
+        let touch = &mut pads.pads.get_mut(&1).unwrap().touchpad;
+        for finger in 0..2 {
+            touch.touch(sdl::CONTROLLERTOUCHPADDOWN, (0, finger), 0.5, 0.5, &mut queue);
+        }
+        for source in [Mouse, Remote] {
+            if source.changed(&mut pads.held_mouse_buttons, mouse_button::RIGHT, true) {
+                queue.send_mouse_button(mouse_button::RIGHT, true).unwrap();
+            }
+        }
+        for click in [pad::B, pad::TOUCHPAD] {
+            pads.button(&mut queue, 1, click, true);
+        }
+        assert_eq!(right_clicks(&mut queue), [true]);
+        pads.release(&mut queue);
+        assert!(pads.held_mouse_buttons.is_empty());
+        assert_eq!(right_clicks(&mut queue), [false]);
+
+        for click in [pad::TOUCHPAD, pad::B] {
+            pads.button(&mut queue, 1, click, false);
+        }
+        for source in [Remote, Mouse] {
+            assert!(!source.changed(&mut pads.held_mouse_buttons, mouse_button::RIGHT, false));
+        }
         pads.release(&mut queue);
         assert!(right_clicks(&mut queue).is_empty());
     }
