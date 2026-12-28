@@ -86,11 +86,12 @@ void main()
 		for (int i = 0; i < 4; i++) {
 			vec3 colour = rgb(vec2(at.x + i, at.y) + .5);
 			y[i] = coded(p.luma, colour);
-			first += colour * vec4(.25, .125, 0., 0.)[i];
-			second += colour * vec4(0., .125, .25, .125)[i];
 			if (FULL_CHROMA) {
 				cb[i] = coded(p.cb, colour);
 				cr[i] = coded(p.cr, colour);
+			} else {
+				first += colour * vec4(.25, .125, 0., 0.)[i];
+				second += colour * vec4(0., .125, .25, .125)[i];
 			}
 		}
 		if (at.y >= p.height) break;
@@ -102,15 +103,15 @@ void main()
 	}
 	if (FULL_CHROMA || corner.y >= p.height) return;
 	// The sample lies on the left column, between the rows: 1 2 1 across, 1 1 down.
-	// A pointer or menu is composited per pixel, after sampling the desktop.
-	// Filter those composited pixels even at the desktop's native size.
-	if (SHRINK || (p.flags & (CURSOR | MENU)) != 0u) {
+	// Reuse the 8 pixels already sampled above; only the two pixels left of `corner` are missing.
+	if (!SHRINK && p.flags == 0u) {
+		// Linear 1:1 RGB without overlays or letterbox: one vertical bilinear fetch averages both rows.
+		vec2 left = (vec2(max(corner.x, 1u) - .5, corner.y + 1.) - p.origin) * p.texel;
+		first += textureLod(source, left, 0.).rgb * .25;
+	} else {
 		// Of this picture's pixels, as in convert.comp
 		vec2 left = vec2(max(corner.x, 1u), corner.y) + vec2(-.5, .5);
 		first += (rgb(left) + rgb(left + vec2(0, 1))) * .125;
-	} else {
-		first = (rgb(vec2(corner) + vec2(0, 1)) + rgb(vec2(corner) + vec2(1, 1))) * .5;
-		second = (rgb(vec2(corner) + vec2(2, 1)) + rgb(vec2(corner) + vec2(3, 1))) * .5;
 	}
 	store(corner.x, p.height + corner.y / 2,
 	      uvec4(coded(p.cb, first), coded(p.cr, first), coded(p.cb, second), coded(p.cr, second)));

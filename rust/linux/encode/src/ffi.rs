@@ -24,6 +24,7 @@ pub struct Settings {
     pub whole_frames: i32,
     pub multipass: i32,
     pub split: i32,
+    pub spatial_aq: i32,
     pub primaries: i32,
     pub transfer: i32,
     pub matrix: i32,

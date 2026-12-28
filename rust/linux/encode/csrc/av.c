@@ -202,6 +202,8 @@ static int try_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t r
 		/* H.264 cannot be split, and has no such option. */
 		snprintf(text, sizeof(text), "%d", s->split);
 		set(c->priv_data, "split_encode_mode", text);
+		set(c->priv_data, "spatial-aq", s->spatial_aq ? "1" : "0");
+		set(c->priv_data, "ldkfs", "1");
 		set(c->priv_data, "aud", "0");
 		break;
 	case VULKAN: /* no codec of FFmpeg's */
@@ -1162,6 +1164,27 @@ int rl_test_nvenc_refs(int scenario, int refs)
 	start_log();
 	int ret = try_codec(&e, NULL, error, sizeof(error), fake_nvenc);
 	if (ret == 0) ret = e.ctx->refs;
+	avcodec_free_context(&e.ctx);
+	return ret;
+}
+
+int rl_test_nvenc_options(const char *codec_name, int spatial_aq, int *out_saq, int *out_ldkfs)
+{
+	struct rl_av e = { .kind = NVENC, .codec = avcodec_find_encoder_by_name(codec_name),
+			   .s = { .width = 1, .height = 1080, .fps_num = 60, .fps_den = 1,
+				  .bitrate_kbps = 20000, .vbv_kbits = 333, .slices = 1,
+				  .references = 1, .spatial_aq = spatial_aq } };
+	char error[256];
+	if (!e.codec) return -1;
+	start_log();
+	int ret = try_codec(&e, NULL, error, sizeof(error), fake_nvenc);
+	if (ret == 0) {
+		int64_t saq = -1, ldkfs = -1;
+		(void)av_opt_get_int(e.ctx->priv_data, "spatial-aq", 0, &saq);
+		(void)av_opt_get_int(e.ctx->priv_data, "ldkfs", 0, &ldkfs);
+		*out_saq = (int)saq;
+		*out_ldkfs = (int)ldkfs;
+	}
 	avcodec_free_context(&e.ctx);
 	return ret;
 }

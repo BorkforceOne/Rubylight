@@ -344,6 +344,7 @@ fn open(
         vbv_kbits = settings.vbv_kbits,
         multipass = settings.nvenc.multipass,
         split = settings.nvenc.split,
+        spatial_aq = settings.nvenc.spatial_aq,
         gpu_buffers = on_gpu,
         open_ms = started.elapsed().as_secs_f64() * 1000.,
         "video encoder opened"
@@ -416,6 +417,7 @@ fn nvenc_choices(
         native::Nvenc {
             multipass: tuning.multipass,
             split: tuning.split,
+            spatial_aq: tuning.spatial_aq,
         },
     ))
 }

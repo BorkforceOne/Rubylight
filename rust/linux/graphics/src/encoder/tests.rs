@@ -235,15 +235,17 @@ fn nvenc_takes_its_settings_and_the_stream_preset() {
     let fast = native::Nvenc {
         multipass: 0,
         split: 1,
+        spatial_aq: false,
     };
     assert_eq!(
         choices("nvenc", "stream_preset = lowest_latency\n"),
         (p(1), fast)
     );
-    let chosen = "nvenc_preset = 3\nnvenc_twopass = full_res\nnvenc_split_encode = disabled\n";
+    let chosen = "nvenc_preset = 3\nnvenc_twopass = full_res\nnvenc_split_encode = disabled\nnvenc_spatial_aq = false\n";
     let slow = native::Nvenc {
         multipass: 2,
         split: 15,
+        spatial_aq: false,
     };
     assert_eq!(choices("nvenc", chosen), (p(3), slow));
     let none = (None, native::Nvenc::default());
