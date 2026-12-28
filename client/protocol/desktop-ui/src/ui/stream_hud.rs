@@ -17,6 +17,7 @@ use egui::{
 use super::design_tokens as t;
 use crate::strings::tr;
 use crate::theme::{obsidian_ruby as ob, radius, regular, semibold, space, text};
+use nightjar_desktop_config::performance::Reading;
 
 /// The round of the statistics capsule.
 pub const CAPSULE_RADIUS: f32 = t::RADIUS_CONTROL;
@@ -179,6 +180,10 @@ pub enum Stats<'a> {
         notice: Option<&'a str>,
     },
     /// The stream's name over a grid of what is measured.
+    Debug {
+        title: &'a str,
+        lines: &'a [Reading],
+    },
     Lines {
         title: &'a str,
         lines: &'a [(String, String)],
@@ -187,7 +192,13 @@ pub enum Stats<'a> {
 
 /// `line` on one line with every digit in a place as wide as the widest, so it keeps its width while the
 /// numbers change.
-fn even_figures(ui: &Ui, line: &str, font: &egui::FontId, ink: Color32) -> Arc<egui::Galley> {
+fn even_figures(
+    ui: &Ui,
+    line: &str,
+    font: &egui::FontId,
+    ink: Color32,
+    width_limit: f32,
+) -> Arc<egui::Galley> {
     let width = |c: char| ui.ctx().fonts_mut(|fonts| fonts.glyph_width(font, c));
     let place = ('0'..='9').map(width).fold(0.0, f32::max);
     let mut job = egui::text::LayoutJob::default();
@@ -206,6 +217,7 @@ fn even_figures(ui: &Ui, line: &str, font: &egui::FontId, ink: Color32) -> Arc<e
         );
         after = side;
     }
+    job.wrap.max_width = width_limit;
     ui.painter().layout_job(job)
 }
 
@@ -231,10 +243,13 @@ fn marked_line(
         look.font(semibold(text::CAPTION)),
         mark_ink,
     );
-    let line = even_figures(ui, words, &font, ink);
+    let room = (ui.available_width() - mark.size().x - gap).max(font.size);
+    let line = even_figures(ui, words, &font, ink, room);
+    let first = height;
+    let height = height.max(line.size().y);
     let size = egui::vec2(mark.size().x + gap + line.size().x, height);
     let (rect, response) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let middle = rect.center().y;
+    let middle = rect.top() + first / 2.0;
     let at = egui::pos2(rect.left() + mark.size().x / 2.0, middle);
     let left = rect.left() + mark.size().x + gap;
     let above = if digit.mesh_bounds.is_finite() {
@@ -252,7 +267,7 @@ fn marked_line(
 fn stats_notice(ui: &mut Ui, look: StatsLook, notice: Option<&str>, ink: Color32) {
     if let Some(notice) = notice {
         let words = RichText::new(notice).font(look.font(regular(text::CAPTION)));
-        ui.label(words.color(ink));
+        ui.add(egui::Label::new(words.color(ink)).wrap());
     }
 }
 
@@ -303,19 +318,6 @@ fn stats_placed(
     stats: Stats<'_>,
     look: StatsLook,
 ) -> Rect {
-    let (ink, quiet) = inks();
-    let (ink, quiet) = (
-        ink.gamma_multiply(look.text),
-        quiet.gamma_multiply(look.text),
-    );
-    let (margin, radius) = match stats {
-        Stats::Micro { .. } => (look.margin(7.0, 3.0), MICRO_RADIUS),
-        Stats::Compact { .. } => (look.margin(9.0, 4.0), CAPSULE_RADIUS),
-        Stats::Lines { .. } => (look.margin(10.0, 7.0), CAPSULE_RADIUS),
-    };
-    let radius = radius * look.scale.min(1.0);
-    let caption = look.font(regular(text::CAPTION));
-    let strong = look.font(semibold(text::CAPTION));
     let area = egui::Area::new(match within {
         None => Id::unique("overlay"),
         Some((_, side)) => Id::unique(("overlay", side)),
@@ -327,75 +329,203 @@ fn stats_placed(
         .show(ctx, |ui| {
             // A capsule no wider than its room, also with a value of many words.
             let room = within.map_or_else(|| ctx.content_rect(), |(area, _)| area);
-            ui.set_max_width((room.width() - 2.0 * offset.x.abs()).max(160.0));
-            ui.spacing_mut().item_spacing.y = 1.0 * look.scale;
-            let on = |rect| stats_surface(rect, radius, look);
-            capsule_on(ui, margin, on, |ui| match stats {
-                Stats::Micro {
-                    mark,
-                    health: [r, g, b],
-                    text: line,
-                    notice,
-                } => {
-                    let mark = (mark, Color32::from_rgb(r, g, b).gamma_multiply(look.text));
-                    marked_line(ui, look, mark, (line, strong, ink));
-                    stats_notice(ui, look, notice, quiet);
-                }
-                Stats::Compact {
-                    mark,
-                    health: [r, g, b],
-                    text: line,
-                    notice,
-                } => {
-                    let mark = (mark, Color32::from_rgb(r, g, b).gamma_multiply(look.text));
-                    let font = look.font(semibold(text::LABEL));
-                    marked_line(ui, look, mark, (line, font, ink));
-                    stats_notice(ui, look, notice, quiet);
-                }
-                Stats::Lines { title, lines } => {
-                    ui.label(RichText::new(title).font(strong.clone()).color(ink));
-                    // A row is as high as its text: nothing here is pressed.
-                    ui.spacing_mut().interact_size.y = 0.0;
-                    let gap = egui::vec2(10.0, 1.0) * look.scale;
-                    let name = |key: &str| {
-                        let key = key.to_owned();
-                        let words = ui.painter().layout_no_wrap(key, caption.clone(), quiet);
-                        words.size().x
-                    };
-                    let names = lines.iter().map(|(key, _)| name(key)).fold(0.0, f32::max);
-                    let room = ui.available_width() - names - gap.x;
-                    let value_w = (VALUE_W * look.scale).min(room.max(names));
-                    egui::Grid::new("stats")
-                        .num_columns(2)
-                        // As wide as its words: egui's own least width is a button's.
-                        .min_col_width(0.0)
-                        .spacing(gap)
-                        .min_row_height(0.0)
-                        .show(ui, |ui| {
-                            if lines.is_empty() {
-                                let words = RichText::new(tr("Measuring…")).font(caption.clone());
-                                ui.label(words.color(quiet));
-                                ui.end_row();
-                            }
-                            for (key, value) in lines {
-                                let top = egui::Layout::left_to_right(egui::Align::Min);
-                                ui.with_layout(top, |ui| {
-                                    let words = RichText::new(key).font(caption.clone());
-                                    ui.label(words.color(quiet));
-                                });
-                                let words = RichText::new(value).font(strong.clone()).color(ink);
-                                ui.vertical(|ui| {
-                                    ui.set_max_width(value_w);
-                                    ui.add(egui::Label::new(words).wrap());
-                                });
-                                ui.end_row();
-                            }
-                        });
-                }
-            });
+            ui.set_max_width((room.width() - 2.0 * offset.x.abs()).max(1.0));
+            stats_widget(ui, stats, look);
         })
         .response
         .rect
+}
+
+/// Both the live overlay and the inline settings sample use this capsule.
+fn stats_widget(ui: &mut Ui, stats: Stats<'_>, look: StatsLook) {
+    let (ink, quiet) = inks();
+    let (ink, quiet) = (
+        ink.gamma_multiply(look.text),
+        quiet.gamma_multiply(look.text),
+    );
+    let (margin, radius) = match stats {
+        Stats::Micro { .. } => (look.margin(7.0, 3.0), MICRO_RADIUS),
+        Stats::Compact { .. } => (look.margin(9.0, 4.0), CAPSULE_RADIUS),
+        Stats::Lines { .. } | Stats::Debug { .. } => (look.margin(10.0, 7.0), CAPSULE_RADIUS),
+    };
+    let radius = radius * look.scale.min(1.0);
+    let strong = look.font(semibold(text::CAPTION));
+    ui.spacing_mut().item_spacing.y = 1.0 * look.scale;
+    let on = |rect| stats_surface(rect, radius, look);
+    capsule_on(ui, margin, on, |ui| match stats {
+        Stats::Micro {
+            mark,
+            health: [r, g, b],
+            text: line,
+            notice,
+        } => {
+            let mark = (mark, Color32::from_rgb(r, g, b).gamma_multiply(look.text));
+            marked_line(ui, look, mark, (line, strong, ink));
+            stats_notice(ui, look, notice, quiet);
+        }
+        Stats::Compact {
+            mark,
+            health: [r, g, b],
+            text: line,
+            notice,
+        } => {
+            let mark = (mark, Color32::from_rgb(r, g, b).gamma_multiply(look.text));
+            let font = look.font(semibold(text::LABEL));
+            marked_line(ui, look, mark, (line, font, ink));
+            stats_notice(ui, look, notice, quiet);
+        }
+        Stats::Lines { title, lines } => {
+            let rows = lines
+                .iter()
+                .map(|(key, value)| (key.as_str(), value.as_str()));
+            table(ui, title, rows, look, ink, quiet);
+        }
+        Stats::Debug { title, lines } => {
+            table(
+                ui,
+                title,
+                lines.iter().map(Reading::shown),
+                look,
+                ink,
+                quiet,
+            );
+        }
+    });
+}
+
+/// A long translation can wrap on either side. Measure each value only once
+/// and never let a previous grid width bleed into a narrower split-screen side.
+fn table<'a>(
+    ui: &mut Ui,
+    title: &str,
+    rows: impl ExactSizeIterator<Item = (&'a str, &'a str)> + Clone,
+    look: StatsLook,
+    ink: Color32,
+    quiet: Color32,
+) {
+    let caption = look.font(regular(text::CAPTION));
+    let strong = look.font(semibold(text::CAPTION));
+    ui.spacing_mut().interact_size.y = 0.0;
+    let title = RichText::new(title).font(strong.clone()).color(ink);
+    ui.add(egui::Label::new(title).wrap());
+    if rows.len() == 0 {
+        let words = RichText::new(tr("Measuring…")).font(caption).color(quiet);
+        ui.add(egui::Label::new(words).wrap());
+        return;
+    }
+    let gap = 10.0 * look.scale;
+    let room = (ui.available_width() - gap).max(1.0);
+    let names = rows
+        .clone()
+        .map(|(key, _)| {
+            ui.painter()
+                .layout_no_wrap(key.to_owned(), caption.clone(), quiet)
+                .size()
+                .x
+        })
+        .fold(0.0, f32::max)
+        .min(room * 0.42);
+    let values = (VALUE_W * look.scale).min(room - names);
+    for (key, value) in rows {
+        let key = ui
+            .painter()
+            .layout(key.to_owned(), caption.clone(), quiet, names);
+        let value = ui
+            .painter()
+            .layout(value.to_owned(), strong.clone(), ink, values);
+        let size = egui::vec2(
+            names + gap + value.size().x,
+            key.size().y.max(value.size().y),
+        );
+        let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+        ui.painter().galley(rect.min, key, quiet);
+        ui.painter()
+            .galley(rect.min + egui::vec2(names + gap, 0.0), value, ink);
+    }
+}
+
+/// A short sample at the size and opacity the player will see in the stream.
+pub(super) fn preview(ui: &mut Ui, settings: &crate::config::Settings) {
+    use crate::config::OverlayMode;
+    use crate::strings::trf;
+    use nightjar_desktop_config::performance::Readings;
+    let look = StatsLook::sized(
+        settings.overlay_panel_opacity,
+        settings.overlay_size,
+        super::viewport_scale::overlay_size_here(ui.ctx(), false),
+        ui.ctx(),
+    );
+    let title = "3840 × 2160 120 fps, AV1";
+    ui.scope(|ui| {
+        ui.label(tr("Overlay preview"));
+        let draw = |ui: &mut Ui, stats| stats_widget(ui, stats, look);
+        let mark = "●";
+        let health = [0x69, 0xdb, 0x7c];
+        match settings.overlay_mode {
+            OverlayMode::Micro => draw(
+                ui,
+                Stats::Micro {
+                    mark,
+                    health,
+                    text: "120 · 8ms · 0%",
+                    notice: None,
+                },
+            ),
+            OverlayMode::Compact => {
+                let mut text = format!(
+                    "119.9 fps · {} · {}",
+                    trf("{} ms RTT", &[&8]),
+                    trf("{}% loss", &[&"0.0"])
+                );
+                if settings.compact_overlay_device_info {
+                    text.push_str(" · 71% · 18:30");
+                }
+                draw(
+                    ui,
+                    Stats::Compact {
+                        mark,
+                        health,
+                        text: &text,
+                        notice: None,
+                    },
+                );
+            }
+            OverlayMode::Statistics => {
+                let lines = [
+                    (
+                        "fps".to_owned(),
+                        trf("{0} shown · {1} received", &[&"119.9", &"120.0"]),
+                    ),
+                    (tr("Video").to_owned(), trf("{} Mbps", &[&"45.0"])),
+                    (
+                        tr("Network:").trim_end_matches([':', ' ']).to_owned(),
+                        trf("{0} ms ±{1} · {2}% loss", &[&8, &1, &"0.00"]),
+                    ),
+                ];
+                draw(
+                    ui,
+                    Stats::Lines {
+                        title,
+                        lines: &lines,
+                    },
+                );
+            }
+            OverlayMode::Debug => {
+                let mut lines = Readings::new(Vec::new(), true);
+                lines.plain(crate::strings::en("Decoder"), "AV1".to_owned());
+                lines.frames(120.0, 120.0, 119.9);
+                lines.plain(crate::strings::en("Host processing"), "3.2 ms".to_owned());
+                lines.host_to_network(9.5, 2.4);
+                draw(
+                    ui,
+                    Stats::Debug {
+                        title,
+                        lines: &lines.rows,
+                    },
+                );
+            }
+        }
+    });
 }
 
 /// A toast over the lower middle of the picture, above everything else.
@@ -1287,7 +1417,7 @@ mod tests {
                 let font = semibold(text::CAPTION);
                 widths = ["111 · 1ms · 1%", "120 · 4ms · 0%", "888 · 8ms · 8%"]
                     .map(|line| {
-                        let galley = even_figures(ui, line, &font, Color32::WHITE);
+                        let galley = even_figures(ui, line, &font, Color32::WHITE, f32::INFINITY);
                         assert_eq!((galley.text(), galley.rows.len()), (line, 1));
                         galley.size().x
                     })

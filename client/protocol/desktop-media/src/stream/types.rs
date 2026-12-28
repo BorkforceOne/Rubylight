@@ -446,28 +446,17 @@ impl Exit {
     }
 }
 
-/// The overlay's text, all three modes kept up to date so a mode change shows at once.
+/// The last statistics tick. Translated Debug rows are built only while visible.
 #[derive(Default, Clone)]
 pub struct Overlay {
     /// Debug: every line.
-    pub lines: Vec<(String, String)>,
+    pub lines: Vec<nightjar_desktop_config::performance::Reading>,
     pub statistics: Vec<(String, String)>,
     pub compact: overlay::Compact,
     /// Micro: the Compact line's numbers without their labels.
     pub micro: overlay::Compact,
     /// The host's lowered-bitrate notice, under the Compact line.
     pub notice: Option<String>,
-}
-
-impl Overlay {
-    /// The lines `mode` shows; Compact has its own line instead.
-    pub fn lines(&self, mode: OverlayMode) -> &[(String, String)] {
-        match mode {
-            OverlayMode::Debug => &self.lines,
-            OverlayMode::Statistics => &self.statistics,
-            OverlayMode::Compact | OverlayMode::Micro => &[],
-        }
-    }
 }
 
 /// How the shortcut sheet was opened, which is where Escape or B goes from it.

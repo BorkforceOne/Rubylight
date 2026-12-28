@@ -113,19 +113,16 @@ pub fn should_run(
         && !(capability.engine == Engine::AmdAmf && output.0 <= input.0 && output.1 <= input.1)
 }
 
-/// The stats line's name of what runs.
-pub fn describe(capability: Capability, plan: Plan) -> String {
-    let mut parts = Vec::new();
-    if plan.super_resolution {
-        parts.push(capability.engine.label());
-    }
-    if plan.sdr_to_hdr {
-        parts.push("RTX Video HDR");
-    }
-    if parts.is_empty() {
-        "AI enhancement (video processor only)".into()
-    } else {
-        format!("AI enhancement ({})", parts.join(", "))
+/// Keep the engine names unchanged in every language and in logs.
+pub(super) fn describe(capability: Capability, plan: Plan, say: super::overlay::Wording) -> String {
+    use crate::strings::en;
+    let label = say.word(en("AI enhancement"));
+    let engine = capability.engine.label();
+    match (plan.super_resolution, plan.sdr_to_hdr) {
+        (true, true) => format!("{label} ({engine}, RTX Video HDR)"),
+        (true, false) => format!("{label} ({engine})"),
+        (false, true) => format!("{label} (RTX Video HDR)"),
+        (false, false) => format!("{label} ({})", say.word(en("video processor only"))),
     }
 }
 
@@ -631,9 +628,9 @@ mod windows_impl {
             SDL_PROP_RENDERER_D3D11_DEVICE_POINTER,
         );
         match cached_probe(device) {
-            Some(Ok(Some(cap))) if !super::supports_range(cap.engine, true, true) => {
-                Some("full-range PQ HDR unsupported by D3D11 video processor")
-            }
+            Some(Ok(Some(cap))) if !super::supports_range(cap.engine, true, true) => Some(
+                crate::strings::en("full-range PQ HDR unsupported by D3D11 video processor"),
+            ),
             _ => None,
         }
     }
@@ -1025,7 +1022,8 @@ mod windows_impl {
         key: Key,
         texture: *mut SDL_Texture,
         pass: Pass,
-        pub label: String,
+        pub capability: Capability,
+        pub plan: Plan,
         /// True when AI enhancement promotes SDR video into HDR10 PQ (NVIDIA RTX Video HDR).
         pub sdr_to_hdr: bool,
     }
@@ -1122,7 +1120,6 @@ mod windows_impl {
         ) -> Result<Self, String> {
             let source = key.source;
             let plan = plan(capability, source.hdr(), source.ten_bit, key.hdr_display);
-            let label = super::describe(capability, plan);
             let raw = crate::render_device::live_renderer_pointer(
                 renderer,
                 SDL_PROP_RENDERER_D3D11_DEVICE_POINTER,
@@ -1201,7 +1198,8 @@ mod windows_impl {
                             key,
                             texture,
                             pass,
-                            label,
+                            capability,
+                            plan,
                             sdr_to_hdr: plan.sdr_to_hdr,
                         }),
                         Err(e) => {
@@ -1261,7 +1259,8 @@ mod windows_impl {
                         key,
                         texture,
                         pass: Pass::Processor(processor),
-                        label,
+                        capability,
+                        plan,
                         sdr_to_hdr: plan.sdr_to_hdr,
                     }),
                     Err(e) => {

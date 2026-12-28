@@ -2274,6 +2274,33 @@ fn the_search_on_a_tv_finds_no_setting_the_tv_ignores() {
     }
 }
 
+#[test]
+fn overlay_preview_follows_the_mode_and_stays_out_of_hidden_rows() {
+    use crate::config::OverlayMode;
+    let mut f = fresh_settings(1280.0);
+    f.l.settings_view.section = "Streaming";
+    f.l.settings.overlay = false;
+    f.settle();
+    assert!(!shows(&f, "Overlay preview"));
+    f.l.settings.overlay = true;
+    for (mode, sample) in [
+        (OverlayMode::Compact, "119.9 fps · 8 ms RTT · 0.0% loss"),
+        (OverlayMode::Micro, "120 · 8ms · 0%"),
+        (OverlayMode::Statistics, "119.9 shown · 120.0 received"),
+        (OverlayMode::Debug, "9.5 ms present to send, 2.4 ms encode"),
+    ] {
+        f.l.settings.overlay_mode = mode;
+        f.settle();
+        assert!(
+            shows(&f, "Overlay preview") && shows(&f, sample),
+            "{mode:?}"
+        );
+    }
+    f.l.settings_view.query = "mouse".into();
+    f.settle();
+    assert!(!shows(&f, "Overlay preview"));
+}
+
 /// An LG TV's app draws one overlay, Statistics: the row offers that one, and names it whatever
 /// another device saved. Its texts speak only of what the TV has.
 #[test]

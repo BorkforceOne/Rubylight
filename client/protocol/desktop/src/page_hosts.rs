@@ -570,7 +570,7 @@ pub fn connection_lines(
         .overlay
         .lines
         .iter()
-        .any(|(k, _)| k == "Network")
+        .any(|row| row.report().0 == "Network")
         .then(|| stream::overlay::connection_line(&streaming.last_measures));
     session_page::connection_lines(
         &streaming.facts.host_name,

@@ -302,6 +302,12 @@ pub fn trf(template: &str, args: &[&dyn Display]) -> String {
 /// Fills `{}` (the next argument) and `{n}` (argument `n`); `{{` and `}}` are braces.
 pub fn fill(template: &str, args: &[&dyn Display]) -> String {
     let mut out = String::with_capacity(template.len() + 16);
+    fill_into(&mut out, template, args);
+    out
+}
+
+/// Append a translated phrase directly to an existing line.
+pub fn fill_into(out: &mut String, template: &str, args: &[&dyn Display]) {
     let mut next = 0;
     let mut chars = template.chars().peekable();
     while let Some(c) = chars.next() {
@@ -346,7 +352,6 @@ pub fn fill(template: &str, args: &[&dyn Display]) -> String {
             c => out.push(c),
         }
     }
-    out
 }
 
 /// The placeholders of a template in the order they appear, each with the argument it shows

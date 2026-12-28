@@ -513,6 +513,129 @@ fn the_overlay_sits_in_its_corner() {
     );
 }
 
+/// Exercise the real faces and galleys on both sides, including the HDR title,
+/// long readings and the absence of a reading. No renderer or stream is needed.
+#[test]
+fn translated_debug_overlay_wraps_inside_each_side_with_real_glyphs() {
+    use egui::{Align2, Pos2, Rect, Vec2, vec2};
+    use nightjar_desktop_config::{
+        performance::Readings,
+        strings::{Lang, with_lang},
+    };
+    use nightjar_desktop_ui::theme;
+    use ui::stream_hud::{Stats, StatsLook, stats_in};
+    crate::startup::register_hooks();
+    for lang in [Lang::ZhHans, Lang::ZhHant, Lang::Ko, Lang::De, Lang::En] {
+        with_lang(lang, || {
+            let ctx = egui::Context::default();
+            let system = crate::font_loader::system_fonts(lang);
+            if theme::needs_fallback(lang) && system.regular.is_none() {
+                eprintln!("skipped {lang:?}: system font unavailable");
+                return;
+            }
+            theme::apply(&ctx);
+            ctx.set_fonts(theme::definitions(system));
+            let mut rows = Readings::new(Vec::new(), true);
+            rows.frames(12345.0, 12344.0, 12343.0);
+            rows.plain("Host processing", "7.0 ms".into());
+            rows.host_to_network(1234.5, 987.6);
+            rows.plain("Host waits for drawing", "—".into());
+            let title = "7680 × 4320 120 fps, AV1 · HDR10+";
+            let panel = Stats::Debug {
+                title,
+                lines: &rows.rows,
+            };
+            let compact = Stats::Compact {
+                mark: "●",
+                health: [255; 3],
+                text: "12345.0 fps · 12345 ms RTT · 100.0% · 100% · 18:30",
+                notice: None,
+            };
+            for (width, scale) in [(240.0, 1.0), (315.0, 1.5)] {
+                let screen = Rect::from_min_size(Pos2::ZERO, vec2(width * 2.0, 900.0));
+                for what in [panel, compact] {
+                    for pass in 0..3 {
+                        let mut rects = [Rect::NOTHING; 2];
+                        let mut output = ctx.run_ui(
+                            egui::RawInput {
+                                screen_rect: Some(screen),
+                                ..Default::default()
+                            },
+                            |ui| {
+                                for (i, rect) in rects.iter_mut().enumerate() {
+                                    let area = Rect::from_min_size(
+                                        egui::pos2(i as f32 * width, 0.0),
+                                        vec2(width, screen.height()),
+                                    );
+                                    let (corner, offset) = if i == 0 {
+                                        (Align2::LEFT_TOP, Vec2::splat(8.0))
+                                    } else {
+                                        (Align2::RIGHT_TOP, vec2(-8.0, 8.0))
+                                    };
+                                    *rect = stats_in(
+                                        ui.ctx(),
+                                        (area, i),
+                                        corner,
+                                        offset,
+                                        what,
+                                        StatsLook::new(80, scale),
+                                    );
+                                    if pass == 2 {
+                                        assert!(
+                                            area.contains_rect(*rect),
+                                            "{lang:?} {area:?} {rect:?}"
+                                        );
+                                    }
+                                }
+                            },
+                        );
+                        output.textures_delta.clear();
+                        if pass != 2 {
+                            continue;
+                        }
+                        let mut drawn = 0;
+                        for shape in output.shapes {
+                            let egui::Shape::Text(t) = shape.shape else {
+                                continue;
+                            };
+                            let ink = t.galley.mesh_bounds.translate(t.pos.to_vec2());
+                            if !ink.is_finite() {
+                                continue;
+                            }
+                            assert!(
+                                shape.clip_rect.expand(1.0).contains_rect(ink),
+                                "{lang:?} {ink:?} {:?}",
+                                shape.clip_rect
+                            );
+                            assert!(
+                                rects.iter().any(|r| r.expand(1.0).contains_rect(ink)),
+                                "{lang:?} {ink:?} {rects:?}"
+                            );
+                            for section in &t.galley.job.sections {
+                                let text = &t.galley.job.text
+                                    [section.byte_range.start.0..section.byte_range.end.0];
+                                assert!(
+                                    ctx.fonts_mut(|f| f.has_glyphs(&section.format.font_id, text)),
+                                    "{lang:?}: {text}"
+                                );
+                            }
+                            drawn += 1;
+                        }
+                        assert_eq!(
+                            drawn,
+                            if matches!(what, Stats::Debug { .. }) {
+                                18
+                            } else {
+                                4
+                            }
+                        );
+                    }
+                }
+            }
+        });
+    }
+}
+
 /// Long languages: Statistics and the Compact line stay on the screen.
 #[test]
 fn the_translated_overlay_fits_the_screen() {

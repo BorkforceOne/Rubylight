@@ -787,7 +787,7 @@ pub(super) fn draw_controls_sections(
 
     rows.section(ui, en("Streaming"));
     let modes = super::tv::overlay_modes(tv);
-    setting_row(
+    let overlay_row = setting_row(
         ui,
         s,
         rows,
@@ -823,6 +823,9 @@ pub(super) fn draw_controls_sections(
                 .response
         },
     );
+    if overlay_row.is_some() && s.overlay && !tv && !cfg!(target_os = "ios") {
+        super::super::stream_hud::preview(ui, s);
+    }
     // A PC's own page tests that PC; the main settings test the paired one chosen. Every
     // paired PC has ping, jitter and loss; the speed where it has a test (`network_test`).
     if let Some(pc) = network_test_pc(connection_pcs, *test_pc) {

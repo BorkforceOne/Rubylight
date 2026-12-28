@@ -5,6 +5,7 @@ use super::overlay::Wording;
 use super::packed444::tone::Hdr10Plus;
 use super::pipeline::DecoderDescription;
 use super::*;
+use nightjar_desktop_config::performance::Readings;
 use nightjar_policy::color_lut::StreamTransfer;
 use nightjar_policy::video_codec::picture::{self, Picture};
 
@@ -13,6 +14,7 @@ use nightjar_policy::video_codec::picture::{self, Picture};
 /// `peak`: the last picture's HDR10+ peak, which not every way to the screen reads. So without
 /// one it is HDR10, and not a claim that the stream has no HDR10+.
 fn hdr_words(
+    say: Wording,
     transfer: StreamTransfer,
     packed: Option<&str>,
     static_only: bool,
@@ -24,8 +26,8 @@ fn hdr_words(
         StreamTransfer::Hlg => Some("HLG".to_owned()),
         StreamTransfer::Pq => match (packed, peak) {
             (Some(packed), _) => Some(packed.to_owned()),
-            (None, Some(_)) => Hdr10Plus::Asked.line(Wording::English, peak),
-            (None, None) if static_only => Hdr10Plus::TurnedOff.line(Wording::English, None),
+            (None, Some(_)) => Hdr10Plus::Asked.line(say, peak),
+            (None, None) if static_only => Hdr10Plus::TurnedOff.line(say, None),
             (None, None) => Some("HDR10".to_owned()),
         },
     }
@@ -33,11 +35,11 @@ fn hdr_words(
 
 /// The overlay's early decode line: frames per second decoded ahead, and the fallbacks of the
 /// last interval and in all (`now` and `last` are the early frame and fallback totals).
-pub(super) fn early_line(now: (u64, u64), last: (u64, u64), secs: f64) -> String {
-    trf(
-        "{} early/s, {} whole in the last second, {} fallbacks in all",
+pub(super) fn early_line(say: Wording, now: (u64, u64), last: (u64, u64), secs: f64) -> String {
+    say.fill(
+        en("{} early/s, {} whole in the last second, {} fallbacks in all"),
         &[
-            &format!("{:.0}", now.0.saturating_sub(last.0) as f64 / secs),
+            &format_args!("{:.0}", now.0.saturating_sub(last.0) as f64 / secs),
             &now.1.saturating_sub(last.1),
             &now.1,
         ],
@@ -115,22 +117,25 @@ pub(super) fn tell_link_lowered(
 
 /// The overlay's host pipeline line: the frames per second each host stage handled over the
 /// host's last window (0x553D), "-" for a stage the host can't count.
-pub(super) fn pipeline_rates_line(report: &PipelineRatesReport) -> String {
-    let fps = |mhz: u32| {
-        if mhz == UNKNOWN {
-            "-".to_owned()
-        } else {
-            format!("{:.1}", f64::from(mhz) / 1000.0)
+pub(super) fn pipeline_rates_line(say: Wording, report: &PipelineRatesReport) -> String {
+    struct Rate(u32);
+    impl std::fmt::Display for Rate {
+        fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            if self.0 == UNKNOWN {
+                out.write_str("-")
+            } else {
+                write!(out, "{:.1}", f64::from(self.0) / 1000.0)
+            }
         }
-    };
-    trf(
-        "{} source, {} captured, {} encoded, {} sent, {} repeated fps",
+    }
+    say.fill(
+        en("{} source, {} captured, {} encoded, {} sent, {} repeated fps"),
         &[
-            &fps(report.source_mhz),
-            &fps(report.capture_mhz),
-            &fps(report.submit_mhz),
-            &fps(report.output_mhz),
-            &fps(report.repeat_mhz),
+            &Rate(report.source_mhz),
+            &Rate(report.capture_mhz),
+            &Rate(report.submit_mhz),
+            &Rate(report.output_mhz),
+            &Rate(report.repeat_mhz),
         ],
     )
 }
@@ -138,10 +143,13 @@ pub(super) fn pipeline_rates_line(report: &PipelineRatesReport) -> String {
 /// How long the PC's graphics card still drew a picture after the stream took it: a wait inside
 /// the encode time that is long while the card is full. `None` where the host does not
 /// time it.
-pub(super) fn drawing_wait_line(report: &PipelineRatesReport) -> Option<String> {
-    let ms = |us: u32| (us != UNKNOWN).then(|| format!("{:.1}", f64::from(us) / 1000.0));
+pub(super) fn drawing_wait_line(say: Wording, report: &PipelineRatesReport) -> Option<String> {
+    let ms = |us: u32| (us != UNKNOWN).then(|| f64::from(us) / 1000.0);
     let (half, most) = (ms(report.drawing_p50_us)?, ms(report.drawing_p95_us)?);
-    Some(trf("50% under {} ms, 95% under {} ms", &[&half, &most]))
+    Some(say.fill(
+        en("50% under {} ms, 95% under {} ms"),
+        &[&format_args!("{half:.1}"), &format_args!("{most:.1}")],
+    ))
 }
 
 /// The line logged when any session ends: what the decoder was given, and the frames lost
@@ -219,9 +227,13 @@ pub(super) fn display_probe(vrr: &present::VrrPacing) -> Option<&'static str> {
 /// V-Sync) when the display check changed it.
 pub(super) fn pacing_label(mode: PacingMode, fell_back: bool) -> &'static str {
     match mode {
-        PacingMode::Vsync if fell_back => "V-Sync: this display does not refresh on present",
-        PacingMode::Immediate if fell_back => "Immediate: this display does not refresh on present",
-        mode => mode.label(),
+        PacingMode::Vsync if fell_back => en("V-Sync: this display does not refresh on present"),
+        PacingMode::Immediate if fell_back => {
+            en("Immediate: this display does not refresh on present")
+        }
+        PacingMode::HostTimes => en("VRR, PC frame times"),
+        PacingMode::Immediate => en("Immediate"),
+        PacingMode::Vsync => en("V-Sync"),
     }
 }
 
@@ -230,29 +242,82 @@ pub(super) fn pacing_label(mode: PacingMode, fell_back: bool) -> &'static str {
 /// with those clients. The host timing reports' present to last packet sent includes the network
 /// send and reads several times higher, so it only ever goes under its own "Host to network" label,
 /// and a report never replaces or feeds the "Host processing" value.
-pub(super) fn host_lines(w: &Window) -> Vec<(String, String)> {
-    let avg = |sum: f64, n: u32| if n > 0 { sum / f64::from(n) } else { 0.0 };
-    let mut lines = Vec::new();
+fn host_lines(lines: &mut Readings, w: &Window) {
     if w.host_latency_n > 0 {
-        lines.push((
-            "Host processing".into(),
-            format!(
-                "{:.1} ms",
-                avg(w.host_latency as f64, w.host_latency_n) / 10.0
-            ),
-        ));
+        let ms = w.host_latency as f64 / f64::from(w.host_latency_n) / 10.0;
+        lines.plain(en("Host processing"), format!("{ms:.1} ms"));
     }
     if w.timing_n > 0 {
-        lines.push((
-            "Host to network".into(),
-            format!(
-                "{:.1} ms present to send, {:.1} ms encode",
-                avg(w.timing_host_us as f64, w.timing_n) / 1000.0,
-                avg(w.timing_encode_us as f64, w.timing_n) / 1000.0
-            ),
-        ));
+        let ms = |us: u64| us as f64 / f64::from(w.timing_n) / 1000.0;
+        lines.host_to_network(ms(w.timing_host_us), ms(w.timing_encode_us));
     }
-    lines
+}
+
+/// Formats the Debug overlay & Copy stats Audio line with codec, live bitrate, channels,
+/// sample rate, bit depth, buffer depth, and drop/underrun/concealment counters.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn format_audio_line(
+    say: Wording,
+    codec: u8,
+    bitrate_kbps: Option<u32>,
+    channels: u64,
+    sample_rate_hz: u32,
+    bit_depth: u8,
+    queued_us: u64,
+    dropped: u64,
+    underruns: u64,
+    concealed: u64,
+) -> String {
+    use std::fmt::Write;
+    let mut audio = String::with_capacity(96);
+    if codec != 0 {
+        audio.push_str(nightjar_core::audio::passthrough::codec_name(codec));
+        audio.push_str(" · ");
+    }
+    if let Some(kbps) = bitrate_kbps.filter(|&k| k > 0) {
+        let _ = write!(audio, "{} Mbps · ", f64::from(kbps) / 1000.0);
+    }
+    match channels {
+        0 => audio.push_str(say.word(en("no output device"))),
+        2 => audio.push_str(say.word(en("stereo"))),
+        6 => audio.push_str("5.1"),
+        8 => audio.push_str("7.1"),
+        n => {
+            let _ = write!(audio, "{n} ch");
+        }
+    }
+    if sample_rate_hz > 0 {
+        if sample_rate_hz.is_multiple_of(1000) {
+            let _ = write!(audio, " · {} kHz", sample_rate_hz / 1000);
+        } else {
+            let _ = write!(audio, " · {:.1} kHz", f64::from(sample_rate_hz) / 1000.0);
+        }
+    }
+    if bit_depth > 0 {
+        audio.push_str(" · ");
+        if bit_depth == 32 && codec == rubylight_protocol::audio_ext::CODEC_OPUS {
+            audio.push_str(say.word(en("32-bit float")));
+        } else {
+            crate::strings::fill_into(&mut audio, say.word(en("{}-bit")), &[&bit_depth]);
+        }
+    }
+    if channels > 0 {
+        crate::strings::fill_into(
+            &mut audio,
+            say.word(en(", {} ms buffered")),
+            &[&format_args!("{:.0}", queued_us as f64 / 1000.0)],
+        );
+    }
+    for (count, template) in [
+        (dropped, en(", {} packets dropped to stay in sync")),
+        (underruns, en(", {} underruns")),
+        (concealed, en(", {} packets concealed")),
+    ] {
+        if count > 0 {
+            crate::strings::fill_into(&mut audio, say.word(template), &[&count]);
+        }
+    }
+    audio
 }
 
 /// What the hardware poll makes of the host's answer: a host that does not offer the readings
@@ -285,7 +350,7 @@ pub(super) fn hardware_answer(result: &Result<HardwareMetrics, HostApiError>) ->
 /// Heuristic classifying a decoder description string as software decoding.
 fn is_software_decoder_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
-    if lower.contains("software") || lower.contains("dav1d") || lower.contains("libaom") {
+    if lower.contains(en("software")) || lower.contains("dav1d") || lower.contains("libaom") {
         return true;
     }
     lower.contains("ffmpeg")
@@ -300,7 +365,7 @@ fn is_software_decoder_name(name: &str) -> bool {
             "qsv",
             "v4l2",
             "hw",
-            "hardware",
+            en("hardware"),
         ]
         .iter()
         .any(|hw| lower.contains(hw))
@@ -308,10 +373,14 @@ fn is_software_decoder_name(name: &str) -> bool {
 
 impl DecoderDescription {
     fn debug_label(&self) -> String {
+        self.label_in(Wording::English)
+    }
+
+    fn label_in(&self, say: Wording) -> String {
         let status = match self.vt_acceleration {
-            Some(VtAcceleration::Hardware) => "hardware",
-            Some(VtAcceleration::Software) => "software",
-            Some(VtAcceleration::Unknown) => "acceleration unknown",
+            Some(VtAcceleration::Hardware) => say.word(en("hardware")),
+            Some(VtAcceleration::Software) => say.word(en("software")),
+            Some(VtAcceleration::Unknown) => say.word(en("acceleration unknown")),
             None => return self.name.clone(),
         };
         format!("{} ({status})", self.name)
@@ -454,10 +523,13 @@ impl Streaming {
         if self.statistics.len() > 3600 {
             self.statistics.pop_front();
         }
-        let mut lines = Vec::new();
+        let mut lines = Readings::new(
+            std::mem::take(&mut self.overlay.lines),
+            self.overlay_visible && self.overlay_mode == OverlayMode::Debug,
+        );
         let f = &self.facts;
-        lines.push((
-            "Stream".into(),
+        lines.plain(
+            "Stream",
             format!(
                 "{} × {} {} fps, {}",
                 f.width,
@@ -465,7 +537,7 @@ impl Streaming {
                 f.fps,
                 codec_name(f.format)
             ),
-        ));
+        );
         // Packed 4:4:4 in HDR: whether the picture follows each scene (HDR10+), or why not.
         let hdr = self.texture.is_hdr();
         let peak = self.texture.packed_peak();
@@ -476,82 +548,141 @@ impl Streaming {
             .then(|| f.packed_hdr10_plus.line(Wording::Shown, peak))
             .flatten();
         let packed = self.plan.packed_modes != 0;
-        lines.push((
-            "Picture".into(),
-            picture::report(Picture {
-                format: f.format,
-                packed,
-                offered_444: self.plan.settings.prefer_yuv444,
-                without_444: self.plan.without_444.as_deref(),
-                hdr: hdr_words(
-                    self.texture.stream_transfer(),
-                    packed_hdr_line.as_deref(),
-                    self.plan.settings.hdr_format.static_metadata_only(),
-                    self.texture.hdr10_plus_peak(),
-                )
-                .as_deref(),
-            }),
-        ));
+        let transfer = self.texture.stream_transfer();
+        let static_only = self.plan.settings.hdr_format.static_metadata_only();
+        let peak = self.texture.hdr10_plus_peak();
+        let hdr = hdr_words(
+            Wording::English,
+            transfer,
+            packed_hdr_line.as_deref(),
+            static_only,
+            peak,
+        );
+        let picture = Picture {
+            format: f.format,
+            packed,
+            offered_444: self.plan.settings.prefer_yuv444,
+            without_444: self.plan.without_444.as_deref(),
+            hdr: hdr.as_deref(),
+        };
+        // Packed full chroma travels as 4:2:0, but the picture shown is 4:4:4.
+        let chroma = if packed {
+            en("4:4:4 (packed)")
+        } else if f.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_YUV444 != 0 {
+            "4:4:4"
+        } else {
+            "4:2:0"
+        };
+        let bit_depth = if f.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_10BIT != 0 {
+            10
+        } else {
+            8
+        };
+        let shown = lines.translate.then(|| {
+            let hdr = hdr_words(
+                Wording::Shown,
+                transfer,
+                packed_hdr_shown.as_deref(),
+                static_only,
+                peak,
+            );
+            let mut shown = String::with_capacity(80);
+            shown.push_str(tr(chroma));
+            shown.push(' ');
+            crate::strings::fill_into(&mut shown, tr("{}-bit"), &[&bit_depth]);
+            shown.push_str(", ");
+            shown.push_str(hdr.as_deref().unwrap_or("SDR"));
+            if chroma == "4:2:0" && (picture.offered_444 || picture.without_444.is_some()) {
+                shown.push_str(tr(" (4:4:4 unavailable)"));
+            }
+            shown
+        });
+        lines.push(en("Picture"), picture::report(picture), shown);
         let decoder = lock(&self.shared.decoder).clone();
-        let mut label = decoder.debug_label();
-        if self.shared.native_fallback.load(Ordering::Relaxed)
-            && !matches!(decoder.name.as_str(), "openh264" | "libde265" | "rav1d")
-        {
-            label = format!("FFmpeg ({label})");
-        }
-        lines.push(("Decoder".into(), label));
+        let fallback = self.shared.native_fallback.load(Ordering::Relaxed)
+            && !matches!(decoder.name.as_str(), "openh264" | "libde265" | "rav1d");
+        let decoder_name = |say| {
+            let label = decoder.label_in(say);
+            if fallback {
+                format!("FFmpeg ({label})")
+            } else {
+                label
+            }
+        };
+        let translated = (lines.translate && decoder.vt_acceleration.is_some())
+            .then(|| decoder_name(Wording::Shown));
+        lines.push(en("Decoder"), decoder_name(Wording::English), translated);
         if self.settings.upscaling != config::Upscaling::Bilinear {
-            lines.push(("Upscaling".into(), self.upscaling_line()));
+            let name = self.upscaling_line(Wording::English);
+            let shown = lines.translate.then(|| self.upscaling_line(Wording::Shown));
+            lines.push(en("Upscaling"), name, shown);
         }
         if let Some(policy) = &self.quality_policy {
-            lines.push(("Quality".into(), policy.mode().label().into()));
+            let name = policy.mode().label();
+            lines.push(
+                en("Quality"),
+                name.into(),
+                lines.translate.then(|| tr(name).to_owned()),
+            );
         }
-        lines.push((
-            "Frames".into(),
-            format!(
-                "{:.0} in, {:.0} decoded, {:.0} shown",
-                received as f64 / secs,
-                decoded as f64 / secs,
-                f64::from(w.shown) / secs
-            ),
-        ));
+        lines.frames(
+            received as f64 / secs,
+            decoded as f64 / secs,
+            f64::from(w.shown) / secs,
+        );
         let rtt_ms = stats
             .rtt
             .map(|(rtt, var)| (rtt.as_secs_f64() * 1000.0, var.as_secs_f64() * 1000.0));
-        lines.push((
-            "Network".into(),
-            overlay::network_line(Wording::English, rtt_ms, loss),
-        ));
+        let network = |say| overlay::network_line(say, rtt_ms, loss);
+        lines.push(
+            en("Network"),
+            network(Wording::English),
+            lines.translate.then(|| network(Wording::Shown)),
+        );
         if w.network_n > 0 && w.network_us / u64::from(w.network_n) >= 50 {
-            lines.push((
-                "Receive".into(),
-                format!(
-                    "{:.1} ms first packet to frame",
-                    avg(w.network_us as f64, w.network_n) / 1000.0
-                ),
-            ));
+            let ms = avg(w.network_us as f64, w.network_n) / 1000.0;
+            lines.phrase(
+                en("Receive"),
+                en("{} ms first packet to frame"),
+                &[&format_args!("{ms:.1}")],
+            );
         }
-        lines.push((
-            "Decode".into(),
-            format!(
-                "{decode_ms:.2} ms{}",
-                if now.3 > last.3 { ", errors" } else { "" }
-            ),
-        ));
+        if now.3 > last.3 {
+            lines.phrase(
+                en("Decode"),
+                en("{} ms, errors"),
+                &[&format_args!("{decode_ms:.2}")],
+            );
+        } else {
+            lines.plain(en("Decode"), format!("{decode_ms:.2} ms"));
+        }
         if let Some(chip) = &chip {
-            lines.push(("Decoded by the chip".into(), chip.line()));
+            let shown = lines.translate.then(|| {
+                trf(
+                    "{0} ms including queue, up to {1} ms, {2}% busy",
+                    &[
+                        &format_args!("{:.2}", chip.finish_ms),
+                        &format_args!("{:.2}", chip.longest_ms),
+                        &format_args!("{:.0}", chip.busy * 100.0),
+                    ],
+                )
+            });
+            lines.push(en("Decoded by the chip"), chip.line(), shown);
         }
         if decoder_drops > 0 {
-            lines.push((
-                "Decoder drops".into(),
-                overlay::decoder_drops_line(Wording::English, decoder_drops),
-            ));
+            let drops = |say| overlay::decoder_drops_line(say, decoder_drops);
+            lines.push(
+                en("Decoder drops"),
+                drops(Wording::English),
+                lines.translate.then(|| drops(Wording::Shown)),
+            );
         }
         if self.facts.early_without_records {
-            lines.push((
-                "Early decode".into(),
-                "off, the host sent no PyroWave records".into(),
-            ));
+            lines.phrase(
+                en("Early decode"),
+                en("off, the host sent no PyroWave records"),
+                &[],
+            );
         }
         if self.facts.early_decode {
             let early = (
@@ -559,74 +690,102 @@ impl Streaming {
                 c.early_fallbacks.load(Ordering::Relaxed),
             );
             let last_early = std::mem::replace(&mut self.last_early, early);
-            lines.push(("Early decode".into(), early_line(early, last_early, secs)));
+            let early = |say| early_line(say, early, last_early, secs);
+            lines.push(
+                en("Early decode"),
+                early(Wording::English),
+                lines.translate.then(|| early(Wording::Shown)),
+            );
         }
-        lines.push((
-            "Render".into(),
+        lines.plain(
+            en("Render"),
             format!("{:.2} ms", avg(w.render_us as f64, w.shown) / 1000.0),
-        ));
-        // The present call apart: the wait for the GPU, the display and the compositor is not Nightjar's drawing.
-        lines.push((
-            "Present wait".into(),
-            format!(
-                "{:.2} ms (GPU, display, compositor)",
-                avg(w.present_us as f64, w.shown) / 1000.0
-            ),
-        ));
+        );
+        let present = avg(w.present_us as f64, w.shown) / 1000.0;
+        lines.phrase(
+            en("Present wait"),
+            en("{} ms (GPU, display, compositor)"),
+            &[&format_args!("{present:.2}")],
+        );
         if let Some(line) = overlay::display_wait_line(w.display_wait_us, w.display_wait_n) {
-            lines.push(("Display wait".into(), line));
+            let ms = w.display_wait_us as f64 / f64::from(w.display_wait_n) / 1000.0;
+            lines.push(
+                en("Display wait"),
+                line,
+                lines
+                    .translate
+                    .then(|| trf("{} ms including present wait", &[&format_args!("{ms:.2}")])),
+            );
         }
-        let mut pacing = pacing_label(self.pacer.mode, self.vrr.fell_back).to_owned();
-        if self.pacer.host_grid() {
-            pacing.push_str(", PC frame times");
-        }
-        if self.vrr.sync != present::VrrSync::Off && self.pacer.mode != PacingMode::Vsync {
-            match self.vrr.sync {
-                present::VrrSync::Scan => pacing.push_str(", tear-free"),
-                present::VrrSync::Present1 if self.vrr.distrusted => {
-                    pacing.push_str(", tear-free with V-Sync")
+        let pacing_line = |say: Wording| {
+            let mut pacing = String::with_capacity(96);
+            pacing.push_str(say.word(pacing_label(self.pacer.mode, self.vrr.fell_back)));
+            if self.pacer.host_grid() {
+                pacing.push_str(say.word(en(", PC frame times")));
+            }
+            if self.vrr.sync != present::VrrSync::Off && self.pacer.mode != PacingMode::Vsync {
+                match self.vrr.sync {
+                    present::VrrSync::Scan => pacing.push_str(say.word(en(", tear-free"))),
+                    present::VrrSync::Present1 if self.vrr.distrusted => {
+                        pacing.push_str(say.word(en(", tear-free with V-Sync")))
+                    }
+                    sync => crate::strings::fill_into(
+                        &mut pacing,
+                        say.word(en(", VRR sync {}")),
+                        &[&sync.label()],
+                    ),
                 }
-                sync => pacing.push_str(&format!(", VRR sync {}", sync.label())),
+                if self.scan_waits.0 > 0 {
+                    let ms = self.scan_waits.1 as f64 / f64::from(self.scan_waits.0) / 1e6;
+                    crate::strings::fill_into(
+                        &mut pacing,
+                        say.word(en(" ({0} waits, {1} ms each)")),
+                        &[&self.scan_waits.0, &format_args!("{ms:.2}")],
+                    );
+                }
             }
-            if self.scan_waits.0 > 0 {
-                pacing.push_str(&format!(
-                    " ({} waits, {:.2} ms each)",
-                    self.scan_waits.0,
-                    self.scan_waits.1 as f64 / f64::from(self.scan_waits.0) / 1e6
-                ));
+            if let Some(keeper) = self.keeper.as_ref().filter(|keeper| keeper.repeats > 0) {
+                crate::strings::fill_into(
+                    &mut pacing,
+                    say.word(en(", {} repeats")),
+                    &[&keeper.repeats],
+                );
             }
-        }
-        if let Some(keeper) = self.keeper.as_ref().filter(|keeper| keeper.repeats > 0) {
-            pacing.push_str(&format!(", {} repeats", keeper.repeats));
-        }
-        if (self.pacer.mode == PacingMode::HostTimes || self.pacer.host_grid())
-            && let Some(delay) = self.pacer.clock.delay_us()
-        {
-            pacing.push_str(&format!(
-                ", hold {:.1} ms, {} late",
-                avg(w.hold_us as f64, w.shown) / 1000.0,
-                w.late
-            ));
-            let _ = delay;
-        }
-        if w.dropped_pacing > 0 {
-            pacing.push_str(&format!(", {} replaced", w.dropped_pacing));
-        }
-        lines.push(("Pacing".into(), pacing));
+            if (self.pacer.mode == PacingMode::HostTimes || self.pacer.host_grid())
+                && self.pacer.clock.delay_us().is_some()
+            {
+                let hold = avg(w.hold_us as f64, w.shown) / 1000.0;
+                crate::strings::fill_into(
+                    &mut pacing,
+                    say.word(en(", hold {0} ms, {1} late")),
+                    &[&format_args!("{hold:.1}"), &w.late],
+                );
+            }
+            if w.dropped_pacing > 0 {
+                crate::strings::fill_into(
+                    &mut pacing,
+                    say.word(en(", {} replaced")),
+                    &[&w.dropped_pacing],
+                );
+            }
+            pacing
+        };
+        lines.push(
+            en("Pacing"),
+            pacing_line(Wording::English),
+            lines.translate.then(|| pacing_line(Wording::Shown)),
+        );
         if self.phase_lock_enabled() {
-            // The phase lock, named as Android's overlay names it.
-            lines.push((
-                "Timed to your screen".into(),
-                self.phase.lead_us.map_or_else(
-                    || "Waiting for display timing".into(),
-                    |lead| {
-                        format!(
-                            "ready {:.2} ms before its refresh",
-                            f64::from(lead) / 1000.0
-                        )
-                    },
-                ),
-            ));
+            let key = en("Timed to your screen");
+            if let Some(lead) = self.phase.lead_us {
+                lines.phrase(
+                    key,
+                    en("ready {} ms before its refresh"),
+                    &[&format_args!("{:.2}", f64::from(lead) / 1000.0)],
+                );
+            } else {
+                lines.phrase(key, en("Waiting for display timing"), &[]);
+            }
         }
         // With the setting on: what the PC's model learnt and the shift, or that the PC refused it.
         let warp_status = self.frame_warp.as_ref().map(frame_warp::Presenter::status);
@@ -634,45 +793,64 @@ impl Streaming {
             Some(status) if status.warps => Some(frame_warp::status_line(say, Some(status))),
             _ => self.facts.frame_warp_refused.line(say),
         };
-        if let Some(line) = warp_line(Wording::English) {
-            lines.push(("Frame Warp".into(), line));
-        }
         let frame_warp_shown = warp_line(Wording::Shown);
+        if let Some(line) = warp_line(Wording::English) {
+            lines.push(
+                en("Frame Warp"),
+                line,
+                frame_warp_shown
+                    .as_ref()
+                    .filter(|_| lines.translate)
+                    .cloned(),
+            );
+        }
         let cover = (self.settings.motion_cover && self.facts.role == AppRole::Stream)
             .then(|| warp_status.and_then(|status| status.cover));
-        if let Some(cover) = cover {
-            lines.push((
-                "Lost frames".into(),
-                frame_warp::cover_line(Wording::English, cover),
-            ));
-        }
         let cover_shown = cover.map(|cover| frame_warp::cover_line(Wording::Shown, cover));
+        if let Some(cover) = cover {
+            lines.push(
+                en("Lost frames"),
+                frame_warp::cover_line(Wording::English, cover),
+                cover_shown.as_ref().filter(|_| lines.translate).cloned(),
+            );
+        }
         let generated = (self.frame_gen.as_mut()).map(|own| own.shared.lines(secs));
         let generated_shown = generated.map(|[line, shown]| {
-            lines.push(("Frame generation".into(), line));
+            lines.push(
+                en("Frame generation"),
+                line,
+                lines.translate.then(|| shown.clone()),
+            );
             shown
         });
         // With the Automatic mouse mode setting: the mode it is in, locked, or why it is not.
         let mouse_line = self.mouse_overlay_line();
         if let Some(line) = mouse_line {
             let words = mouse_mode::mouse_line(Wording::English, line);
-            lines.push(("Mouse".into(), words.into()));
+            lines.push(
+                en("Mouse"),
+                words.into(),
+                lines
+                    .translate
+                    .then(|| mouse_mode::mouse_line(Wording::Shown, line).into()),
+            );
         }
-        lines.extend(host_lines(&w));
+        host_lines(&mut lines, &w);
         let now_us = session::now_us();
         let capture_latency = self
             .capture_latency
             .stats(now_us, self.capture_clock.active_generation(now_us));
         if let Some(latency) = capture_latency {
-            lines.push(overlay::debug_capture_latency(latency));
+            overlay::debug_capture_latency(&mut lines, latency);
         } else if w.latency_n > 0 {
-            lines.push((
-                "Latency".into(),
-                format!(
-                    "{:.1} ms PC frame to display (end to end)",
+            lines.phrase(
+                en("Latency"),
+                en("{} ms PC frame to display (end to end)"),
+                &[&format_args!(
+                    "{:.1}",
                     avg(w.latency_us as f64, w.latency_n) / 1000.0
-                ),
-            ));
+                )],
+            );
         }
         let channels = c.audio_channels.load(Ordering::Relaxed);
         let audio_bytes = c.audio_bytes.load(Ordering::Relaxed);
@@ -680,57 +858,69 @@ impl Streaming {
         self.last_audio_bytes = audio_bytes;
         let audio_kbps = (audio_delta > 0 && secs > 0.0)
             .then(|| ((audio_delta as f64 * 8.0) / (secs * 1000.0)).round() as u32);
-        let audio = format_audio_line(
-            c.audio_codec.load(Ordering::Relaxed),
-            audio_kbps,
-            channels,
-            c.audio_sample_rate.load(Ordering::Relaxed),
-            c.audio_bit_depth.load(Ordering::Relaxed),
-            c.audio_queued_us.load(Ordering::Relaxed),
-            now.4.saturating_sub(last.4),
-            now.5.saturating_sub(last.5),
-            now.6.saturating_sub(last.6),
+        let codec = c.audio_codec.load(Ordering::Relaxed);
+        let rate = c.audio_sample_rate.load(Ordering::Relaxed);
+        let depth = c.audio_bit_depth.load(Ordering::Relaxed);
+        let queued = c.audio_queued_us.load(Ordering::Relaxed);
+        let audio = |say| {
+            format_audio_line(
+                say,
+                codec,
+                audio_kbps,
+                channels,
+                rate,
+                depth,
+                queued,
+                now.4.saturating_sub(last.4),
+                now.5.saturating_sub(last.5),
+                now.6.saturating_sub(last.6),
+            )
+        };
+        lines.push(
+            en("Audio"),
+            audio(Wording::English),
+            lines.translate.then(|| audio(Wording::Shown)),
         );
-        lines.push(("Audio".into(), audio));
-        lines.push((
-            "Bitrate".into(),
-            format!(
-                "{:.1} Mbps{}",
-                f64::from(self.facts.bitrate_kbps) / 1000.0,
-                if self.adaptive_bitrate || self.client_hint_active() {
-                    ", automatic"
-                } else {
-                    ""
-                }
-            ),
-        ));
+        let mbps = f64::from(self.facts.bitrate_kbps) / 1000.0;
+        let rate = if self.adaptive_bitrate || self.client_hint_active() {
+            en("{} Mbps, automatic")
+        } else {
+            en("{} Mbps")
+        };
+        lines.phrase(en("Bitrate"), rate, &[&format_args!("{mbps:.1}")]);
         if let Some(report) = &self.pipeline_rates {
-            lines.push(("Host pipeline".into(), pipeline_rates_line(report)));
-            lines.extend(
-                drawing_wait_line(report).map(|line| ("Host waits for drawing".into(), line)),
+            lines.push(
+                en("Host pipeline"),
+                pipeline_rates_line(Wording::English, report),
+                lines
+                    .translate
+                    .then(|| pipeline_rates_line(Wording::Shown, report)),
             );
+            if let Some(value) = drawing_wait_line(Wording::English, report) {
+                lines.push(
+                    en("Host waits for drawing"),
+                    value,
+                    if lines.translate {
+                        drawing_wait_line(Wording::Shown, report)
+                    } else {
+                        None
+                    },
+                );
+            }
         }
         if let Some(notice) = &self.link_notice {
-            lines.push(("Notice".into(), link_notice_line(notice)));
+            lines.push(
+                en("Notice"),
+                Wording::English.fill(
+                    en("PC lowered the bitrate to {} Mbps: network"),
+                    &[&link_mbps(notice)],
+                ),
+                lines.translate.then(|| link_notice_line(notice)),
+            );
         }
         let video_bytes = c.video_bytes.load(Ordering::Relaxed);
         let wire_bytes = self.session.wire_bytes();
         let decoder_sw = decoder.software(self.software_decoding.notice().is_some());
-        // Packed full chroma travels as 4:2:0, but the picture shown is 4:4:4.
-        let chroma = Some(if packed {
-            en("4:4:4 (packed)")
-        } else if f.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_YUV444 != 0 {
-            "4:4:4"
-        } else {
-            "4:2:0"
-        });
-        let bit_depth = Some(
-            if f.format & nightjar_core::sdp::VIDEO_FORMAT_MASK_10BIT != 0 {
-                10
-            } else {
-                8
-            },
-        );
         let rendered_fps =
             (w.shown > 0 || received > 0).then(|| (f64::from(w.shown) / secs) as f32);
         let received_fps = (received > 0).then(|| (received as f64 / secs) as f32);
@@ -772,8 +962,8 @@ impl Streaming {
             render_ms: (w.shown > 0).then(|| (avg(w.render_us as f64, w.shown) / 1000.0) as f32),
             decoder_drops: (decoder_drops > 0).then_some(decoder_drops),
             codec: Some(codec_name(f.format)),
-            chroma,
-            bit_depth,
+            chroma: Some(chroma),
+            bit_depth: Some(bit_depth),
             // The stutter report's capture figure is the time late pictures lost there, not this.
             capture_ms: (w.capture_n > 0)
                 .then(|| (avg(w.capture_us as f64, w.capture_n) / 1000.0) as f32),
@@ -786,11 +976,11 @@ impl Streaming {
             self.power.add(now_us / 1000, reading);
         }
         let heat = self.power.latest().heat;
-        lines.extend(overlay::wire(&measures));
+        overlay::wire(&mut lines, &measures);
         if let Some(hz) = measures.refresh_hz.filter(|hz| hz.is_finite() && *hz > 0.0) {
-            lines.push(("Screen".into(), format!("{hz:.0} Hz")));
+            lines.plain(en("Screen"), format!("{hz:.0} Hz"));
         }
-        let mut statistics = overlay::statistics(&lines[0].1, &measures);
+        let mut statistics = overlay::statistics(lines.rows[0].report().1, &measures);
         statistics.extend(capture_latency.and_then(overlay::capture_display));
         let extra =
             |name: &'static str, line: Option<String>| line.map(|line| (tr(name).to_owned(), line));
@@ -801,16 +991,16 @@ impl Streaming {
         let notable = mouse_line.filter(|line| line.notable());
         let notable = notable.map(|line| mouse_mode::mouse_line(Wording::Shown, line).to_owned());
         statistics.extend(extra(en("Mouse"), notable));
-        if let Some(line) = overlay::device_line(
+        let device = overlay::device_line(
             Wording::Shown,
             overlay::battery_words(Wording::Shown, &self.power),
             heat,
-        ) {
-            statistics.push((tr("This device").to_owned(), line));
-        }
+        );
         if let Some(line) = overlay::device_line(Wording::English, self.power.text(), heat) {
-            lines.push(("This device".to_owned(), line));
+            let shown = device.as_ref().filter(|_| lines.translate).cloned();
+            lines.push(en("This device"), line, shown);
         }
+        statistics.extend(extra(en("This device"), device));
         let now_ms = self.started.elapsed().as_millis() as u64;
         let wanted = self.overlay_visible
             && !self.overlay_mode.one_line()
@@ -822,11 +1012,11 @@ impl Streaming {
             self.hardware = None;
         }
         if let Some(metrics) = &self.hardware {
-            statistics.extend(overlay::hardware(metrics, false));
-            lines.extend(overlay::hardware(metrics, true));
+            statistics.extend(overlay::hardware(metrics));
+            overlay::debug_hardware(metrics, &mut lines);
         }
         self.overlay = Overlay {
-            lines,
+            lines: lines.rows,
             statistics,
             compact: overlay::compact(&measures),
             micro: overlay::micro(&measures),
@@ -1257,6 +1447,19 @@ mod behind_tests {
 
 #[cfg(test)]
 mod host_line_tests {
+    fn host_lines(w: &Window) -> Vec<(String, String)> {
+        let mut lines = Readings::new(Vec::new(), false);
+        super::host_lines(&mut lines, w);
+        lines
+            .rows
+            .iter()
+            .map(|row| {
+                let (key, value) = row.report();
+                (key.to_owned(), value.to_owned())
+            })
+            .collect()
+    }
+
     use rubylight_protocol::control::{HostTiming, HostTimingExtra};
 
     use super::*;
@@ -1356,7 +1559,7 @@ mod picture_tests {
     #[test]
     fn a_report_names_the_hdr_format() {
         let says = |transfer, packed, static_only, peak| {
-            hdr_words(transfer, packed, static_only, peak).unwrap_or_default()
+            hdr_words(Wording::English, transfer, packed, static_only, peak).unwrap_or_default()
         };
         let pq = StreamTransfer::Pq;
         assert_eq!(says(StreamTransfer::Sdr, None, false, None), "");
@@ -1386,7 +1589,7 @@ mod early_tests {
     #[test]
     fn the_overlay_line_and_the_session_summary_carry_the_counters() {
         assert_eq!(
-            early_line((130, 3), (70, 2), 2.0),
+            early_line(Wording::English, (130, 3), (70, 2), 2.0),
             "30 early/s, 1 whole in the last second, 3 fallbacks in all"
         );
         let summary = early_summary(1200, 4, 8_500, 7);
@@ -1408,65 +1611,6 @@ mod early_tests {
             assert!(video.contains(part), "{video}");
         }
     }
-}
-
-/// Formats the Debug overlay & Copy stats Audio line with codec, live bitrate, channels,
-/// sample rate, bit depth, buffer depth, and drop/underrun/concealment counters.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn format_audio_line(
-    codec: u8,
-    bitrate_kbps: Option<u32>,
-    channels: u64,
-    sample_rate_hz: u32,
-    bit_depth: u8,
-    queued_us: u64,
-    dropped: u64,
-    underruns: u64,
-    concealed: u64,
-) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    if codec != 0 {
-        parts.push(nightjar_core::audio::passthrough::codec_name(codec).to_owned());
-    }
-    if let Some(kbps) = bitrate_kbps.filter(|&k| k > 0) {
-        parts.push(format!("{} Mbps", f64::from(kbps) / 1000.0));
-    }
-    let ch = match channels {
-        0 => "no output device".to_owned(),
-        2 => "stereo".to_owned(),
-        6 => "5.1".to_owned(),
-        8 => "7.1".to_owned(),
-        n => format!("{n} ch"),
-    };
-    parts.push(ch);
-    if sample_rate_hz > 0 {
-        if sample_rate_hz.is_multiple_of(1000) {
-            parts.push(format!("{} kHz", sample_rate_hz / 1000));
-        } else {
-            parts.push(format!("{:.1} kHz", f64::from(sample_rate_hz) / 1000.0));
-        }
-    }
-    if bit_depth > 0 {
-        if bit_depth == 32 && codec == rubylight_protocol::audio_ext::CODEC_OPUS {
-            parts.push("32-bit float".to_owned());
-        } else {
-            parts.push(format!("{bit_depth}-bit"));
-        }
-    }
-    let mut audio = parts.join(" · ");
-    if channels > 0 {
-        audio.push_str(&format!(", {:.0} ms buffered", queued_us as f64 / 1000.0));
-    }
-    if dropped > 0 {
-        audio.push_str(&format!(", {dropped} packets dropped to stay in sync"));
-    }
-    if underruns > 0 {
-        audio.push_str(&format!(", {underruns} underruns"));
-    }
-    if concealed > 0 {
-        audio.push_str(&format!(", {concealed} packets concealed"));
-    }
-    audio
 }
 
 /// Client-side platform and graphics details for the Stream & device diagnostics view.
@@ -1541,7 +1685,7 @@ impl Streaming {
             return String::new();
         }
         let mut out = format!("{} · {}\n", self.facts.app_name, self.facts.host_name);
-        for (label, value) in &self.overlay.lines {
+        for (label, value) in self.overlay.lines.iter().map(|line| line.report()) {
             out.push_str(&format!("{label}: {value}\n"));
         }
         out
@@ -1565,7 +1709,10 @@ impl Streaming {
             decoder: &decoder,
             display,
         };
-        let lines = self.overlay.lines.iter().cloned();
+        let lines = self.overlay.lines.iter().map(|row| {
+            let (key, value) = row.report();
+            (key.to_owned(), value.to_owned())
+        });
         #[cfg(any(target_os = "linux", windows))]
         let lines = lines.chain(
             self.evenness_line()
@@ -1618,7 +1765,7 @@ mod audio_and_diagnostics_tests {
             (
                 "h264 videotoolbox (direct)",
                 VtAcceleration::Hardware,
-                "hardware",
+                en("hardware"),
                 Some(false),
             ),
             (
@@ -1653,13 +1800,35 @@ mod audio_and_diagnostics_tests {
 
     #[test]
     fn audio_line_surfaces_codec_bitrate_channels_sample_rate_and_bit_depth() {
-        let opus = format_audio_line(CODEC_OPUS, Some(128), 2, 48_000, 32, 20_000, 0, 0, 0);
+        let opus = format_audio_line(
+            Wording::English,
+            CODEC_OPUS,
+            Some(128),
+            2,
+            48_000,
+            32,
+            20_000,
+            0,
+            0,
+            0,
+        );
         assert_eq!(
             opus,
             "Opus · 0.128 Mbps · stereo · 48 kHz · 32-bit float, 20 ms buffered"
         );
 
-        let pcm = format_audio_line(CODEC_PCM, Some(1536), 6, 48_000, 16, 15_000, 2, 1, 3);
+        let pcm = format_audio_line(
+            Wording::English,
+            CODEC_PCM,
+            Some(1536),
+            6,
+            48_000,
+            16,
+            15_000,
+            2,
+            1,
+            3,
+        );
         assert!(
             pcm.contains("PCM · 1.536 Mbps · 5.1 · 48 kHz · 16-bit, 15 ms buffered"),
             "{pcm}"
@@ -1668,7 +1837,18 @@ mod audio_and_diagnostics_tests {
         assert!(pcm.contains("1 underruns"), "{pcm}");
         assert!(pcm.contains("3 packets concealed"), "{pcm}");
 
-        let muted = format_audio_line(CODEC_OPUS, None, 0, 48_000, 32, 0, 0, 0, 0);
+        let muted = format_audio_line(
+            Wording::English,
+            CODEC_OPUS,
+            None,
+            0,
+            48_000,
+            32,
+            0,
+            0,
+            0,
+            0,
+        );
         assert_eq!(muted, "Opus · no output device · 48 kHz · 32-bit float");
     }
 

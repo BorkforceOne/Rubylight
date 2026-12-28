@@ -706,7 +706,7 @@ impl App {
             // the renderer and decoder; crash dumps are named, never included.
             Command::ReportProblem => {
                 let decoder = match self.hardware(&self.launcher.settings) {
-                    Hardware::None => "software",
+                    Hardware::None => strings::en("software"),
                     Hardware::D3d11(_) => "Direct3D 11",
                     Hardware::Auto(..) => "automatic",
                     Hardware::Vaapi => "VA-API",

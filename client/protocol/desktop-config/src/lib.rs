@@ -16,6 +16,7 @@ pub mod hosts_types;
 pub mod latency_bench_state;
 pub mod network_types;
 pub mod pads_view;
+pub mod performance;
 pub mod pin_lock;
 pub mod power_types;
 pub mod shortcuts;

@@ -2427,7 +2427,12 @@ fn hud_stats<'a>(
         }
     } else {
         // The stream's own line heads the panel: the game and the PC are no news to who plays it.
-        match s.overlay.lines(mode).split_first() {
+        if mode == config::OverlayMode::Debug {
+            use nightjar_desktop_config::performance::Readings;
+            let (title, lines) = Readings::panel(&s.overlay.lines).unwrap_or((title, &[]));
+            return ui::stream_hud::Stats::Debug { title, lines };
+        }
+        match s.overlay.statistics.split_first() {
             Some(((_, stream), lines)) => ui::stream_hud::Stats::Lines {
                 title: stream,
                 lines,

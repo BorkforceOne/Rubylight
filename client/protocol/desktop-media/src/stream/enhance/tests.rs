@@ -194,11 +194,19 @@ fn pictures_get_what_v_plus_gives_them() {
         }
     );
     assert_eq!(
-        describe(nvidia, plan(nvidia, false, false, true)),
+        describe(
+            nvidia,
+            plan(nvidia, false, false, true),
+            super::super::overlay::Wording::English
+        ),
         "AI enhancement (NVIDIA RTX Video Super Resolution, RTX Video HDR)"
     );
     assert_eq!(
-        describe(intel, plan(intel, false, false, false)),
+        describe(
+            intel,
+            plan(intel, false, false, false),
+            super::super::overlay::Wording::English
+        ),
         "AI enhancement (video processor only)"
     );
 }

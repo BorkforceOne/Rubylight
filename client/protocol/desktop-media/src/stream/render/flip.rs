@@ -124,7 +124,15 @@ impl Streaming {
                 Ok(enhancer) => {
                     eprintln!(
                         "nightjar: {} for {}x{} to {}x{}",
-                        enhancer.label, source.picture.0, source.picture.1, output.0, output.1
+                        enhance::describe(
+                            enhancer.capability,
+                            enhancer.plan,
+                            overlay::Wording::English
+                        ),
+                        source.picture.0,
+                        source.picture.1,
+                        output.0,
+                        output.1
                     );
                     self.enhancer = Some(enhancer);
                 }
@@ -200,40 +208,41 @@ impl Streaming {
     }
 
     /// The stats line for the upscaling setting.
-    pub(in crate::stream) fn upscaling_line(&self) -> String {
+    pub(in crate::stream) fn upscaling_line(&self, say: overlay::Wording) -> String {
+        let fallback = |reason| format!("Bilinear ({})", say.word(reason));
         if self.settings.upscaling == config::Upscaling::Ai {
             #[cfg(windows)]
             if let Some(enhancer) = &self.enhancer {
-                return enhancer.label.clone();
+                return enhance::describe(enhancer.capability, enhancer.plan, say);
             }
             #[cfg(windows)]
             if let Some(reason) = self.ai_enhance_reason {
-                return format!("Bilinear ({reason})");
+                return fallback(reason);
             }
             return if self.upscale_failed {
-                "Bilinear (AI enhancement unavailable)".into()
+                fallback(en("AI enhancement unavailable"))
             } else if cfg!(windows) {
-                "Bilinear (not a hardware-decoded picture)".into()
+                fallback(en("not a hardware-decoded picture"))
             } else {
-                "Bilinear (AI enhancement needs Direct3D 11)".into()
+                fallback(en("AI enhancement needs Direct3D 11"))
             };
         }
         #[cfg(any(target_os = "macos", target_os = "ios", target_os = "tvos"))]
         if self.settings.upscaling == config::Upscaling::MetalFx {
             return match (&self.metalfx, self.metalfx_blocked) {
                 (Some(pass), None) => format!("MetalFX ({:.2} ms GPU)", pass.gpu_ms),
-                (_, Some(reason)) => format!("Bilinear ({reason})"),
-                (None, None) => "Bilinear (no picture yet)".into(),
+                (_, Some(reason)) => fallback(reason),
+                (None, None) => fallback(en("no picture yet")),
             };
         }
         if self.upscale_failed {
-            "Bilinear (GPU unavailable)".into()
+            fallback(en("GPU unavailable"))
         } else if self.texture.is_hdr() {
-            "Bilinear (HDR)".into()
+            fallback(en("HDR"))
         } else if self.upscaler.is_some() {
             self.settings.upscaling.label().into()
         } else {
-            "Bilinear (no upscale needed)".into()
+            fallback(en("no upscale needed"))
         }
     }
 

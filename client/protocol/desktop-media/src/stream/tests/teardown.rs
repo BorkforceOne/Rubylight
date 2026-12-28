@@ -26,16 +26,19 @@ fn the_pipeline_line_says_each_stage_in_fps() {
         drawing_p95_us: 13_060,
     };
     assert_eq!(
-        pipeline_rates_line(&report),
+        pipeline_rates_line(overlay::Wording::English, &report),
         "119.9 source, 240.0 captured, 120.0 encoded, 120.0 sent, 0.0 repeated fps"
     );
     let unknown = PipelineRatesReport {
         source_mhz: UNKNOWN,
         ..report
     };
-    assert!(pipeline_rates_line(&unknown).starts_with("- source, 240.0 captured"));
+    assert!(
+        pipeline_rates_line(overlay::Wording::English, &unknown)
+            .starts_with("- source, 240.0 captured")
+    );
     assert_eq!(
-        drawing_wait_line(&report).as_deref(),
+        drawing_wait_line(overlay::Wording::English, &report).as_deref(),
         Some("50% under 7.4 ms, 95% under 13.1 ms")
     );
     // A host that does not time it: no line.
@@ -44,12 +47,17 @@ fn the_pipeline_line_says_each_stage_in_fps() {
         drawing_p95_us: UNKNOWN,
         ..report
     };
-    assert_eq!(drawing_wait_line(&untimed), None);
-    crate::strings::set(crate::strings::Lang::De);
-    assert_eq!(
-        pipeline_rates_line(&report),
-        "FPS: 119.9 Quelle, 240.0 erfasst, 120.0 kodiert, 120.0 gesendet, 0.0 wiederholt"
-    );
+    assert_eq!(drawing_wait_line(overlay::Wording::English, &untimed), None);
+    crate::strings::with_lang(crate::strings::Lang::De, || {
+        assert_eq!(
+            pipeline_rates_line(overlay::Wording::Shown, &report),
+            "FPS: 119.9 Quelle, 240.0 erfasst, 120.0 kodiert, 120.0 gesendet, 0.0 wiederholt"
+        );
+        assert_eq!(
+            pipeline_rates_line(overlay::Wording::English, &report),
+            "119.9 source, 240.0 captured, 120.0 encoded, 120.0 sent, 0.0 repeated fps"
+        );
+    });
 }
 
 #[test]
@@ -103,17 +111,16 @@ fn a_host_without_hardware_readings_is_not_asked_again_but_a_failed_request_is()
 
 #[test]
 fn overlay_modes_show_their_own_lines() {
+    let mut debug = nightjar_desktop_config::performance::Readings::new(Vec::new(), false);
+    debug.plain("Decoder", "d3d11va".into());
     let overlay = Overlay {
-        lines: vec![("Decoder".into(), "d3d11va".into())],
+        lines: debug.rows,
         statistics: vec![("Frames".into(), "60".into())],
         ..Default::default()
     };
-    assert_eq!(overlay.lines(OverlayMode::Debug)[0].0, "Decoder");
-    assert_eq!(overlay.lines(OverlayMode::Statistics)[0].0, "Frames");
-    assert!(
-        overlay.lines(OverlayMode::Compact).is_empty(),
-        "Compact draws its one line instead"
-    );
+    assert_eq!(overlay.lines[0].shown().0, "Decoder");
+    assert_eq!(overlay.statistics[0].0, "Frames");
+    assert!(overlay.compact.text.is_empty());
 }
 
 #[test]

@@ -1192,8 +1192,14 @@ fn match_arm_texts_in_radeon_go_through_en() {
 #[test]
 fn a_translated_text_is_not_used_bare() {
     // The catch-all: whatever call it is in, a literal that has a German entry and is not in
-    // tr(), trf(), en() or a helper's text argument would show in English. The stream
-    // overlay's labels stay English and are not read here.
+    // tr(), trf(), en() or a helper's text argument would show in English. This
+    // includes the live Debug overlay. Only the copy for reports stays English.
+    for file in ["stream/stats.rs", "stream/overlay.rs", "performance.rs"] {
+        assert!(
+            SOURCES.iter().any(|(name, _)| *name == file),
+            "{file} must be checked for bare labels"
+        );
+    }
     let table = lookup(Lang::De);
     let at: std::collections::HashSet<(&str, usize)> =
         marked().iter().map(|m| (m.file, m.at)).collect();

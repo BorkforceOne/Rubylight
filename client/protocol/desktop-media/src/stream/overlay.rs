@@ -1,9 +1,10 @@
 //! The performance overlay's text in its three modes, as Android's `PerformanceOverlay`: Compact's
 //! one line behind a health mark, Statistics' stage timings, and Debug's every measurement, each with
 //! the host's hardware readings when it sends them. Compact and Statistics speak the chosen
-//! language. Debug's lines are the ones copied into diagnostics and reports and stay English.
+//! language. Debug also keeps the exact English lines for diagnostics and reports.
 
 use nightjar_core::http::{HardwareMetrics, Readings};
+use nightjar_desktop_config::performance::Readings as DebugReadings;
 use nightjar_policy::overlay::{Health, faster_than_screen, health};
 use nightjar_policy::power::{Heat, Meter, Part};
 use rubylight_protocol::capture_latency::CaptureLatencyStats;
@@ -341,9 +342,23 @@ pub(super) fn capture_display(latency: CaptureLatencyStats) -> Option<(String, S
         .then(|| (tr("Capture to display").to_owned(), latency.format_interval()))
 }
 
-/// Keep the capture interval, clock uncertainty and p95 together in Debug and copied diagnostics.
-pub(super) fn debug_capture_latency(latency: CaptureLatencyStats) -> (String, String) {
-    (latency.label().into(), latency.format_hud(true))
+/// Keep the capture interval, clock uncertainty and p95 together.
+pub(super) fn debug_capture_latency(lines: &mut DebugReadings, latency: CaptureLatencyStats) {
+    let shown = lines.translate.then(|| {
+        let end = if latency.display_confirmed {
+            tr("Capture to display")
+        } else {
+            tr("Capture to submit")
+        };
+        let p95 = (latency.p95_us + 50) / 100;
+        format!(
+            "{end} {} · p95 {}.{} ms",
+            latency.format_interval(),
+            p95 / 10,
+            p95 % 10
+        )
+    });
+    lines.push(en("Latency"), latency.format_hud(true), shown);
 }
 
 /// "12 frames, the decoder fell behind": frames dropped over a full decode queue, apart from the
@@ -370,11 +385,11 @@ pub fn connection_line(m: &Measures) -> String {
 
 /// "7.6 ms RTT (±1.2), 0.1% frames lost", the round trip and its variance once measured.
 pub(super) fn network_line(say: Wording, rtt_ms: Option<(f64, f64)>, loss: f64) -> String {
-    let loss = format!("{loss:.1}");
+    let loss = format_args!("{loss:.1}");
     match rtt_ms {
         Some((rtt, var)) => say.fill(
             en("{0} ms RTT (±{1}), {2}% frames lost"),
-            &[&format!("{rtt:.1}"), &format!("{var:.1}"), &loss],
+            &[&format_args!("{rtt:.1}"), &format_args!("{var:.1}"), &loss],
         ),
         None => say.fill(en("{}% frames lost"), &[&loss]),
     }
@@ -382,13 +397,14 @@ pub(super) fn network_line(say: Wording, rtt_ms: Option<(f64, f64)>, loss: f64) 
 
 /// "On the wire: 53.0 Mbps with FEC and audio", in Debug once measured; Statistics has the figure
 /// beside the video's.
-pub fn wire(m: &Measures) -> Option<(String, String)> {
-    m.wire_mbps.map(|mbps| {
-        (
-            "On the wire".into(),
-            format!("{} Mbps with FEC and audio", value(Some(mbps), 1)),
-        )
-    })
+pub(super) fn wire(lines: &mut DebugReadings, m: &Measures) {
+    if let Some(mbps) = m.wire_mbps {
+        lines.phrase(
+            en("On the wire"),
+            en("{} Mbps with FEC and audio"),
+            &[&value(Some(mbps), 1)],
+        );
+    }
 }
 
 /// Video payload in Mbit/s from the bytes received over `secs`.
@@ -403,116 +419,104 @@ fn reading(readings: &Readings, key: &str, decimals: usize) -> String {
 /// The host's readings, as Android's `withHardwareMetrics`: the CPU and each GPU's usage,
 /// temperature and power in whole numbers in Statistics, with the GPU's name only where there are
 /// several; the sample time and each GPU in full in Debug.
-pub fn hardware(metrics: &HardwareMetrics, debug: bool) -> Vec<(String, String)> {
-    let decimals = usize::from(debug);
-    // Debug's lines are copied into reports.
-    let say = if debug {
-        Wording::English
-    } else {
-        Wording::Shown
-    };
+pub fn hardware(metrics: &HardwareMetrics) -> Vec<(String, String)> {
     let mut lines = vec![(
-        say.word(en("PC CPU")).to_owned(),
-        format!("{}%", reading(&metrics.cpu, "cpu_usage_percent", decimals)),
+        tr("PC CPU").to_owned(),
+        format!("{}%", reading(&metrics.cpu, "cpu_usage_percent", 0)),
     )];
-    if debug {
-        lines.push((
-            "PC sample".into(),
-            format!(
-                "{} ms since Unix epoch · Interval: {} ms",
-                metrics.sampled_at_unix_ms, metrics.interval_ms
-            ),
-        ));
-    }
-    let labels = (!debug).then(|| {
-        nightjar_policy::overlay::gpu_labels(metrics.gpus.iter().map(|g| g.name.as_str()))
-    });
+    let labels = nightjar_policy::overlay::gpu_labels(metrics.gpus.iter().map(|g| g.name.as_str()));
     for (index, gpu) in metrics.gpus.iter().enumerate() {
         let r = &gpu.metrics;
-        // The encoder load is left out where the host sends none, as older hosts do.
         let encoder = r
             .get("gpu_encoder_percent")
-            .map(|_| reading(r, "gpu_encoder_percent", decimals));
-        if !debug {
-            let mut line = format!(
-                "{}% · {} °C · {}",
-                reading(r, "gpu_usage_percent", 0),
-                reading(r, "gpu_temperature_c", 0),
-                say.fill(en("{} W"), &[&reading(r, "gpu_power_w", 0)])
+            .map(|_| reading(r, "gpu_encoder_percent", 0));
+        let mut line = format!(
+            "{}% · {} °C · {}",
+            reading(r, "gpu_usage_percent", 0),
+            reading(r, "gpu_temperature_c", 0),
+            trf("{} W", &[&reading(r, "gpu_power_w", 0)])
+        );
+        if let Some(encoder) = &encoder {
+            line.push_str(" · ");
+            line.push_str(&trf("encoder {}%", &[encoder]));
+        }
+        let label = if metrics.gpus.len() == 1 {
+            tr("PC GPU").to_owned()
+        } else {
+            labels
+                .get(index)
+                .filter(|s| !s.is_empty())
+                .cloned()
+                .unwrap_or_else(|| trf("PC GPU {}", &[&(index + 1)]))
+        };
+        lines.push((label, line));
+    }
+    lines
+}
+
+pub(super) fn debug_hardware(metrics: &HardwareMetrics, lines: &mut DebugReadings) {
+    lines.plain(
+        en("PC CPU"),
+        format!("{}%", reading(&metrics.cpu, "cpu_usage_percent", 1)),
+    );
+    lines.phrase(
+        en("PC sample"),
+        en("{0} ms since Unix epoch · Interval: {1} ms"),
+        &[&metrics.sampled_at_unix_ms, &metrics.interval_ms],
+    );
+    for gpu in &metrics.gpus {
+        let r = &gpu.metrics;
+        lines.gpu(format!("GPU {}", gpu.id), &gpu.name);
+        lines.phrase(
+            en("Usage"),
+            en("{0}% · GPU clock: {1} MHz · Memory clock: {2} MHz"),
+            &[
+                &reading(r, "gpu_usage_percent", 1),
+                &reading(r, "gpu_clock_mhz", 0),
+                &reading(r, "gpu_memory_clock_mhz", 0),
+            ],
+        );
+        if r.get("gpu_encoder_percent").is_some() {
+            lines.plain(
+                en("Video encoder"),
+                format!("{}%", reading(r, "gpu_encoder_percent", 1)),
             );
-            if let Some(encoder) = &encoder {
-                line.push_str(" · ");
-                line.push_str(&say.fill(en("encoder {}%"), &[encoder]));
-            }
-            let label = if metrics.gpus.len() == 1 {
-                say.word(en("PC GPU")).to_owned()
-            } else {
-                labels
-                    .as_ref()
-                    .and_then(|names| names.get(index))
-                    .filter(|s| !s.is_empty())
-                    .cloned()
-                    .unwrap_or_else(|| say.fill(en("PC GPU {}"), &[&(index + 1)]))
-            };
-            lines.push((label, line));
-            continue;
         }
-        lines.push((
-            format!("GPU {}", gpu.id),
-            if gpu.name.is_empty() {
-                "Unnamed GPU".into()
-            } else {
-                gpu.name.clone()
-            },
-        ));
-        lines.push((
-            "Usage".into(),
-            format!(
-                "{}% · GPU clock: {} MHz · Memory clock: {} MHz",
-                reading(r, "gpu_usage_percent", 1),
-                reading(r, "gpu_clock_mhz", 0),
-                reading(r, "gpu_memory_clock_mhz", 0)
-            ),
-        ));
-        if let Some(encoder) = encoder {
-            lines.push(("Video encoder".into(), format!("{encoder}%")));
-        }
-        lines.push((
-            "Temperatures".into(),
-            format!(
-                "GPU: {} °C · Hotspot: {} °C · Memory: {} °C",
-                reading(r, "gpu_temperature_c", 1),
-                reading(r, "gpu_hotspot_temperature_c", 1),
-                reading(r, "gpu_memory_temperature_c", 1)
-            ),
-        ));
-        lines.push((
-            "Voltage".into(),
-            format!(
-                "{} mV · Fan: {} RPM ({}%)",
-                reading(r, "gpu_voltage_mv", 0),
-                reading(r, "gpu_fan_rpm", 0),
-                reading(r, "gpu_fan_percent", 1)
-            ),
-        ));
-        lines.push((
-            "Power".into(),
-            format!(
-                "GPU: {} W · Board: {} W",
-                reading(r, "gpu_power_w", 1),
-                reading(r, "gpu_board_power_w", 1)
-            ),
-        ));
-        lines.push((
-            "VRAM".into(),
+        lines.phrase(
+            en("Temperatures"),
+            en("GPU: {0} °C · Hotspot: {1} °C · Memory: {2} °C"),
+            &[
+                &reading(r, "gpu_temperature_c", 1),
+                &reading(r, "gpu_hotspot_temperature_c", 1),
+                &reading(r, "gpu_memory_temperature_c", 1),
+            ],
+        );
+        lines.phrase(
+            en("Voltage"),
+            en("{0} mV · Fan: {1} RPM ({2}%)"),
+            &[
+                &reading(r, "gpu_voltage_mv", 0),
+                &reading(r, "gpu_fan_rpm", 0),
+                &reading(r, "gpu_fan_percent", 1),
+            ],
+        );
+        lines.phrase(
+            en("Power"),
+            en("GPU: {0} W · Board: {1} W"),
+            &[
+                &reading(r, "gpu_power_w", 1),
+                &reading(r, "gpu_board_power_w", 1),
+            ],
+        );
+        lines.plain(
+            "VRAM",
             format!(
                 "{} MB ({}%)",
                 reading(r, "gpu_vram_used_mb", 0),
                 reading(r, "gpu_vram_usage_percent", 1)
             ),
-        ));
+        );
     }
-    lines
 }
 
 /// The load of the PC's video encoder as the overlay's lines say it ("22.5%"), for the Control
@@ -536,6 +540,27 @@ pub fn encoder_load(metrics: &HardwareMetrics) -> Option<String> {
 mod tests {
     use super::*;
     use crate::strings::{Lang, with_lang};
+
+    fn reported(add: impl FnOnce(&mut DebugReadings)) -> Vec<(String, String)> {
+        let mut lines = DebugReadings::new(Vec::new(), true);
+        add(&mut lines);
+        lines
+            .rows
+            .iter()
+            .map(|row| {
+                let (key, value) = row.report();
+                (key.to_owned(), value.to_owned())
+            })
+            .collect()
+    }
+
+    fn hardware(metrics: &HardwareMetrics, debug: bool) -> Vec<(String, String)> {
+        if debug {
+            reported(|rows| debug_hardware(metrics, rows))
+        } else {
+            super::hardware(metrics)
+        }
+    }
 
     #[test]
     fn compact_with_device_info_appends_battery_and_clock_unless_empty() {
@@ -684,7 +709,7 @@ mod tests {
             displayed: 120,
         };
         assert_eq!(
-            debug_capture_latency(stats),
+            reported(|rows| debug_capture_latency(rows, stats))[0],
             (
                 "Latency".to_owned(),
                 "14.3 ms (±1.1 ms) · p95 16.8 ms capture to display".to_owned()
@@ -701,7 +726,7 @@ mod tests {
         };
         assert_eq!(capture_display(submit), None);
         assert_eq!(
-            debug_capture_latency(submit),
+            reported(|rows| debug_capture_latency(rows, submit))[0],
             (
                 "Latency".to_owned(),
                 "14.3 ms (±1.1 ms) · p95 16.8 ms capture to submit".to_owned()
@@ -1127,7 +1152,10 @@ mod tests {
                 "7.6 ms RTT (±1.2), 0.1 % Bilder verloren"
             );
             assert_eq!(hardware(&sample, true)[0].0, "PC CPU");
-            assert_eq!(wire(&everything()).unwrap().0, "On the wire");
+            assert_eq!(
+                reported(|rows| wire(rows, &everything()))[0].0,
+                "On the wire"
+            );
             assert_eq!(hardware(&sample, false)[0].0, "PC-CPU");
         });
     }

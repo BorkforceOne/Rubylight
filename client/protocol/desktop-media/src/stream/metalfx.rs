@@ -1,5 +1,6 @@
 //! Native spatial scaling of VideoToolbox surfaces. HDR stays on the existing renderer.
 use crate::media::FrameInfo;
+use crate::strings::en;
 use sdl3_sys::everything::*;
 use std::{ffi::c_void, ptr};
 
@@ -77,33 +78,33 @@ pub fn effective_output(drawable: (i32, i32), panel: (u32, u32)) -> (i32, i32) {
 /// Why MetalFX does not draw the picture, as the overlay names it; None when it does.
 pub fn blocker(c: &Conditions) -> Option<&'static str> {
     if c.failed {
-        return Some("MetalFX unavailable");
+        return Some(en("MetalFX unavailable"));
     }
     if c.hdr {
-        return Some("HDR");
+        return Some(en("HDR"));
     }
     if c.frame_warp {
-        return Some("Frame Warp is on");
+        return Some(en("Frame Warp is on"));
     }
     if c.motion_cover {
-        return Some("Smooth over lost frames is on");
+        return Some(en("Smooth over lost frames is on"));
     }
     // Before the renderer: software decoding of 10-bit SDR also takes SDL's GPU renderer.
     if !c.hardware {
-        return Some("not a hardware-decoded picture");
+        return Some(en("not a hardware-decoded picture"));
     }
     if !c.metal_renderer {
-        return Some("4:4:4 or PyroWave needs SDL's GPU renderer");
+        return Some(en("4:4:4 or PyroWave needs SDL's GPU renderer"));
     }
     if c.bt2020 {
-        return Some("BT.2020 colour");
+        return Some(en("BT.2020 colour"));
     }
     let (input, output) = (c.input, c.output);
     if output.0 < input.0 || output.1 < input.1 || output == input {
-        return Some("no upscale needed");
+        return Some(en("no upscale needed"));
     }
     if output.0 > 16384 || output.1 > 16384 {
-        return Some("output larger than 16384 pixels");
+        return Some(en("output larger than 16384 pixels"));
     }
     None
 }

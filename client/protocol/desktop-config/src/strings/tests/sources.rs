@@ -1,7 +1,7 @@
 //! Source inventories for the desktop localization table tests (`SOURCES` and `MARKED_ONLY`).
 
 /// The UI sources, up to their test modules.
-pub(super) const SOURCES: [(&str, &str); 179] = [
+pub(super) const SOURCES: [(&str, &str); 182] = [
     (
         "ui/settings/private_networks.rs",
         include_str!("../../../../desktop-ui/src/ui/settings/private_networks.rs"),
@@ -682,13 +682,30 @@ pub(super) const SOURCES: [(&str, &str); 179] = [
         "ui/work/head.rs",
         include_str!("../../../../desktop-ui/src/ui/work/head.rs"),
     ),
+    (
+        "stream/overlay.rs",
+        include_str!("../../../../desktop-media/src/stream/overlay.rs"),
+    ),
+    (
+        "stream/stats.rs",
+        include_str!("../../../../desktop-media/src/stream/stats.rs"),
+    ),
+    ("performance.rs", include_str!("../../performance.rs")),
 ];
 
-/// Read for its marked texts and its toasts only: the stream code keeps its own overlay lines.
+/// Read for its marked texts and its toasts only. The desktop HUD belongs in SOURCES.
 pub(super) const MARKED_ONLY: [(&str, &str); 83] = [
     (
         "traverse/overlay/messages.rs",
         include_str!("../../../../traverse/src/overlay/messages.rs"),
+    ),
+    (
+        "stream/enhance.rs",
+        include_str!("../../../../desktop-media/src/stream/enhance.rs"),
+    ),
+    (
+        "stream/metalfx.rs",
+        include_str!("../../../../desktop-media/src/stream/metalfx.rs"),
     ),
     (
         "stream/adaptation.rs",
@@ -709,10 +726,6 @@ pub(super) const MARKED_ONLY: [(&str, &str); 83] = [
     (
         "ui/stream_hud/shots.rs",
         include_str!("../../../../desktop-ui/src/ui/stream_hud/shots.rs"),
-    ),
-    (
-        "stream/overlay.rs",
-        include_str!("../../../../desktop-media/src/stream/overlay.rs"),
     ),
     (
         "stream/mouse_mode.rs",
@@ -786,10 +799,6 @@ pub(super) const MARKED_ONLY: [(&str, &str); 83] = [
     (
         "stream/connect/failure_text.rs",
         include_str!("../../../../desktop-media/src/stream/connect/failure_text.rs"),
-    ),
-    (
-        "stream/stats.rs",
-        include_str!("../../../../desktop-media/src/stream/stats.rs"),
     ),
     (
         "stream/input.rs",
