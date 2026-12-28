@@ -134,6 +134,10 @@ Work shares the frame. The PC's name and status, then its sections as neutral se
 - **Hints** follow the last input (`nightjar_policy::input_glyphs`): OK and Hold OK on a remote, the pad's own letters or shapes, Enter, F and Esc on a keyboard, none for touch and mouse. They stand in the page's bottom margin or inside the button they name. They never float over content.
 - Haptics follow `nightjar_policy::ui_feedback_contract` and are off while a stream is on screen. A switch, a choice in a list and a fold share one touch; pairing and a game start have their own, and a wrong PIN or a failed pairing is felt as a no.
 
+## Interface sounds
+
+The seven [Facet sounds](sounds/) play only outside a stream, when the interface-sounds setting is on: `focus` moves focus, `confirm` presses a control, `back` closes a layer, `toggle` flips a switch, `snap` meets a grid line or guide, `reject` refuses an action, and `launch` starts a game. Focus repeats at four slightly different speeds and levels; sounds may overlap. They are synthesized without samples from the recipe in [sounds/design.py](sounds/design.py), which rebuilds the committed 48 kHz mono WAV files byte for byte; those files are the single source every client embeds.
+
 ## Motion
 
 Springs with mass 1 (`motion.<name>.stiffness`, `.ratio`) settle within 250 ms and retarget on every input. Only position and alpha animate. Launching waits for no animation. When a settings row comes or goes, the others glide to their places (`RowMotion` on Android). A game's cover glides from its card to its place on the game's page and back (`CoverGlide` on Android); it alone changes its size on the way. On the desktop a page and the Control Center fade in from a few points off their place (`ui/transition.rs`), and the Control Center fades out over the stream, which has its input back before that. High contrast skips that fade, so that the video never shows through a panel. With reduced motion everything is a short fade.
