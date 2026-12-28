@@ -1147,9 +1147,9 @@ public class ControllerHandler implements InputManager.InputDeviceListener, UsbD
         JoyConMapping.DeviceState joyCon;
         volatile boolean destroyed;
 
-        public final Runnable batteryStateUpdateRunnable = new Runnable() {
-            @Override public void run() { lifecycle.runBatteryStateUpdate(InputDeviceContext.this, this); }
-        };
+        volatile boolean hasPadBattery;
+        final Runnable batteryStateUpdateRunnable = () -> lifecycle.runBatteryStateUpdate(this, false);
+        final Runnable deviceBatteryUpdateRunnable = () -> lifecycle.runBatteryStateUpdate(this, true);
 
         public final Runnable enableSensorRunnable = new Runnable() {
             @Override public void run() {

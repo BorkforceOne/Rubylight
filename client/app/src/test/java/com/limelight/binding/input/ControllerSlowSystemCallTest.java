@@ -50,6 +50,8 @@ public class ControllerSlowSystemCallTest {
     public static class SlowDevice {
         static volatile CountDownLatch entered;
         static volatile CountDownLatch released;
+        static volatile int reads;
+        static volatile boolean present, fail, slow;
 
         static void block() {
             entered.countDown();
@@ -63,7 +65,15 @@ public class ControllerSlowSystemCallTest {
 
         @Implementation
         protected BatteryState getBatteryState() {
-            throw new AssertionError("A generic Android battery query can stall all input");
+            reads++;
+            if (slow) block();
+            if (fail) throw new IllegalStateException("input service unavailable");
+            if (!present) return null;
+            return new BatteryState() {
+                @Override public int getStatus() { return STATUS_DISCHARGING; }
+                @Override public float getCapacity() { return .5f; }
+                @Override public boolean isPresent() { return true; }
+            };
         }
 
         @Implementation
@@ -108,6 +118,8 @@ public class ControllerSlowSystemCallTest {
     public void setUp() {
         SlowDevice.entered = new CountDownLatch(1);
         SlowDevice.released = new CountDownLatch(1);
+        SlowDevice.reads = 0;
+        SlowDevice.present = SlowDevice.slow = SlowDevice.fail = false;
 
         connection = new RecordingConnection();
         handler = new ControllerHandler(Robolectric.buildActivity(android.app.Activity.class).create().get(),
@@ -256,6 +268,7 @@ public class ControllerSlowSystemCallTest {
         SlowDevice.released.countDown();
         context.batteryStateUpdateRunnable.run();
 
+        assertEquals(0, SlowDevice.reads);
         assertEquals(1, connection.batteryEvents.size());
         assertEquals(MoonBridge.LI_BATTERY_STATE_CHARGING, connection.batteryEvents.get(0)[1]);
         assertEquals(50, connection.batteryEvents.get(0)[2]);
@@ -286,17 +299,46 @@ public class ControllerSlowSystemCallTest {
         handler.prefConfig.reportDeviceBattery = true;
         context.batteryStateUpdateRunnable.run();
         assertEquals(73, connection.batteryEvents.get(0)[2]);
-        assertTrue(handler.backgroundThreadHandler.hasCallbacks(context.batteryStateUpdateRunnable));
+        assertTrue(handler.backgroundThreadHandler.hasCallbacks(context.deviceBatteryUpdateRunnable));
+        int calls = SlowDevice.reads;
+        for (int i = 0; i < 10; i++) context.deviceBatteryUpdateRunnable.run();
+        assertEquals("device battery timer must not query the input service", calls, SlowDevice.reads);
     }
 
     @Test
-    public void ordinaryPadsNeverQueryAndroidOrScheduleAnotherBatteryRead() {
+    public void genericChargeIsReportedOnceAndNeverReplacedByPhoneCharge() {
         context.external = true;
-        SlowDevice.released.countDown();
+        handler.prefConfig.reportDeviceBattery = true;
+        SlowDevice.present = true;
         context.batteryStateUpdateRunnable.run();
+        assertTrue(context.hasPadBattery);
+        assertEquals(1, SlowDevice.reads);
+        assertEquals(1, connection.batteryEvents.size());
+        assertEquals(MoonBridge.LI_BATTERY_STATE_DISCHARGING, connection.batteryEvents.get(0)[1]);
+        assertEquals(50, connection.batteryEvents.get(0)[2]);
+        assertFalse(handler.backgroundThreadHandler.hasCallbacks(context.batteryStateUpdateRunnable));
+        assertFalse(handler.backgroundThreadHandler.hasCallbacks(context.deviceBatteryUpdateRunnable));
+    }
 
+    @Test
+    public void aMissingOrFailedBatteryReadIsNeverPolled() {
+        for (boolean failure : new boolean[] {false, true}) {
+            SlowDevice.fail = failure;
+            context.batteryStateUpdateRunnable.run();
+            assertTrue(connection.batteryEvents.isEmpty());
+            assertFalse(context.hasPadBattery);
+            assertFalse(handler.backgroundThreadHandler.hasCallbacks(context.batteryStateUpdateRunnable));
+            assertFalse(handler.backgroundThreadHandler.hasCallbacks(context.deviceBatteryUpdateRunnable));
+        }
+        assertEquals(2, SlowDevice.reads);
+    }
+
+    @Test
+    public void retiringTheControllerDiscardsItsBlockedGenericRead() throws InterruptedException {
+        SlowDevice.present = SlowDevice.slow = true;
+        assertDestroyDoesNotWaitForTheSystemCall(new Thread(context.batteryStateUpdateRunnable));
+        assertFalse(context.hasPadBattery);
         assertTrue(connection.batteryEvents.isEmpty());
-        Handler background = ReflectionHelpers.getField(handler, "backgroundThreadHandler");
-        assertFalse(background.hasCallbacks(context.batteryStateUpdateRunnable));
+        assertFalse(handler.backgroundThreadHandler.hasCallbacks(context.deviceBatteryUpdateRunnable));
     }
 }
