@@ -415,7 +415,7 @@ test('the encoders offered are Automatic, AMD AMF, NVIDIA NVENC, Intel Quick Syn
 test('the NVENC group holds exactly the settings the NVENC encoder reads, with its defaults', async () => {
   const { readFile } = await import('node:fs/promises');
   // The encoder's settings, the GPU priority it runs at and the driver's power profile.
-  const source = (await Promise.all(['../core/media-policy/src/nvenc.rs', '../windows/graphics/src/gpu_priority.rs', '../windows/graphics/src/nvidia_profile.rs']
+  const source = (await Promise.all(['../core/media-policy/src/nvenc.rs', '../core/media-policy/src/nvenc_444.rs', '../windows/graphics/src/gpu_priority.rs', '../windows/graphics/src/nvidia_profile.rs']
     .map(path => readFile(new URL(path, import.meta.url), 'utf8')))).join('\n');
   const read = [...new Set([...source.matchAll(/"(nvenc_[a-z0-9_]+)"/g)].map(match => match[1]))].sort();
   const shown = [...settings.values()].filter(setting => setting.key.startsWith('nvenc_'));
@@ -427,13 +427,14 @@ test('the NVENC group holds exactly the settings the NVENC encoder reads, with i
   assert.equal(differsFromDefault(highRefresh, {}, { nvenc_high_refresh: true }), true);
   const { OVERRIDE_ALLOWED } = await server.ssrLoadModule('/src/lib/schema/overrides.gen.ts');
   assert(OVERRIDE_ALLOWED.includes(highRefresh.key));
-  // nvenc.rs Tuning::new defaults.
+  // nvenc.rs Tuning::new and nvenc_444.rs defaults.
   for (const [key, value] of [
     ['nvenc_preset', '1'], ['nvenc_twopass', 'quarter_res'], ['nvenc_rate_control', 'cbr'], ['nvenc_target_quality', 0], ['nvenc_peak_bitrate_ratio', '1.5'],
     ['nvenc_spatial_aq', true], ['nvenc_temporal_aq', false], ['nvenc_split_encode', 'auto'],
     ['nvenc_latency_over_power', true],
     ['nvenc_vbv_increase', 0], ['nvenc_weighted_prediction', false], ['nvenc_h264_cavlc', false], ['nvenc_insert_filler_data', false],
     ['nvenc_min_qp_h264', 0], ['nvenc_min_qp_hevc', 0], ['nvenc_min_qp_av1', 0],
+    ['nvenc_cuda_444_compute', false],
   ]) {
     assert.equal(settings.get(key).default, value, key);
   }

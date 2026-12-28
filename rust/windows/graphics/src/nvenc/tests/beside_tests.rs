@@ -24,12 +24,23 @@ struct Counts {
 struct StandIn {
     counts: Arc<Counts>,
     fails_at: Option<usize>,
+    device_lost: bool,
 }
 
 impl Convert for StandIn {
     fn convert(&mut self, picture: &Picture<'_>) -> Result<Converted> {
         let at = self.counts.converted.fetch_add(1, Ordering::SeqCst);
-        anyhow::ensure!(self.fails_at != Some(at), "the stand-in lost the picture");
+        if self.fails_at == Some(at) {
+            if self.device_lost {
+                let loss = crate::device_loss::DeviceLost(
+                    windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED.0,
+                );
+                return Err(
+                    anyhow::anyhow!("D3D12 device lost during compute conversion").context(loss),
+                );
+            }
+            anyhow::bail!("the stand-in lost the picture");
+        }
         assert!(picture.config.yuv444 && picture.config.ten_bit());
         Ok(Converted {
             texture: None,
@@ -92,6 +103,7 @@ fn with_stand_in(
     encoder.beside_for_test(Box::new(StandIn {
         counts: counts.clone(),
         fails_at,
+        device_lost: false,
     }))?;
     Ok((encoder, warnings, counts))
 }
@@ -332,6 +344,34 @@ fn an_encoder_that_cannot_prepare_it_opens_all_the_same() -> Result<()> {
     assert_eq!(messages(&warnings).len(), 1);
     assert_eq!(run(&mut encoder, &gpu, |_| ())?, PICTURES);
     drop(encoder);
+    assert_gone(0);
+    Ok(())
+}
+
+#[test]
+fn d3d12_device_loss_propagates_without_sticky_fallback() -> Result<()> {
+    let _com = ComGuard::new()?;
+    let gpu = Device::warp_for_test()?;
+    let (mut encoder, warnings) = encoder(&gpu)?;
+    let counts = Arc::new(Counts::default());
+    encoder.beside_for_test(Box::new(StandIn {
+        counts: counts.clone(),
+        fails_at: Some(0),
+        device_lost: true,
+    }))?;
+    let error = encoder
+        .encode_gpu(&picture(&gpu, 0)?, true, 20_000)
+        .err()
+        .context("expected D3D12 device loss to fail encode_gpu")?;
+    assert!(
+        crate::device_loss::DeviceLost::from_error(&error).is_some(),
+        "{error:#}"
+    );
+    assert!(encoder.converts_on_compute());
+    assert!(!encoder.compute_fell_back());
+    assert!(messages(&warnings).is_empty());
+    drop(encoder);
+    assert_eq!(counts.dropped.load(Ordering::SeqCst), 1);
     assert_gone(0);
     Ok(())
 }

@@ -95,10 +95,18 @@ impl Encoder {
         let (width, height) = (stream.width, stream.height);
         let max_targets = self.tuning.d3d12_max_in_flight() + 2;
         let started = Instant::now();
-        let made = Planes::new(&self.gpu, tuning, width, height, max_targets).and_then(|planes| {
-            let context = self.session.cuda.as_ref().context("no CUDA session")?;
-            Ok((planes, Importer::new(context)?))
-        });
+        let made = self
+            .session
+            .cuda
+            .as_ref()
+            .context("no CUDA session")
+            .and_then(Importer::new)
+            .and_then(|importer| {
+                Ok((
+                    Planes::new(&self.gpu, tuning, width, height, max_targets)?,
+                    importer,
+                ))
+            });
         self.conversion_setup += started.elapsed();
         match made {
             Ok((planes, importer)) => {
@@ -152,7 +160,10 @@ impl Encoder {
         match self.try_beside(image, idr) {
             Ok(submitted) => Ok(Some(submitted)),
             // The card is gone for either way, and a new encoder may try both again.
-            Err(error) if crate::device_loss::DeviceLost::d3d11(&self.gpu.device).is_some() => {
+            Err(error)
+                if crate::device_loss::DeviceLost::d3d11(&self.gpu.device).is_some()
+                    || crate::device_loss::DeviceLost::from_error(&error).is_some() =>
+            {
                 Err(error)
             }
             Err(error) => {
@@ -272,6 +283,10 @@ impl Planes {
                 "invalid D3D12 allocation size for the converted picture"
             );
             let handle = device.CreateSharedHandle(texture, None, GENERIC_ALL.0, None)?;
+            anyhow::ensure!(
+                !handle.is_invalid(),
+                "D3D12 returned an invalid shared handle for the converted picture"
+            );
             (OwnedHandle::from_raw_handle(handle.0), bytes)
         };
         let shared = Shared {
@@ -285,7 +300,6 @@ impl Planes {
 
 impl Convert for Planes {
     fn convert(&mut self, picture: &Picture<'_>) -> Result<Converted> {
-        let deadline = Instant::now() + LIMIT;
         let image = picture.image;
         let source = self
             .converter
@@ -306,7 +320,10 @@ impl Convert for Planes {
             .converter
             .convert(&source, format, pointer.as_ref(), image)
             .context("converting on the compute queue")?;
-        // CUDA knows nothing of D3D12's fences here.
+        // CUDA knows nothing of D3D12's fences here. Start the deadline after
+        // submission so one-time shader setup (such as a cold couch menu open)
+        // does not eat the GPU wait budget.
+        let deadline = Instant::now() + LIMIT;
         wait_fence_until(&converted.fence, converted.value, deadline)
             .context("waiting for the compute conversion")?;
         self.converter.release_completed();
