@@ -142,6 +142,9 @@ typedef struct {
     // The same for the last long stall (stallGaps), so AudioBufferPolicy can measure recurring
     // long pauses; mirrors nightjar_policy::audio_reserve::LONG_COVER_US in Java.
     atomic_uint stallTargetFrames;
+    // Lowest queued fill (frames) after a read while primed and not concealing, taken and reset
+    // by nativeAudioStats. UINT32_MAX when no read happened in the window.
+    atomic_uint minFillFrames;
     // Client-side local gain stored as Q15 attenuation (0 = 1.0f unity, LOCAL_GAIN_UNITY_Q15 = 0.0f mute).
     atomic_uint localGainAttenuationQ15;
 } AudioOutput;
@@ -282,6 +285,14 @@ static void audioFill(AudioOutput* output, int16_t* pcm, uint32_t frames) {
     uint32_t gainQ15 = audioLocalGainQ15(output);
     uint32_t previousFill = output->queue.shortFillFrames;
     uint32_t played = audioQueueRead(&output->queue, pcm, frames);
+    if (output->queue.primed && !output->concealing) {
+        uint32_t fill = atomic_load_explicit(&output->queue.writtenFrames, memory_order_acquire)
+                - atomic_load_explicit(&output->queue.readFrames, memory_order_relaxed);
+        uint32_t lowest = atomic_load_explicit(&output->minFillFrames, memory_order_relaxed);
+        while (fill < lowest && !atomic_compare_exchange_weak_explicit(&output->minFillFrames, &lowest, fill,
+                memory_order_relaxed, memory_order_relaxed)) {
+        }
+    }
     if (gainQ15 == 0u) {
         // Silence consumed pre-mute ring samples immediately while preserving queue, gap,
         // and late-frame accounting; also clear any retained concealment tail and lastFrame.
@@ -619,6 +630,7 @@ Java_com_limelight_binding_audio_AndroidAudioRenderer_nativeOpenAudio(JNIEnv* en
     atomic_init(&output->jitterTargetFrames, 0);
     atomic_init(&output->stallGaps, 0);
     atomic_init(&output->stallTargetFrames, 0);
+    atomic_init(&output->minFillFrames, UINT32_MAX);
     atomic_init(&output->localGainAttenuationQ15, 0u);
     output->rate = (uint32_t)rate;
     // The concealer decodes stereo only; a surround stall plays silence.
@@ -953,6 +965,7 @@ Java_com_limelight_binding_audio_AndroidAudioRenderer_nativeAudioStats(JNIEnv* e
     int underruns = (int)atomic_load(&output->queue.underruns);
     // The software starvation count is still valid if hardware xruns are unsupported.
     unsigned jitterGaps = atomic_load_explicit(&output->jitterGaps, memory_order_acquire);
+    uint32_t minFill = atomic_exchange_explicit(&output->minFillFrames, UINT32_MAX, memory_order_acq_rel);
     jint stats[] = {output->AAudioStream_getFramesPerBurst(output->stream),
             (jint)output->queue.capacity,
             (jint)atomic_load(&output->queue.targetFrames),
@@ -963,7 +976,8 @@ Java_com_limelight_binding_audio_AndroidAudioRenderer_nativeAudioStats(JNIEnv* e
             (jint)atomic_load(&output->concealedFrames), (jint)atomic_load(&output->skippedFrames),
             (jint)jitterGaps, (jint)atomic_load(&output->stallGaps),
             (jint)atomic_load_explicit(&output->jitterTargetFrames, memory_order_relaxed),
-            (jint)atomic_load_explicit(&output->stallTargetFrames, memory_order_relaxed)};
+            (jint)atomic_load_explicit(&output->stallTargetFrames, memory_order_relaxed),
+            (jint)(minFill == UINT32_MAX ? -1 : (jint)minFill)};
     const jsize count = sizeof(stats) / sizeof(stats[0]);
     jintArray result = (*env)->NewIntArray(env, count);
     if (result) (*env)->SetIntArrayRegion(env, result, 0, count, stats);

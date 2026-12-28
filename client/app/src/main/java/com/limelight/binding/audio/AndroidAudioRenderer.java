@@ -991,7 +991,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
 
     // nativeAudioStats: gaps the reserve could still grow to cover (aaudio_output.c), and longer ones.
     static final int STAT_JITTER_GAPS = 11, STAT_STALLS = 12, STAT_JITTER_TARGET = 13,
-            STAT_STALL_TARGET = 14;
+            STAT_STALL_TARGET = 14, STAT_LOWEST_FILL = 15;
 
     /** A native stats field, or 0 when an older stub returned a shorter array. */
     static int stat(int[] stats, int index) {
@@ -1070,9 +1070,11 @@ public class AndroidAudioRenderer implements AudioRenderer {
             // and gives the growth back after 30 s clean. Device xruns grow only the device buffer,
             // the callback keeps that one full of whatever it has. Only jitter grows the reserve
             // (reserveStarvations).
+            int lowestFill = stats != null && stats.length > STAT_LOWEST_FILL
+                    ? stats[STAT_LOWEST_FILL] : -1;
             int reserve = reservePolicy.sample(stat(stats, STAT_JITTER_GAPS), now,
                     stat(stats, STAT_JITTER_TARGET), stat(stats, STAT_STALLS),
-                    stat(stats, STAT_STALL_TARGET));
+                    stat(stats, STAT_STALL_TARGET), lowestFill);
             int device = bufferPolicy.sample(stats[5], now);
             boolean resized = reserve != stats[2] || device != stats[4];
             if (reservePolicy.limit() != appliedReserveLimit) {
