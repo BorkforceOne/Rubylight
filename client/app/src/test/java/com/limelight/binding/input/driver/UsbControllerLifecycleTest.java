@@ -3,6 +3,7 @@ package com.limelight.binding.input.driver;
 import android.app.Activity;
 import android.app.Application;
 import android.content.BroadcastReceiver;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -220,6 +221,9 @@ public class UsbControllerLifecycleTest {
                 battery.countDown();
             }
         };
+        // This USB-only fixture has no Shield service. Otherwise Robolectric connects a null binder.
+        shadowOf(app).declareComponentUnbindable(new ComponentName(
+                "com.nvidia.blakepairing", "com.nvidia.blakepairing.AccessoryService"));
         try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
             ControllerHandler handler = new ControllerHandler(activity.get(), connection, null, new PreferenceConfiguration());
             try {
