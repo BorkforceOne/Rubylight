@@ -220,7 +220,7 @@ fn older_steam_exports_need_a_unique_manifest_directory() {
     games[0].steam_id = None;
     std::fs::write(
         root.join("steamapps/appmanifest_730.acf"),
-        r#""AppState" { "appid" "730" "installdir" "Game570" }"#,
+        r#""AppState" { "appid" "730" "name" "Game 730" "installdir" "Game570" }"#,
     )
     .unwrap();
     playnite::identify_steam(&mut games, discover);
