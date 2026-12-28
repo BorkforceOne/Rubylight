@@ -34,11 +34,11 @@ test('a refresh reply that is not JSON signs out instead of throwing', () => {
   assert.match(read('lib/api.ts'), /try \{\s*body = JSON\.parse\(text\) as IssuedSession;\s*\} catch \{\s*return false;\s*\}/);
 });
 
-test('Settings can list only the settings changed from their defaults', () => {
+test('Settings can list customized settings, including explicit overrides', () => {
   const settings = read('pages/Settings.svelte');
   assert.match(settings, /<span>Customized only<\/span>\s*<Switch checked=\{customizedOnly\} onchange=\{setCustomizedOnly\} \/>/);
   assert.match(settings, /const browsingResults = \$derived\(searching \|\| review !== 'all' \|\| customizedOnly\);/);
-  assert.match(settings, /return setting !== undefined && differsFromDefault\(setting, edits, config\);/);
+  assert.match(settings, /return setting !== undefined && customized\(setting, edits, config\);/);
   assert.match(settings, /listingCustomized \? 'All settings are at their defaults'/);
   assert.match(settings, /clearView\(\);\s*navigate\(id \? `\/settings\/\$\{id\}` : '\/settings'\);/);
 });

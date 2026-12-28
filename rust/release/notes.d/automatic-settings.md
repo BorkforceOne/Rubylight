@@ -1,0 +1,1 @@
+- **Automatic settings** in each group lets you adjust what Rubylight normally chooses. Your overrides stay visible, even when a value matches the preset. Reset error correction or the display restore delay to let Rubylight adapt to the connection again.

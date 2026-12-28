@@ -256,6 +256,7 @@ export const settings: Setting[] = [
     group: 'Bitrate and network',
     control: { kind: 'number', min: 0, max: 80, step: 1, unit: '%' },
     default: 20,
+    defaultText: 'Automatic',
   },
   {
     key: 'pyrowave_critical_fec_percentage',

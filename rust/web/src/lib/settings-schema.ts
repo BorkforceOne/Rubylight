@@ -223,6 +223,8 @@ export function placeText(setting: Setting): string {
 export interface LayoutGroup {
   name: string;
   settings: Setting[];
+  /** Applicable rows reached through Automatic settings in this group. */
+  automatic?: Setting[];
 }
 
 export interface TabLayout {
@@ -239,17 +241,23 @@ export interface LayoutInput {
   visible?: (setting: Setting) => boolean;
   /** A direct link can open an automatic setting without changing it. */
   requested?: string;
+  /** Keep controls in the open fold while they are being edited. */
+  automaticOpen?: Readonly<Record<string, boolean>>;
   /** Launcher groups to list in full (opened by a link to the group or to one of its settings). */
   revealed?: ReadonlySet<string>;
 }
 
-function grouped(list: readonly Setting[], tab: TabId, name: (setting: Setting) => string): LayoutGroup[] {
+function grouped(list: readonly Setting[], tab: TabId, name: (setting: Setting) => string, input: LayoutInput): LayoutGroup[] {
   const groups: LayoutGroup[] = [];
   for (const setting of list) {
     const key = name(setting);
     let group = groups.find((candidate) => candidate.name === key);
     if (!group) groups.push((group = { name: key, settings: [] }));
-    group.settings.push(setting);
+    if (AUTOMATIC_KEYS.has(setting.key) && setting.key !== input.requested && (input.automaticOpen?.[key] || !input.changed(setting))) {
+      (group.automatic ??= []).push(setting);
+    } else {
+      group.settings.push(setting);
+    }
   }
   return groups.sort((a, b) => groupRank(tab, a.name) - groupRank(tab, b.name));
 }
@@ -262,9 +270,7 @@ function grouped(list: readonly Setting[], tab: TabId, name: (setting: Setting) 
  * inside another row (partOf).
  */
 export function tabLayout(tab: TabId, settings: readonly Setting[], input: LayoutInput): TabLayout {
-  const visible = (setting: Setting) =>
-    (input.visible?.(setting) ?? true) &&
-    (!AUTOMATIC_KEYS.has(setting.key) || setting.key === input.requested || input.changed(setting));
+  const visible = (setting: Setting) => input.visible?.(setting) ?? true;
   const revealed = input.revealed ?? new Set<string>();
   if (tab === 'advanced') {
     const own = settings.filter((setting) => {
@@ -272,7 +278,7 @@ export function tabLayout(tab: TabId, settings: readonly Setting[], input: Layou
       const native = topicTab(setting) === 'advanced' && (tier === 'everyday' || tier === 'home');
       return visible(setting) && (tier === 'always-on' || tier === 'diagnostic' || native);
     });
-    return { groups: grouped(own, tab, (setting) => setting.group ?? ''), gameSources: false };
+    return { groups: grouped(own, tab, (setting) => setting.group ?? '', input), gameSources: false };
   }
   const inTopic = settings.filter((setting) => topicTab(setting) === tab);
   const shown = inTopic.filter((setting) => {
@@ -281,7 +287,7 @@ export function tabLayout(tab: TabId, settings: readonly Setting[], input: Layou
     if (tier === 'home' || tier === 'everyday' || input.changed(setting)) return true;
     return tier === 'games-page' && revealed.has(topicGroup(setting));
   });
-  const groups = grouped(shown, tab, topicGroup);
+  const groups = grouped(shown, tab, topicGroup, input);
   const sources = tab === 'games' && inTopic.some((setting) => GAMES_PAGE_KEY_SET.has(setting.key) && !revealed.has(topicGroup(setting)));
   if (sources) {
     groups.push({ name: GAME_SOURCES, settings: [] });

@@ -16,7 +16,7 @@ import {
 } from '../../lib/settings-schema';
 import type { Setting } from '../../lib/settings-types';
 import { matchesWords, settingRank } from './search';
-import { differsFromDefault, effective, explicitSettings, has, isSet, normalise, NOT_SETTINGS, toText, type Edits } from './values';
+import { askedFor, automaticNumbers, customized, effective, has, isSet, normalise, NOT_SETTINGS, toText, type Edits } from './values';
 
 // Configuration keys are for people editing the settings file or following
 // a guide; the choice is remembered in this browser.
@@ -164,14 +164,14 @@ export function buildRowModel(
   const pnpSetting =
     setting.control.kind === 'adapter' && setting.control.pnp ? defaults.get(setting.control.pnp) : undefined;
   const part = dailySetting ?? fixedSetting ?? pnpSetting;
+  const automatic = automaticNumbers.has(setting.key) && !isSet(setting, edits, config);
   return {
     part,
-    value: normalise(setting, effective(setting, edits, config)),
+    value: automatic ? null : normalise(setting, effective(setting, edits, config)),
     stored: has(config, setting.key) || (!!part && has(config, part.key)),
     changed: has(changes, setting.key) || (!!part && has(changes, part.key)),
     resetting: edits[setting.key] === null && has(config, setting.key),
-    differs: (explicitSettings.has(setting.key) && isSet(setting, edits, config))
-      || differsFromDefault(setting, edits, config) || (!!part && differsFromDefault(part, edits, config)),
+    differs: customized(setting, edits, config) || (!!part && customized(part, edits, config)),
     fixed: fixedSetting
       ? {
           setting: fixedSetting,
@@ -249,7 +249,7 @@ export function customizedReviewKeys(
 ): string[] {
   return [
     ...described
-      .filter((setting) => differsFromDefault(setting, edits, config) || pending.has(setting.key))
+      .filter((setting) => askedFor(setting, edits, config, pending))
       .map((setting) => setting.key),
     ...unknownKeys,
   ];

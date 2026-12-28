@@ -170,7 +170,7 @@
       const changedExternally =
         !editingCustom &&
         (!sameValue(nextValue, lastValue) || (lastInvalid !== undefined && nextInvalid === undefined));
-      if (changedExternally && matchedPreset !== '' && nextInvalid === undefined) {
+      if (changedExternally && (matchedPreset !== '' || nextValue === null) && nextInvalid === undefined) {
         customChosen = false;
       }
       lastValue = nextValue;
@@ -210,7 +210,7 @@
     oninvalid?.(null);
     if (control.kind === 'number') {
       numberText = choice;
-      onchange(Number(choice));
+      onchange(choice === '' ? null : Number(choice));
     } else {
       onchange(choice);
     }
@@ -291,7 +291,11 @@
       aria-describedby={describe()}
       onchange={(event) => void choosePreset(event.currentTarget.value)}
     >
-      {#if !custom && presetValue === ''}<option value="" selected>Not set</option>{/if}
+      {#if control.kind === 'number' && setting.defaultText}
+        <option value="" selected={!custom && presetValue === ''}>{setting.defaultText}</option>
+      {:else if !custom && presetValue === ''}
+        <option value="" selected>Not set</option>
+      {/if}
       {#each presets as option (option.value)}
         <option value={option.value} selected={!custom && option.value === presetValue}>{option.label}</option>
       {/each}

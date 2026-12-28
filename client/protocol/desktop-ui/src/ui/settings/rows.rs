@@ -383,8 +383,6 @@ pub(in crate::ui) const MAIN_KEYS: [(&str, &[&str]); SECTION_COUNT] = [
             "controllers",
             "controller_button_mapping",
             "controller_test",
-            "seekbar_deadzone",
-            "seekbar_trigger_deadzone",
             "list_rumble_feel",
         ],
     ),
@@ -409,13 +407,7 @@ pub(in crate::ui) const MAIN_KEYS: [(&str, &[&str]); SECTION_COUNT] = [
     ),
     (
         "streaming",
-        &[
-            "checkbox_enable_perf_overlay",
-            "performance_overlay_position",
-            "performance_overlay_size",
-            "performance_overlay_panel_opacity",
-            "network_tests",
-        ],
+        &["checkbox_enable_perf_overlay", "network_tests"],
     ),
     (
         "app",
@@ -432,9 +424,6 @@ pub(in crate::ui) const MAIN_KEYS: [(&str, &[&str]); SECTION_COUNT] = [
         "advanced",
         &[
             "video_format",
-            "list_hdr_format",
-            "sharp_color",
-            "checkbox_enable_sdr_10bit",
             "checkbox_phone_performance_hints",
             "list_decoder_cpu_warmup",
             "gpu_driver",

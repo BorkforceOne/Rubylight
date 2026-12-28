@@ -16,7 +16,7 @@ pub(super) fn draw_advanced_sections(
 ) {
     let layered = ctx.layered;
     rows.section(ui, en("Expert"));
-    super::video_sections::draw_codec_rows(ui, s, rows, ctx);
+    super::video_sections::draw_codec_row(ui, s, rows, ctx);
     let local_tools = !layered && !rows.tv;
     let links = &mut *ctx.links;
     let pace_pcs = ctx.pace_pcs;
@@ -77,6 +77,7 @@ pub(super) fn draw_advanced_sections(
             },
         );
     }
+    super::video_sections::draw_color_rows(ui, s, rows);
     setting_row(
         ui,
         s,

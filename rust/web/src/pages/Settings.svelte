@@ -35,7 +35,7 @@
   import { foundAs, matchesWords, searchWords } from '../components/settings/search';
   import * as page from '../components/settings/settings-page';
   import {
-    applyChanges, askedFor, caution, computeChanges, currentValues, differsFromDefault, effective,
+    applyChanges, askedFor, caution, computeChanges, currentValues, customized, effective,
     awaitingRestart, foldStatus, handSetCautions, has, isSet, normalise, reviewValue, sameValue, settingsOnly,
     offeredHere, undoEdit, virtualDisplayUsed, withHostGates, type Edits,
   } from '../components/settings/values';
@@ -146,9 +146,7 @@
   const presetProblem = $derived(presetNotice(has(edits, PRESET) ? edits[PRESET] : config[PRESET]));
   /** Settings the preset covers that have a value of their own, even one equal to the preset's. */
   const handSet = $derived(
-    preset.id === 'balanced'
-      ? []
-      : described.filter((setting) => covered.includes(setting.key) && isSet(setting, edits, config)),
+    described.filter((setting) => covered.includes(setting.key) && isSet(setting, edits, config)),
   );
   const pending = $derived(new Set([...Object.keys(changes), ...Object.keys(invalid)]));
   $effect(() => { if (!pending.size) saveError = ''; });
@@ -177,6 +175,7 @@
   // Opened by the user. A tab's groups in TRAILING_GROUPS and FOLDED_GROUPS start collapsed; a changed
   // group starts open.
   let foldOpen = $state<Record<string, boolean>>({});
+  let automaticOpen = $state<Record<string, boolean>>({});
   /** The launchers' option groups a link opened in full (the Games tab otherwise lists them as one row). */
   let launcherOpen = $state<Record<string, boolean>>({});
 
@@ -189,7 +188,10 @@
     tabLayout(
       active.id,
       described.filter((setting) => !setting.partOf),
-      { changed: asked, visible: reachable, requested: linked?.key, revealed: new Set(Object.keys(launcherOpen).filter((name) => launcherOpen[name])) },
+      {
+        changed: asked, visible: reachable, requested: linked?.key, automaticOpen,
+        revealed: new Set(Object.keys(launcherOpen).filter((name) => launcherOpen[name])),
+      },
     ),
   );
   const debugGroup = $derived(layout.groups.find((group) => group.name === DEBUG_GROUP));
@@ -343,7 +345,7 @@
     if (!customizedOnly) return true;
     if (reviewKeys.includes(key) || pending.has(key) || unknownKeys.includes(key)) return true;
     const setting = defaults.get(key);
-    return setting !== undefined && differsFromDefault(setting, edits, config);
+    return setting !== undefined && customized(setting, edits, config);
   };
   function setCustomizedOnly(checked: boolean) {
     customizedOnly = checked;
@@ -571,6 +573,23 @@
     {#each group.settings as setting (setting)}
       {@render row(setting, !visible(setting))}
     {/each}
+    {#if group.automatic?.length}
+      <div class="automatic">
+        <Disclosure
+          variant="inline"
+          title="Automatic settings"
+          meta={group.automatic.length <= 2 ? group.automatic.map((item) => item.label).join(', ') : `(${group.automatic.length})`}
+          open={automaticOpen[group.name] ?? false}
+          ontoggle={(open) => (automaticOpen[group.name] = open)}
+        >
+          {#if automaticOpen[group.name]}
+            {#each group.automatic as setting (setting)}
+              {@render row(setting, !visible(setting))}
+            {/each}
+          {/if}
+        </Disclosure>
+      </div>
+    {/if}
   </div>
 {/snippet}
 
@@ -616,7 +635,7 @@
       {@render otherKeys(unknownKeys, true)}
     </Disclosure>
   {:else if TRAILING_GROUPS.has(item.name) || FOLDED_GROUPS.has(item.name)}
-    {@const fold = foldStatus(item.settings, edits, config, pending)}
+    {@const fold = foldStatus(item.settings.concat(item.automatic ?? []), edits, config, pending)}
     <!-- Opened by the user. A customized value opens it until the user closes it; an unsaved one keeps it open. -->
     <Disclosure
       id={anchor}
@@ -841,6 +860,31 @@
   .load-error { align-items: center; justify-content: space-between; flex-wrap: wrap; }
   .placeholder { font-size: var(--text-sm); }
   .rows { display: grid; }
+  .automatic { border-top: 1px solid var(--line); }
+  .automatic :global(.inline > summary) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    width: 100%;
+    margin: 0;
+    padding: var(--space-2) var(--inset);
+  }
+  .automatic :global(.inline > summary::after) {
+    grid-column: 3;
+    grid-row: 1;
+    margin-inline-end: var(--space-1);
+  }
+  @container (max-width: 640px) {
+    .automatic :global(.inline > summary) {
+      grid-template-columns: 1fr auto;
+      row-gap: 2px;
+    }
+    .automatic :global(.inline > summary::after) {
+      grid-column: 2;
+      grid-row: 1 / span 2;
+    }
+  }
+  .automatic :global(.inline > .content) { margin-top: 0; }
+  .automatic :global(.setting),
   .rows > :global(.setting + .setting),
   .rows > :global([data-mcp-setup] + .setting),
   .rows > :global([data-assistant] + .setting) { border-top: 1px solid var(--line); }

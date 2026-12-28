@@ -154,6 +154,7 @@ export const settings: Setting[] = [
     group: 'After a stream',
     control: { kind: 'number', min: 0, max: 2592000000, step: 100, unit: 'ms', presets: [{ value: 0, label: 'Right away' }, { value: 1000, label: '1 second' }, { value: 3000, label: '3 seconds' }, { value: 10000, label: '10 seconds' }, { value: 30000, label: '30 seconds' }] },
     default: 3000,
+    defaultText: 'Automatic',
   },
   {
     key: 'dd_paused_virtual_display_timeout_secs',

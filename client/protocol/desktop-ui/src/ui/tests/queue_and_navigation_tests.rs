@@ -810,7 +810,7 @@ fn settings_main_rows_are_androids_tiers() {
             && main_row("mouse_mode")
             && main_row("controllers")
             && main_row("controller_test")
-            && main_row("trigger_deadzone")
+            && main_row("disable_rumble")
             && main_row("open_on_start")
     );
     assert!(
@@ -824,7 +824,9 @@ fn settings_main_rows_are_androids_tiers() {
             && !main_row("mobile_bitrate")
             && !main_row("keyboard_follows_text_fields")
             && !main_row("clipboard_sync")
+            && !main_row("deadzone")
             && !main_row("stick_outer_deadzone")
+            && !main_row("trigger_deadzone")
             && !main_row("controller_motion")
             && !main_row("quick_resume")
             && !main_row("pin_lock")

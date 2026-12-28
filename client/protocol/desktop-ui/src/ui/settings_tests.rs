@@ -905,6 +905,47 @@ fn a_section_opens_from_its_entry_by_mouse_and_by_controller() {
     );
 }
 
+#[test]
+fn controller_overlay_and_color_tuning_open_with_their_sections_more_row() {
+    let mut f = settings_with(Settings {
+        overlay: true,
+        ..Settings::default()
+    });
+    for (section, main, tuning) in [
+        (
+            "Controller",
+            "disable_rumble",
+            &["deadzone", "trigger_deadzone"][..],
+        ),
+        (
+            "Streaming",
+            "overlay",
+            &["overlay_position", "overlay_size", "overlay_panel_opacity"],
+        ),
+        ("Expert", "codec", &["prefer_yuv444", "sdr_10bit"]),
+    ] {
+        in_section(&mut f, section);
+        let closed = setting_keys(&f);
+        assert!(closed.contains(&main), "{section}: {closed:?}");
+        let more = fold_words(&f).expect("a More row");
+        click_text(&mut f, &more);
+        let open = &f.l.settings_view.drawn;
+        for key in tuning {
+            assert!(!closed.contains(key), "{section}: {closed:?}");
+            assert!(open.contains(&(*key, true)), "{section}: {open:?}");
+        }
+        let first = open.iter().position(|(_, folded)| *folded).unwrap();
+        assert!(
+            open[first..].iter().all(|(key, _)| !main_row(key)),
+            "{section}: {open:?}"
+        );
+    }
+    f.l.settings.hdr = true;
+    f.settle();
+    assert!(f.l.settings_view.drawn.contains(&("hdr_format", true)));
+    assert!(!setting_keys(&f).contains(&"sdr_10bit"));
+}
+
 /// Each section shows its main rows (Android's `settings_tiers.xml`), then one row that says how
 /// many more it holds and opens them; it closes them again. A search finds folded rows anyway.
 #[test]

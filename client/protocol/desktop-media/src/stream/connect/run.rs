@@ -22,6 +22,7 @@ use nightjar_core::connect::{
     preflight as core_preflight,
 };
 
+use nightjar_policy::bitrate::wired_start_kbps;
 use nightjar_policy::quick_suspend::PauseOffer;
 
 /// Only ask when this host explicitly offers a guarded start to this client. An old cached
@@ -94,18 +95,29 @@ pub(super) fn path_start(
 }
 
 /// A split, a rejoin and a recovery already have their own budget, as does PyroWave.
-pub(super) fn may_use_measured_start(plan: &LaunchPlan, role: AppRole, pyrowave: bool) -> bool {
+pub(super) fn fresh_auto_start(plan: &LaunchPlan, role: AppRole, pyrowave: bool) -> bool {
     !pyrowave
         && role == AppRole::Stream
-        && plan.settings.stream_tips
+        && plan.app.control == nightjar_core::http::AppControl::None
         && plan.settings.bitrate_kbps == 0
         && !plan.settings.lower_bitrate.keeps()
         && !plan.resume
         && !plan.reconnecting
+        && plan.recovery.is_none()
         && !plan.start_or_resume
         && !plan.join
+        && !plan.joined
+        && !crate::second_screen::this_process()
         && plan.bitrate_before_manual.is_none()
         && plan.resume_bitrate_kbps.is_none()
+}
+
+/// Only the port toward this PC counts. The default route and PyroWave overrides can differ.
+pub(super) fn wired_port_mbps(route: &crate::network::Route, punched: bool) -> u32 {
+    match route.toward {
+        Ok(path) if !path.wireless && !route.vpn && !punched => path.link_mbps,
+        _ => 0,
+    }
 }
 
 /// Reads the PC's own list of what it can before a stream that may ask for its headphone
@@ -358,7 +370,7 @@ pub(crate) fn connect(
                 timeline.step("path test", || client.probe_path(&plan.info))
             })
         });
-    let (bitrate, bitrate_lowered) = launch_bitrate(
+    let (mut bitrate, bitrate_lowered) = launch_bitrate(
         settings,
         (width, height, fps),
         pyrowave,
@@ -372,27 +384,28 @@ pub(crate) fn connect(
             pyrowave_start_line(bitrate, width, height, fps, link_mbps)
         );
     }
-    let bitrate = if may_use_measured_start(plan, role, pyrowave)
-        && let Ok(dir) = crate::config::config_dir()
-    {
-        crate::config::Store::tips_in(&dir).start(
-            &plan.record,
-            &network,
-            bitrate,
-            nightjar_desktop_config::tips::now(),
-        )
-    } else {
-        bitrate
-    };
-    if interrupt.is_interrupted() {
-        client.cancel_pending_requests();
-        return Err("Cancelled.".into());
-    }
     let punched = plan
         .record
         .address
         .parse()
         .is_ok_and(nightjar_core::internet::is_tunnel);
+    if fresh_auto_start(plan, role, pyrowave) {
+        bitrate = wired_start_kbps(bitrate, wired_port_mbps(&route, punched));
+        if settings.stream_tips
+            && let Ok(dir) = crate::config::config_dir()
+        {
+            bitrate = crate::config::Store::tips_in(&dir).start(
+                &plan.record,
+                &network,
+                bitrate,
+                nightjar_desktop_config::tips::now(),
+            );
+        }
+    }
+    if interrupt.is_interrupted() {
+        client.cancel_pending_requests();
+        return Err("Cancelled.".into());
+    }
     let (location, route_packet_size) =
         location_for_route(location_override(), route.vpn || punched);
     let mut packet_size = route_packet_size;

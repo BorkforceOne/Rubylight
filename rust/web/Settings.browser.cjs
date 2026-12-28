@@ -92,6 +92,7 @@ async function openGroup(page, name) {
   const section = fold(page, name);
   if (!await section.evaluate(node => node.open)) await section.locator(':scope > summary').click();
 }
+const automatic = (page, group) => fold(page, group).locator('.automatic summary');
 const setting = (page, key) => page.locator(`[data-setting="${key}"]`);
 const search = (page, text) => page.getByRole('searchbox', { name: 'Search settings' }).fill(text);
 async function save(page) {
@@ -351,12 +352,63 @@ test('search finds menu choices and category context, and explains hidden depend
   }
 });
 
+test('a folded default can be pinned, undone and found without knowing its key', async t => {
+  const { page, writes } = await fixture(t);
+  await page.goto(base + '/settings/picture');
+  await openGroup(page, 'Bitrate and network');
+  const more = automatic(page, 'Bitrate and network');
+  const fec = setting(page, 'fec_percentage');
+  const input = fec.getByRole('spinbutton');
+  assert.equal(await fec.count(), 0);
+  await more.waitFor();
+  await more.press('Enter');
+  await input.waitFor();
+  assert.equal(await input.inputValue(), '');
+  assert.equal(await input.getAttribute('placeholder'), 'Automatic');
+  assert.equal(await setting(page, 'pyrowave_critical_fec_percentage').count(), 0);
+  await input.pressSequentially('20');
+  assert.equal(await input.inputValue(), '20');
+  assert.ok(await input.evaluate(node => node === document.activeElement));
+  await more.click();
+  await input.waitFor();
+  assert.equal(await setting(page, 'packet_pacing').count(), 0);
+  await save(page);
+  await page.reload();
+  await input.waitFor();
+  assert.equal(await input.inputValue(), '20');
+  assert.match(await fold(page, 'Bitrate and network').locator(':scope > summary').innerText(), /1 customized/);
+  await page.getByRole('switch', { name: 'Customized only' }).check();
+  await fec.getByRole('button', { name: /^Reset/ }).click();
+  assert.equal(await input.inputValue(), '');
+  await fec.getByRole('button', { name: /^Undo/ }).click();
+  assert.equal(await input.inputValue(), '20');
+  assert.deepEqual(writes, [{ fec_percentage: 20 }]);
+});
+
+test('automatic display restore and a fixed three seconds are distinct choices', async t => {
+  const { page, writes } = await fixture(t);
+  await page.goto(base + '/settings/picture');
+  await openGroup(page, 'After a stream');
+  await automatic(page, 'After a stream').click();
+  const select = setting(page, 'dd_config_revert_delay').getByRole('combobox');
+  await select.waitFor();
+  assert.equal(await select.locator('option:checked').innerText(), 'Automatic');
+  await select.selectOption('3000');
+  await save(page);
+  await page.reload();
+  await select.waitFor();
+  assert.equal(await select.inputValue(), '3000');
+  await select.selectOption({ label: 'Automatic' });
+  await save(page);
+  assert.deepEqual(writes, [{ dd_config_revert_delay: 3000 }, { dd_config_revert_delay: null }]);
+});
+
 test('rows show the default only when it differs, and config keys only on request', async t => {
   const { page, writes } = await fixture(t, { fec_percentage: 30, bitrate_adaptation: 'on' });
   await page.goto(base + '/settings/picture');
   await showAdvanced(page);
   const fec = setting(page, 'fec_percentage');
-  assert.match(await fec.innerText(), /Default: 20%/);
+  assert.match(await fec.innerText(), /Default: Automatic/);
   await fec.getByRole('button', { name: 'Reset to default for Error correction (FEC)', exact: true }).waitFor();
   // Stored, but the same as the default: nothing to reset.
   assert.doesNotMatch(await setting(page, 'bitrate_adaptation').innerText(), /Default|Reset/);
@@ -370,10 +422,14 @@ test('rows show the default only when it differs, and config keys only on reques
   // An empty number field uses the default, and says so.
   const input = fec.getByRole('spinbutton');
   await input.fill('');
-  assert.equal(await input.getAttribute('placeholder'), 'Default: 20');
+  assert.equal(await input.getAttribute('placeholder'), 'Automatic');
   await save(page);
   assert.deepEqual(writes, [{ fec_percentage: null }]);
-  assert.equal(await input.inputValue(), '20');
+  await fec.waitFor({ state: 'detached' });
+  await openGroup(page, 'Bitrate and network');
+  await automatic(page, 'Bitrate and network').click();
+  await input.waitFor();
+  assert.equal(await input.inputValue(), '');
   assert.doesNotMatch(await fec.innerText(), /Default|Reset/);
   // The keys switch shows every key and is remembered in this browser.
   await page.getByRole('switch', { name: 'Show config keys', exact: true }).check();
@@ -382,6 +438,7 @@ test('rows show the default only when it differs, and config keys only on reques
   await showAdvanced(page);
   // The group folds again once the last customized value has been reset.
   await openGroup(page, 'Bitrate and network');
+  await automatic(page, 'Bitrate and network').click();
   await setting(page, 'fec_percentage').locator('code', { hasText: 'fec_percentage' }).waitFor();
   assert.equal(await page.getByRole('switch', { name: 'Show config keys', exact: true }).isChecked(), true);
   await page.getByRole('switch', { name: 'Show config keys', exact: true }).uncheck();
@@ -411,6 +468,9 @@ test('controls share a right-hand column on wide screens and stack under the tex
   const { page } = await fixture(t);
   await page.goto(base + '/settings/picture');
   await showAdvanced(page);
+  await openGroup(page, 'Bitrate and network');
+  await automatic(page, 'Bitrate and network').click();
+  await openGroup(page, 'Frame pacing');
   const box = (row, locator) => setting(page, row).locator(locator).first().boundingBox();
   const label = await box('bitrate_adaptation', 'label');
   const select = await box('bitrate_adaptation', 'select');
