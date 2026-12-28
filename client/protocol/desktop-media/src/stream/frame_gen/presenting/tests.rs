@@ -415,15 +415,25 @@ fn residual_presents_exclude_refusals_and_fallbacks() {
     let plan = Plan::Residual(1.0);
     assert!(own.draw_phase(42_000, false, plan) > 2.0);
     own.refused(42_000);
+    assert_eq!(own.residual_shown(42_100), None);
+    assert_eq!(own.residual_shown(50_500), Some(0.0));
     own.begin(50_500, true, None, None);
-    assert!(!own.residual_draw);
+    assert_eq!(own.residual_draw, 0.0);
     assert!(own.draw_phase(50_500, false, plan) > 2.0);
     own.drawn_as_it_came(50_500);
     own.presented(50_500, None);
     assert_eq!(own.residual_presents, 0);
+    assert_eq!(own.residual_shown(58_833), Some(0.0));
     assert!(own.draw_phase(58_833, false, plan) > 2.0);
     own.presented(58_833, None);
     assert_eq!(own.residual_presents, 1);
+    assert_eq!(own.residual_shown(67_166), Some(1.0));
+    own.draw_phase(67_166, false, Plan::Residual(0.5));
+    own.refused(67_166);
+    assert_eq!(own.residual_shown(75_500), Some(1.0));
+    own.draw_phase(75_500, false, Plan::CameraOnly);
+    own.presented(75_500, None);
+    assert_eq!(own.residual_shown(83_833), Some(0.0));
 }
 
 #[test]

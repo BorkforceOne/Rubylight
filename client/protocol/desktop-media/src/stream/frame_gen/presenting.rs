@@ -133,8 +133,10 @@ pub struct Presenting<G> {
     /// Generated pictures drawn but not presented: too late, or the display took none.
     late: u32,
     refused: u32,
-    /// Count the residual path only once the display takes the draw.
-    residual_draw: bool,
+    /// Object-motion weights for the current draw and the last accepted present.
+    /// A refusal leaves the latter alone. A fallback shows no object motion.
+    residual_draw: f32,
+    residual_shown: f32,
     residual_presents: u32,
     /// Which ways of showing were named in the log. A display that follows the pictures may change often.
     said: [bool; 3],
@@ -161,7 +163,8 @@ impl<G> Presenting<G> {
             not_before_us: 0,
             late: 0,
             refused: 0,
-            residual_draw: false,
+            residual_draw: 0.0,
+            residual_shown: 0.0,
             residual_presents: 0,
             said: [false; 3],
         }
@@ -278,7 +281,7 @@ impl<G> Presenting<G> {
         waiting: Option<u64>,
         own: Option<bool>,
     ) -> bool {
-        self.residual_draw = false;
+        self.residual_draw = 0.0;
         self.chosen = own.is_some();
         self.fills = idle
             && self.ready()
@@ -328,12 +331,15 @@ impl<G> Presenting<G> {
         self.shared.draw(at_us, &self.screen, covered || !moves)
     }
 
-    /// Only a usable search on this exact pair can change a stationary view.
-    pub fn residual_ready(&self, now_us: u64) -> bool {
-        self.current
+    /// The weight to compare with the next draw, only while this pair can
+    /// update a stationary view and the display can take another present.
+    pub fn residual_shown(&self, now_us: u64) -> Option<f32> {
+        (self.current
+            && now_us >= self.not_before_us
             && self.shared.on()
             && self.shared.schedule.adjacent_pair()
-            && self.shared.schedule.phase_at(now_us, &self.screen) > 0.0
+            && self.shared.schedule.phase_at(now_us, &self.screen) > 0.0)
+            .then_some(self.residual_shown)
     }
 
     /// Apply Motion Cover's choice only at the shader boundary. The presentation
@@ -345,13 +351,16 @@ impl<G> Presenting<G> {
             plan
         };
         let phase = self.phase(at_us, new, plan == Plan::CameraOnly);
-        self.residual_draw = matches!(plan, Plan::Residual(_)) && phase > 0.0;
+        self.residual_draw = match plan {
+            Plan::Residual(weight) if phase > 0.0 => weight,
+            _ => 0.0,
+        };
         plan.shader_phase(phase)
     }
 
     /// The draw could not move its picture on after all.
     pub fn drawn_as_it_came(&mut self, at_us: u64) {
-        self.residual_draw = false;
+        self.residual_draw = 0.0;
         self.shared.draw(at_us, &self.screen, true);
     }
 
@@ -373,7 +382,8 @@ impl<G> Presenting<G> {
         } else if !self.current {
             return;
         }
-        if residual && new.is_none() {
+        self.residual_shown = residual;
+        if residual > 0.0 && new.is_none() {
             self.residual_presents += 1;
         }
         self.shared.presented(at_us, new.is_some());

@@ -256,14 +256,18 @@ impl Cover {
         )
     }
 
-    /// The camera can stand still while an object moves. Only request a redraw
-    /// when the weight actually changes, including the final return to zero.
-    pub(crate) fn residual_changed(&self, now_us: u64) -> bool {
+    /// Weight the next draw would use, including the final return to zero.
+    pub(crate) fn residual_at(&self, now_us: u64) -> f32 {
         let Some((frame, _)) = self.shown else {
-            return false;
+            return 0.0;
         };
-        let next = self.plan_for(frame, now_us, self.placement(frame, now_us));
-        next.scale().max(0.0) != self.plan.scale().max(0.0)
+        self.plan_for(frame, now_us, self.placement(frame, now_us))
+            .scale()
+            .max(0.0)
+    }
+
+    pub(crate) fn residual_changed(&self, now_us: u64) -> bool {
+        self.residual_at(now_us) != self.plan.scale().max(0.0)
     }
 
     /// `frame` moved on as far toward `due` as the moves known lead.

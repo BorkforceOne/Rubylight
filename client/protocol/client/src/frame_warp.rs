@@ -427,6 +427,16 @@ impl FrameWarp {
         }
     }
 
+    /// Weight for a repeat check against what the display actually accepted.
+    /// The last draw may have been refused or fallen back to camera motion alone.
+    pub fn residual_at(&self, at: Instant) -> f32 {
+        if self.covers() {
+            self.cover().residual_at(self.us(at))
+        } else {
+            0.0
+        }
+    }
+
     /// Whether a held picture with usable optical flow needs a new draw even
     /// when the view is stationary. Like a peek, this never counts a present.
     pub fn residual_changed(&self, at: Instant) -> bool {
