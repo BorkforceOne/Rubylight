@@ -242,6 +242,74 @@ impl Compute {
             Ok((texture, handle))
         }
     }
+
+    /// Like [`Self::share_texture`], but also enables `D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS`
+    /// so compute shaders can write directly into the shared texture without a staging copy.
+    /// Returns both the D3D11 texture and D3D12 resource without inserting into `foreign`.
+    pub(crate) fn share_texture_uav(
+        &self,
+        device: &windows::Win32::Graphics::Direct3D11::ID3D11Device1,
+        width: u32,
+        height: u32,
+        format: DXGI_FORMAT,
+        access: Access,
+    ) -> Result<(
+        ID3D11Texture2D,
+        ID3D12Resource,
+        std::os::windows::io::OwnedHandle,
+    )> {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle};
+        let desc = D3D12_RESOURCE_DESC {
+            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+            Width: u64::from(width),
+            Height: height,
+            DepthOrArraySize: 1,
+            MipLevels: 1,
+            Format: format,
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
+            Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
+            Flags: match access {
+                Access::Simultaneous => {
+                    D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+                        | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                        | D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS
+                }
+                Access::InTurns => {
+                    D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET
+                        | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS
+                }
+            },
+            Alignment: 0,
+        };
+        // SAFETY: `desc` describes a plain single-sample 2D texture on the live `self.device`; the
+        // NT handle is owned at once and `device` only borrows it.
+        unsafe {
+            let mut resource: Option<ID3D12Resource> = None;
+            self.device.CreateCommittedResource(
+                &D3D12_HEAP_PROPERTIES {
+                    Type: D3D12_HEAP_TYPE_DEFAULT,
+                    ..Default::default()
+                },
+                D3D12_HEAP_FLAG_SHARED,
+                &desc,
+                D3D12_RESOURCE_STATE_COMMON,
+                None,
+                &mut resource,
+            )?;
+            let resource = resource.context("no shared UAV texture")?;
+            let handle = self
+                .device
+                .CreateSharedHandle(&resource, None, GENERIC_ALL.0, None)?;
+            let handle = std::os::windows::io::OwnedHandle::from_raw_handle(handle.0);
+            let texture: ID3D11Texture2D = device
+                .OpenSharedResource1(HANDLE(handle.as_raw_handle()))
+                .context("opening a shared UAV D3D12 texture on the capture device")?;
+            Ok((texture, resource, handle))
+        }
+    }
     /// Order this queue after `ready` and record that compute work is reading its
     /// capture texture.
     pub(crate) fn wait_ready(&self, ready: &Ready) -> Result<()> {

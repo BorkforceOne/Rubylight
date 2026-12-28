@@ -1,8 +1,9 @@
 //! Quick Sync's pictures converted on the D3D12 compute queue, if a person asks for it
 //! (`quicksync_d3d12_conversion`).
 //!
-//! The converter writes a texture of its own. Its two planes are copied into a texture that both
-//! devices share, and Quick Sync's D3D11 device copies the visible part from there into the
+//! The converter writes directly into a texture shared between D3D12 and D3D11 when the driver
+//! accepts UAV access on shared NV12/P010, or copies its two planes into that shared texture on a
+//! second command list otherwise. Quick Sync's D3D11 device then copies the visible part into the
 //! runtime's padded input. Encoding is synchronous, so the encode thread waits for each step here
 //! rather than putting a fence wait into the queue the capture and other streams use, or into the
 //! D3D11 device: a step that never ends then holds up nobody else, and the same picture is
@@ -242,19 +243,29 @@ impl Drop for ContextLock<'_> {
     }
 }
 
+enum Output {
+    /// Converter writes directly into the shared D3D12/D3D11 texture (zero intermediate copy).
+    Direct { target: ID3D12Resource },
+    /// Fallback when the driver refuses UAV access on shared NV12/P010: copy from `Converter`'s
+    /// internal target into `target` on a second compute command list.
+    // Drop `list` before `allocator`.
+    Staged {
+        list: ID3D12GraphicsCommandList,
+        allocator: ID3D12CommandAllocator,
+        target: ID3D12Resource,
+    },
+}
+
 pub(super) struct Path {
-    // Drop `list` before `allocator` and keep `compute` last so child D3D12 objects release
-    // before their owning device wrapper.
-    list: ID3D12GraphicsCommandList,
-    allocator: ID3D12CommandAllocator,
+    // Keep child D3D12 objects before `compute` so they release before their owning device wrapper.
+    output: Output,
     width: u32,
     height: u32,
     /// The last Quick Sync input texture queued as the destination of a D3D11 copy out of
     /// `shared`, retained across teardown until `read` confirms that copy completed.
     last_destination: Option<ID3D11Texture2D>,
-    /// The texture both devices share, as D3D11 reads and as D3D12 writes it.
+    /// The texture both devices share, as D3D11 reads it.
     shared: ID3D11Texture2D,
-    target: ID3D12Resource,
     /// Signalled by D3D11 after each copy out of `shared`, and by nobody else.
     read: (ID3D12Fence, ID3D11Fence),
     /// The value of the last such copy whose `Signal` succeeded.
@@ -265,7 +276,7 @@ pub(super) struct Path {
     compute: Arc<Compute>,
 }
 // SAFETY: the D3D12 objects are free-threaded, the D3D11 device is multithread-protected and its
-// context used only under `lock`, and the allocator and list are used only through `&mut self`.
+// context used only under `lock`, and any staging allocator/list are used only through `&mut self`.
 unsafe impl Send for Path {}
 
 impl Path {
@@ -278,6 +289,24 @@ impl Path {
     }
 
     pub(super) fn new(gpu: &Device, config: &Negotiated, coded: &Negotiated) -> Result<Self> {
+        Self::new_with_direct(gpu, config, coded, true)
+    }
+
+    #[cfg(test)]
+    pub(super) fn open_staged(
+        gpu: &Device,
+        config: &Negotiated,
+        coded: &Negotiated,
+    ) -> Result<Box<dyn Convert>> {
+        Ok(Box::new(Self::new_with_direct(gpu, config, coded, false)?))
+    }
+
+    fn new_with_direct(
+        gpu: &Device,
+        config: &Negotiated,
+        coded: &Negotiated,
+        allow_direct: bool,
+    ) -> Result<Self> {
         let compute = Compute::for_device(&gpu.device).context("opening the compute queue")?;
         let mut converter = if config.chroma_packing != 0 {
             Converter::new_packed(compute.clone(), coded.width, coded.height, coded.ten_bit())
@@ -287,9 +316,6 @@ impl Path {
                 .context("preparing the compute conversion")?
         };
         converter
-            .prepare_yuv()
-            .context("making the compute conversion's textures")?;
-        converter
             .prepare_menu()
             .context("preparing the couch menu on the compute queue")?;
         let format = if coded.ten_bit() {
@@ -298,10 +324,68 @@ impl Path {
             DXGI_FORMAT_NV12
         };
         let device: ID3D11Device1 = gpu.device.cast()?;
+        let (shared, output) = if allow_direct {
+            match compute.share_texture_uav(
+                &device,
+                coded.width,
+                coded.height,
+                format,
+                Access::Simultaneous,
+            ) {
+                Ok((shared, target, _)) => match converter.set_external_target(target.clone()) {
+                    Ok(()) => (shared, Output::Direct { target }),
+                    Err(error) => {
+                        tracing::debug!(
+                            %error,
+                            "Quick Sync direct shared UAV target registration failed; falling back to staged copy"
+                        );
+                        Self::make_staged(&compute, &mut converter, &device, coded, format)?
+                    }
+                },
+                Err(error) => {
+                    tracing::debug!(
+                        %error,
+                        "driver refused shared UAV NV12/P010 texture for Quick Sync; falling back to staged copy"
+                    );
+                    Self::make_staged(&compute, &mut converter, &device, coded, format)?
+                }
+            }
+        } else {
+            Self::make_staged(&compute, &mut converter, &device, coded, format)?
+        };
+        let device: ID3D11Device5 = gpu.device.cast()?;
+        let (read, read11, _) = compute
+            .share_fence(&device)
+            .context("sharing a fence with Quick Sync")?;
+        Ok(Self {
+            output,
+            width: coded.width,
+            height: coded.height,
+            last_destination: None,
+            shared,
+            read: (read, read11),
+            reads: 0,
+            context: gpu.context.cast()?,
+            lock: gpu.context.cast()?,
+            converter,
+            compute,
+        })
+    }
+
+    fn make_staged(
+        compute: &Compute,
+        converter: &mut Converter,
+        device: &ID3D11Device1,
+        coded: &Negotiated,
+        format: windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT,
+    ) -> Result<(ID3D11Texture2D, Output)> {
+        converter
+            .prepare_yuv()
+            .context("making the compute conversion's textures")?;
         // Both devices have the texture open, so its handle can go.
         let (shared, _) = compute
             .share_texture(
-                &device,
+                device,
                 coded.width,
                 coded.height,
                 format,
@@ -310,10 +394,6 @@ impl Path {
             .context("sharing a converted picture with Quick Sync")?;
         let target = compute.open(&shared);
         compute.forget(&shared);
-        let device: ID3D11Device5 = gpu.device.cast()?;
-        let (read, read11, _) = compute
-            .share_fence(&device)
-            .context("sharing a fence with Quick Sync")?;
         // SAFETY: both objects are made on the live device, the list with the allocator beside it.
         // It is closed before anything is recorded.
         let (allocator, list) = unsafe {
@@ -325,21 +405,19 @@ impl Path {
             list.Close()?;
             (allocator, list)
         };
-        Ok(Self {
-            list,
-            allocator,
-            width: coded.width,
-            height: coded.height,
-            last_destination: None,
+        Ok((
             shared,
-            target: target.context("opening the shared picture on the compute queue")?,
-            read: (read, read11),
-            reads: 0,
-            context: gpu.context.cast()?,
-            lock: gpu.context.cast()?,
-            converter,
-            compute,
-        })
+            Output::Staged {
+                list,
+                allocator,
+                target: target.context("opening the shared picture on the compute queue")?,
+            },
+        ))
+    }
+
+    #[cfg(test)]
+    pub(super) fn is_direct(&self) -> bool {
+        matches!(self.output, Output::Direct { .. })
     }
 
     #[cfg(test)]
@@ -394,22 +472,39 @@ impl Convert for Path {
             .converter
             .convert(&source, format, pointer.as_ref(), image)
             .context("converting on the compute queue")?;
-        // SAFETY: the last picture's copy was over before D3D11 read it, and that was waited for.
-        // Both textures have the coded size and format. The conversion ends in COMMON, where the
-        // shared texture always is.
-        unsafe {
-            self.allocator.Reset()?;
-            self.list.Reset(&self.allocator, None)?;
-            copy_planes(&self.list, &converted.texture, &self.target);
-            self.list.Close()?;
+        match &self.output {
+            Output::Direct { .. } => {
+                // Converter wrote directly into `shared` and transitioned it back to COMMON.
+                // Fresh post-submit GPU wait budget so CPU setup never triggers a spurious timeout.
+                wait_fence_until(&converted.fence, converted.value, Instant::now() + LIMIT)
+                    .context("waiting for the compute conversion")?;
+                // Drop `converted` before returning so target 0's `Arc` count returns to 1 for the
+                // next picture.
+                drop(converted);
+            }
+            Output::Staged {
+                list,
+                allocator,
+                target,
+            } => {
+                // SAFETY: the last picture's copy was over before D3D11 read it, and that was
+                // waited for. Both textures have the coded size and format. The conversion ends in
+                // COMMON, where the shared texture always is.
+                unsafe {
+                    allocator.Reset()?;
+                    list.Reset(allocator, None)?;
+                    copy_planes(list, &converted.texture, target);
+                    list.Close()?;
+                }
+                let copied = self
+                    .compute
+                    .execute(list)
+                    .context("copying the converted picture")?;
+                // Fresh post-submit GPU wait budget so CPU setup never triggers a spurious timeout.
+                wait_fence_until(&self.compute.fence, copied, Instant::now() + LIMIT)
+                    .context("waiting for the compute conversion")?;
+            }
         }
-        let copied = self
-            .compute
-            .execute(&self.list)
-            .context("copying the converted picture")?;
-        // Fresh post-submit GPU wait budget so CPU setup never triggers a spurious timeout.
-        wait_fence_until(&self.compute.fence, copied, Instant::now() + LIMIT)
-            .context("waiting for the compute conversion")?;
 
         let visible = D3D11_BOX {
             right: self.width,
@@ -455,9 +550,20 @@ impl Drop for Path {
         if self.reads > 0 {
             work.waits.push((self.read.0.clone(), self.reads));
         }
-        work.keep(&self.allocator);
-        work.keep(&self.list);
-        work.keep(&self.target);
+        match &self.output {
+            Output::Direct { target } => {
+                work.keep(target);
+            }
+            Output::Staged {
+                allocator,
+                list,
+                target,
+            } => {
+                work.keep(allocator);
+                work.keep(list);
+                work.keep(target);
+            }
+        }
         work.keep(&self.shared);
         work.keep(&self.read.0);
         work.keep(&self.read.1);

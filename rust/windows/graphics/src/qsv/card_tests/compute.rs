@@ -353,14 +353,18 @@ fn gpu_compute_conversion_matches_the_usual_one() -> Result<()> {
             config.width, config.height, config.chroma_packing, config.hdr
         );
         let mut ways = Vec::new();
-        for on in [false, true] {
+        for mode in [
+            None,
+            Some(d3d12::Path::open as d3d12::Make),
+            Some(d3d12::Path::open_staged as d3d12::Make),
+        ] {
             // Inputs stay locked for two pictures, so that they take turns.
             behave(Mode::HoldsInput, Api::Vpl);
             let mut encoder = encoder(&gpu, &config)?;
             // Only opening asks for an Intel card. Its small shader rounds in other places.
             encoder.gpu.vendor = 0;
-            if on {
-                encoder.beside = Beside::with(d3d12::Path::open, &warnings);
+            if let Some(make) = mode {
+                encoder.beside = Beside::with(make, &warnings);
                 assert!(!encoder.beside.ready(
                     &encoder.gpu,
                     &encoder.config,
@@ -381,15 +385,35 @@ fn gpu_compute_conversion_matches_the_usual_one() -> Result<()> {
                     ));
                 }
                 encode(&mut encoder, &picture(&gpu, phase)?)?;
-                assert_eq!(encoder.beside.made_last(), on, "{case}: {phase}");
+                assert_eq!(
+                    encoder.beside.made_last(),
+                    mode.is_some(),
+                    "{case}: {phase}"
+                );
             }
             ways.push(seen());
         }
-        for (phase, (usual, beside)) in ways[0].iter().zip(&ways[1]).enumerate() {
-            assert!(cropped(beside).1, "{case}: {phase}: the padding is black");
-            assert!(usual.bytes == beside.bytes, "{case}: {phase}: they differ");
+        for (way_index, beside_way) in ways[1..].iter().enumerate() {
+            for (phase, (usual, beside)) in ways[0].iter().zip(beside_way).enumerate() {
+                assert!(
+                    cropped(beside).1,
+                    "{case} way {way_index}: {phase}: the padding is black"
+                );
+                assert!(
+                    usual.bytes == beside.bytes,
+                    "{case} way {way_index}: {phase}: they differ"
+                );
+            }
         }
     }
+    // Verify `Path::new` selects direct shared UAV output on this GPU (zero staging copy).
+    let sample_cfg = stream(1, false);
+    let direct_path = d3d12::Path::new(&gpu, &sample_cfg, &sample_cfg)?;
+    assert!(
+        direct_path.is_direct(),
+        "expected direct shared UAV output on this GPU"
+    );
+    drop(direct_path);
     assert!(recorded.snapshot().is_empty(), "{:?}", recorded.snapshot());
     Ok(())
 }

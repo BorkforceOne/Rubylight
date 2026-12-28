@@ -275,6 +275,26 @@ impl Converter {
             Ok(index)
         }
     }
+    /// Register an externally created D3D12 texture (such as a shared NV12/P010 output) as the
+    /// converter's sole target so conversion writes directly into it without a staging copy.
+    pub fn set_external_target(&mut self, texture: ID3D12Resource) -> Result<()> {
+        anyhow::ensure!(
+            self.targets.is_empty(),
+            "external target must be registered before allocating internal targets"
+        );
+        crate::amf::gpu::set_resource_state(&texture, D3D12_RESOURCE_STATE_COMMON)?;
+        // SAFETY: `self.compute.device` is live and `self.heap` has space for target 0's UAVs.
+        unsafe {
+            self.targets.push(Target {
+                texture: Arc::new(texture),
+                fence: self.compute.device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?,
+                value: 0,
+            });
+            self.create_target_uavs(0);
+        }
+        self.max_targets = 1;
+        Ok(())
+    }
     /// Write the permanent UAV descriptor(s) for `self.targets[index]` at
     /// `TARGET_UAV_BASE + index * 2`.
     ///
