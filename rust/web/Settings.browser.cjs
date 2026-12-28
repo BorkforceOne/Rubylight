@@ -389,11 +389,13 @@ test('a folded default can be pinned, undone and found without knowing its key',
   await page.goto(base + '/settings/picture');
   await openGroup(page, 'Bitrate and network');
   const more = automatic(page, 'Bitrate and network');
+  const pacing = setting(page, 'packet_pacing');
   const fec = setting(page, 'fec_percentage');
   const input = fec.getByRole('spinbutton');
   assert.equal(await fec.count(), 0);
   await more.waitFor();
   await more.press('Enter');
+  await pacing.waitFor();
   await input.waitFor();
   assert.equal(await input.inputValue(), '');
   assert.equal(await input.getAttribute('placeholder'), 'Automatic');
@@ -402,8 +404,10 @@ test('a folded default can be pinned, undone and found without knowing its key',
   assert.equal(await input.inputValue(), '20');
   assert.ok(await input.evaluate(node => node === document.activeElement));
   await more.click();
+  // The details toggle moves the edited row out of the fold. The old input can still be visible until then.
+  await pacing.waitFor({ state: 'detached' });
   await input.waitFor();
-  assert.equal(await setting(page, 'packet_pacing').count(), 0);
+  assert.equal(await input.inputValue(), '20');
   await save(page);
   await page.reload();
   await input.waitFor();
