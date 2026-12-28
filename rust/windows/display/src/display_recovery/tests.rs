@@ -528,6 +528,7 @@ fn a_kept_entry_gives_its_originals_until_released() -> Result<()> {
             mode: Some(((3840, 2160, 60000), (1920, 1080, 120000))),
             mode_requested: false,
             mode_from: None,
+            mode_rotation: None,
             profile: Some((None, "hdr.icm".into())),
             rotation: Some((1, 2)),
             scale: Some((100, 150)),
@@ -1119,6 +1120,55 @@ fn replay_uses_the_ordinary_result_when_any_shortcut_read_fails_or_differs() -> 
                 );
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn manual_timing_replaces_both_old_journal_baselines_before_the_next_layout() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("manual.json");
+    let mut before = crate::display::Snapshot::decode(&serde_json::json!({
+        "topology":[["tv"]], "primary":"tv", "modes":{"tv":{"w":1080,"h":1920,"num":60,"den":1}}
+    }))?;
+    before.rotation.insert("tv".into(), 2);
+    let mut journal = Journal::default();
+    journal
+        .entries
+        .entry("display-arrangement".into())
+        .or_default()
+        .arrangement = Some((before, vec![]));
+    let stream = (3840, 2160, 60000);
+    let manual = (2560, 1440, 120000);
+    note_mode(
+        journal.entries.entry("tv".into()).or_default(),
+        (1920, 1080, 60000),
+        stream,
+        None,
+        Some(1),
+    );
+    remember_manual(&mut journal, "tv", manual, Some(1));
+    assert!(journal.entries["tv"].mode_rate.is_none());
+    for pending in [Some(stream), None] {
+        note_mode(
+            journal.entries.get_mut("tv").unwrap(),
+            manual,
+            manual,
+            pending,
+            Some(1),
+        );
+        butterpollo_session::state::write_json(&path, &journal)?;
+        let saved = read_pending_arrangement(&path)?.unwrap();
+        let mode = &saved.nodes[0].mode;
+        assert_eq!(
+            (mode.width, mode.height, mode.refresh_hz),
+            (1440, 2560, 120.0)
+        );
+        let entry = pending_in(&path, "tv")?;
+        assert_eq!(entry.mode, Some((manual, manual)));
+        assert_eq!(entry.mode_rotation, Some(1));
+        assert_eq!(entry.rotation, None);
+        assert_eq!(entry.mode_from, pending);
     }
     Ok(())
 }

@@ -8,7 +8,7 @@ use super::super::virtual_display::{
 use super::super::*;
 use super::{
     Pending, Plan, SETTINGS, apply_physical_mode, before_turn, choose, hdr_switch, lease_hdr,
-    lease_setting, plan, restore_mode_rate_with, restore_settings, rotation, set_rotation,
+    lease_setting, plan, restore_recorded_mode, restore_settings, rotation, set_rotation,
     still_left,
 };
 
@@ -74,20 +74,6 @@ impl Drop for SettingsCommit<'_> {
     }
 }
 impl Guard {
-    fn record_mode(
-        identity: &str,
-        output: &str,
-        original: super::Timing,
-        mode: super::Timing,
-        pending_from: Option<super::Timing>,
-    ) -> Result<()> {
-        if let Some(from) = pending_from {
-            crate::display_recovery::mode_rate_requested(identity, output, original, mode, from)
-        } else {
-            crate::display_recovery::mode_rate(identity, output, original, mode)
-        }
-    }
-
     #[allow(clippy::too_many_arguments)] // Native display lease parameters.
     pub fn new(
         output: &str,
@@ -261,7 +247,19 @@ impl Guard {
                 }
                 let (width, height, fps) = requested;
                 // A display an earlier stream left turned is turned back before its mode.
-                let upright = |mode| before_turn(mode, left.rotation);
+                let mut turn = left.rotation;
+                if settings.users == 1 {
+                    let current_rotation = rotation(&guard.identity)?;
+                    let reference = left
+                        .mode
+                        .and(left.mode_rotation)
+                        .or(left.rotation.map(|r| r.0))
+                        .unwrap_or(current_rotation);
+                    settings.mode_rotation = Some(reference);
+                    turn = Some((reference, current_rotation));
+                }
+                let upright = |mode| before_turn(mode, turn);
+                let reference = settings.mode_rotation;
                 if settings.users == 1 {
                     settings.held = Some(upright(requested));
                 }
@@ -284,9 +282,16 @@ impl Guard {
                         settings,
                         original,
                         requested,
-                        left.rotation,
+                        turn,
                         |before, mode, pending| {
-                            Self::record_mode(&guard.identity, &guard.output, before, mode, pending)
+                            crate::display_recovery::record_mode(
+                                &guard.identity,
+                                &guard.output,
+                                before,
+                                mode,
+                                pending,
+                                reference,
+                            )
                         },
                         || {
                             Topology::set_mode_rate(
@@ -328,6 +333,7 @@ impl Guard {
                 settings.mode = left.mode;
                 settings.mode_requested = left.mode_requested;
                 settings.mode_from = left.mode_from;
+                settings.mode_rotation = settings.mode_rotation.or(left.mode_rotation);
             }
             settings.rotation = settings.rotation.or(left.rotation);
             settings.scale = settings.scale.or(left.scale);
@@ -541,18 +547,38 @@ impl Guard {
         }
     }
 
-    pub(crate) fn before_layout(identity: &str) -> Option<super::Timing> {
-        let turn = crate::lock_unpoisoned(&SETTINGS)
+    pub(crate) fn before_layout(
+        identity: &str,
+        baseline: Option<&mut super::Snapshot>,
+    ) -> Result<Option<super::Timing>> {
+        let slot = display_slot(identity);
+        let _lock = crate::lock_unpoisoned(&slot);
+        let Some(local) = crate::lock_unpoisoned(&SETTINGS)
             .get(identity)
-            .filter(|s| s.users > 0 && s.held.is_some())?
-            .rotation;
-        match observed_timing(identity, turn).or_else(|_| observed_timing(identity, turn)) {
-            Ok((rotation, now)) => Some(before_turn(now, rotation)),
+            .filter(|s| s.users > 0 && s.held.is_some())
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        let reference = local.mode_rotation;
+        let probe = || observed_timing(identity, reference);
+        let (rotation, now) = match probe().or_else(|_| probe()) {
+            Ok(observation) => observation,
             Err(error) => {
                 tracing::warn!(identity, %error, "display timing unavailable before layout; ownership uncertain");
-                None
+                return Ok(None);
             }
-        }
+        };
+        let before = before_turn(now, rotation);
+        let mut commit = SettingsCommit { identity, local };
+        super::adopt_manual(&mut commit.local, before, || {
+            crate::display_recovery::manual_mode(identity, before, reference)?;
+            if let Some(snapshot) = baseline {
+                snapshot.remember_timing(identity, before, reference);
+            }
+            Ok(())
+        })?;
+        Ok(Some(before))
     }
 
     pub(crate) fn verify_layout(
@@ -569,14 +595,18 @@ impl Guard {
         else {
             return Ok(());
         };
-        let turn = local.rotation;
+        let reference = local.mode_rotation;
         let mut commit = SettingsCommit { identity, local };
         super::verify_timing(
             &mut commit.local,
             before,
             rollback,
-            || observed_timing(identity, turn),
-            |before, mode, pending| Self::record_mode(identity, identity, before, mode, pending),
+            || observed_timing(identity, reference),
+            |before, mode, pending| {
+                crate::display_recovery::record_mode(
+                    identity, identity, before, mode, pending, reference,
+                )
+            },
             |now, wanted| {
                 tracing::info!(
                     identity, shown = %format_timing(now),
@@ -987,21 +1017,13 @@ impl Drop for Guard {
                     now.as_deref(),
                     set_hdr,
                     |previous, applied| {
-                        let current_monitors;
-                        let list = match now.as_deref() {
-                            Some(list) => list,
-                            None => {
-                                current_monitors = monitors()?;
-                                &current_monitors
-                            }
-                        };
-                        restore_mode_rate_with(
-                            list,
+                        restore_recorded_mode(
                             &self.identity,
                             previous,
                             applied,
                             mode_requested,
                             settings.mode_from,
+                            settings.mode_rotation,
                         )
                     },
                     |previous, applied| {
@@ -1042,7 +1064,14 @@ impl Drop for Guard {
                     restored,
                     || crate::display_recovery::release(&self.identity),
                     |before, actual| {
-                        Self::record_mode(&self.identity, &self.output, before, actual, None)
+                        crate::display_recovery::record_mode(
+                            &self.identity,
+                            &self.output,
+                            before,
+                            actual,
+                            None,
+                            settings.mode_rotation,
+                        )
                     },
                 ) {
                     tracing::warn!(error=%e,"display recovery journal cleanup failed");

@@ -151,9 +151,10 @@ struct Settings {
     mode_requested: bool,
     /// The exact timing a pending layout repair started from, before rotation.
     mode_from: Option<Timing>,
-    /// The mode a physical display's first stream got, also when the display had it
-    /// already: a layout can recall another. In the shape `mode` is recorded in.
+    /// The first stream's mode, superseded by a user's later selection.
     held: Option<Timing>,
+    /// Orientation in which mode dimensions were acquired, even without a rotation lease.
+    mode_rotation: Option<u32>,
     color: Option<(Monitor, bool, bool)>,
     /// A physical display's `DISPLAYCONFIG_ROTATION`, (previous, applied).
     rotation: Option<(u32, u32)>,
@@ -196,8 +197,11 @@ fn still_left(
     scale: impl FnOnce() -> Result<u32>,
 ) -> Pending {
     use crate::display_recovery::{restore_mode_needed, restore_scale_needed};
+    let current = (found.rotation.is_some() || found.mode_rotation.is_some())
+        .then(rotation)
+        .and_then(Result::ok);
     let turned = found.rotation.filter(|(original, applied)| {
-        original != applied && rotation().map_or(true, |now| now == *applied)
+        original != applied && current.is_none_or(|now| now == *applied)
     });
     Pending {
         hdr: found
@@ -206,7 +210,10 @@ fn still_left(
         mode: found.mode.filter(|(original, applied)| {
             (original != applied || found.mode_requested)
                 && mode().map_or(true, |now| {
-                    let now = before_turn(now, turned);
+                    if found.mode_rotation.is_some() && current.is_none() {
+                        return true;
+                    }
+                    let now = before_turn(now, found.mode_rotation.zip(current).or(turned));
                     restore_mode_needed(
                         found.mode_requested,
                         now,
@@ -274,8 +281,9 @@ fn arrangement_mode(
     };
     let original = settings.mode.map_or(held, |(original, _)| original);
     let turn = settings
-        .rotation
-        .map(|(start, end)| (start, saved_rotation.unwrap_or(end)));
+        .mode_rotation
+        .zip(saved_rotation)
+        .or(settings.rotation);
     let observed = match live {
         Some((live_turn, now)) => before_turn(now, live_turn),
         None => before_turn(saved, turn),
@@ -292,6 +300,16 @@ fn arrangement_mode(
 }
 
 impl Snapshot {
+    pub(crate) fn remember_timing(&mut self, id: &str, timing: Timing, reference: Option<u32>) {
+        if let Some(node) = self.nodes.iter_mut().find(|n| n.device_id == id) {
+            let (width, height, rate) =
+                before_turn(timing, reference.zip(self.rotation.get(id).copied()));
+            node.mode.width = width;
+            node.mode.height = height;
+            node.mode.refresh_hz = f64::from(rate) / 1000.;
+        }
+    }
+
     /// Capture uses the snapshot itself. End-of-lease checks use the live
     /// display before Windows has a chance to retime it while restoring.
     pub(crate) fn physical_lease_modes(&mut self, ending: bool) -> bool {
@@ -306,7 +324,7 @@ impl Snapshot {
                 continue;
             };
             let live = if ending {
-                match super::modes::observed_timing(id, settings.rotation) {
+                match super::modes::observed_timing(id, settings.mode_rotation) {
                     Ok(observed) => Some(observed),
                     Err(error) => {
                         tracing::warn!(id, %error, "could not compare live display timing at teardown");
@@ -345,6 +363,23 @@ fn owns_timing(settings: &Settings, upright: Timing) -> bool {
         applied,
         settings.mode_from.unwrap_or(original),
     )
+}
+
+/// A manual edit supersedes both the desktop to restore and the timing
+/// to defend against Windows recall. Commit the new baseline before CCD.
+fn adopt_manual(
+    settings: &mut Settings,
+    observed: Timing,
+    save: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if !owns_timing(settings, observed) {
+        save()?;
+        settings.held = Some(observed);
+        settings.mode = None;
+        settings.mode_requested = false;
+        settings.mode_from = None;
+    }
+    Ok(())
 }
 
 /// Only an immediate change from a timing we owned can be attributed to
@@ -695,34 +730,39 @@ fn restore_settings(
     }
     restored
 }
-/// Set the previous mode back if the display still has the one applied (or
-/// partially landed from an interrupted `mode_rate_requested` transition).
-fn restore_mode_rate_with(
-    current_monitors: &[Monitor],
+/// Compare in the recorded orientation, then restore in the orientation
+/// Windows currently shows. A mode lease never grants a rotation lease.
+fn restore_target(
+    (turn, now): Observation,
+    previous: Timing,
+    applied: Timing,
+    requested: bool,
+    from: Option<Timing>,
+) -> Option<Timing> {
+    crate::display_recovery::restore_mode_needed(
+        requested,
+        before_turn(now, turn),
+        applied,
+        from.unwrap_or(previous),
+    )
+    .then(|| before_turn(previous, turn))
+}
+
+pub(crate) fn restore_recorded_mode(
     identity: &str,
     previous: Timing,
     applied: Timing,
     requested: bool,
     from: Option<Timing>,
+    reference: Option<u32>,
 ) -> Result<()> {
-    let monitor = current_monitors
-        .iter()
-        .find(|m| m.device_id == identity)
-        .context("display is unavailable for its mode")?;
-    let current = mode(&monitor.display_name)?;
-    let refresh = Topology::query()?.refresh(identity)?;
-    let now = (current.dmPelsWidth, current.dmPelsHeight, refresh.0);
-    if crate::display_recovery::restore_mode_needed(
-        requested,
-        now,
-        applied,
-        from.unwrap_or(previous),
-    ) {
+    let observed = super::modes::observed_timing(identity, reference)?;
+    if let Some(target) = restore_target(observed, previous, applied, requested, from) {
         Topology::set_mode_rate_exact(
             identity,
-            previous.0,
-            previous.1,
-            butterpollo_media_policy::framegen::Rate(previous.2),
+            target.0,
+            target.1,
+            butterpollo_media_policy::framegen::Rate(target.2),
         )?;
     }
     Ok(())

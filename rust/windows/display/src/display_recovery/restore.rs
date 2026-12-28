@@ -363,31 +363,14 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
                 Ok(())
             },
             |previous, applied| {
-                let current = crate::display::mode(&m.display_name)?;
-                let rate = crate::display::Topology::query()?.refresh(id)?;
-                let now = (current.dmPelsWidth, current.dmPelsHeight, rate.0);
-                // A stream that ended cleanly recorded the mode the
-                // display actually took, so it is put back only while
-                // the display still has it: a change the user made
-                // since stays. After a crash the recorded mode may be
-                // the one requested before the apply, which the display
-                // may have taken only in part: the original comes back
-                // while the display shows nothing but requested or
-                // pre-write values.
-                if restore_mode_needed(
-                    entry.mode_rate_requested,
-                    now,
+                crate::display::restore_recorded_mode(
+                    id,
+                    previous,
                     applied,
-                    entry.mode_from.unwrap_or(previous),
-                ) {
-                    crate::display::Topology::set_mode_rate_exact(
-                        id,
-                        previous.0,
-                        previous.1,
-                        butterpollo_media_policy::framegen::Rate(previous.2),
-                    )?;
-                }
-                Ok(())
+                    entry.mode_rate_requested,
+                    entry.mode_from,
+                    entry.mode_rotation,
+                )
             },
             |setting, result| step(&what(setting), result),
         );
@@ -638,6 +621,7 @@ pub(super) fn restore_turned(
         let result = mode_rate_back(previous, applied);
         if result.is_ok() {
             pending.mode_from = None;
+            pending.mode_rotation = None;
             pending.mode_rate_requested = false;
         }
         step("mode and refresh", restored(&mut pending.mode_rate, result));
