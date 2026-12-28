@@ -181,9 +181,15 @@ impl RingHandles {
     /// A later retained snapshot or swap-chain reassignment must not overwrite this
     /// generation's failure. The host can replace it immediately with an RGB ring.
     pub fn reject_direct(&self, detail: u32) {
+        self.reject_direct_with(ring::STATUS_DIRECT_UNAVAILABLE, detail);
+    }
+
+    /// End this direct generation with a specific ring status (such as
+    /// `STATUS_SIZE_MISMATCH` / `STATUS_FORMAT_MISMATCH` on a mid-stream shape
+    /// change) and wake the host immediately.
+    pub fn reject_direct_with(&self, status: u32, detail: u32) {
         if self.is_direct() && !self.direct_failed.swap(true, Ordering::AcqRel) {
-            self.header()
-                .set_status(ring::STATUS_DIRECT_UNAVAILABLE, detail);
+            self.header().set_status(status, detail);
             self.signal();
         }
     }
@@ -378,8 +384,13 @@ impl OpenRing12 {
         let (width, height, format) = shape12(desc);
         header.set_surface(width, height, format);
         if let Some(direct) = &self.direct {
-            if !direct.supports_source(desc) {
-                self.handles.reject_direct(format);
+            let expected = (self.handles.width, self.handles.height, self.handles.format);
+            if let Some((status, detail)) = direct_shape_failure(
+                expected,
+                (width, height, format),
+                direct.supports_source(desc),
+            ) {
+                self.handles.reject_direct_with(status, detail);
             }
             return !self.handles.direct_failed.load(Ordering::Acquire);
         }
@@ -855,5 +866,48 @@ impl OpenRing11 {
             slot: index as u8,
         });
         Pushed::Published
+    }
+}
+
+/// Classify why a D3D12 swap-chain surface cannot feed a direct-conversion ring so
+/// resolution or HDR toggles report `STATUS_SIZE_MISMATCH` / `STATUS_FORMAT_MISMATCH`
+/// (`Why::Changed`) instead of a generic refusal (`STATUS_DIRECT_UNAVAILABLE`).
+fn direct_shape_failure(
+    expected: (u32, u32, u32),
+    actual: (u32, u32, u32),
+    supports_source: bool,
+) -> Option<(u32, u32)> {
+    if (actual.0, actual.1) != (expected.0, expected.1) {
+        Some((ring::STATUS_SIZE_MISMATCH, 0))
+    } else if actual.2 != expected.2 {
+        Some((ring::STATUS_FORMAT_MISMATCH, actual.2))
+    } else if !supports_source {
+        Some((ring::STATUS_DIRECT_UNAVAILABLE, actual.2))
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::direct_shape_failure;
+    use rubylight_vdisplay_proto::ring;
+
+    #[test]
+    fn direct_shape_failure_distinguishes_reshape_from_refusal() {
+        let expected = (1920, 1080, ring::FORMAT_BGRA8);
+        assert_eq!(direct_shape_failure(expected, expected, true), None);
+        assert_eq!(
+            direct_shape_failure(expected, (2560, 1440, ring::FORMAT_BGRA8), false),
+            Some((ring::STATUS_SIZE_MISMATCH, 0))
+        );
+        assert_eq!(
+            direct_shape_failure(expected, (1920, 1080, ring::FORMAT_RGBA16F), false),
+            Some((ring::STATUS_FORMAT_MISMATCH, ring::FORMAT_RGBA16F))
+        );
+        assert_eq!(
+            direct_shape_failure(expected, expected, false),
+            Some((ring::STATUS_DIRECT_UNAVAILABLE, ring::FORMAT_BGRA8))
+        );
     }
 }

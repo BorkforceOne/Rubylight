@@ -12,9 +12,25 @@ pub(super) fn fits(layout: Layout, conversion: DirectRgb) -> bool {
 
 /// Let device and adapter losses take the usual recovery path. A refusal of
 /// conversion alone must never demote a working RGB transport to D3D11 or WGC.
-pub(super) fn refusal(status: u32, started: bool, elapsed: Duration) -> Option<Why> {
+pub(super) fn refusal(
+    status: u32,
+    surface: (u32, u32, u32),
+    layout: Layout,
+    started: bool,
+    elapsed: Duration,
+) -> Option<Why> {
     match status {
-        ring::STATUS_DIRECT_UNAVAILABLE => Some(Why::Refused),
+        ring::STATUS_DIRECT_UNAVAILABLE => {
+            let (width, height, format) = surface;
+            if width > 0
+                && height > 0
+                && (width, height, format) != (layout.width, layout.height, layout.format)
+            {
+                Some(Why::Changed)
+            } else {
+                Some(Why::Refused)
+            }
+        }
         ring::STATUS_OPEN_FAILED => Some(Why::Refused),
         ring::STATUS_SIZE_MISMATCH | ring::STATUS_FORMAT_MISMATCH => Some(Why::Changed),
         ring::STATUS_WAITING | ring::STATUS_STREAMING
@@ -23,6 +39,26 @@ pub(super) fn refusal(status: u32, started: bool, elapsed: Duration) -> Option<W
             Some(Why::NoPicture)
         }
         _ => None,
+    }
+}
+
+/// When direct conversion ends because the display changed size or format, build the
+/// replacement RGB ring at the reported surface shape so recovery avoids a second reshape.
+pub(super) fn rgb_layout_after_refusal(
+    layout: Layout,
+    reason: Why,
+    surface: (u32, u32, u32),
+) -> Layout {
+    let (width, height, format) = surface;
+    if reason == Why::Changed && width > 0 && height > 0 && ring::supported_format(format) {
+        Layout {
+            width,
+            height,
+            format,
+            ..layout
+        }
+    } else {
+        layout
     }
 }
 
@@ -38,8 +74,18 @@ impl Session {
     /// The driver gave up on converting. It wakes the capture then, which need not wait for its
     /// next regular check: no picture comes until the ring has RGB again.
     pub(super) fn direct_refused(&self) -> bool {
-        self.ring.fences.direct.is_some()
-            && refusal(self.ring.section.header().status().0, true, Duration::ZERO).is_some()
+        if self.ring.fences.direct.is_none() {
+            return false;
+        }
+        let header = self.ring.section.header();
+        refusal(
+            header.status().0,
+            header.surface(),
+            self.ring.layout,
+            true,
+            Duration::ZERO,
+        )
+        .is_some()
     }
 
     pub(in crate::capture) fn set_direct_rgb(
@@ -137,7 +183,11 @@ impl Session {
     }
 
     pub(super) fn return_to_rgb(&mut self) -> Result<()> {
-        self.replace_ring(self.ring.layout)?;
+        self.return_to_rgb_with(self.ring.layout)
+    }
+
+    pub(super) fn return_to_rgb_with(&mut self, layout: Layout) -> Result<()> {
+        self.replace_ring(layout)?;
         self.expect_a_picture();
         Ok(())
     }

@@ -178,6 +178,15 @@ pub enum DirectSetup {
     Switching,
 }
 
+impl DirectSetup {
+    /// Whether this RGB ring is preparing or handing off to a direct-conversion successor, so the
+    /// driver must keep its retained RGB snapshot current on every acquisition.
+    #[must_use]
+    pub const fn is_preparing(self) -> bool {
+        matches!(self, Self::Requested | Self::Ready | Self::Switching)
+    }
+}
+
 /// The driver's copies: which queue does them and how long the newest finished sample ran, a packed
 /// [`CopyRun`]. Behind the slots, where drivers and hosts before it neither read nor write: `0`
 /// from such a driver, from D3D11, and before the first copy ended. In a ring made for converted

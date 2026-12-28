@@ -1113,6 +1113,7 @@ impl RingState12 {
         self.retained.latest = false;
         self.retained.gate.acquired();
         if !eligible && let Some(h) = self.handles.as_ref().filter(|h| h.is_direct()) {
+            h.header().set_surface(width, height, format);
             h.reject_direct(format);
             if color.is_none() {
                 // Never use a hardware-protected image as a shader input or a retry source.
@@ -1137,10 +1138,7 @@ impl RingState12 {
             self.retained.last_published,
             self.retained.last_retained,
         ) || RetainedSnapshotPolicy::converting(
-            matches!(
-                open.header().direct_setup(),
-                ring::DirectSetup::Requested | ring::DirectSetup::Ready
-            ),
+            open.header().direct_setup().is_preparing(),
             self.handles.as_ref().is_some_and(|h| h.is_direct()),
             now,
             self.retained.last_retained,
@@ -1667,5 +1665,39 @@ mod tests {
         desc.DepthOrArraySize = 1;
         desc.MipLevels = 2;
         assert!(!super::Retained12::can_retain(&desc));
+    }
+
+    #[test]
+    fn switching_keeps_retaining_snapshots_during_direct_handoff() {
+        let now = super::Instant::now();
+        for setup in [
+            super::ring::DirectSetup::Requested,
+            super::ring::DirectSetup::Ready,
+            super::ring::DirectSetup::Switching,
+        ] {
+            assert!(
+                super::RetainedSnapshotPolicy::converting(
+                    setup.is_preparing(),
+                    false,
+                    now,
+                    Some(now)
+                ),
+                "{setup:?} must retain fresh snapshots"
+            );
+        }
+        for setup in [
+            super::ring::DirectSetup::Idle,
+            super::ring::DirectSetup::Unavailable,
+        ] {
+            assert!(
+                !super::RetainedSnapshotPolicy::converting(
+                    setup.is_preparing(),
+                    false,
+                    now,
+                    Some(now)
+                ),
+                "{setup:?} must not add extra RGB snapshot copies"
+            );
+        }
     }
 }

@@ -75,27 +75,72 @@ fn a_conversion_must_have_the_shape_of_the_ring() {
 
 #[test]
 fn direct_refusal_and_timeout_restore_rgb_without_masking_device_loss() {
-    for status in [
-        ring::STATUS_DIRECT_UNAVAILABLE,
-        ring::STATUS_OPEN_FAILED,
-        ring::STATUS_SIZE_MISMATCH,
-        ring::STATUS_FORMAT_MISMATCH,
+    let (layout, _) = conversion(false);
+    let same = (layout.width, layout.height, layout.format);
+    for (status, expected) in [
+        (ring::STATUS_DIRECT_UNAVAILABLE, Why::Refused),
+        (ring::STATUS_OPEN_FAILED, Why::Refused),
+        (ring::STATUS_SIZE_MISMATCH, Why::Changed),
+        (ring::STATUS_FORMAT_MISMATCH, Why::Changed),
     ] {
         for started in [false, true] {
-            assert!(direct::refusal(status, started, Duration::ZERO).is_some());
+            assert_eq!(
+                direct::refusal(status, same, layout, started, Duration::ZERO),
+                Some(expected)
+            );
         }
     }
+    // Mid-stream resolution or SDR/HDR format changes report Why::Changed even if the
+    // driver signaled STATUS_DIRECT_UNAVAILABLE, and pick the new valid RGB layout directly.
+    let resized = (2560, 1440, layout.format);
+    let hdr = (layout.width, layout.height, ring::FORMAT_RGBA16F);
+    for changed in [resized, hdr] {
+        assert_eq!(
+            direct::refusal(
+                ring::STATUS_DIRECT_UNAVAILABLE,
+                changed,
+                layout,
+                true,
+                Duration::ZERO
+            ),
+            Some(Why::Changed)
+        );
+        let next = direct::rgb_layout_after_refusal(layout, Why::Changed, changed);
+        assert_eq!((next.width, next.height, next.format), changed);
+    }
+    assert_eq!(
+        direct::refusal(
+            ring::STATUS_DIRECT_UNAVAILABLE,
+            (0, 0, 0),
+            layout,
+            true,
+            Duration::ZERO
+        ),
+        Some(Why::Refused)
+    );
+    // Unsupported or zero surface shape falls back to the previous ring layout.
+    assert_eq!(
+        direct::rgb_layout_after_refusal(layout, Why::Changed, (2560, 1440, 24)),
+        layout
+    );
+    assert_eq!(
+        direct::rgb_layout_after_refusal(layout, Why::Refused, resized),
+        layout
+    );
     for status in [ring::STATUS_STREAMING, ring::STATUS_WAITING] {
-        assert!(direct::refusal(status, false, Duration::ZERO).is_none());
-        assert!(direct::refusal(status, false, FENCE_HANDOFF_TIMEOUT).is_some());
-        assert!(direct::refusal(status, true, FIRST_FRAME_TIMEOUT).is_none());
+        assert!(direct::refusal(status, same, layout, false, Duration::ZERO).is_none());
+        assert_eq!(
+            direct::refusal(status, same, layout, false, FENCE_HANDOFF_TIMEOUT),
+            Some(Why::NoPicture)
+        );
+        assert!(direct::refusal(status, same, layout, true, FIRST_FRAME_TIMEOUT).is_none());
     }
     for status in [
         ring::STATUS_DEVICE_LOST,
         ring::STATUS_WRONG_ADAPTER,
         ring::STATUS_RENEW_REQUIRED,
     ] {
-        assert!(direct::refusal(status, false, FIRST_FRAME_TIMEOUT).is_none());
+        assert!(direct::refusal(status, same, layout, false, FIRST_FRAME_TIMEOUT).is_none());
     }
 }
 

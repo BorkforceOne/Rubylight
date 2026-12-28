@@ -199,13 +199,19 @@ impl Session {
         let status = header.status();
         let ordering_failed = self.ring.fences.failed.load(Ordering::Acquire);
         let queue_stuck = self.ring.fences.compute.is_stuck();
+        let surface = header.surface();
         if self.ring.fences.direct.is_some()
             && !ordering_failed
             && !queue_stuck
-            && let Some(reason) = self
-                .slow_conversions
-                .then_some(Why::Slow)
-                .or_else(|| direct::refusal(status.0, self.started, self.opened.elapsed()))
+            && let Some(reason) = self.slow_conversions.then_some(Why::Slow).or_else(|| {
+                direct::refusal(
+                    status.0,
+                    surface,
+                    self.ring.layout,
+                    self.started,
+                    self.opened.elapsed(),
+                )
+            })
         {
             self.conversion = State::Back(reason);
             tracing::warn!(
@@ -213,7 +219,8 @@ impl Session {
                 detail = status.1,
                 "returning to RGB capture after direct conversion failed"
             );
-            return self.return_to_rgb();
+            let layout = direct::rgb_layout_after_refusal(self.ring.layout, reason, surface);
+            return self.return_to_rgb_with(layout);
         }
         if let Some(reason) = fence_failure_reason(
             status.0,

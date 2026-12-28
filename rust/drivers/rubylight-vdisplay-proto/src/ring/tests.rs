@@ -854,3 +854,12 @@ fn a_copys_run_time_survives_its_word_and_an_older_driver_says_nothing() {
     let last = header.slot_state(MAX_SLOTS - 1);
     assert_eq!(last, SlotState::Free { release: 0 });
 }
+
+#[test]
+fn direct_setup_preparing_includes_switching_and_excludes_idle_and_unavailable() {
+    assert!(!DirectSetup::Idle.is_preparing());
+    assert!(!DirectSetup::Unavailable.is_preparing());
+    assert!(DirectSetup::Requested.is_preparing());
+    assert!(DirectSetup::Ready.is_preparing());
+    assert!(DirectSetup::Switching.is_preparing());
+}
