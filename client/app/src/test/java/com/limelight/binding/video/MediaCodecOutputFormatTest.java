@@ -301,6 +301,42 @@ public class MediaCodecOutputFormatTest {
     }
 
     @Test
+    public void confirmedResizeRestartsDisplayedIntervalsEvenWithTheSameSurfaceAndRate() {
+        try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
+            ReflectionHelpers.setStaticField(MediaCodecHelper.class, "initialized", true);
+            PreferenceConfiguration prefs = new PreferenceConfiguration();
+            prefs.videoFormat = PreferenceConfiguration.FormatOption.AUTO;
+            MediaCodecDecoderRenderer renderer = new MediaCodecDecoderRenderer(activity.get(), prefs,
+                    null, 0, false, false, "", null);
+            renderer.updateRenderSize(2560, 1440);
+            renderer.streamFrameRateMilliHz = 60_000;
+            renderer.reconfigure.streamWidth = renderer.expectedWidth = 1920;
+            renderer.reconfigure.streamHeight = renderer.expectedHeight = 1080;
+            renderer.reconfigureRequested = true;
+            renderer.setDisplayedIntervalsEnabled(true);
+            FrameLatencyStats stats = renderer.frameLatencyStats;
+            long t = System.nanoTime() + 1_000_000;
+            DisplayedIntervalsTest.direct(stats, 1, t);
+            DisplayedIntervalsTest.direct(stats, 2, t + 10_000_000);
+            DisplayedIntervals.Reading cached = stats.displayedInterval(t + 20_000_000);
+            renderer.outputFormat = MediaFormat.createVideoFormat("video/avc", 1920, 1080);
+            renderer.reconfigure.updateShownSize();
+            assertEquals(10, cached.milliseconds(), 0);
+
+            renderer.expectedWidth = 1280;
+            renderer.expectedHeight = 720;
+            renderer.outputFormat = MediaFormat.createVideoFormat("video/avc", 1280, 720);
+            renderer.reconfigure.updateShownSize();
+            assertArrayEquals(new int[]{1280, 720}, renderer.getStreamSize());
+            assertEquals(60_000, renderer.getStreamFrameRateMilliHz());
+            assertEquals(2560, renderer.renderWidth);
+            assertEquals(1440, renderer.renderHeight);
+            assertEquals(-1, cached.milliseconds(), 0);
+            assertEquals(-1, stats.displayedInterval(t + 20_000_000).milliseconds(), 0);
+        }
+    }
+
+    @Test
     public void drainingQueuedFramesStillProcessesFormatChanges() throws Exception {
         try (ActivityController<Activity> activity = Robolectric.buildActivity(Activity.class).create()) {
             ReflectionHelpers.setStaticField(MediaCodecHelper.class, "initialized", true);

@@ -1,6 +1,7 @@
 // VulkanRenderer frame draw/present submission, VK_GOOGLE_display_timing collection,
 // and capture/present latency reporting.
 // Adapted from MoreOrLessSoftware/moonlight-android (see SOURCE).
+// Modified 2026-12-28 for RamazanKara/Rubylight to report gaps in presentation feedback.
 // Modified 2026-12-28 for RamazanKara/Rubylight to sample Frame Warp input just before drawing.
 // Modified 2026-12-26 for RamazanKara/Rubylight to count a picture at its first successful present.
 // Modified 2026-12-21 for RamazanKara/Rubylight to share HDR10+ metadata, 2026-12-22 to draw the magnifier.
@@ -809,6 +810,11 @@ VulkanRenderer::CaptureLatency VulkanRenderer::takeCaptureLatency() {
 size_t VulkanRenderer::takePresentReports(int64_t* out, size_t max) {
     std::lock_guard<std::mutex> lock(latencyMutex_);
     size_t n = 0;
+    if (presentReportsLost_ && max > 0) {
+        out[0] = out[1] = out[2] = 0;
+        presentReportsLost_ = false;
+        ++n;
+    }
     while (n < max && !presentReports_.empty()) {
         out[3 * n] = presentReports_.front().hostPtsNs;
         out[3 * n + 1] = presentReports_.front().queuedNs;

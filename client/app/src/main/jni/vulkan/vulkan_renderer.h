@@ -1,4 +1,5 @@
 #pragma once
+// Modified 2026-12-28 for RamazanKara/Rubylight to report gaps in presentation feedback.
 // Moonlight-X (see SOURCE), modified 2026-12-21 for RamazanKara/Rubylight to share HDR10+ metadata.
 
 #include <android/native_window.h>
@@ -265,7 +266,8 @@ public:
     // the screen (the pacer dropped or replaced it, or the compositor did; the queue time is then
     // 0 too), and kNoScanout that the screen could not tell. Returns the number of triples written
     // to out, at most max; the rest wait for the next call. Frames the image reader drops before
-    // we see them have no report.
+    // we see them have no report. A leading all-zero triple signals a queue overflow
+    // before the retained reports (hostPtsNs == 0 is never a frame report).
     static constexpr int64_t kNoScanout = -1;
     size_t takePresentReports(int64_t* out, size_t max);
 
@@ -928,6 +930,7 @@ private:
         int64_t presentNs;
     };
     std::deque<PresentReport> presentReports_;  // Under latencyMutex_
+    bool presentReportsLost_ = false;           // Under latencyMutex_
 
     // Capture latency statistics. Frames' origins wait here, by host timestamp, until they're
     // decoded.

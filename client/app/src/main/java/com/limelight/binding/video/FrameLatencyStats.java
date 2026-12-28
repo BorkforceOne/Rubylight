@@ -876,21 +876,31 @@ class FrameLatencyStats {
 
     synchronized void setDisplayedIntervalsEnabled(boolean enabled) {
         if (enabled == (displayedIntervals != null)) return;
-        displayedIntervals = enabled ? new DisplayedIntervals() : null;
+        if (enabled) displayedIntervals = new DisplayedIntervals();
         resetDisplayedIntervals();
+        if (!enabled) displayedIntervals = null;
     }
 
     synchronized void resetDisplayedIntervals() {
         if (displayedIntervals != null) displayedIntervals.reset(System.nanoTime());
     }
 
-    float displayedIntervalP99Ms(long nowNs) {
+    /** The reports still in the queue follow the gap and can start the next window. */
+    synchronized void onPresentReportsLost() {
+        if (displayedIntervals != null) displayedIntervals.reset(0);
+    }
+
+    DisplayedIntervals.Reading displayedInterval(long nowNs) {
+        DisplayedIntervals window;
+        long generation;
         long[] samples;
         synchronized (this) {
-            if (displayedIntervals == null) return -1;
-            samples = displayedIntervals.snapshot(nowNs);
+            window = displayedIntervals;
+            if (window == null) return DisplayedIntervals.UNAVAILABLE;
+            generation = window.generation();
+            samples = window.snapshot(nowNs);
         }
-        return DisplayedIntervals.p99Ms(samples);
+        return window.reading(generation, samples);
     }
 
     /** Records present intervals only while the overlay shows them; switching starts an empty window. */

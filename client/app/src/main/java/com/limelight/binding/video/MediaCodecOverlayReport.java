@@ -470,7 +470,7 @@ final class MediaCodecOverlayReport {
                 PerformanceOverlay.average(timings, 2),
                 !mediaCodec,
                 fps.decoderDrops,
-                r.frameLatencyStats.displayedIntervalP99Ms(System.nanoTime())));
+                r.frameLatencyStats.displayedInterval(System.nanoTime())));
         r.perfListener.onPerfUpdate(video.toString(), network, decode.toString(),
                 statsText,
                 PerformanceOverlay.compactText(r.context, PerformanceOverlay.renderedFps(frameRates),

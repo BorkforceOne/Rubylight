@@ -410,6 +410,7 @@ final class MediaCodecReconfigure {
         }
         LimeLog.info("Stream size changed from " + streamWidth + "x" + streamHeight + " to " +
                 shown[0] + "x" + shown[1] + " (asked for " + r.expectedWidth + "x" + r.expectedHeight + ")");
+        r.frameLatencyStats.resetDisplayedIntervals();
         streamWidth = shown[0];
         streamHeight = shown[1];
         MediaCodecDecoderRenderer.StreamSizeListener listener = streamSizeListener;

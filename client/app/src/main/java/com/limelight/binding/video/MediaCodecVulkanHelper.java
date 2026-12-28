@@ -230,15 +230,21 @@ final class MediaCodecVulkanHelper {
     void drainVulkanPresentReports(VulkanRendererBridge vulkan) {
         if (vulkan == null || !vulkanPresentReports) return;
         synchronized (vulkanReports) {
-            long nowNs = System.nanoTime();
-            for (int n; (n = vulkan.takePresentReports(vulkanReports)) > 0; ) {
-                for (int i = 0; i < n; i++) {
-                    long ptsUs = vulkanReports[3 * i], queuedNs = vulkanReports[3 * i + 1], scanoutNs = vulkanReports[3 * i + 2];
-                    if (scanoutNs == 0) r.frameLatencyStats.onFrameReplaced(ptsUs);
-                    else r.frameLatencyStats.onFrameShown(ptsUs, queuedNs, scanoutNs, nowNs);
-                }
-                if (n < vulkanReports.length / 3) break;
+            drainPresentReports(r.frameLatencyStats, vulkan, vulkanReports);
+        }
+    }
+
+    static void drainPresentReports(FrameLatencyStats stats, VulkanRendererBridge vulkan, long[] reports) {
+        for (int n; (n = vulkan.takePresentReports(reports)) > 0; ) {
+            // A picture may have reached the screen while the previous batch was being processed.
+            long receivedNs = System.nanoTime();
+            for (int i = 0; i < n; i++) {
+                long ptsUs = reports[3 * i], queuedNs = reports[3 * i + 1], scanoutNs = reports[3 * i + 2];
+                if (ptsUs == 0 && queuedNs == 0 && scanoutNs == 0) stats.onPresentReportsLost();
+                else if (scanoutNs == 0) stats.onFrameReplaced(ptsUs);
+                else stats.onFrameShown(ptsUs, queuedNs, scanoutNs, receivedNs);
             }
+            if (n < reports.length / 3) break;
         }
     }
 

@@ -766,7 +766,8 @@ public class VulkanRendererBridge {
      * to the decoder with (microseconds), the queue time (GPU submit for in-place draws) and the time
      * it reached the screen (both on the System.nanoTime() clock); the result is the number of
      * triples. A screen time of 0 means the frame never reached the screen (the queue time is 0
-     * too), and {@link #NO_SCANOUT} that the screen could not tell.
+     * too), and {@link #NO_SCANOUT} that the screen could not tell. An all-zero triple
+     * precedes the retained reports when the native queue overflowed.
      */
     public int takePresentReports(long[] out) {
         if (!gate.enter()) return 0;

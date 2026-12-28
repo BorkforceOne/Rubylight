@@ -24,7 +24,7 @@ public class DisplayedIntervalsTest {
             t += 8 * MS;
             window.record(CODEC, t, t, t);
         }
-        assertEquals(600, window.snapshot(t).length);
+        assertEquals(601, window.snapshot(t).length);
         assertEquals(8, DisplayedIntervals.p99Ms(window.snapshot(t)), 0);
     }
 
@@ -55,10 +55,12 @@ public class DisplayedIntervalsTest {
             window.record(CODEC, t + 3, t + step - 1, t + step);
             assertNull(window.snapshot(t + step));
             window.record(CODEC, t + step, t + 2 * step, t + 2 * step);
+            assertEquals(2, window.snapshot(t + 2 * step).length);
+            window.record(CODEC, t + 4, t + step, t + 2 * step); // A late duplicate is not a zero-length interval.
+            assertEquals(1000f / hz, DisplayedIntervals.p99Ms(window.snapshot(t + 2 * step)), 0.001f);
             window.record(CODEC, t + 4, t + step, t + 500 * MS);
+            assertNull(window.snapshot(t + 500 * MS));
             t += 2 * step;
-            assertEquals(1, window.snapshot(t).length);
-            assertEquals(1000f / hz, DisplayedIntervals.p99Ms(window.snapshot(t)), 0.001f);
         }
     }
 
@@ -70,7 +72,7 @@ public class DisplayedIntervalsTest {
             window.record(DisplayedIntervals.Source.VULKAN, shown - MS, shown, poll);
             if (i == 30) assertNull(window.snapshot(poll));
         }
-        assertEquals(59, window.snapshot(poll).length);
+        assertEquals(60, window.snapshot(poll).length);
         assertEquals(16, DisplayedIntervals.p99Ms(window.snapshot(poll)), 0);
     }
 
@@ -80,10 +82,75 @@ public class DisplayedIntervalsTest {
         stats.onDecoderOutput(0, id, t + MS);
     }
 
-    private static void direct(FrameLatencyStats stats, int id, long t) {
+    static void direct(FrameLatencyStats stats, int id, long t) {
         output(stats, id, t);
         stats.onOutputHandedOff(0, t + 2 * MS, 0, true);
         stats.onFrameRendered(id, t + 5 * MS, t + 6 * MS);
+    }
+
+    @Test public void reorderedCallbacksFillGapsInPresentationOrder() {
+        FrameLatencyStats stats = new FrameLatencyStats();
+        stats.setDisplayedIntervalsEnabled(true);
+        long t = System.nanoTime() + MS;
+        for (int id = 1; id <= 4; id++) {
+            long base = t + id * 10 * MS;
+            output(stats, id, base);
+            stats.onOutputHandedOff(0, base + 2 * MS, 0, true);
+        }
+        for (int id : new int[]{1, 3, 2, 4}) {
+            stats.onFrameRendered(id, t + (id * 10 + 5) * MS, t + 50 * MS);
+        }
+        assertEquals(10, stats.displayedInterval(t + 50 * MS).milliseconds(), 0);
+    }
+
+    @Test public void aReleasedBufferFromBeforePauseCannotAnchorTheNewWindow() {
+        FrameLatencyStats stats = new FrameLatencyStats();
+        stats.setDisplayedIntervalsEnabled(true);
+        long t = System.nanoTime();
+        output(stats, 1, t - 2 * MS);
+        stats.onOutputHandedOff(0, t, 0, true);
+        stats.setDisplayedIntervalsEnabled(false);
+        stats.setDisplayedIntervalsEnabled(true);
+        t = System.nanoTime() + MS;
+        stats.onFrameRendered(1, t, t);
+        direct(stats, 2, t + 10 * MS);
+        assertEquals(-1, stats.displayedInterval(t + 20 * MS).milliseconds(), 0);
+        direct(stats, 3, t + 20 * MS);
+        DisplayedIntervals.Reading cached = stats.displayedInterval(t + 30 * MS);
+        assertEquals(10, cached.milliseconds(), 0);
+        stats.setDisplayedIntervalsEnabled(false);
+        assertEquals(-1, cached.milliseconds(), 0);
+    }
+
+    @Test public void vulkanStampsEachBatchAfterRetrievalAndBreaksAtOverflow() {
+        FrameLatencyStats stats = new FrameLatencyStats();
+        stats.setDisplayedIntervalsEnabled(true);
+        class Bursts extends VulkanRendererBridge {
+            int id;
+            final long[] shown = new long[6];
+            DisplayedIntervals.Reading cached;
+            Bursts() { super(0); }
+            @Override public int takePresentReports(long[] out) {
+                if (++id == 6) return 0;
+                if (id == 3) {
+                    cached = stats.displayedInterval(shown[2]);
+                    assertEquals((shown[2] - shown[1]) / (float) MS, cached.milliseconds(), 0);
+                    out[0] = out[1] = out[2] = 0;
+                    return 1;
+                }
+                long now = shown[id] = System.nanoTime();
+                output(stats, id, now - 2 * MS);
+                stats.onOutputReleased(0, now, true, true);
+                out[0] = id;
+                out[1] = out[2] = now;
+                return 1;
+            }
+        }
+        Bursts bursts = new Bursts();
+        MediaCodecVulkanHelper.drainPresentReports(stats, bursts, new long[3]);
+        assertEquals(-1, bursts.cached.milliseconds(), 0);
+        assertEquals((bursts.shown[5] - bursts.shown[4]) / (float) MS,
+                stats.displayedInterval(bursts.shown[5]).milliseconds(), 0);
     }
 
     @Test public void detailedOnlyResetsAtPauseRefreshAndDecoderRestart() {
@@ -91,25 +158,25 @@ public class DisplayedIntervalsTest {
         long t = System.nanoTime() + MS;
         direct(stats, 1, t);
         direct(stats, 2, t + 10 * MS);
-        assertEquals(-1, stats.displayedIntervalP99Ms(t + 20 * MS), 0);
+        assertEquals(-1, stats.displayedInterval(t + 20 * MS).milliseconds(), 0);
         stats.setDisplayedIntervalsEnabled(true);
         t = System.nanoTime() + 100 * MS;
         direct(stats, 3, t);
         stats.setDisplayedIntervalsEnabled(true);
         direct(stats, 4, t + 10 * MS);
-        assertEquals(10, stats.displayedIntervalP99Ms(t + 20 * MS), 0);
+        assertEquals(10, stats.displayedInterval(t + 20 * MS).milliseconds(), 0);
         stats.setDisplayedIntervalsEnabled(false);
         stats.setDisplayedIntervalsEnabled(true);
-        assertEquals(-1, stats.displayedIntervalP99Ms(t + 20 * MS), 0);
+        assertEquals(-1, stats.displayedInterval(t + 20 * MS).milliseconds(), 0);
         direct(stats, 5, t + 20 * MS);
         direct(stats, 6, t + 30 * MS);
         stats.onRefreshChange(10 * MS);
         direct(stats, 7, t + 40 * MS);
-        assertEquals(-1, stats.displayedIntervalP99Ms(t + 50 * MS), 0);
+        assertEquals(-1, stats.displayedInterval(t + 50 * MS).milliseconds(), 0);
         direct(stats, 8, t + 60 * MS);
-        assertEquals(20, stats.displayedIntervalP99Ms(t + 70 * MS), 0);
+        assertEquals(20, stats.displayedInterval(t + 70 * MS).milliseconds(), 0);
         stats.discardPending("codec_reset");
-        assertEquals(-1, stats.displayedIntervalP99Ms(t + 70 * MS), 0);
+        assertEquals(-1, stats.displayedInterval(t + 70 * MS).milliseconds(), 0);
     }
 
     @Test public void vulkanUsesOnlyScanoutAndSkippedPicturesLengthenTheInterval() {
@@ -127,7 +194,7 @@ public class DisplayedIntervalsTest {
             }
             long shown = i == 5 ? -1 : base + (i == 4 ? 9 : 5) * MS;
             stats.onFrameShown(i, base + 3 * MS, shown, base + 10 * MS);
-            assertEquals(i == 4 ? 24 : -1, stats.displayedIntervalP99Ms(base + 10 * MS), 0);
+            assertEquals(i == 4 ? 24 : -1, stats.displayedInterval(base + 10 * MS).milliseconds(), 0);
         }
     }
 
@@ -144,16 +211,16 @@ public class DisplayedIntervalsTest {
                     FrameLatencyStats.PYROWAVE_EVENT_QUEUED, id, t + 2 * MS, 3,
                     FrameLatencyStats.PYROWAVE_EVENT_RENDERED, id, t + 5 * MS, 0
             }, 3, t + 6 * MS);
-            assertEquals(id == 2 ? -1 : 10, stats.displayedIntervalP99Ms(t + 6 * MS), 0);
+            assertEquals(id == 2 ? -1 : 10, stats.displayedInterval(t + 6 * MS).milliseconds(), 0);
         }
         output(stats, 4, t + 10 * MS);
         stats.onOutputReleased(0, t + 12 * MS, true, false);
-        assertEquals(-1, stats.displayedIntervalP99Ms(t + 20 * MS), 0);
+        assertEquals(-1, stats.displayedInterval(t + 20 * MS).milliseconds(), 0);
         direct(stats, 5, t + 20 * MS);
         direct(stats, 6, t + 30 * MS);
         output(stats, 7, t + 40 * MS);
         stats.onOutputHandedOff(0, t + 42 * MS, t + 50 * MS, true);
         stats.onFrameRendered(7, t + 50 * MS, t + 45 * MS);
-        assertEquals(-1, stats.displayedIntervalP99Ms(t + 60 * MS), 0);
+        assertEquals(-1, stats.displayedInterval(t + 60 * MS).milliseconds(), 0);
     }
 }

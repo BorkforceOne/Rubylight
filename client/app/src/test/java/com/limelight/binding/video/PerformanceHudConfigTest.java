@@ -54,16 +54,16 @@ public class PerformanceHudConfigTest {
     }
 
     private PerformanceHudConfig.Snapshot sampleSnapshot() {
-        return sampleSnapshot(16.67f);
+        return sampleSnapshot(() -> 16.67f);
     }
 
-    private PerformanceHudConfig.Snapshot sampleSnapshot(float intervalMs) {
+    private PerformanceHudConfig.Snapshot sampleSnapshot(DisplayedIntervals.Reading interval) {
         return new PerformanceHudConfig.Snapshot(
                 "2560 × 1440 · HEVC · HDR10",
                 119.8f, PerformanceOverlay.Health.GOOD, 120.0f, 120.0f,
                 42.5f, 45.1f, 0.2f,
                 9.0f, 1.0f, 3.2f, 4.1f, 2.4f, 1.1f, false,
-                0, intervalMs);
+                0, interval);
     }
 
     private static HardwareMetrics sampleHardware() {
@@ -110,6 +110,22 @@ public class PerformanceHudConfigTest {
         assertTrue(classic.contains("PC: CPU 37%"));
     }
 
+    @Test public void reopeningDetailedCannotReuseACachedOrInFlightInterval() {
+        DisplayedIntervals window = new DisplayedIntervals();
+        window.record(DisplayedIntervals.Source.CODEC, 1, 1, 1);
+        window.record(DisplayedIntervals.Source.CODEC, 2, 12_500_001, 12_500_001);
+        long generation = window.generation();
+        long[] inFlight = window.snapshot(13_000_000);
+        PerformanceHudConfig.Snapshot cached = sampleSnapshot(window.reading(generation, window.snapshot(13_000_000)));
+        PerformanceHudConfig detailed = PerformanceHudConfig.defaults().withStyle(PerformanceHudConfig.Style.DETAILED);
+        assertTrue(detailed.format(context(), cached, null, null, null).toString().contains("(P99): 12.50 ms"));
+        window.reset(14_000_000);
+        PerformanceHudConfig.Snapshot late = sampleSnapshot(window.reading(generation, inFlight));
+        for (PerformanceHudConfig.Snapshot old : new PerformanceHudConfig.Snapshot[]{cached, late}) {
+            assertTrue(detailed.format(context(), old, null, null, null).toString().contains("(P99): — ms"));
+        }
+    }
+
     @Test public void displayedIntervalOnlyAppearsWithFrameRatesInDetailed() {
         for (PerformanceHudConfig.Style style : PerformanceHudConfig.Style.values()) {
             PerformanceHudConfig config = PerformanceHudConfig.defaults().withStyle(style);
@@ -118,7 +134,7 @@ public class PerformanceHudConfigTest {
                     text.contains("Displayed frame interval (P99): 16.67 ms"));
         }
         PerformanceHudConfig detailed = PerformanceHudConfig.defaults().withStyle(PerformanceHudConfig.Style.DETAILED);
-        assertTrue(detailed.format(context(), sampleSnapshot(-1), null, null, null).toString()
+        assertTrue(detailed.format(context(), sampleSnapshot(DisplayedIntervals.UNAVAILABLE), null, null, null).toString()
                 .contains("Displayed frame interval (P99): — ms"));
         assertFalse(detailed.withMetric(PerformanceHudConfig.METRIC_FPS, false)
                 .format(context(), sampleSnapshot(), null, null, null).toString().contains("P99"));

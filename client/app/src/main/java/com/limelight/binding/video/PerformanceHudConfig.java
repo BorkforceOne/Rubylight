@@ -96,7 +96,7 @@ public final class PerformanceHudConfig {
         public final float displayMs;
         public final boolean submissionOnly;
         public final int decoderDrops;
-        public final float displayedIntervalP99Ms;
+        private final DisplayedIntervals.Reading displayedInterval;
 
         public Snapshot(String streamSummary, float shownFps, PerformanceOverlay.Health health,
                         float receivedFps, float panelHz, float videoMbps, float wireMbps, float frameLossPercent,
@@ -104,14 +104,14 @@ public final class PerformanceHudConfig {
                         float decodeMs, float displayMs, boolean submissionOnly,
                         int decoderDrops) {
             this(streamSummary, shownFps, health, receivedFps, panelHz, videoMbps, wireMbps, frameLossPercent,
-                    networkMs, varianceMs, hostMs, hostToNetworkMs, decodeMs, displayMs, submissionOnly, decoderDrops, -1);
+                    networkMs, varianceMs, hostMs, hostToNetworkMs, decodeMs, displayMs, submissionOnly, decoderDrops, DisplayedIntervals.UNAVAILABLE);
         }
 
         Snapshot(String streamSummary, float shownFps, PerformanceOverlay.Health health,
                  float receivedFps, float panelHz, float videoMbps, float wireMbps, float frameLossPercent,
                  float networkMs, float varianceMs, float hostMs, float hostToNetworkMs,
                  float decodeMs, float displayMs, boolean submissionOnly,
-                 int decoderDrops, float displayedIntervalP99Ms) {
+                 int decoderDrops, DisplayedIntervals.Reading displayedInterval) {
             this.streamSummary = streamSummary;
             this.shownFps = shownFps;
             this.health = health;
@@ -128,7 +128,7 @@ public final class PerformanceHudConfig {
             this.displayMs = displayMs;
             this.submissionOnly = submissionOnly;
             this.decoderDrops = decoderDrops;
-            this.displayedIntervalP99Ms = displayedIntervalP99Ms;
+            this.displayedInterval = displayedInterval;
         }
     }
 
@@ -340,7 +340,7 @@ public final class PerformanceHudConfig {
                     PerformanceOverlay.measurement(locale, s.shownFps, "%.1f"),
                     PerformanceOverlay.measurement(locale, s.receivedFps, "%.1f")));
             lines.add(context.getString(R.string.stats_displayed_interval_p99,
-                    PerformanceOverlay.measurement(locale, s.displayedIntervalP99Ms, "%.2f")));
+                    PerformanceOverlay.measurement(locale, s.displayedInterval.milliseconds(), "%.2f")));
         }
         if (hasMetric(METRIC_BITRATE)) {
             lines.add(PerformanceOverlay.videoText(context, s.videoMbps, s.wireMbps));

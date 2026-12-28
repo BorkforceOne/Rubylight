@@ -1,5 +1,6 @@
 // VulkanRenderer device probing, Vulkan instance/device/resource initialization and shaders.
 // Adapted from MoreOrLessSoftware/moonlight-android (see SOURCE).
+// Modified 2026-12-28 for RamazanKara/Rubylight to report gaps in presentation feedback.
 
 #include "vulkan_renderer_internal.h"
 #include "shaders_spv.h"
@@ -747,6 +748,7 @@ void VulkanRenderer::reportPresent(int64_t hostPtsNs, int64_t queuedNs, int64_t 
     presentReports_.push_back({hostPtsNs, queuedNs, presentNs});
     while (presentReports_.size() > kMaxPresentReports) {
         presentReports_.pop_front();
+        presentReportsLost_ = true;
     }
 }
 
