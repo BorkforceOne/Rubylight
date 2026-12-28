@@ -17,7 +17,8 @@ See the patch in
 client/protocol/traverse/libzt/rubylight.patch, rust/THIRD_PARTY.md and
 the dependency notices and source archive accompanying the SDKs.
 The 2026-12-28 webOS build targets ARM glibc 2.24. Nightjar's TV sign-in
-uses Project Nayuki's qrcodegen 1.8.0 (MIT, see client/CONTRIBUTORS.md).
+and the host console's pairing QR code use Project Nayuki's qrcodegen 1.8.0
+(MIT; full text in client/CONTRIBUTORS.md and rust/THIRD_PARTY.md).
 On 2026-12-28 client/protocol/traverse/apple_networks.py packaged tsnet and
 libzt as Apple mobile frameworks and omitted UPnP and NAT-PMP from libzt.
 

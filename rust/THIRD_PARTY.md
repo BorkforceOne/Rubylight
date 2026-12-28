@@ -2,7 +2,7 @@
 
 On 2026-12-28 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) added optional private network transports shared with Nightjar. [Tailscale tsnet v1.106.8](https://github.com/tailscale/tailscale/tree/v1.106.8/tsnet) comes from Tailscale Inc. and contributors (BSD-3-Clause). [ZeroTier Sockets](https://github.com/zerotier/libzt/blob/a707ea6ae0910efdc1125d04758c411e2e9ea4f9/LICENSE.txt) and the [pinned core](https://github.com/zerotier/ZeroTierOne/blob/c53c6bd9c320ea839c525972d8afba448a58606e/LICENSE.txt) are by ZeroTier, Inc. and contributors. Their version-specific BSL change licenses are Apache-2.0 effective 2026-01-01 and 2025-01-01 respectively. The [2026-12-28 patch](../client/protocol/traverse/libzt/rubylight.patch) adds a service teardown query in `src/Controls.cpp` and updates Windows SDK library selection and Android callback options in `CMakeLists.txt`. It also checks the Windows socket ABI in `src/Sockets.cpp` and handles Unicode state paths in `src/NodeService.cpp` and the core's `osdep/OSUtils.cpp` and `osdep/OSUtils.hpp`. No commercial controller is bundled. The [source archive](../client/protocol/traverse/libzt/SOURCES.md) contains the SDK build inputs, Go packages, patch and build scripts. The [build recipes](../client/protocol/traverse/) generate binary-specific notices for Go dependencies, lwIP and the other embedded libraries. See [NOTICE](../NOTICE).
 
-On 2026-12-28 Nightjar added an ARM glibc 2.24 build of these SDKs for webOS, Apple frameworks for iOS, iPadOS and tvOS (omitting UPnP and NAT-PMP), and [Project Nayuki’s QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) 1.8.0 for TV sign-in. Its MIT license is in [Nightjar’s credits](../client/CONTRIBUTORS.md).
+On 2026-12-28 Nightjar added an ARM glibc 2.24 build of these SDKs for webOS, Apple frameworks for iOS, iPadOS and tvOS (omitting UPnP and NAT-PMP), and [Project Nayuki’s QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) 1.8.0 for TV sign-in. The host console uses the same crate for its pairing QR code (`rust/host/web/Cargo.toml`, `rust/host/web/src/web/clients.rs`). Its complete MIT license is below and in [Nightjar’s credits](../client/CONTRIBUTORS.md).
 
 Rubylight is GPL-3.0-only. Its administration console is a Svelte application served by the Rust host; the bundle includes the Svelte runtime (MIT License, Svelte Contributors), and the console's npm dependencies and their versions are recorded in `rust/web/package-lock.json`. The website's are in `www/package-lock.json`: they build its pages and are in no release. The search in its help pages runs Pagefind (MIT, Copyright (c) Pagefind, https://github.com/Pagefind/pagefind) in the visitor's browser, and its container image adds nginx with its JavaScript and Brotli modules (BSD-2-Clause) from Alpine Linux's packages. Rust package names, versions, license declarations and repositories are recorded in the packaged `rust-dependencies.json`; exact versions and registry checksums are in `Cargo.lock`. The exception is rusty_enet 0.4.0 (ENet 1.3.18, MIT), vendored with changes in `client/protocol/vendor/rusty_enet` (listed in its `Cargo.toml`, notice in `NOTICE`), which has no registry checksum there. Source is available in the corresponding repository checkout.
 
@@ -653,3 +653,28 @@ moonlight-common-c fixes by Cameron Gutman.
 ## Nightjar's optional Radeon clock profile
 
 On 2026-12-27 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) adapted the lifetime of an amdgpu context from [Nonary's moonlight-qt](https://github.com/Nonary/moonlight-qt/tree/bf826108c032e478c5e6724e370e18e8cfec4180/app/streaming) (`gpuperformancehold.cpp` and `.h`, Chase Payne and contributors, GPL-3.0). Nightjar's Rust implementation in `client/protocol/desktop-media/src/stream/gpu_clocks/hold.rs` opts into STANDARD on the mapped render node for 60 fps HEVC on battery-free desktops. See [NOTICE](../NOTICE) and [LICENSE](../LICENSE).
+
+## Project Nayuki's QR Code generator
+
+The host console's pairing QR code and Nightjar's TV sign-in use Project Nayuki's QR Code generator library (`qrcodegen`) 1.8.0 (MIT), https://www.nayuki.io/page/qr-code-generator-library.
+
+QR Code generator library (Rust)
+
+Copyright (c) Project Nayuki. (MIT License)
+https://www.nayuki.io/page/qr-code-generator-library
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+- The above copyright notice and this permission notice shall be included in
+  all copies or substantial portions of the Software.
+- The Software is provided "as is", without warranty of any kind, express or
+  implied, including but not limited to the warranties of merchantability,
+  fitness for a particular purpose and noninfringement. In no event shall the
+  authors or copyright holders be liable for any claim, damages or other
+  liability, whether in an action of contract, tort or otherwise, arising from,
+  out of or in connection with the Software or the use or other dealings in the
+  Software.

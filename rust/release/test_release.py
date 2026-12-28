@@ -1807,6 +1807,32 @@ class PortedCredits(unittest.TestCase):
                 self.assertNotIn(name, text, path)
 
 
+class HostThirdPartyNotices(unittest.TestCase):
+    """Each host package carries the notice for every library it ships, including Project Nayuki's."""
+
+    def test_the_nayuki_notice_is_complete_and_covers_the_console(self):
+        third_party = (ROOT / 'rust/THIRD_PARTY.md').read_text(encoding='utf-8')
+        contributors = (ROOT / 'client/CONTRIBUTORS.md').read_text(encoding='utf-8')
+        notice = contributors[contributors.index('QR Code generator library (Rust)'):].strip()
+        self.assertIn(notice, third_party)
+        self.assertIn('host console', third_party)
+        self.assertIn('rust/host/web/Cargo.toml', third_party)
+        self.assertIn('rust/host/web/src/web/clients.rs', third_party)
+        self.assertIn('client/CONTRIBUTORS.md', (ROOT / 'NOTICE').read_text(encoding='utf-8'))
+
+    def test_windows_and_linux_packaging_copy_the_third_party_notices(self):
+        windows = (ROOT / 'rust/build.ps1').read_text(encoding='utf-8')
+        linux = (ROOT / 'packaging/linux/stage.sh').read_text(encoding='utf-8')
+        self.assertIn(
+            "Copy-Item -LiteralPath (Join-Path $repo 'rust\\THIRD_PARTY.md') -Destination \"$distribution\\licenses\"",
+            windows,
+        )
+        self.assertIn(
+            'install -Dm644 -t "$licenses" LICENSE NOTICE rust/THIRD_PARTY.md',
+            linux,
+        )
+
+
 @unittest.skipUnless(sys.platform == 'win32', 'the stream fixtures use Windows')
 class StreamArguments(unittest.TestCase):
     def test_help_formats_gpu_load_without_starting_a_stream(self):
