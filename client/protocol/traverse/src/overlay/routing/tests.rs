@@ -233,6 +233,7 @@ fn stale_session_without_stun_or_dht_connects_and_revoke_ends_the_path() {
         REGISTRY
             .set(Registry {
                 host: false,
+                keychain: None,
                 enabled: AtomicBool::new(true),
                 root: root.clone(),
                 edits: Mutex::new(()),

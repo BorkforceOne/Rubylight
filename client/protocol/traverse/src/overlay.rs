@@ -73,6 +73,8 @@ pub trait PacketSocket: Send + Sync {
 struct Registry {
     root: PathBuf,
     host: bool,
+    #[cfg(any(target_os = "tvos", test))]
+    keychain: Option<&'static keychain::Store>,
     enabled: AtomicBool,
     edits: Mutex<()>,
     profiles: Mutex<Vec<Arc<Profile>>>,
@@ -249,11 +251,30 @@ fn link_file(source: &Path, target: &Path) -> io::Result<()> {
     fs::hard_link(source, target)
 }
 
+#[cfg(test)]
+thread_local! {
+    static DISK_FULL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(super) fn fail_disk_writes(enable: bool) {
+    DISK_FULL.with(|flag| flag.set(enable));
+}
+
+pub(super) fn disk_available() -> io::Result<()> {
+    #[cfg(test)]
+    if DISK_FULL.with(|flag| flag.get()) {
+        return Err(io::Error::other("disk full"));
+    }
+    Ok(())
+}
+
 fn staged_write(
     dir: &Path,
     write: impl FnOnce(&mut fs::File) -> io::Result<()>,
     commit: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
+    disk_available()?;
     // A crash can strand a scratch file. Never reuse its name.
     let nonce = u64::from_ne_bytes(crypto::random());
     let scratch = dir.join(format!("profile-{nonce:016x}.tmp"));
@@ -320,10 +341,19 @@ fn initialize(root: &Path, host: bool) -> Result<(), String> {
         };
     }
     #[cfg(target_os = "tvos")]
-    let saved = keychain::get()?.members();
+    let store = keychain::get()?;
+    #[cfg(target_os = "tvos")]
+    let saved = {
+        keychain::recover(&root, store);
+        store.members()
+    };
     let reg = Registry {
         root: root.clone(),
         host,
+        #[cfg(target_os = "tvos")]
+        keychain: Some(store),
+        #[cfg(all(test, not(target_os = "tvos")))]
+        keychain: None,
         enabled: AtomicBool::new(false),
         edits: Mutex::new(()),
         profiles: Mutex::new(Vec::new()),
@@ -332,7 +362,9 @@ fn initialize(root: &Path, host: bool) -> Result<(), String> {
     // must not expose a partial list to foreground or settings callbacks.
     #[cfg(target_os = "tvos")]
     for (provider, network, routes) in saved {
-        add(&reg, &provider, &network, routes, false)?;
+        if let Err(error) = add(&reg, &provider, &network, routes, false) {
+            eprintln!("nightjar: could not restore private network: {error}");
+        }
     }
     #[cfg(not(target_os = "tvos"))]
     reg.refresh()?;
@@ -487,7 +519,16 @@ fn open_profile(
         socket: RwLock::new(None),
         routes: routing::Routes::new(),
         removing: AtomicBool::new(removing),
-        _lease: lease.map(|file| lifecycle::Lease::new(file, &dir, removing)),
+        _lease: lease.map(|file| {
+            #[cfg(target_os = "tvos")]
+            {
+                lifecycle::Lease::keychain(file)
+            }
+            #[cfg(not(target_os = "tvos"))]
+            {
+                lifecycle::Lease::new(file, &dir, removing)
+            }
+        }),
         worker: Mutex::new(None),
     }))
 }

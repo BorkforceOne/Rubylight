@@ -25,14 +25,37 @@ pub(super) fn lease(root: &Path, id: &str) -> Result<fs::File, &'static str> {
 // generation already committed by its requester.
 pub(super) struct Lease {
     _file: fs::File,
+    #[cfg_attr(target_os = "tvos", allow(dead_code))]
     generation: Option<String>,
 }
 
 impl Lease {
+    #[cfg_attr(target_os = "tvos", allow(dead_code))]
     pub(super) fn new(file: fs::File, dir: &Path, removing: bool) -> Self {
+        #[cfg(target_os = "tvos")]
+        {
+            let _ = (dir, removing);
+            Self {
+                _file: file,
+                generation: None,
+            }
+        }
+        #[cfg(not(target_os = "tvos"))]
+        {
+            Self {
+                _file: file,
+                generation: if removing { None } else { bind_node(dir).ok() },
+            }
+        }
+    }
+
+    // tvOS cleanup recognises credentials by content and verifies markers
+    // without creating a new witness on an unverified node.
+    #[cfg(any(target_os = "tvos", test))]
+    pub(super) fn keychain(file: fs::File) -> Self {
         Self {
             _file: file,
-            generation: if removing { None } else { bind_node(dir).ok() },
+            generation: None,
         }
     }
 }
@@ -41,6 +64,12 @@ const OWNER: &str = ".rubylight-node";
 const PREFIX: &str = "rubylight-node-v1-";
 
 fn node_token(dir: &Path) -> io::Result<Option<String>> {
+    match dir.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Err(io::ErrorKind::InvalidData.into()),
+        Err(e) => return Err(e),
+    }
     let path = dir.join(OWNER);
     let meta = match path.symlink_metadata() {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -194,15 +223,73 @@ fn cache_binding(dir: &Path, generation: &str) -> io::Result<String> {
 }
 
 #[cfg(any(target_os = "tvos", test))]
-pub(super) fn bind_cache(dir: &Path) -> io::Result<()> {
-    let owner = dir.join(OWNER);
-    let previous = node_token(dir)?;
-    let generation = cache_binding(dir, &bind_node(dir)?)?;
-    if let Some(previous) = previous {
-        if previous == generation {
-            return Ok(());
+pub(super) fn verified_node(dir: &Path) -> bool {
+    let Some(expected) = node_token(dir).ok().flatten() else {
+        return false;
+    };
+    let Ok(generation) = generation(dir) else {
+        return false;
+    };
+    cache_binding(dir, &generation).is_ok_and(|current| current == expected)
+}
+
+#[cfg(any(target_os = "tvos", test))]
+fn remove_tree(path: &Path) -> io::Result<()> {
+    let meta = match path.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        result => result?,
+    };
+    if meta.is_dir() {
+        for entry in fs::read_dir(path)? {
+            remove_tree(&entry?.path())?;
         }
-        // Only a successful Keychain restore can rebind an evicted node.
+        fs::remove_dir(path)
+    } else {
+        match fs::remove_file(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            result => result,
+        }
+    }
+}
+
+// An empty or absent node can be bound safely. A non-empty node is bound only
+// when its existing proof already matches; damaged or missing markers are no
+// proof and are never repaired over unknown contents.
+#[cfg(any(target_os = "tvos", test))]
+pub(super) fn bind_cache(dir: &Path) -> io::Result<()> {
+    match dir.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Ok(()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    }
+    if verified_node(dir) {
+        return Ok(());
+    }
+    let node = dir.join("node");
+    let fresh = match node.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            private_dir(dir)?;
+            private_dir(&node)?;
+            true
+        }
+        Ok(meta) if meta.is_dir() => fs::read_dir(&node)?.next().transpose()?.is_none(),
+        Ok(_) => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if !fresh {
+        return Ok(());
+    }
+    let previous = match node_token(dir) {
+        Ok(previous) => previous,
+        Err(_) => return Ok(()),
+    };
+    let owner = dir.join(OWNER);
+    let generation = cache_binding(dir, &bind_node(dir)?)?;
+    if previous.as_deref() == Some(&generation) {
+        return Ok(());
+    }
+    if previous.is_some() {
         return staged_write(
             dir,
             |file| file.write_all(generation.as_bytes()),
@@ -213,13 +300,42 @@ pub(super) fn bind_cache(dir: &Path) -> io::Result<()> {
 }
 
 #[cfg(any(target_os = "tvos", test))]
+pub(super) fn clear_verified_cache(dir: &Path) -> io::Result<bool> {
+    match dir.symlink_metadata() {
+        Ok(meta) if meta.is_dir() => {}
+        Ok(_) => return Ok(false),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    }
+    if !verified_node(dir) {
+        return Ok(false);
+    }
+    let node = dir.join("node");
+    for entry in fs::read_dir(&node)? {
+        let entry = entry?;
+        if entry.file_name() == OWNER {
+            continue;
+        }
+        remove_tree(&entry.path())?;
+    }
+    fs::remove_file(node.join(OWNER))?;
+    fs::remove_dir(&node)?;
+    match fs::remove_file(dir.join(OWNER)) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let _ = fs::remove_dir(dir);
+    Ok(true)
+}
+
+#[cfg(any(target_os = "tvos", test))]
 pub(super) fn reset_cache(dir: &Path) -> io::Result<()> {
-    let expected = node_token(dir)?;
-    erase_files(dir, None, expected.as_deref())
+    clear_verified_cache(dir).map(|_| ())
 }
 
 // Keep the proof until every provider entry is gone. A locked SDK file
 // must leave enough evidence to retry safely after a restart.
+#[cfg(not(target_os = "tvos"))]
 fn clear_bound_node(node: &Path) -> io::Result<()> {
     for entry in fs::read_dir(node)? {
         let entry = entry?;
@@ -236,6 +352,7 @@ fn clear_bound_node(node: &Path) -> io::Result<()> {
     fs::remove_dir(node)
 }
 
+#[cfg(not(target_os = "tvos"))]
 fn erase_files(dir: &Path, marker: Option<PathBuf>, expected: Option<&str>) -> io::Result<()> {
     match dir.symlink_metadata() {
         Err(e) if marker.is_none() && e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -418,6 +535,7 @@ impl Registry {
         }
     }
 
+    #[cfg(not(target_os = "tvos"))]
     fn stop(&'static self, p: &Arc<Profile>) {
         if p.config.stop.swap(true, Ordering::AcqRel) {
             return;
@@ -440,13 +558,8 @@ impl Registry {
                 if profile.provider == "zerotier" {
                     zerotier::wait_idle();
                 }
-                #[cfg(target_os = "tvos")]
-                self.after_join(&profile, || keychain::snapshot(&profile, true));
-                #[cfg(not(target_os = "tvos"))]
-                {
-                    let _edit = self.edits.lock().unwrap();
-                    self.finish(&profile);
-                }
+                let _edit = self.edits.lock().unwrap();
+                self.finish(&profile);
             });
         if result.is_err() {
             // Keep the stop request and identity in place until process exit.
@@ -454,8 +567,43 @@ impl Registry {
         }
     }
 
+    #[cfg(target_os = "tvos")]
+    fn stop(&'static self, p: &Arc<Profile>) {
+        self.stop_keychain(p);
+    }
+
+    #[cfg(any(target_os = "tvos", test))]
+    fn stop_keychain(&'static self, p: &Arc<Profile>) {
+        if p.config.stop.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        if p.worker.lock().unwrap().is_none() {
+            self.finish_keychain(p);
+            return;
+        }
+        let profile = p.clone();
+        let result = thread::Builder::new()
+            .name("network shutdown".into())
+            .spawn(move || {
+                let worker = profile.worker.lock().unwrap().take().unwrap();
+                if worker.join().is_err() {
+                    return;
+                }
+                if profile.provider == "zerotier" {
+                    zerotier::wait_idle();
+                }
+                #[cfg(target_os = "tvos")]
+                self.after_join(&profile, || keychain::snapshot(&profile, true));
+                #[cfg(all(test, not(target_os = "tvos")))]
+                self.after_join(&profile, || Ok(()));
+            });
+        if result.is_err() {
+            *p.status.lock().unwrap() = Status::Error(messages::RESTART);
+        }
+    }
+
     // Retry once on the shutdown thread without holding the registry lock.
-    // Removal erases the Keychain entry first, so a late save cannot revive it.
+    // Removal marks the Keychain entry first, so a late save cannot revive it.
     #[cfg(any(target_os = "tvos", test))]
     fn after_join(&self, p: &Arc<Profile>, mut save: impl FnMut() -> Result<(), &'static str>) {
         let saved = save().or_else(|_| {
@@ -465,7 +613,7 @@ impl Registry {
         let _edit = self.edits.lock().unwrap();
         // Re-read the current preference and removal flag. When re-enabled,
         // the new worker retries persistence from its still-live cache.
-        self.finish(p);
+        self.finish_keychain(p);
         if let Err(error) = saved
             && !p.removing.load(Ordering::Acquire)
             && !self.enabled.load(Ordering::Acquire)
@@ -474,10 +622,10 @@ impl Registry {
         }
     }
 
+    #[cfg(not(target_os = "tvos"))]
     pub(super) fn finish(&self, p: &Arc<Profile>) {
         p.config.stop.store(false, Ordering::Release);
         if p.removing.load(Ordering::Acquire) {
-            #[cfg(not(target_os = "tvos"))]
             let Ok(_inventory) = self.lock_inventory(Duration::ZERO) else {
                 *p.status.lock().unwrap() = Status::Error(messages::PENDING);
                 return;
@@ -493,6 +641,22 @@ impl Registry {
         }
     }
 
+    #[cfg(any(target_os = "tvos", test))]
+    fn finish_keychain(&self, p: &Arc<Profile>) {
+        p.config.stop.store(false, Ordering::Release);
+        if p.removing.load(Ordering::Acquire) {
+            if self.erase_identity_keychain(p) {
+                self.profiles
+                    .lock()
+                    .unwrap()
+                    .retain(|other| !Arc::ptr_eq(other, p));
+            }
+        } else {
+            self.resume(p);
+        }
+    }
+
+    #[cfg(not(target_os = "tvos"))]
     pub(super) fn erase_identity(&self, p: &Profile) -> bool {
         debug_assert!(p.check_lease().is_ok() && p.removing.load(Ordering::Acquire));
         let dir = self.root.join(&p.id);
@@ -500,7 +664,6 @@ impl Registry {
             ._lease
             .as_ref()
             .and_then(|lease| lease.generation.as_deref());
-        #[cfg(not(target_os = "tvos"))]
         let Some(marker) = inventory::verified(&dir, &p.id, true) else {
             // A previous deletion can unlink the marker before failing to
             // remove its parent. Without a marker, only unlink an empty
@@ -517,23 +680,11 @@ impl Registry {
             *p.status.lock().unwrap() = Status::Error(messages::FORGET);
             return false;
         };
-        #[cfg(not(target_os = "tvos"))]
-        let result = {
-            let expected = marker["generation"].as_str();
-            if active.is_some() && active != expected {
-                Err(io::ErrorKind::InvalidData.into())
-            } else {
-                erase_files(&dir, Some(dir.join("removing.json")), expected)
-            }
-        };
-        #[cfg(target_os = "tvos")]
-        let result = if active.is_some()
-            && generation(&dir).as_deref().ok() != active
-            && p.config.state.try_exists().unwrap_or(true)
-        {
+        let expected = marker["generation"].as_str();
+        let result = if active.is_some() && active != expected {
             Err(io::ErrorKind::InvalidData.into())
         } else {
-            reset_cache(&dir)
+            erase_files(&dir, Some(dir.join("removing.json")), expected)
         };
         if result.is_err() {
             *p.status.lock().unwrap() = Status::Error(messages::FORGET);
@@ -542,10 +693,52 @@ impl Registry {
         true
     }
 
-    pub(super) fn remove(&'static self, id: &str, timeout: Duration) -> Result<(), String> {
+    #[cfg(any(target_os = "tvos", test))]
+    pub(super) fn erase_identity_keychain(&self, p: &Profile) -> bool {
+        debug_assert!(p.check_lease().is_ok() && p.removing.load(Ordering::Acquire));
+        let dir = self.root.join(&p.id);
+        let result = match self.keychain {
+            Some(store) => store.erase_membership(&dir, &p.id, &p.provider),
+            None => Err(messages::REMOVE),
+        };
+        if result.is_err() {
+            *p.status.lock().unwrap() = Status::Error(messages::FORGET);
+            return false;
+        }
+        true
+    }
+
+    fn wait_removal_settled(
+        &self,
+        profile: &Arc<Profile>,
+        timeout: Duration,
+    ) -> Result<(), String> {
+        let deadline = Instant::now() + timeout;
+        while self
+            .profiles
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|p| Arc::ptr_eq(p, profile))
+        {
+            if matches!(profile.display_status(), Status::Error(messages::FORGET)) {
+                return Err(messages::FORGET.into());
+            }
+            if Instant::now() >= deadline {
+                return Err(messages::PENDING.into());
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "tvos", test))]
+    pub(super) fn remove_keychain(
+        &'static self,
+        id: &str,
+        timeout: Duration,
+    ) -> Result<(), String> {
         let profile = {
-            #[cfg(not(target_os = "tvos"))]
-            let inventory = self.lock_inventory(inventory::EDIT_WAIT)?;
             let _edit = self.edits.lock().unwrap();
             let p = self
                 .profiles
@@ -557,10 +750,36 @@ impl Registry {
                 .ok_or(messages::UNKNOWN)?;
             p.check_lease()?;
             if !p.removing.load(Ordering::Acquire) {
-                #[cfg(target_os = "tvos")]
-                keychain::get()?.erase(id)?;
-                #[cfg(not(target_os = "tvos"))]
-                {
+                let store = self.keychain.ok_or(messages::REMOVE)?;
+                store.mark_removing(id)?;
+                p.removing.store(true, Ordering::Release);
+            }
+            self.stop_keychain(&p);
+            p
+        };
+        self.wait_removal_settled(&profile, timeout)
+    }
+
+    pub(super) fn remove(&'static self, id: &str, timeout: Duration) -> Result<(), String> {
+        #[cfg(target_os = "tvos")]
+        {
+            return self.remove_keychain(id, timeout);
+        }
+        #[cfg(not(target_os = "tvos"))]
+        {
+            let profile = {
+                let inventory = self.lock_inventory(inventory::EDIT_WAIT)?;
+                let _edit = self.edits.lock().unwrap();
+                let p = self
+                    .profiles
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .find(|p| p.id == id)
+                    .cloned()
+                    .ok_or(messages::UNKNOWN)?;
+                p.check_lease()?;
+                if !p.removing.load(Ordering::Acquire) {
                     let dir = self.root.join(id);
                     let mut data = inventory::verified(&dir, id, false).ok_or(messages::REMOVE)?;
                     let expected = p
@@ -582,31 +801,14 @@ impl Registry {
                     )
                     .and_then(|()| fs::rename(saved, dir.join("removing.json")))
                     .map_err(|_| messages::REMOVE)?;
+                    p.removing.store(true, Ordering::Release);
                 }
-                p.removing.store(true, Ordering::Release);
-            }
-            #[cfg(not(target_os = "tvos"))]
-            drop(inventory);
-            self.stop(&p);
-            p
-        };
-        let deadline = Instant::now() + timeout;
-        while self
-            .profiles
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|p| Arc::ptr_eq(p, &profile))
-        {
-            if matches!(profile.display_status(), Status::Error(messages::FORGET)) {
-                return Err(messages::FORGET.into());
-            }
-            if Instant::now() >= deadline {
-                return Err(messages::PENDING.into());
-            }
-            thread::sleep(Duration::from_millis(10));
+                drop(inventory);
+                self.stop(&p);
+                p
+            };
+            self.wait_removal_settled(&profile, timeout)
         }
-        Ok(())
     }
 }
 
@@ -652,6 +854,7 @@ mod tests {
         });
         let reg = Box::leak(Box::new(Registry {
             host: true,
+            keychain: None,
             enabled: AtomicBool::new(false),
             root,
             edits: Mutex::new(()),
@@ -665,14 +868,16 @@ mod tests {
         let (reg, p) = fixture();
         let dir = reg.root.join(&p.id);
         let notes = dir.join(OWNER);
-        assert!(reset_cache(&dir).is_err());
+        reset_cache(&dir).unwrap();
         assert_eq!(fs::read(dir.join("node/identity")).unwrap(), b"fixture");
         fs::write(&notes, "rubylight-node-v1-user-notes").unwrap();
         let outcome = bind_cache(&dir);
+        let kept = dir.join("node/identity").is_file();
         let contents = fs::read(&notes);
         drop(p);
         fs::remove_dir_all(&reg.root).unwrap();
-        assert!(outcome.is_err());
+        outcome.unwrap();
+        assert!(kept);
         assert_eq!(contents.unwrap(), b"rubylight-node-v1-user-notes");
     }
 
@@ -680,15 +885,25 @@ mod tests {
     fn cache_reset_requires_the_original_registry_and_a_scoped_witness() {
         let (reg, p) = fixture();
         let dir = reg.root.join(&p.id);
-        // An older witness has no location. It cannot authorize deletion.
-        fs::write(dir.join(OWNER), generation(&dir).unwrap()).unwrap();
-        assert!(reset_cache(&dir).is_err());
+        let state = dir.join("node");
+        fs::remove_dir_all(&state).unwrap();
+        private_dir(&state).unwrap();
         bind_cache(&dir).unwrap();
+        fs::write(state.join("identity"), "fixture").unwrap();
+        // An older witness has no location. It cannot authorize deletion.
+        let scoped = fs::read(dir.join(OWNER)).unwrap();
+        let stale = generation(&dir).unwrap();
+        fs::write(dir.join(OWNER), &stale).unwrap();
+        reset_cache(&dir).unwrap();
+        assert!(state.join("identity").is_file());
+        bind_cache(&dir).unwrap();
+        assert_eq!(fs::read(dir.join(OWNER)).unwrap(), stale.as_bytes());
+        fs::write(dir.join(OWNER), &scoped).unwrap();
         let other = reg.root.join("other");
         private_dir(&other).unwrap();
         let moved = other.join(&p.id);
         fs::rename(&dir, &moved).unwrap();
-        assert!(reset_cache(&moved).is_err());
+        reset_cache(&moved).unwrap();
         assert_eq!(fs::read(moved.join("node/identity")).unwrap(), b"fixture");
         fs::rename(&moved, &dir).unwrap();
         reset_cache(&dir).unwrap();
@@ -701,7 +916,10 @@ mod tests {
     fn generation_reset_cannot_erase_another_cache_with_both_links() {
         let (reg, p) = fixture();
         let dir = reg.root.join(&p.id);
+        fs::remove_dir_all(dir.join("node")).unwrap();
+        private_dir(&dir.join("node")).unwrap();
         bind_cache(&dir).unwrap();
+        fs::write(dir.join("node/identity"), "fixture").unwrap();
         let other = reg.root.join("other");
         private_dir(&other.join("node")).unwrap();
         bind_cache(&other).unwrap();
@@ -710,11 +928,10 @@ mod tests {
             fs::rename(dir.join(name), reg.root.join(name)).unwrap();
             fs::rename(other.join(name), dir.join(name)).unwrap();
         }
-        let outcome = reset_cache(&dir);
+        reset_cache(&dir).unwrap();
         let identity = fs::read(dir.join("node/identity"));
         drop(p);
         fs::remove_dir_all(&reg.root).unwrap();
-        assert!(outcome.is_err());
         assert_eq!(identity.unwrap(), b"replacement");
     }
 
@@ -732,8 +949,8 @@ mod tests {
         // restore before the user explicitly removes the durable membership.
         fs::remove_dir_all(&state).unwrap();
         fs::create_dir(&state).unwrap();
-        fs::write(state.join("tailscaled.state"), "restored from Keychain").unwrap();
         bind_cache(&dir).unwrap();
+        fs::write(state.join("tailscaled.state"), "restored from Keychain").unwrap();
         reset_cache(&dir).unwrap();
         assert!(!state.exists());
         for name in files {
