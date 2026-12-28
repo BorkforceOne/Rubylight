@@ -323,6 +323,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
         trimHeadSamples = 0;
         quickReopens = 0;
         lastReopenAt = Long.MIN_VALUE / 2;
+        com.limelight.ui.UiSoundscape.prepareForStreamAudio();
         if (openAAudio()) return 0;
         return audioTrack.build();
     }
@@ -1149,6 +1150,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
         stopRequested = false;
         // A fresh stream re-derives the offset in refreshRoute(); never carry a prior route's delay in.
         AvSyncOffset.clearAvOffset();
+        com.limelight.ui.UiSoundscape.prepareForStreamAudio();
         return encodedOutput.setup(audioConfiguration, codec);
     }
 

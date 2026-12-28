@@ -479,6 +479,7 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
 
     @Override
     public void finish() {
+        com.limelight.ui.UiSoundscape.releaseForStream(this);
         if (stagedExitController.finish()) finishSuper();
     }
 
@@ -618,6 +619,7 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
 
     @Override
     protected void onDestroy() {
+        com.limelight.ui.UiSoundscape.releaseForStream(this);
         com.limelight.ui.UiSoundscape.resumeAfterStream(this);
         com.limelight.binding.input.GyroDiagnosticOverlay.detach(this);
         lifecycle.onDestroy();
@@ -688,6 +690,7 @@ public class Game extends Activity implements SurfaceHolder.Callback, TextureVie
     @Override
     protected void onStop() {
         super.onStop();
+        com.limelight.ui.UiSoundscape.releaseForStream(this);
         endPlayingWhilePaused();
         if (background.onStop()) return;
         // Home, or the screen going off; a finishing screen has been through finish or is handing off.

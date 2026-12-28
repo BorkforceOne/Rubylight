@@ -416,6 +416,7 @@ final class GameConnection {
     }
 
     void stopConnection() {
+        com.limelight.ui.UiSoundscape.releaseForStream(game);
         wakeRelayStreaming(false);
         game.background.stopping();
         if (game.attemptedConnection && game.decoderRenderer != null

@@ -284,12 +284,12 @@ public class UiSoundscapeTest {
     }
 
     @Test
-    public void suspendForStreamStopsAllVoicesIncludingLaunchAndReleasesImmediately() {
+    public void suspendForStreamStopsNonLaunchVoicesAndReleasesWhenNoLaunchIsRunning() {
         SoundPoolProbe pool = load();
         UiSoundscape.play(app, Haptics.Event.CONFIRM);
-        UiSoundscape.play(app, Haptics.Event.LAUNCH_START);
         UiSoundscape.flushForTest();
-        assertEquals(2, pool.plays().size());
+        assertEquals(1, pool.plays().size());
+        int stream = pool.plays().get(0).streamId;
 
         Object owner = new Object();
         UiSoundscape.suspendForStream(owner);
@@ -297,13 +297,12 @@ public class UiSoundscapeTest {
         assertTrue(UiSoundscape.isStreamSuspended());
         assertFalse("suspended stream hard-gates playback", UiSoundscape.shouldPlay(app));
         assertTrue("suspending leaves no active voice", pool.activeStreams().isEmpty());
-        assertEquals(1, pool.stopCount(pool.plays().get(0).streamId));
-        assertEquals(1, pool.stopCount(pool.plays().get(1).streamId));
+        assertEquals(1, pool.stopCount(stream));
         assertEquals(1, pool.releases());
 
         UiSoundscape.play(app, Haptics.Event.BACK);
         UiSoundscape.flushForTest();
-        assertEquals("events during active stream are dropped", 2, pool.plays().size());
+        assertEquals("events during active stream are dropped", 1, pool.plays().size());
 
         UiSoundscape.resumeAfterStream(owner);
         assertFalse(UiSoundscape.isStreamSuspended());
@@ -334,6 +333,7 @@ public class UiSoundscapeTest {
         assertTrue(inBarrier.await(3, TimeUnit.SECONDS));
 
         UiSoundscape.suspendForStream(owner);
+        UiSoundscape.releaseForStream(owner);
         UiSoundscape.resumeAfterStream(owner);
         releaseBarrier.countDown();
         UiSoundscape.flushForTest();
@@ -490,5 +490,179 @@ public class UiSoundscapeTest {
                 pool.plays().get(6).atNs >= stop.atNs);
         long fadeMs = (stop.atNs - fade.get(0).atNs) / 1_000_000L;
         assertTrue("the fade takes about 10 ms, not an instant cut: " + fadeMs, fadeMs >= 4);
+    }
+
+    @Test
+    public void launchSurvivesTheStreamScreenAndReleasesSynchronouslyBeforeStreamAudio() {
+        SoundPoolProbe pool = load();
+        UiSoundscape.play(app, Haptics.Event.CONFIRM);
+        UiSoundscape.play(app, Haptics.Event.LAUNCH_START);
+        UiSoundscape.flushForTest();
+        assertEquals(2, pool.plays().size());
+        int confirmStream = pool.plays().get(0).streamId;
+        int launchStream = pool.plays().get(1).streamId;
+
+        Object owner = new Object();
+        UiSoundscape.suspendForStream(owner);
+        UiSoundscape.flushForTest();
+        assertEquals("non-launch voice stops immediately on suspend", 1, pool.stopCount(confirmStream));
+        assertTrue("the launch sound survives the stream screen opening",
+                pool.activeStreams().contains(launchStream));
+        assertEquals(0, pool.stopCount(launchStream));
+        assertEquals(0, pool.releases());
+
+        UiSoundscape.play(app, Haptics.Event.CONFIRM);
+        UiSoundscape.flushForTest();
+        assertEquals("no interface sound starts after the stream screen opens", 2, pool.plays().size());
+
+        // Synchronous handoff: SoundPool must be stopped and released before prepareForStreamAudio returns.
+        UiSoundscape.prepareForStreamAudio();
+        assertEquals("SoundPool is already released when prepareForStreamAudio returns", 1, pool.releases());
+        assertTrue("all voices gone before stream audio opens", pool.activeStreams().isEmpty());
+        assertEquals(1, pool.stopCount(launchStream));
+        UiSoundscape.resumeAfterStream(owner);
+    }
+
+    @Test
+    public void aLaunchSoundThatEndsOnTheStreamScreenWaitsForOutputDrainMarginBeforeReleasing() {
+        assertTrue("launch drain margin covers HDMI/Bluetooth latency",
+                UiSoundscape.LAUNCH_END_MARGIN_MS >= 250);
+        SoundPoolProbe pool = load();
+        long startedNs = System.nanoTime();
+        UiSoundscape.play(app, Haptics.Event.LAUNCH_START);
+        UiSoundscape.flushForTest();
+        Object owner = new Object();
+        UiSoundscape.suspendForStream(owner);
+        UiSoundscape.flushForTest();
+        assertTrue("launch is released when it ends without stream audio", pool.awaitReleases(1, 3000));
+        long elapsedMs = (System.nanoTime() - startedNs) / 1_000_000L;
+        assertTrue("launch waits for full tail + drain margin instead of cutting early: " + elapsedMs,
+                elapsedMs >= 850);
+        assertTrue("no voice stays open on the stream screen", pool.activeStreams().isEmpty());
+        UiSoundscape.resumeAfterStream(owner);
+    }
+
+    @Test
+    public void releaseForStreamStopsARunningLaunchImmediatelyForActiveOwner() {
+        SoundPoolProbe pool = load();
+        UiSoundscape.play(app, Haptics.Event.LAUNCH_START);
+        UiSoundscape.flushForTest();
+        int launch = pool.plays().get(0).streamId;
+        Object owner = new Object();
+        UiSoundscape.suspendForStream(owner);
+        UiSoundscape.flushForTest();
+        UiSoundscape.releaseForStream(owner);
+        UiSoundscape.flushForTest();
+        assertEquals(1, pool.stopCount(launch));
+        assertEquals(1, pool.releases());
+        assertTrue(pool.activeStreams().isEmpty());
+        UiSoundscape.play(app, Haptics.Event.CONFIRM);
+        UiSoundscape.flushForTest();
+        assertEquals("still silent while the stream screen is up", 1, pool.plays().size());
+        UiSoundscape.resumeAfterStream(owner);
+    }
+
+    @Test
+    public void delayedReleaseFromFinishedStreamOwnerNeverTearsDownReloadedPoolOrNewLaunch() throws Exception {
+        SoundPoolProbe firstPool = load();
+        UiSoundscape.play(app, Haptics.Event.LAUNCH_START);
+        UiSoundscape.flushForTest();
+        Object oldGame = new Object();
+        UiSoundscape.suspendForStream(oldGame);
+        UiSoundscape.flushForTest();
+
+        // Simulate Game.onStop() calling releaseForStream + resumeAfterStream back-to-back before SOUND wakes.
+        CountDownLatch barrier = new CountDownLatch(1);
+        CountDownLatch entered = new CountDownLatch(1);
+        UiSoundscape.runOnSoundThreadForTest(() -> {
+            entered.countDown();
+            try {
+                barrier.await(3, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        assertTrue(entered.await(3, TimeUnit.SECONDS));
+
+        UiSoundscape.releaseForStream(oldGame);
+        UiSoundscape.resumeAfterStream(oldGame);
+        barrier.countDown();
+        UiSoundscape.flushForTest();
+
+        assertEquals("oldGame's pool was released", 1, firstPool.releases());
+        assertEquals("launcher reloaded a fresh SoundPool", 2, pools.created.size());
+        SoundPoolProbe launcherPool = pools.latest();
+
+        // Scenario A: delayed oldGame.onDestroy() calls releaseForStream(oldGame) while user is in launcher.
+        UiSoundscape.releaseForStream(oldGame);
+        UiSoundscape.flushForTest();
+        assertEquals("delayed oldGame.onDestroy must not release launcher SoundPool", 0, launcherPool.releases());
+        UiSoundscape.play(app, Haptics.Event.CONFIRM);
+        UiSoundscape.flushForTest();
+        assertEquals(1, launcherPool.plays().size());
+
+        // Scenario B: user launches a second game, then delayed oldGame.onDestroy() runs.
+        UiSoundscape.play(app, Haptics.Event.LAUNCH_START);
+        Object newGame = new Object();
+        UiSoundscape.suspendForStream(newGame);
+        UiSoundscape.flushForTest();
+        int newLaunchStream = launcherPool.plays().get(1).streamId;
+        assertTrue(launcherPool.activeStreams().contains(newLaunchStream));
+
+        UiSoundscape.releaseForStream(oldGame);
+        UiSoundscape.flushForTest();
+        assertEquals("delayed oldGame.onDestroy must not kill newGame's launch sound", 0, launcherPool.releases());
+        assertTrue(launcherPool.activeStreams().contains(newLaunchStream));
+
+        UiSoundscape.releaseForStream(newGame);
+        UiSoundscape.resumeAfterStream(newGame);
+        UiSoundscape.flushForTest();
+        assertEquals(1, launcherPool.releases());
+    }
+
+    @Test
+    public void launchQueuedRightBeforeSuspendStillPlaysUnderStartupLoad() throws Exception {
+        SoundPoolProbe pool = load();
+        CountDownLatch barrier = new CountDownLatch(1);
+        CountDownLatch entered = new CountDownLatch(1);
+        UiSoundscape.runOnSoundThreadForTest(() -> {
+            entered.countDown();
+            try {
+                barrier.await(3, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        assertTrue(entered.await(3, TimeUnit.SECONDS));
+
+        // Main thread queues CONFIRM + LAUNCH_START, then Game.onStart() calls suspendForStream before SOUND runs.
+        UiSoundscape.play(app, Haptics.Event.CONFIRM);
+        UiSoundscape.play(app, Haptics.Event.LAUNCH_START);
+        Object owner = new Object();
+        UiSoundscape.suspendForStream(owner);
+        barrier.countDown();
+        UiSoundscape.flushForTest();
+
+        List<SoundPoolProbe.Played> plays = pool.plays();
+        assertEquals("only LAUNCH_START plays; CONFIRM is dropped once stream is suspended", 1, plays.size());
+        assertEquals(Haptics.Event.LAUNCH_START, plays.get(0).event);
+        assertTrue("LAUNCH_START survives suspendNow", pool.activeStreams().contains(plays.get(0).streamId));
+        assertEquals(0, pool.releases());
+
+        UiSoundscape.releaseForStream(owner);
+        UiSoundscape.resumeAfterStream(owner);
+        UiSoundscape.flushForTest();
+        assertEquals(1, pool.releases());
+    }
+
+    @Test
+    public void prepareForStreamAudioWhileNotSuspendedLeavesLauncherPoolAlive() {
+        SoundPoolProbe pool = load();
+        UiSoundscape.prepareForStreamAudio();
+        UiSoundscape.flushForTest();
+        assertEquals(0, pool.releases());
+        UiSoundscape.play(app, Haptics.Event.CONFIRM);
+        UiSoundscape.flushForTest();
+        assertEquals(1, pool.plays().size());
     }
 }

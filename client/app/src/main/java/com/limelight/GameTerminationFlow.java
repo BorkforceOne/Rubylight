@@ -43,6 +43,7 @@ final class GameTerminationFlow {
     static void stageFailed(Game game, GameConnection conn, final String stage,
             final int portFlags, final int errorCode) {
         LimeLog.info("Stream failed");
+        com.limelight.ui.UiSoundscape.releaseForStream(game);
         conn.streamFailed = true;
         conn.setEndedWithError(true);
         final boolean packedRefused = NightjarSessionJni.isPacked444Refused(errorCode);

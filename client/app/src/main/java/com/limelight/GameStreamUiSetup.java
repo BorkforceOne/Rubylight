@@ -676,6 +676,8 @@ final class GameStreamUiSetup {
         }
         if (mediaStream && !game.decoderRenderer.isAvcSupported()) {
             conn.dismissConnecting();
+            com.limelight.ui.UiSoundscape.suspendForStream(game);
+            com.limelight.ui.UiSoundscape.releaseForStream(game);
             conn.streamFailed = true;
             conn.setEndedWithError(true);
             game.displayedFailureDialog = true;

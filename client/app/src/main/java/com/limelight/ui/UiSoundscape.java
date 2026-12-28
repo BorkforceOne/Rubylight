@@ -27,6 +27,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -36,6 +37,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * {@link SoundPool} loaded in the background when a non-stream UI screen becomes active in the main
  * process. Strictly silent whenever a stream is active ({@link #suspendForStream()}), during a call
  * or in silent mode, and follows {@link PreferenceConfiguration#UI_SOUNDS_PREF_STRING} (default on).
+ * A running launch sound may finish while connecting, then is stopped and released cleanly before the
+ * stream opens its own audio output ({@link #prepareForStreamAudio()}).
  */
 public final class UiSoundscape {
     static final int MAX_VOICES = 6;
@@ -44,6 +47,10 @@ public final class UiSoundscape {
     private static final int PRIORITY = 1;
     private static final long VOICE_FADE_MS = 10;
     static final long VOICE_END_MARGIN_MS = 80;
+    /** Headroom for Bluetooth A2DP and HDMI TV output buffers to drain a launch tail before release. */
+    static final long LAUNCH_END_MARGIN_MS = 300;
+    /** Bounded ceiling for synchronous SoundPool release before opening stream audio (normally < 1 ms). */
+    private static final long STREAM_AUDIO_RELEASE_WAIT_MS = 100;
     private static final int[] FOCUS_RATES = {1000, 985, 1012, 993};
     private static final float[] FOCUS_DB = {0f, -1.0f, -0.4f, -1.4f};
     private static final String SOUND_THREAD_NAME = "nightjar-ui-sound";
@@ -79,7 +86,8 @@ public final class UiSoundscape {
             this.event = event;
             this.gain = gain;
             this.startedAt = now;
-            this.endsAt = now + durationMs + VOICE_END_MARGIN_MS;
+            long marginMs = event == Haptics.Event.LAUNCH_START ? LAUNCH_END_MARGIN_MS : VOICE_END_MARGIN_MS;
+            this.endsAt = now + durationMs + marginMs;
         }
     }
 
@@ -115,6 +123,8 @@ public final class UiSoundscape {
     private static int focusTurn;
     private static long fadeToken;
     private static Voice fadingVoice;
+    private static long launchTimerToken;
+    private static boolean streamSuspendedOnSoundThread;
 
     private static final ScheduledExecutorService SOUND = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, SOUND_THREAD_NAME);
@@ -191,7 +201,7 @@ public final class UiSoundscape {
         SOUND.execute(() -> createAndLoad(app, token));
     }
 
-    /** Hard-gates UI sounds silent while a live stream is active, stopping voices and releasing the SoundPool. */
+    /** Hard-gates UI sounds silent while a live stream is active; a running launch sound may finish while connecting. */
     public static void suspendForStream() {
         suspendForStream(DEFAULT_STREAM_OWNER);
     }
@@ -202,15 +212,17 @@ public final class UiSoundscape {
      */
     public static void suspendForStream(Object owner) {
         Object key = owner != null ? owner : DEFAULT_STREAM_OWNER;
-        final int targetGen;
+        boolean firstSuspend;
+        boolean hasPool;
         synchronized (POOL_LOCK) {
+            firstSuspend = ACTIVE_STREAMS.isEmpty();
             ACTIVE_STREAMS.add(key);
             pendingLoadToken = 0;
-            if (pool == null) return;
-            targetGen = poolGeneration;
-            poolReleasing = true;
+            hasPool = pool != null;
         }
-        SOUND.execute(() -> releasePoolIfGeneration(targetGen));
+        if (firstSuspend || hasPool) {
+            SOUND.execute(UiSoundscape::suspendNow);
+        }
     }
 
     /** Re-enables UI sounds after the stream ends or finishes. */
@@ -221,15 +233,72 @@ public final class UiSoundscape {
     /** Unregisters {@code owner}; UI sounds only resume once every active stream owner has finished. */
     public static void resumeAfterStream(Object owner) {
         Object key = owner != null ? owner : DEFAULT_STREAM_OWNER;
+        boolean becameUnsuspended = false;
         Context reload = null;
         synchronized (POOL_LOCK) {
-            ACTIVE_STREAMS.remove(key);
-            if (ACTIVE_STREAMS.isEmpty() && preloadContext != null
-                    && (!lifecycleInstalled || !STARTED_UI_ACTIVITIES.isEmpty())) {
-                reload = preloadContext;
+            if (ACTIVE_STREAMS.remove(key) && ACTIVE_STREAMS.isEmpty()) {
+                becameUnsuspended = true;
+                if (preloadContext != null && (!lifecycleInstalled || !STARTED_UI_ACTIVITIES.isEmpty())) {
+                    reload = preloadContext;
+                }
             }
         }
+        if (becameUnsuspended) {
+            SOUND.execute(UiSoundscape::resumeNow);
+        }
         if (reload != null) preload(reload);
+    }
+
+    /** Stops the launch tail and releases the SoundPool for {@link #DEFAULT_STREAM_OWNER}. */
+    public static void releaseForStream() {
+        releaseForStream(DEFAULT_STREAM_OWNER);
+    }
+
+    /**
+     * Stops the launch tail and releases the SoundPool when the launch fails, is cancelled, rotates or
+     * backgrounds, scoped to {@code owner} so a delayed destroy after {@link #resumeAfterStream(Object)}
+     * never tears down a freshly-reloaded launcher SoundPool or a newly-launched stream's launch sound.
+     */
+    public static void releaseForStream(Object owner) {
+        Object key = owner != null ? owner : DEFAULT_STREAM_OWNER;
+        final int targetGen;
+        synchronized (POOL_LOCK) {
+            if (!ACTIVE_STREAMS.contains(key)) return;
+            pendingLoadToken = 0;
+            if (pool == null) return;
+            targetGen = poolGeneration;
+            poolReleasing = true;
+        }
+        SOUND.execute(() -> releasePoolIfGeneration(targetGen));
+    }
+
+    /**
+     * Stops any running launch sound and releases the SoundPool before the stream opens its own audio
+     * output (AAudio Exclusive, 5.1/7.1 Direct HDMI PCM, or AC3/E-AC3 passthrough). Only runs while a
+     * stream has suspended UI sounds so Speakers-only service does not disturb launcher sounds.
+     */
+    public static void prepareForStreamAudio() {
+        final int targetGen;
+        synchronized (POOL_LOCK) {
+            if (ACTIVE_STREAMS.isEmpty()) return;
+            boolean wasLoading = pendingLoadToken != 0;
+            pendingLoadToken = 0;
+            if (pool == null && !wasLoading && !poolReleasing) return;
+            targetGen = poolGeneration;
+            if (pool != null) poolReleasing = true;
+        }
+        if (SOUND_THREAD_NAME.equals(Thread.currentThread().getName())) {
+            releasePoolIfGeneration(targetGen);
+            return;
+        }
+        Future<?> released = SOUND.submit(() -> releasePoolIfGeneration(targetGen));
+        try {
+            released.get(STREAM_AUDIO_RELEASE_WAIT_MS, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (Exception ignored) {
+            // Bounded wait: never stall stream startup if the sound thread is busy; release finishes on SOUND.
+        }
     }
 
     /** True while UI sounds are hard-suspended by at least one active stream. */
@@ -269,6 +338,7 @@ public final class UiSoundscape {
             appToUnregister.unregisterActivityLifecycleCallbacks(callbacksToUnregister);
         }
         SOUND.execute(() -> {
+            streamSuspendedOnSoundThread = false;
             releasePool();
             focusTurn = 0;
             synchronized (POOL_LOCK) {
@@ -329,8 +399,11 @@ public final class UiSoundscape {
      * media volume.
      */
     static boolean shouldPlay(Context context) {
-        if (context == null) return false;
-        if (isStreamSuspended() || Haptics.streamOnScreen(context)) return false;
+        return context != null && !isStreamSuspended() && shouldPlayAudioGates(context);
+    }
+
+    private static boolean shouldPlayAudioGates(Context context) {
+        if (context == null || Haptics.streamOnScreen(context)) return false;
         try {
             if (!soundsEnabled(context)) return false;
             AudioManager audio = (AudioManager) context.getSystemService(Context.AUDIO_SERVICE);
@@ -543,19 +616,31 @@ public final class UiSoundscape {
     }
 
     private static void playNow(Context context, Haptics.Event event) {
-        if (!shouldPlay(context) || currentPool() == null || !LOADED[event.ordinal()]) return;
+        boolean allowLaunchBeforeSuspend = event == Haptics.Event.LAUNCH_START && !streamSuspendedOnSoundThread;
+        boolean allowed = allowLaunchBeforeSuspend ? shouldPlayAudioGates(context) : shouldPlay(context);
+        if (!allowed || currentPool() == null || !LOADED[event.ordinal()]) return;
         WAITING.addLast(event);
-        pump();
+        pump(allowLaunchBeforeSuspend);
     }
 
-    private static void pump() {
+    private static void pump(boolean allowLaunchBeforeSuspend) {
         while (!WAITING.isEmpty()) {
+            boolean launchBeforeSuspend = false;
             if (isStreamSuspended()) {
-                WAITING.clear();
-                return;
+                launchBeforeSuspend = allowLaunchBeforeSuspend
+                        && !streamSuspendedOnSoundThread
+                        && WAITING.peekFirst() == Haptics.Event.LAUNCH_START;
+                if (!launchBeforeSuspend) {
+                    WAITING.clear();
+                    return;
+                }
             }
             long now = nowMs();
             pruneFinished(now);
+            if (VOICES.size() >= MAX_VOICES && launchBeforeSuspend) {
+                // suspendNow is already queued right behind us and will stop non-launch voices; make room immediately.
+                stopNonLaunchVoices(currentPool());
+            }
             if (VOICES.size() < MAX_VOICES) {
                 Haptics.Event event = WAITING.pollFirst();
                 boolean failed;
@@ -654,14 +739,80 @@ public final class UiSoundscape {
                 VOICES.remove(voice);
                 if (fadingVoice == voice) fadingVoice = null;
                 if (isStreamSuspended()) {
-                    releasePoolIfGeneration(generation);
+                    if (!hasLaunchVoice()) releasePoolIfGeneration(generation);
                 } else {
-                    pump();
+                    pump(false);
                 }
             }
         } catch (Throwable ignored) {
             failPool(generation);
         }
+    }
+
+    private static boolean hasLaunchVoice() {
+        for (Voice voice : VOICES) {
+            if (voice.event == Haptics.Event.LAUNCH_START) return true;
+        }
+        return false;
+    }
+
+    private static boolean stopNonLaunchVoices(Pool current) {
+        boolean hasLaunch = false;
+        List<Voice> silent = new ArrayList<>();
+        for (Voice voice : VOICES) {
+            if (voice.event == Haptics.Event.LAUNCH_START) hasLaunch = true;
+            else silent.add(voice);
+        }
+        for (Voice voice : silent) {
+            if (voice == fadingVoice) {
+                fadeToken++;
+                fadingVoice = null;
+            }
+            if (current != null) {
+                try {
+                    current.setVolume(voice.streamId, 0f, 0f);
+                    current.stop(voice.streamId);
+                } catch (Throwable ignored) { }
+            }
+            VOICES.remove(voice);
+        }
+        return hasLaunch;
+    }
+
+    private static void suspendNow() {
+        streamSuspendedOnSoundThread = true;
+        if (!isStreamSuspended()) return;
+        WAITING.clear();
+        Pool current = currentPool();
+        int generation = currentGeneration();
+        if (current == null) return;
+        pruneFinished(nowMs());
+        boolean hasLaunch = stopNonLaunchVoices(current);
+        if (!hasLaunch) {
+            releasePoolIfGeneration(generation);
+            return;
+        }
+        scheduleLaunchEndTimer(generation);
+    }
+
+    private static void resumeNow() {
+        streamSuspendedOnSoundThread = false;
+        launchTimerToken++;
+    }
+
+    private static void scheduleLaunchEndTimer(int generation) {
+        long latest = 0;
+        for (Voice voice : VOICES) {
+            if (voice.event == Haptics.Event.LAUNCH_START) latest = Math.max(latest, voice.endsAt);
+        }
+        if (latest == 0) return;
+        long delayMs = Math.max(1, latest - nowMs() + 5);
+        final long token = ++launchTimerToken;
+        SOUND.schedule(() -> {
+            if (token != launchTimerToken || !isStreamSuspended() || !isGenerationCurrent(generation)) return;
+            pruneFinished(nowMs());
+            if (!hasLaunchVoice()) releasePoolIfGeneration(generation);
+        }, delayMs, TimeUnit.MILLISECONDS);
     }
 
     private static void releasePoolIfGeneration(int targetGen) {
@@ -689,6 +840,7 @@ public final class UiSoundscape {
 
     private static void clearSoundStateAndRelease(Pool old) {
         fadeToken++;
+        launchTimerToken++;
         fadingVoice = null;
         WAITING.clear();
         if (old != null) {
