@@ -1184,4 +1184,9 @@
     <string name="ws_access_full">Vollzugriff</string>
     <string name="ws_access_allow">Zulassen</string>
     <string name="ws_access_confirm">„%1$s“ für „Arbeit“ auf diesem PC zulassen?</string>
+    <string name="title_checkbox_wake_relay">Fern-Aufweck-Relay</string>
+    <string name="summary_checkbox_wake_relay">Erlaubt gekoppelten Geräten aus der Ferne, schlafende PCs in diesem lokalen Netz über diesen Fernseher ohne Portweiterleitung aufzuwecken. Läuft im Hintergrund mit einer stillen Benachrichtigung und pausiert während des Streamens.</string>
+    <string name="wake_relay_host_running">Läuft im Hintergrund.</string>
+    <string name="wake_relay_host_paused">Während des Streamens pausiert.</string>
+    <string name="wake_relay_host_turn_off">Ausschalten</string>
 </resources>

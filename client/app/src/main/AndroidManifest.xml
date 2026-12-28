@@ -23,6 +23,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Android TV wake relay: GitHub builds only (src/store removes it). connectedDevice keeps a
+         paired-device network service running in standby and is allowed from BOOT_COMPLETED. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Only requested when the user taps Scan QR code in Add PC, to read the PC's pairing code. -->
     <uses-permission android:name="android.permission.CAMERA" />
@@ -124,6 +128,14 @@
         <receiver
             android:name=".update.UpdateInstallReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".computers.WakeRelayBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
 
         <provider
             android:name=".PosterContentProvider"
@@ -534,6 +546,10 @@
         <service
             android:name=".computers.ComputerManagerService"
             android:label="Computer Management Service" />
+        <service
+            android:name=".computers.WakeRelayService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
         <service
             android:name=".binding.input.driver.UsbDriverService"
             android:label="Usb Driver Service" />

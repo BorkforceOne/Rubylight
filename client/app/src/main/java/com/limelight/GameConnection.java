@@ -67,6 +67,8 @@ final class GameConnection {
     // and a second screen can end while the first streams on.
     private static final Set<GameConnection> videoActive = Collections.newSetFromMap(new WeakHashMap<>());
     private final Game game;
+    private final String wakeRelayToken = java.util.UUID.randomUUID().toString();
+    private boolean wakeRelayStreaming;
     AlertDialog launchConfirmationDialog;
     private boolean streamNetworkLost;
     private volatile Boolean androidTv;
@@ -405,7 +407,14 @@ final class GameConnection {
         com.limelight.tips.StreamTips.failed(failed);
     }
 
+    private void wakeRelayStreaming(boolean active) {
+        if (wakeRelayStreaming == active) return;
+        wakeRelayStreaming = active;
+        com.limelight.computers.WakeRelayHost.noteStreaming(game, wakeRelayToken, active);
+    }
+
     void stopConnection() {
+        wakeRelayStreaming(false);
         game.background.stopping();
         if (game.conn != null) {
             ComputerDetails details = game.conn.getHostDetails();
@@ -860,6 +869,7 @@ final class GameConnection {
                 androidAudio.setLocalMuted(game.localStreamMuted);
             }
             game.audioRenderer = androidAudio;
+            wakeRelayStreaming(true);
             game.conn.start(renderers.audio, renderers.video, game);
         }
     }

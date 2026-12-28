@@ -957,6 +957,56 @@ public final class NightjarJni {
 
     private static native String nativeWakeRelayRequest(long id, String bundle, WakeRelayListener listener);
 
+    /** Opens the TV wake-relay worker on the app's private files directory; 0 on failure. */
+    public static long wakeRelayHostOpen(String filesDir, String deviceName) {
+        ensureLoaded();
+        return nativeWakeRelayHostOpen(filesDir, deviceName);
+    }
+
+    /** Starts, stops or pauses the TV wake-relay worker. */
+    public static void wakeRelayHostSync(long handle, boolean enabled, boolean streaming) {
+        if (handle <= 0) return;
+        ensureLoaded();
+        nativeWakeRelayHostSync(handle, enabled, streaming);
+    }
+
+    public static void wakeRelayHostReenroll(long handle) {
+        if (handle <= 0) return;
+        ensureLoaded();
+        nativeWakeRelayHostReenroll(handle);
+    }
+
+    public static void wakeRelayHostLeave(long handle) {
+        if (handle <= 0) return;
+        ensureLoaded();
+        nativeWakeRelayHostLeave(handle);
+    }
+
+    /** The worker's JSON status, without secrets. */
+    public static String wakeRelayHostStatus(long handle) {
+        if (handle <= 0) return "{}";
+        ensureLoaded();
+        return nativeWakeRelayHostStatus(handle);
+    }
+
+    public static void wakeRelayHostStop(long handle) {
+        if (handle <= 0) return;
+        ensureLoaded();
+        nativeWakeRelayHostStop(handle);
+    }
+
+    private static native long nativeWakeRelayHostOpen(String filesDir, String deviceName);
+
+    private static native void nativeWakeRelayHostSync(long handle, boolean enabled, boolean streaming);
+
+    private static native void nativeWakeRelayHostReenroll(long handle);
+
+    private static native void nativeWakeRelayHostLeave(long handle);
+
+    private static native String nativeWakeRelayHostStatus(long handle);
+
+    private static native void nativeWakeRelayHostStop(long handle);
+
     public static String gameInfoCall(String request) {
         ensureLoaded();
         return nativeGameInfoCall(request);

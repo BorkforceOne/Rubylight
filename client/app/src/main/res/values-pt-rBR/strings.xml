@@ -1184,4 +1184,9 @@
     <string name="ws_access_full">Acesso total</string>
     <string name="ws_access_allow">Permitir</string>
     <string name="ws_access_confirm">Permitir “%1$s” para o Trabalho neste PC?</string>
+    <string name="title_checkbox_wake_relay">Retransmissor de despertar remoto</string>
+    <string name="summary_checkbox_wake_relay">Permite que seus dispositivos remotos pareados despertem PCs em suspensão nesta rede local através desta TV, sem encaminhamento de portas. É executado em segundo plano com uma notificação silenciosa e pausa durante a transmissão.</string>
+    <string name="wake_relay_host_running">Em execução em segundo plano.</string>
+    <string name="wake_relay_host_paused">Pausado durante a transmissão.</string>
+    <string name="wake_relay_host_turn_off">Desativar</string>
 </resources>

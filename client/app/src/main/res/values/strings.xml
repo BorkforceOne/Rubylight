@@ -1246,4 +1246,9 @@
     <string name="frame_generation_pacing_switch_reconnect">Switch to Balanced and reconnect</string>
     <string name="frame_generation_reconnects">%1$s (reconnects stream)</string>
     <string name="frame_generation_both">The PC generates frames too. Small errors add up, so one of the two is usually enough.</string>
+    <string name="title_checkbox_wake_relay">Remote wake relay</string>
+    <string name="summary_checkbox_wake_relay">Let your paired remote devices wake sleeping PCs on this local network through this TV without port forwarding. Runs in the background with a quiet notification and pauses while streaming.</string>
+    <string name="wake_relay_host_running">Running in the background.</string>
+    <string name="wake_relay_host_paused">Paused while streaming.</string>
+    <string name="wake_relay_host_turn_off">Turn off</string>
 </resources>

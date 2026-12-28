@@ -1184,4 +1184,9 @@
     <string name="ws_access_full">Acceso completo</string>
     <string name="ws_access_allow">Permitir</string>
     <string name="ws_access_confirm">¿Permitir «%1$s» para Trabajo en este PC?</string>
+    <string name="title_checkbox_wake_relay">Relé de activación remoto</string>
+    <string name="summary_checkbox_wake_relay">Permite que tus dispositivos remotos vinculados activen PC suspendidos de esta red local a través de este televisor sin abrir puertos. Se ejecuta en segundo plano con una notificación silenciosa y se pausa durante la transmisión.</string>
+    <string name="wake_relay_host_running">Se ejecuta en segundo plano.</string>
+    <string name="wake_relay_host_paused">En pausa mientras transmites.</string>
+    <string name="wake_relay_host_turn_off">Desactivar</string>
 </resources>

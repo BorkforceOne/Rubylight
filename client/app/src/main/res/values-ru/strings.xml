@@ -1188,4 +1188,9 @@
     <string name="ws_access_full">Полный доступ</string>
     <string name="ws_access_allow">Разрешить</string>
     <string name="ws_access_confirm">Разрешить «%1$s» для режима «Работа» на этом ПК?</string>
+    <string name="title_checkbox_wake_relay">Ретранслятор удалённого пробуждения</string>
+    <string name="summary_checkbox_wake_relay">Позволяет сопряжённым удалённым устройствам будить спящие ПК в этой локальной сети через этот телевизор без проброса портов. Работает в фоновом режиме с тихим уведомлением и приостанавливается во время трансляции.</string>
+    <string name="wake_relay_host_running">Работает в фоновом режиме.</string>
+    <string name="wake_relay_host_paused">Приостановлен на время трансляции.</string>
+    <string name="wake_relay_host_turn_off">Выключить</string>
 </resources>

@@ -1184,4 +1184,9 @@
     <string name="ws_access_full">Accès complet</string>
     <string name="ws_access_allow">Autoriser</string>
     <string name="ws_access_confirm">Autoriser « %1$s » pour Travail sur ce PC ?</string>
+    <string name="title_checkbox_wake_relay">Relais de réveil à distance</string>
+    <string name="summary_checkbox_wake_relay">Permet à vos appareils distants associés de réveiller les PC en veille sur ce réseau local via ce téléviseur, sans redirection de ports. S’exécute en arrière-plan avec une notification discrète et se met en pause pendant le streaming.</string>
+    <string name="wake_relay_host_running">S’exécute en arrière-plan.</string>
+    <string name="wake_relay_host_paused">En pause pendant le streaming.</string>
+    <string name="wake_relay_host_turn_off">Désactiver</string>
 </resources>

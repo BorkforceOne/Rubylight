@@ -1182,4 +1182,9 @@
     <string name="ws_access_full">完全访问</string>
     <string name="ws_access_allow">允许</string>
     <string name="ws_access_confirm">允许此电脑上的“工作”使用“%1$s”？</string>
+    <string name="title_checkbox_wake_relay">远程唤醒中继</string>
+    <string name="summary_checkbox_wake_relay">允许已配对的远程设备无需端口转发，通过这台电视唤醒同一局域网内睡眠的电脑。在后台运行并显示静音通知，串流期间暂停。</string>
+    <string name="wake_relay_host_running">正在后台运行。</string>
+    <string name="wake_relay_host_paused">串流期间已暂停。</string>
+    <string name="wake_relay_host_turn_off">关闭</string>
 </resources>

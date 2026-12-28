@@ -78,6 +78,25 @@ public class ClientBackupTest {
     }
 
     @Test
+    public void automaticTelemetryBackupLeavesTheWakeRelaySecretOut() throws Exception {
+        String secret = "ab".repeat(32);
+        File relay = new File(context.getFilesDir(), "wake-relay.json");
+        Files.write(relay.toPath(),
+                ("{\"hosts\":[{\"host\":\"pc\",\"name\":\"Desk\",\"assignment\":{\"secret\":\""
+                        + secret + "\"}}]}").getBytes(StandardCharsets.UTF_8));
+        try {
+            String encrypted = manager.exportEncrypted("backup-pass".toCharArray(), true, FAST_TEST_ITERATIONS);
+            String payload = new String(BackupCrypto.decrypt(encrypted,
+                    "backup-pass".toCharArray()), StandardCharsets.UTF_8);
+            assertFalse("wake-relay.json is never in the manual backup", payload.contains("wake-relay"));
+            assertFalse("relay assignment secrets never reach a backup", payload.contains(secret));
+        } finally {
+            //noinspection ResultOfMethodCallIgnored
+            relay.delete();
+        }
+    }
+
+    @Test
     public void cryptoRoundTripUsesRandomSaltAndIvAndHidesPlaintext() throws Exception {
         byte[] secret = "{\"hello\":\"super-secret-value\"}".getBytes(StandardCharsets.UTF_8);
         String env1 = BackupCrypto.encrypt(secret, "Passphrase123!".toCharArray(), FAST_TEST_ITERATIONS);

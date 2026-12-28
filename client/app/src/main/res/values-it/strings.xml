@@ -1184,4 +1184,9 @@
     <string name="ws_access_full">Accesso completo</string>
     <string name="ws_access_allow">Consenti</string>
     <string name="ws_access_confirm">Consentire «%1$s» per Lavoro su questo PC?</string>
+    <string name="title_checkbox_wake_relay">Relay di riattivazione remota</string>
+    <string name="summary_checkbox_wake_relay">Consente ai tuoi dispositivi remoti accoppiati di riattivare i PC in sospensione su questa rete locale tramite questo televisore senza aprire porte. Viene eseguito in background con una notifica silenziosa e si mette in pausa durante lo streaming.</string>
+    <string name="wake_relay_host_running">In esecuzione in background.</string>
+    <string name="wake_relay_host_paused">In pausa durante lo streaming.</string>
+    <string name="wake_relay_host_turn_off">Disattiva</string>
 </resources>

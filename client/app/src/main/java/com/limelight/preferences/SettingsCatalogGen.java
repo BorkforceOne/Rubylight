@@ -190,6 +190,7 @@ public class SettingsCatalogGen {
     static final String WIFI_KEEPAWAKE_PREF_STRING = "checkbox_wifi_keepawake";
     static final int DEFAULT_DECODE_QUEUE_FRAMES = 15;
     public static final String INTERNET_PLAY_PREF_STRING = "checkbox_internet_play";
+    public static final String WAKE_RELAY_PREF_STRING = "checkbox_wake_relay";
     public static final String WAKE_ON_LAN_PREF_STRING = "checkbox_wake_on_lan";
     static final String VIRTUAL_DISPLAY_PREF_STRING = "checkbox_virtual_display";
     static final String VIRTUAL_DISPLAY_SCALE_PREF_STRING = "seekbar_virtual_display_scale";
@@ -458,6 +459,7 @@ public class SettingsCatalogGen {
             {"jumbo_frames", "mtu", "packet size"},
             {"checkbox_wifi_keepawake", "wifi drops", "lag spikes", "power saving"},
             {"checkbox_internet_play", "away from home", "remote access", "vpn", "port forwarding", "outside network"},
+            {"checkbox_wake_relay", "relay", "wake from away"},
             {"checkbox_wake_on_lan", "wake up pc", "turn on pc", "magic packet", "start computer", "sleeping pc"},
             {"checkbox_dual_screen", "second monitor", "multi monitor", "two displays", "extended desktop"},
             {"checkbox_enable_pip", "small window", "pip", "multitasking"},

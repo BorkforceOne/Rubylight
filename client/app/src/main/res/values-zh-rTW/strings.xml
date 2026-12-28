@@ -1182,4 +1182,9 @@
     <string name="ws_access_full">完整存取權</string>
     <string name="ws_access_allow">允許</string>
     <string name="ws_access_confirm">允許這部電腦上的「工作」使用「%1$s」嗎？</string>
+    <string name="title_checkbox_wake_relay">遠端喚醒中繼</string>
+    <string name="summary_checkbox_wake_relay">讓已配對的遠端裝置透過這台電視喚醒同一區域網路中睡眠的電腦，無需設定連接埠轉送。在背景執行並顯示靜音通知，串流期間暫停。</string>
+    <string name="wake_relay_host_running">正在背景執行。</string>
+    <string name="wake_relay_host_paused">串流期間已暫停。</string>
+    <string name="wake_relay_host_turn_off">關閉</string>
 </resources>

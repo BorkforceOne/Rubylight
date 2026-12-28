@@ -1182,4 +1182,9 @@
     <string name="ws_access_full">Toàn quyền</string>
     <string name="ws_access_allow">Cho phép</string>
     <string name="ws_access_confirm">Cho phép “%1$s” trong Làm việc trên PC này?</string>
+    <string name="title_checkbox_wake_relay">Chuyển tiếp đánh thức từ xa</string>
+    <string name="summary_checkbox_wake_relay">Cho phép thiết bị từ xa đã ghép đôi đánh thức các PC đang ngủ trong mạng nội bộ này qua TV này mà không cần mở cổng. Chạy nền với thông báo im lặng và tạm dừng khi đang phát.</string>
+    <string name="wake_relay_host_running">Đang chạy ở chế độ nền.</string>
+    <string name="wake_relay_host_paused">Đã tạm dừng khi đang phát.</string>
+    <string name="wake_relay_host_turn_off">Tắt</string>
 </resources>
