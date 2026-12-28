@@ -22,10 +22,6 @@ on:
     - cron: '47 2 * * 1'
   workflow_dispatch:
     inputs:
-      private_networks:
-        description: Include private network SDKs for validation (wip/ branches only; no publishing)
-        type: boolean
-        default: false
       publish:
         description: Release the version in Cargo.toml (main only); tags it like a pushed tag would
         type: boolean
@@ -35,7 +31,8 @@ on:
         type: boolean
         default: false
 env:
-  RUBYLIGHT_NETWORK_SDKS: ${{ github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/wip/') && inputs.private_networks && !inputs.publish && !inputs.notes && '1' || '0' }}
+  # Ordinary builds exercise SDKs off. Both host package jobs override this for every ref.
+  RUBYLIGHT_NETWORK_SDKS: '0'
 
 concurrency:
   # A release run is never cancelled by a later push to main.
@@ -644,7 +641,6 @@ jobs:
       contents: read
       actions: read
     env:
-      # This job produces the Windows x64 host. Linux remains opt-in.
       RUBYLIGHT_NETWORK_SDKS: '1'
       # Only release runs sign, and only once SignPath is configured: the
       # SignPath Foundation's release policy needs a manual approval for every

@@ -228,6 +228,16 @@ chmod +x "$2"/configure"""
                         self.assertIn('${{ env.DEPENDENCY_CACHE }}', cache, f'{name}/{job_name}')
                         self.assertNotIn('hashFiles', cache, f'{name}/{job_name}')
 
+    def test_only_host_package_jobs_enable_private_networks(self):
+        rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
+        self.assertNotIn('private_networks', rw[True]['workflow_dispatch']['inputs'])
+        key = 'RUBYLIGHT_NETWORK_SDKS'
+        self.assertEqual(rw['env'][key], '0')
+        for name, job in rw['jobs'].items():
+            # The same literal settings apply to WIP branches, main and release tags.
+            expected = '1' if name in ('windows', 'linux-package') else '0'
+            self.assertEqual(job.get('env', {}).get(key, rw['env'][key]), expected, name)
+
     def test_rust_windows_web_lint_job_is_parallel_and_blocks_publish(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
         jobs = rw['jobs']
