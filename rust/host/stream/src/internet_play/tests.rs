@@ -478,3 +478,28 @@ fn a_failed_network_lock_keeps_networks_closed_and_says_why() {
     .unwrap_err();
     assert!(refused.to_string().contains(reason), "{refused}");
 }
+#[test]
+fn the_network_reply_says_when_joined_networks_are_still_pending() {
+    let id = "0123456789abcdef0123456789abcdef";
+    let ready = json!([{"id": id, "address": "192.0.2.1:47998"}]);
+    let joined = json!([id]);
+    let mut pending = json!({});
+    add_network_status(&mut pending, json!([]), joined.clone(), true);
+    assert_eq!(
+        pending,
+        json!({"networksPending": true, "networksJoined": joined})
+    );
+    let mut removed = json!({});
+    add_network_status(&mut removed, json!([]), json!([]), false);
+    assert!(removed.get("networks").is_none());
+    assert!(removed.get("networksPending").is_none());
+    assert!(removed.get("networksJoined").is_none());
+    let mut online = json!({});
+    add_network_status(&mut online, ready.clone(), joined.clone(), true);
+    assert_eq!(online["networks"], ready);
+    assert_eq!(online["networksPending"], true);
+    assert_eq!(online["networksJoined"], joined);
+    let mut only_online = json!({});
+    add_network_status(&mut only_online, ready.clone(), joined, false);
+    assert_eq!(only_online, json!({"networks": ready}));
+}

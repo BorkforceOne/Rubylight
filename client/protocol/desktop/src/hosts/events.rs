@@ -194,6 +194,10 @@ impl Hosts {
                         Ok(text)
                             if host.native_epoch == epoch && host.record.unique_id == unique_id =>
                         {
+                            let text = nightjar_core::http::merge_pending_networks(
+                                host.record.internet_play.as_deref(),
+                                text,
+                            );
                             if host.record.internet_play.as_deref() != Some(text.as_str()) {
                                 host.record.internet_play = Some(text);
                                 crate::logfile::add_secrets(&host.record);
@@ -909,9 +913,14 @@ impl Hosts {
             return;
         };
         let offered = info.paired && info.capabilities.has(Feature::InternetPlay);
-        let due = host
-            .internet_read
-            .is_none_or(|at| at.elapsed() >= INTERNET_READ_INTERVAL);
+        let pending =
+            super::internet_reply(&host.record).is_some_and(|reply| reply.networks_pending);
+        let interval = if pending {
+            super::INTERNET_RETRY_INTERVAL
+        } else {
+            INTERNET_READ_INTERVAL
+        };
+        let due = host.internet_read.is_none_or(|at| at.elapsed() >= interval);
         if host.reach != Reach::Online || !offered || !due || host.via_remote.is_some() {
             return;
         }

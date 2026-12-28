@@ -778,3 +778,32 @@ pub fn destinations() -> Value {
             .collect(),
     )
 }
+
+/// IDs of active joined networks. A reply that keeps old addresses while networks are pending
+/// uses this to let removed networks disappear.
+pub fn joined_network_ids() -> Value {
+    Value::Array(
+        profiles()
+            .iter()
+            .filter(|p| {
+                !p.config.stop.load(Ordering::Acquire) && !p.removing.load(Ordering::Acquire)
+            })
+            .map(|p| Value::String(p.id.clone()))
+            .collect(),
+    )
+}
+
+/// Whether any active joined network is still connecting or waiting for sign-in or approval.
+pub fn destinations_pending() -> bool {
+    profiles().iter().any(|p| {
+        !p.config.stop.load(Ordering::Acquire)
+            && !p.removing.load(Ordering::Acquire)
+            && matches!(
+                *p.status.lock().unwrap(),
+                Status::Connecting
+                    | Status::Login(_)
+                    | Status::Approve(_)
+                    | Status::ApprovalPending
+            )
+    })
+}

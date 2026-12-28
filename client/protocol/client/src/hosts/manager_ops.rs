@@ -1061,9 +1061,12 @@ impl HostManager {
                     t.snapshot.needs_vpn_stun = false;
                 }
                 if !win.should_clear_cert
-                    && let Some(ref raw_update) = outcome.internet_play_update
+                    && let Some(update) = outcome.internet_play_update.as_ref()
                 {
-                    t.snapshot.entry.shared.internet_play = raw_update.clone();
+                    let previous = t.snapshot.entry.shared.internet_play.clone();
+                    t.snapshot.entry.shared.internet_play = update.as_ref().map(|raw| {
+                        crate::http::merge_pending_networks(previous.as_deref(), raw.clone())
+                    });
                     t.last_internet_read_ms = Some(now_ms);
                 }
                 if let Some(caps_json) = win.info.capabilities.to_versioned_json() {

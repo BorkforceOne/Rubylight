@@ -116,6 +116,9 @@ const RECHECK_INTERVAL: Duration = Duration::from_secs(1);
 /// How often a PC's internet play reply is read again while it is reached on its network.
 const INTERNET_READ_INTERVAL: Duration =
     Duration::from_millis(nightjar_policy::hosts::INTERNET_PLAY_READ_INTERVAL_MS);
+/// How soon it is read again while the PC says its joined networks are still coming online.
+const INTERNET_RETRY_INTERVAL: Duration =
+    Duration::from_millis(nightjar_policy::hosts::INTERNET_PLAY_RETRY_INTERVAL_MS);
 /// A listed PC can be met elsewhere while another one still starts at the address that was
 /// announced, or answers slowly there. mDNS doesn't repeat itself, so that many more polls look.
 const ANNOUNCED_POLLS: u8 = 3;

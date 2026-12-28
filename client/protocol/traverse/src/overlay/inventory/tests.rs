@@ -1218,3 +1218,26 @@ fn removal_rejects_a_membership_directory_replaced_by_a_link() {
         assert!(moved.join("profile.json").is_file());
     });
 }
+
+#[test]
+fn joined_networks_that_are_not_ready_yet_are_reported_pending() {
+    isolated(|root| {
+        saved(root, "tailscale", "");
+        init(root).unwrap();
+        set_enabled(true);
+        assert!(destinations_pending());
+        assert_eq!(destinations(), json!([]));
+        let profile = profiles().pop().unwrap();
+        assert_eq!(joined_network_ids(), json!([profile.id]));
+        *profile.status.lock().unwrap() = Status::Online("192.0.2.1:47998".parse().unwrap());
+        assert!(!destinations_pending());
+        assert_eq!(destinations().as_array().unwrap().len(), 1);
+        assert_eq!(joined_network_ids(), json!([profile.id]));
+        *profile.status.lock().unwrap() = Status::Error(messages::COMPONENT);
+        assert!(!destinations_pending());
+        assert_eq!(joined_network_ids(), json!([profile.id]));
+        *profile.status.lock().unwrap() = Status::Login("https://example.invalid/login".into());
+        assert!(destinations_pending());
+        assert_eq!(joined_network_ids(), json!([profile.id]));
+    });
+}

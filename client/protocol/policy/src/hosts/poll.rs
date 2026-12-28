@@ -26,6 +26,8 @@ pub const APPLIST_RETRY_PERIOD_MS: u64 = 2_000;
 pub const EMPTY_APPLIST_THRESHOLD: u32 = 3;
 /// Minimum interval between re-reading `/internet-play/v1` while on LAN.
 pub const INTERNET_PLAY_READ_INTERVAL_MS: u64 = 600_000;
+/// How soon to read `/internet-play/v1` again while the host says joined networks are not online yet.
+pub const INTERNET_PLAY_RETRY_INTERVAL_MS: u64 = 15_000;
 /// Consecutive failed polls after which WAN candidates filtered out for an active VPN are
 /// re-admitted: the LAN candidates have had their chances, and egress through the VPN is
 /// what the filtered polls were already doing.
@@ -447,9 +449,23 @@ pub fn should_clear_cert_on_unpair(
 
 /// Whether `/internet-play/v1` should be refreshed from the host at `now_ms`.
 pub fn is_internet_play_read_due(last_read_ms: Option<u64>, now_ms: u64) -> bool {
+    is_internet_play_read_due_with_pending(last_read_ms, false, now_ms)
+}
+
+/// [`is_internet_play_read_due`], retrying sooner while the host's joined networks are still pending.
+pub fn is_internet_play_read_due_with_pending(
+    last_read_ms: Option<u64>,
+    pending: bool,
+    now_ms: u64,
+) -> bool {
+    let interval = if pending {
+        INTERNET_PLAY_RETRY_INTERVAL_MS
+    } else {
+        INTERNET_PLAY_READ_INTERVAL_MS
+    };
     match last_read_ms {
         None => true,
-        Some(last) => now_ms.saturating_sub(last) >= INTERNET_PLAY_READ_INTERVAL_MS,
+        Some(last) => now_ms.saturating_sub(last) >= interval,
     }
 }
 

@@ -40,6 +40,8 @@ pub struct InternetPlay {
     pub session: Option<[u8; 16]>,
     pub endpoints: Vec<SocketAddr>,
     pub networks: Vec<rubylight_traverse::overlay::Destination>,
+    /// The host has joined networks that are not online or ready yet.
+    pub networks_pending: bool,
     pub nat: Nat,
 }
 
@@ -77,6 +79,62 @@ fn optional_port(ports: &Value, name: &str) -> Result<u16, HostApiError> {
             .and_then(|port| u16::try_from(port).ok())
             .ok_or_else(invalid),
     }
+}
+
+/// Keeps previously saved private network addresses in a fresh reply while the host says its
+/// joined networks are still coming online, for networks the host still lists as joined. Once it
+/// no longer says so, the fresh reply replaces them, including when a network was removed. An
+/// older host without the fields replaces as before.
+pub fn merge_pending_networks(previous: Option<&str>, fresh: String) -> String {
+    let Ok(Value::Object(mut next)) = serde_json::from_str::<Value>(&fresh) else {
+        return fresh;
+    };
+    if next.get("networksPending").and_then(Value::as_bool) != Some(true) {
+        return fresh;
+    }
+    let joined: Option<Vec<String>> =
+        next.get("networksJoined")
+            .and_then(Value::as_array)
+            .map(|list| {
+                list.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect()
+            });
+    let Some(mut old) = previous
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .and_then(|value| value.get("networks").and_then(Value::as_array).cloned())
+    else {
+        return fresh;
+    };
+    old.retain(|entry| {
+        let id = entry.get("id").and_then(Value::as_str);
+        let valid = id.is_some() && entry.get("address").and_then(Value::as_str).is_some();
+        valid
+            && joined
+                .as_ref()
+                .is_none_or(|joined| id.is_some_and(|id| joined.iter().any(|active| active == id)))
+    });
+    if old.is_empty() {
+        return fresh;
+    }
+    if let Some(networks) = next.get("networks").and_then(Value::as_array) {
+        for entry in networks {
+            let Some(id) = entry.get("id").and_then(Value::as_str) else {
+                continue;
+            };
+            if let Some(slot) = old
+                .iter_mut()
+                .find(|old| old.get("id").and_then(Value::as_str) == Some(id))
+            {
+                *slot = entry.clone();
+            } else {
+                old.push(entry.clone());
+            }
+        }
+    }
+    next.insert("networks".into(), Value::Array(old));
+    Value::Object(next).to_string()
 }
 
 impl InternetPlay {
@@ -140,6 +198,7 @@ impl InternetPlay {
                 .get("networks")
                 .map(rubylight_traverse::overlay::Destination::parse)
                 .unwrap_or_default(),
+            networks_pending: flag("networksPending"),
             session: text("session").and_then(hex::<16>),
             endpoints: strings("endpoints")
                 .iter()
@@ -313,5 +372,52 @@ mod tests {
         // Non-numeric or out-of-range mic port is still malformed.
         assert!(InternetPlay::parse(&REPLY.replace(r#""mic":48002"#, r#""mic":70000"#)).is_err());
         assert!(InternetPlay::parse(&REPLY.replace(r#""mic":48002"#, r#""mic":"bad""#)).is_err());
+    }
+
+    #[test]
+    fn pending_networks_keep_old_addresses_and_a_removed_network_goes() {
+        let id_a = "0123456789abcdef0123456789abcdef";
+        let id_b = "fedcba9876543210fedcba9876543210";
+        let old = format!(
+            r#"{{"version":1,"enabled":true,"ports":{{"http":47989,"https":47984,"rtsp":48010,"video":47998,"audio":48000,"control":47999}},"networks":[{{"id":"{id_a}","address":"192.0.2.1:47998"}},{{"id":"{id_b}","address":"192.0.2.2:47998"}}]}}"#
+        );
+        // B is still joined and pending; A was removed while B stays pending: keep B's old address
+        // and drop A immediately instead of waiting for B.
+        let still_pending = format!(
+            r#"{{"networksPending":true,"networksJoined":["{id_b}"],"version":1,"enabled":true,"ports":{{"http":47989,"https":47984,"rtsp":48010,"video":47998,"audio":48000,"control":47999}}}}"#
+        );
+        let merged = merge_pending_networks(Some(&old), still_pending);
+        let parsed = InternetPlay::parse(&merged).unwrap();
+        assert!(parsed.networks_pending);
+        assert_eq!(parsed.networks.len(), 1);
+        let kept: Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(kept["networks"][0]["id"], id_b);
+        assert_eq!(kept["networks"][0]["address"], "192.0.2.2:47998");
+        // A joined network that became online takes its fresh address while removed A stays gone.
+        let pending = format!(
+            r#"{{"networksPending":true,"networksJoined":["{id_b}"],"version":1,"enabled":true,"ports":{{"http":47989,"https":47984,"rtsp":48010,"video":47998,"audio":48000,"control":47999}},"networks":[{{"id":"{id_b}","address":"192.0.2.3:47998"}}]}}"#
+        );
+        let merged = merge_pending_networks(Some(&old), pending);
+        let parsed = InternetPlay::parse(&merged).unwrap();
+        assert!(parsed.networks_pending);
+        assert_eq!(parsed.networks.len(), 1);
+        let updated: Value = serde_json::from_str(&merged).unwrap();
+        assert_eq!(updated["networks"][0]["id"], id_b);
+        assert_eq!(updated["networks"][0]["address"], "192.0.2.3:47998");
+        let just_ready = REPLY.replace(
+            "{",
+            &format!(
+                "{{\"networksPending\":false,\"networks\":[{{\"id\":\"{id_b}\",\"address\":\"192.0.2.3:47998\"}}],"
+            ),
+        );
+        let ready = merge_pending_networks(Some(&old), just_ready.clone());
+        assert_eq!(ready, just_ready);
+        let ready = InternetPlay::parse(&ready).unwrap();
+        assert!(!ready.networks_pending);
+        assert_eq!(ready.networks.len(), 1);
+        // An older host has no networksPending field: its reply replaces the old addresses.
+        let old_host = merge_pending_networks(Some(&old), REPLY.to_owned());
+        assert_eq!(old_host, REPLY);
+        assert!(InternetPlay::parse(&old_host).unwrap().networks.is_empty());
     }
 }

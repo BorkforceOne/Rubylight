@@ -801,3 +801,28 @@ fn filter_probe_plan_for_vpn_skips_wan_when_local_or_manual_present_and_keeps_re
     assert_eq!(pinned_lan_kept[0].slot, CandidateSlot::Pinned);
     assert_eq!(pinned_lan_kept[0].address, "192.168.178.20");
 }
+
+#[test]
+fn internet_play_retries_soon_while_networks_are_pending() {
+    assert!(!is_internet_play_read_due_with_pending(
+        Some(1_000),
+        false,
+        1_000 + INTERNET_PLAY_READ_INTERVAL_MS - 1
+    ));
+    assert!(is_internet_play_read_due_with_pending(
+        Some(1_000),
+        false,
+        1_000 + INTERNET_PLAY_READ_INTERVAL_MS
+    ));
+    assert!(!is_internet_play_read_due_with_pending(
+        Some(1_000),
+        true,
+        1_000 + INTERNET_PLAY_RETRY_INTERVAL_MS - 1
+    ));
+    assert!(is_internet_play_read_due_with_pending(
+        Some(1_000),
+        true,
+        1_000 + INTERNET_PLAY_RETRY_INTERVAL_MS
+    ));
+    assert!(is_internet_play_read_due_with_pending(None, false, 10));
+}

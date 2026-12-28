@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use nightjar_policy::hosts::poll::{filter_probe_plan_for_vpn_with_failures, vpn_wan_re_admitted};
 use nightjar_policy::hosts::{
     CandidateSlot, HostReachState, ProbeCandidate, Whereabouts, has_non_wan_candidate,
-    is_internet_play_read_due, path_plan, probe_plan_with_extras,
+    is_internet_play_read_due_with_pending, path_plan, probe_plan_with_extras,
 };
 
 use crate::http::{Error, HostApiError};
@@ -500,10 +500,17 @@ impl HostManager {
                 }
             }
         }
+        let internet_pending =
+            parse_internet_reply(snap_before.entry.shared.internet_play.as_deref())
+                .is_some_and(|reply| reply.networks_pending);
         if win.paired()
             && !win.should_clear_cert
             && !is_cancelled()
-            && is_internet_play_read_due(last_internet_read_ms, now_ms)
+            && is_internet_play_read_due_with_pending(
+                last_internet_read_ms,
+                internet_pending,
+                now_ms,
+            )
             && self.gives_details_at(&win.candidate.address)
             && let Some(ref cert) = cert_der
         {
@@ -518,7 +525,10 @@ impl HostManager {
                 Some(&pass_cancel),
             );
             let ip_update = match ip_res {
-                Ok(raw) => Some(Some(raw)),
+                Ok(raw) => Some(Some(crate::http::merge_pending_networks(
+                    snap_before.entry.shared.internet_play.as_deref(),
+                    raw,
+                ))),
                 Err(HostApiError::Host(Error::NotFound(_))) => Some(None),
                 Err(_) => None,
             };

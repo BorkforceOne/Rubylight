@@ -673,10 +673,12 @@ pub fn describe(h: &Shared, certificate: &str) -> Result<Value> {
         if let Some(service) = service() {
             let status = service.status();
             if !invited && enabled(&config) {
-                let networks = traverse::overlay::destinations();
-                if networks.as_array().is_some_and(|n| !n.is_empty()) {
-                    answer["networks"] = networks;
-                }
+                add_network_status(
+                    &mut answer,
+                    traverse::overlay::destinations(),
+                    traverse::overlay::joined_network_ids(),
+                    traverse::overlay::destinations_pending(),
+                );
             }
             answer["session"] = Value::String(hex::encode(service.session()));
             answer["endpoints"] = json!(status.public);
@@ -684,6 +686,19 @@ pub fn describe(h: &Shared, certificate: &str) -> Result<Value> {
         }
     }
     Ok(answer)
+}
+
+/// Adds the paired device's private network addresses and whether joined ones are still coming
+/// online. An older client ignores `networksPending` and `networksJoined`; a newer one keeps its
+/// saved addresses only for still joined networks until the host reports them ready.
+fn add_network_status(answer: &mut Value, networks: Value, joined: Value, pending: bool) {
+    if networks.as_array().is_some_and(|list| !list.is_empty()) {
+        answer["networks"] = networks;
+    }
+    if pending {
+        answer["networksPending"] = Value::Bool(true);
+        answer["networksJoined"] = joined;
+    }
 }
 
 /// Called only from the signed-in, local console. Login URLs never enter device status.
