@@ -527,6 +527,7 @@ fn a_kept_entry_gives_its_originals_until_released() -> Result<()> {
             hdr: Some((false, true)),
             mode: Some(((3840, 2160, 60000), (1920, 1080, 120000))),
             mode_requested: false,
+            mode_from: None,
             profile: Some((None, "hdr.icm".into())),
             rotation: Some((1, 2)),
             scale: Some((100, 150)),

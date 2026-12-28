@@ -373,8 +373,13 @@ fn recover_inline(path: &Path, scope: RecoverScope) -> Result<()> {
                 // the one requested before the apply, which the display
                 // may have taken only in part: the original comes back
                 // while the display shows nothing but requested or
-                // original values.
-                if restore_mode_needed(entry.mode_rate_requested, now, applied, previous) {
+                // pre-write values.
+                if restore_mode_needed(
+                    entry.mode_rate_requested,
+                    now,
+                    applied,
+                    entry.mode_from.unwrap_or(previous),
+                ) {
                     crate::display::Topology::set_mode_rate_exact(
                         id,
                         previous.0,
@@ -631,6 +636,10 @@ pub(super) fn restore_turned(
     }
     if let Some((previous, applied)) = entry.mode_rate {
         let result = mode_rate_back(previous, applied);
+        if result.is_ok() {
+            pending.mode_from = None;
+            pending.mode_rate_requested = false;
+        }
         step("mode and refresh", restored(&mut pending.mode_rate, result));
     }
 }
@@ -660,7 +669,7 @@ pub(crate) fn restore_scale_needed(
 /// put back only while the display still has it. A crash inside the apply
 /// leaves the requested mode, and the display may have taken only part of it
 /// (a TV takes the resolution and keeps its old rate): every part of its mode
-/// is then the requested or the original one, so the original comes back only
+/// is then the requested or the pre-write one, so the original comes back only
 /// when the resolution and the refresh each are. Any other mode, such as one
 /// the user set by hand after the crash, stays.
 pub(crate) fn restore_mode_needed(
