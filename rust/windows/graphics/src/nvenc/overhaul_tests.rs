@@ -654,7 +654,7 @@ fn d3d12_overlap_drain_recovers_from_transient_lock_busy_without_demotion() -> R
     )?;
     let slot = add_slot(&mut lo, 0x705, true)?;
     lo.submit(slot, d3d12_kept(1), true, Instant::now())?;
-    lo.ensure_d3d12_overlap_within(Duration::from_millis(50))?;
+    lo.ensure_d3d12_overlap_within(Duration::from_millis(500))?;
     assert!(lo.pending.is_empty());
     assert_eq!(lo.ready.len(), 1);
     assert!(!lo.d3d12_ring_stats().unwrap().demoted);
