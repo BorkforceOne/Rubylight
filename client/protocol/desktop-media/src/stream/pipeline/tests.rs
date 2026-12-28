@@ -313,6 +313,87 @@ fn a_decoder_that_failed_before_the_stream_ended_is_not_kept() {
     );
 }
 
+#[cfg(target_os = "linux")]
+fn vaapi_ineligible_setup() -> VideoSetup {
+    VideoSetup {
+        format: nightjar_core::sdp::VIDEO_FORMAT_H264,
+        width: 128,
+        height: 128,
+        fps: 60,
+        chroma_packing: 0,
+        logical_width: 128,
+        logical_height: 128,
+        color_space: 1,
+        color_range: 0,
+    }
+}
+
+/// Automatic falls back to FFmpeg without the native-fallback toast when the GPU has no native
+/// VA-API driver for the stream.
+#[cfg(target_os = "linux")]
+#[test]
+fn automatic_vaapi_ineligible_uses_ffmpeg_without_a_notice() {
+    let shared = Shared::new(Arc::new(|| {}), 8);
+    let mut decoder = Decoder::new(
+        shared.clone(),
+        Hardware::Auto(std::ptr::null_mut(), Some(9999)),
+    )
+    .with_native_decoding(NativeDecoding::Automatic);
+    decoder.dmabuf = true;
+    decoder.setup(&vaapi_ineligible_setup()).unwrap();
+    assert!(decoder.decoder.is_some(), "FFmpeg decodes the stream");
+    assert!(decoder.vaapi_direct.is_none());
+    assert!(!shared.native_fallback.load(Ordering::Relaxed));
+    assert!(
+        !notices(&shared)
+            .iter()
+            .any(|notice| matches!(notice, Notice::NativeFallback(_))),
+        "Automatic must not show the native-fallback notice for an ineligible device"
+    );
+}
+
+/// Explicit On still tells the player when the requested native VA-API decoder cannot decode.
+#[cfg(target_os = "linux")]
+#[test]
+fn on_vaapi_ineligible_still_shows_the_native_fallback_notice() {
+    let shared = Shared::new(Arc::new(|| {}), 8);
+    let mut decoder = Decoder::new(
+        shared.clone(),
+        Hardware::Auto(std::ptr::null_mut(), Some(9998)),
+    )
+    .with_native_decoding(NativeDecoding::On);
+    decoder.dmabuf = true;
+    decoder.setup(&vaapi_ineligible_setup()).unwrap();
+    assert!(decoder.decoder.is_some(), "FFmpeg decodes the stream");
+    assert!(decoder.vaapi_direct.is_none());
+    assert!(shared.native_fallback.load(Ordering::Relaxed));
+    assert!(
+        notices(&shared)
+            .iter()
+            .any(|notice| matches!(notice, Notice::NativeFallback(_))),
+        "On must keep the native-fallback notice"
+    );
+}
+
+/// A check that ran and failed still tells the player once.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_failed_native_check_still_shows_the_native_fallback_notice() {
+    let shared = Shared::new(Arc::new(|| {}), 8);
+    let key = native_check::Key::new(
+        "native VA-API",
+        "test-device-failed-check",
+        crate::native_decode::Codec::H264,
+    );
+    say_native_check_failed(&shared, "native VA-API", &key, "it decoded a wrong picture");
+    assert!(shared.native_fallback.load(Ordering::Relaxed));
+    assert!(
+        notices(&shared)
+            .iter()
+            .any(|notice| matches!(notice, Notice::NativeFallback(_)))
+    );
+}
+
 #[test]
 fn a_muted_stream_opens_no_audio_output() {
     use rubylight_protocol::audio_ext::{CODEC_AC3, CODEC_OPUS, CODEC_PCM};

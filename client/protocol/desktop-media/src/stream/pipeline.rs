@@ -1096,14 +1096,38 @@ fn announce_native_fallback(shared: &Shared) {
 /// Tells the player once per process when the GPU check in `Automatic` leaves a codec to FFmpeg.
 #[cfg(target_os = "linux")]
 fn say_native_check_failed(shared: &Shared, rung: &str, key: &native_check::Key, why: &str) {
+    say_native_fallback(shared, rung, key, why, true);
+}
+
+/// Tells the player once per process when an explicit `On` cannot use the native decoder.
+#[cfg(target_os = "linux")]
+fn say_native_unavailable(shared: &Shared, rung: &str, key: &native_check::Key, why: &str) {
+    say_native_fallback(shared, rung, key, why, false);
+}
+
+#[cfg(target_os = "linux")]
+fn say_native_fallback(
+    shared: &Shared,
+    rung: &str,
+    key: &native_check::Key,
+    why: &str,
+    checked: bool,
+) {
     shared.native_fallback.store(true, Ordering::Relaxed);
     if !native_check::first_told(key) {
         return;
     }
-    eprintln!(
-        "nightjar: {rung}: the GPU check failed for {:?} ({why}); falling back to FFmpeg",
-        key.codec
-    );
+    if checked {
+        eprintln!(
+            "nightjar: {rung}: the GPU check failed for {:?} ({why}); falling back to FFmpeg",
+            key.codec
+        );
+    } else {
+        eprintln!(
+            "nightjar: {rung}: cannot decode {:?} ({why}); falling back to FFmpeg",
+            key.codec
+        );
+    }
     shared.notify(Notice::NativeFallback(
         crate::strings::tr(NATIVE_FALLBACK).to_owned(),
     ));
@@ -1386,11 +1410,30 @@ impl Decoder {
             let node = media::vaapi_node(self.hardware).minor();
             let allowed = match native {
                 NativeDecoding::Off => false,
-                NativeDecoding::On => vaapi_direct::device_decodes(node, codec),
+                NativeDecoding::On => {
+                    if vaapi_direct::device_decodes(node, codec) {
+                        true
+                    } else {
+                        say_native_unavailable(
+                            &self.shared,
+                            "native VA-API",
+                            &vaapi_direct::check_key(node, codec),
+                            "the device has no VA driver of its own that decodes it",
+                        );
+                        false
+                    }
+                }
                 NativeDecoding::Automatic => {
                     match vaapi_direct::device_decodes_right(node, codec) {
                         Ok(()) => true,
-                        Err(why) => {
+                        Err(vaapi_direct::CheckFailure::Ineligible(why)) => {
+                            eprintln!(
+                                "nightjar: native VA-API not eligible for {:?}: {why}; using FFmpeg",
+                                codec
+                            );
+                            false
+                        }
+                        Err(vaapi_direct::CheckFailure::Failed(why)) => {
                             say_native_check_failed(
                                 &self.shared,
                                 "native VA-API",

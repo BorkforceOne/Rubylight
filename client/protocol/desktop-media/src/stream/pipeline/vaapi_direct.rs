@@ -145,9 +145,23 @@ fn start_check(node: Option<u32>, codec: Codec) {
     );
 }
 
-pub(super) fn device_decodes_right(node: Option<u32>, codec: Codec) -> Result<(), String> {
+/// Why Automatic's VA-API check did not allow the native decoder.
+pub(super) enum CheckFailure {
+    /// The device has no VA driver of its own for this codec: no check ran.
+    Ineligible(String),
+    /// A check ran and failed or did not finish.
+    Failed(String),
+}
+
+pub(super) fn device_decodes_right(node: Option<u32>, codec: Codec) -> Result<(), CheckFailure> {
+    if !device_decodes(node, codec) {
+        return Err(CheckFailure::Ineligible(
+            "the device has no VA driver of its own that decodes it".into(),
+        ));
+    }
     start_check(node, codec);
     native_check::answer(check_key(node, codec), native_check::PATIENCE)
+        .map_err(CheckFailure::Failed)
 }
 
 /// Whether the device decodes the built-in clips right now, without the remembered answer.
