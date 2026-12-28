@@ -42,9 +42,42 @@ python3 desktop/tests/verify_ios_bundle.py --platform tvos --arch arm64 --max-mi
 
 The `aarch64-apple-tvos` target has no prebuilt standard library. The packager uses nightly Rust with `-Zbuild-std` and builds static media libraries for `appletvos` with `desktop-media/ios-deps.sh`. The [iOS workflow](../.github/workflows/ios.yml) and the [release workflow](../.github/workflows/release.yml) build and verify the ad-hoc-signed IPA in their `tvos` jobs. It requires re-signing before installation.
 
+## Top Shelf prototype
+
+![Continue, Games and PCs on the Apple TV Home Screen](assets/shots/tvos-top-shelf.jpg)
+
+Releases show one static Nightjar picture on the Top Shelf. A build with `--top-shelf` adds an extension with three cards for the time Nightjar is in the top row of the Home Screen:
+
+- **Continue** opens the page of the most recent visible, installed game of a paired PC, or the start page if there is none.
+- **Games** opens the library, or the start page if no game is visible.
+- **PCs** opens the list of PCs.
+
+The cards have fixed pictures and names. They show no game, cover or PC, and the extension reads nothing from Nightjar and uses no network. A card only opens a page, after Nightjar’s usual PIN check, and never starts a game. During a stream or while Nightjar reconnects, a card leaves the page as it is. If the extension has nothing to show, tvOS uses the static picture.
+
+```sh
+python3 desktop/package-ios.py --tvos --top-shelf --ipa
+python3 desktop/tests/verify_ios_bundle.py --platform tvos --top-shelf --arch arm64 --max-minos 17.0 target/aarch64-apple-tvos/release/Nightjar-*-tvos-topshelf-prototype-arm64.ipa
+```
+
+The app itself is in `target/aarch64-apple-tvos/release/topshelf-prototype/Nightjar.app`. CI and releases build without the flag, and the verifier then refuses any extension.
+
+### Sign the prototype
+
+The app and the extension are signed separately and need two tvOS provisioning profiles from the same team, each listing the Apple TV:
+
+| Bundle | Identifier |
+| --- | --- |
+| `Nightjar.app` | `io.github.ramazankara.nightjar.tvos` |
+| `PlugIns/NightjarTopShelf.appex` | `io.github.ramazankara.nightjar.tvos.topshelf` |
+
+An iOS profile does not work for either. If you sign under another identifier, the extension’s must stay the app’s followed by `.topshelf`. After re-signing, rerun the verifier with `--bundle-id <new-app-id>` if the app identifier changed. It checks embedded profiles for tvOS, expiration, team and application identifier. A successful ad-hoc check still requires device provisioning before installation. No App Group is needed.
+
+With a signing tool, keep the app extension when it asks. By hand, put each profile into its bundle as `embedded.mobileprovision`, then sign the extension first and the app last, each with the entitlements of its own profile. Do not use `codesign --deep` to sign: it gives both the same entitlements. Changing the extension afterwards breaks the app’s signature.
+
 ## Troubleshooting
 
 - If no PCs appear, use **Add PC** to enter an address. Nightjar also browses `_nvstream._tcp` over Bonjour.
 - If the signing tool asks for an iPhone profile, check that `DTPlatformName` in the IPA’s `Info.plist` is `appletvos`.
 - If the Siri Remote stops responding while a Bluetooth keyboard is connected, use **Control+Option+Shift+Tab** on the keyboard to open the Control Center. Disconnect the keyboard to return to the remote.
 - If a 4K TV stays at 1080p after waking, reopen Nightjar once the TV is ready.
+- If the prototype’s cards do not appear, move Nightjar to the top row of the Home Screen and focus it. If the static picture stays, check that the extension was kept and signed with its own tvOS profile. The verifier prints the signature, entitlement names and whether a profile is present for both bundles.

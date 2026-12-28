@@ -10,6 +10,8 @@
 
 mod a11y;
 mod app;
+#[cfg(any(target_os = "ios", target_os = "tvos", test))]
+mod apple_page_link;
 mod assist;
 mod autostart;
 mod autostream;
@@ -588,6 +590,12 @@ mod ios_main {
             && !q.is_empty()
         {
             app.pending_ios_events.append(&mut q);
+        }
+        // A stream can end before its event poll, and a reconnect can fail in this pass.
+        // Discard their page links before either transition can make the launcher ready.
+        if app.apple_page_link_blocked() {
+            app.pending_ios_events
+                .retain(|event| !event.is_apple_page_link());
         }
         app.step();
         #[cfg(target_os = "tvos")]

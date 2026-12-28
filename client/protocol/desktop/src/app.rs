@@ -557,14 +557,11 @@ impl App {
     /// Shows a link the system opened with Nightjar, once nothing else is in the way: a stream
     /// (this runs only between them), a stream being started, an open dialog or the PIN screen.
     fn open_waiting_link(&mut self) {
-        if self.launch_pending() || !self.launcher.can_open_link() {
-            return;
-        }
-        // A link to a game leaves the page, and with it what the player has under way there.
-        if self.links.waits_with(crate::play_link::opens_page) && self.busy_for_play_link() {
-            return;
-        }
-        let Some(link) = self.links.take() else {
+        let Some(link) = crate::play_link::take_waiting_link(
+            &self.links,
+            !self.launch_pending() && self.launcher.can_open_link(),
+            || self.busy_for_play_link(),
+        ) else {
             return;
         };
         // SAFETY: window calls on the main thread with a live window.
@@ -575,9 +572,9 @@ impl App {
             }
             SDL_RaiseWindow(self.window);
         }
-        #[cfg(target_os = "ios")]
-        if let Some(destination) = crate::iphone::Destination::parse(&link) {
-            self.open_widget_page(destination);
+        #[cfg(any(target_os = "ios", target_os = "tvos"))]
+        if let Some(destination) = crate::apple_page_link::Destination::parse(&link) {
+            self.open_apple_page(destination);
             return;
         }
         if rubylight_protocol::play_uri::PlayUri::is_link(&link) {
