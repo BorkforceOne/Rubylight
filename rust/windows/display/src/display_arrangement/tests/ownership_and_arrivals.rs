@@ -609,3 +609,92 @@ fn a_remote_monitor_switched_on_mid_stream_keeps_the_streams_layout() {
     ));
     assert!(idle.applied.is_empty() && idle.retained.is_empty());
 }
+
+#[test]
+fn restore_arrangement_keeps_record_when_incomplete_listing_and_shifted_position() {
+    let mut hisense_before = node("hisense", true, false);
+    hisense_before.desired_position = Position { x: 0, y: -1080 };
+    let odyssey_before = node("odyssey", true, true);
+    let before = snapshot(vec![hisense_before, odyssey_before]);
+
+    let hisense_applied = node("hisense", true, true);
+    let mut odyssey_applied = node("odyssey", true, false);
+    odyssey_applied.desired_position = Position { x: 0, y: 1080 };
+    let applied = vec![hisense_applied, odyssey_applied];
+
+    // After a partial restore, Odyssey sits at (1920, 0) beside unidentified HISENSE at (0, 0).
+    let mut odyssey_shifted = node("odyssey", true, false);
+    odyssey_shifted.desired_position = Position { x: 1920, y: 0 };
+    let current_shifted = vec![odyssey_shifted.clone()];
+
+    let odyssey_mon = crate::display::monitor("odyssey", 1, false);
+    let hisense_mon = crate::display::monitor("hisense", 1, true);
+    let incomplete_odyssey = crate::display::RecoveryListing {
+        monitors: vec![odyssey_mon.clone()],
+        complete: false,
+    };
+    let complete_both = crate::display::RecoveryListing {
+        monitors: vec![hisense_mon, odyssey_mon],
+        complete: true,
+    };
+
+    // With an incomplete listing missing HISENSE, the position mismatch on Odyssey must
+    // still delegate to `restore()` (which returns the incomplete error and keeps the journal).
+    let mut called = 0usize;
+    let err = restore_arrangement_with(
+        &before,
+        &applied,
+        &current_shifted,
+        &incomplete_odyssey,
+        &incomplete_odyssey,
+        || {
+            called += 1;
+            before.restore_excluding_with(
+                &[],
+                &incomplete_odyssey,
+                &incomplete_odyssey,
+                |_| true,
+                |_, _| panic!("known_right=true must not write"),
+                |_| panic!("incomplete listing must not take complete path"),
+            )
+        },
+    )
+    .unwrap_err();
+    assert_eq!(called, 1);
+    assert!(crate::display::restore_was_incomplete(&err));
+
+    // Also when only the active listing is incomplete while available succeeded.
+    called = 0;
+    restore_arrangement_with(
+        &before,
+        &applied,
+        &current_shifted,
+        &incomplete_odyssey,
+        &complete_both,
+        || {
+            called += 1;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(called, 1);
+
+    // When the listing IS complete and the user genuinely moved Odyssey to (1920, 0),
+    // `restore_arrangement_with` must respect the user's change without restoring.
+    called = 0;
+    let mut hisense_now = node("hisense", true, true);
+    hisense_now.desired_position = Position { x: 0, y: 0 };
+    restore_arrangement_with(
+        &before,
+        &applied,
+        &[hisense_now, odyssey_shifted],
+        &complete_both,
+        &complete_both,
+        || {
+            called += 1;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(called, 0);
+}

@@ -1140,6 +1140,208 @@ fn a_reset_of_a_layout_keeps_the_record_when_incomplete_listing_hides_all_displa
 }
 
 #[test]
+fn a_reset_keeps_a_two_monitor_layout_when_one_saved_display_is_unreadable() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("display-recovery.json");
+    let before = crate::display::Snapshot::decode(&serde_json::json!({
+        "topology": [["hisense"], ["odyssey"]],
+        "primary": "odyssey",
+        "origins": {"hisense": {"x": 0, "y": -1080}, "odyssey": {"x": 0, "y": 0}},
+        "modes": {
+            "hisense": {"w": 1920, "h": 1080, "num": 120, "den": 1},
+            "odyssey": {"w": 2560, "h": 1440, "num": 120, "den": 1}
+        }
+    }))?;
+    let exclusive_applied: Vec<_> = before
+        .nodes
+        .iter()
+        .filter(|n| n.device_id == "odyssey")
+        .cloned()
+        .collect();
+    let mut journal = Journal::default();
+    journal.entries.insert(
+        "display-arrangement".into(),
+        Entry {
+            arrangement: Some((before.clone(), exclusive_applied)),
+            ..Default::default()
+        },
+    );
+    butterpollo_session::state::write_json(&path, &journal)?;
+
+    let live_hisense_only = crate::display::Snapshot::decode(&serde_json::json!({
+        "topology": [["hisense"]],
+        "primary": "hisense",
+        "origins": {"hisense": {"x": 0, "y": -1080}},
+        "layouts": {"hisense": {"rotation": 0}},
+        "modes": {"hisense": {"w": 1920, "h": 1080, "num": 120, "den": 1}}
+    }))?;
+    let partial_listing = crate::display::RecoveryListing {
+        monitors: vec![monitor("hisense", 1, false)],
+        complete: false,
+    };
+
+    // First reset: partial restore writes the identifiable monitor and still fails
+    // because the second saved monitor is unreadable; the journal must stay intact.
+    let known_right = std::cell::Cell::new(false);
+    let partial_writes = std::cell::Cell::new(0);
+    for expected_writes in [1, 1] {
+        let capture = || Ok(live_hisense_only.clone());
+        let error = restore::replay(
+            &path,
+            RecoverScope::All,
+            restore::Replay {
+                hooks: RecoveryHooks {
+                    limiter: |_| unreachable!(),
+                    audio: |_| unreachable!(),
+                    microphone: |_| unreachable!(),
+                },
+                capture: &capture,
+                arrange: &|before, _applied| {
+                    let right = known_right.get();
+                    before.restore_excluding_with(
+                        &[],
+                        &partial_listing,
+                        &partial_listing,
+                        |_| right,
+                        |ids, _| {
+                            assert_eq!(ids, ["hisense"]);
+                            crate::display::Topology::note_layout_write_for_test();
+                            partial_writes.set(partial_writes.get() + 1);
+                            Ok(())
+                        },
+                        |_| {
+                            panic!(
+                                "must not take the complete path while a saved display is missing"
+                            )
+                        },
+                    )
+                },
+                active: &|| Ok(partial_listing.clone()),
+                available: &|| panic!("available must not be queried when active is incomplete"),
+                rotation: &|_| unreachable!(),
+                set_rotation: &|_, _| unreachable!(),
+                timing: &|_, _, _, _, _, _| unreachable!(),
+                hdr: &|_, _| unreachable!(),
+                scale: &|_| unreachable!(),
+                set_scale: &|_, _| unreachable!(),
+            },
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("incomplete"));
+        assert!(!crate::display::restore_was_refused(&error));
+        assert_eq!(partial_writes.get(), expected_writes);
+        let saved = read_journal(&path)?;
+        assert!(
+            saved.entries["display-arrangement"].arrangement.is_some(),
+            "partial incomplete listing must preserve the restore record on Reset"
+        );
+        known_right.set(true);
+    }
+
+    // Normal reset once the listing is complete forgets a genuinely absent/refused
+    // display cleanly and returns Ok(()).
+    let complete_listing = crate::display::RecoveryListing {
+        monitors: vec![monitor("hisense", 1, false)],
+        complete: true,
+    };
+    let capture = || Ok(live_hisense_only.clone());
+    restore::replay(
+        &path,
+        RecoverScope::All,
+        restore::Replay {
+            hooks: RecoveryHooks {
+                limiter: |_| unreachable!(),
+                audio: |_| unreachable!(),
+                microphone: |_| unreachable!(),
+            },
+            capture: &capture,
+            arrange: &|_, _| {
+                bail!("display layout restored except hisense mode 1920x1080@120.000: refused")
+            },
+            active: &|| Ok(complete_listing.clone()),
+            available: &|| Ok(complete_listing.clone()),
+            rotation: &|_| unreachable!(),
+            set_rotation: &|_, _| unreachable!(),
+            timing: &|_, _, _, _, _, _| unreachable!(),
+            hdr: &|_, _| unreachable!(),
+            scale: &|_| unreachable!(),
+            set_scale: &|_, _| unreachable!(),
+        },
+    )?;
+    assert!(read_journal(&path)?.entries.is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_reset_keeps_an_unreadable_monitors_per_display_entry_when_another_monitor_is_readable()
+-> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("display-recovery.json");
+    let mut journal = Journal::default();
+    journal.entries.insert(
+        "hisense".into(),
+        Entry {
+            output: r"\\.\DISPLAY1".into(),
+            hdr: Some((true, false)),
+            ..Default::default()
+        },
+    );
+    journal.entries.insert(
+        "odyssey".into(),
+        Entry {
+            output: r"\\.\DISPLAY2".into(),
+            hdr: Some((false, true)),
+            scale: Some((100, 150)),
+            ..Default::default()
+        },
+    );
+    butterpollo_session::state::write_json(&path, &journal)?;
+
+    let mut hisense = monitor("hisense", 1, false);
+    hisense.hdr_enabled = false;
+    hisense.hdr_requested = false;
+    let partial_listing = crate::display::RecoveryListing {
+        monitors: vec![hisense],
+        complete: false,
+    };
+    let restored_hdr = std::cell::RefCell::new(Vec::new());
+    let error = restore::replay(
+        &path,
+        RecoverScope::All,
+        restore::Replay {
+            hooks: RecoveryHooks {
+                limiter: |_| unreachable!(),
+                audio: |_| unreachable!(),
+                microphone: |_| unreachable!(),
+            },
+            capture: &|| unreachable!(),
+            arrange: &|_, _| unreachable!(),
+            active: &|| Ok(partial_listing.clone()),
+            available: &|| unreachable!(),
+            rotation: &|_| unreachable!(),
+            set_rotation: &|_, _| unreachable!(),
+            timing: &|_, _, _, _, _, _| unreachable!(),
+            hdr: &|m, enabled| {
+                restored_hdr
+                    .borrow_mut()
+                    .push((m.device_id.clone(), enabled));
+                Ok(())
+            },
+            scale: &|_| unreachable!(),
+            set_scale: &|_, _| unreachable!(),
+        },
+    )
+    .unwrap_err();
+    assert!(format!("{error:#}").contains("incomplete"));
+    assert_eq!(*restored_hdr.borrow(), [("hisense".to_string(), true)]);
+    let saved = read_journal(&path)?;
+    assert!(!saved.entries.contains_key("hisense"));
+    assert_eq!(saved.entries["odyssey"].hdr, Some((false, true)));
+    assert_eq!(saved.entries["odyssey"].scale, Some((100, 150)));
+    Ok(())
+}
+
+#[test]
 fn an_incomplete_list_never_expires_an_entry() -> Result<()> {
     let listing = |monitors: Vec<crate::display::Monitor>, complete: bool| {
         crate::display::RecoveryListing { monitors, complete }
@@ -2151,6 +2353,169 @@ mod startup_replay {
         known_right.set(true);
         assert!(run().is_err());
         assert_eq!(writes.get(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn partial_restore_position_shift_keeps_journal_on_incomplete_retry_and_restores_when_complete()
+    -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("display-recovery.json");
+        let before = crate::display::Snapshot::decode(&serde_json::json!({
+            "topology": [["hisense"], ["odyssey"]],
+            "primary": "odyssey",
+            "origins": {"hisense": {"x": 0, "y": -1080}, "odyssey": {"x": 0, "y": 0}},
+            "modes": {
+                "hisense": {"w": 1920, "h": 1080, "num": 120, "den": 1},
+                "odyssey": {"w": 2560, "h": 1440, "num": 120, "den": 1}
+            }
+        }))?;
+        // Non-exclusive `ensure_primary` takeover on HISENSE: both monitors stay active,
+        // so `disabled_original_displays` is false.
+        let applied_snap = crate::display::Snapshot::decode(&serde_json::json!({
+            "topology": [["hisense"], ["odyssey"]],
+            "primary": "hisense",
+            "origins": {"hisense": {"x": 0, "y": 0}, "odyssey": {"x": 0, "y": 1080}},
+            "modes": {
+                "hisense": {"w": 1920, "h": 1080, "num": 120, "den": 1},
+                "odyssey": {"w": 2560, "h": 1440, "num": 120, "den": 1}
+            }
+        }))?;
+        let mut journal = Journal::default();
+        journal.entries.insert(
+            "display-arrangement".into(),
+            Entry {
+                arrangement: Some((before.clone(), applied_snap.nodes.clone())),
+                ..Default::default()
+            },
+        );
+        butterpollo_session::state::write_json(&path, &journal)?;
+
+        // Pass 1: HISENSE is unidentifiable, Odyssey is still at applied (0, 1080).
+        // Partial restore shifts Odyssey to (1920, 0) beside unidentified HISENSE at (0, 0).
+        let live_pass1 = crate::display::Snapshot::decode(&serde_json::json!({
+            "topology": [["odyssey"]],
+            "primary": "odyssey",
+            "origins": {"odyssey": {"x": 0, "y": 1080}},
+            "layouts": {"odyssey": {"rotation": 0}},
+            "modes": {"odyssey": {"w": 2560, "h": 1440, "num": 120, "den": 1}}
+        }))?;
+        let live_shifted = crate::display::Snapshot::decode(&serde_json::json!({
+            "topology": [["odyssey"]],
+            "primary": "odyssey",
+            "origins": {"odyssey": {"x": 1920, "y": 0}},
+            "layouts": {"odyssey": {"rotation": 0}},
+            "modes": {"odyssey": {"w": 2560, "h": 1440, "num": 120, "den": 1}}
+        }))?;
+        let live_complete_shifted = crate::display::Snapshot::decode(&serde_json::json!({
+            "topology": [["hisense"], ["odyssey"]],
+            "primary": "hisense",
+            "origins": {"hisense": {"x": 0, "y": 0}, "odyssey": {"x": 1920, "y": 0}},
+            "layouts": {"hisense": {"rotation": 0}, "odyssey": {"rotation": 0}},
+            "modes": {
+                "hisense": {"w": 1920, "h": 1080, "num": 120, "den": 1},
+                "odyssey": {"w": 2560, "h": 1440, "num": 120, "den": 1}
+            }
+        }))?;
+        let incomplete = listing(vec![monitor("odyssey", 1, false)], false);
+        let complete = listing(
+            vec![monitor("hisense", 1, true), monitor("odyssey", 1, false)],
+            true,
+        );
+
+        let partial_writes = Cell::new(0);
+        let full_writes = Cell::new(0);
+        let pass_live = RefCell::new(live_pass1.clone());
+        let pass_listing = RefCell::new(incomplete.clone());
+        let known_right = Cell::new(false);
+
+        let run = || {
+            let capture = || Ok(pass_live.borrow().clone());
+            let active = || Ok(pass_listing.borrow().clone());
+            let available = || Ok(pass_listing.borrow().clone());
+            restore::replay(
+                &path,
+                RecoverScope::StaleOnlyIfOwned,
+                restore::Replay {
+                    hooks: RecoveryHooks {
+                        limiter: |_| unreachable!(),
+                        audio: |_| unreachable!(),
+                        microphone: |_| unreachable!(),
+                    },
+                    capture: &capture,
+                    arrange: &|before, applied| {
+                        let current_nodes = pass_live.borrow().nodes.clone();
+                        let cur_listing = pass_listing.borrow().clone();
+                        crate::display_arrangement::restore_arrangement_with(
+                            before,
+                            applied,
+                            &current_nodes,
+                            &cur_listing,
+                            &cur_listing,
+                            || {
+                                before.restore_excluding_with(
+                                    &[],
+                                    &cur_listing,
+                                    &cur_listing,
+                                    |_| known_right.get(),
+                                    |ids, _| {
+                                        assert_eq!(ids, ["odyssey"]);
+                                        crate::display::Topology::note_layout_write_for_test();
+                                        partial_writes.set(partial_writes.get() + 1);
+                                        *pass_live.borrow_mut() = live_shifted.clone();
+                                        known_right.set(true);
+                                        Ok(())
+                                    },
+                                    |ids| {
+                                        assert_eq!(ids, ["hisense", "odyssey"]);
+                                        full_writes.set(full_writes.get() + 1);
+                                        Ok(())
+                                    },
+                                )
+                            },
+                        )
+                    },
+                    active: &active,
+                    available: &available,
+                    rotation: &|_| unreachable!(),
+                    set_rotation: &|_, _| unreachable!(),
+                    timing: &|_, _, _, _, _, _| unreachable!(),
+                    hdr: &|_, _| unreachable!(),
+                    scale: &|_| unreachable!(),
+                    set_scale: &|_, _| unreachable!(),
+                },
+            )
+        };
+
+        // Pass 1: partial restore shifts Odyssey to (1920, 0) and keeps the journal.
+        assert!(run().is_err());
+        assert_eq!(partial_writes.get(), 1);
+        assert_eq!(full_writes.get(), 0);
+        assert!(
+            read_journal(&path)?.entries["display-arrangement"]
+                .arrangement
+                .is_some()
+        );
+
+        // Pass 2: immediate idle retry sees Odyssey at (1920, 0) while HISENSE is still
+        // unreadable. Must NOT drop the journal and must write nothing more.
+        assert!(run().is_err());
+        assert_eq!(partial_writes.get(), 1);
+        assert_eq!(full_writes.get(), 0);
+        assert!(
+            read_journal(&path)?.entries["display-arrangement"]
+                .arrangement
+                .is_some()
+        );
+
+        // Pass 3: HISENSE becomes identifiable again while Odyssey sits at (1920, 0).
+        // Must restore the full two-monitor layout and clear the journal.
+        *pass_live.borrow_mut() = live_complete_shifted;
+        *pass_listing.borrow_mut() = complete;
+        run()?;
+        assert_eq!(partial_writes.get(), 1);
+        assert_eq!(full_writes.get(), 1);
+        assert!(read_journal(&path)?.entries.is_empty());
         Ok(())
     }
 

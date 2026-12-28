@@ -394,9 +394,9 @@ impl Snapshot {
         let complete = active.complete && available.complete;
         if ids.is_empty() {
             if !complete {
-                bail!(
-                    "display listing is incomplete and no saved display was identified; keeping the restore record"
-                );
+                return Err(anyhow::Error::new(IncompleteDisplayListing(
+                    "display listing is incomplete and no saved display was identified; keeping the restore record",
+                )));
             }
             // A headless host whose only display was the virtual one, now
             // gone: there is nothing left to turn on, so retrying cannot help.
@@ -417,9 +417,9 @@ impl Snapshot {
                     "could not restore all identified displays while another saved display is missing"
                 );
             }
-            bail!(
-                "display listing is incomplete and a saved display is missing; keeping the restore record"
-            );
+            return Err(anyhow::Error::new(IncompleteDisplayListing(
+                "display listing is incomplete and a saved display is missing; keeping the restore record",
+            )));
         }
         restore_complete(&ids)
     }
@@ -865,6 +865,28 @@ pub(super) fn scale_moved(saved: u32, switched_on: Option<u32>, after_mode: Opti
 }
 
 const RESTORED_EXCEPT: &str = "display layout restored except";
+
+/// Typed error marking a layout restore that paused because Windows did not
+/// return a complete display listing while at least one saved display was
+/// missing.
+#[derive(Clone, Copy, Debug)]
+struct IncompleteDisplayListing(&'static str);
+
+impl std::fmt::Display for IncompleteDisplayListing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for IncompleteDisplayListing {}
+
+/// Whether a layout restore failed because the display listing was incomplete
+/// and at least one saved display could not be identified.
+pub(crate) fn restore_was_incomplete(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .any(|cause| cause.is::<IncompleteDisplayListing>())
+}
 
 /// The layout went back and a display refused part of it, its saved mode or HDR say. Asked
 /// again it answers the same. Any other failure, a layout change pending or a read at the

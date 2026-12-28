@@ -258,6 +258,8 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
     let mut changes = Vec::new();
     let mut has_pending_arrangements = false;
     let mut attempted_display_restore = false;
+    let mut layout_incomplete = false;
+    let mut journal_updated = false;
     for entry in journal
         .entries
         .values_mut()
@@ -270,23 +272,40 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
                 ran = true;
                 (desktop.arrange)(before, applied)
             });
-            attempted_display_restore |= match &result {
-                Ok(()) => ran,
+            let partial_write = match &result {
+                Ok(()) => false,
                 Err(error) => {
+                    layout_incomplete |= crate::display::restore_was_incomplete(error);
                     Topology::layout_writes() != writes
                         || crate::display::restore_was_refused(error)
                 }
             };
+            attempted_display_restore |= match &result {
+                Ok(()) => ran,
+                Err(_) => partial_write,
+            };
             has_pending_arrangements |= result.is_err();
             changes.extend(fallbacks(entry, before, writes, &result));
+            if partial_write
+                && let Some((_, applied)) = &mut entry.arrangement
+                && !applied.is_empty()
+            {
+                // A partial restore moved displays off `applied`; later retries
+                // (including once the missing display returns) must restore
+                // `before` instead of treating the shifted layout as user-edited.
+                applied.clear();
+                journal_updated = true;
+            }
             step(
                 "display arrangement",
                 restored(&mut entry.arrangement, result),
             );
         }
     }
-    if !changes.is_empty() {
-        journal.record_fallbacks(changes, stale_only);
+    if !changes.is_empty() || journal_updated {
+        if !changes.is_empty() {
+            journal.record_fallbacks(changes, stale_only);
+        }
         butterpollo_session::state::write_json(path, &journal)?;
     }
     let mut kept = journal.clone();
@@ -519,19 +538,27 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
             let mut ran = false;
             let result = pending.passes.run(before, forget, found, || {
                 ran = true;
-                if applied.is_empty() || crate::display_arrangement::unchanged(applied)? {
-                    before.restore()?;
-                }
-                Ok(())
+                crate::display_arrangement::restore_activation(before, applied)
             });
-            attempted_display_restore |= match &result {
-                Ok(()) => ran,
+            let partial_write = match &result {
+                Ok(()) => false,
                 Err(error) => {
+                    layout_incomplete |= crate::display::restore_was_incomplete(error);
                     Topology::layout_writes() != writes
                         || crate::display::restore_was_refused(error)
                 }
             };
+            attempted_display_restore |= match &result {
+                Ok(()) => ran,
+                Err(_) => partial_write,
+            };
             changes.extend(fallbacks(pending, before, writes, &result));
+            if partial_write
+                && let Some((_, applied)) = &mut pending.activation
+                && !applied.is_empty()
+            {
+                applied.clear();
+            }
             step(
                 "display activation",
                 restored(&mut pending.activation, result),
@@ -547,6 +574,7 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
             attempted_display_restore |= match &result {
                 Ok(()) => ran,
                 Err(error) => {
+                    layout_incomplete |= crate::display::restore_was_incomplete(error);
                     Topology::layout_writes() != writes
                         || crate::display::restore_was_refused(error)
                 }
@@ -656,14 +684,26 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
             }
         }
     }
-    // A reset that could neither read any active display nor attempt a restore
-    // must keep the recovery journal intact and report an error.
-    let keep_unreadable = forget && active_unreadable && !attempted_display_restore;
+    let has_pending_display = kept.entries.values().any(|e| {
+        (!stale_only || e.has_stale_pending())
+            && (is_display_entry(e) || e.layout_pending() || e.dpi_baseline.is_some())
+    });
+    let listing_incomplete =
+        active_failed || !active_complete || available_ids.is_none() || layout_incomplete;
+    // A reset that could not read the complete display listing while display
+    // restoration is still pending (or that attempted nothing at all) must keep
+    // the recovery journal intact and report an error instead of wiping it.
+    let keep_unreadable = forget
+        && listing_incomplete
+        && (has_pending_display || layout_incomplete || !attempted_display_restore);
     if keep_unreadable && failures.is_empty() {
-        failures.push(
+        failures.push(if active_unreadable {
             "display list: display listing is incomplete and no active display was identified"
-                .to_string(),
-        );
+                .to_string()
+        } else {
+            "display list: display listing is incomplete and a saved display could not be verified; keeping the restore record"
+                .to_string()
+        });
     }
     finish(path, kept, stale_only, forget && !keep_unreadable, failures)
 }

@@ -40,8 +40,8 @@ pub use recovery::{
     leased_displays, restore_positions, stream_display_rotation,
 };
 pub(crate) use recovery::{
-    before_turn, over_if_refused, restore_recorded_mode, restore_was_refused, rotation,
-    set_rotation,
+    before_turn, over_if_refused, restore_recorded_mode, restore_was_incomplete,
+    restore_was_refused, rotation, set_rotation,
 };
 pub(crate) use topology::RecoveryListing;
 pub(crate) use topology::basic_monitors;

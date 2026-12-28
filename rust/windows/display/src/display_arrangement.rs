@@ -47,7 +47,7 @@ use wake_follow::{
     FollowStep, WakeFollow, beside_the_streams, joins_a_cut_watch, lay_out_after_wake, wake_follow,
 };
 
-use crate::display::{Snapshot, Topology};
+use crate::display::{RecoveryListing, Snapshot, Topology};
 use anyhow::Result;
 use butterpollo_media_policy::{display_policy::Arrangement, topology::Node};
 use std::sync::{
@@ -165,8 +165,86 @@ pub fn disabled_original_displays(before: &[Node], applied: &[Node]) -> bool {
     })
 }
 pub fn restore_arrangement(before: &Snapshot, applied: &[Node]) -> Result<()> {
-    if disabled_original_displays(&before.nodes, applied) || unchanged(applied)? {
-        before.restore()?;
+    if applied.is_empty() || disabled_original_displays(&before.nodes, applied) {
+        return before.restore();
+    }
+    let current = Topology::query()?;
+    let active = current.identified_monitors(false);
+    let available = Topology::query_all()?.available_for_recovery();
+    let nodes = current.nodes_of_monitors(&active.monitors)?;
+    restore_if_unchanged_or_incomplete(before, applied, &nodes, &active, &available, || {
+        before.restore()
+    })
+}
+
+/// Restore an activation snapshot unless the user changed the layout on a
+/// complete display listing.
+pub fn restore_activation(before: &Snapshot, applied: &[Node]) -> Result<()> {
+    if applied.is_empty() {
+        return before.restore();
+    }
+    let current = Topology::query()?;
+    let active = current.identified_monitors(false);
+    let available = Topology::query_all()?.available_for_recovery();
+    let nodes = current.nodes_of_monitors(&active.monitors)?;
+    restore_if_unchanged_or_incomplete(before, applied, &nodes, &active, &available, || {
+        before.restore()
+    })
+}
+
+#[cfg(test)]
+pub(crate) fn restore_arrangement_with(
+    before: &Snapshot,
+    applied: &[Node],
+    current_nodes: &[Node],
+    active: &RecoveryListing,
+    available: &RecoveryListing,
+    restore: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    if applied.is_empty() || disabled_original_displays(&before.nodes, applied) {
+        return restore();
+    }
+    restore_if_unchanged_or_incomplete(before, applied, current_nodes, active, available, restore)
+}
+
+fn restore_if_unchanged_or_incomplete(
+    before: &Snapshot,
+    applied: &[Node],
+    current_nodes: &[Node],
+    active: &RecoveryListing,
+    available: &RecoveryListing,
+    restore: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    let connected: std::collections::BTreeSet<String> = available
+        .monitors
+        .iter()
+        .map(|m| m.device_id.clone())
+        .collect();
+    if matches_connected(current_nodes, applied, Some(&connected)) {
+        return restore();
+    }
+    let active_ids: std::collections::BTreeSet<&str> = active
+        .monitors
+        .iter()
+        .map(|m| m.device_id.as_str())
+        .collect();
+    let missing_saved = (!active.complete
+        && before
+            .nodes
+            .iter()
+            .chain(applied.iter())
+            .any(|n| n.active && !active_ids.contains(n.device_id.as_str())))
+        || (!available.complete
+            && before
+                .nodes
+                .iter()
+                .chain(applied.iter())
+                .any(|n| n.active && !connected.contains(&n.device_id)));
+    if missing_saved {
+        // An unidentifiable saved display means we cannot tell whether a
+        // mismatch against `applied` came from the user or from an earlier
+        // partial restore; delegate to `restore` so the record stays pending.
+        return restore();
     }
     Ok(())
 }

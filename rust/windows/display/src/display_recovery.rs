@@ -887,9 +887,12 @@ pub(crate) fn restore_arrangement_with(
         restore::after_partial_layout(writes, &result, Snapshot::capture_for_recovery)
     {
         change_journal(|journal| {
-            let Some(layout) = journal.entries.get("display-arrangement") else {
+            let Some(layout) = journal.entries.get_mut("display-arrangement") else {
                 return;
             };
+            if let Some((_, applied)) = &mut layout.arrangement {
+                applied.clear();
+            }
             let changes = layout.fallbacks(&before, &shown, after.as_ref().ok());
             journal.record_fallbacks(changes, false);
             journal.sync_guards();

@@ -96,6 +96,10 @@ impl Topology {
     pub(super) fn layout_written() {
         LAYOUT_WRITES.set(Self::layout_writes().wrapping_add(1));
     }
+    #[cfg(test)]
+    pub(crate) fn note_layout_write_for_test() {
+        Self::layout_written();
+    }
 
     pub(super) fn rotations(&self) -> std::collections::BTreeMap<String, u32> {
         self.rotations_of(&self.basic_monitors())
@@ -639,7 +643,7 @@ impl Topology {
         )
     }
 
-    pub(super) fn identified_monitors(&self, with_color: bool) -> RecoveryListing {
+    pub(crate) fn identified_monitors(&self, with_color: bool) -> RecoveryListing {
         let primary = self
             .paths
             .iter()

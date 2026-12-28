@@ -14,7 +14,7 @@ pub use retained::Retained;
 pub use snapshot::Snapshot;
 #[cfg(test)]
 use snapshot::scale_moved;
-pub(crate) use snapshot::{over_if_refused, restore_was_refused};
+pub(crate) use snapshot::{over_if_refused, restore_was_incomplete, restore_was_refused};
 
 type PositionChanges = std::collections::BTreeMap<
     String,

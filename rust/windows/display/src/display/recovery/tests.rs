@@ -1680,7 +1680,7 @@ fn listing(ids: &[&str], complete: bool) -> crate::display::RecoveryListing {
         monitors: ids
             .iter()
             .enumerate()
-            .map(|(i, id)| monitor(*id, i as u32 + 1, false))
+            .map(|(i, id)| monitor(id, i as u32 + 1, false))
             .collect(),
         complete,
     }
