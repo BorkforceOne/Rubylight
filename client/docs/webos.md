@@ -37,6 +37,7 @@ LG's 4K TVs from 2018 and 2019 differ in what their decoder takes: 4K at 60 fps 
 - **If the TV doesn't answer**, 1080p at 60 fps is the limit. A stream you set larger then gets at most the usual bitrate for 1080p; to use your own, choose 1080p yourself.
 - **If the TV shows no picture** above 1080p at 60 fps, Nightjar ends the stream after about five seconds and says so. If you had chosen more than 50 Mbps, it then uses at most 50 Mbps with the same picture until you close Nightjar. Otherwise it uses a smaller picture until then. If the TV shows nothing again later at up to 50 Mbps, Nightjar stays with the smaller picture on this TV.
 - **If 4K stutters**, open **More → Picture → Why did my stream stutter?**. If the TV can’t keep up with more than 50 Mbps above 1080p, Nightjar tells you and limits subsequent streams to 50 Mbps until you close the app.
+- **If playback stops after a few seconds**, Nightjar restarts the decoder once when the TV refuses every frame for five seconds and ends the stream so you can reconnect. Some webOS 4 TVs still stop after a few seconds.
 - HEVC, AV1, HDR and surround sound need webOS 5 or later.
 
 `nightjar.log` has the TV's answer in the lines that begin with `decoder:`.

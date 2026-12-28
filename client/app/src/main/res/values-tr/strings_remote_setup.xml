@@ -24,7 +24,7 @@
     <string name="remote_measurements">Ortalama HTTPS isteği: %1$.1f ms\nBaşarısız istekler: %%%2$.0f\nBunlar uygulama isteği ölçümleridir; video paket kaybı veya giriş gecikmesi değildir.</string>
     <string name="remote_verify_ready">Başka bir ağdan deneyin\n\nBu cihazı ev ağınız dışında bir ağa, örneğin bir telefonun erişim noktasına veya mobil veriye bağlayın, ardından “Bu bilgisayarı test et” seçeneğini seçin. Test yalnızca bilgisayarınızın yanıt verip vermediğini kontrol eder. Yayın başlatmaz.</string>
     <string name="private_networks_title">Özel ağlar</string>
-    <string name="private_networks_help">Yalnızca Nightjar için bilgisayarınızla aynı ağa katılın. İki cihazda da internet üzerinden oynamayı açıp evde eşleştirin.</string>
+    <string name="private_networks_help">Yalnızca Nightjar için bilgisayarınızla aynı ağa katılın. Önce burada ve bilgisayarda “İnternet üzerinden oyna” seçeneğini açın. İkisi de bir adres gösterdiğinde evde bir kez bağlanın.</string>
     <string name="private_networks_server">Denetim sunucusu (HTTPS, isteğe bağlı)</string>
     <string name="private_networks_id">Ağ kimliği (16 onaltılık basamak)</string>
     <string name="private_networks_routes">Alt ağ rotalarını kabul et</string>

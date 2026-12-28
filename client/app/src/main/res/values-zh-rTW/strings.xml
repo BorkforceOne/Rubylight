@@ -554,7 +554,7 @@
     <string name="wake_relay_unreachable">Nightjar 無法連線到喚醒中繼裝置（%1$s）。請確認它已開機並連上網路，然後再試一次。</string>
     <string name="wake_relay_elsewhere">喚醒中繼裝置（%1$s）與 %2$s 不在同一個網路中，因此無法喚醒它。</string>
     <string name="wake_relay_network">Nightjar 無法在此網路上建立連線。請檢查你的網際網路連線，然後再試一次。</string>
-    <string name="wake_relay_none">目前還無法從家用網路外喚醒 %1$s。若要從外部喚醒它，請在家中一台持續開機的電腦上開啟 Nightjar，並在「設定 › 串流」中開啟「遠端喚醒中繼」。</string>
+    <string name="wake_relay_none">目前還無法從家用網路外喚醒 %1$s。若要從外部喚醒它，請在家中一台持續開機的電腦或 Android TV 上開啟 Nightjar，並在「設定 › 串流」中開啟「遠端喚醒中繼」。</string>
     <string name="settings_section_controller">控制器</string>
     <string name="controller_editor_summary">搖桿、扳機、震動、體感與按鍵</string>
     <string name="controller_settings_menu">控制器設定</string>
@@ -1188,7 +1188,7 @@
     <string name="direct_to_screen_fastest">最快，可能撕裂</string>
     <string name="summary_direct_to_screen">PyroWave 會把每個畫面直接交給螢幕，而不放入 Android 的佇列。「最快，可能撕裂」會在「低延遲」與「超低延遲」下直接繪製到顯示中的影像；H.264、HEVC 和 AV1 需要為此開啟「透過 Vulkan 算繪」。如果影格生成覆蓋層無法使用，請選擇「關閉」。</string>
     <string name="title_checkbox_wake_relay">遠端喚醒中繼</string>
-    <string name="summary_checkbox_wake_relay">讓已配對的遠端裝置透過這台電視喚醒同一區域網路中睡眠的電腦，無需設定連接埠轉送。在背景執行並顯示靜音通知，串流期間暫停。</string>
+    <string name="summary_checkbox_wake_relay">讓已配對的遠端裝置透過這台電視喚醒同一區域網路中睡眠的電腦，無需設定連接埠轉送。在背景執行並顯示靜音通知，串流期間暫停。在電腦上也請開啟「遠端喚醒中繼」和「透過網際網路遊玩」，並為這台電視允許「主機控制」。</string>
     <string name="wake_relay_host_running">正在背景執行。</string>
     <string name="wake_relay_host_paused">串流期間已暫停。</string>
     <string name="wake_relay_host_turn_off">關閉</string>

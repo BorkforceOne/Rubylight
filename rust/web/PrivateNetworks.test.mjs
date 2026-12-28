@@ -75,4 +75,5 @@ test('PrivateNetworks.svelte guards the Remove button behind removeNetwork confi
   assert.match(source, /import \{ removeNetwork/);
   assert.match(source, /onclick=\{\(\) => remove\(profile\)\}>Remove<\/button>/);
   assert.match(source, /await removeNetwork\(profile,/);
+  assert.match(source, /Manage private networks in the console opened on the PC itself\./);
 });

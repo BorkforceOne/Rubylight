@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_list_sound_buffer">Tampon sonore</string>
-    <string name="summary_list_sound_buffer">Automatique adapte le tampon aux retards des paquets. Si le son grésille, essayez un minimum fixe. Un tampon plus grand couvre des pauses plus longues, mais retarde le son. Le tampon sert au son décodé. Le passthrough Dolby le contourne. Les changements prennent effet à la prochaine diffusion.</string>
+    <string name="summary_list_sound_buffer">Laissez sur Automatique. Si le son grésille encore, essayez 40 ms, puis davantage. Un tampon plus grand retarde le son. Le passthrough Dolby le contourne. S’applique à la prochaine diffusion.</string>
     <string name="sound_buffer_auto">Automatique</string>
     <string name="sound_buffer_20">20 ms</string>
     <string name="sound_buffer_40">40 ms</string>

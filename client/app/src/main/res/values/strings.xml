@@ -631,7 +631,7 @@
     <string name="wake_relay_unreachable">Nightjar could not reach your wake relay (%1$s). Check that it is on and online, then try again.</string>
     <string name="wake_relay_elsewhere">Your wake relay (%1$s) is not on the same network as %2$s, so it could not wake it.</string>
     <string name="wake_relay_network">Nightjar could not open a connection on this network. Check your internet connection and try again.</string>
-    <string name="wake_relay_none">%1$s can’t be woken from outside your home network yet. To wake it from away, open Nightjar on an always-on computer at home and turn on “Remote wake relay” in Settings › Streaming.</string>
+    <string name="wake_relay_none">%1$s can’t be woken from outside your home network yet. To wake it from away, open Nightjar on an always-on computer or Android TV at home and turn on “Remote wake relay” in Settings › Streaming.</string>
     <string name="settings_section_controller">Controller</string>
     <string name="controller_editor_summary">Sticks, triggers, vibration, motion, and buttons</string>
     <string name="controller_settings_menu">Controller settings</string>
@@ -1252,7 +1252,7 @@
     <string name="direct_to_screen_fastest">Fastest, may tear</string>
     <string name="summary_direct_to_screen">PyroWave gives each picture straight to the screen instead of putting it in Android’s queue. “Fastest, may tear” draws into the picture on screen in Low latency and Ultra low latency; H.264, HEVC and AV1 need Render through Vulkan for it. Choose Off if a frame-generation overlay stops working.</string>
     <string name="title_checkbox_wake_relay">Remote wake relay</string>
-    <string name="summary_checkbox_wake_relay">Let your paired remote devices wake sleeping PCs on this local network through this TV without port forwarding. Runs in the background with a quiet notification and pauses while streaming.</string>
+    <string name="summary_checkbox_wake_relay">Let your paired remote devices wake sleeping PCs on this local network through this TV without port forwarding. Runs in the background with a quiet notification and pauses while streaming. On the PC, also turn on Remote wake relay and Play over the internet, and allow Host control for this TV.</string>
     <string name="wake_relay_host_running">Running in the background.</string>
     <string name="wake_relay_host_paused">Paused while streaming.</string>
     <string name="wake_relay_host_turn_off">Turn off</string>

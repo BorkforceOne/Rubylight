@@ -44,8 +44,8 @@ It did not measure release performance, live streaming or display output.
 
 `native_decoding` replaced the `native_decoders` switch. `Automatic` is the default on Linux and
 Windows; `On` tries every eligible native rung without the pre-check, and `Off` uses FFmpeg only.
-An earlier `native_decoders: true` migrates to `On`; its old `false` default becomes `Automatic`
-(except for a PC, game or profile layer, where an explicit false stays `Off`). The first Linux stream
+An earlier `native_decoders: true` migrates to `On`, and `native_decoders: false` stays `Off`
+in every layer; only installs with no saved choice get `Automatic`. The first Linux stream
 that uses native VA-API in `Automatic` says so once and offers **Turn off** in the Control Center.
 This updates the global choice and the highest explicit override for the current game, PC or profile.
 The environment variable still overrides the setting as On/Off.

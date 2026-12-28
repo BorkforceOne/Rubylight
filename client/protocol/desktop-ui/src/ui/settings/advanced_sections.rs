@@ -84,7 +84,7 @@ pub(super) fn draw_advanced_sections(
         rows,
         &["native_decoding"],
         "Native decoders",
-        "Automatic uses native VA-API on Linux after a GPU check and FFmpeg on Windows. On tries native decoders without checking. If the picture stutters, choose Off to use FFmpeg from the next stream.",
+        "Automatic picks the decoder that works best here (native VA-API on Linux with the OpenGL renderer after a check, otherwise FFmpeg). On tries native decoders without checking. If the picture stutters or looks wrong, choose Off for the next stream.",
         |ui, s| {
             widgets::choice(
                 ui,

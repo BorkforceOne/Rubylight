@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_list_sound_buffer">사운드 버퍼</string>
-    <string name="summary_list_sound_buffer">자동은 패킷 지연에 맞춰 버퍼를 조절합니다. 소리가 끊기면 최솟값을 고정해 보세요. 버퍼가 클수록 더 긴 끊김을 막을 수 있지만 소리가 늦게 나옵니다. 버퍼는 디코딩된 오디오에 적용되며 Dolby 패스스루는 버퍼를 건너뜁니다. 변경 사항은 다음 스트림부터 적용됩니다.</string>
+    <string name="summary_list_sound_buffer">자동으로 두세요. 소리가 계속 끊기면 40 ms, 그다음 더 큰 값을 시도해 보세요. 버퍼가 클수록 소리가 늦어집니다. Dolby 패스스루에서는 건너뜁니다. 다음 스트림부터 적용됩니다.</string>
     <string name="sound_buffer_auto">자동</string>
     <string name="sound_buffer_20">20 ms</string>
     <string name="sound_buffer_40">40 ms</string>

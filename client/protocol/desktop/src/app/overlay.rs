@@ -6,7 +6,7 @@
 use super::*;
 
 pub(super) const NATIVE_NOTE: &str = crate::strings::en(
-    "Native decoders are now on by default. If the picture looks wrong, turn them off.",
+    "Your graphics chip now decodes the video directly. If the picture looks wrong, open the Control Center and turn this off.",
 );
 
 pub(crate) type AudioDeviceEntry = (SDL_AudioDeviceID, String);

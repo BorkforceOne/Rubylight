@@ -53,7 +53,7 @@ One Windows PC can send both games to the TV in **one stream**. Before setting u
 
 If an XInput game loses its controller when you switch windows, try **Virtual controller type → Xbox 360 (works without focus)** on the pair. Every open XInput game can read those controllers. Each game still needs to accept only its own player’s input.
 
-The TV sees the **whole streamed display**, including other windows and notifications. Use **System** or **Game only** for shared audio. **Display app** can pick just the game in front. Turn off background streaming for that device. Closing one game leaves the other running in its half. **Quit game** ends both, so save both games first. To change the layout, edit the pair in Games and start it again.
+The TV sees the **whole streamed display**, including other windows and notifications. Use **System** or **Game only** for shared audio. **Display app** can pick just the game in front. Turn off background streaming for that device. Closing one game leaves the other running in its half. **Quit game** ends both, so save both games first. To change the layout, edit the pair in Games and start it again. If the games no longer fill their halves after you reconnect, save, quit the pair and start it again.
 
 ## Split screen with two PCs
 

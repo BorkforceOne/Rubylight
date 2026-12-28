@@ -99,7 +99,7 @@ pub(super) fn show(ui: &mut Ui, settings: &mut Settings, rows: &mut Rows<'_>) {
             &[],
             en("Private networks"),
             en(
-                "Join the same network as your PC for Nightjar only. Turn on internet play on both devices and pair at home.",
+                "Join the same network as your PC, for Nightjar only. Turn on Play over the internet here and on the PC first. Once both show an address, connect once at home.",
             ),
             |ui, _| {
                 let button = quiet_button(

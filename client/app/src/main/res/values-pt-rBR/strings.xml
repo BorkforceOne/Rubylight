@@ -554,7 +554,7 @@
     <string name="wake_relay_unreachable">O Nightjar não conseguiu acessar seu retransmissor de despertar (%1$s). Verifique se ele está ligado e online e tente de novo.</string>
     <string name="wake_relay_elsewhere">Seu retransmissor de despertar (%1$s) não está na mesma rede que %2$s, então não conseguiu despertá-lo.</string>
     <string name="wake_relay_network">O Nightjar não conseguiu abrir uma conexão nesta rede. Verifique sua conexão com a internet e tente de novo.</string>
-    <string name="wake_relay_none">Ainda não é possível despertar %1$s fora da sua rede doméstica. Para despertá-lo à distância, abra o Nightjar em um computador sempre ligado em casa e ative “Retransmissor de despertar remoto” em Configurações › Transmissão.</string>
+    <string name="wake_relay_none">Ainda não é possível despertar %1$s fora da sua rede doméstica. Para despertá-lo à distância, abra o Nightjar em um computador ou Android TV sempre ligado em casa e ative “Retransmissor de despertar remoto” em Configurações › Transmissão.</string>
     <string name="settings_section_controller">Controle</string>
     <string name="controller_editor_summary">Analógicos, gatilhos, vibração, movimento e botões</string>
     <string name="controller_settings_menu">Configurações do controle</string>
@@ -1190,7 +1190,7 @@
     <string name="direct_to_screen_fastest">Mais rápido, pode haver tearing</string>
     <string name="summary_direct_to_screen">O PyroWave envia cada imagem direto para a tela em vez de colocá-la na fila do Android. “Mais rápido, pode haver tearing” desenha na imagem exibida em “Baixa latência” e “Latência ultrabaixa”; H.264, HEVC e AV1 precisam de “Renderizar com Vulkan” para isso. Escolha “Desativado” se uma sobreposição de geração de quadros parar de funcionar.</string>
     <string name="title_checkbox_wake_relay">Retransmissor de despertar remoto</string>
-    <string name="summary_checkbox_wake_relay">Permite que seus dispositivos remotos pareados despertem PCs em suspensão nesta rede local através desta TV, sem encaminhamento de portas. É executado em segundo plano com uma notificação silenciosa e pausa durante a transmissão.</string>
+    <string name="summary_checkbox_wake_relay">Permite que seus dispositivos remotos pareados despertem PCs em suspensão nesta rede local através desta TV, sem encaminhamento de portas. É executado em segundo plano com uma notificação silenciosa e pausa durante a transmissão. No PC, ative também “Retransmissor de despertar remoto” e “Jogar pela internet”, e permita “Controle do host” para esta TV.</string>
     <string name="wake_relay_host_running">Em execução em segundo plano.</string>
     <string name="wake_relay_host_paused">Pausado durante a transmissão.</string>
     <string name="wake_relay_host_turn_off">Desativar</string>

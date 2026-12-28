@@ -787,7 +787,7 @@ pub(super) fn draw_controls_sections(
         rows,
         &["sound_buffer"],
         "Sound buffer",
-        "Choose Automatic to hold only the sound late packets need, or a fixed least buffer if sound still crackles on a busy Wi-Fi. A larger buffer covers longer pauses, but sound then comes later than the picture by that much; applies to the next stream.",
+        "Leave on Automatic. If sound still crackles, try 40 ms, then more. A larger buffer delays the sound. Applies to the next stream.",
         |ui, s| {
             use nightjar_policy::audio_reserve::SoundBuffer;
             widgets::choice(

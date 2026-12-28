@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_list_sound_buffer">Buffer de som</string>
-    <string name="summary_list_sound_buffer">Automático ajusta o buffer para compensar pacotes atrasados. Se o som estalar, tente um mínimo fixo. Um buffer maior cobre pausas mais longas, mas atrasa o som. O buffer é usado no áudio decodificado. O passthrough de Dolby ignora o buffer. As alterações entram em vigor na próxima transmissão.</string>
+    <string name="summary_list_sound_buffer">Deixe em Automático. Se o som continuar estalando, tente 40 ms e depois mais. Um buffer maior atrasa o som. O passthrough Dolby ignora o buffer. Aplica-se à próxima transmissão.</string>
     <string name="sound_buffer_auto">Automático</string>
     <string name="sound_buffer_20">20 ms</string>
     <string name="sound_buffer_40">40 ms</string>

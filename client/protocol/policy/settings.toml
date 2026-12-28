@@ -3920,7 +3920,7 @@ kind = "list"
 xml_default = "auto"
 scope = "global"
 picker = { array = "@array/sound_buffer_names", default_index = 0 }
-advice = "Choose Automatic to hold only the sound late packets need, or a fixed least buffer if sound still crackles on a busy Wi-Fi. A larger buffer covers longer pauses, but sound then comes later than the picture by that much; applies to the next stream."
+advice = "Leave on Automatic. If sound still crackles, try 40 ms, then more. A larger buffer delays the sound. Dolby passthrough skips it. Applies to the next stream."
 
 [[android_setting]]
 key = "checkbox_audio_haptics"

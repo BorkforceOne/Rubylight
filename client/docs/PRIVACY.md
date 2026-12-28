@@ -176,6 +176,8 @@ A relay may carry the encrypted stream and see its timing and volume.
 Turning off **Play over the internet** suspends memberships and keeps their
 identities on this device. Remove the profile to delete its local identity
 once the provider shuts down. Revoke the device separately with the provider.
+On Apple TV, deleting the app may leave its saved sign-in in the Apple TV's
+Keychain, so remove private networks in Nightjar first.
 
 ### Other connections
 

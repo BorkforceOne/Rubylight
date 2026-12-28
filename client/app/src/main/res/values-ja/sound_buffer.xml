@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_list_sound_buffer">サウンドバッファ</string>
-    <string name="summary_list_sound_buffer">「自動」ではパケットの遅れに合わせてバッファを調整します。音が途切れる場合は最小値を固定してみてください。バッファを大きくすると長い途切れを防げますが、音が遅れます。バッファはデコードした音声に使われ、Dolby パススルーでは使われません。変更は次回のストリームから有効です。</string>
+    <string name="summary_list_sound_buffer">基本は自動のままにしてください。音が途切れたりノイズが入る場合は 40 ms、さらに大きい値を試してください。バッファが大きいほど音声が遅れます。Dolby パススルーでは使われません。次のストリームから適用されます。</string>
     <string name="sound_buffer_auto">自動</string>
     <string name="sound_buffer_20">20 ms</string>
     <string name="sound_buffer_40">40 ms</string>

@@ -51,7 +51,9 @@ in the background and resumes them on return if the setting is still on.
 A stream or a pending Tailscale sign-in keeps its session until the OS suspends
 or terminates the app. Scan the sign-in code privately on your phone.
 Nightjar keeps network memberships and identities in the device Keychain so it
-can restore them if tvOS clears the cache. Remove them before sharing the TV.
+can restore them if tvOS clears the cache. Deleting the app may leave its saved
+sign-in in the Apple TV’s Keychain, so remove private networks in the app first
+(and before sharing the TV).
 
 Release builds include two frameworks. When re-signing, sign both inside
 `Nightjar.app/Frameworks` with the app’s identity before signing the app.

@@ -93,8 +93,8 @@ provider without a system VPN.
 The provider can relay the encrypted stream, increasing delay and data usage. Existing
 LAN, IPv6 and forwarded connections retain their head start.
 
-1. Enable **Play over the internet** in both apps. On the gaming PC open
-   **Settings → Network → Private networks** in the local, signed-in console.
+1. Enable **Play over the internet** in both apps, then restart Rubylight when it asks. On the gaming PC open
+   **Settings → Network → Private networks** in the console opened on the PC itself.
 2. Add Tailscale and follow its sign-in link, or enter a managed ZeroTier
    network ID and approve the displayed node in your controller. The device
    needs an assigned IPv4 address. Leave subnet routes off unless needed.
@@ -105,9 +105,9 @@ LAN, IPv6 and forwarded connections retain their head start.
    ZeroTier network can be active per app. Tailscale node keys expire after
    180 days by default, after which the app shows **Sign in again**; disable
    key expiry for the device in Tailscale's admin console to avoid it.
-4. Once both show an address, restart Nightjar at home and connect to the PC
-   so the paired client learns its addresses. Pair locally first if needed.
-   Repeat this step if a provider changes the PC's address.
+4. Once both show an address, connect once at home so the paired client learns
+   the PC's addresses. Pair locally first if needed. Repeat this step if a
+   provider changes the PC's address.
 
 Turning off Internet Play suspends memberships and keeps their identities.
 Removing a profile disconnects it. The app deletes its local identity once the

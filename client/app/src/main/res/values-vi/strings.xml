@@ -554,7 +554,7 @@
     <string name="wake_relay_unreachable">Nightjar không thể kết nối tới thiết bị chuyển tiếp đánh thức (%1$s). Hãy kiểm tra thiết bị đã bật và trực tuyến, rồi thử lại.</string>
     <string name="wake_relay_elsewhere">Thiết bị chuyển tiếp đánh thức (%1$s) không cùng mạng với %2$s nên không thể đánh thức nó.</string>
     <string name="wake_relay_network">Nightjar không thể mở kết nối trên mạng này. Hãy kiểm tra kết nối internet rồi thử lại.</string>
-    <string name="wake_relay_none">Chưa thể đánh thức %1$s từ bên ngoài mạng gia đình. Để đánh thức từ xa, hãy mở Nightjar trên một máy tính luôn bật ở nhà và bật “Trạm tiếp sức đánh thức từ xa” trong Cài đặt › Stream.</string>
+    <string name="wake_relay_none">Chưa thể đánh thức %1$s từ bên ngoài mạng gia đình. Để đánh thức từ xa, hãy mở Nightjar trên một máy tính hoặc Android TV luôn bật ở nhà và bật “Chuyển tiếp đánh thức từ xa” trong Cài đặt › Stream.</string>
     <string name="settings_section_controller">Tay cầm</string>
     <string name="controller_editor_summary">Cần analog, cò, rung, chuyển động và nút</string>
     <string name="controller_settings_menu">Cài đặt tay cầm</string>
@@ -1188,7 +1188,7 @@
     <string name="direct_to_screen_fastest">Nhanh nhất, có thể xé hình</string>
     <string name="summary_direct_to_screen">PyroWave đưa từng hình thẳng lên màn hình thay vì đặt vào hàng đợi của Android. “Nhanh nhất, có thể xé hình” vẽ vào hình đang hiển thị ở chế độ “Độ trễ thấp” và “Độ trễ cực thấp”; H.264, HEVC và AV1 cần “Kết xuất qua Vulkan” để dùng tùy chọn này. Chọn “Tắt” nếu lớp phủ tạo khung hình ngừng hoạt động.</string>
     <string name="title_checkbox_wake_relay">Chuyển tiếp đánh thức từ xa</string>
-    <string name="summary_checkbox_wake_relay">Cho phép thiết bị từ xa đã ghép đôi đánh thức các PC đang ngủ trong mạng nội bộ này qua TV này mà không cần mở cổng. Chạy nền với thông báo im lặng và tạm dừng khi đang phát.</string>
+    <string name="summary_checkbox_wake_relay">Cho phép thiết bị từ xa đã ghép đôi đánh thức các PC đang ngủ trong mạng nội bộ này qua TV này mà không cần mở cổng. Chạy nền với thông báo im lặng và tạm dừng khi đang phát. Trên PC, hãy bật thêm “Chuyển tiếp đánh thức từ xa” và “Chơi qua internet”, đồng thời cho phép “Điều khiển PC” cho TV này.</string>
     <string name="wake_relay_host_running">Đang chạy ở chế độ nền.</string>
     <string name="wake_relay_host_paused">Đã tạm dừng khi đang phát.</string>
     <string name="wake_relay_host_turn_off">Tắt</string>

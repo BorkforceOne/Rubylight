@@ -615,14 +615,11 @@ pub(in crate::ui) const ANDROID_KEYS: &[(&str, &str)] = &[
 /// Main rows Android has no match for: the desktop's window (and the Mac's Restart now under it
 /// after a change to or from Own Space), and the graphics card and renderer beside Android's own
 /// Advanced main rows.
-pub(in crate::ui) const DESKTOP_MAIN: [&str; 7] = [
+pub(in crate::ui) const DESKTOP_MAIN: [&str; 4] = [
     "window_mode",
     "restart_nightjar",
     "graphics_card",
     "renderer",
-    "client_command_start",
-    "client_command_end",
-    "client_command_wait",
 ];
 
 /// The action rows: they open a page or run a test and store nothing, so no setting key names them.

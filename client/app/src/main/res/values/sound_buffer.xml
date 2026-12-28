@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_list_sound_buffer">Sound buffer</string>
-    <string name="summary_list_sound_buffer">Automatic adjusts the buffer for late packets. If sound crackles, try a fixed minimum. A larger buffer covers longer gaps but delays sound. The buffer applies to decoded audio. Dolby passthrough skips it. Changes take effect on the next stream.</string>
+    <string name="summary_list_sound_buffer">Leave on Automatic. If sound still crackles, try 40 ms, then more. A larger buffer delays the sound. Dolby passthrough skips it. Applies to the next stream.</string>
     <string name="sound_buffer_auto">Automatic</string>
     <string name="sound_buffer_20">20 ms</string>
     <string name="sound_buffer_40">40 ms</string>

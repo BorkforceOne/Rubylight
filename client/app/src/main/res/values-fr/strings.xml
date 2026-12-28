@@ -554,7 +554,7 @@
     <string name="wake_relay_unreachable">Nightjar n’a pas pu joindre votre relais de réveil (%1$s). Vérifiez qu’il est allumé et en ligne, puis réessayez.</string>
     <string name="wake_relay_elsewhere">Votre relais de réveil (%1$s) n’est pas sur le même réseau que %2$s, il n’a donc pas pu le réveiller.</string>
     <string name="wake_relay_network">Nightjar n’a pas pu ouvrir de connexion sur ce réseau. Vérifiez votre connexion Internet et réessayez.</string>
-    <string name="wake_relay_none">%1$s ne peut pas encore être réveillé depuis l’extérieur de votre réseau domestique. Pour le réveiller à distance, ouvrez Nightjar sur un ordinateur toujours allumé chez vous et activez « Relais de réveil à distance » dans Paramètres › Streaming.</string>
+    <string name="wake_relay_none">%1$s ne peut pas encore être réveillé depuis l’extérieur de votre réseau domestique. Pour le réveiller à distance, ouvrez Nightjar sur un ordinateur ou un Android TV toujours allumé chez vous et activez « Relais de réveil à distance » dans Paramètres › Streaming.</string>
     <string name="settings_section_controller">Manette</string>
     <string name="controller_editor_summary">Sticks, gâchettes, vibrations, mouvement et boutons</string>
     <string name="controller_settings_menu">Réglages de la manette</string>
@@ -1190,7 +1190,7 @@
     <string name="direct_to_screen_fastest">Le plus rapide, déchirements possibles</string>
     <string name="summary_direct_to_screen">PyroWave envoie chaque image directement à l’écran au lieu de la placer dans la file d’attente d’Android. « Le plus rapide, déchirements possibles » dessine dans l’image affichée en mode « Faible latence » ou « Latence ultra-faible » ; H.264, HEVC et AV1 ont besoin pour cela de « Rendu via Vulkan ». Choisissez « Désactivé » si une superposition de génération d’images ne fonctionne plus.</string>
     <string name="title_checkbox_wake_relay">Relais de réveil à distance</string>
-    <string name="summary_checkbox_wake_relay">Permet à vos appareils distants associés de réveiller les PC en veille sur ce réseau local via ce téléviseur, sans redirection de ports. S’exécute en arrière-plan avec une notification discrète et se met en pause pendant le streaming.</string>
+    <string name="summary_checkbox_wake_relay">Permet à vos appareils distants associés de réveiller les PC en veille sur ce réseau local via ce téléviseur, sans redirection de ports. S’exécute en arrière-plan avec une notification discrète et se met en pause pendant le streaming. Sur le PC, activez aussi Relais de réveil à distance et Jouer par internet, et autorisez Contrôle de l’hôte pour ce téléviseur.</string>
     <string name="wake_relay_host_running">S’exécute en arrière-plan.</string>
     <string name="wake_relay_host_paused">En pause pendant le streaming.</string>
     <string name="wake_relay_host_turn_off">Désactiver</string>

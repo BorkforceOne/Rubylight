@@ -554,7 +554,7 @@
     <string name="wake_relay_unreachable">Nightjar non è riuscito a raggiungere il tuo relay di riattivazione (%1$s). Controlla che sia acceso e online, poi riprova.</string>
     <string name="wake_relay_elsewhere">Il tuo relay di riattivazione (%1$s) non è sulla stessa rete di %2$s, quindi non ha potuto riattivarlo.</string>
     <string name="wake_relay_network">Nightjar non è riuscito ad aprire una connessione su questa rete. Controlla la connessione a Internet e riprova.</string>
-    <string name="wake_relay_none">%1$s non può ancora essere riattivato da fuori della rete di casa. Per riattivarlo a distanza, apri Nightjar su un computer di casa sempre acceso e attiva «Relay di riattivazione remota» in Impostazioni › Streaming.</string>
+    <string name="wake_relay_none">%1$s non può ancora essere riattivato da fuori della rete di casa. Per riattivarlo a distanza, apri Nightjar su un computer o Android TV di casa sempre acceso e attiva «Relay di riattivazione remota» in Impostazioni › Streaming.</string>
     <string name="settings_section_controller">Controller</string>
     <string name="controller_editor_summary">Stick, grilletti, vibrazione, movimento e pulsanti</string>
     <string name="controller_settings_menu">Impostazioni del controller</string>
@@ -1190,7 +1190,7 @@
     <string name="direct_to_screen_fastest">Più veloce, possibile tearing</string>
     <string name="summary_direct_to_screen">PyroWave invia ogni immagine direttamente allo schermo invece di metterla nella coda di Android. «Più veloce, possibile tearing» disegna nell’immagine visibile con «Bassa latenza» e «Latenza ultrabassa»; per H.264, HEVC e AV1 serve «Rendering tramite Vulkan». Scegli «Disattivato» se un overlay di generazione dei fotogrammi smette di funzionare.</string>
     <string name="title_checkbox_wake_relay">Relay di riattivazione remota</string>
-    <string name="summary_checkbox_wake_relay">Consente ai tuoi dispositivi remoti accoppiati di riattivare i PC in sospensione su questa rete locale tramite questo televisore senza aprire porte. Viene eseguito in background con una notifica silenziosa e si mette in pausa durante lo streaming.</string>
+    <string name="summary_checkbox_wake_relay">Consente ai tuoi dispositivi remoti accoppiati di riattivare i PC in sospensione su questa rete locale tramite questo televisore senza aprire porte. Viene eseguito in background con una notifica silenziosa e si mette in pausa durante lo streaming. Sul PC attiva anche Relay di riattivazione remota e Gioca via internet, e consenti Controllo dell’host per questo televisore.</string>
     <string name="wake_relay_host_running">In esecuzione in background.</string>
     <string name="wake_relay_host_paused">In pausa durante lo streaming.</string>
     <string name="wake_relay_host_turn_off">Disattiva</string>

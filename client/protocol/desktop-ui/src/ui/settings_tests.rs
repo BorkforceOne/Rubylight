@@ -849,6 +849,23 @@ fn command_fields_clamp_to_narrow_width_and_wait_row_requires_start_command() {
     f.l.settings_view.section = "Streaming";
     f.settle();
     assert!(
+        !shows(&f, "Start command")
+            && !shows(&f, "End command")
+            && !shows(&f, "Wait until finished"),
+        "Start and end commands should be folded under More at defaults: {:?}",
+        f.drawn
+    );
+
+    // Opening Streaming's More fold reveals Start/End commands while keeping Wait until finished hidden until needed.
+    let more_label = fold_words(&f).expect("More Streaming settings fold row");
+    click_text(&mut f, &more_label);
+    f.settle();
+    assert!(
+        shows(&f, "Start command") && shows(&f, "End command"),
+        "expected Start and End commands inside Streaming's More fold: {:?}",
+        f.drawn
+    );
+    assert!(
         !shows(&f, "Wait until finished"),
         "Wait until finished should be hidden while Start command is empty: {:?}",
         f.drawn

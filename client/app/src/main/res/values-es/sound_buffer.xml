@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_list_sound_buffer">Búfer de sonido</string>
-    <string name="summary_list_sound_buffer">Automático ajusta el búfer para compensar los paquetes tardíos. Si el sonido crepita, prueba un mínimo fijo. Un búfer mayor cubre pausas más largas, pero retrasa el sonido. El búfer se usa con audio decodificado. El paso directo de Dolby lo omite. Los cambios se aplican en la próxima transmisión.</string>
+    <string name="summary_list_sound_buffer">Déjalo en Automático. Si el sonido sigue crepitando, prueba 40 ms y luego más. Un búfer mayor retrasa el sonido. El paso directo de Dolby lo omite. Se aplica a la próxima transmisión.</string>
     <string name="sound_buffer_auto">Automático</string>
     <string name="sound_buffer_20">20 ms</string>
     <string name="sound_buffer_40">40 ms</string>

@@ -9,6 +9,7 @@
 
   // Undefined until the first read, null when this browser cannot manage networks.
   let snapshot = $state<PrivateNetworks | null>();
+  let localOnly = $state(false);
   let supported = $derived(snapshot?.tailscale || snapshot?.zerotier);
   let visible = $derived(supported || snapshot?.profiles.length || snapshot?.error);
   let provider = $state('tailscale');
@@ -29,11 +30,19 @@
       if (current !== sequence) return;
       if (!snapshot && !result.tailscale) provider = 'zerotier';
       snapshot = result;
+      localOnly = false;
       refreshProblem = '';
     } catch (error) {
       if (current !== sequence) return;
-      if (error instanceof ApiError && (error.status === 401 || error.status === 403)) snapshot = null;
-      else refreshProblem = hostText(reason(error));
+      if (error instanceof ApiError && error.status === 403) {
+        snapshot = null;
+        localOnly = true;
+      } else if (error instanceof ApiError && error.status === 401) {
+        snapshot = null;
+        localOnly = false;
+      } else {
+        refreshProblem = hostText(reason(error));
+      }
     }
   }
 
@@ -104,7 +113,7 @@
 
 {#if snapshot && visible}
   <Panel title="Private networks" level={3}
-    description="Join the same network in Nightjar. After both devices join, restart Nightjar and connect at home so it learns this PC’s address.">
+    description="Join the same network in Nightjar. After both devices join, connect once at home so it learns this PC’s address.">
     <div class="stack">
       {#if snapshot.error}<p role="alert">{hostText(snapshot.error)}</p>{/if}
       <p class="muted">One ZeroTier network can be active alongside Tailscale. Removing a network disconnects its streams and deletes this app’s local network identity.</p>
@@ -133,7 +142,7 @@
         </div>
       {/each}
       {#if supported && !snapshot.enabled}
-        <p>Turn on Play over the internet and save before adding a network.</p>
+        <p>Turn on Play over the internet, save and restart Rubylight before adding a network.</p>
         <button type="button" disabled={busy} onclick={refresh}>Refresh</button>
       {:else if supported}
         <label>Network
@@ -151,6 +160,10 @@
       {/if}
       {#if problem || refreshProblem}<p role="alert">{problem || refreshProblem}</p>{/if}
     </div>
+  </Panel>
+{:else if localOnly}
+  <Panel title="Private networks" level={3}>
+    <p class="muted">Manage private networks in the console opened on the PC itself.</p>
   </Panel>
 {/if}
 

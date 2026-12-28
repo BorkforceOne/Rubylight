@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_list_sound_buffer">Buffer audio</string>
-    <string name="summary_list_sound_buffer">Automatico adatta il buffer ai ritardi dei pacchetti. Se l’audio scoppietta, prova un minimo fisso. Un buffer più grande copre pause più lunghe, ma ritarda il suono. Il buffer si usa per l’audio decodificato. Il passthrough Dolby lo esclude. Le modifiche si applicano dal prossimo streaming.</string>
+    <string name="summary_list_sound_buffer">Lascia su Automatico. Se l’audio scoppietta ancora, prova 40 ms, poi di più. Un buffer più grande ritarda l’audio. Il passthrough Dolby lo esclude. Si applica dal prossimo streaming.</string>
     <string name="sound_buffer_auto">Automatico</string>
     <string name="sound_buffer_20">20 ms</string>
     <string name="sound_buffer_40">40 ms</string>

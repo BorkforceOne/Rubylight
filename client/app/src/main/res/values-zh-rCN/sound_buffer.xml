@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_list_sound_buffer">声音缓冲</string>
-    <string name="summary_list_sound_buffer">“自动”会根据数据包的延迟调整缓冲。如果声音有爆音，请尝试设置固定的最小值。缓冲越大，能弥补的中断时间越长，但声音延迟也越大。缓冲适用于解码后的音频，杜比直通会跳过缓冲。更改将在下次串流时生效。</string>
+    <string name="summary_list_sound_buffer">保持自动即可。如果声音仍有爆音，请先尝试 40 ms，再适当调大。缓冲越大，声音延迟越高。杜比直通会跳过缓冲。从下一次串流起生效。</string>
     <string name="sound_buffer_auto">自动</string>
     <string name="sound_buffer_20">20 ms</string>
     <string name="sound_buffer_40">40 ms</string>

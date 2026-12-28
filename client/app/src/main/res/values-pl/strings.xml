@@ -554,7 +554,7 @@
     <string name="wake_relay_unreachable">Nightjar nie może połączyć się z przekaźnikiem wybudzania (%1$s). Sprawdź, czy jest włączony i online, a potem spróbuj ponownie.</string>
     <string name="wake_relay_elsewhere">Przekaźnik wybudzania (%1$s) nie jest w tej samej sieci co %2$s, więc nie mógł go wybudzić.</string>
     <string name="wake_relay_network">Nightjar nie może otworzyć połączenia w tej sieci. Sprawdź połączenie z internetem i spróbuj ponownie.</string>
-    <string name="wake_relay_none">Nie można jeszcze wybudzić %1$s spoza sieci domowej. Aby wybudzać go zdalnie, otwórz Nightjar na stale włączonym komputerze w domu i włącz „Przekaźnik zdalnego wybudzania” w Ustawienia › Strumieniowanie.</string>
+    <string name="wake_relay_none">Nie można jeszcze wybudzić %1$s spoza sieci domowej. Aby wybudzać go zdalnie, otwórz Nightjar na stale włączonym komputerze lub Android TV w domu i włącz „Przekaźnik zdalnego wybudzania” w Ustawienia › Strumieniowanie.</string>
     <string name="settings_section_controller">Kontroler</string>
     <string name="controller_editor_summary">Drążki, spusty, wibracje, ruch i przyciski</string>
     <string name="controller_settings_menu">Ustawienia kontrolera</string>
@@ -1194,7 +1194,7 @@
     <string name="direct_to_screen_fastest">Najszybciej, obraz może się rozrywać</string>
     <string name="summary_direct_to_screen">PyroWave przekazuje każdy obraz prosto na ekran, zamiast umieszczać go w kolejce Androida. „Najszybciej, obraz może się rozrywać” rysuje na wyświetlanym obrazie w trybach „Niskie opóźnienie” i „Ultraniskie opóźnienie”; H.264, HEVC i AV1 wymagają do tego „Renderowania przez Vulkan”. Wybierz „Wył.”, jeśli nakładka do generowania klatek przestanie działać.</string>
     <string name="title_checkbox_wake_relay">Przekaźnik zdalnego wybudzania</string>
-    <string name="summary_checkbox_wake_relay">Pozwól sparowanym zdalnym urządzeniom wybudzać uśpione komputery w tej sieci lokalnej przez ten telewizor bez przekierowania portów. Działa w tle z cichym powiadomieniem i wstrzymuje się podczas strumieniowania.</string>
+    <string name="summary_checkbox_wake_relay">Pozwól sparowanym zdalnym urządzeniom wybudzać uśpione komputery w tej sieci lokalnej przez ten telewizor bez przekierowania portów. Działa w tle z cichym powiadomieniem i wstrzymuje się podczas strumieniowania. Na komputerze włącz też „Przekaźnik zdalnego wybudzania” i „Graj przez internet” oraz zezwól temu telewizorowi na „Zarządzanie komputerem”.</string>
     <string name="wake_relay_host_running">Działa w tle.</string>
     <string name="wake_relay_host_paused">Wstrzymano podczas strumieniowania.</string>
     <string name="wake_relay_host_turn_off">Wyłącz</string>

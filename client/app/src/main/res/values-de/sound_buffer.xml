@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_list_sound_buffer">Soundpuffer</string>
-    <string name="summary_list_sound_buffer">Automatisch passt den Puffer an verspätete Pakete an. Wenn der Ton knackt, probiere einen festen Mindestwert. Ein größerer Puffer überbrückt längere Pausen, verzögert aber den Ton. Der Puffer gilt für dekodierten Ton. Dolby-Passthrough umgeht ihn. Änderungen gelten ab dem nächsten Stream.</string>
+    <string name="summary_list_sound_buffer">Auf Automatisch lassen. Wenn der Ton weiter knackt, probiere 40 ms und dann mehr. Ein größerer Puffer verzögert den Ton. Dolby-Passthrough umgeht ihn. Gilt für den nächsten Stream.</string>
     <string name="sound_buffer_auto">Automatisch</string>
     <string name="sound_buffer_20">20 ms</string>
     <string name="sound_buffer_40">40 ms</string>

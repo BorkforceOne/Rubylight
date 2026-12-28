@@ -24,7 +24,7 @@
     <string name="remote_measurements">HTTPS 请求平均耗时：%1$.1f ms\n失败请求：%2$.0f %%\n这些是应用请求的测量结果，并非视频丢包或输入延迟。</string>
     <string name="remote_verify_ready">从其他网络试一试\n\n将此设备连接到家庭网络以外的网络，例如手机热点或移动数据，然后选择“测试此电脑”。测试只检查电脑是否响应，不会开始串流。</string>
     <string name="private_networks_title">专用网络</string>
-    <string name="private_networks_help">仅将 Nightjar 接入与电脑相同的网络。在两台设备上启用通过互联网游玩，并在家中配对。</string>
+    <string name="private_networks_help">仅让 Nightjar 加入与电脑相同的网络。请先在此处和电脑上开启“通过互联网游玩”。两者都显示地址后，在家中连接一次。</string>
     <string name="private_networks_server">控制服务器（HTTPS，可选）</string>
     <string name="private_networks_id">网络 ID（16 位十六进制数）</string>
     <string name="private_networks_routes">接受子网路由</string>

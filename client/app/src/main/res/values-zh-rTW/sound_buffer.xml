@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="title_list_sound_buffer">聲音緩衝</string>
-    <string name="summary_list_sound_buffer">「自動」會依封包延遲調整緩衝。如果出現爆音，請嘗試設定固定的最小值。緩衝越大，能彌補的中斷時間越長，但聲音延遲也越大。緩衝適用於解碼後的音訊，Dolby 直通會略過緩衝。變更將於下次串流時生效。</string>
+    <string name="summary_list_sound_buffer">保持自動即可。如果聲音仍有爆音，請先嘗試 40 ms，再視需要調大。緩衝越大，聲音延遲越高。Dolby 直通會略過緩衝。從下次串流起生效。</string>
     <string name="sound_buffer_auto">自動</string>
     <string name="sound_buffer_20">20 ms</string>
     <string name="sound_buffer_40">40 ms</string>

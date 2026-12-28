@@ -486,7 +486,7 @@
                 </PathPicker>
               </Field>
             {/each}
-            <p class="note">Choose each game’s .exe file. Both games need resizable windows. Each must keep playing and respond to its own controller while the other window is active.</p>
+            <p class="note">Choose each game’s own .exe file, not a launcher’s. Both games need resizable windows. Each must keep playing and respond to its own controller while the other window is active.</p>
             <p class="note">In Nightjar, choose Separate players. Assign a different controller in each game’s settings.</p>
           {:else}
           <Field

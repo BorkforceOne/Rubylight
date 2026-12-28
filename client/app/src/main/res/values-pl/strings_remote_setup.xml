@@ -24,7 +24,7 @@
     <string name="remote_measurements">Średni czas żądania HTTPS: %1$.1f ms\nNieudane żądania: %2$.0f %%\nTo pomiary żądań aplikacji, a nie utrata pakietów wideo ani opóźnienie sterowania.</string>
     <string name="remote_verify_ready">Wypróbuj z innej sieci\n\nPołącz to urządzenie z siecią inną niż domowa, na przykład z hotspotem w telefonie lub danymi komórkowymi, a potem wybierz „Testuj komputer”. Test sprawdza tylko, czy komputer odpowiada. Nie uruchamia strumienia.</string>
     <string name="private_networks_title">Sieci prywatne</string>
-    <string name="private_networks_help">Połącz tylko Nightjar z siecią komputera. Włącz grę przez internet na obu urządzeniach i sparuj je w domu.</string>
+    <string name="private_networks_help">Dołącz do tej samej sieci co komputer, tylko dla Nightjar. Najpierw włącz „Graj przez internet” tutaj i na komputerze. Gdy oba urządzenia pokażą adres, połącz się raz w domu.</string>
     <string name="private_networks_server">Serwer sterujący (HTTPS, opcjonalny)</string>
     <string name="private_networks_id">Identyfikator sieci (16 cyfr szesnastkowych)</string>
     <string name="private_networks_routes">Akceptuj trasy podsieci</string>
