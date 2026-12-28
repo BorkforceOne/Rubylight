@@ -295,6 +295,17 @@ public class MediaCodecAsyncAndFixesTest {
         assertTrue(AsyncShadowCodec.releasedRenders.get(0));
     }
 
+    @Implements(value = VulkanRendererBridge.class, isInAndroidSdk = false)
+    public static class ToneMappedBridge extends MediaCodecVulkanHandoverTest.StuckVulkanBridge {
+        static CountDownLatch checked;
+        @Override @Implementation public boolean isHdrToneMapped() {
+            checked.countDown();
+            return true;
+        }
+    }
+
+    @Config(shadows = {AsyncShadowCodec.class, ToneMappedBridge.class, com.limelight.PcViewLifecycleTest.NoNativeMoonBridge.class},
+            instrumentedPackages = {"com.limelight.nvstream.jni", "com.limelight.binding.video"})
     @Test public void configureReturningAfterCleanupCannotContinueOnAnAbandonedCodec() throws Exception {
         renderer = createRenderer(PreferenceConfiguration.FRAME_PACING_MIN_LATENCY);
         renderer.videoDecoder = MediaCodec.createDecoderByType("video/hevc");
@@ -321,18 +332,36 @@ public class MediaCodecAsyncAndFixesTest {
                 renderer.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_RENDER_THREAD));
         renderer.rendererThread = worker;
         worker.setUncaughtExceptionHandler((thread, error) -> uncaught.add(error));
+        Thread cleanup = new Thread(renderer::cleanup);
+        cleanup.setUncaughtExceptionHandler((thread, error) -> uncaught.add(error));
         worker.start();
         try {
             assertTrue(entered.await(5, TimeUnit.SECONDS));
+            // The latency thread used to wait for this same configure before it could quit.
+            renderer.currentHdrMode = true;
+            renderer.vulkanRenderer = ReflectionHelpers.callConstructor(VulkanRendererBridge.class,
+                    ReflectionHelpers.ClassParameter.from(long.class, 1L));
+            android.os.HandlerThread latency = new android.os.HandlerThread("HDR handback fixture");
+            latency.start();
+            ReflectionHelpers.setField(renderer.telemetry, "latencyThread", latency);
+            renderer.latencyHandler = new Handler(latency.getLooper());
+            ToneMappedBridge.checked = new CountDownLatch(1);
+            renderer.latencyHandler.post(renderer.vulkanHelper::pollVulkan);
+            assertTrue(ToneMappedBridge.checked.await(5, TimeUnit.SECONDS));
             renderer.stop();
-            renderer.cleanup();
+            cleanup.start();
+            cleanup.join(5000);
+            assertFalse("latency tick blocked cleanup behind configure", cleanup.isAlive());
+            assertFalse(latency.isAlive());
+            assertFalse(renderer.vulkanHandedBack);
             assertTrue(renderer.decoderAbandoned);
             assertNull(renderer.videoDecoder);
         } finally {
             resume.countDown();
             worker.join(5000);
+            cleanup.join(5000);
+            if (cleanup.getState() == Thread.State.TERMINATED) renderer = null;
         }
-        renderer = null; // Already stopped and cleaned up.
         assertFalse(worker.isAlive());
         assertTrue(uncaught.toString(), uncaught.isEmpty());
         assertEquals(0, AsyncShadowCodec.scalingCalls.get());
@@ -361,23 +390,43 @@ public class MediaCodecAsyncAndFixesTest {
         MediaCodec.CodecException failure = ReflectionHelpers.callConstructor(MediaCodec.CodecException.class,
                 ReflectionHelpers.ClassParameter.from(int.class, 1), ReflectionHelpers.ClassParameter.from(int.class, 0),
                 ReflectionHelpers.ClassParameter.from(String.class, "resumed codec failed"));
-        CountDownLatch delivered = new CountDownLatch(1);
+        CountDownLatch delivered = new CountDownLatch(1), finishStart = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<Thread> recovering = new java.util.concurrent.atomic.AtomicReference<>();
         AsyncShadowCodec.duringStart = () -> {
+            recovering.set(Thread.currentThread());
             // Run behind the pre-flush callback barrier but before start returns.
             AsyncShadowCodec.callbackHandler.post(() -> {
+                AsyncShadowCodec.callback.onInputBufferAvailable(codec, 7);
                 AsyncShadowCodec.callback.onError(codec, failure);
                 delivered.countDown();
             });
             try {
-                assertTrue(delivered.await(5, TimeUnit.SECONDS));
+                assertTrue(finishStart.await(10, TimeUnit.SECONDS));
             } catch (InterruptedException interrupted) {
                 throw new AssertionError(interrupted);
             }
         };
         renderer.codecRecoveryType.set(recoveryType);
-        assertTrue(renderer.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_INPUT_THREAD));
+        Thread input = new Thread(() ->
+                renderer.recovery.doCodecRecoveryIfRequired(MediaCodecDecoderRenderer.CR_FLAG_INPUT_THREAD));
+        input.start();
+        try {
+            assertTrue(delivered.await(5, TimeUnit.SECONDS));
+            Object fence = ReflectionHelpers.getField(renderer.asyncMode, "callbackFenceLock");
+            synchronized (fence) {
+                finishStart.countDown();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (recovering.get().getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) Thread.sleep(1);
+                assertEquals(Thread.State.BLOCKED, recovering.get().getState());
+                assertEquals("failed codec index must stay unavailable", -1, renderer.asyncMode.pollInputIndexImmediate());
+            }
+        } finally {
+            finishStart.countDown();
+            input.join(5000);
+        }
+        assertFalse(input.isAlive());
         synchronized (renderer.codecRecoveryMonitor) {
-            assertEquals(0, delivered.getCount());
+            assertEquals(-1, renderer.asyncMode.pollInputIndexImmediate());
             assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET, renderer.codecRecoveryType.get());
             assertTrue(renderer.recoveryAfterFailure);
         }

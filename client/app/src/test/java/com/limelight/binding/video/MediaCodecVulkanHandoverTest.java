@@ -171,6 +171,20 @@ public class MediaCodecVulkanHandoverTest {
         }
     }
 
+    @Test public void toneMappedHdrCanRetryOnceTheCodecIsIdle() {
+        ReflectionHelpers.setField(renderer.vulkanHelper, "vulkanHandoverPending", false);
+        renderer.currentHdrMode = true;
+        renderer.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET);
+        assertFalse(renderer.recovery.requestHdrHandback(renderer.vulkanRenderer));
+        assertFalse(renderer.vulkanHandedBack);
+        renderer.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
+        assertTrue(renderer.recovery.requestHdrHandback(renderer.vulkanRenderer));
+        assertTrue(renderer.vulkanHandedBack);
+        assertTrue(renderer.vulkanHelper.vulkanHandoverPending);
+        assertEquals(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART, renderer.codecRecoveryType.get());
+        assertFalse(renderer.recovery.requestHdrHandback(renderer.vulkanRenderer));
+    }
+
     @Test
     public void timedOutVulkanStopAbortsConfigureAndStartAndSetsStopping() {
         assertFalse(renderer.session.configureAndStartDecoder(renderer.configuredFormat));

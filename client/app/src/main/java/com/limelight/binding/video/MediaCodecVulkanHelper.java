@@ -75,7 +75,7 @@ final class MediaCodecVulkanHelper {
     volatile boolean hdr10PlusSeen;
     // The HDR format this stream had before the PC switched to SDR, for the same row
     volatile String hdrBeforeSdr;
-    private volatile boolean vulkanHandoverPending;
+    volatile boolean vulkanHandoverPending;
     // The renderer such a stream was handed back from: stopped, freed with the decoder
     volatile VulkanRendererBridge handedBackVulkan;
     // The Vulkan notice (why it is unused, or that it replaces the upscaler) is shown once per stream
@@ -286,20 +286,13 @@ final class MediaCodecVulkanHelper {
                 !HdrPolicy.handsBackFromVulkan(Boolean.TRUE.equals(r.currentHdrMode), vulkan.isHdrToneMapped())) {
             return;
         }
-        synchronized (r.codecRecoveryMonitor) {
-            if (r.stopping) return;
-            r.vulkanHandedBack = true;
-            vulkanHandoverPending = true;
-            // A planned restart, not a recovery from a failure.
-            r.codecRecoveryAttempts = 0;
-            // The renderer is let go at the handover: this line keeps the reason in the problem report.
-            String diagnostics = vulkan.getDiagnosticsText();
-            if (diagnostics != null) vulkanDiagnostics = diagnostics;
-            LimeLog.warning("Vulkan HDR can only be shown as SDR" +
-                    (diagnostics == null ? "" : " (" + diagnostics + ")") +
-                    "; handing this stream to the standard renderer");
-            r.session.requestRestart("HDR shown as SDR");
-        }
+        String diagnostics = vulkan.getDiagnosticsText();
+        if (!r.recovery.requestHdrHandback(vulkan)) return;
+        // The renderer is let go at the handover: keep the reason in the problem report.
+        if (diagnostics != null) vulkanDiagnostics = diagnostics;
+        LimeLog.warning("Vulkan HDR can only be shown as SDR" +
+                (diagnostics == null ? "" : " (" + diagnostics + ")") +
+                "; handing this stream to the standard renderer");
     }
 
     // The configure of the restart a tone-mapped HDR stream asked for: the codec has let go of the

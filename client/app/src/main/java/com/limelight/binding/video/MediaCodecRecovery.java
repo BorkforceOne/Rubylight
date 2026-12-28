@@ -115,7 +115,7 @@ final class MediaCodecRecovery {
     void stop() {
         synchronized (participants) {
             r.stopping = true;
-            endGeneration();
+            endGeneration(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
         }
     }
 
@@ -131,13 +131,43 @@ final class MediaCodecRecovery {
         return false;
     }
 
-    private void endGeneration() {
-        // Publish idle and advance the generation in one operation with respect to promote().
-        r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
-        r.recoveryAfterFailure = false;
+    private void endGeneration(int next) {
         r.codecRecoveryThreadQuiescedFlags = 0;
+        r.recoveryAfterFailure = next == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART
+                || next == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET;
         generation++;
+        // Pollers read the type without a lock. Never expose NONE between consecutive recoveries.
+        r.codecRecoveryType.set(next);
         participants.notifyAll();
+    }
+
+    // Called with the callback fence held. No participant can wake before the follow-up
+    // request from start() is visible, and callbacks see the generation it belongs to.
+    boolean finishGeneration(long current, int next) {
+        synchronized (participants) {
+            if (current != generation || r.stopping) return false;
+            if (next == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART) r.restartReason = "CodecException";
+            ++r.hangResetGeneration;
+            endGeneration(next);
+            return true;
+        }
+    }
+
+    // The latency thread is joined by cleanup. It must never queue behind a vendor call.
+    // If a recovery is already running, the next tick rechecks the then-current output.
+    boolean requestHdrHandback(VulkanRendererBridge vulkan) {
+        synchronized (participants) {
+            if (r.stopping || r.vulkanHandedBack || vulkan != r.vulkanRenderer || !Boolean.TRUE.equals(r.currentHdrMode)
+                    || r.codecRecoveryType.get() != MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) return false;
+            r.vulkanHandedBack = true;
+            r.vulkanHelper.vulkanHandoverPending = true;
+            r.codecRecoveryAttempts = 0;
+            r.restartReason = "HDR shown as SDR";
+            r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART);
+        }
+        r.asyncMode.requestQuiesce();
+        r.asyncMode.wakeInputWaiters();
+        return true;
     }
 
     boolean promote(int from, int to) {
@@ -335,13 +365,7 @@ final class MediaCodecRecovery {
                     }
                 }
             } finally {
-                synchronized (participants) {
-                    if (current == generation) {
-                        ++r.hangResetGeneration; // A later request must never inherit this deadline.
-                        endGeneration();
-                    }
-                }
-                r.asyncMode.completeRecovery();
+                r.asyncMode.completeRecovery(current);
             }
         }
 

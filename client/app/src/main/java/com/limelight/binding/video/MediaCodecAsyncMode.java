@@ -415,22 +415,40 @@ final class MediaCodecAsyncMode {
         startOverflow = false;
     }
 
-    // Called after the old generation has retired, still under codecRecoveryMonitor. A callback
-    // either leaves its error here or sees the new generation itself, never a mixture of both.
-    void completeRecovery() {
+    // Called under codecRecoveryMonitor. Keep the fence through publication, so an error
+    // either participates in this handoff or enters the new generation itself.
+    void completeRecovery(long current) {
         CodecException error;
-        boolean overflow;
-        long recovery;
+        int next;
         synchronized (callbackFenceLock) {
-            if (!recovering) return;
             recovering = false;
-            recovery = r.recovery.generation();
             error = startError;
-            overflow = startOverflow;
+            next = startOverflow ? MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_FLUSH
+                    : MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE;
             clearStartFailures();
+            if (r.stopping) return;
+            if (error != null) {
+                r.session.vendorKeyHangUnrecorded.set(false);
+                if (r.recovery.recoveryAttemptsLeft()) {
+                    next = error.isRecoverable() ? MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART
+                            : MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET;
+                } else {
+                    if (availableInputBuffers != null) availableInputBuffers.clear();
+                    clearPendingOutputsLocked();
+                }
+            }
+            if (!r.recovery.finishGeneration(current, next)) return;
         }
-        if (error != null) r.recovery.handleDecoderException(error, recovery);
-        if (overflow) reportOverflow(recovery);
+        if (error != null) {
+            if (next == MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
+                // Out of retries. Use the usual persistent failure reporting path.
+                r.recovery.handleDecoderException(error, current + 1);
+            } else LimeLog.severe(error.getDiagnosticInfo());
+        }
+        if (next != MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) {
+            requestQuiesce();
+            wakeInputWaiters();
+        }
     }
 
     /** Clears invalidated async buffers during codec recovery (called with threads quiesced). */
