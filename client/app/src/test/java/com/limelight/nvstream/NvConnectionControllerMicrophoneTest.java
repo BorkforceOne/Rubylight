@@ -604,10 +604,11 @@ public class NvConnectionControllerMicrophoneTest {
         }
     }
 
-    private static class Connection extends NvConnection {
+    /** A session whose phone microphone is always an in-memory fake, also used by the USB driver tests. */
+    public static class Connection extends NvConnection {
         boolean permitted = true;
         final List<Capture> captures = new ArrayList<>();
-        Connection(int appId) {
+        public Connection(int appId) {
             super(null, new ComputerDetails.AddressTuple("127.0.0.1", 47989), 47984, "test",
                     new StreamConfiguration.Builder().setApp(new NvApp("Test", appId, false)).build(), null, null);
             ReflectionHelpers.setField(this, "micEnabled", true);

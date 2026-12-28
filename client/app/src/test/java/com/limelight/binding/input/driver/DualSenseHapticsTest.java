@@ -9,6 +9,7 @@ import android.hardware.usb.UsbManager;
 
 import com.limelight.binding.input.ControllerHandler;
 import com.limelight.nvstream.NvConnection;
+import com.limelight.nvstream.NvConnectionControllerMicrophoneTest;
 import com.limelight.nvstream.StreamConfiguration;
 import com.limelight.nvstream.http.ComputerDetails;
 import com.limelight.nvstream.jni.MoonBridge;
@@ -23,8 +24,10 @@ import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
 import org.robolectric.shadow.api.Shadow;
+import org.robolectric.shadows.ShadowSystemClock;
 import org.robolectric.util.ReflectionHelpers;
 
+import java.util.Arrays;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -44,6 +47,7 @@ public class DualSenseHapticsTest {
     public static class FailingWaveformBridge {
         static volatile CountDownLatch writeFails;
         static volatile CountDownLatch writing;
+        static volatile byte[] status;
 
         @Implementation protected static void __staticInitializer__() { }
 
@@ -53,7 +57,15 @@ public class DualSenseHapticsTest {
             return false;
         }
 
-        @Implementation public static boolean sendControllerAudio(int kind, byte[] payload) { return true; }
+        @Implementation public static boolean hostSupportsControlMessage(int kind) {
+            return kind == DualSenseAudioPacket.CONTROL;
+        }
+        @Implementation public static int getMicrophoneState() { return MoonBridge.MIC_STATE_READY; }
+        @Implementation public static boolean sendControllerAudio(int kind, byte[] payload) {
+            assertEquals(DualSenseAudioPacket.CONTROL, kind);
+            status = payload.clone();
+            return true;
+        }
 
         @Implementation public static void closeUsbHaptics(long handle) {
             assertTrue("native buffers freed before the USB owner closed", RevokedAudio.closed);
@@ -213,6 +225,7 @@ public class DualSenseHapticsTest {
                         Shadow.newInstanceOf(UsbDevice.class), null, 42, null, null);
                 ReflectionHelpers.setField(controller, "haptics", haptics);
                 ReflectionHelpers.setField(controller, "audioConnection", connection);
+                ReflectionHelpers.setField(controller, "microphoneOwner", new Object());
                 // A stale host response must not re-enable an unavailable controller mic.
                 controller.controllerAudio(DualSenseAudioPacket.CONTROL, new byte[] {1, 3, 0, 0, 3, 0, 0, 0});
                 assertEquals(!speedUnknown, ReflectionHelpers.getField(controller, "microphoneAccepted"));
@@ -231,6 +244,106 @@ public class DualSenseHapticsTest {
                 haptics.close();
             }
         }
+    }
+
+    @Test
+    @Config(shadows = UsbPads.Connection.class)
+    public void explicitUnmuteAfterWriterFailureClearsTheHidLightAndResumesOnlyThePhoneFake() throws Exception {
+        UsbPads.Connection.reset();
+        FailingWaveformBridge.writeFails = new CountDownLatch(1);
+        FailingWaveformBridge.status = null;
+        AtomicBoolean requestedUsbCapture = new AtomicBoolean();
+        NvConnection connection = new NvConnectionControllerMicrophoneTest.Connection(73) {
+            @Override public boolean beginControllerMicrophone() {
+                requestedUsbCapture.set(true);
+                return false;
+            }
+        };
+        UsbDevice device = UsbPads.dualSense("test");
+        UsbPads.Recorder listener = new UsbPads.Recorder();
+        DualSenseController pad = new DualSenseController(device, Shadow.newInstanceOf(UsbDeviceConnection.class),
+                42, listener, null);
+        ReflectionHelpers.setField(pad, "output", new DualSenseReport.Output(true));
+        ReflectionHelpers.setField(pad, "outEndpoint", device.getInterface(0).getEndpoint(1));
+        CountDownLatch failed = new CountDownLatch(1);
+        DualSenseHaptics playback = new DualSenseHaptics(usbAudio(true), active -> failed.countDown());
+        ReflectionHelpers.setField(pad, "haptics", playback);
+        pad.startOutput();
+        try {
+            connection.setMicrophoneMuted(false);
+            assertTrue(connection.isMicrophoneCapturing());
+            pad.bindAudio(connection, 5);
+            assertArrayEquals(new byte[] {1, 1, 5, 0, 1, 0, 0, 0}, FailingWaveformBridge.status);
+            assertHidAudio(0, 80, 61, 64, 0x30, 0, 0);
+            byte[] ack = {1, 3, 5, 0, 3, 0, 0, 0};
+            pad.controllerAudio(DualSenseAudioPacket.CONTROL, ack);
+            pad.controllerAudio(DualSenseAudioPacket.SPEAKER,
+                    DualSenseAudioPacket.pcm(5, 1, new byte[] {1, 0, 1, 0}, 4));
+            DualSenseHapticsQueue speaker = ReflectionHelpers.getField(playback, "speaker");
+            assertEquals(1, speaker.queuedFrames());
+            assertFalse(pad.headphoneAudio(new short[] {1, 1}, 2, 1));
+            pad.controllerAudio(DualSenseAudioPacket.CONTROL,
+                    new byte[] {1, 2, 5, 0, (byte) 0xf0, 3, 70, 51, 42, 0x37, 1, 0x12});
+            assertHidAudio(1, 70, 51, 42, 0x37, 1, 0x12);
+            pollStatus(pad, true, 13);
+            assertTrue(pad.isHeadphoneAudioActive());
+            assertTrue(pad.headphoneAudio(new short[] {1, 1}, 2, 1));
+            assertHidAudio(2, 70, 51, 42, 7, 1, 0x12);
+
+            // Hold one HID write so a host command is still queued when playback dies.
+            UsbPads.holdOutputs();
+            pad.setLed((byte) 1, (byte) 2, (byte) 3);
+            UsbPads.awaitOutputHeld();
+            byte[] stale = {1, 2, 5, 0, (byte) 0xf0, 3, 99, 98, 97, 0x33, 1, 0x18};
+            pad.controllerAudio(DualSenseAudioPacket.CONTROL, stale);
+            FailingWaveformBridge.writeFails.countDown();
+            assertTrue(failed.await(5, TimeUnit.SECONDS));
+            assertTrue(connection.isMicrophoneMutedForReconnect());
+            assertTrue(connection.isMicrophoneMuted());
+            assertFalse(connection.isMicrophoneCapturing());
+            assertFalse(pad.isHeadphoneAudioActive());
+            assertFalse(pad.headphoneAudio(new short[] {1, 1}, 2, 1));
+            pollStatus(pad, true, 12);
+
+            connection.setMicrophoneMuted(false);
+            assertTrue(connection.isMicrophoneCapturing());
+            assertFalse(connection.isMicrophoneMutedForReconnect());
+            pad.controllerAudio(DualSenseAudioPacket.CONTROL, ack);
+            pad.controllerAudio(DualSenseAudioPacket.CONTROL, stale);
+            pollStatus(pad, true, 4);
+            pad.setPlayerNumber(2);
+            UsbPads.releaseOutputs();
+            // The player light follows all queued controls. Neither report may replay a stale mute.
+            assertHidAudio(4, 70, 51, 42, 7, 0, 2);
+            assertHidAudio(5, 70, 51, 42, 7, 0, 2);
+            assertEquals(0x35, UsbPads.Connection.outputs.get(5)[44]);
+            pollStatus(pad, false, 0);
+            assertHidAudio(6, 70, 51, 42, 0x37, 0, 2);
+            assertFalse(requestedUsbCapture.get());
+        } finally {
+            UsbPads.releaseOutputs();
+            FailingWaveformBridge.writeFails.countDown();
+            pad.stop();
+            UsbPads.await(() -> listener.has("removed"));
+        }
+    }
+
+    private static void pollStatus(DualSenseController pad, boolean headphones, int flags) {
+        ShadowSystemClock.advanceBy(50, TimeUnit.MILLISECONDS);
+        ReflectionHelpers.setField(pad, "headphonesConnected", headphones);
+        ReflectionHelpers.callInstanceMethod(pad, "refreshHeadphoneAudioActive");
+        ReflectionHelpers.callInstanceMethod(pad, "updateAudioState");
+        assertArrayEquals(new byte[] {1, 1, 5, 0, (byte) flags, 0, 0, 0}, FailingWaveformBridge.status);
+    }
+
+    private static void assertHidAudio(int index, int hp, int speaker, int mic, int route, int led, int power)
+            throws InterruptedException {
+        UsbPads.await(() -> UsbPads.Connection.outputs.size() > index);
+        byte[] report = UsbPads.Connection.outputs.get(index);
+        assertEquals(0xf2, report[1] & 255);
+        assertEquals(3, report[2] & 3);
+        assertArrayEquals(new byte[] {(byte) hp, (byte) speaker, (byte) mic, (byte) route, (byte) led, (byte) power},
+                Arrays.copyOfRange(report, 5, 11));
     }
 
     /** A stream whose microphone may be used. */
@@ -266,6 +379,7 @@ public class DualSenseHapticsTest {
                     Shadow.newInstanceOf(UsbDevice.class), null, 42, null, null);
             ReflectionHelpers.setField(controller, "haptics", output.get());
             ReflectionHelpers.setField(controller, "audioConnection", new StreamingMicrophone());
+            ReflectionHelpers.setField(controller, "microphoneOwner", new Object());
             ReflectionHelpers.setField(controller, "headphonesConnected", true);
             controller.controllerAudio(DualSenseAudioPacket.CONTROL, new byte[] {1, 3, 0, 0, 3, 0, 0, 0});
             assertTrue(controller.isHeadphoneAudioActive());

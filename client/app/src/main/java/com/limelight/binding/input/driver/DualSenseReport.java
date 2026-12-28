@@ -254,6 +254,11 @@ final class DualSenseReport {
             state[8] = (byte)((state[8] & 0xcf) | (headphones ? 0 : 0x30));
             return buildInto(0, 0, out);
         }
+        void releaseHostMicrophone(boolean muted) {
+            state[9] = 0;
+            state[10] &= ~0x10;
+            microphoneMuted = muted;
+        }
         byte[] audioControl(byte[] packet) { return audioControlInto(packet, null); }
         byte[] audioControlInto(byte[] packet, byte[] out) {
             if (!DualSenseAudioPacket.validControl(packet) || packet[1] != 2) return null;

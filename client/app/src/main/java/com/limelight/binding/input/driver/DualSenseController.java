@@ -51,7 +51,8 @@ public class DualSenseController extends AbstractController {
     private volatile boolean headphoneAudioActive;
     private volatile Object microphoneOwner;
     private final java.util.ArrayDeque<byte[]> audioControls = new java.util.ArrayDeque<>();
-    private int audioNumber, micSequence, lastAudioFlags = -1;
+    private int audioNumber, micSequence;
+    private volatile int lastAudioFlags = -1;
     private long audioStatusAt, lastAudioPollAt;
     private boolean lastPolledHeadphones;
     private long accelIntervalNs, gyroIntervalNs, lastAccelNs, lastGyroNs;
@@ -277,12 +278,8 @@ public class DualSenseController extends AbstractController {
     }
 
     private boolean hasPendingOutput() {
-        if (waveformPending || audioPending || triggerSides != 0 || ledPending || playerPending || rumblePending) {
-            return true;
-        }
-        synchronized (audioControls) {
-            return !audioControls.isEmpty();
-        }
+        return waveformPending || audioPending || triggerSides != 0 || ledPending || playerPending ||
+                rumblePending || !audioControls.isEmpty();
     }
 
     // Builds the next report from what is pending, or null when that report would send nothing.
@@ -295,10 +292,7 @@ public class DualSenseController extends AbstractController {
             audioPending = false;
             return output.audioInto(audioHeadphones, audioMuted, out);
         }
-        byte[] control;
-        synchronized (audioControls) {
-            control = audioControls.pollFirst();
-        }
+        byte[] control = audioControls.pollFirst();
         if (control != null) {
             return output.audioControlInto(control, out);
         }
@@ -475,10 +469,13 @@ public class DualSenseController extends AbstractController {
         com.limelight.nvstream.NvConnection previousConnection = audioConnection;
         Object previousOwner = microphoneOwner;
         Object owner = new Object();
-        microphoneOwner = owner;
+        synchronized (outputLock) {
+            microphoneOwner = owner;
+            audioNumber = number;
+            audioConnection = conn;
+            audioNegotiated = microphoneAccepted = hostMicMuted = false;
+        }
         if (previousConnection != null) previousConnection.releaseControllerMicrophone(previousOwner);
-        audioNumber = number; audioConnection = conn;
-        audioNegotiated = microphoneAccepted = hostMicMuted = false;
         refreshHeadphoneAudioActive();
         playback.microphone(createMicrophoneSink(conn, owner));
         lastAudioFlags = -1;
@@ -502,7 +499,7 @@ public class DualSenseController extends AbstractController {
                     // must not discard the mute choice carried into a reconnect.
                     if (muted) conn.setMicrophoneMuted(true);
                     conn.controllerMicrophoneState(owner, microphoneAccepted, false, muted);
-                    microphoneOwner = null;
+                    retireAudioControls(owner, conn.isMicrophoneMuted());
                 }
                 conn.releaseControllerMicrophone(owner);
             }
@@ -522,6 +519,24 @@ public class DualSenseController extends AbstractController {
             }
         };
     }
+
+    // Playback withdrawal ends host controls. Keep the session mute, but let a
+    // later local unmute clear the light even while this HID device stays attached.
+    private void retireAudioControls(Object owner, boolean sessionMuted) {
+        synchronized (outputLock) {
+            if (microphoneOwner != owner) return;
+            microphoneOwner = null;
+            audioNegotiated = microphoneAccepted = hostMicMuted = false;
+            audioControls.clear();
+            if (stopped || output == null) return;
+            audioMuted |= sessionMuted;
+            output.releaseHostMicrophone(audioMuted);
+            audioPending = true;
+            lastAudioFlags = -1;
+            outputLock.notifyAll();
+        }
+    }
+
     private void updateAudioState() {
         com.limelight.nvstream.NvConnection conn = audioConnection;
         if (conn == null || stopped || !conn.canSendControllerInput()) return;
@@ -537,7 +552,7 @@ public class DualSenseController extends AbstractController {
         boolean micPermitted = conn.controllerMicrophonePermitted();
         boolean canPlay = playback != null && playback.isReady();
         boolean controllerMic = micPermitted && canPlay && playback.hasMicrophone();
-        boolean hostOrLocalMuted = conn.isMicrophoneMuted() || hostMicMuted;
+        boolean hostOrLocalMuted = hostMicMuted || conn.isMicrophoneMuted();
         int flags = (canPlay ? 1 : 0) | (controllerMic ? 2 : 0) |
                 (headphones ? 4 : 0) | (hostOrLocalMuted ? 8 : 0);
         if (flags != lastAudioFlags || now - audioStatusAt >= 1000) {
@@ -562,17 +577,16 @@ public class DualSenseController extends AbstractController {
         if (kind == DualSenseAudioPacket.SPEAKER && DualSenseAudioPacket.validPcm(payload) && playback != null) {
             playback.speaker(DualSenseAudioPacket.sequence(payload), payload, 12, payload.length - 12);
         } else if (kind == DualSenseAudioPacket.CONTROL && DualSenseAudioPacket.validControl(payload)) {
-            if (payload[1] == 3) {
-                audioNegotiated = (payload[4] & 1) != 0;
-                microphoneAccepted = (payload[4] & 2) != 0 && playback != null && playback.hasMicrophone();
-                refreshHeadphoneAudioActive();
-            } else {
-                if ((payload[5] & 2) != 0) hostMicMuted = (payload[11] & 0x10) != 0;
-                synchronized (audioControls) {
+            synchronized (outputLock) {
+                if (stopped || microphoneOwner == null || (playback != null && !playback.isReady())) return;
+                if (payload[1] == 3) {
+                    audioNegotiated = (payload[4] & 1) != 0;
+                    microphoneAccepted = (payload[4] & 2) != 0 && playback != null && playback.hasMicrophone();
+                    refreshHeadphoneAudioActive();
+                } else {
+                    if ((payload[5] & 2) != 0) hostMicMuted = (payload[11] & 0x10) != 0;
                     if (audioControls.size() == 32) audioControls.removeFirst();
                     audioControls.addLast(payload.clone());
-                }
-                synchronized (outputLock) {
                     outputLock.notifyAll();
                 }
             }
