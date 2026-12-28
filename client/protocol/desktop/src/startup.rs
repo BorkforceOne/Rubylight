@@ -938,6 +938,26 @@ pub(crate) fn clear_picked_copies(temp: &std::path::Path) {
     }
 }
 
+/// The Siri Remote already sends keys. A clickpad touch must not also move focus or click on
+/// the PC, and the remote must not occupy a gamepad slot.
+#[cfg(any(target_os = "tvos", test))]
+fn remote_hints(mut set: impl FnMut(*const std::ffi::c_char, &std::ffi::CStr)) {
+    set(SDL_HINT_TV_REMOTE_AS_JOYSTICK, c"0");
+    set(SDL_HINT_TOUCH_MOUSE_EVENTS, c"0");
+}
+
+#[test]
+fn siri_remote_sends_keys_without_a_mouse_or_gamepad() {
+    let mut hints = Vec::new();
+    remote_hints(|key, value| {
+        // SAFETY: SDL hint names are static NUL-terminated strings.
+        hints.push((unsafe { std::ffi::CStr::from_ptr(key) }, value.to_owned()));
+    });
+    for key in [c"SDL_TV_REMOTE_AS_JOYSTICK", c"SDL_TOUCH_MOUSE_EVENTS"] {
+        assert!(hints.contains(&(key, c"0".to_owned())));
+    }
+}
+
 /// Sets SDL hints, resolves Linux KMS/desktop backend selection, and initializes SDL subsystems.
 pub(crate) fn init_sdl() -> Result<(), String> {
     sdl::set_hint(SDL_HINT_APP_NAME, c"Nightjar");
@@ -965,10 +985,8 @@ pub(crate) fn init_sdl() -> Result<(), String> {
     }
     #[cfg(target_os = "ios")]
     clear_picked_copies(&std::env::temp_dir());
-    // The Siri Remote drives the launcher with its keys (arrows, Return, Escape for Menu). As a
-    // joystick it would also reach the PC as a second controller, a DualSense nobody holds.
     #[cfg(target_os = "tvos")]
-    sdl::set_hint(SDL_HINT_TV_REMOTE_AS_JOYSTICK, c"0");
+    remote_hints(sdl::set_hint);
     // Keep Alt+Tab and the Windows key for the host while the keyboard is grabbed.
     sdl::set_hint(SDL_HINT_ALLOW_ALT_TAB_WHILE_GRABBED, c"0");
     sdl::set_hint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, c"0");
