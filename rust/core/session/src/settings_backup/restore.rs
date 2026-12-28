@@ -389,8 +389,18 @@ fn folder_target(directory: &Path, name: &str) -> PathBuf {
         .fold(directory.to_path_buf(), |path, part| path.join(part))
 }
 
-/// Records the original files on disk before each mutation so a mid-restore error rolls back
-/// cleanly without duplicating archive payloads in RAM.
+/// A failed restore could not put every file back. The pre-restore snapshot is needed.
+#[derive(Debug)]
+pub struct RollbackFailed(String);
+
+impl std::fmt::Display for RollbackFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "restoring files after error failed: {}", self.0)
+    }
+}
+
+/// Records the original files on disk before each mutation for rollback without duplicating
+/// archive payloads in RAM.
 pub(super) struct TxWriter {
     staging_dir: PathBuf,
     next_id: u64,
@@ -535,7 +545,14 @@ impl TxWriter {
         read_optional(path)
     }
 
-    pub(super) fn rollback(mut self) -> Result<()> {
+    fn finish(self, result: Result<()>) -> Result<()> {
+        result.map_err(|error| match self.rollback() {
+            Ok(()) => error,
+            Err(rollback) => error.context(rollback),
+        })
+    }
+
+    pub(super) fn rollback(mut self) -> Result<(), RollbackFailed> {
         let mut errors = Vec::new();
         for (path, original) in std::mem::take(&mut self.originals).into_iter().rev() {
             match original {
@@ -552,7 +569,7 @@ impl TxWriter {
             }
         }
         if !errors.is_empty() {
-            bail!("{}", errors.join("; "));
+            return Err(RollbackFailed(errors.join("; ")));
         }
         Ok(())
     }
@@ -560,7 +577,7 @@ impl TxWriter {
 
 /// Writes `archive` over the settings of the host whose data folder is
 /// `directory`. Files that only this PC has (covers, game settings files)
-/// stay. Any write failure rolls back all changes made so far.
+/// stay. A write failure triggers rollback. Check for [`RollbackFailed`] if it was incomplete.
 pub fn apply(archive: &Archive, directory: &Path, fresh: impl FnMut() -> String) -> Result<()> {
     let mut tx = TxWriter::for_directory(directory);
     let result = apply_inner(
@@ -579,15 +596,7 @@ pub fn apply(archive: &Archive, directory: &Path, fresh: impl FnMut() -> String)
         }
         Ok(())
     });
-    match result {
-        Ok(()) => Ok(()),
-        Err(error) => match tx.rollback() {
-            Ok(()) => Err(error),
-            Err(rollback_error) => Err(error.context(format!(
-                "restoring files after error failed: {rollback_error:#}"
-            ))),
-        },
-    }
+    tx.finish(result)
 }
 
 /// Return the active paths so older archives with a second copy of a custom
@@ -769,15 +778,7 @@ fn apply_staged_zip(path: &Path, directory: &Path, fresh: impl FnMut() -> String
         }
         Ok(())
     });
-    match result {
-        Ok(()) => Ok(()),
-        Err(error) => match tx.rollback() {
-            Ok(()) => Err(error),
-            Err(rollback_error) => Err(error.context(format!(
-                "restoring files after error failed: {rollback_error:#}"
-            ))),
-        },
-    }
+    tx.finish(result)
 }
 
 /// The archive while it is applied.
@@ -798,7 +799,7 @@ impl std::fmt::Display for CutOff {
 
 /// Applies a restore the console staged, if there is one, before the host
 /// loads anything: true when one was applied. A staged archive that fails is
-/// moved aside as `restore-failed.zip`, and the host starts with what it had.
+/// moved aside as `restore-failed.zip`. A [`RollbackFailed`] means some files could not be put back.
 /// One that a power cut stopped halfway is applied once more from its first
 /// file: half of it can leave a certificate without its key, and then the
 /// host does not start. Only once, so an archive that stops the host itself

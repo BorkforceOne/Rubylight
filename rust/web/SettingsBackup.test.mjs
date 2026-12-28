@@ -30,19 +30,22 @@ test('only a non-empty .zip within the host limit is uploaded', () => {
   assert.match(fileProblem({ name: 'sunshine.conf', size: 10 }), /\.zip/);
 });
 
-test('both host restore warnings keep the translated outcome and recovery outside Details', async t => {
+test('all host restore warnings keep the translated outcome and recovery outside Details', async t => {
   const { hostText, useLanguage } = await server.ssrLoadModule('/src/lib/i18n.ts');
   t.after(() => useLanguage('en', null));
   const keys = hostTexts().map(({ key }) => key).filter(key => key.startsWith('The settings restore '));
-  assert.equal(keys.length, 2);
-  const diagnostic = 'C:\\my game\\config: access denied. Try again.\nD:\\second file: busy';
+  assert.equal(keys.length, 3);
+  const diagnostic = 'C:\\my game\\config: access denied. Try again.\nD:\\second file: busy'.repeat(60);
   for (const language of ['en', ...LANGUAGES]) {
     useLanguage(language, language === 'en' ? null : languageFile(language, keys));
     for (const key of keys) {
-      const message = hostText(key.replace('{error}', diagnostic));
+      const english = key.replace('{error}', diagnostic);
+      const message = hostText(english);
+      if (language !== 'en') assert.notEqual(message, english, language);
       const { title, detail } = restoreFailure(message);
       assert.equal(detail, diagnostic, language);
       assert.equal(title, message.replace(diagnostic, '').replace(/\s*[:：]\s*([.。])/, '$1'), language);
+      assert.ok(title.includes(key.includes('before-restore') ? 'backups\\before-restore' : 'backups\\restore-failed.zip'), language);
     }
   }
 });

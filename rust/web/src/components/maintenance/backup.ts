@@ -39,6 +39,7 @@ export function fileProblem(file: { name: string; size: number }): string {
  * so a diagnostic with paths, punctuation or newlines can't hide the recovery advice. */
 export function restoreFailure(message: string) {
   for (const template of [
+    'The settings restore failed and some changes could not be undone: {error}. To go back, restore the newest backups\\before-restore file.',
     "The settings restore was cut off and could not be finished, so some settings are the backup's and some are the earlier ones: {error}. To go back, restore the newest backups\\before-restore file.",
     'The settings restore failed and the previous settings were kept: {error}. The archive was kept as backups\\restore-failed.zip.',
   ]) {

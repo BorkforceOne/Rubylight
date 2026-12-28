@@ -812,7 +812,8 @@ fn settings_backup_apply_rolls_back_all_written_files_on_failure() {
     std::fs::remove_file(root.join(KEY)).unwrap();
     std::fs::create_dir_all(root.join(KEY)).unwrap();
 
-    assert!(apply(&archive, root, String::new).is_err());
+    let error = apply(&archive, root, String::new).unwrap_err();
+    assert!(!error.is::<RollbackFailed>());
     assert_eq!(std::fs::read(root.join(CONFIG)).unwrap(), orig_config);
     assert_eq!(std::fs::read(root.join(APPS)).unwrap(), orig_apps);
     assert!(!root.join("covers/new_cover.png").exists());

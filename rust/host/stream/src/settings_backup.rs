@@ -41,16 +41,25 @@ pub fn apply_staged(directory: &Path) -> std::result::Result<bool, String> {
         Ok(false) => Ok(false),
         Err(error) => {
             tracing::error!(error = %format!("{error:#}"), "the staged settings restore failed");
-            if error.downcast_ref::<core::CutOff>().is_some() {
-                return Err(format!(
-                    "The settings restore was cut off and could not be finished, so some settings are the backup's and some are the earlier ones: {error:#}. To go back, restore the newest backups\\before-restore file."
-                ));
-            }
-            Err(format!(
-                "The settings restore failed and the previous settings were kept: {error:#}. The archive was kept as backups\\restore-failed.zip."
-            ))
+            Err(restore_warning(&error))
         }
     }
+}
+
+fn restore_warning(error: &anyhow::Error) -> String {
+    if error.is::<core::CutOff>() {
+        return format!(
+            "The settings restore was cut off and could not be finished, so some settings are the backup's and some are the earlier ones: {error:#}. To go back, restore the newest backups\\before-restore file."
+        );
+    }
+    if error.is::<core::RollbackFailed>() {
+        return format!(
+            "The settings restore failed and some changes could not be undone: {error:#}. To go back, restore the newest backups\\before-restore file."
+        );
+    }
+    format!(
+        "The settings restore failed and the previous settings were kept: {error:#}. The archive was kept as backups\\restore-failed.zip."
+    )
 }
 
 /// The archive's file name, with the date and time (UTC).
@@ -344,6 +353,59 @@ mod tests {
         let path = std::env::temp_dir().join(format!("rubylight-backup-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&path).unwrap();
         Temp(path)
+    }
+
+    #[test]
+    fn settings_backup_incomplete_first_rollback_points_to_the_snapshot() {
+        let target = tempdir();
+        let root = target.path();
+        let config = root.join("sunshine.conf");
+        let folder = backups(root);
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(
+            &config,
+            "sunshine_name = Den\nwebhooks = [{\"url\":\"https://example.invalid/a\",\"events\":[\"stream_started\"]}]\n",
+        )
+        .unwrap();
+        std::fs::write(folder.join(core::STAGED), export(root, false).unwrap()).unwrap();
+        std::fs::write(&config, "sunshine_name = Study\n").unwrap();
+        let before = folder.join("before-restore-1.zip");
+        export_to_file(root, true, &before).unwrap();
+        let webhook = butterpollo_session::webhook::secrets_path(root);
+
+        let error = core::apply_staged(root, || {
+            // A new webhook asks for a secret after the config changed. Block its write
+            // and then the restoration of the earlier config, even when running as root.
+            assert!(std::fs::read_to_string(&config).unwrap().contains("Den"));
+            std::fs::create_dir_all(&webhook).unwrap();
+            std::fs::remove_file(&config).unwrap();
+            std::fs::create_dir(&config).unwrap();
+            "fresh".to_owned()
+        })
+        .unwrap_err();
+        assert!(error.is::<core::RollbackFailed>());
+        assert!(!error.is::<core::CutOff>());
+        let warning = restore_warning(&error);
+        assert!(warning.contains("webhook_secrets.json"), "{warning}");
+        assert!(
+            warning.contains("rolling back ") && warning.contains("sunshine.conf"),
+            "{warning}"
+        );
+        assert!(
+            warning.contains("some changes could not be undone"),
+            "{warning}"
+        );
+        assert!(warning.contains(r"restore the newest backups\before-restore file"));
+        assert!(!warning.contains("previous settings were kept"));
+        assert!(folder.join("restore-failed.zip").is_file());
+        assert!(!core::apply_staged(root, String::new).unwrap());
+
+        // Once the blocked paths are clear the snapshot named in the notice still works.
+        std::fs::remove_dir(&webhook).unwrap();
+        std::fs::remove_dir(&config).unwrap();
+        std::fs::copy(&before, folder.join(core::STAGED)).unwrap();
+        assert!(apply_staged(root).unwrap());
+        assert!(std::fs::read_to_string(&config).unwrap().contains("Study"));
     }
 
     #[test]

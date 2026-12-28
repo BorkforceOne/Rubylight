@@ -1326,7 +1326,9 @@ Restoring works in steps:
 2. **Review.** The panel lists what changes: the settings that differ, apps added, removed and changed, covers and game settings files written, devices restored or skipped, and whether the pairing identity and sign-in stay or are replaced.
 3. **Restore.** Refused while a device streams or connects. The host saves the current settings, with their secrets, as `backups\before-restore-<time>.zip` in its data folder (the newest five stay), then restarts and applies the backup before it loads anything else. If the restore fails, the host tries to put the previous settings back, shows a notice in the console and keeps the failed archive as `backups\restore-failed.zip`.
 
-If a power cut interrupts a restore, the host tries once more on the next start. If that attempt fails or is interrupted too, some settings may come from the backup and some from before the restore. To go back, restore the `before-restore-<time>.zip` saved just before the interrupted restore. Each new restore saves another snapshot, so check the timestamp.
+If a power cut interrupts a restore, the host tries once more on the next start. If that attempt fails or is interrupted too, some settings may come from the backup and some from before the restore. This can also happen if the host cannot undo all the changes after a first attempt fails.
+
+To go back, restore the `before-restore-<time>.zip` saved just before the failed or interrupted restore. Each new restore saves another snapshot, so check the timestamp.
 
 A backup without secrets keeps this PC's pairing identity, paired devices, permissions, sign-in and API tokens: device settings go only to the devices paired here (matched by their ID), and a webhook this PC does not have gets a new secret, which its receiver then needs. A backup with secrets replaces them, so a device paired since the backup was made must pair again. Covers and game settings files only this PC has stay. The API is in [the API reference](api.md#console-only-routes).
 

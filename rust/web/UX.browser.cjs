@@ -171,6 +171,19 @@ const inspectedBackup = { status: true, token: 'checked-backup',
   summary: { created_unix: 123, host_version: '2.2.2', secrets: false, changes: [] } };
 const backupFile = { name: 'backup.zip', mimeType: 'application/zip', buffer: Buffer.from('mock archive') };
 
+async function expectRollbackAdvice(panel, outcome, diagnostic) {
+  const warning = panel.getByRole('alert');
+  await warning.waitFor();
+  assert.ok(await warning.getByText(outcome).isVisible());
+  assert.ok(await warning.getByText('To go back, restore the newest backups\\before-restore file.').isVisible());
+  assert.equal(await warning.getByText('access denied').isVisible(), false);
+  await warning.getByText('Details', { exact: true }).click();
+  const errors = warning.locator('.detail');
+  await errors.waitFor();
+  assert.equal(await errors.innerText(), diagnostic);
+  assert.ok(await errors.evaluate(el => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === 'auto'));
+}
+
 for (const operation of ['restart', 'quick-switch restart', 'restore', 'restore with warning']) {
   test(`delayed ${operation} rechecks the PC without repeating the command`, async t => {
     const restore = operation.startsWith('restore');
@@ -235,15 +248,8 @@ for (const operation of ['restart', 'quick-switch restart', 'restore', 'restore 
     if (restore) {
       const done = page.getByText('Settings restored. Your previous settings were saved as before.zip.');
       if (warnings.length) {
-        await panel.getByText("some settings are the backup's and some are the earlier ones").waitFor();
-        await panel.getByText('To go back, restore the newest backups\\before-restore file.').waitFor();
-        const warning = panel.getByRole('alert');
-        assert.equal(await warning.getByText('access denied').isVisible(), false);
-        await warning.getByText('Details', { exact: true }).click();
-        const errors = warning.locator('.detail');
-        await errors.waitFor();
-        assert.equal(await errors.innerText(), 'the restore was cut off before and could not be finished: ' + rollbackErrors);
-        assert.ok(await errors.evaluate(el => el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === 'auto'));
+        await expectRollbackAdvice(panel, "some settings are the backup's and some are the earlier ones",
+          'the restore was cut off before and could not be finished: ' + rollbackErrors);
         assert.equal(await panel.getByText('This file can’t be restored.').count(), 0);
         assert.equal(await done.count(), 0);
         await panel.getByRole('button', { name: 'Dismiss' }).click();
@@ -291,6 +297,19 @@ function repeatedRestores(t, firstWarning, second = {}) {
     return true;
   }, warnings);
 }
+
+test('a failed initial rollback shows snapshot recovery above the full list of errors', async t => {
+  const diagnostic = rollbackErrors + ': writing webhook_secrets.json failed';
+  const { page, writes } = await repeatedRestores(t,
+    'The settings restore failed and some changes could not be undone: ' + diagnostic + '. To go back, restore the newest backups\\before-restore file.');
+  await page.goto(base + '/troubleshoot');
+  await restoreBackup(page);
+  const panel = page.locator('#backup');
+  await expectRollbackAdvice(panel, 'some changes could not be undone', diagnostic);
+  assert.equal(await panel.getByText('previous settings were kept').count(), 0);
+  assert.equal(await page.getByText('Settings restored. Your previous settings were saved as before-1.zip.').count(), 0);
+  assert.equal(writes.filter(w => w.path === '/api/backup/restore').length, 1);
+});
 
 test('a second restore retires undismissed rollback advice when accepted, before a delayed restart', async t => {
   const accept = deferred();
