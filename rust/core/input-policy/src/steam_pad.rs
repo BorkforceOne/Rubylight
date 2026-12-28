@@ -147,7 +147,9 @@ impl StickTouch {
         let limit = i32::from(i16::MAX) * i32::from(percent) / 100;
         for (axes, flag) in state
             .sticks
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .zip([LEFT_STICK_TOUCH_FLAG, RIGHT_STICK_TOUCH_FLAG])
         {
             if axes.iter().any(|&axis| i32::from(axis).abs() > limit) {
