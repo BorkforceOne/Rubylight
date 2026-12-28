@@ -367,7 +367,9 @@ fn empty_plaintext_after_decryption_is_not_delivered() {
     let packets: Vec<Vec<u8>> = (0..8u16)
         .map(|seq| {
             let mut packet = Vec::new();
-            sealer.seal_rtp(97, u32::from(seq) * 5, &[], &mut packet).unwrap();
+            sealer
+                .seal_rtp(97, u32::from(seq) * 5, &[], &mut packet)
+                .unwrap();
             packet
         })
         .collect();
