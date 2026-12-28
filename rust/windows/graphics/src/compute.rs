@@ -41,9 +41,9 @@ pub use handoff::*;
 use retained::RETAINED;
 pub(crate) use retained::RetainedWork;
 pub use retained::drain_retained;
-use retained::{allow_compute_generation, beside_unfinished_for};
 #[cfg(test)]
 pub(crate) use retained::retained_count;
+use retained::{allow_compute_generation, beside_unfinished_for};
 mod convert;
 mod device;
 pub(crate) mod direct_yuv;
@@ -225,9 +225,7 @@ impl Converter {
                 InitialPipeline::Yuv
                 | InitialPipeline::PackedYuv
                 | InitialPipeline::Ayuv
-                | InitialPipeline::Planes444 => {
-                    (Some((root, pso)), None)
-                }
+                | InitialPipeline::Planes444 => (Some((root, pso)), None),
                 InitialPipeline::Planar => (None, Some((root, pso))),
             };
             let heap: ID3D12DescriptorHeap =

@@ -261,7 +261,7 @@ class Pc:
 
     def start(self, version):
         if version == self.NEW:
-            for folder in ('credentials', 'backups', 'crashes'):
+            for folder in ('credentials', 'networks', 'backups', 'crashes'):
                 (self.profile / folder).mkdir(exist_ok=True)
             (self.profile / 'port.conf').write_text('port = 47989')
         self.version, self.running, self.host = version, True, version
