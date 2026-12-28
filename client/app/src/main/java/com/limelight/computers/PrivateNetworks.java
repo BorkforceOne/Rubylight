@@ -58,7 +58,7 @@ public final class PrivateNetworks {
         if (!BuildConfig.NETWORK_SDKS) return;
         SharedPreferences prefs = PreferenceManager.getDefaultSharedPreferences(context);
         prefs.registerOnSharedPreferenceChangeListener(CHANGES);
-        syncEnabled(prefs);
+        EDITS.execute(() -> syncEnabled(prefs));
         // The APK extracts these with useLegacyPackaging. Loading a provider just to
         // ask if it is installed would start its runtime even before the user opts in.
         String libs = context.getApplicationInfo().nativeLibraryDir;

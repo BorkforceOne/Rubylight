@@ -763,8 +763,11 @@ fn stop_service() {
 
 /// Invites can keep the rendezvous running but never enable memberships.
 pub fn refresh_networks(h: &Shared) {
+    // Serialize the read and transition with other refreshes and stop_service.
+    // A delayed refresh must not re-enable a membership after shutdown.
+    let bind = BIND.lock().unwrap();
     traverse::overlay::set_enabled(
-        bound() && !h.stop.load(Ordering::Acquire) && enabled(&h.config_snapshot()),
+        bind.is_some() && !h.stop.load(Ordering::Acquire) && enabled(&h.config_snapshot()),
     );
 }
 
