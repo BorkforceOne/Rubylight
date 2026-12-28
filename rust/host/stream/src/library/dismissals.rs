@@ -127,29 +127,31 @@ pub(crate) fn steam_exclusions(document: &Value, apps: &[Value]) -> Vec<String> 
     );
     if !pending.is_empty() {
         let native: HashSet<_> = apps.iter().filter_map(steam::game_of).collect();
-        let mut resolve = |key: &str, tile: Option<&Value>, game: Option<&playnite::Game>| {
-            let Some(id) = saved_steam(document, key).or_else(|| game?.steam_id) else {
-                return;
+        let mut resolve =
+            |key: &str, tile: Option<&Value>, steam_id: Option<u32>, unavailable: bool| {
+                let Some(id) = saved_steam(document, key).or(steam_id) else {
+                    return;
+                };
+                if tile.is_some_and(|app| {
+                    native.contains(&id)
+                        || (unavailable && app["cmd"].as_str().unwrap_or("").trim().is_empty())
+                }) {
+                    return;
+                }
+                keys.push(format!("steam:{id}"));
             };
-            if tile.is_some_and(|app| {
-                native.contains(&id)
-                    || (game.is_some_and(|g| !g.installed)
-                        && app["cmd"].as_str().unwrap_or("").trim().is_empty())
-            }) {
-                return;
-            }
-            keys.push(format!("steam:{id}"));
-        };
-        crate::playnite::with_complete_games(|games| {
+        let complete = crate::playnite::with_complete_games(|games| {
             for game in games {
                 let key = library::playnite_dismissed_key(&game.id);
                 if let Some(tile) = pending.remove(&key) {
-                    resolve(&key, tile, Some(game));
+                    resolve(&key, tile, game.steam_id, !game.installed);
                 }
             }
-        });
+        })
+        .is_some();
+        // Only a complete export proves an omitted GUID is unavailable.
         for (key, tile) in pending {
-            resolve(&key, tile, None);
+            resolve(&key, tile, None, complete);
         }
     }
     include_steam_aliases(document, &mut keys);

@@ -902,6 +902,28 @@ fn late_alias_replacement_keeps_one_usable_playnite_launch() {
 }
 
 #[test]
+fn missing_guids_preserve_dismissals_manual_commands_and_stable_links() {
+    let _guard = catalog_test();
+    let doc = json!({
+        "launcher-dismissed":["playnite:removed"],
+        "playnite-steam-ids":{"playnite:removed":570,"playnite:edited":571}
+    });
+    let apps = [
+        json!({"playnite-id":"removed","cmd":""}),
+        json!({"playnite-id":"edited","cmd":"mine.exe"}),
+        json!({"playnite-id":"linked","playnite-steam-id":"572","cmd":""}),
+    ];
+    *CATALOG.lock().unwrap() = Catalog {
+        can_prune: true,
+        ..Default::default()
+    };
+    let keys = crate::library::steam_exclusions(&doc, &apps);
+    *CATALOG.lock().unwrap() = Catalog::default();
+    let present = butterpollo_session::steam::represented(&apps, &keys);
+    assert_eq!(present, HashSet::from([570, 571, 572]));
+}
+
+#[test]
 fn late_alias_cached_identity_cannot_remove_the_only_steam_launch() {
     use butterpollo_session::steam;
     let _guard = catalog_test();
@@ -921,7 +943,13 @@ fn late_alias_cached_identity_cannot_remove_the_only_steam_launch() {
         if confirmed {
             doc["playnite-steam-ids"] = json!({"playnite:legacy":21690});
         }
-        for installed in [false, true] {
+        for (complete, guid, installed) in [
+            (true, "legacy", false),
+            (true, "legacy", true),
+            (true, "replacement", true),
+            (true, "", false),
+            (false, "", false),
+        ] {
             for existing in [true, false] {
                 for cleanup in [true, false] {
                     settings.remove_uninstalled = cleanup;
@@ -937,13 +965,16 @@ fn late_alias_cached_identity_cannot_remove_the_only_steam_launch() {
                     }
                     let pass = |apps: &mut Vec<Value>| {
                         *CATALOG.lock().unwrap() = Catalog {
-                            can_prune: true,
-                            games: vec![Game {
-                                id: "legacy".into(),
-                                installed,
-                                steam_id: Some(21690),
-                                ..Default::default()
-                            }],
+                            can_prune: complete,
+                            games: (!guid.is_empty())
+                                .then(|| Game {
+                                    id: guid.into(),
+                                    installed,
+                                    steam_id: Some(21690),
+                                    ..Default::default()
+                                })
+                                .into_iter()
+                                .collect(),
                             ..Default::default()
                         };
                         let keys = crate::library::steam_exclusions(&doc, apps);
@@ -958,11 +989,16 @@ fn late_alias_cached_identity_cannot_remove_the_only_steam_launch() {
                         )
                     };
                     pass(&mut apps);
-                    let native = existing || !installed;
+                    let blocked = if complete {
+                        guid == "legacy" && installed
+                    } else {
+                        confirmed
+                    };
+                    let native = existing || !blocked;
                     assert_eq!(
                         apps.len(),
                         1 + usize::from(native),
-                        "confirmed={confirmed} installed={installed} existing={existing} cleanup={cleanup}"
+                        "confirmed={confirmed} complete={complete} guid={guid} installed={installed} existing={existing} cleanup={cleanup}"
                     );
                     if native {
                         assert_eq!(apps[1]["cmd"], steam::launch_command(21690));
