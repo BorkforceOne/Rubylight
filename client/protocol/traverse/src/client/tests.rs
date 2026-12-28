@@ -236,6 +236,71 @@ fn private_retry_close_before_first_poll_recovers_only_an_established_path() {
     check_close_before_poll(9, crate::overlay::RETRY);
 }
 
+#[test]
+fn cancelling_as_the_receiver_opens_keeps_the_first_result() {
+    use crate::wire::{Kind, Sealer};
+    let earlier = Instant::now() - Duration::from_secs(55);
+    let targets = Destination::parse(&serde_json::json!([{
+        "id": "11111111111111111111111111111111", "address": "192.0.2.1:47998"
+    }]));
+    let keys = Keys::new([0x5a; 32]);
+    let local = tunnel::bindable_loopback(ClientConfig::loopback_for("receiver"));
+    for cancel_first in [true, false] {
+        let (_held, ports) = held(11);
+        let node = Node::bind("127.0.0.1:0".parse().unwrap(), vec![]).unwrap();
+        let (client, _) = ClientTunnel::prepare_discovery(Discovery {
+            reserved: Some(targets[0].clone()),
+            targets: targets.clone(),
+            public_failure: Some((earlier, UDP_BLOCKED.into())),
+            ..Default::default()
+        });
+        *client.shared.node.lock().unwrap() = Some(node.clone());
+        let target = Target {
+            session: [2; 16],
+            endpoints: vec![],
+            nat: Nat::Unknown,
+            ports,
+        };
+        let session = [1; 16];
+        let path_keys = keys.path(&target.session, &session);
+        let sealer = Sealer::new(&path_keys.host_to_client, path_keys.tag, session);
+        let deliver = node.overlay_receiver();
+        let peer = "[100::abcd]:47998".parse().unwrap();
+        let shutdown = || {
+            for kind in [Kind::PunchAck, Kind::Close] {
+                assert_eq!(deliver(&mut sealer.seal(kind, 0, &[]), peer), !cancel_first);
+            }
+        };
+        // Run inside handler installation, before open_path returns to the worker.
+        let path = client
+            .open_path(&node, &keys, session, local, target, |handler| {
+                node.set_handler(handler);
+                if !cancel_first {
+                    shutdown();
+                }
+                if let Some(prior) = client.take_retry_failure() {
+                    client.stop();
+                    assert_eq!(prior.retry_since(), Some(earlier));
+                    assert!(ClientTunnel::prepare_for_poll(&targets, Some(&prior)).is_none());
+                }
+                if cancel_first {
+                    shutdown();
+                }
+            })
+            .unwrap();
+        assert_eq!(client.lookup_count(), 0);
+        assert_eq!(path.tunnel.outer_revision() != 0, !cancel_first);
+        if cancel_first {
+            assert_eq!(client.status(), Status::Stopped);
+        } else {
+            assert!(matches!(client.status(), Status::Failed(reason)
+                if reason.contains("the other side ended the connection")));
+            assert_eq!(client.retry_since(), client.ended_at());
+        }
+        client.stop();
+    }
+}
+
 fn check_close_before_poll(place: u16, close: &[u8]) {
     let targets = Destination::parse(&serde_json::json!([{
         "id": "11111111111111111111111111111111", "address": "192.0.2.1:47998"

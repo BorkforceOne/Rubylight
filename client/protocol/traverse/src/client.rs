@@ -638,8 +638,9 @@ impl ClientTunnel {
         target: Target,
     ) -> Result<Path, String> {
         let deadline = Instant::now() + Duration::from_millis(REPLACE_WAIT);
+        let listen = |handler| node.set_handler(handler);
         loop {
-            match self.open_path(node, keys, client_session, local, target.clone()) {
+            match self.open_path(node, keys, client_session, local, target.clone(), listen) {
                 Err((true, _)) if Instant::now() < deadline && !self.stopped() => {
                     thread::sleep(Duration::from_millis(25))
                 }
@@ -658,6 +659,7 @@ impl ClientTunnel {
         client_session: [u8; 16],
         local: IpAddr,
         target: Target,
+        listen: impl FnOnce(crate::node::Handler),
     ) -> Result<Path, (bool, String)> {
         if target.ports.http == 0 || target.ports.https == 0 {
             return Err((false, "the PC did not say which ports it uses".to_owned()));
@@ -684,16 +686,19 @@ impl ClientTunnel {
             };
             (busy, message)
         })?;
-        let receiving = tunnel.clone();
-        node.set_handler(Box::new(move |datagram, from| {
-            receiving.receive(datagram, from)
-        }));
+        // The receiver can acknowledge and close before installation returns.
+        // A cancelled waiter must already be able to see that path and its state.
         *self.shared.tunnel.lock().unwrap() = Some(tunnel.clone());
         if self.stopped() {
             // `stop` ran meanwhile and closed the path before this one, or none.
             tunnel.close("the device disconnected");
+        } else {
+            self.set(Status::Punching);
+            let receiving = tunnel.clone();
+            listen(Box::new(move |datagram, from| {
+                receiving.receive(datagram, from)
+            }));
         }
-        self.set(Status::Punching);
         Ok(Path { target, tunnel })
     }
 
