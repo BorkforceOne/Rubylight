@@ -15,6 +15,8 @@ pub struct Game {
     pub categories: Vec<String>,
     pub plugin_id: String,
     pub plugin_name: String,
+    /// Steam library plugin GameId, distinct from Playnite's own GUID.
+    pub steam_id: Option<u32>,
     /// Minutes played, `None` when the plugin sent none or one that doesn't parse.
     pub playtime_minutes: Option<u64>,
     /// Unix seconds, if Playnite has a valid last played time.
@@ -131,6 +133,43 @@ fn parse_message(message: &Value, local: &dyn Fn(i64) -> Option<i64>) -> Message
         _ => Message::Other,
     }
 }
+fn steam_plugin(id: &str, name: &str) -> bool {
+    id.eq_ignore_ascii_case("cb91dfc9-b977-43bf-8e70-55f46e410fab")
+        || crate::library::Source::of_playnite_plugin(name) == Some(crate::library::Source::Steam)
+}
+
+/// Older connectors sent only the installation directory. Match it against
+/// the local manifests, never opening a path supplied by Playnite. Several
+/// games can share one directory, in which case there is no safe match.
+pub fn identify_steam(games: &mut [Game], discover: impl FnOnce() -> crate::steam::Discovery) {
+    let path_key = |path: &str| super::path_key(path).trim_end_matches('\\').to_owned();
+    let mut missing = games
+        .iter_mut()
+        .filter(|g| {
+            g.steam_id.is_none()
+                && !g.install_dir.is_empty()
+                && steam_plugin(&g.plugin_id, &g.plugin_name)
+        })
+        .peekable();
+    if missing.peek().is_none() {
+        return;
+    }
+    let scan = discover();
+    if scan.incomplete {
+        return;
+    }
+    let mut paths = std::collections::HashMap::new();
+    for game in &scan.games {
+        paths
+            .entry(path_key(&game.install_dir.to_string_lossy()))
+            .and_modify(|id| *id = None)
+            .or_insert(Some(game.appid));
+    }
+    for game in missing {
+        game.steam_id = paths.get(&path_key(&game.install_dir)).copied().flatten();
+    }
+}
+
 fn game(value: &Value, local: &dyn Fn(i64) -> Option<i64>) -> Option<Game> {
     let id = text(value, "id");
     if uuid::Uuid::parse_str(&id).is_err() {
@@ -145,6 +184,16 @@ fn game(value: &Value, local: &dyn Fn(i64) -> Option<i64>) -> Option<Game> {
     // The plugin sends "" for never played.
     let played = text(value, "lastPlayed");
     let last_played = parse_time_with(&played, local);
+    let plugin_name = text(value, "pluginName");
+    let plugin_id = text(value, "pluginId");
+    let steam_id = steam_plugin(&plugin_id, &plugin_name)
+        .then(|| {
+            text(value, "gameId")
+                .parse::<u32>()
+                .ok()
+                .filter(|id| *id != 0)
+        })
+        .flatten();
     Some(Game {
         name: text(value, "name"),
         exe: text(value, "exe"),
@@ -162,8 +211,9 @@ fn game(value: &Value, local: &dyn Fn(i64) -> Option<i64>) -> Option<Game> {
                     .collect()
             })
             .unwrap_or_default(),
-        plugin_id: text(value, "pluginId"),
-        plugin_name: text(value, "pluginName"),
+        plugin_id,
+        plugin_name,
+        steam_id,
         playtime_minutes: text(value, "playtimeMinutes").trim().parse().ok(),
         last_played,
         last_played_unknown: !played.trim().is_empty() && last_played.is_none(),

@@ -799,7 +799,7 @@ impl AppIndex {
         if let Some(uuid) = text("uuid") {
             record_str_slot(&mut self.by_uuid, uuid, at);
         }
-        if let Some(id) = crate::steam::game_of(app) {
+        if let Some(id) = crate::steam::library_id(app) {
             record_slot(&mut self.by_steam, id, at);
         }
         if let Some(title) = super::playnite_epic_title(app) {

@@ -562,7 +562,7 @@ impl Game {
                 .is_some_and(|id| self.source.install_key(id) == self.source.install_key(&self.id)))
             || app["uuid"].as_str() == Some(&self.uuid())
             || (self.source == Source::Steam
-                && crate::steam::game_of(app).is_some_and(|id| id.to_string() == self.id))
+                && crate::steam::library_id(app).is_some_and(|id| id.to_string() == self.id))
             || self.synced_copy(app)
     }
     /// An app Steam or Playnite already keeps for this game, or one that starts
@@ -573,6 +573,9 @@ impl Game {
         let text = |key: &str| app[key].as_str().unwrap_or("");
         let name = name_key(&self.name);
         let same_name = !name.is_empty() && name_key(text("name")) == name;
+        if self.source == Source::Steam {
+            return false;
+        }
         if self.source == Source::Epic
             && let Some(original) = playnite_epic_title(app)
         {

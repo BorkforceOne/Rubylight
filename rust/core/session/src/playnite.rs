@@ -17,8 +17,8 @@ use std::{
 
 mod protocol;
 pub use protocol::{
-    Game, Message, format_time, parse, parse_checked, parse_time, parse_time_with, parse_with,
-    plugin_version,
+    Game, Message, format_time, identify_steam, parse, parse_checked, parse_time, parse_time_with,
+    parse_with, plugin_version,
 };
 
 /// The Playnite settings, with Vibepollo's defaults: the sync options are the shared Library
@@ -266,6 +266,9 @@ fn apply_game(
     let track_name = new || !field(app, PLAYNITE_NAME).is_empty();
     let fill_name = track_name || field(app, "name").is_empty();
     let dropped_timeout = app.as_object_mut().is_some_and(drop_written_exit_timeout);
+    // App serializes absent commands as empty strings on every save.
+    let clear_cmd = !field(app, "cmd").is_empty();
+    let clear_dir = !field(app, "working-dir").is_empty();
     let mut edit = AppEdit::new(app);
     if !game.name.is_empty() && fill_name {
         edit.set("name", game.name.as_str());
@@ -277,10 +280,17 @@ fn apply_game(
     }
     edit.set("playnite-id", game.id.as_str());
     // Playnite starts the game; the app has no command of its own.
-    edit.remove("cmd");
-    edit.remove("working-dir");
+    if clear_cmd {
+        edit.remove("cmd");
+    }
+    if clear_dir {
+        edit.remove("working-dir");
+    }
     edit.optional_text("playnite-plugin-id", Some(&game.plugin_id));
     edit.optional_text("playnite-plugin-name", Some(&game.plugin_name));
+    if let Some(id) = game.steam_id {
+        edit.set("playnite-steam-id", id.to_string());
+    }
     let art = artwork.get(&key(&game.id));
     if let Some((Some(cover), _)) = art {
         edit.set("image-path", cover.to_string_lossy().replace('\\', "/"));
@@ -391,6 +401,16 @@ pub fn reconcile(
             .strip_prefix(library::PLAYNITE_PREFIX)
             .map(str::to_owned)
     }));
+    let removed: HashSet<u32> = dismissed
+        .iter()
+        .filter_map(|entry| entry.strip_prefix("steam:")?.parse().ok())
+        .collect();
+    ids.extend(
+        games
+            .iter()
+            .filter(|game| game.steam_id.is_some_and(|id| removed.contains(&id)))
+            .map(|game| key(&game.id)),
+    );
     let mut flags: HashMap<String, u8> = HashMap::new();
     let mut selected: Vec<&Game> = vec![];
     fn pick<'a>(
@@ -464,6 +484,9 @@ pub fn reconcile(
                 .and_modify(|found| *found = None)
                 .or_insert(Some(*game));
         }
+        if game.steam_id.is_some() {
+            continue;
+        }
         if !game.exe.is_empty() {
             by_exe.insert(path_key(&game.exe), *game);
         }
@@ -491,7 +514,14 @@ pub fn reconcile(
         });
         changed |= before != apps.len();
     }
-    let mut matched = HashSet::new();
+    // A Playnite GUID and a Steam app ID are different identities. Do not
+    // let a Steam command or its display name consume a different game.
+    let mut steam_ids: HashSet<_> = apps.iter().filter_map(crate::steam::library_id).collect();
+    let mut matched: HashSet<_> = selected
+        .iter()
+        .filter(|game| game.steam_id.is_some_and(|id| steam_ids.contains(&id)))
+        .map(|game| key(&game.id))
+        .collect();
     for app in apps.iter_mut() {
         let id = field(app, "playnite-id");
         let exact = (!id.is_empty())
@@ -500,6 +530,9 @@ pub fn reconcile(
         // Another store may sell a game with the same name or executable. Never
         // change a managed ID because a batch was lost or cleanup was disabled.
         if owned(app) && !id.is_empty() && exact.is_none_or(|game| !game.installed) {
+            continue;
+        }
+        if exact.is_none() && crate::steam::game_of(app).is_some() {
             continue;
         }
         let game = exact
@@ -601,7 +634,9 @@ pub fn reconcile(
     }
     if mode != SyncMode::Refresh {
         for game in &selected {
-            if matched.contains(&key(&game.id)) {
+            if matched.contains(&key(&game.id))
+                || game.steam_id.is_some_and(|id| !steam_ids.insert(id))
+            {
                 continue;
             }
             let mut app = json!({});

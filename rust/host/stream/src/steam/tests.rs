@@ -40,7 +40,7 @@ fn sync_games(host: &Shared, settings: &Settings, games: &[Game]) -> Result<Outc
         games: games.to_vec(),
         ..Default::default()
     };
-    sync_catalog(host, settings, &discovery)
+    sync_beside(host, settings, &discovery, false, Sync::Now)
 }
 
 #[test]
@@ -60,12 +60,12 @@ fn steam_sync_stands_aside_while_playnite_syncs_the_library() {
         games: games.to_vec(),
         ..Default::default()
     };
-    let aside = sync_beside(&f.host, &settings, &discovery, true).unwrap();
+    let aside = sync_beside(&f.host, &settings, &discovery, true, Sync::Automatic).unwrap();
     assert!(!aside.changed);
     assert_eq!((aside.games, aside.importable), (1, 1));
     assert_eq!(f.host.apps.read().unwrap().len(), before);
     assert!(
-        sync_beside(&f.host, &settings, &discovery, false)
+        sync_beside(&f.host, &settings, &discovery, false, Sync::Automatic)
             .unwrap()
             .changed
     );
@@ -249,7 +249,11 @@ fn unreadable_steam_library_preserves_previously_synced_apps() {
         incomplete: true,
         ..Default::default()
     };
-    assert!(sync_catalog(&f.host, &settings, &partial).unwrap().changed);
+    assert!(
+        sync_beside(&f.host, &settings, &partial, false, Sync::Now)
+            .unwrap()
+            .changed
+    );
     let synced: Vec<u32> = f
         .host
         .apps
@@ -961,3 +965,5 @@ mod hsc13_tests {
         assert!(watch.is_due(12, start + Duration::from_secs(160)));
     }
 }
+
+mod playnite_sync;

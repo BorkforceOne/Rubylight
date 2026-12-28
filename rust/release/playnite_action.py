@@ -1,6 +1,6 @@
 """Stage library and gameStarted actions in the Sunshine Playnite Connector.
 
-Nonary, Vibepollo 2.0.0, GPL-3.0. Modified 2026-12-26 and 2026-12-27
+Nonary, Vibepollo 2.0.0, GPL-3.0. Modified 2026-12-26 through 2026-12-28
 by Rubylight (https://github.com/RamazanKara/Rubylight).
 """
 from pathlib import Path
@@ -25,6 +25,10 @@ def patch(folder: Path) -> None:
          b"        $filePlay = [bool]($play.IsPlayAction -and $play.Type -eq 'File')"),
         (b"return @{ exe = $exe; args = $args;", b"return @{ filePlay = $filePlay; exe = $exe; args = $args;"),
         (b"args            = $act.args", b"args            = $act.args\r\n      filePlay        = $act.filePlay"),
+        # Playnite's Id is a GUID. GameId is the library plugin's own key.
+        (b"id              = $g.Id.ToString()",
+         b"id              = $g.Id.ToString()\r\n"
+         b"      gameId          = [string]$g.GameId  # Rubylight 2026-12-28: store app ID"),
         (b"function Build-StatusPayload {",
          helpers.replace("\n", "\r\n").encode() + b"\r\nfunction Build-StatusPayload {"),
         (started, started + b"\r\n  Set-StartedAction $game $evnArgs"),
@@ -58,7 +62,7 @@ def patch(folder: Path) -> None:
     if version.splitlines().count(b"Version: 0.4.14") != 1:
         raise ValueError("unexpected Playnite connector version")
     module.write_bytes(source)
-    manifest.write_bytes(version.replace(b"Version: 0.4.14", b"Version: 0.4.14.2"))
+    manifest.write_bytes(version.replace(b"Version: 0.4.14", b"Version: 0.4.14.3"))
 
 
 if __name__ == "__main__":

@@ -474,6 +474,8 @@ fn plugin_repairs_missing_and_partial_installs_without_downgrading() {
     assert!(!needs_update("0.4.14", &target));
     assert!(needs_update("0.4.15", &target));
     assert!(!needs_update("0.4.13", &target));
+    std::fs::write(target.join("extension.yaml"), "Version: 0.4.14.2").unwrap();
+    assert!(needs_update("0.4.14.3", &target));
     std::fs::write(target.join("extension.yaml"), "Version: 0.5.0").unwrap();
     std::fs::remove_file(target.join("SunshinePlaynite.psm1")).unwrap();
     assert!(!needs_update("0.4.14", &target));

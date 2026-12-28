@@ -1,0 +1,182 @@
+//! Steam manifests alongside an active Playnite library.
+use super::*;
+
+/// An installed Family Sharing game. The last owner differs from the local user.
+fn installed_manifest(root: &Path, id: u32) {
+    let dir = root.join("steamapps");
+    std::fs::create_dir_all(dir.join(format!("common/Game{id}"))).unwrap();
+    std::fs::write(dir.join(format!("appmanifest_{id}.acf")),
+        format!(r#""AppState" {{ "appid" "{id}" "name" "Game {id}" "installdir" "Game{id}" "StateFlags" "4" "LastOwner" "76561198000000002" }}"#)).unwrap();
+}
+
+#[test]
+fn sync_now_beside_playnite_imports_shared_installs_once_in_either_order() {
+    use butterpollo_session::playnite::{self, Artwork, SyncMode};
+    for steam_first in [true, false] {
+        let f = Fixture::new();
+        let root = f.host.directory.join("Steam");
+        installed_manifest(&root, 21690);
+        let mut discovery = steam::discover_checked(&[root]);
+        assert_eq!(discovery.games.len(), 1);
+        discovery.games[0].portrait_path = Some(portrait(&f));
+        let settings = Settings::from_config(&Config::default());
+        let steam_pass = || {
+            sync_beside(&f.host, &settings, &discovery, true, Sync::Now)
+                .unwrap()
+                .changed
+        };
+        let playnite::Message::Games(games) = playnite::parse(
+            r#"{"type":"games","payload":[{"id":"11111111-1111-4111-8111-111111111111","name":"My renamed game","pluginName":"Steam Library","gameId":"21690"}]}"#,
+        ) else {
+            panic!()
+        };
+        let playnite_pass = || {
+            update_library(&f.host, |apps, doc| {
+                playnite::reconcile(
+                    apps,
+                    &games,
+                    &playnite::Settings::from_config(&Config::default()),
+                    0,
+                    &Artwork::new(),
+                    SyncMode::Full,
+                    &crate::library::dismissed(doc),
+                )
+            })
+            .unwrap()
+        };
+        let before = f.host.apps.read().unwrap().len();
+        if steam_first {
+            assert!(steam_pass());
+        } else {
+            assert!(playnite_pass());
+        }
+        let saved = std::fs::read(&f.host.apps_path).unwrap();
+        assert!(!steam_pass());
+        assert!(!playnite_pass());
+        assert_eq!(f.host.apps.read().unwrap().len(), before + 1);
+        assert_eq!(std::fs::read(&f.host.apps_path).unwrap(), saved);
+        update_library(&f.host, |apps, doc| {
+            let removed = apps.pop().unwrap();
+            crate::library::dismiss(doc, &[removed]);
+            true
+        })
+        .unwrap();
+        let reloaded = std::fs::read(&f.host.apps_path).unwrap();
+        *f.host.app_document.write().unwrap() = serde_json::from_slice(&reloaded).unwrap();
+        assert!(!steam_pass());
+        assert!(!playnite_pass());
+        assert_eq!(
+            crate::library::restore(&f.host, Some(&["steam:21690".into()])).unwrap()["restored"],
+            1
+        );
+        assert!(steam_pass());
+        assert!(!playnite_pass());
+    }
+}
+
+#[test]
+fn sync_now_beside_playnite_obeys_limits_exclusions_dismissals_and_edits() {
+    let f = Fixture::new();
+    let root = f.host.directory.join("Steam");
+    let user = root.join("userdata/1/config");
+    std::fs::create_dir_all(&user).unwrap();
+    let mut history = String::new();
+    for id in 1..=7 {
+        installed_manifest(&root, id);
+        history.push_str(&format!(r#""{id}" {{ "LastPlayed" "{id}" }} "#));
+    }
+    std::fs::write(user.join("localconfig.vdf"), format!(r#""UserLocalConfigStore" {{ "Software" {{ "Valve" {{ "Steam" {{ "apps" {{ {history} }} }} }} }} }}"#)).unwrap();
+    let mut discovery = steam::discover_checked(&[root]);
+    assert_eq!(discovery.games.len(), 7);
+    let cover = portrait(&f);
+    for game in &mut discovery.games {
+        game.portrait_path = Some(cover.clone());
+    }
+    let settings = Settings::from_config(&Config::parse("steam_sync_all_installed=false\nsteam_recent_games=5\nsteam_recent_max_age_days=0\nsteam_exclude_games=7").unwrap());
+    update_library(&f.host, |apps, doc| {
+        apps.push(json!({"name":"My command","steam-id":"5","cmd":"custom","synced-by":"steam"}));
+        apps.push(json!({"name":"My game","cmd":"steam://run/4"}));
+        apps.push(json!({"name":"My import","launcher-source":"steam","launcher-id":"3"}));
+        doc["launcher-dismissed"] = json!(["steam:6"]);
+        true
+    })
+    .unwrap();
+    let before = f.host.app_document.read().unwrap()["apps"]
+        .as_array()
+        .unwrap()
+        .clone();
+    let pass = || {
+        sync_beside(&f.host, &settings, &discovery, true, Sync::Now)
+            .unwrap()
+            .changed
+    };
+    assert!(pass());
+    assert!(!pass());
+    let saved = f.host.app_document.read().unwrap();
+    let apps = saved["apps"].as_array().unwrap();
+    assert_eq!(apps.len(), before.len() + 1);
+    assert_eq!(apps[..before.len()], before);
+    assert_eq!(apps.last().unwrap()["steam-id"], "2");
+}
+
+#[test]
+fn sync_now_beside_playnite_prunes_only_a_stopped_game_on_a_read_drive() {
+    let f = Fixture::new();
+    let desktop = f.host.apps.read().unwrap()[0].clone();
+    let root = f.host.directory.join("Steam");
+    let other = f.host.directory.join("Other");
+    std::fs::create_dir_all(other.join("steamapps")).unwrap();
+    installed_manifest(&root, 570);
+    let mut discovery = steam::discover_checked(std::slice::from_ref(&root));
+    discovery.games[0].portrait_path = Some(portrait(&f));
+    let settings = Settings::from_config(&Config::default());
+    let pass = |discovery: &steam::Discovery| {
+        sync_beside(&f.host, &settings, discovery, true, Sync::Now)
+            .unwrap()
+            .changed
+    };
+    assert!(pass(&discovery));
+    let id = f.host.apps.read().unwrap().last().unwrap().id();
+    assert!(!pass(&steam::discover_checked(&[])));
+    assert!(!pass(&steam::discover_checked(&[other])));
+    std::fs::rename(root.join("steamapps"), root.join("offline")).unwrap();
+    assert!(!pass(&steam::discover_checked(std::slice::from_ref(&root))));
+    std::fs::create_dir_all(root.join("steamapps")).unwrap();
+    let clean = steam::discover_checked(&[root]);
+    assert!(clean.games.is_empty() && !clean.incomplete);
+    let mut running =
+        crate::process::RunningApp::with_environment(&desktop, Default::default()).unwrap();
+    running.id = id;
+    *f.host.current_app.lock().unwrap() = Some(running);
+    assert!(!pass(&clean));
+    f.host.current_app.lock().unwrap().take();
+    assert!(pass(&clean));
+    assert!(!pass(&clean));
+}
+
+#[test]
+fn older_steam_exports_need_a_unique_manifest_directory() {
+    use butterpollo_session::playnite;
+    let f = Fixture::new();
+    let root = f.host.directory.join("Steam");
+    installed_manifest(&root, 570);
+    installed_manifest(&root, 730);
+    let common = root.join("steamapps/common/Game570");
+    let mut games = [playnite::Game {
+        name: "Renamed".into(),
+        plugin_name: "Steam Library".into(),
+        install_dir: common.to_string_lossy().into(),
+        ..Default::default()
+    }];
+    let discover = || steam::discover_checked(std::slice::from_ref(&root));
+    playnite::identify_steam(&mut games, discover);
+    assert_eq!(games[0].steam_id, Some(570));
+    games[0].steam_id = None;
+    std::fs::write(
+        root.join("steamapps/appmanifest_730.acf"),
+        r#""AppState" { "appid" "730" "installdir" "Game570" }"#,
+    )
+    .unwrap();
+    playnite::identify_steam(&mut games, discover);
+    assert_eq!(games[0].steam_id, None);
+}

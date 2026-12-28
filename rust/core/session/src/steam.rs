@@ -33,10 +33,10 @@ pub use downloads::downloading;
 pub use downloads::downloads_idle;
 pub use launch::{Launch, LibraryApp, game_executable, library_app, valve_anti_cheat};
 pub use sync::{
-    FALLBACK_IMAGE, Settings, app_id_of, canonical_uuid, command_is_shortcut, game_of, id_names,
-    importable, is_excluded, is_shortcut_app, launch_command, launch_command_for, launch_uri,
-    launched_through_steam, prune_uninstalled, reconcile, reconcile_checked, select,
-    shortcut_rungameid, update_uri,
+    FALLBACK_IMAGE, Settings, add_missing, app_id_of, canonical_uuid, command_is_shortcut, game_of,
+    id_names, importable, is_excluded, is_shortcut_app, launch_command, launch_command_for,
+    launch_uri, launched_through_steam, library_id, prune_uninstalled, reconcile,
+    reconcile_checked, represented, select, shortcut_rungameid, update_uri,
 };
 pub use tracker::{Process, Tracked, Tracker};
 pub use updates::{add_updates, apps_of, updates};
@@ -86,6 +86,19 @@ impl Discovery {
                 .any(|lib| dir_in_library(install_dir, lib))
             {
                 return true;
+            }
+        }
+        // A disconnected drive can disappear from libraryfolders.vdf entirely.
+        // Reading a different library says nothing about the old installation.
+        if !self.readable_libraries.is_empty() {
+            if !install_dir.is_empty() {
+                return false;
+            }
+            if let Some(root) = app["steam-library-path"].as_str().filter(|s| !s.is_empty()) {
+                return self
+                    .readable_libraries
+                    .iter()
+                    .any(|lib| lib.parent().is_some_and(|p| same_path(p, Path::new(root))));
             }
         }
         !self.incomplete && self.unreadable_libraries.is_empty() && self.unreadable_apps.is_empty()

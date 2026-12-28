@@ -9,7 +9,7 @@ try {
         Copy-Item -LiteralPath (Join-Path $Plugin $file) -Destination $stage
     }
     & python (Join-Path $PSScriptRoot 'playnite_action.py') $stage
-    if ($LASTEXITCODE -or (Get-Content (Join-Path $stage 'extension.yaml')) -notcontains 'Version: 0.4.14.2') {
+    if ($LASTEXITCODE -or (Get-Content (Join-Path $stage 'extension.yaml')) -notcontains 'Version: 0.4.14.3') {
         throw 'Playnite staging failed'
     }
     # Parse the real module. Load only the event and serialization functions, never its I/O.
@@ -17,7 +17,7 @@ try {
     $ast = [System.Management.Automation.Language.Parser]::ParseFile(
         (Join-Path $stage 'SunshinePlaynite.psm1'), [ref]$null, [ref]$errors)
     if ($errors) { throw ($errors | Out-String) }
-    $functions = 'Get-GameActionInfo','Set-StartedAction','Get-StartedAction','Get-StartedExecutable','Build-StatusPayload',
+    $functions = 'Get-PlayniteGames','Get-GameActionInfo','Set-StartedAction','Get-StartedAction','Get-StartedExecutable','Build-StatusPayload',
                  'Normalize-GameId','Send-StatusMessage','OnGameStarted','OnGameStopped','Sync-LauncherConnectionActiveGame'
     foreach ($node in $ast.EndBlock.Statements) {
         if (($node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in $functions) -or
@@ -40,7 +40,14 @@ function Send-PayloadToLauncherConnections($Payload) {
     return 1
 }
 function Get-RunningGames { return $script:running }
-$PlayniteApi = [pscustomobject]@{}
+function Get-CategoryNamesMap { @{} }
+function Get-LibraryPluginMap { @{} }
+function Get-BoxArtPath { '' }
+function Get-IconPath { '' }
+$entry = @{Id=[guid]::NewGuid(); GameId='21690'; Name='Renamed'; CategoryIds=@(); GameActions=@(); InstallDirectory=''}
+$PlayniteApi = [pscustomobject]@{ Database = @{ Games = @($entry) } }
+$export = Get-PlayniteGames
+if ($export.id -ne $entry.Id -or $export.gameId -ne '21690') { throw 'Missing store app ID' }
 $PlayniteApi | Add-Member ScriptMethod ExpandGameVariables {
     param($game, $value)
     if ($value -is [string]) { return $value.Replace('{PlayniteDir}', 'D:\Portable') }
@@ -109,7 +116,7 @@ $relative.Path = '{InstallDir}\Play.exe'
 OnGameStarted @{Game=$b; SourceAction=$relative}
 Assert-Started $b 'D:\Portable\B\Play.exe' 'D:\Portable\B'
 $emu = @{ Type='Emulator'; IsPlayAction=$true; EmulatorId=[guid]::NewGuid() }
-$PlayniteApi | Add-Member NoteProperty Database @{ Emulators=@(@{Id=$emu.EmulatorId; InstallDir='D:\Emulator'}) }
+$PlayniteApi.Database = @{ Emulators=@(@{Id=$emu.EmulatorId; InstallDir='D:\Emulator'}) }
 OnGameStarted @{Game=$b; SourceAction=$emu}
 Assert-Started $b '' 'D:\Emulator'
 'Playnite connector status and snapshot checks passed'

@@ -528,6 +528,19 @@ pub fn dismissed(document: &Value) -> Vec<String> {
 // survives reload until a complete scan can bind it to a unique manifest.
 // Once bound, a later game with the same title cannot inherit the removal.
 const EPIC_ALIASES: &str = "playnite-dismissed-epic";
+const STEAM_ALIASES: &str = "playnite-dismissed-steam";
+
+pub(crate) fn steam_dismissals(document: &Value) -> Vec<String> {
+    let mut keys = dismissed(document);
+    if let Some(aliases) = document[STEAM_ALIASES].as_object() {
+        let extra: Vec<_> = keys
+            .iter()
+            .filter_map(|key| aliases.get(key)?.as_str().map(str::to_owned))
+            .collect();
+        keys.extend(extra);
+    }
+    keys
+}
 
 fn launcher_dismissals(
     document: &mut Value,
@@ -569,12 +582,17 @@ fn launcher_dismissals(
 fn undismiss(document: &mut Value, chosen: Option<&HashSet<String>>) -> usize {
     let mut kept = dismissed(document);
     let before = kept.len();
+    let mut steam = document.get_mut(STEAM_ALIASES).map(Value::take);
     let mut aliases = document
         .get_mut(EPIC_ALIASES)
         .and_then(Value::as_object_mut);
     kept.retain(|key| {
         let remove = chosen.is_none_or(|selected| {
             selected.contains(library::dismissal_identity(key).as_ref())
+                || steam
+                    .as_ref()
+                    .and_then(|map| map[key].as_str())
+                    .is_some_and(|id| selected.contains(id))
                 || aliases
                     .as_ref()
                     .and_then(|map| map.get(key))
@@ -589,8 +607,14 @@ fn undismiss(document: &mut Value, chosen: Option<&HashSet<String>>) -> usize {
         if remove && let Some(map) = &mut aliases {
             map.remove(key);
         }
+        if remove && let Some(map) = steam.as_mut().and_then(Value::as_object_mut) {
+            map.remove(key);
+        }
         !remove
     });
+    if let Some(steam) = steam {
+        document[STEAM_ALIASES] = steam;
+    }
     let count = before - kept.len();
     if count > 0 {
         document[library::DISMISSED] = json!(kept);
@@ -605,6 +629,12 @@ pub fn dismiss(document: &mut Value, apps: &[Value]) {
     let before = list.len();
     let mut known: HashSet<String> = list.iter().cloned().collect();
     for app in apps {
+        if let Some(steam) = app["playnite-steam-id"].as_str()
+            && let Some(id) = app["playnite-id"].as_str()
+        {
+            document[STEAM_ALIASES][library::playnite_dismissed_key(id)] =
+                json!(format!("steam:{steam}"));
+        }
         if let Some(title) = library::playnite_epic_title(app)
             && let Some(id) = app["playnite-id"].as_str()
         {

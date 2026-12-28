@@ -189,6 +189,7 @@ fn a_steam_game_in_the_export_does_not_duplicate_the_steam_app() {
     let mut dota = game("aa", "Dota 2", None);
     dota.plugin_id = "cb91dfc9-b977-43bf-8e70-55f46e410fab".into();
     dota.plugin_name = "Steam".into();
+    dota.steam_id = Some(570);
     let mut apps = vec![
         json!({"name":"Dota 2","cmd":"steam://rungameid/570","steam-id":"570","steam-managed":"auto","synced-by":"steam"}),
     ];
@@ -877,4 +878,56 @@ fn same_title_from_epic_and_playnites_gog_library_survives_either_import_order()
         assert!(apps.iter().any(|app| app["launcher-id"] == epic.id));
         assert!(apps.iter().any(|app| app["playnite-id"] == gog.id));
     }
+}
+
+#[test]
+fn steam_exports_match_only_the_store_app_id_and_keep_steam_dismissals() {
+    let line = json!({"type":"games","payload":[
+        {"id":"11111111-1111-4111-8111-111111111111","name":"Edited","pluginName":"Steam Library","gameId":"570"},
+        {"id":"22222222-2222-4222-8222-222222222222","name":"Same title","pluginName":"Steam","gameId":730},
+        {"id":"33333333-3333-4333-8333-333333333333","name":"Same title","pluginName":"GOG","gameId":570},
+        {"id":"44444444-4444-4444-8444-444444444444","name":"Dismissed","pluginName":"Steam","gameId":"620"}
+    ]});
+    let Message::Games(games) = parse(&line.to_string()) else {
+        panic!()
+    };
+    let original = json!({"name":"Same title","steam-id":"570","image-path":"mine.png"});
+    for mode in [SyncMode::Full, SyncMode::AddOnly] {
+        let mut apps = vec![original.clone()];
+        let sync = |apps: &mut Vec<Value>| {
+            reconcile(
+                apps,
+                &games,
+                &Settings::from_config(&Config::default()),
+                0,
+                &Artwork::new(),
+                mode,
+                &["steam:620".into()],
+            )
+        };
+        assert!(sync(&mut apps));
+        assert_eq!(apps.len(), 3, "{apps:?}");
+        assert_eq!(apps[0], original);
+        assert_eq!(apps[1]["playnite-id"], games[1].id);
+        assert_eq!(apps[2]["playnite-id"], games[2].id);
+        assert!(!sync(&mut apps));
+    }
+}
+
+#[test]
+fn the_same_title_without_a_steam_id_is_not_a_match() {
+    let mut copy = game("p1", "Same title", None);
+    copy.plugin_name = "Steam Library".into();
+    let mut apps = vec![json!({"name":"Same title", "steam-id":"570"})];
+    assert!(reconcile(
+        &mut apps,
+        &[copy],
+        &Settings::from_config(&Config::default()),
+        0,
+        &Artwork::new(),
+        SyncMode::Full,
+        &[]
+    ));
+    assert_eq!(apps.len(), 2);
+    assert_eq!(apps[1]["playnite-id"], "p1");
 }

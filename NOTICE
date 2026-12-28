@@ -21,6 +21,10 @@ uses Project Nayuki's qrcodegen 1.8.0 (MIT, see client/CONTRIBUTORS.md).
 On 2026-12-28 client/protocol/traverse/apple_networks.py packaged tsnet and
 libzt as Apple mobile frameworks and omitted UPnP and NAT-PMP from libzt.
 
+On 2026-12-28 Rubylight updated Nonary's Sunshine Playnite Connector
+(Vibepollo 2.0.0, GPL-3.0). rust/release/playnite_action.py adds the store
+game ID to library snapshots in the staged SunshinePlaynite.psm1.
+
 ©2018 Valve Corporation. Steam and the Steam logo are trademarks and/or
 registered trademarks of Valve Corporation in the U.S. and/or other countries. All
 rights reserved.

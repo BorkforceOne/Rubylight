@@ -145,6 +145,11 @@ fn snapshot() -> Result<()> {
         elapsed_ms = opened.elapsed().as_millis(),
         "Playnite library snapshot received"
     );
+    playnite::identify_steam(&mut games, || {
+        butterpollo_win_io::library::in_background(|| {
+            butterpollo_session::steam::discover_checked(&butterpollo_win_io::steam::roots())
+        })
+    });
     *CATALOG.lock().unwrap_or_else(PoisonError::into_inner) = Catalog {
         can_prune,
         games,

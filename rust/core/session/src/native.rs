@@ -102,7 +102,7 @@ impl Scan {
     }
     /// The store game a Playnite app stands for: the installed game of the launcher its library
     /// plugin names (`playnite-plugin-name`) with the same title, when exactly one game has it.
-    /// Playnite's connector sends no store ids, so this is how a Playnite copy gets the
+    /// For older connectors without store IDs this is how a Playnite copy gets the
     /// `game_id` another PC's own copy of the game has, and clients show the two as one game.
     pub fn playnite_store(&self, app: &App) -> Option<(Store, String)> {
         let text = |key: &str| {
@@ -427,7 +427,9 @@ fn store_of(app: &App) -> Option<(Store, String)> {
             format!("{source}:{id}"),
         ));
     }
-    let id = steam_app_id(app)?.to_string();
+    let id = steam_app_id(app)
+        .or_else(|| text(app, "playnite-steam-id")?.parse().ok())?
+        .to_string();
     Some((
         Store {
             source: Source::Steam.key().into(),

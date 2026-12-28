@@ -190,6 +190,11 @@ pub fn game_of(app: &Value) -> Option<u32> {
         })
         .or_else(|| command_app_id(app.get("cmd")?.as_str()?))
 }
+/// Playnite launches its own games. A store ID on one of its tiles is for
+/// library matching only, never for launch or controller routing.
+pub fn library_id(app: &Value) -> Option<u32> {
+    game_of(app).or_else(|| app["playnite-steam-id"].as_str()?.parse().ok())
+}
 /// The raw numeric ID in a `steam://rungameid/<id>` or `steam://run/<id>` command.
 fn command_raw_id(command: &str) -> Option<u64> {
     let lower = command.to_ascii_lowercase();
@@ -431,6 +436,42 @@ pub fn prune_uninstalled(apps: &mut Vec<Value>, discovery: &super::Discovery) ->
     apps.len() != before
 }
 
+/// Games already represented in the library or explicitly removed.
+pub fn represented(apps: &[Value], dismissed: &[String]) -> HashSet<u32> {
+    let mut present: HashSet<_> = apps.iter().filter_map(library_id).collect();
+    present.extend(
+        dismissed
+            .iter()
+            .filter_map(|key| key.strip_prefix("steam:")?.parse::<u32>().ok()),
+    );
+    present
+}
+/// Only fill gaps beside Playnite. Check IDs again against the locked
+/// library, as Playnite or a manual import may have just added a game.
+pub fn add_missing(
+    apps: &mut Vec<Value>,
+    selected: &[&Game],
+    settings: &Settings,
+    covers: &HashMap<u32, PathBuf>,
+    dismissed: &[String],
+) -> bool {
+    let mut present = represented(apps, dismissed);
+    let before = apps.len();
+    for game in selected {
+        if present.insert(game.appid) {
+            let mut app = json!({});
+            update(
+                &mut app,
+                game,
+                settings.source(),
+                covers.get(&game.appid).map(PathBuf::as_path),
+            );
+            apps.push(app);
+        }
+    }
+    apps.len() != before
+}
+
 /// Like [`reconcile`], refusing to delete auto-synced apps whose Steam library or
 /// manifest could not be read cleanly.
 pub fn reconcile_checked(
@@ -461,7 +502,7 @@ pub fn reconcile_checked(
     let users: BTreeSet<u32> = apps
         .iter()
         .filter(|app| !library::synced_by(app, "steam"))
-        .filter_map(game_of)
+        .filter_map(library_id)
         .collect();
     let source = settings.source();
     let remove_missing = settings.removes_missing();

@@ -468,7 +468,7 @@ try {
                 if ($LASTEXITCODE) { throw 'Could not mark Playnite play actions' }
             }
             @(
-                'Playnite plugin (plugins\playnite): Sunshine Playnite Connector by Nonary, Vibepollo 2.0.0 (GPL-3.0). Modified by https://github.com/RamazanKara/Rubylight on 2026-12-26 to mark file play actions and on 2026-12-27 to report the selected action on game start and reconnect.',
+                'Playnite plugin (plugins\playnite): Sunshine Playnite Connector by Nonary, Vibepollo 2.0.0 (GPL-3.0). Modified by https://github.com/RamazanKara/Rubylight on 2026-12-26 to mark file play actions and on 2026-12-27 to report the selected action on game start and reconnect. On 2026-12-28 Rubylight added the store game ID to library snapshots.',
                 'nefconc.exe: https://github.com/nefarius/nefcon by Nefarius Software Solutions.'
             ) | Set-Content -LiteralPath "$distribution\licenses\drivers.txt" -Encoding utf8
         }

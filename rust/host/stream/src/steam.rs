@@ -81,12 +81,17 @@ pub fn catalog(settings: &Settings) -> Result<(Vec<PathBuf>, steam::Discovery)> 
     let discovery = steam::discover_checked_with(&roots, settings.include_shortcuts);
     Ok((roots, discovery))
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sync {
+    Automatic,
+    Now,
+}
 /// Sync the managed Steam apps now.
 pub fn sync(h: &Shared) -> Result<Outcome> {
     let _sync = SYNC.lock().unwrap_or_else(PoisonError::into_inner);
-    sync_inner(h)
+    sync_inner(h, Sync::Now)
 }
-fn sync_inner(h: &Shared) -> Result<Outcome> {
+fn sync_inner(h: &Shared, mode: Sync) -> Result<Outcome> {
     let settings = Settings::from_config(&h.config.read().unwrap());
     let (_, discovery) = butterpollo_win_io::library::in_background(|| catalog(&settings))?;
     sync_beside(
@@ -94,39 +99,33 @@ fn sync_inner(h: &Shared) -> Result<Outcome> {
         &settings,
         &discovery,
         crate::playnite::syncs_launchers(h),
+        mode,
     )
 }
-/// While Playnite syncs the library its export brings the Steam games too, so the Steam
-/// sync only removes its own uninstalls and no game is added twice.
+/// Playnite handles automatic imports. Only Sync now fills gaps from Steam.
 fn sync_beside(
     h: &Shared,
     settings: &Settings,
     discovery: &steam::Discovery,
     playnite: bool,
+    mode: Sync,
 ) -> Result<Outcome> {
-    if playnite {
-        let changed = settings.enabled
-            && settings.remove_uninstalled
-            && update_apps(h, |apps| steam::prune_uninstalled(apps, discovery))?;
-        return Ok(Outcome {
-            changed,
-            games: discovery.games.len(),
-            importable: discovery
-                .games
-                .iter()
-                .filter(|g| {
-                    (!g.shortcut || settings.include_shortcuts)
-                        && steam::importable(g, settings.include_tools)
-                })
-                .count(),
-            covers_waiting: false,
-        });
-    }
-    sync_catalog(h, settings, discovery)
-}
-fn sync_catalog(h: &Shared, settings: &Settings, discovery: &steam::Discovery) -> Result<Outcome> {
     let games = &discovery.games;
-    let selected = steam::select(games, settings, now());
+    let mut selected = if playnite && mode == Sync::Automatic {
+        vec![]
+    } else {
+        steam::select(games, settings, now())
+    };
+    if playnite && !selected.is_empty() {
+        // Skip downloads for existing and dismissed games. Playnite may
+        // still add another while covers are prepared, so check again on save.
+        let doc = h.app_document.read().unwrap();
+        let present = steam::represented(
+            doc["apps"].as_array().map_or(&[], Vec::as_slice),
+            &crate::library::steam_dismissals(&doc),
+        );
+        selected.retain(|game| !present.contains(&game.appid));
+    }
     // Covers are prepared up to the pass's download cap and deadline; the rest get
     // none this pass and are retried on the next (see [`CoverBudget`]).
     let budget = CoverBudget::pass(h, COVER_DOWNLOADS_PER_PASS);
@@ -172,8 +171,28 @@ fn sync_catalog(h: &Shared, settings: &Settings, discovery: &steam::Discovery) -
             "some Steam libraries could not be read; keeping synced entries from those libraries"
         );
     }
-    let changed = update_library(h, |apps, document| {
-        let dismissed = crate::library::dismissed(document);
+    let changed = update_library_with_apps(h, |apps, document, current| {
+        let can_prune = crate::library::can_prune(h, current, |app| {
+            app.extra.get("synced-by").and_then(Value::as_str) == Some("steam")
+        });
+        if playnite {
+            let removed = settings.remove_uninstalled
+                && can_prune
+                && steam::prune_uninstalled(apps, discovery);
+            let added = !selected.is_empty()
+                && steam::add_missing(
+                    apps,
+                    &selected,
+                    settings,
+                    &covers,
+                    &crate::library::steam_dismissals(document),
+                );
+            return removed || added;
+        }
+        if !can_prune {
+            return false;
+        }
+        let dismissed = crate::library::steam_dismissals(document);
         steam::reconcile_checked(apps, &selected, settings, &covers, &dismissed, discovery)
     })?;
     if changed {
@@ -843,7 +862,7 @@ pub fn watch(h: &Shared, roots: &Roots) {
     let now = Instant::now();
     let due = WATCH.lock().unwrap().is_due(current, now);
     if due {
-        match sync_inner(h) {
+        match sync_inner(h, Sync::Automatic) {
             Ok(outcome) => {
                 let mut watch = WATCH.lock().unwrap();
                 watch.record_ok(current, Instant::now());
