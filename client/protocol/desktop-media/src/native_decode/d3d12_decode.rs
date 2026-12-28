@@ -5118,7 +5118,7 @@ mod session_impl {
     }
 
     /// The picture's planes as tight rows of the whole texture.
-    pub(crate) fn read_planes(session: &Session, source: &ID3D12Resource) -> Vec<Vec<u8>> {
+    pub(crate) fn read_planes(session: &Session, source: &ID3D12Resource) -> Result<Vec<Vec<u8>>> {
         use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_FORMAT_P010};
 
         let desc = unsafe { source.GetDesc() };
@@ -5172,9 +5172,9 @@ mod session_impl {
                 )
             },
             "CreateCommittedResource(readback)",
-        )
-        .expect("readback buffer");
-        let readback = readback.expect("readback resource");
+        )?;
+        let readback =
+            readback.ok_or_else(|| D3d12DecodeError::Windows("no readback resource".into()))?;
         let copy_queue: ID3D12CommandQueue = win(
             unsafe {
                 session
@@ -5187,8 +5187,7 @@ mod session_impl {
                     })
             },
             "CreateCommandQueue(DIRECT)",
-        )
-        .expect("copy queue");
+        )?;
         let allocator: ID3D12CommandAllocator = win(
             unsafe {
                 session
@@ -5196,8 +5195,7 @@ mod session_impl {
                     .CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)
             },
             "CreateCommandAllocator(DIRECT)",
-        )
-        .expect("copy allocator");
+        )?;
         let list: ID3D12GraphicsCommandList = win(
             unsafe {
                 session.device.CreateCommandList(
@@ -5208,8 +5206,7 @@ mod session_impl {
                 )
             },
             "CreateCommandList(DIRECT)",
-        )
-        .expect("copy list");
+        )?;
         let mut barriers = Vec::new();
         Session::transition(
             &mut barriers,
@@ -5238,11 +5235,12 @@ mod session_impl {
         Session::release_barriers(&mut barriers);
         drop(src.pResource.take());
         drop(dst.pResource.take());
-        win(unsafe { list.Close() }, "copy list Close").expect("close copy list");
-        let list_any: ID3D12CommandList = win(list.cast(), "cast copy list").expect("cast");
-        let readback_fence: ID3D12Fence =
-            unsafe { session.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }
-                .expect("readback fence");
+        win(unsafe { list.Close() }, "copy list Close")?;
+        let list_any: ID3D12CommandList = win(list.cast(), "cast copy list")?;
+        let readback_fence: ID3D12Fence = win(
+            unsafe { session.device.CreateFence(0, D3D12_FENCE_FLAG_NONE) },
+            "readback fence",
+        )?;
         unsafe { copy_queue.ExecuteCommandLists(&[Some(list_any)]) };
         let ready = win(
             unsafe { copy_queue.Signal(&readback_fence, 1) },
@@ -5262,14 +5260,13 @@ mod session_impl {
                     source.clone(),
                 ));
             }
-            panic!("readback fence: {error}");
+            return Err(error);
         }
         let mut mapped: *mut std::ffi::c_void = ptr::null_mut();
         win(
             unsafe { readback.Map(0, None, Some(&mut mapped)) },
             "Map(readback)",
-        )
-        .expect("map readback");
+        )?;
         let bytes = unsafe { std::slice::from_raw_parts(mapped.cast::<u8>(), total as usize) };
         let mut result = Vec::new();
         for (plane, footprint) in footprints[..planes].iter().enumerate() {
@@ -5283,7 +5280,7 @@ mod session_impl {
             result.push(pixels);
         }
         unsafe { readback.Unmap(0, None) };
-        result
+        Ok(result)
     }
 
     #[cfg(test)]
@@ -5381,8 +5378,8 @@ mod session_impl {
         /// These gates read the first picture before any slot reuse. Verify
         /// both decoded planes and the copy the presenter would receive.
         fn assert_lease_readback(session: &Session, lease: &OutputLease) {
-            let original = read_planes(session, &session.resources[lease.source_index]);
-            let copied = read_planes(session, lease.resource());
+            let original = read_planes(session, &session.resources[lease.source_index]).unwrap();
+            let copied = read_planes(session, lease.resource()).unwrap();
             assert_eq!(copied.len(), original.len());
             for (plane, (src, dst)) in original.iter().zip(&copied).enumerate() {
                 assert!(src.iter().any(|&b| b != 0), "empty decoded plane {plane}");
@@ -5697,7 +5694,7 @@ mod session_impl {
                     let mut present = |session: &Session, lease: OutputLease| {
                         lease.wait().unwrap();
                         if pass == 0 {
-                            let planes = read_planes(session, lease.resource());
+                            let planes = read_planes(session, lease.resource()).unwrap();
                             assert_eq!(planes.len(), 2);
                             for (plane, rows) in planes.iter().zip([1080, 540]) {
                                 let stride = lease.width() as usize * sample_size;

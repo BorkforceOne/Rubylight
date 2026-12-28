@@ -123,21 +123,17 @@ fn decode_clips(
     d3d11: *mut c_void,
     codec: Codec,
 ) -> impl FnMut(&crate::mp4::Clip, usize) -> Result<Vec<Vec<u8>>, String> + Send + 'static {
-    let d3d11 = d3d11 as usize;
+    // A timed-out worker can outlive the renderer. Take a COM reference before spawning it.
+    let adapter = if d3d11.is_null() {
+        Ok(None)
+    } else {
+        // SAFETY: the presenter device is live for this call.
+        unsafe { presenter_adapter(d3d11) }.map(Some)
+    };
     move |clip, pictures| {
-        let d3d11 = d3d11 as *mut c_void;
         let mut parsers = AllCodecParsers::new();
         let mut session: Option<Session> = None;
-        let mut device = if d3d11.is_null() {
-            None
-        } else {
-            // SAFETY: the renderer keeps its device alive while checks run.
-            Some(
-                unsafe { presenter_adapter(d3d11) }
-                    .and_then(create_device)
-                    .map_err(|error| format!("native D3D12VA check refused: {error}"))?,
-            )
-        };
+        let mut device = adapter.clone()?.map(create_device).transpose()?;
         let mut frames = Vec::new();
         for au in clip.samples.iter().take(pictures) {
             let parsed_pictures = parsers
@@ -179,7 +175,8 @@ fn decode_clips(
                     .wait(lease.fence_value())
                     .map_err(|error| error.to_string())?;
                 let planes =
-                    crate::native_decode::d3d12_decode::read_planes(current, lease.resource());
+                    crate::native_decode::d3d12_decode::read_planes(current, lease.resource())
+                        .map_err(|error| error.to_string())?;
                 if planes.len() < 2 {
                     return Err("the picture has no NV12 planes".into());
                 }
