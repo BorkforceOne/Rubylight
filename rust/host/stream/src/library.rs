@@ -516,8 +516,8 @@ pub fn dismissed(document: &Value) -> Vec<String> {
 
 mod dismissals;
 pub use dismissals::dismiss;
+pub(crate) use dismissals::{epic_exclusions, playnite_dismissals, steam_exclusions};
 use dismissals::{launcher_dismissals, undismiss};
-pub(crate) use dismissals::{playnite_dismissals, steam_exclusions};
 
 /// `POST /api/library/restore`: takes deleted games off the list, the ones named by their
 /// `launcher-dismissed` key or, for `None`, all of them, so the next sync adds them again.
@@ -919,7 +919,7 @@ fn sync_discovering_reported(
             )?;
         }
         update_launcher_apps(h, &keeping, |apps, document, keeping| {
-            let (deleted, resolved) = launcher_dismissals(document, &games, &read);
+            let (deleted, resolved) = epic_exclusions(document, apps, &games, &read);
             change =
                 library::reconcile_with_playnite(apps, &games, keeping, &read, &deleted, automatic);
             kept = kept_uninstalled(apps, &games, keeping, &read);

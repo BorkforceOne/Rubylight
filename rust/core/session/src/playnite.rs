@@ -293,7 +293,9 @@ fn apply_game(
     }
     let art = artwork.get(&key(&game.id));
     if let Some((Some(cover), _)) = art {
-        edit.set("image-path", cover.to_string_lossy().replace('\\', "/"));
+        let path = cover.to_string_lossy().replace('\\', "/");
+        edit.set("image-path", path.as_str());
+        edit.set(library::PLAYNITE_COVER, path);
     }
     if let Some((_, Some(icon))) = art {
         edit.set(
@@ -370,10 +372,16 @@ pub fn reconcile(
     dismissed: &[String],
 ) -> bool {
     let mut changed = false;
-    // Keep edits even when an unchanged copy has the same Playnite ID.
+    // Apps with a name baseline were written without a command or working
+    // folder. Keep later edits even if an unchanged copy has the same GUID.
     for app in apps.iter_mut() {
         let name_baseline = field(app, PLAYNITE_NAME);
-        if owned(app) && !name_baseline.is_empty() && field(app, "name") != name_baseline {
+        if owned(app)
+            && !name_baseline.is_empty()
+            && (field(app, "name") != name_baseline
+                || !field(app, "cmd").is_empty()
+                || !field(app, "working-dir").is_empty())
+        {
             library::hand_over(app, "playnite");
             changed = true;
         }
@@ -405,12 +413,42 @@ pub fn reconcile(
         .iter()
         .filter_map(|entry| entry.strip_prefix("steam:")?.parse().ok())
         .collect();
-    ids.extend(
-        games
-            .iter()
-            .filter(|game| game.steam_id.is_some_and(|id| removed.contains(&id)))
-            .map(|game| key(&game.id)),
-    );
+    let dismissed_steam: HashSet<_> = games
+        .iter()
+        .filter(|game| game.steam_id.is_some_and(|id| removed.contains(&id)))
+        .map(|game| key(&game.id))
+        .collect();
+    ids.extend(dismissed_steam.iter().cloned());
+    // An earlier batch may have imported a GUID without its Steam ID.
+    // Once identified, keep edits and defer removal while a game runs.
+    if !dismissed_steam.is_empty() {
+        let before = apps.len();
+        apps.retain_mut(|app| {
+            if !owned(app) {
+                return true;
+            }
+            let id = key(field(app, "playnite-id"));
+            if !dismissed_steam.contains(&id) {
+                return true;
+            }
+            let image = field(app, "image-path");
+            let user_cover = !image.is_empty()
+                && image != field(app, library::PLAYNITE_COVER)
+                && !crate::steamgriddb::fetched_cover(app)
+                && artwork
+                    .get(&id)
+                    .and_then(|(file, _)| file.as_ref())
+                    .is_none_or(|file| file.to_string_lossy().replace('\\', "/") != image);
+            if user_cover || !field(app, "cmd").is_empty() || !field(app, "working-dir").is_empty()
+            {
+                library::hand_over(app, "playnite");
+                changed = true;
+                return true;
+            }
+            mode != SyncMode::Full
+        });
+        changed |= apps.len() != before;
+    }
     let mut flags: HashMap<String, u8> = HashMap::new();
     let mut selected: Vec<&Game> = vec![];
     fn pick<'a>(
@@ -584,8 +622,13 @@ pub fn reconcile(
             if (field(app, "image-path").is_empty() || crate::steamgriddb::fetched_cover(app))
                 && let Some((Some(cover), _)) = artwork.get(&key(&game.id))
             {
+                let supplemental = app.get(library::PLAYNITE_FILL).is_some();
                 let mut edit = AppEdit::new(app);
-                edit.set("image-path", cover.to_string_lossy().replace('\\', "/"));
+                let path = cover.to_string_lossy().replace('\\', "/");
+                edit.set("image-path", path.as_str());
+                if supplemental {
+                    edit.set(library::PLAYNITE_COVER, path);
+                }
                 edit.remove(crate::steamgriddb::COVER_FIELD);
                 changed |= edit.changed();
             }
@@ -692,6 +735,15 @@ fn retire_duplicate_imports(
         }
         if let Some(id) = crate::steam::unchanged_import(app) {
             return !steam.contains(&id);
+        }
+        // A custom Epic cover protects the tile from late deduplication
+        // without preventing the launcher from repairing its launch URI.
+        let image = field(app, "image-path");
+        if !image.is_empty()
+            && image != field(app, library::PLAYNITE_COVER)
+            && !crate::steamgriddb::fetched_cover(app)
+        {
+            return true;
         }
         if !library::synced_by(app, "launcher") || library::edited_outside(app) {
             return true;

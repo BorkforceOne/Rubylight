@@ -60,12 +60,35 @@ pub(crate) fn steam_exclusions(document: &Value, apps: &[Value]) -> Vec<String> 
 /// Recover it by the same Playnite GUID on the next complete export.
 fn backfill(document: &mut Value, keys: &[String], games: &[playnite::Game]) -> bool {
     let missing = unresolved(document, keys);
-    if missing.is_empty() {
+    // Conversely, an incomplete export can have already added a game
+    // dismissed through Steam. Keep its known GUID out of the next batch
+    // even if that batch lacks store IDs again. Restoring clears both.
+    let mut steam: HashMap<u32, _> = keys
+        .iter()
+        .filter(|key| document[STEAM][*key].is_null())
+        .filter_map(|key| Some((key.strip_prefix("steam:")?.parse().ok()?, key)))
+        .collect();
+    if missing.is_empty() && steam.is_empty() {
         return false;
     }
+    let imported: HashSet<_> = document["apps"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|app| library::synced_by(app, "playnite"))
+        .filter_map(|app| app["playnite-id"].as_str())
+        .map(library::playnite_dismissed_key)
+        .collect();
     let mut changed = false;
     for game in games {
         let key = library::playnite_dismissed_key(&game.id);
+        if let Some(id) = game.steam_id
+            && imported.contains(&key)
+            && let Some(store) = steam.remove(&id)
+        {
+            document[STEAM][store] = json!(key);
+            changed = true;
+        }
         if !missing.contains(key.as_str()) {
             continue;
         }
@@ -120,6 +143,48 @@ pub(crate) fn playnite_dismissals(
         }
     }
     keys.extend(extra);
+    (keys, changed)
+}
+
+/// A renamed Playnite tile may predate the original-title field. Suppress
+/// only an unambiguous Epic installation, without editing the saved tile
+/// or recording a dismissal.
+pub(crate) fn epic_exclusions(
+    document: &mut Value,
+    apps: &[Value],
+    games: &[library::Game],
+    read: &[library::Source],
+) -> (Vec<String>, bool) {
+    let (mut keys, changed) = launcher_dismissals(document, games, read);
+    if !read.contains(&library::Source::Epic) {
+        return (keys, changed);
+    }
+    let ids: HashSet<_> = apps
+        .iter()
+        .filter_map(|app| app["playnite-id"].as_str().filter(|id| !id.is_empty()))
+        .map(library::playnite_dismissed_key)
+        .collect();
+    if !ids.is_empty() {
+        crate::playnite::with_complete_games(|catalog| {
+            let titles = library::epic_titles(games);
+            let mut owners = HashMap::new();
+            for game in catalog.iter().filter(|game| epic_plugin(game)) {
+                let name = library::name_key(&game.name);
+                if let Some(Some(id)) = titles.get(&name) {
+                    owners
+                        .entry(*id)
+                        .and_modify(|owner| *owner = None)
+                        .or_insert(Some(game));
+                }
+            }
+            for (id, game) in owners {
+                if game.is_some_and(|game| ids.contains(&library::playnite_dismissed_key(&game.id)))
+                {
+                    keys.push(library::dismissed_key(library::Source::Epic, id));
+                }
+            }
+        });
+    }
     (keys, changed)
 }
 

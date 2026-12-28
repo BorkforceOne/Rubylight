@@ -366,34 +366,29 @@ fn expected_cmd(app: &Value, appid: u32) -> String {
         launch_command(appid)
     }
 }
-/// Whether `app` was edited outside the console since this sync wrote it: its command
-/// is no longer the one the sync writes for its game, or its cover is no longer the
-/// sync's (`steam-artwork-client-path`) while still being a cover of the user's (not
-/// SteamGridDB's, which the sync may replace, and not the placeholder). Such an app is
-/// handed over ([`library::hand_over`]) instead of being rewritten or removed, as a
-/// console save hands a synced app over. An app with no command or no sync cover yet
-/// has nothing to diverge from.
-fn edited_outside(app: &Value, expected: &str) -> bool {
-    let cmd = app.get("cmd").and_then(Value::as_str).unwrap_or("");
-    if !cmd.is_empty() && cmd != expected {
-        return true;
-    }
+/// A custom image is still the user's if Steam only supplied a placeholder
+/// and never wrote a client artwork path.
+fn user_cover(app: &Value) -> bool {
     let previous = app
         .get("steam-artwork-client-path")
         .and_then(Value::as_str)
         .unwrap_or("");
     let image = app.get("image-path").and_then(Value::as_str).unwrap_or("");
-    !previous.is_empty()
-        && !image.is_empty()
+    !image.is_empty()
         && image != previous
         && image != FALLBACK_IMAGE
         && !crate::steamgriddb::fetched_cover(app)
+}
+fn edited_command(app: &Value, expected: &str) -> bool {
+    app["cmd"]
+        .as_str()
+        .is_some_and(|cmd| !cmd.is_empty() && cmd != expected)
 }
 /// Bring the Steam apps this sync owns ([`library::SYNCED_BY`]) in `apps` in line with
 /// `selected`. Every other app belongs to the user, whatever its marker or UUID: it is never
 /// renamed, changed or removed, no second app is added for its game, and only a missing
 /// Steam cover is filled in. A synced app edited outside the console (its command or its
-/// cover no longer the sync's, [`edited_outside`]) is handed over to the user on the way
+/// cover no longer the sync's) is handed over to the user on the way
 /// and from then on left alone like one. Games in `dismissed` (`steam:<appid>`, deleted
 /// from the library) are not added. Returns whether anything changed.
 pub fn reconcile(
@@ -417,7 +412,8 @@ pub(crate) fn unchanged_import(app: &Value) -> Option<u32> {
     let id = app_id_of(app)?;
     (library::synced_by(app, "steam")
         && !is_shortcut_app(app)
-        && !edited_outside(app, &expected_cmd(app, id)))
+        && !user_cover(app)
+        && !edited_command(app, &expected_cmd(app, id)))
     .then_some(id)
 }
 
@@ -439,7 +435,8 @@ pub fn prune_uninstalled(apps: &mut Vec<Value>, discovery: &super::Discovery) ->
             || is_shortcut_app(app)
             || installed.contains(&id)
             || !discovery.allows_removal(app, Some(id))
-            || edited_outside(app, &expected_cmd(app, id))
+            || user_cover(app)
+            || edited_command(app, &expected_cmd(app, id))
     });
     apps.len() != before
 }
@@ -518,7 +515,10 @@ pub fn reconcile_checked(
             let expected = by_id
                 .get(&id.to_string())
                 .map_or_else(|| expected_cmd(app, id), |game| launch_command_for(game));
-            if edited_outside(app, &expected) {
+            let tracked = app["steam-artwork-client-path"]
+                .as_str()
+                .is_some_and(|path| !path.is_empty());
+            if edited_command(app, &expected) || (tracked && user_cover(app)) {
                 library::hand_over(app, "steam");
                 changed = true;
             }
@@ -555,6 +555,12 @@ pub fn reconcile_checked(
                     changed |= edit.changed();
                 }
             }
+            return true;
+        }
+        if user_cover(app) {
+            // No old Steam artwork path to hand over from. Do not remove
+            // this tile as a duplicate or refresh its custom cover.
+            seen.insert(steam_id);
             return true;
         }
         let name = app.get("name").and_then(Value::as_str).unwrap_or("");

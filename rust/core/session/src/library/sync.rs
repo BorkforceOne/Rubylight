@@ -75,6 +75,8 @@ pub const LAUNCHER_NAME: &str = "launcher-name";
 /// Original name of an import made to fill a gap beside Playnite. Only
 /// such imports can be retired when an older Playnite ID resolves.
 pub const PLAYNITE_FILL: &str = "playnite-fill-name";
+/// The last cover assigned by Playnite or to an Epic import beside it.
+pub(crate) const PLAYNITE_COVER: &str = "playnite-cover";
 /// The app field holding the command the launcher gave the game when its app was made:
 /// the baseline the sync refreshes launch fields from only while the app still carries
 /// it, and hands the app over when it no longer does.
@@ -429,6 +431,9 @@ pub fn reconcile_with_playnite(
                     .is_some_and(|title| matches!(titles.get(&title), Some(Some(_))))
                 {
                     app[PLAYNITE_FILL] = app["name"].clone();
+                    if app["image-path"].is_string() {
+                        app[PLAYNITE_COVER] = app["image-path"].clone();
+                    }
                 }
             }
         }
@@ -637,6 +642,9 @@ fn repair_covers<'a>(
         }
         if let Some(cover) = covers.get(&(source, source.install_key(id))) {
             app["image-path"] = json!(cover.to_string_lossy().replace('\\', "/"));
+            if app.get(PLAYNITE_FILL).is_some() {
+                app[PLAYNITE_COVER] = app["image-path"].clone();
+            }
             if let Some(fields) = app.as_object_mut() {
                 fields.remove(crate::steamgriddb::COVER_FIELD);
             }

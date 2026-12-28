@@ -1470,6 +1470,11 @@ fn late_alias_epic_dismissal_retires_a_cold_import_only_after_a_complete_export(
     };
     export(&mut apps, &mut doc, SyncMode::AddOnly);
     assert_eq!(apps.len(), 1);
+    let mut edited = apps.clone();
+    edited[0]["image-path"] = json!("mine.png");
+    let original = edited.clone();
+    export(&mut edited, &mut doc.clone(), SyncMode::Full);
+    assert_eq!(edited, original);
     assert!(export(&mut apps, &mut doc, SyncMode::Full));
     assert!(apps.is_empty());
     assert_eq!(import(&mut apps, &mut doc).added, 0);

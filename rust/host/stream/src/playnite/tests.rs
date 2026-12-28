@@ -823,6 +823,7 @@ fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
         "manual",
         "external",
         "cover",
+        "new-cover",
         "rename",
     ] {
         let f = crate::state::test_support::Fixture::new();
@@ -871,7 +872,10 @@ fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
             .unwrap()
         };
         assert!(steam_pass());
-        let user_copy = matches!(legacy, "manual" | "external" | "cover" | "rename");
+        let user_copy = matches!(
+            legacy,
+            "manual" | "external" | "cover" | "new-cover" | "rename"
+        );
         if user_copy {
             crate::steam::update_apps(host, |apps| {
                 let app = apps.last_mut().unwrap();
@@ -880,6 +884,10 @@ fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
                     "cover" => {
                         app["steam-artwork-client-path"] = json!("old.png");
                         app["image-path"] = json!("mine.png");
+                    }
+                    "new-cover" => {
+                        assert!(app.get("steam-artwork-client-path").is_none());
+                        app["image-path"] = json!("new.png");
                     }
                     "rename" => app["name"] = json!("custom"),
                     _ => app["cmd"] = json!("custom.exe"),
@@ -926,4 +934,145 @@ fn late_alias_export_retires_only_the_temporary_steam_tile_after_exit() {
         assert!(!export(true));
         assert_eq!(*host.app_document.read().unwrap(), saved);
     }
+}
+
+#[test]
+fn late_alias_steam_dismissal_waits_for_a_complete_export_and_a_stopped_unedited_tile() {
+    for edit in ["none", "command", "name", "cover", "manual"] {
+        let f = crate::state::test_support::Fixture::new();
+        let host = &f.host;
+        let desktop = host.apps.read().unwrap()[0].clone();
+        let before = host.apps.read().unwrap().len();
+        let mut settings = Settings::from_config(&Default::default());
+        settings.fullscreen_entry = false;
+        crate::steam::update_library(host, |_, document| {
+            document["launcher-dismissed"] = json!(["steam:570"]);
+            true
+        })
+        .unwrap();
+        let export = |steam_id, complete| {
+            let game = Game {
+                id: "legacy".into(),
+                name: "Game".into(),
+                installed: true,
+                plugin_name: "Steam Library".into(),
+                steam_id,
+                ..Default::default()
+            };
+            apply_catalog(host, &[game], complete, &settings, &Artwork::new()).unwrap()
+        };
+        assert!(export(None, false));
+        assert_eq!(host.apps.read().unwrap().len(), before + 1);
+        crate::steam::update_apps(host, |apps| {
+            let app = apps.last_mut().unwrap();
+            match edit {
+                "command" => app["cmd"] = json!("mine.exe"),
+                "name" => app["name"] = json!("My name"),
+                "cover" => app["image-path"] = json!("mine.png"),
+                "manual" => butterpollo_session::library::hand_over(app, "playnite"),
+                _ => return false,
+            }
+            true
+        })
+        .unwrap();
+        export(None, false);
+        export(Some(570), false);
+        assert_eq!(host.apps.read().unwrap().len(), before + 1);
+        let mut running =
+            crate::process::RunningApp::with_environment(&desktop, Default::default()).unwrap();
+        running.id = host.apps.read().unwrap().last().unwrap().id();
+        *host.current_app.lock().unwrap() = Some(running);
+        export(Some(570), true);
+        assert_eq!(host.apps.read().unwrap().len(), before + 1);
+        host.current_app.lock().unwrap().take();
+        export(Some(570), true);
+        assert!(!export(Some(570), true));
+        if edit == "none" {
+            assert!(!export(None, false));
+        }
+        let doc = host.app_document.read().unwrap();
+        assert_eq!(doc["launcher-dismissed"], json!(["steam:570"]));
+        let apps = doc["apps"].as_array().unwrap();
+        assert_eq!(apps.len(), before + usize::from(edit != "none"), "{edit}");
+        if edit != "none" {
+            let app = apps.last().unwrap();
+            assert!(app.get("synced-by").is_none());
+            match edit {
+                "command" => assert_eq!(app["cmd"], "mine.exe"),
+                "name" => assert_eq!(app["name"], "My name"),
+                "cover" => assert_eq!(app["image-path"], "mine.png"),
+                _ => (),
+            }
+        } else {
+            drop(doc);
+            let restored = crate::library::restore(host, Some(&["steam:570".into()])).unwrap();
+            assert_eq!(restored["restored"], 1);
+            assert!(export(Some(570), true));
+            assert!(!export(Some(570), true));
+        }
+    }
+}
+
+#[test]
+fn late_alias_renamed_legacy_epic_tile_survives_repeated_store_syncs_without_a_copy() {
+    use butterpollo_session::library;
+    let _catalog = catalog_test();
+    *CATALOG.lock().unwrap() = Catalog::default();
+    let epic = library::epic(include_bytes!(
+        "../../../../core/session/src/library/fixtures/epic.item"
+    ))
+    .unwrap()
+    .unwrap();
+    let games = [Game {
+        id: "old".into(),
+        name: epic.name.clone(),
+        plugin_name: "Epic Library".into(),
+        installed: true,
+        ..Default::default()
+    }];
+    let manual = json!({"name":"My title","cmd":"hand-edited.exe","playnite-id":"OLD","playnite-managed":"manual"});
+    let mut apps = vec![manual.clone()];
+    let mut doc = json!({});
+    let import = |apps: &mut Vec<Value>, doc: &mut Value| {
+        let records = std::slice::from_ref(&epic);
+        let read = [library::Source::Epic];
+        let (keys, _) = crate::library::epic_exclusions(doc, apps, records, &read);
+        library::reconcile_with_playnite(apps, records, &Default::default(), &read, &keys, false)
+            .added
+    };
+    let export = |apps: &mut Vec<Value>| {
+        playnite::reconcile(
+            apps,
+            &games,
+            &Settings::from_config(&Default::default()),
+            0,
+            &Artwork::new(),
+            playnite::SyncMode::Full,
+            &[],
+        )
+    };
+    assert_eq!(import(&mut apps, &mut doc), 1);
+    assert!(export(&mut apps));
+    assert_eq!(apps.as_slice(), std::slice::from_ref(&manual));
+    *CATALOG.lock().unwrap() = Catalog {
+        can_prune: true,
+        games: games.to_vec(),
+        ..Default::default()
+    };
+    let added = import(&mut apps, &mut doc);
+    let refreshed = export(&mut apps);
+    let repeated = import(&mut apps, &mut doc);
+    CATALOG.lock().unwrap().games.push(Game {
+        id: "another".into(),
+        ..games[0].clone()
+    });
+    let ambiguous = import(&mut apps.clone(), &mut doc);
+    *CATALOG.lock().unwrap() = Catalog::default();
+    assert_eq!((added, refreshed, repeated), (0, false, 0));
+    assert_eq!(
+        ambiguous, 1,
+        "two different GUIDs share the same Epic title"
+    );
+    assert_eq!(apps, [manual]);
+    assert_eq!(doc, json!({}));
 }
