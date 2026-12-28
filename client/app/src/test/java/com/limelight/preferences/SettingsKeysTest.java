@@ -332,6 +332,7 @@ public class SettingsKeysTest {
         reads.put("list_gyro_button", new Read("always", "hold_l2", c -> c.gyroButton));
         reads.put("checkbox_report_device_battery", new Read(false, true, c -> c.reportDeviceBattery));
         reads.put("checkbox_vibrate_fallback", new Read(false, true, c -> c.vibrateFallbackToDevice));
+        reads.put("checkbox_vibrate_always", new Read(false, true, c -> c.vibrateAlways));
         reads.put("seekbar_vibrate_fallback_strength", new Read(100, 150, c -> c.vibrateFallbackToDeviceStrength));
         reads.put("list_steam_haptics_target", new Read("controller", "device", c -> c.steamHapticsTarget));
         reads.put("list_emulated_controller", new Read("auto", "steam", c -> c.emulatedController));

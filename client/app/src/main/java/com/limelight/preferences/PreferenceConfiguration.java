@@ -231,6 +231,7 @@ public class PreferenceConfiguration extends SettingsCatalogGen {
 
     public boolean vibrateOsc;
     public boolean vibrateFallbackToDevice;
+    public boolean vibrateAlways;
     public int vibrateFallbackToDeviceStrength;
     /** Where Steam Controller haptics ({@code 0x5504}) play: "controller", "device", or "both". */
     public String steamHapticsTarget = DEFAULT_STEAM_HAPTICS_TARGET;

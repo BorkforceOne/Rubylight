@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">Manettes</string>
     <string name="title_checkbox_vibrate_fallback">Faire vibrer l’appareil</string>
     <string name="summary_checkbox_vibrate_fallback">Fait vibrer cet appareil pour le Joueur 1 lorsque la manette n’a pas de moteurs de vibration.</string>
+    <string name="title_checkbox_vibrate_always">Toujours faire vibrer cet appareil</string>
+    <string name="summary_checkbox_vibrate_always">Ressentez ici les vibrations du joueur 1 même si la manette vibre. Activez cette option si ses moteurs sont faibles ou défectueux.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Intensité de vibration de l’appareil</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Intensité des vibrations de secours de l’appareil.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>

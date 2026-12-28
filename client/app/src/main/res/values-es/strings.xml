@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">Mandos</string>
     <string name="title_checkbox_vibrate_fallback">Vibrar el dispositivo para la vibración</string>
     <string name="summary_checkbox_vibrate_fallback">Hace vibrar este dispositivo con la vibración del Jugador 1 cuando el mando no tiene motores de vibración.</string>
+    <string name="title_checkbox_vibrate_always">Vibrar siempre en este dispositivo</string>
+    <string name="summary_checkbox_vibrate_always">Siente aquí la vibración del jugador 1 aunque vibre el mando. Activa esta opción si los motores del mando son débiles o están averiados.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Intensidad de vibración del dispositivo</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Intensidad de la vibración de respaldo del dispositivo.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>

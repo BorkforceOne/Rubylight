@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">Контроллеры</string>
     <string name="title_checkbox_vibrate_fallback">Вибрация устройства вместо контроллера</string>
     <string name="summary_checkbox_vibrate_fallback">Использовать вибрацию этого устройства для Игрока 1, если в контроллере нет вибромоторов.</string>
+    <string name="title_checkbox_vibrate_always">Всегда включать вибрацию на устройстве</string>
+    <string name="summary_checkbox_vibrate_always">Вибрация игрока 1 ощущается здесь, даже когда геймпад вибрирует. Включите, если моторы геймпада слабые или сломаны.</string>
     <string name="title_seekbar_vibrate_fallback_strength">Сила вибрации устройства</string>
     <string name="summary_seekbar_vibrate_fallback_strength">Сила резервной вибрации устройства.</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>

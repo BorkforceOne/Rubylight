@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">手柄</string>
     <string name="title_checkbox_vibrate_fallback">用设备振动代替手柄振动</string>
     <string name="summary_checkbox_vibrate_fallback">当手柄没有振动马达时，用此设备的振动代替玩家 1 的手柄振动。</string>
+    <string name="title_checkbox_vibrate_always">始终在此设备上振动</string>
+    <string name="summary_checkbox_vibrate_always">即使手柄振动，此设备也会同步响应玩家 1 的振动。手柄马达振动微弱或损坏时可开启。</string>
     <string name="title_seekbar_vibrate_fallback_strength">设备振动强度</string>
     <string name="summary_seekbar_vibrate_fallback_strength">设备代替手柄振动时的强度。</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>

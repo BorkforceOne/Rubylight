@@ -1300,6 +1300,12 @@ type = "String"
 value = "checkbox_vibrate_fallback"
 
 [[android_const]]
+name = "VIBRATE_ALWAYS_PREF_STRING"
+vis = "package"
+type = "String"
+value = "checkbox_vibrate_always"
+
+[[android_const]]
 name = "VIBRATE_FALLBACK_STRENGTH_PREF_STRING"
 vis = "package"
 type = "String"
@@ -1991,6 +1997,12 @@ value = true
 
 [[android_const]]
 name = "DEFAULT_VIBRATE_FALLBACK"
+vis = "package"
+type = "boolean"
+value = false
+
+[[android_const]]
+name = "DEFAULT_VIBRATE_ALWAYS"
 vis = "package"
 type = "boolean"
 value = false
@@ -2891,6 +2903,17 @@ kind = "bool"
 xml_default = "false"
 scope = "global"
 advice = "Enable to feel host rumble on this device when the controller has no rumble motors."
+
+[[android_setting]]
+key = "checkbox_vibrate_always"
+category = "category_gamepad_settings"
+tier = "more"
+kind = "bool"
+xml_default = "false"
+scope = "global"
+shown_while = { parent = "checkbox_vibrate_fallback", on = true }
+shown_only = "while Vibrate device for rumble is on"
+advice = "Feel Player 1 rumble here even when the controller vibrates. Turn this on if the controller’s motors are weak or broken."
 
 [[android_setting]]
 key = "seekbar_vibrate_fallback_strength"

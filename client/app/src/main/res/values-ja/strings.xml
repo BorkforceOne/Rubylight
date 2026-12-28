@@ -131,6 +131,8 @@
     <string name="category_gamepad_settings">コントローラー</string>
     <string name="title_checkbox_vibrate_fallback">振動をデバイスで再現</string>
     <string name="summary_checkbox_vibrate_fallback">コントローラーに振動モーターがない場合、プレイヤー 1 の振動をこのデバイスの振動で再現します。</string>
+    <string name="title_checkbox_vibrate_always">この端末を常に振動させる</string>
+    <string name="summary_checkbox_vibrate_always">コントローラーが振動するときも、プレイヤー1の振動をこの端末で感じられます。コントローラーの振動が弱い場合やモーターが故障した場合にオンにしてください。</string>
     <string name="title_seekbar_vibrate_fallback_strength">デバイスの振動の強さ</string>
     <string name="summary_seekbar_vibrate_fallback_strength">コントローラーの代わりにこのデバイスが振動するときの強さです。</string>
     <string name="suffix_seekbar_vibrate_fallback_strength">%</string>
