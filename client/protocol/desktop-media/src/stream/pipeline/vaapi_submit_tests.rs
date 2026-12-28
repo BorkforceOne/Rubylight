@@ -757,8 +757,18 @@ fn ffmpeg_picture(shared: &Shared, number: u32, size: (usize, usize)) -> Option<
 }
 
 #[test]
-#[ignore = "requires a VA-API device and libva (Linux host/NUC)"]
+#[ignore = "known failure on Mesa 26.3.2: native and FFmpeg VA-API silently show damaged pictures without recovery"]
 fn vaapi_damaged_frames_do_not_panic_or_show_wrong_pictures() {
+    damaged_frames(true);
+}
+
+#[test]
+#[ignore = "requires VA-API H.264 and HEVC"]
+fn vaapi_damaged_frames_compare_with_ffmpeg() {
+    damaged_frames(false);
+}
+
+fn damaged_frames(strict: bool) {
     let mut failures = Vec::new();
     for (name, codec, bytes) in clips() {
         let clip = crate::mp4::read(bytes).unwrap();
@@ -783,6 +793,27 @@ fn vaapi_damaged_frames_do_not_panic_or_show_wrong_pictures() {
             assert_eq!(pair.software.drain(), 0);
             pair.receive();
             let samples = damaged.samples.iter().collect::<Vec<_>>();
+            let frames = stream_frames(format_of(codec), &samples, |index| index % 20 == 0);
+            assert_eq!(frames.len(), samples.len());
+            if strict {
+                let mut requested = false;
+                for frame in frames {
+                    requested |= pair.native.submit(&frame) == DecodeStatus::NeedIdr;
+                    if pair.native.vaapi_direct.is_none() {
+                        break;
+                    }
+                    if !lock(&pair.shared.frames).is_empty()
+                        && let Err(why) = pair.compare_picture(frame.number)
+                    {
+                        failures.push(format!("{name} removed slice {slice:?}: {why}"));
+                        break;
+                    }
+                }
+                if !requested && pair.native.vaapi_direct.is_some() {
+                    failures.push(format!("{name} removed slice {slice:?}: no recovery"));
+                }
+                continue;
+            }
             let shared = Shared::new(Arc::new(|| {}), 8);
             let mut ffmpeg = Decoder::new(shared.clone(), Hardware::Vaapi)
                 .with_native_decoding(NativeDecoding::Off);
@@ -792,7 +823,7 @@ fn vaapi_damaged_frames_do_not_panic_or_show_wrong_pictures() {
             pair.native.hardware = Hardware::Vaapi;
             let mut requests = [0; 2];
             let mut wrong = [0; 2];
-            for frame in stream_frames(format_of(codec), &samples, |index| index % 20 == 0) {
+            for frame in frames {
                 let number = frame.number;
                 let label = format!("{name} removed slice {slice:?} frame {number}");
                 let reference = ffmpeg.submit(&frame);
