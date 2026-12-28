@@ -13,7 +13,8 @@ class TestPaths(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.target = pathlib.Path(tmp.name).resolve() / 'warm slot'
+        self.base = pathlib.Path(tmp.name).resolve() / 'warm slot'
+        self.target = pathlib.Path(f'{self.base}-client')
         self.deps = self.target / 'debug' / 'deps'
         self.deps.mkdir(parents=True)
 
@@ -56,20 +57,28 @@ class TestPaths(unittest.TestCase):
         with self.assertRaises(ValueError), paths.staged(data, self.target):
             self.fail('outside the build folder')
 
+    def link_directory(self, path):
+        outside = self.target.parent / 'outside'
+        path.rename(outside)
+        try:
+            path.symlink_to(outside, target_is_directory=True)
+        except OSError:
+            # Windows developer mode is optional. A junction has the same reparse flag.
+            outside.rename(path)
+            lstat = pathlib.Path.lstat
+
+            def junction(item):
+                return mock.Mock(st_mode=0, st_file_attributes=1024) if item == path else lstat(item)
+
+            self.enterContext(mock.patch.object(pathlib.Path, 'lstat', junction))
+            return path
+        return outside
+
     def test_build_outside_the_lease_and_linked_directories_are_rejected(self):
         data = self.metadata()
         with self.assertRaisesRegex(ValueError, 'leased slot'), paths.staged(data, self.target.parent):
             self.fail('wrong lease')
-        unlinked = self.target / 'real-deps'
-        self.deps.rename(unlinked)
-        try:
-            self.deps.symlink_to(unlinked, target_is_directory=True)
-        except OSError:
-            # Windows developer mode is optional. A junction has the same reparse flag.
-            with mock.patch.object(pathlib.Path, 'lstat', return_value=mock.Mock(st_mode=0, st_file_attributes=1024)):
-                with self.assertRaisesRegex(OSError, 'Linked path'):
-                    paths.check_path(self.deps)
-            return
+        unlinked = self.link_directory(self.deps)
         with self.assertRaisesRegex(OSError, 'Linked path'), paths.staged(data, self.target):
             self.fail('escaped through a symlink')
         with mock.patch.object(paths.subprocess, 'Popen') as start:
@@ -77,6 +86,61 @@ class TestPaths(unittest.TestCase):
                 paths.run_tests(paths.commands(['cargo', 'nextest', 'run']), dev.ROOT, {}, self.target)
             start.assert_not_called()
         self.assertFalse(list(unlinked.glob('*-local-test.exe')))
+
+    def test_linked_debug_never_reaches_fingerprint_invalidation(self):
+        marker = pathlib.Path('.fingerprint/nightjar-core-0123456789abcdef')
+        (self.deps.parent / marker).mkdir(parents=True)
+        outside = self.link_directory(self.deps.parent)
+        slot = dev.build_lock.HandleSlot(self.target.with_suffix('.lock'))
+        with mock.patch.object(dev, 'sys', platform='win32'), mock.patch.object(dev.build_lock, 'prune_pool'), \
+                mock.patch.object(dev, 'local_packages', return_value={'nightjar-core'}), \
+                mock.patch.object(dev, 'fingerprint_dirs', wraps=dev.fingerprint_dirs) as scan:
+            for taken, target in [({'client target': slot}, None), ({}, self.base)]:
+                with self.assertRaisesRegex(OSError, 'Linked path'):
+                    dev.stage_target(dev.Check('client', 'client'), taken, dev.ROOT, target)
+            scan.assert_not_called()
+        self.assertTrue((outside / marker).is_dir())
+        self.assertFalse((self.target / dev.STAMP).exists())
+        self.assertFalse(slot.path.with_suffix('.owner').exists())
+
+    def execute_local(self, fast=False):
+        with mock.patch.object(dev, 'sys', platform='win32'), mock.patch.object(dev, 'client_env', return_value={}), \
+                mock.patch.object(dev.shutil, 'which', return_value='cargo'), mock.patch.object(dev.build_lock, 'cargo_jobs', return_value=1):
+            return dev.execute(dev.Check('client', 'client', ['nightjar-core']), dev.ROOT,
+                               self.target.parent / 'check.log', self.target, local=True, fast=fast)
+
+    def test_linked_deps_stops_local_checks_including_clippy(self):
+        self.link_directory(self.deps)
+        with mock.patch.object(dev.subprocess, 'Popen') as start:
+            for fast in (False, True):
+                with self.assertRaisesRegex(OSError, 'Linked path'):
+                    self.execute_local(fast)
+            start.assert_not_called()
+
+    def test_only_a_real_test_failure_continues_to_local_clippy(self):
+        with mock.patch.object(paths, 'run_tests', return_value=8) as runner, \
+                mock.patch.object(dev.subprocess, 'Popen') as start:
+            start.return_value.__enter__.return_value.wait.return_value = 0
+            self.assertFalse(self.execute_local())
+            start.assert_called_once()
+            self.assertEqual(start.call_args.args[0][:2], ['cargo', 'clippy'])
+            start.reset_mock()
+            runner.side_effect = OSError('Cannot stage the Windows network tests')
+            with self.assertRaisesRegex(OSError, 'Cannot stage'):
+                self.execute_local()
+            start.assert_not_called()
+
+    def test_clippy_rechecks_a_triple_output_created_by_the_build(self):
+        def build(*_):
+            output = self.target / 'x86_64-pc-windows-msvc' / 'debug' / 'build'
+            output.mkdir(parents=True)
+            self.link_directory(output)
+            return 0
+
+        with mock.patch.object(paths, 'run_tests', side_effect=build), mock.patch.object(dev.subprocess, 'Popen') as start:
+            with self.assertRaisesRegex(OSError, 'Linked path'):
+                self.execute_local()
+            start.assert_not_called()
 
     def test_conflicting_target_is_rejected_before_starting_the_compiler(self):
         with mock.patch.object(paths.subprocess, 'Popen') as start:

@@ -67,15 +67,28 @@ def remove_copy(path, original):
 
 
 def check_path(path, *, before_build=False):
-    for item in (path, *path.parents):
+    for item in (*reversed(path.parents), path):
         try:
             state = item.lstat()
         except FileNotFoundError:
             if before_build:  # Cargo creates a cold target.
-                continue
+                return
             raise
         if stat.S_ISLNK(state.st_mode) or getattr(state, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
             raise OSError(f'Linked path in the test slot: {item}')
+
+
+def preflight(target):
+    """Check both Cargo layouts before claiming the slot or building in it."""
+    def check_build(base):
+        for folder in ('deps', '.fingerprint', 'build'):
+            check_path(base / 'debug' / folder, before_build=True)
+
+    target = pathlib.Path(target).absolute()
+    check_build(target)
+    for triple in target.glob('*-windows-*'):
+        if triple.is_dir():
+            check_build(triple)
 
 
 @contextlib.contextmanager
@@ -122,10 +135,7 @@ def run_tests(pair, cwd, env, target, log=None):
     for index, word in enumerate(build):
         if word == '--target-dir' and pathlib.Path(cwd) / build[index + 1] != target:
             raise OSError('Pass --target-dir before the cargo separator to lease that folder.')
-    check_path(target / 'debug' / 'deps', before_build=True)
-    for triple in target.glob('*-windows-*'):
-        if triple.is_dir():
-            check_path(triple / 'debug' / 'deps', before_build=True)
+    preflight(target)
     with tempfile.TemporaryDirectory() as folder:
         path = pathlib.Path(folder) / 'tests.json'
         with path.open('wb') as out:

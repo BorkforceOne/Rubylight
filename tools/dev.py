@@ -1001,6 +1001,12 @@ def stage_groups(check, root, args):
     return []
 
 
+def preflight_client_target(check, target):
+    if sys.platform == 'win32' and check.kind in ('client', 'interop'):
+        import windows_test_paths
+        windows_test_paths.preflight(target)
+
+
 def stage_target(check, taken, root, target_dir=None, **slot_options):
     """The target dir of a Cargo or Gradle check, claimed for this checkout: its pool slot, else
     --target-dir (the client's and gradle's beside it, the service's inside it). None for other checks."""
@@ -1008,6 +1014,7 @@ def stage_target(check, taken, root, target_dir=None, **slot_options):
         return None
     slot = taken.get('host target') or taken.get('client target') or taken.get('gradle target')
     if slot is not None:
+        preflight_client_target(check, slot.path.with_suffix(''))
         return claim_slot(slot.path, root, **slot_options)
     if target_dir is None:
         return None
@@ -1016,6 +1023,7 @@ def stage_target(check, taken, root, target_dir=None, **slot_options):
         target = pathlib.Path(f'{target}-client')
     elif check.kind == 'gradle':
         target = pathlib.Path(f'{target}-gradle')
+    preflight_client_target(check, target)
     claim_target(target, root)
     return target
 
@@ -1572,12 +1580,15 @@ def _run(command, log, cwd, env, shell, json_messages, client_target=None):
                 f.write(f'{command[0]} is not on PATH\n')
                 return 127
             command = [program, *command[1:]]
+        if sys.platform == 'win32' and client_target and not shell:
+            # A staging error stops the whole client check. Only a command's exit
+            # status should let --local collect more diagnostics in the same slot.
+            import windows_test_paths
+            pair = windows_test_paths.commands(command)
+            if pair:
+                return windows_test_paths.run_tests(pair, cwd, env, client_target, f)
+            windows_test_paths.preflight(client_target)
         try:
-            if sys.platform == 'win32' and client_target and not shell and command[1:3] == ['nextest', 'run']:
-                import windows_test_paths
-                pair = windows_test_paths.commands(command)
-                if pair:
-                    return windows_test_paths.run_tests(pair, cwd, env, client_target, f)
             if not json_messages:
                 return wait_child(subprocess.Popen(command, cwd=cwd, env=env, shell=shell, stdout=f, stderr=subprocess.STDOUT))
             with subprocess.Popen(command, cwd=cwd, env=env, shell=shell,
@@ -1932,6 +1943,7 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         finally:
             end_user_idle(root, env, mark)
     if check.kind == 'client':
+        preflight_client_target(check, target)
         env = client_env(target, fast=fast, lock_directory=lock_directory, incremental=incr)
         sample_cache(env)
         jobs = str(build_lock.cargo_jobs(lock_directory))
