@@ -181,6 +181,13 @@ impl HdrStatsReadout {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct QueuedStats {
+    conversion: u64,
+    grid: (u32, u32),
+    p010: bool,
+}
+
 struct StatsSlot {
     allocator: ID3D12CommandAllocator,
     list: ID3D12GraphicsCommandList,
@@ -189,7 +196,7 @@ struct StatsSlot {
     mapped: *const u32,
     /// The conversion and grid `convert` left for
     /// [`Converter::submit_hdr_stats`].
-    queued: Option<(u64, (u32, u32))>,
+    queued: Option<QueuedStats>,
     /// The conversion the slot's last pass measured and its sample count;
     /// `None` once the slot converts again.
     measured: Option<(u64, u64)>,
@@ -199,6 +206,12 @@ pub(super) struct HdrStats {
     root: ID3D12RootSignature,
     clear: ID3D12PipelineState,
     pass: ID3D12PipelineState,
+    /// Direct-converted P010 variant (`hdr_stats_p010_cs`), created lazily on
+    /// the first direct HDR statistics pass so copy-only streams pay nothing.
+    pass_p010: Option<ID3D12PipelineState>,
+    /// Whether the compute device supports `SHADER_LOAD` on P010's luma/chroma
+    /// SRV plane formats (`R16_UNORM` and `R16G16_UNORM`).
+    pub(super) supports_p010: bool,
     /// The words the pass accumulates into, in COMMON between passes.
     words: ID3D12Resource,
     slots: Vec<StatsSlot>,
@@ -246,9 +259,11 @@ impl HdrStats {
     /// source views and constants, unchanged until the list has run;
     /// `readback` is a READBACK buffer of at least `BYTES` in COPY_DEST; the
     /// words are in COMMON.
+    #[allow(clippy::too_many_arguments)]
     pub(super) unsafe fn record(
         &self,
         list: &ID3D12GraphicsCommandList,
+        pass: &ID3D12PipelineState,
         heap: &ID3D12DescriptorHeap,
         views: D3D12_GPU_DESCRIPTOR_HANDLE,
         config: u64,
@@ -274,7 +289,7 @@ impl HdrStats {
             list.SetPipelineState(&self.clear);
             list.Dispatch((WORDS as u32).div_ceil(64), 1, 1);
             list.ResourceBarrier(&[uav_barrier()]);
-            list.SetPipelineState(&self.pass);
+            list.SetPipelineState(pass);
             list.Dispatch(grid.0.div_ceil(16), grid.1.div_ceil(16), 1);
             let mut barriers = [transition(
                 &self.words,
@@ -297,6 +312,9 @@ impl HdrStats {
         work.keep(&self.root);
         work.keep(&self.clear);
         work.keep(&self.pass);
+        if let Some(pass_p010) = &self.pass_p010 {
+            work.keep(pass_p010);
+        }
         work.keep(&self.words);
         for slot in &self.slots {
             work.keep(&slot.allocator);
@@ -367,16 +385,45 @@ impl Converter {
                 });
             }
         }
+        let supports_p010 = [DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R16G16_UNORM]
+            .into_iter()
+            .all(|fmt| {
+                require_format_support(
+                    device,
+                    fmt,
+                    D3D12_FORMAT_SUPPORT1_TEXTURE2D | D3D12_FORMAT_SUPPORT1_SHADER_LOAD,
+                    D3D12_FORMAT_SUPPORT2_NONE,
+                )
+                .is_ok()
+            });
         self.hdr_stats = Some(Box::new(HdrStats {
             root,
             clear,
             pass,
+            pass_p010: None,
+            supports_p010,
             words,
             slots,
             stopped: false,
             last_desktop: None,
         }));
         Ok(())
+    }
+
+    /// Whether HDR dynamic metadata statistics (if enabled) can measure a
+    /// direct-converted PQ P010 capture on this device.
+    pub(super) fn hdr_stats_supports_p010(&self) -> bool {
+        self.hdr_stats
+            .as_deref()
+            .is_none_or(|stats| stats.supports_p010)
+    }
+
+    /// Whether active HDR dynamic metadata statistics prevent direct conversion
+    /// on this device (only when P010 plane SRV shader loads are unsupported).
+    pub(crate) fn hdr_stats_blocks_direct(&self) -> bool {
+        self.hdr_stats
+            .as_deref()
+            .is_some_and(|stats| !stats.supports_p010)
     }
     /// No more statistics passes: dynamic metadata is off for the rest of
     /// the stream. Passes left queued are dropped, so their slots hand the
@@ -450,7 +497,18 @@ impl Converter {
         if update_desktop_stats_key(&mut stats.last_desktop, capture_info, self.values) {
             return;
         }
-        stats.slots[slot].queued = Some((conversion, grid(self.values[0], self.values[1])));
+        let p010 = self.slots[slot]
+            .capture
+            .as_ref()
+            .is_some_and(|capture| capture.direct_rgb().is_some());
+        if p010 && !stats.supports_p010 {
+            return;
+        }
+        stats.slots[slot].queued = Some(QueuedStats {
+            conversion,
+            grid: grid(self.values[0], self.values[1]),
+            p010,
+        });
         self.slots[slot].stats = QUEUED;
     }
     /// Submit the statistics passes `convert` left, oldest first. Call it
@@ -463,15 +521,43 @@ impl Converter {
             let Some(stats) = self.hdr_stats.as_deref_mut() else {
                 return Ok(());
             };
-            let Some((slot, (conversion, grid))) = (0..SLOTS)
+            let Some((slot, queued)) = (0..SLOTS)
                 .filter_map(|slot| stats.slots[slot].queued.map(|queued| (slot, queued)))
-                .min_by_key(|&(_, (conversion, _))| conversion)
+                .min_by_key(|&(_, queued)| queued.conversion)
             else {
                 return Ok(());
             };
+            let (conversion, grid) = (queued.conversion, queued.grid);
             self.compute.ensure_active()?;
             stats.slots[slot].queued = None;
             self.slots[slot].stats = 0;
+            let pass_override = if queued.p010 {
+                let Some(source) = self.slots[slot].inputs[0].clone() else {
+                    continue;
+                };
+                let p010 = match &stats.pass_p010 {
+                    Some(p010) => p010.clone(),
+                    None => {
+                        let created =
+                            pipeline(&self.compute.device, &stats.root, b"hdr_stats_p010_cs\0")?;
+                        stats.pass_p010 = Some(created.clone());
+                        created
+                    }
+                };
+                // SAFETY: `convert` waited for the slot's previous lists (`Slot::last`) before
+                // `record_direct` ran (which never reads the descriptor heap), so `slot`'s SRV
+                // descriptors are idle and `source` is a live P010 texture on this device.
+                unsafe {
+                    self.update_p010_srvs(slot, &source);
+                }
+                Some(p010)
+            } else {
+                None
+            };
+            let Some(stats) = self.hdr_stats.as_deref_mut() else {
+                return Ok(());
+            };
+            let pass = pass_override.as_ref().unwrap_or(&stats.pass);
             let StatsSlot {
                 allocator,
                 list,
@@ -489,7 +575,7 @@ impl Converter {
                 let config = self.constants.GetGPUVirtualAddress() + (slot * 256) as u64;
                 allocator.Reset()?;
                 list.Reset(allocator, None)?;
-                stats.record(list, &self.heap, views, config, grid, readback);
+                stats.record(list, pass, &self.heap, views, config, grid, readback);
                 list.Close()?;
             }
             let conversion_slot = &mut self.slots[slot];

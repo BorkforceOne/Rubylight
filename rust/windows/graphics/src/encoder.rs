@@ -381,6 +381,16 @@ impl Encoder {
         }
     }
 
+    /// Whether HDR dynamic metadata statistics prevent direct conversion on this
+    /// encoder's GPU (only when the device lacks P010 plane SRV shader loads).
+    pub fn hdr_stats_blocks_direct(&self) -> bool {
+        match self {
+            Self::Amf(e) => e.hdr_stats_blocks_direct(),
+            Self::Nvenc(e) => e.hdr_stats_blocks_direct(),
+            Self::Qsv(_) | Self::Pyrowave(_) => false,
+        }
+    }
+
     pub fn encode_gpu(
         &mut self,
         image: &GpuImage,

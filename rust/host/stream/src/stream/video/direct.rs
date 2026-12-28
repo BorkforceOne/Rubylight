@@ -80,7 +80,7 @@ pub(super) fn offer(
             Some(Wait::Effect)
         } else if conversion.is_some() {
             None
-        } else if stream.hdr && config.hdr_dynamic_metadata() {
+        } else if stream.hdr && encoder.hdr_stats_blocks_direct() {
             Some(Wait::HdrMetadata)
         } else if presented.pointer().is_some() {
             Some(Wait::Pointer)

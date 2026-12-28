@@ -720,3 +720,102 @@ fn av1_without_an_insertion_point_stays_unchanged() {
         assert_eq!(copy, frame);
     }
 }
+
+/// Mirror of `lumaCode` / `chromaCode` in `color.hlsl` for BT.2020 10-bit P010.
+fn encode_p010_bt2020(pq_rgb: [f32; 3], full_range: bool) -> (f32, [f32; 2]) {
+    let k = [0.2627f32, 0.6780, 0.0593];
+    let y = pq_rgb[0] * k[0] + pq_rgb[1] * k[1] + pq_rgb[2] * k[2];
+    let u = (pq_rgb[2] - y) / (2.0 * (1.0 - k[2]));
+    let v = (pq_rgb[0] - y) / (2.0 * (1.0 - k[0]));
+    let y_raw = if full_range {
+        1023.0 * y
+    } else {
+        64.0 + 876.0 * y
+    };
+    let y_unorm = (y_raw.clamp(0.0, 1023.0) + 0.5).floor() * 64.0 / 65535.0;
+    let c_scale = if full_range { 1023.0 } else { 896.0 };
+    let uv_unorm =
+        [u, v].map(|c| ((512.0 + c_scale * c).clamp(0.0, 1023.0) + 0.5).floor() * 64.0 / 65535.0);
+    (y_unorm, uv_unorm)
+}
+
+#[test]
+fn p010_hdr_stats_matches_rgb_pq_maxrgb_across_primaries_luminances_and_ranges() {
+    let scrgb_to_bt2020 = |rgb: [f32; 3]| -> [f32; 3] {
+        [
+            0.627404 * rgb[0] + 0.329283 * rgb[1] + 0.043313 * rgb[2],
+            0.069097 * rgb[0] + 0.919540 * rgb[1] + 0.011362 * rgb[2],
+            0.016391 * rgb[0] + 0.088013 * rgb[1] + 0.895595 * rgb[2],
+        ]
+    };
+    let samples_nits: &[[f32; 3]] = &[
+        [0.0, 0.0, 0.0],
+        [10.0, 10.0, 10.0],
+        [80.0, 80.0, 80.0],
+        [203.0, 203.0, 203.0],
+        [400.0, 400.0, 400.0],
+        [1000.0, 1000.0, 1000.0],
+        [4000.0, 4000.0, 4000.0],
+        [10_000.0, 10_000.0, 10_000.0],
+        // Pure BT.2020 primaries at 1000 nits
+        [1000.0, 0.0, 0.0],
+        [0.0, 1000.0, 0.0],
+        [0.0, 0.0, 1000.0],
+        // Pure BT.709 primaries mapped through gamut2020 at 600 nits
+        scrgb_to_bt2020([600.0, 0.0, 0.0]),
+        scrgb_to_bt2020([0.0, 600.0, 0.0]),
+        scrgb_to_bt2020([0.0, 0.0, 600.0]),
+        // Secondaries and mixed HDR highlights
+        [1200.0, 1200.0, 0.0],
+        [0.0, 800.0, 800.0],
+        [1500.0, 0.0, 1500.0],
+        [300.0, 120.0, 2500.0],
+    ];
+    for full_range in [false, true] {
+        let mut rgb_bins = [0u32; 1024];
+        let mut p010_bins = [0u32; 1024];
+        let (mut rgb_min, mut rgb_max) = (1.0f32, 0.0f32);
+        let (mut p010_min, mut p010_max) = (1.0f32, 0.0f32);
+        for &bt2020_nits in samples_nits {
+            let pq_rgb = bt2020_nits.map(nits_to_pq);
+            let expected = pq_rgb[0].max(pq_rgb[1]).max(pq_rgb[2]);
+            let (y, uv) = encode_p010_bt2020(pq_rgb, full_range);
+            let recovered = pq_max_rgb_from_p010(y, uv, full_range);
+            let err = (recovered - expected).abs();
+            assert!(
+                err <= 0.002,
+                "full={full_range} rgb={bt2020_nits:?}: expected={expected} recovered={recovered} err={err}"
+            );
+            let bin = |v: f32| ((v * 1024.0) as usize).min(1023);
+            rgb_bins[bin(expected)] += 1;
+            p010_bins[bin(recovered)] += 1;
+            rgb_min = rgb_min.min(expected);
+            rgb_max = rgb_max.max(expected);
+            p010_min = p010_min.min(recovered);
+            p010_max = p010_max.max(recovered);
+        }
+        let rgb_stats = FrameStats::from_histogram(&rgb_bins, rgb_min, rgb_max).unwrap();
+        let p010_stats = FrameStats::from_histogram(&p010_bins, p010_min, p010_max).unwrap();
+        assert!((rgb_stats.mean_pq - p010_stats.mean_pq).abs() <= 0.002);
+        assert!((rgb_stats.max_pq - p010_stats.max_pq).abs() <= 0.002);
+        for (a, b) in rgb_stats
+            .percentiles_pq
+            .iter()
+            .zip(&p010_stats.percentiles_pq)
+        {
+            assert!((a - b).abs() <= 0.002, "percentile mismatch {a} vs {b}");
+        }
+        let rgb_plus = Hdr10Plus::from_stats(&rgb_stats).unwrap();
+        let p010_plus = Hdr10Plus::from_stats(&p010_stats).unwrap();
+        assert!(rgb_plus.maxscl.abs_diff(p010_plus.maxscl) <= 250);
+        assert!(rgb_plus.average_maxrgb.abs_diff(p010_plus.average_maxrgb) <= 250);
+        let rgb_vivid = Vivid::from_stats(&rgb_stats).unwrap();
+        let p010_vivid = Vivid::from_stats(&p010_stats).unwrap();
+        assert!(rgb_vivid.average_maxrgb.abs_diff(p010_vivid.average_maxrgb) <= 8);
+        assert!(rgb_vivid.maximum_maxrgb.abs_diff(p010_vivid.maximum_maxrgb) <= 8);
+    }
+    // Sub-black, super-white, and non-finite inputs clamp cleanly to 0..=1.
+    assert_eq!(pq_max_rgb_from_p010(0.0, [0.5, 0.5], false), 0.0);
+    assert_eq!(pq_max_rgb_from_p010(1.0, [0.5, 0.5], false), 1.0);
+    assert_eq!(pq_max_rgb_from_p010(f32::NAN, [0.5, 0.5], false), 0.0);
+}

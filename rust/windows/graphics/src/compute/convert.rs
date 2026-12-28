@@ -344,6 +344,45 @@ impl Converter {
             }
         }
     }
+    /// Bind `slot`'s `t0` and `t1` SRVs to a direct-converted P010 texture's
+    /// luma (`R16_UNORM`, plane 0) and chroma (`R16G16_UNORM`, plane 1) planes
+    /// for `hdr_stats_p010_cs`, invalidating `pointer_srv` so any subsequent
+    /// RGB conversion recreates `at(1)`.
+    ///
+    /// # Safety
+    /// `slot`'s descriptor region is idle on the GPU and `source` is a live
+    /// `DXGI_FORMAT_P010` texture on `self.compute.device`.
+    pub(super) unsafe fn update_p010_srvs(&mut self, slot: usize, source: &ID3D12Resource) {
+        let cache_epoch = self.compute.cache_epoch.load(Ordering::Acquire);
+        let source_key = (
+            source.as_raw() as usize,
+            DXGI_FORMAT_R16_UNORM.0,
+            cache_epoch,
+        );
+        if self.slots[slot].source_srv == Some(source_key) {
+            return;
+        }
+        // SAFETY: `self.heap` is live on `device` and the caller guarantees `slot` is idle.
+        unsafe {
+            let device = &self.compute.device;
+            let cpu = self.heap.GetCPUDescriptorHandleForHeapStart();
+            let at = |index: usize| D3D12_CPU_DESCRIPTOR_HANDLE {
+                ptr: cpu.ptr + (slot * VIEWS + index) * self.increment as usize,
+            };
+            device.CreateShaderResourceView(
+                source,
+                Some(&texture_srv_plane(DXGI_FORMAT_R16_UNORM, 0)),
+                at(0),
+            );
+            device.CreateShaderResourceView(
+                source,
+                Some(&texture_srv_plane(DXGI_FORMAT_R16G16_UNORM, 1)),
+                at(1),
+            );
+        }
+        self.slots[slot].source_srv = Some(source_key);
+        self.slots[slot].pointer_srv = None;
+    }
     fn record_rgb(
         &mut self,
         slot: usize,

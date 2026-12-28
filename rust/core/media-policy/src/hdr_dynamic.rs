@@ -48,6 +48,32 @@ pub fn pq_to_nits(pq: f32) -> f32 {
     (10_000. * y.powf(1. / PQ_M1)) as f32
 }
 
+/// CPU reference matching `pq_max_rgb_from_p010` in `color.hlsl`: recover
+/// `PQ(maxRGB)` (clamped to `0..=1`) from a BT.2020 PQ P010 sample (`R16_UNORM`
+/// luma and `R16G16_UNORM` chroma, 10-bit codes in the high bits).
+pub fn pq_max_rgb_from_p010(y_unorm: f32, uv_unorm: [f32; 2], full_range: bool) -> f32 {
+    let y_code = y_unorm * (65535.0 / 64.0);
+    let u_code = uv_unorm[0] * (65535.0 / 64.0);
+    let v_code = uv_unorm[1] * (65535.0 / 64.0);
+    let y = if full_range {
+        y_code / 1023.0
+    } else {
+        (y_code - 64.0) / 876.0
+    };
+    let scale = if full_range { 1023.0 } else { 896.0 };
+    let u = (u_code - 512.0) / scale;
+    let v = (v_code - 512.0) / scale;
+    let r = y + 1.4746 * v;
+    let b = y + 1.8814 * u;
+    let g = (y - 0.2627 * r - 0.0593 * b) / 0.6780;
+    let peak = r.max(g).max(b);
+    if peak.is_finite() {
+        peak.clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
 /// One frame's maxRGB statistics, as the GPU analysis hands them to the metadata writers.
 ///
 /// Everything but `mean_nits` is in the PQ signal domain (0..=1), where HDR Vivid's and

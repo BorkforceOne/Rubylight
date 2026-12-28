@@ -79,11 +79,13 @@ fn gpu_amf_repeats_direct_frames_and_returns_to_rgb() -> Result<()> {
         let mut rgb = GpuImage::upload_settled(&gpu, &bars)?;
         rgb.origin = 1;
         if hdr {
-            // The default per-picture analysis needs RGB even on this adapter.
+            // HDR dynamic metadata analyzes the direct-converted P010 surface on the host
+            // compute queue, so the default config (`hdr_dynamic_metadata = true`) also
+            // accepts direct conversion on this adapter.
             let encoder = Encoder::new_gpu(&config, &rgb)?;
             assert_eq!(encoder.backend(), "amf");
             assert!(encoder.converts_on_compute());
-            assert!(encoder.direct_rgb(&rgb).is_none());
+            assert!(encoder.direct_rgb(&rgb).is_some());
         }
         let queue = Compute::for_device_for_config(&gpu.device, &options)?;
         let mut encoder = Encoder::new_gpu_options(&config, &rgb, &options)?;

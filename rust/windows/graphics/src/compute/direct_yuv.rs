@@ -33,7 +33,7 @@ impl Converter {
 
     fn accepts_direct(&self, request: DirectRgb) -> bool {
         !self.packs_chroma
-            && self.hdr_stats.is_none()
+            && (!request.ten_bit() || self.hdr_stats_supports_p010())
             && self
                 .focus
                 .as_deref()
@@ -59,6 +59,12 @@ impl Converter {
                 && matches_source(request, &self.values, &desc),
             "virtual display conversion does not match the encoder input"
         );
+        if request.ten_bit() && self.hdr_stats.is_some() {
+            // SAFETY: `convert` waited for `self.slots[slot].last()`, so the GPU is
+            // done reading this slot's 256-byte Config slice before `submit_hdr_stats`
+            // reads `sourceSize` and `fullRange` for `hdr_stats_p010_cs`.
+            unsafe { self.write_values(slot) };
+        }
 
         let Slot {
             allocator, list, ..

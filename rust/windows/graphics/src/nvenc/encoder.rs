@@ -667,6 +667,11 @@ impl Encoder {
             .as_ref()?
             .direct_rgb(&self.config, image, self.luminance)
     }
+    pub(crate) fn hdr_stats_blocks_direct(&self) -> bool {
+        self.compute
+            .as_ref()
+            .is_some_and(|compute| compute.hdr_stats_blocks_direct())
+    }
     pub fn accepts_gpu_device(&self, image: &GpuImage) -> bool {
         self.matches_capture_device(image)
             && (self.compute.is_none() || crate::compute::shareable(&image.texture))

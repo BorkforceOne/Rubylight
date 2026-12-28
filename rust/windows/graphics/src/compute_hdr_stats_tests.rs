@@ -684,6 +684,7 @@ fn hdr_stats_gpu_time() -> Result<()> {
                 list.EndQuery(&queries, D3D12_QUERY_TYPE_TIMESTAMP, 0);
                 stats.record(
                     &list,
+                    &stats.pass,
                     &converter.heap,
                     views,
                     config,
@@ -809,5 +810,135 @@ fn graphics_hdr_stats_follow_hdr_conversions_until_stopped() -> Result<()> {
     stats.stop();
     assert!(graphics(&gpu, &hdr, &mut stats, 6)?.is_none());
     assert!(stats.enable().is_err(), "a stopped pass started again");
+    Ok(())
+}
+
+#[test]
+#[ignore = "requires shared D3D11/D3D12 P010 UAV and SRV plane support"]
+fn direct_p010_hdr_stats_matches_rgb_and_returns_to_rgb_cleanly() -> Result<()> {
+    let _com = ComGuard::new()?;
+    let mut gpu = Device::new("")?;
+    gpu.forget_color();
+    let compute = Compute::for_device(&gpu.device)?;
+    let (width, height) = (1920, 1080);
+    let config = butterpollo_media_policy::rtsp::Negotiated {
+        width,
+        height,
+        hdr: true,
+        csc_mode: 4,
+        ..Default::default()
+    };
+    let mut converter = Converter::new(compute.clone(), width, height, true)?;
+    converter.enable_hdr_stats()?;
+    anyhow::ensure!(
+        converter.hdr_stats_supports_p010(),
+        "adapter lacks P010 SRV plane support"
+    );
+    // Copy-only RGB path leaves `pass_p010` uncompiled until a direct HDR frame arrives.
+    assert!(
+        converter
+            .hdr_stats
+            .as_deref()
+            .is_some_and(|stats| stats.pass_p010.is_none())
+    );
+    let image = scrgb(
+        width,
+        height,
+        |x, _| {
+            if x < width / 2 { 100. } else { 1000. }
+        },
+    );
+    let rgb = GpuImage::upload_settled(&gpu, &image)?;
+    converter.values = crate::gpu_color::frame_constants(&config, &rgb, [203., 1.]);
+    let request =
+        crate::capture::DirectRgb::new(converter.values).map_err(|e| anyhow::anyhow!("{e}"))?;
+    assert_eq!(
+        converter.direct_rgb(&config, &rgb, [203., 1.]),
+        Some(request)
+    );
+
+    // Convert RGB once to produce the reference P010 picture + RGB histogram.
+    let rgb_converted = converter.convert(
+        &compute.open(&rgb.texture)?,
+        format(Pixel::RgbaF16),
+        None,
+        &rgb,
+    )?;
+    converter.submit_hdr_stats()?;
+    rgb_converted.wait()?;
+    let mut rgb_readout = None;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        if let Some(r) = converter.latest_hdr_stats(0)? {
+            rgb_readout = Some(r);
+            break;
+        }
+        std::thread::yield_now();
+    }
+    let rgb_stats = rgb_readout
+        .context("RGB HDR statistics")?
+        .frame_stats()
+        .context("RGB frame stats")?;
+
+    // Copy that exact P010 picture into a direct-tagged ring slot and measure via `hdr_stats_p010_cs`.
+    let direct = crate::capture::idd_push::direct_test_image(&gpu, compute.clone(), request)?;
+    let ring = compute.open(&direct.texture)?;
+    // SAFETY: identical P010 textures in COMMON; wait before dropping allocator/list.
+    unsafe {
+        let kind = D3D12_COMMAND_LIST_TYPE_COMPUTE;
+        let allocator: ID3D12CommandAllocator = compute.device.CreateCommandAllocator(kind)?;
+        let list: ID3D12GraphicsCommandList = compute
+            .device
+            .CreateCommandList(0, kind, &allocator, None)?;
+        crate::compute::direct_yuv::copy_planes(&list, &rgb_converted.texture, &ring);
+        list.Close()?;
+        compute
+            .execute(&list)
+            .and_then(|value| compute.wait(value))?;
+    }
+    drop(rgb_converted);
+
+    let direct_converted = converter.convert(&ring, format(Pixel::RgbaF16), None, &direct)?;
+    converter.submit_hdr_stats()?;
+    direct_converted.wait()?;
+    assert!(
+        converter
+            .hdr_stats
+            .as_deref()
+            .is_some_and(|stats| stats.pass_p010.is_some())
+    );
+    let mut direct_readout = None;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    while std::time::Instant::now() < deadline {
+        if let Some(r) = converter.latest_hdr_stats(direct_converted.conversion - 1)? {
+            direct_readout = Some(r);
+            break;
+        }
+        std::thread::yield_now();
+    }
+    let p010_stats = direct_readout
+        .context("direct P010 HDR statistics")?
+        .frame_stats()
+        .context("P010 frame stats")?;
+    assert!((rgb_stats.min_pq - p010_stats.min_pq).abs() <= 0.003);
+    assert!((rgb_stats.max_pq - p010_stats.max_pq).abs() <= 0.003);
+    assert!((rgb_stats.mean_pq - p010_stats.mean_pq).abs() <= 0.003);
+    for (a, b) in rgb_stats
+        .percentiles_pq
+        .iter()
+        .zip(&p010_stats.percentiles_pq)
+    {
+        assert!((a - b).abs() <= 0.003, "percentile mismatch {a} vs {b}");
+    }
+
+    // Returning to an RGB capture on the same converter rebinds RGB/pointer SRVs cleanly.
+    let back = converter.convert(
+        &compute.open(&rgb.texture)?,
+        format(Pixel::RgbaF16),
+        None,
+        &rgb,
+    )?;
+    converter.submit_hdr_stats()?;
+    back.wait()?;
     Ok(())
 }

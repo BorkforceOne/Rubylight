@@ -555,8 +555,15 @@ pub(super) fn buffer_desc(size: u64) -> D3D12_RESOURCE_DESC {
         Alignment: 0,
     }
 }
-/// A shader-resource view of a whole one-mip 2D texture.
+/// A shader-resource view of a whole one-mip 2D texture (plane 0).
 pub(super) fn texture_srv(format: DXGI_FORMAT) -> D3D12_SHADER_RESOURCE_VIEW_DESC {
+    texture_srv_plane(format, 0)
+}
+/// A shader-resource view of `plane` of a whole one-mip 2D texture.
+pub(super) fn texture_srv_plane(
+    format: DXGI_FORMAT,
+    plane: u32,
+) -> D3D12_SHADER_RESOURCE_VIEW_DESC {
     D3D12_SHADER_RESOURCE_VIEW_DESC {
         Format: format,
         ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
@@ -565,7 +572,7 @@ pub(super) fn texture_srv(format: DXGI_FORMAT) -> D3D12_SHADER_RESOURCE_VIEW_DES
             Texture2D: D3D12_TEX2D_SRV {
                 MostDetailedMip: 0,
                 MipLevels: 1,
-                PlaneSlice: 0,
+                PlaneSlice: plane,
                 ResourceMinLODClamp: 0.,
             },
         },

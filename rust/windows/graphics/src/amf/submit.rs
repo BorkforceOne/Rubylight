@@ -445,6 +445,11 @@ impl Encoder {
             .converter
             .direct_rgb(&self.config, image, self.luminance)
     }
+    pub(crate) fn hdr_stats_blocks_direct(&self) -> bool {
+        self.compute
+            .as_ref()
+            .is_some_and(|compute| compute.converter.hdr_stats_blocks_direct())
+    }
     pub fn accepts_gpu_device(&self, image: &GpuImage) -> bool {
         if self.restart_due && self.in_flight.is_empty() {
             return false;

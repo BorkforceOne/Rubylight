@@ -1036,6 +1036,51 @@ void hdr_stats_cs(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex) {
         InterlockedMax(stats[1], statsMax);
     }
 }
+// Recover PQ(maxRGB) from a BT.2020 PQ P010 picture (10-bit codes in the high
+// bits, limited or full range) for direct display conversion, using the exact
+// inverse of `lumaCode` / `chromaCode` (`tenBit != 0 && colorMatrix == 2`).
+// Rubylight (RamazanKara, https://github.com/RamazanKara/Rubylight), 2026-12-28.
+float pq_max_rgb_from_p010(float y_unorm, float2 uv_unorm, uint full) {
+    float yCode = y_unorm * (65535.0 / 64.0);
+    float2 uvCode = uv_unorm * (65535.0 / 64.0);
+    float y = full != 0 ? (yCode / 1023.0) : ((yCode - 64.0) / 876.0);
+    float2 uv = (uvCode - 512.0) / (full != 0 ? 1023.0 : 896.0);
+    float r = y + 1.4746 * uv.y;
+    float b = y + 1.8814 * uv.x;
+    float g = (y - 0.2627 * r - 0.0593 * b) / 0.6780;
+    return max(r, max(g, b));
+}
+// Same histogram layout and root signature as `hdr_stats_cs`, reading P010
+// luma (`R16_UNORM`, plane 0) from `t0` (`source`) and interleaved chroma
+// (`R16G16_UNORM`, plane 1) from `t1` (`pointer`).
+[numthreads(16, 16, 1)]
+void hdr_stats_p010_cs(uint3 id : SV_DispatchThreadID, uint index : SV_GroupIndex) {
+    [unroll] for (uint clear = 0; clear < 4; clear++) statsBins[index + clear * 256] = 0;
+    if (index == 0) {
+        statsMin = 0xffffffff;
+        statsMax = 0;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (all(id.xy < statsGrid)) {
+        int2 p = clamp(int2((2 * id.xy + 1) * sourceSize / (2 * statsGrid)), int2(0, 0), int2(sourceSize) - 1);
+        float y = source.Load(int3(p, 0)).r;
+        float2 uv = pointer.Load(int3(p >> 1, 0)).rg;
+        float peak = pq_max_rgb_from_p010(y, uv, fullRange);
+        uint code = asuint(saturate(peak)) & 0x7fffffff;
+        InterlockedAdd(statsBins[min(uint(asfloat(code) * 1024), 1023)], 1);
+        InterlockedMin(statsMin, code);
+        InterlockedMax(statsMax, code);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    [unroll] for (uint fold = 0; fold < 4; fold++) {
+        uint bin = index + fold * 256;
+        if (statsBins[bin] != 0) InterlockedAdd(stats[2 + bin], statsBins[bin]);
+    }
+    if (index == 0 && statsMin <= statsMax) {
+        InterlockedMin(stats[0], statsMin);
+        InterlockedMax(stats[1], statsMax);
+    }
+}
 // Frame Warp (docs/frame-warp.md, `compute_frame_warp.rs`): a luma thumbnail
 // of each capture for the host's motion measurement, and the HUD, the
 // textured pixels that stay the same within a small tolerance while the
