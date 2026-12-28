@@ -12,7 +12,15 @@ pub(crate) fn adopt_mode_in<'a>(
     observed: (u32, Mode),
 ) -> Result<impl FnMut(Mode, Mode, Option<Mode>) -> Result<()> + 'a> {
     update_journal_at(path, 0, 0, |journal| {
-        adopt_in(journal, id, "TV", found, left, Some(observed));
+        adopt_in(
+            journal,
+            id,
+            "TV",
+            found,
+            left,
+            Some(observed.0),
+            Some(observed.1),
+        );
     })?;
     Ok(move |before, applied, pending| {
         update_journal_at(path, 0, 0, |journal| {
@@ -1169,6 +1177,42 @@ fn replay_uses_the_ordinary_result_when_any_shortcut_read_fails_or_differs() -> 
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn a_rotation_only_probe_reorients_a_saved_desktop_without_changing_its_rate() -> Result<()> {
+    let before = crate::display::Snapshot::decode(&serde_json::json!({
+        "topology":[["tv"]], "primary":"tv", "modes":{"tv":{"w":1920,"h":1080,"num":5994,"den":100}}
+    }))?;
+    let mut journal = Journal::default();
+    journal
+        .entries
+        .entry("display-arrangement".into())
+        .or_default()
+        .arrangement = Some((before, vec![]));
+    let found = Pending {
+        rotation: Some((1, 2)),
+        ..Default::default()
+    };
+    journal.entries.entry("tv".into()).or_default().rotation = found.rotation;
+    adopt_in(
+        &mut journal,
+        "tv",
+        "TV",
+        &found,
+        &Pending::default(),
+        Some(4),
+        None,
+    );
+    assert_eq!(journal.entries["tv"].rotation, None);
+    let saved = saved_arrangement(&mut journal).unwrap();
+    let mode = &saved.nodes[0].mode;
+    assert_eq!(saved.rotation["tv"], 4);
+    assert_eq!(
+        (mode.width, mode.height, mode.refresh_hz),
+        (1080, 1920, 59.94)
+    );
     Ok(())
 }
 

@@ -345,6 +345,18 @@ impl Snapshot {
         ))
     }
 
+    pub(crate) fn remember_rotation(&mut self, id: &str, original: u32, rotation: u32) {
+        if let Some(node) = self.nodes.iter_mut().find(|n| n.device_id == id) {
+            let saved = self
+                .rotation
+                .insert(id.into(), rotation)
+                .unwrap_or(original);
+            if saved.abs_diff(rotation) % 2 == 1 {
+                std::mem::swap(&mut node.mode.width, &mut node.mode.height);
+            }
+        }
+    }
+
     pub(crate) fn remember_timing(&mut self, id: &str, timing: Timing, reference: Option<u32>) {
         if let Some(node) = self.nodes.iter_mut().find(|n| n.device_id == id) {
             let (width, height, rate) =

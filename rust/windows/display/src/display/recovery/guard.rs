@@ -253,6 +253,7 @@ impl Guard {
         };
         // A turn between two queries must not make an owned mode look manual.
         let initial = found.mode.and_then(|_| probe().ok());
+        let mut rotation_only = None;
         let mut left = still_left(
             &found,
             hdr_switch(&chosen),
@@ -263,7 +264,7 @@ impl Guard {
             },
             || match initial {
                 Some((Some(current), _)) => Ok(current),
-                _ => rotation(&guard.identity),
+                _ => rotation(&guard.identity).inspect(|&turn| rotation_only = Some(turn)),
             },
             || dpi_scale(&chosen),
         );
@@ -275,12 +276,14 @@ impl Guard {
         .then(|| probe().map(|(rotation, now)| acquisition_timing(&mut left, rotation, now)));
         let result = take_over(&mut commit.local, &chosen, &left, |settings, applied| {
             if found != Pending::default() {
+                let (rotation, mode) = observed.unzip();
                 crate::display_recovery::adopt_observed(
                     &guard.identity,
                     &guard.output,
                     &found,
                     &left,
-                    observed,
+                    rotation.or(rotation_only),
+                    mode,
                 )?;
             }
             if let Some(timing) = timing {
@@ -1158,7 +1161,7 @@ mod tests {
         wanted: Timing,
         readback: Option<(u32, Timing)>,
         legacy_turn: Option<(u32, u32)>,
-    ) -> Result<(Pending, Timing)> {
+    ) -> Result<(Pending, (u32, Timing))> {
         let directory = tempfile::tempdir()?;
         let path = directory.path().join("display-recovery.json");
         let baseline = Snapshot::decode(&serde_json::json!({
@@ -1259,7 +1262,8 @@ mod tests {
         assert_eq!(local.scale, Some((100, 150)));
         assert_eq!(local.scale, saved.scale);
         let baseline = read_pending_arrangement(&path)?.unwrap();
-        Ok((saved, baseline.observed_mode("tv", None)?.1))
+        let mode = baseline.observed_mode("tv", None)?.1;
+        Ok((saved, (baseline.rotation["tv"], mode)))
     }
 
     fn target(saved: &Pending, rotation: u32, now: Timing) -> Option<Timing> {
@@ -1281,7 +1285,7 @@ mod tests {
             let wanted = shown(WANTED);
             let (saved, baseline) =
                 takeover_after_probe_loss(rotation, manual, wanted, None, None)?;
-            assert_eq!(baseline, (900, 1600, 60000));
+            assert_eq!(baseline, (2, (900, 1600, 60000)));
             assert_eq!(saved.mode, Some((manual, wanted)));
             assert_eq!(saved.mode_rotation, Some(rotation));
             assert!(saved.mode_requested);
@@ -1291,7 +1295,7 @@ mod tests {
             assert_eq!(target(&saved, 1, PRIOR), None);
             let (unchanged, baseline) =
                 takeover_after_probe_loss(rotation, manual, manual, None, None)?;
-            assert_eq!(baseline, (900, 1600, 60000));
+            assert_eq!(baseline, (2, (900, 1600, 60000)));
             assert_eq!(unchanged.mode, None);
             assert_eq!(unchanged.mode_rotation, None);
         }
@@ -1301,7 +1305,9 @@ mod tests {
     #[test]
     fn manual_rotation_preserves_the_mode_from_a_legacy_journal() -> Result<()> {
         let portrait = (1440, 2560, 60000);
-        let (saved, _) = takeover_after_probe_loss(4, portrait, portrait, None, Some((1, 2)))?;
+        let (saved, baseline) =
+            takeover_after_probe_loss(4, portrait, portrait, None, Some((1, 2)))?;
+        assert_eq!(baseline, (4, (1080, 1920, 60000)));
         assert_eq!(saved.rotation, None);
         assert_eq!(saved.mode_rotation, Some(1));
         assert_eq!(target(&saved, 4, portrait), Some((1080, 1920, 60000)));
@@ -1309,9 +1315,19 @@ mod tests {
     }
 
     #[test]
+    fn a_manual_turn_to_landscape_reorients_the_exclusive_desktop() -> Result<()> {
+        for (now, desktop) in [(PRIOR, DESKTOP), (MANUAL, MANUAL)] {
+            let (saved, baseline) = takeover_after_probe_loss(3, now, now, None, Some((1, 2)))?;
+            assert_eq!(baseline, (3, desktop));
+            assert_eq!(target(&saved, 3, now), (now == PRIOR).then_some(DESKTOP));
+        }
+        Ok(())
+    }
+
+    #[test]
     fn failed_takeover_readback_preserves_the_mode_before_the_write() -> Result<()> {
         let (saved, baseline) = takeover_after_probe_loss(1, PRIOR, WANTED, None, None)?;
-        assert_eq!(baseline, (1080, 1920, 60000));
+        assert_eq!(baseline, (2, (1080, 1920, 60000)));
         assert_eq!(saved.mode_from, Some(PRIOR));
         assert_eq!(target(&saved, 1, PRIOR), Some(DESKTOP));
         assert_eq!(target(&saved, 1, WANTED), Some(DESKTOP));

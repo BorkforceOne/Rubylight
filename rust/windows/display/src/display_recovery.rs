@@ -436,21 +436,22 @@ fn live_entry<'a>(journal: &'a mut Journal, id: &str, output: &str) -> &'a mut E
 /// `found` only what is `left` stays. A setting somebody changed since is theirs, and as
 /// an entry's original wins over a newer one, it would come back over that change.
 pub fn adopt(id: &str, output: &str, found: &Pending, left: &Pending) -> Result<()> {
-    adopt_observed(id, output, found, left, None)
+    adopt_observed(id, output, found, left, None, None)
 }
 
-/// As `adopt`, with the latest physical rotation and timing in that orientation.
+/// As `adopt`, with the latest physical rotation and any timing read with it.
 pub(crate) fn adopt_observed(
     id: &str,
     output: &str,
     found: &Pending,
     left: &Pending,
-    observed: Option<(u32, Mode)>,
+    rotation: Option<u32>,
+    mode: Option<Mode>,
 ) -> Result<()> {
     if PATH.get().is_none() {
         return Ok(());
     }
-    change_journal(|journal| adopt_in(journal, id, output, found, left, observed))
+    change_journal(|journal| adopt_in(journal, id, output, found, left, rotation, mode))
 }
 
 fn adopt_in(
@@ -459,16 +460,25 @@ fn adopt_in(
     output: &str,
     found: &Pending,
     left: &Pending,
-    observed: Option<(u32, Mode)>,
+    rotation: Option<u32>,
+    mode: Option<Mode>,
 ) {
     forget_changed(live_entry(journal, id, output), found, left);
-    // Recovery replays the arrangement first. Save the manual timing there in
-    // the same transaction that relinquishes the previous mode.
+    // Recovery replays the arrangement first. Relinquish a manual turn there
+    // even if the stream still owns the timing or it could not be read.
+    let (Some(rotation), Some(before)) = (rotation, saved_arrangement(journal)) else {
+        return;
+    };
+    if let Some((original, _)) = found.rotation
+        && left.rotation.is_none()
+    {
+        before.remember_rotation(id, original, rotation);
+    }
     if found.mode.is_some()
         && left.mode.is_none()
-        && let Some((rotation, mode)) = observed
+        && let Some(mode) = mode
     {
-        remember_manual(journal, id, mode, Some(rotation));
+        before.remember_timing(id, mode, Some(rotation));
     }
 }
 
@@ -596,13 +606,18 @@ fn remember_manual(journal: &mut Journal, id: &str, mode: Mode, reference: Optio
         entry.mode_from = None;
         entry.mode_rotation = None;
     }
-    if let Some((before, _)) = journal
-        .entries
-        .get_mut("display-arrangement")
-        .and_then(|e| e.arrangement.as_mut())
-    {
+    if let Some(before) = saved_arrangement(journal) {
         before.remember_timing(id, mode, reference);
     }
+}
+
+fn saved_arrangement(journal: &mut Journal) -> Option<&mut crate::display::Snapshot> {
+    journal
+        .entries
+        .get_mut("display-arrangement")?
+        .arrangement
+        .as_mut()
+        .map(|(before, _)| before)
 }
 
 pub(crate) fn record_mode(
