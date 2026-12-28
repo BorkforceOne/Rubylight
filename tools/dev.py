@@ -618,6 +618,10 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
             if (root / own).is_file():
                 tools_paths.append(own)
             hit = True
+        if path.startswith('packaging/gamescope/'):
+            tools = True
+            tools_paths.append('tools/test_gamescope_patches.py')
+            hit = True
         # The metainfo's version list is tested against versionName there.
         if path.startswith('client/scripts/') or path == 'client/app/build.gradle' or path.endswith('.metainfo.xml'):
             client_scripts = True

@@ -6,19 +6,19 @@ Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
 https://github.com/RamazanKara/Rubylight
 
 diff --git a/src/pipewire.cpp b/src/pipewire.cpp
-index 3c727e9579845e17614ad7bec58025d70da57d55..c2a16b34fcb59f22046c3e643d71337eb7dc35c2 100644
+index 63518e37ac1604efbf977d1c8df4852c18d31a35..115a114b979f874e5e5e2ff1db91bf50f4c57020 100644
 --- a/src/pipewire.cpp
 +++ b/src/pipewire.cpp
-@@ -892 +892 @@ struct pipewire_buffer *dequeue_pipewire_buffer(void)
+@@ -893 +893 @@ struct pipewire_buffer *dequeue_pipewire_buffer(void)
 -void push_pipewire_buffer(struct pipewire_buffer *buffer)
 +struct pipewire_buffer *push_pipewire_buffer(struct pipewire_buffer *buffer)
-@@ -893,0 +894,2 @@ void push_pipewire_buffer(struct pipewire_buffer *buffer)
+@@ -894,0 +895,2 @@ void push_pipewire_buffer(struct pipewire_buffer *buffer)
 +	// A displaced buffer is still dequeued and still `copying`: dropping it would take it out of
 +	// the pool until the stream renegotiates.
-@@ -897 +899 @@ void push_pipewire_buffer(struct pipewire_buffer *buffer)
+@@ -898 +900 @@ void push_pipewire_buffer(struct pipewire_buffer *buffer)
 -		pwr_log.errorf_errno("push_pipewire_buffer: Already had a buffer?!");
 +		pwr_log.debugf("push_pipewire_buffer: recycling a buffer the PipeWire thread had not taken");
-@@ -899,0 +902 @@ void push_pipewire_buffer(struct pipewire_buffer *buffer)
+@@ -900,0 +903 @@ void push_pipewire_buffer(struct pipewire_buffer *buffer)
 +	return old;
 diff --git a/src/pipewire.hpp b/src/pipewire.hpp
 index d0b510cae20ce5cd798a499a4e945ab544246085..378b33a7635d6514e81147480f4a44bce2f05e0d 100644

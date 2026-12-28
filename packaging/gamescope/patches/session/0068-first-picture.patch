@@ -6,12 +6,12 @@ Gamescope, Valve Corporation and NVIDIA Corporation, BSD-2-Clause.
 https://github.com/RamazanKara/Rubylight
 
 diff --git a/src/pipewire.cpp b/src/pipewire.cpp
-index c2a16b34fcb59f22046c3e643d71337eb7dc35c2..4f2ed3298a2bdb6ec750271a02cfedfe211363e7 100644
+index 115a114b979f874e5e5e2ff1db91bf50f4c57020..702b6131ed0b4b01bd65e36fed55be5daac2d38a 100644
 --- a/src/pipewire.cpp
 +++ b/src/pipewire.cpp
 @@ -430,0 +431 @@ static void stream_handle_state_changed(void *data, enum pw_stream_state old_str
 +		++state->starts;
-@@ -876,0 +878,5 @@ uint32_t get_pipewire_stream_node_id(void)
+@@ -877,0 +879,5 @@ uint32_t get_pipewire_stream_node_id(void)
 +uint64_t pipewire_stream_starts()
 +{
 +	return pipewire_state.starts;
