@@ -23,8 +23,12 @@ import static org.junit.Assert.*;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class PadPicturesTest extends ModernControllerHarness {
     private static String picture() throws IOException {
+        return picture(Color.BLUE);
+    }
+
+    private static String picture(int colour) throws IOException {
         Bitmap bitmap = Bitmap.createBitmap(640, 320, Bitmap.Config.ARGB_8888);
-        bitmap.eraseColor(Color.BLUE);
+        bitmap.eraseColor(colour);
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, out);
         return PadPictures.thumbnail(new ByteArrayInputStream(out.toByteArray()));
@@ -126,6 +130,31 @@ public class PadPicturesTest extends ModernControllerHarness {
         store.edit().remove("landscape").commit();
         PadPictures.removeUnused(store);
         assertFalse(store.contains(PadPictures.PREFIX + id));
+    }
+
+    @Test public void applyingAKeySheetKeepsThePictureDeliveredWhileItWasOpen() throws Exception {
+        ModernController pad = controller(GAME);
+        pad.startEditing();
+        PadEditor editor = (PadEditor) frame.getChildAt(frame.getChildCount() - 1);
+        editor.addCustomButton();
+        PadCustomButton target = editor.selectedButton();
+        String a = picture(), b = picture(Color.RED);
+        editor.acceptPicture(target, a);
+        java.util.function.Consumer<String> pending = editor.pictureResult(target);
+        PadCustomButton sheet = target.copy();
+        pending.accept(b);
+        sheet.setKey('P');
+        sheet.setLabel("Pause");
+        editor.applyKeyEdit(target, sheet);
+        PadCustomButton saved = editor.draftForSave().customButton(target.id);
+        assertEquals('P', saved.keyAt(0));
+        assertEquals("Pause", saved.label);
+        assertEquals(PadPictures.id(b), saved.pictureId());
+        assertFalse(editor.store().contains(PadPictures.PREFIX + PadPictures.id(a)));
+        assertEquals(b, editor.store().getString(PadPictures.PREFIX + PadPictures.id(b), null));
+        editor.undo();
+        assertEquals(PadPictures.id(b), editor.selectedButton().pictureId());
+        pad.finishEditing(false);
     }
 
     @Test public void aLatePickerCannotReplaceAnIconOrAttachToASlider() throws Exception {

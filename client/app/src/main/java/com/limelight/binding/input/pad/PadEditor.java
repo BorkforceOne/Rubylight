@@ -969,6 +969,15 @@ final class PadEditor extends FrameLayout {
     // Pending pictures live with the undo history. Discarding an edit must leave no picture in backups.
     private final java.util.Map<String, String> pictures = new java.util.HashMap<>();
 
+    void applyKeyEdit(PadCustomButton target, PadCustomButton updated) {
+        if (target != selectedButton()) return;
+        recordCheckpoint();
+        // A pending picture may have arrived after the picker copied the button.
+        target.copyBindingAndLabelFrom(updated);
+        draft.resolveGroups();
+        notifyEdited();
+    }
+
     void choosePicture() {
         Activity activity = findActivity(getContext());
         PadCustomButton selected = selectedButton();

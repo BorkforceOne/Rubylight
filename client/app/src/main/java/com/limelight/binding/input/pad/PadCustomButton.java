@@ -485,11 +485,8 @@ public final class PadCustomButton {
         return copy;
     }
 
-    public void copyFrom(PadCustomButton other) {
-        if (other == null) return;
-        id = PadTouchZone.sanitizeId(other.id, "kbm1");
+    void copyBindingAndLabelFrom(PadCustomButton other) {
         label = sanitizeLabel(other.label);
-        shape = other.shape == null ? Shape.ROUND : other.shape;
         bindingKind = other.bindingKind == null ? BindingKind.KEY : other.bindingKind;
         keys = other.keys == null || other.keys.length == 0 ? new int[] {0x43} : other.keys.clone();
         mouseButton = clampMouseButton(other.mouseButton);
@@ -497,6 +494,14 @@ public final class PadCustomButton {
         gamepadInput = other.gamepadInput == null ? GamepadInput.LB : other.gamepadInput;
         switchPresetId = PadNamedPresets.sanitizeId(other.switchPresetId);
         switchToggleBack = other.switchToggleBack;
+        cachedDefaultLabel = null;
+    }
+
+    public void copyFrom(PadCustomButton other) {
+        if (other == null) return;
+        id = PadTouchZone.sanitizeId(other.id, "kbm1");
+        shape = other.shape == null ? Shape.ROUND : other.shape;
+        copyBindingAndLabelFrom(other);
         axis = other.axis;
         vertical = other.vertical;
         spring = other.spring;
@@ -511,7 +516,6 @@ public final class PadCustomButton {
         icon = other.icon == null ? Icon.NONE : other.icon;
         haptic = other.haptic == null ? PadHapticStyle.INHERIT : other.haptic;
         secondary = other.secondary == null ? null : other.secondary.copy();
-        cachedDefaultLabel = null;
     }
 
     public static float baseWidthDp(Shape shape) {
