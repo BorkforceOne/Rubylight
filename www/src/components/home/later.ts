@@ -363,8 +363,8 @@ export const questions = {
       room: 'internet',
       ask: { en: 'Do I need the internet?', de: 'Brauche ich Internet?' },
       say: {
-        en: 'At home the game goes straight from your PC to your device, over your own network. Away from home, “Play over the internet” finds a direct, encrypted way to your PC, and Tailscale or ZeroTier is built into both apps as a fallback. Other VPNs work separately too.',
-        de: 'Zu Hause geht das Spiel direkt vom PC zu deinem Gerät, über dein eigenes Netzwerk. Unterwegs findet „Über das Internet spielen“ einen direkten, verschlüsselten Weg zu deinem PC, und Tailscale oder ZeroTier ist in beide Apps eingebaut, als Alternative, wenn die direkte Verbindung nicht klappt. Andere VPNs funktionieren separat genauso.',
+        en: 'At home the game goes straight from your PC to your device, over your own network. Away from home, “Play over the internet” finds a direct, encrypted way to your PC, and Tailscale and other VPNs work as well.',
+        de: 'Zu Hause geht das Spiel direkt vom PC zu deinem Gerät, über dein eigenes Netzwerk. Unterwegs findet „Über das Internet spielen“ einen direkten, verschlüsselten Weg zu deinem PC, und Tailscale und andere VPNs gehen genauso.',
       },
       more: { text: { en: 'Playing away from home', de: 'Unterwegs spielen (Englisch)' }, guide: 'play-anywhere' },
     },
