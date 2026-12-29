@@ -58,7 +58,7 @@ A stream feels like sitting at the PC when each picture arrives soon, and when t
   </picture>
 </p>
 
-- **The graphics card does the work.** With AMD, NVIDIA and Intel on Windows, each picture is captured, converted and encoded there. On Linux, DMA-BUF keeps it there wherever the desktop hands it over that way. At 4K, the first parts of a frame can leave while the encoder finishes the rest.
+- **The graphics card does the work.** With AMD, NVIDIA and Intel on Windows, each picture is captured, converted and encoded there. With AMD and NVIDIA, the first parts of a 4K frame can leave while the encoder finishes the rest. On Linux, DMA-BUF keeps the picture on the card wherever the desktop hands it over that way.
 - **The bitrate follows your connection.** It steps down when Wi-Fi can't carry it and climbs back when it can. AMF, NVENC, Quick Sync and VA-API all change it while the stream runs.
 - **Lost packets are rebuilt.** With Leopard-RS error correction, Nightjar repairs a frame on arrival instead of asking for it again.
 - **PyroWave for fast home networks.** Up to 8 Gbps, with full 4:4:4 color in 10-bit HDR. Every picture stands alone, so a loss never smears into the next one.
