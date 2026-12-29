@@ -38,10 +38,12 @@ export const apps = {
     },
     {
       id: 'handheld-center',
+      /** What an upright phone shows instead, large enough to read. */
+      tall: 'phone-center',
       name: { en: 'Over the game', de: 'Über dem Spiel' },
       text: {
-        en: 'The Control Center opens over the running game: picture, sound, guests, and the way out.',
-        de: 'Das Kontrollzentrum öffnet sich über dem laufenden Spiel: Bild, Ton, Gäste und der Weg hinaus.',
+        en: 'The Control Center lies along the bottom: sound, microphone, picture, and the way out. The game goes on behind it.',
+        de: 'Das Kontrollzentrum liegt am unteren Rand: Ton, Mikrofon, Bild und der Weg hinaus. Dahinter geht das Spiel weiter.',
       },
     },
     {
@@ -59,13 +61,14 @@ export const apps = {
     },
     {
       id: 'console-home',
+      tall: 'console-narrow',
       name: { en: 'On the PC', de: 'Auf dem PC' },
       text: {
         en: 'Rubylight’s settings page shows who is playing, and pairs new devices.',
         de: 'Die Einstellungsseite von Rubylight zeigt, wer gerade spielt, und koppelt neue Geräte.',
       },
     },
-  ] satisfies { id: string; name: Text; text: Text }[],
+  ] satisfies { id: string; tall?: string; name: Text; text: Text }[],
   more: { en: 'More about Nightjar', de: 'Mehr über Nightjar' },
 }
 
@@ -300,8 +303,8 @@ export const questions = {
       room: 'own-screen',
       ask: { en: 'Does it run on Linux?', de: 'Läuft es auch unter Linux?' },
       say: {
-        en: `Yes, both do. New in ${checked.version}: Rubylight streams from your Linux PC, too. One line in a terminal installs it on Ubuntu, Debian, Fedora, openSUSE, Arch or SteamOS, and your games or the whole desktop are on every screen. New versions install right from Nightjar. On SteamOS, an optional Decky plugin puts Rubylight into Quick Access. And Nightjar plays on Linux, on the Steam Deck as well.`,
-        de: `Ja, beide. Neu in ${checked.version}: Rubylight streamt auch von deinem Linux-PC. Eine Zeile im Terminal installiert es auf Ubuntu, Debian, Fedora, openSUSE, Arch oder SteamOS, und deine Spiele oder der ganze Desktop sind auf jedem Bildschirm. Neue Versionen installierst du direkt aus Nightjar. Auf SteamOS holt ein optionales Decky-Plugin Rubylight in den Schnellzugriff. Und Nightjar spielt unter Linux, auch auf dem Steam Deck.`,
+        en: `Yes, both do. Rubylight streams from your Linux PC, too: one line in a terminal installs it on Ubuntu, Debian, Fedora, openSUSE, Arch or SteamOS, and your games or the whole desktop are on every screen. New versions install right from Nightjar. And Nightjar plays on Linux, on the Steam Deck as well. New in ${checked.version}: on SteamOS, an optional Decky plugin puts Rubylight into Quick Access, where you start it, pair devices and see who is playing.`,
+        de: `Ja, beide. Rubylight streamt auch von deinem Linux-PC: Eine Zeile im Terminal installiert es auf Ubuntu, Debian, Fedora, openSUSE, Arch oder SteamOS, und deine Spiele oder der ganze Desktop sind auf jedem Bildschirm. Neue Versionen installierst du direkt aus Nightjar. Und Nightjar spielt unter Linux, auch auf dem Steam Deck. Neu in ${checked.version}: Auf SteamOS holt ein optionales Decky-Plugin Rubylight in den Schnellzugriff. Dort startest du es, koppelst Geräte und siehst, wer gerade spielt.`,
       },
       more: { text: { en: 'Rubylight on Linux, step by step', de: 'Rubylight unter Linux, Schritt für Schritt (Englisch)' }, guide: 'linux-install' },
     },
@@ -342,11 +345,20 @@ export const questions = {
       more: { text: { en: 'Every TV, step by step', de: 'Alle Fernseher, Schritt für Schritt' }, route: 'works' },
     },
     {
+      room: 'monitors-back',
+      ask: { en: 'My PC has two monitors. Which one will I see?', de: 'Mein PC hat zwei Monitore. Welchen sehe ich dann?' },
+      say: {
+        en: `On Windows 11, neither: Rubylight adds a screen in your device’s own size, and both monitors go dark until you’re done. When the PC streams its own monitors, the choice is yours. New in ${checked.version}: a button beside “Play” lists them in Nightjar on computers, iPhone, iPad and Apple TV, and the first picture already comes from the one you pick. While you play, Ctrl + Alt + Shift + F1 to F12 jumps from one to the next.`,
+        de: `Unter Windows 11 keinen von beiden: Rubylight legt einen Bildschirm in genau der Größe deines Geräts an, und beide Monitore bleiben dunkel, bis du fertig bist. Streamt der PC seine eigenen Monitore, hast du die Wahl. Neu in ${checked.version}: Eine Taste neben „Spielen“ zeigt sie dir in Nightjar am Computer, auf iPhone, iPad und Apple TV, und schon das erste Bild kommt von dem, den du aussuchst. Beim Spielen springst du mit Strg + Alt + Umschalt + F1 bis F12 von einem zum anderen.`,
+      },
+      more: { text: { en: 'Displays in detail', de: 'Bildschirme im Einzelnen (Englisch)' }, guide: 'picture-and-smoothness', anchor: 'displays' },
+    },
+    {
       room: 'suspend',
       ask: { en: 'How much delay is there?', de: 'Wie groß ist die Verzögerung?' },
       say: {
-        en: `A picture took ${said(ready).en} from the PC to our handheld, over Wi-Fi, in October 2026. That’s less than half as long as it then stays on the screen at 60 frames per second. Rubylight times each one so that it arrives just before the screen refreshes. With a network cable on the PC and game mode on the TV, it gets faster still, and so it does with “Ultra low latency” in Nightjar for Android, Windows and Linux, new in ${checked.version}.`,
-        de: `Vom PC bis zu unserem Handheld brauchte ein Bild im Oktober 2026 über WLAN ${said(ready).de}. Das ist weniger als die Hälfte der Zeit, die es bei 60 Bildern pro Sekunde dann zu sehen ist. Rubylight schickt jedes so los, dass es kurz vor dem nächsten Bildwechsel ankommt. Mit einem Netzwerkkabel am PC und dem Spielemodus am Fernseher geht es noch schneller, und auch mit „Ultraniedrige Latenz“ in Nightjar für Android, Windows und Linux, neu in ${checked.version}.`,
+        en: `A picture took ${said(ready).en} from the PC to our handheld, over Wi-Fi, in October 2026. That’s less than half as long as it then stays on the screen at 60 frames per second. Rubylight times each one so that it arrives just before the screen refreshes. With a network cable on the PC and game mode on the TV, it gets faster still, and so it does with “Ultra low latency” in Nightjar for Android, Windows and Linux.`,
+        de: `Vom PC bis zu unserem Handheld brauchte ein Bild im Oktober 2026 über WLAN ${said(ready).de}. Das ist weniger als die Hälfte der Zeit, die es bei 60 Bildern pro Sekunde dann zu sehen ist. Rubylight schickt jedes so los, dass es kurz vor dem nächsten Bildwechsel ankommt. Mit einem Netzwerkkabel am PC und dem Spielemodus am Fernseher geht es noch schneller, und auch mit „Ultraniedrige Latenz“ in Nightjar für Android, Windows und Linux.`,
       },
       more: { text: { en: 'Feel what a delay is like', de: 'Spür, wie sich Verzögerung anfühlt' }, route: 'play' },
     },
@@ -363,8 +375,8 @@ export const questions = {
       room: 'internet',
       ask: { en: 'Do I need the internet?', de: 'Brauche ich Internet?' },
       say: {
-        en: 'At home the game goes straight from your PC to your device, over your own network. Away from home, “Play over the internet” finds a direct, encrypted way to your PC. Tailscale and ZeroTier are built into both apps as a second way, with no VPN app beside them. And if you already use a VPN of your own, that works, too.',
-        de: 'Zu Hause geht das Spiel direkt vom PC zu deinem Gerät, über dein eigenes Netzwerk. Unterwegs findet „Über das Internet spielen“ einen direkten, verschlüsselten Weg zu deinem PC. Als zweiter Weg stecken Tailscale und ZeroTier schon in beiden Apps, ganz ohne VPN-App daneben. Und wenn du schon ein eigenes VPN hast, geht es damit genauso.',
+        en: 'At home the game goes straight from your PC to your device, over your own network. Away from home, “Play over the internet” finds a direct, encrypted way to your PC. Tailscale and ZeroTier are built into both apps as a second way, with no VPN app beside them, and over Tailscale you can even pair while you’re away. And if you already use a VPN of your own, that works, too.',
+        de: 'Zu Hause geht das Spiel direkt vom PC zu deinem Gerät, über dein eigenes Netzwerk. Unterwegs findet „Über das Internet spielen“ einen direkten, verschlüsselten Weg zu deinem PC. Als zweiter Weg stecken Tailscale und ZeroTier schon in beiden Apps, ganz ohne VPN-App daneben, und über Tailscale koppelst du sogar von unterwegs. Und wenn du schon ein eigenes VPN hast, geht es damit genauso.',
       },
       more: { text: { en: 'Playing away from home', de: 'Unterwegs spielen (Englisch)' }, guide: 'play-anywhere' },
     },
@@ -381,8 +393,8 @@ export const questions = {
       room: 'steam-accounts',
       ask: { en: 'Can each of us use our own Steam account?', de: 'Kann jeder sein eigenes Steam-Konto benutzen?' },
       say: {
-        en: `Yes, that is new in ${checked.version}. Choose a Steam account for each device, and its Steam games start signed in with it. When the stream is over, Steam goes back to the account from before.`,
-        de: `Ja, das ist neu in ${checked.version}. Wähl für jedes Gerät ein Steam-Konto, und seine Steam-Spiele starten damit. Nach dem Stream meldet sich Steam wieder mit dem Konto von vorher an.`,
+        en: 'Yes. Choose a Steam account for each device, and its Steam games start signed in with it. When the stream is over, Steam goes back to the account from before.',
+        de: 'Ja. Wähl für jedes Gerät ein Steam-Konto, und seine Steam-Spiele starten damit. Nach dem Stream meldet sich Steam wieder mit dem Konto von vorher an.',
       },
       more: { text: { en: 'Steam accounts in detail', de: 'Steam-Konten im Einzelnen (Englisch)' }, guide: 'configuration', anchor: 'steam-account-per-device' },
     },

@@ -98,9 +98,11 @@ function answer(url, say) {
   }
 }
 
-/** Both show the start page while a game runs. */
+/** All show the start page while a game runs. */
 const scenes = {
   home: {},
+  // For the site on an upright phone: a small window that ends right below the running game.
+  narrow: { window: { width: 544, height: 680 } },
   // For the monitor in the paper house: without its words.
   idle: { wordless: true, langs: ['en'], times: ['night'] },
 }
@@ -119,7 +121,7 @@ async function shoot(id, lang, time) {
   const say = names[lang]
   const theme = time === 'night' ? 'dark' : 'light'
   const context = await browser.newContext({
-    viewport: { width: 1360, height: 850 },
+    viewport: scene.window ?? { width: 1360, height: 850 },
     deviceScaleFactor: 2,
     colorScheme: theme,
     reducedMotion: 'reduce',

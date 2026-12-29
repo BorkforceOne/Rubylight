@@ -1,8 +1,8 @@
 ---
 /** The apps' real screens as a pile of paper prints: the chosen one lies on top, and the others look out from under it on
  *  both sides, so there is no hole beside a narrow one. A narrow window has them in a row to swipe through: whole ones on a
- *  tablet or a phone held sideways, and on an upright phone cut so that one can read them. A press shows the whole picture
- *  as large as the window (look/Look.astro). The pictures come from tools/shots. */
+ *  tablet or a phone held sideways, and on an upright phone cut so that one can read them, or as the app looks on one. A
+ *  press shows the whole picture as large as the window (look/Look.astro). The pictures come from tools/shots. */
 import { Image } from 'astro:assets'
 import Look from '@/components/look/Look.astro'
 import More from '@/components/More.astro'
@@ -15,11 +15,14 @@ interface Props {
   lang: Lang
 }
 const { lang } = Astro.props
-const pictures = apps.pictures.map(({ id, name, text }) => {
-  const shot = shotOf(id)
-  const { night, day } = shot.files[lang]
-  const files = day ? [{ time: 'by-night', file: night }, { time: 'by-day', file: day }] : [{ time: '', file: night }]
-  return { id, name: name[lang], text: text[lang], alt: shot.alt[lang], upright: night.height > night.width, files }
+const pictures = apps.pictures.map(({ id, tall, name, text }) => {
+  const prints = [{ id, kind: tall && 'wide' }, ...(tall ? [{ id: tall, kind: 'tall' }] : [])].flatMap(({ id, kind }) => {
+    const shot = shotOf(id)
+    const { night, day } = shot.files[lang]
+    const alt = shot.alt[lang]
+    return day ? [{ kind: [kind, 'by-night'], file: night, alt }, { kind: [kind, 'by-day'], file: day, alt }] : [{ kind: [kind], file: night, alt }]
+  })
+  return { id, name: name[lang], text: text[lang], upright: prints[0]!.file.height > prints[0]!.file.width, prints }
 })
 /** How far each one lies from the chosen one, the short way round. */
 const place = (i: number) => (i > pictures.length / 2 ? i - pictures.length : i)
@@ -42,11 +45,11 @@ const sizes = { top: `${narrow}, 1067px`, below: `${narrow}, (min-resolution: 1.
   </div>
   <div class="pile" data-pile data-top={sizes.top}>
     {
-      pictures.map(({ id, name, text, alt, upright, files }, i) => (
+      pictures.map(({ id, name, text, upright, prints }, i) => (
         <figure id={`see-${id}`} data-place={place(i)} class:list={{ upright }}>
-          {files.map(({ time, file }) => (
-            <a class:list={['print', time]} href={file.src} data-print>
-              <Image src={file} {alt} widths={[640, 960, 1280, 1600].filter((w) => w < file.width).concat(file.width)} sizes={upright ? sizes.upright : i ? sizes.below : sizes.top} loading="lazy" />
+          {prints.map(({ kind, file, alt }) => (
+            <a class:list={['print', kind]} href={file.src} data-print>
+              <Image src={file} {alt} widths={[640, 960, 1280, 1600].filter((w) => w < file.width).concat(file.width)} sizes={file.height > file.width ? sizes.upright : i ? sizes.below : sizes.top} loading="lazy" />
             </a>
           ))}
           <figcaption><b>{name}</b> {text}</figcaption>
@@ -178,6 +181,13 @@ const sizes = { top: `${narrow}, 1067px`, below: `${narrow}, (min-resolution: 1.
     inline-size: 100%;
   }
 
+  /* what stands in for a wide one on an upright phone */
+  @media not ((max-width: 699px) and ((min-height: 541px) or (max-aspect-ratio: 1/1))) {
+    .tall {
+      display: none;
+    }
+  }
+
   figcaption {
     max-inline-size: 60ch;
     margin-block-start: var(--space-4);
@@ -228,12 +238,17 @@ const sizes = { top: `${narrow}, 1067px`, below: `${narrow}, (min-resolution: 1.
 
     #see-tv-home img {
       object-position: 0 50%;
-      scale: 1.25;
+      scale: 1.28;
       transform-origin: 0 0;
     }
 
-    #see-handheld-center img {
-      object-position: 100% 50%;
+    .wide {
+      display: none;
+    }
+
+    /* the Control Center lies at the bottom */
+    .tall img {
+      object-position: 50% 100%;
     }
 
     #see-phone-home img {
@@ -244,12 +259,6 @@ const sizes = { top: `${narrow}, 1067px`, below: `${narrow}, (min-resolution: 1.
       object-position: 0 50%;
       scale: 1.2;
       transform-origin: 0 100%;
-    }
-
-    #see-console-home img {
-      object-position: 43% 50%;
-      scale: 1.25;
-      transform-origin: 0 10%;
     }
   }
 

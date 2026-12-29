@@ -11,7 +11,9 @@ interface Props {
 <div class="own" data-own={Astro.props.who.join(' ')}><slot /></div>
 
 <style is:global>
-  .own {
+  /* This holds for the whole page, so it names the attribute, too: others may call themselves "own", as the controller on
+     /nightjar/ does once a visitor connects theirs. */
+  .own[data-own] {
     display: none;
   }
 

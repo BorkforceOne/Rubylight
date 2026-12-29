@@ -14,6 +14,8 @@ export const linuxHost = 'curl -fsSL https://rubylight.de/install.sh | sh'
 export const flatpak = 'flatpak install --user --from https://ramazankara.github.io/nightjar/flatpak/nightjar.flatpakref'
 export const homebrew = 'brew install --cask ramazankara/tap/nightjar'
 export const deckyUrl = `${links.clientReleases}/latest/download/nightjar-decky.zip`
+/** The plugin for the PC with the games (docs/linux-install.md, “Decky Loader plugin”). */
+export const hostDeckyUrl = `${links.hostReleases}/latest/download/rubylight-decky.zip`
 /** What Homebrew Channel wants, for TVs from 2020 and for those from 2018 and 2019. */
 export const lgList = 'https://ramazankara.github.io/nightjar/webos/repo.json'
 
@@ -238,6 +240,9 @@ const en = {
       guide: 'Step by step',
       install: 'Copy this line into a terminal, on SteamOS in Desktop Mode. It finds the package for your Linux and opens Rubylight in your browser.',
       updates: 'As on Windows: in <b>Settings → This PC → Updates</b> or from Nightjar. The same line works again, too.',
+      decky: 'Rubylight in the Quick Access menu, with Decky Loader',
+      deckyText:
+        'In Decky, turn on <b>Developer mode</b>, choose <b>Install Plugin from URL</b> and enter this address. In Game Mode, open <b>Decky → Rubylight</b> and sign in as on Rubylight’s settings page. There you start and stop Rubylight, pair devices and see who is playing.',
     },
   },
 
@@ -559,6 +564,9 @@ const de: DownloadText = {
       guide: 'Schritt für Schritt',
       install: 'Kopier diese Zeile in ein Terminal, unter SteamOS im Desktopmodus. Sie findet das Paket für dein Linux und öffnet Rubylight im Browser.',
       updates: 'Wie unter Windows: in <b>Einstellungen → Dieser PC → Updates</b> oder aus Nightjar. Dieselbe Zeile geht auch noch mal.',
+      decky: 'Rubylight im Schnellzugriff, mit Decky Loader',
+      deckyText:
+        'Schalte in Decky <b>Developer mode</b> ein, wähl <b>Install Plugin from URL</b> und gib diese Adresse ein. Öffne dann im Spielmodus <b>Decky → Rubylight</b> und melde dich an wie auf der Einstellungsseite von Rubylight. Dort startest und beendest du Rubylight, koppelst Geräte und siehst, wer gerade spielt.',
     },
   },
 

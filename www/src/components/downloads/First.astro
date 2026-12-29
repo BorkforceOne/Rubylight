@@ -105,6 +105,11 @@ const answers = heres.flatMap((one) => {
     min-inline-size: 0;
   }
 
+  /* a line to copy is as wide as its half */
+  .half:first-child {
+    padding-inline-end: var(--between);
+  }
+
   h2 {
     font-size: var(--text-lg);
   }
@@ -145,6 +150,10 @@ const answers = heres.flatMap((one) => {
 
     .half {
       min-block-size: 0;
+    }
+
+    .half:first-child {
+      padding: 0;
     }
 
     :global(html:is([data-visitor='android'], [data-visitor='iphone'], [data-visitor='ipad'], [data-visitor$='tv'])) .play {

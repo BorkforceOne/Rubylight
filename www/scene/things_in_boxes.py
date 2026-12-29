@@ -568,32 +568,49 @@ def continue_here(t):
         lamp((small.x, small.y + 0.056, 0.12), colour, bright * g + 0.001, 0.03)
 
 
+def signs():
+    """The small pictures on the row's buttons, as outlines around 0: what shines, and what lies on it."""
+    bend = lambda r, start, end: [(math.cos(math.radians(a)) * r, math.sin(math.radians(a)) * r) for a in [start + (end - start) * k / 10 for k in range(11)]]
+    band = lambda r, start, end, x=0.0, z=0.0: [(x + a, z + b) for a, b in [*bend(r + 0.0045, start, end), *bend(r - 0.0045, start, end)[::-1]]]
+    camera = [(-0.032, -0.022), (0.032, -0.022), (0.032, 0.015), (0.016, 0.015), (0.01, 0.025), (-0.01, 0.025), (-0.016, 0.015), (-0.032, 0.015)]
+    microphone = [(a, b + 0.012) for a, b in rounded(0.0115, 0.0195, 0.0114)]
+    loud = [(-0.033, -0.011), (-0.02, -0.011), (-0.003, -0.025), (-0.003, 0.025), (-0.02, 0.011), (-0.033, 0.011)]
+    hills = [(-0.026, -0.018), (0.026, -0.018), (0.026, -0.008), (0.015, 0.002), (0.005, -0.008), (-0.009, 0.006), (-0.026, -0.011)]
+    return {
+        -0.362: ([camera], [circle(0, -0.004, 0.0115)]),
+        -0.264: ([microphone, band(0.024, 200, 340, 0, 0.01), [(-0.0045, -0.03), (0.0045, -0.03), (0.0045, -0.018), (-0.0045, -0.018)]], []),
+        -0.166: ([loud, band(0.014, -48, 48), band(0.0275, -48, 48)], []),
+        0.166: ([rounded(0.032, 0.024, 0.006)], [hills, circle(0.013, 0.01, 0.0055, 8)]),
+        0.264: ([circle(x, 0, 0.0075, 10) for x in (-0.024, 0, 0.024)], []),
+        0.362: ([band(0.0225, 122, 418, 0, -0.003), [(-0.0045, 0.003), (0.0045, 0.003), (0.0045, 0.03), (-0.0045, 0.03)]], []),
+    }
+
+
 def control_center(t):
-    """A panel slides in over the running game: three sliders and a dial, and the game shines through its slots."""
-    x, y, z, w, h = 0.07, 0.6, FLOOR + 0.415, 0.88, 0.495
-    sheet("frame", [(x + a, z + b) for a, b in rounded(w / 2 + 0.018, h / 2 + 0.018, 0.026)], y, y + 0.03, dark())
-    glass((x, y - 0.001, z), w, h, "game", 9.0, 2.4, (0, 0.03, 0.9, 0.93))
-    box("neck", (x - 0.03, y + 0.012, FLOOR + 0.02), (x + 0.03, y + 0.029, z - h / 2), white())
-    sheet("foot", [(x - 0.16, FLOOR), (x + 0.16, FLOOR), (x + 0.13, FLOOR + 0.022), (x - 0.13, FLOOR + 0.022)], y - 0.1, y + 0.11, white(), edge())
-    # the panel hangs from a rail
-    near, rail = 0.34, 0.83
-    box("rail", (-0.573, near + 0.004, rail - 0.012), (0.573, near + 0.018, rail + 0.012), white(), core=edge())
-    a, mid, wide, high = mix(-0.39, -0.16, t), 0.51, 0.17, 0.25
-    middle = mid + 0.108
-    slots = [[(a + p, mid - 0.052 - 0.072 * k + q) for p, q in rounded(0.125, 0.0155, 0.012, 1)] for k in range(3)]
-    pierced("panel", [(a + p, mid + q) for p, q in rounded(wide, high, 0.03, 2)], [circle(a, middle, 0.094, 18), *slots], near, near + 0.014, white(), edge())
+    """A row of buttons comes up on two springs and stops over the lower edge of the game, which runs on. The big one in the
+    middle comes out last."""
+    y, z, w, h = 0.62, 0.532, 0.97, 0.546
+    sheet("frame", [(a, z + b) for a, b in rounded(w / 2 + 0.018, h / 2 + 0.018, 0.026)], y, y + 0.03, dark())
+    glass((0, y - 0.001, z), w, h, "game", 9.0, 2.4, (0.06, 0, 0.94, 0.88))
+    box("neck", (-0.035, y + 0.012, FLOOR + 0.02), (0.035, y + 0.029, z - h / 2), white())
+    sheet("foot", [(-0.17, FLOOR), (0.17, FLOOR), (0.14, FLOOR + 0.022), (-0.14, FLOOR + 0.022)], y - 0.1, y + 0.11, white(), edge())
+    near, at, wide, high = 0.36, mix(0.124, 0.373, t), 0.44, 0.07
     for side in (-1, 1):
-        box("loop", (a + side * 0.1 - 0.018, near - 0.007, mid + high - 0.03), (a + side * 0.1 + 0.018, near - 0.001, rail + 0.02), white(), core=edge())
-        box("loop", (a + side * 0.1 - 0.018, near - 0.007, rail + 0.021), (a + side * 0.1 + 0.018, near + 0.026, rail + 0.027), white())
-    for k, (start, end) in enumerate(((-0.08, 0.055), (0.085, -0.035), (-0.09, 0.09))):
-        at = Vector((a + mix(start, end, t), near - 0.03, mid - 0.052 - 0.072 * k))
-        limb("knob", at, at + Vector((0, 0.029, 0)), 0.027, 0.031, white(), 10)
-    # the dial's mark is cut out as well
-    turn = math.radians(mix(220, 50, t))
-    mark = [(a + math.cos(turn) * p - math.sin(turn) * q, middle + math.sin(turn) * p + math.cos(turn) * q) for p, q in ((0.024, -0.007), (0.058, -0.007), (0.058, 0.007), (0.024, 0.007))]
-    pierced("dial", circle(a, middle, 0.072, 16), [mark], near - 0.034, near - 0.016, white(), edge())
-    limb("axle", (a, near - 0.015, middle), (a, near + 0.015, middle), 0.018, 0.018, white(), 8)
-    box("spoke", (a - 0.105, near + 0.0155, middle - 0.008), (a + 0.105, near + 0.023, middle + 0.008), white())
+        # each is one strip, folded to and fro; more of it can be seen the further it comes up
+        way = [(side * 0.255 + (0.05 if k % 2 else -0.05), mix(FLOOR + 0.004, at - high, k / 8)) for k in range(9)]
+        strip("spring", way, 0.006, near - 0.025, near + 0.04, white(), edge())
+    cards = signs()
+    holes = [[(x + a, at + b) for a, b in one] for x, (cut, _) in cards.items() for one in cut]
+    pierced("row", [(a, at + b) for a, b in rounded(wide, high, 0.03, 2)], holes, near, near + 0.012, dark())
+    # behind the holes hangs a sheet with light in it, and behind that the white card that holds it all
+    sheet("shine", [(a, at + b) for a, b in rounded(wide - 0.02, high - 0.02, 0.02, 1)], near + 0.018, near + 0.022, lit("shine", MORNING, 0.7, 2.6))
+    sheet("rim", [(a, at + b) for a, b in rounded(wide + 0.006, high + 0.006, 0.036, 2)], near + 0.0225, near + 0.034, white(), edge())
+    for x, (_, laid) in cards.items():
+        for one in laid:
+            sheet("sign", [(x + a, at + b) for a, b in one], near + 0.002, near + 0.017, dark())
+    out = near - 0.012 - 0.034 * step(t, 0.55, 1.0)
+    raised("return", [(a, at + b) for a, b in rounded(0.098, 0.052, 0.022, 2)], out, near - 0.001, 0.01, paper("#e0204c", "return", glow=1.0))
+    sheet("play", [(-0.02, at - 0.028), (0.029, at), (-0.02, at + 0.028)], out - 0.006, out - 0.001, lit("play", PAGE, 0.3, 3.6))
 
 
 def stick(x, z, wide, high, y, way):

@@ -27,8 +27,12 @@ const alts: Record<string, Text> = {
     de: 'Nightjar auf dem Handy: Das letzte Spiel, Racing Game, füllt die obere Hälfte der Startseite, mit dem Knopf „Fortsetzen“. Darunter stehen die zuletzt gespielten Spiele.',
   },
   'handheld-center': {
-    en: 'The Control Center over a game on a handheld, with keyboard, mouse and overlay shortcuts above the buttons for returning to the stream or leaving the game.',
-    de: 'Das Kontrollzentrum über einem Spiel auf einem Handheld. Unter den Kürzeln für Tastatur, Maus und Overlay kannst du zum Stream zurückkehren oder das Spiel verlassen.',
+    en: 'The Control Center over a racing game on a handheld, one row along the bottom: screenshot, overlay, microphone and sound at the left, Return to stream in the middle, and picture, more, leave and quit game at the right.',
+    de: 'Das Kontrollzentrum über einem Rennspiel auf einem Handheld, eine Reihe am unteren Rand: links Bildschirmfoto, Overlay, Mikrofon und Ton, in der Mitte „Zurück zum Stream“, rechts Bild, Mehr, Verlassen und „Spiel beenden“.',
+  },
+  'phone-center': {
+    en: 'The Control Center over a racing game on a phone: a sheet at the bottom with four buttons beside each other, from sound to more, and below them Leave, Return to stream and Quit game.',
+    de: 'Das Kontrollzentrum über einem Rennspiel auf dem Handy: eine Fläche am unteren Rand mit je vier Knöpfen nebeneinander, von Ton bis Mehr, und darunter „Verlassen“, „Zurück zum Stream“ und „Spiel beenden“.',
   },
   'tv-home': {
     en: 'Nightjar on a TV: the last game, Racing Game, fills the whole screen. The Resume button is selected, and the recently played games are in a row below.',
@@ -39,12 +43,16 @@ const alts: Record<string, Text> = {
     de: 'Nightjar am Computer: Racing Game füllt die Startseite, mit dem Knopf „Fortsetzen“, darunter stehen die zuletzt gespielten Spiele.',
   },
   'desktop-controllers': {
-    en: 'The Controller Studio on a computer: a drawing of the connected PlayStation controller shows the pressed button, the right stick and the trigger, and a curve beside it shows how the stick responds.',
-    de: 'Das Controller-Studio am Computer: Eine Zeichnung des angeschlossenen PlayStation-Controllers zeigt die gedrückte Taste, den rechten Stick und den Trigger, daneben steht die Kennlinie des Sticks.',
+    en: 'The controller settings on a computer: on a drawing of the connected PlayStation controller, everything lights up that is pressed, and around it are its triggers, sticks, touchpad, buttons, motion, vibration and shortcuts. A circle below shows where the left stick stands, and two bars how much of it reaches the game.',
+    de: 'Die Controller-Einstellungen am Computer: Auf einer Zeichnung des angeschlossenen PlayStation-Controllers leuchtet, was gedrückt ist, und ringsum stehen Trigger, Analogsticks, Touchpad, Tasten, Bewegung, Vibration und Kürzel. Darunter zeigt ein Kreis, wo der linke Stick steht, und zwei Balken, wie viel davon im Spiel ankommt.',
   },
   'console-home': {
     en: 'Rubylight Home shows Racing Game on the living room TV in 4K at 60 fps. The controls to leave, pause or quit the game sit above the library.',
     de: 'Rubylights Startseite zeigt Racing Game auf dem Wohnzimmer-TV in 4K mit 60 fps. Über der Bibliothek kannst du das Spiel verlassen, pausieren oder beenden.',
+  },
+  'console-narrow': {
+    en: 'Rubylight Home in a small window shows Racing Game on the living room TV in 4K at 60 fps, with buttons to leave, pause or quit it. Pair a device is at the top.',
+    de: 'Rubylights Startseite in einem kleinen Fenster zeigt Racing Game auf dem Wohnzimmer-TV in 4K mit 60 fps, dazu Knöpfe zum Verlassen, Pausieren und Beenden. Oben steht „Gerät koppeln“.',
   },
 }
 

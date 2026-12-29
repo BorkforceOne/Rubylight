@@ -4,7 +4,7 @@
 
 import type { Lang } from '../i18n/routes.ts'
 
-export const checked = { version: '8.1', day: '2026-12-29' }
+export const checked = { version: '8.2', day: '2026-12-29' }
 
 const formats: Record<Lang, Intl.DateTimeFormat> = {
   en: new Intl.DateTimeFormat('en-US', { dateStyle: 'long', timeZone: 'UTC' }),

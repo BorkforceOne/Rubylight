@@ -1,7 +1,7 @@
 ---
-/** The Control Center over the running game. The little racing game of this site drives in a handheld, the menu slides over
- *  it, and More opens the areas of the app. On a phone there's no drawn device: there the phone
- *  itself is one. Without scripts the menu is open and the game stands still. */
+/** The Control Center over the running game. The little racing game of this site drives on a laptop, the menu's row stands
+ *  low over it, and nothing gets darker: what Picture sets is seen in the game at once. More opens the areas of the app. On a
+ *  phone there's no drawn device: there the phone itself is one. Without scripts the menu is open and the game stands still. */
 import { Image } from 'astro:assets'
 import wide from '@/assets/play-wide.webp'
 import Fold from '@/components/Fold.astro'
@@ -33,14 +33,20 @@ const t = words[lang].center
   </div>
 
   <div class="wrap stage">
-    <Frame device="handheld">
-      <div class="game" data-game aria-hidden="true">
-        <Image src={wide} alt="" widths={[960, 1440, 2160]} sizes="(min-width: 1000px) 90vw, (min-width: 600px) 130vw, 170vw" loading="lazy" />
-        <canvas data-canvas aria-hidden="true"></canvas>
+    <Frame device="desktop">
+      <div class="game" aria-hidden="true" data-game>
+        <div class="picture">
+          <Image src={wide} alt="" widths={[960, 1440, 2160]} sizes="(min-width: 1400px) 1220px, (min-width: 1000px) 88vw, 112vw" loading="lazy" />
+          <canvas data-canvas></canvas>
+        </div>
       </div>
+      <p class="plate meter" aria-hidden="true" data-meter>120.0 fps · 4 ms RTT</p>
       <div class="press below in-the-dark"><Keys lang={lang} /></div>
       <Menu lang={lang} />
-      <button type="button" class="hold" data-hold hidden aria-label={stage.pause[lang]} data-go={stage.go[lang]} data-pause={stage.pause[lang]}><Icon name="pause" size={18} class="moving" /><Icon name="play" size={18} class="still" /></button>
+      <div class="corner">
+        <span class="plate demo">Demo</span>
+        <button type="button" class="hold" data-hold hidden aria-label={stage.pause[lang]} data-go={stage.go[lang]} data-stop={stage.pause[lang]}><Icon name="pause" size={18} class="moving" /><Icon name="play" size={18} class="still" /></button>
+      </div>
     </Frame>
   </div>
 
@@ -119,23 +125,57 @@ const t = words[lang].center
     margin-block: var(--stack) clamp(24px, 3vw, 40px);
   }
 
+  /* One --dp is a point of the app. The drawn window is 1180 of them wide, or fewer where they would become too small to
+     read: then the menu does what the app does in a narrower window. */
   .stage :global(.glass) {
-    --dp: calc(100cqi / 853);
+    --dp: max(0.86px, 100cqi / 1180);
 
-    container-type: inline-size;
-    aspect-ratio: 853 / 480;
+    container: screen / inline-size;
+    aspect-ratio: 16 / 10;
   }
 
-  .game,
-  .game :global(img),
+  /* The whole laptop fits below the header. */
+  .stage :global(.frame) {
+    max-inline-size: max(860px, (100svh - var(--head) - 60px) * 1.82);
+    margin-inline: auto;
+  }
+
+  .game {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-content: center;
+    container-type: size;
+    overflow: hidden;
+  }
+
+  /* The game sends 16:9. How it fills another shape is the app's Video scaling: cut to fill it (this one), whole, pulled to
+     its shape, or dot by dot. */
+  .picture {
+    position: relative;
+    inline-size: max(100cqi, 100cqb * 16 / 9);
+    aspect-ratio: 16 / 9;
+  }
+
+  .stage :global([data-scaling='fit']) .picture,
+  .stage :global([data-scaling='stretch']) .picture {
+    inline-size: min(100cqi, 100cqb * 16 / 9);
+  }
+
+  .stage :global([data-scaling='stretch']) .picture {
+    scale: max(1, tan(atan2(100cqi, 100cqb * 16 / 9))) max(1, tan(atan2(100cqb, 100cqi * 9 / 16)));
+  }
+
+  .stage :global([data-scaling='native']) .picture {
+    inline-size: calc(0.72 * min(100cqi, 100cqb * 16 / 9));
+  }
+
+  .picture :global(img),
   canvas {
     position: absolute;
     inset: 0;
     inline-size: 100%;
     block-size: 100%;
-  }
-
-  .game :global(img) {
     object-fit: cover;
   }
 
@@ -148,19 +188,7 @@ const t = words[lang].center
     opacity: 1;
   }
 
-  /* The picture gets a little darker below the open menu, as in the app. */
-  .game::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    background: var(--media-black);
-    opacity: 0.35;
-    transition: opacity var(--duration-slow) var(--ease-standard);
-  }
-
   .stage :global(.menu) {
-    --dp: calc(100cqi / 853);
-
     transition:
       translate 420ms var(--ease-enter),
       visibility 0s;
@@ -168,19 +196,43 @@ const t = words[lang].center
 
   :global(html.js) .stage :global(.menu:not(.open)) {
     visibility: hidden;
-    translate: calc(100% + 24 * var(--dp)) 0;
+    translate: 0 100%;
     transition:
       translate var(--duration-slow) var(--ease-exit),
       visibility 0s var(--duration-slow);
   }
 
-  :global(html.js) .stage :global(.glass:not(:has(.menu.open))) .game::after {
-    opacity: 0;
+  /* small words over the game */
+  .plate {
+    padding: 5px 10px;
+    border-radius: var(--radius-sm);
+    background: var(--media-scrim);
+    color: var(--media-ink);
+    font-size: 0.75rem;
+    font-weight: var(--weight-semibold);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.3;
+  }
+
+  .meter {
+    position: absolute;
+    inset: var(--space-3) auto auto var(--space-3);
+  }
+
+  .corner {
+    position: absolute;
+    inset: var(--space-3) var(--space-3) auto auto;
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+  }
+
+  .demo {
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
   }
 
   .hold {
-    position: absolute;
-    inset: auto auto var(--space-3) var(--space-3);
     display: grid;
     place-items: center;
     inline-size: 44px;
@@ -306,72 +358,59 @@ const t = words[lang].center
       padding-inline: 0;
     }
 
+    .stage :global(.frame) {
+      max-inline-size: none;
+    }
+
     .stage :global(.frame .body) {
+      inline-size: 100%;
       padding: 0;
       border-radius: 0;
       background: none;
       box-shadow: none;
     }
 
-    .stage :global(.frame .body::before),
-    .stage :global(.frame .body::after) {
+    .stage :global(.frame::after) {
       display: none;
     }
 
     .stage :global(.frame .glass) {
-      --dp: min(1px, calc((100svh - var(--head)) / 480));
+      --dp: 1px;
 
-      aspect-ratio: auto;
-      block-size: calc(480 * var(--dp));
+      max-block-size: calc(100svh - var(--head));
       border-radius: 0;
-      box-shadow: none;
-    }
-
-    .stage :global(.menu) {
-      --dp: min(1px, calc((100svh - var(--head)) / 480));
-    }
-
-    .hold {
-      inset-inline-start: var(--gutter);
     }
   }
 
-  /* Upright, the game is at the top, and the menu rises from below over the keys that have called it. */
-  @media (max-width: 599px) {
+  /* Upright, the game is at the top and the menu below it, where the keys stand that call it. */
+  @media (max-width: 719px) and (not ((max-height: 540px) and (min-aspect-ratio: 7/5))) {
     .text .press {
       display: none;
     }
 
     .stage :global(.frame .glass) {
-      --dp: calc(100vw / 412);
+      --dp: min(100cqi / 412, 1.15px);
 
-      block-size: calc(66vw + 532 * var(--dp));
-      background: var(--media-black);
-    }
-
-    .stage :global(.menu) {
-      --dp: calc(100cqi / 412);
-    }
-
-    :global(html.js) .stage :global(.menu:not(.open)) {
-      translate: 0 calc(100% + 40 * var(--dp));
+      aspect-ratio: auto;
+      block-size: calc(62.5vw + 324 * var(--dp));
+      max-block-size: none;
     }
 
     .game {
-      block-size: 78vw;
-      mask: linear-gradient(var(--mask-solid) 74%, transparent);
+      inset-block-end: auto;
+      block-size: 62.5vw;
     }
 
-    .below {
+    :global(html.js) .stage :global(.glass:not(:has(.menu.open))) .below {
       position: absolute;
-      inset: 78vw 0 auto;
+      inset: 62.5vw 0 auto;
       display: block;
       margin: var(--space-6) 0 0;
       padding-inline: var(--gutter);
     }
 
-    .hold {
-      inset: var(--space-3) var(--space-3) auto auto;
+    .areas {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
     /* In More, only the caption for the open area stands below the menu. */
@@ -388,6 +427,29 @@ const t = words[lang].center
       padding: 0;
       background: none;
       box-shadow: none;
+    }
+  }
+
+  /* On its side it is as high as the window, with room for the thumbs at both edges. */
+  @media (max-width: 999px) and (max-height: 540px) and (min-aspect-ratio: 7/5) {
+    .stage :global(.frame .glass) {
+      aspect-ratio: auto;
+      block-size: clamp(280px, 100svh - var(--head), 430px);
+      max-block-size: none;
+    }
+
+    /* both beside the left rail: what is under More stands at the right */
+    .corner {
+      inset-inline: 108px auto;
+      flex-direction: row-reverse;
+    }
+
+    .meter {
+      inset-inline-start: 228px;
+    }
+
+    .stage :global(.glass:has(.more:not([hidden]))) .meter {
+      display: none;
     }
   }
 </style>

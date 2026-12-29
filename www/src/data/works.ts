@@ -367,12 +367,17 @@ export const cards: Answer[] = [
         { link: guide('linux/#game-mode', 'More about Game Mode', 'Mehr zum Spielmodus') },
       ),
       step(
+        'With Decky Loader, Rubylight gets a place in the Quick Access menu: start it, pair a device and see who is playing.',
+        'Mit Decky Loader kommt Rubylight in den Schnellzugriff: Starte es, kopple ein Gerät und sieh, wer gerade spielt.',
+        { link: guide('linux-install/#decky-loader-plugin', 'Install the plugin', 'Das Plugin installieren') },
+      ),
+      step(
         'New versions install from Nightjar, or in Rubylight under *Settings → This PC → Updates*.',
         'Neue Versionen installierst du aus Nightjar oder in Rubylight unter *Einstellungen → Dieser PC → Updates*.',
       ),
     ],
     links: [guide('linux-install/', 'Install on Linux', 'Installation unter Linux'), guide('linux/', 'Everything about Rubylight on Linux', 'Alles über Rubylight unter Linux')],
-    sources: ['docs/linux-install.md, “Install Rubylight on Linux”, “SteamOS”, “Update”', 'docs/linux.md, “First start”, “Game Mode”', requirements],
+    sources: ['docs/linux-install.md, “Install Rubylight on Linux”, “SteamOS”, “Decky Loader plugin”, “Update”', 'docs/linux.md, “First start”, “Game Mode”, “Manage the host from Quick Access”', requirements],
   },
   {
     id: 'mac-pc',
@@ -1004,12 +1009,20 @@ export const windows: Topic[] = [
       'Rubylight streamt den Monitor am PC. Beherrscht er die Auflösung deines Geräts, wechselt er zum Spielen dorthin und danach zurück.',
     ),
     steps: [],
-    notes: [step('Windows shows your version under *Settings → System → About*.', 'Windows zeigt deine Version unter *Einstellungen → System → Info*.')],
+    notes: [
+      step(
+        'With two or more monitors on the PC, a button beside *Play* in Nightjar picks the one you see, on computers, iPhone, iPad and Apple TV.',
+        'Hat der PC mehrere Monitore, wählst du in Nightjar neben *Spielen* den aus, den du siehst: am Computer, auf iPhone, iPad und Apple TV.',
+        { link: guide('configuration/#keyboard-touch-pen-and-cursor', 'More about picking a monitor', 'Mehr zur Wahl des Monitors') },
+      ),
+      step('Windows shows your version under *Settings → System → About*.', 'Windows zeigt deine Version unter *Einstellungen → System → Info*.'),
+    ],
     links: [displays],
     sources: [
       requirements,
       'docs/hardware-matrix.md, “2. Windows”',
       onDisplays,
+      'docs/configuration.md, “Keyboard, touch, pen and cursor”',
       'support.microsoft.com, “Which version of Windows operating system am I running?” (read 22 December 2026)',
     ],
   },
@@ -1205,6 +1218,10 @@ export const network: Topic[] = [
         'With *Play over the internet* on in both apps, Tailscale and ZeroTier also run right inside them: join the same network under *Private networks* in Rubylight and in Nightjar.',
         'Ist *Über das Internet spielen* in beiden Apps an, laufen Tailscale und ZeroTier auch direkt darin: Tritt in Rubylight und in Nightjar unter *Private Netzwerke* demselben Netzwerk bei.',
         { link: guide('internet-play/#private-networks', 'Private networks, step by step', 'Private Netzwerke, Schritt für Schritt') },
+      ),
+      step(
+        'Already away? Over the built-in Tailscale, you pair from there: choose *Add PC* in Nightjar and enter the PC’s Tailscale name or address.',
+        'Schon unterwegs? Über das eingebaute Tailscale koppelst du auch von dort: Wähl in Nightjar *PC hinzufügen* und gib den Tailscale-Namen oder die Adresse des PCs ein.',
       ),
     ],
     links: [guide('play-anywhere/', 'Every way to play away from home', 'Alle Wege, unterwegs zu spielen')],

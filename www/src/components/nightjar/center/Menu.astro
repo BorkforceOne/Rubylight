@@ -1,287 +1,147 @@
 ---
-/** The Control Center, drawn in the app's own measures: one --dp is what the app calls a dp. At the right edge of a wide
- *  picture it is what a handheld shows; in an upright one it is the sheet that rises on a phone. Its names, tiles and
- *  icons come from the app (app.ts); center.ts opens it and turns its pages. */
+/** The Control Center, drawn in the app's own measures: one --dp is what the app calls a point. Low over a wide picture it is
+ *  one row; in an upright one it is a sheet below the game; on a phone held sideways its tiles stand in reach of both
+ *  thumbs. Its names, tiles and icons come from the app (app.ts); center.ts opens it and does what is pressed. */
 import type { Lang } from '@/i18n/routes.ts'
-import { type Area, type Word, areas, icons, primary, say } from './app.ts'
+import { icons, left, type RowTile, right, say, settings, type Word } from './app.ts'
+import More from './More.astro'
+import { first, rate, rates } from './rates.ts'
 
 interface Props {
   lang: Lang
 }
 const { lang } = Astro.props
-const said = ([, en, de]: Word) => (lang === 'de' ? de : en)
-const pages: Area[] = [{ id: 'main', name: say.title, tiles: primary }, ...areas]
-const state = (on: boolean) => said(on ? say.on : say.off)
-/** A long word is a little smaller before it breaks, as in the app. */
-const fit = (name: string) => {
-  const longest = Math.max(...name.split(/[\s-]/).map((part) => part.length))
-  return longest > 14 ? 'smaller' : longest > 12 ? 'small' : undefined
-}
+const said = (word: Word) => word[lang === 'de' ? 2 : 1]
+const percent = lang === 'de' ? ' %' : '%'
+const stands = { sound: `80${percent}`, bitrate: rate(first, lang) }
+const letters = lang === 'de' ? ['QWERTZUIOP', 'ASDFGHJKL', 'YXCVBNM'] : ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM']
+const pressed = ({ id, on }: RowTile) => (id === 'pc_keyboard' ? 'false' : on === undefined ? undefined : on ? 'true' : 'false')
+/** What a tile puts in the row's place. */
+const places: Record<string, string> = { picture: 'cc-strip', more: 'cc-more' }
+/** One word is never broken, and a long one is a little smaller where a tile is narrow, as in the app. */
+const word = (name: string) => ({ whole: !name.includes(' '), long: !name.includes(' ') && name.length > 13 })
 ---
 
-<div class="menu in-the-dark" id="control-center" data-menu role="group" aria-label={said(say.title)}>
-  <header>
-    <button class="back" type="button" aria-label={said(say.up)} data-back hidden>
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons.arrow_back} /></svg>
-    </button>
-    <p><b>Racing Game</b>1920 × 1080 · 120 fps · 4 ms · HEVC</p>
-    <span class="caps" data-caps aria-hidden="true" hidden><kbd>LT</kbd><kbd>RT</kbd></span>
-  </header>
+<div class="menu in-the-dark" id="control-center" data-menu data-words={JSON.stringify({ auto: said(say.auto), muted: said(say.muted), percent })} role="group" aria-label={said(say.title)}>
+  <p class="notice" role="status" data-notice></p>
+  <div class="floor" data-floor>
+    <div class="letters" data-letters aria-hidden="true" hidden>{letters.map((row) => <div>{[...row].map((key) => <kbd>{key}</kbd>)}</div>)}</div>
+    <p class="pill"><b>{said(say.good)}</b><span>120 fps</span><span>4 ms</span><span class="codec">HEVC 10-bit</span><span class="battery" role="img" aria-label={said(say.battery)}>{said(say.battery).replace(/^\D+/, '')}</span></p>
 
-  <div class="areas" id="cc-areas" role="tablist" aria-label={said(say.more)} data-tabs hidden>
-    {areas.map(({ id, name }, i) => <button type="button" role="tab" id={`cc-${id}`} aria-controls={`cc-${id}-page`} aria-selected={i === 0 ? 'true' : 'false'} tabindex={i === 0 ? 0 : -1} data-tab={id}>{said(name)}</button>)}
-  </div>
-
-  <div class="pages" data-pages>
-    {
-      pages.map(({ id, tiles, slider, note, rows = [] }, i) => (
-        <div class="page" role={i ? 'tabpanel' : 'group'} id={`cc-${id}-page`} aria-labelledby={i ? `cc-${id}` : undefined} aria-label={i ? undefined : said(say.title)} data-page={id} hidden={i > 0}>
-          {slider && (
-            <label class="tile slide">
-              <span class="name">{said(slider.name)}</span>
-              <span class="value" aria-hidden="true">{slider.value}{slider.unit[lang]}</span>
-              <input type="range" min={slider.id === 'rate_change' ? 1 : 0} max={slider.id === 'rate_change' ? 50 : 100} value={slider.value}
-                aria-valuetext={slider.value + slider.unit[lang]} data-unit={slider.unit[lang]} data-slider={slider.id} />
-            </label>
-          )}
-          {tiles.length > 0 && (
-            <div class="tiles">
-              {tiles.map(({ id: action, icon, name, on, key }) => {
-                const controls = action === 'more' ? 'cc-areas' : action === 'rate_change' ? 'cc-picture-page' : undefined
-                const keyed = action === 'keyboard'
-                const pause = action === 'suspend_game'
-                const interactive = !!controls || keyed || pause || on !== undefined
-                const Tag = interactive ? 'button' : 'div'
-                return (
-                  <Tag class="tile" data-action={action} type={interactive ? 'button' : undefined} aria-controls={controls}
-                    aria-pressed={keyed ? 'false' : on === undefined ? undefined : on ? 'true' : 'false'} data-switch={on === undefined ? undefined : true}>
-                    <svg viewBox="0 0 24 24" class:list={{ solid: icon === 'glass_more' }} aria-hidden="true"><path d={icons[icon]} /></svg>
-                    {pause && <svg viewBox="0 0 24 24" class="solid resume" aria-hidden="true"><path d={icons.resume} /></svg>}
-                    <span class:list={['name', fit(said(name))]}>{said(name)}{on !== undefined && <span class="state" data-state data-on={state(true)} data-off={state(false)}>{state(on)}</span>}</span>
-                    {pause && <span class="name resume">{said(say.resume)}</span>}
-                    {key && <kbd aria-hidden="true">{key}</kbd>}
-                  </Tag>
-                )
-              })}
+    <div class="row" data-row>
+      {
+        [left, right].map((side, i) => (
+          <>
+            {i > 0 && (
+              <button type="button" class="return" data-return>
+                <svg viewBox="0 0 24 24" class="solid" aria-hidden="true"><path d={icons.play} /></svg>
+                <span>{said(say.back)}</span>
+                <kbd aria-hidden="true">B</kbd>
+              </button>
+            )}
+            <div class="side">
+              {side.map((tile) => (
+                <button type="button" class:list={['tile', { danger: tile.id === 'quit_game' }]} data-tile={tile.id} aria-pressed={pressed(tile)} aria-controls={places[tile.id]}
+                  data-switch={tile.on === undefined ? undefined : tile.id} data-tells={tile.tells && said(tile.tells)}>
+                  <svg viewBox="0 0 24 24" class:list={{ solid: tile.icon === 'glass_more' }} aria-hidden="true"><path d={icons[tile.icon]} /></svg>
+                  {tile.shows === 'sound' && <svg viewBox="0 0 24 24" class="off" aria-hidden="true"><path d={icons.volume_off} /></svg>}
+                  <span class:list={[word(said(tile.name))]}>{said(tile.name)}</span>
+                  {tile.shows && <span class="state" data-shows={tile.shows}>{stands[tile.shows]}</span>}
+                  {tile.on !== undefined && <span class="state" data-state data-on={said(say.on)} data-off={said(say.off)}>{said(tile.on ? say.on : say.off)}</span>}
+                </button>
+              ))}
             </div>
-          )}
-          {tiles.some((tile) => tile.id === 'keyboard') && (
-            <div class="keys" data-keys aria-hidden="true" hidden>{(lang === 'de' ? ['QWERTZUIOP', 'ASDFGHJKL', 'YXCVBNM'] : ['QWERTYUIOP', 'ASDFGHJKL', 'ZXCVBNM'])
-                .map(row => <div>{[...row].map(key => <kbd>{key}</kbd>)}</div>)}</div>
-          )}
-          {note && <div class="note"><b>{said(note.title)}</b><p>{said(note.text)}</p></div>}
-          {rows.map(({ name, icon, key }) => (
-            <div class="row">
-              {icon && <svg viewBox="0 0 24 24" class:list={{ solid: icon === 'stop' }} aria-hidden="true"><path d={icons[icon]} /></svg>}
-              <span class="name">{said(name)}</span>
-              {key && <kbd aria-hidden="true">{key}</kbd>}
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
-            </div>
-          ))}
-        </div>
-      ))
-    }
-  </div>
+          </>
+        ))
+      }
+    </div>
 
-  <footer>
-    <button type="button" class="return" data-return>{said(say.back)}</button>
-    <span class="way"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons.stream_leave} /></svg>{said(say.leave)}</span>
-    <span class="way quit"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons.power} /></svg>{said(say.quit)}</span>
-  </footer>
+    <div class="strip" id="cc-strip" data-strip hidden>
+      <div class="names" role="tablist" aria-label={right[0] && said(right[0].name)} data-names>
+        <kbd aria-hidden="true">LT</kbd>
+        {settings.map(({ id, name }, i) => <button type="button" role="tab" id={`cc-set-${id}`} aria-controls={`cc-set-${id}-values`} aria-selected={i ? 'false' : 'true'} tabindex={i ? -1 : 0} data-setting={id}>{said(name)}</button>)}
+        <svg viewBox="0 0 24 24" class="turn" aria-hidden="true"><path d="m8 9.5 4-4 4 4M8 14.5l4 4 4-4" /></svg>
+        <kbd aria-hidden="true">RT</kbd>
+      </div>
+      {
+        settings.map(({ id, name, values, first: chosen }, i) => (
+          <div class:list={['control', { scale: !values }]} role="tabpanel" id={`cc-set-${id}-values`} aria-labelledby={`cc-set-${id}`} data-values={id} hidden={i > 0}>
+            {values ? (
+              values.map((value) => (
+                <label class="value">
+                  <input class="hush" type="radio" name={`cc-${id}`} value={value.id} checked={value.id === chosen} data-value={id} />
+                  <span class:list={[word(said(value.name))]}>{said(value.name)}</span>
+                </label>
+              ))
+            ) : (
+              <>
+                <button type="button" class="push" aria-pressed="false" data-auto>{said(say.auto)}</button>
+                <button type="button" class="push step" aria-label={said(say.less)} data-step="-1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons.minus} /></svg></button>
+                <label class="slider">
+                  <span class="hush">{said(name)}</span>
+                  <b aria-hidden="true" data-shows="rate">{stands.bitrate}</b>
+                  <input type="range" min="0" max={rates.length - 1} value={first} aria-valuetext={stands.bitrate} data-rate />
+                </label>
+                <button type="button" class="push step" aria-label={said(say.greater)} data-step="1"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={icons.plus} /></svg></button>
+              </>
+            )}
+          </div>
+        ))
+      }
+      <button type="button" class="push undo" data-undo disabled><kbd aria-hidden="true">X</kbd>{said(say.undo)}</button>
+      <button type="button" class="push done" data-done><kbd aria-hidden="true">B</kbd>{said(say.done)}</button>
+    </div>
+  </div>
+  <More lang={lang} stands={stands} />
 </div>
 
 <style>
-  /* The numbers are the app's: client/app/src/main/res/values/stream_overlays.xml and design_tokens.xml */
+  /* The numbers are the app's: client/protocol/desktop-ui/src/ui/control_center/ (geometry, row, line, pill and tile) */
   .menu {
-    --radius-tile: calc(14 * var(--dp));
+    --pad: calc(12 * var(--dp));
     --gap: calc(8 * var(--dp));
+    --corner: calc(12 * var(--dp));
+    --surface: calc(24 * var(--dp));
+    --lit: color-mix(in srgb, var(--accent) 21%, var(--panel)); /* under what is on */
 
     position: absolute;
-    inset-block: calc(12 * var(--dp));
-    inset-inline-end: calc(12 * var(--dp));
-    display: grid;
-    grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
-    gap: var(--gap);
-    inline-size: calc(352 * var(--dp));
-    padding: calc(12 * var(--dp));
-    border-radius: calc(28 * var(--dp));
-    background: var(--panel);
-    box-shadow:
-      inset 0 0 0 1px var(--line),
-      var(--media-shadow);
+    inset: 0;
     color: var(--ink);
-    font-size: calc(16 * var(--dp));
-    line-height: 1.15;
+    font-size: calc(13 * var(--dp));
+    font-weight: var(--weight-semibold);
+    line-height: 1.2;
+    pointer-events: none;
     user-select: none;
     -webkit-user-select: none;
   }
 
-  .menu:has(.areas:not([hidden])) {
-    grid-template-rows: auto auto minmax(0, 1fr) auto;
+  .menu > :global(*) {
+    pointer-events: auto;
   }
 
-  .back {
+  .pill,
+  .row,
+  .strip,
+  .letters,
+  .notice {
+    border-radius: var(--surface);
+    background: var(--panel);
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+
+  .floor {
+    position: absolute;
+    inset: auto var(--pad) var(--pad);
     display: grid;
-    place-items: center;
-    inline-size: calc(44 * var(--dp));
-    block-size: calc(44 * var(--dp));
-    border-radius: var(--radius-tile);
-    background: var(--control);
-  }
-
-  header {
-    display: flex;
-    align-items: center;
-    gap: var(--gap);
-    min-block-size: calc(46 * var(--dp));
-    padding-inline: calc(5 * var(--dp)) calc(4 * var(--dp));
-  }
-
-  header p {
-    flex: 1;
-    color: var(--ink-2);
-    font-size: calc(14 * var(--dp));
-  }
-
-  header b {
-    display: block;
-    margin-block-end: calc(2 * var(--dp));
-    font-size: calc(22 * var(--dp));
-    font-weight: var(--weight-bold);
-    letter-spacing: var(--tracking-tight);
-  }
-
-  .caps {
-    display: flex;
     gap: var(--gap);
   }
 
-  kbd {
-    display: grid;
-    place-items: center;
-    min-inline-size: calc(21 * var(--dp));
-    block-size: calc(18 * var(--dp));
-    padding-inline: calc(5 * var(--dp));
-    border-radius: calc(6 * var(--dp));
-    background: var(--control-hover);
-    color: var(--ink);
-    font-family: var(--font);
-    font-size: calc(11 * var(--dp));
-    font-weight: var(--weight-semibold);
-  }
+  /* ---- what everything on it has in common, here and in More.astro ---- */
 
-  .caps kbd {
+  .menu :global(svg) {
+    flex: none;
+    inline-size: calc(22 * var(--dp));
     block-size: calc(22 * var(--dp));
-    min-inline-size: calc(26 * var(--dp));
-    background: var(--control);
-    font-size: calc(13 * var(--dp));
-  }
-
-  .areas {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: calc(2 * var(--dp));
-    padding: calc(4 * var(--dp));
-    border-radius: var(--radius-tile);
-    background: color-mix(in srgb, var(--bg), var(--panel));
-  }
-
-  .areas button {
-    min-block-size: calc(48 * var(--dp));
-    border-radius: calc(10 * var(--dp));
-    color: var(--ink-2);
-    font-size: calc(15 * var(--dp));
-    font-weight: var(--weight-medium);
-    transition: background-color var(--duration-fast) var(--ease-standard);
-  }
-
-  .areas [aria-selected='true'] {
-    background: var(--control-hover);
-    color: var(--ink);
-    font-weight: var(--weight-semibold);
-  }
-
-  /* What doesn't fit goes on below the buttons, as in the app. */
-  .pages {
-    position: relative;
-    display: grid;
-    overflow-y: auto;
-    scrollbar-width: thin;
-    margin: calc(-7 * var(--dp));
-    margin-block-end: 0;
-    padding: calc(7 * var(--dp));
-    scroll-padding-block: var(--gap);
-  }
-
-  .page {
-    grid-area: 1 / 1;
-    display: grid;
-    align-content: start;
-    gap: var(--gap);
-  }
-
-  .keys div {
-    display: flex;
-    justify-content: center;
-    gap: calc(4 * var(--dp));
-    margin-block-end: calc(4 * var(--dp));
-  }
-
-  .keys kbd {
-    display: grid;
-  }
-
-  .page:not([hidden]) {
-    animation: turn var(--duration-base) var(--ease-enter);
-  }
-
-  @keyframes turn {
-    from {
-      opacity: 0;
-      translate: calc(14 * var(--dp)) 0;
-    }
-  }
-
-  .tiles {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: var(--gap);
-  }
-
-  .tile {
-    position: relative;
-    display: grid;
-    grid-template-columns: calc(22 * var(--dp)) minmax(0, 1fr) auto;
-    align-items: center;
-    column-gap: calc(12 * var(--dp));
-    min-block-size: calc(50 * var(--dp));
-    padding: calc(5 * var(--dp)) calc(10 * var(--dp)) calc(5 * var(--dp)) calc(14 * var(--dp));
-    border-radius: var(--radius-tile);
-    background: var(--control);
-    text-align: start;
-    font-weight: var(--weight-semibold);
-  }
-
-  /* a last one alone has the row to itself */
-  .tile:last-child:nth-child(odd) {
-    grid-column: 1 / -1;
-  }
-
-  .tile kbd {
-    margin-inline-start: calc(-6 * var(--dp));
-  }
-
-  .small {
-    font-size: calc(14.5 * var(--dp));
-  }
-
-  .smaller {
-    font-size: calc(12.5 * var(--dp));
-  }
-
-  .menu svg {
-    inline-size: calc(20 * var(--dp));
-    block-size: calc(20 * var(--dp));
     fill: none;
     stroke: currentColor;
     stroke-width: 1.8;
@@ -289,113 +149,14 @@ const fit = (name: string) => {
     stroke-linejoin: round;
   }
 
-  .menu .solid {
+  .menu :global(.solid) {
     fill: currentColor;
     stroke: none;
   }
 
-  .state {
-    display: block;
-    margin-block-start: calc(1 * var(--dp));
-    color: var(--ink-2);
-    font-size: calc(13 * var(--dp));
-    font-weight: var(--weight-regular);
-  }
-
-  .tile:not(.paused) .resume,
-  .tile.paused > :not(.resume) {
-    display: none;
-  }
-
-  .tile[aria-pressed='true'] {
-    background: color-mix(in srgb, var(--accent) 21%, var(--panel));
-  }
-
-  .tile[aria-pressed='true'] :is(svg, .state) {
-    color: var(--media-accent-text);
-  }
-
-  .slide {
-    grid-template-columns: minmax(0, 1fr) auto;
-    gap: calc(8 * var(--dp));
-    min-block-size: calc(74 * var(--dp));
-    padding: calc(10 * var(--dp)) calc(14 * var(--dp));
-  }
-
-  .value {
-    color: var(--ink-2);
-    font-size: calc(14 * var(--dp));
-    font-weight: var(--weight-regular);
-  }
-
-  .slide input {
-    grid-column: 1 / -1;
-    inline-size: 100%;
-    margin: 0;
-    block-size: calc(25 * var(--dp));
-    accent-color: var(--accent);
-  }
-
-  .note {
-    display: grid;
-    gap: var(--gap);
-    margin-block-start: calc(6 * var(--dp));
-    padding-inline: calc(5 * var(--dp));
-    color: var(--ink-2);
-    font-size: calc(14 * var(--dp));
-  }
-
-  .note b {
-    font-size: calc(16 * var(--dp));
-  }
-
-  .row {
-    display: flex;
-    align-items: center;
-    gap: calc(10 * var(--dp));
-    min-block-size: calc(46 * var(--dp));
-    padding-inline: calc(5 * var(--dp));
-    border-radius: var(--radius-tile);
-    font-size: calc(17 * var(--dp));
-    font-weight: var(--weight-semibold);
-  }
-
-  .row .name {
-    margin-inline-end: auto;
-  }
-
-  footer {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: var(--gap);
-  }
-
-  .return,
-  .way {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    gap: calc(10 * var(--dp));
-    min-block-size: calc(48 * var(--dp));
-    border-radius: var(--radius-tile);
-    background: var(--control);
-    font-weight: var(--weight-semibold);
-  }
-
-  .return {
-    grid-column: 1 / -1;
-    background: var(--accent);
-    color: var(--accent-ink);
-  }
-
-  .quit {
-    background: color-mix(in srgb, var(--media-danger) 17%, var(--panel));
-    background: oklch(from var(--media-danger) 27% 0.055 h);
-    color: var(--media-danger);
-  }
-
-  /* The app's own frame around what a controller stands on is the answer to the pointer here. */
-  .menu :is(.tile, .back, .return, .areas button) {
+  /* The app's frame around what a controller stands on. */
+  .menu :global(:is(button, .value span)) {
+    border-radius: var(--corner);
     outline: calc(3 * var(--dp)) solid transparent;
     outline-offset: calc(3 * var(--dp));
     transition:
@@ -403,56 +164,681 @@ const fit = (name: string) => {
       outline-color var(--duration-fast) var(--ease-standard);
   }
 
-  .menu :is(.areas button, .row) {
-    outline-offset: 0;
+  .menu :global(:is(button:focus-visible, input:focus-visible + span)) {
+    outline-color: var(--ink);
   }
 
-  .menu :focus-visible {
-    outline-color: var(--ink) !important;
-    border-radius: var(--radius-tile);
+  .menu :global(kbd) {
+    display: grid;
+    place-items: center;
+    min-inline-size: calc(20 * var(--dp));
+    block-size: calc(20 * var(--dp));
+    padding-inline: calc(6 * var(--dp));
+    border-radius: calc(6 * var(--dp));
+    background: var(--panel);
+    color: var(--ink-2);
+    font-family: var(--font);
+    font-size: calc(12 * var(--dp));
+    font-weight: var(--weight-semibold);
   }
 
-  @media (hover: hover) {
-    .menu :is(button.tile, .back, .return):hover {
-      outline-color: var(--ink);
-    }
+  .menu :global(.tile) {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-block-size: calc(76 * var(--dp));
+    padding: calc(3 * var(--dp)) calc(4 * var(--dp));
+    text-align: center;
+  }
 
-    .areas button:not([aria-selected='true']):hover {
-      background: var(--control);
-      color: var(--ink);
+  .menu :global(.tile svg) {
+    margin-block-end: calc(4 * var(--dp));
+  }
+
+  .whole {
+    white-space: nowrap;
+  }
+
+  .menu :global(.state) {
+    color: var(--ink-2);
+    font-size: calc(12 * var(--dp));
+    font-weight: var(--weight-regular);
+  }
+
+  .menu :global([aria-pressed='true']) {
+    background: var(--lit);
+  }
+
+  .menu :global([aria-pressed='true'] :is(svg, .state)),
+  .menu :global(.push[aria-pressed='true']) {
+    color: var(--media-accent-text);
+  }
+
+  .menu :global(.return) {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(4 * var(--dp));
+    background: var(--accent);
+    color: var(--accent-ink);
+    font-size: calc(15 * var(--dp));
+  }
+
+  .menu :global(.push) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--gap);
+    min-inline-size: calc(48 * var(--dp));
+    block-size: calc(56 * var(--dp));
+    padding-inline: calc(14 * var(--dp));
+    background: var(--control);
+    font-size: calc(14 * var(--dp));
+  }
+
+  .menu :global(.push:disabled) {
+    color: color-mix(in srgb, currentColor 55%, var(--control));
+    cursor: default;
+  }
+
+  .menu :global(input[type='range']) {
+    --track: linear-gradient(90deg, var(--accent) calc(11 * var(--dp) + (100% - 22 * var(--dp)) * var(--at, 0.57)), var(--control-hover) 0);
+    --ring: 0 0 0 calc(3 * var(--dp)) var(--panel), 0 0 0 calc(6 * var(--dp)) var(--ink);
+
+    appearance: none;
+    display: block;
+    inline-size: 100%;
+    block-size: calc(28 * var(--dp));
+    margin: 0;
+    background: none;
+    cursor: pointer;
+    outline: none;
+  }
+
+  .menu :global(input[type='range']::-webkit-slider-runnable-track) {
+    block-size: calc(8 * var(--dp));
+    border-radius: calc(4 * var(--dp));
+    background: var(--track);
+  }
+
+  .menu :global(input[type='range']::-moz-range-track) {
+    block-size: calc(8 * var(--dp));
+    border-radius: calc(4 * var(--dp));
+    background: var(--track);
+  }
+
+  .menu :global(input[type='range']::-webkit-slider-thumb) {
+    appearance: none;
+    box-sizing: border-box;
+    inline-size: calc(22 * var(--dp));
+    block-size: calc(22 * var(--dp));
+    margin-block-start: calc(-7 * var(--dp));
+    border: calc(3 * var(--dp)) solid var(--accent);
+    border-radius: 50%;
+    background: var(--ink);
+  }
+
+  .menu :global(input[type='range']::-moz-range-thumb) {
+    box-sizing: border-box;
+    inline-size: calc(22 * var(--dp));
+    block-size: calc(22 * var(--dp));
+    border: calc(3 * var(--dp)) solid var(--accent);
+    border-radius: 50%;
+    background: var(--ink);
+  }
+
+  .menu :global(input[type='range']:focus-visible::-webkit-slider-thumb) {
+    box-shadow: var(--ring);
+  }
+
+  .menu :global(input[type='range']:focus-visible::-moz-range-thumb) {
+    box-shadow: var(--ring);
+  }
+
+  .menu :global(input[type='range']:disabled) {
+    opacity: 0.55;
+    cursor: default;
+  }
+
+  /* ---- how the stream stands ---- */
+
+  .pill {
+    justify-self: start;
+    display: flex;
+    align-items: center;
+    gap: calc(14 * var(--dp));
+    block-size: calc(48 * var(--dp));
+    padding-inline: calc(16 * var(--dp));
+    border-radius: calc(16 * var(--dp));
+    color: var(--ink-2);
+    font-size: calc(14 * var(--dp));
+    font-weight: var(--weight-regular);
+    white-space: nowrap;
+  }
+
+  .pill b,
+  .pill .battery {
+    display: flex;
+    align-items: center;
+  }
+
+  .pill b {
+    gap: calc(9 * var(--dp));
+    font-size: calc(15 * var(--dp));
+  }
+
+  .pill b::before {
+    content: '';
+    inline-size: calc(10 * var(--dp));
+    block-size: calc(10 * var(--dp));
+    border-radius: 50%;
+    background: var(--media-ok);
+  }
+
+  .battery {
+    gap: calc(8 * var(--dp));
+  }
+
+  .battery::before {
+    content: '';
+    inline-size: calc(20 * var(--dp));
+    block-size: calc(11 * var(--dp));
+    padding: calc(1.5 * var(--dp));
+    border: calc(1.5 * var(--dp)) solid;
+    border-radius: calc(3 * var(--dp));
+    background: linear-gradient(90deg, currentColor 76%, transparent 0) content-box;
+  }
+
+  /* ---- the row ---- */
+
+  .row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) calc(176 * var(--dp)) minmax(0, 1fr);
+    gap: var(--gap);
+    padding: var(--pad);
+  }
+
+  /* As wide as each other while every name fits, else each as wide as it needs. */
+  .side {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(min-content, 1fr);
+    gap: var(--gap);
+  }
+
+  .tile:not(.muted) .off,
+  .tile.muted svg:not(.off) {
+    display: none;
+  }
+
+  .danger {
+    background: color-mix(in srgb, var(--media-danger) 17%, var(--panel));
+    background: oklch(from var(--media-danger) 27% 0.055 h);
+    color: var(--media-danger);
+  }
+
+  .row .return {
+    flex-direction: column;
+    outline-color: var(--ink);
+  }
+
+  /* one press from the game: Return to stream has the frame until somebody moves it */
+  .row:has(:focus-visible:not(.return)) .return {
+    outline-color: transparent;
+  }
+
+  .return kbd {
+    position: absolute;
+    inset: calc(4 * var(--dp)) calc(4 * var(--dp)) auto auto;
+    background: var(--media-accent-strong);
+    color: var(--accent-ink);
+  }
+
+  .letters {
+    justify-self: center;
+    padding: var(--pad);
+  }
+
+  .letters div {
+    display: flex;
+    justify-content: center;
+    gap: calc(4 * var(--dp));
+  }
+
+  .letters div + div {
+    margin-block-start: calc(4 * var(--dp));
+  }
+
+  .letters kbd {
+    min-inline-size: calc(34 * var(--dp));
+    block-size: calc(38 * var(--dp));
+    background: var(--control);
+    color: var(--ink);
+    font-size: calc(15 * var(--dp));
+  }
+
+  .notice {
+    position: absolute;
+    inset: calc(60 * var(--dp)) var(--pad) auto;
+    inline-size: fit-content;
+    margin-inline: auto;
+    padding: calc(12 * var(--dp)) calc(18 * var(--dp));
+    border-radius: calc(16 * var(--dp));
+    font-size: calc(14 * var(--dp));
+    text-align: center;
+    text-wrap: balance;
+    transition: opacity var(--duration-base) var(--ease-standard);
+  }
+
+  .notice:not(:global(.up)) {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  /* ---- the strip for the picture ---- */
+
+  .strip {
+    display: flex;
+    align-items: center;
+    gap: var(--pad);
+    padding: var(--pad);
+  }
+
+  /* The settings stand one at a time where their names have no room beside the slider: a press goes on to the next. */
+  .names {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+
+  .names button,
+  .value span {
+    display: grid;
+    place-items: center;
+    min-inline-size: calc(48 * var(--dp));
+    block-size: calc(56 * var(--dp));
+    padding-inline: calc(14 * var(--dp));
+    color: var(--ink-2);
+    font-size: calc(14 * var(--dp));
+    text-align: center;
+  }
+
+  .names button {
+    padding-inline-end: calc(34 * var(--dp));
+  }
+
+  .names [aria-selected='false'],
+  .names kbd {
+    display: none;
+  }
+
+  .names [aria-selected='true'] {
+    color: var(--ink);
+  }
+
+  .turn {
+    position: absolute;
+    inset-inline-end: calc(8 * var(--dp));
+    pointer-events: none;
+  }
+
+  .value :checked + span {
+    background: var(--control-hover);
+    color: var(--ink);
+  }
+
+  .control {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    gap: var(--gap);
+    min-inline-size: 0;
+  }
+
+  .value {
+    position: relative;
+    flex: 1 1 auto;
+    cursor: pointer;
+  }
+
+  .value span {
+    padding-inline: calc(6 * var(--dp));
+  }
+
+  .step {
+    padding: 0;
+  }
+
+  .slider {
+    flex: 1;
+    min-inline-size: 0;
+    text-align: center;
+  }
+
+  .slider b {
+    display: block;
+    margin-block-end: calc(3 * var(--dp));
+    color: inherit;
+    font-size: calc(15 * var(--dp));
+    font-variant-numeric: tabular-nums;
+  }
+
+  .undo {
+    margin-inline-end: calc(-4 * var(--dp));
+  }
+
+  /* ---- a wide window has room for the names of all settings ---- */
+
+  @media (min-width: 1000px) {
+    @container screen (width >= 890px) {
+      .names [aria-selected] {
+        display: grid;
+        padding-inline-end: calc(14 * var(--dp));
+      }
+
+      .names [aria-selected='true'] {
+        background: var(--control-hover);
+      }
+
+      .names kbd {
+        display: grid;
+        block-size: calc(22 * var(--dp));
+        margin-inline: calc(4 * var(--dp));
+        border-radius: calc(11 * var(--dp));
+        padding-inline: calc(11 * var(--dp));
+        background: var(--control);
+        color: var(--ink);
+      }
+
+      .turn {
+        display: none;
+      }
     }
   }
 
-  /* On an upright phone it rises from below, without the caps of a controller. */
-  @media (max-width: 599px) {
-    .menu {
-      inset: auto calc(12 * var(--dp)) calc(20 * var(--dp));
-      grid-template-rows: auto calc(212 * var(--dp)) auto;
-      gap: calc(12 * var(--dp));
-      inline-size: auto;
-      padding: calc(18 * var(--dp)) calc(16 * var(--dp)) calc(16 * var(--dp));
+  /* ---- a narrow one has no room for every tile: the highest `yields` of app.ts goes first ---- */
+
+  @media (min-width: 720px) {
+    @container screen (width < 906px) {
+      .row [data-tile='pc_keyboard'] {
+        display: none;
+      }
     }
 
-    .menu:has(.areas:not([hidden])) {
-      grid-template-rows: auto auto calc(212 * var(--dp)) auto;
+    @container screen (width < 838px) {
+      .row [data-tile='clipboard_send'] {
+        display: none;
+      }
     }
 
-    .caps,
-    kbd {
+    @container screen (width < 778px) {
+      .row [data-tile='screenshot'],
+      .strip kbd {
+        display: none;
+      }
+    }
+  }
+
+  @media (max-width: 999px) {
+    .row,
+    .strip {
+      padding: var(--gap);
+    }
+
+    .row {
+      grid-template-columns: minmax(0, 1fr) calc(128 * var(--dp)) minmax(0, 1fr);
+    }
+  }
+
+  /* ---- an upright phone: a sheet below the game, four tiles beside each other ---- */
+
+  @media (max-width: 719px) and (not ((max-height: 540px) and (min-aspect-ratio: 7/5))) {
+    .floor {
+      inset-block-end: calc(20 * var(--dp));
+      max-inline-size: calc(480 * var(--dp));
+      margin-inline: auto;
+      padding: var(--pad);
+      border-radius: var(--surface);
+      background: var(--panel);
+      box-shadow: inset 0 0 0 1px var(--line);
+    }
+
+    .pill,
+    .row,
+    .strip {
+      padding: 0;
+      background: none;
+      box-shadow: none;
+    }
+
+    .pill {
+      padding-inline: calc(8 * var(--dp));
+    }
+
+    .codec,
+    .floor kbd:not(.letters *) {
       display: none;
     }
 
-    .areas button {
-      min-block-size: max(44px, calc(48 * var(--dp)));
+    .row {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
     }
 
-    .tile {
-      min-block-size: calc(70 * var(--dp));
+    .side {
+      display: contents;
     }
 
-    .return,
-    .way {
-      min-block-size: max(44px, calc(48 * var(--dp)));
+    .row .tile {
+      min-block-size: calc(68 * var(--dp));
+    }
+
+    .row :is(.return, [data-tile='disconnect'], [data-tile='quit_game']) {
+      min-block-size: calc(60 * var(--dp));
+    }
+
+    .row .return {
+      grid-column: span 2;
+      flex-direction: row;
+      gap: calc(6 * var(--dp));
+      font-size: calc(14 * var(--dp));
+    }
+
+    .long {
+      font-size: calc(11.5 * var(--dp));
+    }
+
+    /* the nearest to the thumb last, and the ways out beside Return to stream */
+    [data-tile='mute_audio'] { order: 1; }
+    [data-tile='microphone'] { order: 2; }
+    [data-tile='overlay'] { order: 3; }
+    [data-tile='screenshot'] { order: 4; }
+    [data-tile='pc_keyboard'] { order: 5; }
+    [data-tile='picture'] { order: 6; }
+    [data-tile='clipboard_send'] { order: 7; }
+    [data-tile='more'] { order: 8; }
+    [data-tile='disconnect'] { order: 9; }
+    .row .return { order: 10; }
+    [data-tile='quit_game'] { order: 11; }
+
+    .strip {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: var(--gap);
+    }
+
+    .names,
+    .control {
+      grid-column: 1 / -1;
+    }
+
+    .names [aria-selected] {
+      display: grid;
+      flex: 1 1 auto;
+      padding-inline: calc(8 * var(--dp));
+    }
+
+    .names [aria-selected='true'] {
+      background: var(--control-hover);
+    }
+
+    .turn {
+      display: none;
+    }
+
+    .undo,
+    .done {
+      block-size: max(44px, 48 * var(--dp));
+      margin: 0;
+    }
+
+    /* below the button that holds the game, which stays as large as a finger */
+    .notice {
+      inset-block-start: 64px;
+    }
+
+    .letters {
+      position: absolute;
+      inset: auto 0 calc(100% + var(--gap));
+      justify-self: center;
+    }
+
+    .letters kbd {
+      min-inline-size: calc(30 * var(--dp));
+    }
+  }
+
+  /* ---- a phone on its side: the tiles under both thumbs, the ways out at the top, Return to stream low in the middle ---- */
+
+  @media (max-width: 999px) and (max-height: 540px) and (min-aspect-ratio: 7/5) {
+    .floor {
+      inset-block-start: var(--pad);
+      align-content: end;
+    }
+
+    .row {
+      position: absolute;
+      inset: 0;
+      grid-template: minmax(0, 1fr) auto / calc(88 * var(--dp)) minmax(0, 1fr) calc(88 * var(--dp));
+      padding: 0;
+      background: none;
+      box-shadow: none;
+      pointer-events: none;
+    }
+
+    .row > :global(*) {
+      pointer-events: auto;
+    }
+
+    .side {
+      grid-row: 1 / -1;
+      align-self: end;
+      display: flex;
+      flex-direction: column;
+      gap: calc(6 * var(--dp));
+      padding: calc(6 * var(--dp));
+      border-radius: var(--surface);
+      background: var(--panel);
+      box-shadow: inset 0 0 0 1px var(--line);
+    }
+
+    .side:last-child {
+      grid-column: 3;
+      flex-direction: column-reverse;
+    }
+
+    .row .tile {
+      display: flex;
+      min-block-size: calc(56 * var(--dp));
+    }
+
+    .long {
+      font-size: calc(10.5 * var(--dp));
+    }
+
+    /* Stummgeschaltet, in one line */
+    .muted .state:lang(de) {
+      font-size: calc(9.4 * var(--dp));
+    }
+
+    /* as wide as the capsule that holds it and how the stream stands */
+    .row .return {
+      --capsule: min(100%, 410 * var(--dp));
+
+      grid-area: 2 / 2;
+      justify-self: end;
+      flex-direction: row;
+      gap: var(--gap);
+      block-size: calc(52 * var(--dp));
+      margin: 0 calc((100% - var(--capsule)) / 2 + 6 * var(--dp)) calc(6 * var(--dp)) 0;
+      padding-inline: var(--pad);
+    }
+
+    .floor:has(.row:not([hidden])) .pill {
+      position: absolute;
+      inset: auto calc(96 * var(--dp)) 0;
+      justify-self: stretch;
+      max-inline-size: calc(410 * var(--dp));
+      block-size: calc(64 * var(--dp));
+      margin-inline: auto;
+      padding-inline-start: calc(20 * var(--dp));
+      border-radius: var(--surface);
+    }
+
+    .floor:has(.row:not([hidden])) .pill b {
+      gap: 0;
+      font-size: 0;
+    }
+
+    .floor:has(.row:not([hidden])) .pill :is(.codec, .battery),
+    .floor kbd:not(.letters *) {
+      display: none;
+    }
+
+    .floor:has(.row:not([hidden])) .letters {
+      margin-block-end: calc(72 * var(--dp));
+    }
+
+    /* rails that are too low for five each */
+    @media (max-height: 395px) {
+      .row :is([data-tile='pc_keyboard'], [data-tile='clipboard_send']) {
+        display: none;
+      }
+    }
+  }
+
+  /* ---- answers to the pointer ---- */
+
+  @media (hover: hover) {
+    .menu :global(:is(.tile, .names button):not([aria-pressed='true'], [aria-selected='true'], .danger):hover),
+    .menu :global(.value :not(:checked) + span:hover) {
+      background: var(--control);
+      color: var(--ink);
+    }
+
+    .menu :global(.push:not(:disabled, [aria-pressed='true']):hover) {
+      background: var(--control-hover);
+    }
+
+    .menu :global(.return:hover) {
+      background: var(--accent-strong);
+    }
+  }
+
+  /* Contrast themes draw lines that are transparent, and take away the fills of small signs. */
+  @media (forced-colors: active) {
+    .menu :global(:is(button:not(:focus-visible), input:not(:focus-visible) + span)) {
+      outline: none;
+    }
+
+    /* what a slider or a choice stands on, which the forced colors leave without its own background */
+    .value span {
+      border: 1px solid ButtonBorder;
+    }
+
+    .pill ::before {
+      forced-color-adjust: none;
     }
   }
 </style>

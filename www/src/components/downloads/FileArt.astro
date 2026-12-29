@@ -157,6 +157,27 @@ const name = signer.split(' ')
     letter-spacing: var(--tracking-tight);
   }
 
+  /* On a phone the tag keeps to four lines and hangs higher, or it would lie over the file's name. */
+  @media (max-width: 420px) {
+    .desk {
+      gap: 24px;
+    }
+
+    .hanging > svg {
+      inline-size: 46%;
+    }
+
+    .tag {
+      inline-size: 90%;
+      margin-block-start: -22%;
+      padding: 10px 4px 12px 32px;
+    }
+
+    .tag::before {
+      inset-inline-start: 9px;
+    }
+  }
+
   @media (prefers-reduced-motion: no-preference) {
     :global(.seen) .hand {
       animation: come 0.7s var(--ease-standard) both, click 0.34s 0.85s 2;

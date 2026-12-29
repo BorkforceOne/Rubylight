@@ -16,10 +16,10 @@ export const wall = {
   features: ['hdr', 'workstation', 'power', 'monitors-back', 'split-screen', 'steam-accounts', 'backup', 'own-screen'],
 }
 
-/** The settings page, with three features beside its picture. */
+/** The settings page, with four features below its picture. */
 export const glance = {
   title: { en: 'Everything at a glance, in your browser.', de: 'Alles auf einen Blick, im Browser.' },
-  features: ['stream-details', 'settings-page', 'device-rights'],
+  features: ['stream-details', 'settings-page', 'route-preview', 'device-rights'],
 }
 
 const en = {

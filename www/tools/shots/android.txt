@@ -13,4 +13,4 @@ idle-tv tv dpi=xxhdpi state=home host=native wait=2500 look=dark words=none pcs=
 idle-handheld handheld dpi=xxhdpi input=pad state=home host=native wait=2500 look=dark words=none pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
 idle-phone phoneland dpi=xxhdpi state=home host=native wait=2500 look=dark words=none pcs=Gaming_PC,Living_room_PC,Laptop,Office_PC
 # Over the running game, whose still art.mjs puts beside this list. Dark in every look, as in the app.
-#overlay cc-quick handheld@xxhdpi dark en,de 1 game
+#overlay cc-row handheld@xxhdpi,phone@xxhdpi dark en,de 1 still

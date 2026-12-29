@@ -132,6 +132,13 @@ const examples = [
     font-size: clamp(1.5rem, 8cqi, 3.25rem);
   }
 
+  /* On a phone the room is as high as the visitor's own numbers need it, and the examples are one line more. */
+  @container (max-width: 430px) {
+    .examples {
+      gap: var(--space-1);
+    }
+  }
+
   /* An ultrawide has no room below, but plenty beside. */
   .view:global(.long) .mine {
     grid-template-columns: 2fr 1.3fr 1fr;

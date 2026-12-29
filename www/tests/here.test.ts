@@ -1,5 +1,6 @@
 /** Whoever opens /nightjar/, /pc/ or /download/ on a device gets the way to play on that device, and the same one everywhere. */
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import vm from 'node:vm'
 import { downloadText } from '../src/components/downloads/download-text.ts'
@@ -35,4 +36,11 @@ test('the long version of an answer is on the page it leads to', () => {
 test('the guess also works as text in the head of a page', () => {
   const says = { userAgent: 'Mozilla/5.0 (Linux; Android 16; Pixel 10) Chrome/143.0.0.0 Mobile Safari/537.36', maxTouchPoints: 5 }
   assert.equal(vm.runInNewContext(`(${visitor})(navigator)`, { navigator: says }), 'android')
+})
+
+test('choosing what a device sees hides nothing else called "own", such as the controller a visitor connects', () => {
+  const part = readFileSync(new URL('../src/components/downloads/Own.astro', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  const own = part.slice(part.indexOf('<style')).match(/\.own\b.{0,9}/g) ?? []
+  assert.ok(own.length > visitors.length)
+  for (const selector of own) assert.match(selector, /^\.own\[data-own/)
 })

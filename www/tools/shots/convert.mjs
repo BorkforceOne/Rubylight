@@ -12,7 +12,7 @@ const drawn = new Map(folders.flatMap((folder) => fs.readdirSync(folder)
   .filter((file) => file.endsWith('.png')).map((file) => [file.slice(0, -4), path.join(folder, file)])))
 
 /** The overlay test names its pictures by itself: what they are called there, and here. */
-const renamed = { 'cc-quick-handheld': 'handheld-center' }
+const renamed = { 'cc-row-handheld': 'handheld-center', 'cc-row-phone': 'phone-center' }
 const ours = /^(phone|handheld|tv|desktop|console)-[a-z]+-(en|de)-(night|day)$/
 /** An upright phone is shown narrow, everything else can be as wide as the page. */
 const widthOf = (name, { width, height }) => Math.min(width, height > width ? 900 : 1600)
@@ -20,7 +20,7 @@ const widthOf = (name, { width, height }) => Math.min(width, height > width ? 90
 fs.mkdirSync(path.join(assets, 'shots'), { recursive: true })
 let sum = 0
 for (const [name, file] of [...drawn].sort()) {
-  const overlay = /^(.+)-dark-(en|de)-1-game$/.exec(name)
+  const overlay = /^(.+)-dark-(en|de)-1-still$/.exec(name)
   const id = overlay ? `${renamed[overlay[1]]}-${overlay[2]}-night` : name
   if (!ours.test(id)) continue
   const picture = sharp(file).removeAlpha().resize({ width: widthOf(name, await sharp(file).metadata()) })

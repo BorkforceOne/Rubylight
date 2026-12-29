@@ -122,11 +122,11 @@ export const rooms: Room[] = [
     ),
   },
   {
-    // client/docs/controls.md:13, 15, 19
+    // client/docs/controls.md:13, 15, 23
     id: 'control-center',
     text: t(
-      'Hold the Guide button on your controller to open the Control Center on Android or a computer. Choose “Quality” to adjust the bitrate, or “More” for sound, clips and guests.',
-      'Halte die Guide-Taste am Controller gedrückt, um auf Android oder am Computer das Kontrollzentrum zu öffnen. Unter „Qualität“ stellst du die Bitrate ein, unter „Mehr“ findest du Ton, Clips und Gäste.',
+      'On Android or a computer, hold the Guide button on your controller, and one row opens along the bottom of the game. The picture stays bright, so you see at once what another bitrate does. “Undo” brings the old one back, and “More” has sound, clips and guests.',
+      'Halte auf Android oder am Computer die Guide-Taste am Controller gedrückt, und am unteren Rand des Spiels öffnet sich eine Reihe. Das Bild bleibt hell, also siehst du sofort, was eine andere Bitrate ausmacht. „Rückgängig“ holt die alte zurück, und unter „Mehr“ findest du Ton, Clips und Gäste.',
     ),
   },
   {
@@ -146,11 +146,11 @@ export const rooms: Room[] = [
     ),
   },
   {
-    // docs/internet-play.md:5, 8 and “The order a device tries”
+    // docs/internet-play.md:5, 8, “The order a device tries” and “Private networks”
     id: 'internet',
     text: t(
-      'In the hotel, on the train, at your parents’: your PC is where it always is, and your games are with you. “Play over the internet” finds a direct, encrypted way to it, without a VPN and without a server in between. If that way is blocked, Tailscale and ZeroTier are built into both apps.',
-      'Im Hotel, im Zug, bei den Eltern: Dein PC steht, wo er immer steht, und deine Spiele sind bei dir. „Über das Internet spielen“ findet einen direkten, verschlüsselten Weg zu ihm, ohne VPN und ohne Server dazwischen. Ist der versperrt, stecken Tailscale und ZeroTier schon in beiden Apps.',
+      'In the hotel, on the train, at your parents’: your PC stays where it is, and your games are with you. “Play over the internet” finds a direct, encrypted way to it, with no VPN and no server in between. If that way is blocked, there are Tailscale and ZeroTier, built into both apps, and over Tailscale you even pair from there.',
+      'Im Hotel, im Zug, bei den Eltern: Der PC bleibt zu Hause, und deine Spiele sind bei dir. „Über das Internet spielen“ findet einen direkten, verschlüsselten Weg zu ihm, ohne VPN und ohne Server dazwischen. Ist der versperrt, stecken Tailscale und ZeroTier schon in beiden Apps. Über Tailscale koppelst du sogar von dort.',
     ),
   },
   {
