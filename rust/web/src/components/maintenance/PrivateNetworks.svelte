@@ -3,6 +3,7 @@
   import { api, ApiError, type PrivateNetworks } from '../../lib/api';
   import { hostText } from '../../lib/i18n';
   import { poll } from '../../lib/format';
+  import { keepRowFocus, returnFocus } from '../../lib/design/focus';
   import Panel from '../Panel.svelte';
   import { removeNetwork, compactId, networkLimit, networkRequest, type NetworkProfile } from './private-networks';
   import { reason } from './util';
@@ -141,7 +142,7 @@
 {#if snapshot && visible}
   <Panel title="Private networks" level={3}
     description="In Nightjar, add the PC by its Tailscale name or IP address.">
-    <div class="stack">
+    <div class="stack" {@attach keepRowFocus}>
       {#if snapshot.error}<p role="alert">{hostText(snapshot.error)}</p>{/if}
       <p class="muted">Up to eight networks can run together. ZeroTier networks share a node. Removing a network disconnects its streams.</p>
       {#each snapshot.profiles as profile (profile.id)}
@@ -181,10 +182,10 @@
       {#if supported && !ready}
         {#if configured}
           <p role="status">Restart required</p>
-          <button type="button" disabled={saving || busy} onclick={onrestart}>Restart Rubylight</button>
+          <button type="button" use:returnFocus disabled={saving || busy} onclick={onrestart}>Restart Rubylight</button>
         {:else}
           <p role="status">Play over the internet is off</p>
-          <button type="button" disabled={saving || busy} onclick={onenable}>Turn on Play over the internet</button>
+          <button type="button" use:returnFocus disabled={saving || busy} onclick={onenable}>Turn on Play over the internet</button>
         {/if}
       {:else if supported}
         <label>Network
