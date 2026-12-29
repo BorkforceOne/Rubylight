@@ -314,12 +314,12 @@ impl<T> Latest<T> {
     pub(super) fn take_device_restart(&self) -> Result<bool> {
         let mut state = self.state.lock().unwrap();
         state.check()?;
-        Ok(std::mem::take(&mut state.recovery.restart))
+        Ok(state.recovery.take_restart())
     }
     /// The capture opened anew and has shown nothing yet, so a loss reported until now, such as
     /// the encoder's late one, was the old device's and asks for no other restart.
     pub(super) fn reopened(&self) {
-        self.state.lock().unwrap().recovery.restart = false;
+        self.state.lock().unwrap().recovery.reopened();
     }
     /// The GPU was lost, and no picture was encoded on the new device yet.
     pub(super) fn recovering(&self) -> bool {
@@ -330,10 +330,7 @@ impl<T> Latest<T> {
             return;
         }
         let mut state = self.state.lock().unwrap();
-        if state.error.is_none()
-            && state.recovery.check(Instant::now()).is_ok()
-            && state.recovery.recovered()
-        {
+        if state.error.is_none() && state.recovery.output_ready(Instant::now()) {
             self.recovering.store(false, Ordering::Release);
             warnings.clear("gpu_recovery");
             warnings.event("gpu_reset", "The graphics device was reset; capture and encoding have resumed with a keyframe. Check the graphics driver if this repeats.", butterpollo_session::session::EVENT_PERIOD);
@@ -427,10 +424,9 @@ impl<T> Latest<T> {
             |duration: std::time::Duration| duration.as_nanos().min(u128::from(u64::MAX)) as u64;
         let mut state = self.state.lock().unwrap();
         state.check()?;
-        if state.recovery.restart || !allowed(&state) {
+        if !allowed(&state) || !state.recovery.accept_capture() {
             return Ok(false);
         }
-        state.recovery.captured = true;
         let (captured_ns, delay_ns) = (
             nanos(captured.saturating_duration_since(self.origin)),
             nanos(now.saturating_duration_since(captured)),
