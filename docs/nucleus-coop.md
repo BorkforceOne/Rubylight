@@ -73,10 +73,14 @@ forwarding**. You can still attach USB devices by hand.
 **Adding Nucleus Co-op manually?** For a regular library entry you create
 yourself to run `NucleusCoop.exe`, follow Nucleus Co-op's own folder advice.
 The protected folder under `C:\Program Files` is for Rubylight's helper setup.
-With OpenXInput handlers, menus may respond while the setup screen lists no
-controllers. Change that entry's **Virtual controller type** from **Xbox 360
-(works without focus)** to **Xbox One** (`gamepad = vhf_xbox_one`), quit
-Nucleus Co-op and restart the stream.
+With **Xbox 360 (works without focus)** (`gamepad = xinput_x360`), OpenXInput
+sees the pads (so menus respond), but Nucleus Co-op's setup screen pairs each
+XInput controller with a DirectInput/HID joystick before listing it unless
+**Use XInput Index** is enabled in Nucleus Co-op's settings. Because
+`xinput_x360` intentionally has no HID/DirectInput interface, change that
+entry's **Virtual controller type** to **Xbox One** (`gamepad = vhf_xbox_one`),
+quit Nucleus Co-op and restart the stream (or enable **Use XInput Index** in
+Nucleus Co-op).
 
 ## Background streams
 
