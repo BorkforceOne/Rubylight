@@ -352,7 +352,7 @@ Check the stream card in the console first.
 
 ## The virtual keyboard's numpad moves the mouse on a PC without one
 
-On a PC with no mouse plugged in, Windows can offer Mouse Keys, which maps the numeric keypad to pointer movements. On earlier versions, stream scheduling could turn Mouse Keys on before the virtual input devices attached, and pressing a numpad key from the client's virtual keyboard moved the pointer instead of typing a digit. Since 8.1.8, Rubylight leaves Mouse Keys off while the virtual keyboard is attached, so the numpad delivers digits as usual on such a PC. If a game still reads the numpad as pointer input, check Windows' **Ease of Access → Mouse** for a Mouse Keys shortcut set outside Rubylight.
+On a PC with no mouse plugged in, Windows can offer Mouse Keys, which maps the numeric keypad to pointer movements. On earlier versions, stream scheduling could turn Mouse Keys on before the virtual input devices attached, and pressing a numpad key from the client's virtual keyboard moved the pointer instead of typing a digit. Since 8.1.8, Rubylight does not turn Mouse Keys on while the virtual keyboard is attached, so the numpad delivers digits as usual on such a PC. Mouse Keys you enabled yourself is preserved. If a game still reads the numpad as pointer input, check Windows' **Ease of Access → Mouse** for a Mouse Keys shortcut set outside Rubylight.
 
 ## Only LT and RT work in a game or menu
 
