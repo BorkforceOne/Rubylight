@@ -1,4 +1,5 @@
-//! Cauchy Reed-Solomon GF(2^8) parity encoding with AVX-512+GFNI, AVX2+GFNI, AVX2, and SSSE3 kernels.
+//! Cauchy Reed-Solomon GF(2^8) parity encoding with AVX-512+GFNI, AVX2+GFNI, AVX2, SSSE3,
+//! and AArch64 NEON kernels.
 //!
 //! All SIMD kernels overwrite destination parity rows directly on source column 0 (eliminating a
 //! separate zero-fill pass) and operate on raw pointer tables so both scattered `PacketBlock`s and
@@ -140,9 +141,19 @@ pub(super) fn axpy(out: &mut [u8], input: &[u8], coefficient: u8) {
         }
         return;
     }
-    let table = &NIBBLES[coefficient as usize];
-    for (a, b) in out.iter_mut().zip(input) {
-        *a ^= table[(b & 15) as usize] ^ table[16 + (b >> 4) as usize];
+    #[cfg(target_arch = "aarch64")]
+    {
+        // SAFETY: NEON is mandatory on AArch64, and the caller passes equal-length slices.
+        unsafe {
+            axpy_neon(out, input, &NIBBLES[coefficient as usize]);
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        let table = &NIBBLES[coefficient as usize];
+        for (a, b) in out.iter_mut().zip(input) {
+            *a ^= table[(b & 15) as usize] ^ table[16 + (b >> 4) as usize];
+        }
     }
 }
 #[cfg(target_arch = "x86_64")]
@@ -585,6 +596,163 @@ unsafe fn axpy_ssse3(out: &mut [u8], input: &[u8], table: &[u8; 32]) {
     }
 }
 
+#[cfg(target_arch = "aarch64")]
+/// `out ^= coefficient * input` in GF(2^8), 2x16-byte unrolled with NEON `vqtbl1q_u8`.
+///
+/// # Safety
+/// `input` is at least as long as `out`.
+unsafe fn axpy_neon(out: &mut [u8], input: &[u8], table: &[u8; 32]) {
+    use std::arch::aarch64::*;
+    // SAFETY: loads and stores stay below `out.len()`, which `input` covers,
+    // and `table` holds the 32 bytes read.
+    unsafe {
+        let low = vld1q_u8(table.as_ptr());
+        let high = vld1q_u8(table.as_ptr().add(16));
+        let mask = vdupq_n_u8(15);
+        let len = out.len();
+        let (pa, pb) = (out.as_mut_ptr(), input.as_ptr());
+        let mut i = 0;
+        while i + 32 <= len {
+            let b0 = vld1q_u8(pb.add(i));
+            let b1 = vld1q_u8(pb.add(i + 16));
+            let p0 = veorq_u8(
+                vqtbl1q_u8(low, vandq_u8(b0, mask)),
+                vqtbl1q_u8(high, vshrq_n_u8::<4>(b0)),
+            );
+            let p1 = veorq_u8(
+                vqtbl1q_u8(low, vandq_u8(b1, mask)),
+                vqtbl1q_u8(high, vshrq_n_u8::<4>(b1)),
+            );
+            let a0 = vld1q_u8(pa.add(i));
+            let a1 = vld1q_u8(pa.add(i + 16));
+            vst1q_u8(pa.add(i), veorq_u8(a0, p0));
+            vst1q_u8(pa.add(i + 16), veorq_u8(a1, p1));
+            i += 32;
+        }
+        if i + 16 <= len {
+            let b = vld1q_u8(pb.add(i));
+            let p = veorq_u8(
+                vqtbl1q_u8(low, vandq_u8(b, mask)),
+                vqtbl1q_u8(high, vshrq_n_u8::<4>(b)),
+            );
+            let a = vld1q_u8(pa.add(i));
+            vst1q_u8(pa.add(i), veorq_u8(a, p));
+            i += 16;
+        }
+        for (a, b) in out[i..].iter_mut().zip(&input[i..]) {
+            *a ^= table[(b & 15) as usize] ^ table[16 + (b >> 4) as usize];
+        }
+    }
+}
+
+/// Accumulate `ROWS` parity rows from every source shard at once using AArch64 NEON
+/// 2x16-byte unrolled nibble lookups.
+///
+/// Column 0 stores directly into destination rows without requiring a prior zero-fill pass.
+///
+/// # Safety
+/// `src` points to `data >= 1` readable buffers of `size` bytes, and `dst` points to `ROWS`
+/// disjoint writable buffers of `size` bytes.
+#[cfg(target_arch = "aarch64")]
+unsafe fn parity_neon_ptrs<const ROWS: usize>(
+    src: &[*const u8],
+    dst: &[*mut u8],
+    size: usize,
+    first: usize,
+    parity: usize,
+) {
+    use std::arch::aarch64::*;
+    let dst_arr: [*mut u8; ROWS] = std::array::from_fn(|i| dst[i]);
+    // SAFETY: caller guarantees every pointer covers `size` valid bytes and `dst` rows are disjoint.
+    unsafe {
+        let mask = vdupq_n_u8(15);
+        for (column, &input_ptr) in src.iter().enumerate() {
+            let coefficients: [u8; ROWS] =
+                std::array::from_fn(|row| INVERSES[(parity + column) ^ (first + row)]);
+            let low: [uint8x16_t; ROWS] =
+                std::array::from_fn(|row| vld1q_u8(NIBBLES[coefficients[row] as usize].as_ptr()));
+            let high: [uint8x16_t; ROWS] = std::array::from_fn(|row| {
+                vld1q_u8(NIBBLES[coefficients[row] as usize].as_ptr().add(16))
+            });
+            let mut position = 0;
+            if column == 0 {
+                while position + 32 <= size {
+                    let v0 = vld1q_u8(input_ptr.add(position));
+                    let v1 = vld1q_u8(input_ptr.add(position + 16));
+                    let lo0 = vandq_u8(v0, mask);
+                    let hi0 = vshrq_n_u8::<4>(v0);
+                    let lo1 = vandq_u8(v1, mask);
+                    let hi1 = vshrq_n_u8::<4>(v1);
+                    for row in 0..ROWS {
+                        let p0 = veorq_u8(vqtbl1q_u8(low[row], lo0), vqtbl1q_u8(high[row], hi0));
+                        let p1 = veorq_u8(vqtbl1q_u8(low[row], lo1), vqtbl1q_u8(high[row], hi1));
+                        vst1q_u8(dst_arr[row].add(position), p0);
+                        vst1q_u8(dst_arr[row].add(position + 16), p1);
+                    }
+                    position += 32;
+                }
+                if position + 16 <= size {
+                    let v = vld1q_u8(input_ptr.add(position));
+                    let lo = vandq_u8(v, mask);
+                    let hi = vshrq_n_u8::<4>(v);
+                    for row in 0..ROWS {
+                        let p = veorq_u8(vqtbl1q_u8(low[row], lo), vqtbl1q_u8(high[row], hi));
+                        vst1q_u8(dst_arr[row].add(position), p);
+                    }
+                    position += 16;
+                }
+                while position < size {
+                    let value = *input_ptr.add(position);
+                    for row in 0..ROWS {
+                        let table = &NIBBLES[coefficients[row] as usize];
+                        *dst_arr[row].add(position) =
+                            table[(value & 15) as usize] ^ table[16 + (value >> 4) as usize];
+                    }
+                    position += 1;
+                }
+            } else {
+                while position + 32 <= size {
+                    let v0 = vld1q_u8(input_ptr.add(position));
+                    let v1 = vld1q_u8(input_ptr.add(position + 16));
+                    let lo0 = vandq_u8(v0, mask);
+                    let hi0 = vshrq_n_u8::<4>(v0);
+                    let lo1 = vandq_u8(v1, mask);
+                    let hi1 = vshrq_n_u8::<4>(v1);
+                    for row in 0..ROWS {
+                        let p0 = veorq_u8(vqtbl1q_u8(low[row], lo0), vqtbl1q_u8(high[row], hi0));
+                        let p1 = veorq_u8(vqtbl1q_u8(low[row], lo1), vqtbl1q_u8(high[row], hi1));
+                        let y0 = vld1q_u8(dst_arr[row].add(position));
+                        let y1 = vld1q_u8(dst_arr[row].add(position + 16));
+                        vst1q_u8(dst_arr[row].add(position), veorq_u8(y0, p0));
+                        vst1q_u8(dst_arr[row].add(position + 16), veorq_u8(y1, p1));
+                    }
+                    position += 32;
+                }
+                if position + 16 <= size {
+                    let v = vld1q_u8(input_ptr.add(position));
+                    let lo = vandq_u8(v, mask);
+                    let hi = vshrq_n_u8::<4>(v);
+                    for row in 0..ROWS {
+                        let p = veorq_u8(vqtbl1q_u8(low[row], lo), vqtbl1q_u8(high[row], hi));
+                        let y = vld1q_u8(dst_arr[row].add(position));
+                        vst1q_u8(dst_arr[row].add(position), veorq_u8(y, p));
+                    }
+                    position += 16;
+                }
+                while position < size {
+                    let value = *input_ptr.add(position);
+                    for row in 0..ROWS {
+                        let table = &NIBBLES[coefficients[row] as usize];
+                        *dst_arr[row].add(position) ^=
+                            table[(value & 15) as usize] ^ table[16 + (value >> 4) as usize];
+                    }
+                    position += 1;
+                }
+            }
+        }
+    }
+}
+
 /// Send/Sync wrapper for raw pointer arrays strictly scoped inside [`encode_ptrs`].
 struct PtrTables {
     src: [*const u8; 255],
@@ -645,17 +813,46 @@ fn encode_ptrs(tables: &PtrTables, gfni: bool) {
         }
         return;
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    let _ = gfni;
-    for row in 0..parity {
-        // SAFETY: Each `dst[row]` is disjoint and `src[i]` is readable for `size` bytes.
-        let out = unsafe { std::slice::from_raw_parts_mut(tables.dst[row], size) };
-        out.fill(0);
-        for i in 0..data {
-            // SAFETY: `tables.src[i]` is valid for `size` readable bytes and disjoint from `out`.
-            let input = unsafe { std::slice::from_raw_parts(tables.src[i], size) };
-            let base = (parity + i) as u8 ^ row as u8;
-            axpy(out, input, INVERSES[base as usize]);
+    #[cfg(target_arch = "aarch64")]
+    {
+        let _ = gfni;
+        const ROW_GROUP: usize = 4;
+        let groups = parity.div_ceil(ROW_GROUP);
+        let encode = |group: usize| {
+            let first = group * ROW_GROUP;
+            let src = &tables.src[..data];
+            let dst = &tables.dst[first..(first + ROW_GROUP).min(parity)];
+            // SAFETY: Each group owns disjoint rows and pointers cover `size` bytes.
+            unsafe {
+                match dst.len() {
+                    4 => parity_neon_ptrs::<4>(src, dst, size, first, parity),
+                    3 => parity_neon_ptrs::<3>(src, dst, size, first, parity),
+                    2 => parity_neon_ptrs::<2>(src, dst, size, first, parity),
+                    1 => parity_neon_ptrs::<1>(src, dst, size, first, parity),
+                    _ => unreachable!(),
+                }
+            }
+        };
+        if data * parity >= 2048 && parity >= ROW_GROUP * 2 {
+            parallel::for_each(groups, encode);
+        } else {
+            (0..groups).for_each(encode);
+        }
+    }
+    #[cfg(not(target_arch = "aarch64"))]
+    {
+        #[cfg(not(target_arch = "x86_64"))]
+        let _ = gfni;
+        for row in 0..parity {
+            // SAFETY: Each `dst[row]` is disjoint and `src[i]` is readable for `size` bytes.
+            let out = unsafe { std::slice::from_raw_parts_mut(tables.dst[row], size) };
+            out.fill(0);
+            for i in 0..data {
+                // SAFETY: `tables.src[i]` is valid for `size` readable bytes and disjoint from `out`.
+                let input = unsafe { std::slice::from_raw_parts(tables.src[i], size) };
+                let base = (parity + i) as u8 ^ row as u8;
+                axpy(out, input, INVERSES[base as usize]);
+            }
         }
     }
 }

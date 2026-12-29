@@ -913,3 +913,54 @@ fn hires_audio_pace_scales_gap_silence_and_host_drop_positions_to_stream_rate() 
         [441 + 4_410]
     );
 }
+
+#[test]
+fn chunk_assembler_cursor_preserves_sample_order_across_compaction_and_discard() {
+    let channels = 6;
+    let target_frames = 1536;
+    let mut assembler = ChunkAssembler::new(HAPTICS_TAP_FRAMES, target_frames, channels);
+    let initial_cap = assembler.pending.capacity();
+    let mut emitted = Vec::new();
+    let mut next_sample = 0u32;
+
+    // Push 32 chunks of 240 frames (7680 frames = 5 full 1536-frame packets, with
+    // non-aligned remainders after frames 1..4 so the cursor compacts and resets cleanly).
+    for _ in 0..32 {
+        assembler.scratch.clear();
+        for _ in 0..(HAPTICS_TAP_FRAMES * channels) {
+            assembler.scratch.push(next_sample as f32);
+            next_sample += 1;
+        }
+        assembler.push_scratch();
+        let mut frame = Vec::new();
+        while assembler.take_frame(&mut frame) {
+            emitted.push(std::mem::take(&mut frame));
+        }
+    }
+    assert_eq!(emitted.len(), 5);
+    assert!(assembler.is_empty());
+    assert_eq!(
+        assembler.pending.capacity(),
+        initial_cap,
+        "steady-state assembly must not reallocate pending buffer"
+    );
+    let mut expected = 0u32;
+    for packet in &emitted {
+        assert_eq!(packet.len(), target_frames * channels);
+        for &s in packet {
+            assert_eq!(s, expected as f32);
+            expected += 1;
+        }
+    }
+
+    // Push 2 partial chunks, verify discard_frames reports exact buffered frames and resets.
+    for _ in 0..2 {
+        assembler.scratch.clear();
+        assembler.scratch.resize(HAPTICS_TAP_FRAMES * channels, 1.0);
+        assembler.push_scratch();
+    }
+    assert!(!assembler.is_empty());
+    assert_eq!(assembler.discard_frames(), (HAPTICS_TAP_FRAMES * 2) as u64);
+    assert!(assembler.is_empty());
+    assert_eq!(assembler.discard_frames(), 0);
+}

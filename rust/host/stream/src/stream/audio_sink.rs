@@ -570,29 +570,71 @@ pub(super) struct ChunkAssembler {
     target_samples: usize,
     channels: usize,
     pending: Vec<f32>,
+    read_pos: usize,
     scratch: Vec<f32>,
 }
 
 impl ChunkAssembler {
     pub(super) fn new(chunk_frames: usize, target_frames: usize, channels: usize) -> Self {
         let target_samples = target_frames * channels;
+        let chunk_samples = chunk_frames * channels;
         Self {
             chunk_frames,
             target_samples,
             channels,
-            pending: Vec::with_capacity(target_samples + chunk_frames * channels),
-            scratch: Vec::with_capacity(chunk_frames * channels),
+            pending: Vec::with_capacity(target_samples.saturating_mul(2) + chunk_samples),
+            read_pos: 0,
+            scratch: Vec::with_capacity(chunk_samples),
         }
     }
 
     pub(super) fn is_empty(&self) -> bool {
-        self.pending.is_empty()
+        self.read_pos >= self.pending.len()
+    }
+
+    fn buffered_len(&self) -> usize {
+        self.pending.len().saturating_sub(self.read_pos)
+    }
+
+    fn compact(&mut self) {
+        if self.read_pos >= self.pending.len() {
+            self.pending.clear();
+        } else if self.read_pos > 0 {
+            self.pending.copy_within(self.read_pos.., 0);
+            self.pending.truncate(self.pending.len() - self.read_pos);
+        }
+        self.read_pos = 0;
+    }
+
+    fn push_scratch(&mut self) {
+        if self.read_pos > 0
+            && (self.read_pos >= self.pending.len()
+                || self.pending.len() + self.scratch.len() > self.pending.capacity())
+        {
+            self.compact();
+        }
+        self.pending.extend_from_slice(&self.scratch);
+    }
+
+    fn take_frame(&mut self, dst: &mut Vec<f32>) -> bool {
+        if self.target_samples == 0 || self.buffered_len() < self.target_samples {
+            return false;
+        }
+        let end = self.read_pos + self.target_samples;
+        dst.extend_from_slice(&self.pending[self.read_pos..end]);
+        self.read_pos = end;
+        if self.read_pos >= self.pending.len() {
+            self.pending.clear();
+            self.read_pos = 0;
+        }
+        true
     }
 
     /// Discards any buffered partial packet, returning the discarded 48 kHz frames.
     pub(super) fn discard_frames(&mut self) -> u64 {
-        let frames = self.pending.len() / self.channels.max(1);
+        let frames = self.buffered_len() / self.channels.max(1);
         self.pending.clear();
+        self.read_pos = 0;
         frames as u64
     }
 }
@@ -624,11 +666,12 @@ pub(super) fn collect_chunked_into<C: AudioCapture>(
             Ok(true) => {
                 read_any = true;
                 on_chunk(&mut assembler.scratch);
-                assembler.pending.extend_from_slice(&assembler.scratch);
-                while assembler.pending.len() >= assembler.target_samples {
+                assembler.push_scratch();
+                while assembler.buffered_len() >= assembler.target_samples {
                     let mut room = packets.room();
-                    room.extend_from_slice(&assembler.pending[..assembler.target_samples]);
-                    assembler.pending.drain(..assembler.target_samples);
+                    if !assembler.take_frame(&mut room) {
+                        break;
+                    }
                     packets.samples.push(room);
                 }
             }

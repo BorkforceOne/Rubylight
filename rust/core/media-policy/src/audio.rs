@@ -597,8 +597,9 @@ impl Resampler {
             }
 
             // Branch-free contiguous interior (`lo >= POLYPHASE_CENTER_TAP`): all 8 taps lie
-            // contiguously inside `queue`. Specialize common stereo (2ch) and 7.1 (8ch) layouts
-            // so LLVM unrolls and vectorizes across channels with a single window bounds check.
+            // contiguously inside `queue`. Specialize common stereo (2ch), 5.1 (6ch), and 7.1
+            // (8ch) layouts so LLVM unrolls and vectorizes across channels with a single window
+            // bounds check.
             if ch == 2 {
                 for (offset, dst) in out[prefix * 2..]
                     .as_chunks_mut::<2>()
@@ -618,6 +619,51 @@ impl Resampler {
                     dst[1] = (((w[0] * q[1] + w[1] * q[3]) + (w[2] * q[5] + w[4] * q[9]))
                         + ((w[5] * q[11] + w[6] * q[13]) + w[7] * q[15]))
                         + w[3] * q[7];
+                }
+            } else if ch == 6 {
+                for (offset, dst) in out[prefix * 6..]
+                    .as_chunks_mut::<6>()
+                    .0
+                    .iter_mut()
+                    .enumerate()
+                {
+                    let pos = start_phase + (prefix + offset) as f64 * ratio;
+                    debug_assert!(pos >= 0.0);
+                    let lo = pos as usize;
+                    let w = interp_weights(pos - lo as f64);
+                    let base = (lo - POLYPHASE_CENTER_TAP) * 6;
+                    let q: &[[f32; 6]; POLYPHASE_TAPS] = queue[base..base + POLYPHASE_TAPS * 6]
+                        .as_chunks::<6>()
+                        .0
+                        .try_into()
+                        .expect("8-tap 6-channel window has 8 6-lane chunks");
+                    let a0 = [q[0][0], q[0][1], q[0][2], q[0][3]];
+                    let a1 = [q[1][0], q[1][1], q[1][2], q[1][3]];
+                    let a2 = [q[2][0], q[2][1], q[2][2], q[2][3]];
+                    let a3 = [q[3][0], q[3][1], q[3][2], q[3][3]];
+                    let a4 = [q[4][0], q[4][1], q[4][2], q[4][3]];
+                    let a5 = [q[5][0], q[5][1], q[5][2], q[5][3]];
+                    let a6 = [q[6][0], q[6][1], q[6][2], q[6][3]];
+                    let a7 = [q[7][0], q[7][1], q[7][2], q[7][3]];
+                    let c03 = add4(
+                        add4(
+                            add4(
+                                add4(mul4(a0, w[0]), mul4(a1, w[1])),
+                                add4(mul4(a2, w[2]), mul4(a4, w[4])),
+                            ),
+                            add4(add4(mul4(a5, w[5]), mul4(a6, w[6])), mul4(a7, w[7])),
+                        ),
+                        mul4(a3, w[3]),
+                    );
+                    dst[0..4].copy_from_slice(&c03);
+                    dst[4] = (((w[0] * q[0][4] + w[1] * q[1][4])
+                        + (w[2] * q[2][4] + w[4] * q[4][4]))
+                        + ((w[5] * q[5][4] + w[6] * q[6][4]) + w[7] * q[7][4]))
+                        + w[3] * q[3][4];
+                    dst[5] = (((w[0] * q[0][5] + w[1] * q[1][5])
+                        + (w[2] * q[2][5] + w[4] * q[4][5]))
+                        + ((w[5] * q[5][5] + w[6] * q[6][5]) + w[7] * q[7][5]))
+                        + w[3] * q[3][5];
                 }
             } else if ch == 8 {
                 #[inline(always)]
@@ -1437,5 +1483,91 @@ mod drift_tests {
             assert_eq!(tracked.start_phase, phase_before_bound);
             assert_eq!(before_bound - trimmed - tracked.consumed_frames, r.queued());
         }
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_resampler_6ch_specialized_vs_generic() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let frames = 240usize;
+        let ch = 6usize;
+        let iters = 20_000usize;
+        let mut input = Vec::with_capacity(640 * ch);
+        for f in 0..640usize {
+            for c in 0..ch {
+                input.push(((f as f32 * 0.037 + c as f32 * 0.7).sin()) * 0.8);
+            }
+        }
+        let ratio = 44_100.0f64 / 48_000.0f64;
+        let start_phase = 4.25f64;
+
+        let mut out_spec = Vec::with_capacity(frames * ch);
+        let mut r_bench = Resampler::with_output_rate(44_100, 48_000, ch).unwrap();
+        let table = r_bench.polyphase.as_deref().unwrap().to_vec();
+
+        // Time the specialized ch == 6 path inside Resampler::read_into_tracked (steady-state
+        // queue, measuring only the resampling call + tail advance + drain, vs the generic loop).
+        let mut acc_spec = 0.0f32;
+        let t0 = Instant::now();
+        for _ in 0..iters {
+            r_bench.queue.clear();
+            r_bench.queue.extend(black_box(&input));
+            r_bench.phase = start_phase;
+            assert!(r_bench.read_into(frames, &mut out_spec));
+            acc_spec += black_box(out_spec[out_spec.len() - 1]);
+        }
+        let spec_ns = t0.elapsed().as_nanos() as f64 / iters as f64;
+
+        // Time the generic dynamic-ch interior loop over the exact same 240 frames (with matching
+        // queue reset so the comparison isolates the inner resampling loop).
+        let mut out_gen = vec![0.0f32; frames * ch];
+        let mut q_gen: std::collections::VecDeque<f32> =
+            std::collections::VecDeque::with_capacity(input.len());
+        let mut acc_gen = 0.0f32;
+        let t1 = Instant::now();
+        for _ in 0..iters {
+            q_gen.clear();
+            q_gen.extend(black_box(&input).iter().copied());
+            let queue = q_gen.make_contiguous();
+            let dyn_ch = black_box(ch);
+            for (offset, dst) in out_gen.chunks_exact_mut(dyn_ch).enumerate() {
+                let pos = start_phase + offset as f64 * ratio;
+                let lo = pos as usize;
+                let scaled = (pos - lo as f64) * POLYPHASE_PHASES as f64;
+                let p0 = (scaled as usize).min(POLYPHASE_PHASES - 1);
+                let blend = (scaled - p0 as f64) as f32;
+                let (w0, d) = &table[p0];
+                let w = [
+                    w0[0] + d[0] * blend,
+                    w0[1] + d[1] * blend,
+                    w0[2] + d[2] * blend,
+                    0.0,
+                    w0[4] + d[4] * blend,
+                    w0[5] + d[5] * blend,
+                    w0[6] + d[6] * blend,
+                    w0[7] + d[7] * blend,
+                ];
+                let sum_other = ((w[0] + w[1]) + (w[2] + w[4])) + ((w[5] + w[6]) + w[7]);
+                let w3 = 1.0 - sum_other;
+                let base = (lo - POLYPHASE_CENTER_TAP) * dyn_ch;
+                let window = &queue[base..base + POLYPHASE_TAPS * dyn_ch];
+                for c in 0..dyn_ch {
+                    dst[c] = (((w[0] * window[c] + w[1] * window[dyn_ch + c])
+                        + (w[2] * window[2 * dyn_ch + c] + w[4] * window[4 * dyn_ch + c]))
+                        + ((w[5] * window[5 * dyn_ch + c] + w[6] * window[6 * dyn_ch + c])
+                            + w[7] * window[7 * dyn_ch + c]))
+                        + w3 * window[3 * dyn_ch + c];
+                }
+            }
+            acc_gen += black_box(out_gen[out_gen.len() - 1]);
+        }
+        let gen_ns = t1.elapsed().as_nanos() as f64 / iters as f64;
+        assert!((acc_spec - acc_gen).abs() < 1e-2);
+        eprintln!(
+            "resampler 6ch 44.1->48k 240f: generic={gen_ns:.0} ns/block, specialized={spec_ns:.0} ns/block ({:.2}x)",
+            gen_ns / spec_ns
+        );
     }
 }
