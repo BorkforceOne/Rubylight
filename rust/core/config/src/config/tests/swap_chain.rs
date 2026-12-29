@@ -34,15 +34,12 @@ fn spelled(word: &str) -> Vec<String> {
 }
 
 #[test]
-fn only_enable_and_direct_ask_for_direct_conversion() {
+fn automatic_and_direct_allow_conversion_but_saved_switches_do_not() {
     for &(word, meant) in RELEASED {
         for text in spelled(word) {
-            if word == "auto" && text.contains("\" ") {
-                continue;
-            }
             let read = Choice::parse(&text);
-            assert!(read == Some(meant) || word.is_empty(), "{text:?} {read:?}");
-            assert!(!read.is_some_and(Choice::converts), "{text:?}");
+            assert_eq!(read, Some(meant), "{text:?}");
+            assert_eq!(meant.converts(), meant == Choice::Automatic, "{text:?}");
         }
     }
     for word in ["enable", "direct"] {
@@ -56,9 +53,12 @@ fn only_enable_and_direct_ask_for_direct_conversion() {
         let config = Config::parse(&format!("{KEY} = {word}\n")).unwrap();
         let error = config.validate_catalog_values().unwrap_err().to_string();
         assert!(error.contains("enable"), "{word}: {error}");
-        assert_eq!(Choice::of(&config), Choice::Automatic, "{word}");
+        assert_eq!(Choice::of(&config), Choice::default(), "{word}");
     }
-    assert_eq!(Choice::of(&Config::default()), Choice::Direct);
+    assert_eq!(Choice::default(), Choice::Automatic);
+    assert_eq!(Choice::of(&Config::default()), Choice::default());
+    let blank = Config::parse(&format!("{KEY} = \"\"\n")).unwrap();
+    assert_eq!(Choice::of(&blank), Choice::default());
 }
 
 /// 8.1.6 reads the saved word as On and saves it back; it refuses `direct`. Measured with its own

@@ -33,10 +33,28 @@ fn choice(text: &str) -> Choice {
 }
 
 #[test]
-fn a_saved_switch_keeps_its_meaning_and_nothing_saved_requests_direct_conversion() {
+fn automatic_allows_direct_conversion_by_default_and_saved_switches_keep_their_meaning() {
+    use crate::display_conversion::{Offer, State};
+
     let default = choice("");
-    assert_eq!(default, Choice::Direct);
-    assert_eq!(decide(default, CAPABLE, None).why, Why::SetDirect);
+    assert_eq!(default, Choice::Automatic);
+    assert!(default.converts());
+    let decision = decide(default, CAPABLE, None);
+    assert!(decision.d3d12);
+    assert_eq!(decision.why, Why::Automatic);
+    assert!(!decision.sentence().contains("as chosen"));
+    let offer = Offer {
+        vendor: AMD_VENDOR,
+        d3d12: decision.d3d12,
+        driver: true,
+        in_place: true,
+    };
+    assert!(State::at_start(default.converts(), offer).allows());
+    let copy_only = Offer {
+        driver: false,
+        ..offer
+    };
+    assert!(!State::at_start(default.converts(), copy_only).allows());
     let windows_10 = Pc {
         build: Some(19045),
         ..CAPABLE
@@ -65,7 +83,7 @@ fn a_saved_switch_keeps_its_meaning_and_nothing_saved_requests_direct_conversion
 
 #[test]
 fn automatic_is_d3d12_on_every_card_with_a_compute_queue() {
-    let automatic = |pc| decide(Choice::Automatic, pc, None);
+    let automatic = |pc| decide(choice(""), pc, None);
     let decision = automatic(CAPABLE);
     assert_eq!((decision.d3d12, &decision.why), (true, &Why::Automatic));
     assert!(decision.sentence().contains("every graphics card"));
@@ -93,7 +111,7 @@ fn automatic_is_d3d12_on_every_card_with_a_compute_queue() {
 }
 
 /// A driver before 8.1.4 copies on the card's copy engine: 28 to 59 ms for a 4K HDR picture on a
-/// Radeon RX 9000 (issues #256 and #370). Only On uses it.
+/// Radeon RX 9000 (issues #256 and #370). Only forced D3D12 choices use it.
 const COPY_ENGINE: Pc = Pc {
     compute: false,
     ..CAPABLE

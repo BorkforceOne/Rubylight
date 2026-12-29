@@ -2,7 +2,7 @@
 //! itself, instead of copying it as RGB. This decides whether a display may be asked for it, and
 //! says in the stream's details whether it is in use and what stands in its way.
 //!
-//! Nothing here applies, and nothing is said, unless a person chose it. Streams can share a capture
+//! Automatic and direct conversion allow this path. Streams can share a capture
 //! and differ in that choice, so the capture keeps the [`State`], and each stream asks and speaks for
 //! itself.
 
@@ -102,7 +102,7 @@ impl State {
 /// One stream's part in it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stream {
-    /// Its device, game or host chose direct conversion.
+    /// The effective setting allows direct conversion.
     pub chosen: bool,
     /// It shows a virtual display through the display driver.
     pub captured: bool,

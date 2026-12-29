@@ -50,7 +50,7 @@ NVENC takes the compute queue's output as AMF does. The session opens on the com
 
 ## 10-bit 4:4:4 beside the game
 
-**Prepare NVIDIA 10-bit 4:4:4 beside the game** (`nvenc_cuda_444_compute`, in **Settings → Expert → NVIDIA NVENC**) converts native 10-bit 4:4:4 pictures, HDR or SDR, on the graphics card's compute queue. It is on by default. The D3D11 conversion shares the graphics queue with the game, so a game that fills the card can hold it up. Waiting for the converted picture can add delay. Turn the setting off if delay or stutter increases. Every other kind of stream is unaffected.
+**Prepare NVIDIA 10-bit 4:4:4 beside the game** (`nvenc_cuda_444_compute`, in **Settings → Expert → NVIDIA NVENC**) converts native 10-bit 4:4:4 pictures, HDR or SDR, on the graphics card's compute queue. It is on by default. This conversion path remains unverified on NVIDIA hardware. The D3D11 conversion shares the graphics queue with the game, so a game that fills the card can hold it up. Waiting for the converted picture can add delay. Turn the setting off if delay or stutter increases. Every other kind of stream is unaffected.
 
 The NVENC session is the same CUDA one either way. Only its input is filled differently (`nvenc/beside.rs`, `nvenc/cuda/compute.rs`):
 

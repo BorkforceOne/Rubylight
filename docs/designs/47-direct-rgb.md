@@ -63,8 +63,9 @@ in a game.
 
 ## Choice
 
-* `virtual_display_d3d12` has four values. Automatic and the copy-only choice
-  never request a conversion, on any card. Only the direct choice does.
+* `virtual_display_d3d12` has four values. Automatic and direct conversion
+  allow conversion. Automatic checks the Windows build, compute copy support
+  and GPU inventory before choosing D3D12. Copy only and D3D11 never convert.
   A host or driver without the capability uses the existing transport.
 * The direct choice is stored as `enable`. 8.1.6 refuses an unknown word:
   with `direct` in one device's settings it could no longer save any app. It

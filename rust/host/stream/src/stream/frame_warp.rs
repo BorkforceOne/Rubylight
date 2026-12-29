@@ -174,7 +174,7 @@ impl<P: Passes> Analysis<P> {
 
     fn give_up(&mut self, error: &anyhow::Error) {
         self.failed.get_or_insert_with(|| {
-            format!("Frame Warp could not analyse the picture apart from colour conversion ({error:#}), so both share the graphics card's time again for the rest of this stream. The stream and Frame Warp go on. If this comes back, remove {NOT_BESIDE} from the configuration file or update the graphics driver.")
+            format!("Frame Warp could not analyse the picture apart from colour conversion ({error:#}), so both share the graphics card's time again for the rest of this stream. The stream and Frame Warp go on. If this comes back, set {NOT_BESIDE} = false in the configuration file or update the graphics driver.")
         });
     }
 
@@ -657,7 +657,9 @@ mod tests {
         rig.card.no_second_queue.set(true);
         assert!(rig.make().unwrap() && rig.submit().unwrap());
         assert_eq!(rig.made(), ["shared"]);
-        assert!(rig.warned().unwrap().contains("no second queue"));
+        let warning = rig.warned().unwrap();
+        assert!(warning.contains("no second queue"));
+        assert!(warning.contains("frame_warp_separate_analysis = false"));
         // One that makes neither has another problem.
         let mut rig = Rig::asked();
         rig.card.no_second_queue.set(true);

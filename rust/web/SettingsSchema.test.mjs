@@ -1295,7 +1295,7 @@ test('D3D12 for virtual displays has four choices, keeps what was saved and neve
   const { VIRTUAL_DISPLAY_OS } = types;
   const setting = settings.get('virtual_display_d3d12');
   assert.ok(setting);
-  assert.equal(setting.default, 'enable');
+  assert.equal(setting.default, 'auto');
   assert.equal(setting.advanced, true);
   assert.deepEqual(setting.control.options.map((option) => [option.value, option.label]), [
     ['auto', 'Automatic'], ['enable', 'D3D12, direct conversion'], ['enabled', 'D3D12, copy only'], ['disabled', 'D3D11'],
@@ -1305,10 +1305,10 @@ test('D3D12 for virtual displays has four choices, keeps what was saved and neve
   assert.equal(setting.visibleWhen({ [VIRTUAL_DISPLAY_OS]: true }), true);
   assert.match(setting.description, /copy only first, then D3D11/);
   assert.doesNotMatch(`${setting.description} ${setting.details}`, /queue|CUDA|Experimental/i);
-  // Only the two words for it are direct conversion. What a switch saved is the copy.
+  // Only enable and direct force the direct mode. Automatic can also convert when supported.
   const words = {
-    auto: ['auto'],
-    enable: [undefined, 'enable', 'direct', 'Enable', 'DIRECT', ' direct '],
+    auto: ['auto', undefined],
+    enable: ['enable', 'direct', 'Enable', 'DIRECT', ' direct '],
     enabled: [true, 1, 'true', 'enabled', 'yes', 'on', '1', 'ON'],
     disabled: [false, 0, 'false', 'disabled', 'disable', 'no', 'off', '0'],
   };

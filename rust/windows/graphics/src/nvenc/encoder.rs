@@ -215,7 +215,7 @@ impl Encoder {
         // 8-bit native 4:4:4 (AYUV) can convert on the D3D12 compute queue and
         // encode on its D3D12 device (Rubylight #150); 10-bit 4:4:4 encodes in
         // a CUDA session because NVENC's D3D12 interface refuses YUV444_10BIT,
-        // and converts on the compute queue only through the opt-in path
+        // and normally converts on the compute queue through
         // `beside` after the session opens.
         let compute = compute.filter(|_| supports_compute(&coded));
         // When AV1 10-bit SDR runs on API 12.2+, feed 8-bit NV12 so NVENC's

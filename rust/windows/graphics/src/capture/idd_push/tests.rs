@@ -23,7 +23,7 @@ pub(super) fn conversion(hdr: bool) -> (Layout, DirectRgb) {
 }
 
 #[test]
-fn only_the_direct_choice_lets_the_driver_convert() {
+fn automatic_and_direct_let_a_capable_driver_convert() {
     let offer = Offer {
         vendor: 0x1002,
         d3d12: true,
@@ -32,7 +32,7 @@ fn only_the_direct_choice_lets_the_driver_convert() {
     };
     for (word, chosen) in [
         ("", true),
-        ("auto", false),
+        ("auto", true),
         ("enabled", false),
         ("true", false),
         ("disabled", false),

@@ -193,11 +193,11 @@ Keep **Capture method** on **Automatic** for normal use. On Radeon and NVIDIA gr
 
 A GPU fence transport carries the frames for direct driver push. It uses D3D12-owned shared textures and GPU fences, whichever of the two swap chains below the display driver uses. It requires a compatible Rubylight display driver and D3D12 compute on the graphics card. Without them, or when its setup fails, the stream captures with WGC and shows a warning. If it fails twice before the first picture, that display stays on WGC through capture restarts. Recreate the virtual display or restart the host to retry. WGC and Desktop Duplication remain available. The earlier `idd_push_fence_ring` setting is retired: a saved value is dropped when the host loads it.
 
-**D3D12 for virtual displays** (`virtual_display_d3d12`, default `enable`; **Settings → Expert → Capture**, also per app and device) chooses how the display driver takes the pictures of a virtual display from Windows. On D3D11 the copy can wait behind the game's graphics work. D3D12 uses a separate compute queue, so the copy can run alongside the game. Both can still wait for Windows to finish drawing the picture on a busy card. Rubylight 8.1.3 and earlier used the card's copy engine there. It needs Windows 11 24H2 or later.
+**D3D12 for virtual displays** (`virtual_display_d3d12`, default `auto`; **Settings → Expert → Capture**, also per app and device) chooses how the display driver takes the pictures of a virtual display from Windows. On D3D11 the copy can wait behind the game's graphics work. D3D12 uses a separate compute queue, so the copy can run alongside the game. Both can still wait for Windows to finish drawing the picture on a busy card. Rubylight 8.1.3 and earlier used the card's copy engine there. It needs Windows 11 24H2 or later.
 
 | Choice in the console | Saved value | What it does |
 | --- | --- | --- |
-| **Automatic** | `auto` | D3D12 with a copy of the picture, on every graphics card, also one built into the processor. Never uses direct conversion. |
+| **Automatic** | `auto` | Tries D3D12 with direct conversion when supported. Uses a copy when conversion is unavailable and D3D11 on older drivers, when the Windows build is unknown or when Windows lists no graphics card. |
 | **D3D12, direct conversion** | `enable` | D3D12, and the display driver may put the picture into the encoder's colors itself. The stream uses the copy whenever that is not possible. |
 | **D3D12, copy only** | `enabled` | D3D12 with a copy of the picture, on any card that offers it. Never uses direct conversion. |
 | **D3D11** | `disabled` | D3D11 with a copy of the picture. |
@@ -206,7 +206,7 @@ A GPU fence transport carries the frames for direct driver push. It uses D3D12-o
 
 Automatic needs the display driver of 8.1.4 or later: earlier ones copied with the copy engine, which made 4K HDR far slower on Radeon RX 9000 cards (issues [#256](https://github.com/RamazanKara/Rubylight/issues/256) and [#370](https://github.com/RamazanKara/Rubylight/issues/370)). A display or a card that had trouble with D3D12 (below) stays on D3D11 until Rubylight restarts, whichever D3D12 choice is set. **If a stream stutters, stays black or has wrong colors, choose D3D12, copy only first. If that does not help, choose D3D11.**
 
-**Direct conversion** is the default and is meant to save AMD Radeon cards work at high resolutions. It has not been tested on NVIDIA cards, and Intel cards always use the copy. The stream starts with the copy and changes over once the display driver is ready. It needs:
+**Automatic** tries **direct conversion** by default and is meant to save AMD Radeon cards work at high resolutions. It has not been tested on NVIDIA cards, and Intel cards always use the copy. The stream starts with the copy and changes over once the display driver is ready. It needs:
 
 - the display driver of 8.1.7 or later, and a display that uses D3D12;
 - one streaming device, at the display's own size, in 8-bit SDR 4:2:0 or HDR 4:2:0 (when the virtual display runs faster than the stream, the driver converts at the stream's frame rate; HDR dynamic metadata stays active).
@@ -1444,7 +1444,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
-| Capture: D3D12 for virtual displays | `virtual_display_d3d12` | `enable` (D3D12, direct conversion) | Keeps a stream smoother while a game uses the whole graphics card. If streams with a virtual display stutter or stay black, try D3D12, copy only first, then D3D11. |
+| Capture: D3D12 for virtual displays | `virtual_display_d3d12` | `auto` (Automatic) | Keeps a stream smoother while a game uses the whole graphics card. If streams with a virtual display stutter or stay black, try D3D12, copy only first, then D3D11. |
 | Encoder: Video encoder | `encoder` | `auto` (Automatic) | Warning: selecting an encoder your GPU lacks causes all streams to fail. Automatic picks your GPU's native encoder (AMD AMF, NVIDIA NVENC or Intel Quick Sync). |
 | Encoder: Graphics card | `adapter_name` | empty | GPU used for capture and video encoding. Automatic uses the GPU driving the streamed display. |
 | Encoder: Static area sharpening | `encoder_focus` | `off` (Off) | Allocate extra bitrate to static regions such as text and HUDs. See [Encoder focus](#encoder-focus). |
