@@ -1719,7 +1719,6 @@
 "Enable Stream audio to use this setting.": "Aby użyć tego ustawienia, włącz „Dźwięk strumienia”.",
 "Enable Stream audio, set Audio source to System audio, and leave Virtual audio device empty.": "Włącz „Dźwięk strumienia”, ustaw „Źródło dźwięku” na „Dźwięk systemu” i zostaw „Wirtualne urządzenie audio” puste.",
 "Enable System tray icon to use this setting.": "Aby użyć tego ustawienia, włącz „Ikona w zasobniku systemowym”.",
-"Enable Top-left corner hold to use this setting.": "Aby użyć tego ustawienia, włącz „Przytrzymanie lewego górnego rogu”.",
 "Enable USB forwarding to use this setting.": "Aby użyć tego ustawienia, włącz „Przekazywanie USB”.",
 "Enable Ubisoft Connect library to use this setting.": "Aby użyć tego ustawienia, włącz „Biblioteka Ubisoft Connect”.",
 "Enable WebRTC server to use this setting.": "Aby użyć tego ustawienia, włącz „Serwer WebRTC”.",
@@ -6980,5 +6979,15 @@
 "“{ltrFrames}” is not a choice. Choose one.": "Nie ma opcji „{ltrFrames}”. Wybierz jedną z listy.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "Nie ma szablonu strumienia „{streamPreset}”, więc komputer go pomija. Wybierz jeden z listy.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "„{text}” nie jest godziną. Wpisz ją jako GG:MM w formacie 24-godzinnym, na przykład 03:00.",
-"−100 to 100 (0 is neutral).": "Od −100 do 100 (0 oznacza wartość neutralną)."
+"−100 to 100 (0 is neutral).": "Od −100 do 100 (0 oznacza wartość neutralną).",
+"Choose Automatic for Virtual controller type.": "W polu „Typ kontrolera wirtualnego” wybierz „Automatycznie”.",
+"Choose Automatic or Steam Controller.": "Wybierz „Automatycznie” lub „Steam Controller”.",
+"Choose a virtual display.": "Wybierz ekran wirtualny.",
+"Choose an enhancement strength above Off.": "Wybierz poziom siły ulepszania wyższy niż „Wył.”.",
+"Enable Controller shortcut.": "Włącz skrót na kontrolerze.",
+"Enable Keyboard shortcut.": "Włącz skrót klawiszowy.",
+"Enable the touch corner.": "Włącz przytrzymanie lewego górnego rogu.",
+"Set a key repeat delay above zero.": "Ustaw opóźnienie powtarzania klawisza na wartość większą od zera.",
+"Turn on RTX HDR.": "Włącz RTX HDR.",
+"Turn on RTX Video.": "Włącz RTX Video."
 }

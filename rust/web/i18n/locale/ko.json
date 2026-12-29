@@ -1719,7 +1719,6 @@
 "Enable Stream audio to use this setting.": "이 설정을 사용하려면 ‘스트림 오디오’를 켜세요.",
 "Enable Stream audio, set Audio source to System audio, and leave Virtual audio device empty.": "‘스트림 오디오’를 켜고, ‘오디오 소스’를 ‘시스템 오디오’로 설정하고, ‘가상 오디오 장치’를 비워 두세요.",
 "Enable System tray icon to use this setting.": "이 설정을 사용하려면 ‘시스템 트레이 아이콘’을 켜세요.",
-"Enable Top-left corner hold to use this setting.": "이 설정을 사용하려면 ‘왼쪽 위 모서리 길게 누르기’을 켜세요.",
 "Enable USB forwarding to use this setting.": "이 설정을 사용하려면 ‘USB 전달’을 켜세요.",
 "Enable Ubisoft Connect library to use this setting.": "이 설정을 사용하려면 ‘Ubisoft Connect 라이브러리’를 켜세요.",
 "Enable WebRTC server to use this setting.": "이 설정을 사용하려면 ‘WebRTC 서버’를 켜세요.",
@@ -6980,5 +6979,15 @@
 "“{ltrFrames}” is not a choice. Choose one.": "“{ltrFrames}”은(는) 선택할 수 없는 값입니다. 하나를 선택하세요.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "“{streamPreset}”은(는) 스트림 프리셋이 아니라서 호스트가 무시합니다. 하나를 선택하세요.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "“{text}”은(는) 시각이 아닙니다. 24시간 형식의 HH:MM으로 입력하세요(예: 03:00).",
-"−100 to 100 (0 is neutral).": "−100~100(0은 변경 없음)."
+"−100 to 100 (0 is neutral).": "−100~100(0은 변경 없음).",
+"Choose Automatic for Virtual controller type.": "가상 컨트롤러 유형에서 자동을 선택하세요.",
+"Choose Automatic or Steam Controller.": "자동 또는 Steam Controller를 선택하세요.",
+"Choose a virtual display.": "가상 디스플레이를 선택하세요.",
+"Choose an enhancement strength above Off.": "향상 강도에서 사용 안함보다 높은 단계를 선택하세요.",
+"Enable Controller shortcut.": "컨트롤러 단축키를 켜세요.",
+"Enable Keyboard shortcut.": "키보드 단축키를 켜세요.",
+"Enable the touch corner.": "왼쪽 위 모서리 길게 누르기를 켜세요.",
+"Set a key repeat delay above zero.": "키 반복 지연을 0보다 큰 값으로 설정하세요.",
+"Turn on RTX HDR.": "RTX HDR을 켜세요.",
+"Turn on RTX Video.": "RTX Video를 켜세요."
 }

@@ -1719,7 +1719,6 @@
 "Enable Stream audio to use this setting.": "Ative “Transmitir áudio” para usar esta configuração.",
 "Enable Stream audio, set Audio source to System audio, and leave Virtual audio device empty.": "Ative “Transmitir áudio”, defina “Fonte de áudio” como “Áudio do sistema” e deixe “Dispositivo de áudio virtual” vazio.",
 "Enable System tray icon to use this setting.": "Ative “Ícone na bandeja do sistema” para usar esta configuração.",
-"Enable Top-left corner hold to use this setting.": "Ative “Segurar o canto superior esquerdo” para usar esta configuração.",
 "Enable USB forwarding to use this setting.": "Ative “Encaminhamento USB” para usar esta configuração.",
 "Enable Ubisoft Connect library to use this setting.": "Ative “Biblioteca do Ubisoft Connect” para usar esta configuração.",
 "Enable WebRTC server to use this setting.": "Ative “Servidor WebRTC” para usar esta configuração.",
@@ -6980,5 +6979,15 @@
 "“{ltrFrames}” is not a choice. Choose one.": "“{ltrFrames}” não é uma opção. Escolha uma.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "“{streamPreset}” não é uma predefinição de transmissão, então o host ignora esse valor. Escolha uma.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "“{text}” não é uma hora do dia. Insira uma no formato HH:MM de 24 horas, por exemplo 03:00.",
-"−100 to 100 (0 is neutral).": "−100 a 100 (0 é neutro)."
+"−100 to 100 (0 is neutral).": "−100 a 100 (0 é neutro).",
+"Choose Automatic for Virtual controller type.": "Escolha Automático em Tipo de controle virtual.",
+"Choose Automatic or Steam Controller.": "Escolha Automático ou Steam Controller.",
+"Choose a virtual display.": "Escolha uma tela virtual.",
+"Choose an enhancement strength above Off.": "Escolha um nível de intensidade da melhoria acima de Desativado.",
+"Enable Controller shortcut.": "Ative o atalho do controle.",
+"Enable Keyboard shortcut.": "Ative o atalho de teclado.",
+"Enable the touch corner.": "Ative o toque prolongado no canto superior esquerdo.",
+"Set a key repeat delay above zero.": "Defina o atraso da repetição de teclas como um valor maior que zero.",
+"Turn on RTX HDR.": "Ative o RTX HDR.",
+"Turn on RTX Video.": "Ative o RTX Video."
 }

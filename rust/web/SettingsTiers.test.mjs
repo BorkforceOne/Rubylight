@@ -126,9 +126,15 @@ test('automatic choices fold in their own group and keep their search links and 
   }
 });
 
-test('a setting its choices hide stays out of the tab even when changed', () => {
-  const layout = layoutOf('expert', { changed: (setting) => setting.key === 'amd_quality', visible: (setting) => setting.key !== 'amd_quality' });
-  assert.ok(!keysOf(layout.groups).includes('amd_quality'));
+test('inactive defaults stay hidden while saved overrides, explicit defaults and resets stay reachable', () => {
+  const keys = (stored, edits = {}, pending = new Set()) => keysOf(layoutOf('expert', {
+    changed: setting => askedFor(setting, edits, stored, pending), visible: () => false,
+  }).groups);
+  const preset = byKey.get('nvenc_preset');
+  assert.deepEqual(keys({ amd_qvbr_quality_level: 0 }), []);
+  assert.deepEqual(keys({ nvenc_preset: preset.default }), ['nvenc_preset']);
+  assert.deepEqual(keys({ amd_quality: 'quality' }), ['amd_quality']);
+  assert.deepEqual(keys({ amd_quality: 'quality' }, { amd_quality: null }, new Set(['amd_quality'])), ['amd_quality']);
 });
 
 test('the Games tab lists the launchers as one row to the Games page unless asked for them', () => {

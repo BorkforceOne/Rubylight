@@ -5,8 +5,17 @@ import { nativeEncoders, toText, virtualDisplayUsed } from './values';
 const clean = (value: unknown) => toText(value).trim();
 const same = (a: unknown, b: string) => clean(a).toLowerCase() === b.toLowerCase();
 
-export function displayControl(key: string, values: Config) {
+const forcedVirtual = (values: Config) => /^(?:sunshine:virtual_display|virtual|virtual[_-]display)$/i.test(clean(values.output_name));
+
+export const virtualTuning = new Set([
+  'virtual_display_d3d12', 'virtual_display_refresh', 'virtual_display_hdr_calibration',
+  'vulkan_hdr_layer', 'nvidia_virtual_display_vsync',
+]);
+
+export function displayControl(key: string, values: Config, meta?: Metadata | null) {
   const virtual = virtualDisplayUsed(values);
+  // Off still uses a virtual display on a headless PC or for an explicit virtual output.
+  if (virtualTuning.has(key)) return virtual || forcedVirtual(values) || meta?.capture_status?.displays?.length === 0;
   const exclusive = virtual && values.virtual_display_layout === 'exclusive';
   const keep = same(values.dd_disconnect_behavior, 'keep_while_paused');
   switch (key) {
@@ -54,7 +63,7 @@ export function pictureRoute(values: Config, meta?: Metadata | null) {
   const configured = values.virtual_display_mode || meta?.features?.virtual_display_os != null
     ? virtualDisplayUsed(values) : status?.virtual_display_configured;
   const output = clean(values.output_name);
-  const forced = /^(?:sunshine:virtual_display|virtual|virtual[_-]display)$/i.test(output);
+  const forced = forcedVirtual(values);
   const virtual = forced || (meta?.virtual_display?.ready !== false && (displays?.length === 0 || configured));
   const display = virtual ? undefined : displays?.find(d => output
     ? same(d.display_name, output) || same(d.device_id, output) : d.primary);

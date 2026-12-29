@@ -1719,7 +1719,6 @@
 "Enable Stream audio to use this setting.": "Aktiviere „Audio streamen“, um diese Einstellung zu nutzen.",
 "Enable Stream audio, set Audio source to System audio, and leave Virtual audio device empty.": "Aktiviere „Audio streamen“, stelle „Audioquelle“ auf „Systemton“ und lass „Virtuelles Audiogerät“ leer.",
 "Enable System tray icon to use this setting.": "Aktiviere „Symbol im Infobereich“, um diese Einstellung zu nutzen.",
-"Enable Top-left corner hold to use this setting.": "Aktiviere „Obere linke Ecke halten“, um diese Einstellung zu nutzen.",
 "Enable USB forwarding to use this setting.": "Aktiviere „USB-Weiterleitung“, um diese Einstellung zu nutzen.",
 "Enable Ubisoft Connect library to use this setting.": "Aktiviere „Ubisoft-Connect-Bibliothek“, um diese Einstellung zu nutzen.",
 "Enable WebRTC server to use this setting.": "Aktiviere „WebRTC-Server“, um diese Einstellung zu nutzen.",
@@ -6980,5 +6979,15 @@
 "“{ltrFrames}” is not a choice. Choose one.": "„{ltrFrames}“ steht nicht zur Auswahl. Wähle eine Option.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "„{streamPreset}“ ist keine Stream-Vorgabe, deshalb ignoriert der Host es. Wähle eine.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "„{text}“ ist keine Uhrzeit. Gib sie als HH:MM im 24-Stunden-Format ein, zum Beispiel 03:00.",
-"−100 to 100 (0 is neutral).": "−100 bis 100 (0 ist neutral)."
+"−100 to 100 (0 is neutral).": "−100 bis 100 (0 ist neutral).",
+"Choose Automatic for Virtual controller type.": "Wähle unter „Typ des virtuellen Controllers“ die Option „Automatisch“.",
+"Choose Automatic or Steam Controller.": "Wähle „Automatisch“ oder „Steam Controller“.",
+"Choose a virtual display.": "Wähle ein virtuelles Display.",
+"Choose an enhancement strength above Off.": "Wähle unter „Stärke der Verbesserung“ eine Stufe über „Aus“.",
+"Enable Controller shortcut.": "Aktiviere die Controller-Kombination.",
+"Enable Keyboard shortcut.": "Aktiviere das Tastenkürzel.",
+"Enable the touch corner.": "Aktiviere das Halten der oberen linken Ecke.",
+"Set a key repeat delay above zero.": "Stelle für den Start der Tastenwiederholung einen Wert über null ein.",
+"Turn on RTX HDR.": "Aktiviere RTX HDR.",
+"Turn on RTX Video.": "Aktiviere RTX Video."
 }

@@ -1719,7 +1719,6 @@
 "Enable Stream audio to use this setting.": "Чтобы использовать эту настройку, включите «Передавать звук».",
 "Enable Stream audio, set Audio source to System audio, and leave Virtual audio device empty.": "Включите «Передавать звук», выберите для «Источник звука» вариант «Звук системы» и оставьте «Виртуальное аудиоустройство» пустым.",
 "Enable System tray icon to use this setting.": "Чтобы использовать эту настройку, включите «Значок в области уведомлений».",
-"Enable Top-left corner hold to use this setting.": "Чтобы использовать эту настройку, включите «Удержание левого верхнего угла».",
 "Enable USB forwarding to use this setting.": "Чтобы использовать эту настройку, включите «Проброс USB».",
 "Enable Ubisoft Connect library to use this setting.": "Чтобы использовать эту настройку, включите «Библиотека Ubisoft Connect».",
 "Enable WebRTC server to use this setting.": "Чтобы использовать эту настройку, включите «Сервер WebRTC».",
@@ -6980,5 +6979,15 @@
 "“{ltrFrames}” is not a choice. Choose one.": "Варианта «{ltrFrames}» нет. Выберите другой.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "Пресета трансляции «{streamPreset}» нет, поэтому хост его не учитывает. Выберите другой.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "«{text}» — не время суток. Введите его как ЧЧ:ММ в 24-часовом формате, например 03:00.",
-"−100 to 100 (0 is neutral).": "От −100 до 100 (0 — без изменений)."
+"−100 to 100 (0 is neutral).": "От −100 до 100 (0 — без изменений).",
+"Choose Automatic for Virtual controller type.": "В поле «Тип виртуального контроллера» выберите «Автоматически».",
+"Choose Automatic or Steam Controller.": "Выберите «Автоматически» или Steam Controller.",
+"Choose a virtual display.": "Выберите виртуальный дисплей.",
+"Choose an enhancement strength above Off.": "Для параметра «Сила улучшения» выберите уровень выше «Выкл.».",
+"Enable Controller shortcut.": "Включите сочетание на контроллере.",
+"Enable Keyboard shortcut.": "Включите сочетание клавиш.",
+"Enable the touch corner.": "Включите удержание в левом верхнем углу.",
+"Set a key repeat delay above zero.": "Задайте задержку повтора клавиш больше нуля.",
+"Turn on RTX HDR.": "Включите RTX HDR.",
+"Turn on RTX Video.": "Включите RTX Video."
 }

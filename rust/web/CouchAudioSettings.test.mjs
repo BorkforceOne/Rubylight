@@ -38,6 +38,30 @@ test('the ways to open the menu are one switch each, and none stays an explicit 
   assert.match(describeDefault(setting).text, /^Controller shortcut, Keyboard shortcut, Top-left/);
 });
 
+test('Couch shortcuts follow exact triggers, including an explicit empty list', () => {
+  const children = {
+    controller: ['couch_menu_controller_chord', 'couch_menu_hold_ms'],
+    keyboard: ['couch_menu_keyboard_chord'],
+    touch: ['couch_menu_corner_hold_ms'],
+  };
+  for (const [trigger, keys] of Object.entries(children)) {
+    for (const key of keys) {
+      const shown = shipped.get(key).visibleWhen;
+      assert.equal(shown({}), true, key);
+      assert.equal(shown({ couch_menu: false, couch_menu_open_with: [trigger] }), false, key);
+      for (const empty of [[], '', ',', '[]', 'not' + trigger]) {
+        assert.equal(shown({ couch_menu_open_with: empty }), false, key);
+      }
+      for (const way of Object.keys(children)) {
+        for (const value of [[way], ' ' + way.toUpperCase() + ' ,']) {
+          assert.equal(shown({ couch_menu_open_with: value }), way === trigger, key);
+        }
+      }
+    }
+  }
+  assert.deepEqual(normalise(shipped.get('couch_menu_open_with'), ' Controller ,TOUCH'), ['controller', 'touch']);
+});
+
 test('night mode and headphone surround are host-wide defaults under Sound', () => {
   for (const key of ['audio_night_mode', 'audio_headphone_surround']) {
     const setting = shipped.get(key);

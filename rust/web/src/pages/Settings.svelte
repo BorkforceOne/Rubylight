@@ -175,7 +175,7 @@
   const cautions = $derived(stored === null ? [] : handSetCautions(described, values, edits, config));
 
   const visible = (setting: Setting) => page.isSettingVisible(setting, values)
-    && (linuxHost || displayControl(setting.key, values));
+    && (linuxHost || displayControl(setting.key, values, session.metadata));
   const missing = (setting: Setting) => page.isSettingMissing(setting, values);
 
   type Group = LayoutGroup;
@@ -189,15 +189,19 @@
 
   /** A setting edited inside another one's row (Setting.partOf) is listed as that row. */
   const listed = (setting: Setting): Setting => (setting.partOf ? (defaults.get(setting.partOf) ?? setting) : setting);
-  const asked = (setting: Setting) => askedFor(setting, edits, config, pending);
-  // Keep a pending control reachable if editing its parent makes it inactive.
-  const reachable = (setting: Setting) => visible(setting) || pending.has(setting.key);
+  // A compound row also owns its nested value (for example the daily update time).
+  const changedParents = $derived(new Set(described.filter((setting) =>
+    setting.partOf && askedFor(setting, edits, config, pending)).map((setting) => setting.partOf)));
+  const asked = (setting: Setting) => changedParents.has(setting.key) || askedFor(setting, edits, config, pending);
+  // Keep the rate beside a zero delay so it is clear how to turn repeat back on.
+  const listedByDefault = (setting: Setting) => visible(setting)
+    || (setting.key === 'key_repeat_frequency' && flagOn(values, 'keyboard', true));
   const layout = $derived(
     tabLayout(
       active.id,
       described.filter((setting) => !setting.partOf),
       {
-        changed: asked, visible: reachable, requested: linked?.key, automaticOpen,
+        changed: asked, visible: listedByDefault, requested: linked?.key, automaticOpen,
         revealed: new Set(Object.keys(launcherOpen).filter((name) => launcherOpen[name])),
       },
     ),
@@ -560,7 +564,9 @@
   });
 </script>
 
-{#snippet row(setting: Setting, inactive: boolean, compact = false)}
+{#snippet row(item: Setting, inactiveResult = false, compact = false)}
+  {@const inactive = inactiveResult || !visible(item)}
+  {@const setting = inactive ? page.inactiveSetting(item, defaults, values) : item}
   {@const model = page.buildRowModel(setting, defaults, edits, config, changes, invalid, values, { edit, reset, setInvalid })}
   {@const part = model.part}
   {#if setting.key === 'locale'}<LanguageRow />{/if}
@@ -634,7 +640,7 @@
     {/if}
     <!-- Keyed by object: a key may be listed in two categories. -->
     {#each group.settings as setting (setting)}
-      {@render row(setting, !visible(setting))}
+      {@render row(setting)}
     {/each}
     {#if group.automatic?.length}
       <div class="automatic">
@@ -647,7 +653,7 @@
         >
           {#if automaticOpen[group.name]}
             {#each group.automatic as setting (setting)}
-              {@render row(setting, !visible(setting))}
+              {@render row(setting)}
             {/each}
           {/if}
         </Disclosure>

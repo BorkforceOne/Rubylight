@@ -1,6 +1,6 @@
 // Generated from rust/core/config/settings.toml by tools/generated_docs.py; do not edit by hand.
 import { nvidiaGate, nvidiaReason, type Setting } from '../settings-types';
-import { VIRTUAL_DISPLAY_OS_GATE, rtssReflexCaution, rtxHdr, text, virtualDisplayOs } from './rules.gen';
+import { VIRTUAL_DISPLAY_OS_GATE, on, rtssReflexCaution, rtxHdr, text, virtualDisplayOs } from './rules.gen';
 
 export const settings: Setting[] = [
   {
@@ -139,8 +139,8 @@ export const settings: Setting[] = [
     group: 'RTX HDR',
     control: { kind: 'number', min: 0, max: 100, step: 1 },
     default: 0,
-    inactiveHint: 'Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver.',
-    visibleWhen: rtxHdr,
+    inactiveHint: 'Turn on RTX HDR.',
+    visibleWhen: (values) => rtxHdr(values) && on(values, 'rtx_hdr', false),
     hostGated: nvidiaGate,
     hostReason: nvidiaReason('rtx_hdr'),
   },
@@ -152,8 +152,8 @@ export const settings: Setting[] = [
     group: 'RTX HDR',
     control: { kind: 'number', min: -100, max: 100, step: 1 },
     default: 0,
-    inactiveHint: 'Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver.',
-    visibleWhen: rtxHdr,
+    inactiveHint: 'Turn on RTX HDR.',
+    visibleWhen: (values) => rtxHdr(values) && on(values, 'rtx_hdr', false),
     hostGated: nvidiaGate,
     hostReason: nvidiaReason('rtx_hdr'),
   },
@@ -165,8 +165,8 @@ export const settings: Setting[] = [
     group: 'RTX HDR',
     control: { kind: 'number', min: -100, max: 100, step: 1 },
     default: 0,
-    inactiveHint: 'Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver.',
-    visibleWhen: rtxHdr,
+    inactiveHint: 'Turn on RTX HDR.',
+    visibleWhen: (values) => rtxHdr(values) && on(values, 'rtx_hdr', false),
     hostGated: nvidiaGate,
     hostReason: nvidiaReason('rtx_hdr'),
   },
@@ -178,8 +178,8 @@ export const settings: Setting[] = [
     group: 'RTX HDR',
     control: { kind: 'number', min: 10, max: 100, step: 1 },
     default: 50,
-    inactiveHint: 'Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver.',
-    visibleWhen: rtxHdr,
+    inactiveHint: 'Turn on RTX HDR.',
+    visibleWhen: (values) => rtxHdr(values) && on(values, 'rtx_hdr', false),
     hostGated: nvidiaGate,
     hostReason: nvidiaReason('rtx_hdr'),
   },

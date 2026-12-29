@@ -1719,7 +1719,6 @@
 "Enable Stream audio to use this setting.": "Щоб користуватися цим, увімкніть «Звук трансляції».",
 "Enable Stream audio, set Audio source to System audio, and leave Virtual audio device empty.": "Увімкніть «Звук трансляції», виберіть для «Джерело звуку» «Звук системи», а «Віртуальний аудіопристрій» залиште порожнім.",
 "Enable System tray icon to use this setting.": "Щоб користуватися цим, увімкніть «Значок в області сповіщень».",
-"Enable Top-left corner hold to use this setting.": "Щоб користуватися цим, увімкніть «Утримування лівого верхнього кута».",
 "Enable USB forwarding to use this setting.": "Щоб користуватися цим, увімкніть «Переадресація USB».",
 "Enable Ubisoft Connect library to use this setting.": "Щоб користуватися цим, увімкніть «Бібліотека Ubisoft Connect».",
 "Enable WebRTC server to use this setting.": "Щоб користуватися цим, увімкніть «Сервер WebRTC».",
@@ -6980,5 +6979,15 @@
 "“{ltrFrames}” is not a choice. Choose one.": "Варіанта «{ltrFrames}» немає. Виберіть інший.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "Пресета трансляції «{streamPreset}» немає, тому хост його ігнорує. Виберіть інший.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "«{text}» — не час доби. Введіть його як ГГ:ХХ у 24-годинному форматі, наприклад 03:00.",
-"−100 to 100 (0 is neutral).": "Від −100 до 100 (0 — нейтрально)."
+"−100 to 100 (0 is neutral).": "Від −100 до 100 (0 — нейтрально).",
+"Choose Automatic for Virtual controller type.": "У полі «Тип віртуального контролера» виберіть «Автоматично».",
+"Choose Automatic or Steam Controller.": "Виберіть «Автоматично» або Steam Controller.",
+"Choose a virtual display.": "Виберіть віртуальний дисплей.",
+"Choose an enhancement strength above Off.": "Для параметра «Сила покращення» виберіть рівень вище за «Вимкнено».",
+"Enable Controller shortcut.": "Увімкніть комбінацію на контролері.",
+"Enable Keyboard shortcut.": "Увімкніть комбінацію клавіш.",
+"Enable the touch corner.": "Увімкніть утримання у верхньому лівому куті.",
+"Set a key repeat delay above zero.": "Установіть затримку повтору клавіш більше нуля.",
+"Turn on RTX HDR.": "Увімкніть RTX HDR.",
+"Turn on RTX Video.": "Увімкніть RTX Video."
 }

@@ -1719,7 +1719,6 @@
 "Enable Stream audio to use this setting.": "Hãy bật “Âm thanh stream” để dùng cài đặt này.",
 "Enable Stream audio, set Audio source to System audio, and leave Virtual audio device empty.": "Hãy bật “Âm thanh stream”, đặt “Nguồn âm thanh” thành “Âm thanh hệ thống” và để trống “Thiết bị âm thanh ảo”.",
 "Enable System tray icon to use this setting.": "Hãy bật “Biểu tượng khay hệ thống” để dùng cài đặt này.",
-"Enable Top-left corner hold to use this setting.": "Hãy bật “Giữ góc trên bên trái” để dùng cài đặt này.",
 "Enable USB forwarding to use this setting.": "Hãy bật “Chuyển tiếp USB” để dùng cài đặt này.",
 "Enable Ubisoft Connect library to use this setting.": "Hãy bật “Thư viện Ubisoft Connect” để dùng cài đặt này.",
 "Enable WebRTC server to use this setting.": "Hãy bật “Máy chủ WebRTC” để dùng cài đặt này.",
@@ -6980,5 +6979,15 @@
 "“{ltrFrames}” is not a choice. Choose one.": "“{ltrFrames}” không phải là một lựa chọn. Hãy chọn một mục.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "“{streamPreset}” không phải là một cấu hình stream sẵn nên PC bỏ qua. Hãy chọn một mục.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "“{text}” không phải là giờ trong ngày. Hãy nhập theo dạng HH:MM, đồng hồ 24 giờ, ví dụ 03:00.",
-"−100 to 100 (0 is neutral).": "−100 đến 100 (0 là trung tính)."
+"−100 to 100 (0 is neutral).": "−100 đến 100 (0 là trung tính).",
+"Choose Automatic for Virtual controller type.": "Chọn Tự động cho Loại tay cầm ảo.",
+"Choose Automatic or Steam Controller.": "Chọn Tự động hoặc Steam Controller.",
+"Choose a virtual display.": "Chọn một màn hình ảo.",
+"Choose an enhancement strength above Off.": "Chọn mức cường độ cải thiện cao hơn Tắt.",
+"Enable Controller shortcut.": "Bật tổ hợp nút trên tay cầm.",
+"Enable Keyboard shortcut.": "Bật phím tắt.",
+"Enable the touch corner.": "Bật tính năng nhấn giữ góc trên bên trái.",
+"Set a key repeat delay above zero.": "Đặt độ trễ lặp phím lớn hơn 0.",
+"Turn on RTX HDR.": "Bật RTX HDR.",
+"Turn on RTX Video.": "Bật RTX Video."
 }

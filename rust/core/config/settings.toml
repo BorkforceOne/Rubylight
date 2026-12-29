@@ -1860,10 +1860,10 @@ category = "input"
 group = "Keyboard"
 label = "Key repeat rate"
 description = "Number of repeats per second while holding a key. Decimals allowed; 0 uses the default."
-inactive_hint = "Enable Keyboard input to use this setting. Paired devices also need Keyboard permission."
+inactive_hint = "Set a key repeat delay above zero."
 validate = { kind = "host" }
 control = { kind = "number", min = 0, max = 1000, step = 0.1, unit = "Hz" }
-visible_when = { ref = "keyboardOn" }
+visible_when = { all = [{ ref = "keyboardOn" }, { str_trim_neq = "key_repeat_delay", default = "250", value = "0" }] }
 
 [[setting]]
 key = "keybindings"
@@ -2054,9 +2054,9 @@ category = "input"
 group = "Controllers"
 label = "Stick touch from movement"
 description = "For sticks without touch sensors, the virtual Steam Controller counts a stick as touched once you push it this far. Set to 0 to turn it off."
-inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+inactive_hint = "Choose Automatic or Steam Controller."
 control = { kind = "number", min = 0, max = 30, step = 1, unit = "%" }
-visible_when = { ref = "controllerOn" }
+visible_when = { all = [{ ref = "controllerOn" }, { read_in = "gamepad", default = "auto", values = ["auto", "vhf", "vhf_steam"] }] }
 validate = { kind = "int_range", min = 0, max = 30, error = "steam_stick_touch_threshold must be between 0 and 30" }
 rust_accessor = { kind = "ranged_int", method = "steam_stick_touch_threshold", ret = "u8", min = 0, max = 30, doc = "Stick movement that counts as touch on a virtual Steam Controller, in percent. Zero disables it." }
 doc_summary = "Stick movement that counts as touch on a virtual Steam Controller. 0 disables simulated touch. Real touch still works."
@@ -2090,9 +2090,9 @@ group = "Controllers"
 label = "Use DualSense for gyro and touchpads"
 description = "When Virtual controller type is Automatic, emulate a DualSense if the controller has motion sensors or a touchpad so games can use them. Turn off for Xbox-only games."
 details = "Applies to Xbox-style handhelds like Steam Deck; Nintendo controllers remain Switch Pro, and Nightjar's on-screen Steam Controller layout keeps its own mapping."
-inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
+inactive_hint = "Choose Automatic for Virtual controller type."
 control = { kind = "toggle" }
-visible_when = { ref = "controllerOn" }
+visible_when = { all = [{ ref = "controllerOn" }, { read_in = "gamepad", default = "auto", values = ["auto", "vhf"] }] }
 validate = { kind = "bool", error = "auto_dualsense_features must be true or false" }
 rust_accessor = { kind = "bool", method = "auto_dualsense_features", doc = "Emulate a DualSense under Automatic gamepad selection when the client controller reports motion sensors or a touchpad (on by default)." }
 
@@ -2269,7 +2269,7 @@ inactive_hint = "Enable Couch menu to use this setting."
 validate = { kind = "host" }
 control = { kind = "flags", options = [{ value = "controller", label = "Controller shortcut" }, { value = "keyboard", label = "Keyboard shortcut" }, { value = "touch", label = "Top-left corner hold" }] }
 visible_when = { ref = "couchMenuOn" }
-doc_summary = "Enabled input methods for opening the couch menu (controller, keyboard, touch)."
+doc_summary = "Enabled ways to open the couch menu (controller, keyboard, touch). Omit the setting to enable all three or use a lone comma to disable all three."
 
 [[setting]]
 key = "couch_menu_controller_chord"
@@ -2282,9 +2282,9 @@ group = "Couch menu"
 label = "Controller shortcut"
 description = "Buttons to hold together to open the Couch menu, joined with + (for example, l3+r3 or select)."
 details = "Supported buttons: select, l3, r3, l1, r1, guide, x, y, paddle1 to paddle4, touchpad, misc."
-inactive_hint = "Enable Couch menu to use this setting."
+inactive_hint = "Enable Controller shortcut."
 control = { kind = "text", placeholder = "l3+r3", mono = true }
-visible_when = { ref = "couchMenuOn" }
+visible_when = { ref = "couchMenuController" }
 doc_summary = "Controller buttons held together to open the couch menu, joined with `+` (default `l3+r3`)."
 
 [[setting]]
@@ -2297,10 +2297,10 @@ category = "input"
 group = "Couch menu"
 label = "Controller hold duration"
 description = "How long to hold the controller shortcut before opening the Couch menu (300 to 3000 ms)."
-inactive_hint = "Enable Couch menu to use this setting."
+inactive_hint = "Enable Controller shortcut."
 validate = { kind = "host" }
 control = { kind = "number", min = 300, max = 3000, step = 100, unit = "ms" }
-visible_when = { ref = "couchMenuOn" }
+visible_when = { ref = "couchMenuController" }
 
 [[setting]]
 key = "couch_menu_corner_hold_ms"
@@ -2312,7 +2312,7 @@ category = "input"
 group = "Couch menu"
 label = "Corner hold duration"
 description = "How long to hold the top-left corner with touch, pen, or mouse before opening the Couch menu (500 to 3000 ms)."
-inactive_hint = "Enable Top-left corner hold to use this setting."
+inactive_hint = "Enable the touch corner."
 validate = { kind = "host" }
 control = { kind = "number", min = 500, max = 3000, step = 100, unit = "ms" }
 visible_when = { ref = "couchMenuCorner" }
@@ -2327,10 +2327,10 @@ category = "input"
 group = "Couch menu"
 label = "Keyboard shortcut"
 description = "Keyboard combination that opens the Couch menu."
-inactive_hint = "Enable Couch menu to use this setting."
+inactive_hint = "Enable Keyboard shortcut."
 validate = { kind = "host" }
 control = { kind = "select", options = [{ value = "ctrl+alt+backspace", label = "Ctrl + Alt + Backspace" }, { value = "ctrl+alt+home", label = "Ctrl + Alt + Home" }, { value = "ctrl+alt+end", label = "Ctrl + Alt + End" }, { value = "ctrl+alt+insert", label = "Ctrl + Alt + Insert" }] }
-visible_when = { ref = "couchMenuOn" }
+visible_when = { ref = "couchMenuKeyboard" }
 doc_default = "`ctrl+alt+backspace`"
 doc_summary = "Keyboard shortcut for the couch menu (`ctrl+alt+backspace`, `ctrl+alt+home`, `ctrl+alt+end`, or `ctrl+alt+insert`)."
 
@@ -2647,10 +2647,10 @@ group = "RTX Video enhancement"
 label = "Enhancement strength"
 description = "NVIDIA RTX Video quality tier. Higher levels clean up compression and sharpen more at higher GPU load; Off leaves pictures unchanged."
 details = "NVIDIA RTX Video supports four discrete quality tiers (Levels 1 to 4). Earlier saved 0-100 values map directly to their tier (1-25, 26-50, 51-75, 76-100)."
-inactive_hint = "Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver."
+inactive_hint = "Turn on RTX Video."
 validate = { kind = "int_range", min = 0, max = 100, error = "rtx_video_intensity must be between 0 and 100" }
 control = { kind = "select", options = [{ value = "0", label = "Off" }, { value = "25", label = "Level 1 (Low)" }, { value = "50", label = "Level 2 (Medium)" }, { value = "75", label = "Level 3 (High)" }, { value = "100", label = "Level 4 (Ultra)" }] }
-visible_when = { ref = "rtxVideo" }
+visible_when = { all = [{ ref = "rtxVideo" }, { on = "rtx_video", default = false }] }
 caution_when = { ref = "rtxVideoZeroIntensityCaution" }
 host_gated = "nvidia"
 host_reason = "rtx_video"
@@ -2666,10 +2666,10 @@ group = "RTX Video enhancement"
 label = "Processing scale"
 description = "Percentage of stream resolution processed by RTX Video (50 to 100%). Lower values reduce the delay and GPU load while preserving native sharpness."
 details = "Values below 100% run the model on a downsampled proxy and apply only the enhancement residual back onto the native SDR or FP16 HDR picture. Snaps to 5% steps."
-inactive_hint = "Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver."
+inactive_hint = "Choose an enhancement strength above Off."
 validate = { kind = "int_range", min = 50, max = 100, error = "rtx_video_scale must be between 50 and 100" }
 control = { kind = "number", min = 50, max = 100, step = 5, unit = "%" }
-visible_when = { ref = "rtxVideo" }
+visible_when = { all = [{ ref = "rtxVideo" }, { on = "rtx_video", default = false }, { gt = "rtx_video_intensity", default = 100, value = 0 }] }
 host_gated = "nvidia"
 host_reason = "rtx_video"
 
@@ -4083,9 +4083,9 @@ group = "RTX HDR"
 label = "RTX HDR brightness"
 description = "Boost SDR white level in RTX HDR streams (0 to 100). Raise if converted games look too dark."
 details = "Adds 1 nit per step above the 100-nit SDR white baseline (up to 200 nits at 100)."
-inactive_hint = "Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver."
+inactive_hint = "Turn on RTX HDR."
 control = { kind = "number", min = 0, max = 100, step = 1 }
-visible_when = { ref = "rtxHdr" }
+visible_when = { all = [{ ref = "rtxHdr" }, { on = "rtx_hdr", default = false }] }
 host_gated = "nvidia"
 host_reason = "rtx_hdr"
 doc_summary = "Boost SDR brightness in RTX HDR streams (0-100)."
@@ -4101,9 +4101,9 @@ category = "hdr"
 group = "RTX HDR"
 label = "RTX HDR contrast"
 description = "Contrast adjustment for RTX HDR (-100 to 100; 0 is neutral). NVIDIA game profiles take priority over the desktop value of 0."
-inactive_hint = "Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver."
+inactive_hint = "Turn on RTX HDR."
 control = { kind = "number", min = -100, max = 100, step = 1 }
-visible_when = { ref = "rtxHdr" }
+visible_when = { all = [{ ref = "rtxHdr" }, { on = "rtx_hdr", default = false }] }
 host_gated = "nvidia"
 host_reason = "rtx_hdr"
 doc_summary = "RTX HDR contrast (-100 to 100; per-game NVIDIA profile overrides)."
@@ -4119,9 +4119,9 @@ category = "hdr"
 group = "RTX HDR"
 label = "RTX HDR saturation"
 description = "Color saturation for RTX HDR (-100 to 100; 0 is neutral). NVIDIA game profiles take priority over the desktop value of 0."
-inactive_hint = "Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver."
+inactive_hint = "Turn on RTX HDR."
 control = { kind = "number", min = -100, max = 100, step = 1 }
-visible_when = { ref = "rtxHdr" }
+visible_when = { all = [{ ref = "rtxHdr" }, { on = "rtx_hdr", default = false }] }
 host_gated = "nvidia"
 host_reason = "rtx_hdr"
 doc_summary = "RTX HDR saturation (-100 to 100; per-game NVIDIA profile overrides)."
@@ -4137,9 +4137,9 @@ category = "hdr"
 group = "RTX HDR"
 label = "RTX HDR mid-tones"
 description = "Mid-tone brightness for RTX HDR (10 to 100; higher is brighter). NVIDIA game profiles take priority over the desktop value of 50."
-inactive_hint = "Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver."
+inactive_hint = "Turn on RTX HDR."
 control = { kind = "number", min = 10, max = 100, step = 1 }
-visible_when = { ref = "rtxHdr" }
+visible_when = { all = [{ ref = "rtxHdr" }, { on = "rtx_hdr", default = false }] }
 host_gated = "nvidia"
 host_reason = "rtx_hdr"
 doc_summary = "RTX HDR mid-tone brightness (10-100; per-game NVIDIA profile overrides)."

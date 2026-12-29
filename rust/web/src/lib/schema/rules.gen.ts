@@ -36,7 +36,14 @@ export const keyboardOn = (values: Values): boolean => on(values, 'keyboard', tr
 export const mouseOn = (values: Values): boolean => on(values, 'mouse', true);
 export const controllerOn = (values: Values): boolean => on(values, 'controller', true);
 export const couchMenuOn = (values: Values): boolean => on(values, 'couch_menu', true);
-export const couchMenuCorner = (values: Values): boolean => couchMenuOn(values) && text(values, 'couch_menu_open_with', 'controller,keyboard,touch').includes('touch');
+function couchTrigger(values: Values, name: string): boolean {
+  // Only an absent list enables every trigger. An explicit empty list turns them all off.
+  const ways = values.couch_menu_open_with;
+  return couchMenuOn(values) && (ways == null || toList(ways).some((way) => way.trim().toLowerCase() === name));
+}
+export const couchMenuController = (values: Values): boolean => couchTrigger(values, 'controller');
+export const couchMenuKeyboard = (values: Values): boolean => couchTrigger(values, 'keyboard');
+export const couchMenuCorner = (values: Values): boolean => couchTrigger(values, 'touch');
 export const rumbleOn = (values: Values): boolean => controllerOn(values) && on(values, 'forward_rumble', true);
 export const audioHapticsOn = (values: Values): boolean => rumbleOn(values) && on(values, 'audio_haptics', false);
 

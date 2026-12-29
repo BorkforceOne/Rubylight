@@ -1,6 +1,6 @@
 // Generated from rust/core/config/settings.toml by tools/generated_docs.py; do not edit by hand.
 import { type Setting } from '../settings-types';
-import { audioHapticsOn, controllerOn, couchMenuCorner, couchMenuOn, gripOptions, keyboardOn, mouseOn, on, rumbleOn, streamsAudio, systemAudio, text } from './rules.gen';
+import { audioHapticsOn, controllerOn, couchMenuController, couchMenuCorner, couchMenuKeyboard, couchMenuOn, gripOptions, keyboardOn, mouseOn, on, read, rumbleOn, streamsAudio, systemAudio, text } from './rules.gen';
 
 export const settings: Setting[] = [
   {
@@ -230,8 +230,8 @@ export const settings: Setting[] = [
     group: 'Keyboard',
     control: { kind: 'number', min: 0, max: 1000, step: 0.1, unit: 'Hz' },
     default: 30.0,
-    inactiveHint: 'Enable Keyboard input to use this setting. Paired devices also need Keyboard permission.',
-    visibleWhen: keyboardOn,
+    inactiveHint: 'Set a key repeat delay above zero.',
+    visibleWhen: (values) => keyboardOn(values) && String(values.key_repeat_delay ?? '250').trim() !== '0',
   },
   {
     key: 'keybindings',
@@ -371,8 +371,8 @@ export const settings: Setting[] = [
     group: 'Controllers',
     control: { kind: 'number', min: 0, max: 30, step: 1, unit: '%' },
     default: 10,
-    inactiveHint: 'Enable Controller input to use this setting. Paired devices also need Controllers permission.',
-    visibleWhen: controllerOn,
+    inactiveHint: 'Choose Automatic or Steam Controller.',
+    visibleWhen: (values) => controllerOn(values) && ['auto', 'vhf', 'vhf_steam'].includes(read(values, 'gamepad', 'auto')),
   },
   {
     key: 'sdl_gamepad_compatibility',
@@ -395,8 +395,8 @@ export const settings: Setting[] = [
     group: 'Controllers',
     control: { kind: 'toggle' },
     default: true,
-    inactiveHint: 'Enable Controller input to use this setting. Paired devices also need Controllers permission.',
-    visibleWhen: controllerOn,
+    inactiveHint: 'Choose Automatic for Virtual controller type.',
+    visibleWhen: (values) => controllerOn(values) && ['auto', 'vhf'].includes(read(values, 'gamepad', 'auto')),
   },
   {
     key: 'ds4_back_as_touchpad_click',
@@ -538,8 +538,8 @@ export const settings: Setting[] = [
     group: 'Couch menu',
     control: { kind: 'text', placeholder: 'l3+r3', mono: true },
     default: 'l3+r3',
-    inactiveHint: 'Enable Couch menu to use this setting.',
-    visibleWhen: couchMenuOn,
+    inactiveHint: 'Enable Controller shortcut.',
+    visibleWhen: couchMenuController,
   },
   {
     key: 'couch_menu_hold_ms',
@@ -549,8 +549,8 @@ export const settings: Setting[] = [
     group: 'Couch menu',
     control: { kind: 'number', min: 300, max: 3000, step: 100, unit: 'ms' },
     default: 1000,
-    inactiveHint: 'Enable Couch menu to use this setting.',
-    visibleWhen: couchMenuOn,
+    inactiveHint: 'Enable Controller shortcut.',
+    visibleWhen: couchMenuController,
   },
   {
     key: 'couch_menu_corner_hold_ms',
@@ -560,7 +560,7 @@ export const settings: Setting[] = [
     group: 'Couch menu',
     control: { kind: 'number', min: 500, max: 3000, step: 100, unit: 'ms' },
     default: 1500,
-    inactiveHint: 'Enable Top-left corner hold to use this setting.',
+    inactiveHint: 'Enable the touch corner.',
     visibleWhen: couchMenuCorner,
   },
   {
@@ -571,8 +571,8 @@ export const settings: Setting[] = [
     group: 'Couch menu',
     control: { kind: 'select', options: [{ value: 'ctrl+alt+backspace', label: 'Ctrl + Alt + Backspace' }, { value: 'ctrl+alt+home', label: 'Ctrl + Alt + Home' }, { value: 'ctrl+alt+end', label: 'Ctrl + Alt + End' }, { value: 'ctrl+alt+insert', label: 'Ctrl + Alt + Insert' }] },
     default: 'ctrl+alt+backspace',
-    inactiveHint: 'Enable Couch menu to use this setting.',
-    visibleWhen: couchMenuOn,
+    inactiveHint: 'Enable Keyboard shortcut.',
+    visibleWhen: couchMenuKeyboard,
   },
   {
     key: 'couch_menu_text_scale',

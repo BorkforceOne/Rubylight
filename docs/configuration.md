@@ -1546,7 +1546,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Controllers: Motion server port | `dsu_server_port` | `26760` | UDP port for the DSU motion server (1024-65535). Requires a restart. |
 | Controllers: Allow LAN access to motion server | `dsu_server_lan` | `false` | Warning: unauthenticated. Allows emulators on other PCs on your local network to read controller input over DSU. |
 | Couch menu: Couch menu | `couch_menu` | `true` | On-screen overlay menu rendered by this PC so any client can change audio and stream options mid-game. |
-| Couch menu: Couch menu triggers | `couch_menu_open_with` | `controller,keyboard,touch` | Enabled input methods for opening the couch menu (controller, keyboard, touch). |
+| Couch menu: Couch menu triggers | `couch_menu_open_with` | `controller,keyboard,touch` | Enabled ways to open the couch menu (controller, keyboard, touch). Omit the setting to enable all three or use a lone comma to disable all three. |
 | Couch menu: Controller shortcut | `couch_menu_controller_chord` | `l3+r3` | Controller buttons held together to open the couch menu, joined with `+` (default `l3+r3`). |
 | Couch menu: Controller hold duration | `couch_menu_hold_ms` | `1000` ms | How long to hold the controller shortcut before opening the Couch menu (300 to 3000 ms). |
 | Couch menu: Corner hold duration | `couch_menu_corner_hold_ms` | `1500` ms | How long to hold the top-left corner with touch, pen, or mouse before opening the Couch menu (500 to 3000 ms). |

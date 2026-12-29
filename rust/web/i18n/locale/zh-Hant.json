@@ -1719,7 +1719,6 @@
 "Enable Stream audio to use this setting.": "請開啟「串流音訊」以使用此設定。",
 "Enable Stream audio, set Audio source to System audio, and leave Virtual audio device empty.": "請開啟「串流音訊」，將「音訊來源」設為「系統音訊」，並將「虛擬音訊裝置」留空。",
 "Enable System tray icon to use this setting.": "請開啟「系統匣圖示」以使用此設定。",
-"Enable Top-left corner hold to use this setting.": "請開啟「按住左上角」以使用此設定。",
 "Enable USB forwarding to use this setting.": "請開啟「USB 轉送」以使用此設定。",
 "Enable Ubisoft Connect library to use this setting.": "請開啟「Ubisoft Connect 遊戲庫」以使用此設定。",
 "Enable WebRTC server to use this setting.": "請開啟「WebRTC 伺服器」以使用此設定。",
@@ -6980,5 +6979,15 @@
 "“{ltrFrames}” is not a choice. Choose one.": "「{ltrFrames}」不是有效選項。請選擇一個。",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "「{streamPreset}」不是串流預設組合，因此主機會忽略它。請選擇一個。",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "「{text}」不是有效的時間。請以 24 小時制的 HH:MM 格式輸入，例如 03:00。",
-"−100 to 100 (0 is neutral).": "−100 到 100（0 為不調整）。"
+"−100 to 100 (0 is neutral).": "−100 到 100（0 為不調整）。",
+"Choose Automatic for Virtual controller type.": "請將「虛擬控制器類型」設為「自動」。",
+"Choose Automatic or Steam Controller.": "請選擇「自動」或「Steam Controller」。",
+"Choose a virtual display.": "請選擇虛擬顯示器。",
+"Choose an enhancement strength above Off.": "請將「增強強度」設為高於「關閉」的等級。",
+"Enable Controller shortcut.": "請啟用控制器快速鍵。",
+"Enable Keyboard shortcut.": "請啟用鍵盤快速鍵。",
+"Enable the touch corner.": "請啟用長按左上角。",
+"Set a key repeat delay above zero.": "請將按鍵重複延遲設為大於零的值。",
+"Turn on RTX HDR.": "請開啟 RTX HDR。",
+"Turn on RTX Video.": "請開啟 RTX Video。"
 }

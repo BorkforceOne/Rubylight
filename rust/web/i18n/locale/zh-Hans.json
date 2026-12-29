@@ -1719,7 +1719,6 @@
 "Enable Stream audio to use this setting.": "启用“串流音频”后才能使用此设置。",
 "Enable Stream audio, set Audio source to System audio, and leave Virtual audio device empty.": "启用“串流音频”，将“音频来源”设为“系统音频”，并将“虚拟音频设备”留空。",
 "Enable System tray icon to use this setting.": "启用“系统托盘图标”后才能使用此设置。",
-"Enable Top-left corner hold to use this setting.": "启用“按住左上角”后才能使用此设置。",
 "Enable USB forwarding to use this setting.": "启用“USB 转发”后才能使用此设置。",
 "Enable Ubisoft Connect library to use this setting.": "启用“Ubisoft Connect 游戏库”后才能使用此设置。",
 "Enable WebRTC server to use this setting.": "启用“WebRTC 服务器”后才能使用此设置。",
@@ -6980,5 +6979,15 @@
 "“{ltrFrames}” is not a choice. Choose one.": "“{ltrFrames}”不是可用选项。请选择一个。",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "“{streamPreset}”不是串流预设，因此主机会忽略它。请选择一个。",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "“{text}”不是有效的时间。请按 24 小时制输入 HH:MM，例如 03:00。",
-"−100 to 100 (0 is neutral).": "−100 至 100（0 为中性）。"
+"−100 to 100 (0 is neutral).": "−100 至 100（0 为中性）。",
+"Choose Automatic for Virtual controller type.": "请将“虚拟手柄类型”设为“自动”。",
+"Choose Automatic or Steam Controller.": "请选择“自动”或“Steam Controller”。",
+"Choose a virtual display.": "请选择虚拟显示器。",
+"Choose an enhancement strength above Off.": "请将“增强强度”设为高于“关闭”的级别。",
+"Enable Controller shortcut.": "请启用手柄快捷键。",
+"Enable Keyboard shortcut.": "请启用键盘快捷键。",
+"Enable the touch corner.": "请启用长按左上角。",
+"Set a key repeat delay above zero.": "请将按键重复延迟设为大于零的值。",
+"Turn on RTX HDR.": "请开启 RTX HDR。",
+"Turn on RTX Video.": "请开启 RTX Video。"
 }

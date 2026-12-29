@@ -267,7 +267,7 @@ export function normalise(setting: Setting, value: ConfigValue | undefined): Con
     case 'list':
       return toList(value);
     case 'flags':
-      return toList(value);
+      return toList(value).map((item) => item.trim().toLowerCase());
     case 'commands':
       return toCommands(value);
     case 'server-commands':

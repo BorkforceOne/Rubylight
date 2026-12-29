@@ -1051,6 +1051,38 @@ test('the mouse input method and device touchpads sit with the mouse, on Automat
   }
 });
 
+test('key repeat and automatic controller features follow the input policy', () => {
+  const repeat = settings.get('key_repeat_frequency').visibleWhen;
+  assert.equal(repeat({}), true);
+  assert.equal(repeat({ keyboard: false, key_repeat_delay: 100 }), false);
+  for (const delay of [0, '0', ' 0 ']) assert.equal(repeat({ key_repeat_delay: delay }), false);
+  for (const delay of [-1, 1, 250]) assert.equal(repeat({ key_repeat_delay: delay }), true);
+  const dual = settings.get('auto_dualsense_features').visibleWhen;
+  const steam = settings.get('steam_stick_touch_threshold').visibleWhen;
+  for (const gamepad of [undefined, 'vhf', ...settings.get('gamepad').control.options.map(option => option.value)]) {
+    const auto = !gamepad || gamepad === 'auto' || gamepad === 'vhf';
+    assert.equal(dual({ gamepad }), auto, gamepad);
+    assert.equal(steam({ gamepad }), auto || gamepad === 'vhf_steam', gamepad);
+    assert.equal(dual({ gamepad, controller: false }), false, gamepad);
+    assert.equal(steam({ gamepad, controller: false }), false, gamepad);
+  }
+});
+
+test('virtual-only tuning follows physical, headless and forced display routes', async () => {
+  const { displayControl } = await server.ssrLoadModule('/src/components/settings/routing.ts');
+  const physical = { virtual_display_mode: 'disabled' };
+  const desk = { capture_status: { displays: [{ display_name: 'Desk' }] } };
+  for (const key of ['virtual_display_d3d12', 'virtual_display_refresh', 'virtual_display_hdr_calibration',
+    'vulkan_hdr_layer', 'nvidia_virtual_display_vsync']) {
+    assert.equal(displayControl(key, physical, desk), false, key);
+    assert.equal(displayControl(key, physical, { capture_status: { displays: [] } }), true, key);
+    assert.equal(displayControl(key, { ...physical, output_name: 'sunshine:virtual_display' }, desk), true, key);
+    assert.equal(displayControl(key, { virtual_display_mode: 'per_client' }, desk), true, key);
+    assert.equal(displayControl(key, {}, desk), true, key);
+  }
+  assert.equal(displayControl('hdr_peak_brightness', physical, desk), true);
+});
+
 test('RTX HDR and RTX Video settings show only where the host offers them, with their defaults', () => {
   const { NVIDIA_COMPONENT, NVIDIA_ENHANCEMENTS, NVIDIA_REASONS, componentGate } = types;
   const expected = [
@@ -1068,12 +1100,18 @@ test('RTX HDR and RTX Video settings show only where the host offers them, with 
     assert.equal(setting.default, fallback, key);
     assert.equal(setting.visibleWhen({}), false, key);
     assert.equal(setting.visibleWhen({ [NVIDIA_ENHANCEMENTS]: [] }), false, key);
-    assert.equal(setting.visibleWhen({ [NVIDIA_ENHANCEMENTS]: [name] }), true, key);
+    const supported = { [NVIDIA_ENHANCEMENTS]: [name], encoder: 'amf' };
+    assert.equal(setting.visibleWhen(supported), key === name, key);
+    assert.equal(setting.visibleWhen({ ...supported, [name]: true }), true, key);
+    assert.equal(setting.visibleWhen({ [name]: true, [NVIDIA_ENHANCEMENTS]: [] }), false, key);
+    if (name === 'rtx_video') {
+      assert.equal(setting.visibleWhen({ ...supported, rtx_video: true, rtx_video_intensity: '0' }), key !== 'rtx_video_scale', key);
+    }
     const other = name === 'rtx_hdr' ? 'rtx_video' : 'rtx_hdr';
     assert.equal(setting.visibleWhen({ [NVIDIA_ENHANCEMENTS]: [other] }), false, key);
     // Issue #103: found by search without what it needs, its switch was set and did
     // nothing: the tag names what is missing and the hint where to get it.
-    assert.match(setting.inactiveHint, /NVIDIA components \(Settings › Picture › Integrations\)/, key);
+    assert.match(settings.get(name).inactiveHint, /NVIDIA components \(Settings › Picture › Integrations\)/, key);
     assert.equal(setting.hostGated({}), 'Needs the NVIDIA components', key);
     for (const state of ['missing', 'download', 'remove', 'failed']) {
       assert.equal(setting.hostGated({ [NVIDIA_COMPONENT]: state }), 'Needs the NVIDIA components', key);

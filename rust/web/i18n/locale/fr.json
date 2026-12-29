@@ -1719,7 +1719,6 @@
 "Enable Stream audio to use this setting.": "Activez « Diffuser l’audio » pour utiliser ce réglage.",
 "Enable Stream audio, set Audio source to System audio, and leave Virtual audio device empty.": "Activez « Diffuser l’audio », réglez « Source audio » sur « Audio du système » et laissez « Périphérique audio virtuel » vide.",
 "Enable System tray icon to use this setting.": "Activez « Icône de la zone de notification » pour utiliser ce réglage.",
-"Enable Top-left corner hold to use this setting.": "Activez « Maintien du coin supérieur gauche » pour utiliser ce réglage.",
 "Enable USB forwarding to use this setting.": "Activez « Redirection USB » pour utiliser ce réglage.",
 "Enable Ubisoft Connect library to use this setting.": "Activez « Bibliothèque Ubisoft Connect » pour utiliser ce réglage.",
 "Enable WebRTC server to use this setting.": "Activez « Serveur WebRTC » pour utiliser ce réglage.",
@@ -6980,5 +6979,15 @@
 "“{ltrFrames}” is not a choice. Choose one.": "« {ltrFrames} » n’est pas un choix valable. Choisissez-en un.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "« {streamPreset} » n’est pas un préréglage de stream, l’hôte l’ignore donc. Choisissez-en un.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "« {text} » n’est pas une heure. Saisissez-la sous la forme HH:MM sur 24 heures, par exemple 03:00.",
-"−100 to 100 (0 is neutral).": "De −100 à 100 (0 est neutre)."
+"−100 to 100 (0 is neutral).": "De −100 à 100 (0 est neutre).",
+"Choose Automatic for Virtual controller type.": "Choisissez Automatique pour le type de manette virtuelle.",
+"Choose Automatic or Steam Controller.": "Choisissez Automatique ou Steam Controller.",
+"Choose a virtual display.": "Choisissez un écran virtuel.",
+"Choose an enhancement strength above Off.": "Choisissez un niveau d’intensité de l’amélioration supérieur à « Désactivé ».",
+"Enable Controller shortcut.": "Activez le raccourci de la manette.",
+"Enable Keyboard shortcut.": "Activez le raccourci clavier.",
+"Enable the touch corner.": "Activez l’appui prolongé dans le coin supérieur gauche.",
+"Set a key repeat delay above zero.": "Réglez le délai de répétition des touches sur une valeur supérieure à zéro.",
+"Turn on RTX HDR.": "Activez RTX HDR.",
+"Turn on RTX Video.": "Activez RTX Video."
 }

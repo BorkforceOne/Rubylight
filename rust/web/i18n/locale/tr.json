@@ -1719,7 +1719,6 @@
 "Enable Stream audio to use this setting.": "Bu ayarı kullanmak için “Sesi yayınla” ayarını açın.",
 "Enable Stream audio, set Audio source to System audio, and leave Virtual audio device empty.": "“Sesi yayınla” ayarını açın, “Ses kaynağı” ayarını “Sistem sesi” yapın ve “Sanal ses cihazı”nı boş bırakın.",
 "Enable System tray icon to use this setting.": "Bu ayarı kullanmak için “Sistem tepsisi simgesi” ayarını açın.",
-"Enable Top-left corner hold to use this setting.": "Bu ayarı kullanmak için “Sol üst köşeyi basılı tutma” ayarını açın.",
 "Enable USB forwarding to use this setting.": "Bu ayarı kullanmak için “USB yönlendirme” ayarını açın.",
 "Enable Ubisoft Connect library to use this setting.": "Bu ayarı kullanmak için “Ubisoft Connect kitaplığı” ayarını açın.",
 "Enable WebRTC server to use this setting.": "Bu ayarı kullanmak için “WebRTC sunucusu” ayarını açın.",
@@ -6980,5 +6979,15 @@
 "“{ltrFrames}” is not a choice. Choose one.": "“{ltrFrames}” geçerli bir seçenek değil. Birini seçin.",
 "“{streamPreset}” is not a stream preset, so the host ignores it. Choose one.": "“{streamPreset}” geçerli bir yayın hazır ayarı değil, bu yüzden ana bilgisayar onu yok sayıyor. Birini seçin.",
 "“{text}” is not a time of day. Enter one as HH:MM on the 24-hour clock, for example 03:00.": "“{text}” bir saat değil. 24 saat biçiminde SS:DD olarak girin; örneğin 03:00.",
-"−100 to 100 (0 is neutral).": "−100 ile 100 arası (0 nötr)."
+"−100 to 100 (0 is neutral).": "−100 ile 100 arası (0 nötr).",
+"Choose Automatic for Virtual controller type.": "Sanal kumanda türü için Otomatik seçeneğini belirleyin.",
+"Choose Automatic or Steam Controller.": "Otomatik veya Steam Controller seçeneğini belirleyin.",
+"Choose a virtual display.": "Bir sanal ekran seçin.",
+"Choose an enhancement strength above Off.": "İyileştirme gücü için Kapalı'nın üzerinde bir düzey seçin.",
+"Enable Controller shortcut.": "Kumanda kısayolunu etkinleştirin.",
+"Enable Keyboard shortcut.": "Klavye kısayolunu etkinleştirin.",
+"Enable the touch corner.": "Sol üst köşeye basılı tutmayı etkinleştirin.",
+"Set a key repeat delay above zero.": "Tuş yineleme gecikmesini sıfırdan büyük bir değere ayarlayın.",
+"Turn on RTX HDR.": "RTX HDR'yi açın.",
+"Turn on RTX Video.": "RTX Video'yu açın."
 }

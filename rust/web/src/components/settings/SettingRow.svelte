@@ -56,7 +56,7 @@
     also?: string;
     /** Show the configuration key (otherwise it is in the label's tooltip). */
     showKey?: boolean;
-    /** Normally hidden by the current choices, but shown in search or while edited. */
+    /** The row is reachable, but its editor has no effect with the current choices. */
     inactive?: boolean;
     /** Saved, but the host still runs with the value it started with. */
     awaitsRestart?: boolean;
@@ -82,6 +82,7 @@
       setting: Setting;
       value: ConfigValue;
       missing: boolean;
+      retained?: boolean;
       invalidText?: string;
       onchange: (value: ConfigValue) => void;
       oninvalid: (text: string | null) => void;
@@ -107,9 +108,10 @@
   );
   /** Wide controls (and paths with their folder browser) go under the text instead of in the control column. */
   const full = $derived(grouped || kind === 'json' || (setting.control.kind === 'text' && !!setting.control.browse));
-  const fixedShown = $derived(
+  const fixedActive = $derived(
     Boolean(fixed && setting.control.kind === 'select' && setting.control.fixed && String(value) === setting.control.fixed.value),
   );
+  const fixedShown = $derived(fixedActive || fixed?.retained);
   const rowInvalid = $derived(invalidText ?? (fixedShown ? fixed?.invalidText : undefined));
   /** An unsaved value or invalid draft. Either can be undone. */
   const marked = $derived(changed || rowInvalid !== undefined);
@@ -164,8 +166,10 @@
     </div>
 
     <!-- Not class={kind}: "select" would pick up the global form style. -->
-    <div
+    <!-- Disable every field of a compound editor together. Undo and Reset stay outside. -->
+    <fieldset
       class="control"
+      disabled={inactive}
       data-kind={kind}
       role={grouped ? 'group' : undefined}
       aria-labelledby={grouped ? `${uid}-label` : undefined}
@@ -184,7 +188,7 @@
         />
       {/if}
       {#if fixedShown && fixed}
-        <div class="fixed" data-fixed={fixed.setting.key}>
+        <fieldset class="fixed" data-fixed={fixed.setting.key} disabled={!fixedActive} aria-label={fixed.setting.label}>
           <SettingControl
             setting={fixed.setting}
             id="{id}-fixed"
@@ -193,10 +197,12 @@
             invalidText={fixed.invalidText}
             oninvalid={fixed.oninvalid}
           />
-          {#if fixed.missing && fixed.invalidText === undefined}
+          {#if !fixedActive}
+            <p class="dependency">{fixed.setting.inactiveHint}</p>
+          {:else if fixed.missing && fixed.invalidText === undefined}
             <p class="required">Required: streams fail until this has a value.</p>
           {/if}
-        </div>
+        </fieldset>
       {/if}
       {#if missing && invalidText === undefined}
         <p class="required">Required: streams fail until this has a value.</p>
@@ -204,7 +210,7 @@
       {#if caution && invalidText === undefined}
         <p class="caution" data-caution>{caution}</p>
       {/if}
-    </div>
+    </fieldset>
 
     {#if setting.key === 'virtual_display_layout' && !unavailable}
       <div class="drawing"><DisplayLayoutPreview value={String(value ?? 'exclusive')} /></div>
@@ -240,6 +246,12 @@
 </div>
 
 <style>
+  fieldset {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
   .fixed {
     margin-top: var(--space-2);
   }
@@ -408,6 +420,9 @@
     display: grid;
     gap: var(--space-1-5);
     min-width: 0;
+  }
+  .control:disabled {
+    opacity: 0.7;
   }
   .switch-row .control {
     justify-self: end;

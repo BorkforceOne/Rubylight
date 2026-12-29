@@ -241,7 +241,7 @@ export interface TabLayout {
 export interface LayoutInput {
   /** Changed from the default, saved or not: such a setting always shows in its topic tab. */
   changed: (setting: Setting) => boolean;
-  /** Whether the current choices make a setting apply; the ones that do not stay out of the page. */
+  /** Whether to list a setting at its default. Customized and pending rows stay reachable. */
   visible?: (setting: Setting) => boolean;
   /** A direct link can open an automatic setting without changing it. */
   requested?: string;
@@ -278,7 +278,7 @@ function grouped(list: readonly Setting[], tab: TabId, name: (setting: Setting) 
  * inside another row (partOf).
  */
 export function tabLayout(tab: TabId, settings: readonly Setting[], input: LayoutInput): TabLayout {
-  const visible = (setting: Setting) => input.visible?.(setting) ?? true;
+  const visible = (setting: Setting) => (input.visible?.(setting) ?? true) || input.changed(setting);
   const revealed = input.revealed ?? new Set<string>();
   if (tab === 'advanced') {
     const own = settings.filter((setting) => {
