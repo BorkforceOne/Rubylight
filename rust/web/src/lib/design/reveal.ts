@@ -21,9 +21,11 @@ export function leave(node: Element, { instant = false } = {}): TransitionConfig
 /**
  * A row that a choice above it brings or takes away: the list opens for it and closes behind it, so the
  * rows below glide instead of jumping. Use it as `transition:reveal`. Svelte plays it for a row that joins
- * or leaves a list that is already there, never for a page that opens.
+ * or leaves a list that is already there, never for a page that opens. `still` is for search results, where
+ * every letter typed changes many rows: measuring each one costs a layout, and a list that settles is in the way.
  */
-export function reveal(node: HTMLElement): TransitionConfig {
+export function reveal(node: HTMLElement, { still = false } = {}): TransitionConfig {
+  if (still) return { duration: 0 };
   const duration = lasting(node, '--duration-base');
   if (duration === 0) return { duration: 0 };
   const height = node.offsetHeight;

@@ -326,6 +326,89 @@ test('signing out respects unsaved settings and only logs out after confirmation
   assert.equal(writes.filter(value => value === '/api/auth/logout').length, 1);
 });
 
+test('quick clicks in the rail all land, and a page seen before is there in the same frame', async t => {
+  const { page } = await fixture(t, { page: { locale: 'en-US' } });
+  await page.goto(base + '/');
+  await page.getByRole('heading', { level: 1, name: 'Home', exact: true }).waitFor();
+  const names = ['Devices', 'Settings', 'Games', 'Home'];
+  for (const name of names) {
+    await nav(page, name);
+    await page.getByRole('heading', { level: 1, name, exact: true }).waitFor();
+  }
+  // The real mouse: a picture held over the window would take the second press.
+  const spot = async name => {
+    const box = await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: true }).boundingBox();
+    return [box.x + box.width / 2, box.y + box.height / 2];
+  };
+  const devices = await spot('Devices'), settings = await spot('Settings');
+  for (const wait of [0, 60, 140]) {
+    await page.mouse.click(...devices);
+    await page.waitForTimeout(wait);
+    await page.mouse.click(...settings);
+    await page.waitForURL(/\/settings/);
+  }
+  // Two frames after the click the page is drawn, "Loading page…" never was, and the keyboard is in the page.
+  const seen = await page.evaluate(async names => {
+    const main = document.querySelector('main');
+    let loading = 0;
+    new MutationObserver(changes => {
+      for (const change of changes) for (const node of change.addedNodes) if (node.classList?.contains('loading-page')) loading++;
+    }).observe(main, { childList: true });
+    const titles = [];
+    for (const name of names) {
+      const link = [...document.querySelectorAll('#main-navigation a')].find(item => item.textContent.trim() === name);
+      link.focus();
+      link.click();
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      titles.push(main.querySelector('h1')?.textContent.trim());
+    }
+    return { titles, loading, focus: document.activeElement.id };
+  }, names);
+  assert.deepEqual(seen, { titles: names, loading: 0, focus: 'main-content' });
+});
+
+test('the other pages load while the console rests, so even a first visit does not wait', async t => {
+  const { page } = await fixture(t, { page: { locale: 'en-US' } });
+  const asked = new Set();
+  page.on('request', request => {
+    const name = /\/src\/pages\/(\w+)\.svelte$/.exec(new URL(request.url()).pathname)?.[1];
+    if (name) asked.add(name);
+  });
+  await page.goto(base + '/help');
+  await page.getByRole('heading', { level: 1, name: 'Help', exact: true }).waitFor();
+  for (let i = 0; i < 100 && !asked.has('Webhooks'); i++) await page.waitForTimeout(100);
+  assert.ok(asked.has('Library') && asked.has('Settings') && asked.has('Webhooks'), [...asked].join(', '));
+  assert.ok(!asked.has('Login') && !asked.has('Setup'), 'the account forms stay out');
+});
+
+test('a cover morphs between Games and its game, and leaving a game for another page takes no clicks', async t => {
+  const { page } = await fixture(t, { page: { locale: 'en-US' }, apps: [{ uuid: 'fixture-game', name: 'Fixture game' }] });
+  await page.goto(base + '/library');
+  await page.locator('[data-cover="fixture-game"]').first().waitFor();
+  const starts = () => page.evaluate(() => window.starts.splice(0).length);
+  await page.evaluate(() => {
+    window.starts = [];
+    const start = document.startViewTransition;
+    document.startViewTransition = function (update) { window.starts.push(1); return start.call(this, update); };
+  });
+  const open = () => page.evaluate(() => document.querySelector('main a[href="/library/fixture-game"]').click());
+  await open();
+  await page.waitForURL(/fixture-game$/);
+  assert.equal(await starts(), 1);
+  await page.waitForTimeout(700);
+  assert.equal(await page.evaluate(() => document.querySelectorAll('[style*="view-transition-name"]').length), 0);
+  await nav(page, 'Devices');
+  await page.getByRole('heading', { level: 1, name: 'Devices', exact: true }).waitFor();
+  assert.equal(await starts(), 0);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await nav(page, 'Games');
+  await page.locator('[data-cover="fixture-game"]').first().waitFor();
+  await open();
+  await page.waitForURL(/fixture-game$/);
+  assert.equal(await starts(), 0);
+  assert.equal(await page.evaluate(() => document.getAnimations().length), 0);
+});
+
 test('a slow first-run check never mounts Home while opening account setup', async t => {
   const unexpected = [];
   const { page } = await fixture(t, {

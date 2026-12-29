@@ -1,6 +1,6 @@
 <script lang="ts">
   import FailureText from './components/FailureText.svelte';
-  import { onMount, tick, type Component } from 'svelte';
+  import { onMount, tick, untrack, type Component } from 'svelte';
   import Icon from './components/Icon.svelte';
   import Button from './components/Button.svelte';
   import AuthLayout from './components/AuthLayout.svelte';
@@ -19,14 +19,15 @@
   import { returnFocus } from './lib/design/focus';
   import { failed } from './lib/feedback.svelte';
   import { poll } from './lib/format';
+  import { whenIdle } from './lib/idle';
   import { advanced, isCurrent, primary, type NavItem } from './lib/navigation';
   import { link, match, mayLeave, route } from './lib/router.svelte';
   import { checkSession, heartbeat, session, signedOut } from './lib/session.svelte';
   import { liveBadge } from './lib/shell';
   import { applyTheme, storedTheme, type Theme } from './lib/theme';
-  // Pages load as their own chunks, on the navigation that needs them: the shell (and the
-  // first paint of Home) no longer carries every page's code. The loaders below key by page
-  // name; `pageName` picks the key for the current address, exactly as the old static map did.
+  // Pages load as their own chunks, so the shell (and the first paint of Home) does not carry
+  // every page's code: the page an address needs at once, the others while the browser is idle.
+  // The loaders below key by page name; `pageName` picks the key for the current address.
   type PageModule = { default: Component<any> };
   const loaders: Record<string, () => Promise<PageModule>> = {
     Overview: () => import('./pages/Overview.svelte'),
@@ -47,6 +48,9 @@
     Setup: () => import('./pages/Setup.svelte'),
     NotFound: () => import('./pages/NotFound.svelte'),
   };
+  /** Loaded ahead of a visit, the likeliest first. The account forms come before sign-in, so never here. */
+  const AHEAD = ['Library', 'Settings', 'Devices', 'Overview', 'Help', 'Workstations', 'Sessions', 'Logs',
+    'Clips', 'Troubleshoot', 'LibraryImport', 'Stream', 'Tokens', 'Webhooks'];
 
   // The sidebar: the everyday pages, Help last; everything else in Advanced, folded (lib/navigation.ts).
   let theme = $state<Theme>(storedTheme());
@@ -102,34 +106,38 @@
   // The keyboard shortcut still opens the switcher while a page has its own search.
   const pageSearch = $derived(route.path === '/library' || pageName === 'LibraryImport' ||
     pageName === 'Settings' || pageName === 'Sessions' || pageName === 'Logs');
-  let LoadedPage = $state<Component<any> | null>(null);
-  // Switching between the console and an account form remounts the page snippet
-  // before the chunk loader effect runs. Never mount the previous page there:
-  // its initial requests can outlive sign-out or redirect first run to login.
-  let loadedFor = $state<string | null>(null);
-  const activePage = $derived(loadedFor === pageName ? LoadedPage : null);
-  /** Why the page chunk could not load (a host self-update can 404 the hashed chunk this shell references). */
-  let loadError = $state('');
+  /**
+   * The pages loaded so far, by name. A page is only ever looked up under its own name, so switching
+   * between the console and an account form can never mount the previous page there, whose first requests
+   * could outlive sign-out; and one that was loaded before is drawn in the same frame as its link.
+   */
+  let pages = $state.raw<Record<string, Component<any>>>({});
+  const activePage = $derived((pageName && pages[pageName]) || null);
+  /** Why a page's chunk could not load (a host self-update can 404 the hashed chunk this shell references). */
+  let loadFailure = $state.raw<{ page: string; text: string } | null>(null);
+
+  async function loadPage(name: string) {
+    const load = loaders[name];
+    if (!load || pages[name]) return;
+    const module = await load();
+    pages = { ...pages, [name]: module.default };
+  }
   $effect(() => {
     const name = pageName;
-    const load = name && loaders[name];
+    loadFailure = null;
+    if (!name) return;
     let stale = false;
-    loadedFor = name;
-    LoadedPage = null;
-    loadError = '';
-    if (!load) return;
-    void load()
-      .then((module) => {
-        if (!stale) LoadedPage = module.default;
-      })
-      .catch((error: unknown) => {
-        if (stale) return;
-        LoadedPage = null;
-        loadError = error instanceof Error ? error.message : String(error);
-      });
+    untrack(() => loadPage(name)).catch((error: unknown) => {
+      if (!stale) loadFailure = { page: name, text: error instanceof Error ? error.message : String(error) };
+    });
     return () => {
       stale = true;
     };
+  });
+  // Once a page is up, the others follow, and every move starts the wait anew.
+  $effect(() => {
+    if (session.state !== 'signed-in' || session.reconnecting || !activePage) return;
+    return whenIdle(AHEAD.map((name) => () => loadPage(name)));
   });
   const bare = $derived(route.path === '/login' || route.path === '/setup' || session.state !== 'signed-in');
 
@@ -268,9 +276,9 @@
   {#if activePage}
     {@const Page = activePage}
     <Page />
-  {:else if loadedFor === pageName && loadError}
+  {:else if loadFailure && loadFailure.page === pageName}
     <div class="load-failure">
-      <div class="notice danger" role="alert"><FailureText title="This page could not be loaded." detail={loadError} /></div>
+      <div class="notice danger" role="alert"><FailureText title="This page could not be loaded." detail={loadFailure.text} /></div>
       <Button variant="primary" onclick={() => location.reload()}>Reload</Button>
     </div>
   {:else}
@@ -773,9 +781,9 @@
     gap: var(--space-5);
     isolation: isolate;
   }
-  /* Page changes (lib/router.svelte.ts starts them; none under reduced motion): the rail
-     switches at once and stays on top, the window behind it fades up, and a game's cover morphs
-     into its page and back. Only elements no taller than the window carry a name: Firefox
+  /* A game's cover morphs into its page and back (lib/router.svelte.ts starts it; never under
+     reduced motion): the rail switches at once and stays on top, and the window behind it fades.
+     Every other page change is only the fade in console.css. Only elements no taller than the window carry a name: Firefox
      snapshots a taller one (the page, the full-height rail) as a cut-off slice that shrinks
      and then jumps back to full size. */
   aside {

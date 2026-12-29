@@ -176,8 +176,10 @@ button.copy:has(+ [role='status']:not(:empty)) {
   .shell details[open][data-section-jump]:not(.more)::details-content {
     transition: none;
   }
-  @supports not (view-transition-name: shell) {
-    main > :not(.loading-page) { animation: console-fade var(--duration-base) var(--ease-enter); }
+  /* A page fades up in place, so the next click always lands. One that a cover morphs into
+     (lib/router.svelte.ts) is already drawn by that transition. */
+  main > :not(.loading-page, [data-morphed]) {
+    animation: console-fade var(--duration-fast) var(--ease-enter);
   }
 }
 @media (prefers-reduced-motion: reduce) {

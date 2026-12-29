@@ -145,7 +145,7 @@ export function gamePage(path: string): string | null {
   return uuid && uuid !== 'new' && uuid !== 'import' ? uuid : null;
 }
 
-type Swap = { ready: Promise<void>; finished: Promise<void>; updateCallbackDone: Promise<void> };
+type Swap = { ready: Promise<void>; finished: Promise<void>; updateCallbackDone: Promise<void>; skipTransition: () => void };
 type Transitions = { startViewTransition?: (update: () => Promise<void>) => Swap };
 
 /** The first cover of this game in the window (AppCover's `data-cover`); one off-screen would fly in from outside. */
@@ -158,22 +158,34 @@ function coverInView(uuid: string): HTMLElement | null {
 }
 
 /**
- * Draws the next page through a View Transition: the page fades up, and a game's cover morphs into its
- * page and back. Where the browser has none, or motion is reduced, `update` runs at once as before. A
- * transition the browser skips still runs `update`, so navigation never depends on it.
+ * The game whose cover may morph on this move: the one named by the link, or the one opened from the Games
+ * grid or left for it. Any other page still has to load its games when it opens, so no cover awaits there.
+ */
+function morphing(from: string, to: string, cover?: string): string | null {
+  if (cover) return cover;
+  if (match('/library', from)) return gamePage(to);
+  return match('/library', to) ? gamePage(from) : null;
+}
+
+/**
+ * Draws the next page. A cover in the window morphs into its game's page and back, through a View
+ * Transition. That one holds a picture over the whole window which takes every click until it is done, so
+ * every other move swaps the page at once and lets it fade up in place (console.css); so does a move whose
+ * cover turns out to have no place on the next page. Where the browser has no transitions, or motion is
+ * reduced, `update` runs at once too, and one the browser skips still runs it.
  */
 function transition(from: string, to: string, update: () => void, cover?: string) {
   // Typed here: a browser without them has no startViewTransition at all.
   const start = (document as unknown as Transitions).startViewTransition;
-  if (from === to || !start || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const game = from === to ? null : morphing(from, to, cover);
+  if (!start || !game || !coverInView(game) || matchMedia('(prefers-reduced-motion: reduce)').matches) {
     update();
     return;
   }
-  const game = cover ?? gamePage(to) ?? gamePage(from);
   // A name belongs to one element per snapshot: the cover carries it for its own page only.
   let named: HTMLElement | null = null;
   const name = () => {
-    named = game ? coverInView(game) : null;
+    named = coverInView(game);
     if (named) named.style.viewTransitionName = MORPH;
   };
   const unname = () => {
@@ -186,6 +198,11 @@ function transition(from: string, to: string, update: () => void, cover?: string
     update();
     await tick();
     name();
+    if (!named) {
+      swap.skipTransition();
+      return;
+    }
+    for (const part of document.querySelectorAll('main > *')) part.toggleAttribute('data-morphed', true);
   });
   swap.ready.catch(() => {});
   swap.updateCallbackDone.catch(() => {});

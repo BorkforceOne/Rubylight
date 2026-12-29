@@ -1,5 +1,6 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import { liveMark } from '../lib/design/live';
 
   let {
     tone = 'neutral',
@@ -8,7 +9,7 @@
 </script>
 
 <span class="badge {tone}">
-  {#if tone === 'live'}<span class="dot live-mark" aria-hidden="true"></span>{/if}
+  {#if tone === 'live'}<span class="dot live-mark" use:liveMark aria-hidden="true"></span>{/if}
   {@render children()}
 </span>
 

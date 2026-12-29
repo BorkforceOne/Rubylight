@@ -4,6 +4,7 @@
    * or just its beating dot on Home in the phone's tab bar.
    */
   import Icon from '../Icon.svelte';
+  import { liveMark } from '../../lib/design/live';
   import { link } from '../../lib/router.svelte';
   import type { LiveBadge } from '../../lib/shell';
 
@@ -16,10 +17,10 @@
 </script>
 
 {#if dot}
-  <span class="live-dot lone" class:streaming={badge.streaming} class:live-mark={badge.streaming} title={badge.title}></span>
+  <span class="live-dot lone" class:streaming={badge.streaming} class:live-mark={badge.streaming} use:liveMark={badge.streaming} title={badge.title}></span>
 {:else}
   <a class="live-badge" class:streaming={badge.streaming} href="/" use:link title={badge.title}>
-    <span class="mark" aria-hidden="true"><span class="live-dot" class:streaming={badge.streaming} class:live-mark={badge.streaming}></span></span>
+    <span class="mark" aria-hidden="true"><span class="live-dot" class:streaming={badge.streaming} class:live-mark={badge.streaming} use:liveMark={badge.streaming}></span></span>
     <span class="what">{badge.label}</span>
     <Icon name="chevron" size={16} />
   </a>

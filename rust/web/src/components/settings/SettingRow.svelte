@@ -18,6 +18,7 @@
     differs,
     compact = false,
     place = '',
+    still = false,
     also,
     showKey = false,
     inactive = false,
@@ -52,6 +53,8 @@
     compact?: boolean;
     /** In a list of results: the section it is in, which tells apart settings of the same name. */
     place?: string;
+    /** In search results: the row comes and goes at once, without opening or closing. */
+    still?: boolean;
     /** The words people use that found it, where its own texts lack them. */
     also?: string;
     /** Show the configuration key (otherwise it is in the label's tooltip). */
@@ -138,7 +141,7 @@
   class:switch-row={kind === 'toggle'}
   data-setting={setting.key}
   bind:this={row}
-  transition:reveal
+  transition:reveal={{ still }}
 >
   <div class="layout" class:has-meta={hasMeta}>
     <div class="text">

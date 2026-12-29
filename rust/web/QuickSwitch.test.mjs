@@ -159,7 +159,7 @@ test('the shell mounts the switcher behind Ctrl+K or ⌘K and a Search button, a
   assert.match(app, /event\.code !== 'KeyK' && event\.key\.toLowerCase\(\) !== 'k'/);
   // A confirmation that is open keeps the keyboard.
   assert.match(app, /if \(!switcherOpen && document\.querySelector\('dialog\[open\]'\)\) return;/);
-  // Page changes fade, the shell stays put, a cover morphs. Nothing taller than the window
+  // A cover morphs while the shell stays put and the page behind it fades. Nothing taller than the window
   // carries a name: Firefox snapshots it as a cut-off slice that shrinks and jumps back.
   assert.match(app, /::view-transition-new\(root\)\) \{\s*animation: var\(--duration-fast\)/);
   assert.match(app, /\.side \{\s*view-transition-name: shell;/);
@@ -170,4 +170,8 @@ test('the shell mounts the switcher behind Ctrl+K or ⌘K and a Search button, a
   const router = await source('lib/router.svelte.ts');
   assert.match(router, /prefers-reduced-motion: reduce/);
   assert.match(router, /startViewTransition/);
+  // Every other page change is a fade that takes no clicks (Router.test.mjs has when a cover morphs).
+  const styles = await source('styles/console.css');
+  const motion = styles.slice(styles.indexOf('@media (prefers-reduced-motion: no-preference) {'), styles.indexOf('@media (prefers-reduced-motion: reduce) {'));
+  assert.match(motion, /main > :not\(\.loading-page, \[data-morphed\]\) \{\s*animation: console-fade var\(--duration-fast\)/);
 });

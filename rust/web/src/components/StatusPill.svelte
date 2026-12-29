@@ -14,6 +14,8 @@
 </script>
 
 <script lang="ts">
+  import { liveMark } from '../lib/design/live';
+
   // The state of one thing (host, device, encoder, check) as a dot and a word.
   // Use Badge for tags and counts that are not states.
   // wrap: in a narrow column long words take a second line, where a pill in a row keeps to one.
@@ -21,7 +23,7 @@
 </script>
 
 <span class="pill {status}" class:wrap data-status={status}>
-  <span class="dot" class:live-mark={status === 'streaming'} aria-hidden="true"></span>
+  <span class="dot" class:live-mark={status === 'streaming'} use:liveMark={status === 'streaming'} aria-hidden="true"></span>
   {label ?? statusLabels[status]}
 </span>
 

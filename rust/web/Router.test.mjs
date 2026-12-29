@@ -238,3 +238,94 @@ test('trailing slashes are stripped except on root', async () => {
   assert.equal(b.router.canonical('/devices/'), '/devices');
   assert.equal(b.router.canonical('/maintenance/?tab=1#top'), '/help?tab=1#top');
 });
+
+/**
+ * A page with View Transitions, over the same fake history. `covers` are the games whose cover is drawn, as
+ * { uuid: top }, and `draw(path)` gives the covers of the page a move shows. As in a browser, the update runs
+ * a moment after the transition starts.
+ */
+async function morphs(at, covers, { draw = () => ({}), reduced = false } = {}) {
+  const b = await browser([at], 0);
+  globalThis.innerHeight = 900;
+  globalThis.innerWidth = 1440;
+  globalThis.CSS ??= { escape: (text) => text };
+  globalThis.matchMedia = () => ({ matches: reduced });
+  const element = (top) => ({ style: {}, getBoundingClientRect: () => ({ width: 200, top, bottom: top + 300, left: 0, right: 200 }) });
+  const drawn = (list) => new Map(Object.entries(list).map(([uuid, top]) => [uuid, element(top)]));
+  let page = drawn(covers);
+  const parts = [{ marks: [], toggleAttribute(name, on) { if (on) this.marks.push(name); } }];
+  const log = [];
+  Object.assign(globalThis.document, {
+    querySelectorAll: (selector) => {
+      if (selector === 'main > *') return parts;
+      const uuid = /^\[data-cover="(.+)"\]$/.exec(selector)?.[1];
+      return page.has(uuid) ? [page.get(uuid)] : [];
+    },
+    startViewTransition(update) {
+      const entry = { named: [...page.values()].filter((cover) => cover.style.viewTransitionName).length, skipped: false };
+      log.push(entry);
+      const done = wait().then(async () => {
+        page = drawn(draw(location.pathname));
+        await update();
+        entry.after = [...page.values()].filter((cover) => cover.style.viewTransitionName).length;
+      });
+      return { ready: done, updateCallbackDone: done, finished: done.then(wait), skipTransition: () => { entry.skipped = true; } };
+    },
+  });
+  return { ...b, log, parts, covers: () => [...page.values()] };
+}
+
+test('a move between two pages swaps at once and starts no transition, which would swallow the next clicks', async () => {
+  const b = await morphs('/', { a: 100 });
+  for (const path of ['/library', '/settings', '/devices', '/library/new', '/library/import', '/logs', '/']) {
+    b.router.navigate(path);
+    assert.equal(b.shown(), path, 'the page is there before the link’s handler returns');
+  }
+  // Neither does a game's page left for another page than Games, or opened from one: no cover awaits there.
+  b.router.navigate('/library/a');
+  b.router.navigate('/devices');
+  assert.equal(b.shown(), '/devices');
+  assert.deepEqual(b.log, []);
+});
+
+test('a cover in the window morphs into its game’s page and back, and its page does not fade as well', async () => {
+  const b = await morphs('/library', { a: 100, z: 100 }, { draw: () => ({ a: 40 }) });
+  for (const path of ['/library/a', '/library']) {
+    b.router.navigate(path);
+    await wait();
+    await wait();
+    assert.equal(b.shown(), path);
+    assert.deepEqual(b.log.pop(), { named: 1, after: 1, skipped: false }, path);
+    assert.deepEqual(b.parts[0].marks.splice(0), ['data-morphed']);
+    await wait();
+    assert.ok(b.covers().every((cover) => !cover.style.viewTransitionName), 'the name goes with the transition');
+  }
+});
+
+test('a cover that is out of view, or motion that is reduced, means no transition at all', async () => {
+  for (const [covers, options] of [[{ a: 2000 }, {}], [{ a: -400 }, {}], [{}, {}], [{ a: 100 }, { reduced: true }]]) {
+    const b = await morphs('/library', covers, options);
+    b.router.navigate('/library/a');
+    assert.equal(b.shown(), '/library/a');
+    assert.deepEqual(b.log, []);
+  }
+});
+
+test('a cover the next page has no place for ends the transition at once, and the page fades in as any other', async () => {
+  const b = await morphs('/library/a', { a: 40 }, { draw: () => ({ a: 5000 }) });
+  b.router.navigate('/library');
+  await wait();
+  await wait();
+  assert.equal(b.shown(), '/library');
+  assert.deepEqual(b.log, [{ named: 1, after: 0, skipped: true }]);
+  assert.deepEqual(b.parts[0].marks, []);
+});
+
+test('Home hands its cover to the stream page when the link names the game', async () => {
+  const b = await morphs('/', { a: 100 }, { draw: () => ({ a: 40 }) });
+  b.router.navigate('/stream', { cover: 'a' });
+  await wait();
+  await wait();
+  assert.equal(b.shown(), '/stream');
+  assert.deepEqual(b.log, [{ named: 1, after: 1, skipped: false }]);
+});

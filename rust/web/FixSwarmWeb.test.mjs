@@ -100,7 +100,13 @@ test('token scopes read as grouped plain actions with risk tiers, and select-all
 test('pages load as chunks, covers watch nothing each, and the tab title names the page', () => {
   const app = read('App.svelte');
   assert.match(app, /import\('\.\/pages\/Overview\.svelte'\)/);
-  assert.match(app, /LoadedPage = module\.default/);
+  // Every loaded page is kept under its own name, and only that name can bring it up again.
+  assert.match(app, /pages = \{ \.\.\.pages, \[name\]: module\.default \};/);
+  assert.match(app, /const activePage = \$derived\(\(pageName && pages\[pageName\]\) \|\| null\);/);
+  // Every console page loads ahead of its visit. The account forms belong before sign-in, and an address without a page is no visit.
+  const names = [...app.matchAll(/^    (\w+): \(\) => import\('\.\/pages\//gm)].map((found) => found[1]);
+  const ahead = [.../const AHEAD = \[([^\]]+)\]/.exec(app)[1].matchAll(/'(\w+)'/g)].map((found) => found[1]);
+  assert.deepEqual([...ahead, 'Login', 'NotFound', 'Setup'].sort(), names.sort());
   // A drawn cover looks the same in both themes, so a grid of them installs no observer or listener.
   assert.doesNotMatch(read('components/library/AppCover.svelte'), /MutationObserver|matchMedia|\$effect|onMount/);
   assert.match(read('lib/router.svelte.ts'), /export function titleFor/);

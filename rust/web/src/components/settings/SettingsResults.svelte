@@ -78,7 +78,7 @@
           Open<span class="visually-hidden">{` ${result.tab.label}`}</span>
         </Button>
       {/snippet}
-      <div class="rows">
+      <div class="rows" class:found={review === 'all'}>
         {#each result.settings as setting (setting)}
           {@render row(setting, !isVisible(setting))}
         {/each}
@@ -112,6 +112,22 @@
   }
   .rows {
     display: grid;
+  }
+  /* A search can find hundreds of rows: the browser lays out and draws those near the window. The guess is a
+     row's average height, so the scrollbar hardly moves, and gives way to the row's own once it was drawn. A review
+     is short, and opening one scrolls to its top, which needs the true heights at once. */
+  .found > :global(.setting) {
+    content-visibility: auto;
+    contain-intrinsic-block-size: auto 150px;
+  }
+  @media (max-width: 520px) {
+    .found > :global(.setting) {
+      contain-intrinsic-block-size: auto 200px;
+    }
+  }
+  /* What is drawn that way is cut at the row's edge, which a focus ring near it may cross. */
+  .found > :global(.setting:focus-within) {
+    content-visibility: visible;
   }
   .rows > :global(.setting + .setting) {
     border-top: 1px solid var(--line);

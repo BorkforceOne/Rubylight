@@ -1177,6 +1177,49 @@ test('search results keep their places while a switch in them turns another sett
   assert.deepEqual(writes, []);
 });
 
+test('search results stand still as they come, and only those near the window are drawn', async t => {
+  const { page } = await fixture(t);
+  await page.goto(base + '/settings');
+  await setting(page, 'stream_preset').waitFor();
+  await page.evaluate(() => {
+    window.moved = 0;
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (...args) {
+      if (this.matches('[data-setting]')) window.moved++;
+      return animate.apply(this, args);
+    };
+  });
+  for (const text of ['a', 'ab', 'a', 'bitrate', 'a']) {
+    await search(page, text);
+    await page.waitForTimeout(50);
+  }
+  assert.equal(await page.evaluate(() => window.moved), 0);
+  const rows = page.locator('main [data-setting]');
+  assert.ok(await rows.count() > 100);
+  const drawn = () => rows.evaluateAll(list => list.filter(row => row.firstElementChild.checkVisibility({ contentVisibilityAuto: true })).length);
+  await page.waitForFunction(() => {
+    const row = [...document.querySelectorAll('main [data-setting]')].at(-1);
+    return !row.firstElementChild.checkVisibility({ contentVisibilityAuto: true });
+  });
+  assert.ok(await drawn() < await rows.count() / 2);
+  // The guessed height is close: reading to the end hardly changes how long the page is.
+  const height = () => page.evaluate(() => document.documentElement.scrollHeight);
+  const before = await height();
+  await page.evaluate(async () => {
+    for (const row of document.querySelectorAll('main [data-setting]')) {
+      row.scrollIntoView();
+      await new Promise(requestAnimationFrame);
+    }
+  });
+  const after = await height();
+  assert.ok(Math.abs(after - before) < before * 0.15, `${before} became ${after}`);
+  // A focused control is never cut at the edge of its row.
+  await search(page, 'bitrate');
+  const control = setting(page, 'max_bitrate').locator('.control :is(input, select)').first();
+  await control.focus();
+  assert.equal(await setting(page, 'max_bitrate').evaluate(row => getComputedStyle(row).contentVisibility), 'visible');
+});
+
 test('resetting a disconnected card stages only its two keys and preserves the explicit encoder', async t => {
   const { page, writes } = await fixture(t, {
     adapter_name: 'Old card', adapter_pnp_id: 'OLD', encoder: 'nvenc', capture_window: 'window',

@@ -584,6 +584,7 @@
     pnp={model.pnp}
     daily={model.daily}
     place={browsingResults ? placeOf(setting).group : ''}
+    still={browsingResults && review === 'all'}
     also={searching ? foundAs(setting, categoriesOf(setting), words) : undefined}
     showKey={showKeys || (searching && matchesWords(setting.key, words))}
     {inactive}

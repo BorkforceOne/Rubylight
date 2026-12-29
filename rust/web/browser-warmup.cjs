@@ -82,6 +82,9 @@ async function warmUp(browser, base, paths = ['/']) {
       await page.goto(base + path, { timeout: 120_000, waitUntil: 'load' });
       await page.waitForLoadState('networkidle', { timeout: 120_000 }).catch(() => {});
     }
+    // Signed in, the console loads its other pages while it rests. Transform them here, not during the first test.
+    const pages = fs.readdirSync(path.join(__dirname, 'src', 'pages')).filter(name => name.endsWith('.svelte'));
+    await page.evaluate(names => Promise.all(names.map(name => import('/src/pages/' + name))), pages);
   } finally {
     await page.close();
   }

@@ -106,6 +106,10 @@ pre,
   transform: scale(2);
   animation: live-mark calc(var(--pulse-duration) * 1.5) var(--ease-enter) infinite;
 }
+/* Out of the window or in a hidden tab (lib/design/live.ts): an endless animation nobody sees still costs frames. */
+.live-mark[data-still]::after {
+  animation-play-state: paused;
+}
 @keyframes live-mark {
   from {
     opacity: 0.6;
