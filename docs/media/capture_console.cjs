@@ -14,6 +14,7 @@
 // artwork, served from the console's own origin as the host serves app covers.
 // The pairing QR code is a pattern drawn here that encodes nothing.
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const { pathToFileURL } = require('node:url');
@@ -368,8 +369,25 @@ async function shoot(browser, base, name, { width, height: frame, scale, file })
   return boxes;
 }
 
-/** The console from rust/web on a local port, and a browser to open it in. */
-async function serve() {
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json',
+  '.woff2': 'font/woff2', '.webp': 'image/webp', '.png': 'image/png', '.ico': 'image/x-icon', '.wasm': 'application/wasm' };
+
+/** A finished build (`npm run build` writes rust/web/dist), served as the host does: a path without a file gets its app's page. */
+async function serveBuild(dir) {
+  const server = http.createServer((request, response) => {
+    const { pathname } = new URL(request.url, 'http://127.0.0.1');
+    const asked = path.join(dir, path.normalize(decodeURIComponent(pathname)));
+    const app = ['guest', 'play', 'work'].find((name) => pathname.startsWith(`/${name}/`)) ?? '';
+    const file = asked.startsWith(dir) && fs.existsSync(asked) && fs.statSync(asked).isFile() ? asked : path.join(dir, app, 'index.html');
+    response.writeHead(200, { 'content-type': MIME[path.extname(file)] ?? 'application/octet-stream' });
+    fs.createReadStream(file).pipe(response);
+  });
+  await new Promise((resolve) => { server.listen(0, '127.0.0.1', resolve); });
+  return { port: server.address().port, close: () => { server.closeAllConnections(); server.close(); } };
+}
+
+/** The console compiled from rust/web as its pages are opened. */
+async function serveSource() {
   const { createServer } = await import(pathToFileURL(fromWeb.resolve('vite')).href);
   const { svelte } = await import(pathToFileURL(fromWeb.resolve('@sveltejs/vite-plugin-svelte')).href);
   const { texts } = await import(pathToFileURL(path.join(web, 'i18n/plugin.mjs')).href);
@@ -379,11 +397,16 @@ async function serve() {
     server: { host: '127.0.0.1', port: 0, hmr: false },
   });
   await server.listen();
-  const base = `http://127.0.0.1:${server.httpServer.address().port}`;
-  const browser = await chromium.launch({ headless: true,
-    ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}),
-  });
-  return { base, browser, close: async () => { await browser.close(); await server.close(); } };
+  return { port: server.httpServer.address().port, close: () => server.close() };
+}
+
+const LAUNCH = { headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) };
+
+/** The console on a local port, and a browser to open it in. CONSOLE_DIST=<dir> takes a finished build, which is quicker on a busy PC. */
+async function serve() {
+  const { port, close } = process.env.CONSOLE_DIST ? await serveBuild(path.resolve(process.env.CONSOLE_DIST)) : await serveSource();
+  const browser = await chromium.launch(LAUNCH);
+  return { base: `http://127.0.0.1:${port}`, browser, close: async () => { await browser.close(); await close(); } };
 }
 
 async function main() {
@@ -407,7 +430,7 @@ async function main() {
 
 // capture_readme.cjs takes the made-up host from here.
 module.exports = { repo, covers, metadata, clients, library, discovery, radeon, coop, coopGame, coopStreams, streamOf,
-  playing, pairingCodes, answer, serve, HIDE_VERSION };
+  playing, pairingCodes, answer, serve, LAUNCH, HIDE_VERSION };
 
 if (require.main === module) {
   main().catch((error) => {

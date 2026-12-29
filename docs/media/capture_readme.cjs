@@ -2,17 +2,21 @@
 // rendered from rust/web with every /api (and WebRTC) request answered here: no host is contacted.
 //
 // cd rust/web && npm ci && cd ../..
-// node docs/media/capture_readme.cjs <outdir> [stills|browser|tour|mcp-demo|mcp|all]
+// node docs/media/capture_readme.cjs <outdir> [stills|browser|decky|tour|mcp-demo|mcp|all]
+//
+// CONSOLE_DIST=rust/web/dist takes the console `npm run build` wrote instead of compiling it page by page.
 //
 // Needs Playwright and Chromium, as capture_console.cjs does (PLAYWRIGHT_MODULE,
 // CHROMIUM_EXECUTABLE), and takes the made-up host, devices, games and covers from it.
 // Writes <outdir>/stills/<page>-<theme>.png, light and dark at twice the pixels, with the
 // guides' pictures as stills/guide-*-dark.png, <outdir>/browser/browser-{play,guest}.png,
+// <outdir>/decky/panel.png (after `npm run preview` in rust/decky),
 // <outdir>/tour/frame-*.jpg + frames.txt and <outdir>/mcp-demo/frame-*.jpg + frames.txt.
 // build_readme_media.py turns them into the files the README, the guides and the website show.
 //
 // Take only some again with README_STILLS=home,games, README_THEMES=dark or
-// README_BROWSER=guest. README_ROUTES=1 lists the requests no fixture answers.
+// README_BROWSER=guest. README_ROUTES=1 lists the requests no fixture answers, and
+// README_TIMEOUT=8000 fails sooner while an entry in `stills` is being changed.
 //
 // The script finds things by the words on the page. When a page changes, change the
 // entry in `stills`: its state, what to press first, and what the picture ends with.
@@ -21,12 +25,15 @@
 // is left out so the pictures stay current across releases.
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const film = require('./capture_console.cjs');
 const fakeStream = require('../../rust/web/scripts/fake-stream.cjs');
 
 const out = path.resolve(process.argv[2] || 'readme-media');
 const what = process.argv[3] || 'all';
 const now = Math.floor(Date.now() / 1000);
+/** README_TIMEOUT: how long a control may take to appear, in milliseconds. */
+const TIMEOUT = process.env.README_TIMEOUT ? Number(process.env.README_TIMEOUT) : undefined;
 
 // The library with the launcher each game came from, so Games shows its store filters. Redline is the race the
 // website, the couch menu and the players show, so it takes Redline Avenue's place here. The last ones carry
@@ -172,7 +179,7 @@ function workstations(active, agent = null) {
   return {
     enabled: true, background_mode: 'workstation',
     setup_state: 'ready',
-    setup_message: 'Workstation Mode is ready on port 55421.',
+    setup_message: 'Work is ready.',
     provisioning_revision: 3,
     capabilities: {
       security_key: false, wheel_input: true, pen_input: false, clipboard_image: true,
@@ -197,8 +204,8 @@ function workstations(active, agent = null) {
       { id: 'input', state: 'pass', title: 'Input & clipboard', detail: 'Pinned input and private clipboard verified.' },
     ],
     access: { revision: 1, profile: 'balanced', activity: [], devices: [
-      { id: 'a'.repeat(64), name: 'Laptop', enabled: true, grant },
-      { id: 'b'.repeat(64), name: 'Studio tablet', enabled: true, grant: { ...none, view: true } },
+      { id: 'a'.repeat(64), name: 'Laptop', enabled: true, grant: { ...grant, require_approval: true } },
+      { id: 'b'.repeat(64), name: 'Studio tablet', enabled: true, grant: { ...none, view: true, require_approval: true } },
       { id: 'c'.repeat(64), name: 'Handheld', enabled: true, grant: none },
     ] },
     ...(agent ? { agent } : {}),
@@ -217,6 +224,29 @@ function workstations(active, agent = null) {
     } : null,
   };
 }
+
+// Private networks: one Tailscale and two ZeroTier memberships. The names, IDs and addresses are made up; the
+// addresses come from the documentation ranges, so they lead nowhere.
+const privateNetworks = {
+  enabled: true, tailscale: true, zerotier: true, profiles: [
+    { id: 'tail', provider: 'tailscale', network: 'Home tailnet', state: 'online', detail: 'studio-pc.example.net', acceptRoutes: false },
+    { id: 'zt-1', provider: 'zerotier', network: 'a1b2c3d4e5f60001', state: 'online', detail: '192.0.2.24', acceptRoutes: false },
+    { id: 'zt-2', provider: 'zerotier', network: 'a1b2c3d4e5f60002', state: 'online', detail: '198.51.100.24', acceptRoutes: true },
+  ],
+};
+const internetPlay = {
+  enabled: true, portMapping: true, externalIp: '203.0.113.24',
+  mapping: { enabled: true, method: 'UPnP', externalIpv4: '203.0.113.24', failed: [], error: null, ipv6Method: null, ipv6Pinholes: 0, ipv6Error: null,
+    mapped: [{ protocol: 'UDP', port: 47998 }, { protocol: 'TCP', port: 47984 }] },
+  rendezvous: { public: [], nat: 'cone', stunError: null, dhtError: null, devices: 4, published: 4, paths: [], pathErrors: [] },
+  notes: [],
+};
+// Invites for friends: one link not used yet and one friend's device paired from a link.
+const invites = {
+  links: [{ id: 1, permission: 'controller', created: now - 3600, expires: now + 23 * 3600 }],
+  friends: [{ uuid: 'friend-1', name: 'Sam’s phone', permission: 'controller', until: now + 3 * 86_400 }],
+  max_links: 8, default_seconds: 86_400,
+};
 
 function privacyCurtainFor(scene, streaming) {
   if (scene.curtain) return scene.curtain;
@@ -241,6 +271,16 @@ function answer(state) {
     const streaming = !!(scene.streams && scene.streams.length);
     if (url.pathname === '/api/workstations') return workstations(scene.activeWork, scene.agent ?? null);
     if (url.pathname === '/api/privacy-curtain') return privacyCurtainFor(scene, streaming);
+    if (url.pathname === '/api/private-networks') return privateNetworks;
+    if (url.pathname === '/api/internet-play') return internetPlay;
+    if (url.pathname === '/api/session-guests/invites') return invites;
+    if (url.pathname === '/api/advice') return { status: true, tip: null, applied: null };
+    // The launch and the game's id are what "Continue here" needs to move the stream to this browser.
+    if (url.pathname === '/api/session/status' && scene.app) {
+      const entry = (scene.apps ?? []).find((game) => game.name === scene.app);
+      return { status: true, launch: '00000000-0000-4000-8000-000000000001', activeSessions: scene.streams?.length ?? 0, appRunning: true,
+        appName: scene.app, paused: false, running: true, app: { name: scene.app, id: 1, uuid: entry?.uuid } };
+    }
     if (url.pathname === '/api/display/golden_status') {
       return { status: true, exists: true, comparison_available: true, current_mismatch_reason: '' };
     }
@@ -265,7 +305,7 @@ function answer(state) {
     if (url.pathname === '/api/logs/analysis') {
       return { status: true, findings: [], since: new Date((now - 5_400) * 1000).toISOString(), until: new Date(now * 1000).toISOString(), read_bytes: 812_544 };
     }
-    if (url.pathname === '/api/config') return { sunshine_name: 'Studio PC', ...(scene.config || {}) };
+    if (url.pathname === '/api/config') return { sunshine_name: 'Studio PC', webrtc_server: 'enabled', ...(scene.config || {}) };
     if (url.pathname === '/api/clients/list') {
       return { status: true, clients: [
         // Co-op offers the tablet the free slot, not two devices at once.
@@ -287,9 +327,11 @@ function answer(state) {
           ...(workActive ? { controller: 'Laptop', viewers: ['Studio tablet'], viewer_count: 1 } : {}),
           ...(scene.agent ? { agent: scene.agent } : {}),
         },
-        pc_address: '',
-        pc_addresses: [],
+        // From the documentation range: pairing offers its QR code only to a PC with an address, and HIDE_VERSION hides it.
+        pc_address: '192.0.2.20',
+        pc_addresses: ['192.0.2.20'],
         audio_sinks: [{ id: 'speakers', name: 'Speakers', description: '', adapter: '', default: true, virtual_sink: false }],
+        webrtc: { enabled: true, running: true },
       };
     }
     const reply = film.answer(scene)(url);
@@ -333,54 +375,82 @@ const unfold = (page, name) => page.locator('summary').filter({ hasText: name })
  * Each still: the console page, the mocked state and what to do before the picture (`act`).
  *
  * `to` is the last thing the picture shows whole and `from` the first, when it does not start at the page's top.
- * The window takes the size that ends right after `to`, always 16:10, so nothing is cut at the edge.
- * `element` pictures only that part of the page, for the guides: from its top left, in the shape `guide` gives.
+ * The window takes the size that ends right after `to`: 16:10, or `window` pixels wide and as tall as that takes.
+ * `crop` leaves out the rail and the empty page around `from` and `to`, so the words stay readable in a README. It
+ * ends between two rows (`above`, `below`), never through one.
+ * `phone` is the console on a phone. `element` pictures only that part of the page, for the guides: from its top
+ * left, in the shape `guide` gives.
  */
+const heading = (page) => page.getByRole('heading', { level: 1 });
+const row = (key) => (page) => page.locator(`[data-setting="${key}"]`);
+const details = (page) => page.getByRole('region', { name: 'Stream details' });
+const live = { ...streamingDetails, apps: library };
+/** The PC's name on Home, whose own heading only screen readers get. */
+const pcName = (page) => page.getByRole('main').getByText('Studio PC', { exact: true });
+/** The word DEMO beside a name, where a picture shows readings. */
+const demo = (locator) => locator.evaluate((node) => {
+  const badge = document.createElement('span');
+  badge.textContent = 'DEMO';
+  badge.style.cssText = 'display:inline-block;margin-left:10px;padding:0 8px;border-radius:99px;font-size:11px;line-height:20px;'
+    + 'letter-spacing:.06em;vertical-align:2px;color:var(--ink-2);border:1px solid var(--line-strong)';
+  node.append(badge);
+});
+const PHONE = { width: 390, height: 844 };
+const NARROW = 620;
 const stills = {
-  home: { path: '/', scene: idle, to: (page) => page.getByRole('region', { name: 'Games', exact: true }) },
   // Home while a device streams: the game, its health, the curtain and the work session beside it.
-  stream: { path: '/', scene: streaming, scale: 2.5, to: (page) => page.getByRole('navigation', { name: 'Workstations' }) },
-  details: { path: '/', scene: streamingDetails, act: (page) => press(page, 'Stream details'),
-    from: (page) => page.getByRole('region', { name: 'Live stream' }),
-    // The charts, and the bar with the stages of one frame.
-    to: (page) => page.getByRole('region', { name: 'Stream details' }).getByText('Pace and send').first(), after: 24 },
-  // Two whole rows: at this width the grid has six covers in a row.
-  games: { path: '/library', scene: { apps: library.slice(0, 12) }, to: (page) => page.getByRole('link', { name: /Dust Runners/ }), min: 928 },
-  game: { path: '/library/ashen-crown', scene: idle,
+  stream: { path: '/', scene: streaming, scale: 2.5, act: (page) => demo(pcName(page)),
+    to: (page) => page.getByRole('navigation', { name: 'Work', exact: true }) },
+  // The same for the first picture of all, narrow enough to stay readable there.
+  stage: { path: '/', scene: { ...streaming, curtainMode: 'off' }, window: 800, crop: true, scale: 3, from: heading, to: (page) => page.getByRole('group', { name: 'Privacy curtain' }) },
+  // Where a frame's time goes on the PC: the charts, the bar with its stages and the figures below.
+  details: { path: '/', scene: live, window: 1216, crop: true, above: 14, below: 14, from: details, to: details,
+    act: async (page) => { await press(page, 'Stream details'); await demo(details(page).getByRole('heading').first()); } },
+  // Two whole rows, with the game that runs marked and the live badge in the rail.
+  games: { path: '/library', scene: { ...live, apps: library.slice(0, 10) }, window: 1216, to: (page) => page.getByRole('link', { name: /Iron Meridian/ }), after: 28 },
+  // Pictures that stand side by side, half as wide: the console as a narrow window shows it.
+  game: { path: '/library/ashen-crown', scene: idle, window: NARROW, crop: true,
     act: async (page) => {
-      if (!(await page.getByLabel('Stream preset').first().isVisible())) await unfold(page, 'Stream overrides');
+      await press(page, 'Stream settings');
+      if (!(await page.getByLabel('Stream preset').first().isVisible())) await unfold(page, 'Custom for this game');
     },
-    to: (page) => page.getByRole('article', { name: 'Maximum bitrate' }), after: 1 },
-  'add-games': { path: '/library/import', scene: idle,
-    act: async (page) => {
-      for (const name of ['Redline', 'Skyline Strikers', 'Tidebound']) await page.getByRole('checkbox', { name: new RegExp(`^Add ${name} from`) }).check();
-    } },
-  workstations: { path: '/workstations', scene: idle, to: (page) => page.locator('#device-access') },
-  access: { path: '/workstations', scene: idle, from: (page) => page.locator('#device-access'), to: (page) => page.locator('#device-access'),
-    act: (page) => press(page, 'Edit access for Laptop') },
-  active: { path: '/workstations', scene: { ...idle, activeWork: true },
-    act: (page) => unfold(page, 'Workstation telemetry'), to: (page) => page.locator('#workstation-setup') },
-  'mcp-active': { path: '/workstations', scene: { ...idle, activeWork: true, agent: mcpAgentActive },
-    act: (page) => unfold(page, 'Recent agent actions'),
-    to: (page) => part(page, 'Active workstation session') },
-  settings: { path: '/settings', scene: idle,
-    // Whole rows, down to pairing.
-    to: (page) => page.locator('[data-setting="enable_pairing"]'), after: 0 },
-  devices: { path: '/devices?pair=qr', scene: pairing, act: (page) => unfocus(page), to: (page) => part(page, 'Pair a device') },
-  sessions: { path: '/sessions', scene: idle, to: (page) => part(page, 'History'), min: 860 },
-  clips: { path: '/clips', scene: streamingDetails, to: (page) => part(page, 'Saved clips'), min: 940 },
-  displays: { path: '/troubleshoot', scene: idle, from: (page) => page.locator('#displays'), to: (page) => page.locator('#displays') },
+    from: (page) => page.locator('.art-stage').first(), to: (page) => page.getByRole('article', { name: 'Maximum bitrate' }), below: 0 },
+  // Settings that wait for another one say which, and a value of your own can still be reset.
+  search: { path: '/settings', scene: { ...idle, config: { dvr_quota_gb: 60 } }, window: NARROW, crop: true,
+    act: async (page) => { await page.getByRole('searchbox', { name: 'Search settings' }).fill('clips'); await unfocus(page); },
+    from: heading, to: row('dvr_quota_gb'), below: 0 },
+  // The virtual display and what the monitors do meanwhile, with its drawing.
+  settings: { path: '/settings', scene: idle, window: NARROW, crop: true, from: (page) => page.getByRole('heading', { name: 'Picture', exact: true }),
+    to: row('virtual_display_layout'), below: 0 },
+  // The displays as Windows arranges them, without the maintenance rows below.
+  displays: { path: '/troubleshoot', scene: idle, window: NARROW, crop: true, from: (page) => page.locator('#displays .stage'), to: (page) => page.getByRole('list', { name: 'Displays' }), below: 8 },
+  active: { path: '/workstations', scene: { ...idle, activeWork: true }, window: NARROW + 40, crop: true,
+    act: async (page) => { await unfold(page, 'Work telemetry'); await demo(heading(page)); }, from: heading, to: (page) => part(page, 'Active Work session') },
+  access: { path: '/workstations', scene: idle, window: NARROW + 40, crop: true, from: (page) => page.locator('#device-access'),
+    act: (page) => press(page, 'Edit access for Laptop'), to: (page) => page.getByText('Ask for confirmation on this PC'), below: 14 },
+  // Wide enough for a network to fit on a line, down to the last network.
+  networks: { path: '/settings/network', scene: { ...idle, config: { internet_play: true } }, window: 1500, crop: true, above: 20,
+    from: (page) => part(page, 'Private networks'), to: (page) => part(page, 'Private networks').getByRole('button', { name: 'Remove' }).last(), below: 13 },
+  devices: { path: '/devices?pair=qr', scene: idle, window: 1216, crop: true, act: (page) => unfocus(page),
+    from: heading, to: (page) => part(page, 'Pair a device') },
+  sessions: { path: '/sessions', scene: idle, window: 1376, crop: true, act: (page) => demo(heading(page)), from: heading, to: (page) => part(page, 'History') },
+  clips: { path: '/clips', scene: live, window: 1400, crop: true, from: heading, to: (page) => part(page, 'Saved clips') },
+  'mcp-active': { path: '/workstations', scene: { ...idle, activeWork: true, agent: mcpAgentActive }, window: 1216, crop: true,
+    act: async (page) => { await unfold(page, 'Recent agent actions'); await demo(heading(page)); }, from: heading, to: (page) => part(page, 'Active Work session') },
+  'phone-home': { path: '/', scene: live, phone: true, act: (page) => demo(pcName(page)) },
+  'phone-games': { path: '/library', scene: live, phone: true },
+  'phone-clips': { path: '/clips', scene: live, phone: true },
   // The guides' pictures (docs/media/showcase): one part of a page, in the dark theme.
   'guide-devices': { path: '/devices?pair=qr', scene: pairing, guide: [1190, 612], window: 1500, element: (page) => part(page, 'Pair a device'),
     act: (page) => unfocus(page) },
-  'guide-coop-ready': { path: '/library/turbo-critters', scene: idle, guide: [1440, 900], from: (page) => part(page, 'Play together'),
-    to: (page) => page.locator('summary').filter({ hasText: 'Preparation commands' }), after: 0 },
+  'guide-coop-ready': { path: '/library/turbo-critters', scene: idle, guide: true, window: 1216, crop: true, act: (page) => press(page, 'Edit game'),
+    from: (page) => part(page, 'Play together'), to: (page) => part(page, 'Play together') },
   'guide-coop-home': { path: '/', scene: { apps: [...library, coopEntry], streams: coopStreams.slice(0, 1), app: coopEntry.name, coop: coopAway },
     guide: [1440, 619], window: 1475, element: (page) => part(page, film.coopGame) },
   // The card a stream has when more than one device plays.
   'guide-source-rate': { path: '/', scene: { ...streamingDetails, streams: [coopStreams[0], sourceRate] }, guide: [1190, 330], element: streamCard, pad: 16 },
 };
-const README_STILLS = Object.keys(stills).filter((name) => name !== 'add-games');
+const README_STILLS = Object.keys(stills);
 
 async function open(browser, base, { width, height, scale, theme }, state) {
   // English dates and numbers, whatever the capturing PC's language.
@@ -390,7 +460,7 @@ async function open(browser, base, { width, height, scale, theme }, state) {
   }, theme);
   const page = await context.newPage();
   // Vite compiles a page's modules on first use, which can take a while under parallel build load.
-  page.setDefaultTimeout(90000);
+  page.setDefaultTimeout(TIMEOUT ?? 90_000);
   const errors = [];
   page.on('pageerror', (error) => errors.push(process.env.TOUR_DEBUG ? error.stack : error.message));
   const reply = answer(state);
@@ -462,6 +532,12 @@ async function open(browser, base, { width, height, scale, theme }, state) {
   return { context, page, errors };
 }
 
+/** Where a part starts and ends on the page, however far the page is scrolled. */
+const extent = (locator) => locator.evaluate((node) => {
+  const box = node.getBoundingClientRect();
+  return { left: box.left, right: box.right, top: box.top + scrollY, bottom: box.bottom + scrollY };
+});
+
 /** Sizes the window so the picture runs from `still.from` (or the page's top) to right after `still.to`. */
 async function frame(page, still) {
   // Panels stand 24 pixels apart: less than that shows nothing of the one before.
@@ -470,17 +546,29 @@ async function frame(page, still) {
   if (still.to) {
     // The page reflows with the width, so the size settles in a few rounds.
     for (let round = 0; round < 4; round++) {
-      const end = await still.to(page).evaluate((node) => node.getBoundingClientRect().bottom + scrollY);
-      const start = still.from ? await still.from(page).evaluate((node) => node.getBoundingClientRect().top + scrollY) - margin : 0;
-      const height = Math.min(1040, Math.max(still.min ?? 760, Math.ceil(end - Math.max(0, start)) + (still.after ?? 16)));
-      size = { width: Math.round(height * 1.6), height };
+      const { bottom } = await extent(still.to(page));
+      const start = still.from && !still.crop ? (await extent(still.from(page))).top - margin : 0;
+      // The tab bar of a narrow window lies over its last rows, so a crop leaves room for it.
+      const wanted = Math.max(still.min ?? 760, Math.ceil(bottom - Math.max(0, start)) + (still.crop ? 120 : still.after ?? 16));
+      const height = Math.min(still.window ? 4000 : 1040, wanted);
+      size = { width: still.window ?? Math.round(height * 1.6), height };
       await page.setViewportSize(size);
       await page.waitForTimeout(150);
     }
   }
-  const top = still.from ? await still.from(page).evaluate((node) => node.getBoundingClientRect().top + scrollY) - margin : 0;
+  const top = still.from && !still.crop ? (await extent(still.from(page))).top - margin : 0;
   await page.evaluate((y) => window.scrollTo(0, y), Math.max(0, top));
   return size;
+}
+
+/** The part of the page from `still.from` to `still.to`, with the page's own space around it. */
+async function cropped(page, still) {
+  const pad = still.pad ?? 24;
+  const [from, to] = [await extent(still.from(page)), await extent(still.to(page))];
+  const left = Math.min(from.left, to.left) - pad;
+  // `above` and `below` are less where the part before or after would show.
+  const top = Math.max(0, from.top - (still.above ?? pad));
+  return { x: left, y: top, width: Math.max(from.right, to.right) + pad - left, height: to.bottom + (still.below ?? pad) - top };
 }
 
 async function shootStills(browser, base) {
@@ -498,7 +586,8 @@ async function shootStills(browser, base) {
       const { theme, name } = job;
       const still = stills[name];
       const state = { scene: still.scene };
-      const { context, page, errors } = await open(browser, base, { width: still.window ?? 1440, height: 900, scale: still.scale ?? 2, theme }, state);
+      const window = still.phone ? { ...PHONE, scale: 3 } : { width: still.window ?? 1440, height: 900, scale: still.scale ?? 2 };
+      const { context, page, errors } = await open(browser, base, { ...window, theme }, state);
       await page.goto(base + still.path);
       await page.waitForLoadState('networkidle');
       await page.addStyleTag({ content: film.HIDE_VERSION });
@@ -517,13 +606,49 @@ async function shootStills(browser, base) {
         await page.waitForTimeout(600);
         await page.screenshot({ path: file, clip: { x: box.x - pad, y: box.y - pad, width, height } });
       } else {
-        await page.screenshot({ path: file, fullPage: !!process.env.README_FULL });
+        await page.screenshot({ path: file, fullPage: !!process.env.README_FULL, ...(still.crop ? { clip: await cropped(page, still) } : {}) });
       }
       await context.close();
       if (errors.length) throw new Error(`${name}: ${errors.join('; ')}`);
       console.log(`Wrote ${file} (${size.width}x${size.height})`);
     }
   }));
+}
+
+/** The optional Decky Loader panel, as `npm run preview` in rust/decky builds it, with this page's games and devices. */
+async function shootDecky(browser) {
+  const preview = path.join(film.repo, 'rust', 'decky', 'out', 'preview.html');
+  if (!fs.existsSync(preview)) throw new Error('Build the panel first: cd rust/decky && npm ci && npm run preview');
+  const dir = path.join(out, 'decky');
+  fs.mkdirSync(dir, { recursive: true });
+  const context = await browser.newContext({ viewport: { width: 400, height: 720 }, deviceScaleFactor: 3, colorScheme: 'dark', locale: 'en-US' });
+  // The preview's stand-in for the backend answers get_state; the picture shows its own made-up stream instead.
+  await context.addInitScript(() => {
+    const name = '__DECKY_SECRET_INTERNALS_DO_NOT_USE_OR_YOU_WILL_BE_FIRED_deckyLoaderAPIInit';
+    const state = { host: 'Steam Deck', app: 'Redline', version: '', addresses: ['192.0.2.7'],
+      devices: [{ name: 'Living room TV', uuid: 'a', connected: true, enabled: true }, { name: 'Phone', uuid: 'b', connected: false, enabled: true }],
+      streams: [{ uuid: 'a', device_name: 'Living room TV', width: 1280, height: 800, fps: 60, video_format: 1,
+        encoder_bitrate_kbps: 20000, encoder: 'VA-API', hdr: false }] };
+    let api;
+    Object.defineProperty(window, name, { configurable: true, get: () => api, set: (given) => {
+      api = { connect: (version) => {
+        const real = given.connect(version);
+        return { ...real, callable: (method) => async (...args) => ({ ...await real.callable(method)(...args), ...(method === 'get_state' ? state : {}) }) };
+      } };
+    } });
+  });
+  const page = await context.newPage();
+  await page.goto(`${pathToFileURL(preview).href}#live`);
+  await page.getByRole('button', { name: 'Disconnect viewer' }).waitFor({ timeout: 10_000 });
+  // The build version is left out, as on the console's pictures.
+  await page.evaluate(() => {
+    for (const line of document.querySelectorAll('.desc')) if (line.childElementCount === 0) line.textContent = line.textContent.replace(/ · $/, '');
+  });
+  await page.waitForTimeout(300);
+  const file = path.join(dir, 'panel.png');
+  await page.locator('main').screenshot({ path: file });
+  await context.close();
+  console.log(`Wrote ${file}`);
 }
 
 const dataUrl = (file) => `data:image/${file.endsWith('.jpg') ? 'jpeg' : 'webp'};base64,${fs.readFileSync(file).toString('base64')}`;
@@ -546,7 +671,7 @@ async function shootBrowser(browser, base) {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: 'dark', locale: 'en-US' });
     await context.addInitScript(fakeStream.install, install);
     const page = await context.newPage();
-    page.setDefaultTimeout(30000);
+    page.setDefaultTimeout(TIMEOUT ?? 30_000);
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     page.on('response', (response) => { if (response.status() >= 400) errors.push(`${response.status()} ${response.url()}`); });
@@ -598,39 +723,64 @@ const POINTER = () => {
   addEventListener('mouseup', () => { dot.style.transform = ''; }, true);
 };
 
-async function recordScreencast(browser, base, subdir, initialScene, others, script) {
+// A README shows a film about 840 pixels wide, so its window is smaller than the stills' and its words stay readable.
+const FILM = { width: 1152, height: 720, scale: 1.25 };
+/** Everything in a film takes this much longer and is sped up afterwards, so a busy PC still draws every movement. */
+const SLOW = Number(process.env.README_SLOW || 2);
+
+/** A screencast leaves out the scale a page emulates, so the films' browser itself runs at that scale. */
+async function withFilmBrowser(browser, run) {
+  const filming = await browser.browserType().launch({ ...film.LAUNCH, args: [`--force-device-scale-factor=${FILM.scale}`] });
+  try {
+    await run(filming);
+  } finally {
+    await filming.close();
+  }
+}
+
+/** What FFmpeg's concat reader takes: each frame and its seconds. The last one is named again, or its time is lost. */
+function writeFrames(dir, shots) {
+  const lines = shots.map(([file, seconds]) => `file '${file}'\nduration ${Math.max(0.001, seconds).toFixed(4)}`);
+  fs.writeFileSync(path.join(dir, 'frames.txt'), `${[...lines, `file '${shots.at(-1)[0]}'`].join('\n')}\n`);
+}
+
+/** Films `script` on the console's page `address`, after a visit to `others`, whose code is then there. */
+async function recordScreencast(filming, base, subdir, scene, [address, ...others], script) {
   const dir = path.join(out, subdir);
   fs.rmSync(dir, { recursive: true, force: true });
   fs.mkdirSync(dir, { recursive: true });
-  const size = { width: 1280, height: 800 };
-  const state = { scene: initialScene };
-  const { context, page, errors } = await open(browser, base, { ...size, scale: 1, theme: 'dark' }, state);
+  const state = { scene };
+  const { context, page, errors } = await open(filming, base, { ...FILM, theme: 'dark' }, state);
   await context.addInitScript(POINTER);
   // The pages were compiled by the first visit: a control that is not there soon is a mistake in the script.
-  page.setDefaultTimeout(30000);
+  page.setDefaultTimeout(TIMEOUT ?? 30_000);
 
   // The pointer starts beside the content, not on it.
-  let at = { x: 300, y: 640 };
-  const pause = (ms) => page.waitForTimeout(ms);
+  let at = { x: 300, y: 600 };
+  const pause = (ms) => page.waitForTimeout(ms * SLOW);
+  // By the clock, not by steps, so a move takes as long on a busy PC.
   const glide = async (x, y, ms = 480) => {
-    const steps = Math.max(1, Math.round(ms / 16));
-    for (let i = 1; i <= steps; i++) {
-      const p = i / steps;
+    const [from, began] = [at, Date.now()];
+    for (let p = 0; p < 1;) {
+      p = Math.min(1, (Date.now() - began) / (ms * SLOW));
       const e = p * p * (3 - 2 * p);
-      await page.mouse.move(at.x + (x - at.x) * e, at.y + (y - at.y) * e);
-      await pause(16);
+      await page.mouse.move(from.x + (x - from.x) * e, from.y + (y - from.y) * e);
+      await page.waitForTimeout(8);
     }
     at = { x, y };
   };
+  const middle = async (locator) => {
+    const box = await locator.first().boundingBox();
+    if (!box) throw new Error(`${subdir}: lost an element to click`);
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
   /** Brings a control into view and the pointer onto it. */
   const point = async (locator) => {
-    const target = locator.first();
-    await target.scrollIntoViewIfNeeded();
-    await pause(160);
-    const box = await target.boundingBox();
-    if (!box) throw new Error(`${subdir}: lost an element to click`);
-    await glide(box.x + box.width / 2, box.y + box.height / 2);
-    await pause(130);
+    await locator.first().scrollIntoViewIfNeeded();
+    await pause(120);
+    const { x, y } = await middle(locator);
+    await glide(x, y);
+    await pause(100);
   };
   const click = async (locator, wait = 1400) => {
     await point(locator);
@@ -639,133 +789,167 @@ async function recordScreencast(browser, base, subdir, initialScene, others, scr
     await page.mouse.up();
     await pause(wait);
   };
-  const scroll = async (top, ms = 800) => {
-    await page.evaluate(([y]) => (document.scrollingElement || document.documentElement).scrollTo({ top: y, behavior: 'smooth' }), [top]);
-    await pause(ms);
+  /** The end of a scene: the link is pressed, and the next scene starts on its page. */
+  const leave = async (locator) => {
+    await point(locator);
+    await page.mouse.down();
+    await pause(90);
   };
+  /** Off the control that was just pressed, so the picture that stays shows its words. */
+  const aside = () => glide(at.x - 60, at.y + 90);
+  const type = (text) => page.keyboard.type(text, { delay: 100 * SLOW });
   const scrollToNode = async (locator, margin, ms = 800) => {
-    const top = await locator.first().evaluate((node, m) => node.getBoundingClientRect().top + scrollY - m, margin);
-    await scroll(Math.max(0, top), ms);
+    await locator.first().evaluate((node, [m, time]) => new Promise((done) => {
+      const from = scrollY;
+      const way = Math.max(0, node.getBoundingClientRect().top + from - m) - from;
+      const began = performance.now();
+      const step = () => {
+        const p = Math.min(1, (performance.now() - began) / time);
+        window.scrollTo(0, from + way * p * p * (3 - 2 * p));
+        if (p < 1) requestAnimationFrame(step); else done();
+      };
+      step();
+    }), [margin, 600 * SLOW]);
+    await pause(ms);
   };
   const nav = (name) => page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: true });
 
   const frames = [];
-  const cdp = await context.newCDPSession(page);
-  cdp.on('Page.screencastFrame', async (frame) => {
+  const keep = (time, jpeg) => {
     const name = `frame-${String(frames.length).padStart(5, '0')}.jpg`;
-    frames.push({ name, time: frame.metadata.timestamp });
-    fs.writeFileSync(path.join(dir, name), Buffer.from(frame.data, 'base64'));
-    await cdp.send('Page.screencastFrameAck', { sessionId: frame.sessionId }).catch(() => {});
+    frames.push({ name, time });
+    fs.writeFileSync(path.join(dir, name), jpeg);
+  };
+  const cdp = await context.newCDPSession(page);
+  cdp.on('Page.screencastFrame', (frame) => {
+    keep(frame.metadata.timestamp, Buffer.from(frame.data, 'base64'));
+    cdp.send('Page.screencastFrameAck', { sessionId: frame.sessionId }).catch(() => {});
   });
-  const start = async () => {
+  /** Films from here on, with the pointer where the scene before left it. */
+  const start = async (locator) => {
+    if (locator) at = await middle(locator);
     await page.mouse.move(at.x, at.y);
     await pause(300);
-    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 96, maxWidth: size.width, maxHeight: size.height, everyNthFrame: 1 });
+    await cdp.send('Animation.enable');
+    await cdp.send('Animation.setPlaybackRate', { playbackRate: 1 / SLOW });
+    // A page that stands still sends nothing, so the first frame is a picture of its own.
+    const first = await page.screenshot({ type: 'jpeg', quality: 94 });
+    keep(Date.now() / 1000, first);
+    // The film has 30 frames a second, half of what the page draws.
+    await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 94, maxWidth: FILM.width * FILM.scale, maxHeight: FILM.height * FILM.scale, everyNthFrame: 2 });
   };
 
-  /** Opens the page the film starts on, after a visit to the others in the same document: their code is then there. */
-  const begin = async (address) => {
-    await page.goto(base + address);
+  await page.goto(base + address);
+  await page.waitForLoadState('networkidle');
+  for (const next of others.length ? [...others, address] : []) {
+    await page.evaluate((to) => { history.pushState(null, '', to); dispatchEvent(new PopStateEvent('popstate')); }, next);
+    await pause(300);
     await page.waitForLoadState('networkidle');
-    for (const next of [...others, address]) {
-      await page.evaluate((path) => { history.pushState(null, '', path); dispatchEvent(new PopStateEvent('popstate')); }, next);
-      await pause(300);
-      await page.waitForLoadState('networkidle');
-      await page.getByText('Loading page…').waitFor({ state: 'hidden' });
-    }
-    // Visiting them opened the rail's Advanced part; the film opens it itself.
-    const advanced = page.getByRole('navigation', { name: 'Main' }).locator('summary');
-    if (await nav('Troubleshoot').isVisible()) await advanced.click();
-    await page.addStyleTag({ content: film.HIDE_VERSION });
-    await pause(600);
-  };
-  await script({ page, state, begin, pause, point, click, scrollToNode, nav, start });
+    await page.getByText('Loading page…').waitFor({ state: 'hidden' });
+  }
+  await page.addStyleTag({ content: film.HIDE_VERSION });
+  await demo(page.getByRole('link', { name: 'Rubylight', exact: true }));
+  await pause(600);
+  await script({ page, state, pause, click, leave, aside, type, scrollToNode, nav, start });
 
   // A page that stands still sends no frames, so the last one lasts until now.
   const end = Date.now() / 1000;
   await cdp.send('Page.stopScreencast');
   await pause(200);
-  const list = frames.map((frame, i) => {
-    const next = i + 1 < frames.length ? frames[i + 1].time : end;
-    return `file '${frame.name}'\nduration ${Math.max(0.001, next - frame.time).toFixed(4)}`;
-  });
-  if (frames.length) list.push(`file '${frames[frames.length - 1].name}'`);
-  fs.writeFileSync(path.join(dir, 'frames.txt'), `${list.join('\n')}\n`);
   await context.close();
   if (errors.length) throw new Error(`${subdir}: ${errors.join('; ')}`);
+  const shots = frames.map(({ name, time }, i) => [name, ((frames[i + 1]?.time ?? end) - time) / SLOW]);
+  writeFrames(dir, shots);
   console.log(`Wrote ${frames.length} frames to ${dir}`);
+  return shots;
 }
 
-async function shootTour(browser, base) {
-  await recordScreencast(browser, base, 'tour', { ...streaming, pending: [] }, ['/library', '/library/ashen-crown', '/settings', '/devices', '/troubleshoot', '/clips'], async ({ page, state, begin, pause, point, click, scrollToNode, nav, start }) => {
-    await begin('/');
-    await start();
-
-    // 1. The game that streams: draw the privacy curtain's poster, then see where a frame's time goes.
-    await pause(1800);
-    await click(page.getByRole('group', { name: 'Privacy curtain' }).getByRole('button', { name: 'Poster' }), 1300);
-    await click(page.getByRole('button', { name: 'Stream details' }), 700);
-    await scrollToNode(page.getByRole('region', { name: 'Stream details' }), 96, 2800);
-
-    // 2. The library, and one game's own settings.
-    await click(nav('Games'), 1900);
-    await click(page.getByRole('link', { name: /Ashen Crown/ }), 1700);
-    if (!(await page.getByLabel('Stream preset').first().isVisible())) await click(page.locator('summary').filter({ hasText: 'Stream overrides' }), 700);
-    await scrollToNode(page.locator('#game-overrides'), 24, 2600);
-
-    // 3. What applies to every stream: keep this PC's monitors on, and the drawing follows.
-    await click(nav('Settings'), 1500);
-    const monitors = page.getByLabel('Monitors while streaming', { exact: true });
-    await point(monitors);
-    await monitors.selectOption({ label: 'Stay on' });
-    await pause(1500);
-    await click(page.getByRole('button', { name: 'Save changes' }), 1500);
-
-    // 4. A new device: scan the code, or type the PIN it shows.
-    await click(nav('Devices'), 1300);
-    await click(page.getByRole('button', { name: 'Pair a device' }), 1500);
-    state.scene = { ...state.scene, pending: pairing.pending };
-    await pause(2600);
-
-    // 5. The displays as Windows arranges them, then the clips.
-    await click(page.getByRole('navigation', { name: 'Main' }).locator('summary').filter({ hasText: 'Advanced' }), 700);
-    await point(nav('Troubleshoot'));
-    state.scene = { ...state.scene, pending: [] };
-    await click(nav('Troubleshoot'), 800);
-    // The parts above fill in first, or the scroll stops too far down.
-    await page.waitForLoadState('networkidle');
-    await page.getByRole('heading', { name: 'Saved layout' }).waitFor();
-    await scrollToNode(page.locator('#displays'), 24, 900);
-    await scrollToNode(page.locator('#displays'), 24, 2200);
-    await click(nav('Clips'), 2600);
-  });
+/** The scenes of a film do not need each other, so they are filmed side by side and then joined. */
+async function shootFilm(filming, base, name, scenes) {
+  const dir = path.join(out, name);
+  fs.rmSync(dir, { recursive: true, force: true });
+  const shots = await Promise.all(scenes.map(([scene, pages, script], i) => recordScreencast(filming, base, `${name}/${i + 1}`, scene, pages, script)));
+  writeFrames(dir, shots.flatMap((list, i) => list.map(([file, seconds]) => [`${i + 1}/${file}`, seconds])));
 }
 
-async function shootMcpDemo(browser, base) {
-  const initialScene = { ...idle, activeWork: true, config: mcpSettingsConfig, agent: mcpAgentReady };
-  await recordScreencast(browser, base, 'mcp-demo', initialScene, ['/workstations'], async ({ page, state, begin, pause, click, scrollToNode, nav, start }) => {
-    await begin('/settings/advanced?setting=mcp_computer_use_enabled');
-    await page.getByRole('region', { name: 'MCP Computer Use client setup' }).waitFor();
-    await page.getByRole('navigation', { name: 'Advanced sections' }).getByRole('link', { name: 'MCP computer use' }).click();
-    await pause(900);
-    await scrollToNode(part(page, 'MCP computer use'), 64, 700);
-    await unfocus(page);
-    await start();
+/** One walk through the console. */
+async function shootTour(filming, base) {
+  const covered = { ...streaming, curtainMode: 'poster', pending: [] };
+  await shootFilm(filming, base, 'tour', [
+    // The game that streams: draw the privacy curtain's poster, then see where a frame's time goes.
+    [{ ...streaming, pending: [] }, ['/'], async ({ page, pause, click, leave, scrollToNode, nav, start }) => {
+      await start();
+      await pause(1400);
+      await click(page.getByRole('group', { name: 'Privacy curtain' }).getByRole('button', { name: 'Poster' }), 1000);
+      await click(page.getByRole('button', { name: 'Stream details' }), 400);
+      await scrollToNode(details(page), 24, 2200);
+      await leave(nav('Games'));
+    }],
+    // The library, and one game's own settings.
+    [covered, ['/library', '/library/ashen-crown'], async ({ page, pause, click, leave, scrollToNode, nav, start }) => {
+      await start(nav('Games'));
+      await pause(1400);
+      await click(page.getByRole('link', { name: /Ashen Crown/ }), 1100);
+      await click(page.getByRole('button', { name: 'Stream settings' }), 700);
+      if (!(await page.getByLabel('Stream preset').first().isVisible())) await click(page.locator('summary').filter({ hasText: 'Custom for this game' }), 400);
+      await scrollToNode(page.locator('#game-overrides'), 24, 1700);
+      await leave(nav('Settings'));
+    }],
+    // Every setting is a search away. The ones that wait for another say which, and wake up with it.
+    [covered, ['/settings'], async ({ page, pause, click, leave, type, nav, start }) => {
+      await start(nav('Settings'));
+      await pause(600);
+      await click(page.getByRole('searchbox', { name: 'Search settings' }), 100);
+      await type('clips');
+      await pause(1500);
+      await click(row('dvr_enabled')(page).getByRole('switch'), 1800);
+      await click(page.getByRole('button', { name: 'Save changes' }), 1200);
+      await leave(nav('Devices'));
+    }],
+    // A new device: scan the code, or type the PIN it shows.
+    [covered, ['/devices'], async ({ page, state, pause, click, leave, nav, start }) => {
+      await start(nav('Devices'));
+      await pause(600);
+      await click(page.getByRole('button', { name: 'Pair a device' }), 1500);
+      state.scene = { ...state.scene, pending: pairing.pending };
+      await pause(2300);
+      await click(page.getByRole('navigation', { name: 'Main' }).locator('summary').filter({ hasText: 'Advanced' }), 400);
+      await leave(nav('Troubleshoot'));
+    }],
+    // The displays as Windows arranges them, then the clips.
+    [covered, ['/troubleshoot', '/clips'], async ({ page, pause, click, scrollToNode, nav, start }) => {
+      await page.locator('#displays .stage').waitFor();
+      await start(nav('Troubleshoot'));
+      await pause(500);
+      await scrollToNode(page.locator('#displays'), 24, 1800);
+      await click(nav('Clips'), 2600);
+    }],
+  ]);
+}
 
-    // 1. What an assistant needs to connect, and the key that takes the PC back.
-    await pause(2600);
-
-    // 2. An assistant asks. Nothing happens on this PC until someone approves.
-    state.scene = { ...state.scene, agent: mcpAgentApproval };
-    await click(nav('Workstations'), 2400);
-
-    // 3. Approved: the panel says who controls the PC, and its log fills.
-    await click(page.getByRole('button', { name: 'Approve', exact: true }), 1700);
-    await click(page.locator('summary').filter({ hasText: 'Recent agent actions' }), 2800);
-
-    // 4. Take over ends it at once.
-    await click(page.getByRole('button', { name: 'Take over', exact: true }), 2800);
-  });
+async function shootMcpDemo(filming, base) {
+  const work = { ...idle, activeWork: true, config: mcpSettingsConfig };
+  await shootFilm(filming, base, 'mcp-demo', [
+    // What an assistant needs to connect, and the key that takes the PC back.
+    [{ ...work, agent: mcpAgentReady }, ['/settings/advanced?setting=mcp_computer_use_enabled'], async ({ page, pause, leave, scrollToNode, nav, start }) => {
+      await page.getByRole('region', { name: 'MCP Computer Use client setup' }).waitFor();
+      await scrollToNode(part(page, 'MCP computer use'), 64, 900);
+      await unfocus(page);
+      await start();
+      await pause(2600);
+      await leave(nav('Work'));
+    }],
+    // An assistant asks. Nothing happens on this PC until someone approves; Take over ends it at once.
+    [{ ...work, agent: mcpAgentApproval }, ['/workstations'], async ({ page, pause, click, aside, nav, start }) => {
+      await start(nav('Work'));
+      await pause(2000);
+      await click(page.getByRole('button', { name: 'Approve', exact: true }), 1500);
+      await click(page.locator('summary').filter({ hasText: 'Recent agent actions' }), 2600);
+      await click(page.getByRole('button', { name: 'Take over', exact: true }), 700);
+      await aside();
+      await pause(2200);
+    }],
+  ]);
 }
 
 async function shootMcp(browser, base) {
@@ -886,8 +1070,9 @@ async function shootMcp(browser, base) {
   try {
     if (what === 'all' || what === 'stills') await shootStills(browser, base);
     if (what === 'all' || what === 'browser') await shootBrowser(browser, base);
-    if (what === 'all' || what === 'tour') await shootTour(browser, base);
-    if (what === 'all' || what === 'mcp-demo') await shootMcpDemo(browser, base);
+    if (what === 'all' || what === 'decky') await shootDecky(browser);
+    if (what === 'all' || what === 'tour') await withFilmBrowser(browser, (filming) => shootTour(filming, base));
+    if (what === 'all' || what === 'mcp-demo') await withFilmBrowser(browser, (filming) => shootMcpDemo(filming, base));
     if (what === 'mcp') await shootMcp(browser, base);
   } finally {
     await close();

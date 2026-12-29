@@ -5,50 +5,98 @@
   </picture>
 </h1>
 <p align="center">
-  <strong>Play your PC games on your TV, phone or handheld.</strong><br>
-  A free, open-source host for Windows and <a href="docs/linux.md">Linux</a> that streams your games to <a href="client/README.md">Nightjar</a>, Moonlight or a browser.<br>
-  <strong>Coming from Sunshine, Apollo or Vibepollo?</strong> <a href="docs/getting-started.md#coming-from-another-host">Your devices stay paired.</a>
+  <strong>PC game streaming, engineered for low latency and smooth motion.</strong><br>
+  Play on your TV, phone, handheld or in a browser. Free and open source, for Windows and <a href="docs/linux.md">Linux</a>.<br>
+  Works with Moonlight. <strong>Coming from Sunshine, Apollo or Vibepollo?</strong> <a href="docs/getting-started.md#coming-from-another-host">Your devices stay paired.</a>
 </p>
 <p align="center">
-  <a href="https://github.com/RamazanKara/Rubylight/releases/latest"><img src="docs/media/readme/download.svg" width="228" height="44" alt="Download Rubylight for Windows"></a>
-  <a href="#requirements"><img src="docs/media/readme/badges.png" width="320" height="44" alt="Windows x64 · Moonlight host · GPL-3.0"></a>
+  <a href="https://github.com/RamazanKara/Rubylight/releases/latest"><img src="docs/media/readme/button-windows.svg" width="267" height="48" alt="Download for Windows"></a>
+  <a href="docs/linux-install.md"><img src="docs/media/readme/button-linux.svg" width="197" height="48" alt="Install on Linux"></a>
+  <a href="client/README.md#download"><img src="docs/media/readme/button-nightjar.svg" width="245" height="48" alt="Get the Nightjar app"></a>
 </p>
 <p align="center">
+  <a href="#engineered-for-low-latency">Why it is fast</a> ·
   <a href="#get-started-in-three-steps">Get started</a> ·
-  <a href="#new-in-81">What's new</a> ·
-  <a href="#play-on-any-screen">Play</a> ·
+  <a href="#play-on-any-screen">Devices</a> ·
+  <a href="#away-from-home">Away from home</a> ·
+  <a href="#the-console">Console</a> ·
   <a href="#work">Work</a> ·
-  <a href="client/README.md">Get Nightjar</a> ·
-  <a href="https://rubylight.de/">Website</a> ·
   <a href="docs/README.md">Guides</a> ·
-  <a href="rust/RELEASE_NOTES.md">Release notes</a>
+  <a href="https://rubylight.de/">Website</a>
 </p>
 <p align="center">
-  <a href="https://rubylight.de/"><img src="docs/media/readme/showcase.webp" width="960" alt="Rubylight’s Home while Redline streams to a phone at 120 fps, next to the page of another game in Nightjar on a phone."></a><br>
-  <sub>Rubylight on the PC, Nightjar on the phone. The pictures on this page show a demo library and simulated readings.</sub>
+  <a href="https://rubylight.de/"><img src="docs/media/readme/showcase.webp" width="900" alt="The game Redline on a monitor and on a phone. In front, Rubylight’s Home says it is playing on the phone in 2400 × 1080 at 120 fps with HDR, and that the stream is healthy."></a><br>
+  <sub><b>DEMO</b> · Every picture on this page shows a sample library with original art, and simulated readings</sub>
 </p>
 
-- **Your games on every screen in the house.** Phones, tablets, handhelds, TVs, other computers, or a browser. Up to 8K, or 4K at 120 fps with HDR, as far as your graphics card, network and screen allow.
-- **A picture that fits the device.** On Windows 11, each device can get a virtual display of its own, in its own shape and refresh rate. Your monitors come back afterwards.
-- **One PC, two people.** One plays at the desk while the other works in their own Windows desktop from a laptop, tablet or browser.
-- **Free, without an account.** Rubylight has no cloud service. [What it sends over the network](docs/privacy.md)
+- **Low latency, smooth motion.** Each picture goes straight to your graphics card's own encoder, and with Nightjar it arrives in step with your screen. [How it works](#engineered-for-low-latency)
+- **A display made for each device.** On Windows 11, your phone, TV or ultrawide gets a virtual display in its own shape and refresh rate, with HDR. Your monitors come back afterwards.
+- **Play away from home.** Directly, or over Tailscale and ZeroTier, which are built in. There is no VPN app to install. [How it finds your PC](#away-from-home)
+- **Friends join with a link.** They watch or play along in their browser, without an app or an account. [Invite a friend](#friends-join-with-a-link)
+- **Keep the moment.** Instant replay has the last 30 to 120 seconds ready to save. [From the couch](#from-the-couch)
+- **A console you will enjoy.** Games, displays, devices and live stream details, on the PC or on your phone, in 15 languages. [Take the tour](#the-console)
+
+> *“It's the lowest latency I got after testing a ton of hosts.”* — **u/LukasSTM** ([more from players](#what-players-are-saying))
+
+## Engineered for low latency
+
+A stream feels like sitting at the PC when each picture arrives soon, and when they all arrive evenly. Rubylight works on both, for every frame.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/readme/pipeline-phone-dark.svg">
+    <source media="(max-width: 600px)" srcset="docs/media/readme/pipeline-phone-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/pipeline-dark.svg">
+    <img src="docs/media/readme/pipeline-light.svg" width="900" alt="The way of a frame. On the graphics card, which the full picture never leaves: the game draws it, capture picks it up, it is converted beside the game and encoded in the card’s video chip. Then it is sent over your network, paced and with repair data, and your device shows it just before the refresh.">
+  </picture>
+</p>
+
+- **It stays on the graphics card.** With AMD and NVIDIA on Windows, each picture is captured, converted and encoded there. On Linux, DMA-BUF keeps it there wherever the desktop hands it over that way. Large frames start leaving while the last part is still being encoded.
+- **The bitrate follows your connection.** It steps down when Wi-Fi can't carry it and climbs back when it can. AMF, NVENC, Quick Sync and VA-API all change it while the stream runs.
+- **Lost packets are rebuilt.** With Leopard-RS error correction, Nightjar repairs a frame on arrival instead of asking for it again.
+- **PyroWave for fast home networks.** Up to 8 Gbps, with full 4:4:4 color in 10-bit HDR. Every picture stands alone, so a loss never smears into the next one.
+- **Color that holds up.** HDR10, HDR10+, HLG and Dolby Vision, in 10 bits and up to 8K, or 4K at 120 fps, as far as your hardware goes.
+
+Then the timing. In Nightjar, these three make the picture move the way the game does:
+
+<p align="center">
+  <a href="docs/configuration.md#picture"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/phase-lock-dark.svg">
+    <img src="docs/media/readme/phase-lock-light.svg" width="270" alt="Display Phase Lock: each frame arrives just before the screen refreshes."></picture></a>
+  <a href="client/docs/real-vrr.md"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/real-vrr-dark.svg">
+    <img src="docs/media/readme/real-vrr-light.svg" width="270" alt="Real VRR: the screen refreshes when the game has a new frame."></picture></a>
+  <a href="docs/frame-warp.md"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/frame-warp-dark.svg">
+    <img src="docs/media/readme/frame-warp-light.svg" width="270" alt="Frame Warp: a turn of the camera shows on the next refresh, while the HUD stays still."></picture></a>
+</p>
+
+**See where every millisecond goes.** Open **Stream details** while you play. Rubylight times each step on the PC, from the game's picture to the packet on its way, and shows what held a frame up.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-details-dark.webp">
+    <img src="docs/media/readme/console-details-light.webp" width="900" alt="Stream details for Redline on a phone: charts of the network round trip, the bitrate and the host processing, a bar that splits the time on the PC into capture, convert, encode, and pace and send, and the frame rate at each stage.">
+  </picture>
+</p>
+
+[Latency and smoothness](docs/performance.md) · [Frame Warp](docs/frame-warp.md) · [Real VRR](client/docs/real-vrr.md) · [PyroWave](client/docs/pyrowave-decode.md) · [Follow a single frame](docs/timing-record.md)
 
 ## Get started in three steps
 
-On Linux, run `curl -fsSL https://rubylight.de/install.sh | sh` in a terminal: it [installs the package for your distribution](docs/linux-install.md) and opens the console. Then go on with step 2.
+1. **Install Rubylight on your gaming PC.** On Windows, [download the installer](https://github.com/RamazanKara/Rubylight/releases/latest) and run it. It sets up the service and the signed drivers for virtual displays and controllers. Already using Sunshine, Apollo or Vibepollo? Replace it and keep your settings and paired devices, or [install alongside it](docs/getting-started.md#coming-from-another-host). On Linux, one command [installs the package for your distribution](docs/linux-install.md) and opens the console:
 
-1. **[Download for Windows](https://github.com/RamazanKara/Rubylight/releases/latest) and run the installer.** It sets up the Windows service and the signed drivers for the virtual display and virtual controllers. Already using Sunshine, Apollo or Vibepollo? Replace it and keep your settings and paired devices, or [install alongside it](docs/getting-started.md#coming-from-another-host).
-2. **Pair on your home network.** Open [https://localhost:47990](https://localhost:47990) on the PC and choose a password. Under **Devices**, select **Pair a device** and scan the QR code with [Nightjar](client/README.md#download). When a device requests pairing, check its name and enter the PIN it shows.
+   ```sh
+   curl -fsSL https://rubylight.de/install.sh | sh
+   ```
+
+2. **Pair on your home network.** Open [https://localhost:47990](https://localhost:47990) on the PC and choose a password. Under **Devices**, select **Pair a device** and scan the QR code with [Nightjar](client/README.md#download). With Moonlight, enter the PIN it shows.
 3. **Start Desktop or a game.** Begin with 1080p60 without HDR to check picture, sound and controls, then go up. **Home** shows how the stream is doing.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-home-dark.webp">
-    <img src="docs/media/readme/console-home-light.webp" width="49%" alt="Home when nothing streams, with Ready to play, the last game’s cover and a shelf of games.">
-  </picture>
-  <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-devices-dark.webp">
-    <img src="docs/media/readme/console-devices-light.webp" width="49%" alt="The Devices page while a TV pairs, with a field for its PIN and a sample QR code for Nightjar.">
+    <img src="docs/media/readme/console-devices-light.webp" width="900" alt="The Devices page with Pair a device open: a sample QR code to scan with Nightjar, what the new device may do, and a button to use a PIN.">
   </picture>
 </p>
 
@@ -64,41 +112,30 @@ Use the version number on the [latest download page](https://github.com/RamazanK
 
 </details>
 
-<a id="new-in-81"></a>
-
-## New in 8.1
-
-- **Your game survives a dropout.** When a device loses its connection, its virtual display stays for up to a minute while Nightjar tries to come back. Some games used to close with it.
-- **HDR in Elden Ring and similar games.** Some games keep their HDR option grey on a virtual display. Their page in the library now says what helps.
-- **A controller that works while you use the PC.** Stream a game to a tablet and keep working at the desk. Choose the controller type **Xbox 360 (works without focus)** for that game or device.
-- **Everyone with their own Steam account.** Choose an account for a device, and its Steam games start signed in with it. When the stream is over, Steam goes back to the account from before. [How it works](docs/configuration.md#steam-account-per-device)
-- **The console in your language.** It comes in 15 languages, and so do the browser player and the guest page.
-- **Play in the browser without a controller.** On a phone or tablet, **On-screen controls** puts sticks and buttons over the picture.
-- **Help when a stream stutters.** With Auto and **Stream tips** on, Home can lower the bitrate after a difficult stream. Choose **Undo** to get the previous rate back. **Graphics card check** tests the card, and you can let your own assistant read the measurements with **AI troubleshooting**.
-- **A new Nightjar.** It opens with your last game, and the menu over a running game is sorted anew. [See what changed there](client/README.md#new-in-81)
-
-[All changes](rust/RELEASE_NOTES.md)
-
 ## Play on any screen
-
-### Every device you have
 
 [Nightjar](client/README.md) is the app made alongside Rubylight, for **Android, Android TV, Fire TV, Windows, Linux, Steam Deck, macOS, iPhone, iPad, Apple TV and LG TVs**. Moonlight works too, so you can keep the app you have.
 
 <p align="center">
-  <a href="client/README.md"><img src="client/docs/assets/readme/showcase.webp" width="920" alt="Nightjar on a computer and a phone, each with the game that is running."></a>
+  <a href="client/README.md"><picture>
+    <source media="(prefers-color-scheme: dark)" srcset="client/docs/assets/readme/showcase.webp">
+    <img src="client/docs/assets/readme/showcase-light.webp" width="900" alt="Nightjar on a computer and a phone, each with the game that is running and the ones played last."></picture></a>
 </p>
 
 [Download Nightjar](https://github.com/RamazanKara/nightjar/releases/latest) · [Google Play](https://play.google.com/store/apps/details?id=com.butterpollo.client) · [Guide](client/README.md) · [Video tour](client/docs/assets/readme/nightjar-tour.mp4) · [Website](https://rubylight.de/nightjar/)
 
-Easy to miss, and mostly off until you turn it on:
+<details>
+<summary>Easy to miss: clipboard, voice chat, gyro aiming, shortcuts and more</summary>
 
-- **Copy on one side, paste on the other.** **Clipboard sync** in Nightjar's settings. The PC must allow the clipboard for that device.
-- **Aim with your phone.** **Use device motion sensors** in Nightjar on Android, iPhone and iPad, for a controller without a gyro.
-- **Talk in voice chat.** **Microphone forwarding** in Nightjar's audio settings. The PC needs Steam installed.
+- **Copy on one side, paste on the other.** Turn on **Clipboard sync** in Nightjar's settings. The PC must allow the clipboard for that device.
+- **Aim with your phone.** Turn on **Use device motion sensors** in Nightjar on Android, iPhone and iPad, for a controller without a gyro.
+- **Talk in voice chat.** Turn on **Microphone forwarding** in Nightjar's audio settings. The PC needs Steam installed.
 - **Use the device as a controller only.** On the PC, turn on **Remote Input app entry** (**Settings → Sound & controls → Input devices**), then choose **Remote Input** in Nightjar's library.
-- **Start a game from your home screen.** **Create shortcut** on a game puts it on the Android home screen, the Windows desktop or in the Linux app menu.
-- **Less banding in skies and gradients.** **10-bit SDR color** in Nightjar's video settings, for streams without HDR.
+- **Start a game from your home screen.** Choose **Create shortcut** on a game to put it on the Android home screen, the Windows desktop or in the Linux app menu.
+- **Less banding in skies and gradients.** Turn on **10-bit SDR color** in Nightjar's video settings, for streams without HDR.
+- **Everyone with their own Steam account.** Choose an account for a device, and its Steam games start signed in with it. [How it works](docs/configuration.md#steam-account-per-device)
+
+</details>
 
 ### Works with the client you already have
 
@@ -107,37 +144,79 @@ Rubylight speaks the Moonlight protocol. [Extras](docs/native-api.md) switch on 
 | Client | Platforms | What you get |
 | --- | --- | --- |
 | [Nightjar](https://github.com/RamazanKara/nightjar) ([website](https://rubylight.de/nightjar/)) | Android 7.1+, Android TV, Fire TV, Windows, Linux, Steam Deck, macOS, iOS, iPadOS, Apple TV, webOS | Everything on this page, as far as the device allows |
-| [Moonlight](https://moonlight-stream.org) | Windows, macOS, Linux, Android, iOS, Apple TV, Xbox &amp; community ports | H.264, HEVC and AV1 in SDR or HDR, plus the Couch Menu (`L3 + R3`) |
+| [Moonlight](https://moonlight-stream.org) | Windows, macOS, Linux, Android, iOS, Apple TV, Xbox &amp; community ports | H.264, HEVC and AV1 in SDR or HDR, plus the Couch menu (`L3 + R3`) |
 | [Artemis](https://github.com/ClassicOldSong/moonlight-android) | Android | Virtual displays matched to the device |
 | [Nonary’s Moonlight](https://github.com/Nonary/moonlight-qt) | Desktop (Moonlight-Qt fork) | PyroWave 4:4:4 &amp; DualSense controller speakers |
 | Browsers &amp; Samsung TVs | WebRTC (`/play`, `/guest`, `/work`) | H.264, HEVC and AV1 with HDR, surround sound, controllers and on-screen controls ([WebRTC](docs/webrtc.md)) |
 
-### In a browser, and with friends
+### In any browser
 
-On a borrowed laptop or a TV browser, open **`/play`** on your PC's address. Or send a friend a **`/guest`** link that runs out by itself, to watch or to play along. Both are off until you turn on **WebRTC server** (**Settings → Network → WebRTC**) and restart Rubylight.
+On a borrowed laptop or in a TV browser, open **`/play`** on your PC's address and pick a game. The player has sound, controllers, HDR and on-screen controls, and a menu for everything else.
 
 <p align="center">
-  <img src="docs/media/readme/browser-play.webp" width="49%" alt="The stream menu in the browser player over Redline, with sound, resolution, frame rate and codec.">
-  <img src="docs/media/readme/browser-guest.webp" width="49%" alt="A guest named Sam playing Redline in a browser, with the controls and the stream’s figures at the top.">
+  <img src="docs/media/readme/browser-play.webp" width="900" alt="The stream menu in the browser player over the game Redline: full screen, mouse lock, sound, figures and typing, with volume, special keys, resolution, frame rate and codec below.">
+</p>
+
+Turn on **WebRTC server** under **Settings → Network → WebRTC** and restart Rubylight once. [Browser streaming](docs/webrtc.md)
+
+## Away from home
+
+Your device and your PC find each other. Nightjar tries the direct way and your private networks at the same time, and the first to answer carries the stream.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/readme/away-phone-dark.svg">
+    <source media="(max-width: 600px)" srcset="docs/media/readme/away-phone-light.svg">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/away-dark.svg">
+    <img src="docs/media/readme/away-light.svg" width="900" alt="Three ways from your device to your PC at home: direct, found through the open directory OpenDHT; Tailscale, built into both apps without a system VPN; and ZeroTier, built into both apps, several networks at once. All are tried at once, and no Rubylight server is in between.">
+  </picture>
+</p>
+
+- **Direct.** Both sides open a path through their routers. They find each other through OpenDHT, a public directory, with notes only the two of them can read.
+- **Tailscale and ZeroTier, built in.** Join up to eight networks at the same time. Rubylight and Nightjar bring their own connection, so your system needs no VPN.
+- **Pair from anywhere.** With Tailscale, add the PC by its name, even if your device has never been on your home network.
+- **Wake the PC from afar.** A computer that stays on at home [passes the call on](docs/play-anywhere.md#wake-the-pc-from-away).
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-networks-dark.webp">
+    <img src="docs/media/readme/console-networks-light.webp" width="900" alt="Private networks in the console with three sample networks connected at once: one Tailscale network and two ZeroTier networks, one of them accepting subnet routes.">
+  </picture>
+</p>
+
+Turn on **Play over the internet** in both apps. You add your networks under **Settings → Network → Private networks** in the console on the PC, and under **Streaming → Private networks** in Nightjar.
+
+[Play over the internet](docs/internet-play.md) · [Private networks](docs/internet-play.md#private-networks) · [Hotels, trains and offices](docs/play-anywhere.md)
+
+## Friends join with a link
+
+Send a link that runs out by itself. Up to four friends watch your game or play along, each in their own browser, once **WebRTC server** is on.
+
+<p align="center">
+  <img src="docs/media/readme/browser-guest.webp" width="900" alt="A guest named Sam playing Redline in a browser with a controller, keyboard and mouse. The controls and the stream’s figures are at the top.">
 </p>
 
 You can also invite another paired device into a running game, move the game to another device with **Continue here**, or [set up co-op](docs/nucleus-coop.md) for up to four players, each with their own picture, sound and controller.
 
-[Browser streaming](docs/webrtc.md) · [Guest links](docs/browser-guests.md) · [Play together](docs/play-together.md) · [Away from home](docs/play-anywhere.md)
+[Guest links](docs/browser-guests.md) · [Play together](docs/play-together.md) · [Co-op](docs/nucleus-coop.md)
 
-### From the couch
+## From the couch
 
-- **Couch menu in Moonlight.** Hold `L3 + R3`, or press `Ctrl+Alt+Backspace`. Night mode, headphone surround, privacy curtain, clips, stream preset, or quit the game. The PC draws it into the picture. In Nightjar, the wheel opens shortcuts to the same controls as the stream menu.
-- **Save the last two minutes.** **Instant replay & clips** keeps the last 30 to 120 seconds ready to save, without encoding them again. Off until you turn it on (**Settings → Picture → Stream DVR and clips**).
-- **Pause a game that has no pause.** Set **Settings → Games → App behavior → Pause games** to **Allow from devices**. **Pause** works with supported single-player games when anti-cheat is off. Leave the first stream and choose **Pause and play** to start a second game if the PC has enough free memory.
-- **The game's cover instead of the desktop** while it starts, with **Settings → Games → Launch curtain**.
-- **Wake, restart or shut down the PC** from the device. [Wake it from away](docs/play-anywhere.md#wake-the-pc-from-away)
+Hold `L3 + R3` in any Moonlight app, or press `Ctrl+Alt+Backspace`, and the Couch menu opens over your game. The PC draws it into the picture, so it works on every device.
 
 <p align="center">
-  <img src="docs/media/readme/couch-menu.webp" width="49%" alt="The Couch menu over the demo game Redline, with Headphone surround in focus and exit options below.">
+  <img src="docs/media/readme/couch-menu.webp" width="900" alt="The Couch menu over the game Redline: back to game, Radeon settings, stream preset, night mode, headphone surround in focus, privacy curtain, leave, leave and restore PC, and quit game.">
+</p>
+
+- **Save the last two minutes.** Turn on **Instant replay & clips** under **Settings → Picture → Stream DVR and clips**. It keeps the last 30 to 120 seconds ready, without encoding them again.
+- **Pause a game that has no pause.** Set **Settings → Games → App behavior → Pause games** to **Allow from devices**. It works with supported single-player games when anti-cheat is off, and **Pause and play** starts a second game meanwhile.
+- **The game's cover instead of the desktop** while it starts, with **Settings → Games → Launch curtain**.
+- **Wake, restart or shut down the PC** from the device.
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-clips-dark.webp">
-    <img src="docs/media/readme/console-clips-light.webp" width="49%" alt="The Clips page, with a replay buffer of 120 seconds ready to save and five saved clips.">
+    <img src="docs/media/readme/console-clips-light.webp" width="900" alt="The Clips page: the last 120 seconds are ready to save, and five saved clips stand below with their covers, lengths and sizes.">
   </picture>
 </p>
 
@@ -145,91 +224,107 @@ You can also invite another paired device into a running game, move the game to 
 
 ## The console
 
-You set Rubylight up in a browser, on the PC or on your phone. **Home** shows the running stream, **Games** your library, **Devices** who may do what. `Ctrl+K` finds any page or setting.
+You set Rubylight up in a browser. **Home** shows the running stream, **Games** your library, **Devices** who may do what, and `Ctrl+K` finds any page or setting.
 
 <p align="center">
   <a href="docs/media/readme/console-tour.mp4"><picture>
     <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)" srcset="docs/media/readme/console-stream-light.webp">
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/readme/console-stream-dark.webp">
-    <img src="docs/media/readme/console-tour.webp" width="920" alt="A short film through the console, from the live stream and its details to one game’s settings, the main settings, pairing, the displays and saved clips.">
-  </picture></a><br>
+    <img src="docs/media/readme/console-tour.webp" width="900" alt="A short film through the console: the live stream with its privacy curtain and details, the games and one game’s own settings, a search in the settings, pairing a device, the displays and the saved clips."></picture></a><br>
   <sub><a href="docs/media/readme/console-tour.mp4">Watch the tour (MP4)</a></sub>
 </p>
 
-**Your library fills itself** from Steam, Epic Games, Battle.net, EA app, Ubisoft Connect, GOG, Xbox, Microsoft Store, Playnite and ROM folders. Give a game its own bitrate, frame limit, display mode, controller type or graphics driver profile; everything else follows **Settings**.
+**On your phone too.** Check on the stream, start a game, save a clip or let a new device in, without getting up.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-phones-dark.webp">
+    <img src="docs/media/readme/console-phones-light.webp" width="900" alt="The console on a phone, three times: Home with the running game, Games with its covers, and Clips with the replay ready to save.">
+  </picture>
+</p>
+
+**Your library fills itself** from Steam, Epic Games, Battle.net, EA app, Ubisoft Connect, GOG, Xbox, Microsoft Store, Playnite and ROM folders.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-games-dark.webp">
-    <img src="docs/media/readme/console-games-light.webp" width="49%" alt="The Games page, a wall of covers with the launcher under each game and two custom settings on Ashen Crown.">
-  </picture>
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-game-dark.webp">
-    <img src="docs/media/readme/console-game-light.webp" width="49%" alt="Ashen Crown’s page, with its cover and a maximum bitrate of its own that Reset to inherited removes.">
+    <img src="docs/media/readme/console-games-light.webp" width="900" alt="The Games page, a wall of covers with the launcher under each game. Redline is marked as running, and the rail says it is live.">
   </picture>
 </p>
 
-**Quick settings** brings smoothness, picture, sound and controls together. Encoder, capture and codec options are under **Expert**. On Windows 11 23H2 or later, the PC takes your screen's shape, ultrawide too, and changes back after the stream. During a stream, **`Ctrl+Alt+Shift+F1`** to **`F12`** switch between its displays.
+**Settings that explain themselves.** Give a game its own bitrate, frame limit, display mode, controller type or graphics driver profile. Search finds every option, tells you when it waits for another one, and brings the default back whenever you like.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-game-dark.webp">
+    <img src="docs/media/readme/console-game-light.webp" width="410" alt="The page of the game Ashen Crown with its cover, a saved clip and two settings of its own, one of them a maximum bitrate of 60 Mbps.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-search-dark.webp">
+    <img src="docs/media/readme/console-search-light.webp" width="410" alt="A search for clips in the settings: the options that need Instant replay say so, and a changed storage limit offers to go back to its default.">
+  </picture>
+</p>
+
+**Displays that sort themselves out.** Choose what your monitors do while you stream, and see real and virtual displays the way Windows arranges them. During a stream, `Ctrl+Alt+Shift+F1` to `F12` switch between them. **Privacy curtain** blanks the PC's monitors while you play elsewhere.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-settings-dark.webp">
-    <img src="docs/media/readme/console-settings-light.webp" width="49%" alt="Stream preset, virtual display, monitor, sound and pairing controls in Settings.">
+    <img src="docs/media/readme/console-settings-light.webp" width="410" alt="The settings for the virtual display and for the monitors while streaming, with a drawing: the PC’s monitors are off and the stream is the main screen.">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-displays-dark.webp">
-    <img src="docs/media/readme/console-displays-light.webp" width="49%" alt="Two monitors and a virtual display drawn to scale where Windows puts them, with the saved layout below.">
+    <img src="docs/media/readme/console-displays-light.webp" width="410" alt="The display layout, drawn to scale: a side monitor, a desk monitor and a virtual display that can be dragged into place.">
   </picture>
 </p>
 
-**See what a stream does.** **Stream details** charts the round trip, the bitrate and the time each step takes on the PC, and **Copy diagnostics** puts it all in the clipboard. **Sessions** keeps 90 days of streams. **Privacy curtain** blanks the PC's monitors while you play elsewhere.
+**Every stream on record.** The **Sessions** page keeps 90 days of them, with picture, frame rate, bitrate and loss, so you know which settings suit which device.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-details-dark.webp">
-    <img src="docs/media/readme/console-details-light.webp" width="49%" alt="Redline streaming to a phone, with charts of the network round trip, bitrate and host processing and a bar that shows where the time goes on the PC.">
-  </picture>
-  <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-sessions-dark.webp">
-    <img src="docs/media/readme/console-sessions-light.webp" width="49%" alt="The Sessions page, a list of past streams with their length, picture, frame rate, bitrate and how they ended.">
+    <img src="docs/media/readme/console-sessions-light.webp" width="900" alt="The Sessions page, a list of past streams with their game, device, length, picture, frame rate, bitrate and how they ended.">
   </picture>
 </p>
 
-[Games and apps](docs/everyday-use.md#games-and-apps) · [Display setup](docs/getting-started.md#virtual-displays-and-updates) · [Settings for one game or device](docs/configuration.md#settings-for-one-app-or-device) · [Measured latency](docs/performance.md)
+[Games and apps](docs/everyday-use.md#games-and-apps) · [Display setup](docs/getting-started.md#virtual-displays-and-updates) · [Settings for one game or device](docs/configuration.md#settings-for-one-app-or-device)
+
+## Linux and Steam Deck
+
+The Linux host streams your Wayland or X11 desktop, a single window, or a game in a Gamescope session with its own screen, sound and controls. It installs with one command on Debian, Ubuntu, Fedora, openSUSE, Arch and SteamOS.
+
+On a Steam Deck or a living room PC, the optional [Decky Loader panel](rust/decky/README.md) puts the host into Quick Access. See who is connected, pair a device with a PIN or QR code, disconnect a viewer, and start, stop or restart Rubylight without leaving Gaming Mode. It is a [separate download](docs/linux-install.md#steamos) beside the Linux packages.
+
+<p align="center">
+  <img src="docs/media/readme/deck-panel.webp" width="900" alt="The Rubylight panel at the right edge of a running game: streaming to the living room TV, with buttons to disconnect the viewer, show a pairing QR code, and restart or stop the host.">
+</p>
+
+[Install on Linux](docs/linux-install.md) · [SteamOS and the panel](docs/linux-install.md#steamos) · [Linux guide](docs/linux.md)
 
 <a id="workstations"></a>
 
 ## Work
 
-**One PC, two people.** Someone plays at the desk. Someone else opens a code editor, a terminal and shared folders from a laptop, a tablet or a browser, in a Windows desktop of their own. The game keeps its focus; the other person's keyboard, mouse, clipboard and sound stay in Work.
+**A second desktop on your PC.** Open your code editor, a terminal and shared folders in a Windows desktop of their own, from a laptop, a tablet or a browser. A game at the desk keeps its focus, and the keyboard, mouse, clipboard and sound of Work stay in Work.
 
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-workstations-dark.webp">
-    <img src="docs/media/readme/console-workstations-light.webp" width="920" alt="The PC has passed four checks and shows the Work access of three devices.">
-  </picture>
-</p>
-
-[Work on Linux](docs/linux.md#work) gives Nightjar an offline desktop with a separate clipboard and optional sound. Choose **Leave** to keep apps running. Save files in the private desktop’s Documents folder to keep them after the session ends.
-
-1. **Set it up once.** On Windows it needs the installed service and **Windows Pro, Education or Enterprise**. Open **Work** in the console to check the PC and set it up.
-2. **Decide per device.** Pairing a device for games gives it no access to Work. Open **Edit access** and choose **View**, **Control**, **Full access** or **Custom**. The list updates as devices connect.
-3. **Connect from Nightjar or a browser.** Single app windows or the whole desktop. Apps keep running when you leave, and **Emergency disconnect** at the PC ends every session at once.
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-access-dark.webp">
-    <img src="docs/media/readme/console-access-light.webp" width="49%" alt="The Work access of a laptop, with switches for viewing, control, internet access and approval at the PC.">
-  </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-active-dark.webp">
-    <img src="docs/media/readme/console-active-light.webp" width="49%" alt="A running Work session with a laptop in control, a tablet watching, live measurements and the Emergency disconnect button.">
+    <img src="docs/media/readme/console-active-light.webp" width="410" alt="A running Work session with a laptop in control, a tablet watching, its use of the PC and the Emergency disconnect button.">
+  </picture>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-access-dark.webp">
+    <img src="docs/media/readme/console-access-light.webp" width="410" alt="The Work access of a laptop, with switches for viewing, control, internet access and approval at the PC.">
   </picture>
 </p>
 
-The ordinary **Desktop** entry shares your current session. Work connections run over their own **TLS 1.3** connection, and both sides prove who they are. Forwarding of security keys (WebAuthn) stays off by default.
+1. **Set it up once.** On Windows it needs the installed service and **Windows Pro, Education or Enterprise**. Open **Work** in the console to check the PC and set it up.
+2. **Decide per device.** Pairing a device for games gives it no access to Work. Open **Edit access** and choose **View**, **Control**, **Full access** or **Custom**.
+3. **Connect from Nightjar or a browser.** Single app windows or the whole desktop. Apps keep running when you leave, and **Emergency disconnect** at the PC ends every session at once.
 
-[Work guide](docs/workstation-mode.md) · [Device permissions](docs/everyday-use.md#workstations) · [Games and Work in Nightjar](client/README.md#games-and-work)
+[Work on Linux](docs/linux.md#work) gives Nightjar an offline desktop with a separate clipboard and optional sound. Work connections run over their own **TLS 1.3** connection, and both sides prove who they are. The ordinary **Desktop** entry shares your current session.
+
+[Work guide](docs/workstation-mode.md) · [Device permissions](docs/everyday-use.md#work) · [Games and Work in Nightjar](client/README.md#games-and-work)
 
 ## AI assistants
 
@@ -241,8 +336,7 @@ An assistant such as Claude, Codex or Cursor can use the PC, if you turn it on a
   <a href="docs/media/readme/mcp-workstation-demo.mp4"><picture>
     <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)" srcset="docs/media/readme/console-mcp-active-light.webp">
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/readme/console-mcp-active-dark.webp">
-    <img src="docs/media/readme/mcp-workstation-demo.webp" width="920" alt="A short film in which an AI assistant asks to use the PC, someone approves it, its actions are listed, and Take over stops it.">
-  </picture></a><br>
+    <img src="docs/media/readme/mcp-workstation-demo.webp" width="900" alt="A short film in which an AI assistant asks to use the PC, someone approves it, its actions are listed, and Take over stops it."></picture></a><br>
   <sub><a href="docs/media/readme/mcp-workstation-demo.mp4">Watch the film (MP4)</a></sub>
 </p>
 
@@ -284,8 +378,8 @@ The same server also works with Nightjar on a computer ([setup](client/README.md
 | --- | --- |
 | **Virtual display and capture** | Rubylight's display driver (`rubylight-vdisplay`) hands finished frames straight to the encoder and offers up to 1000 Hz. Monitors use Windows Graphics Capture, with Desktop Duplication as the fallback. |
 | **Mouse pointer** | The pointer travels apart from the picture, so Nightjar and browsers draw it at the refresh rate of your screen. **Automatic mouse mode** changes between looking around in a game and pointing on the desktop. |
-| **Smooth motion** | Fixed Grid pacing and Display Phase Lock line the capture up with your screen. [Real VRR](client/docs/real-vrr.md) follows the game on screens with variable refresh, and [Frame Warp](docs/frame-warp.md) shows a turn of the camera on the next refresh. [Follow a single frame](docs/timing-record.md) |
-| **Codecs and HDR** | AMD Radeon through AMF, NVIDIA through NVENC, Intel through Quick Sync: H.264, HEVC and AV1. HDR10, HDR10+, HLG and Dolby Vision. 4:4:4 color, and [PyroWave](client/docs/pyrowave-decode.md) up to 8 Gbps for fast home networks. |
+| **Smooth motion** | Fixed Grid pacing and Display Phase Lock line the capture up with your screen. [Real VRR](client/docs/real-vrr.md) follows the game on screens with variable refresh, and [Frame Warp](docs/frame-warp.md) shows a turn of the camera on the next refresh. |
+| **Codecs and HDR** | AMD Radeon through AMF, NVIDIA through NVENC, Intel through Quick Sync, and VA-API on Linux: H.264, HEVC and AV1. HDR10, HDR10+, HLG and Dolby Vision. 4:4:4 color, and [PyroWave](client/docs/pyrowave-decode.md) up to 8 Gbps for fast home networks. |
 | **Sound** | Up to 7.1.4 Opus, lossless PCM, Dolby Digital and DD+. Sound of the game alone, separate sound per display, mixing for guests, and your device's microphone on the PC. |
 | **Controllers, mouse and keyboard** | The virtual controller can be an Xbox, DualSense ([haptics and speaker](docs/dualsense-haptics.md)), DualShock 4, Switch Pro, Switch 2 Pro or Steam Controller. Windows sees a [real mouse and keyboard](docs/virtual-mouse.md). [USB forwarding](docs/usb-forwarding.md) is optional. |
 | **Weak Wi-Fi and the internet** | Error correction repairs lost packets, the bitrate follows the connection, and a stream survives a change of network. Streams that leave your home network are encrypted when the device can do it, and [direct play over the internet](docs/internet-play.md) works without a VPN. |
@@ -297,31 +391,30 @@ The same server also works with Nightjar on a computer ([setup](client/README.md
 | | Requirement |
 | --- | --- |
 | **Windows** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. Work needs Windows Pro, Education, or Enterprise. |
-| **Graphics** | AMD Radeon with AMF and AMD Software, or NVIDIA with NVENC and its graphics driver ([NVENC](docs/nvenc.md)). AV1 on Radeon needs an RX 7000 or RX 9000 series GPU or a Radeon 780M or 890M. |
-| **Intel** | [Quick Sync](docs/quick-sync.md) probes supported codecs on an Intel GPU with its Intel graphics driver (automatic selection keeps AMD or NVIDIA preferred on multi-GPU PCs). See the [hardware matrix](docs/hardware-matrix.md) for codec availability and verification status. |
-| **Linux** | [Install the Linux host](docs/linux-install.md) with one command on Debian, Ubuntu, Fedora, openSUSE or Arch, on a Wayland or X11 desktop with PipeWire. |
-| **Network** | Local network, private VPN, or [direct internet play](docs/internet-play.md). Ethernet is recommended for the host. PyroWave works best on Gigabit Ethernet or Wi-Fi 6E/7. |
-| **Client** | Any [Moonlight-compatible client](#works-with-the-client-you-already-have) or modern WebRTC browser. |
+| **Linux** | Debian, Ubuntu, Fedora, openSUSE, Arch or SteamOS, x64, with a Wayland or X11 desktop and PipeWire. [Install guide](docs/linux-install.md) |
+| **Graphics** | AMD Radeon with AMF and AMD Software, NVIDIA with [NVENC](docs/nvenc.md), or Intel with [Quick Sync](docs/quick-sync.md). On Linux, VA-API or NVENC. Rubylight finds out by itself which codecs your graphics card encodes. |
+| **Network** | Your home network, a private network, or [direct play over the internet](docs/internet-play.md). Connect the PC by cable if you can. PyroWave works best on Gigabit Ethernet or Wi-Fi 6E/7. |
+| **Client** | Any [Moonlight-compatible client](#works-with-the-client-you-already-have) or a modern browser. |
 
-The [hardware matrix](docs/hardware-matrix.md) records what has been tested on each GPU generation, Windows version, and client, with evidence for each entry.
+The [hardware matrix](docs/hardware-matrix.md) lists the codecs and features by graphics card, Windows version and client.
 
 ## Documentation
 
 | Topic | Document |
 | --- | --- |
 | Installing, pairing, and the first stream | [Getting started](docs/getting-started.md) |
-| Streaming isolated Windows apps | [Work](docs/workstation-mode.md) |
+| The Linux host and SteamOS | [Install on Linux](docs/linux-install.md) · [Linux guide](docs/linux.md) |
+| Playing away from home | [Play over the internet](docs/internet-play.md) · [Private networks](docs/internet-play.md#private-networks) |
+| Co-op, guests, and browsers | [Co-op](docs/nucleus-coop.md) · [Guests in the browser](docs/browser-guests.md) · [Browser streaming](docs/webrtc.md) |
+| Displays, HDR, codecs, audio, controllers, per-game settings, and every configuration key | [Configuration](docs/configuration.md) |
+| Pairing, picture, color, smoothness, and update problems | [Troubleshooting](docs/troubleshooting.md) |
+| Your own desktop for work, from another device | [Work](docs/workstation-mode.md) |
 | Remote AI control, guardrails, and standalone `rubylight-mcp` server | [MCP Computer Use](docs/mcp-computer-use.md) |
 | Letting an AI assistant find the cause of a stream problem | [AI troubleshooting](docs/ai-troubleshooting.md) |
-| Displays, HDR, codecs, audio, controllers, per-game settings, and every configuration key | [Configuration](docs/configuration.md) |
-| Pairing, picture, colour, smoothness, and update problems | [Troubleshooting](docs/troubleshooting.md) |
-| Complete feature list | [Features](docs/features.md) |
-| Playing away from home | [Play over the internet](docs/internet-play.md) |
-| Co-op, guests, and browsers | [Co-op](docs/nucleus-coop.md) · [Guests in the browser](docs/browser-guests.md) · [Browser streaming](docs/webrtc.md) |
-| Camera turns on the client’s next refresh | [Frame Warp](docs/frame-warp.md) |
-| Variable refresh rate | [Real VRR](client/docs/real-vrr.md) |
 | Latency, smoothness, timings, and measuring your own setup | [Performance](docs/performance.md) · [Timing record](docs/timing-record.md) |
-| Tested GPUs, Windows versions, and clients | [Hardware matrix](docs/hardware-matrix.md) |
+| Camera turns on the next refresh, and variable refresh rate | [Frame Warp](docs/frame-warp.md) · [Real VRR](client/docs/real-vrr.md) |
+| Complete feature list | [Features](docs/features.md) |
+| Graphics cards, Windows versions, and clients | [Hardware matrix](docs/hardware-matrix.md) |
 | Internal host architecture | [Architecture](docs/architecture.md) |
 | What the host sends over the network | [Privacy](docs/privacy.md) |
 | Integrations | [HTTP API](docs/api.md) · [Native API](docs/native-api.md) · [Webhooks](docs/webhooks.md) |
@@ -330,24 +423,14 @@ The [hardware matrix](docs/hardware-matrix.md) records what has been tested on e
 
 ## What players are saying
 
-<details>
-<summary>Read feedback from players</summary>
-
-- *“The host latency on my RX 6900 XT is outstanding”* — **almosnagy**
-- *“My Xbox Series X streaming at 4K120 HEVC HDR has been extremely stable.”* — **j-scrizz**
 - *“Fantastic job! Host processing latency has never been this low 🎉.”* — **u/Short_Dimension7967**
-- *“It's the lowest latency I got after testing a ton of hosts.”* — **u/LukasSTM**
+- *“The difference was especially noticeable when streaming from work over Tailscale.”* — **u/Amaanx6191**
 - *“My encoding times are actually slashed in half which is incredible.”* — **u/astero-dax**
-- *“Really liking this setup, thanks for giving AMD some love!”* — **duwial**
 - *“Gameplay felt very smooth.”* — **j-scrizz**
 - *“stream is running flawlessly.”* — **SirvanD**
-- *“So far, I'm really enjoying my 9070 XT.”* — **RunAway189**
 - *“You have been doing an awesome job putting time where it matters.”* — **mdahal**
-- *“Runs amazing on my 6900XT. There is a noticable improvement in latency the host latency is now much better too.”* — **u/ChartFlashy6299**
-- *“The difference was especially noticeable when streaming from work over Tailscale.”* — **u/Amaanx6191**
+- *“Really liking this setup, thanks for giving AMD some love!”* — **duwial**
 - *“I absolutely love what you have done here.”* — **u/AlphaLo**
-
-</details>
 
 ## Building from source
 
@@ -366,9 +449,11 @@ The [build guide](docs/building.md) lists the prerequisites, options, and output
 
 Report problems in [GitHub issues](https://github.com/RamazanKara/Rubylight/issues/new/choose) and attach the support bundle from the console’s **Help** page. [Sponsorship](https://github.com/sponsors/RamazanKara) and [Buy Me a Coffee](https://buymeacoffee.com/RamazanKara) go towards a code signing certificate for the installer and the virtual display driver ([#55](https://github.com/RamazanKara/Rubylight/issues/55)).
 
+<a id="new-in-81"></a>
+
 ## Project status
 
-- Rubylight is developed on `main` for AMD Radeon GPUs with AMF, NVIDIA GPUs with NVENC, and Intel GPUs with Quick Sync codec detection. Nightjar is the matching client. Patch releases fix bugs and minor releases add features. The [release notes](rust/RELEASE_NOTES.md) list every change.
+- Rubylight is developed on `main` for Windows and Linux PCs with AMD, NVIDIA and Intel graphics. Nightjar is the matching client. Patch releases fix bugs and minor releases add features. The [release notes](rust/RELEASE_NOTES.md) list every change.
 - Rubylight was called **Butterpollo** until October 2026. The executable (`butterpollo.exe`), the profile folder (`%ProgramData%\Butterpollo`), and the `BUTTERPOLLO_*` environment variables keep that name, so existing installations and scripts continue to work.
 
 ## Credits and license
