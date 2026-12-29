@@ -74,7 +74,7 @@ export const apps = {
 export const wall = {
   title: { en: 'There’s a lot more inside.', de: 'Da steckt noch viel mehr drin.' },
   lead: { en: 'Twelve of {n} features, each in its own little room.', de: 'Zwölf von {n} Funktionen, jede in ihrem eigenen kleinen Zimmer.' },
-  features: ['dualsense', 'clips', 'steam-accounts', 'continue-here', 'surround', 'files', 'curtain', 'suspend', 'stream-doctor', 'gyro', 'assistant', 'frame-warp'],
+  features: ['dualsense', 'clips', 'steam-accounts', 'continue-here', 'surround', 'files', 'control-center', 'suspend', 'stream-doctor', 'gyro', 'internet', 'frame-warp'],
 }
 
 /** Said in public and collected in the two READMEs, word for word: the three letters, then the short notes. On the German
@@ -300,8 +300,8 @@ export const questions = {
       room: 'own-screen',
       ask: { en: 'Does it run on Linux?', de: 'Läuft es auch unter Linux?' },
       say: {
-        en: `Yes, both do. New in ${checked.version}: Rubylight streams from your Linux PC, too. One line in a terminal installs it on Ubuntu, Debian, Fedora, openSUSE, Arch or SteamOS, and your games or the whole desktop are on every screen. New versions install right from Nightjar. And Nightjar plays on Linux, on the Steam Deck as well.`,
-        de: `Ja, beide. Neu in ${checked.version}: Rubylight streamt auch von deinem Linux-PC. Eine Zeile im Terminal installiert es auf Ubuntu, Debian, Fedora, openSUSE, Arch oder SteamOS, und deine Spiele oder der ganze Desktop sind auf jedem Bildschirm. Neue Versionen installierst du direkt aus Nightjar. Und Nightjar spielt unter Linux, auch auf dem Steam Deck.`,
+        en: `Yes, both do. New in ${checked.version}: Rubylight streams from your Linux PC, too. One line in a terminal installs it on Ubuntu, Debian, Fedora, openSUSE, Arch or SteamOS, and your games or the whole desktop are on every screen. New versions install right from Nightjar. On SteamOS, an optional Decky plugin puts Rubylight into Quick Access. And Nightjar plays on Linux, on the Steam Deck as well.`,
+        de: `Ja, beide. Neu in ${checked.version}: Rubylight streamt auch von deinem Linux-PC. Eine Zeile im Terminal installiert es auf Ubuntu, Debian, Fedora, openSUSE, Arch oder SteamOS, und deine Spiele oder der ganze Desktop sind auf jedem Bildschirm. Neue Versionen installierst du direkt aus Nightjar. Auf SteamOS holt ein optionales Decky-Plugin Rubylight in den Schnellzugriff. Und Nightjar spielt unter Linux, auch auf dem Steam Deck.`,
       },
       more: { text: { en: 'Rubylight on Linux, step by step', de: 'Rubylight unter Linux, Schritt für Schritt (Englisch)' }, guide: 'linux-install' },
     },
@@ -336,8 +336,8 @@ export const questions = {
       room: 'stream-doctor',
       ask: { en: 'Does it work with my TV?', de: 'Geht es mit meinem Fernseher?' },
       say: {
-        en: 'Google TV, Android TV and Fire TV with Fire OS get Nightjar for free through the Downloader app. LG TVs from 2018 or later get it through LG’s developer mode. On an Apple TV you play with Moonlight from the App Store, and on a Samsung TV right in the browser. Then pair a controller with the TV, and off you go.',
-        de: 'Google TV, Android TV und Fire TV mit Fire OS bekommen Nightjar kostenlos über die App Downloader. LG-Fernseher ab 2018 bekommen es über den Entwicklermodus von LG. Auf dem Apple TV spielst du mit Moonlight aus dem App Store und auf einem Samsung-Fernseher direkt im Browser. Dann noch einen Controller mit dem Fernseher koppeln, und los geht es.',
+        en: 'Google TV, Android TV and Fire TV with Fire OS get Nightjar for free through the Downloader app. LG TVs from 2018 or later get it through LG’s developer mode. On an Apple TV you play with Moonlight from the App Store, or you install Nightjar yourself. On a Samsung TV you play right in the browser. Then pair a controller with the TV, and off you go.',
+        de: 'Google TV, Android TV und Fire TV mit Fire OS bekommen Nightjar kostenlos über die App Downloader. LG-Fernseher ab 2018 bekommen es über den Entwicklermodus von LG. Auf dem Apple TV spielst du mit Moonlight aus dem App Store, oder du installierst Nightjar selbst. Auf einem Samsung-Fernseher spielst du direkt im Browser. Dann noch einen Controller mit dem Fernseher koppeln, und los geht es.',
       },
       more: { text: { en: 'Every TV, step by step', de: 'Alle Fernseher, Schritt für Schritt' }, route: 'works' },
     },
@@ -363,8 +363,8 @@ export const questions = {
       room: 'internet',
       ask: { en: 'Do I need the internet?', de: 'Brauche ich Internet?' },
       say: {
-        en: 'At home the game goes straight from your PC to your device, over your own network. Away from home, “Play over the internet” finds a direct, encrypted way to your PC, and Tailscale and other VPNs work as well.',
-        de: 'Zu Hause geht das Spiel direkt vom PC zu deinem Gerät, über dein eigenes Netzwerk. Unterwegs findet „Über das Internet spielen“ einen direkten, verschlüsselten Weg zu deinem PC, und Tailscale und andere VPNs gehen genauso.',
+        en: 'At home the game goes straight from your PC to your device, over your own network. Away from home, “Play over the internet” finds a direct, encrypted way to your PC. Tailscale and ZeroTier are built into both apps as a second way, with no VPN app beside them. And if you already use a VPN of your own, that works, too.',
+        de: 'Zu Hause geht das Spiel direkt vom PC zu deinem Gerät, über dein eigenes Netzwerk. Unterwegs findet „Über das Internet spielen“ einen direkten, verschlüsselten Weg zu deinem PC. Als zweiter Weg stecken Tailscale und ZeroTier schon in beiden Apps, ganz ohne VPN-App daneben. Und wenn du schon ein eigenes VPN hast, geht es damit genauso.',
       },
       more: { text: { en: 'Playing away from home', de: 'Unterwegs spielen (Englisch)' }, guide: 'play-anywhere' },
     },

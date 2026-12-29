@@ -36,7 +36,7 @@ const alone = (stop: number) => {
         <p class="lead">{hero.lead[lang]}</p>
         <Actions lang={lang} />
         <div class="small beside">
-          <ul class="facts" role="list">{hero.facts[lang].map((fact) => <li><Icon name="check" size={18} />{fact}</li>)}</ul>
+          <ul class="facts" role="list"><li><Icon name="check" size={18} /><a href="#one-picture">{hero.delay[lang]}</a></li>{hero.facts[lang].map((fact) => <li><Icon name="check" size={18} />{fact}</li>)}</ul>
           <p class="switching"><a href="#switching">{hero.switching[lang]}</a></p>
         </div>
       </div>
@@ -67,7 +67,7 @@ const alone = (stop: number) => {
         <div class="words" data-words>
           <div class="small below">
             <p class="fine">{stage.note[lang]}</p>
-            <ul class="facts" role="list">{hero.facts[lang].map((fact) => <li><Icon name="check" size={18} />{fact}</li>)}</ul>
+            <ul class="facts" role="list"><li><Icon name="check" size={18} /><a href="#one-picture">{hero.delay[lang]}</a></li>{hero.facts[lang].map((fact) => <li><Icon name="check" size={18} />{fact}</li>)}</ul>
             <p class="switching"><a href="#switching">{hero.switching[lang]}</a></p>
           </div>
           <div class="half">
@@ -358,6 +358,18 @@ const alone = (stop: number) => {
     gap: var(--space-2);
   }
 
+  .facts a {
+    position: relative;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  }
+
+  /* as high as a finger needs, without moving the lines apart */
+  .facts a::after {
+    content: '';
+    position: absolute;
+    inset: -12px 0;
+  }
+
   .switching {
     font-size: var(--text-sm);
   }
@@ -596,7 +608,7 @@ const alone = (stop: number) => {
   /* a low window: the headline keeps its distance from the bar */
   @media (max-height: 760px) and (min-width: 900px) {
     .hero .words > .display {
-      font-size: min(var(--display), 10svh);
+      font-size: min(var(--display), 8.8svh);
     }
   }
 
@@ -715,6 +727,11 @@ const alone = (stop: number) => {
       scroll-margin-block-start: calc(var(--show) - var(--head) - var(--space-4));
     }
 
+    /* and so does whatever the keyboard goes to */
+    .way :global(:is(a, button, summary)) {
+      scroll-margin-block-start: calc(var(--show) - var(--head) + var(--space-5));
+    }
+
     .stop:has(+ .tunnel) {
       padding-block-end: 6svh;
     }
@@ -769,6 +786,10 @@ const alone = (stop: number) => {
 
     .stop {
       padding-block-end: var(--space-7);
+      scroll-margin-block-start: 0;
+    }
+
+    .way :global(:is(a, button, summary)) {
       scroll-margin-block-start: 0;
     }
   }

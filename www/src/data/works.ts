@@ -1201,10 +1201,16 @@ export const network: Topic[] = [
         'Without Tailscale: turn on *Settings → Network → Discovery and internet → Play over the internet* in Rubylight, restart it and open Nightjar once at home.',
         'Ohne Tailscale: Schalte in Rubylight *Einstellungen → Netzwerk → Erkennung und Internet → Über das Internet spielen* ein, starte es neu und öffne Nightjar einmal zu Hause.',
       ),
+      step(
+        'With *Play over the internet* on in both apps, Tailscale and ZeroTier also run right inside them: join the same network under *Private networks* in Rubylight and in Nightjar.',
+        'Ist *Über das Internet spielen* in beiden Apps an, laufen Tailscale und ZeroTier auch direkt darin: Tritt in Rubylight und in Nightjar unter *Private Netzwerke* demselben Netzwerk bei.',
+        { link: guide('internet-play/#private-networks', 'Private networks, step by step', 'Private Netzwerke, Schritt für Schritt') },
+      ),
     ],
     links: [guide('play-anywhere/', 'Every way to play away from home', 'Alle Wege, unterwegs zu spielen')],
     sources: [
       'docs/play-anywhere.md, “Tailscale or another VPN”, “Play over the internet”',
+      'docs/internet-play.md, “Private networks”',
       'client/docs/pairing.md, “Find the PC”',
       'client/docs/faq.md, “Can I stream outside my home network?”',
     ],

@@ -59,7 +59,7 @@ export const areas = [
     id: 'away',
     name: { en: 'Away from home', de: 'Unterwegs' },
     lead: { en: 'Your PC stays at home. Your games come along.', de: 'Dein PC bleibt zu Hause. Deine Spiele kommen mit.' },
-    best: ['internet', 'reconnect', 'roaming', 'adaptive-bitrate'],
+    best: ['internet', 'private-networks', 'reconnect', 'adaptive-bitrate'],
   },
   {
     id: 'work',
@@ -250,8 +250,8 @@ export const features: Feature[] = [
     area: 'picture',
     name: { en: 'Smooth over Wi-Fi on your TV', de: 'Flüssig im WLAN am Fernseher' },
     text: {
-      en: 'Your TV concentrates on the stream: on Android 13 and newer, it stops looking for other devices while you play. On a TCL TV, 54 pauses a minute became 3.',
-      de: 'Dein Fernseher konzentriert sich auf den Stream: Mit Android 13 oder neuer hört er auf, beim Spielen nach anderen Geräten zu suchen. Auf einem TCL wurden aus 54 Pausen pro Minute 3.',
+      en: 'Your TV concentrates on the stream: on Android 13 and newer, it stops looking for other devices while you play, and the little pauses that causes all but disappear.',
+      de: 'Dein Fernseher konzentriert sich auf den Stream: Mit Android 13 oder neuer sucht er beim Spielen nicht nach anderen Geräten, und die kleinen Pausen davon verschwinden fast ganz.',
     },
     on: ['android'],
     guide: 'nightjar/stream-health/#a-tv-that-listens-for-other-devices',
@@ -888,6 +888,20 @@ export const features: Feature[] = [
     since: '8.1',
   },
   {
+    // rust/decky/README.md, "Rubylight in Quick Access"
+    id: 'host-decky',
+    area: 'games',
+    name: { en: 'Rubylight in Quick Access', de: 'Rubylight im Schnellzugriff' },
+    text: {
+      en: 'With the optional Decky plugin, you start Rubylight, pair a device and see who is playing without leaving Game Mode.',
+      de: 'Mit dem optionalen Decky-Plugin startest du Rubylight, koppelst Geräte und siehst, wer gerade spielt, ohne den Spielmodus zu verlassen.',
+    },
+    on: 'any',
+    guide: 'linux-install/#steamos',
+    pc: 'linux',
+    since: '8.1',
+  },
+  {
     id: 'last-game',
     area: 'games',
     name: { en: 'Your last game is waiting', de: 'Dein letztes Spiel wartet schon' },
@@ -1004,6 +1018,18 @@ export const features: Feature[] = [
     },
     on: mobile,
     guide: 'nightjar/settings/#app',
+    since: '8.1',
+  },
+  {
+    id: 'top-shelf',
+    area: 'games',
+    name: { en: 'Your games on the Apple TV Home Screen', de: 'Deine Spiele auf dem Startbildschirm des Apple TV' },
+    text: {
+      en: 'Put Nightjar in the top row, and up to 12 games you played recently appear above it. Choose one, and its page opens.',
+      de: 'Leg Nightjar in die oberste Reihe, und darüber erscheinen bis zu 12 zuletzt gespielte Spiele. Wähl eins aus, und seine Seite öffnet sich.',
+    },
+    on: ['appletv'],
+    guide: 'nightjar/tvos/#top-shelf',
     since: '8.1',
   },
   {
@@ -1313,8 +1339,8 @@ export const features: Feature[] = [
     area: 'together',
     name: { en: 'Split screen, unsplit', de: 'Geteilter Bildschirm, ungeteilt' },
     text: {
-      en: 'With Nucleus Co-op, up to four players each get a whole picture, their own sound and their own controller.',
-      de: 'Mit Nucleus Co-op bekommen bis zu vier Spieler je ein ganzes Bild, eigenen Ton und einen eigenen Controller.',
+      en: 'With the co-op helper on the PC, up to four players each get a whole picture, their own sound and their own controller.',
+      de: 'Mit dem Koop-Helfer am PC bekommen bis zu vier Spieler je ein ganzes Bild, eigenen Ton und einen eigenen Controller.',
     },
     on: 'any',
     guide: 'nucleus-coop/',
@@ -1355,6 +1381,19 @@ export const features: Feature[] = [
     },
     on: 'nightjar',
     guide: 'internet-play/',
+  },
+  {
+    // docs/internet-play.md, "Private networks"
+    id: 'private-networks',
+    area: 'away',
+    name: { en: 'Tailscale and ZeroTier, built in', de: 'Tailscale und ZeroTier, schon eingebaut' },
+    text: {
+      en: 'Rubylight and Nightjar join your private network themselves, with no VPN app beside them: a second way home when the direct one is blocked.',
+      de: 'Rubylight und Nightjar treten deinem privaten Netzwerk selbst bei, ohne VPN-App daneben: ein zweiter Weg nach Hause, wenn der direkte versperrt ist.',
+    },
+    on: 'nightjar',
+    guide: 'internet-play/#private-networks',
+    since: '8.1',
   },
   {
     id: 'reconnect',
@@ -1483,6 +1522,18 @@ export const features: Feature[] = [
     since: '8.1',
   },
   {
+    id: 'desktop-text',
+    area: 'work',
+    name: { en: 'A preset for reading and working', de: 'Eine Vorgabe zum Lesen und Arbeiten' },
+    text: {
+      en: '“Desktop text” brings the PC’s desktop in your screen’s own resolution, at up to 60 calm frames per second.',
+      de: '„Desktop-Text“ holt den Desktop des PCs in der Auflösung deines Bildschirms, mit bis zu 60 ruhigen Bildern pro Sekunde.',
+    },
+    on: 'nightjar',
+    guide: 'nightjar/settings/#presets',
+    since: '8.1',
+  },
+  {
     id: 'app-windows',
     area: 'work',
     name: { en: 'Single programs, as windows', de: 'Einzelne Programme als Fenster' },
@@ -1574,8 +1625,8 @@ export const features: Feature[] = [
     area: 'yours',
     name: { en: 'Set it up from your phone', de: 'Vom Handy aus eingerichtet' },
     text: {
-      en: 'Rubylight’s settings open in the browser, now in 15 languages, with a search that finds everything.',
-      de: 'Die Einstellungen von Rubylight öffnen sich im Browser, jetzt in 15 Sprachen, auch auf Deutsch, mit einer Suche, die alles findet.',
+      en: 'Rubylight’s settings open in the browser, in 15 languages. The search finds everything, and pictures show what a choice changes.',
+      de: 'Die Einstellungen von Rubylight öffnen sich im Browser, auch auf Deutsch. Die Suche findet alles, und Bilder zeigen, was eine Wahl verändert.',
     },
     on: 'any',
     guide: 'everyday-use/#the-console',

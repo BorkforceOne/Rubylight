@@ -26,7 +26,7 @@ const en = {
   title: 'Rubylight for Windows and Linux: PC games on every screen',
   description: 'Get Rubylight free for Windows and Linux, and play your PC games on every screen you own: up to 8K and 500 fps, HDR, surround sound and any controller.',
   heading: 'The PC your whole house plays on.',
-  lead: 'Install Rubylight once, and your games are on every screen: in up to 8K and HDR, with surround sound and the controller you already have.',
+  lead: 'Install Rubylight once, and your games are on every screen: smooth and with little delay, in up to 8K and HDR, with the controller you already have.',
   picture: 'A paper house, cut open. The PC glows in the attic, and somebody plays in every room.',
 
   windows: { get: 'Download Rubylight for Windows', free: 'Free, without ads and without sign-up.', signed: 'Signed by' },
@@ -239,7 +239,7 @@ const de: PcText = {
   description:
     'Rubylight kostenlos für Windows und Linux: Spiel deine PC-Spiele auf jedem Bildschirm, mit bis zu 8K und 500 fps, HDR, Surround-Ton und jedem Controller.',
   heading: 'Der PC, auf dem das ganze Haus spielt.',
-  lead: 'Installiere Rubylight einmal, und deine Spiele sind auf jedem Bildschirm: in bis zu 8K und HDR, mit Surround-Ton und dem Controller, den du schon hast.',
+  lead: 'Installiere Rubylight einmal, und deine Spiele sind auf jedem Bildschirm: flüssig und mit wenig Verzögerung, in bis zu 8K und HDR, mit dem Controller, den du hast.',
   picture: 'Ein aufgeschnittenes Papierhaus. Unter dem Dach leuchtet der PC, und in jedem Zimmer spielt jemand.',
 
   windows: { get: 'Rubylight für Windows herunterladen', free: 'Kostenlos, ohne Werbung und ohne Registrierung.', signed: 'Signiert von' },

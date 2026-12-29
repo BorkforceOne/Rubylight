@@ -20,8 +20,8 @@ interface StopText {
 export const meta = {
   title: { en: 'Rubylight: stream PC games to your TV, phone or handheld', de: 'Rubylight: PC-Spiele auf Fernseher und Handy streamen' },
   description: {
-    en: 'Play your PC games on the TV, phone, Steam Deck or laptop, in up to 8K and HDR. Move a game from room to room, or bring in a friend. Free and open source.',
-    de: 'Spiel deine PC-Spiele auf TV, Handy, Steam Deck oder Laptop, in bis zu 8K und HDR. Wechsle mitten im Spiel das Gerät, hol Freunde dazu. Kostenlos, quelloffen.',
+    en: 'Play your PC games on the TV, phone, Steam Deck or laptop: low delay, up to 8K and HDR. Take a game from room to room or bring in a friend. Free, open source.',
+    de: 'Spiel deine PC-Spiele auf TV, Handy, Steam Deck oder Laptop: wenig Verzögerung, bis zu 8K und HDR. Wechsle das Gerät, hol Freunde dazu. Kostenlos, quelloffen.',
   },
 } satisfies Record<string, Text>
 
@@ -29,8 +29,8 @@ export const hero = {
   /** Its two halves: the line breaks between them wherever there is room for that. */
   title: { en: ['Play your PC games', 'in any room.'], de: ['Deine PC-Spiele', 'in jedem Zimmer.'] },
   lead: {
-    en: 'Rubylight streams them from your Windows or Linux PC. Nightjar shows them on your TV, phone, handheld or laptop, and the game moves along when you do.',
-    de: 'Rubylight streamt sie von deinem PC mit Windows oder Linux. Nightjar zeigt sie auf Fernseher, Handy, Handheld oder Laptop, und das Spiel zieht mit dir um.',
+    en: 'Rubylight streams them from your Windows or Linux PC. Nightjar shows them on your TV, phone, handheld or laptop, and the game comes along.',
+    de: 'Rubylight streamt sie von deinem PC mit Windows oder Linux. Nightjar zeigt sie auf Fernseher, Handy, Handheld oder Laptop, und das Spiel kommt mit.',
   },
   pc: { en: 'Get Rubylight', de: 'Rubylight holen' },
   nightjar: { en: 'Get Nightjar', de: 'Nightjar holen' },
@@ -42,15 +42,26 @@ export const hero = {
     free: { en: 'Free and open source, no sign-up.', de: 'Kostenlos und quelloffen, ohne Registrierung.' },
   },
   shared: { en: 'Open this on the PC with your games: rubylight.de/pc', de: 'Auf dem PC mit deinen Spielen öffnen: rubylight.de/pc' },
+  /** The first of the facts leads to the part of the page that shows it. */
+  delay: { en: 'Low delay, measured', de: 'Wenig Verzögerung, nachgemessen' },
   facts: {
-    en: ['Up to 8K, in HDR', 'Up to 500 fps, with VRR', 'Your launchers, one library', 'Friends join with a link', 'Works with Moonlight', 'Free and open source'],
+    en: [
+      'Up to 500 fps, with VRR',
+      'Up to 8K, in HDR',
+      'Your launchers, one library',
+      'Friends join in the browser',
+      'Tailscale and ZeroTier built in',
+      'Works with Moonlight',
+      'Free and open source, no sign-up',
+    ],
     de: [
-      'Bis zu 8K, in HDR',
       'Bis zu 500 fps, mit VRR',
+      'Bis zu 8K, in HDR',
       'Deine Launcher, eine Bibliothek',
-      'Freunde kommen per Link dazu',
+      'Freunde spielen im Browser mit',
+      'Tailscale und ZeroTier eingebaut',
       'Läuft mit Moonlight',
-      'Kostenlos und quelloffen',
+      'Kostenlos, ohne Registrierung',
     ],
   },
   switching: { en: 'On Sunshine, Apollo or Vibepollo? Your devices stay paired.', de: 'Du nutzt Sunshine, Apollo oder Vibepollo? Deine Geräte bleiben gekoppelt.' },
@@ -169,7 +180,7 @@ export const stops: StopText[] = [
     },
     points: [
       { en: 'Straight to your PC, without a VPN', de: 'Direkt zu deinem PC, ohne VPN' },
-      { en: 'Lost packets are replaced on the spot', de: 'Verlorene Pakete werden sofort ersetzt' },
+      { en: 'Or over Tailscale or ZeroTier, built into both apps', de: 'Oder über Tailscale oder ZeroTier, in beide Apps eingebaut' },
       { en: 'The picture adapts to your connection', de: 'Das Bild passt sich deiner Verbindung an' },
     ],
     more: { text: { en: 'Everything for playing away from home', de: 'Alles fürs Spielen unterwegs' }, route: 'features', at: 'away' },

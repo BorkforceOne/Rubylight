@@ -38,6 +38,11 @@ const { hand } = hero
     white-space: nowrap;
   }
 
+  /* against the night sky, a fine edge shows the second button as well as the first */
+  :is(.actions, .hand) :global(.button:not(.primary)) {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 24%, transparent);
+  }
+
   @media (max-width: 339px) {
     .actions :global(.button) {
       max-inline-size: 100%;

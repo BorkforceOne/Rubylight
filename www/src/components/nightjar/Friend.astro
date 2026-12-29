@@ -43,7 +43,7 @@ const way = 'M549 266C500 214 424 222 416 268S482 338 520 300 492 236 566 246 64
         {t.steps.map(([title, line]) => <li><h3 class="subhead">{title}</h3><p>{line}</p></li>)}
       </ol>
     </div>
-    <p class="fine">{t.tag}</p>
+    <p class="browser">{t.browser} <a href="/docs/browser-guests/" hreflang={lang === 'en' ? undefined : 'en'}>{t.browserMore}</a></p>
   </div>
 </section>
 
@@ -165,8 +165,9 @@ const way = 'M549 266C500 214 424 222 416 268S482 338 520 300 492 236 566 246 64
     margin-block-start: var(--space-2);
   }
 
-  .fine {
+  .browser {
     max-inline-size: 90ch;
+    font-size: var(--text-sm);
   }
 
   @media (min-width: 800px) {

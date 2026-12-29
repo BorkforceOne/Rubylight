@@ -149,8 +149,8 @@ export const rooms: Room[] = [
     // docs/internet-play.md:5, 8 and “The order a device tries”
     id: 'internet',
     text: t(
-      'In the hotel, on the train, at your parents’: your PC is where it always is, and your games are with you. “Play over the internet” finds a direct, encrypted way to it, without a VPN and without a server in between. Your router stays as it is.',
-      'Im Hotel, im Zug, bei den Eltern: Dein PC steht, wo er immer steht, und deine Spiele sind bei dir. „Über das Internet spielen“ findet einen direkten, verschlüsselten Weg zu ihm, ohne VPN und ohne Server dazwischen. Am Router bleibt alles, wie es ist.',
+      'In the hotel, on the train, at your parents’: your PC is where it always is, and your games are with you. “Play over the internet” finds a direct, encrypted way to it, without a VPN and without a server in between. If that way is blocked, Tailscale and ZeroTier are built into both apps.',
+      'Im Hotel, im Zug, bei den Eltern: Dein PC steht, wo er immer steht, und deine Spiele sind bei dir. „Über das Internet spielen“ findet einen direkten, verschlüsselten Weg zu ihm, ohne VPN und ohne Server dazwischen. Ist der versperrt, stecken Tailscale und ZeroTier schon in beiden Apps.',
     ),
   },
   {
@@ -214,8 +214,8 @@ export const rooms: Room[] = [
     // docs/nucleus-coop.md:5-16, docs/play-together.md:40
     id: 'split-screen',
     text: t(
-      'A game for four on one PC, and nobody shares a screen. Nucleus Co-op starts the game once for each player, and Rubylight sends every one of them to a device of its own: a whole picture, its own sound and its own controller.',
-      'Ein Spiel für vier an einem PC, und niemand teilt sich einen Bildschirm. Nucleus Co-op startet das Spiel für jeden Spieler einmal, und Rubylight schickt jedes auf ein eigenes Gerät: mit ganzem Bild, eigenem Ton und eigenem Controller.',
+      'A game for four on one PC, and nobody shares a screen. A co-op helper starts the game once for each player, and Rubylight sends every one of them to a device of its own: a whole picture, its own sound and its own controller.',
+      'Ein Spiel für vier an einem PC, und niemand teilt sich einen Bildschirm. Ein Koop-Helfer startet das Spiel für jeden Spieler einmal, und Rubylight schickt jedes auf ein eigenes Gerät: mit ganzem Bild, eigenem Ton und eigenem Controller.',
     ),
   },
   {
