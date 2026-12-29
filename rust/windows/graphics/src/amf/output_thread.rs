@@ -28,8 +28,7 @@ pub(super) struct ExtractedOutput {
 
 /// One queued item produced by [`OutputThread`].
 pub(super) enum QueuedOutput {
-    /// Raw `AMFData*` handle (used when focus feedback or unit logging needs
-    /// direct buffer properties, and in unit tests).
+    /// Raw `AMFData*` handle for focus feedback and unit tests.
     Raw(AMF_RESULT, usize),
     /// Fully extracted bitstream bytes with `AMFBuffer` already released.
     Extracted(ExtractedOutput),
@@ -43,7 +42,7 @@ struct Shared {
     /// Frames are in flight: query them.
     wanted: AtomicBool,
     /// Whether `amf-output` may extract bitstream bytes and immediately release `AMFBuffer`.
-    /// Turned off when unit logging or Encoder Focus QP-map feedback needs raw buffer properties.
+    /// Turned off when Encoder Focus QP-map feedback needs raw buffer properties.
     extract: AtomicBool,
     stop: AtomicBool,
 }

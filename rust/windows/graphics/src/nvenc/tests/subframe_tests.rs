@@ -365,6 +365,21 @@ fn slice_delivery_reads_p_frames_slice_by_slice_in_subframe_mode() -> Result<()>
     encoder.submit(slot, None, false, Instant::now())?;
     assert!(!encoder.poll()?[0].reencoded);
     assert_eq!(encoder.reencoded_cuts, 0);
+
+    // A surprise IDR still counts as a full picture even when the last unit
+    // carries just the remaining bytes and cannot signal a keyframe.
+    encoder.frame_cap_target = Some(20);
+    state(|d| d.partial.push_back((2, 20)));
+    let frame = encoder.next;
+    encoder.submit(slot, None, false, Instant::now())?;
+    assert_eq!(encoder.poll()?[0].bytes.len(), 10);
+    let output = encoder.slots[slot].output as usize;
+    state(|d| d.outputs.get_mut(&output).unwrap().idr = true);
+    let last = encoder.poll()?;
+    assert_eq!(last[0].bytes.len(), 14);
+    assert!(!last[0].idr);
+    assert_eq!(encoder.last_idr, frame);
+    assert_eq!(encoder.keyframes_over_cap, 1);
     drop(encoder);
     assert_clean();
     Ok(())

@@ -499,9 +499,6 @@ pub struct Encoder {
     drain_telemetry: submit::QueueDrainTelemetry,
     /// How long the compute conversion took to set up, for the stream's timing line.
     pub(crate) conversion_setup: std::time::Duration,
-    /// Every output unit, with when QueryOutput returned it. Set by the
-    /// slice/tile delivery probe only.
-    unit_log: Option<Vec<OutputUnit>>,
     /// Blocks a P-frame is sent in when `video_slice_delivery` is on, else 0:
     /// AMF then outputs slice by slice.
     slice_blocks: u8,
@@ -533,19 +530,6 @@ pub struct Encoder {
     #[cfg(test)]
     converted_reuses: u64,
 }
-/// One output buffer from QueryOutput: a frame, or with slice/tile output one
-/// slice or tile of it.
-pub struct OutputUnit {
-    pub pts: i64,
-    /// The driver's buffer type: 0 frame, 1 slice or tile, 2 last slice or tile.
-    pub kind: Option<i64>,
-    pub bytes: usize,
-    /// QueryOutput returned the unit.
-    pub at: Instant,
-    /// The call that submitted the frame began, and AMF accepted the input.
-    pub started: Option<Instant>,
-    pub accepted: Option<Instant>,
-}
 struct ComputeInput {
     converter: crate::compute::Converter,
     context: gpu::D3d12Context,
@@ -563,20 +547,6 @@ impl Encoder {
     /// Whether this encoder's frames are converted on a compute queue.
     pub fn converts_on_compute(&self) -> bool {
         self.compute.is_some()
-    }
-    /// Start recording every output unit (see [`OutputUnit`]). With slice or
-    /// tile output, `poll` then keeps a frame in flight until its last unit.
-    pub fn record_units(&mut self) {
-        self.unit_log = Some(Vec::new());
-        if let Some(thread) = &self.output_thread {
-            thread.set_extract(false);
-        }
-    }
-    pub fn take_units(&mut self) -> Vec<OutputUnit> {
-        self.unit_log
-            .as_mut()
-            .map(std::mem::take)
-            .unwrap_or_default()
     }
     /// The GPU this encoder opened on.
     pub fn adapter(&self) -> &str {

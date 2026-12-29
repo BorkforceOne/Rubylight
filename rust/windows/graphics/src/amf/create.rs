@@ -465,7 +465,6 @@ impl Encoder {
                 input_full: 0,
                 drain_telemetry: submit::QueueDrainTelemetry::default(),
                 conversion_setup,
-                unit_log: None,
                 slice_blocks: butterpollo_media_policy::encoder_policy::slice_delivery(config),
                 slices_joined: false,
                 units: Default::default(),
@@ -810,9 +809,8 @@ impl Encoder {
             // The component is initialized, and `Encoder::drop` joins the
             // thread before it terminates the component. Extract bitstream
             // bytes and release AMFBuffer on the output thread whenever
-            // neither unit logging nor focus feedback needs the raw buffer.
-            let extract =
-                e.unit_log.is_none() && e.focus.verify.is_none() && e.focus.fixed.is_none();
+            // focus feedback doesn't need the raw buffer.
+            let extract = e.focus.verify.is_none() && e.focus.fixed.is_none();
             e.output_thread = Some(output_thread::OutputThread::for_component(
                 e.component,
                 e.codec,
