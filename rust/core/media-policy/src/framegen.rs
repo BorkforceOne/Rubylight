@@ -343,6 +343,10 @@ pub struct Policy {
     pub uncapped: bool,
     pub capture: String,
 }
+/// The limit the user chose (`frame_limiter_fps_limit`), 0 for the stream's own rate.
+fn chosen_rate(config: &Config) -> Result<Rate> {
+    Rate::parse(config.get("frame_limiter_fps_limit", "0"))
+}
 impl Policy {
     pub fn resolve(
         config: &Config,
@@ -362,7 +366,7 @@ impl Policy {
         } else {
             Provider::Auto
         };
-        let overridden = Rate::parse(config.get("frame_limiter_fps_limit", "0"))?;
+        let overridden = chosen_rate(config)?;
         let rate = if overridden.0 > 0 { overridden } else { stream };
         let explicit = limiter == LimiterMode::Always;
         let explicit_sync = match normalize(config.get("rtss_frame_limit_type", "")).as_str() {
@@ -418,6 +422,14 @@ impl Policy {
             uncapped: false,
             capture,
         })
+    }
+    /// Says that the stream's rate this was resolved with is the exact one of `nominal`. A limit
+    /// the user chose stands for itself, also where it equals that rate.
+    pub fn with_nominal(mut self, config: &Config, nominal: Rate) -> Self {
+        if chosen_rate(config).is_ok_and(|chosen| chosen.0 == 0) {
+            self.nominal = nominal;
+        }
+        self
     }
     /// The RTSS mode for the GPU the stream renders and encodes on (`nvidia`: an NVIDIA GPU).
     /// There the streams that sync the limiter themselves use NVIDIA Reflex, as they did before

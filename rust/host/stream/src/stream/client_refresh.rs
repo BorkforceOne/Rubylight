@@ -199,6 +199,12 @@ mod tests {
             (chosen.rate, chosen.nominal),
             (Rate(116_000), Rate(116_000))
         );
+        // Chosen by hand, though the display was measured at the same rate.
+        let chosen = policy("frame_limiter_fps_limit=119.73", true);
+        assert_eq!(
+            (chosen.rate, chosen.nominal),
+            (Rate(119_730), Rate(119_730))
+        );
         let same = policy("virtual_display_refresh=disabled", true);
         assert_eq!(same.display_rate, Rate(119_730));
         // A monitor has no such mode; its game can still be limited to the rate.
