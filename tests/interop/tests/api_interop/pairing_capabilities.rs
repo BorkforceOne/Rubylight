@@ -381,6 +381,7 @@ fn expected(feature: Feature) -> Availability {
         | Feature::BandwidthProbe
         | Feature::WebUi
         | Feature::NativeApi
+        | Feature::LaunchMonitor
         | Feature::Sleep
         // 7.1.4 and PCM audio are on by default.
         | Feature::Surround714
