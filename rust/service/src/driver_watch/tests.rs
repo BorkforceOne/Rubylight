@@ -118,6 +118,17 @@ fn a_driver_removed_while_the_service_runs_is_repaired_after_a_minute() {
     assert_eq!(watch.interval(), Duration::from_secs(60));
 }
 #[test]
+fn a_late_display_driver_gets_a_full_minute_to_start_before_repair() {
+    let (asks, runs) = drive_both(
+        180,
+        |driver, second| driver != Driver::Display || second >= 55,
+        |second| Some(second >= 70),
+    );
+    assert_eq!(asks, [55, 115]);
+    assert!(runs.is_empty());
+}
+
+#[test]
 fn the_host_is_asked_once_unless_it_refuses_and_never_on_a_timer() {
     // A day with the driver there and usable: one ask, at the start.
     let (asks, repairs) = drive(86_400, |_| true, |_| Some(true));

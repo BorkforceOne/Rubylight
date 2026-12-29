@@ -1528,15 +1528,25 @@ fn a_reset_of_a_previously_refused_layout_under_incomplete_active_listing_return
 }
 
 #[test]
-fn an_incomplete_list_never_expires_an_entry() -> Result<()> {
+fn incomplete_lists_preserve_absence_and_an_inactive_return_resets_it() -> Result<()> {
     let listing = |monitors: Vec<crate::display::Monitor>, complete: bool| {
         crate::display::RecoveryListing { monitors, complete }
     };
-    for (active, available) in [
-        (listing(Vec::new(), false), listing(Vec::new(), true)),
+    for (active, available, expected_since) in [
+        (
+            listing(Vec::new(), false),
+            listing(Vec::new(), true),
+            Some(1),
+        ),
         (
             listing(vec![monitor("other", 1, false)], true),
             listing(Vec::new(), false),
+            Some(1),
+        ),
+        (
+            listing(vec![monitor("other", 1, false)], true),
+            listing(vec![monitor("tv", 1, false)], true),
+            None,
         ),
     ] {
         let dir = tempfile::tempdir()?;
@@ -1575,7 +1585,7 @@ fn an_incomplete_list_never_expires_an_entry() -> Result<()> {
             },
         )?;
         let saved = read_journal(&path)?;
-        assert_eq!(saved.entries["tv"].absent_since_unix_ms, Some(1));
+        assert_eq!(saved.entries["tv"].absent_since_unix_ms, expected_since);
         assert!(saved.entries["tv"].hdr.is_some());
         assert!(!dir.path().join("display-recovery.expired.json").exists());
     }

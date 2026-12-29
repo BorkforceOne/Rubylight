@@ -84,6 +84,9 @@ impl DriverWatch {
     /// `present`: whether the device is there now.
     fn poll(&mut self, present: bool, now: Instant) -> Step {
         if present && (!self.asked || self.ask_again.is_some_and(|at| now >= at)) {
+            // A device that just appeared may still be starting. Give it
+            // a full minute after the first refusal before confirming it.
+            self.missing_since = None;
             return Step::AskHost;
         }
         if present && !self.refused {

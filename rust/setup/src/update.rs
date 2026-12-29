@@ -46,7 +46,6 @@ pub fn run(
         }
     };
     let _lock = lock;
-    write_record(&result, &started(&install)).inspect_err(|_| remove_work(&work))?;
     progress.set("Stopping Rubylight…");
     stop_for_update(
         &result,
@@ -235,7 +234,7 @@ struct Prepared {
     previous: Vec<payload::Entry>,
     paths: BTreeSet<String>,
 }
-/// Everything before the update changes a file or the service. update.lock
+/// Prepare the package and recover any interrupted update. update.lock
 /// is held in `lock` from when it is taken.
 fn prepare(
     folder: &Path,
@@ -267,11 +266,54 @@ fn prepare(
     // loaded binaries do not block `Backup::restore` from removing added files.
     install::ensure_idle(install::probe(profile), end_streams)?;
     let result_path = profile.join("update-result.json");
-    if has_pending_recovery(&result_path) {
-        progress.set("Stopping Rubylight…");
-        system::stop_service(detect::service())?;
+    let service = detect::service();
+    let prepare_package = || {
+        recover_or_supersede_for(&result_path, Some(&install))?;
+        let prepared = stage(folder, profile, install, end_streams, progress)?;
+        write_record(&result_path, &started(&prepared.install))
+            .inspect_err(|_| remove_work(&prepared.work))?;
+        Ok(prepared)
+    };
+    if !has_pending_recovery(&result_path) {
+        return prepare_package();
     }
-    recover_or_supersede_for(&result_path, Some(&install))?;
+    progress.set("Stopping Rubylight…");
+    prepare_with_recovery(
+        system::service_running(service),
+        || system::stop_service(service),
+        prepare_package,
+        || {
+            system::wait_stopped(service, Duration::from_secs(120));
+            system::start_service(service)
+        },
+    )
+}
+
+/// Early recovery can take a running host offline before package verification.
+/// On success the normal update owns the restart. On failure put it back here.
+fn prepare_with_recovery<T>(
+    restart_on_error: bool,
+    stop: impl FnOnce() -> Result<()>,
+    prepare: impl FnOnce() -> Result<T>,
+    restart: impl FnOnce() -> Result<()>,
+) -> Result<T> {
+    let result = stop().and_then(|()| prepare());
+    if restart_on_error
+        && result.is_err()
+        && let Err(error) = restart()
+    {
+        return result.context(format!("The service could not be started again: {error:#}"));
+    }
+    result
+}
+
+fn stage(
+    folder: &Path,
+    profile: &Path,
+    install: PathBuf,
+    end_streams: bool,
+    progress: &Progress,
+) -> Result<Prepared> {
     if let Err(error) = install::remove_legacy_staging(&system::program_data()) {
         line(format!("warning: {error:#}"));
     }

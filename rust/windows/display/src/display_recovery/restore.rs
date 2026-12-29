@@ -350,13 +350,14 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
             if (!stale_only || !entry.has_live_subsystem())
                 && is_display_entry(entry)
                 && let Some(available) = &available_ids
-                && !available.contains(id)
             {
-                let absent_since = kept
-                    .entries
-                    .get(id)
-                    .and_then(|pending| pending.absent_since_unix_ms);
-                if expired_absent(entry.virtual_display, absent_since, now_unix_ms()) {
+                // A connected but disabled display breaks the absence streak,
+                // even though we cannot restore its settings until it is active.
+                let pending = kept.entries.get_mut(id).expect("copied display entry");
+                let absent_since = pending.absent_since_unix_ms;
+                if available.contains(id) {
+                    pending.absent_since_unix_ms = None;
+                } else if expired_absent(entry.virtual_display, absent_since, now_unix_ms()) {
                     tracing::warn!(
                         display = %entry.output,
                         device_id = %id,
@@ -365,9 +366,7 @@ pub(super) fn replay(path: &Path, scope: RecoverScope, desktop: Replay<'_>) -> R
                     );
                     expired.push((id.clone(), entry.clone()));
                     kept.entries.remove(id);
-                } else if absent_since.is_none()
-                    && let Some(pending) = kept.entries.get_mut(id)
-                {
+                } else if absent_since.is_none() {
                     pending.absent_since_unix_ms = Some(now_unix_ms());
                 }
             }

@@ -1083,3 +1083,32 @@ fn an_update_clears_old_deletions_before_the_files_and_never_its_own() {
         .unwrap();
     assert!(updating.contains("crate::update::run(") && !updating.contains(PRUNE));
 }
+
+#[test]
+fn failed_staging_after_recovery_restarts_only_a_previously_running_service() {
+    for running in [false, true] {
+        for failed in [false, true] {
+            let online = std::cell::Cell::new(running);
+            let result = prepare_with_recovery(
+                running,
+                || {
+                    online.set(false);
+                    Ok(())
+                },
+                || {
+                    assert!(!online.get());
+                    if failed {
+                        bail!("package verification failed");
+                    }
+                    Ok(())
+                },
+                || {
+                    online.set(true);
+                    Ok(())
+                },
+            );
+            assert_eq!(result.is_err(), failed);
+            assert_eq!(online.get(), running && failed);
+        }
+    }
+}
