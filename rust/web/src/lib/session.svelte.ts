@@ -16,7 +16,7 @@ import type { LiveState } from './shell';
 
 const STATUS_FRESH_MS = 2500;
 let lastStatusAt = 0;
-let statusFlight: Promise<SessionStatus> | null = null;
+let latestStatus: { promise: Promise<SessionStatus>; current: () => boolean; pending: boolean } | null = null;
 let metadataFlight: Promise<Metadata> | null = null;
 
 export const session = $state({
@@ -95,7 +95,7 @@ export function signedOut() {
   session.assistantAccess = false;
   session.reconnecting = false;
   lastStatusAt = 0;
-  statusFlight = null;
+  latestStatus = null;
   metadataFlight = null;
   if (route.path !== '/login') {
     const hash = typeof location === 'undefined' ? '' : location.hash;
@@ -152,22 +152,37 @@ export async function refreshPending() {
  * alongside the shell heartbeat) and keeps `session.live` fresh so the heartbeat skips redundant polls.
  */
 export function fetchSessionStatus(): Promise<SessionStatus> {
-  if (statusFlight) return statusFlight;
+  return requestStatus(false, false);
+}
+
+function requestStatus(background: boolean, force: boolean): Promise<SessionStatus> {
+  if (!force && latestStatus?.pending && latestStatus.current()) return latestStatus.promise;
   const current = watchSession();
-  const run = api.sessions
-    .status()
-    .then((status) => {
+  // After the heartbeat awaits pairing requests, its original poll mark no longer applies.
+  const read = () => api.sessions.status();
+  const response = background ? marked(read) : read();
+  // A forced read supersedes even page callers still awaiting an earlier response.
+  const run: Promise<SessionStatus> = response.then(
+    (status) => {
       if (!current()) return status;
+      if (latestStatus && latestStatus.promise !== run) return latestStatus.promise;
       lastStatusAt = Date.now();
       session.live = { streams: status.activeSessions, app: status.appRunning ? status.appName : '', ...(status.launch ? { launch: status.launch } : {}) };
       session.assistantWaiting = status.assistantWaiting === true;
       session.assistantAccess = status.assistantAccess === true;
       return status;
-    })
-    .finally(() => {
-      if (statusFlight === run) statusFlight = null;
-    });
-  statusFlight = run;
+    },
+    (error) => {
+      if (current()) {
+        if (latestStatus && latestStatus.promise !== run) return latestStatus.promise;
+        session.live = null;
+      }
+      throw error;
+    },
+  ).finally(() => {
+    if (latestStatus?.promise === run) latestStatus.pending = false;
+  });
+  latestStatus = { promise: run, current, pending: true };
   return run;
 }
 
@@ -175,22 +190,9 @@ export function fetchSessionStatus(): Promise<SessionStatus> {
 export async function refreshLive(force = false) {
   const current = watchSession();
   if (!current() || session.state !== 'signed-in') return;
-  if (!force && session.live !== null && Date.now() - lastStatusAt < STATUS_FRESH_MS) return;
-  try {
-    if (!force && statusFlight) {
-      await statusFlight;
-      return;
-    }
-    // After the pairing requests' await, so marked here: the poll's own mark covers only its first request.
-    const status = await marked(() => api.sessions.status());
-    if (!current()) return;
-    lastStatusAt = Date.now();
-    session.live = { streams: status.activeSessions, app: status.appRunning ? status.appName : '', ...(status.launch ? { launch: status.launch } : {}) };
-    session.assistantWaiting = status.assistantWaiting === true;
-    session.assistantAccess = status.assistantAccess === true;
-  } catch {
-    if (current()) session.live = null;
-  }
+  if (!force && latestStatus?.current() && !latestStatus.pending &&
+      session.live !== null && Date.now() - lastStatusAt < STATUS_FRESH_MS) return;
+  await requestStatus(true, force).catch(() => {});
 }
 
 /** Waiting guest joins for the running game, shown on every page outside Home. */

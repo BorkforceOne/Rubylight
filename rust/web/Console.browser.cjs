@@ -3091,3 +3091,49 @@ test('Quit game sends only the foreground confirmation shown before a return', a
   assert.deepEqual(requests, [{ launch }]);
   assert.deepEqual(writes, ['/api/apps/close']);
 });
+
+test('QR replacement removes the old image and links during loading, failure and retry', async t => {
+  const { page } = await fixture(t);
+  const replacement = Promise.withResolvers();
+  let requests = 0;
+  await page.route('**/api/pairing/qr', async route => {
+    if (++requests === 2) {
+      await replacement.promise;
+      return route.fulfill({ status: 503, json: { error: 'Offline' } });
+    }
+    return route.fulfill({ json: { status: true, expires_in_seconds: 180, codes: [{
+      address: 'fixture', svg: '<svg xmlns="http://www.w3.org/2000/svg"/>', uri: 'rubylight://pair?' + requests,
+    }] } });
+  });
+  await page.clock.install();
+  await page.goto(base + '/devices?pair=qr');
+  const qr = page.locator('#qr-method');
+  const link = qr.getByRole('link', { name: 'Open in Nightjar' });
+  await link.waitFor();
+  const frame = qr.locator('.frame');
+  const height = await frame.evaluate(node => node.offsetHeight);
+  async function empty() {
+    assert.equal(await qr.locator('img, a').count(), 0);
+    assert.equal(await qr.getByText('Copy pairing link').count(), 0);
+    assert.equal(await frame.evaluate(node => node.offsetHeight), height);
+  }
+  await page.locator('summary', { hasText: 'Pairing access' }).click();
+  await page.getByRole('radio', { name: /^Watch only/ }).check();
+  await qr.getByText('Making a code…').waitFor();
+  await empty();
+  replacement.resolve();
+  const retry = qr.getByRole('button', { name: 'Try again' });
+  await retry.waitFor();
+  await empty();
+  await retry.click();
+  await link.waitFor();
+  assert.equal(await link.getAttribute('href'), 'rubylight://pair?3');
+  await page.clock.fastForward(181000);
+  const renew = qr.getByRole('button', { name: 'Show a new code' });
+  await renew.waitFor();
+  assert.equal(requests, 3);
+  assert.equal(await link.count(), 0);
+  await renew.click();
+  await link.waitFor();
+  assert.equal(await link.getAttribute('href'), 'rubylight://pair?4');
+});

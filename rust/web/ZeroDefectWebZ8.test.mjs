@@ -520,7 +520,10 @@ test('Console pages and components guard stale polls, HTTP clipboard fallback, h
   assert.match(wake, /let latestReq = 0;[\s\S]*?if \(!alive \|\| id !== latestReq\) return;/);
 
   const qr = readSrc('components/devices/QrPairing.svelte');
-  assert.match(qr, /onDestroy\(\(\) => \{\s*alive = false;/);
+  assert.match(qr, /onDestroy\(\(\) => request\.dispose\(\)\)/);
+  const qrRequest = readSrc('components/devices/qr-request.svelte.ts');
+  assert.match(qrRequest, /dispose\(\) \{\s*this\.disposed = true;/);
+  assert.match(qrRequest, /await api\.clients\.pairingQr[\s\S]*?if \(this\.disposed \|\| generation !== this\.generation\) continue;/);
 
   const displays = readSrc('components/maintenance/DisplaysPanel.svelte');
   assert.match(displays, /let latestGolden = 0;\s*let latestDisplays = 0;\s*let latestCurtain = 0;/);

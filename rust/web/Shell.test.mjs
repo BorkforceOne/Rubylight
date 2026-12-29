@@ -28,14 +28,6 @@ test('the live badge says what plays now, and nothing while the PC idles', () =>
   assert.match(two.title, /^2 streams are running\./);
 });
 
-test('the badge is fed by the shell’s poll, marked so an open console lets the PC sleep', () => {
-  const session = source('lib/session.svelte.ts');
-  assert.match(session, /await marked\(\(\) => api\.sessions\.status\(\)\)/);
-  // A failed status never becomes an error of its own: the badge goes, the pages report.
-  assert.match(session, /\} catch \{\s*if \(current\(\)\) session\.live = null;/);
-  assert.match(session, /session\.pending = \[\];\s*session\.live = null;/, 'signing out clears it');
-});
-
 test('Search, the live badge and this PC sit in the rail, and a phone gets a top bar, tabs and a menu', () => {
   const app = source('App.svelte');
   assert.match(app, /matchMedia\('\(max-width: 860px\)'\)/);
@@ -200,4 +192,141 @@ test('Overview syncs session.guestStatus on poll and guest actions so the global
   assert.match(overview, /await api\.sessionGuests\.status\(\)[\s\S]*?syncDeviceGuests\(/);
   assert.match(overview, /syncDeviceGuests\(null\)/);
   assert.match(overview, /<GuestsCard status=\{deviceGuests\} onchange=\{syncDeviceGuests\} \/>/);
+});
+
+const { route } = await server.ssrLoadModule('/src/lib/router.svelte.ts');
+const { session, heartbeat, refreshLive, fetchSessionStatus, signedOut } = sessionMod;
+const settle = () => new Promise(resolve => setImmediate(resolve));
+
+function statusRequests(t) {
+  const before = { ...session };
+  const path = route.path;
+  const calls = [];
+  session.state = 'signed-in';
+  session.live = null;
+  session.assistantAccess = false;
+  session.assistantWaiting = false;
+  route.path = '/';
+  t.after(() => {
+    Object.assign(session, before);
+    route.path = path;
+  });
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (url === '/api/session/status') {
+      assert.equal(init.method, 'GET');
+      const reply = Promise.withResolvers();
+      calls.push({ ...reply, poll: init.headers['X-Rubylight-Poll'] });
+      return Response.json(await reply.promise);
+    }
+    if (url === '/api/auth/status') return Response.json({ authenticated: true, credentials_configured: true });
+    if (url === '/api/csrf-token') return Response.json({ csrf_token: 'resumed' });
+    if (url === '/api/metadata') return Response.json({});
+    if (url === '/api/session-guests') return Response.json({ guests: [], waiting: [] });
+    assert.equal(url, '/api/clients/pending');
+    return Response.json({ requests: [] });
+  });
+  return calls;
+}
+
+const playing = { activeSessions: 1, appRunning: true, appName: 'Current', assistantAccess: true, assistantWaiting: false };
+const older = { activeSessions: 0, appRunning: true, appName: 'Earlier', assistantAccess: false, assistantWaiting: true };
+
+function assertPlaying() {
+  assert.deepEqual(session.live, { streams: 1, app: 'Current' });
+  assert.equal(liveBadge(session.live).label, 'Live · Current');
+  assert.equal(session.assistantWaiting, false);
+  assert.equal(session.assistantAccess, true);
+}
+
+for (const first of ['heartbeat', 'page']) {
+  test(first + ' starts a single status GET shared by the shell and page', async t => {
+    const calls = statusRequests(t);
+    const start = first === 'heartbeat' ? heartbeat() : fetchSessionStatus();
+    await settle();
+    const join = first === 'heartbeat' ? fetchSessionStatus() : heartbeat();
+    await settle();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].poll, first === 'heartbeat' ? '1' : undefined);
+    calls[0].resolve(playing);
+    assert.deepEqual(await (first === 'heartbeat' ? join : start), playing);
+    await Promise.all([start, join]);
+    assertPlaying();
+    await heartbeat();
+    assert.equal(calls.length, 1);
+  });
+}
+
+test('forced refresh supersedes a pending page GET even when the older response arrives first', async t => {
+  const calls = statusRequests(t);
+  const old = fetchSessionStatus();
+  const forced = refreshLive(true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].poll, '1');
+  calls[0].resolve(older);
+  await settle();
+  assert.equal(session.live, null);
+  assert.equal(session.assistantWaiting, false);
+  const joined = fetchSessionStatus();
+  assert.equal(calls.length, 2);
+  calls[1].resolve(playing);
+  await forced;
+  assert.deepEqual(await old, playing);
+  assert.deepEqual(await joined, playing);
+  assertPlaying();
+});
+
+test('late heartbeat rejection cannot clear a newer forced result or its freshness', async t => {
+  const calls = statusRequests(t);
+  const old = heartbeat();
+  await settle();
+  const forced = refreshLive(true);
+  calls[1].resolve(playing);
+  await forced;
+  calls[0].reject(new TypeError('closed'));
+  await old;
+  assertPlaying();
+  await heartbeat();
+  assert.equal(calls.length, 2);
+});
+
+test('a current failure clears the badge silently for the heartbeat and reaches the page', async t => {
+  const calls = statusRequests(t);
+  session.live = { streams: 1, app: 'Earlier' };
+  const poll = refreshLive(true);
+  const page = fetchSessionStatus();
+  calls[0].reject(new Error('offline'));
+  await assert.rejects(page, /offline/);
+  await poll;
+  assert.equal(session.live, null);
+});
+
+test('sign-out discards an outstanding successful heartbeat and both assistant flags', async t => {
+  const calls = statusRequests(t);
+  const old = heartbeat();
+  await settle();
+  route.path = '/login';
+  session.assistantAccess = true;
+  signedOut();
+  calls[0].resolve(older);
+  await old;
+  assert.equal(session.state, 'signed-out');
+  assert.equal(session.live, null);
+  assert.equal(session.assistantWaiting, false);
+  assert.equal(session.assistantAccess, false);
+});
+
+test('host restart forces a new GET and a delayed pre-restart game cannot replace it', async t => {
+  const calls = statusRequests(t);
+  const old = fetchSessionStatus();
+  session.reconnecting = true;
+  await heartbeat();
+  assert.equal(session.reconnecting, false);
+  assert.equal(calls.length, 2);
+  const resumed = fetchSessionStatus();
+  calls[1].resolve(playing);
+  await resumed;
+  assertPlaying();
+  calls[0].resolve(older);
+  assert.deepEqual(await old, playing);
+  assertPlaying();
 });
