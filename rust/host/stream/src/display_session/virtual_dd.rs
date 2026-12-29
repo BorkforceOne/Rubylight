@@ -1,5 +1,6 @@
 //! Virtual display resolution, shared/joined identity selection, and display
 //! arrangement acquisition and verification during stream preparation.
+use super::launch_monitor::Picked;
 use super::policy::{
     REMEMBERED_RESOLUTION, asked_game_display, browser_keeps_monitors, display_is_fixed,
     is_second_screen, second_monitor, virtual_display_identity, virtual_display_layout,
@@ -19,6 +20,8 @@ pub(super) struct VirtualSelection<'a> {
     pub(super) virtual_mode: bool,
     pub(super) headless_fallback: bool,
     pub(super) output: String,
+    /// The monitor the launch named, when `output` is its choice.
+    pub(super) launch_monitor: butterpollo_media_policy::launch_monitor::Prepared,
 }
 
 /// Effective physical/virtual display output override from guest-room, app, or client settings.
@@ -85,6 +88,7 @@ pub(super) fn virtual_display_request<'a>(
 /// and resolve a second screen's alternate physical monitor when streaming physically.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn select_virtual_mode<'a>(
+    h: &Shared,
     launch: &'a Launch,
     app: Option<&'a butterpollo_session::state::App>,
     config: &'a Config,
@@ -120,6 +124,7 @@ pub(super) fn select_virtual_mode<'a>(
             virtual_mode: false,
             headless_fallback: false,
             output: output.to_owned(),
+            launch_monitor: Default::default(),
         });
     }
     let mut display_request = virtual_display_request(
@@ -142,6 +147,12 @@ pub(super) fn select_virtual_mode<'a>(
     }
     let virtual_mode =
         display_request.uses_virtual(physical_only, display::ensure_virtual_display_available);
+    let picked = if virtual_mode {
+        Picked::default()
+    } else {
+        super::launch_monitor::pick(h, launch, app, config)
+    };
+    let output = picked.output.as_deref().unwrap_or(output);
     // A device's second screen shows another monitor than its first one, which
     // would otherwise show both screens the same picture.
     let second_screen_monitor =
@@ -192,6 +203,7 @@ pub(super) fn select_virtual_mode<'a>(
         virtual_mode,
         headless_fallback: display_request.headless && virtual_mode,
         output: resolved_output,
+        launch_monitor: picked.prepared,
     })
 }
 

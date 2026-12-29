@@ -61,6 +61,8 @@ mod guests;
 mod hub;
 #[path = "native_tests/invites.rs"]
 mod invites;
+#[path = "native_tests/launch_monitors.rs"]
+mod launch_monitors;
 #[path = "native_tests/launcher.rs"]
 mod launcher;
 #[path = "native_tests/pairing.rs"]

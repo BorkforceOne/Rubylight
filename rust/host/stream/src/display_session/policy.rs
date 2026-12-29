@@ -302,6 +302,9 @@ pub(crate) fn take_retained_display(
                 !joining_physical && (virtual_requested || lease.is_headless_fallback());
             !super::window_capture(config)
                 && !lease.is_game_window()
+                && (wants_virtual
+                    || joining_physical
+                    || super::launch_monitor::serves(h, launch, &lease.launch_monitor))
                 && serves(lease)
                 && machine::retained_display_matches(
                     lease.display_identity(),
@@ -313,6 +316,7 @@ pub(crate) fn take_retained_display(
                 )
         },
     )
+    .inspect(|lease| super::launch_monitor::report(launch, &lease.launch_monitor))
 }
 
 /// Where the running game is once the stream of a press that ended without it came

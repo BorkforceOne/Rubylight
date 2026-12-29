@@ -775,6 +775,8 @@ fn launch_back_half(
     if role != Role::InputOnly {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(fixture) = h.reconnect_fixture() {
+            let output = crate::display_session::launch_monitor::fixture_output(h, &launch);
+            fixture.launch_outputs.lock().unwrap().push(output);
             fixture.prepare(&launch);
         }
         if launch.preparation.lock().unwrap().is_none() {

@@ -20,6 +20,7 @@ mod frame_generation;
 mod game_updates;
 mod guests;
 mod hub;
+mod launch_monitors;
 pub mod pairing;
 mod party_audio;
 mod power;
@@ -217,6 +218,10 @@ pub fn router() -> Router<Shared> {
             get(frame_generation::read)
                 .post(frame_generation::change)
                 .fallback(unknown),
+        )
+        .route(
+            &path("/session/launch-monitors"),
+            get(launch_monitors::list).fallback(unknown),
         )
         .route(
             &path("/session/displays"),
@@ -701,6 +706,8 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::PRIVACY_CURTAIN))
         // Live mid-stream monitor switching, for a device that may view or launch.
         .chain((client.allows(VIEW) || client.allows(LAUNCH)).then_some(feature::MONITOR_SWITCH))
+        // The monitor a launch starts on, for a device that could also change it during the stream.
+        .chain(launch_monitors::offered(client).then_some(feature::LAUNCH_MONITOR))
         // Generated frames for the game being streamed, while Lossless Scaling is on this PC;
         // switching them needs Launch and Host control.
         .chain(

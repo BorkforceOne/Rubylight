@@ -181,6 +181,7 @@ pub mod host_timing;
 pub mod image_quality;
 pub mod keyframe_loss;
 pub use rubylight_wire::launch_timeline;
+pub mod launch_monitor;
 pub mod limit_phase;
 pub mod link_control;
 pub mod link_notice;

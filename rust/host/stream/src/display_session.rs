@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 mod apply;
 mod baseline;
+pub mod launch_monitor;
 mod lifecycle;
 mod mode_report;
 mod monitor_override;
@@ -102,6 +103,8 @@ pub struct Prepared {
     /// That display is a running game's, which this stream joined: it takes the
     /// display as it is, and never changes its mode, HDR or scale.
     joined: bool,
+    /// The monitor its launch named, which a later launch has to name too to take the display.
+    launch_monitor: butterpollo_media_policy::launch_monitor::Prepared,
     /// A topology fixture keeps lifecycle tests independent of the real desktop.
     #[cfg(any(test, feature = "test-support"))]
     layout_snapshot: Option<Vec<(String, bool)>>,
@@ -164,6 +167,7 @@ impl Prepared {
             screens: None,
             identity: None,
             joined: false,
+            launch_monitor: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             layout_snapshot: None,
             #[cfg(test)]

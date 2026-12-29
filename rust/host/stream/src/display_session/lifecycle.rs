@@ -169,6 +169,8 @@ pub struct Ready {
     /// running game's it joined ([`super::record_game_display`]).
     pub(super) identity: Option<String>,
     pub(super) joined: bool,
+    /// The monitor its launch named ([`super::launch_monitor`]).
+    pub(super) launch_monitor: butterpollo_media_policy::launch_monitor::Prepared,
     /// One game window's stream (`Ready::window`): never kept for a
     /// reconnect, whose launch prepares and checks the window again.
     game_window: bool,
@@ -205,6 +207,7 @@ impl Ready {
         let retained = prepared._retained.clone();
         let identity = prepared.identity.clone();
         let joined = prepared.joined;
+        let launch_monitor = prepared.launch_monitor.clone();
         let screens = Arc::new(ScreenSlot::new(prepared.screens));
         let host = prepared.host.clone();
         let state = Arc::new(Mutex::new(prepared));
@@ -308,6 +311,7 @@ impl Ready {
             loss: Default::default(),
             identity,
             joined,
+            launch_monitor,
             game_window: false,
             override_membership,
             framegen: Mutex::new(framegen),
@@ -420,6 +424,7 @@ impl Ready {
             loss: Default::default(),
             identity: None,
             joined: false,
+            launch_monitor: Default::default(),
             game_window: true,
             override_membership,
             framegen: Mutex::new(framegen),

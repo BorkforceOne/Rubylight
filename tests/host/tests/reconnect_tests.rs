@@ -138,6 +138,8 @@ mod hung_card_tests;
 mod input_notices_tests;
 #[path = "reconnect_tests/join_resume_tests.rs"]
 mod join_resume_tests;
+#[path = "reconnect_tests/launch_monitor_tests.rs"]
+mod launch_monitor_tests;
 #[path = "reconnect_tests/media_and_launch_tests.rs"]
 mod media_and_launch_tests;
 #[path = "reconnect_tests/monitor_switch_tests.rs"]

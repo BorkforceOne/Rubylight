@@ -84,6 +84,7 @@ fn codes(warnings: &Warnings) -> Vec<String> {
 }
 
 mod join_roam;
+mod launch_monitor;
 mod layouts;
 mod mode_selection;
 mod recovery_reports;

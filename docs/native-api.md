@@ -60,6 +60,7 @@ GET /api/native/v1/capabilities
 | `radeon.read`, `radeon.write`, `radeon.profile` | where the host started its Radeon worker | [Radeon state and writes](#radeon-state-and-writes) |
 | `files.upload`, `files.download` | while the host's `file_transfer` setting is on | [Files](#files) |
 | `session.couch_menu` | to a device with View or Launch whose `couch_menu` setting (host or device) is on | [Session](#session) |
+| `session.launch_monitor` | to a device with Launch and Keyboard, but no guest of an invitation | [Monitors for a launch](#monitors-for-a-launch-sessionlaunch_monitor) |
 | `coop` | while this host can run Nucleus Co-op sessions | [Endpoints](#endpoints) |
 | `update` | where the host installs its own updates (an installed service) | [Power and update](#power-and-update-powerrestart-powershutdown-update) |
 | `pairing.approve` | while pairing is on (`enable_pairing`) | [Approve a device](#approve-a-device-pairingapprove) |
@@ -124,6 +125,7 @@ All paths start with `/api/native/v1`. "Owner" means the caller owns the current
 | POST | `/session/suspend`, `/session/resume` `{}` | Launch or **host control**; the session's owner unless host control | QuickSuspendStatus; a refusal is `state` `refused` with `reason` and `message`. 403 `permission_required` |
 | GET | `/session/curtain` | View or Launch | LaunchCurtainSnapshot (feature `session.launch_curtain`, see [Launch curtain](#launch-curtain-sessionlaunch_curtain)) |
 | POST | `/session/curtain/dismiss` `{}` | Launch; the device that launched the game | LaunchCurtainSnapshot; 409 `not_session_owner` for another device, 409 `no_session` without a curtain |
+| GET | `/session/launch-monitors` | Launch and Keyboard | LaunchMonitors (feature `session.launch_monitor`, see [Monitors for a launch](#monitors-for-a-launch-sessionlaunch_monitor)). 403 `permission_required`, 503 `temporarily_unavailable` while Windows cannot list its monitors |
 | GET | `/session/privacy-curtain` | View or Launch | PrivacyCurtainStatus (feature `session.privacy_curtain`, see [Physical monitor privacy curtain](#physical-monitor-privacy-curtain-sessionprivacy_curtain)) |
 | POST | `/session/privacy-curtain` `{"mode": "off" \| "blank" \| "poster"}` | Launch | PrivacyCurtainStatus; 400 `invalid_request` for unknown fields or modes |
 | GET | `/session/frame-generation` | View or Launch | FrameGenerationStatus (feature `session.frame_generation`, see [Generated frames](#generated-frames-sessionframe_generation)) |
@@ -931,6 +933,34 @@ Listed for devices with View or Launch. Reads and toggles the host's physical mo
   "can_toggle": false, "monitors_covered": 0 }
 ```
 
+## Monitors for a launch (`session.launch_monitor`)
+
+Lists the monitors a device can start a stream on, so that a player picks one before the game opens. Listed to a device with Launch apps and Keyboard, the grants that already let it change the monitor during a stream (`Ctrl+Alt+Shift+F1`), and never to a guest of an invitation.
+
+`GET /session/launch-monitors` only reads. It wakes no monitor, prepares nothing and works without a stream. A client reads it when it shows the choice and does not poll it.
+
+```json
+{ "monitors": [
+    { "id": "{b4f6a2f0-8d0e-5d3c-9a53-6f0f2a1f7c11}", "index": 1, "name": "\\\\.\\DISPLAY1",
+      "friendly_name": "Living Room TV", "width": 3840, "height": 2160,
+      "refresh_millihz": 119880, "primary": true },
+    { "id": "{0a1d2c55-41f7-5f0c-8f0a-3f6f7f1b9e02}", "index": 2, "name": "\\\\.\\DISPLAY2",
+      "friendly_name": "", "width": 1920, "height": 1080,
+      "refresh_millihz": 60000, "primary": false } ],
+  "display": "monitor",
+  "apps": [ { "app_id": 881448767, "display": "virtual" } ] }
+```
+
+- `monitors`: the monitors that are on, in the order the shortcut counts them (`index` 1 is F1). Screens that show the same picture count once, and the host's own virtual displays are left out, so an index can be missing. `id` stays the same when a monitor is plugged in again. `friendly_name` is empty where the monitor gives none, and a size or rate the PC cannot read is 0.
+- `display`: what a launch streams that leaves the display to the host. `monitor` is one of these monitors. `virtual` is a virtual display. `fixed` is something a launch cannot change: one window, a background desktop, a game's own compositor or a display named by hand as virtual. `apps` names the apps for which it is something else. A client treats a value it does not know as `fixed`.
+
+A launch names its monitor with `rlLaunchMonitor=<id>` on `/launch` or `/resume`. A client offers the choice with two or more monitors and only for a launch whose `display` is `monitor`, or `virtual` when it asks for the PC's own monitor (`hostDisplay=physical`).
+
+- The stream is prepared on that monitor before its first picture. The PC's settings stay as they are, and the next launch without the parameter streams the usual display.
+- The choice never turns a virtual display, a window or a background stream into a monitor. The host ignores it there, for a guest and for a co-op player.
+- A monitor that is not on, or a device without Keyboard, never fails the launch. The stream shows the usual display, and the launch reply carries `<clientWarning>launch_monitor_unavailable</clientWarning>` with the sentence to show.
+- A host without the feature ignores the parameter like any other it does not know. Moonlight sends none.
+
 ## Generated frames (`session.frame_generation`)
 
 Listed for devices with View or Launch while the PC has Lossless Scaling (`lossless_scaling_path`, else found where Steam installs it). Reads and switches the frames Lossless Scaling generates for the game the caller streams.
@@ -1182,6 +1212,7 @@ Modules (serde shapes as in the examples above, all `snake_case`; the source is 
 | `pairing` | `PairingRequests`, `PairingRequest`, `PairingApprove`, `PairingDeny`, `PairingApproved` |
 | `doctor` | `DoctorSnapshot`, `EncoderFacts`, `HostStages`, `HostStage`, `StageTimes`, `PipelineRates`, `ActiveTrial`, `EligibleRemedy`, `RemedyId`, `HostProblem`, `DoctorApplyRequest`, `DoctorAction` |
 | `quick_suspend` | `QuickSuspendStatus`, `SuspendState`, `QuickSuspendRequest` |
+| `launch_monitor` | `LaunchMonitors`, `LaunchMonitor`, `AppDisplay`, `LaunchDisplay`, and `LAUNCH_OPTION` (`rlLaunchMonitor`) |
 | `curtain` | `LaunchCurtainSnapshot`, `CurtainPhase`, `CurtainPrompt`, `CurtainDismissRequest` |
 | `hub` | `HubSnapshot`, `HubCapabilitiesSnapshot`, `CoverEntry`, `SyncProfile`, `ProfileScope`, `NetworkMatcher`, `StreamProfileSpec`, `DisplayMatcher`, `InputDeckSummary`, `HostOverrideSummary`, `ProfileWrite`, `ProfileDeleteResult` |
 | `workstation_agent` | `PATH`, `MAX_AUDIT_TAIL`, `WorkstationAgentStatus`, `WorkstationAgentState`, `WorkstationAgentAuditRow`, `WorkstationAgentAction`, `WorkstationAgentActionRequest` |

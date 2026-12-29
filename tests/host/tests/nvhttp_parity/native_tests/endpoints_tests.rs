@@ -9,6 +9,7 @@ async fn an_unpaired_request_gets_403_not_paired_on_every_endpoint() {
         ("GET", "/library"),
         ("POST", "/library/update"),
         ("GET", "/session"),
+        ("GET", "/session/launch-monitors"),
         ("POST", "/session/disconnect"),
         ("POST", "/session/end"),
         ("POST", "/session/continue-here"),

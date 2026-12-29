@@ -88,6 +88,10 @@ pub struct Fixture {
     pub ffmpeg_probe_panics: AtomicBool,
     /// Ordered/unordered active display names exposed to monitor-switch integration tests.
     pub monitor_displays: Mutex<Vec<String>>,
+    /// The displays a launch can name, and for each launch of the fixture the one it streams
+    /// because it did.
+    pub launch_monitors: Mutex<Vec<butterpollo_media_policy::launch_monitor::Shown>>,
+    pub launch_outputs: Mutex<Vec<Option<String>>>,
     /// Monitor names selected via live mid-stream monitor switching in fixture sessions.
     pub monitor_switches: Mutex<Vec<String>>,
     /// Captures non-swallowed input batches without instantiating a host desktop injector.

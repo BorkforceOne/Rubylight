@@ -46,10 +46,21 @@ pub fn retained_output(host: &Shared, config: &Config, output: &str) -> Arc<Read
 /// A kept physical display (`identity = None`, `virtual_mode = false`), joined as a
 /// guest or owned by a physical stream.
 pub fn retained_physical(host: &Shared, config: &Config, joined: bool) -> Arc<Ready> {
+    retained_monitor(host, config, joined, Default::default())
+}
+
+/// A kept physical display whose launch named the monitor in `launch_monitor`.
+pub(crate) fn retained_monitor(
+    host: &Shared,
+    config: &Config,
+    joined: bool,
+    launch_monitor: butterpollo_media_policy::launch_monitor::Prepared,
+) -> Arc<Ready> {
     let mut prepared = test_prepared(host);
     prepared.identity = None;
     prepared.joined = joined;
     prepared.virtual_mode = false;
+    prepared.launch_monitor = launch_monitor;
     prepared.display_hdr = butterpollo_media_policy::display_policy::requested_display_hdr(
         config,
         prepared.mode.3,
@@ -138,6 +149,7 @@ pub(crate) fn test_prepared(host: &Shared) -> Prepared {
         screens: None,
         identity: None,
         joined: false,
+        launch_monitor: Default::default(),
         #[cfg(any(test, feature = "test-support"))]
         layout_snapshot: None,
         #[cfg(test)]

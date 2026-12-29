@@ -230,6 +230,7 @@ impl Prepared {
         let joining_physical =
             guest_room || joining_physical_game(h, launch, app.as_ref(), background);
         let selection = select_virtual_mode(
+            h,
             launch,
             app.as_ref(),
             config,
@@ -709,6 +710,7 @@ impl Prepared {
             screens,
             identity: (virtual_mode && owns_display).then(|| shared_id.clone()),
             joined: joined_any,
+            launch_monitor: selection.launch_monitor.clone(),
             #[cfg(any(test, feature = "test-support"))]
             layout_snapshot: None,
             #[cfg(test)]

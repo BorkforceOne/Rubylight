@@ -583,3 +583,15 @@ uses the same prefix and echoes the challenge in peer_session. An authenticated
 Close on a provider path can carry the four bytes `RLN1` to request native
 reselection when a membership ends. Native paths ignore this hint. The existing
 tunnel framing, Moonlight protocol and native STUN/DHT messages stay unchanged.
+
+## 14. Monitor chosen at launch ([`48-launch-monitor.md`](48-launch-monitor.md))
+
+Preserves `PROTOCOL_VERSION` and `API_VERSION = 1`. Allocates **no control message ID** and no `/serverinfo` element.
+
+| Surface | Reservation | Notes |
+| --- | --- | --- |
+| Native API feature | `LAUNCH_MONITOR = "session.launch_monitor"` | Listed to a device with Launch and Keyboard, never to a guest of an invitation. |
+| Native API route | `GET /session/launch-monitors` | `launch` and Keyboard. Read-only. |
+| `/launch`, `/resume` | `rlLaunchMonitor=<id>` (`launch_monitor::LAUNCH_OPTION`) | One launch's monitor. Ignored by hosts that do not know it. |
+| Launch warning | `launch_monitor_unavailable` (`launch_warning::LAUNCH_MONITOR_UNAVAILABLE`) | The named monitor is not on, or the device may not choose. The stream shows the usual display. |
+| `HostCapabilities::Feature` | `LaunchMonitor`, in Rust only so far | Proven by the native feature and Launch. The Android app does not offer the choice yet, so Java's `HostCapabilities` does not list it. |
