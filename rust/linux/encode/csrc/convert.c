@@ -355,6 +355,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL check_wait(VkDevice device, uint32_t count
 {
 	int *calls = (int *)device;
 	(*calls)++;
+	if (count == 1) return VK_ERROR_OUT_OF_HOST_MEMORY;
 	if (count != 2 || !all || !timeout || fences[0] != (VkFence)1 || fences[1] != (VkFence)3)
 		return VK_ERROR_INITIALIZATION_FAILED;
 	return *calls == 1 ? VK_TIMEOUT : VK_SUCCESS;
@@ -368,7 +369,13 @@ int rl_test_conversion_wait(void)
 	c.slots[0] = (struct slot){ .busy = 1, .fence = (VkFence)1 };
 	c.slots[2] = (struct slot){ .busy = 1, .fence = (VkFence)3 };
 	if (rl_convert_wait_inputs(&c) || calls != 1) return -1;
-	return rl_convert_wait_inputs(&c) && calls == 2 ? 0 : -1;
+	if (!rl_convert_wait_inputs(&c) || calls != 2) return -1;
+	/* Close must abandon even a non-timeout failure before destroying the
+	 * first busy fence. No destroy functions are installed in this fixture. */
+	int prior = rl_out_of_memory;
+	int closed = rl_convert_close(&c);
+	rl_out_of_memory = prior;
+	return !closed && calls == 3 && c.slots[0].busy ? 0 : -1;
 }
 
 static void free_layers(struct rl_convert *c, struct layers *l)
@@ -383,8 +390,12 @@ int rl_convert_close(struct rl_convert *c)
 {
 	if (!c) return 1;
 	for (int i = 0; i < SLOTS; i++) {
-		/* A GPU that hangs keeps its objects: freeing them would be worse than the leak. */
-		if (c->slots[i].fence && vk_result(retire(c, &c->slots[i])) == VK_TIMEOUT) return 0;
+		/* Any failed wait leaves ownership with the GPU. A failed reset
+		 * after a successful wait still permits destruction. */
+		if (c->slots[i].fence) {
+			vk_result(retire(c, &c->slots[i]));
+			if (c->slots[i].busy) return 0;
+		}
 		free_layers(c, &c->slots[i].layers);
 		if (c->slots[i].fence) c->DestroyFence(c->vk, c->slots[i].fence, c->alloc);
 	}

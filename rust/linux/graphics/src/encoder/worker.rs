@@ -258,8 +258,13 @@ impl Worker {
         Ok(())
     }
     pub fn finish(&self) -> Result<Vec<Encoded>> {
-        lock(&self.shared.input).flush = true;
-        self.shared.work.notify_one();
+        {
+            let mut input = lock(&self.shared.input);
+            input.flush = self.backlog() != 0;
+            if input.flush {
+                self.shared.work.notify_one();
+            }
+        }
         let timer = crate::timing::Timer::new()?;
         let until = Instant::now() + std::time::Duration::from_secs(10);
         while self.backlog() > 0 {
@@ -270,6 +275,9 @@ impl Worker {
                 timer.until_or_signal(turn, &self.shared.signal)?;
             }
         }
+        // A synchronous completion may have retired the final credit before
+        // next() saw the request. It must not carry over to a future submission.
+        lock(&self.shared.input).flush = false;
         // Polling can defer an error behind ready pictures. Finish may be the
         // last call, so report the error now and leave ready pictures retrievable.
         let mut output = lock(&self.shared.output);
@@ -337,10 +345,15 @@ impl Shared {
             if input.stop {
                 return None;
             }
+            // Preserve a live finish request across queued inputs, including
+            // the first one, which can itself become a held picture.
+            if !held && input.jobs.is_empty() {
+                input.flush = false;
+            }
             if let Some(job) = input.jobs.pop_front() {
                 return Some((job, input.lost.take()));
             }
-            if std::mem::take(&mut input.flush) && held {
+            if held && std::mem::take(&mut input.flush) {
                 return None;
             }
             if held {
@@ -805,14 +818,43 @@ mod tests {
         assert!(start.elapsed() >= Duration::from_millis(50));
     }
 
-    #[test]
-    fn finish_reports_failed_eos_even_with_ready_output() {
-        let worker = Worker {
+    fn test_worker() -> Worker {
+        Worker {
             shared: Arc::new(Shared::new(true).unwrap()),
             thread: None,
             patience: PATIENCE,
             on_gpu: true,
-        };
+        }
+    }
+
+    #[test]
+    fn idle_finish_does_not_flush_the_next_submission() {
+        let worker = test_worker();
+        assert!(worker.finish().unwrap().is_empty());
+        assert!(!lock(&worker.shared.input).flush);
+        worker.submit(Job {
+            image: super::super::tests::picture(&crate::capture::Device::none(), 0),
+            focus: None,
+            plan: None,
+            repeat: false,
+            number: 1,
+            idr: true,
+            kbps: 4000,
+            vbv_kbits: 100,
+            cap: None,
+            target: None,
+            white_nits: 80.,
+            metadata: native::Hdr::default(),
+            overlay: None,
+            submitted: Instant::now(),
+        });
+        assert_eq!(worker.shared.next(false).unwrap().0.number, 1);
+        assert!(!lock(&worker.shared.input).flush);
+    }
+
+    #[test]
+    fn finish_reports_failed_eos_even_with_ready_output() {
+        let worker = test_worker();
         let state = &worker.shared;
         state.backlog.store(2, Ordering::Release);
         let now = Instant::now();

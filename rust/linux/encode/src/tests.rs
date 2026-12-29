@@ -950,7 +950,7 @@ fn nvenc_close_drains_once_even_after_failed_flush() {
 }
 
 #[test]
-fn nvenc_failed_open_releases_device_including_vaapi() {
+fn surface_open_failure_and_zero_frame_vaapi_close_release_the_device() {
     unsafe extern "C" {
         fn rl_test_surface_open() -> i32;
     }

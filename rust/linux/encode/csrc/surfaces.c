@@ -180,8 +180,29 @@ static struct rl_surfaces *new_pool(void)
 	return c;
 }
 
-struct rl_surfaces *rl_surfaces_open(AVBufferRef *vulkan, AVBufferRef *vaapi, AVBufferRef *drm,
-				     const struct rl_settings *s, enum AVPixelFormat format, char *error, size_t room)
+typedef int (*va_init)(struct rl_surfaces *, AVBufferRef *, AVBufferRef *, const struct rl_settings *, enum AVPixelFormat);
+
+static int init_va_frames(struct rl_surfaces *c, AVBufferRef *vaapi, AVBufferRef *drm,
+			  const struct rl_settings *s, enum AVPixelFormat format)
+{
+	AVHWFramesContext *frames;
+	int ret;
+	c->drm_frames = av_hwframe_ctx_alloc(drm);
+	if (!c->drm_frames) return AVERROR(ENOMEM);
+	frames = (AVHWFramesContext *)c->drm_frames->data;
+	frames->format = AV_PIX_FMT_DRM_PRIME;
+	frames->sw_format = format;
+	frames->width = s->width;
+	frames->height = s->height;
+	ret = av_hwframe_ctx_init(c->drm_frames);
+	if (ret >= 0) ret = av_hwframe_ctx_create_derived(&c->frames, AV_PIX_FMT_VAAPI, vaapi, c->drm_frames, AV_HWFRAME_MAP_READ);
+	for (int i = 0; i < PICTURES && ret >= 0; i++) ret = share_picture(c, i);
+	return ret;
+}
+
+static struct rl_surfaces *open_pool(AVBufferRef *vulkan, AVBufferRef *vaapi, AVBufferRef *drm,
+				     const struct rl_settings *s, enum AVPixelFormat format, char *error, size_t room,
+				     va_init init_va)
 {
 	struct rl_surfaces *c = new_pool();
 	PFN_vkGetDeviceProcAddr get;
@@ -212,19 +233,7 @@ struct rl_surfaces *rl_surfaces_open(AVBufferRef *vulkan, AVBufferRef *vaapi, AV
 			snprintf(error, room, "cannot share this surface with VA-API");
 			goto fail;
 		}
-		c->drm_frames = av_hwframe_ctx_alloc(drm);
-		if (!c->drm_frames) {
-			snprintf(error, room, "no memory for VA-API surfaces");
-			goto fail;
-		}
-		frames = (AVHWFramesContext *)c->drm_frames->data;
-		frames->format = AV_PIX_FMT_DRM_PRIME;
-		frames->sw_format = format;
-		frames->width = s->width;
-		frames->height = s->height;
-		ret = av_hwframe_ctx_init(c->drm_frames);
-		if (ret >= 0) ret = av_hwframe_ctx_create_derived(&c->frames, AV_PIX_FMT_VAAPI, vaapi, c->drm_frames, AV_HWFRAME_MAP_READ);
-		for (int i = 0; i < PICTURES && ret >= 0; i++) ret = share_picture(c, i);
+		ret = init_va(c, vaapi, drm, s, format);
 		if (ret >= 0) return c;
 		if (ret == AVERROR(ENOMEM)) rl_out_of_memory = 1;
 		snprintf(error, room, "sharing pictures with VA-API: %s", av_err2str(ret));
@@ -269,6 +278,12 @@ struct rl_surfaces *rl_surfaces_open(AVBufferRef *vulkan, AVBufferRef *vaapi, AV
 fail:
 	rl_surfaces_close(c);
 	return NULL;
+}
+
+struct rl_surfaces *rl_surfaces_open(AVBufferRef *vulkan, AVBufferRef *vaapi, AVBufferRef *drm,
+				     const struct rl_settings *s, enum AVPixelFormat format, char *error, size_t room)
+{
+	return open_pool(vulkan, vaapi, drm, s, format, error, room, init_va_frames);
 }
 
 void rl_surfaces_close(struct rl_surfaces *c)
@@ -407,16 +422,34 @@ done:
 }
 
 /* Drive production open through missing entry points and VA-API semaphore failure. */
-static VKAPI_ATTR VkResult VKAPI_CALL refuse_semaphore(VkDevice device, const VkSemaphoreCreateInfo *info,
+static VKAPI_ATTR VkResult VKAPI_CALL fake_semaphore(VkDevice device, const VkSemaphoreCreateInfo *info,
 						       const VkAllocationCallbacks *alloc, VkSemaphore *out)
 {
-	return VK_ERROR_INITIALIZATION_FAILED;
+	if (!device) return VK_ERROR_INITIALIZATION_FAILED;
+	*out = (VkSemaphore)1;
+	return VK_SUCCESS;
+}
+
+static VKAPI_ATTR void VKAPI_CALL fake_destroy_semaphore(VkDevice device, VkSemaphore semaphore,
+							const VkAllocationCallbacks *alloc)
+{
+	if (semaphore == (VkSemaphore)1) (*(int *)device)++;
+}
+
+static int fake_va_frames(struct rl_surfaces *c, AVBufferRef *vaapi, AVBufferRef *drm,
+			  const struct rl_settings *s, enum AVPixelFormat format)
+{
+	c->frames = av_buffer_ref(vaapi);
+	if (!c->frames) return AVERROR(ENOMEM);
+	for (int i = 0; i < PICTURES; i++)
+		if (!(c->pictures[i].va = av_frame_alloc())) return AVERROR(ENOMEM);
+	return 0;
 }
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL fake_device_proc(VkDevice device, const char *name)
 {
-	/* Only CreateSemaphore is called before the injected failure. */
-	return (PFN_vkVoidFunction)refuse_semaphore;
+	if (!strcmp(name, "vkDestroySemaphore")) return (PFN_vkVoidFunction)fake_destroy_semaphore;
+	return (PFN_vkVoidFunction)fake_semaphore;
 }
 
 static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL fake_instance_proc(VkInstance instance, const char *name)
@@ -441,6 +474,14 @@ int rl_test_surface_open(void)
 		if (!strstr(error, va ? "VA-API" : "vkCreateBuffer") || av_buffer_get_ref_count(device) != 1)
 			goto done;
 	}
+	/* A VA-API stream can end after setup without ever lending a picture. */
+	int destroyed = 0;
+	vk.act_dev = (VkDevice)&destroyed;
+	struct rl_surfaces *pool = open_pool(device, device, NULL, &settings, AV_PIX_FMT_NV12,
+					     error, sizeof(error), fake_va_frames);
+	if (!pool) goto done;
+	rl_surfaces_close(pool);
+	if (destroyed != 1 || av_buffer_get_ref_count(device) != 1) goto done;
 	ret = 0;
 done:
 	av_buffer_unref(&device);
