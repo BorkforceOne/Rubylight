@@ -81,12 +81,11 @@ fn place(device: &Device, output: &str) -> Place {
 }
 
 /// What a contact lands on: the streamed display or window, the display that is on or that the
-/// window is on, by name too, and the whole desktop.
+/// window is on, and the whole desktop.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Surface {
     pub(super) rect: RECT,
     pub(super) display: RECT,
-    pub(super) name: String,
     pub(super) desktop: RECT,
 }
 impl Surface {
@@ -126,6 +125,11 @@ impl Surface {
     }
 }
 
+/// Borrow the output on every move. Only a change of output needs an owned name.
+fn contact_output<'a>(window: &'a Option<(String, RECT)>, output: &'a str) -> &'a str {
+    window.as_ref().map_or(output, |(name, _)| name)
+}
+
 /// The device's place on `output`, looked up again when the stream moves to another.
 fn placed(cached: &mut Option<(String, Place)>, device: &Device, output: &str) -> Place {
     match cached {
@@ -140,20 +144,31 @@ fn placed(cached: &mut Option<(String, Place)>, device: &Device, output: &str) -
 /// The slots of a multitouch device by client contact.
 #[derive(Default)]
 struct Slots {
-    ids: [Option<u32>; CONTACTS],
-    next: i32,
+    /// Client contact and kernel tracking ID, released together.
+    ids: [Option<(u32, u16)>; CONTACTS],
+    next: u16,
 }
 impl Slots {
     fn find(&self, id: u32) -> Option<usize> {
-        self.ids.iter().position(|slot| *slot == Some(id))
+        self.ids
+            .iter()
+            .position(|slot| slot.is_some_and(|(client, _)| client == id))
     }
     fn take(&mut self, id: u32, limit: usize, out: &mut Report) -> Option<usize> {
         let slot = self.ids[..limit].iter().position(Option::is_none)?;
-        self.ids[slot] = Some(id);
-        self.next = (self.next + 1) & 0xffff;
+        // A finger can stay down while the 16-bit kernel tracking IDs wrap.
+        self.next = self.next.wrapping_add(1);
+        while self.ids[..limit]
+            .iter()
+            .flatten()
+            .any(|&(_, tracking)| tracking == self.next)
+        {
+            self.next = self.next.wrapping_add(1);
+        }
+        self.ids[slot] = Some((id, self.next));
         out.extend([
             Emit(EV_ABS, ABS_MT_SLOT, slot as i32),
-            Emit(EV_ABS, ABS_MT_TRACKING_ID, self.next),
+            Emit(EV_ABS, ABS_MT_TRACKING_ID, i32::from(self.next)),
         ]);
         Some(slot)
     }
@@ -502,14 +517,12 @@ impl Injector {
         let desktop = *self
             .virtual_screen
             .get_or_insert_with(display_rect::virtual_screen);
-        let (name, display) = match &self.window_on {
-            Some((name, display)) => (name.clone(), *display),
-            None => (self.output.clone(), rect),
-        };
         Some(Surface {
             rect,
-            display,
-            name,
+            display: self
+                .window_on
+                .as_ref()
+                .map_or(rect, |(_, display)| *display),
             desktop,
         })
     }
@@ -565,7 +578,11 @@ impl Injector {
             self.touch.device = Some(Touch::create()?);
         }
         let device = self.touch.device.as_ref().expect("created above");
-        let place = placed(&mut self.touch.place, device, &surface.name);
+        let place = placed(
+            &mut self.touch.place,
+            device,
+            contact_output(&self.window_on, &self.output),
+        );
         let mut out = Report::new();
         if matches!(event, 2 | 4 | 6) {
             let Some(slot) = known else { return Ok(()) };
@@ -677,7 +694,11 @@ impl Injector {
             _ => self.pen.down,
         };
         let device = self.pen.device.as_ref().expect("created above");
-        let place = placed(&mut self.pen.place, device, &surface.name);
+        let place = placed(
+            &mut self.pen.place,
+            device,
+            contact_output(&self.window_on, &self.output),
+        );
         if event != 5 {
             let (px, py) = surface.axes(place, self.on_display(x, y));
             out.extend([Emit(EV_ABS, ABS_X, px), Emit(EV_ABS, ABS_Y, py)]);
@@ -810,7 +831,6 @@ mod tests {
         let surface = Surface {
             rect: right,
             display: right,
-            name: "right".into(),
             desktop,
         };
         let (x, y) = surface.axes(Place::Desktop, (0., 0.5));
@@ -823,6 +843,36 @@ mod tests {
         assert_eq!(tilt_axes(0, 90), Some((0, 0)));
         let (x, y) = tilt_axes(45, 90).unwrap();
         assert_eq!((x.abs(), y), (45, 0));
+    }
+    #[test]
+    fn contact_output_borrows_the_window_display_or_stream_output() {
+        let output = String::from("DP-1");
+        assert!(std::ptr::eq(
+            contact_output(&None, &output),
+            output.as_str()
+        ));
+        let window = Some((String::from("DP-2"), RECT::default()));
+        assert!(std::ptr::eq(
+            contact_output(&window, &output),
+            window.as_ref().unwrap().0.as_str()
+        ));
+    }
+    #[test]
+    fn tracking_wrap_skips_held_contacts_but_reuses_released_ids() {
+        let mut slots = Slots {
+            next: u16::MAX,
+            ..Default::default()
+        };
+        let mut out = Report::new();
+        assert_eq!(slots.take(7, 2, &mut out), Some(0));
+        assert_eq!(out.last().unwrap().2, 0);
+        slots.next = u16::MAX;
+        assert_eq!(slots.take(8, 2, &mut out), Some(1));
+        assert_eq!(out.last().unwrap().2, 1);
+        slots.free(0, &mut out);
+        slots.next = u16::MAX;
+        assert_eq!(slots.take(9, 2, &mut out), Some(0));
+        assert_eq!(out.last().unwrap().2, 0);
     }
     #[test]
     fn slots_are_reused() {
