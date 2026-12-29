@@ -4,7 +4,11 @@
   import { hostText } from '../../lib/i18n';
   import { poll } from '../../lib/format';
   import { keepRowFocus, returnFocus } from '../../lib/design/focus';
+  import Button from '../Button.svelte';
+  import Disclosure from '../Disclosure.svelte';
+  import Field from '../Field.svelte';
   import Panel from '../Panel.svelte';
+  import StatusPill from '../StatusPill.svelte';
   import { removeNetwork, compactId, networkLimit, networkRequest, type NetworkProfile } from './private-networks';
   import { reason } from './util';
 
@@ -85,6 +89,8 @@
     }
   }
 
+  const canSignIn = (profile: NetworkProfile) => profile.detail.startsWith('https://') || profile.again;
+
   function selectProvider(next: string) {
     if (provider === next) return;
     provider = next;
@@ -143,53 +149,58 @@
   <Panel title="Private networks" level={3}
     description="In Nightjar, add the PC by its Tailscale name or IP address.">
     <div class="stack" {@attach keepRowFocus}>
-      {#if snapshot.error}<p role="alert">{hostText(snapshot.error)}</p>{/if}
+      {#if snapshot.error}<p class="notice danger" role="alert">{hostText(snapshot.error)}</p>{/if}
       <p class="muted">Up to eight networks can run together. ZeroTier networks share a node. Removing a network disconnects its streams.</p>
       {#each snapshot.profiles as profile (profile.id)}
         <div class="membership">
-          <strong>{profile.provider === 'tailscale' ? 'Tailscale' : 'ZeroTier'}</strong>
-          <span>{profile.network}</span>
-          {#if profile.provider === 'zerotier'}
-            <label><input type="checkbox" disabled={busy} checked={!!profile.acceptRoutes}
-              onchange={(event) => {
-                const acceptRoutes = event.currentTarget.checked;
-                event.currentTarget.checked = !!profile.acceptRoutes;
-                void mutate(() => api.health.changeNetwork({routes: profile.id, acceptRoutes}), false);
-              }} />Accept subnet routes on this network</label>
-          {:else if profile.acceptRoutes}
-            <span>Accept subnet routes on this network</span>
-          {/if}
-          {#if profile.state === 'login'}
-            {#if profile.detail.startsWith('https://') || profile.again}
-              <button type="button" disabled={busy} onclick={() => signIn(profile.id)}>
-                {profile.again ? 'Sign in again' : 'Sign in to Tailscale'}
-              </button>
-            {:else}
-              <span>Connecting…</span>
+          <div class="who">
+            <div class="name">
+              <strong>{profile.provider === 'tailscale' ? 'Tailscale' : 'ZeroTier'}</strong>
+              {#if profile.state === 'login'}
+                {#if !canSignIn(profile)}<StatusPill status="busy" label="Connecting…" />{/if}
+              {:else if profile.state === 'approve'}
+                <StatusPill wrap status="warning" label={`Approve this device in your network. ${profile.detail}`} />
+              {:else if profile.state === 'online'}
+                <StatusPill wrap status="ready" label={`Connected · ${profile.detail}`} />
+              {:else if profile.state === 'error'}
+                <StatusPill wrap status="error" label={hostText(profile.detail)} />
+              {:else}
+                <StatusPill wrap status="busy" label={profile.detail || 'Connecting…'} />
+              {/if}
+            </div>
+            {#if profile.network}<span class="network muted" class:mono={profile.provider === 'zerotier'}>{profile.network}</span>{/if}
+            {#if profile.provider === 'zerotier'}
+              <label class="check"><input type="checkbox" disabled={busy} checked={!!profile.acceptRoutes}
+                onchange={(event) => {
+                  const acceptRoutes = event.currentTarget.checked;
+                  event.currentTarget.checked = !!profile.acceptRoutes;
+                  void mutate(() => api.health.changeNetwork({routes: profile.id, acceptRoutes}), false);
+                }} />Accept subnet routes on this network</label>
+            {:else if profile.acceptRoutes}
+              <span class="network muted">Accept subnet routes on this network</span>
             {/if}
-          {:else if profile.state === 'approve'}
-            <span>Approve this device in your network. {profile.detail}</span>
-          {:else if profile.state === 'online'}
-            <span>Connected · {profile.detail}</span>
-          {:else if profile.state === 'error'}
-            <span>{hostText(profile.detail)}</span>
-          {:else}
-            <span>{profile.detail || 'Connecting…'}</span>
-          {/if}
-          <button type="button" disabled={busy} onclick={() => remove(profile)}>Remove</button>
+          </div>
+          <div class="actions">
+            {#if profile.state === 'login' && canSignIn(profile)}
+              <Button size="sm" disabled={busy} onclick={() => signIn(profile.id)}>
+                {profile.again ? 'Sign in again' : 'Sign in to Tailscale'}
+              </Button>
+            {/if}
+            <button type="button" class="action remove" disabled={busy} onclick={() => remove(profile)}>Remove</button>
+          </div>
         </div>
       {/each}
       {#if supported && !ready}
         {#if configured}
           <p role="status">Restart required</p>
-          <button type="button" use:returnFocus disabled={saving || busy} onclick={onrestart}>Restart Rubylight</button>
+          <span use:returnFocus><Button disabled={saving || busy} onclick={onrestart}>Restart Rubylight</Button></span>
         {:else}
           <p role="status">Play over the internet is off</p>
-          <button type="button" use:returnFocus disabled={saving || busy} onclick={onenable}>Turn on Play over the internet</button>
+          <span use:returnFocus><Button disabled={saving || busy} onclick={onenable}>Turn on Play over the internet</Button></span>
         {/if}
       {:else if supported}
-        <label>Network
-          <select value={provider} disabled={busy} onchange={async (event) => {
+        <Field label="Network" id="network-provider">
+          <select class="select" id="network-provider" value={provider} disabled={busy} onchange={async (event) => {
             selectProvider(event.currentTarget.value);
             await tick();
             if (!limit) idField?.focus();
@@ -197,36 +208,35 @@
             {#if snapshot.tailscale}<option value="tailscale">Tailscale</option>{/if}
             {#if snapshot.zerotier}<option value="zerotier">ZeroTier</option>{/if}
           </select>
-        </label>
+        </Field>
         {#if provider === 'zerotier'}
-          <label>Network ID (16 hex digits)
-            <input bind:this={idField} value={network} disabled={busy} spellcheck="false" autocomplete="off"
+          <Field label="Network ID (16 hex digits)" id="network"
+            hint={network && !request && !limit ? 'Enter a managed 16-digit ZeroTier network ID' : undefined}>
+            <input class="input mono" id="network" bind:this={idField} value={network} disabled={busy} spellcheck="false" autocomplete="off"
               aria-invalid={!!network && !request} aria-describedby={network && !request && !limit ? 'network-hint' : undefined}
               oninput={(event) => {
                 const input = event.currentTarget;
                 network = compactId(input.value);
                 if (input.value !== network) input.value = network;
               }} />
-          </label>
-          {#if network && !request && !limit}
-            <span id="network-hint">Enter a managed 16-digit ZeroTier network ID</span>
-          {/if}
+          </Field>
         {/if}
-        <details bind:open={advanced}>
-          <summary>Advanced</summary>
-          {#if provider === 'tailscale'}
-            <label>Coordination server URL (optional)
-              <input bind:value={network} disabled={busy} spellcheck="false" autocomplete="off" maxlength={256} />
+        <Disclosure variant="inline" title="Advanced" bind:open={advanced}>
+          <div class="advanced">
+            {#if provider === 'tailscale'}
+              <Field label="Coordination server URL (optional)" id="network-server">
+                <input class="input" id="network-server" bind:value={network} disabled={busy} spellcheck="false" autocomplete="off" maxlength={256} />
+              </Field>
+            {/if}
+            <label class="check"><input type="checkbox" disabled={busy} bind:checked={acceptRoutes} />
+              Accept subnet routes on this network
             </label>
-          {/if}
-          <label><input type="checkbox" disabled={busy} bind:checked={acceptRoutes} />
-            Accept subnet routes on this network
-          </label>
-        </details>
-        {#if limit}<p role="status">{hostText(limit)}</p>{/if}
-        <button type="button" disabled={busy || !!limit || !request} onclick={add}>Add network</button>
+          </div>
+        </Disclosure>
+        {#if limit}<p class="muted" role="status">{hostText(limit)}</p>{/if}
+        <button type="button" class="action add" disabled={busy || !!limit || !request} onclick={add}>Add network</button>
       {/if}
-      {#if problem || refreshProblem}<p role="alert">{problem || refreshProblem}</p>{/if}
+      {#if problem || refreshProblem}<p class="notice danger" role="alert">{problem || refreshProblem}</p>{/if}
     </div>
   </Panel>
 {:else if localOnly}
@@ -236,11 +246,102 @@
 {/if}
 
 <style>
-  summary { cursor: pointer; padding-block: .75rem; }
-  details label { margin-top: .75rem; }
-  .stack, label { display: grid; gap: .6rem; }
-  .stack { gap: 1rem; }
-  .membership, label:has(input[type='checkbox']) { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
-  .membership span { overflow-wrap: anywhere; }
-  button { justify-self: start; }
+  /* One flat list for `keepRowFocus`: the networks are rows with a line between them, the form follows. */
+  .stack {
+    gap: var(--space-4);
+    font-size: var(--text-sm);
+  }
+  .stack > :global(:is(.field, .disclosure)) {
+    max-width: 30rem;
+  }
+  .membership {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+    padding-block-end: var(--space-4);
+    border-bottom: 1px solid var(--line);
+  }
+  .who {
+    display: grid;
+    flex: 1 1 13rem;
+    gap: 2px;
+    min-width: 0;
+  }
+  .name {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-1) var(--space-3);
+  }
+  /* The same round ends on one line, and corners that clear the words on three. */
+  .name > :global(.pill) {
+    border-radius: var(--radius);
+  }
+  strong {
+    font-weight: var(--weight-semibold);
+  }
+  .network {
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    margin-inline-start: auto;
+  }
+  .check {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: fit-content;
+    min-height: var(--control-height);
+    cursor: pointer;
+  }
+  .check:has(:disabled) {
+    cursor: default;
+  }
+  .advanced {
+    display: grid;
+    gap: var(--space-3);
+    padding-block-start: var(--space-2);
+  }
+  .input[aria-invalid='true'] {
+    border-color: var(--danger);
+  }
+  /* Button.svelte's look on native buttons: PrivateNetworks.test.mjs reads these two as plain markup. */
+  .action {
+    justify-self: start;
+    max-width: 100%;
+    min-height: var(--control-height);
+    padding: var(--space-2) calc(var(--space-4) + 2px);
+    border: 1px solid transparent;
+    border-radius: var(--radius);
+    background: var(--control);
+    font-size: var(--text-sm);
+    font-weight: var(--weight-semibold);
+    line-height: 1.3;
+    overflow-wrap: break-word;
+    cursor: pointer;
+  }
+  .remove {
+    padding-inline: calc(var(--space-3) + 2px);
+    color: var(--danger);
+  }
+  .remove:hover {
+    background: var(--danger-soft);
+  }
+  .add {
+    background: var(--accent);
+    color: var(--accent-ink);
+  }
+  .add:hover {
+    background: var(--accent-strong);
+  }
+  .action:disabled {
+    background: var(--sunken);
+    color: var(--muted);
+    cursor: not-allowed;
+  }
 </style>
