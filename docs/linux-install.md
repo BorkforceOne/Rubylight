@@ -45,10 +45,13 @@ system read-only, so Rubylight goes to `~/.local/lib/rubylight`: without a passw
 update leaves it alone. Set the console's password there. From then on Rubylight also starts with
 Game Mode. [What a Game Mode stream shows](linux.md#game-mode) is in the guide.
 
-To manage the host from Quick Access in Gaming Mode, follow the
-[Decky Loader setup guide](../rust/decky/README.md). When the latest release includes
-[rubylight-decky.zip](https://github.com/RamazanKara/Rubylight/releases/latest/download/rubylight-decky.zip),
-you can install it from that address. Its checksum is in `SHA256SUMS-linux` in the same release.
+To manage the host from Quick Access while you stay in Gaming Mode, install the optional
+Rubylight Decky plugin. Every Linux release from 8.1.8 carries
+[rubylight-decky.zip](https://github.com/RamazanKara/Rubylight/releases/latest/download/rubylight-decky.zip)
+beside the Linux packages, and its checksum is in `SHA256SUMS-linux`. Turn on Decky's
+**Developer mode**, open **Developer → Install Plugin from URL** and paste that address.
+The [Decky Loader setup guide](../rust/decky/README.md) covers signing in, pairing from the
+couch and what to check when the panel cannot connect.
 
 Your devices' controllers arrive as Xbox controllers. To let PlayStation and Nintendo controllers keep
 their motion sensors, touchpads and own buttons, run this once:

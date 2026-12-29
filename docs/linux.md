@@ -113,6 +113,8 @@ On SteamOS, **Desktop** streams Game Mode's screen: Steam's interface, the game 
 menu, with sound, controllers, keyboard and mouse. The picture has the display's own resolution and
 refresh rate, and Rubylight scales it for your device.
 
+To start, stop, restart, pair or sign out of Rubylight from Quick Access while you stay in Game Mode, install the optional [Rubylight Decky plugin](../rust/decky/README.md); it's on the Linux release as `rubylight-decky.zip` and ships from 8.1.8 ([installation](linux-install.md#steamos)). It only manages the host that runs on the same PC.
+
 - It is the PC's own screen, which people at the PC see too. Virtual displays, scaling and rotation are
   for Desktop Mode.
 - HDR games stream in SDR, and the stream has no mouse pointer.
