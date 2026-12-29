@@ -28,6 +28,9 @@
   } from './selection.svelte';
 
   let {
+    query = $bindable(''),
+    filter = $bindable<LibraryFilter>('all'),
+    sort = $bindable<LibrarySort>('order'),
     apps,
     status,
     offer = null,
@@ -36,6 +39,9 @@
     onstatus,
     onremoved,
   }: {
+    query?: string;
+    filter?: LibraryFilter;
+    sort?: LibrarySort;
     apps: App[];
     status: SessionStatus | null;
     offer?: PauseOffer | null;
@@ -66,9 +72,6 @@
       // Ignore storage errors in private browsing.
     }
   }
-  let query = $state('');
-  let filter = $state<LibraryFilter>('all');
-  let sort = $state<LibrarySort>('order');
   /** `launch:uuid`, `remove:uuid`, `remove-selected` or `close` while a request is out. */
   let busy = $state('');
   /** Select mode: a card picks its app for Remove instead of opening it. */

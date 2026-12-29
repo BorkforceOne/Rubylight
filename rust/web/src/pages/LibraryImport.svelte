@@ -7,6 +7,7 @@
   import EmptyState from '../components/EmptyState.svelte';
   import Icon from '../components/Icon.svelte';
   import SearchField from '../components/SearchField.svelte';
+  import { gameTitleMatcher } from '../components/library/selection.svelte';
   import AppCover from '../components/library/AppCover.svelte';
   import { api, type DiscoveredGame, type LibraryDiscovery, type LibraryImportResult } from '../lib/api';
   import { returnFocus } from '../lib/design/focus';
@@ -27,11 +28,12 @@
   const canAdd = (game: DiscoveredGame) => !game.already_added && !game.unavailable_reason;
   const alreadyAdded = $derived((catalog?.games ?? []).filter((game) => game.already_added).length);
   const hasFilters = $derived(Boolean(search.trim()) || source !== 'all');
+  const matchesTitle = $derived(gameTitleMatcher(search));
   const matching = $derived(
     (catalog?.games ?? []).filter(
       (game) =>
         (source === 'all' || game.source === source) &&
-        game.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
+        matchesTitle(game.name),
     ),
   );
   const visible = $derived(showAdded ? matching : matching.filter((game) => !game.already_added));

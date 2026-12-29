@@ -14,7 +14,7 @@
   import { homeLead, problems } from '../lib/host-readiness';
   import { errorMessage as reason } from '../lib/errors';
   import { dismissWarning, fixes } from '../lib/host-fixes.svelte';
-  import CopyButton from '../components/CopyButton.svelte';
+  import HostAddress from '../components/HostAddress.svelte';
   import Panel from '../components/Panel.svelte';
   import ConnectHelp from '../components/overview/ConnectHelp.svelte';
   import PairingBanner from '../components/PairingBanner.svelte';
@@ -595,11 +595,11 @@
         <Panel title="This PC">
           <dl class="facts">
             <dt class="host-address">Address</dt>
-            <dd class="address host-address">
-              <span class="num">{metadata.pc_address}</span>
-              <CopyButton value={metadata.pc_address} label="Copy address" what="the address" />
-            </dd>
-            {#each addresses as address}<dt class="host-address">Other address</dt><dd class="num host-address">{address}</dd>{/each}
+            <dd class="host-address"><HostAddress address={metadata.pc_address} /></dd>
+            {#each addresses as address (address)}
+              <dt class="host-address">Other address</dt>
+              <dd class="host-address"><HostAddress {address} /></dd>
+            {/each}
             <dt class="host-version">Version</dt><dd class="host-version">{metadata.version}</dd>
           </dl>
         </Panel>
@@ -850,8 +850,7 @@
   .dot.ok { background: var(--ok); }
   .dot.warn { background: var(--warn); }
   .details { animation: console-enter var(--duration-base) var(--ease-enter); display: grid; gap: var(--space-5); }
-  /* The copy button is a full target without pushing its row apart. */
-  .address { display: flex; align-items: center; gap: var(--space-2); margin-block: calc((1lh - var(--control-height)) / 2); }
+  .facts { align-items: center; }
   .context { color: var(--ink-2); font-weight: var(--weight-medium); }
   .lead { display: grid; gap: var(--space-3); }
   .lead h2 {

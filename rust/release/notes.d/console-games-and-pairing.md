@@ -1,0 +1,2 @@
+- Games keeps your search, filter and sort order when you return from editing a game. Search in Games and Add games also matches titles without accents, spaces or punctuation.
+- Copy any listed PC address from Home, PIN pairing or Help, including the port when shown.

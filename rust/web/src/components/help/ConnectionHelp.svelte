@@ -1,7 +1,7 @@
 <script lang="ts">
   // Help's connection facts: what a streaming app lists this PC as, and the address to add it by.
   import Button from '../Button.svelte';
-  import CopyButton from '../CopyButton.svelte';
+  import HostAddress from '../HostAddress.svelte';
   import Panel from '../Panel.svelte';
   import type { Metadata } from '../../lib/api';
 
@@ -20,13 +20,12 @@
       <dt>Listed as</dt>
       <dd><strong>{metadata.host_name}</strong></dd>
       <dt>Address</dt>
-      <dd class="address">
-        <span class="num">{metadata.pc_address}</span>
-        <CopyButton value={metadata.pc_address} label="Copy address" what="the address" />
-      </dd>
+      <dd><HostAddress address={metadata.pc_address} /></dd>
       {#if others.length}
         <dt>Other networks</dt>
-        <dd class="num">{others.join(', ')}</dd>
+        <dd>
+          {#each others as address (address)}<div><HostAddress {address} /></div>{/each}
+        </dd>
       {/if}
       <dt>Paired devices</dt>
       <dd>{paired === 0 ? 'None yet' : paired}</dd>
@@ -49,12 +48,6 @@
   }
   strong {
     font-weight: var(--weight-semibold);
-  }
-  /* The copy button keeps its 44 px target without overlapping neighbouring rows. */
-  .address {
-    display: flex;
-    align-items: center;
-    gap: 2px;
   }
   .loading {
     font-size: var(--text-sm);

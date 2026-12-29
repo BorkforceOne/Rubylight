@@ -7,6 +7,7 @@
   import Skeleton from '../components/Skeleton.svelte';
   import { pauseOffer, runningName, type PauseOffer } from '../components/library/app';
   import AppEditor from '../components/library/AppEditor.svelte';
+  import type { LibraryFilter, LibrarySort } from '../components/library/selection.svelte';
   import LibraryGrid from '../components/library/LibraryGrid.svelte';
   import LauncherSources from '../components/library/LauncherSources.svelte';
   import { errorMessage as reason } from '../lib/errors';
@@ -25,6 +26,10 @@
   // Only a game that runs changes what can be done here; the covers need no instructions.
   let offer = $state<PauseOffer | null>(null);
   const guidance = $derived(offer ? `Pause ${offer.game} to play another game.` : running ? `Quit ${running} to start another game.` : undefined);
+  // Keep the current results through an editor visit, but leave bulk selection on the grid.
+  let query = $state('');
+  let filter = $state<LibraryFilter>('all');
+  let sort = $state<LibrarySort>('order');
   let reordering = $state(false);
   let latestLoad = 0;
 
@@ -175,7 +180,7 @@
       </EmptyState>
     </section>
   {:else}
-    <LibraryGrid {apps} {status} {offer} {reordering} onreorder={reorder} onstatus={refreshStatus} onremoved={load} />
+    <LibraryGrid bind:query bind:filter bind:sort {apps} {status} {offer} {reordering} onreorder={reorder} onstatus={refreshStatus} onremoved={load} />
   {/if}
   <div class="origins"><LauncherSources {removed} onsynced={load} /></div>
 {:else}

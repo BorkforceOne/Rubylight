@@ -105,12 +105,26 @@ export function availableFilters(apps: App[]): LibraryFilterOption[] {
 // Resolve the browser's locale and numeric title ordering once per sort.
 const gameNameOrder = () => new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
 
+// Keep script-specific marks intact outside Latin titles. A punctuation-only
+// query still searches for that literal character.
+function titleKey(text: string): string {
+  return text.toLowerCase().normalize('NFD')
+    .replace(/(\p{Script=Latin})\p{M}+/gu, '$1')
+    .replace(/[\p{P}\s™®©℠]+/gu, '');
+}
+
+export function gameTitleMatcher(query: string) {
+  const literal = query.trim().toLowerCase();
+  const key = titleKey(literal);
+  return (name: string) => !literal || (key ? titleKey(name).includes(key) : name.toLowerCase().includes(literal));
+}
+
 /** Filters and sorts a library list without mutating the input array. */
 export function filterApps(
   apps: App[],
   options: { query?: string; filter?: LibraryFilter; sort?: LibrarySort } = {},
 ): App[] {
-  const needle = (options.query ?? '').trim().toLowerCase();
+  const needle = options.query?.trim();
   const filter = options.filter ?? 'all';
   const sort = options.sort ?? 'order';
 
@@ -124,7 +138,8 @@ export function filterApps(
     });
   }
   if (needle) {
-    list = list.filter((app) => app.name.toLowerCase().includes(needle));
+    const matches = gameTitleMatcher(needle);
+    list = list.filter((app) => matches(app.name));
   }
   if (sort === 'name') {
     const compare = gameNameOrder();

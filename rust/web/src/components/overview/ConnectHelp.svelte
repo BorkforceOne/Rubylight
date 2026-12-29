@@ -1,6 +1,7 @@
 <script lang="ts">
   import Button from '../Button.svelte';
   import CopyButton from '../CopyButton.svelte';
+  import HostAddress from '../HostAddress.svelte';
   import type { Metadata } from '../../lib/api';
 
   let { metadata }: { metadata: Metadata | null } = $props();
@@ -23,7 +24,7 @@
           {#if others.length}
             <span class="others">
               Other addresses
-              {#each others as address, index}{index ? ', ' : ''}<code>{address}</code>{/each}
+              {#each others as address (address)}<HostAddress {address} />{/each}
             </span>
           {/if}
         {:else}

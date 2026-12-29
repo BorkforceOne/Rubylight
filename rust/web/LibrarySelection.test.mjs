@@ -236,3 +236,12 @@ test('filterApps combines search, source/status filters, and recent/name sorting
   assert.deepEqual(filterApps(apps, { sort: 'recent' }).map((a) => a.uuid), ['b', 'z', 'a', 'd']);
   assert.deepEqual(apps.map((app) => app.uuid), snapshot, 'input array stays untouched');
 });
+
+test('title search tolerates accents, punctuation and spacing without losing symbol-only searches', () => {
+  const games = [{ name: 'Café™: Night-Shift' }, { name: 'ノート!' }, { name: 'か' }];
+  const find = query => selection.filterApps(games, { query });
+  assert.deepEqual(find(' CAFE night shift '), [games[0]]);
+  assert.deepEqual(find('Café: Night'), [games[0]]);
+  assert.deepEqual(find('!'), [games[1]]);
+  assert.deepEqual(find('が'), []);
+});

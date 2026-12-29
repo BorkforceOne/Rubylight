@@ -68,6 +68,7 @@ test('Help draws this PC’s name and address with a copy button, and pairing on
   assert.match(out, /Gaming PC/);
   assert.match(out, /192\.168\.4\.20/);
   assert.match(out, /Copy address/);
+  assert.equal(out.match(/aria-label="Copy address"/g)?.length, 2);
   assert.match(out, /Other networks[\s\S]*10\.0\.0\.7/);
   assert.match(out, /href="\/devices\?pair=qr"/);
   assert.doesNotMatch(out, /class="button primary/);
@@ -130,4 +131,13 @@ test('the Updates folds keep a 44 px target without pushing their neighbours apa
   assert.match(updates, /\{#if updates\.installed_by\}[\s\S]*?<code>\{updates\.installed_by\.command\}<\/code>[\s\S]*?\{:else if available && !updates\.install_supported\}/);
   const disclosure = await source('components/Disclosure.svelte');
   assert.match(disclosure, /\.inline > summary \{[^}]*min-height: var\(--control-height\);\s*margin-block: calc\(\(20px - var\(--control-height\)\) \/ 2\);/);
+});
+
+test('Home offers a separate copy action for each address including an IPv6 port', async () => {
+  const { default: ConnectHelp } = await server.ssrLoadModule('/src/components/overview/ConnectHelp.svelte');
+  const addresses = ['192.0.2.1', '[2001:db8::1]:48589', '192.0.2.2'];
+  const metadata = { pc_address: addresses[0], pc_addresses: addresses };
+  const out = render(ConnectHelp, { props: { metadata } }).body;
+  assert.equal(out.match(/aria-label="Copy address"/g)?.length, addresses.length);
+  for (const address of addresses.slice(1)) assert.ok(out.includes('aria-label="' + address + '"'));
 });

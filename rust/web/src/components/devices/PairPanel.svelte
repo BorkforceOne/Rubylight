@@ -4,6 +4,7 @@
   // Submitting a PIN does not confirm pairing. Only the paired list does.
   import { onMount, tick, untrack, type Snippet } from 'svelte';
   import Button from '../Button.svelte';
+  import HostAddress from '../HostAddress.svelte';
   import CopyButton from '../CopyButton.svelte';
   import Icon from '../Icon.svelte';
   import Panel from '../Panel.svelte';
@@ -282,7 +283,12 @@
         <span class="who"><bdi>{session.metadata.host_name}</bdi><span class="num">{session.metadata.pc_address}</span></span>
         <span class="copy"><CopyButton value={session.metadata.pc_address} label="Copy address" what="the address" /></span>
       </div>
-      {#if others.length}<details class="addresses"><summary>Other addresses</summary><p class="num">{others.join(', ')}</p></details>{/if}
+      {#if others.length}
+        <details class="addresses">
+          <summary>Other addresses</summary>
+          {#each others as address (address)}<div><HostAddress {address} /></div>{/each}
+        </details>
+      {/if}
     {:else}
       <p class="muted">Loading this PC's address…</p>
     {/if}
