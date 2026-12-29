@@ -569,7 +569,7 @@ Nightjar for webOS paints its interface with [egui_glow 0.37.0](https://github.c
 
 ### Nightjar's video decoder on LG TVs
 
-`client/protocol/webos/src/vdec_guard.rs` is ported from [ss4s](https://github.com/mariotaku/ss4s)'s [`modules/webos/utils/m3_kadp_fix.c`](https://github.com/mariotaku/ss4s/blob/cb02e91bb744cc28761ffa6bb4f9ad1c74a3cffd/modules/webos/utils/m3_kadp_fix.c), commit `cb02e91bb744cc28761ffa6bb4f9ad1c74a3cffd`, by Ningyuan Li (mariotaku). It is under the LGPL-3.0 and conveyed here under the GPL-3.0, as section 2(b) of the LGPL allows. On 2026-12-29 [RamazanKara's Rubylight project](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) ported it to Rust. The port also looks the symbol up in locally opened libraries, ends the search with the function's mapping, unlocks every page of a match and restores its own protection, and flushes the instruction cache.
+`client/protocol/webos/src/vdec_guard.rs` is ported from [ss4s](https://github.com/mariotaku/ss4s)'s [`modules/webos/utils/m3_kadp_fix.c`](https://github.com/mariotaku/ss4s/blob/cb02e91bb744cc28761ffa6bb4f9ad1c74a3cffd/modules/webos/utils/m3_kadp_fix.c), commit `cb02e91bb744cc28761ffa6bb4f9ad1c74a3cffd`, by Ningyuan Li (mariotaku). It is under the LGPL-3.0 and conveyed here under the GPL-3.0, as section 2(b) of the LGPL allows. On 2026-12-29 [RamazanKara's Rubylight project](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) ported it to Rust. The port also looks the symbol up in locally opened libraries, ends the search with the function itself, unlocks every page of a match and restores its own protection, and flushes the instruction cache.
 
 ## ViGEmClient
 

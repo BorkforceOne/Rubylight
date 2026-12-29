@@ -991,7 +991,7 @@ ss4s (https://github.com/mariotaku/ss4s), commit cb02e91bb744cc28761ffa6bb4f9ad1
 Ningyuan Li (mariotaku). LGPL-3.0, conveyed here under GPL-3.0 as its section 2(b) allows. On
 2026-12-29 Rubylight (RamazanKara, https://github.com/RamazanKara/Rubylight, formerly
 Butterpollo) ported it to Rust, also looks the symbol up in locally opened libraries, ends the
-search with the function's mapping, unlocks every page of a match and restores its own
+search with the function itself, unlocks every page of a match and restores its own
 protection, and flushes the instruction cache.
 
 libde265
