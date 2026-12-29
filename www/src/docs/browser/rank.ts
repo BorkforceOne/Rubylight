@@ -82,7 +82,7 @@ export function rank(question: string, candidates: readonly Candidate[]): number
       score / most +
       1.5 * name +
       // "AMD Radeon" before "Radeon RX 6300, 6400 and 6500", when nothing else tells them apart
-      (0.1 * name) / plain(title).split(' ').length +
+      (0.2 * name) / plain(title).split(' ').length +
       (best > 0.85 ? best : best / 2) +
       (words.length > 1 && plain(text).includes(phrase) ? 0.5 : 0) +
       (helpless && place.endsWith('Troubleshooting') ? 0.9 : 0) -
