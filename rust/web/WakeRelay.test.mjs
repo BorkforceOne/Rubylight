@@ -126,7 +126,7 @@ test('Remote wake relay is a Network setting beside Play over the internet, and 
   assert.equal(setting.visibleWhen({ internet_play: false }), false);
   assert.equal(setting.visibleWhen({ internet_play: true }), true);
   const page = readFileSync(new URL('./src/pages/Settings.svelte', import.meta.url), 'utf8');
-  assert.match(page, /<InternetPlayPanel \/>\s*<WakeRelayPanel saved=\{stored\} \/>/);
+  assert.match(page, /<InternetPlayPanel \/>\s*<PrivateNetworks [^>]+\/>\s*<WakeRelayPanel saved=\{stored\} \/>/);
   const panel = readFileSync(new URL('./src/components/network/WakeRelayPanel.svelte', import.meta.url), 'utf8');
   assert.doesNotMatch(panel, /experimental|beta\b|preview|nucleus|\bANR\b/i);
 });

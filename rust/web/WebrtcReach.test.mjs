@@ -357,7 +357,8 @@ test('both stream pages take up a later offer, but leave a running stream’s pi
 
 test('Settings keeps the submitted edits available to undo while saving', () => {
   const page = readFileSync(new URL('src/pages/Settings.svelte', import.meta.url), 'utf8');
-  assert.match(page, /const submitted = \$state\.snapshot\(edits\) as Edits;\s+sending = submitted;\s+saving = true;/);
+  assert.match(page, /const submitted = \$state\.snapshot\(edits\) as Edits;\s+await saveChanges\(base, body, submitted\);/);
+  assert.match(page, /function saveChanges\(base: Config, body: Config, submitted: Edits\) \{\s+sending = submitted;\s+saving = true;/);
 });
 
 for (const [file, refresh] of [

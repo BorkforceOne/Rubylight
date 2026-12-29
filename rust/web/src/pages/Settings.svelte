@@ -32,6 +32,7 @@
   import VulkanPanel from '../components/maintenance/VulkanPanel.svelte';
   import NvidiaPanel from '../components/maintenance/NvidiaPanel.svelte';
   import InternetPlayPanel from '../components/maintenance/InternetPlayPanel.svelte';
+  import PrivateNetworks from '../components/maintenance/PrivateNetworks.svelte';
   import WakeRelayPanel from '../components/network/WakeRelayPanel.svelte';
   import { reason } from '../components/maintenance/util';
   import { dvrBufferEstimate } from '../components/settings/dvr-estimate';
@@ -41,7 +42,7 @@
   import {
     applyChanges, askedFor, caution, computeChanges, currentValues, customized, effective,
     awaitingRestart, foldStatus, handSetCautions, has, isSet, normalise, reviewValue, sameValue, settingsOnly,
-    offeredHere, undoEdit, virtualDisplayUsed, withHostGates, type Edits,
+    offeredHere, toBoolean, undoEdit, virtualDisplayUsed, withHostGates, type Edits,
   } from '../components/settings/values';
   import { api, type Config, type ConfigValue, type WebSession } from '../lib/api';
   import { failed, notify } from '../lib/feedback.svelte';
@@ -491,6 +492,18 @@
     const body = $state.snapshot(changes) as Config;
     // Edits made while the request is out stay unsaved.
     const submitted = $state.snapshot(edits) as Edits;
+    await saveChanges(base, body, submitted);
+  }
+
+  // This action saves only the prerequisite, leaving unrelated drafts alone.
+  async function enableInternetPlay() {
+    if (!stored || saving || restarting) return;
+    edit('internet_play', true);
+    const change = { internet_play: true };
+    await saveChanges(stored, change, change);
+  }
+
+  async function saveChanges(base: Config, body: Config, submitted: Edits) {
     sending = submitted;
     saving = true;
     saveError = '';
@@ -805,6 +818,8 @@
         {#if active.id === 'network'}
           <!-- Status, not settings keys: what the router mapped, how devices reach this PC and its wake relays. -->
           <InternetPlayPanel />
+          <PrivateNetworks configured={toBoolean(config.internet_play) === true}
+            saving={saving || restarting || !stored} onenable={enableInternetPlay} onrestart={restart} />
           <WakeRelayPanel saved={stored} />
         {/if}
       {/if}

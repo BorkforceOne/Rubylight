@@ -364,7 +364,7 @@ export interface PrivateNetworks {
   enabled: boolean;
   tailscale: boolean;
   zerotier: boolean;
-  profiles: Array<{id: string; provider: string; network: string; state: string; detail: string; again?: boolean}>;
+  profiles: Array<{id: string; provider: string; network: string; state: string; detail: string; acceptRoutes?: boolean; again?: boolean}>;
   error?: string;
 }
 

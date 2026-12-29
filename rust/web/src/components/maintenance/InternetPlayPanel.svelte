@@ -1,5 +1,4 @@
 <script lang="ts">
-  import PrivateNetworks from './PrivateNetworks.svelte';
   import FailureText from '../FailureText.svelte';
   import { onMount, untrack } from 'svelte';
   import Badge from '../Badge.svelte';
@@ -143,8 +142,6 @@
     <LoadState error={loadError} what="the internet status" onretry={load} />
   {/if}
 </Panel>
-
-<PrivateNetworks />
 
 <style>
   .note {

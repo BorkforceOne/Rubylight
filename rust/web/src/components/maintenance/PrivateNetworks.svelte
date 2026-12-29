@@ -1,20 +1,32 @@
 <script lang="ts">
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { api, ApiError, type PrivateNetworks } from '../../lib/api';
   import { hostText } from '../../lib/i18n';
   import { poll } from '../../lib/format';
   import Panel from '../Panel.svelte';
-  import { removeNetwork, type NetworkProfile } from './private-networks';
+  import { removeNetwork, compactId, networkLimit, networkRequest, type NetworkProfile } from './private-networks';
   import { reason } from './util';
 
+  let { initial, configured, saving, onenable, onrestart }: {
+    initial?: PrivateNetworks;
+    configured: boolean;
+    saving: boolean;
+    onenable: () => void;
+    onrestart: () => void;
+  } = $props();
+
   // Undefined until the first read, null when this browser cannot manage networks.
-  let snapshot = $state<PrivateNetworks | null>();
+  let snapshot = $state<PrivateNetworks | null | undefined>(untrack(() => initial));
   let localOnly = $state(false);
   let supported = $derived(snapshot?.tailscale || snapshot?.zerotier);
   let visible = $derived(supported || snapshot?.profiles.length || snapshot?.error);
-  let provider = $state('tailscale');
+  let provider = $state(untrack(() => initial?.tailscale === false ? 'zerotier' : 'tailscale'));
+  let advanced = $state(false);
+  let idField = $state<HTMLInputElement>();
   let network = $state('');
   let acceptRoutes = $state(false);
+  let limit = $derived(networkLimit(snapshot?.profiles ?? [], provider));
+  let request = $derived(networkRequest(provider, network, acceptRoutes));
   let busy = $state(false);
   let problem = $state('');
   let refreshProblem = $state('');
@@ -28,7 +40,8 @@
     try {
       const result = await api.health.networks();
       if (current !== sequence) return;
-      if (!snapshot && !result.tailscale) provider = 'zerotier';
+      if (result.tailscale && !result.zerotier) selectProvider('tailscale');
+      if (result.zerotier && !result.tailscale) selectProvider('zerotier');
       snapshot = result;
       localOnly = false;
       refreshProblem = '';
@@ -59,6 +72,7 @@
       if (resetForm) {
         network = '';
         acceptRoutes = false;
+        advanced = false;
       }
     } catch (error) {
       if (!alive) return;
@@ -68,8 +82,19 @@
     }
   }
 
+  function selectProvider(next: string) {
+    if (provider === next) return;
+    provider = next;
+    network = '';
+    acceptRoutes = false;
+    advanced = false;
+    problem = '';
+  }
+
   async function add() {
-    await mutate(() => api.health.changeNetwork({ provider, network, acceptRoutes }), true);
+    const body = request;
+    if (!snapshot?.enabled || limit || !body) return;
+    await mutate(() => api.health.changeNetwork(body), true);
   }
 
   async function remove(profile: NetworkProfile) {
@@ -121,6 +146,9 @@
         <div class="membership">
           <strong>{profile.provider === 'tailscale' ? 'Tailscale' : 'ZeroTier'}</strong>
           <span>{profile.network}</span>
+          {#if profile.acceptRoutes}
+            <span>{profile.provider === 'zerotier' ? 'Allow traffic outside the assigned subnet' : 'Accept subnet routes on this network'}</span>
+          {/if}
           {#if profile.state === 'login'}
             {#if profile.detail.startsWith('https://') || profile.again}
               <button type="button" disabled={busy} onclick={() => signIn(profile.id)}>
@@ -142,21 +170,51 @@
         </div>
       {/each}
       {#if supported && !snapshot.enabled}
-        <p>Turn on Play over the internet, save and restart Rubylight before adding a network.</p>
-        <button type="button" disabled={busy} onclick={refresh}>Refresh</button>
+        {#if configured}
+          <p role="status">Restart required</p>
+          <button type="button" disabled={saving || busy} onclick={onrestart}>Restart Rubylight</button>
+        {:else}
+          <p role="status">Play over the internet is off</p>
+          <button type="button" disabled={saving || busy} onclick={onenable}>Turn on Play over the internet</button>
+        {/if}
       {:else if supported}
         <label>Network
-          <select bind:value={provider} onchange={() => { network = ''; acceptRoutes = false; }}>
+          <select value={provider} disabled={busy} onchange={async (event) => {
+            selectProvider(event.currentTarget.value);
+            await tick();
+            if (!limit) idField?.focus();
+          }}>
             {#if snapshot.tailscale}<option value="tailscale">Tailscale</option>{/if}
             {#if snapshot.zerotier}<option value="zerotier">ZeroTier</option>{/if}
           </select>
         </label>
-        <label>{provider === 'zerotier' ? 'Network ID' : 'Coordination server URL (optional)'}
-          <input bind:value={network} spellcheck="false" autocomplete="off"
-            maxlength={provider === 'zerotier' ? 16 : 256} />
-        </label>
-        <label><input type="checkbox" bind:checked={acceptRoutes} /> Accept subnet routes on this network</label>
-        <button type="button" disabled={busy || (provider === 'zerotier' && !network)} onclick={add}>Add network</button>
+        {#if provider === 'zerotier'}
+          <label>Network ID (16 hex digits)
+            <input bind:this={idField} value={network} disabled={busy} spellcheck="false" autocomplete="off"
+              aria-invalid={!!network && !request} aria-describedby={network && !request && !limit ? 'network-hint' : undefined}
+              oninput={(event) => {
+                const input = event.currentTarget;
+                network = compactId(input.value);
+                if (input.value !== network) input.value = network;
+              }} />
+          </label>
+          {#if network && !request && !limit}
+            <span id="network-hint">Enter a managed 16-digit ZeroTier network ID</span>
+          {/if}
+        {/if}
+        <details bind:open={advanced}>
+          <summary>Advanced</summary>
+          {#if provider === 'tailscale'}
+            <label>Coordination server URL (optional)
+              <input bind:value={network} disabled={busy} spellcheck="false" autocomplete="off" maxlength={256} />
+            </label>
+          {/if}
+          <label><input type="checkbox" disabled={busy} bind:checked={acceptRoutes} />
+            {provider === 'zerotier' ? 'Allow traffic outside the assigned subnet' : 'Accept subnet routes on this network'}
+          </label>
+        </details>
+        {#if limit}<p role="status">{hostText(limit)}</p>{/if}
+        <button type="button" disabled={busy || !!limit || !request} onclick={add}>Add network</button>
       {/if}
       {#if problem || refreshProblem}<p role="alert">{problem || refreshProblem}</p>{/if}
     </div>
@@ -168,6 +226,8 @@
 {/if}
 
 <style>
+  summary { cursor: pointer; padding-block: .75rem; }
+  details label { margin-top: .75rem; }
   .stack, label { display: grid; gap: .6rem; }
   .stack { gap: 1rem; }
   .membership, label:has(input[type='checkbox']) { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }

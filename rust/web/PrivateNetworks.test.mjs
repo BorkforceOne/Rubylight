@@ -6,9 +6,69 @@ import { createTestServer } from './test-server.mjs';
 globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
 const server = await createTestServer();
-const { networkLabel, removeNetwork } = await server.ssrLoadModule('/src/components/maintenance/private-networks.ts');
+const { networkLabel, networkLimit, networkRequest, removeNetwork } = await server.ssrLoadModule('/src/components/maintenance/private-networks.ts');
 const { dialog } = await server.ssrLoadModule('/src/lib/feedback.svelte.ts');
 const { setCsrfToken } = await server.ssrLoadModule('/src/lib/api.ts');
+
+const { render } = await server.ssrLoadModule('svelte/server');
+const Panel = (await server.ssrLoadModule('/src/components/maintenance/PrivateNetworks.svelte')).default;
+function panel(overrides = {}, configured = false) {
+  const initial = { enabled: true, tailscale: true, zerotier: true, profiles: [], ...overrides };
+  return render(Panel, { props: { initial, configured, saving: false, onenable() {}, onrestart() {} } }).body;
+}
+
+test('standard Tailscale needs no input and keeps custom options in a closed disclosure', () => {
+  const html = panel();
+  assert.match(html, /<details(?![^>]*open)[^>]*>[\s\S]*Advanced[\s\S]*Coordination server URL[\s\S]*Accept subnet routes[\s\S]*<\/details>/);
+  assert.doesNotMatch(html, /autofocus|Network ID/);
+  assert.match(html, /<button(?![^>]*disabled)[^>]*>[^<]*Add network/);
+  assert.deepEqual(networkRequest('tailscale', '', false), { provider: 'tailscale', network: '', acceptRoutes: false });
+  assert.equal(networkRequest('tailscale', ' https://control-server.example ', true).network, 'https://control-server.example');
+});
+
+test('ZeroTier labels its own advanced option and accepts one managed ID with pasted separators', () => {
+  const html = panel({ tailscale: false });
+  assert.match(html, /Network ID \(16 hex digits\)/);
+  assert.doesNotMatch(html, /Accept subnet routes|Coordination server URL|maxlength="16"/);
+  assert.match(html, /<details(?![^>]*open)[^>]*>[\s\S]*Advanced[\s\S]*Allow traffic outside the assigned subnet[\s\S]*<\/details>/);
+  assert.match(html, /<button[^>]*disabled[^>]*>[^<]*Add network/);
+  for (const id of ['', '012', '12345678901234567', '0123456789abcdeg', '0000000000000000', 'FF123456789abcde']) {
+    assert.equal(networkRequest('zerotier', id, true), null);
+  }
+  assert.deepEqual(networkRequest('zerotier', ' 0123-4567 89aB-cDeF\n', true),
+    { provider: 'zerotier', network: '0123456789aBcDeF', acceptRoutes: true });
+});
+
+test('a saved ZeroTier profile blocks another and eight profiles block either provider', () => {
+  const zt = { id: 'zero', provider: 'zerotier', network: '0123456789abcdef', state: 'approve', detail: '' };
+  const full = [zt, ...Array.from({ length: 7 }, (_, i) => ({ ...zt, id: String(i), provider: 'tailscale' }))];
+  assert.equal(networkLimit([zt], 'tailscale'), '');
+  assert.equal(networkLimit([zt], 'zerotier'), 'Remove the current ZeroTier network before joining another');
+  assert.equal(networkLimit(full, 'zerotier'), 'Remove a network before adding another');
+  const html = panel({ profiles: full });
+  assert.match(html, /Remove a network before adding another/);
+  assert.match(html, /<button[^>]*disabled[^>]*>[^<]*Add network/);
+  assert.match(html, /<button(?![^>]*disabled)[^>]*>[^<]*Remove</);
+  assert.match(html, /<select(?![^>]*disabled)/);
+  assert.match(panel({ tailscale: false, profiles: [zt] }), /Remove the current ZeroTier network before joining another/);
+});
+
+test('internet play can be enabled in place and Add waits until the host restarts', () => {
+  const off = panel({ enabled: false });
+  assert.match(off, /Turn on Play over the internet/);
+  assert.doesNotMatch(off, /Add network/);
+  const saved = panel({ enabled: false }, true);
+  assert.match(saved, /Restart Rubylight/);
+  assert.doesNotMatch(saved, /Add network|Turn on Play over the internet/);
+  assert.match(panel({ enabled: true }, true), /Add network/);
+});
+
+test('enabling internet play saves just that key and uses the existing confirmed restart', () => {
+  const page = readFileSync(new URL('./src/pages/Settings.svelte', import.meta.url), 'utf8');
+  assert.match(page, /const change = \{ internet_play: true \};\s+await saveChanges\(stored, change, change\);/);
+  assert.match(page, /onenable=\{enableInternetPlay\} onrestart=\{restart\}/);
+  assert.match(page, /async function restart\(\) \{\s+if \(!\(await page.confirmRestartHost\(\)\)\) return;/);
+});
 
 test('networkLabel names the provider and optional network identifier', () => {
   assert.equal(networkLabel({ provider: 'tailscale', network: 'example.ts.net' }), 'Tailscale example.ts.net');
