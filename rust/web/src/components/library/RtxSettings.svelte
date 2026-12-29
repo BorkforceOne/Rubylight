@@ -4,8 +4,10 @@
   // it says where to download them; a feature this PC does not offer says why
   // instead of showing its controls.
   import Banner from '../Banner.svelte';
+  import Field from '../Field.svelte';
   import TristateField from '../TristateField.svelte';
   import NumberField from './NumberField.svelte';
+  import { rtxVideoIntensityLevel } from '../settings/values';
   import type { NvidiaEnhancements } from '../../lib/api';
   import { link } from '../../lib/router.svelte';
   import type { AppDraft } from './draft.svelte';
@@ -13,6 +15,25 @@
   let { draft, offered }: { draft: AppDraft; offered: NvidiaEnhancements } = $props();
 
   const uid = $props.id();
+  const RTX_VIDEO_LEVELS = [
+    { value: '0', label: 'Off' },
+    { value: '25', label: 'Level 1 (Low)' },
+    { value: '50', label: 'Level 2 (Medium)' },
+    { value: '75', label: 'Level 3 (High)' },
+    { value: '100', label: 'Level 4 (Ultra)' },
+  ] as const;
+
+  const rawIntensity = $derived(draft.number('rtx-video-intensity'));
+  const selected = $derived(rawIntensity === undefined ? '' : rtxVideoIntensityLevel(rawIntensity));
+  const intensityError = $derived(draft.numberError('rtx-video-intensity'));
+  const intensityKnown = $derived(
+    selected === '' || RTX_VIDEO_LEVELS.some((option) => option.value === selected),
+  );
+  const intensityHint = $derived(
+    draft.tristate('rtx-video') === 'on' && selected === '0'
+      ? 'Strength is Off, so RTX Video enhancement will not run for this app.'
+      : 'NVIDIA RTX Video quality tier (Levels 1 to 4); Off leaves the picture unchanged.',
+  );
 </script>
 
 <div class="rtx">
@@ -54,7 +75,25 @@
           bind:value={() => draft.tristate('rtx-video'), (value) => draft.setTristate('rtx-video', value)}
         />
         <div class="numbers">
-          <NumberField {draft} key="rtx-video-intensity" label="Strength" hint="How strongly it works, 0 to 100; 0 leaves the picture unchanged." placeholder="Host setting" />
+          <Field label="Strength" id="{uid}-video-intensity" hint={intensityHint} error={intensityError || undefined}>
+            <select
+              id="{uid}-video-intensity"
+              class="select"
+              value={selected}
+              onchange={(event) => {
+                const next = event.currentTarget.value;
+                draft.setNumber('rtx-video-intensity', next === '' ? undefined : Number(next));
+              }}
+            >
+              <option value="">Host setting</option>
+              {#if !intensityKnown}
+                <option value={selected}>Saved custom choice: {selected}</option>
+              {/if}
+              {#each RTX_VIDEO_LEVELS as option (option.value)}
+                <option value={option.value}>{option.label}</option>
+              {/each}
+            </select>
+          </Field>
           <NumberField {draft} key="rtx-video-scale" label="Processing scale" unit="%" hint="Model scale, 50 to 100 in 5% steps; lower reduces the delay and GPU load." placeholder="Host setting" />
         </div>
       {:else}

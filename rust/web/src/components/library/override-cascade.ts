@@ -42,7 +42,7 @@ export const CASCADE_GROUPS: readonly CascadeGroup[] = [
       'dd_refresh_rate_option',
       'dd_manual_refresh_rate',
       'dd_hdr_option',
-      'dd_activate_virtual_display',
+      'virtual_display_mode',
       'virtual_display_refresh',
     ],
   },

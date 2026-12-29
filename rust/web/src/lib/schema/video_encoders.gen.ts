@@ -1,6 +1,6 @@
 // Generated from rust/core/config/settings.toml by tools/generated_docs.py; do not edit by hand.
 import { type Setting } from '../settings-types';
-import { amf, amfUsageCaution, coderWords, nvenc, on, qsv, read, switchWords, tristate } from './rules.gen';
+import { amf, amfUsageCaution, nvenc, on, qsv, read, switchWords, tristate } from './rules.gen';
 
 export const settings: Setting[] = [
   {
@@ -204,18 +204,6 @@ export const settings: Setting[] = [
     visibleWhen: amf,
   },
   {
-    key: 'amd_coder',
-    label: 'H.264 entropy coding',
-    description: 'CABAC compresses H.264 more efficiently. Try CAVLC if an older device struggles to decode H.264.',
-    category: 'encoders',
-    group: 'AMD AMF',
-    control: { kind: 'select', options: [{ value: 'auto', label: 'Driver default' }, { value: 'cabac', label: 'CABAC' }, { value: 'cavlc', label: 'CAVLC' }] },
-    aliases: coderWords,
-    default: 'auto',
-    inactiveHint: 'Applies when encoding with AMD AMF.',
-    visibleWhen: amf,
-  },
-  {
     key: 'amd_ltr_frames',
     label: 'Long-term reference frames',
     description: 'Keep older frames to recover from packet loss with less data. Set this to 0 if a device freezes during recovery.',
@@ -368,25 +356,14 @@ export const settings: Setting[] = [
   {
     key: 'nvenc_twopass',
     label: 'Multi-pass encoding',
-    description: 'A second pass helps control bitrate spikes but uses more GPU time. Try Off if the encoder falls behind.',
+    description: 'A second pass helps control bitrate spikes but uses more GPU time. Try Off or Quarter resolution below 120 fps if the encoder falls behind.',
+    details: 'Quarter resolution below 120 fps uses single-pass encoding for HEVC and AV1 streams at 119.88 fps or higher while keeping two-pass at lower rates and on H.264.',
     category: 'encoders',
     group: 'NVIDIA NVENC',
-    control: { kind: 'select', options: [{ value: 'disabled', label: 'Off' }, { value: 'quarter_res', label: 'Quarter resolution' }, { value: 'full_res', label: 'Full resolution' }] },
+    control: { kind: 'select', options: [{ value: 'disabled', label: 'Off' }, { value: 'below_120', label: 'Quarter resolution below 120 fps' }, { value: 'quarter_res', label: 'Quarter resolution' }, { value: 'full_res', label: 'Full resolution' }] },
     default: 'quarter_res',
     inactiveHint: 'Applies when encoding with NVIDIA NVENC.',
     visibleWhen: nvenc,
-  },
-  {
-    key: 'nvenc_high_refresh',
-    label: 'High refresh mode',
-    description: 'Use single-pass encoding for HEVC and AV1 streams at 120 fps or higher, including 119.88 fps. This can reduce encoder load at the cost of some detail.',
-    details: 'Uses the requested stream rate and takes effect on the next stream. An explicit Multi-pass encoding choice takes priority. Spatial adaptive quantization stays as configured.',
-    category: 'encoders',
-    group: 'NVIDIA NVENC',
-    control: { kind: 'toggle' },
-    default: false,
-    inactiveHint: 'Applies when encoding with NVIDIA NVENC (HEVC, AV1).',
-    visibleWhen: (values) => nvenc(values) && (read(values, 'hevc_mode', '0') !== '1' || read(values, 'av1_mode', '0') !== '1'),
   },
   {
     key: 'nvenc_spatial_aq',
@@ -468,18 +445,6 @@ export const settings: Setting[] = [
     label: 'Weighted prediction',
     description: 'Improve fades and lighting transitions on supported GPUs. Requires Direct3D 11 and can prevent split-frame encoding.',
     details: 'With Direct3D 12 the host logs a warning and continues without weighted prediction.',
-    category: 'encoders',
-    group: 'NVIDIA NVENC',
-    control: { kind: 'toggle' },
-    default: false,
-    inactiveHint: 'Applies when encoding with NVIDIA NVENC.',
-    visibleWhen: nvenc,
-    advanced: true,
-  },
-  {
-    key: 'nvenc_h264_cavlc',
-    label: 'Use CAVLC for H.264',
-    description: 'Use simpler H.264 coding for older decoders. CAVLC needs more bandwidth than CABAC for the same quality.',
     category: 'encoders',
     group: 'NVIDIA NVENC',
     control: { kind: 'toggle' },

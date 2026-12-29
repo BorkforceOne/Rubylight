@@ -95,17 +95,8 @@ fn minimum_qp_is_per_codec_and_zero_leaves_the_floor_disabled() -> Result<()> {
 }
 
 #[test]
-fn h264_uses_cabac_unless_cavlc_is_selected() -> Result<()> {
-    for (cavlc, expected) in [
-        (
-            false,
-            _NV_ENC_H264_ENTROPY_CODING_MODE_NV_ENC_H264_ENTROPY_CODING_MODE_CABAC,
-        ),
-        (
-            true,
-            _NV_ENC_H264_ENTROPY_CODING_MODE_NV_ENC_H264_ENTROPY_CODING_MODE_CAVLC,
-        ),
-    ] {
+fn h264_uses_cabac_and_ignores_retired_cavlc_setting() -> Result<()> {
+    for settings in ["", "nvenc_h264_cavlc = true"] {
         reset();
         let encoder = session_with(
             &Negotiated {
@@ -113,11 +104,14 @@ fn h264_uses_cabac_unless_cavlc_is_selected() -> Result<()> {
                 ..Default::default()
             },
             ApiVersion(13, 0),
-            &format!("nvenc_h264_cavlc = {cavlc}"),
+            settings,
         )?;
         // SAFETY: The session was initialized with the H.264 codec GUID.
         let h264 = unsafe { initialized().1.encodeCodecConfig.h264Config };
-        assert_eq!(h264.entropyCodingMode, expected);
+        assert_eq!(
+            h264.entropyCodingMode,
+            _NV_ENC_H264_ENTROPY_CODING_MODE_NV_ENC_H264_ENTROPY_CODING_MODE_CABAC
+        );
         drop(encoder);
         assert_clean();
     }

@@ -661,7 +661,7 @@ fn prepared_vhf_xbox_counts_the_actual_profiles_for_this_launch() {
         || {
             let mut pads = scripted_pads();
             pads.profile = 0;
-            pads.policy.motion_as_ds4 = true;
+            pads.policy.auto_dualsense_features = true;
             pads.available |= 1 << (VHF_DUALSENSE - 1);
             Ok(pads)
         },

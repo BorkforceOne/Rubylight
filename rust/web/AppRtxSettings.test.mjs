@@ -88,3 +88,18 @@ test('RTX HDR and RTX Video follow the host until set, persist explicit Off, and
   assert.ok(!('rtx-hdr' in draft.record()));
   assert.ok(!('rtx-video' in draft.record()));
 });
+
+test('RTX Video strength renders Off + 4 discrete tiers, preserves raw values, and warns on 0 while enabled', () => {
+  const draft = new AppDraft(app({ 'rtx-video': true, 'rtx-video-intensity': 40 }));
+  const html = body(draft, { component: ready, rtx_hdr: false, rtx_video: true, errors: {} });
+  assert.match(html, /Level 1 \(Low\)/);
+  assert.match(html, /Level 2 \(Medium\)/);
+  assert.match(html, /Level 3 \(High\)/);
+  assert.match(html, /Level 4 \(Ultra\)/);
+  // Raw 40 is preserved on load in the record until explicitly edited.
+  assert.equal(draft.record()['rtx-video-intensity'], 40);
+
+  const zeroDraft = new AppDraft(app({ 'rtx-video': true, 'rtx-video-intensity': 0 }));
+  const zeroHtml = body(zeroDraft, { component: ready, rtx_hdr: false, rtx_video: true, errors: {} });
+  assert.match(zeroHtml, /Strength is Off, so RTX Video enhancement will not run for this app/);
+});

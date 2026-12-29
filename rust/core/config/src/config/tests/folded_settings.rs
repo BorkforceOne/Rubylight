@@ -680,3 +680,339 @@ fn v7_0_config_with_playnite_focus_exit_on_first_preserves_min_qp_and_library_sy
         );
     }
 }
+
+#[test]
+fn dd_activate_virtual_display_folds_into_virtual_display_mode_across_layers() {
+    use super::{Config, migrate_app, migrate_overrides};
+    // Host config: true + unset/disabled -> per_client; existing active mode stays.
+    for (text, expected_mode) in [
+        ("dd_activate_virtual_display=true", Some("per_client")),
+        (
+            "virtual_display_mode=disabled\ndd_activate_virtual_display=true",
+            Some("per_client"),
+        ),
+        (
+            "virtual_display_mode=shared\ndd_activate_virtual_display=true",
+            Some("shared"),
+        ),
+        (
+            "virtual_display_mode=per_client\ndd_activate_virtual_display=true",
+            Some("per_client"),
+        ),
+        (
+            "virtual_display_mode=disabled\ndd_activate_virtual_display=false",
+            Some("disabled"),
+        ),
+        ("dd_activate_virtual_display=false", None),
+    ] {
+        let cfg = Config::parse(text).unwrap();
+        assert!(
+            !cfg.values.contains_key("dd_activate_virtual_display"),
+            "{text}"
+        );
+        assert_eq!(
+            cfg.values.get("virtual_display_mode").map(String::as_str),
+            expected_mode,
+            "{text}"
+        );
+    }
+    // Override layers with both keys (or false) fold eagerly; a standalone
+    // `dd_activate_virtual_display = true` waits for `fold_layer` so a base
+    // `virtual_display_mode = shared` is never downgraded to `per_client`.
+    let mut layer_with_disabled = serde_json::json!({
+        "virtual_display_mode": "disabled",
+        "dd_activate_virtual_display": true
+    })
+    .as_object()
+    .unwrap()
+    .clone();
+    assert!(migrate_overrides(&mut layer_with_disabled));
+    assert!(!layer_with_disabled.contains_key("dd_activate_virtual_display"));
+    assert_eq!(layer_with_disabled["virtual_display_mode"], "per_client");
+
+    let mut standalone_on = serde_json::json!({"dd_activate_virtual_display": true})
+        .as_object()
+        .unwrap()
+        .clone();
+    assert!(!migrate_overrides(&mut standalone_on));
+    let shared_host = Config::parse("virtual_display_mode=shared").unwrap();
+    let mut over_shared = standalone_on.clone();
+    shared_host.fold_layer(&mut over_shared);
+    assert!(!over_shared.contains_key("dd_activate_virtual_display"));
+    assert!(!over_shared.contains_key("virtual_display_mode"));
+
+    let disabled_host = Config::parse("virtual_display_mode=disabled").unwrap();
+    let mut over_disabled = standalone_on;
+    disabled_host.fold_layer(&mut over_disabled);
+    assert!(!over_disabled.contains_key("dd_activate_virtual_display"));
+    assert_eq!(over_disabled["virtual_display_mode"], "per_client");
+
+    // App migration also updates top-level virtual-display-mode=disabled when forced on,
+    // and preserves top-level virtual-display-mode=shared without downgrading to per_client.
+    let mut app = serde_json::json!({
+        "name": "Game",
+        "virtual-display-mode": "disabled",
+        "config-overrides": {"dd_activate_virtual_display": true}
+    });
+    assert!(migrate_app(app.as_object_mut().unwrap()));
+    assert_eq!(app["virtual-display-mode"], "per_client");
+    assert_eq!(
+        app["config-overrides"]["virtual_display_mode"],
+        "per_client"
+    );
+    assert!(
+        app["config-overrides"]
+            .get("dd_activate_virtual_display")
+            .is_none()
+    );
+
+    let mut shared_app = serde_json::json!({
+        "name": "SharedGame",
+        "virtual-display-mode": "shared",
+        "config-overrides": {"dd_activate_virtual_display": true}
+    });
+    assert!(migrate_app(shared_app.as_object_mut().unwrap()));
+    assert_eq!(shared_app["virtual-display-mode"], "shared");
+    assert!(
+        shared_app["config-overrides"]
+            .get("dd_activate_virtual_display")
+            .is_none()
+    );
+    assert!(
+        shared_app["config-overrides"]
+            .get("virtual_display_mode")
+            .is_none()
+    );
+
+    // Live patch over a host with virtual_display_mode=shared preserves shared.
+    let mut shared_host = Config::parse("virtual_display_mode=shared").unwrap();
+    let patch = serde_json::json!({"dd_activate_virtual_display": true});
+    shared_host.update(patch.as_object().unwrap()).unwrap();
+    assert_eq!(shared_host.virtual_display_mode(true), "shared");
+}
+
+#[test]
+fn restore_hotkey_modifiers_fold_into_single_chord_string() {
+    use super::Config;
+    for (text, expected) in [
+        (
+            "dd_snapshot_restore_hotkey=F9\ndd_snapshot_restore_hotkey_modifiers=ctrl+alt",
+            Some("Ctrl+Alt+F9"),
+        ),
+        (
+            "dd_snapshot_restore_hotkey=F9\ndd_snapshot_restore_hotkey_modifiers=default",
+            Some("Ctrl+Alt+Shift+F9"),
+        ),
+        (
+            "dd_snapshot_restore_hotkey=F9\ndd_snapshot_restore_hotkey_modifiers=none",
+            Some("None+F9"),
+        ),
+        (
+            "dd_snapshot_restore_hotkey=Win+F12\ndd_snapshot_restore_hotkey_modifiers=ctrl+alt",
+            Some("Win+F12"),
+        ),
+        ("dd_snapshot_restore_hotkey_modifiers=ctrl+alt", None),
+        ("dd_snapshot_restore_hotkey=F9", Some("F9")),
+    ] {
+        let cfg = Config::parse(text).unwrap();
+        assert!(
+            !cfg.values
+                .contains_key("dd_snapshot_restore_hotkey_modifiers"),
+            "{text}"
+        );
+        assert_eq!(
+            cfg.values
+                .get("dd_snapshot_restore_hotkey")
+                .map(String::as_str),
+            expected,
+            "{text}"
+        );
+    }
+    // Live patch carrying legacy modifiers folds against the saved key.
+    let mut cfg = Config::parse("dd_snapshot_restore_hotkey=F9").unwrap();
+    let patch = serde_json::json!({"dd_snapshot_restore_hotkey_modifiers": "win+shift"});
+    cfg.update(patch.as_object().unwrap()).unwrap();
+    assert_eq!(cfg.get("dd_snapshot_restore_hotkey", ""), "Shift+Win+F9");
+}
+
+#[test]
+fn motion_and_touchpad_as_ds4_fold_into_auto_dualsense_features() {
+    use super::{Config, migrate_overrides};
+    for (text, expected) in [
+        ("", true),
+        ("motion_as_ds4=false\ntouchpad_as_ds4=false", false),
+        ("motion_as_ds4=false\ntouchpad_as_ds4=true", true),
+        ("motion_as_ds4=true\ntouchpad_as_ds4=false", true),
+        ("motion_as_ds4=false", true),
+        ("touchpad_as_ds4=false", true),
+        (
+            "auto_dualsense_features=false\nmotion_as_ds4=true\ntouchpad_as_ds4=true",
+            false,
+        ),
+    ] {
+        let cfg = Config::parse(text).unwrap();
+        assert!(!cfg.values.contains_key("motion_as_ds4"), "{text}");
+        assert!(!cfg.values.contains_key("touchpad_as_ds4"), "{text}");
+        assert_eq!(cfg.auto_dualsense_features(), expected, "{text}");
+    }
+    // Override migration: both false -> decided false; single true -> decided true; single false waits for layer below.
+    let mut both_false = serde_json::json!({"motion_as_ds4": false, "touchpad_as_ds4": false})
+        .as_object()
+        .unwrap()
+        .clone();
+    assert!(migrate_overrides(&mut both_false));
+    assert_eq!(both_false["auto_dualsense_features"], false);
+    assert!(!both_false.contains_key("motion_as_ds4"));
+    assert!(!both_false.contains_key("touchpad_as_ds4"));
+
+    let mut single_false = serde_json::json!({"motion_as_ds4": false})
+        .as_object()
+        .unwrap()
+        .clone();
+    assert!(!migrate_overrides(&mut single_false));
+    let host_off = Config::parse("auto_dualsense_features=false").unwrap();
+    host_off.fold_layer(&mut single_false);
+    assert_eq!(single_false["auto_dualsense_features"], false);
+}
+
+#[test]
+fn nvenc_high_refresh_folds_into_nvenc_twopass_without_shadowing_explicit_choices() {
+    use super::{Config, migrate_overrides};
+    for (text, expected) in [
+        ("nvenc_high_refresh=true", Some("below_120")),
+        ("nvenc_high_refresh=false", None),
+        (
+            "nvenc_high_refresh=true\nnvenc_twopass=full_res",
+            Some("full_res"),
+        ),
+        (
+            "nvenc_high_refresh=true\nnvenc_twopass=quarter_res",
+            Some("quarter_res"),
+        ),
+        (
+            "nvenc_high_refresh=true\nstream_preset=lowest_latency",
+            None,
+        ),
+    ] {
+        let cfg = Config::parse(text).unwrap();
+        assert!(!cfg.values.contains_key("nvenc_high_refresh"), "{text}");
+        assert_eq!(
+            cfg.values.get("nvenc_twopass").map(String::as_str),
+            expected,
+            "{text}"
+        );
+    }
+    // Override with explicit nvenc_twopass or lowest_latency folds eagerly.
+    let mut override_with_tp =
+        serde_json::json!({"nvenc_high_refresh": true, "nvenc_twopass": "full_res"})
+            .as_object()
+            .unwrap()
+            .clone();
+    assert!(migrate_overrides(&mut override_with_tp));
+    assert_eq!(override_with_tp["nvenc_twopass"], "full_res");
+    assert!(!override_with_tp.contains_key("nvenc_high_refresh"));
+
+    // Standalone `nvenc_high_refresh = true` waits for `fold_layer` so an explicit
+    // host `nvenc_twopass` or `stream_preset = lowest_latency` is never shadowed.
+    let mut override_on = serde_json::json!({"nvenc_high_refresh": true})
+        .as_object()
+        .unwrap()
+        .clone();
+    assert!(!migrate_overrides(&mut override_on));
+
+    let mut over_default = override_on.clone();
+    Config::default().fold_layer(&mut over_default);
+    assert_eq!(over_default["nvenc_twopass"], "below_120");
+    assert!(!over_default.contains_key("nvenc_high_refresh"));
+
+    let mut over_lowest = override_on.clone();
+    Config::parse("stream_preset=lowest_latency")
+        .unwrap()
+        .fold_layer(&mut over_lowest);
+    assert!(!over_lowest.contains_key("nvenc_twopass"));
+    assert!(!over_lowest.contains_key("nvenc_high_refresh"));
+
+    let mut over_full = override_on;
+    Config::parse("nvenc_twopass=full_res")
+        .unwrap()
+        .fold_layer(&mut over_full);
+    assert!(!over_full.contains_key("nvenc_twopass"));
+    assert!(!over_full.contains_key("nvenc_high_refresh"));
+
+    // Turning off high refresh over a layer with below_120 restores quarter_res.
+    let mut override_off = serde_json::json!({"nvenc_high_refresh": false})
+        .as_object()
+        .unwrap()
+        .clone();
+    assert!(!migrate_overrides(&mut override_off));
+    let below = Config::parse("nvenc_twopass=below_120").unwrap();
+    below.fold_layer(&mut override_off);
+    assert_eq!(override_off["nvenc_twopass"], "quarter_res");
+}
+
+#[test]
+fn remote_takeover_switches_fold_into_remote_takeover_confirm() {
+    use super::{Config, RemoteTakeoverConfirm as C, migrate_overrides};
+    for (text, expected) in [
+        ("", C::Always),
+        ("remote_monitor_terminate_on_first_request=false", C::Always),
+        (
+            "remote_monitor_terminate_on_first_request=true",
+            C::ReplaceOnly,
+        ),
+        (
+            "remote_monitor_terminate_on_first_request=true\nremote_monitor_confirm_app_replacement=true",
+            C::ReplaceOnly,
+        ),
+        ("remote_monitor_confirm_app_replacement=false", C::Never),
+        (
+            "remote_monitor_terminate_on_first_request=true\nremote_monitor_confirm_app_replacement=false",
+            C::Never,
+        ),
+        (
+            "remote_takeover_confirm=always\nremote_monitor_confirm_app_replacement=false",
+            C::Always,
+        ),
+    ] {
+        let cfg = Config::parse(text).unwrap();
+        assert!(
+            !cfg.values
+                .contains_key("remote_monitor_terminate_on_first_request"),
+            "{text}"
+        );
+        assert!(
+            !cfg.values
+                .contains_key("remote_monitor_confirm_app_replacement"),
+            "{text}"
+        );
+        assert_eq!(cfg.remote_takeover_confirm(), expected, "{text}");
+    }
+    let mut layer = serde_json::json!({"remote_monitor_confirm_app_replacement": false})
+        .as_object()
+        .unwrap()
+        .clone();
+    assert!(migrate_overrides(&mut layer));
+    assert_eq!(layer["remote_takeover_confirm"], "never");
+}
+
+#[test]
+fn retired_removed_keys_warn_once_and_are_dropped_from_config_and_overrides() {
+    use super::{Config, migrate_overrides, removed};
+    for key in [
+        "pyrowave_critical_fec_percentage",
+        "limit_framerate",
+        "nvenc_h264_cavlc",
+        "amd_coder",
+    ] {
+        assert!(removed(key), "{key}");
+        let (cfg, retired) = Config::parse_retiring(&format!("{key} = true\n")).unwrap();
+        assert!(!cfg.values.contains_key(key), "{key}");
+        assert!(retired.iter().any(|entry| entry.key == key), "{key}");
+        let mut layer = serde_json::json!({ (key): true })
+            .as_object()
+            .unwrap()
+            .clone();
+        assert!(migrate_overrides(&mut layer), "{key}");
+        assert!(!layer.contains_key(key), "{key}");
+    }
+}

@@ -82,15 +82,11 @@ test('disconnect behavior defaults to restore and the paused timeout always show
 });
 
 test('one error correction percentage serves every codec', () => {
-  // The host's decay and the cap on a device's choice are retired; PyroWave follows Error correction.
+  // The host's decay, per-device cap, and separate PyroWave FEC are retired; PyroWave follows Error correction.
   assert.equal(settings.has('adaptive_fec'), false);
   assert.equal(settings.has('fec_max_percentage'), false);
+  assert.equal(settings.has('pyrowave_critical_fec_percentage'), false);
   assert.match(settings.get('fec_percentage').details, /PyroWave included/);
-  const pyrowave = settings.get('pyrowave_critical_fec_percentage');
-  assert.equal(pyrowave.visibleWhen({}), false);
-  assert.equal(pyrowave.visibleWhen({ pyrowave_critical_fec_percentage: 20 }), false);
-  assert.equal(pyrowave.visibleWhen({ fec_percentage: 30, pyrowave_critical_fec_percentage: 30 }), false);
-  assert.equal(pyrowave.visibleWhen({ pyrowave_critical_fec_percentage: 40 }), true);
 });
 
 test('HDR dynamic metadata defaults on and ships HDR Vivid as a normal feature', () => {
@@ -122,7 +118,7 @@ test('search finds words that moved behind More, and configuration keys', () => 
   assert.equal(find('fec percentage', 'fec_percentage'), true);
   assert.equal(find('amd quality', 'amd_quality'), true);
   assert.equal(find('nvenc preset', 'nvenc_preset'), true);
-  assert.equal(find('nvenc high refresh', 'nvenc_high_refresh'), true);
+  assert.equal(find('nvenc high refresh', 'nvenc_twopass'), true);
   assert.equal(find('amd quality', 'nvenc_preset'), false);
   assert.equal(find('amd quality', 'nvenc_min_qp_h264'), false);
 });
@@ -201,8 +197,16 @@ test('spellings the host reads as an option show as that option', () => {
     ['virtual_display_layout', 'ensure_only_display', 'exclusive'],
     ['gamepad', 'ds5', 'vhf_ds5'],
     ['gamepad', 'x360', 'vhf_xbox_one'],
-    ['amd_coder', 'vlc', 'cavlc'],
-    ['amd_coder', 'ac', 'cabac'],
+    ['rtx_video_intensity', 0, '0'],
+    ['rtx_video_intensity', 1, '25'],
+    ['rtx_video_intensity', 25, '25'],
+    ['rtx_video_intensity', 26, '50'],
+    ['rtx_video_intensity', 40, '50'],
+    ['rtx_video_intensity', 50, '50'],
+    ['rtx_video_intensity', 51, '75'],
+    ['rtx_video_intensity', 75, '75'],
+    ['rtx_video_intensity', 76, '100'],
+    ['rtx_video_intensity', 100, '100'],
     ['locale', 'pt-br', 'pt_BR'],
     ['locale', 'DE', 'de'],
   ]) {
@@ -213,7 +217,6 @@ test('spellings the host reads as an option show as that option', () => {
     ['encoder', 'AMDVCE'],
     ['encoder', 'QUICKSYNC'],
     ['nvenc_split_encode', 'Forced'],
-    ['amd_coder', 'CABAC'],
     ['gamepad', 'DS5'],
     ['amd_vbaq', 'maybe'],
     ['min_log_level', '7'],
@@ -421,18 +424,19 @@ test('the NVENC group holds exactly the settings the NVENC encoder reads, with i
   const shown = [...settings.values()].filter(setting => setting.key.startsWith('nvenc_'));
   assert.deepEqual(shown.map(setting => setting.key).sort(), read);
   assert(shown.every(setting => setting.group === 'NVIDIA NVENC' && setting.category === 'encoders'));
-  const highRefresh = settings.get('nvenc_high_refresh');
-  assert.equal(highRefresh.default, false);
-  assert.equal(highRefresh.control.kind, 'toggle');
-  assert.equal(differsFromDefault(highRefresh, {}, { nvenc_high_refresh: true }), true);
+  assert.equal(settings.has('nvenc_high_refresh'), false);
+  assert.equal(settings.has('nvenc_h264_cavlc'), false);
+  const twopass = settings.get('nvenc_twopass');
+  assert.deepEqual(twopass.control.options.map(option => option.value), ['disabled', 'below_120', 'quarter_res', 'full_res']);
+  assert.equal(differsFromDefault(twopass, {}, { nvenc_twopass: 'below_120' }), true);
   const { OVERRIDE_ALLOWED } = await server.ssrLoadModule('/src/lib/schema/overrides.gen.ts');
-  assert(OVERRIDE_ALLOWED.includes(highRefresh.key));
+  assert(OVERRIDE_ALLOWED.includes(twopass.key));
   // nvenc.rs Tuning::new and nvenc_444.rs defaults.
   for (const [key, value] of [
     ['nvenc_preset', '1'], ['nvenc_twopass', 'quarter_res'], ['nvenc_rate_control', 'cbr'], ['nvenc_target_quality', 0], ['nvenc_peak_bitrate_ratio', '1.5'],
     ['nvenc_spatial_aq', true], ['nvenc_temporal_aq', false], ['nvenc_split_encode', 'auto'],
     ['nvenc_latency_over_power', true],
-    ['nvenc_vbv_increase', 0], ['nvenc_weighted_prediction', false], ['nvenc_h264_cavlc', false], ['nvenc_insert_filler_data', false],
+    ['nvenc_vbv_increase', 0], ['nvenc_weighted_prediction', false], ['nvenc_insert_filler_data', false],
     ['nvenc_min_qp_h264', 0], ['nvenc_min_qp_hevc', 0], ['nvenc_min_qp_av1', 0],
     ['nvenc_cuda_444_compute', false],
   ]) {
@@ -471,12 +475,11 @@ test('a fixed resolution must be WIDTHxHEIGHT within the host limits', () => {
   assert.equal(settings.get('dd_manual_refresh_rate').requiredWhen({ dd_refresh_rate_option: 'manual' }), true);
 });
 
-test('restore hotkey modifiers hide while the hotkey is off in any spelling the host accepts', () => {
-  const setting = settings.get('dd_snapshot_restore_hotkey_modifiers');
-  for (const off of ['', '0', 'none', 'OFF', ' disabled ']) {
-    assert.equal(setting.visibleWhen({ dd_snapshot_restore_hotkey: off }), false, off);
-  }
-  assert.equal(setting.visibleWhen({ dd_snapshot_restore_hotkey: 'F12' }), true);
+test('emergency restore hotkey uses a single chord setting and retires separate modifiers', () => {
+  assert.equal(settings.has('dd_snapshot_restore_hotkey_modifiers'), false);
+  const hotkey = settings.get('dd_snapshot_restore_hotkey');
+  assert.equal(hotkey.control.kind, 'text');
+  assert.match(hotkey.control.placeholder, /Ctrl\+Alt\+Shift\+F9/);
 });
 
 test('editing commands keeps fields the console does not show', () => {
@@ -504,8 +507,10 @@ test('an unset virtual display mode keeps the OS-dependent default without hidin
   assert.deepEqual(computeChanges(settings, { [key]: '' }, { [key]: 'disabled' }), { [key]: null });
 });
 
-test('settings for one client or capture quirk stay out of the basic view', () => {
-  assert.equal(settings.get('limit_framerate').advanced, true);
+test('retired dead keys stay out of the schema while essentials remain visible', () => {
+  for (const key of ['limit_framerate', 'amd_coder', 'nvenc_h264_cavlc', 'pyrowave_critical_fec_percentage', 'dd_activate_virtual_display']) {
+    assert.equal(settings.has(key), false, key);
+  }
   assert.equal(settings.get('stream_preset').advanced, false);
   assert.equal(settings.get('max_bitrate').advanced, false);
 });
@@ -551,19 +556,41 @@ test('the still-picture resend rate is not named like a floor on game frame rate
   assert.match(setting.details, /running game are not repeated/);
 });
 
-test('activating a virtual display is offered only where it changes the stream', () => {
-  // display_session.rs: a virtual display is configured when the mode is not "disabled" or this is on.
-  const activate = settings.get('dd_activate_virtual_display');
-  assert.equal(activate.visibleWhen({}), true, 'unset is off before Windows 11 23H2');
-  assert.equal(activate.visibleWhen({ virtual_display_mode: '' }), true);
-  assert.equal(activate.visibleWhen({ virtual_display_mode: 'disabled' }), true);
-  assert.equal(activate.visibleWhen({ virtual_display_mode: 'per_client' }), false);
-  assert.equal(activate.visibleWhen({ virtual_display_mode: 'shared' }), false);
-  // A device or app set to Off still gets a virtual display while this is on, so the row stays.
-  assert.equal(activate.visibleWhen({ virtual_display_mode: 'per_client', dd_activate_virtual_display: true }), true);
-  assert.equal(activate.visibleWhen({ virtual_display_mode: 'shared', dd_activate_virtual_display: 'true' }), true);
-  assert.equal(activate.visibleWhen({ virtual_display_mode: 'shared', dd_activate_virtual_display: false }), false);
-  assert.ok(activate.inactiveHint);
+test('RTX Video strength maps to Off + 4 discrete levels, preserves raw saved values, and warns on intensity 0', () => {
+  const intensity = settings.get('rtx_video_intensity');
+  assert.equal(intensity.control.kind, 'select');
+  assert.deepEqual(
+    intensity.control.options.map(option => [option.value, option.label]),
+    [
+      ['0', 'Off'],
+      ['25', 'Level 1 (Low)'],
+      ['50', 'Level 2 (Medium)'],
+      ['75', 'Level 3 (High)'],
+      ['100', 'Level 4 (Ultra)'],
+    ],
+  );
+  // Raw saved integer values map to their discrete tier without creating spurious dirty changes.
+  assert.equal(values.normalise(intensity, 40), '50');
+  assert.deepEqual(computeChanges(settings, { rtx_video_intensity: '50' }, { rtx_video_intensity: 40 }), {});
+  assert.deepEqual(computeChanges(settings, { rtx_video_intensity: '75' }, { rtx_video_intensity: 40 }), { rtx_video_intensity: '75' });
+  // rtx_video = true with intensity 0 raises a clear caution.
+  assert.match(intensity.cautionWhen({ rtx_video: true, rtx_video_intensity: '0' }) ?? '', /will not run/);
+  assert.equal(intensity.cautionWhen({ rtx_video: true, rtx_video_intensity: '50' }), undefined);
+  assert.equal(intensity.cautionWhen({ rtx_video: false, rtx_video_intensity: '0' }), undefined);
+});
+
+test('DVR replay buffer estimate reports achievable duration and RAM usage', async () => {
+  const { dvrBufferEstimate, achievableSeconds, estimatedRamMiB } = await server.ssrLoadModule('/src/components/settings/dvr-estimate.ts');
+  assert.equal(estimatedRamMiB(60, 50), 358);
+  assert.equal(achievableSeconds(60, 512, 50), 60);
+  assert.equal(achievableSeconds(60, 512, 100), 42);
+  const defaultText = dvrBufferEstimate({ dvr_ring_seconds: '60', dvr_max_ram_mb: 512 });
+  assert.match(defaultText, /512 MiB fits the full 60 s up to ~71 Mbps/);
+  assert.match(defaultText, /~42 s at 100 Mbps/);
+  const cappedText = dvrBufferEstimate({ dvr_ring_seconds: '60', dvr_max_ram_mb: 512, max_bitrate: 100000 });
+  assert.match(cappedText, /At your 100 Mbps bitrate limit, 512 MiB holds about 42 s of your 60 s target/);
+  const fitsText = dvrBufferEstimate({ dvr_ring_seconds: '60', dvr_max_ram_mb: 512, max_bitrate: 40000 });
+  assert.match(fitsText, /At your 40 Mbps bitrate limit, 60 s uses up to ~287 MiB of your 512 MiB limit \(full 60 s fits\)/);
 });
 
 test('client list limits are optional whole numbers independent of recent imports', () => {
@@ -1261,7 +1288,7 @@ test('the generated web schema matches the declarative TOML catalog in rust/core
     restartKeys.sort(),
     'restart flags must match settings.toml',
   );
-  assert.equal(parts.length, 299);
+  assert.equal(parts.length, 290);
 });
 
 test('D3D12 for virtual displays has four choices, keeps what was saved and never calls direct conversion a custom value', () => {

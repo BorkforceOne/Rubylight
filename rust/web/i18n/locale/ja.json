@@ -196,7 +196,7 @@
 "A profile imported from another host keeps the sign-in it had there.": "別のホストからインポートしたプロファイルでは、そのホストのサインイン情報をそのまま使います。",
 "A registry key is one line of at most 1024 characters.": "レジストリキーは 1024 文字以内の 1 行で入力してください。",
 "A second Windows desktop on this PC, for work from your other devices.": "別のデバイスから作業するための、この PC 上の 2 つ目の Windows デスクトップです。",
-"A second pass helps control bitrate spikes but uses more GPU time. Try Off if the encoder falls behind.": "2 回目のパスはビットレートの急増を抑えるのに役立ちますが、GPU の処理時間が増えます。エンコーダーが追いつかない場合は「オフ」をお試しください。",
+"A second pass helps control bitrate spikes but uses more GPU time. Try Off or Quarter resolution below 120 fps if the encoder falls behind.": "2 パス処理はビットレートの急上昇を抑えますが GPU 処理時間が増えます。エンコーダーが追いつかない場合は「オフ」または「120 fps 未満のみ 1/4 解像度」を試してください。",
 "A session is already starting": "セッションはすでに開始処理中です",
 "A shared folder named \"{name}\" is already listed.": "「{name}」という名前の共有フォルダーは、すでに一覧にあります。",
 "A shared folder named \"{trimmedName}\" is already listed.": "「{trimmedName}」という名前の共有フォルダーは、すでに一覧にあります。",
@@ -254,9 +254,7 @@
 "Access revoked": "アクセスを取り消し",
 "Access saved": "アクセスを保存",
 "Access was removed": "アクセスが削除されました",
-"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {
-"other": "次の {grantedDevices} 台のデバイスのアクセスを削除します:"
-},
+"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {"other":"次の {grantedDevices} 台のデバイスのアクセスを削除します:"},
 "Account created": "アカウントを作成しました",
 "Action needed": "対応が必要",
 "Action to take if no matching window reopens within 5 seconds.": "5 秒以内に一致するウィンドウが再び開かない場合の動作です。",
@@ -376,7 +374,6 @@
 "Allow for one hour": "1 時間許可",
 "Allow from devices": "デバイスからの操作を許可",
 "Allow idle sleep even while a stream is suspended or a launched app is still running.": "ストリームが一時停止中でも、起動したアプリがまだ実行中でも、無操作時のスリープを許可します。",
-"Allow instant quit from other devices": "他のデバイスからの即時終了を許可",
 "Allow local TVs and browsers using the Moonlight WebRTC protocol to connect. Off by default because setup traffic is unencrypted.": "Moonlight WebRTC プロトコルを使うローカルのテレビやブラウザーが接続できるようにします。接続設定の通信が暗号化されないため、デフォルトではオフです。",
 "Allow new devices to pair with this PC. Already paired devices continue working when turned off.": "新しいデバイスがこの PC とペアリングできるようにします。オフにしても、ペアリング済みのデバイスは引き続き使えます。",
 "Allow over the internet": "インターネットからの接続を許可",
@@ -401,8 +398,9 @@
 "Alt": "Alt",
 "Always": "常に使用",
 "Always (physical and virtual)": "常に（物理と仮想）",
+"Always (quit and replace)": "常に（終了と切り替え）",
 "Always adaptive": "常に適応",
-"Always create a virtual display even if Virtual display is turned off globally, per device, or per app.": "「仮想ディスプレイ」が全体、デバイスごと、アプリごとの設定でオフになっていても、常に仮想ディスプレイを作成します。",
+"Always confirms both quitting and switching to a different app. Only when replacing allows instant quit while still confirming app switches. Never lets another device quit or replace immediately. Remote Monitor and Remote Input still attach without warning.": "「常に」は終了と別アプリへの切り替えの両方で確認します。「アプリ切り替え時のみ」は即時終了を許可し切り替えのみ確認します。「しない」は即座に終了・切り替えを許可します。Remote Monitor と Remote Input は警告なしで接続されます。",
 "Always create a virtual display sized for this device, even when the host streams a physical monitor.": "ホストが物理モニターをストリーミングする場合でも、このデバイスのサイズに合わせた仮想ディスプレイを常に作成します。",
 "Always off": "常にオフ",
 "Always on": "常にオン",
@@ -484,9 +482,7 @@
 "Applications that will be closed:": "閉じられるアプリ:",
 "Applied": "適用済み",
 "Applied Work changes require a Windows restart before isolated sessions can start.": "適用した仕事の変更を有効にして、分離されたセッションを開始するには、Windows の再起動が必要です。",
-"Applied {changes} change {at}. || Applied {changes} changes {at}.": {
-"other": "{changes} 件の変更を適用しました（{at}）。"
-},
+"Applied {changes} change {at}. || Applied {changes} changes {at}.": {"other":"{changes} 件の変更を適用しました（{at}）。"},
 "Applied. It counts from the next stream.": "適用しました。次のストリームから有効です。",
 "Applies ITU-R BT.2446-1 Method B based on the display peak brightness (400-2000 nits, default 1000). Affects SDR streams of HDR desktops only. Takes effect on the next stream.": "ディスプレイのピーク輝度（400～2000 ニト、デフォルト 1000）に基づいて、ITU-R BT.2446-1 Method B を適用します。HDR デスクトップの SDR ストリームだけに影響します。次のストリームから有効になります。",
 "Applies after a restart": "再起動後に適用",
@@ -499,7 +495,7 @@
 "Applies to NVIDIA NVENC when Rate control is set to Variable bitrate.": "NVIDIA NVENC で「レート制御」を「可変ビットレート」にしたときに適用されます。",
 "Applies to NVIDIA, AMD and Intel GPUs from the next stream. It sets the priority of capture's Direct3D 11 work only: colour conversion usually runs on the GPU's compute queue, which keeps its own high priority. While it is off, capture can wait behind a demanding game, so frames can arrive late. The realtime GPU priority settings for AMD and NVIDIA are separate. On an NVIDIA card it also lets the display driver copy a virtual display's picture first, from the next time that display is created. A game that fills the card can lose some frames to this.": "次のストリームから、NVIDIA、AMD、Intel の GPU に適用されます。設定されるのはキャプチャの Direct3D 11 の処理の優先度だけです。色変換は通常 GPU のコンピュートキューで実行され、そちらは独自の高い優先度を保ちます。オフの場合、負荷の高いゲームの後ろでキャプチャが待たされ、フレームが遅れて届くことがあります。AMD と NVIDIA のリアルタイム GPU 優先度の設定は別です。オンの場合、NVIDIA のカードでは、ディスプレイドライバーによる仮想ディスプレイの画像のコピーも先に処理されます。次にそのディスプレイが作成されたときから有効です。カードを使い切るゲームでは、その分フレームが少し減ることがあります。",
 "Applies to Steam, Battle.net, and Playnite. Games that fall out of the synced list are removed automatically.": "Steam、Battle.net、Playnite に適用されます。同期の対象から外れたゲームは自動で削除されます。",
-"Applies to Xbox-style handhelds like Steam Deck; Nintendo controllers remain Switch Pro. A touchpad still selects DualSense if Use DualSense for touchpads is on.": "Steam Deck などの Xbox 型ハンドヘルドに適用されます。Nintendo のコントローラーは Switch Pro のままです。「タッチパッドに DualSense を使用」がオンの場合、タッチパッドがあれば引き続き DualSense になります。",
+"Applies to Xbox-style handhelds like Steam Deck; Nintendo controllers remain Switch Pro, and Nightjar's on-screen Steam Controller layout keeps its own mapping.": "Steam Deck などの Xbox 系携帯機に適用されます。Nintendo コントローラーは Switch Pro のままで、Nightjar の画面上 Steam コントローラー配置は独自の割り当てを維持します。",
 "Applies to local connections only via Windows qWAVE (DSCP 40 for video, DSCP 56 for audio) when requested by the client. Takes effect on the next stream.": "クライアントが要求した場合に、ローカル接続だけに Windows の qWAVE で適用します（映像は DSCP 40、音声は DSCP 56）。次のストリームから有効になります。",
 "Applies to the next background launch. Work needs Games in the background in its setup. Co-op games always use the helper. Background gaming grants no access to the Work desktop.": "次のバックグラウンド起動から適用されます。「仕事」では、そのセットアップで「バックグラウンドのゲーム」をオンにする必要があります。協力プレイのゲームでは常にヘルパーを使います。バックグラウンドでゲームをしても、仕事へのアクセスは許可されません。",
 "Applies when AMD AMF or NVIDIA NVENC encodes, as Automatic does on AMD and NVIDIA graphics cards.": "AMD AMF または NVIDIA NVENC でエンコードするときに適用されます（AMD と NVIDIA のグラフィックカードでは、「自動」がこれらを使います）。",
@@ -578,6 +574,8 @@
 "At most {maxSettingsRegistry} registry keys.": "レジストリキーは {maxSettingsRegistry} 個までです。",
 "At most {maxWorkstationApplications} approved applications are allowed.": "許可できるアプリは {maxWorkstationApplications} 個までです。",
 "At most {maxWorkstationSharedFolders} shared folders are allowed.": "共有フォルダーは {maxWorkstationSharedFolders} 個までです。",
+"At your {rateText} Mbps bitrate limit, {ramMiB} MiB holds about {actualSecs} s of your {ringSeconds} s target (full {ringSeconds} s needs ~{neededMiB} MiB).": "ビットレート上限 {rateText} Mbps では、{ramMiB} MiB に目標 {ringSeconds} 秒のうち約 {actualSecs} 秒収まります（{ringSeconds} 秒全体には約 {neededMiB} MiB 必要）。",
+"At your {rateText} Mbps bitrate limit, {ringSeconds} s uses up to ~{neededMiB} MiB of your {ramMiB} MiB limit (full {ringSeconds} s fits).": "ビットレート上限 {rateText} Mbps では、{ringSeconds} 秒に最大約 {neededMiB} MiB（上限 {ramMiB} MiB 中）を使用し、{ringSeconds} 秒すべて収まります。",
 "Attach explicitly approved USB devices from this device to the private desktop.": "明示的に承認した USB デバイスを、このデバイスからプライベートデスクトップに接続します。",
 "Attached": "接続済み",
 "Attached Work peripherals": "接続中の仕事の周辺機器",
@@ -770,7 +768,6 @@
 "Buttons to hold together to open the couch menu, joined with + (for example, l3+r3 or select). Leave empty to use the host setting.": "カウチメニューを開くために同時に長押しするボタンです。+ でつなげます（例: l3+r3、select）。空欄にするとホストの設定を使います。",
 "C:\\Emulators\\emu.exe": "C:\\Emulators\\emu.exe",
 "C:\\Program Files\\Co-op helper": "C:\\Program Files\\Co-op helper",
-"CABAC compresses H.264 more efficiently. Try CAVLC if an older device struggles to decode H.264.": "CABAC は H.264 をより効率よく圧縮します。古いデバイスで H.264 のデコードが追いつかない場合は、CAVLC をお試しください。",
 "CPU budget (%)": "CPU の割り当て（%）",
 "Can join": "参加できます",
 "Can join co-op games": "協力プレイへの参加",
@@ -1090,6 +1087,7 @@
 "Color depth, frame pacing and input handling.": "色深度、フレームペーシング、入力の扱いです。",
 "Color saturation for RTX HDR (-100 to 100; 0 is neutral). NVIDIA game profiles take priority over the desktop value of 0.": "RTX HDR の彩度です（-100～100、0 で調整なし）。デスクトップの設定値 0 よりも NVIDIA のゲームプロファイルが優先されます。",
 "Color saturation, −100 to 100 (0 is neutral).": "色の彩度です。−100～100（0 で調整なし）。",
+"Combines modifiers (Ctrl, Alt, Shift, Win) and a key (F1-F24, letter, digit, or hex virtual-key code such as 0x2E) joined with +. A bare key defaults to Ctrl+Alt+Shift; prefix with None+ for a single-key trigger. Leave empty or set to off to disable.": "修飾キー（Ctrl、Alt、Shift、Win）とキー（F1〜F24、文字、数字、または 0x2E などの 16 進仮想キーコード）を + でつなぎます。キー単体は既定で Ctrl+Alt+Shift 付きになり、単体キーにするには None+ を付けます。空欄または off で無効です。",
 "Comma-separated STUN servers (host:port) used to detect this PC's public IP address. Leave empty for the built-in defaults.": "この PC のパブリック IP アドレスを調べるための STUN サーバーです（host:port をコンマ区切りで入力）。空欄にすると、内蔵のデフォルトを使います。",
 "Command": "コマンド",
 "Command {index}": "コマンド {index}",
@@ -1117,10 +1115,10 @@
 "Configured": "設定",
 "Confirm access with the PC owner before requesting authorization again.": "もう一度許可を要求する前に、PC の所有者にアクセスについて確認してください。",
 "Confirm and save": "確定して保存",
-"Confirm before replacing running app": "実行中のアプリを置き換える前に確認",
 "Confirm new password": "新しいパスワードを確認",
 "Confirm quit?": "終了しますか？",
 "Confirm sensitive access for {name}?": "{name} に注意が必要なアクセスを許可しますか？",
+"Confirm takeover from other devices": "他のデバイスからの引き継ぎを確認",
 "Confirm the PC owner is ready, then request a fresh Work authorization code.": "PC の所有者の準備ができているか確認してから、仕事の新しい認証コードを要求してください。",
 "Confirm whether to disconnect or reauthorize active viewers before sharing the full desktop.": "デスクトップ全体を共有する前に、現在の視聴者を切断するか、もう一度許可するかを確定してください。",
 "Confirmation required": "確認が必要",
@@ -1308,9 +1306,7 @@
 "Covers from IGDB, found through LizardByte’s GameDB.": "LizardByte の GameDB を通じて検索した IGDB のカバーです。",
 "Covers from SteamGridDB": "SteamGridDB のカバー",
 "Covers from SteamGridDB, made by its community.": "SteamGridDB のコミュニティが作成したカバーです。",
-"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {
-"other": "{monitorsCovered} 台の物理ディスプレイを覆っています（{mode}）。"
-},
+"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {"other":"{monitorsCovered} 台の物理ディスプレイを覆っています（{mode}）。"},
 "Crash reports": "クラッシュレポート",
 "Crashed in": "クラッシュした場所",
 "Create PIN": "PIN を作成",
@@ -1464,7 +1460,6 @@
 "Devices can wake this PC from sleep.": "デバイスから、スリープ中のこの PC をウェイクできます。",
 "Devices can wake this PC through {name}.": "デバイスは {name} 経由でこの PC をウェイクできます。",
 "Devices can’t wake this PC": "デバイスからこの PC をウェイクできません",
-"Devices or apps explicitly requesting a specific physical monitor still receive that monitor.": "特定の物理モニターを明示的に指定したデバイスやアプリは、引き続きそのモニターを使います。",
 "Devices see only the windows of the programs above. The rest of the session stays private.": "デバイスには、上のプログラムのウィンドウだけが見えます。セッションのその他の部分は見えません。",
 "Devices see the whole private desktop with all its windows.": "すべてのウィンドウを含むプライベートデスクトップ全体がデバイスに表示されます。",
 "Devices wake this PC through {name}. Waking through Wi-Fi depends on the adapter and the access point.": "デバイスは {name} 経由でこの PC をウェイクします。Wi-Fi 経由でウェイクできるかは、アダプターとアクセスポイントによって異なります。",
@@ -1737,7 +1732,6 @@
 "Enables driver latency reduction (Radeon Anti-Lag or NVIDIA Low Latency Ultra) while the game runs.": "ゲームの実行中、ドライバーの遅延低減（Radeon Anti-Lag または NVIDIA の低遅延モード「ウルトラ」）を有効にします。",
 "Enables pre-analysis, adding ~20 ms of latency on 4K SDR streams.": "事前解析が有効になり、4K SDR ストリームの遅延が約 20 ms 増えます。",
 "Encode": "エンコード",
-"Encode at the frame rate requested at app launch instead of higher stream rates requested afterward. Keep off so 120/240 Hz clients work.": "ストリームが後から高いフレームレートを要求しても、アプリの起動時に要求されたフレームレートでエンコードします。120/240 Hz のデバイスを使う場合はオフのままにしてください。",
 "Encoder": "エンコーダー",
 "Encoder for this device": "このデバイスのエンコーダー",
 "Encoder output failed ({error}); recreating the same encoder while the picture freezes. Lower game GPU load or update the graphics driver if this repeats.": "エンコーダーが失敗しました（{error}）。再起動しており、その間は映像が止まります。繰り返す場合は、ゲームの GPU 負荷を下げるか、グラフィックスドライバーを更新してください。",
@@ -1796,6 +1790,7 @@
 "Enhance adds to the game’s own anti-aliasing. Replace uses only the driver. Both cost GPU time.": "「強化」はゲームのアンチエイリアスにドライバーの処理を追加します。「置き換え」はドライバーの処理だけを使います。どちらも GPU の処理時間が増えます。",
 "Enhance the game’s": "ゲームの設定を強化",
 "Enhancement strength": "補正の強さ",
+"Enhancement strength is Off, so RTX Video enhancement will not run until you choose a level.": "補正強度がオフのため、レベルを選ぶまで RTX Video 補正は実行されません。",
 "Ensure the local Remote Desktop Services (TermService) dependency required by child sessions is running.": "子セッションに必要な、ローカルのリモートデスクトップサービス（TermService）が動作していることを確認します。",
 "Enter": "Enter",
 "Enter 0 (off) or 5 to 1440 minutes.": "0（オフ）または 5～1440 分を入力してください。",
@@ -1873,9 +1868,7 @@
 "Every 2 seconds": "2 秒ごと",
 "Every 5 seconds": "5 秒ごと",
 "Every 6 hours": "6 時間ごと",
-"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {
-"other": "{names} からの接続がすべて終了します。実行中のアプリは開いたままで、デバイスは再接続できます。"
-},
+"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {"other":"{names} からの接続がすべて終了します。実行中のアプリは開いたままで、デバイスは再接続できます。"},
 "Every connection from this device ends. The running app stays open, and the device can connect again.": "このデバイスからの接続がすべて終了します。実行中のアプリは開いたままで、デバイスは再接続できます。",
 "Every installed game is added by itself and removed when you uninstall it.": "インストールしたゲームはすべて自動で追加され、アンインストールすると削除されます。",
 "Every installed game is in your library": "インストール済みのゲームはすべてライブラリにあります",
@@ -1983,7 +1976,6 @@
 "Force a Playnite sync": "Playnite を強制的に同期",
 "Force a Steam sync": "Steam を強制的に同期",
 "Force on/off changes the PC display only; stream format still follows the client. Do not change skips HDR switching. Displays stay in SDR while RTX HDR is active.": "「常にオン」と「常にオフ」は PC のディスプレイだけを変え、ストリームの形式は引き続きクライアントに従います。「変更しない」は HDR を切り替えません。RTX HDR の動作中、ディスプレイは SDR のままです。",
-"Force virtual display": "仮想ディスプレイを強制",
 "Forcing this on can prevent streaming on unsupported systems. Compatible AMD GPUs can share the encoding work.": "対応していないシステムで強制的にオンにすると、ストリーミングできない場合があります。互換性のある AMD GPU どうしで、エンコード処理を分担できます。",
 "Forget this folder": "このフォルダーの登録を解除",
 "Forgot password?": "パスワードをお忘れですか？",
@@ -2158,7 +2150,6 @@
 "Guests watch this PC's screen in their browser without starting a stream in this tab. Your display mode, layout, running apps and PC speakers stay untouched.": "このタブでストリームを開始しなくても、ゲストはブラウザーでこの PC の画面を視聴できます。ディスプレイのモード、配置、実行中のアプリ、PC のスピーカーは変わりません。",
 "Guide (PS)": "Guide (PS)",
 "Guide button trigger": "Guide を送るボタン",
-"H.264 entropy coding": "H.264 エントロピー符号化",
 "H.264 minimum QP": "H.264 の最小 QP",
 "H.264 works in every browser; AV1 gives better quality at lower bitrates.": "H.264 はすべてのブラウザーで使えます。AV1 は低いビットレートでも高画質です。",
 "HDR": "HDR",
@@ -2219,7 +2210,6 @@
 "High dynamic range": "ハイダイナミックレンジ",
 "High priority already stays ahead of normal game work. Turning realtime priority on requires administrator rights and can slow 4K HDR capture, colour conversion, and encoding on some AMD GPUs (for example RX 9070 XT on Adrenalin 26.11.2). Takes effect on the next stream.": "高優先度でも、通常のゲームの処理より優先されます。リアルタイム優先度をオンにするには管理者権限が必要で、一部の AMD GPU（Adrenalin 26.11.2 の RX 9070 XT など）では 4K HDR のキャプチャ、色変換、エンコードが遅くなる場合があります。次のストリームから有効になります。",
 "High quality": "高画質",
-"High refresh mode": "高リフレッシュモード",
 "High-motion quality boost": "動きの速い場面の画質を向上",
 "High-quality CBR": "高品質 CBR",
 "High-quality VBR": "高品質 VBR",
@@ -2274,7 +2264,6 @@
 "How often to check for new releases, or check once daily at a fixed time.": "新しいリリースを確認する頻度です。毎日決まった時刻に 1 回確認することもできます。",
 "How physical monitors behave while this app streams on a virtual display.": "このアプリが仮想ディスプレイでストリーミングしている間の、物理モニターの動作です。",
 "How physical monitors behave while this device streams on a virtual display.": "このデバイスが仮想ディスプレイでストリーミングしている間の、物理モニターの動作です。",
-"How strongly it works, 0 to 100; 0 leaves the picture unchanged.": "補正の強さです。0～100（0 では映像を変更しません）。",
 "How the game starts, keeps running and closes.": "ゲームの起動、実行の継続、終了の方法です。",
 "How to fix it": "対処方法を見る",
 "How to install Rubylight": "Rubylight のインストール方法",
@@ -2405,7 +2394,6 @@
 "Intel Quick Sync": "Intel Quick Sync",
 "Intel Quick Sync passed the host’s codec probe.": "Intel Quick Sync は、ホストのコーデック検査に合格しました。",
 "Intel Quick Sync went back to the usual way of preparing pictures for this stream ({reason}). The stream goes on. If this repeats, update the Intel graphics driver or turn off “Prepare Intel pictures beside the game” in Settings.": "Intel Quick Sync は、このストリームの映像の準備を通常の方法に戻しました（{reason}）。ストリームは続きます。繰り返し発生する場合は、Intel グラフィックスドライバーを更新するか、「設定」で「Intel の映像をゲームとは別に準備」をオフにしてください。",
-"Intensity of RTX Video enhancement (0 to 100). Set to 0 for no effect.": "RTX Video による補正の強さです（0～100）。0 にすると効果はありません。",
 "Intensity of audio-driven haptics (0 disables). Values above 100% boost quiet effects but may clip loud hits.": "音声連動ハプティクスの強さです（0 で無効）。100% を超えると弱い効果が強まりますが、大きな衝撃が頭打ちになる場合があります。",
 "Interactive display arrangement": "操作できるディスプレイの配置",
 "Internet": "インターネット",
@@ -2452,9 +2440,7 @@
 "It is disconnected and removed. The device must pair again before it can stream.": "デバイスを切断して削除します。もう一度ストリーミングするには、ペアリングし直す必要があります。",
 "It is not installed on this PC. If you install it again, bring it back with Restore removed games under Where your games come from.": "この PC にインストールされていません。もう一度インストールした場合は、「ゲームの取得元一覧」の「削除したゲームを復元」で戻せます。",
 "It is removed from the library and devices can no longer start it. This can’t be undone.": "ライブラリから削除され、デバイスから起動できなくなります。この操作は元に戻せません。",
-"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {
-"other": "ライブラリから削除され、同期しても再び追加されません。削除したゲームは「ゲームの取得元一覧」で復元できます。"
-},
+"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {"other":"ライブラリから削除され、同期しても再び追加されません。削除したゲームは「ゲームの取得元一覧」で復元できます。"},
 "It may have been deleted.": "削除された可能性があります。",
 "It was ended from this console or by the host.": "このコンソールまたはホストによって終了しました。",
 "It was signed out and its apps are closed.": "サインアウトされ、アプリは閉じられました。",
@@ -2523,7 +2509,6 @@
 "Kept as saved. The host ignores these settings unless this device is paired again.": "保存された内容のまま残しています。このデバイスを再びペアリングするまで、ホストはこれらの設定を無視します。",
 "Kernel driver": "カーネルドライバー",
 "Key": "キー",
-"Key (F1-F24, letter, or digit) that ends all streams and restores your monitors if displays ever get stuck.": "ディスプレイが元に戻らなくなったときに、すべてのストリームを終了してモニターを復元するキーです（F1～F24、英字、数字）。",
 "Key remapping": "キーの割り当て変更",
 "Key repeat delay": "キーリピートの開始時間",
 "Key repeat rate": "キーリピートの速度",
@@ -2537,6 +2522,7 @@
 "Keyboard layout": "キーボードレイアウト",
 "Keyboard on the PC": "キーボードは PC で使用中",
 "Keyboard shortcut": "キーボードショートカット",
+"Keyboard shortcut (for example, Ctrl+Alt+Shift+F9) that ends all streams and restores your monitors if displays ever get stuck.": "画面が戻らなくなったときにすべてのストリームを終了しモニターを復元するキーボードショートカット（例: Ctrl+Alt+Shift+F9）。",
 "Keyboard shortcut for Guide button": "Guide ボタンのキーボードショートカット",
 "Keyboard stays here": "キーボードはこのページで使用中",
 "Keyboard, mouse, controllers and USB": "キーボード、マウス、コントローラー、USB",
@@ -2612,14 +2598,12 @@
 "Legacy frame generation capture fix": "以前のフレーム生成キャプチャ修正",
 "Legacy leftovers": "以前のドライバーの残り",
 "Legacy pacing fix for generated frames on physical monitors. Prefer Frame generation above for new apps.": "物理モニターで生成フレームの間隔を整える、以前からある修正です。新しいアプリでは、上の「フレーム生成」を使ってください。",
-"Legacy separate error correction value for PyroWave. Reset to default to follow Error correction (FEC).": "PyroWave 専用の、以前からあるエラー訂正の値です。「エラー訂正（FEC）」に従うようにするには、デフォルトに戻してください。",
 "Length": "長さ",
 "Let a device wake this PC from sleep. Turning this on changes the network adapter immediately and may briefly disconnect you.": "デバイスから、スリープ中のこの PC をウェイクできるようにします。オンにするとネットワークアダプターの設定がすぐに変わり、接続が少しの間切断される場合があります。",
 "Let a script or an app control Rubylight without your password.": "スクリプトやアプリが、パスワードなしで Rubylight を操作できるようにします。",
 "Let a script use parts of Rubylight without your password.": "スクリプトが、パスワードなしで Rubylight の一部の機能を使えるようにします。",
 "Let an AI assistant find stream problems": "AI アシスタントにストリームの問題を調べさせる",
 "Let an AI assistant on this PC ask to see the screen and use the keyboard and mouse (MCP). Leave off unless you use one.": "この PC 上の AI アシスタントが、画面の閲覧とキーボードやマウスの使用を求められるようにします（MCP）。使わない場合はオフのままにしてください。",
-"Let another paired device quit the running game immediately without confirmation. When off, it must confirm within 60 seconds.": "ペアリング済みの別のデバイスが、確認なしで実行中のゲームをすぐに終了できるようにします。オフの場合は、60 秒以内に確定する必要があります。",
 "Let in": "参加を許可",
 "Let in without asking": "確認せずに参加を許可",
 "Let it read the log": "ログの読み取りを許可",
@@ -2646,6 +2630,10 @@
 "Letting {name} join failed": "{name} の参加を許可できませんでした",
 "Let’s connect your device": "デバイスを接続しましょう",
 "Level": "レベル",
+"Level 1 (Low)": "レベル 1（低）",
+"Level 2 (Medium)": "レベル 2（中）",
+"Level 3 (High)": "レベル 3（高）",
+"Level 4 (Ultra)": "レベル 4（ウルトラ）",
 "Level as AMD Software has it": "レベルは AMD Software の設定のまま",
 "Library & launchers": "ライブラリとランチャー",
 "Library layout": "ライブラリのレイアウト",
@@ -2728,7 +2716,6 @@
 "Lock mouse": "マウスを固定",
 "Lock mouse: On": "マウスを固定: オン",
 "Lock the PC ten seconds after the last device disconnects.": "最後のデバイスが切断されてから 10 秒後に PC をロックします。",
-"Lock to launch frame rate": "起動時のフレームレートに固定",
 "Log analysis": "ログ分析",
 "Log file path": "ログファイルのパス",
 "Log level": "ログレベル",
@@ -2784,7 +2771,6 @@
 "Mapped ports": "転送済みのポート",
 "Mapped while a link works": "招待リンクが有効な間は転送済み",
 "Mapped with {method}": "{method} で転送済み",
-"Maps to NVIDIA's four quality tiers: 1-25 (lightest) through 76-100 (strongest).": "NVIDIA の 4 段階の品質に対応します：1～25（最も弱い）から 76～100（最も強い）まで。",
 "Marks local stream packets so supported routers and Wi-Fi prioritize video and audio. Turn off if your router stutters or drops marked packets.": "ローカルのストリームのパケットに印を付け、対応するルーターや Wi-Fi が映像と音声を優先できるようにします。印付きのパケットでルーターがカクついたり、パケットを破棄したりする場合はオフにしてください。",
 "Match device": "デバイスに合わせる",
 "Match device automatically rotates the display for portrait or landscape streams. Restores physical monitors after streaming (requires Windows Graphics Capture).": "「デバイスに合わせる」は、縦向き/横向きのストリームに合わせてディスプレイを自動で回転します。物理モニターはストリーミング後に元に戻ります（Windows Graphics Capture が必要）。",
@@ -2861,7 +2847,6 @@
 "Missing provider": "ネットワークプロバイダーが指定されていません",
 "Model scale, 50 to 100 in 5% steps; lower reduces the delay and GPU load.": "モデルの処理解像度の割合です。50～100、5% 刻みです。小さくすると遅延と GPU 負荷が減ります。",
 "Modern Standby only": "モダンスタンバイのみ",
-"Modifier keys held with the emergency restore hotkey (ctrl, alt, shift, win joined with +). Set to none for a single-key trigger.": "「緊急復元のショートカットキー」と一緒に押す修飾キーです（ctrl、alt、shift、win を + でつなげます）。none にすると、キー 1 つだけで実行します。",
 "Monitor": "モニター",
 "Monitor layout while streaming": "ストリーミング中のモニター配置",
 "Monitor name": "モニター名",
@@ -2906,6 +2891,9 @@
 "NVIDIA NVENC": "NVIDIA NVENC",
 "NVIDIA NVENC passed the host’s codec probe.": "NVIDIA NVENC は、ホストのコーデック検査に合格しました。",
 "NVIDIA NVENC went back to the usual way of preparing pictures for this 10-bit 4:4:4 stream ({reason}). The stream goes on. If this repeats, update the NVIDIA graphics driver or turn off “Prepare NVIDIA 10-bit 4:4:4 beside the game” in Settings.": "NVIDIA NVENC は、この 10 ビット 4:4:4 ストリームの映像の準備を通常の方法に戻しました（{reason}）。ストリームは続きます。繰り返し発生する場合は、NVIDIA グラフィックスドライバーを更新するか、「設定」で「NVIDIA の 10 ビット 4:4:4 をゲームとは別に準備」をオフにしてください。",
+"NVIDIA RTX Video quality tier (Levels 1 to 4); Off leaves the picture unchanged.": "NVIDIA RTX Video の品質レベル（レベル 1〜4）。オフにすると映像は変更されません。",
+"NVIDIA RTX Video quality tier. Higher levels clean up compression and sharpen more at higher GPU load; Off leaves pictures unchanged.": "NVIDIA RTX Video の品質レベルです。高いレベルほど圧縮ノイズ除去と鮮明化が強まり GPU 負荷も増えます。オフにすると映像は変更されません。",
+"NVIDIA RTX Video supports four discrete quality tiers (Levels 1 to 4). Earlier saved 0-100 values map directly to their tier (1-25, 26-50, 51-75, 76-100).": "NVIDIA RTX Video は 4 つの段階的な品質レベル（レベル 1〜4）に対応します。以前保存された 0〜100 の値は対応するレベル（1〜25、26〜50、51〜75、76〜100）にそのまま割り当てられます。",
 "NVIDIA Reflex (NVIDIA only)": "NVIDIA Reflex（NVIDIA のみ）",
 "NVIDIA components": "NVIDIA のコンポーネント",
 "NVIDIA driver": "NVIDIA ドライバー",
@@ -2973,6 +2961,7 @@
 "Network: {rtt} ms RTT, {jitter} ms jitter": "ネットワーク: RTT {rtt} ms、ジッター {jitter} ms",
 "Networks are unavailable": "ネットワークを利用できません",
 "Never": "しない",
+"Never (allow instant takeover)": "しない（即時引き継ぎを許可）",
 "Never##notYet": "まだありません",
 "New": "新規",
 "New PIN": "新しい PIN",
@@ -2997,7 +2986,6 @@
 "Night mode, headphone surround and the couch menu for this app, in place of the host's.": "ホストの設定の代わりに使う、このアプリ専用のナイトモード、ヘッドホンサラウンド、カウチメニューの設定です。",
 "Nightjar devices with Microphone permission can send their voice into the private desktop. Browser sessions only play sound.": "「マイク」権限を持つ Nightjar デバイスは、プライベートデスクトップに声を送れます。ブラウザのセッションは音声の再生のみです。",
 "Nintendo button layout": "Nintendoのボタン配置",
-"Nintendo controllers stay Switch Pro, and Nightjar's on-screen Steam Controller layout keeps its own mapping. Motion sensors still select DualSense if Use DualSense for motion is on.": "Nintendo のコントローラーは Switch Pro のままで、Nightjar の画面上の Steam Controller レイアウトは独自の割り当てを使います。「モーション操作に DualSense を使用」がオンの場合、モーションセンサーがあれば引き続き DualSense になります。",
 "No": "いいえ",
 "No API paths match “{query}”. Search looks at names, groups, paths and methods.": "「{query}」に一致する API パスはありません。名前、グループ、パス、メソッドが検索の対象です。",
 "No API paths to grant": "許可できる API パスがありません",
@@ -3210,6 +3198,7 @@
 "Of that, waiting for the graphics card to draw the picture: 50% under {half} ms, 95% under {most} ms": "そのうち、グラフィックカードが映像を描き終えるまでの待ち時間: 50% が {half} ms 未満、95% が {most} ms 未満",
 "Of that, {name}: 50% under {half} ms, 95% under {most} ms": "うち {name}: 50% が {half} ms 未満、95% が {most} ms 未満",
 "Off": "オフ",
+"Off (e.g. Ctrl+Alt+Shift+F9)": "オフ（例: Ctrl+Alt+Shift+F9）",
 "Off (e.g. F13, ScrollLock, Ctrl+Alt+G)": "オフ（例: F13、ScrollLock、Ctrl+Alt+G）",
 "Off (join normally)": "オフ（通常どおり参加）",
 "Off (match stream rate)": "オフ（ストリームに合わせる）",
@@ -3261,9 +3250,7 @@
 "On-screen overlay menu rendered by this PC over this app's stream. Choose Off if the game uses the trigger buttons.": "この PC がこのアプリのストリーム上に描画するオーバーレイメニューです。ゲームがトリガーボタンを使う場合は「オフ」を選んでください。",
 "On-screen overlay menu rendered by this PC over this device's stream. Choose Off if its games use the trigger buttons.": "この PC がデバイスのストリーム上に描画するオーバーレイメニューです。ゲームがトリガーボタンを使う場合は「オフ」を選んでください。",
 "On-screen overlay menu rendered by this PC so any client can change audio and stream options mid-game.": "この PC が画面上に描画するオーバーレイメニューです。どのクライアントからでも、ゲーム中に音声とストリームのオプションを変更できます。",
-"Once, last {lastSeen} || {count} times, last {lastSeen}": {
-"other": "{count} 回、最後は {lastSeen}"
-},
+"Once, last {lastSeen} || {count} times, last {lastSeen}": {"other":"{count} 回、最後は {lastSeen}"},
 "One ZeroTier network can be active alongside Tailscale. Removing a network disconnects its streams and deletes this app’s local network identity.": "Tailscale と同時に使える ZeroTier ネットワークは 1 つです。ネットワークを削除すると、それを使う配信が切断され、このアプリに保存されたそのネットワークの識別情報が削除されます。",
 "One always-on computer at home is enough to wake this PC from anywhere.": "自宅に常時稼働のコンピューターが 1 台あれば、どこからでもこの PC をウェイクできます。",
 "One device at a time, with one controller and stereo sound, and not while Work is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game. So does a change of this PC’s speakers, which an ordinary stream to another device usually makes when it starts and ends. Progress the game has not saved is lost.": "同時に使えるデバイスは 1 台で、コントローラーは 1 つ、音声はステレオです。「仕事」の使用中は使えません。この PC にコントローラーが接続されているか、別のストリームで使われている間、ゲームは起動しません。あとからコントローラーが接続されるとゲームは終了します。この PC のスピーカーが切り替わったときも終了します。別のデバイスへの通常のストリームは、たいてい開始時と終了時にスピーカーを切り替えます。保存していない進行状況は失われます。",
@@ -3292,7 +3279,6 @@
 "Only games started by Rubylight can be paused.": "一時停止できるのは Rubylight から起動したゲームだけです。",
 "Only import games played within this many days. Set to 0 to include all games regardless of last played date.": "この日数以内にプレイしたゲームだけをインポートします。0 にすると、最後にプレイした日に関係なくすべてのゲームを含めます。",
 "Only keys under HKCU\\Software\\<Company>\\<Game> are allowed.": "使えるのは HKCU\\Software\\<Company>\\<Game> の下のキーだけです。",
-"Only needed when Virtual display is Off or unset.": "「仮想ディスプレイ」がオフまたは未設定の場合だけ必要です。",
 "Only programs running in the private desktop. What runs on this PC’s own desktop is not listed.": "プライベートデスクトップで実行中のプログラムだけが表示されます。この PC 自体のデスクトップで実行中のものは表示されません。",
 "Only the device in control can access Work files.": "「仕事」のファイルにアクセスできるのは操作権のあるデバイスだけです。",
 "Only the device in control can change how Work is displayed.": "「仕事」の表示を変更できるのは操作権のあるデバイスだけです。",
@@ -3309,6 +3295,7 @@
 "Only this device's profiles can be deleted without Host control.": "「ホストの管理」の権限がない場合、削除できるのはこのデバイスのプロファイルだけです。",
 "Only this request from <device/> ended. Paired devices keep their access.": "<device/> からのこの要求だけが終了しました。ペアリング済みのデバイスは引き続き使えます。",
 "Only watch": "視聴のみ",
+"Only when replacing app": "アプリ切り替え時のみ",
 "Only {launcher} runs for this app, and Rubylight never pauses a launcher.": "このアプリで動作しているのは {launcher} だけで、Rubylight はランチャーを一時停止しません。",
 "Open": "開く",
 "Open /work/ over HTTPS to use granted clipboard or microphone features.": "許可されたクリップボードやマイクの機能を使うには、/work/ を HTTPS で開いてください。",
@@ -3483,7 +3470,7 @@
 "Per device": "デバイス別",
 "Per-player audio needs Windows build {PROCESSAUDIOBUILD} or newer and this PC runs build {build}: update Windows to hear each player's own game": "プレイヤーごとの音声には Windows ビルド {PROCESSAUDIOBUILD} 以降が必要ですが、この PC はビルド {build} です。各プレイヤーが自分のゲームの音を聞けるように、Windows を更新してください",
 "Percent of the output resolution the game renders at before Lossless Scaling enlarges it, 10 to 100.": "Lossless Scaling が拡大する前に、ゲームが描画する解像度の、出力解像度に対する割合です（10～100%）。",
-"Percentage of each frame's video packets sent as recovery data instead of picture. While nothing is chosen here, a device on the same wired network starts at 10%, and pictures that repair a loss keep 20%. Applies to every codec, PyroWave included. The host-wide limit is 80%: above it the encoder's share of the bitrate would leave too little picture, so saves above 80% are refused. Clients like Nightjar can request up to 50% for one stream. PyroWave's critical-layer share below is separate: it counts parity against the critical layer only, so it may exceed this wire share.": "各フレームの映像パケットのうち、映像の代わりに回復データとして送る割合です。ここで何も選んでいない間は、同じ有線ネットワークのデバイスは 10% から始まり、損失を修復する映像は 20% のままになります。PyroWave を含むすべてのコーデックに適用されます。ホスト全体の上限は 80% です。これを超えると映像に使えるビットレートが少なくなりすぎるため、80% を超える値は保存できません。Nightjar などのクライアントは、1 つのストリームで最大 50% まで要求できます。下の「PyroWave のエラー訂正」は別の値です。重要レイヤーだけを基準にパリティを数えるため、この割合を超えることがあります。",
+"Percentage of each frame's video packets sent as recovery data instead of picture. While nothing is chosen here, a device on the same wired network starts at 10%, and pictures that repair a loss keep 20%. Applies to every codec, PyroWave included. The host-wide limit is 80%: above it the encoder's share of the bitrate would leave too little picture, so saves above 80% are refused. Clients like Nightjar can request up to 50% for one stream.": "各フレームの映像パケットのうち、映像データではなく復元用データとして送信する割合です。未設定の場合、同じ有線ネットワーク上のデバイスは 10% で開始し、損失修復フレームは 20% を維持します。PyroWave を含むすべてのコーデックに適用されます。ホスト上限は 80% で、これを超えると映像分のビットレートが不足するため保存が拒否されます。Nightjar などのクライアントは 1 ストリームあたり最大 50% まで要求できます。",
 "Percentage of stream resolution processed by RTX Video (50 to 100%). Lower values reduce the delay and GPU load while preserving native sharpness.": "RTX Video で処理する解像度の、ストリームの解像度に対する割合です（50～100%）。小さくすると、ネイティブの鮮明さを保ちながら遅延と GPU 負荷を減らせます。",
 "Performance mode": "パフォーマンスモード",
 "Peripherals are scoped strictly to the Work session. Detach ends the live attachment; Revoke also removes the device’s saved permission for that class.": "周辺機器を使えるのは、仕事のセッションの中だけです。「取り外す」は現在の接続を終了します。「取り消す」は、その種類について保存済みのデバイスの権限も削除します。",
@@ -3598,7 +3585,6 @@
 "Press <hotkey/> at any time to take over control.": "<hotkey/> を押すと、いつでも操作を引き継げます。",
 "Press Save clip here or in Nightjar's Control Center while you play; clips and recordings show here.": "プレイ中にここか Nightjar のコントロールセンターで「クリップを保存」を押すと、クリップと録画がここに表示されます。",
 "Press again to close on PC": "もう一度押すと PC で終了します",
-"Pressed with the Restore hotkey modifiers (default Ctrl+Alt+Shift). Also accepts hex virtual-key codes (e.g. 0x2E). Leave empty or set to off to disable.": "「復元ショートカットの修飾キー」（デフォルトは Ctrl+Alt+Shift）と一緒に押します。16 進の仮想キーコード（例: 0x2E）も使えます。空欄または off にすると無効になります。",
 "Preview": "プレビュー",
 "Previous match": "前の一致",
 "Previous match (Shift+Enter)": "前の一致（Shift+Enter）",
@@ -3638,7 +3624,6 @@
 "Protect local gaming": "ローカルゲームを保護",
 "Protected": "保護",
 "Protected video blocked capture": "保護された動画がキャプチャを妨げました",
-"Protects critical low-frequency image data on newer clients or full frames on older ones. Set to 0 to disable. Unlike Error correction (FEC), this counts parity against the critical layer only, not the whole wire budget, so its range is the protocol's 0 to 255 percent; the PyroWave sender still keeps the picture inside the stream's bitrate.": "新しいクライアントでは重要な低周波の画像データを、古いクライアントではフレーム全体を保護します。0 にすると無効になります。「エラー訂正（FEC）」と違い、通信量全体ではなく重要レイヤーだけを基準にパリティを数えるため、範囲はプロトコルの 0～255% です。その場合も、PyroWave の送信側は映像をストリームのビットレート内に収めます。",
 "Provided by the game": "ゲームが生成",
 "Provides silent PC streaming with 5.1/7.1 surround and microphone forwarding without extra setup.": "追加の設定なしで、PC から音を出さないストリーミング、5.1/7.1 サラウンド、マイクの転送を使えるようにします。",
 "Public address": "パブリックアドレス",
@@ -3648,7 +3633,6 @@
 "Putting back…": "元に戻しています…",
 "PyroWave (auto for other codecs)": "PyroWave（他のコーデックは自動）",
 "PyroWave bitrate is below recommended: text and textures may lose detail.": "PyroWave のビットレートが推奨値を下回っています。文字や質感の細部が失われる場合があります。",
-"PyroWave error correction": "PyroWave のエラー訂正",
 "Quality": "画質",
 "Quality VBR": "品質 VBR",
 "Quality VBR target": "品質 VBR の目標値",
@@ -3657,6 +3641,8 @@
 "Quality rate-control modes enable this automatically. HDR and 10-bit SDR always skip pre-analysis.": "品質を優先するレート制御モードでは、自動で有効になります。HDR と 10 ビット SDR では、事前解析は常に使われません。",
 "Quality, screens, HDR and frame rate": "画質、画面、HDR、フレームレート",
 "Quarter resolution": "1/4 解像度",
+"Quarter resolution below 120 fps": "120 fps 未満のみ 1/4 解像度",
+"Quarter resolution below 120 fps uses single-pass encoding for HEVC and AV1 streams at 119.88 fps or higher while keeping two-pass at lower rates and on H.264.": "「120 fps 未満のみ 1/4 解像度」は 119.88 fps 以上の HEVC / AV1 ストリームで 1 パスを使用し、それ未満のレートと H.264 では 2 パスを維持します。",
 "Quick PC commands": "クイック PC コマンド",
 "Quick settings": "クイック設定",
 "Quit": "終了",
@@ -3806,7 +3792,6 @@
 "Refresh list": "一覧を更新",
 "Refresh picture": "映像を更新",
 "Refreshing loads the latest saved Work settings from this PC and discards unsaved edits.": "更新すると、この PC に保存されている最新の仕事の設定を読み込み、未保存の編集内容を破棄します。",
-"Refuses the first launch request so Moonlight can warn the user; retrying within 60 seconds replaces the app. Remote Monitor and Remote Input attach without warning.": "最初の起動要求を拒否し、Moonlight が利用者に警告できるようにします。60 秒以内にもう一度試すと、アプリが置き換わります。リモートモニターと Remote Input は警告なしで接続します。",
 "Register": "登録",
 "Register the Vulkan HDR layer": "Vulkan HDR レイヤーを登録",
 "Registered": "登録済み",
@@ -3855,9 +3840,7 @@
 "Remove the trailing backslash.": "末尾の円記号を削除してください。",
 "Remove uninstalled games": "アンインストールしたゲームを削除",
 "Remove unplayed after (days)": "プレイしないゲームを削除（日数）",
-"Remove {chosen} game || Remove {chosen} games": {
-"other": "{chosen} 件のゲームを削除"
-},
+"Remove {chosen} game || Remove {chosen} games": {"other":"{chosen} 件のゲームを削除"},
 "Remove {label} command {index}": "「{label}」のコマンド {index} を削除",
 "Remove {name}": "{name} を削除",
 "Remove {name}?": "{name} を削除しますか？",
@@ -3868,12 +3851,8 @@
 "Removed saved Work permissions for this device.": "このデバイスの保存済みの仕事の権限を削除しました。",
 "Removed viewer {name}.": "視聴者 {name} を退出させました。",
 "Removed when saved": "保存すると削除されます",
-"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {
-"other": "{total} 件中 {deleted} 件のゲームを削除しました。{names} は残っています: {error}"
-},
-"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {
-"other": "{total} 件中 {deleted} 件のゲームを削除しました。その他はすでに削除されていました。"
-},
+"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {"other":"{total} 件中 {deleted} 件のゲームを削除しました。{names} は残っています: {error}"},
+"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {"other":"{total} 件中 {deleted} 件のゲームを削除しました。その他はすでに削除されていました。"},
 "Removed {what}.": "{what}を削除しました。",
 "Removes all devices, viewers and forwarded peripherals immediately. Running Work apps stay open and saved permissions remain on disk, but new attachments will require local approval until Rubylight restarts.": "すべてのデバイス、視聴者、転送中の周辺機器をすぐに切断します。「仕事」のアプリは開いたままで、保存済みの権限はディスクに残ります。Rubylight を再起動するまで、新しい接続には PC での承認が必要です。",
 "Removes the saved layout so it can no longer be restored manually from here. Automatic display restore after streams is unchanged.": "保存済みの配置を削除し、ここから手動で復元できないようにします。ストリーミング後の自動復元は変わりません。",
@@ -3922,7 +3901,7 @@
 "Requested display HDR state was not applied; capture source HDR is {value}. The display may lack HDR or be shared. Check Windows HDR and the display settings, or reconnect with HDR disabled.": "ディスプレイの HDR を要求どおりに切り替えられませんでした。キャプチャ元の HDR: {value}。ディスプレイが HDR に対応していないか、共用されている可能性があります。Windows の HDR とディスプレイの設定を確認するか、HDR をオフにして接続し直してください。",
 "Requested {ageSeconds} ago": "{ageSeconds}前に要求",
 "Requested — disconnected locally (awaiting host confirmation).": "要求しました — この側では切断済みです（ホストの確認待ち）。",
-"Require a second confirmation before another device can close the active game to launch a different app.": "別のデバイスが実行中のゲームを終了して別のアプリを起動する前に、もう一度確認を求めます。",
+"Require a second confirmation within 60 seconds before another paired device can quit or replace the running game.": "別のペアリング済みデバイスが実行中のゲームを終了または切り替える前に、60 秒以内の再確認を求めます。",
 "Require a separate display for MCP": "MCP に専用ディスプレイを必須とする",
 "Require approval at this PC": "この PC での承認を必須にする",
 "Require approval per MCP session": "MCP セッションごとに承認を必須にする",
@@ -4005,13 +3984,10 @@
 "Restore displays puts your monitors back after the restore delay. Keep while paused leaves the virtual display active for quick reconnects.": "「待ってから復元」は、復元までの時間が過ぎるとモニターを元に戻します。「一時停止中も維持」は、すぐに再接続できるように仮想ディスプレイを有効なままにします。",
 "Restore from file": "ファイルから復元",
 "Restore games": "ゲームを復元",
-"Restore hotkey modifiers": "復元ショートカットの修飾キー",
 "Restore removed games": "削除したゲームを復元",
 "Restore the saved display layout": "保存済みのディスプレイの配置を復元",
 "Restore these settings?": "これらの設定を復元しますか？",
-"Restore {restoreKeys} game || Restore {restoreKeys} games": {
-"other": "{restoreKeys} 件のゲームを復元"
-},
+"Restore {restoreKeys} game || Restore {restoreKeys} games": {"other":"{restoreKeys} 件のゲームを復元"},
 "Restore<span> saved layout</span>": "復元<span>（保存済みの配置）</span>",
 "Restored after streaming. Per-device calibration profiles take priority when configured.": "ストリーミング後に元に戻します。デバイスごとのキャリブレーションプロファイルを設定している場合は、そちらが優先されます。",
 "Restored {games}: the installed ones are back in your library.": "{games}を復元しました。インストール済みのものはライブラリに戻りました。",
@@ -4431,7 +4407,6 @@
 "Set Virtual controller type to DualShock 4 (ViGEmBus) to use this setting.": "この設定を使うには「仮想コントローラーの種類」を DualShock 4 (ViGEmBus) にしてください。",
 "Set a limit in Mbps or use 0 to let each device choose.": "上限を Mbps で指定します。0 にすると各デバイスが選べます。",
 "Set a time for Sleep after idle to use this setting.": "この設定を使うには「無操作時のスリープ」に時間を設定してください。",
-"Set an Emergency restore hotkey to use this setting.": "この設定を使うには「緊急復元のショートカットキー」を設定してください。",
 "Set explicit Work CPU, bandwidth, frame rate and supported GPU limits without affecting local games.": "ローカルのゲームに影響を与えずに、仕事の CPU、帯域幅、フレームレート、対応している GPU の上限を明示的に設定します。",
 "Set up": "設定する",
 "Set up Rubylight": "Rubylight のセットアップ",
@@ -4508,9 +4483,7 @@
 "Show fewer": "表示を減らす",
 "Show fewer<span> of the token created {createdAt}</span>": "表示を減らす<span>: {createdAt} に作成したトークン</span>",
 "Show it without them": "視聴者を切断して表示",
-"Show it || Show them": {
-"other": "表示"
-},
+"Show it || Show them": {"other":"表示"},
 "Show more covers": "カバーをさらに表示",
 "Show older clips": "古いクリップを表示",
 "Show older sessions": "古いセッションを表示",
@@ -4601,12 +4574,8 @@
 "Someone at this PC must approve each connection.": "接続のたびに、この PC で承認が必要です。",
 "Someone is using Steam on the PC right now.": "今、誰かが PC で Steam を使っています。",
 "Someone is using Steam on the PC right now. Try again when they are done.": "今、誰かが PC で Steam を使っています。使い終わったら、もう一度お試しください。",
-"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {
-"other": "{viewerCount} 人が共有中のアプリを視聴しています。デスクトップの他の部分が誤って見えないように、先に視聴者を切断します。"
-},
-"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {
-"other": "{viewers} 人がデスクトップ全体を見ています。パスワードの入力画面は見えません。"
-},
+"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {"other":"{viewerCount} 人が共有中のアプリを視聴しています。デスクトップの他の部分が誤って見えないように、先に視聴者を切断します。"},
+"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {"other":"{viewers} 人がデスクトップ全体を見ています。パスワードの入力画面は見えません。"},
 "Something needs a look": "確認が必要な項目があります",
 "Sort": "並べ替え",
 "Sound": "音声",
@@ -4708,9 +4677,7 @@
 "Steam profile for Gamescope": "Gamescope 用 Steam プロフィール",
 "Steam restarts with this account before a Steam game starts, which can take a minute. Usually set for one device under Devices, or for one game.": "Steam のゲームを始める前に、Steam がこのアカウントで再起動します。1 分ほどかかることがあります。通常は「デバイス」で 1 台のデバイスに、または 1 つのゲームに設定します。",
 "Steam status": "Steam の状態",
-"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {
-"other": "Steam では {games} 個のゲームが実行中のままになっていますが、実際に動いているゲームはありません。クラッシュの後に残ることがあります。"
-},
+"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {"other":"Steam では {games} 個のゲームが実行中のままになっていますが、実際に動いているゲームはありません。クラッシュの後に残ることがあります。"},
 "Steam was not found on the PC.": "PC に Steam が見つかりませんでした。",
 "Steam was not found on this PC.": "この PC に Steam が見つかりませんでした。",
 "Steam would ask for the password of the account that is signed in now, so it stays. Sign in to that account once more in Steam on the PC, with Remember me on.": "切り替えると、現在サインインしているアカウントのパスワードを Steam が求めるため、そのままにしました。PC の Steam で、サインイン情報を保存する設定にして、そのアカウントにもう一度サインインしてください。",
@@ -4796,6 +4763,7 @@
 "Streams use a virtual display.": "ストリームには仮想ディスプレイを使います。",
 "Streams will use a virtual display once the driver is ready; until then, they use a physical monitor. Check Home for status.": "ドライバーの準備ができると、ストリームは仮想ディスプレイを使います。それまでは物理モニターを使います。状態は「ホーム」で確認してください。",
 "Strength": "強さ",
+"Strength is Off, so RTX Video enhancement will not run for this app.": "強度がオフのため、このアプリでは RTX Video 補正は実行されません。",
 "Strict (symmetric): direct connections may fail": "厳格（対称型）: 直接接続できない場合があります",
 "Strict buffer limits (HRD)": "厳密なバッファー制限（HRD）",
 "Strictly enforces the decoder buffer model to flatten bitrate spikes. May reduce image quality on some GPUs.": "デコーダーのバッファーモデルを厳密に適用し、ビットレートの急増を抑えます。一部の GPU では画質が下がる場合があります。",
@@ -5304,9 +5272,7 @@
 "The package family name {family} has characters a package name cannot have.": "パッケージファミリ名 {family} に、パッケージ名に使えない文字が含まれています。",
 "The page did not answer the offer in time.": "ページがオファーに時間内に応答しませんでした。",
 "The page did not send its invite in time.": "ページから招待が時間内に送信されませんでした。",
-"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {
-"other": "ペアリング済みのデバイス {count} 台をすべて切断して削除します。もう一度ストリーミングするには、それぞれペアリングし直す必要があります。"
-},
+"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {"other":"ペアリング済みのデバイス {count} 台をすべて切断して削除します。もう一度ストリーミングするには、それぞれペアリングし直す必要があります。"},
 "The paired devices could not be read: {readError}": "ペアリング済みデバイスを読み取れませんでした: {readError}",
 "The pairing request expired": "ペアリング要求の有効期限が切れました",
 "The pairing request was cancelled": "ペアリング要求はキャンセルされました",
@@ -5655,9 +5621,7 @@
 "This tab is no longer signed in.": "このタブはサインアウトされています。",
 "This tab is not signed in, or the console is open at an address missing from <a>Trusted web origins</a>.": "このタブがサインインしていないか、<a>「信頼するウェブオリジン」</a>にないアドレスでコンソールを開いています。",
 "This tip no longer applies. Nothing was changed.": "このヒントはもう当てはまりません。何も変更していません。",
-"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {
-"other": "このトークンには、Rubylight の終了や再起動、設定の変更、デバイスやゲームの削除ができる権限が {dangerCount} 件含まれています。トークンを持つ人は、パスワードなしでこれらを実行できます。それでも作成しますか？"
-},
+"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {"other":"このトークンには、Rubylight の終了や再起動、設定の変更、デバイスやゲームの削除ができる権限が {dangerCount} 件含まれています。トークンを持つ人は、パスワードなしでこれらを実行できます。それでも作成しますか？"},
 "This version is already installed": "このバージョンはすでにインストールされています",
 "This version of Rubylight can’t keep your controller apart from the PC’s own, so the game stayed closed.": "このバージョンの Rubylight は、お使いのコントローラーを PC のコントローラーと分離できないため、ゲームを開きませんでした。",
 "This version of the app has a known problem: {problem}. It can still connect.": "このバージョンのアプリには既知の問題があります: {problem}。接続は引き続き可能です。",
@@ -5863,9 +5827,7 @@
 "Up": "上へ",
 "Up one folder": "1 つ上のフォルダーへ",
 "Up to date": "最新です",
-"Up to {players} player. || Up to {players} players.": {
-"other": "最大 {players} 人。"
-},
+"Up to {players} player. || Up to {players} players.": {"other":"最大 {players} 人。"},
 "Update a device": "デバイスを更新",
 "Update available": "アップデートがあります",
 "Update check frequency": "アップデートの確認頻度",
@@ -5888,11 +5850,9 @@
 "Upscaling": "アップスケーリング",
 "Upscaling and frame generation by Lossless Scaling while the app runs.": "アプリの実行中に、Lossless Scaling でアップスケーリングとフレーム生成を行います。",
 "Use Approved applications for now.": "今は「許可するアプリ」を使ってください。",
-"Use CAVLC for H.264": "H.264 で CAVLC を使用",
 "Use Continue here after re-authorizing if you need to reclaim control.": "操作権を取り戻す必要がある場合は、もう一度認証してから「ここで続ける」を使ってください。",
 "Use Disconnect Work in the tray menu.": "トレイメニューの「Disconnect Work」を使ってください。",
-"Use DualSense for motion": "モーション操作に DualSense を使用",
-"Use DualSense for touchpads": "タッチパッドに DualSense を使用",
+"Use DualSense for gyro and touchpads": "ジャイロとタッチパッドに DualSense を使用",
 "Use Full window unless you play in windowed mode and want only the game area.": "ウィンドウ表示でプレイしていて、ゲームの部分だけが必要な場合を除き、「ウィンドウ全体」を使ってください。",
 "Use HEVC": "HEVC を使用",
 "Use Lossless Scaling auto-scale": "Lossless Scaling の自動スケールを使用",
@@ -5918,8 +5878,6 @@
 "Use keyboard, mouse and applications in the private desktop. Requires View.": "プライベートデスクトップでキーボード、マウス、アプリを使います。「表示」権限が必要です。",
 "Use letters, digits and underscores only.": "英字、数字、アンダースコアだけを使ってください。",
 "Use separate virtual speakers and a microphone to keep Work audio off the PC’s speakers.": "専用の仮想スピーカーとマイクを使い、「仕事」の音声が PC のスピーカーから流れないようにします。",
-"Use simpler H.264 coding for older decoders. CAVLC needs more bandwidth than CABAC for the same quality.": "古いデコーダー向けに、より単純な H.264 符号化を使います。同じ画質にするには、CAVLC は CABAC より多くの帯域幅が必要です。",
-"Use single-pass encoding for HEVC and AV1 streams at 120 fps or higher, including 119.88 fps. This can reduce encoder load at the cost of some detail.": "119.88 fps を含む 120 fps 以上の HEVC と AV1 のストリームで、シングルパスエンコードを使います。細部がいくらか失われる代わりに、エンコーダーの負荷を減らせます。",
 "Use the account you made for this PC.": "この PC 用に作成したアカウントを使ってください。",
 "Use the dark theme": "ダークテーマを使用",
 "Use the device or host setting": "端末またはホストの設定を使う",
@@ -5946,7 +5904,6 @@
 "Uses the Rubylight input driver, or usbip-win2 if that driver cannot provide a touchpad. Without either, the device's touchpad works as a mouse.": "Rubylight の入力ドライバーを使い、そのドライバーがタッチパッドを提供できない場合は usbip-win2 を使います。どちらもない場合、デバイスのタッチパッドはマウスとして動作します。",
 "Uses the default settings": "デフォルト設定を使用",
 "Uses the device’s resolution and leaves the desktop free. Requires Gamescope with PipeWire and libei.": "端末の解像度を使用し、デスクトップはそのまま使えます。PipeWire と libei に対応した Gamescope が必要です。",
-"Uses the requested stream rate and takes effect on the next stream. An explicit Multi-pass encoding choice takes priority. Spatial adaptive quantization stays as configured.": "ストリームで要求されたレートを使い、次のストリームから有効になります。「マルチパスエンコード」を明示的に選んでいる場合は、そちらが優先されます。「空間適応量子化」は設定のままです。",
 "Uses {capture}.": "{capture} を使用します。",
 "Using the physical display because this Windows cannot load the virtual display driver. {reason} Update to Windows 11 23H2 or later to use a virtual display.": "この Windows では仮想ディスプレイドライバーを読み込めないため、物理ディスプレイを使っています。{reason}仮想ディスプレイを使うには、Windows 11 23H2 以降に更新してください。",
 "Using the portable version? Hold Shift while opening <strong>Start Rubylight.exe</strong>.": "ポータブル版をお使いですか？ Shift キーを押しながら <strong>Start Rubylight.exe</strong> を開いてください。",
@@ -6001,9 +5958,7 @@
 "View-only devices can also use internet access and local approval without taking control.": "視聴のみのデバイスでも、操作権を取得せずに、インターネットからのアクセスと PC での承認を使えます。",
 "Viewer": "視聴者",
 "Viewer joined": "視聴者が参加",
-"Viewer: {viewers} || Viewers: {viewers}": {
-"other": "視聴者: {viewers}"
-},
+"Viewer: {viewers} || Viewers: {viewers}": {"other":"視聴者: {viewers}"},
 "Viewers see the entire private desktop, including prompts.": "閲覧者には、確認画面を含むプライベートデスクトップ全体が表示されます。",
 "Virtual": "仮想",
 "Virtual audio device": "仮想音声デバイス",
@@ -6115,15 +6070,13 @@
 "What your devices see and hear.": "デバイスに届く映像と音声です。",
 "What your friend may do": "フレンドに許可する操作",
 "What {name} may do": "{name} に許可する操作",
-"When Virtual controller type is Automatic, emulate a DualSense if the controller has a gyro so games receive motion input. Turn off for Xbox-only games.": "「仮想コントローラーの種類」が「自動」で、コントローラーにジャイロがある場合は DualSense をエミュレートし、ゲームがモーション入力を受け取れるようにします。Xbox 専用のゲームではオフにしてください。",
-"When Virtual controller type is Automatic, emulate a DualSense if the controller has a touchpad. Turn off for games that only support Xbox controllers.": "「仮想コントローラーの種類」が「自動」で、コントローラーにタッチパッドがある場合は DualSense をエミュレートします。Xbox コントローラーにしか対応しないゲームではオフにしてください。",
+"When Virtual controller type is Automatic, emulate a DualSense if the controller has motion sensors or a touchpad so games can use them. Turn off for Xbox-only games.": "仮想コントローラーの種類が自動のとき、モーションセンサーやタッチパッドがあれば DualSense としてエミュレートします。Xbox 専用ゲームではオフにしてください。",
 "When Work is available, anyone using this device can connect while you’re away from the PC.": "仕事が利用できるとき、あなたが PC から離れている間も、このデバイスを使う人はだれでも接続できます。",
 "When Work is available, this device can connect without approval at this PC.": "仕事が利用できるとき、このデバイスはこの PC での承認なしで接続できます。",
 "When a client requests HDR, send 10-bit SDR instead for smoother gradients without enabling HDR mode.": "クライアントが HDR を要求したときに、代わりに 10 ビット SDR を送り、HDR モードを使わずに階調を滑らかにします。",
 "When a device keeps losing frames, Home lowers its bitrate on Auto and offers Undo. With a fixed bitrate, you choose whether to apply the tip.": "デバイスでフレーム落ちが続くと、「自動」ではビットレートが下がり、ホームに「元に戻す」が表示されます。固定ビットレートではヒントを適用するか自分で選べます。",
 "When another device joins the running game": "別のデバイスが実行中のゲームに参加するとき",
 "When app window closes": "アプリのウィンドウが閉じたとき",
-"When off, streams follow the client's requested stream frame rate while staying within the same bitrate budget.": "オフにすると、同じビットレートの範囲内でデバイスが要求したフレームレートに合わせて配信します。",
 "When optional, unencrypted clients can connect with a console warning. Play over the internet counts as external; Tailscale counts as local.": "「任意」では、暗号化しないクライアントも接続でき、コンソールに警告が表示されます。「インターネット経由でプレイ」は外部、Tailscale はローカルとして扱われます。",
 "When specified, this device is always captured even if a client keeps PC audio on. If unavailable, the stream sends silence and retries.": "指定すると、クライアントが PC 側の音声再生を維持する場合でも、常にこのデバイスをキャプチャします。利用できない場合、ストリームは無音になり、再試行します。",
 "When stream ends": "ストリームの終了時",
@@ -6693,19 +6646,11 @@
 "yesterday": "昨日",
 "{MAXGUESTS} guests are watching already; try again when one leaves.": "すでに {MAXGUESTS} 人のゲストが視聴しています。だれかが離れてから、もう一度お試しください。",
 "{adapter} is not an AMD, NVIDIA or Intel graphics card, and Rubylight encodes only on those. This PC also has {supported}: connect the monitor to it, choose it under Graphics card in the console's settings, or use WGC capture, then reconnect.": "{adapter} は AMD、NVIDIA、Intel のグラフィックカードではなく、Rubylight はこの 3 社のものでだけエンコードします。この PC には {supported} もあります。モニターをそこに接続するか、コンソールの設定の「グラフィックカード」でそれを選ぶか、WGC キャプチャを使ってから、接続し直してください。",
-"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {
-"other": "{added} 件のゲームを追加しました。{existing} 件はすでにライブラリにあります。"
-},
-"{added} game added. || {added} games added.": {
-"other": "{added} 件のゲームを追加しました。"
-},
-"{added} of {mine} game in your library || {added} of {mine} games in your library": {
-"other": "{mine} 件のゲームのうち {added} 件がライブラリに追加済み"
-},
+"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {"other":"{added} 件のゲームを追加しました。{existing} 件はすでにライブラリにあります。"},
+"{added} game added. || {added} games added.": {"other":"{added} 件のゲームを追加しました。"},
+"{added} of {mine} game in your library || {added} of {mine} games in your library": {"other":"{mine} 件のゲームのうち {added} 件がライブラリに追加済み"},
 "{address}, UDP port {port}": "{address} の UDP ポート {port}",
-"{applications} app || {applications} apps": {
-"other": "{applications} 個のアプリ"
-},
+"{applications} app || {applications} apps": {"other":"{applications} 個のアプリ"},
 "{applications} of {maxWorkstationApplications}": "{maxWorkstationApplications} 個中 {applications} 個",
 "{app} is running": "{app} を実行中",
 "{app} is running on this PC.": "この PC で {app} を実行中です。",
@@ -6732,9 +6677,7 @@
 "{checkedAt} (failed)": "{checkedAt}（失敗）",
 "{chosen} selected": "{chosen} 件を選択中",
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth} ビット",
-"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {
-"other": "{clips}{value} 件のクリップ、{used}"
-},
+"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"other":"{clips}{value} 件のクリップ、{used}"},
 "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} はデバイスに提供されません: 確認処理が {crashes} 回クラッシュしました ({reason})。Rubylight は再起動後にもう一度試します。",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight checks it again after a graphics driver update or a restart.": "{codec} はデバイスに提供されません: 確認に失敗しました ({reason})。Rubylight はグラフィックドライバーの更新後か再起動後にもう一度確認します。",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} はデバイスに提供されません: 確認に失敗しました ({reason})。Rubylight はストリームがない間にもう一度試します。",
@@ -6745,34 +6688,20 @@
 "{couchMenuOpenWith} (not a choice)": "{couchMenuOpenWith}（選択肢にない値）",
 "{count} USB/IP issues found.": "USB/IP の問題が {count} 件見つかりました。",
 "{count} allowed": "{count} 件を許可",
-"{count} custom setting || {count} custom settings": {
-"other": "カスタム設定 {count} 件"
-},
+"{count} custom setting || {count} custom settings": {"other":"カスタム設定 {count} 件"},
 "{count} customized": "{count} 件をカスタマイズ済み",
-"{count} event || {count} events": {
-"other": "{count} 件のイベント"
-},
+"{count} event || {count} events": {"other":"{count} 件のイベント"},
 "{count} installed": "{count} 件インストール済み",
-"{count} process || {count} processes": {
-"other": "{count} 個のプロセス"
-},
-"{count} setting || {count} settings": {
-"other": "設定 {count} 件"
-},
-"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {
-"other": "未保存の変更 {count} 件が失われます。Rubylight は現在の設定を維持します。"
-},
-"{count} unsaved change is lost. || {count} unsaved changes are lost.": {
-"other": "未保存の変更 {count} 件が失われます。"
-},
+"{count} process || {count} processes": {"other":"{count} 個のプロセス"},
+"{count} setting || {count} settings": {"other":"設定 {count} 件"},
+"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {"other":"未保存の変更 {count} 件が失われます。Rubylight は現在の設定を維持します。"},
+"{count} unsaved change is lost. || {count} unsaved changes are lost.": {"other":"未保存の変更 {count} 件が失われます。"},
 "{count}. Open Home for the live stage.": "{count}。ライブ画面は「ホーム」で確認できます。",
 "{covers} covers written; covers only on this PC stay.": "カバーを {covers} 個書き込みます。この PC だけにあるカバーは残ります。",
 "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}": "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}",
 "{current} (not found)": "{current}（見つかりません）",
 "{customized} customized": "{customized} 件をカスタマイズ済み",
-"{days} day ago || {days} days ago": {
-"other": "{days} 日前"
-},
+"{days} day ago || {days} days ago": {"other":"{days} 日前"},
 "{days} days ago": "{days} 日前",
 "{ddManualRotation} (not an angle)": "{ddManualRotation}（無効な角度）",
 "{ddManualRotation} is not an angle the host takes. Choose one.": "{ddManualRotation} は、ホストが受け付ける角度ではありません。選び直してください。",
@@ -6780,14 +6709,10 @@
 "{ddVirtualDisplayScale} (not a scale)": "{ddVirtualDisplayScale}（無効な拡大率）",
 "{ddVirtualDisplayScale} is not a scale the host takes. Choose one.": "{ddVirtualDisplayScale} は、ホストが受け付ける拡大率ではありません。選び直してください。",
 "{decodeMs} ms": "{decodeMs} ms",
-"{devices} device profile || {devices} device profiles": {
-"other": "{devices} 件のデバイスプロファイル"
-},
+"{devices} device profile || {devices} device profiles": {"other":"{devices} 件のデバイスプロファイル"},
 "{device} left {title}. The game stays open for a few minutes so that the device can come back.": "{device} が {title} から離れました。デバイスが戻れるように、ゲームは数分間開いたままになります。",
 "{device} plays {title} in its own Windows session. You don’t see or hear it on this PC.": "{device} が専用の Windows セッションで {title} をプレイ中です。この PC では映像も音声も出ません。",
-"{displays} display || {displays} displays": {
-"other": "{displays} 台のディスプレイ"
-},
+"{displays} display || {displays} displays": {"other":"{displays} 台のディスプレイ"},
 "{done} This changes the saved display setting for this PC.": "{done} この PC に保存されているディスプレイの設定が変わります。",
 "{duration} played": "プレイ時間 {duration}",
 "{duration} streamed recently": "最近の配信時間 {duration}",
@@ -6804,22 +6729,16 @@
 "{framesDropped} dropped": "フレーム落ち {framesDropped}",
 "{free} free slots": "空き枠 {free}",
 "{friendlyName} (Primary)": "{friendlyName}（メイン）",
-"{friends} invited device || {friends} invited devices": {
-"other": "招待済みのデバイス {friends} 台"
-},
+"{friends} invited device || {friends} invited devices": {"other":"招待済みのデバイス {friends} 台"},
 "{from} did not bring what was expected on {device}. Go back to {toKbps}?": "{device} では {from} で期待した効果がありませんでした。{toKbps} に戻しますか？",
 "{f} fps": "{f} FPS",
 "{gameCheckCount} checked when a background game starts": "バックグラウンドゲームの開始時に確認 {gameCheckCount} 件",
-"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {
-"other": "{gameCount} 件のゲーム、Playnite の実行中は最新の状態を維持{plugin}"
-},
+"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {"other":"{gameCount} 件のゲーム、Playnite の実行中は最新の状態を維持{plugin}"},
 "{gamepad} (not a choice)": "{gamepad}（選択肢にない値）",
 "{game} on {device}{more}": "{device}{more} で {game}",
 "{gb} GB": "{gb} GB",
 "{grantedDevices} of {count} devices with saved Work access. Game permissions are separate.": "{count} 台中 {grantedDevices} 台のデバイスに、仕事へのアクセスが保存されています。ゲームの権限は別です。",
-"{history} session, newest first || {history} sessions, newest first": {
-"other": "{history} 件のセッション（新しい順）"
-},
+"{history} session, newest first || {history} sessions, newest first": {"other":"{history} 件のセッション（新しい順）"},
 "{hours} h {minutes} min": "{hours} 時間 {minutes} 分",
 "{hours}h {remMins}m left": "残り {hours} 時間 {remMins} 分",
 "{id} (no longer shared)": "{id}（共有終了）",
@@ -6827,12 +6746,8 @@
 "{index} of {count} in the library": "ライブラリの {count} 件中 {index} 番目",
 "{inputReleaseShortcutLabel} gives the keyboard back to this page": "{inputReleaseShortcutLabel} で、キーボードをこのページに戻します",
 "{installedVersion} (expected {expectedVersion})": "{installedVersion}（必要なバージョン: {expectedVersion}）",
-"{invalid} needs correction || {invalid} need correction": {
-"other": "{invalid} 件の修正が必要"
-},
-"{invalid} problem || {invalid} problems": {
-"other": "問題 {invalid} 件"
-},
+"{invalid} needs correction || {invalid} need correction": {"other":"{invalid} 件の修正が必要"},
+"{invalid} problem || {invalid} problems": {"other":"問題 {invalid} 件"},
 "{ipv6Pinholes} ports open with {ipv6Method}": "{ipv6Method} で {ipv6Pinholes} 個のポートを開放済み",
 "{jitterMs} ms jitter": "ジッター {jitterMs} ms",
 "{kbps} Mbps": "{kbps} Mbps",
@@ -6865,25 +6780,17 @@
 "{label}, time of day": "{label}、時刻",
 "{label}: {ms} ms ({share})": "{label}: {ms} ms（{share}）",
 "{leftovers} found": "{leftovers} 件を検出",
-"{links} unused link || {links} unused links": {
-"other": "未使用のリンク {links} 件"
-},
-"{list} game || {list} games": {
-"other": "{list} 件のゲーム"
-},
+"{links} unused link || {links} unused links": {"other":"未使用のリンク {links} 件"},
+"{list} game || {list} games": {"other":"{list} 件のゲーム"},
 "{ltrFrames} (not a choice)": "{ltrFrames}（選択肢にない値）",
 "{mbps} Mbps": "{mbps} Mbps",
 "{meanFps} of {fps} fps": "{meanFps} / {fps} fps",
 "{message} Your edits are not saved yet, and saving them undoes that change. To see it first, cancel and discard your edits.": "{message} 編集内容はまだ保存されていません。保存すると、その変更は元に戻ります。先に確認するには、キャンセルして編集内容を破棄してください。",
 "{message} Your edits are not saved yet.": "{message} 編集内容はまだ保存されていません。",
 "{method} No monitor is on; streams use the virtual display.": "{method} オンのモニターがないため、ストリームには仮想ディスプレイを使います。",
-"{method} {displays} display found. || {method} {displays} displays found.": {
-"other": "{method} {displays} 台のディスプレイが見つかりました。"
-},
+"{method} {displays} display found. || {method} {displays} displays found.": {"other":"{method} {displays} 台のディスプレイが見つかりました。"},
 "{method} {path} (host sign-in only)": "{method} {path}（ホストのサインインのみ）",
-"{mine} game, all in your library || {mine} games, all in your library": {
-"other": "{mine} 件のゲーム、すべてライブラリに追加済み"
-},
+"{mine} game, all in your library || {mine} games, all in your library": {"other":"{mine} 件のゲーム、すべてライブラリに追加済み"},
 "{mins}m {padStart}s left": "残り {mins} 分 {padStart} 秒",
 "{minutes} min": "{minutes} 分",
 "{minutes} min {seconds} s": "{minutes} 分 {seconds} 秒",
@@ -6891,9 +6798,7 @@
 "{min}–{max} fps Work capture cap": "仕事のキャプチャの上限は {min}～{max} fps",
 "{min}–{max}% of Work CPU allocation": "仕事の CPU 割り当ての {min}～{max}%",
 "{min}–{max}% provider-enforced Work GPU cap": "プロバイダーが適用する仕事の GPU 上限は {min}～{max}%",
-"{monitorsCovered} display || {monitorsCovered} displays": {
-"other": "ディスプレイ {monitorsCovered} 台"
-},
+"{monitorsCovered} display || {monitorsCovered} displays": {"other":"ディスプレイ {monitorsCovered} 台"},
 "{ms} ms": "{ms} ms",
 "{name} (Split screen)": "{name}（画面分割）",
 "{name} failed ({error}) and is off until the capture restarts; the stream continues without it. Update the NVIDIA driver, or turn {name} off for this app.": "{name} が失敗したため（{error}）、キャプチャが再開するまでオフになります。ストリームはそのまま続きます。NVIDIA ドライバーを更新するか、このアプリで {name} をオフにしてください。",
@@ -6936,47 +6841,34 @@
 "{pass} passed": "合格 {pass} 件",
 "{path} is listed twice.": "{path} が重複しています。",
 "{pending} devices are waiting. Enter a PIN only for a device you recognize.": "{pending} 台のデバイスが待機中です。心当たりのあるデバイスだけに PIN を入力してください。",
-"{pending} unsaved change || {pending} unsaved changes": {
-"other": "未保存の変更 {pending} 件"
-},
+"{pending} unsaved change || {pending} unsaved changes": {"other":"未保存の変更 {pending} 件"},
 "{percent}% in {stageWords}": "{percent}% が{stageWords}",
-"{peripherals} peripheral || {peripherals} peripherals": {
-"other": "{peripherals} 台の周辺機器"
-},
+"{peripherals} peripheral || {peripherals} peripherals": {"other":"{peripherals} 台の周辺機器"},
 "{permissions} on {paths}": "{paths}に {permissions}",
 "{permission} · expires {expires}": "{permission} · 期限: {expires}",
 "{picked} chosen": "{picked} 件を選択中",
 "{position} of {total}": "{total} 件中 {position} 件目",
 "{preset} (not a preset)": "{preset}（プリセットにない値）",
-"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {
-"other": "{problems} 件の問題 — <button>確認</button>"
-},
+"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {"other":"{problems} 件の問題 — <button>確認</button>"},
 "{published} of {devices} can find this PC": "{devices} 台中 {published} 台がこの PC を見つけられます",
 "{queuedVersion} installs when that stream ends: {waitingFor} Install now doesn’t wait and ends it.": "{queuedVersion} は、そのストリームが終わるとインストールされます: {waitingFor}「今すぐインストール」は待たずにストリームを終了します。",
 "{queuedVersion} is queued. Waiting for the PC to be idle. Disconnect devices and close the running app to continue, or choose Install now.": "{queuedVersion} はインストール待ちです。PC が未使用になるのを待っています。続けるには、デバイスを切断して実行中のアプリを閉じるか、「今すぐインストール」を選んでください。",
-"{ready} check ready{value} || {ready} checks ready{value}": {
-"other": "{ready} 件の確認が完了{value}"
-},
+"{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (holds ~{secs50} s at 50 Mbps, ~{secs100} s at 100 Mbps).": "{ramMiB} MiB は約 {fullDurationMaxMbps} Mbps まで {ringSeconds} 秒すべて収まります（50 Mbps で約 {secs50} 秒、100 Mbps で約 {secs100} 秒保持）。",
+"{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (uses ~{ram50} MiB at 50 Mbps, ~{ram100} MiB at 100 Mbps).": "{ramMiB} MiB は約 {fullDurationMaxMbps} Mbps まで {ringSeconds} 秒すべて収まります（50 Mbps で約 {ram50} MiB、100 Mbps で約 {ram100} MiB 使用）。",
+"{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (uses ~{ram50} MiB at 50 Mbps; holds ~{secs100} s at 100 Mbps, ~{secs150} s at 150 Mbps).": "{ramMiB} MiB は約 {fullDurationMaxMbps} Mbps まで {ringSeconds} 秒すべて収まります（50 Mbps で約 {ram50} MiB 使用、100 Mbps で約 {secs100} 秒、150 Mbps で約 {secs150} 秒保持）。",
+"{ready} check ready{value} || {ready} checks ready{value}": {"other":"{ready} 件の確認が完了{value}"},
 "{reason} The presets and raw settings still work.": "{reason} プリセットとドライバー設定の直接指定は引き続き使えます。",
 "{reason} To stream as usual, turn off Stream in the background for this device or game in Rubylight’s console.": "{reason}通常どおりストリーミングするには、Rubylight コンソールで、このデバイスまたはゲームの「バックグラウンドでストリーミング」をオフにしてください。",
 "{receivedText} characters": "{receivedText} 文字",
 "{refreshHz} Hz": "{refreshHz} Hz",
-"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {
-"other": "削除した {removed} 件のゲームは、ライブラリに追加されません。"
-},
+"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {"other":"削除した {removed} 件のゲームは、ライブラリに追加されません。"},
 "{requests} more waiting.": "他に {requests} 件が待機中。",
 "{requiredPendingCount} being checked": "確認中 {requiredPendingCount} 件",
 "{requiredPendingCount} checked when you turn on Work": "オンにすると確認 {requiredPendingCount} 件",
 "{requiredPendingCount} not confirmed yet": "未確認 {requiredPendingCount} 件",
-"{restored} game || {restored} games": {
-"other": "{restored} 件のゲーム"
-},
-"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {
-"other": "すべてのタブの設定 {resultCount} 件"
-},
-"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {
-"other": "「{query}」に一致する設定 {resultCount} 件"
-},
+"{restored} game || {restored} games": {"other":"{restored} 件のゲーム"},
+"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {"other":"すべてのタブの設定 {resultCount} 件"},
+"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {"other":"「{query}」に一致する設定 {resultCount} 件"},
 "{ringBufferedSecs} s of {ringCapacitySecs} s": "{ringCapacitySecs} 秒中 {ringBufferedSecs} 秒",
 "{round} KB": "{round} KB",
 "{round} MB": "{round} MB",
@@ -6988,12 +6880,8 @@
 "{savedFiles} of {files} files": "ファイル {files} 件中 {savedFiles} 件",
 "{savedReg} of {reg} registry keys": "レジストリキー {reg} 件中 {savedReg} 件",
 "{scale} scale": "拡大率 {scale}",
-"{scopes} path || {scopes} paths": {
-"other": "{scopes} 件のパス"
-},
-"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {
-"other": "プレイヤー {players} 人中 {seated} 人 · {slots}"
-},
+"{scopes} path || {scopes} paths": {"other":"{scopes} 件のパス"},
+"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {"other":"プレイヤー {players} 人中 {seated} 人 · {slots}"},
 "{secondsLeft} s left": "残り {secondsLeft} 秒",
 "{seconds} ago": "{seconds}前",
 "{seconds} s": "{seconds} 秒",
@@ -7001,29 +6889,15 @@
 "{selected} selected <span>Names and covers can be changed later.</span>": "{selected} 件を選択中 <span>名前とカバーは後で変更できます。</span>",
 "{session} at {remoteAddress} must sign in again to use the console.": "コンソールを使うには、{remoteAddress} の {session} でもう一度サインインする必要があります。",
 "{session} must sign in again to use the console.": "コンソールを使うには、{session} でもう一度サインインする必要があります。",
-"{settings} setting || {settings} settings": {
-"other": "{settings} 件の設定"
-},
-"{settings} setting, {own} set here || {settings} settings, {own} set here": {
-"other": "{settings} 件の設定、うち {own} 件をここで設定"
-},
+"{settings} setting || {settings} settings": {"other":"{settings} 件の設定"},
+"{settings} setting, {own} set here || {settings} settings, {own} set here": {"other":"{settings} 件の設定、うち {own} 件をここで設定"},
 "{sharedFolders} of {maxWorkstationSharedFolders}": "{maxWorkstationSharedFolders} 個中 {sharedFolders} 個",
-"{sharedFolders} shared folder || {sharedFolders} shared folders": {
-"other": "{sharedFolders} 個の共有フォルダー"
-},
+"{sharedFolders} shared folder || {sharedFolders} shared folders": {"other":"{sharedFolders} 個の共有フォルダー"},
 "{shown} Mbps": "{shown} Mbps",
-"{shown} of {apps} game || {shown} of {apps} games": {
-"other": "ゲーム {apps} 件中 {shown} 件"
-},
-"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {
-"other": "{sinks} 個の出力先が見つかりました。デフォルトは {name} です。"
-},
-"{sinks} output found. || {sinks} outputs found.": {
-"other": "{sinks} 個の出力先が見つかりました。"
-},
-"{size} permission || {size} permissions": {
-"other": "{size} 件の権限"
-},
+"{shown} of {apps} game || {shown} of {apps} games": {"other":"ゲーム {apps} 件中 {shown} 件"},
+"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {"other":"{sinks} 個の出力先が見つかりました。デフォルトは {name} です。"},
+"{sinks} output found. || {sinks} outputs found.": {"other":"{sinks} 個の出力先が見つかりました。"},
+"{size} permission || {size} permissions": {"other":"{size} 件の権限"},
 "{size} · {refresh} Hz": "{size} · {refresh} Hz",
 "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} fps": "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} fps",
 "{streamPreset} (not a preset)": "{streamPreset}（プリセットにない値）",
@@ -7037,9 +6911,7 @@
 "{title} is paused on this PC{value}{by}. It stays paused until you resume it here or from the device that paused it, a device with Host control resumes it, or a stream of it starts.": "{title} はこの PC で一時停止中です{value}{by}。ここか一時停止したデバイスで再開するか、「ホストの管理」が許可されたデバイスが再開するか、このゲームのストリームが始まるまで、一時停止したままになります。",
 "{title}, running": "{title}、実行中",
 "{tokens} tokens": "{tokens} 件のトークン",
-"{total} match || {total} matches": {
-"other": "{total} 件一致"
-},
+"{total} match || {total} matches": {"other":"{total} 件一致"},
 "{unknownKeys} stored": "保存済み {unknownKeys} 件",
 "{unknown} unknown": "不明 {unknown} 件",
 "{unsaved} unsaved": "未保存 {unsaved} 件",
@@ -7068,12 +6940,8 @@
 "{value}: restarts, so the network drops for a few seconds": "{value}: 再起動するため、ネットワークが数秒間切断されます",
 "{value}: wake from Modern Standby": "{value}: モダンスタンバイからウェイク",
 "{value}: wake on magic packet": "{value}: マジックパケットでウェイク",
-"{viewerCount} viewer || {viewerCount} viewers": {
-"other": "視聴者 {viewerCount} 人"
-},
-"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {
-"other": "現在、{watching} 人のゲストがこのリンクで視聴しています。取り消すと、全員がストリームから切断されます。"
-},
+"{viewerCount} viewer || {viewerCount} viewers": {"other":"視聴者 {viewerCount} 人"},
+"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {"other":"現在、{watching} 人のゲストがこのリンクで視聴しています。取り消すと、全員がストリームから切断されます。"},
 "{watching} watching": "{watching} 人が視聴中",
 "{welcome} is paired.": "{welcome} をペアリングしました。",
 "{what} did not happen within {ms} s.": "{what} は {ms} 秒以内に完了しませんでした。",

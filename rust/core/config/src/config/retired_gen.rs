@@ -118,6 +118,10 @@ pub const REMOVED_KEYS: &[&str] = &[
     "playnite_focus_timeout_secs",
     "dd_always_restore_from_golden",
     "dd_mode_remapping",
+    "pyrowave_critical_fec_percentage",
+    "limit_framerate",
+    "nvenc_h264_cavlc",
+    "amd_coder",
 ];
 
 /// Prefixes of retired FFmpeg-only Quick Sync and software encoder knobs.
@@ -136,6 +140,13 @@ pub const FOLDED_KEYS: &[&str] = &[
     "dd_config_revert_on_disconnect",
     "nvenc_enable_min_qp",
     "auto_update",
+    "dd_activate_virtual_display",
+    "dd_snapshot_restore_hotkey_modifiers",
+    "motion_as_ds4",
+    "touchpad_as_ds4",
+    "nvenc_high_refresh",
+    "remote_monitor_terminate_on_first_request",
+    "remote_monitor_confirm_app_replacement",
 ];
 
 /// Minimum QP keys and their old defaults when the retired switch was on.

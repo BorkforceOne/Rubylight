@@ -25,8 +25,28 @@ pub const REMOVE_REMOTE_MONITOR: &str = "remove_remote_monitor";
 /// The two switches folded into [`REMOVE_REMOTE_MONITOR`].
 pub const REMOTE_STREAM_END: &str = "remote_monitor_disconnect_on_stream_end";
 pub const REMOTE_CLIENT_DISCONNECT: &str = "remote_monitor_disconnect_on_client_disconnect";
-/// The PyroWave error-correction share.
-pub const PYROWAVE_FEC: &str = "pyrowave_critical_fec_percentage";
+/// Confirmation before another device quits or replaces the running app (`always`, `replace_only`, `never`).
+pub const REMOTE_TAKEOVER_CONFIRM: &str = "remote_takeover_confirm";
+/// The two switches folded into [`REMOTE_TAKEOVER_CONFIRM`].
+pub const REMOTE_TERMINATE_FIRST: &str = "remote_monitor_terminate_on_first_request";
+pub const REMOTE_CONFIRM_REPLACE: &str = "remote_monitor_confirm_app_replacement";
+/// Virtual display mode (`""`, `disabled`, `per_client`, `shared`).
+pub const VIRTUAL_DISPLAY_MODE: &str = "virtual_display_mode";
+/// The retired force switch folded into [`VIRTUAL_DISPLAY_MODE`].
+pub const DD_ACTIVATE_VIRTUAL_DISPLAY: &str = "dd_activate_virtual_display";
+/// Emergency display restore hotkey chord.
+pub const DD_RESTORE_HOTKEY: &str = "dd_snapshot_restore_hotkey";
+/// The retired modifier key list folded into [`DD_RESTORE_HOTKEY`].
+pub const DD_RESTORE_HOTKEY_MODIFIERS: &str = "dd_snapshot_restore_hotkey_modifiers";
+/// Automatic DualSense emulation for motion sensors and touchpads.
+pub const AUTO_DUALSENSE_FEATURES: &str = "auto_dualsense_features";
+/// The two switches folded into [`AUTO_DUALSENSE_FEATURES`].
+pub const MOTION_AS_DS4: &str = "motion_as_ds4";
+pub const TOUCHPAD_AS_DS4: &str = "touchpad_as_ds4";
+/// NVENC multi-pass mode (`disabled`, `below_120`, `quarter_res`, `full_res`).
+pub const NVENC_TWOPASS: &str = "nvenc_twopass";
+/// The retired high-refresh switch folded into [`NVENC_TWOPASS`].
+pub const NVENC_HIGH_REFRESH: &str = "nvenc_high_refresh";
 /// What happens to a device's display when it disconnects (`restore`, `keep_while_paused`).
 pub const DD_DISCONNECT_BEHAVIOR: &str = "dd_disconnect_behavior";
 /// The setting folded into [`DD_DISCONNECT_BEHAVIOR`].
@@ -389,29 +409,362 @@ pub fn fold_packet_pacing_decided(layer: &mut serde_json::Map<String, serde_json
     fold_pacing_layer(layer, None)
 }
 
-/// Whether a saved PyroWave share is the Error correction share anyway, so it can go.
-pub fn pyrowave_fec_is_default(pyrowave: Option<&str>, fec: Option<&str>) -> bool {
-    let read = |value: Option<&str>| value.and_then(parse_integer).unwrap_or(20);
-    pyrowave.is_some() && read(pyrowave) == read(fec)
+/// Virtual display mode when the retired `dd_activate_virtual_display` switch is on.
+pub fn folded_activate_virtual_display_below(
+    activate: Option<&str>,
+    mode: Option<&str>,
+    below: Option<&str>,
+) -> Option<&'static str> {
+    if activate.and_then(parse_boolean) != Some(true) {
+        return None;
+    }
+    let effective = mode
+        .map(|value| unquote(value.trim()).trim())
+        .filter(|value| !value.is_empty())
+        .or_else(|| {
+            below
+                .map(|value| unquote(value.trim()).trim())
+                .filter(|value| !value.is_empty())
+        });
+    match effective {
+        None => Some("per_client"),
+        Some(value) if value.eq_ignore_ascii_case("disabled") => Some("per_client"),
+        Some(_) => None,
+    }
 }
 
-/// [`pyrowave_fec_is_default`] over a JSON layer that holds both values.
-pub fn fold_pyrowave_fec(layer: &mut serde_json::Map<String, serde_json::Value>) -> bool {
-    let (Some(pyrowave), Some(fec)) = (
-        layer_text(layer, PYROWAVE_FEC)
-            .as_deref()
-            .and_then(parse_integer),
-        layer_text(layer, "fec_percentage")
-            .as_deref()
-            .and_then(parse_integer),
-    ) else {
+fn fold_activate_virtual_display_layer(
+    layer: &mut serde_json::Map<String, serde_json::Value>,
+    below: Option<&str>,
+) -> bool {
+    if !layer.contains_key(DD_ACTIVATE_VIRTUAL_DISPLAY) {
         return false;
-    };
-    if pyrowave == fec {
-        layer.remove(PYROWAVE_FEC);
-        return true;
     }
-    false
+    let activate = layer_text(layer, DD_ACTIVATE_VIRTUAL_DISPLAY);
+    let activate_bool = activate.as_deref().and_then(parse_boolean);
+    let has_mode = layer_has_value(layer, VIRTUAL_DISPLAY_MODE);
+    // When `dd_activate_virtual_display = true` appears without a `virtual_display_mode`
+    // in the same layer, we cannot fold it without knowing `below` (e.g. a host or client
+    // set to `shared` must stay `shared`, not be downgraded to `per_client`).
+    let decided = activate_bool != Some(true) || has_mode;
+    if below.is_none() && !decided {
+        return false;
+    }
+    let mode = layer_text(layer, VIRTUAL_DISPLAY_MODE);
+    layer.remove(DD_ACTIVATE_VIRTUAL_DISPLAY);
+    if let Some(folded) =
+        folded_activate_virtual_display_below(activate.as_deref(), mode.as_deref(), below)
+    {
+        layer.insert(VIRTUAL_DISPLAY_MODE.to_owned(), folded.into());
+    }
+    true
+}
+
+/// [`folded_activate_virtual_display_below`] over a JSON layer with `below`.
+pub fn fold_activate_virtual_display(
+    layer: &mut serde_json::Map<String, serde_json::Value>,
+    below: &str,
+) -> bool {
+    fold_activate_virtual_display_layer(layer, Some(below))
+}
+
+/// [`fold_activate_virtual_display`] at migration when layers below are not known.
+pub fn fold_activate_virtual_display_decided(
+    layer: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    fold_activate_virtual_display_layer(layer, None)
+}
+
+fn has_chord_separator(value: &str) -> bool {
+    value
+        .chars()
+        .any(|c| c.is_whitespace() || matches!(c, '+' | '|' | ',' | ';'))
+}
+
+fn canonical_restore_modifiers(value: &str) -> String {
+    let lower = unquote(value.trim()).trim().to_ascii_lowercase();
+    match lower.as_str() {
+        "default" => return "Ctrl+Alt+Shift".to_owned(),
+        "" | "disabled" | "none" | "off" => return "None".to_owned(),
+        _ => {}
+    }
+    let (mut ctrl, mut alt, mut shift, mut win) = (false, false, false, false);
+    for token in lower.split(|c: char| c.is_whitespace() || matches!(c, '+' | '|' | ',' | ';')) {
+        match token {
+            "ctrl" | "control" => ctrl = true,
+            "alt" => alt = true,
+            "shift" => shift = true,
+            "win" | "windows" | "meta" => win = true,
+            _ => {}
+        }
+    }
+    let mut parts = Vec::with_capacity(4);
+    if ctrl {
+        parts.push("Ctrl");
+    }
+    if alt {
+        parts.push("Alt");
+    }
+    if shift {
+        parts.push("Shift");
+    }
+    if win {
+        parts.push("Win");
+    }
+    if parts.is_empty() {
+        "None".to_owned()
+    } else {
+        parts.join("+")
+    }
+}
+
+/// Combine an earlier `dd_snapshot_restore_hotkey` key and
+/// `dd_snapshot_restore_hotkey_modifiers` into a single chord string.
+pub fn folded_restore_hotkey(hotkey: Option<&str>, modifiers: Option<&str>) -> Option<String> {
+    let modifiers = modifiers?;
+    let key = unquote(hotkey?.trim()).trim();
+    if matches!(
+        key.to_ascii_lowercase().as_str(),
+        "" | "0" | "disabled" | "none" | "off"
+    ) || has_chord_separator(key)
+    {
+        return None;
+    }
+    Some(format!("{}+{key}", canonical_restore_modifiers(modifiers)))
+}
+
+/// [`folded_restore_hotkey`] over a JSON patch of the configuration.
+pub fn fold_restore_hotkey(
+    layer: &mut serde_json::Map<String, serde_json::Value>,
+    held_hotkey: Option<&str>,
+) -> bool {
+    if !layer.contains_key(DD_RESTORE_HOTKEY_MODIFIERS) {
+        return false;
+    }
+    let modifiers = layer_text(layer, DD_RESTORE_HOTKEY_MODIFIERS);
+    layer.remove(DD_RESTORE_HOTKEY_MODIFIERS);
+    let key = layer_text(layer, DD_RESTORE_HOTKEY).or_else(|| held_hotkey.map(str::to_owned));
+    if let Some(folded) = folded_restore_hotkey(key.as_deref(), modifiers.as_deref()) {
+        layer.insert(DD_RESTORE_HOTKEY.to_owned(), folded.into());
+    }
+    true
+}
+
+/// Automatic DualSense emulation for the two retired switches saved in one layer.
+/// Folds to `false` only when both switches are `false`.
+pub fn folded_auto_dualsense_below(
+    motion: Option<&str>,
+    touchpad: Option<&str>,
+    below: Option<bool>,
+) -> Option<bool> {
+    if motion.is_none() && touchpad.is_none() {
+        return None;
+    }
+    let default = below.unwrap_or(true);
+    let m = motion.and_then(parse_boolean).unwrap_or(default);
+    let t = touchpad.and_then(parse_boolean).unwrap_or(default);
+    Some(m || t)
+}
+
+/// [`folded_auto_dualsense_below`] without layers below.
+pub fn folded_auto_dualsense(motion: Option<&str>, touchpad: Option<&str>) -> Option<bool> {
+    folded_auto_dualsense_below(motion, touchpad, None)
+}
+
+fn fold_auto_dualsense_layer(
+    layer: &mut serde_json::Map<String, serde_json::Value>,
+    below: Option<bool>,
+) -> bool {
+    if !layer.contains_key(MOTION_AS_DS4) && !layer.contains_key(TOUCHPAD_AS_DS4) {
+        return false;
+    }
+    let motion = layer_text(layer, MOTION_AS_DS4);
+    let touchpad = layer_text(layer, TOUCHPAD_AS_DS4);
+    let m_bool = motion.as_deref().and_then(parse_boolean);
+    let t_bool = touchpad.as_deref().and_then(parse_boolean);
+    let decided = layer_has_value(layer, AUTO_DUALSENSE_FEATURES)
+        || m_bool == Some(true)
+        || t_bool == Some(true)
+        || (m_bool.is_some() && t_bool.is_some());
+    if below.is_none() && !decided {
+        return false;
+    }
+    layer.remove(MOTION_AS_DS4);
+    layer.remove(TOUCHPAD_AS_DS4);
+    if !layer_has_value(layer, AUTO_DUALSENSE_FEATURES)
+        && let Some(folded) =
+            folded_auto_dualsense_below(motion.as_deref(), touchpad.as_deref(), below)
+    {
+        layer.insert(AUTO_DUALSENSE_FEATURES.to_owned(), folded.into());
+    }
+    true
+}
+
+/// [`folded_auto_dualsense_below`] over a JSON layer with `below`.
+pub fn fold_auto_dualsense(
+    layer: &mut serde_json::Map<String, serde_json::Value>,
+    below: bool,
+) -> bool {
+    fold_auto_dualsense_layer(layer, Some(below))
+}
+
+/// [`fold_auto_dualsense`] at migration when layers below are not known.
+pub fn fold_auto_dualsense_decided(layer: &mut serde_json::Map<String, serde_json::Value>) -> bool {
+    fold_auto_dualsense_layer(layer, None)
+}
+
+fn is_lowest_latency_preset(preset: Option<&str>) -> bool {
+    preset.is_some_and(|value| {
+        let trimmed = unquote(value.trim()).trim();
+        trimmed.eq_ignore_ascii_case("lowest_latency")
+            || trimmed.eq_ignore_ascii_case("lowest-latency")
+    })
+}
+
+/// NVENC multi-pass setting folded from retired `nvenc_high_refresh`.
+/// An explicit `nvenc_twopass` or `stream_preset = lowest_latency` takes priority.
+pub fn folded_nvenc_twopass(
+    high_refresh: Option<&str>,
+    twopass: Option<&str>,
+    preset: Option<&str>,
+) -> Option<&'static str> {
+    if twopass.is_some_and(|value| !unquote(value.trim()).trim().is_empty()) {
+        return None;
+    }
+    if high_refresh.and_then(parse_boolean) == Some(true) && !is_lowest_latency_preset(preset) {
+        Some("below_120")
+    } else {
+        None
+    }
+}
+
+fn fold_nvenc_twopass_layer(
+    layer: &mut serde_json::Map<String, serde_json::Value>,
+    below: Option<(&str, &str)>,
+) -> bool {
+    if !layer.contains_key(NVENC_HIGH_REFRESH) {
+        return false;
+    }
+    let hr = layer_text(layer, NVENC_HIGH_REFRESH);
+    let hr_bool = hr.as_deref().and_then(parse_boolean);
+    let has_tp = layer_has_value(layer, NVENC_TWOPASS);
+    let layer_preset = layer_text(layer, "stream_preset");
+    // Without knowing the base layer's `nvenc_twopass` and `stream_preset`, a standalone
+    // `nvenc_high_refresh` boolean cannot be folded eagerly: an explicit host `nvenc_twopass`
+    // or `stream_preset = lowest_latency` takes priority over `nvenc_high_refresh = true`.
+    let decided = has_tp || is_lowest_latency_preset(layer_preset.as_deref()) || hr_bool.is_none();
+    if below.is_none() && !decided {
+        return false;
+    }
+    layer.remove(NVENC_HIGH_REFRESH);
+    if !has_tp {
+        let below_tp = below
+            .map(|(tp, _)| unquote(tp.trim()).trim())
+            .unwrap_or_default();
+        let effective_preset = layer_preset
+            .as_deref()
+            .or_else(|| below.map(|(_, preset)| preset));
+        if hr_bool == Some(true) {
+            if below_tp.is_empty() && !is_lowest_latency_preset(effective_preset) {
+                layer.insert(NVENC_TWOPASS.to_owned(), "below_120".into());
+            }
+        } else if hr_bool == Some(false) && below_tp.eq_ignore_ascii_case("below_120") {
+            layer.insert(NVENC_TWOPASS.to_owned(), "quarter_res".into());
+        }
+    }
+    true
+}
+
+/// [`folded_nvenc_twopass`] over a JSON layer with `below`.
+pub fn fold_nvenc_twopass(
+    layer: &mut serde_json::Map<String, serde_json::Value>,
+    below_twopass: &str,
+    below_preset: &str,
+) -> bool {
+    fold_nvenc_twopass_layer(layer, Some((below_twopass, below_preset)))
+}
+
+/// [`fold_nvenc_twopass`] at migration when layers below are not known.
+pub fn fold_nvenc_twopass_decided(layer: &mut serde_json::Map<String, serde_json::Value>) -> bool {
+    fold_nvenc_twopass_layer(layer, None)
+}
+
+/// Takeover confirmation for the two retired switches saved in one layer.
+pub fn folded_remote_takeover_confirm_below(
+    terminate_first: Option<&str>,
+    confirm_replace: Option<&str>,
+    below: Option<&str>,
+) -> Option<&'static str> {
+    if terminate_first.is_none() && confirm_replace.is_none() {
+        return None;
+    }
+    let below = below.map(|below| unquote(below.trim()));
+    let read =
+        |value: Option<&str>, default: bool| value.and_then(parse_boolean).unwrap_or(default);
+    let confirm_rep = read(confirm_replace, below != Some("never"));
+    let term_first = read(
+        terminate_first,
+        matches!(below, Some("replace_only" | "never")),
+    );
+    Some(if !confirm_rep {
+        "never"
+    } else if term_first {
+        "replace_only"
+    } else {
+        "always"
+    })
+}
+
+/// [`folded_remote_takeover_confirm_below`] without layers below.
+pub fn folded_remote_takeover_confirm(
+    terminate_first: Option<&str>,
+    confirm_replace: Option<&str>,
+) -> Option<&'static str> {
+    folded_remote_takeover_confirm_below(terminate_first, confirm_replace, None)
+}
+
+fn fold_remote_takeover_confirm_layer(
+    layer: &mut serde_json::Map<String, serde_json::Value>,
+    below: Option<&str>,
+) -> bool {
+    if !layer.contains_key(REMOTE_TERMINATE_FIRST) && !layer.contains_key(REMOTE_CONFIRM_REPLACE) {
+        return false;
+    }
+    let terminate_first = layer_text(layer, REMOTE_TERMINATE_FIRST);
+    let confirm_replace = layer_text(layer, REMOTE_CONFIRM_REPLACE);
+    let decided = layer_has_value(layer, REMOTE_TAKEOVER_CONFIRM)
+        || confirm_replace.as_deref().and_then(parse_boolean) == Some(false)
+        || (terminate_first.is_some() && confirm_replace.is_some());
+    if below.is_none() && !decided {
+        return false;
+    }
+    layer.remove(REMOTE_TERMINATE_FIRST);
+    layer.remove(REMOTE_CONFIRM_REPLACE);
+    if !layer_has_value(layer, REMOTE_TAKEOVER_CONFIRM)
+        && let Some(folded) = folded_remote_takeover_confirm_below(
+            terminate_first.as_deref(),
+            confirm_replace.as_deref(),
+            below,
+        )
+    {
+        layer.insert(REMOTE_TAKEOVER_CONFIRM.to_owned(), folded.into());
+    }
+    true
+}
+
+/// [`folded_remote_takeover_confirm_below`] over a JSON layer with `below`.
+pub fn fold_remote_takeover_confirm(
+    layer: &mut serde_json::Map<String, serde_json::Value>,
+    below: &str,
+) -> bool {
+    fold_remote_takeover_confirm_layer(layer, Some(below))
+}
+
+/// [`fold_remote_takeover_confirm`] at migration when layers below are not known.
+pub fn fold_remote_takeover_confirm_decided(
+    layer: &mut serde_json::Map<String, serde_json::Value>,
+) -> bool {
+    fold_remote_takeover_confirm_layer(layer, None)
 }
 
 /// The disconnect behavior for Restore displays on disconnect as saved in one layer.

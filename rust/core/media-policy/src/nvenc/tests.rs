@@ -127,7 +127,7 @@ fn defaults_stay_latency_first_with_spatial_aq_and_the_budget_guard_on() {
     assert_eq!(default.rate_control, RateControl::Cbr);
     assert!(default.spatial_aq);
     assert!(default.frame_budget_guard);
-    assert!(!default.temporal_aq && !default.cavlc && !default.filler);
+    assert!(!default.temporal_aq && !default.filler);
     assert_eq!(default.min_qp, None);
     let off = tuning("nvenc_spatial_aq = false\n", 1);
     assert!(!off.spatial_aq);
@@ -211,7 +211,21 @@ fn explicit_tuning_wins_over_lowest_latency_and_high_refresh_defaults() {
     let invalid = Config::parse("nvenc_high_refresh=true\nnvenc_twopass=unknown").unwrap();
     assert_eq!(
         Tuning::new(&invalid, &stream).unwrap().multipass,
+        MULTI_PASS_QUARTER_RES
+    );
+    let below_120 = Config::parse("nvenc_twopass=below_120").unwrap();
+    assert_eq!(
+        Tuning::new(&below_120, &stream).unwrap().multipass,
         MULTI_PASS_DISABLED
+    );
+    let stream_60 = Negotiated {
+        codec: 1,
+        fps: 60,
+        ..Default::default()
+    };
+    assert_eq!(
+        Tuning::new(&below_120, &stream_60).unwrap().multipass,
+        MULTI_PASS_QUARTER_RES
     );
 }
 #[test]

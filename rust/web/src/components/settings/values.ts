@@ -212,13 +212,33 @@ const COMPARE: Record<NonNullable<Aliases['match']>, (text: string) => string> =
 };
 
 /**
+ * Map a saved `rtx_video_intensity` value (0..100) to NVIDIA's discrete VSR
+ * quality bucket (`0`, `25`, `50`, `75`, `100`), matching
+ * `nvidia_enhance::quality_for` in `rust/core/media-policy/src/nvidia_enhance.rs`.
+ * Unparseable or out-of-range values are returned as text untouched.
+ */
+export function rtxVideoIntensityLevel(value: unknown): string {
+  const text = toText(value).trim();
+  if (text === '') return '';
+  const num = toNumber(text);
+  if (num === null || !Number.isInteger(num) || num < 0 || num > 100) return text;
+  if (num === 0) return '0';
+  if (num <= 25) return '25';
+  if (num <= 50) return '50';
+  if (num <= 75) return '75';
+  return '100';
+}
+
+/**
  * The select option the host reads `text` as: the option itself, or the one
  * an alias means. Anything else is returned as it is, and shows as a saved
  * custom choice.
  */
 export function choice(setting: Setting, text: string): string {
   const { control, aliases } = setting;
-  if (control.kind !== 'select' || !aliases || text.trim() === '') return text;
+  if (control.kind !== 'select' || text.trim() === '') return text;
+  if (setting.key === 'rtx_video_intensity') return rtxVideoIntensityLevel(text);
+  if (!aliases) return text;
   if (control.options.some((option) => option.value === text)) return text;
   const compare = COMPARE[aliases.match ?? 'exact'];
   const wanted = compare(text);
@@ -274,15 +294,12 @@ export const automaticNumbers: ReadonlySet<string> = new Set(['fec_percentage', 
 // Explicit choices can pin a preset value, disable wired FEC or lost-connection
 // adjustments, or require a driver property even when the displayed value matches.
 export const explicitSettings: ReadonlySet<string> = new Set([
-  ...covered, ...automaticNumbers, 'pyrowave_critical_fec_percentage', 'amd_rc', 'amd_enforce_hrd',
+  ...covered, ...automaticNumbers, 'amd_rc', 'amd_enforce_hrd',
 ]);
 
 /** The edited value, else the stored one, else the default. */
 export function effective(setting: Setting, edits: Edits, stored: Config): ConfigValue {
   const value = has(edits, setting.key) ? edits[setting.key] : stored[setting.key];
-  if (setting.key === 'pyrowave_critical_fec_percentage' && value == null) {
-    return (has(edits, 'fec_percentage') ? edits.fec_percentage : stored.fec_percentage) ?? setting.default;
-  }
   return value ?? setting.default;
 }
 

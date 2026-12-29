@@ -730,11 +730,6 @@ pub fn amf(config: &Config, stream: &Negotiated) -> Result<Vec<Property>> {
     // / Adrenalin 26.5 (foundation-sunshine#666).
     if codec == 0 {
         add("Profile".into(), Value::Integer(100), true);
-        match unquote(config.get("amd_coder", "auto")) {
-            "cabac" | "ac" => add("CABACEnable".into(), Value::Integer(1), true),
-            "cavlc" | "vlc" => add("CABACEnable".into(), Value::Integer(2), true),
-            other => butterpollo_config::config::fallback("amd_coder", other, "auto"),
-        }
     }
     if codec == 2 {
         if let Some(on) = tristate(config, "amd_av1_screen_content", None) {

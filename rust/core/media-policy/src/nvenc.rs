@@ -393,7 +393,6 @@ pub struct Tuning {
     pub spatial_aq: bool,
     pub temporal_aq: bool,
     pub min_qp: Option<u32>,
-    pub cavlc: bool,
     pub filler: bool,
     pub split: u32,
     /// `nvenc_split_encode = driver_decides`: pure implicit split, without the
@@ -429,19 +428,22 @@ impl Tuning {
         {
             crate::stream_preset::fill(config.to_mut());
         }
-        // Foundation Sunshine's resolve_two_pass (src/nvenc/frame_budget.cpp).
-        // Use the negotiated rate so 120000/1001 Hz also qualifies.
-        let high_refresh = matches!(stream.codec, 1 | 2)
-            && stream.fps_millihz() >= 119_880
-            && config.boolean("nvenc_high_refresh", false);
-        // An explicit pass count wins over the high-refresh default.
-        let (default_pass, default_mode) = if high_refresh || lowest_latency {
+        let (default_pass, default_mode) = if lowest_latency {
             ("disabled", MULTI_PASS_DISABLED)
         } else {
             ("quarter_res", MULTI_PASS_QUARTER_RES)
         };
         let multipass = match unquote(config.get("nvenc_twopass", default_pass)) {
             "disabled" => MULTI_PASS_DISABLED,
+            "below_120" => {
+                // Foundation Sunshine's resolve_two_pass (src/nvenc/frame_budget.cpp).
+                // Use the negotiated rate so 120000/1001 Hz also qualifies.
+                if matches!(stream.codec, 1 | 2) && stream.fps_millihz() >= 119_880 {
+                    MULTI_PASS_DISABLED
+                } else {
+                    MULTI_PASS_QUARTER_RES
+                }
+            }
             "quarter_res" => MULTI_PASS_QUARTER_RES,
             "full_res" => MULTI_PASS_FULL_RES,
             other => {
@@ -514,7 +516,6 @@ impl Tuning {
             spatial_aq: config.boolean("nvenc_spatial_aq", true),
             temporal_aq: config.boolean("nvenc_temporal_aq", false),
             min_qp,
-            cavlc: config.boolean("nvenc_h264_cavlc", false),
             filler: config.boolean("nvenc_insert_filler_data", false),
             split,
             split_driver_decides,

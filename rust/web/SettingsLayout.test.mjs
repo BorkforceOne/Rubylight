@@ -111,9 +111,7 @@ test('settings that moved sit where people look for them', () => {
   for (const key of ['origin_web_ui_allowed', 'csrf_allowed_origins', 'session_token_ttl_seconds']) {
     assert.equal(settingsGroup(settings.get(key).category), 'advanced', key);
   }
-  for (const key of ['remote_monitor_terminate_on_first_request', 'remote_monitor_confirm_app_replacement']) {
-    assert.deepEqual(at(key), ['games', 'App behavior'], key);
-  }
+  assert.deepEqual(at('remote_takeover_confirm'), ['games', 'App behavior']);
   for (const key of ['nucleus_path', 'nucleus_coop_players']) assert.deepEqual(at(key), ['games', 'Play together'], key);
   assert.deepEqual(at('fallback_mode'), ['picture', 'Resolution and refresh rate']);
 });

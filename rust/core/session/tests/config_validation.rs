@@ -23,7 +23,6 @@ fn encoder_settings_validate_saves_and_overrides_with_the_same_bounds() {
     let mut config = Config::default();
     for (key, valid, invalid) in [
         ("amd_rc", "hqvbr", "vbr"),
-        ("amd_coder", "vlc", "vlc2"),
         ("amd_peak_bitrate_ratio", "1.25", "0.9"),
         ("amd_vbv_buffer_frames", "0.75", "NaN"),
         ("amd_max_frame_size", "3", "8.5"),

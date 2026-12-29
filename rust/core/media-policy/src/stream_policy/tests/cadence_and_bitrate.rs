@@ -519,17 +519,15 @@ fn a_stream_runs_at_the_rate_its_request_asks_for() {
             "launch {launch}, request {request}"
         );
     }
-    // "Use the launch frame rate" keeps the previous behaviour on request.
-    let limited = Config::parse("limit_framerate=true\n").unwrap();
+    // `limit_framerate` is retired/removed: negotiated RTSP and fractional rates
+    // are always honored even if an older config still listed `limit_framerate=true`.
+    let (legacy, retired) = Config::parse_retiring("limit_framerate=true\n").unwrap();
+    assert!(retired.iter().any(|entry| entry.key == "limit_framerate"));
     for request in [120, 240] {
         let mut stream = artemis_announce(request);
-        apply(&mut stream, 60_000, &limited);
-        assert_eq!(stream.fps_millihz(), 60_000, "request {request}");
-        assert_eq!(stream.bitrate_kbps, 31_404);
+        apply(&mut stream, 60_000, &legacy);
+        assert_eq!(stream.fps_millihz(), request * 1000, "request {request}");
     }
-    let mut stream = artemis_announce(120);
-    apply(&mut stream, 0, &limited);
-    assert_eq!(stream.fps_millihz(), 120_000);
     // Nightjar #119: when launch carries an exact fractional rate (59.94 / 119.88 Hz)
     // and RTSP SDP only carried the rounded integer `maxFPS`, preserve the fractional rate.
     for (launch, request) in [(59_940, 60), (119_880, 120), (23_976, 24)] {
@@ -541,21 +539,18 @@ fn a_stream_runs_at_the_rate_its_request_asks_for() {
     let mut explicit = Negotiated::from_sdp(b"a=x-nv-video[0].maxFPS:59940\n").unwrap();
     apply(&mut explicit, 60_000, &Config::default());
     assert_eq!(explicit.fps_millihz(), 59_940);
-    // Even with `limit_framerate=true`, RTSP fractional refinement of the integer
-    // launch rate (e.g. 60 -> 59.94, 120 -> 119.88) is preserved while genuine
-    // rate jumps (e.g. 60 -> 119.88) are still clamped to the launch rate.
     for (launch, sdp_x100, expected) in [
         (60_000, 5994, 59_940),
         (120_000, 11988, 119_880),
         (24_000, 2398, 23_980),
-        (60_000, 11988, 60_000),
+        (60_000, 11988, 119_880),
     ] {
         let sdp = format!(
             "a=x-nv-video[0].maxFPS:{}\na=x-nv-video[0].clientRefreshRateX100:{sdp_x100}\n",
             (sdp_x100 + 50) / 100
         );
         let mut refined = Negotiated::from_sdp(sdp.as_bytes()).unwrap();
-        apply(&mut refined, launch, &limited);
+        apply(&mut refined, launch, &legacy);
         assert_eq!(
             refined.fps_millihz(),
             expected,

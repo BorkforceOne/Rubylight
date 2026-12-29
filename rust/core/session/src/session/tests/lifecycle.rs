@@ -464,17 +464,15 @@ fn only_pyrowave_sessions_report_quality_bitrates() {
 }
 #[test]
 fn the_console_shows_the_encoded_rate_beside_the_requested_one() {
-    // Artemis's Warp launches at 60 fps and asks for 120 in the stream
-    // request; with the launch frame rate on, 60 is encoded. The console
-    // showed 120 as the stream's rate and target.
+    // When the encoded rate differs from the requested rate (e.g. fractional
+    // rate refinement or dynamic rate change), the console reports both.
     let request = Negotiated {
         fps: 120,
         rate_millihz: 120_000,
         ..Default::default()
     };
     let mut config = request.clone();
-    let limited = butterpollo_config::config::Config::parse("limit_framerate=true\n").unwrap();
-    butterpollo_media_policy::stream_policy::apply(&mut config, 60_000, &limited);
+    config.rate_millihz = 60_000;
     let session = Session::new(launch("warp", Role::Stream), config.clone());
     let info = session.info();
     assert_eq!(

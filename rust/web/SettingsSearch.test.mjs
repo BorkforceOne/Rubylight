@@ -22,12 +22,15 @@ test('the shared questions are answered among the first three', async () => {
   const file = new URL('../../client/protocol/policy/search-questions.json', import.meta.url);
   const questions = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(questions.length, 62);
+  // Folded host keys whose replacement owns the same search question until search-questions.json updates in client/.
+  const foldedHost = { motion_as_ds4: 'auto_dualsense_features' };
   const missed = [];
   for (const { ask, console: wanted } of questions) {
     if (!wanted) continue;
-    for (const key of wanted) assert.ok(settings.has(key), `${ask}: ${key}`);
+    const expected = wanted.map(key => foldedHost[key] ?? key);
+    for (const key of expected) assert.ok(settings.has(key), `${ask}: ${key}`);
     const first = listed(ask).slice(0, 3);
-    if (!first.some(key => wanted.includes(key))) missed.push(`${ask}: ${first}`);
+    if (!first.some(key => expected.includes(key))) missed.push(`${ask}: ${first}`);
   }
   assert.deepEqual(missed, []);
 });
@@ -72,14 +75,5 @@ test('explicit defaults save and can be reset when their presence changes the st
     assert.equal(foldStatus([setting], reset, chosen, new Set([key])).customized, 0, key);
     assert.deepEqual(customizedReviewKeys(schema.settings, reset, chosen, new Set([key]), []), [key], key);
     assert.deepEqual(computeChanges(settings, { [key]: null }, chosen), { [key]: null }, key);
-  }
-  const key = 'pyrowave_critical_fec_percentage';
-  const stored = { fec_percentage: 35, [key]: 20 };
-  const setting = settings.get(key);
-  assert.equal(buildRowModel(setting, settings, {}, stored, {}, {}, {}, {}).differs, true);
-  for (const [edits, config, expected] of [[{}, stored, 20], [{ [key]: null }, stored, 35], [{ fec_percentage: 10 }, {}, 10]]) {
-    const values = currentValues(schema.settings, edits, config);
-    assert.equal(values[key], expected);
-    assert.equal(setting.visibleWhen(values), expected === 20);
   }
 });

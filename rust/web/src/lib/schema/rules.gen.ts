@@ -69,8 +69,12 @@ export const rtxHdr = (values: Values): boolean => offersEnhancement(values, 'rt
 export const virtualDisplayOs = (values: Values): boolean => values[VIRTUAL_DISPLAY_OS] !== false;
 export const VIRTUAL_DISPLAY_OS_GATE = (): string => 'Needs Windows 11 23H2 or later';
 
-export function pyrowaveCustomFec(values: Values): boolean {
-  return values.pyrowave_critical_fec_percentage != null && Number(values.pyrowave_critical_fec_percentage) !== Number(values.fec_percentage ?? 20);
+export function rtxVideoZeroIntensityCaution(values: Values): string | undefined {
+  const raw = values.rtx_video_intensity;
+  const zero = raw !== undefined && raw !== null && String(raw).trim() !== '' && Number(raw) === 0;
+  return on(values, 'rtx_video', false) && zero
+    ? 'Enhancement strength is Off, so RTX Video enhancement will not run until you choose a level.'
+    : undefined;
 }
 
 export function amfUsageCaution(values: Values): string | undefined {
@@ -187,6 +191,5 @@ export const rotations: Option[] = [
   { value: '270', label: '270°' },
 ];
 
-export const coderWords: Aliases = { spellings: { ac: 'cabac', vlc: 'cavlc' } };
 export const switchWords: Aliases = { match: 'case', spellings: { '0': 'disabled', '1': 'enabled', true: 'enabled', yes: 'enabled', enable: 'enabled', on: 'enabled', false: 'disabled', no: 'disabled', disable: 'disabled', off: 'disabled' } };
 export const swapChainWords: Aliases = { match: 'case', spellings: { '0': 'disabled', '1': 'enabled', true: 'enabled', yes: 'enabled', direct: 'enable', on: 'enabled', false: 'disabled', no: 'disabled', disable: 'disabled', off: 'disabled' } };

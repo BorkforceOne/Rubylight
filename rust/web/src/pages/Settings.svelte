@@ -31,6 +31,7 @@
   import InternetPlayPanel from '../components/maintenance/InternetPlayPanel.svelte';
   import WakeRelayPanel from '../components/network/WakeRelayPanel.svelte';
   import { reason } from '../components/maintenance/util';
+  import { dvrBufferEstimate } from '../components/settings/dvr-estimate';
   import { essentialSettings } from '../components/settings/essentials';
   import { foundAs, matchesWords, searchWords } from '../components/settings/search';
   import * as page from '../components/settings/settings-page';
@@ -556,6 +557,9 @@
   {#if left}<LeftOutNote check={left} />{/if}
   {#if setting.key === 'virtual_display_d3d12' && model.value === 'auto' && session.metadata?.virtual_display.d3d12}
     <p class="host-note" data-host-note>{session.metadata.virtual_display.d3d12.note}</p>
+  {/if}
+  {#if setting.key === 'dvr_ring_seconds' && flagOn(values, 'dvr_enabled', false)}
+    <p class="host-note" data-dvr-estimate>{dvrBufferEstimate(values)}</p>
   {/if}
   {#if setting.key === 'mcp_troubleshooting_enabled' && flagOn(values, 'mcp_troubleshooting_enabled', false)}
     <AssistantCard unsaved={pending.has('mcp_troubleshooting_enabled')} />

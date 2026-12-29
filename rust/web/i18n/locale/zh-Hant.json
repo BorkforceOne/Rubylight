@@ -196,7 +196,7 @@
 "A profile imported from another host keeps the sign-in it had there.": "從其他主機匯入的設定檔會保留其原本的登入資訊。",
 "A registry key is one line of at most 1024 characters.": "登錄機碼為單行，最多 1024 個字元。",
 "A second Windows desktop on this PC, for work from your other devices.": "這部電腦上的第二個 Windows 桌面，供你從其他裝置工作。",
-"A second pass helps control bitrate spikes but uses more GPU time. Try Off if the encoder falls behind.": "第二次編碼有助於控制位元速率尖峰，但會使用較多 GPU 時間。如果編碼器跟不上，請嘗試「關閉」。",
+"A second pass helps control bitrate spikes but uses more GPU time. Try Off or Quarter resolution below 120 fps if the encoder falls behind.": "二次編碼有助於控制位元率尖峰，但會佔用更多 GPU 時間。如果編碼器跟不上，可嘗試關閉或 120 fps 以下使用四分之一解析度。",
 "A session is already starting": "已有工作階段正在啟動",
 "A shared folder named \"{name}\" is already listed.": "名為「{name}」的共用資料夾已在清單中。",
 "A shared folder named \"{trimmedName}\" is already listed.": "名為「{trimmedName}」的共用資料夾已在清單中。",
@@ -254,9 +254,7 @@
 "Access revoked": "已撤銷存取權",
 "Access saved": "已儲存存取權",
 "Access was removed": "存取權已移除",
-"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {
-"other": "將移除 {grantedDevices} 部裝置的存取權："
-},
+"Access will be removed from {grantedDevices} device: || Access will be removed from {grantedDevices} devices:": {"other":"將移除 {grantedDevices} 部裝置的存取權："},
 "Account created": "已建立帳戶",
 "Action needed": "需要處理",
 "Action to take if no matching window reopens within 5 seconds.": "如果 5 秒內沒有重新開啟相符的視窗，要執行的動作。",
@@ -376,7 +374,6 @@
 "Allow for one hour": "允許一小時",
 "Allow from devices": "允許從裝置操作",
 "Allow idle sleep even while a stream is suspended or a launched app is still running.": "即使串流已暫停或已啟動的應用程式仍在執行，也允許閒置睡眠。",
-"Allow instant quit from other devices": "允許其他裝置立即結束遊戲",
 "Allow local TVs and browsers using the Moonlight WebRTC protocol to connect. Off by default because setup traffic is unencrypted.": "允許區域網路中使用 Moonlight WebRTC 通訊協定的電視和瀏覽器連線。預設為關閉，因為建立連線的流量未加密。",
 "Allow new devices to pair with this PC. Already paired devices continue working when turned off.": "允許新裝置與這部電腦配對。關閉後，已配對的裝置仍可繼續使用。",
 "Allow over the internet": "允許透過網際網路",
@@ -401,8 +398,9 @@
 "Alt": "Alt",
 "Always": "一律使用",
 "Always (physical and virtual)": "一律（實體與虛擬）",
+"Always (quit and replace)": "一律（結束與替換）",
 "Always adaptive": "一律自適應",
-"Always create a virtual display even if Virtual display is turned off globally, per device, or per app.": "即使全域、個別裝置或個別應用程式的「虛擬顯示器」已關閉，也一律建立虛擬顯示器。",
+"Always confirms both quitting and switching to a different app. Only when replacing allows instant quit while still confirming app switches. Never lets another device quit or replace immediately. Remote Monitor and Remote Input still attach without warning.": "「一律」會同時確認結束與切換應用程式；「僅在替換應用程式時」允許立即結束，但切換應用程式仍需確認；「永不」允許其他裝置立即結束或替換。Remote Monitor 與 Remote Input 仍可直接連線而不提示。",
 "Always create a virtual display sized for this device, even when the host streams a physical monitor.": "即使主機串流的是實體顯示器，也一律為此裝置建立大小相符的虛擬顯示器。",
 "Always off": "一律關閉",
 "Always on": "一律開啟",
@@ -484,9 +482,7 @@
 "Applications that will be closed:": "將會關閉的應用程式：",
 "Applied": "已套用",
 "Applied Work changes require a Windows restart before isolated sessions can start.": "已套用工作變更，需要重新啟動 Windows 才能開始隔離的工作階段。",
-"Applied {changes} change {at}. || Applied {changes} changes {at}.": {
-"other": "已套用 {changes} 項變更（{at}）。"
-},
+"Applied {changes} change {at}. || Applied {changes} changes {at}.": {"other":"已套用 {changes} 項變更（{at}）。"},
 "Applied. It counts from the next stream.": "已套用。從下次串流起生效。",
 "Applies ITU-R BT.2446-1 Method B based on the display peak brightness (400-2000 nits, default 1000). Affects SDR streams of HDR desktops only. Takes effect on the next stream.": "依據顯示器峰值亮度（400-2000 尼特，預設 1000）套用 ITU-R BT.2446-1 Method B。僅影響 HDR 桌面的 SDR 串流。下次串流時生效。",
 "Applies after a restart": "重新啟動後生效",
@@ -499,7 +495,7 @@
 "Applies to NVIDIA NVENC when Rate control is set to Variable bitrate.": "在使用 NVIDIA NVENC 且「位元速率控制」設為「可變位元速率」時套用。",
 "Applies to NVIDIA, AMD and Intel GPUs from the next stream. It sets the priority of capture's Direct3D 11 work only: colour conversion usually runs on the GPU's compute queue, which keeps its own high priority. While it is off, capture can wait behind a demanding game, so frames can arrive late. The realtime GPU priority settings for AMD and NVIDIA are separate. On an NVIDIA card it also lets the display driver copy a virtual display's picture first, from the next time that display is created. A game that fills the card can lose some frames to this.": "自下次串流起適用於 NVIDIA、AMD 與 Intel GPU。它只設定畫面擷取的 Direct3D 11 工作優先順序：色彩轉換通常在 GPU 的運算佇列上執行，該佇列保有自己的高優先順序。關閉時，畫面擷取可能要排在高負載遊戲之後，影格可能會晚到。AMD 與 NVIDIA 的即時 GPU 優先順序是另外的設定。在 NVIDIA 顯示卡上，它也會讓顯示驅動程式優先複製虛擬顯示器的畫面，自下次建立該顯示器時起生效。占滿顯示卡的遊戲可能因此損失一些影格。",
 "Applies to Steam, Battle.net, and Playnite. Games that fall out of the synced list are removed automatically.": "適用於 Steam、Battle.net 和 Playnite。不再列於同步清單中的遊戲會自動移除。",
-"Applies to Xbox-style handhelds like Steam Deck; Nintendo controllers remain Switch Pro. A touchpad still selects DualSense if Use DualSense for touchpads is on.": "適用於 Steam Deck 等 Xbox 類型的掌機；Nintendo 控制器仍為 Switch Pro。如果「觸控板使用 DualSense」已開啟，有觸控板時仍會選擇 DualSense。",
+"Applies to Xbox-style handhelds like Steam Deck; Nintendo controllers remain Switch Pro, and Nightjar's on-screen Steam Controller layout keeps its own mapping.": "適用於 Steam Deck 等 Xbox 風格掌機；任天堂手把仍為 Switch Pro，Nightjar 的螢幕 Steam 控制器配置亦保留自身對應。",
 "Applies to local connections only via Windows qWAVE (DSCP 40 for video, DSCP 56 for audio) when requested by the client. Takes effect on the next stream.": "僅在用戶端要求時，透過 Windows qWAVE 套用於本機連線（視訊為 DSCP 40，音訊為 DSCP 56）。下次串流時生效。",
 "Applies to the next background launch. Work needs Games in the background in its setup. Co-op games always use the helper. Background gaming grants no access to the Work desktop.": "下次在背景啟動時生效。「工作」需要在其設定中開啟「在背景玩遊戲」。合作遊戲一律使用輔助程式。背景遊戲不會授予工作桌面的存取權。",
 "Applies when AMD AMF or NVIDIA NVENC encodes, as Automatic does on AMD and NVIDIA graphics cards.": "在使用 AMD AMF 或 NVIDIA NVENC 編碼時套用，「自動」在 AMD 和 NVIDIA 顯示卡上即是如此。",
@@ -578,6 +574,8 @@
 "At most {maxSettingsRegistry} registry keys.": "最多 {maxSettingsRegistry} 個登錄機碼。",
 "At most {maxWorkstationApplications} approved applications are allowed.": "最多允許 {maxWorkstationApplications} 個已核准的應用程式。",
 "At most {maxWorkstationSharedFolders} shared folders are allowed.": "最多允許 {maxWorkstationSharedFolders} 個共用資料夾。",
+"At your {rateText} Mbps bitrate limit, {ramMiB} MiB holds about {actualSecs} s of your {ringSeconds} s target (full {ringSeconds} s needs ~{neededMiB} MiB).": "依 {rateText} Mbps 位元率上限，{ramMiB} MiB 可保存目標 {ringSeconds} 秒中的約 {actualSecs} 秒（完整 {ringSeconds} 秒需要約 {neededMiB} MiB）。",
+"At your {rateText} Mbps bitrate limit, {ringSeconds} s uses up to ~{neededMiB} MiB of your {ramMiB} MiB limit (full {ringSeconds} s fits).": "依 {rateText} Mbps 位元率上限，{ringSeconds} 秒最多佔用約 {neededMiB} MiB（上限 {ramMiB} MiB，可完整容納 {ringSeconds} 秒）。",
 "Attach explicitly approved USB devices from this device to the private desktop.": "將此裝置上明確核准的 USB 裝置連接到私人桌面。",
 "Attached": "已連接",
 "Attached Work peripherals": "已連接的工作周邊裝置",
@@ -770,7 +768,6 @@
 "Buttons to hold together to open the couch menu, joined with + (for example, l3+r3 or select). Leave empty to use the host setting.": "一起按住即可開啟沙發選單的按鈕，以 + 連接（例如 l3+r3 或 select）。留空則使用主機設定。",
 "C:\\Emulators\\emu.exe": "C:\\Emulators\\emu.exe",
 "C:\\Program Files\\Co-op helper": "C:\\Program Files\\Co-op helper",
-"CABAC compresses H.264 more efficiently. Try CAVLC if an older device struggles to decode H.264.": "CABAC 壓縮 H.264 的效率較高。如果較舊的裝置解碼 H.264 有困難，請嘗試 CAVLC。",
 "CPU budget (%)": "CPU 預算（%）",
 "Can join": "可以加入",
 "Can join co-op games": "可以加入合作遊戲",
@@ -1090,6 +1087,7 @@
 "Color depth, frame pacing and input handling.": "色彩深度、影格節奏和輸入處理。",
 "Color saturation for RTX HDR (-100 to 100; 0 is neutral). NVIDIA game profiles take priority over the desktop value of 0.": "RTX HDR 的色彩飽和度（-100 到 100，0 為不調整）。NVIDIA 遊戲設定檔優先於桌面設定值 0。",
 "Color saturation, −100 to 100 (0 is neutral).": "色彩飽和度，−100 到 100（0 為不調整）。",
+"Combines modifiers (Ctrl, Alt, Shift, Win) and a key (F1-F24, letter, digit, or hex virtual-key code such as 0x2E) joined with +. A bare key defaults to Ctrl+Alt+Shift; prefix with None+ for a single-key trigger. Leave empty or set to off to disable.": "使用 + 組合輔助鍵（Ctrl、Alt、Shift、Win）與按鍵（F1-F24、字母、數字或 0x2E 等十六進位虛擬鍵碼）。僅填寫單一按鍵時預設附加 Ctrl+Alt+Shift；加上前綴 None+ 可設為單鍵觸發。留空或設為 off 可停用。",
 "Comma-separated STUN servers (host:port) used to detect this PC's public IP address. Leave empty for the built-in defaults.": "用來偵測這部電腦公用 IP 位址的 STUN 伺服器（主機:連接埠），以逗號分隔。留空則使用內建預設值。",
 "Command": "指令",
 "Command {index}": "指令 {index}",
@@ -1117,10 +1115,10 @@
 "Configured": "設定值",
 "Confirm access with the PC owner before requesting authorization again.": "再次要求授權前，請先向電腦擁有者確認存取權。",
 "Confirm and save": "確認並儲存",
-"Confirm before replacing running app": "取代執行中的應用程式前先確認",
 "Confirm new password": "確認新密碼",
 "Confirm quit?": "確認結束？",
 "Confirm sensitive access for {name}?": "要確認 {name} 的敏感存取權嗎？",
+"Confirm takeover from other devices": "確認來自其他裝置的接管",
 "Confirm the PC owner is ready, then request a fresh Work authorization code.": "請確認電腦擁有者已準備好，然後要求新的工作授權碼。",
 "Confirm whether to disconnect or reauthorize active viewers before sharing the full desktop.": "共用完整桌面前，請確認要中斷目前的觀看者，還是重新授權。",
 "Confirmation required": "需要確認",
@@ -1308,9 +1306,7 @@
 "Covers from IGDB, found through LizardByte’s GameDB.": "來自 IGDB 的封面，透過 LizardByte 的 GameDB 尋找。",
 "Covers from SteamGridDB": "來自 SteamGridDB 的封面",
 "Covers from SteamGridDB, made by its community.": "來自 SteamGridDB 的封面，由其社群製作。",
-"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {
-"other": "遮住 {monitorsCovered} 部實體顯示器（{mode}）。"
-},
+"Covers {monitorsCovered} physical display ({mode}). || Covers {monitorsCovered} physical displays ({mode}).": {"other":"遮住 {monitorsCovered} 部實體顯示器（{mode}）。"},
 "Crash reports": "當機報告",
 "Crashed in": "當機位置",
 "Create PIN": "建立 PIN 碼",
@@ -1464,7 +1460,6 @@
 "Devices can wake this PC from sleep.": "裝置可以將這部電腦從睡眠中喚醒。",
 "Devices can wake this PC through {name}.": "裝置可以透過{name}喚醒這部電腦。",
 "Devices can’t wake this PC": "裝置無法喚醒這部電腦",
-"Devices or apps explicitly requesting a specific physical monitor still receive that monitor.": "明確要求特定實體顯示器的裝置或應用程式，仍會使用該顯示器。",
 "Devices see only the windows of the programs above. The rest of the session stays private.": "裝置只會看到上方程式的視窗。工作階段的其他部分保持私密。",
 "Devices see the whole private desktop with all its windows.": "裝置可看到完整的私人桌面和所有視窗。",
 "Devices wake this PC through {name}. Waking through Wi-Fi depends on the adapter and the access point.": "裝置會透過{name}喚醒這部電腦。能否透過 Wi-Fi 喚醒，取決於網路卡和無線基地台。",
@@ -1737,7 +1732,6 @@
 "Enables driver latency reduction (Radeon Anti-Lag or NVIDIA Low Latency Ultra) while the game runs.": "在遊戲執行時啟用驅動程式的低延遲功能（Radeon Anti-Lag 或 NVIDIA Low Latency Ultra）。",
 "Enables pre-analysis, adding ~20 ms of latency on 4K SDR streams.": "會啟用預先分析，在 4K SDR 串流中增加約 20 ms 的延遲。",
 "Encode": "編碼",
-"Encode at the frame rate requested at app launch instead of higher stream rates requested afterward. Keep off so 120/240 Hz clients work.": "即使串流稍後要求更高的影格率，仍會以應用程式啟動時要求的影格率編碼。請保持關閉，讓 120/240 Hz 裝置正常運作。",
 "Encoder": "編碼器",
 "Encoder for this device": "此裝置的編碼器",
 "Encoder output failed ({error}); recreating the same encoder while the picture freezes. Lower game GPU load or update the graphics driver if this repeats.": "編碼器發生錯誤（{error}）；正在重新啟動，期間畫面會停住。如果反覆發生，請降低遊戲的 GPU 負載或更新顯示卡驅動程式。",
@@ -1796,6 +1790,7 @@
 "Enhance adds to the game’s own anti-aliasing. Replace uses only the driver. Both cost GPU time.": "「增強」會在遊戲本身的反鋸齒效果上加上驅動程式的反鋸齒效果。「取代」只使用驅動程式的反鋸齒效果。兩者都會耗用 GPU 處理時間。",
 "Enhance the game’s": "增強遊戲的設定",
 "Enhancement strength": "增強強度",
+"Enhancement strength is Off, so RTX Video enhancement will not run until you choose a level.": "增強強度為關閉，選擇等級後 RTX Video 增強才會執行。",
 "Ensure the local Remote Desktop Services (TermService) dependency required by child sessions is running.": "確認子工作階段所需的本機遠端桌面服務（TermService）正在執行。",
 "Enter": "Enter",
 "Enter 0 (off) or 5 to 1440 minutes.": "請輸入 0（關閉）或 5 到 1440 分鐘。",
@@ -1873,9 +1868,7 @@
 "Every 2 seconds": "每 2 秒",
 "Every 5 seconds": "每 5 秒",
 "Every 6 hours": "每 6 小時",
-"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {
-"other": "{names}：所有連線都會結束。執行中的應用程式會保持開啟，裝置也可以重新連線。"
-},
+"Every connection from this device ends. The running app stays open, and a device can connect again. || {names}: every connection from them ends. The running app stays open, and a device can connect again.": {"other":"{names}：所有連線都會結束。執行中的應用程式會保持開啟，裝置也可以重新連線。"},
 "Every connection from this device ends. The running app stays open, and the device can connect again.": "此裝置的所有連線都會結束。執行中的應用程式會保持開啟，裝置也可以重新連線。",
 "Every installed game is added by itself and removed when you uninstall it.": "每一款已安裝的遊戲都會自動加入，並在解除安裝時移除。",
 "Every installed game is in your library": "所有已安裝的遊戲都在你的遊戲庫中",
@@ -1983,7 +1976,6 @@
 "Force a Playnite sync": "強制同步 Playnite",
 "Force a Steam sync": "強制同步 Steam",
 "Force on/off changes the PC display only; stream format still follows the client. Do not change skips HDR switching. Displays stay in SDR while RTX HDR is active.": "強制開啟或關閉只會改變電腦的顯示器；串流格式仍依用戶端決定。「不變更」會略過 HDR 切換。RTX HDR 運作時，顯示器會保持 SDR。",
-"Force virtual display": "強制使用虛擬顯示器",
 "Forcing this on can prevent streaming on unsupported systems. Compatible AMD GPUs can share the encoding work.": "在不支援的系統上強制開啟可能使串流無法進行。相容的 AMD GPU 可以分擔編碼工作。",
 "Forget this folder": "忘記此資料夾",
 "Forgot password?": "忘記密碼了嗎？",
@@ -2158,7 +2150,6 @@
 "Guests watch this PC's screen in their browser without starting a stream in this tab. Your display mode, layout, running apps and PC speakers stay untouched.": "訪客可在瀏覽器中觀看這部電腦的螢幕，不必在此分頁中開始串流。你的顯示模式、配置、執行中的應用程式和電腦喇叭都不受影響。",
 "Guide (PS)": "Guide（PS）",
 "Guide button trigger": "Guide 按鈕觸發方式",
-"H.264 entropy coding": "H.264 熵編碼",
 "H.264 minimum QP": "H.264 最低 QP",
 "H.264 works in every browser; AV1 gives better quality at lower bitrates.": "H.264 可在所有瀏覽器中使用；AV1 在較低的位元速率下畫質更好。",
 "HDR": "HDR",
@@ -2219,7 +2210,6 @@
 "High dynamic range": "高動態範圍",
 "High priority already stays ahead of normal game work. Turning realtime priority on requires administrator rights and can slow 4K HDR capture, colour conversion, and encoding on some AMD GPUs (for example RX 9070 XT on Adrenalin 26.11.2). Takes effect on the next stream.": "高優先順序已優先於一般遊戲工作。開啟即時優先順序需要系統管理員權限，且在部分 AMD GPU（例如使用 Adrenalin 26.11.2 的 RX 9070 XT）上可能讓 4K HDR 擷取、色彩轉換和編碼變慢。下次串流時生效。",
 "High quality": "高畫質",
-"High refresh mode": "高更新率模式",
 "High-motion quality boost": "高動態畫質提升",
 "High-quality CBR": "高畫質 CBR",
 "High-quality VBR": "高畫質 VBR",
@@ -2274,7 +2264,6 @@
 "How often to check for new releases, or check once daily at a fixed time.": "檢查新版本的頻率，或每天在固定時間檢查一次。",
 "How physical monitors behave while this app streams on a virtual display.": "此應用程式在虛擬顯示器上串流時，實體顯示器的行為。",
 "How physical monitors behave while this device streams on a virtual display.": "此裝置在虛擬顯示器上串流時，實體顯示器的行為。",
-"How strongly it works, 0 to 100; 0 leaves the picture unchanged.": "作用強度，0 到 100；0 不會改變畫面。",
 "How the game starts, keeps running and closes.": "遊戲的啟動、持續執行和關閉方式。",
 "How to fix it": "解決方法",
 "How to install Rubylight": "如何安裝 Rubylight",
@@ -2405,7 +2394,6 @@
 "Intel Quick Sync": "Intel Quick Sync",
 "Intel Quick Sync passed the host’s codec probe.": "Intel Quick Sync 已通過主機的編解碼器偵測。",
 "Intel Quick Sync went back to the usual way of preparing pictures for this stream ({reason}). The stream goes on. If this repeats, update the Intel graphics driver or turn off “Prepare Intel pictures beside the game” in Settings.": "Intel Quick Sync 已改回一般方式為此串流準備畫面（{reason}）。串流會繼續。如果反覆發生，請更新 Intel 顯示卡驅動程式，或在「設定」中關閉「與遊戲分開準備 Intel 畫面」。",
-"Intensity of RTX Video enhancement (0 to 100). Set to 0 for no effect.": "RTX Video 增強的強度（0 到 100）。設為 0 則沒有效果。",
 "Intensity of audio-driven haptics (0 disables). Values above 100% boost quiet effects but may clip loud hits.": "由音訊產生的觸覺回饋強度（0 為停用）。超過 100% 會增強細微效果，但強烈撞擊可能會失真。",
 "Interactive display arrangement": "互動式顯示器排列",
 "Internet": "網際網路",
@@ -2452,9 +2440,7 @@
 "It is disconnected and removed. The device must pair again before it can stream.": "裝置會中斷連線並移除。必須重新配對後才能串流。",
 "It is not installed on this PC. If you install it again, bring it back with Restore removed games under Where your games come from.": "這部電腦未安裝這款遊戲。如果再次安裝，請使用「你的遊戲來源」下的「還原已移除的遊戲」將其恢復。",
 "It is removed from the library and devices can no longer start it. This can’t be undone.": "它會從遊戲庫中移除，裝置將無法再啟動。此動作無法復原。",
-"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {
-"other": "所選遊戲會從遊戲庫中移除，之後的同步也不會重新加入。可在「你的遊戲來源」下還原已移除的遊戲。"
-},
+"It leaves the library, and no sync adds it back. A removed game can be restored under Where your games come from. || They leave the library, and no sync adds them back. A removed game can be restored under Where your games come from.": {"other":"所選遊戲會從遊戲庫中移除，之後的同步也不會重新加入。可在「你的遊戲來源」下還原已移除的遊戲。"},
 "It may have been deleted.": "它可能已被刪除。",
 "It was ended from this console or by the host.": "已由此網頁 UI 或主機結束。",
 "It was signed out and its apps are closed.": "工作已登出，其應用程式也已關閉。",
@@ -2523,7 +2509,6 @@
 "Kept as saved. The host ignores these settings unless this device is paired again.": "已照原樣保留。除非此裝置重新配對，否則主機會忽略這些設定。",
 "Kernel driver": "核心驅動程式",
 "Key": "索引鍵",
-"Key (F1-F24, letter, or digit) that ends all streams and restores your monitors if displays ever get stuck.": "顯示器卡住時，用來結束所有串流並還原顯示器的按鍵（F1-F24、字母或數字）。",
 "Key remapping": "按鍵重新對應",
 "Key repeat delay": "按鍵重複延遲",
 "Key repeat rate": "按鍵重複頻率",
@@ -2537,6 +2522,7 @@
 "Keyboard layout": "鍵盤配置",
 "Keyboard on the PC": "鍵盤在電腦上使用",
 "Keyboard shortcut": "鍵盤快速鍵",
+"Keyboard shortcut (for example, Ctrl+Alt+Shift+F9) that ends all streams and restores your monitors if displays ever get stuck.": "用於在顯示器異常卡住時結束所有串流並還原顯示器的快速鍵（例如 Ctrl+Alt+Shift+F9）。",
 "Keyboard shortcut for Guide button": "Guide 按鈕的鍵盤快速鍵",
 "Keyboard stays here": "鍵盤留在這裡",
 "Keyboard, mouse, controllers and USB": "鍵盤、滑鼠、控制器與 USB",
@@ -2612,14 +2598,12 @@
 "Legacy frame generation capture fix": "舊版影格生成擷取修正",
 "Legacy leftovers": "舊版殘留項目",
 "Legacy pacing fix for generated frames on physical monitors. Prefer Frame generation above for new apps.": "針對實體顯示器上生成影格的舊版節奏修正。新的應用程式請優先使用上方的「影格生成」。",
-"Legacy separate error correction value for PyroWave. Reset to default to follow Error correction (FEC).": "PyroWave 專用的舊版錯誤更正值。重設為預設值即可跟隨「錯誤更正（FEC）」。",
 "Length": "長度",
 "Let a device wake this PC from sleep. Turning this on changes the network adapter immediately and may briefly disconnect you.": "讓裝置能將這部電腦從睡眠中喚醒。開啟後會立即變更網路卡，並可能短暫中斷你的連線。",
 "Let a script or an app control Rubylight without your password.": "讓指令碼或應用程式不需你的密碼就能控制 Rubylight。",
 "Let a script use parts of Rubylight without your password.": "讓指令碼不需你的密碼就能使用 Rubylight 的部分功能。",
 "Let an AI assistant find stream problems": "允許 AI 助理找出串流問題",
 "Let an AI assistant on this PC ask to see the screen and use the keyboard and mouse (MCP). Leave off unless you use one.": "讓這部電腦上的 AI 助理要求檢視螢幕並使用鍵盤和滑鼠（MCP）。除非有在使用，否則請保持關閉。",
-"Let another paired device quit the running game immediately without confirmation. When off, it must confirm within 60 seconds.": "讓其他已配對的裝置不需確認就能立即結束執行中的遊戲。關閉時，必須在 60 秒內確認。",
 "Let in": "允許加入",
 "Let in without asking": "直接允許加入",
 "Let it read the log": "允許讀取記錄檔",
@@ -2646,6 +2630,10 @@
 "Letting {name} join failed": "無法讓 {name} 加入",
 "Let’s connect your device": "來連接你的裝置吧",
 "Level": "層級",
+"Level 1 (Low)": "等級 1（低）",
+"Level 2 (Medium)": "等級 2（中）",
+"Level 3 (High)": "等級 3（高）",
+"Level 4 (Ultra)": "等級 4（超高）",
 "Level as AMD Software has it": "等級依照 AMD Software 的設定",
 "Library & launchers": "遊戲庫與啟動器",
 "Library layout": "遊戲庫版面配置",
@@ -2728,7 +2716,6 @@
 "Lock mouse": "鎖定滑鼠",
 "Lock mouse: On": "鎖定滑鼠：開啟",
 "Lock the PC ten seconds after the last device disconnects.": "最後一部裝置中斷連線 10 秒後鎖定電腦。",
-"Lock to launch frame rate": "鎖定啟動時的影格率",
 "Log analysis": "記錄檔分析",
 "Log file path": "記錄檔路徑",
 "Log level": "記錄層級",
@@ -2784,7 +2771,6 @@
 "Mapped ports": "已對應的連接埠",
 "Mapped while a link works": "連結有效期間會對應",
 "Mapped with {method}": "已透過 {method} 對應",
-"Maps to NVIDIA's four quality tiers: 1-25 (lightest) through 76-100 (strongest).": "對應到 NVIDIA 的四個品質等級：從 1-25（最弱）到 76-100（最強）。",
 "Marks local stream packets so supported routers and Wi-Fi prioritize video and audio. Turn off if your router stutters or drops marked packets.": "標記區域網路上的串流封包，讓支援的路由器和 Wi-Fi 優先處理視訊與音訊。如果路由器出現卡頓或丟棄已標記的封包，請關閉。",
 "Match device": "配合裝置",
 "Match device automatically rotates the display for portrait or landscape streams. Restores physical monitors after streaming (requires Windows Graphics Capture).": "「配合裝置」會依直向或橫向串流自動旋轉顯示器。串流後會還原實體顯示器（需要 Windows Graphics Capture）。",
@@ -2861,7 +2847,6 @@
 "Missing provider": "未指定網路提供者",
 "Model scale, 50 to 100 in 5% steps; lower reduces the delay and GPU load.": "模型比例，50 到 100，以 5% 為單位；較低的值可減少延遲和 GPU 負載。",
 "Modern Standby only": "僅新式待命",
-"Modifier keys held with the emergency restore hotkey (ctrl, alt, shift, win joined with +). Set to none for a single-key trigger.": "與緊急還原快速鍵一起按住的輔助按鍵（ctrl、alt、shift、win，以 + 連接）。設為 none 則只需按單一按鍵。",
 "Monitor": "顯示器",
 "Monitor layout while streaming": "串流時的顯示器配置",
 "Monitor name": "顯示器名稱",
@@ -2906,6 +2891,9 @@
 "NVIDIA NVENC": "NVIDIA NVENC",
 "NVIDIA NVENC passed the host’s codec probe.": "NVIDIA NVENC 已通過主機的編解碼器偵測。",
 "NVIDIA NVENC went back to the usual way of preparing pictures for this 10-bit 4:4:4 stream ({reason}). The stream goes on. If this repeats, update the NVIDIA graphics driver or turn off “Prepare NVIDIA 10-bit 4:4:4 beside the game” in Settings.": "NVIDIA NVENC 已改回一般方式為此 10 位元 4:4:4 串流準備畫面（{reason}）。串流會繼續。如果反覆發生，請更新 NVIDIA 顯示卡驅動程式，或在「設定」中關閉「與遊戲分開準備 NVIDIA 10 位元 4:4:4 畫面」。",
+"NVIDIA RTX Video quality tier (Levels 1 to 4); Off leaves the picture unchanged.": "NVIDIA RTX Video 畫質等級（等級 1 至 4）；關閉則保持畫面不變。",
+"NVIDIA RTX Video quality tier. Higher levels clean up compression and sharpen more at higher GPU load; Off leaves pictures unchanged.": "NVIDIA RTX Video 畫質等級。較高等級可更明顯地消除壓縮失真並銳化畫面，但 GPU 負載也較高；關閉則保持畫面不變。",
+"NVIDIA RTX Video supports four discrete quality tiers (Levels 1 to 4). Earlier saved 0-100 values map directly to their tier (1-25, 26-50, 51-75, 76-100).": "NVIDIA RTX Video 支援四個離散畫質等級（等級 1 至 4）。先前儲存的 0–100 數值會直接對應至相應等級（1–25、26–50、51–75、76–100）。",
 "NVIDIA Reflex (NVIDIA only)": "NVIDIA Reflex（僅限 NVIDIA）",
 "NVIDIA components": "NVIDIA 元件",
 "NVIDIA driver": "NVIDIA 驅動程式",
@@ -2973,6 +2961,7 @@
 "Network: {rtt} ms RTT, {jitter} ms jitter": "網路：RTT {rtt} ms，抖動 {jitter} ms",
 "Networks are unavailable": "網路無法使用",
 "Never": "從未",
+"Never (allow instant takeover)": "永不（允許立即接管）",
 "Never##notYet": "從未",
 "New": "新增",
 "New PIN": "新的 PIN 碼",
@@ -2997,7 +2986,6 @@
 "Night mode, headphone surround and the couch menu for this app, in place of the host's.": "此應用程式的夜間模式、耳機環繞音效和沙發選單，取代主機的設定。",
 "Nightjar devices with Microphone permission can send their voice into the private desktop. Browser sessions only play sound.": "具有「麥克風」權限的 Nightjar 裝置能將你的聲音傳送至私人桌面。瀏覽器工作階段只能播放聲音。",
 "Nintendo button layout": "Nintendo 按鈕配置",
-"Nintendo controllers stay Switch Pro, and Nightjar's on-screen Steam Controller layout keeps its own mapping. Motion sensors still select DualSense if Use DualSense for motion is on.": "Nintendo 控制器仍為 Switch Pro，Nightjar 的螢幕 Steam Controller 版面配置則保留自己的對應。如果「體感使用 DualSense」已開啟，有體感感測器時仍會選擇 DualSense。",
 "No": "否",
 "No API paths match “{query}”. Search looks at names, groups, paths and methods.": "沒有符合「{query}」的 API 路徑。搜尋範圍包括名稱、群組、路徑和方法。",
 "No API paths to grant": "沒有可授予的 API 路徑",
@@ -3210,6 +3198,7 @@
 "Of that, waiting for the graphics card to draw the picture: 50% under {half} ms, 95% under {most} ms": "其中等待顯示卡畫完畫面：50% 低於 {half} ms，95% 低於 {most} ms",
 "Of that, {name}: 50% under {half} ms, 95% under {most} ms": "其中 {name}：50% 低於 {half} ms，95% 低於 {most} ms",
 "Off": "關閉",
+"Off (e.g. Ctrl+Alt+Shift+F9)": "關閉（例如 Ctrl+Alt+Shift+F9）",
 "Off (e.g. F13, ScrollLock, Ctrl+Alt+G)": "關閉（例如 F13、ScrollLock、Ctrl+Alt+G）",
 "Off (join normally)": "關閉（照常加入）",
 "Off (match stream rate)": "關閉（與串流影格率相同）",
@@ -3261,9 +3250,7 @@
 "On-screen overlay menu rendered by this PC over this app's stream. Choose Off if the game uses the trigger buttons.": "由這部電腦繪製在此應用程式串流上的覆蓋選單。如果遊戲會用到開啟選單的按鈕，請選擇「關閉」。",
 "On-screen overlay menu rendered by this PC over this device's stream. Choose Off if its games use the trigger buttons.": "由這部電腦繪製在此裝置串流上的覆蓋選單。如果遊戲會用到開啟選單的按鈕，請選擇「關閉」。",
 "On-screen overlay menu rendered by this PC so any client can change audio and stream options mid-game.": "由這部電腦繪製在畫面上的覆蓋選單，讓任何用戶端都能在遊戲途中變更音訊和串流選項。",
-"Once, last {lastSeen} || {count} times, last {lastSeen}": {
-"other": "{count} 次，最近一次：{lastSeen}"
-},
+"Once, last {lastSeen} || {count} times, last {lastSeen}": {"other":"{count} 次，最近一次：{lastSeen}"},
 "One ZeroTier network can be active alongside Tailscale. Removing a network disconnects its streams and deletes this app’s local network identity.": "使用 Tailscale 時可以同時啟用一個 ZeroTier 網路。移除網路會中斷透過該網路進行的串流，並刪除此應用程式儲存在本機的該網路身分資訊。",
 "One always-on computer at home is enough to wake this PC from anywhere.": "家中只要有一部保持開機的電腦，就能從任何地方喚醒這部電腦。",
 "One device at a time, with one controller and stereo sound, and not while Work is in use. The game stays closed while a controller is connected to this PC or used in another stream. Connecting one later ends the game. So does a change of this PC’s speakers, which an ordinary stream to another device usually makes when it starts and ends. Progress the game has not saved is lost.": "一次僅限一部裝置，使用一個控制器和立體聲，且不能在使用「工作」時進行。這部電腦已連接控制器或其他串流正在使用控制器時，遊戲不會啟動。之後若有控制器連接，遊戲會結束。這部電腦的喇叭切換時，遊戲也會結束，而傳送到其他裝置的一般串流通常會在開始和結束時切換喇叭。未儲存的進度將會遺失。",
@@ -3292,7 +3279,6 @@
 "Only games started by Rubylight can be paused.": "只能暫停由 Rubylight 啟動的遊戲。",
 "Only import games played within this many days. Set to 0 to include all games regardless of last played date.": "只匯入在此天數內玩過的遊戲。設為 0 則不論上次遊玩日期，包含所有遊戲。",
 "Only keys under HKCU\\Software\\<Company>\\<Game> are allowed.": "只允許 HKCU\\Software\\<Company>\\<Game> 之下的機碼。",
-"Only needed when Virtual display is Off or unset.": "僅在「虛擬顯示器」為「關閉」或未設定時需要。",
 "Only programs running in the private desktop. What runs on this PC’s own desktop is not listed.": "只列出在私人桌面中執行的程式。不會列出這部電腦本身桌面上執行的項目。",
 "Only the device in control can access Work files.": "只有擁有控制權的裝置才能存取「工作」檔案。",
 "Only the device in control can change how Work is displayed.": "只有擁有控制權的裝置才能變更「工作」的顯示方式。",
@@ -3309,6 +3295,7 @@
 "Only this device's profiles can be deleted without Host control.": "沒有「主機控制」權限時，只能刪除此裝置的設定檔。",
 "Only this request from <device/> ended. Paired devices keep their access.": "只有來自 <device/> 的這個要求已結束。已配對的裝置仍保有存取權。",
 "Only watch": "僅觀看",
+"Only when replacing app": "僅在替換應用程式時",
 "Only {launcher} runs for this app, and Rubylight never pauses a launcher.": "此應用程式只有 {launcher} 正在執行，而 Rubylight 絕不會暫停啟動器。",
 "Open": "開啟",
 "Open /work/ over HTTPS to use granted clipboard or microphone features.": "請透過 HTTPS 開啟 /work/，以使用已授予的剪貼簿或麥克風功能。",
@@ -3483,7 +3470,7 @@
 "Per device": "個別裝置",
 "Per-player audio needs Windows build {PROCESSAUDIOBUILD} or newer and this PC runs build {build}: update Windows to hear each player's own game": "每位玩家的獨立音訊需要 Windows 組建 {PROCESSAUDIOBUILD} 或更新版本，而這台電腦的組建為 {build}：請更新 Windows，讓每位玩家聽到自己的遊戲",
 "Percent of the output resolution the game renders at before Lossless Scaling enlarges it, 10 to 100.": "在 Lossless Scaling 放大前，遊戲以輸出解析度的多少百分比算繪，範圍為 10 到 100。",
-"Percentage of each frame's video packets sent as recovery data instead of picture. While nothing is chosen here, a device on the same wired network starts at 10%, and pictures that repair a loss keep 20%. Applies to every codec, PyroWave included. The host-wide limit is 80%: above it the encoder's share of the bitrate would leave too little picture, so saves above 80% are refused. Clients like Nightjar can request up to 50% for one stream. PyroWave's critical-layer share below is separate: it counts parity against the critical layer only, so it may exceed this wire share.": "每個影格的視訊封包中，以復原資料取代畫面資料傳送的百分比。如果這裡沒有選擇任何值，同一有線網路中的裝置會從 10% 開始，用來修復遺失的畫面則保持 20%。適用於所有編解碼器，包括 PyroWave。整部主機的上限為 80%：超過時，編碼器所分得的位元速率會不足以呈現畫面，因此無法儲存超過 80% 的值。Nightjar 等用戶端可為單一串流要求最高 50%。下方 PyroWave 關鍵層的比例則分開計算：它只計算相對於關鍵層的同位資料，因此可以超過此傳輸比例。",
+"Percentage of each frame's video packets sent as recovery data instead of picture. While nothing is chosen here, a device on the same wired network starts at 10%, and pictures that repair a loss keep 20%. Applies to every codec, PyroWave included. The host-wide limit is 80%: above it the encoder's share of the bitrate would leave too little picture, so saves above 80% are refused. Clients like Nightjar can request up to 50% for one stream.": "每幀視訊封包中用作復原資料而非畫面的百分比。未設定時，同一有線網路上的裝置從 10% 開始，修復遺失的影格保持 20%。適用於包括 PyroWave 在內的所有編解碼器。主機上限為 80%：超過此值會使畫面位元率過低，因此拒絕儲存超過 80% 的值。Nightjar 等用戶端可為單一串流請求最高 50%。",
 "Percentage of stream resolution processed by RTX Video (50 to 100%). Lower values reduce the delay and GPU load while preserving native sharpness.": "RTX Video 處理的串流解析度百分比（50 到 100%）。較低的值可降低延遲和 GPU 負載，同時保留原生清晰度。",
 "Performance mode": "效能模式",
 "Peripherals are scoped strictly to the Work session. Detach ends the live attachment; Revoke also removes the device’s saved permission for that class.": "周邊裝置僅限工作階段使用。「中斷連接」會結束目前的連接；「撤銷存取權」還會移除裝置對該類別的已儲存權限。",
@@ -3598,7 +3585,6 @@
 "Press <hotkey/> at any time to take over control.": "隨時按下 <hotkey/> 即可接管控制。",
 "Press Save clip here or in Nightjar's Control Center while you play; clips and recordings show here.": "遊玩時在這裡或 Nightjar 的控制中心按「儲存片段」；片段和錄製內容會顯示在這裡。",
 "Press again to close on PC": "再按一次即可在電腦上關閉",
-"Pressed with the Restore hotkey modifiers (default Ctrl+Alt+Shift). Also accepts hex virtual-key codes (e.g. 0x2E). Leave empty or set to off to disable.": "需與「還原快速鍵的輔助按鍵」一起按下（預設為 Ctrl+Alt+Shift）。也接受十六進位虛擬按鍵碼（例如 0x2E）。留空或設為 off 可停用。",
 "Preview": "預覽",
 "Previous match": "上一個符合項目",
 "Previous match (Shift+Enter)": "上一個符合項目（Shift+Enter）",
@@ -3638,7 +3624,6 @@
 "Protect local gaming": "保護本機遊戲",
 "Protected": "受保護",
 "Protected video blocked capture": "受保護的影片阻擋了擷取",
-"Protects critical low-frequency image data on newer clients or full frames on older ones. Set to 0 to disable. Unlike Error correction (FEC), this counts parity against the critical layer only, not the whole wire budget, so its range is the protocol's 0 to 255 percent; the PyroWave sender still keeps the picture inside the stream's bitrate.": "在較新的用戶端上保護關鍵的低頻影像資料，在較舊的用戶端上保護完整影格。設為 0 可停用。與「錯誤更正（FEC）」不同，此值只計算相對於關鍵層的同位資料，而非整個傳輸預算，因此範圍為通訊協定的 0 到 255%；PyroWave 傳送端仍會讓畫面維持在串流的位元速率內。",
 "Provided by the game": "由遊戲提供",
 "Provides silent PC streaming with 5.1/7.1 surround and microphone forwarding without extra setup.": "不需額外設定，就能讓電腦在串流時保持靜音，並支援 5.1/7.1 環繞音效和麥克風轉送。",
 "Public address": "公用位址",
@@ -3648,7 +3633,6 @@
 "Putting back…": "正在還原…",
 "PyroWave (auto for other codecs)": "PyroWave（其他編解碼器為自動）",
 "PyroWave bitrate is below recommended: text and textures may lose detail.": "PyroWave 位元速率低於建議值：文字和紋理可能會失去細節。",
-"PyroWave error correction": "PyroWave 錯誤更正",
 "Quality": "畫質",
 "Quality VBR": "畫質 VBR",
 "Quality VBR target": "畫質 VBR 目標",
@@ -3657,6 +3641,8 @@
 "Quality rate-control modes enable this automatically. HDR and 10-bit SDR always skip pre-analysis.": "畫質類的位元速率控制模式會自動啟用此功能。HDR 和 10 位元 SDR 一律略過預先分析。",
 "Quality, screens, HDR and frame rate": "畫質、螢幕、HDR 與影格率",
 "Quarter resolution": "四分之一解析度",
+"Quarter resolution below 120 fps": "120 fps 以下四分之一解析度",
+"Quarter resolution below 120 fps uses single-pass encoding for HEVC and AV1 streams at 119.88 fps or higher while keeping two-pass at lower rates and on H.264.": "120 fps 以下四分之一解析度會對 119.88 fps 及以上的 HEVC 與 AV1 串流使用單次編碼，在較低影格率與 H.264 上保留二次編碼。",
 "Quick PC commands": "電腦快速指令",
 "Quick settings": "快速設定",
 "Quit": "結束",
@@ -3806,7 +3792,6 @@
 "Refresh list": "重新整理清單",
 "Refresh picture": "重新整理畫面",
 "Refreshing loads the latest saved Work settings from this PC and discards unsaved edits.": "重新整理會從這部電腦載入最新儲存的工作設定，並捨棄未儲存的編輯。",
-"Refuses the first launch request so Moonlight can warn the user; retrying within 60 seconds replaces the app. Remote Monitor and Remote Input attach without warning.": "會拒絕第一次啟動要求，讓 Moonlight 能提醒使用者；在 60 秒內重試就會取代應用程式。遠端顯示器和 Remote Input 會直接連接，不會提醒。",
 "Register": "註冊",
 "Register the Vulkan HDR layer": "註冊 Vulkan HDR 層",
 "Registered": "已註冊",
@@ -3855,9 +3840,7 @@
 "Remove the trailing backslash.": "請移除結尾的反斜線。",
 "Remove uninstalled games": "移除已解除安裝的遊戲",
 "Remove unplayed after (days)": "移除多久未玩的遊戲（天）",
-"Remove {chosen} game || Remove {chosen} games": {
-"other": "移除 {chosen} 款遊戲"
-},
+"Remove {chosen} game || Remove {chosen} games": {"other":"移除 {chosen} 款遊戲"},
 "Remove {label} command {index}": "移除「{label}」指令 {index}",
 "Remove {name}": "移除 {name}",
 "Remove {name}?": "要移除 {name} 嗎？",
@@ -3868,12 +3851,8 @@
 "Removed saved Work permissions for this device.": "已移除此裝置的已儲存工作權限。",
 "Removed viewer {name}.": "已移除觀看者 {name}。",
 "Removed when saved": "儲存時移除",
-"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {
-"other": "已移除 {deleted} / {total} 款遊戲。保留了 {names}：{error}"
-},
-"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {
-"other": "已移除 {deleted} / {total} 款遊戲；其他遊戲先前已不存在。"
-},
+"Removed {deleted} of {total} game. Kept {names}: {error} || Removed {deleted} of {total} games. Kept {names}: {error}": {"other":"已移除 {deleted} / {total} 款遊戲。保留了 {names}：{error}"},
+"Removed {deleted} of {total} game; the others were already gone. || Removed {deleted} of {total} games; the others were already gone.": {"other":"已移除 {deleted} / {total} 款遊戲；其他遊戲先前已不存在。"},
 "Removed {what}.": "已移除 {what}。",
 "Removes all devices, viewers and forwarded peripherals immediately. Running Work apps stay open and saved permissions remain on disk, but new attachments will require local approval until Rubylight restarts.": "立即中斷所有裝置、觀看者及轉送中周邊裝置的連線。「工作」中執行的應用程式仍會保持開啟，已儲存的權限會保留在磁碟上。在 Rubylight 重新啟動前，所有新連線都需要在這台電腦上核准。",
 "Removes the saved layout so it can no longer be restored manually from here. Automatic display restore after streams is unchanged.": "移除已儲存的配置，之後無法再從這裡手動還原。串流後的自動顯示器還原不受影響。",
@@ -3922,7 +3901,7 @@
 "Requested display HDR state was not applied; capture source HDR is {value}. The display may lack HDR or be shared. Check Windows HDR and the display settings, or reconnect with HDR disabled.": "無法依要求切換顯示器的 HDR；擷取來源的 HDR 狀態：{value}。顯示器可能不支援 HDR，或正被共用。請檢查 Windows HDR 與顯示器設定，或關閉 HDR 後重新連線。",
 "Requested {ageSeconds} ago": "{ageSeconds}前要求",
 "Requested — disconnected locally (awaiting host confirmation).": "已要求 — 已在本機中斷連線（正在等待主機確認）。",
-"Require a second confirmation before another device can close the active game to launch a different app.": "其他裝置要關閉目前的遊戲以啟動不同的應用程式時，需要再次確認。",
+"Require a second confirmation within 60 seconds before another paired device can quit or replace the running game.": "在另一台已配對裝置結束或替換目前執行的遊戲前，要求在 60 秒內再次確認。",
 "Require a separate display for MCP": "要求 MCP 使用獨立的顯示器",
 "Require approval at this PC": "需要在這部電腦上核准",
 "Require approval per MCP session": "每個 MCP 工作階段都需核准",
@@ -4005,13 +3984,10 @@
 "Restore displays puts your monitors back after the restore delay. Keep while paused leaves the virtual display active for quick reconnects.": "「延遲後還原」會在還原延遲後恢復你的顯示器。「暫停時保留」會讓虛擬顯示器保持運作，以便快速重新連線。",
 "Restore from file": "從檔案還原",
 "Restore games": "還原遊戲",
-"Restore hotkey modifiers": "還原快速鍵的輔助按鍵",
 "Restore removed games": "還原已移除的遊戲",
 "Restore the saved display layout": "還原已儲存的顯示器配置",
 "Restore these settings?": "要還原這些設定嗎？",
-"Restore {restoreKeys} game || Restore {restoreKeys} games": {
-"other": "還原 {restoreKeys} 款遊戲"
-},
+"Restore {restoreKeys} game || Restore {restoreKeys} games": {"other":"還原 {restoreKeys} 款遊戲"},
 "Restore<span> saved layout</span>": "還原<span>已儲存的配置</span>",
 "Restored after streaming. Per-device calibration profiles take priority when configured.": "串流後會還原。如已設定個別裝置的校準設定檔，則以該設定檔優先。",
 "Restored {games}: the installed ones are back in your library.": "已還原{games}：已安裝的遊戲已回到你的遊戲庫。",
@@ -4431,7 +4407,6 @@
 "Set Virtual controller type to DualShock 4 (ViGEmBus) to use this setting.": "請將「虛擬控制器類型」設為「DualShock 4 (ViGEmBus)」以使用此設定。",
 "Set a limit in Mbps or use 0 to let each device choose.": "設定上限（Mbps），或輸入 0 讓各裝置自行選擇。",
 "Set a time for Sleep after idle to use this setting.": "請為「閒置後睡眠」設定時間以使用此設定。",
-"Set an Emergency restore hotkey to use this setting.": "請設定「緊急還原快速鍵」以使用此設定。",
 "Set explicit Work CPU, bandwidth, frame rate and supported GPU limits without affecting local games.": "明確設定工作的 CPU、頻寬、影格率和支援的 GPU 限制，不影響本機遊戲。",
 "Set up": "設定",
 "Set up Rubylight": "設定 Rubylight",
@@ -4508,9 +4483,7 @@
 "Show fewer": "顯示較少",
 "Show fewer<span> of the token created {createdAt}</span>": "顯示較少<span>：{createdAt} 建立的權杖</span>",
 "Show it without them": "顯示但不讓他們看到",
-"Show it || Show them": {
-"other": "顯示新增的遊戲"
-},
+"Show it || Show them": {"other":"顯示新增的遊戲"},
 "Show more covers": "顯示更多封面",
 "Show older clips": "顯示較舊的片段",
 "Show older sessions": "顯示較舊的工作階段",
@@ -4601,12 +4574,8 @@
 "Someone at this PC must approve each connection.": "每次連線都必須由電腦旁的人核准。",
 "Someone is using Steam on the PC right now.": "現在有人正在電腦上使用 Steam。",
 "Someone is using Steam on the PC right now. Try again when they are done.": "現在有人正在電腦上使用 Steam。請等對方用完後再試一次。",
-"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {
-"other": "有 {viewerCount} 人正在觀看共用的應用程式。系統會先中斷他們的連線，以免有人意外看到桌面的其他部分。"
-},
-"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {
-"other": "有 {viewers} 人可看到整個桌面。密碼提示不會顯示給他們。"
-},
+"Someone is watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident. || {viewerCount} people are watching the shared apps. They are disconnected first, so nobody sees the rest of the desktop by accident.": {"other":"有 {viewerCount} 人正在觀看共用的應用程式。系統會先中斷他們的連線，以免有人意外看到桌面的其他部分。"},
+"Someone sees the whole desktop. Password prompts stay hidden from them. || {viewers} people see the whole desktop. Password prompts stay hidden from them.": {"other":"有 {viewers} 人可看到整個桌面。密碼提示不會顯示給他們。"},
 "Something needs a look": "有項目需要查看",
 "Sort": "排序",
 "Sound": "聲音",
@@ -4708,9 +4677,7 @@
 "Steam profile for Gamescope": "Gamescope 的 Steam 設定檔",
 "Steam restarts with this account before a Steam game starts, which can take a minute. Usually set for one device under Devices, or for one game.": "啟動 Steam 遊戲前，Steam 會以此帳戶重新啟動，可能需要一分鐘。通常在「裝置」中為某部裝置設定，或為某個遊戲設定。",
 "Steam status": "Steam 狀態",
-"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {
-"other": "Steam 仍將 {games} 個遊戲標示為執行中，但未指出任何執行中的遊戲。當機後可能會留下這種標記。"
-},
+"Steam still marks a game as running, but names none that runs. A crash can leave that behind. || Steam still marks {games} games as running, but names none that runs. A crash can leave that behind.": {"other":"Steam 仍將 {games} 個遊戲標示為執行中，但未指出任何執行中的遊戲。當機後可能會留下這種標記。"},
 "Steam was not found on the PC.": "在電腦上找不到 Steam。",
 "Steam was not found on this PC.": "在這部電腦上找不到 Steam。",
 "Steam would ask for the password of the account that is signed in now, so it stays. Sign in to that account once more in Steam on the PC, with Remember me on.": "切換後 Steam 會要求輸入目前登入帳戶的密碼，因此維持不變。請在電腦上的 Steam 重新登入該帳戶，並勾選「記住我」。",
@@ -4796,6 +4763,7 @@
 "Streams use a virtual display.": "串流會使用虛擬顯示器。",
 "Streams will use a virtual display once the driver is ready; until then, they use a physical monitor. Check Home for status.": "驅動程式就緒後，串流會使用虛擬顯示器；在此之前使用實體顯示器。狀態請查看「首頁」。",
 "Strength": "強度",
+"Strength is Off, so RTX Video enhancement will not run for this app.": "強度為關閉，因此此應用程式不會執行 RTX Video 增強。",
 "Strict (symmetric): direct connections may fail": "嚴格（對稱型）：直接連線可能失敗",
 "Strict buffer limits (HRD)": "嚴格緩衝區限制（HRD）",
 "Strictly enforces the decoder buffer model to flatten bitrate spikes. May reduce image quality on some GPUs.": "嚴格執行解碼器緩衝區模型，以壓低位元速率尖峰。在部分 GPU 上可能降低畫質。",
@@ -5304,9 +5272,7 @@
 "The package family name {family} has characters a package name cannot have.": "套件系列名稱 {family} 含有套件名稱不允許的字元。",
 "The page did not answer the offer in time.": "頁面未及時回應提議。",
 "The page did not send its invite in time.": "頁面未及時傳送其邀請。",
-"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {
-"other": "全部 {count} 部已配對的裝置都會中斷連線並移除。每部裝置都必須重新配對後才能串流。"
-},
+"The paired device is disconnected and removed. Each must pair again before it can stream. || All {count} paired devices are disconnected and removed. Each must pair again before it can stream.": {"other":"全部 {count} 部已配對的裝置都會中斷連線並移除。每部裝置都必須重新配對後才能串流。"},
 "The paired devices could not be read: {readError}": "無法讀取已配對的裝置：{readError}",
 "The pairing request expired": "配對要求已過期",
 "The pairing request was cancelled": "配對要求已取消",
@@ -5655,9 +5621,7 @@
 "This tab is no longer signed in.": "此分頁已不再是登入狀態。",
 "This tab is not signed in, or the console is open at an address missing from <a>Trusted web origins</a>.": "此分頁未登入，或網頁 UI 是以未列於<a>「信任的網頁來源」</a>的位址開啟。",
 "This tip no longer applies. Nothing was changed.": "此提示已不再適用。未做任何變更。",
-"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {
-"other": "此權杖包含 {dangerCount} 項權限，可結束或重新啟動 Rubylight、變更設定，或移除裝置和遊戲。任何持有權杖的人都能在沒有你密碼的情況下執行這些動作。仍要建立嗎？"
-},
+"This token includes {dangerCount} permission that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway? || This token includes {dangerCount} permissions that can quit or restart Rubylight, change settings, or remove devices and games. Anyone holding the token can do those things without your password. Create it anyway?": {"other":"此權杖包含 {dangerCount} 項權限，可結束或重新啟動 Rubylight、變更設定，或移除裝置和遊戲。任何持有權杖的人都能在沒有你密碼的情況下執行這些動作。仍要建立嗎？"},
 "This version is already installed": "已安裝此版本",
 "This version of Rubylight can’t keep your controller apart from the PC’s own, so the game stayed closed.": "此版本的 Rubylight 無法將你的控制器與電腦的控制器分開，因此沒有開啟遊戲。",
 "This version of the app has a known problem: {problem}. It can still connect.": "此版本的應用程式有已知問題：{problem}。它仍可連線。",
@@ -5863,9 +5827,7 @@
 "Up": "上一層",
 "Up one folder": "上一層資料夾",
 "Up to date": "已是最新版本",
-"Up to {players} player. || Up to {players} players.": {
-"other": "最多 {players} 位玩家。"
-},
+"Up to {players} player. || Up to {players} players.": {"other":"最多 {players} 位玩家。"},
 "Update a device": "更新裝置",
 "Update available": "有可用的更新",
 "Update check frequency": "更新檢查頻率",
@@ -5888,11 +5850,9 @@
 "Upscaling": "升頻",
 "Upscaling and frame generation by Lossless Scaling while the app runs.": "應用程式執行時，由 Lossless Scaling 進行升頻和影格生成。",
 "Use Approved applications for now.": "目前請使用「已核准的應用程式」。",
-"Use CAVLC for H.264": "H.264 使用 CAVLC",
 "Use Continue here after re-authorizing if you need to reclaim control.": "如果需要取回控制權，請在重新授權後使用「在此繼續」。",
 "Use Disconnect Work in the tray menu.": "請使用系統匣選單中的「Disconnect Work」。",
-"Use DualSense for motion": "體感使用 DualSense",
-"Use DualSense for touchpads": "觸控板使用 DualSense",
+"Use DualSense for gyro and touchpads": "為陀螺儀與觸控板使用 DualSense",
 "Use Full window unless you play in windowed mode and want only the game area.": "除非你以視窗模式遊玩且只想要遊戲區域，否則請使用「完整視窗」。",
 "Use HEVC": "使用 HEVC",
 "Use Lossless Scaling auto-scale": "使用 Lossless Scaling 自動縮放",
@@ -5918,8 +5878,6 @@
 "Use keyboard, mouse and applications in the private desktop. Requires View.": "在私人桌面使用鍵盤、滑鼠和應用程式。需要「檢視」權限。",
 "Use letters, digits and underscores only.": "只能使用字母、數字和底線。",
 "Use separate virtual speakers and a microphone to keep Work audio off the PC’s speakers.": "請使用專用的虛擬喇叭和麥克風，避免「工作」的聲音從電腦喇叭播放。",
-"Use simpler H.264 coding for older decoders. CAVLC needs more bandwidth than CABAC for the same quality.": "為較舊的解碼器使用較簡單的 H.264 編碼。相同畫質下，CAVLC 需要的頻寬比 CABAC 多。",
-"Use single-pass encoding for HEVC and AV1 streams at 120 fps or higher, including 119.88 fps. This can reduce encoder load at the cost of some detail.": "對 120 FPS 以上（包括 119.88 FPS）的 HEVC 和 AV1 串流使用單次編碼。這能降低編碼器負載，但會犧牲部分細節。",
 "Use the account you made for this PC.": "請使用你為這部電腦建立的帳戶。",
 "Use the dark theme": "使用深色主題",
 "Use the device or host setting": "使用裝置或主機設定",
@@ -5946,7 +5904,6 @@
 "Uses the Rubylight input driver, or usbip-win2 if that driver cannot provide a touchpad. Without either, the device's touchpad works as a mouse.": "使用 Rubylight 輸入驅動程式；若它無法提供觸控板，則使用 usbip-win2。兩者都沒有時，裝置的觸控板會當作滑鼠使用。",
 "Uses the default settings": "使用預設設定",
 "Uses the device’s resolution and leaves the desktop free. Requires Gamescope with PipeWire and libei.": "使用裝置的解析度，不占用桌面。需要支援 PipeWire 和 libei 的 Gamescope。",
-"Uses the requested stream rate and takes effect on the next stream. An explicit Multi-pass encoding choice takes priority. Spatial adaptive quantization stays as configured.": "依據要求的串流影格率，下次串流時生效。明確選擇的「多次編碼」設定優先。「空間自適應量化」維持原設定。",
 "Uses {capture}.": "使用 {capture}。",
 "Using the physical display because this Windows cannot load the virtual display driver. {reason} Update to Windows 11 23H2 or later to use a virtual display.": "因為此 Windows 無法載入虛擬顯示器驅動程式，所以使用實體顯示器。{reason} 請更新至 Windows 11 23H2 或更新版本以使用虛擬顯示器。",
 "Using the portable version? Hold Shift while opening <strong>Start Rubylight.exe</strong>.": "使用的是免安裝版嗎？請按住 Shift 鍵並開啟 <strong>Start Rubylight.exe</strong>。",
@@ -6001,9 +5958,7 @@
 "View-only devices can also use internet access and local approval without taking control.": "僅觀看的裝置不必取得控制權，也能使用網際網路存取和本機核准。",
 "Viewer": "觀看者",
 "Viewer joined": "觀看者已加入",
-"Viewer: {viewers} || Viewers: {viewers}": {
-"other": "觀看者：{viewers}"
-},
+"Viewer: {viewers} || Viewers: {viewers}": {"other":"觀看者：{viewers}"},
 "Viewers see the entire private desktop, including prompts.": "觀看者可看到整個私人桌面，包括提示視窗。",
 "Virtual": "虛擬",
 "Virtual audio device": "虛擬音訊裝置",
@@ -6115,15 +6070,13 @@
 "What your devices see and hear.": "你的裝置能看到的畫面與聽到的聲音。",
 "What your friend may do": "你的朋友可以做什麼",
 "What {name} may do": "{name} 可以做什麼",
-"When Virtual controller type is Automatic, emulate a DualSense if the controller has a gyro so games receive motion input. Turn off for Xbox-only games.": "「虛擬控制器類型」為「自動」時，如果控制器有陀螺儀，就模擬 DualSense，讓遊戲收到體感輸入。僅支援 Xbox 控制器的遊戲請關閉。",
-"When Virtual controller type is Automatic, emulate a DualSense if the controller has a touchpad. Turn off for games that only support Xbox controllers.": "「虛擬控制器類型」為「自動」時，如果控制器有觸控板，就模擬 DualSense。僅支援 Xbox 控制器的遊戲請關閉。",
+"When Virtual controller type is Automatic, emulate a DualSense if the controller has motion sensors or a touchpad so games can use them. Turn off for Xbox-only games.": "當虛擬控制器類型為自動時，如果手把具有動態感測器或觸控板，則模擬為 DualSense 以便遊戲使用。僅支援 Xbox 手把的遊戲請關閉。",
 "When Work is available, anyone using this device can connect while you’re away from the PC.": "工作可用時，任何使用此裝置的人都能在你不在電腦旁時連線。",
 "When Work is available, this device can connect without approval at this PC.": "工作可用時，此裝置不需在這部電腦上核准即可連線。",
 "When a client requests HDR, send 10-bit SDR instead for smoother gradients without enabling HDR mode.": "用戶端要求 HDR 時，改為傳送 10 位元 SDR，不必啟用 HDR 模式即可獲得更平滑的漸層。",
 "When a device keeps losing frames, Home lowers its bitrate on Auto and offers Undo. With a fixed bitrate, you choose whether to apply the tip.": "如果裝置持續掉幀，「自動」模式會降低位元速率，並在首頁提供「復原」選項。使用固定位元速率時，由你決定是否採納提示。",
 "When another device joins the running game": "其他裝置加入執行中的遊戲時",
 "When app window closes": "應用程式視窗關閉時",
-"When off, streams follow the client's requested stream frame rate while staying within the same bitrate budget.": "關閉後，串流會採用裝置要求的影格率，同時維持原有的位元速率上限。",
 "When optional, unencrypted clients can connect with a console warning. Play over the internet counts as external; Tailscale counts as local.": "設為選用時，未加密的用戶端仍可連線，但網頁 UI 會顯示警告。「透過網際網路遊玩」視為外部連線；Tailscale 視為本機連線。",
 "When specified, this device is always captured even if a client keeps PC audio on. If unavailable, the stream sends silence and retries.": "指定後，即使用戶端要求電腦持續播放音訊，也一律擷取此裝置。若無法使用，串流會傳送靜音並重試。",
 "When stream ends": "串流結束時",
@@ -6693,19 +6646,11 @@
 "yesterday": "昨天",
 "{MAXGUESTS} guests are watching already; try again when one leaves.": "已有 {MAXGUESTS} 位訪客在觀看；請在有人離開後再試一次。",
 "{adapter} is not an AMD, NVIDIA or Intel graphics card, and Rubylight encodes only on those. This PC also has {supported}: connect the monitor to it, choose it under Graphics card in the console's settings, or use WGC capture, then reconnect.": "{adapter} 不是 AMD、NVIDIA 或 Intel 顯示卡，而 Rubylight 只能在這些顯示卡上編碼。這部電腦還有 {supported}：請將顯示器連接到它、在網頁 UI 設定的「顯示卡」中選擇它，或使用 WGC 擷取，然後重新連線。",
-"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {
-"other": "已新增 {added} 款遊戲。{existing} 款已在你的遊戲庫中。"
-},
-"{added} game added. || {added} games added.": {
-"other": "已新增 {added} 款遊戲。"
-},
-"{added} of {mine} game in your library || {added} of {mine} games in your library": {
-"other": "你的遊戲庫中有 {added} / {mine} 款遊戲"
-},
+"{added} game added. {existing} already in your library. || {added} games added. {existing} already in your library.": {"other":"已新增 {added} 款遊戲。{existing} 款已在你的遊戲庫中。"},
+"{added} game added. || {added} games added.": {"other":"已新增 {added} 款遊戲。"},
+"{added} of {mine} game in your library || {added} of {mine} games in your library": {"other":"你的遊戲庫中有 {added} / {mine} 款遊戲"},
 "{address}, UDP port {port}": "{address}，UDP 連接埠 {port}",
-"{applications} app || {applications} apps": {
-"other": "{applications} 個應用程式"
-},
+"{applications} app || {applications} apps": {"other":"{applications} 個應用程式"},
 "{applications} of {maxWorkstationApplications}": "{applications} / {maxWorkstationApplications}",
 "{app} is running": "{app} 執行中",
 "{app} is running on this PC.": "{app} 正在這部電腦上執行。",
@@ -6732,9 +6677,7 @@
 "{checkedAt} (failed)": "{checkedAt}（失敗）",
 "{chosen} selected": "已選取 {chosen} 款",
 "{chroma} {bitDepth}-bit": "{chroma} {bitDepth} 位元",
-"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {
-"other": "{clips}{value} 個片段，已使用 {used}"
-},
+"{clips}{value} clip, {used} || {clips}{value} clips, {used}": {"other":"{clips}{value} 個片段，已使用 {used}"},
 "{codec} isn't offered to devices: its check crashed {crashes} times ({reason}). Rubylight tries it again after a restart.": "{codec} 未提供給裝置：其檢查已當掉 {crashes} 次（{reason}）。Rubylight 重新啟動後會再試一次。",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight checks it again after a graphics driver update or a restart.": "{codec} 未提供給裝置：其檢查失敗（{reason}）。Rubylight 會在顯示卡驅動程式更新或重新啟動後再次檢查。",
 "{codec} isn't offered to devices: its check failed ({reason}). Rubylight tries it again while no stream runs.": "{codec} 未提供給裝置：其檢查失敗（{reason}）。沒有串流執行時，Rubylight 會再試一次。",
@@ -6745,34 +6688,20 @@
 "{couchMenuOpenWith} (not a choice)": "{couchMenuOpenWith}（非有效選項）",
 "{count} USB/IP issues found.": "找到 {count} 個 USB/IP 問題。",
 "{count} allowed": "允許 {count} 項",
-"{count} custom setting || {count} custom settings": {
-"other": "{count} 項自訂設定"
-},
+"{count} custom setting || {count} custom settings": {"other":"{count} 項自訂設定"},
 "{count} customized": "已自訂 {count} 項",
-"{count} event || {count} events": {
-"other": "{count} 個事件"
-},
+"{count} event || {count} events": {"other":"{count} 個事件"},
 "{count} installed": "已安裝 {count} 款",
-"{count} process || {count} processes": {
-"other": "{count} 個處理程序"
-},
-"{count} setting || {count} settings": {
-"other": "{count} 項設定"
-},
-"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {
-"other": "{count} 項未儲存的變更將會遺失。Rubylight 會保留目前的設定。"
-},
-"{count} unsaved change is lost. || {count} unsaved changes are lost.": {
-"other": "{count} 項未儲存的變更將會遺失。"
-},
+"{count} process || {count} processes": {"other":"{count} 個處理程序"},
+"{count} setting || {count} settings": {"other":"{count} 項設定"},
+"{count} unsaved change is lost. Rubylight keeps its current settings. || {count} unsaved changes are lost. Rubylight keeps its current settings.": {"other":"{count} 項未儲存的變更將會遺失。Rubylight 會保留目前的設定。"},
+"{count} unsaved change is lost. || {count} unsaved changes are lost.": {"other":"{count} 項未儲存的變更將會遺失。"},
 "{count}. Open Home for the live stage.": "{count}。開啟「首頁」查看即時狀態。",
 "{covers} covers written; covers only on this PC stay.": "已寫入 {covers} 張封面；只存在於這部電腦上的封面會保留。",
 "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}": "{createdUnixMs} · {durationMs} · {codec} HDR · {clip}",
 "{current} (not found)": "{current}（找不到）",
 "{customized} customized": "已自訂 {customized} 項",
-"{days} day ago || {days} days ago": {
-"other": "{days} 天前"
-},
+"{days} day ago || {days} days ago": {"other":"{days} 天前"},
 "{days} days ago": "{days} 天前",
 "{ddManualRotation} (not an angle)": "{ddManualRotation}（非有效角度）",
 "{ddManualRotation} is not an angle the host takes. Choose one.": "{ddManualRotation} 不是主機接受的角度。請選擇一個。",
@@ -6780,14 +6709,10 @@
 "{ddVirtualDisplayScale} (not a scale)": "{ddVirtualDisplayScale}（非有效縮放比例）",
 "{ddVirtualDisplayScale} is not a scale the host takes. Choose one.": "{ddVirtualDisplayScale} 不是主機接受的縮放比例。請選擇一個。",
 "{decodeMs} ms": "{decodeMs} ms",
-"{devices} device profile || {devices} device profiles": {
-"other": "{devices} 個裝置設定檔"
-},
+"{devices} device profile || {devices} device profiles": {"other":"{devices} 個裝置設定檔"},
 "{device} left {title}. The game stays open for a few minutes so that the device can come back.": "{device} 已離開 {title}。遊戲會繼續開啟幾分鐘，讓裝置可以返回。",
 "{device} plays {title} in its own Windows session. You don’t see or hear it on this PC.": "{device} 正在獨立的 Windows 工作階段中玩 {title}。你在這部電腦上看不到也聽不到。",
-"{displays} display || {displays} displays": {
-"other": "{displays} 個顯示器"
-},
+"{displays} display || {displays} displays": {"other":"{displays} 個顯示器"},
 "{done} This changes the saved display setting for this PC.": "{done} 這會變更這部電腦已儲存的顯示器設定。",
 "{duration} played": "已遊玩 {duration}",
 "{duration} streamed recently": "近期已串流 {duration}",
@@ -6804,22 +6729,16 @@
 "{framesDropped} dropped": "掉格 {framesDropped}",
 "{free} free slots": "{free} 個空位",
 "{friendlyName} (Primary)": "{friendlyName}（主要顯示器）",
-"{friends} invited device || {friends} invited devices": {
-"other": "{friends} 部受邀裝置"
-},
+"{friends} invited device || {friends} invited devices": {"other":"{friends} 部受邀裝置"},
 "{from} did not bring what was expected on {device}. Go back to {toKbps}?": "{from} 在 {device} 上未達到預期效果。要恢復為 {toKbps} 嗎？",
 "{f} fps": "{f} FPS",
 "{gameCheckCount} checked when a background game starts": "{gameCheckCount} 項在背景遊戲啟動時檢查",
-"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {
-"other": "{gameCount} 款遊戲，Playnite 執行時保持同步{plugin}"
-},
+"{gameCount} game, kept in step while Playnite runs{plugin} || {gameCount} games, kept in step while Playnite runs{plugin}": {"other":"{gameCount} 款遊戲，Playnite 執行時保持同步{plugin}"},
 "{gamepad} (not a choice)": "{gamepad}（非有效選項）",
 "{game} on {device}{more}": "{device} 上的 {game}{more}",
 "{gb} GB": "{gb} GB",
 "{grantedDevices} of {count} devices with saved Work access. Game permissions are separate.": "{count} 部裝置中有 {grantedDevices} 部具有已儲存的工作存取權。遊戲權限是分開的。",
-"{history} session, newest first || {history} sessions, newest first": {
-"other": "{history} 個工作階段，由新到舊"
-},
+"{history} session, newest first || {history} sessions, newest first": {"other":"{history} 個工作階段，由新到舊"},
 "{hours} h {minutes} min": "{hours} 小時 {minutes} 分鐘",
 "{hours}h {remMins}m left": "剩下 {hours} 小時 {remMins} 分",
 "{id} (no longer shared)": "{id}（已不再共用）",
@@ -6827,12 +6746,8 @@
 "{index} of {count} in the library": "遊戲庫中第 {index} 個，共 {count} 個",
 "{inputReleaseShortcutLabel} gives the keyboard back to this page": "按 {inputReleaseShortcutLabel} 可將鍵盤交還給此頁面",
 "{installedVersion} (expected {expectedVersion})": "{installedVersion}（應為 {expectedVersion}）",
-"{invalid} needs correction || {invalid} need correction": {
-"other": "{invalid} 項需要修正"
-},
-"{invalid} problem || {invalid} problems": {
-"other": "{invalid} 個問題"
-},
+"{invalid} needs correction || {invalid} need correction": {"other":"{invalid} 項需要修正"},
+"{invalid} problem || {invalid} problems": {"other":"{invalid} 個問題"},
 "{ipv6Pinholes} ports open with {ipv6Method}": "已透過 {ipv6Method} 開放 {ipv6Pinholes} 個連接埠",
 "{jitterMs} ms jitter": "抖動 {jitterMs} ms",
 "{kbps} Mbps": "{kbps} Mbps",
@@ -6865,25 +6780,17 @@
 "{label}, time of day": "{label}，時間",
 "{label}: {ms} ms ({share})": "{label}：{ms} ms（{share}）",
 "{leftovers} found": "找到 {leftovers} 項",
-"{links} unused link || {links} unused links": {
-"other": "{links} 個未使用的連結"
-},
-"{list} game || {list} games": {
-"other": "{list} 款遊戲"
-},
+"{links} unused link || {links} unused links": {"other":"{links} 個未使用的連結"},
+"{list} game || {list} games": {"other":"{list} 款遊戲"},
 "{ltrFrames} (not a choice)": "{ltrFrames}（非有效選項）",
 "{mbps} Mbps": "{mbps} Mbps",
 "{meanFps} of {fps} fps": "{meanFps} / {fps} FPS",
 "{message} Your edits are not saved yet, and saving them undoes that change. To see it first, cancel and discard your edits.": "{message}你的編輯尚未儲存，儲存後會復原那項變更。若要先查看那項變更，請取消並捨棄你的編輯。",
 "{message} Your edits are not saved yet.": "{message}你的編輯尚未儲存。",
 "{method} No monitor is on; streams use the virtual display.": "{method} 沒有開啟的實體顯示器；串流會使用虛擬顯示器。",
-"{method} {displays} display found. || {method} {displays} displays found.": {
-"other": "{method} 找到 {displays} 個顯示器。"
-},
+"{method} {displays} display found. || {method} {displays} displays found.": {"other":"{method} 找到 {displays} 個顯示器。"},
 "{method} {path} (host sign-in only)": "{method} {path}（僅限登入主機）",
-"{mine} game, all in your library || {mine} games, all in your library": {
-"other": "{mine} 款遊戲，全部都在你的遊戲庫中"
-},
+"{mine} game, all in your library || {mine} games, all in your library": {"other":"{mine} 款遊戲，全部都在你的遊戲庫中"},
 "{mins}m {padStart}s left": "剩下 {mins} 分 {padStart} 秒",
 "{minutes} min": "{minutes} 分鐘",
 "{minutes} min {seconds} s": "{minutes} 分 {seconds} 秒",
@@ -6891,9 +6798,7 @@
 "{min}–{max} fps Work capture cap": "工作擷取上限 {min}–{max} fps",
 "{min}–{max}% of Work CPU allocation": "工作 CPU 配額的 {min}–{max}%",
 "{min}–{max}% provider-enforced Work GPU cap": "由提供者強制執行的工作 GPU 上限 {min}–{max}%",
-"{monitorsCovered} display || {monitorsCovered} displays": {
-"other": "{monitorsCovered} 個顯示器"
-},
+"{monitorsCovered} display || {monitorsCovered} displays": {"other":"{monitorsCovered} 個顯示器"},
 "{ms} ms": "{ms} ms",
 "{name} (Split screen)": "{name} (分割畫面)",
 "{name} failed ({error}) and is off until the capture restarts; the stream continues without it. Update the NVIDIA driver, or turn {name} off for this app.": "{name} 發生錯誤（{error}），在擷取重新開始前會保持關閉；串流會繼續。請更新 NVIDIA 驅動程式，或為此應用程式關閉 {name}。",
@@ -6936,47 +6841,34 @@
 "{pass} passed": "{pass} 項通過",
 "{path} is listed twice.": "{path} 重複列出。",
 "{pending} devices are waiting. Enter a PIN only for a device you recognize.": "有 {pending} 部裝置正在等待。請只為你認得的裝置輸入 PIN 碼。",
-"{pending} unsaved change || {pending} unsaved changes": {
-"other": "{pending} 項未儲存的變更"
-},
+"{pending} unsaved change || {pending} unsaved changes": {"other":"{pending} 項未儲存的變更"},
 "{percent}% in {stageWords}": "{percent}% 在{stageWords}",
-"{peripherals} peripheral || {peripherals} peripherals": {
-"other": "{peripherals} 個周邊裝置"
-},
+"{peripherals} peripheral || {peripherals} peripherals": {"other":"{peripherals} 個周邊裝置"},
 "{permissions} on {paths}": "{paths}，{permissions}",
 "{permission} · expires {expires}": "{permission} · {expires}到期",
 "{picked} chosen": "已選擇 {picked} 項",
 "{position} of {total}": "第 {position} 個，共 {total} 個",
 "{preset} (not a preset)": "{preset}（非有效預設組合）",
-"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {
-"other": "{problems} 個問題 — <button>查看</button>"
-},
+"{problems} problem — <button>Review</button> || {problems} problems — <button>Review</button>": {"other":"{problems} 個問題 — <button>查看</button>"},
 "{published} of {devices} can find this PC": "{published} / {devices} 部裝置可以找到這部電腦",
 "{queuedVersion} installs when that stream ends: {waitingFor} Install now doesn’t wait and ends it.": "{queuedVersion} 會在該串流結束時安裝：{waitingFor}「立即安裝」不會等待，並會結束串流。",
 "{queuedVersion} is queued. Waiting for the PC to be idle. Disconnect devices and close the running app to continue, or choose Install now.": "{queuedVersion} 已排入佇列。正在等待電腦閒置。請中斷裝置連線並關閉執行中的應用程式以繼續，或選擇「立即安裝」。",
-"{ready} check ready{value} || {ready} checks ready{value}": {
-"other": "{ready} 項檢查已就緒{value}"
-},
+"{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (holds ~{secs50} s at 50 Mbps, ~{secs100} s at 100 Mbps).": "{ramMiB} MiB 在 ~{fullDurationMaxMbps} Mbps 以下可完整容納 {ringSeconds} 秒（50 Mbps 約保存 {secs50} 秒，100 Mbps 約保存 {secs100} 秒）。",
+"{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (uses ~{ram50} MiB at 50 Mbps, ~{ram100} MiB at 100 Mbps).": "{ramMiB} MiB 在 ~{fullDurationMaxMbps} Mbps 以下可完整容納 {ringSeconds} 秒（50 Mbps 約佔 {ram50} MiB，100 Mbps 約佔 {ram100} MiB）。",
+"{ramMiB} MiB fits the full {ringSeconds} s up to ~{fullDurationMaxMbps} Mbps (uses ~{ram50} MiB at 50 Mbps; holds ~{secs100} s at 100 Mbps, ~{secs150} s at 150 Mbps).": "{ramMiB} MiB 在 ~{fullDurationMaxMbps} Mbps 以下可完整容納 {ringSeconds} 秒（50 Mbps 約佔 {ram50} MiB；100 Mbps 約保存 {secs100} 秒，150 Mbps 約保存 {secs150} 秒）。",
+"{ready} check ready{value} || {ready} checks ready{value}": {"other":"{ready} 項檢查已就緒{value}"},
 "{reason} The presets and raw settings still work.": "{reason} 預設組合和原始設定仍可使用。",
 "{reason} To stream as usual, turn off Stream in the background for this device or game in Rubylight’s console.": "{reason}若要照常串流，請在 Rubylight 網頁 UI 中為此裝置或遊戲關閉「在背景串流」。",
 "{receivedText} characters": "{receivedText} 個字元",
 "{refreshHz} Hz": "{refreshHz} Hz",
-"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {
-"other": "你移除的 {removed} 款遊戲不會再加入你的遊戲庫。"
-},
+"{removed} game you removed stays out of your library. || {removed} games you removed stay out of your library.": {"other":"你移除的 {removed} 款遊戲不會再加入你的遊戲庫。"},
 "{requests} more waiting.": "還有 {requests} 個要求等待中。",
 "{requiredPendingCount} being checked": "{requiredPendingCount} 項正在檢查",
 "{requiredPendingCount} checked when you turn on Work": "{requiredPendingCount} 項在開啟工作時檢查",
 "{requiredPendingCount} not confirmed yet": "{requiredPendingCount} 項尚未確認",
-"{restored} game || {restored} games": {
-"other": "{restored} 款遊戲"
-},
-"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {
-"other": "所有分頁共 {resultCount} 項設定"
-},
-"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {
-"other": "{resultCount} 項設定符合「{query}」"
-},
+"{restored} game || {restored} games": {"other":"{restored} 款遊戲"},
+"{resultCount} setting across all tabs || {resultCount} settings across all tabs": {"other":"所有分頁共 {resultCount} 項設定"},
+"{resultCount} setting matching “{query}” || {resultCount} settings matching “{query}”": {"other":"{resultCount} 項設定符合「{query}」"},
 "{ringBufferedSecs} s of {ringCapacitySecs} s": "{ringBufferedSecs} / {ringCapacitySecs} 秒",
 "{round} KB": "{round} KB",
 "{round} MB": "{round} MB",
@@ -6988,12 +6880,8 @@
 "{savedFiles} of {files} files": "{savedFiles} / {files} 個檔案",
 "{savedReg} of {reg} registry keys": "{savedReg} / {reg} 個登錄機碼",
 "{scale} scale": "縮放 {scale}",
-"{scopes} path || {scopes} paths": {
-"other": "{scopes} 個路徑"
-},
-"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {
-"other": "{seated} / {players} 位玩家 · {slots}"
-},
+"{scopes} path || {scopes} paths": {"other":"{scopes} 個路徑"},
+"{seated} of {players} player · {slots} || {seated} of {players} players · {slots}": {"other":"{seated} / {players} 位玩家 · {slots}"},
 "{secondsLeft} s left": "剩下 {secondsLeft} 秒",
 "{seconds} ago": "{seconds}前",
 "{seconds} s": "{seconds} 秒",
@@ -7001,29 +6889,15 @@
 "{selected} selected <span>Names and covers can be changed later.</span>": "已選取 {selected} 款<span>名稱和封面可以稍後變更。</span>",
 "{session} at {remoteAddress} must sign in again to use the console.": "位於 {remoteAddress} 的 {session} 必須重新登入，才能使用網頁 UI。",
 "{session} must sign in again to use the console.": "{session} 必須重新登入，才能使用網頁 UI。",
-"{settings} setting || {settings} settings": {
-"other": "{settings} 項設定"
-},
-"{settings} setting, {own} set here || {settings} settings, {own} set here": {
-"other": "{settings} 項設定，其中 {own} 項在此設定"
-},
+"{settings} setting || {settings} settings": {"other":"{settings} 項設定"},
+"{settings} setting, {own} set here || {settings} settings, {own} set here": {"other":"{settings} 項設定，其中 {own} 項在此設定"},
 "{sharedFolders} of {maxWorkstationSharedFolders}": "{sharedFolders} / {maxWorkstationSharedFolders}",
-"{sharedFolders} shared folder || {sharedFolders} shared folders": {
-"other": "{sharedFolders} 個共用資料夾"
-},
+"{sharedFolders} shared folder || {sharedFolders} shared folders": {"other":"{sharedFolders} 個共用資料夾"},
 "{shown} Mbps": "{shown} Mbps",
-"{shown} of {apps} game || {shown} of {apps} games": {
-"other": "{shown} / {apps} 款遊戲"
-},
-"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {
-"other": "找到 {sinks} 個輸出。預設為 {name}。"
-},
-"{sinks} output found. || {sinks} outputs found.": {
-"other": "找到 {sinks} 個輸出。"
-},
-"{size} permission || {size} permissions": {
-"other": "{size} 項權限"
-},
+"{shown} of {apps} game || {shown} of {apps} games": {"other":"{shown} / {apps} 款遊戲"},
+"{sinks} output found. Default is {name}. || {sinks} outputs found. Default is {name}.": {"other":"找到 {sinks} 個輸出。預設為 {name}。"},
+"{sinks} output found. || {sinks} outputs found.": {"other":"找到 {sinks} 個輸出。"},
+"{size} permission || {size} permissions": {"other":"{size} 項權限"},
 "{size} · {refresh} Hz": "{size} · {refresh} Hz",
 "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} fps": "{sourceMhz} → {captureMhz} → {submitMhz} → {outputMhz} FPS",
 "{streamPreset} (not a preset)": "{streamPreset}（非有效預設組合）",
@@ -7037,9 +6911,7 @@
 "{title} is paused on this PC{value}{by}. It stays paused until you resume it here or from the device that paused it, a device with Host control resumes it, or a stream of it starts.": "{title} 已在這部電腦上暫停{value}{by}。它會保持暫停，直到你在這裡或從暫停它的裝置繼續遊戲、擁有「主機控制」權限的裝置繼續遊戲，或它的串流開始為止。",
 "{title}, running": "{title}，執行中",
 "{tokens} tokens": "{tokens} 個權杖",
-"{total} match || {total} matches": {
-"other": "{total} 個符合項目"
-},
+"{total} match || {total} matches": {"other":"{total} 個符合項目"},
 "{unknownKeys} stored": "已儲存 {unknownKeys} 項",
 "{unknown} unknown": "{unknown} 項未知",
 "{unsaved} unsaved": "{unsaved} 項未儲存",
@@ -7068,12 +6940,8 @@
 "{value}: restarts, so the network drops for a few seconds": "{value}：會重新啟動，因此網路會中斷幾秒",
 "{value}: wake from Modern Standby": "{value}：從新式待命中喚醒",
 "{value}: wake on magic packet": "{value}：收到魔術封包時喚醒",
-"{viewerCount} viewer || {viewerCount} viewers": {
-"other": "{viewerCount} 位觀看者"
-},
-"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {
-"other": "目前有 {watching} 位訪客正透過此連結觀看。撤銷連結會中斷他們的串流連線。"
-},
+"{viewerCount} viewer || {viewerCount} viewers": {"other":"{viewerCount} 位觀看者"},
+"{watching} guest is watching through this link right now. Revoking it disconnects them from the stream. || {watching} guests are watching through this link right now. Revoking it disconnects them all from the stream.": {"other":"目前有 {watching} 位訪客正透過此連結觀看。撤銷連結會中斷他們的串流連線。"},
 "{watching} watching": "{watching} 人觀看中",
 "{welcome} is paired.": "{welcome} 已配對。",
 "{what} did not happen within {ms} s.": "{what}未在 {ms} 秒內完成。",

@@ -1,6 +1,6 @@
 //! Settings the owner can let an assistant propose, shared with the catalogue build.
 /// In the order an assistant reads them.
-pub const KEYS: [&str; 20] = [
+pub const KEYS: [&str; 19] = [
     "stream_preset",
     "max_bitrate",
     "bitrate_adaptation",
@@ -8,7 +8,6 @@ pub const KEYS: [&str; 20] = [
     "fec_percentage",
     "dscp_tagging",
     "max_stream_resolution",
-    "limit_framerate",
     "frame_pacing",
     "phase_lock",
     "minimum_fps_target",

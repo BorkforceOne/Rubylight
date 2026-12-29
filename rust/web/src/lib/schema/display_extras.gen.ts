@@ -4,23 +4,14 @@ import { VIRTUAL_DISPLAY_OS_GATE, rtssReflexCaution, rtxHdr, text, virtualDispla
 
 export const settings: Setting[] = [
   {
-    key: 'remote_monitor_terminate_on_first_request',
-    label: 'Allow instant quit from other devices',
-    description: 'Let another paired device quit the running game immediately without confirmation. When off, it must confirm within 60 seconds.',
+    key: 'remote_takeover_confirm',
+    label: 'Confirm takeover from other devices',
+    description: 'Require a second confirmation within 60 seconds before another paired device can quit or replace the running game.',
+    details: 'Always confirms both quitting and switching to a different app. Only when replacing allows instant quit while still confirming app switches. Never lets another device quit or replace immediately. Remote Monitor and Remote Input still attach without warning.',
     category: 'library',
     group: 'App behavior',
-    control: { kind: 'toggle' },
-    default: false,
-  },
-  {
-    key: 'remote_monitor_confirm_app_replacement',
-    label: 'Confirm before replacing running app',
-    description: 'Require a second confirmation before another device can close the active game to launch a different app.',
-    details: 'Refuses the first launch request so Moonlight can warn the user; retrying within 60 seconds replaces the app. Remote Monitor and Remote Input attach without warning.',
-    category: 'library',
-    group: 'App behavior',
-    control: { kind: 'toggle' },
-    default: true,
+    control: { kind: 'select', options: [{ value: 'always', label: 'Always (quit and replace)' }, { value: 'replace_only', label: 'Only when replacing app' }, { value: 'never', label: 'Never (allow instant takeover)' }] },
+    default: 'always',
   },
   {
     key: 'frame_limiter_enable',

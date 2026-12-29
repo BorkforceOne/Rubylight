@@ -17,69 +17,54 @@ fn the_fec_cap_is_fixed_and_its_retired_setting_is_dropped() {
     }
 }
 
-/// PyroWave follows Error correction like every codec; only a PyroWave value
-/// that differs from it is kept, and then keeps being read.
+/// PyroWave always follows Error correction (`fec_percentage`); the retired
+/// `pyrowave_critical_fec_percentage` key is removed on load and warns once.
 #[test]
 fn pyrowave_error_correction_follows_the_one_percentage() {
-    for (text, expected, kept) in [
+    for (text, expected, warned) in [
         ("", 20, false),
         ("fec_percentage=30", 30, false),
-        ("pyrowave_critical_fec_percentage=20", 20, false),
+        ("pyrowave_critical_fec_percentage=20", 20, true),
         (
             "fec_percentage=30
 pyrowave_critical_fec_percentage=30",
             30,
-            false,
+            true,
         ),
         (
             "fec_percentage=30
-pyrowave_critical_fec_percentage=20",
-            20,
+pyrowave_critical_fec_percentage=10",
+            30,
             true,
         ),
-        ("pyrowave_critical_fec_percentage=0", 0, true),
-        ("pyrowave_critical_fec_percentage=40", 40, true),
-        ("pyrowave_critical_fec_percentage=0x14", 20, false),
-        ("pyrowave_critical_fec_percentage=lots", 20, false),
+        ("pyrowave_critical_fec_percentage=40", 20, true),
     ] {
-        let config = super::Config::parse(text).unwrap();
+        let (config, retired) = super::Config::parse_retiring(text).unwrap();
         assert_eq!(config.pyrowave_fec_percentage(), expected, "{text}");
+        assert!(
+            !config.text().contains("pyrowave_critical_fec_percentage"),
+            "{text}"
+        );
         assert_eq!(
-            config.text().contains("pyrowave_critical_fec_percentage"),
-            kept,
+            retired
+                .iter()
+                .any(|entry| entry.key == "pyrowave_critical_fec_percentage"),
+            warned,
             "{text}"
         );
     }
-    // A save that makes the two equal drops the PyroWave value.
-    let mut config = super::Config::parse("pyrowave_critical_fec_percentage=40").unwrap();
-    let sent = serde_json::json!({"fec_percentage": 40});
-    config.update(sent.as_object().unwrap()).unwrap();
-    assert!(!config.text().contains("pyrowave_critical_fec_percentage"));
-    assert_eq!(config.pyrowave_fec_percentage(), 40);
-    // An app's or device's overrides.
-    for (layer, kept) in [
-        (
-            serde_json::json!({"fec_percentage": 30, "pyrowave_critical_fec_percentage": 30}),
-            false,
-        ),
-        (
-            serde_json::json!({"fec_percentage": 30, "pyrowave_critical_fec_percentage": 10}),
-            true,
-        ),
-        (
-            serde_json::json!({"pyrowave_critical_fec_percentage": 10}),
-            true,
-        ),
+    // An app's or device's overrides drop the retired key cleanly.
+    for layer in [
+        serde_json::json!({"fec_percentage": 30, "pyrowave_critical_fec_percentage": 30}),
+        serde_json::json!({"fec_percentage": 30, "pyrowave_critical_fec_percentage": 10}),
+        serde_json::json!({"pyrowave_critical_fec_percentage": 10}),
     ] {
         let mut layer = layer.as_object().unwrap().clone();
-        super::migrate_overrides(&mut layer);
-        assert_eq!(
-            layer.contains_key("pyrowave_critical_fec_percentage"),
-            kept,
-            "{layer:?}"
-        );
+        assert!(super::migrate_overrides(&mut layer));
+        assert!(!layer.contains_key("pyrowave_critical_fec_percentage"));
     }
-    assert!(super::override_allowed("pyrowave_critical_fec_percentage"));
+    assert!(!super::override_allowed("pyrowave_critical_fec_percentage"));
+    assert!(super::removed("pyrowave_critical_fec_percentage"));
 }
 
 #[test]

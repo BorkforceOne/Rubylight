@@ -74,7 +74,7 @@ pub(super) fn virtual_display_request<'a>(
                 // moves (`migrate_app`).
                 || crate::process::app_bool(a, "virtual-screen", false)
         }),
-        configured: mode != "disabled" || config.boolean("dd_activate_virtual_display", false),
+        configured: mode != "disabled",
         output_override,
         configured_output: config.get("output_name", ""),
         headless: false,

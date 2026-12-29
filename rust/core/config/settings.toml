@@ -23,7 +23,7 @@ hardware_metrics = [
   "gpu_vram_usage_percent",
 ]
 settings_30_order = ["pen_barrel_roll", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "webhooks", "dd_rotation_option", "dd_manual_rotation", "background_mode", "nucleus_path", "nucleus_coop_players"]
-override_order = ["controller", "gamepad", "steam_stick_touch_threshold", "sdl_gamepad_compatibility", "ds4_back_as_touchpad_click", "back_button_timeout", "guide_button_chord", "motion_as_ds4", "touchpad_as_ds4", "back_grip_r4", "back_grip_l4", "back_grip_r5", "back_grip_l5", "steam_deck_controller", "keyboard", "keyboard_mode", "key_repeat_delay", "key_repeat_frequency", "always_send_scancodes", "key_rightalt_to_key_win", "guide_button_hotkey", "mouse", "high_resolution_scrolling", "native_pen_touch", "mouse_mode", "native_touchpad", "keybindings", "couch_menu", "couch_menu_open_with", "couch_menu_controller_chord", "couch_menu_hold_ms", "couch_menu_corner_hold_ms", "couch_menu_keyboard_chord", "couch_menu_text_scale", "audio_haptics", "audio_haptics_strength", "audio_sink", "audio_capture_mode", "audio_sink_capture_only", "audio_night_mode", "audio_headphone_surround", "virtual_sink", "stream_audio", "play_audio_on_pc", "stream_mic", "adapter_name", "adapter_pnp_id", "dd_configuration_option", "dd_resolution_option", "dd_manual_resolution", "dd_refresh_rate_option", "dd_manual_refresh_rate", "dd_hdr_option", "dd_config_revert_delay", "dd_disconnect_behavior", "dd_hold_layout_while_paused", "dd_paused_virtual_display_timeout_secs", "dd_activate_virtual_display", "dd_virtual_display_scale", "virtual_display_d3d12", "max_bitrate", "phase_lock", "minimum_fps_target", "stream_preset", "fec_percentage", "packet_pacing", "bitrate_adaptation", "pyrowave_critical_fec_percentage", "hevc_mode", "av1_mode", "capture", "capture_window", "capture_window_exe", "capture_window_title", "capture_window_closed", "capture_window_frame", "encoder", "frame_limiter_enable", "frame_limiter_fps_limit", "virtual_display_refresh", "rtss_frame_limit_type", "amd_usage", "amd_rc", "amd_peak_bitrate_ratio", "amd_vbv_buffer_frames", "amd_max_frame_size", "amd_qvbr_quality_level", "amd_enforce_hrd", "amd_quality", "amd_preanalysis", "amd_vbaq", "amd_coder", "amd_ltr_frames", "amd_smart_access_video", "amd_split_frame", "amd_high_motion_quality_boost", "amd_av1_screen_content", "amd_av1_latency_mode", "amd_realtime_gpu_priority", "nvenc_preset", "nvenc_twopass", "nvenc_rate_control", "nvenc_target_quality", "nvenc_peak_bitrate_ratio", "nvenc_spatial_aq", "nvenc_temporal_aq", "nvenc_vbv_increase", "nvenc_split_encode", "nvenc_weighted_prediction", "nvenc_min_qp_h264", "nvenc_min_qp_hevc", "nvenc_min_qp_av1", "nvenc_h264_cavlc", "nvenc_insert_filler_data", "nvenc_high_refresh", "nvenc_realtime_hags", "encoder_focus", "hdr_peak_brightness", "rtx_hdr", "rtx_hdr_sdr_brightness", "rtx_hdr_contrast", "rtx_hdr_saturation", "rtx_hdr_middle_gray", "rtx_video", "rtx_video_intensity", "rtx_video_scale", "hdr_dynamic_metadata", "hdr_sdr_tone_map", "hdr_picture", "keyboard_follows_focus", "text_input_surrounding_text", "keyboard_layout", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "dd_rotation_option", "dd_manual_rotation", "privacy_curtain_mode", "privacy_curtain_image", "gamescope", "gamescope_steam_profile", "steam_big_picture", "steam_account", "library_limit_total"]
+override_order = ["controller", "gamepad", "steam_stick_touch_threshold", "sdl_gamepad_compatibility", "ds4_back_as_touchpad_click", "back_button_timeout", "guide_button_chord", "auto_dualsense_features", "back_grip_r4", "back_grip_l4", "back_grip_r5", "back_grip_l5", "steam_deck_controller", "keyboard", "keyboard_mode", "key_repeat_delay", "key_repeat_frequency", "always_send_scancodes", "key_rightalt_to_key_win", "guide_button_hotkey", "mouse", "high_resolution_scrolling", "native_pen_touch", "mouse_mode", "native_touchpad", "keybindings", "couch_menu", "couch_menu_open_with", "couch_menu_controller_chord", "couch_menu_hold_ms", "couch_menu_corner_hold_ms", "couch_menu_keyboard_chord", "couch_menu_text_scale", "audio_haptics", "audio_haptics_strength", "audio_sink", "audio_capture_mode", "audio_sink_capture_only", "audio_night_mode", "audio_headphone_surround", "virtual_sink", "stream_audio", "play_audio_on_pc", "stream_mic", "adapter_name", "adapter_pnp_id", "dd_configuration_option", "dd_resolution_option", "dd_manual_resolution", "dd_refresh_rate_option", "dd_manual_refresh_rate", "dd_hdr_option", "dd_config_revert_delay", "dd_disconnect_behavior", "dd_hold_layout_while_paused", "dd_paused_virtual_display_timeout_secs", "virtual_display_mode", "dd_virtual_display_scale", "virtual_display_d3d12", "max_bitrate", "phase_lock", "minimum_fps_target", "stream_preset", "fec_percentage", "packet_pacing", "bitrate_adaptation", "hevc_mode", "av1_mode", "capture", "capture_window", "capture_window_exe", "capture_window_title", "capture_window_closed", "capture_window_frame", "encoder", "frame_limiter_enable", "frame_limiter_fps_limit", "virtual_display_refresh", "rtss_frame_limit_type", "amd_usage", "amd_rc", "amd_peak_bitrate_ratio", "amd_vbv_buffer_frames", "amd_max_frame_size", "amd_qvbr_quality_level", "amd_enforce_hrd", "amd_quality", "amd_preanalysis", "amd_vbaq", "amd_ltr_frames", "amd_smart_access_video", "amd_split_frame", "amd_high_motion_quality_boost", "amd_av1_screen_content", "amd_av1_latency_mode", "amd_realtime_gpu_priority", "nvenc_preset", "nvenc_twopass", "nvenc_rate_control", "nvenc_target_quality", "nvenc_peak_bitrate_ratio", "nvenc_spatial_aq", "nvenc_temporal_aq", "nvenc_vbv_increase", "nvenc_split_encode", "nvenc_weighted_prediction", "nvenc_min_qp_h264", "nvenc_min_qp_hevc", "nvenc_min_qp_av1", "nvenc_insert_filler_data", "nvenc_realtime_hags", "encoder_focus", "hdr_peak_brightness", "rtx_hdr", "rtx_hdr_sdr_brightness", "rtx_hdr_contrast", "rtx_hdr_saturation", "rtx_hdr_middle_gray", "rtx_video", "rtx_video_intensity", "rtx_video_scale", "hdr_dynamic_metadata", "hdr_sdr_tone_map", "hdr_picture", "keyboard_follows_focus", "text_input_surrounding_text", "keyboard_layout", "touch_mode", "touch_sensitivity", "touch_gestures", "client_cursor", "dd_rotation_option", "dd_manual_rotation", "privacy_curtain_mode", "privacy_curtain_image", "gamescope", "gamescope_steam_profile", "steam_big_picture", "steam_account", "library_limit_total"]
 restart_order = ["port", "address_family", "bind_address", "enable_discovery", "sunshine_name", "upnp", "origin_web_ui_allowed", "internet_play", "internet_play_stun_servers", "webrtc_server", "webrtc_port", "webrtc_media_port", "enable_dsu_server", "dsu_server_port", "dsu_server_lan", "system_tray", "hide_tray_controls", "log_path", "hevc_mode", "av1_mode", "encoder", "adapter_name", "adapter_pnp_id", "output_name", "nvenc_latency_over_power", "file_state", "credentials_file", "file_apps", "cert", "pkey"]
 
 [web]
@@ -38,7 +38,6 @@ automatic_keys = [
   "minimum_fps_target",
   "fec_percentage",
   "packet_pacing",
-  "pyrowave_critical_fec_percentage",
   "virtual_sink",
   "auto_capture_sink",
   "keyboard_layout",
@@ -46,11 +45,9 @@ automatic_keys = [
   "mouse_mode",
   "steam_stick_touch_threshold",
   "sdl_gamepad_compatibility",
-  "motion_as_ds4",
-  "touchpad_as_ds4",
+  "auto_dualsense_features",
   "couch_menu_text_scale",
   "dd_virtual_display_scale",
-  "dd_activate_virtual_display",
   "virtual_display_d3d12",
   "dd_config_revert_delay",
   "fallback_mode",
@@ -61,7 +58,6 @@ automatic_keys = [
   "amd_max_frame_size",
   "amd_preanalysis",
   "amd_vbaq",
-  "amd_coder",
   "amd_high_motion_quality_boost",
   "amd_smart_access_video",
   "amd_split_frame",
@@ -257,7 +253,6 @@ rotations = [
 ]
 
 [web.shared_aliases]
-coderWords = { spellings = { ac = "cabac", vlc = "cavlc" } }
 switchWords = { match = "case", spellings = { 0 = "disabled", 1 = "enabled", true = "enabled", yes = "enabled", enable = "enabled", on = "enabled", false = "disabled", no = "disabled", disable = "disabled", off = "disabled" } }
 swapChainWords = { match = "case", spellings = { 0 = "disabled", 1 = "enabled", true = "enabled", yes = "enabled", direct = "enable", on = "enabled", false = "disabled", no = "disabled", disable = "disabled", off = "disabled" } }
 
@@ -315,7 +310,6 @@ keys = [
   "virtual_display_layout",
   "dd_virtual_display_scale",
   "dd_configuration_option",
-  "dd_activate_virtual_display",
   "dd_rotation_option",
   "dd_manual_rotation",
   "dd_resolution_option",
@@ -342,7 +336,6 @@ keys = [
   "rtx_video_scale",
   "max_bitrate",
   "fec_percentage",
-  "pyrowave_critical_fec_percentage",
   "packet_pacing",
   "bitrate_adaptation",
   "frame_limiter_enable",
@@ -359,13 +352,11 @@ keys = [
   "dd_config_revert_delay",
   "dd_snapshot_exclude_devices",
   "dd_snapshot_restore_hotkey",
-  "dd_snapshot_restore_hotkey_modifiers",
   "remote_monitor_mute_audio",
   "remove_remote_monitor",
   "frame_pacing",
   "phase_lock",
   "minimum_fps_target",
-  "limit_framerate",
   "rtss_install_path",
   "rtss_frame_limit_type",
 ]
@@ -398,7 +389,6 @@ keys = [
   "amd_preanalysis",
   "amd_vbaq",
   "amd_enforce_hrd",
-  "amd_coder",
   "amd_ltr_frames",
   "amd_high_motion_quality_boost",
   "amd_smart_access_video",
@@ -412,7 +402,6 @@ keys = [
   "nvenc_target_quality",
   "nvenc_peak_bitrate_ratio",
   "nvenc_twopass",
-  "nvenc_high_refresh",
   "nvenc_spatial_aq",
   "nvenc_temporal_aq",
   "nvenc_split_encode",
@@ -420,7 +409,6 @@ keys = [
   "nvidia_virtual_display_vsync",
   "nvenc_vbv_increase",
   "nvenc_weighted_prediction",
-  "nvenc_h264_cavlc",
   "nvenc_insert_filler_data",
   "nvenc_min_qp_h264",
   "nvenc_min_qp_hevc",
@@ -471,11 +459,10 @@ keys = [
   "forward_rumble",
   "audio_haptics",
   "audio_haptics_strength",
-  "motion_as_ds4",
+  "auto_dualsense_features",
   "ds4_back_as_touchpad_click",
   "back_button_timeout",
   "guide_button_chord",
-  "touchpad_as_ds4",
   "dsu_server_port",
   "dsu_server_lan",
   "couch_menu",
@@ -502,9 +489,8 @@ keys = [
 heading = "### Games"
 after_note = "Earlier releases kept these five options once for each launcher, under `<launcher>_auto_sync`, `<launcher>_autosync_remove_uninstalled`, `<launcher>_sync_all_installed`, `<launcher>_recent_games` and `<launcher>_recent_max_age_days` (`steam`, `epic`, `battlenet`, `microsoft`, `ea`, `ubisoft`, `gog`, `library_local` and `playnite`). Rubylight folds them into the shared settings when it loads a configuration: the shared value is the one every launcher agreed on, and a launcher whose value differed keeps its own key, which the sync still reads in place of the shared value. Saving a different value for a shared setting applies it to every launcher again."
 keys = [
-  "remote_monitor_confirm_app_replacement",
+  "remote_takeover_confirm",
   "terminate_on_pause",
-  "remote_monitor_terminate_on_first_request",
   "exit_timeout",
   "game_exit_grace_secs",
   "quick_suspend",
@@ -719,6 +705,10 @@ removed = [
   "playnite_focus_timeout_secs",
   "dd_always_restore_from_golden",
   "dd_mode_remapping",
+  "pyrowave_critical_fec_percentage",
+  "limit_framerate",
+  "nvenc_h264_cavlc",
+  "amd_coder",
 ]
 removed_prefixes = ["qsv_", "sw_"] # retired FFmpeg-only Quick Sync and software encoder knobs
 folded = [
@@ -733,6 +723,13 @@ folded = [
   "dd_config_revert_on_disconnect",
   "nvenc_enable_min_qp",
   "auto_update",
+  "dd_activate_virtual_display",
+  "dd_snapshot_restore_hotkey_modifiers",
+  "motion_as_ds4",
+  "touchpad_as_ds4",
+  "nvenc_high_refresh",
+  "remote_monitor_terminate_on_first_request",
+  "remote_monitor_confirm_app_replacement",
 ]
 min_qp = [
   { key = "nvenc_min_qp_h264", default = 19 },
@@ -2082,36 +2079,22 @@ validate = { kind = "select" }
 doc_summary = "Disable SDL Raw Input for games Rubylight starts with 1–4 virtual Xbox One or Xbox Series controllers. On also covers later connections. Off keeps the game's defaults."
 
 [[setting]]
-key = "motion_as_ds4"
-search = ["gyro", "motion aim", "gyroscope"]
+key = "auto_dualsense_features"
+search = ["gyro", "motion aim", "gyroscope", "touchpad", "dualsense"]
 part = "basics_io"
 type = "bool"
 default = true
 override_allowed = true
 category = "input"
 group = "Controllers"
-label = "Use DualSense for motion"
-description = "When Virtual controller type is Automatic, emulate a DualSense if the controller has a gyro so games receive motion input. Turn off for Xbox-only games."
-details = "Applies to Xbox-style handhelds like Steam Deck; Nintendo controllers remain Switch Pro. A touchpad still selects DualSense if Use DualSense for touchpads is on."
+label = "Use DualSense for gyro and touchpads"
+description = "When Virtual controller type is Automatic, emulate a DualSense if the controller has motion sensors or a touchpad so games can use them. Turn off for Xbox-only games."
+details = "Applies to Xbox-style handhelds like Steam Deck; Nintendo controllers remain Switch Pro, and Nightjar's on-screen Steam Controller layout keeps its own mapping."
 inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
 control = { kind = "toggle" }
 visible_when = { ref = "controllerOn" }
-
-[[setting]]
-key = "touchpad_as_ds4"
-part = "basics_io"
-type = "bool"
-default = true
-override_allowed = true
-category = "input"
-group = "Controllers"
-label = "Use DualSense for touchpads"
-description = "When Virtual controller type is Automatic, emulate a DualSense if the controller has a touchpad. Turn off for games that only support Xbox controllers."
-details = "Nintendo controllers stay Switch Pro, and Nightjar's on-screen Steam Controller layout keeps its own mapping. Motion sensors still select DualSense if Use DualSense for motion is on."
-inactive_hint = "Enable Controller input to use this setting. Paired devices also need Controllers permission."
-control = { kind = "toggle" }
-visible_when = { ref = "controllerOn" }
-doc_summary = "With Automatic controller type, emulate a DualSense when a touchpad is present so games can read it. Turn off for Xbox-only games."
+validate = { kind = "bool", error = "auto_dualsense_features must be true or false" }
+rust_accessor = { kind = "bool", method = "auto_dualsense_features", doc = "Emulate a DualSense under Automatic gamepad selection when the client controller reports motion sensors or a touchpad (on by default)." }
 
 [[setting]]
 key = "ds4_back_as_touchpad_click"
@@ -2662,12 +2645,13 @@ override_allowed = true
 category = "video"
 group = "RTX Video enhancement"
 label = "Enhancement strength"
-description = "Intensity of RTX Video enhancement (0 to 100). Set to 0 for no effect."
-details = "Maps to NVIDIA's four quality tiers: 1-25 (lightest) through 76-100 (strongest)."
+description = "NVIDIA RTX Video quality tier. Higher levels clean up compression and sharpen more at higher GPU load; Off leaves pictures unchanged."
+details = "NVIDIA RTX Video supports four discrete quality tiers (Levels 1 to 4). Earlier saved 0-100 values map directly to their tier (1-25, 26-50, 51-75, 76-100)."
 inactive_hint = "Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver."
 validate = { kind = "int_range", min = 0, max = 100, error = "rtx_video_intensity must be between 0 and 100" }
-control = { kind = "number", min = 0, max = 100, step = 1 }
+control = { kind = "select", options = [{ value = "0", label = "Off" }, { value = "25", label = "Level 1 (Low)" }, { value = "50", label = "Level 2 (Medium)" }, { value = "75", label = "Level 3 (High)" }, { value = "100", label = "Level 4 (Ultra)" }] }
 visible_when = { ref = "rtxVideo" }
+caution_when = { ref = "rtxVideoZeroIntensityCaution" }
 host_gated = "nvidia"
 host_reason = "rtx_video"
 
@@ -2795,18 +2779,6 @@ control = { kind = "number", min = 0, max = 1000, step = 0.1, unit = "fps" }
 doc_default = "Automatic"
 
 [[setting]]
-key = "limit_framerate"
-part = "video_stream"
-type = "bool"
-default = false
-category = "video"
-group = "Frame pacing"
-label = "Lock to launch frame rate"
-description = "Encode at the frame rate requested at app launch instead of higher stream rates requested afterward. Keep off so 120/240 Hz clients work."
-details = "When off, streams follow the client's requested stream frame rate while staying within the same bitrate budget."
-control = { kind = "toggle" }
-
-[[setting]]
 key = "max_bitrate"
 search = ["blocky picture", "bandwidth", "mbps", "data usage"]
 part = "video_stream"
@@ -2833,26 +2805,9 @@ category = "video"
 group = "Bitrate and network"
 label = "Error correction (FEC)"
 description = "Extra recovery data sent to repair lost network packets. Higher values handle packet loss better but reduce video quality at the same bitrate."
-details = "Percentage of each frame's video packets sent as recovery data instead of picture. While nothing is chosen here, a device on the same wired network starts at 10%, and pictures that repair a loss keep 20%. Applies to every codec, PyroWave included. The host-wide limit is 80%: above it the encoder's share of the bitrate would leave too little picture, so saves above 80% are refused. Clients like Nightjar can request up to 50% for one stream. PyroWave's critical-layer share below is separate: it counts parity against the critical layer only, so it may exceed this wire share."
+details = "Percentage of each frame's video packets sent as recovery data instead of picture. While nothing is chosen here, a device on the same wired network starts at 10%, and pictures that repair a loss keep 20%. Applies to every codec, PyroWave included. The host-wide limit is 80%: above it the encoder's share of the bitrate would leave too little picture, so saves above 80% are refused. Clients like Nightjar can request up to 50% for one stream."
 control = { kind = "number", min = 0, max = 80, step = 1, unit = "%" }
 validate = { kind = "int_range", min = 0, max = 80, error = "fec_percentage must be between 0 and 80" }
-
-[[setting]]
-key = "pyrowave_critical_fec_percentage"
-part = "video_stream"
-type = "int"
-default = 20
-override_allowed = true
-category = "video"
-group = "Bitrate and network"
-label = "PyroWave error correction"
-description = "Legacy separate error correction value for PyroWave. Reset to default to follow Error correction (FEC)."
-details = "Protects critical low-frequency image data on newer clients or full frames on older ones. Set to 0 to disable. Unlike Error correction (FEC), this counts parity against the critical layer only, not the whole wire budget, so its range is the protocol's 0 to 255 percent; the PyroWave sender still keeps the picture inside the stream's bitrate."
-control = { kind = "number", min = 0, max = 255, step = 1, unit = "%" }
-validate = { kind = "int_range", min = 0, max = 255, error = "pyrowave_critical_fec_percentage must be between 0 and 255" }
-visible_when = { ref = "pyrowaveCustomFec" }
-doc_default = "follows `fec_percentage`"
-doc_summary = "Legacy PyroWave error correction override; reset to follow Error correction (FEC)."
 
 [[setting]]
 key = "packet_pacing"
@@ -3228,22 +3183,6 @@ visible_when = { ref = "amf" }
 validate = { kind = "bool", error = "amd_enforce_hrd must be true or false" }
 
 [[setting]]
-key = "amd_coder"
-part = "video_encoders"
-type = "enum"
-default = "auto"
-override_allowed = true
-category = "encoders"
-group = "AMD AMF"
-label = "H.264 entropy coding"
-description = "CABAC compresses H.264 more efficiently. Try CAVLC if an older device struggles to decode H.264."
-inactive_hint = "Applies when encoding with AMD AMF."
-control = { kind = "select", options = [{ value = "auto", label = "Driver default" }, { value = "cabac", label = "CABAC" }, { value = "cavlc", label = "CAVLC" }] }
-aliases_ref = "coderWords"
-visible_when = { ref = "amf" }
-validate = { kind = "select" }
-
-[[setting]]
 key = "amd_ltr_frames"
 part = "video_encoders"
 type = "int"
@@ -3441,6 +3380,7 @@ validate = { kind = "select" }
 
 [[setting]]
 key = "nvenc_twopass"
+search = ["high refresh", "120 fps", "single pass"]
 part = "video_encoders"
 type = "enum"
 default = "quarter_res"
@@ -3448,26 +3388,12 @@ override_allowed = true
 category = "encoders"
 group = "NVIDIA NVENC"
 label = "Multi-pass encoding"
-description = "A second pass helps control bitrate spikes but uses more GPU time. Try Off if the encoder falls behind."
+description = "A second pass helps control bitrate spikes but uses more GPU time. Try Off or Quarter resolution below 120 fps if the encoder falls behind."
+details = "Quarter resolution below 120 fps uses single-pass encoding for HEVC and AV1 streams at 119.88 fps or higher while keeping two-pass at lower rates and on H.264."
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
-control = { kind = "select", options = [{ value = "disabled", label = "Off" }, { value = "quarter_res", label = "Quarter resolution" }, { value = "full_res", label = "Full resolution" }] }
+control = { kind = "select", options = [{ value = "disabled", label = "Off" }, { value = "below_120", label = "Quarter resolution below 120 fps" }, { value = "quarter_res", label = "Quarter resolution" }, { value = "full_res", label = "Full resolution" }] }
 visible_when = { ref = "nvenc" }
 validate = { kind = "select" }
-
-[[setting]]
-key = "nvenc_high_refresh"
-part = "video_encoders"
-type = "bool"
-default = false
-override_allowed = true
-category = "encoders"
-group = "NVIDIA NVENC"
-label = "High refresh mode"
-description = "Use single-pass encoding for HEVC and AV1 streams at 120 fps or higher, including 119.88 fps. This can reduce encoder load at the cost of some detail."
-details = "Uses the requested stream rate and takes effect on the next stream. An explicit Multi-pass encoding choice takes priority. Spatial adaptive quantization stays as configured."
-inactive_hint = "Applies when encoding with NVIDIA NVENC (HEVC, AV1)."
-control = { kind = "toggle" }
-visible_when = { all = [{ ref = "nvenc" }, { any = [{ read_neq = "hevc_mode", default = "0", value = "1" }, { read_neq = "av1_mode", default = "0", value = "1" }] }] }
 
 [[setting]]
 key = "nvenc_spatial_aq"
@@ -3584,23 +3510,6 @@ inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "toggle" }
 visible_when = { ref = "nvenc" }
 validate = { kind = "bool", error = "nvenc_weighted_prediction must be true or false" }
-
-[[setting]]
-key = "nvenc_h264_cavlc"
-part = "video_encoders"
-type = "bool"
-default = false
-override_allowed = true
-advanced = true
-category = "encoders"
-group = "NVIDIA NVENC"
-label = "Use CAVLC for H.264"
-description = "Use simpler H.264 coding for older decoders. CAVLC needs more bandwidth than CABAC for the same quality."
-inactive_hint = "Applies when encoding with NVIDIA NVENC."
-control = { kind = "toggle" }
-visible_when = { ref = "nvenc" }
-doc_summary = "Use simpler CAVLC entropy coding instead of CABAC for H.264 (requires ~10% more bitrate for equal quality)."
-validate = { kind = "bool", error = "nvenc_h264_cavlc must be true or false" }
 
 [[setting]]
 key = "nvenc_insert_filler_data"
@@ -3729,6 +3638,7 @@ part = "display_screen"
 type = "enum"
 default = ""
 default_text = "One for each device on Windows 11 23H2 or later, otherwise a monitor"
+override_allowed = true
 tier = "home"
 category = "display"
 group = "Streamed display"
@@ -3770,22 +3680,6 @@ validate = { kind = "select" }
 control = { kind = "select", options_ref = "scales" }
 visible_when = { ref = "virtualDisplayOs" }
 host_gated = "virtual_display_os"
-
-[[setting]]
-key = "dd_activate_virtual_display"
-part = "display_screen"
-type = "bool"
-default = false
-override_allowed = true
-advanced = true
-category = "display"
-group = "Streamed display"
-label = "Force virtual display"
-description = "Always create a virtual display even if Virtual display is turned off globally, per device, or per app."
-details = "Devices or apps explicitly requesting a specific physical monitor still receive that monitor."
-inactive_hint = "Only needed when Virtual display is Off or unset."
-control = { kind = "toggle" }
-visible_when = { all = [{ ref = "virtualDisplayOs" }, { any = [{ read_in = "virtual_display_mode", default = "", values = ["", "disabled"] }, { on = "dd_activate_virtual_display", default = false }] }] }
 
 [[setting]]
 key = "virtual_display_d3d12"
@@ -3974,22 +3868,9 @@ default = ""
 category = "display"
 group = "After a stream"
 label = "Emergency restore hotkey"
-description = "Key (F1-F24, letter, or digit) that ends all streams and restores your monitors if displays ever get stuck."
-details = "Pressed with the Restore hotkey modifiers (default Ctrl+Alt+Shift). Also accepts hex virtual-key codes (e.g. 0x2E). Leave empty or set to off to disable."
-control = { kind = "text", placeholder = "Off", mono = true }
-
-[[setting]]
-key = "dd_snapshot_restore_hotkey_modifiers"
-part = "display_screen"
-type = "string"
-default = "ctrl+alt+shift"
-category = "display"
-group = "After a stream"
-label = "Restore hotkey modifiers"
-description = "Modifier keys held with the emergency restore hotkey (ctrl, alt, shift, win joined with +). Set to none for a single-key trigger."
-inactive_hint = "Set an Emergency restore hotkey to use this setting."
-control = { kind = "text", placeholder = "ctrl+alt+shift", mono = true }
-visible_when = { str_trim_not_in = "dd_snapshot_restore_hotkey", values = ["", "0", "none", "off", "disabled"], lower = true }
+description = "Keyboard shortcut (for example, Ctrl+Alt+Shift+F9) that ends all streams and restores your monitors if displays ever get stuck."
+details = "Combines modifiers (Ctrl, Alt, Shift, Win) and a key (F1-F24, letter, digit, or hex virtual-key code such as 0x2E) joined with +. A bare key defaults to Ctrl+Alt+Shift; prefix with None+ for a single-key trigger. Leave empty or set to off to disable."
+control = { kind = "text", placeholder = "Off (e.g. Ctrl+Alt+Shift+F9)", mono = true }
 
 [[setting]]
 key = "remote_monitor_mute_audio"
@@ -4018,27 +3899,18 @@ doc_default = "`never`"
 rust_accessor = { kind = "enum_ci", method = "remove_remote_monitor", ret = "RemoveRemoteMonitor", variants = [["never", "RemoveRemoteMonitor::Never"], ["stream_end", "RemoveRemoteMonitor::StreamEnd"], ["disconnect", "RemoveRemoteMonitor::Disconnect"]], doc = "When a remote monitor is removed from Windows: `never` (default), `stream_end` or `disconnect`." }
 
 [[setting]]
-key = "remote_monitor_terminate_on_first_request"
+key = "remote_takeover_confirm"
 part = "display_extras"
-type = "bool"
-default = false
+type = "enum"
+default = "always"
 category = "library"
 group = "App behavior"
-label = "Allow instant quit from other devices"
-description = "Let another paired device quit the running game immediately without confirmation. When off, it must confirm within 60 seconds."
-control = { kind = "toggle" }
-
-[[setting]]
-key = "remote_monitor_confirm_app_replacement"
-part = "display_extras"
-type = "bool"
-default = true
-category = "library"
-group = "App behavior"
-label = "Confirm before replacing running app"
-description = "Require a second confirmation before another device can close the active game to launch a different app."
-details = "Refuses the first launch request so Moonlight can warn the user; retrying within 60 seconds replaces the app. Remote Monitor and Remote Input attach without warning."
-control = { kind = "toggle" }
+label = "Confirm takeover from other devices"
+description = "Require a second confirmation within 60 seconds before another paired device can quit or replace the running game."
+details = "Always confirms both quitting and switching to a different app. Only when replacing allows instant quit while still confirming app switches. Never lets another device quit or replace immediately. Remote Monitor and Remote Input still attach without warning."
+validate = { kind = "select" }
+control = { kind = "select", options = [{ value = "always", label = "Always (quit and replace)" }, { value = "replace_only", label = "Only when replacing app" }, { value = "never", label = "Never (allow instant takeover)" }] }
+rust_accessor = { kind = "enum_ci", method = "remote_takeover_confirm", ret = "RemoteTakeoverConfirm", variants = [["always", "RemoteTakeoverConfirm::Always"], ["replace_only", "RemoteTakeoverConfirm::ReplaceOnly"], ["never", "RemoteTakeoverConfirm::Never"]], doc = "Confirmation before another device quits or replaces the running app (`always` by default, `replace_only`, or `never`)." }
 
 [[setting]]
 key = "frame_limiter_enable"

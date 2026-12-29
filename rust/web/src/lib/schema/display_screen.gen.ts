@@ -1,6 +1,6 @@
 // Generated from rust/core/config/settings.toml by tools/generated_docs.py; do not edit by hand.
 import { type Setting } from '../settings-types';
-import { VIRTUAL_DISPLAY_OS_GATE, on, read, scales, swapChainWords, virtualDisplayOs } from './rules.gen';
+import { VIRTUAL_DISPLAY_OS_GATE, read, scales, swapChainWords, virtualDisplayOs } from './rules.gen';
 
 export const settings: Setting[] = [
   {
@@ -47,19 +47,6 @@ export const settings: Setting[] = [
     default: 0,
     visibleWhen: virtualDisplayOs,
     hostGated: VIRTUAL_DISPLAY_OS_GATE,
-  },
-  {
-    key: 'dd_activate_virtual_display',
-    label: 'Force virtual display',
-    description: 'Always create a virtual display even if Virtual display is turned off globally, per device, or per app.',
-    details: 'Devices or apps explicitly requesting a specific physical monitor still receive that monitor.',
-    category: 'display',
-    group: 'Streamed display',
-    control: { kind: 'toggle' },
-    default: false,
-    inactiveHint: 'Only needed when Virtual display is Off or unset.',
-    visibleWhen: (values) => virtualDisplayOs(values) && (['', 'disabled'].includes(read(values, 'virtual_display_mode', '')) || on(values, 'dd_activate_virtual_display', false)),
-    advanced: true,
   },
   {
     key: 'virtual_display_d3d12',
@@ -189,23 +176,12 @@ export const settings: Setting[] = [
   {
     key: 'dd_snapshot_restore_hotkey',
     label: 'Emergency restore hotkey',
-    description: 'Key (F1-F24, letter, or digit) that ends all streams and restores your monitors if displays ever get stuck.',
-    details: 'Pressed with the Restore hotkey modifiers (default Ctrl+Alt+Shift). Also accepts hex virtual-key codes (e.g. 0x2E). Leave empty or set to off to disable.',
+    description: 'Keyboard shortcut (for example, Ctrl+Alt+Shift+F9) that ends all streams and restores your monitors if displays ever get stuck.',
+    details: 'Combines modifiers (Ctrl, Alt, Shift, Win) and a key (F1-F24, letter, digit, or hex virtual-key code such as 0x2E) joined with +. A bare key defaults to Ctrl+Alt+Shift; prefix with None+ for a single-key trigger. Leave empty or set to off to disable.',
     category: 'display',
     group: 'After a stream',
-    control: { kind: 'text', placeholder: 'Off', mono: true },
+    control: { kind: 'text', placeholder: 'Off (e.g. Ctrl+Alt+Shift+F9)', mono: true },
     default: '',
-  },
-  {
-    key: 'dd_snapshot_restore_hotkey_modifiers',
-    label: 'Restore hotkey modifiers',
-    description: 'Modifier keys held with the emergency restore hotkey (ctrl, alt, shift, win joined with +). Set to none for a single-key trigger.',
-    category: 'display',
-    group: 'After a stream',
-    control: { kind: 'text', placeholder: 'ctrl+alt+shift', mono: true },
-    default: 'ctrl+alt+shift',
-    inactiveHint: 'Set an Emergency restore hotkey to use this setting.',
-    visibleWhen: (values) => !['', '0', 'none', 'off', 'disabled'].includes(String(values.dd_snapshot_restore_hotkey ?? '').trim().toLowerCase()),
   },
   {
     key: 'remote_monitor_mute_audio',

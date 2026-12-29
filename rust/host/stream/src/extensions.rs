@@ -421,7 +421,7 @@ fn virtual_display_active(
                 crate::process::app_bool(a, "virtual-display", false)
                     || crate::process::app_bool(a, "virtual-screen", false)
             }),
-            configured: mode != "disabled" || config.boolean("dd_activate_virtual_display", false),
+            configured: mode != "disabled",
             output_override,
             configured_output,
             headless: false,
@@ -435,7 +435,7 @@ fn virtual_display_active(
     };
     butterpollo_media_policy::display_policy::VirtualDisplayRequest {
         client_forced: background,
-        configured: mode != "disabled" || config.boolean("dd_activate_virtual_display", false),
+        configured: mode != "disabled",
         configured_output,
         ..Default::default()
     }

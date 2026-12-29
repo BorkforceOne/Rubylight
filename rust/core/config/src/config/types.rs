@@ -120,6 +120,18 @@ pub enum RemoveRemoteMonitor {
     Disconnect,
 }
 
+/// Confirmation required before another paired device quits or replaces a running app
+/// (`Config::remote_takeover_confirm`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RemoteTakeoverConfirm {
+    /// Require confirmation before quitting or replacing the running app.
+    Always,
+    /// Allow instant quit, but confirm before replacing with a different app.
+    ReplaceOnly,
+    /// Allow another paired device to quit or replace immediately.
+    Never,
+}
+
 /// `keyboard_layout`: the layout the host types a device's keys with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyboardLayoutSetting {

@@ -10,17 +10,25 @@ pub use super::retired_gen::{
 };
 use super::unquote;
 pub use fold::{
-    AUTO_UPDATE, BITRATE_ADAPTATION, CONGESTION, DD_DISCONNECT_BEHAVIOR, DD_REVERT_ON_DISCONNECT,
-    HDR_OPTION, HDR_REQUEST, HOST_PACING, LINK_RATE, PACING_RATE, PACKET_PACING, PYROWAVE_FEC,
-    REMOTE_CLIENT_DISCONNECT, REMOTE_STREAM_END, REMOVE_REMOTE_MONITOR, UPDATE_CHECK_INTERVAL,
-    UPDATES, WIRELESS_PACING, fold_bitrate_adaptation, fold_bitrate_adaptation_decided,
-    fold_disconnect_behavior, fold_library_sync, fold_packet_pacing, fold_packet_pacing_decided,
-    fold_pyrowave_fec, fold_remove_remote_monitor, fold_remove_remote_monitor_decided,
-    fold_updates, folded_bitrate_adaptation, folded_bitrate_adaptation_below,
-    folded_disconnect_behavior, folded_hdr, folded_in_layer, folded_packet_pacing,
-    folded_packet_pacing_below, folded_remove_remote_monitor, folded_remove_remote_monitor_below,
-    folded_updates, holds_retired_settings, is_pre_7_0_retired_key, predates_7_0_migrations,
-    pyrowave_fec_is_default,
+    AUTO_DUALSENSE_FEATURES, AUTO_UPDATE, BITRATE_ADAPTATION, CONGESTION,
+    DD_ACTIVATE_VIRTUAL_DISPLAY, DD_DISCONNECT_BEHAVIOR, DD_RESTORE_HOTKEY,
+    DD_RESTORE_HOTKEY_MODIFIERS, DD_REVERT_ON_DISCONNECT, HDR_OPTION, HDR_REQUEST, HOST_PACING,
+    LINK_RATE, MOTION_AS_DS4, NVENC_HIGH_REFRESH, NVENC_TWOPASS, PACING_RATE, PACKET_PACING,
+    REMOTE_CLIENT_DISCONNECT, REMOTE_CONFIRM_REPLACE, REMOTE_STREAM_END, REMOTE_TAKEOVER_CONFIRM,
+    REMOTE_TERMINATE_FIRST, REMOVE_REMOTE_MONITOR, TOUCHPAD_AS_DS4, UPDATE_CHECK_INTERVAL, UPDATES,
+    VIRTUAL_DISPLAY_MODE, WIRELESS_PACING, fold_activate_virtual_display,
+    fold_activate_virtual_display_decided, fold_auto_dualsense, fold_auto_dualsense_decided,
+    fold_bitrate_adaptation, fold_bitrate_adaptation_decided, fold_disconnect_behavior,
+    fold_library_sync, fold_nvenc_twopass, fold_nvenc_twopass_decided, fold_packet_pacing,
+    fold_packet_pacing_decided, fold_remote_takeover_confirm, fold_remote_takeover_confirm_decided,
+    fold_remove_remote_monitor, fold_remove_remote_monitor_decided, fold_restore_hotkey,
+    fold_updates, folded_activate_virtual_display_below, folded_auto_dualsense,
+    folded_auto_dualsense_below, folded_bitrate_adaptation, folded_bitrate_adaptation_below,
+    folded_disconnect_behavior, folded_hdr, folded_in_layer, folded_nvenc_twopass,
+    folded_packet_pacing, folded_packet_pacing_below, folded_remote_takeover_confirm,
+    folded_remote_takeover_confirm_below, folded_remove_remote_monitor,
+    folded_remove_remote_monitor_below, folded_restore_hotkey, folded_updates,
+    holds_retired_settings, is_pre_7_0_retired_key, predates_7_0_migrations,
 };
 pub(super) use fold::{fold_min_qp, fold_min_qp_values};
 
@@ -215,8 +223,11 @@ pub fn migrate_overrides(overrides: &mut serde_json::Map<String, serde_json::Val
     }
     changed |= fold_bitrate_adaptation_decided(overrides);
     changed |= fold_packet_pacing_decided(overrides);
-    changed |= fold_pyrowave_fec(overrides);
     changed |= fold_remove_remote_monitor_decided(overrides);
+    changed |= fold_remote_takeover_confirm_decided(overrides);
+    changed |= fold_activate_virtual_display_decided(overrides);
+    changed |= fold_auto_dualsense_decided(overrides);
+    changed |= fold_nvenc_twopass_decided(overrides);
     changed |= fold_disconnect_behavior(overrides);
     changed |= fold_min_qp(overrides, |_| false, false);
     let before = overrides.len();
@@ -295,11 +306,33 @@ pub fn migrate_app(app: &mut serde_json::Map<String, serde_json::Value>) -> bool
             }
         }
     }
+    let app_vd_mode = app
+        .get("virtual-display-mode")
+        .and_then(serde_json::Value::as_str)
+        .filter(|mode| !mode.is_empty())
+        .map(str::to_owned);
+    let mut activated_virtual = false;
     if let Some(overrides) = app
         .get_mut("config-overrides")
         .and_then(serde_json::Value::as_object_mut)
     {
+        activated_virtual = overrides
+            .get(DD_ACTIVATE_VIRTUAL_DISPLAY)
+            .is_some_and(|value| app_switch(Some(value)));
+        // When the app itself sets `virtual-display-mode`, fold `dd_activate_virtual_display`
+        // against that mode so `shared`/`per_client` is preserved and `disabled` becomes `per_client`.
+        if let Some(mode) = app_vd_mode.as_deref() {
+            changed |= fold_activate_virtual_display(overrides, mode);
+        }
         changed |= migrate_overrides(overrides);
+    }
+    if activated_virtual
+        && app_vd_mode
+            .as_deref()
+            .is_some_and(|mode| mode.eq_ignore_ascii_case("disabled"))
+    {
+        app.insert("virtual-display-mode".to_owned(), "per_client".into());
+        changed = true;
     }
     for block in app
         .get_mut(DEVICE_OVERRIDES_SETTING)

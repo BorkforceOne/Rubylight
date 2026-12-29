@@ -17,7 +17,7 @@ const windowsOnly = new Set([
 ]);
 
 // The Linux NVENC backend consumes these options. AMF's controls do not apply to VA-API.
-const nvenc = new Set(['nvenc_preset', 'nvenc_twopass', 'nvenc_high_refresh', 'nvenc_split_encode', 'nvenc_vbv_increase']);
+const nvenc = new Set(['nvenc_preset', 'nvenc_twopass', 'nvenc_split_encode', 'nvenc_vbv_increase']);
 
 export function linuxGamepad({ value }: Option): boolean {
   return !value.startsWith('vigem_') && value !== 'xinput_x360';

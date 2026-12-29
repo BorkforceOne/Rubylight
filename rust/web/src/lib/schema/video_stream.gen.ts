@@ -1,7 +1,7 @@
 // Generated from rust/core/config/settings.toml by tools/generated_docs.py; do not edit by hand.
 import { nvidiaGate, nvidiaReason, type Setting } from '../settings-types';
 import { SETTING, defaultPreset, presets } from '../stream-presets';
-import { on, pyrowaveCustomFec, read, rtxVideo, streamsWindow } from './rules.gen';
+import { on, read, rtxVideo, rtxVideoZeroIntensityCaution, streamsWindow } from './rules.gen';
 
 export const settings: Setting[] = [
   {
@@ -128,14 +128,15 @@ export const settings: Setting[] = [
   {
     key: 'rtx_video_intensity',
     label: 'Enhancement strength',
-    description: 'Intensity of RTX Video enhancement (0 to 100). Set to 0 for no effect.',
-    details: "Maps to NVIDIA's four quality tiers: 1-25 (lightest) through 76-100 (strongest).",
+    description: 'NVIDIA RTX Video quality tier. Higher levels clean up compression and sharpen more at higher GPU load; Off leaves pictures unchanged.',
+    details: 'NVIDIA RTX Video supports four discrete quality tiers (Levels 1 to 4). Earlier saved 0-100 values map directly to their tier (1-25, 26-50, 51-75, 76-100).',
     category: 'video',
     group: 'RTX Video enhancement',
-    control: { kind: 'number', min: 0, max: 100, step: 1 },
+    control: { kind: 'select', options: [{ value: '0', label: 'Off' }, { value: '25', label: 'Level 1 (Low)' }, { value: '50', label: 'Level 2 (Medium)' }, { value: '75', label: 'Level 3 (High)' }, { value: '100', label: 'Level 4 (Ultra)' }] },
     default: 100,
     inactiveHint: 'Requires NVIDIA components (Settings › Picture › Integrations) and a supported NVIDIA GPU driver.',
     visibleWhen: rtxVideo,
+    cautionWhen: rtxVideoZeroIntensityCaution,
     hostGated: nvidiaGate,
     hostReason: nvidiaReason('rtx_video'),
   },
@@ -228,16 +229,6 @@ export const settings: Setting[] = [
     defaultText: 'Automatic',
   },
   {
-    key: 'limit_framerate',
-    label: 'Lock to launch frame rate',
-    description: 'Encode at the frame rate requested at app launch instead of higher stream rates requested afterward. Keep off so 120/240 Hz clients work.',
-    details: "When off, streams follow the client's requested stream frame rate while staying within the same bitrate budget.",
-    category: 'video',
-    group: 'Frame pacing',
-    control: { kind: 'toggle' },
-    default: false,
-  },
-  {
     key: 'max_bitrate',
     label: 'Maximum bitrate',
     description: 'Set a limit in Mbps or use 0 to let each device choose.',
@@ -251,23 +242,12 @@ export const settings: Setting[] = [
     key: 'fec_percentage',
     label: 'Error correction (FEC)',
     description: 'Extra recovery data sent to repair lost network packets. Higher values handle packet loss better but reduce video quality at the same bitrate.',
-    details: "Percentage of each frame's video packets sent as recovery data instead of picture. While nothing is chosen here, a device on the same wired network starts at 10%, and pictures that repair a loss keep 20%. Applies to every codec, PyroWave included. The host-wide limit is 80%: above it the encoder's share of the bitrate would leave too little picture, so saves above 80% are refused. Clients like Nightjar can request up to 50% for one stream. PyroWave's critical-layer share below is separate: it counts parity against the critical layer only, so it may exceed this wire share.",
+    details: "Percentage of each frame's video packets sent as recovery data instead of picture. While nothing is chosen here, a device on the same wired network starts at 10%, and pictures that repair a loss keep 20%. Applies to every codec, PyroWave included. The host-wide limit is 80%: above it the encoder's share of the bitrate would leave too little picture, so saves above 80% are refused. Clients like Nightjar can request up to 50% for one stream.",
     category: 'video',
     group: 'Bitrate and network',
     control: { kind: 'number', min: 0, max: 80, step: 1, unit: '%' },
     default: 20,
     defaultText: 'Automatic',
-  },
-  {
-    key: 'pyrowave_critical_fec_percentage',
-    label: 'PyroWave error correction',
-    description: 'Legacy separate error correction value for PyroWave. Reset to default to follow Error correction (FEC).',
-    details: "Protects critical low-frequency image data on newer clients or full frames on older ones. Set to 0 to disable. Unlike Error correction (FEC), this counts parity against the critical layer only, not the whole wire budget, so its range is the protocol's 0 to 255 percent; the PyroWave sender still keeps the picture inside the stream's bitrate.",
-    category: 'video',
-    group: 'Bitrate and network',
-    control: { kind: 'number', min: 0, max: 255, step: 1, unit: '%' },
-    default: 20,
-    visibleWhen: pyrowaveCustomFec,
   },
   {
     key: 'packet_pacing',

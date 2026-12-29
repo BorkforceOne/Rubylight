@@ -171,7 +171,6 @@ fn check_display_and_mode_values(next: &Config, changed: &dyn Fn(&str) -> bool) 
         }
     }
     for key in [
-        "dd_activate_virtual_display",
         "stream_mic",
         "controller",
         "stream_audio",
@@ -292,7 +291,6 @@ mod tests {
         for bad in [
             json!({"fec_percentage": 81}),
             json!({"fec_percentage": -1}),
-            json!({"pyrowave_critical_fec_percentage": 256}),
             json!({"max_bitrate": -10}),
             json!({"hevc_mode": 9}),
             json!({"hdr_peak_brightness": 100}),
@@ -324,7 +322,6 @@ mod tests {
         for good in [
             json!({"audio_capture_mode": "display"}),
             json!({"fec_percentage": 80}),
-            json!({"pyrowave_critical_fec_percentage": 255}),
             json!({"max_bitrate": 0}),
             json!({"dd_manual_rotation": 270}),
             json!({"dd_manual_resolution": "2560x1440"}),

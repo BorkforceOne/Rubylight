@@ -2,10 +2,12 @@
 use super::catalog_gen;
 use super::retired;
 use super::{
-    BITRATE_ADAPTATION, Config, HDR_OPTION, HDR_REQUEST, LIBRARY_SYNC_OPTIONS, PACKET_PACING,
-    REMOVE_REMOTE_MONITOR, RENAMED_KEYS, UPDATES, current_name, fold_bitrate_adaptation,
-    fold_disconnect_behavior, fold_packet_pacing, fold_remove_remote_monitor, fold_updates,
-    folded_hdr, folded_in_layer, removed, replacement, unquote,
+    BITRATE_ADAPTATION, Config, DD_RESTORE_HOTKEY, HDR_OPTION, HDR_REQUEST, LIBRARY_SYNC_OPTIONS,
+    NVENC_TWOPASS, PACKET_PACING, REMOTE_TAKEOVER_CONFIRM, REMOVE_REMOTE_MONITOR, RENAMED_KEYS,
+    UPDATES, VIRTUAL_DISPLAY_MODE, current_name, fold_activate_virtual_display,
+    fold_auto_dualsense, fold_bitrate_adaptation, fold_disconnect_behavior, fold_nvenc_twopass,
+    fold_packet_pacing, fold_remote_takeover_confirm, fold_remove_remote_monitor,
+    fold_restore_hotkey, fold_updates, folded_hdr, folded_in_layer, removed, replacement, unquote,
 };
 use anyhow::{Result, bail};
 use std::path::Path;
@@ -84,6 +86,14 @@ impl Config {
         fold_bitrate_adaptation(layer, self.get(BITRATE_ADAPTATION, "on"));
         fold_packet_pacing(layer, self.get(PACKET_PACING, "auto"));
         fold_remove_remote_monitor(layer, self.get(REMOVE_REMOTE_MONITOR, "never"));
+        fold_remote_takeover_confirm(layer, self.get(REMOTE_TAKEOVER_CONFIRM, "always"));
+        fold_activate_virtual_display(layer, self.get(VIRTUAL_DISPLAY_MODE, ""));
+        fold_auto_dualsense(layer, self.auto_dualsense_features());
+        fold_nvenc_twopass(
+            layer,
+            self.get(NVENC_TWOPASS, ""),
+            self.get("stream_preset", ""),
+        );
     }
     pub fn update_with(
         &mut self,
@@ -129,8 +139,12 @@ impl Config {
         // console or an API caller sends them, fold into Adaptive bitrate,
         // Packet pacing and Remove remote monitor unless those are sent too.
         self.fold_layer(&mut object);
-        // Likewise the two disconnect settings fold into the disconnect behavior.
+        // Likewise the disconnect, restore hotkey, min QP and update settings fold.
         fold_disconnect_behavior(&mut object);
+        fold_restore_hotkey(
+            &mut object,
+            self.values.get(DD_RESTORE_HOTKEY).map(String::as_str),
+        );
         retired::fold_min_qp(&mut object, |key| self.values.contains_key(key), true);
         fold_updates(&mut object, self.get(UPDATES, "tell_me"));
         object.retain(|key, _| !removed(key));
@@ -194,16 +208,6 @@ impl Config {
         let changed = |key: &str| object.contains_key(key) && next.values.contains_key(key);
         catalog_gen::validate_changed(&next, &|key| changed(key) && !linux_encoder(&next, key))?;
         extra_validate(&next, &changed)?;
-        // A PyroWave share equal to Error correction is that share; deduplicate only after
-        // validation so invalid values are rejected rather than silently erased.
-        if let Some(pyrowave) = next.values.get(retired::PYROWAVE_FEC)
-            && retired::pyrowave_fec_is_default(
-                Some(pyrowave),
-                next.values.get("fec_percentage").map(String::as_str),
-            )
-        {
-            next.values.remove(retired::PYROWAVE_FEC);
-        }
         *self = next;
         Ok(())
     }

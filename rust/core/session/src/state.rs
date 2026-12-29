@@ -458,12 +458,33 @@ impl PairedState {
                     c.uuid = uuid::Uuid::new_v4().to_string();
                     ids.insert(c.uuid.clone());
                 }
+                let client_vd_mode = c
+                    .extra
+                    .get("virtual_display_mode")
+                    .and_then(Value::as_str)
+                    .filter(|m| !m.is_empty() && *m != "global")
+                    .map(str::to_owned);
+                let mut activated_virtual = false;
                 if let Some(overrides) = c
                     .extra
                     .get_mut("config_overrides")
                     .and_then(Value::as_object_mut)
                 {
+                    activated_virtual = overrides
+                        .get(butterpollo_config::config::DD_ACTIVATE_VIRTUAL_DISPLAY)
+                        .is_some_and(|v| v == true || v == "true");
+                    if let Some(mode) = client_vd_mode.as_deref() {
+                        butterpollo_config::config::fold_activate_virtual_display(overrides, mode);
+                    }
                     butterpollo_config::config::migrate_overrides(overrides);
+                }
+                if activated_virtual
+                    && client_vd_mode
+                        .as_deref()
+                        .is_some_and(|m| m.eq_ignore_ascii_case("disabled"))
+                {
+                    c.extra
+                        .insert("virtual_display_mode".into(), "per_client".into());
                 }
                 unique.push(c);
                 continue;
@@ -491,12 +512,33 @@ impl PairedState {
             }
             // A device's own settings, such as a ViGEmBus controller type,
             // take their current values; the host saves the state it loads.
+            let client_vd_mode = c
+                .extra
+                .get("virtual_display_mode")
+                .and_then(Value::as_str)
+                .filter(|m| !m.is_empty() && *m != "global")
+                .map(str::to_owned);
+            let mut activated_virtual = false;
             if let Some(overrides) = c
                 .extra
                 .get_mut("config_overrides")
                 .and_then(Value::as_object_mut)
             {
+                activated_virtual = overrides
+                    .get(butterpollo_config::config::DD_ACTIVATE_VIRTUAL_DISPLAY)
+                    .is_some_and(|v| v == true || v == "true");
+                if let Some(mode) = client_vd_mode.as_deref() {
+                    butterpollo_config::config::fold_activate_virtual_display(overrides, mode);
+                }
                 butterpollo_config::config::migrate_overrides(overrides);
+            }
+            if activated_virtual
+                && client_vd_mode
+                    .as_deref()
+                    .is_some_and(|m| m.eq_ignore_ascii_case("disabled"))
+            {
+                c.extra
+                    .insert("virtual_display_mode".into(), "per_client".into());
             }
             unique.push(c);
         }

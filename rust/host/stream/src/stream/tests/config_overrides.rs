@@ -311,6 +311,44 @@ fn nvenc_high_refresh_follows_device_and_app_overrides() {
         json!({"nvenc_high_refresh":false}),
     );
     assert_eq!(passes(&device), MULTI_PASS_QUARTER_RES);
+
+    // Host `stream_preset = lowest_latency` and explicit `nvenc_twopass = full_res`
+    // take priority over a device override `nvenc_high_refresh = true`.
+    let stream_60 = butterpollo_media_policy::rtsp::Negotiated {
+        codec: 1,
+        fps: 60,
+        ..Default::default()
+    };
+    f.host.apps.write().unwrap()[0]
+        .extra
+        .remove("config-overrides");
+    *f.host.config.write().unwrap() = Config::parse("stream_preset = lowest_latency\n").unwrap();
+    let cfg_lowest = effective_config(&f.host, &f.launch(device.clone(), Role::Stream)).unwrap();
+    assert_eq!(
+        Tuning::new(&cfg_lowest, &stream_60).unwrap().multipass,
+        MULTI_PASS_DISABLED
+    );
+
+    *f.host.config.write().unwrap() = Config::parse("nvenc_twopass = full_res\n").unwrap();
+    let cfg_full = effective_config(&f.host, &f.launch(device.clone(), Role::Stream)).unwrap();
+    assert_eq!(
+        Tuning::new(&cfg_full, &stream).unwrap().multipass,
+        butterpollo_media_policy::nvenc::MULTI_PASS_FULL_RES
+    );
+
+    // Host `virtual_display_mode = shared` is preserved when an override carries
+    // retired `dd_activate_virtual_display = true`.
+    *f.host.config.write().unwrap() = Config::parse("virtual_display_mode = shared\n").unwrap();
+    device.extra.insert(
+        "config_overrides".into(),
+        json!({"dd_activate_virtual_display": true}),
+    );
+    let cfg_shared = effective_config(&f.host, &f.launch(device.clone(), Role::Stream)).unwrap();
+    assert_eq!(cfg_shared.virtual_display_mode(true), "shared");
+
+    *f.host.config.write().unwrap() = Config::parse("virtual_display_mode = disabled\n").unwrap();
+    let cfg_forced = effective_config(&f.host, &f.launch(device, Role::Stream)).unwrap();
+    assert_eq!(cfg_forced.virtual_display_mode(true), "per_client");
 }
 #[test]
 fn stream_presets_fill_the_host_and_a_device_or_app_can_pick_its_own() {

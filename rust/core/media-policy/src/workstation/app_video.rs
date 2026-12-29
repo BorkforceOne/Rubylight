@@ -35,7 +35,6 @@ const ENCODER_TUNING: &[&str] = &[
     "amd_preanalysis",
     "amd_vbaq",
     "amd_enforce_hrd",
-    "amd_coder",
     "amd_ltr_frames",
     "amd_high_motion_quality_boost",
     "amd_smart_access_video",
@@ -52,7 +51,6 @@ const ENCODER_TUNING: &[&str] = &[
     "nvenc_split_encode",
     "nvenc_vbv_increase",
     "nvenc_weighted_prediction",
-    "nvenc_h264_cavlc",
     "nvenc_insert_filler_data",
     "nvenc_min_qp_h264",
     "nvenc_min_qp_hevc",
@@ -405,8 +403,6 @@ pub struct AppVideo {
         skip_serializing_if = "is_default_nvenc_preset"
     )]
     nvenc_preset: u8,
-    #[serde(default, skip_serializing_if = "is_false")]
-    pub nvenc_high_refresh: bool,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     nvenc_realtime_hags: bool,
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
@@ -475,7 +471,6 @@ impl AppVideo {
         let amd_realtime_gpu_priority =
             parse_bool_setting(config, "amd_realtime_gpu_priority", false)?;
         let nvenc_preset = parse_nvenc_preset(config)?;
-        let nvenc_high_refresh = parse_bool_setting(config, "nvenc_high_refresh", false)?;
         let nvenc_realtime_hags = parse_bool_setting(config, "nvenc_realtime_hags", true)?;
         let hdr_dynamic_metadata = parse_bool_setting(config, "hdr_dynamic_metadata", true)?;
         let sdr_tone_map = parse_bool_setting(config, "hdr_sdr_tone_map", negotiated.sdr_tone_map)?;
@@ -508,7 +503,6 @@ impl AppVideo {
             amd_quality,
             amd_realtime_gpu_priority,
             nvenc_preset,
-            nvenc_high_refresh,
             nvenc_realtime_hags,
             hdr_dynamic_metadata,
             own_size: false,
@@ -698,11 +692,6 @@ impl AppVideo {
                 .values
                 .insert("nvenc_preset".into(), self.nvenc_preset.to_string());
         }
-        if self.nvenc_high_refresh {
-            config
-                .values
-                .insert("nvenc_high_refresh".into(), "true".into());
-        }
         if !self.nvenc_realtime_hags {
             config
                 .values
@@ -775,7 +764,6 @@ mod tests {
             ("amd_preanalysis", "true"),
             ("amd_vbaq", "enabled"),
             ("amd_enforce_hrd", "true"),
-            ("amd_coder", "cavlc"),
             ("amd_ltr_frames", "0"),
             ("amd_high_motion_quality_boost", "disabled"),
             ("amd_smart_access_video", "enabled"),
@@ -792,7 +780,6 @@ mod tests {
             ("nvenc_split_encode", "four_strips"),
             ("nvenc_vbv_increase", "350"),
             ("nvenc_weighted_prediction", "true"),
-            ("nvenc_h264_cavlc", "true"),
             ("nvenc_insert_filler_data", "false"),
             ("nvenc_min_qp_h264", "10"),
             ("nvenc_min_qp_hevc", "15"),
@@ -883,7 +870,7 @@ mod tests {
         host_config.values.insert("nvenc_preset".into(), "5".into());
         host_config
             .values
-            .insert("nvenc_high_refresh".into(), "true".into());
+            .insert("nvenc_twopass".into(), "below_120".into());
         host_config
             .values
             .insert("nvenc_realtime_hags".into(), "false".into());
@@ -954,7 +941,7 @@ mod tests {
         assert_eq!(expanded_c.get("amd_quality", "speed"), "balanced");
         assert!(expanded_c.boolean("amd_realtime_gpu_priority", false));
         assert_eq!(expanded_c.integer("nvenc_preset", 1), 5);
-        assert!(expanded_c.boolean("nvenc_high_refresh", false));
+        assert_eq!(expanded_c.get("nvenc_twopass", ""), "below_120");
         assert!(!expanded_c.boolean("nvenc_realtime_hags", true));
         assert!(!expanded_c.hdr_dynamic_metadata());
         assert!(expanded_c.hdr_sdr_tone_map());

@@ -489,27 +489,16 @@ fn quoted_paths_virtual_display_mode_log_level_and_case_insensitive_enums_parse_
 }
 
 #[test]
-fn pyrowave_fec_invalid_update_is_rejected_without_erasing_saved_value() {
-    let mut cfg = Config::parse("pyrowave_critical_fec_percentage = 40\n").unwrap();
-    assert!(
-        cfg.update(
-            serde_json::json!({"pyrowave_critical_fec_percentage": "not-a-number"})
-                .as_object()
-                .unwrap()
-        )
-        .is_err()
-    );
-    assert_eq!(cfg.pyrowave_fec_percentage(), 40);
-
-    // Valid value equal to fec_percentage still deduplicates after validation.
+fn pyrowave_fec_removed_key_is_dropped_on_update_without_affecting_fec_percentage() {
+    let mut cfg = Config::parse("fec_percentage = 35\n").unwrap();
     cfg.update(
-        serde_json::json!({"pyrowave_critical_fec_percentage": 20})
+        serde_json::json!({"pyrowave_critical_fec_percentage": 40})
             .as_object()
             .unwrap(),
     )
     .unwrap();
     assert!(!cfg.values.contains_key("pyrowave_critical_fec_percentage"));
-    assert_eq!(cfg.pyrowave_fec_percentage(), 20);
+    assert_eq!(cfg.pyrowave_fec_percentage(), 35);
 }
 
 #[test]
@@ -537,14 +526,6 @@ fn null_or_empty_override_layers_do_not_clobber_inherited_settings() {
         .clone();
     assert!(!migrate_overrides(&mut hdr));
     assert_eq!(hdr["dd_hdr_request_override"], "force_on");
-
-    let mut fec =
-        serde_json::json!({"fec_percentage": null, "pyrowave_critical_fec_percentage": 20})
-            .as_object()
-            .unwrap()
-            .clone();
-    assert!(!migrate_overrides(&mut fec));
-    assert_eq!(fec["pyrowave_critical_fec_percentage"], 20);
 
     let mut bitrate =
         serde_json::json!({"link_rate_adaptation": false, "congestion_control": null})

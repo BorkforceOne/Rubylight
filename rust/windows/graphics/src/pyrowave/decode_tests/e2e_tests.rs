@@ -406,9 +406,7 @@ fn quality_sweep(width: u32, height: u32, critical_fec: usize) -> Result<()> {
         "PYROWAVE_QUALITY_ENV {}",
         serde_json::json!({"adapter":gpu.display.adapter,"bitstream":pyrowave::BITSTREAM_ID})
     );
-    let tuning = Config::parse(&format!(
-        "pyrowave_critical_fec_percentage = {critical_fec}"
-    ))?;
+    let tuning = Config::parse(&format!("fec_percentage = {critical_fec}"))?;
     for scene in [Scene::Desktop, Scene::Game, Scene::Dark] {
         for hdr in [false, true] {
             for yuv444 in [false, true] {

@@ -423,8 +423,9 @@ fn on_screen_steam_controls_get_a_steam_controller_in_a_steam_app_while_steam_ru
             );
         }
     }
-    // Without motion selecting a DualSense, a driver lacking the profile gives an Xbox pad.
-    let mut plain = Policy::resolve(&Config::parse("motion_as_ds4=false\n").unwrap()).unwrap();
+    // Without automatic DualSense features, a driver lacking the profile gives an Xbox pad.
+    let mut plain =
+        Policy::resolve(&Config::parse("auto_dualsense_features=false\n").unwrap()).unwrap();
     plain.steam_app = true;
     assert_eq!(
         plain.controller_profile(0, 1, 0x630, vhf, true),

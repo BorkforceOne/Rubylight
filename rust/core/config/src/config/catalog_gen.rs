@@ -3,8 +3,8 @@
 
 use super::{
     BitrateAdaptation, Config, DisplayAdjust, MAX_STREAM_RESOLUTION, PrivacyCurtainMode,
-    QuickSuspendMode, RemoveRemoteMonitor, SwapChainChoice, TouchMode, UpdatesMode, invalid,
-    parse_boolean, parse_integer, parse_max_stream_resolution, unquote,
+    QuickSuspendMode, RemoteTakeoverConfirm, RemoveRemoteMonitor, SwapChainChoice, TouchMode,
+    UpdatesMode, invalid, parse_boolean, parse_integer, parse_max_stream_resolution, unquote,
 };
 use anyhow::{Result, bail};
 use std::path::PathBuf;
@@ -37,8 +37,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "ds4_back_as_touchpad_click",
     "back_button_timeout",
     "guide_button_chord",
-    "motion_as_ds4",
-    "touchpad_as_ds4",
+    "auto_dualsense_features",
     "back_grip_r4",
     "back_grip_l4",
     "back_grip_r5",
@@ -87,7 +86,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "dd_disconnect_behavior",
     "dd_hold_layout_while_paused",
     "dd_paused_virtual_display_timeout_secs",
-    "dd_activate_virtual_display",
+    "virtual_display_mode",
     "dd_virtual_display_scale",
     "virtual_display_d3d12",
     "max_bitrate",
@@ -97,7 +96,6 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "fec_percentage",
     "packet_pacing",
     "bitrate_adaptation",
-    "pyrowave_critical_fec_percentage",
     "hevc_mode",
     "av1_mode",
     "capture",
@@ -121,7 +119,6 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "amd_quality",
     "amd_preanalysis",
     "amd_vbaq",
-    "amd_coder",
     "amd_ltr_frames",
     "amd_smart_access_video",
     "amd_split_frame",
@@ -142,9 +139,7 @@ pub const OVERRIDE_ALLOWED: &[&str] = &[
     "nvenc_min_qp_h264",
     "nvenc_min_qp_hevc",
     "nvenc_min_qp_av1",
-    "nvenc_h264_cavlc",
     "nvenc_insert_filler_data",
-    "nvenc_high_refresh",
     "nvenc_realtime_hags",
     "encoder_focus",
     "hdr_peak_brightness",
@@ -294,12 +289,11 @@ pub(super) const CHOICES: &[(&str, bool, &[&str])] = &[
     ("amd_usage", false, &["ultralowlatency", "lowlatency", "lowlatency_high_quality", "high_quality", "webcam", "transcoding", "auto"]),
     ("amd_quality", false, &["speed", "balanced", "quality", "auto"]),
     ("amd_rc", false, &["vbr_latency", "vbr_peak", "cbr", "qvbr", "hqvbr", "hqcbr", "cqp", "auto"]),
-    ("amd_coder", false, &["auto", "cabac", "cavlc", "ac", "vlc"]),
     ("amd_av1_latency_mode", false, &["auto", "none", "power_saving", "realtime", "lowest"]),
     ("amd_av1_tiles", false, &["0", "1", "2", "4"]),
     ("nvenc_rate_control", false, &["cbr", "vbr"]),
     ("nvenc_peak_bitrate_ratio", false, &["1", "1.25", "1.5", "2", "3"]),
-    ("nvenc_twopass", false, &["disabled", "quarter_res", "full_res"]),
+    ("nvenc_twopass", false, &["disabled", "below_120", "quarter_res", "full_res"]),
     ("nvenc_split_encode", false, &["auto", "driver_decides", "enabled", "disabled", "two_strips", "three_strips", "four_strips", "true", "forced", "false"]),
     ("virtual_display_mode", false, &["disabled", "per_client", "shared"]),
     ("virtual_display_layout", false, &["exclusive", "extended", "extended_primary", "extended_isolated", "extended_primary_isolated", "ensure_active", "ensure_primary", "ensure_only_display"]),
@@ -309,6 +303,7 @@ pub(super) const CHOICES: &[(&str, bool, &[&str])] = &[
     ("dd_refresh_rate_option", false, &["auto", "prefer_highest", "disabled", "manual"]),
     ("dd_disconnect_behavior", false, &["restore", "keep_while_paused"]),
     ("remove_remote_monitor", false, &["never", "stream_end", "disconnect"]),
+    ("remote_takeover_confirm", false, &["always", "replace_only", "never"]),
     ("frame_limiter_enable", true, &["auto", "always", "off", "true", "1", "yes", "on", "enabled", "enable", "false", "0", "no", "disabled", "disable", "none", "automatic"]),
     ("virtual_display_refresh", true, &["legacy", "enabled", "480hz", "vrr", "disabled", "0", "1", "480", "1000", "2x", "fixed-2x", "8x", "fixed-480hz", "enable", "true", "yes", "on", "smooth", "smoother", "fixed-1000hz", "1000hz", "disable", "false", "no", "off"]),
     ("rtss_frame_limit_type", true, &["auto", "async", "front edge sync", "back edge sync", "nvidia reflex", "reflex"]),
@@ -467,6 +462,11 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
     {
         bail!("steam_stick_touch_threshold must be between 0 and 30");
     }
+    if changed("auto_dualsense_features")
+        && parse_boolean(&next.values["auto_dualsense_features"]).is_none()
+    {
+        bail!("auto_dualsense_features must be true or false");
+    }
     if changed("back_button_timeout")
         && !parse_integer(&next.values["back_button_timeout"])
             .is_some_and(|n| (-1..=60000).contains(&n))
@@ -513,12 +513,6 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
         && !parse_integer(&next.values["fec_percentage"]).is_some_and(|n| (0..=80).contains(&n))
     {
         bail!("fec_percentage must be between 0 and 80");
-    }
-    if changed("pyrowave_critical_fec_percentage")
-        && !parse_integer(&next.values["pyrowave_critical_fec_percentage"])
-            .is_some_and(|n| (0..=255).contains(&n))
-    {
-        bail!("pyrowave_critical_fec_percentage must be between 0 and 255");
     }
     if changed("dvr_max_ram_mb")
         && !parse_integer(&next.values["dvr_max_ram_mb"]).is_some_and(|n| (128..=2048).contains(&n))
@@ -589,9 +583,6 @@ pub(super) fn validate_changed(next: &Config, changed: &dyn Fn(&str) -> bool) ->
         && parse_boolean(&next.values["nvenc_weighted_prediction"]).is_none()
     {
         bail!("nvenc_weighted_prediction must be true or false");
-    }
-    if changed("nvenc_h264_cavlc") && parse_boolean(&next.values["nvenc_h264_cavlc"]).is_none() {
-        bail!("nvenc_h264_cavlc must be true or false");
     }
     if changed("nvenc_insert_filler_data")
         && parse_boolean(&next.values["nvenc_insert_filler_data"]).is_none()
@@ -928,6 +919,10 @@ impl Config {
             0..=30,
         ) as u8
     }
+    /// Emulate a DualSense under Automatic gamepad selection when the client controller reports motion sensors or a touchpad (on by default).
+    pub fn auto_dualsense_features(&self) -> bool {
+        self.boolean("auto_dualsense_features", true)
+    }
     /// Whether the DSU motion server listens where other devices on the network can reach it (`dsu_server_lan`, off by default).
     pub fn dsu_server_lan(&self) -> bool {
         self.boolean("dsu_server_lan", false)
@@ -1003,6 +998,19 @@ impl Config {
             _ => {
                 invalid("remove_remote_monitor", value);
                 RemoveRemoteMonitor::Never
+            }
+        }
+    }
+    /// Confirmation before another device quits or replaces the running app (`always` by default, `replace_only`, or `never`).
+    pub fn remote_takeover_confirm(&self) -> RemoteTakeoverConfirm {
+        let value = self.get("remote_takeover_confirm", "always");
+        match unquote(value.trim()).to_ascii_lowercase().as_str() {
+            "always" => RemoteTakeoverConfirm::Always,
+            "replace_only" => RemoteTakeoverConfirm::ReplaceOnly,
+            "never" => RemoteTakeoverConfirm::Never,
+            _ => {
+                invalid("remote_takeover_confirm", value);
+                RemoteTakeoverConfirm::Always
             }
         }
     }
