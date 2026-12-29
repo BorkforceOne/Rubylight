@@ -983,6 +983,17 @@ client/protocol/vendor/egui_glow: its shaders compile on GPUs without highp in f
 it draws with 16-bit indices where OpenGL ES 2 has no 32-bit ones, and it uses no vertex
 array objects on OpenGL ES 2.0.
 
+ss4s
+
+Nightjar for LG webOS TVs corrects the H.264 start of the video decoder in LG's MStar M3 TVs
+(client/protocol/webos/src/vdec_guard.rs) with a port of modules/webos/utils/m3_kadp_fix.c from
+ss4s (https://github.com/mariotaku/ss4s), commit cb02e91bb744cc28761ffa6bb4f9ad1c74a3cffd, by
+Ningyuan Li (mariotaku). LGPL-3.0, conveyed here under GPL-3.0 as its section 2(b) allows. On
+2026-12-29 Rubylight (RamazanKara, https://github.com/RamazanKara/Rubylight, formerly
+Butterpollo) ported it to Rust, also looks the symbol up in locally opened libraries, ends the
+search with the function's mapping, unlocks every page of a match and restores its own
+protection, and flushes the instruction cache.
+
 libde265
 
 Nightjar desktop's last-resort software HEVC decoder (client/protocol/desktop-media/src/media/sw_hevc.rs)
