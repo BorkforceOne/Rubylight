@@ -93,6 +93,7 @@ impl SendLedger {
     /// set in `sent_mask` (up to 64 packets), handed to the socket at `at`, each with `overhead`
     /// bytes of IP and UDP framing on top. Preserves exact packet indices when interior datagrams
     /// were dropped (e.g. `WSAEMSGSIZE` or lossy test injection). Call from one thread at a time.
+    #[cfg(test)]
     pub fn record_slab_mask(
         &self,
         slab: &[u8],
@@ -130,8 +131,10 @@ impl SendLedger {
         }
     }
 
-    /// Like [`Self::record_slab_mask`] for a packetizer slab only: RTP
-    /// sequences and encryption counters both advance once per datagram.
+    /// Records the sent packets of a contiguous packetizer slab (`count` equal-sized `stride`
+    /// datagrams whose index bit is set in `sent_mask`, up to 64 packets), handed to the socket at
+    /// `at`, each with `overhead` bytes of IP and UDP framing on top. RTP sequences and encryption
+    /// counters both advance once per datagram across the slab. Call from one thread at a time.
     pub fn record_sequential_slab(
         &self,
         slab: &[u8],

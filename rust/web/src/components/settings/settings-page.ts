@@ -54,6 +54,7 @@ const prerequisite: Readonly<Record<string, string>> = {
   key_repeat_frequency: 'key_repeat_delay',
   auto_dualsense_features: 'gamepad',
   steam_stick_touch_threshold: 'gamepad',
+  audio_haptics_strength: 'audio_haptics',
   couch_menu_controller_chord: 'couch_menu_open_with',
   couch_menu_hold_ms: 'couch_menu_open_with',
   couch_menu_keyboard_chord: 'couch_menu_open_with',

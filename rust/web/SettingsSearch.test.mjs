@@ -77,3 +77,21 @@ test('explicit defaults save and can be reset when their presence changes the st
     assert.deepEqual(computeChanges(settings, { [key]: null }, chosen), { [key]: null }, key);
   }
 });
+
+test('inactive audio_haptics_strength traces back to controller and vibration when Host audio-to-haptics is itself inactive', async () => {
+  const { inactiveSetting } = await server.ssrLoadModule('/src/components/settings/settings-page.ts');
+  const strength = settings.get('audio_haptics_strength');
+  const toggle = settings.get('audio_haptics');
+  assert.equal(
+    inactiveSetting(strength, settings, { audio_haptics: false }).inactiveHint,
+    strength.inactiveHint,
+  );
+  assert.equal(
+    inactiveSetting(strength, settings, { forward_rumble: false }).inactiveHint,
+    toggle.inactiveHint,
+  );
+  assert.equal(
+    inactiveSetting(strength, settings, { controller: 'disabled' }).inactiveHint,
+    toggle.inactiveHint,
+  );
+});
