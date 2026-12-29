@@ -32,6 +32,9 @@ import org.robolectric.android.controller.ActivityController;
 import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowDialog;
 import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.util.ReflectionHelpers;
+
+import java.lang.ref.WeakReference;
 
 /** An older install that stored Low latency is asked once about Balanced; a new one, or a chosen pacing, never. */
 @RunWith(RobolectricTestRunner.class)
@@ -56,6 +59,8 @@ public class BalancedPacingNoticeTest {
         context = RuntimeEnvironment.getApplication();
         prefs = PreferenceManager.getDefaultSharedPreferences(context);
         clear();
+        // A home screen test before this one in the same JVM can leave its question open, and only one shows at a time.
+        ReflectionHelpers.setStaticField(BalancedPacingNotice.class, "shown", new WeakReference<AlertDialog>(null));
         controller = Robolectric.buildActivity(Screen.class).setup();
     }
 
