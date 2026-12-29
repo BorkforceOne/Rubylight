@@ -130,3 +130,74 @@ class Batch(unittest.TestCase):
             (newer / 'summary.json').write_text(json.dumps(dict(data, status=status)))
             self.assertEqual(self.batch(*self.resume), 2)
         self.ci.assert_not_called()
+
+    def _commit_apple_file(self, rel_path='client/protocol/desktop/src/lib.rs'):
+        target = dev.ROOT / rel_path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text('// apple touch\n', encoding='utf-8')
+        dev.git('add', rel_path, root=dev.ROOT)
+        dev.git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid',
+                '-c', 'commit.gpgSign=false', 'commit', '-qm', 'apple change', root=dev.ROOT)
+        self.head = dev.git('rev-parse', 'HEAD', root=dev.ROOT).strip()
+        self.row['head'] = self.head
+
+    def _write_macos(self, path, names=None):
+        data = json.loads(self.summary.read_text())
+        names = dev_handoff.required_macos_checks(data['paths']) if names is None else names
+        mac = dict(
+            head=data['head'],
+            fingerprint=data['fingerprint'],
+            worktree='/Users/dev/scratch/slot-1',
+            platform='darwin',
+            scope=dict(
+                paths=None,
+                base=data['scope']['merge_base'],
+                merge_base=data['scope']['merge_base'],
+                expect_head=data['head'],
+                local=True,
+                fast=False,
+            ),
+            paths=list(data['paths']),
+            checks=[dict(name=n, result='PASS', time='10 s') for n in names],
+            finished=True,
+            passed=True,
+            status='passed',
+            elapsed_seconds=30.0,
+        )
+        path.write_text(json.dumps(mac))
+
+    def test_apple_changes_accept_local_macos_summary_without_ci_dispatch(self):
+        self._commit_apple_file('client/protocol/desktop/src/lib.rs')
+        self.pair(partial=True)
+        # Missing both --macos and --dispatch-macs fails closed for Apple changes.
+        self.assertEqual(self.batch('--windows', str(self.windows)), 2)
+        # --dispatch-macs without --windows still fails closed when Linux has open Windows skips.
+        self.assertEqual(self.batch('--dispatch-macs'), 2)
+        self.ci.assert_not_called()
+        mac = self.windows.with_name('macos.json')
+        # Incomplete macOS summary (missing tvos) is rejected.
+        self._write_macos(mac, ['macos-desktop', 'macos-universal', 'ios-device', 'ios-simulator'])
+        self.assertEqual(self.batch('--windows', str(self.windows), '--macos', str(mac)), 2)
+        # Complete macOS summary passes locally without calling tools/ci.py.
+        self._write_macos(mac)
+        self.assertEqual(self.batch('--windows', str(self.windows), '--macos', str(mac)), 0)
+        self.ci.assert_not_called()
+        # Combining --macos and --dispatch-macs is rejected.
+        with self.assertRaises(SystemExit):
+            self.batch('--windows', str(self.windows), '--macos', str(mac), '--dispatch-macs')
+        # Explicit --dispatch-macs fallback still works when requested.
+        self.assertEqual(self.batch(*self.resume), 3)
+        self.ci.assert_called_once()
+
+    def test_apple_only_changes_fail_closed_before_macos_and_support_local_or_dispatch(self):
+        self._commit_apple_file('.config/nextest.toml')
+        # Step 1 (no --windows/--macos/--dispatch-macs) writes Linux receipt but exits 1 because Apple checks are pending.
+        self.assertEqual(self.batch(), 1)
+        self.summary = next(self.logs.glob('*/summary.json'))
+        mac = self.windows.with_name('macos-only.json')
+        self._write_macos(mac)
+        self.assertEqual(self.batch('--macos', str(mac)), 0)
+        self.ci.assert_not_called()
+        # Fallback --dispatch-macs works without --windows when Linux has no open Windows skips.
+        self.assertEqual(self.batch('--dispatch-macs'), 3)
+        self.ci.assert_called_once()

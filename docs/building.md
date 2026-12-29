@@ -215,7 +215,7 @@ sha=$(git rev-parse HEAD)
 python3 tools/dev.py batch fixes --expect-head "$sha"
 ```
 
-This checks that each builder's clean handoff commit is included and runs the combined local check with reuse. A squash or rebase needs fresh handoffs on the integrated commits. On Linux, resume with `--windows ../windows-summary.json` after the [matching Windows check](#pick-up-a-check-run). The latest local check must still cover this candidate and base. Once the approved push to `wip/fixes` is complete, adding `--dispatch-macs` to that resume command starts missing Apple checks and watches the whole batch. No command here pushes, merges or publishes.
+This checks that each builder's clean handoff commit is included and runs the combined local check with reuse. A squash or rebase needs fresh handoffs on the integrated commits. On Linux, resume with `--windows ../windows-summary.json` after the [matching Windows check](#pick-up-a-check-run), and add `--macos ../macos-summary.json` when Apple paths changed and a local Mac ran the macOS/iOS/tvOS checks. The latest local check must still cover this candidate and base. When no local Mac is available (or when you want GitHub-hosted Apple validation on a pushed `wip/fixes` branch), pass `--dispatch-macs` to that resume command instead of `--macos` to start missing Apple checks and watch the whole batch. No command here pushes, merges or publishes.
 
 #### Validate a fixed commit
 
@@ -258,6 +258,8 @@ or `batch BATCH --expect-head SHA --windows rust.json rest.json`. Both commands
 verify that every planned check passed on its assigned worker.
 
 Use a trusted worker. The command reconstructs both check lists and rejects mismatched, focused or incomplete runs. It cannot authenticate the file. The report keeps the original Linux results and lists the skips covered by Windows under `windows.covered`. Both files stay unchanged.
+
+When a local Mac checks the same clean commit and base for Apple-relevant paths (matching `nightjar-macos.yml` and `nightjar-ios.yml`), pass one or more trusted macOS summaries with `--macos ../macos-summary.json` to `handoff` or `batch` (alone when Linux has no Windows-only skips, or alongside `--windows`). Each summary must have `platform: "darwin"`, match the clean commit, merge base and changed paths, and cover every required Apple check (`macos-desktop`, `macos-universal`, and `ios-device`, `ios-simulator`, `tvos` when iOS/tvOS inputs changed). The report records verified Apple coverage under `macos.covered`.
 
 For the workflow's own Python tests, install the test dependencies
 once with `python -m pip install -r tools/requirements-test.txt`. The
@@ -357,7 +359,10 @@ changes and verify the combined commit before pushing main.
 Pushes to `wip/**` branches run the host, Nightjar, tools and website checks
 selected by the changed paths. Markdown goes through the website checks.
 Only main mirrors `client/` and saves the compiled-dependency caches.
-Start the Mac checks once per finished batch with `-Dispatch macos,ios`.
+When validating locally with a Mac (`--macos`), batches do not need to wait on
+GitHub's scarce Apple runners; use `-Dispatch macos,ios` (or `--dispatch-macs`)
+when no local Mac is available or when you need GitHub's native Intel Mac check
+(`macos-15-intel`). Signed Windows releases always build on GitHub-hosted runners.
 Main reuses Nightjar workflows that passed on the same commit. For the host, tests, Clippy, console and Linux checks must all pass in one run. Release candidates and releases require the `checks` job. It links the evidence and rejects skipped, partial or mismatched results. Main always builds its own host package and reruns the tests on Mondays.
 
 `tools\dev.ps1 ci wip/<topic>` watches the remote branch until the first failure. Use `python3 tools/ci.py --keep-going` to wait for all jobs. If the last push skipped a workflow you need, use `-Dispatch` with names from `host,android,macos,ios,webos,windows,windows-arm64,tools,www`. A dispatch watches only those workflows. Check the branch separately.

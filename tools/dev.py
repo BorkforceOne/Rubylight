@@ -1,10 +1,10 @@
 """Run the smallest set of checks for what changed in this worktree.
 
 usage: python tools/dev.py plan [TOPIC ...] [--base REF] [--paths PATH ...] [--json]
-       python tools/dev.py handoff [RUN] [--windows RUN [RUN]] [--compact] [--json]
+       python tools/dev.py handoff [RUN] [--windows RUN [RUN]] [--macos RUN ...] [--compact] [--json]
        python tools/dev.py handoff --worktrees DIR ... [--json]
        python tools/dev.py team {claim,update,show} BATCH ...
-       python tools/dev.py batch BATCH --expect-head SHA [--base REF] [--windows SUMMARY [SUMMARY] [--dispatch-macs]]
+       python tools/dev.py batch BATCH --expect-head SHA [--base REF] [--windows SUMMARY [SUMMARY]] [--macos SUMMARY ...] [--dispatch-macs]
        python tools/dev.py watch {team,check,release,play} ...
        python tools/dev.py stats --since YYYY-MM-DD [--until YYYY-MM-DD] [--json]
        python tools/dev.py check [--base REF] [--expect-head SHA] [--reuse] [--dry-run] [--fast] [--log-dir DIR]

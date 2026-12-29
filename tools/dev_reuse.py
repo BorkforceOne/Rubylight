@@ -81,7 +81,7 @@ def newest(folder):
     return max((d for d in folder.iterdir() if d.is_dir()), default=None)
 
 
-def verified(root, args, proof, key, merge_base=None, paths=None, windows=None):
+def verified(root, args, proof, key, merge_base=None, paths=None, windows=None, macos=None):
     """Read only the latest local evidence, under the combined lock."""
     latest = newest(proof.parent)
     if not latest:
@@ -95,11 +95,11 @@ def verified(root, args, proof, key, merge_base=None, paths=None, windows=None):
             or scope.get('expect_head') != args.expect_head or scope.get('base_commit') != args.base_commit
             or proof.read_text() != receipt(key, data)):
         raise ValueError(f'No matching combined check receipt. Logs: {latest}')
-    if windows:
-        if dev_handoff.combine(data, root, windows)['status'] != 'passed':
-            raise ValueError('The trusted Windows run does not cover all outstanding checks.')
+    if windows or macos:
+        if dev_handoff.combine(data, root, windows, macos=macos)['status'] != 'passed':
+            raise ValueError('The trusted remote run does not cover all outstanding checks.')
     else:
-        dev_handoff.check_plan(data, root, sys.platform, args.expect_head, merge_base, paths)
+        dev_handoff.check_plan(data, root, dev_handoff.sys.platform, args.expect_head, merge_base, paths)
     if (not dev_handoff.current(data, root, None) or not unchanged(root, args, key, data)
             or newest(proof.parent) != latest):
         raise ValueError(f'Combined check superseded. Logs: {latest}')

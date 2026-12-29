@@ -333,3 +333,159 @@ class Handoff(unittest.TestCase):
         self.linux.write_bytes(local)
         self.file.write_bytes(b'changed again')
         self.assertFalse(self.handoff(str(self.linux), '--windows', str(self.windows), code=2)['passed'])
+
+    def macos_summary(self, linux_data, checks=None, **overrides):
+        if checks is None:
+            names = dev_handoff.required_macos_checks(linux_data['paths'])
+            checks = [dict(name=n, result='PASS', time='12 s') for n in names]
+        data = dict(
+            head=linux_data['head'],
+            fingerprint=linux_data['fingerprint'],
+            worktree='/Users/dev/scratch/slot-1',
+            platform='darwin',
+            scope=dict(
+                paths=None,
+                base=linux_data['scope']['merge_base'],
+                merge_base=linux_data['scope']['merge_base'],
+                expect_head=linux_data['head'],
+                local=True,
+                fast=False,
+            ),
+            paths=list(linux_data['paths']),
+            checks=checks,
+            finished=True,
+            passed=True,
+            status='passed',
+            elapsed_seconds=42.5,
+        )
+        data.update(overrides)
+        return data
+
+    def test_macos_path_filters_stay_in_sync_with_apple_workflows(self):
+        import yaml
+        repo_root = pathlib.Path(__file__).resolve().parents[1]
+        for wf_name, expected in (
+            ('nightjar-macos.yml', dev_handoff.MACOS_PATHS),
+            ('nightjar-ios.yml', dev_handoff.IOS_PATHS),
+        ):
+            wf = yaml.safe_load((repo_root / '.github/workflows' / wf_name).read_text(encoding='utf-8'))
+            on = wf.get('on', wf.get(True))
+            self.assertEqual(tuple(on['push']['paths']), expected, wf_name)
+
+    def test_required_macos_checks_selects_matching_apple_suites(self):
+        self.assertEqual(dev_handoff.required_macos_checks(['rust/host/src/main.rs']), [])
+        self.assertEqual(
+            dev_handoff.required_macos_checks(['client/packaging/homebrew/Casks/nightjar.rb.in']),
+            ['macos-desktop', 'macos-universal'],
+        )
+        self.assertEqual(
+            dev_handoff.required_macos_checks(['client/protocol/desktop-ui/src/lib.rs']),
+            ['macos-desktop', 'macos-universal', 'ios-device', 'ios-simulator', 'tvos'],
+        )
+
+    def test_handoff_combines_windows_and_macos_single_or_split_summaries(self):
+        self.pair('client/scripts/ios-simulator-verify.sh')
+        linux_data = json.loads(self.linux.read_text())
+        mac_all = self.root.parent / 'macos.json'
+        mac_all.write_text(json.dumps(self.macos_summary(linux_data)))
+        report = self.handoff(str(self.linux), '--windows', str(self.windows), '--macos', str(mac_all))
+        self.assertEqual(report['status'], 'passed')
+        self.assertEqual(report['macos']['covered'], list(dev_handoff.MACOS_CHECKS))
+        compact = self.handoff(str(self.linux), '--windows', str(self.windows), '--macos', str(mac_all), '--compact')
+        self.assertEqual(compact['macos']['covered'], list(dev_handoff.MACOS_CHECKS))
+        # Also verify merging split macOS runs (desktop/universal + ios + tvos) and trailing Linux positional run.
+        mac_a = self.root.parent / 'mac-desk.json'
+        mac_b = self.root.parent / 'mac-ios.json'
+        mac_c = self.root.parent / 'mac-tvos.json'
+        mac_a.write_text(json.dumps(self.macos_summary(linux_data, [
+            dict(name='macos-desktop', result='PASS', time='10 s'),
+            dict(name='macos-universal', result='PASS', time='20 s'),
+        ])))
+        mac_b.write_text(json.dumps(self.macos_summary(linux_data, [
+            dict(name='ios-device', result='PASS', time='15 s'),
+            dict(name='ios-simulator', result='PASS', time='12 s'),
+        ])))
+        mac_c.write_text(json.dumps(self.macos_summary(linux_data, [
+            dict(name='tvos', result='PASS', time='18 s'),
+        ])))
+        merged = self.handoff('--windows', str(self.windows), '--macos', str(mac_a), str(mac_b), str(mac_c), str(self.linux))
+        self.assertEqual(merged['status'], 'passed')
+        self.assertEqual(merged['macos']['covered'], list(dev_handoff.MACOS_CHECKS))
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(dev.main(['handoff', str(self.linux), '--windows', str(self.windows), '--macos', str(mac_all)]), 0)
+        self.assertIn('macOS report:', out.getvalue())
+        self.assertIn('Apple checks covered on macOS:', out.getvalue())
+        # macOS alone never clears open Windows skips.
+        partial = self.handoff(str(self.linux), '--macos', str(mac_all), code=1)
+        self.assertEqual(partial['status'], 'partial')
+        self.assertIn('host-windows', partial['remaining'])
+
+    def test_handoff_accepts_macos_alone_when_no_windows_skips_exist(self):
+        (self.root / 'Cargo.toml').write_text('[workspace]\nmembers=[]\n')
+        cfg = self.root / '.config/nextest.toml'
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text('[profile.ci]\n')
+        (self.root / 'tools').mkdir(exist_ok=True)
+        (self.root / 'tools/test_dev.py').write_text('# stub\n')
+        self.commit()
+        cfg.write_text('[profile.ci]\nretries = 0\n')
+        self.commit()
+        plan = dev.plan
+        with mock.patch.object(dev_handoff, 'sys', platform='linux'):
+            self.assertEqual(self.check('--local', '--base', 'HEAD^',
+                                        select=lambda *a, **k: plan(*a, platform='linux', **k)), 0)
+        linux = max((self.logs / 'checkout').glob('*/summary.json'))
+        linux_data = json.loads(linux.read_text())
+        mac = self.root.parent / 'mac-cfg.json'
+        mac.write_text(json.dumps(self.macos_summary(linux_data)))
+        with mock.patch.object(dev, 'plan', side_effect=lambda *a, **k: plan(*a, **k)):
+            report = self.handoff('--macos', str(mac), str(linux))
+        self.assertEqual(report['status'], 'passed')
+        self.assertEqual(report['macos']['covered'], ['macos-desktop', 'macos-universal'])
+
+    def test_trailing_non_dict_json_returns_unavailable_without_crashing(self):
+        self.pair('client/scripts/ios-simulator-verify.sh')
+        linux_data = json.loads(self.linux.read_text())
+        mac = self.root.parent / 'mac-ok.json'
+        mac.write_text(json.dumps(self.macos_summary(linux_data)))
+        non_dict = self.root.parent / 'array.json'
+        for raw in ('[]', 'null', '123'):
+            non_dict.write_text(raw)
+            self.assertEqual(self.handoff('--macos', str(mac), str(non_dict), code=2)['status'], 'unavailable')
+            self.assertEqual(self.handoff('--windows', str(self.windows), str(non_dict), code=2)['status'], 'unavailable')
+
+    def test_macos_rejects_missing_tampered_or_failing_summaries(self):
+        self.pair('client/scripts/ios-simulator-verify.sh')
+        linux_data = json.loads(self.linux.read_text())
+        valid = self.macos_summary(linux_data)
+        mac = self.root.parent / 'mac-bad.json'
+        bad_cases = [
+            dict(platform='linux'),
+            dict(head='0' * 40),
+            dict(fingerprint='dirty'),
+            dict(paths=[]),
+            dict(finished=False),
+            dict(passed=False),
+            dict(status='partial'),
+            dict(elapsed_seconds=True),
+            dict(elapsed_seconds=-1),
+            dict(worktree=''),
+            dict(windows={}),
+            dict(scope=dict(valid['scope'], fast=True)),
+            dict(scope=dict(valid['scope'], local=False)),
+            dict(scope=dict(valid['scope'], paths=['client/scripts/ios-simulator-verify.sh'])),
+            dict(scope=dict(valid['scope'], base='other')),
+            dict(scope=dict(valid['scope'], merge_base='other')),
+            dict(checks=valid['checks'][:-1]),  # missing tvos
+            dict(checks=[*valid['checks'][:-1], dict(name='tvos', result='SKIP', time='0 s')]),
+            dict(checks=[*valid['checks'][:-1], dict(name='tvos', result='FAIL', time='1 s')]),
+            dict(checks=[*valid['checks'], dict(name='unknown-check', result='PASS', time='1 s')]),
+            dict(checks=[valid['checks'][0], valid['checks'][0], *valid['checks'][1:]]),
+        ]
+        for change in bad_cases:
+            with self.subTest(change=change):
+                mac.write_text(json.dumps(dict(valid, **change)))
+                self.assertEqual(
+                    self.handoff(str(self.linux), '--windows', str(self.windows), '--macos', str(mac), code=2)['status'],
+                    'unavailable',
+                )

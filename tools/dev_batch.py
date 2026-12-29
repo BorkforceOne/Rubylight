@@ -1,5 +1,5 @@
-"""Run a frozen team's combined check, then resume with trusted laptop evidence before WIP CI."""
-import argparse, pathlib, re, subprocess, sys
+"""Run a frozen team's combined check, then resume with trusted Windows/macOS evidence before advancing or WIP CI."""
+import argparse, json, pathlib, re, subprocess, sys
 
 import dev, dev_handoff, dev_reuse, dev_team
 
@@ -24,23 +24,50 @@ def main(argv):
     parser.add_argument('--base', default='origin/main')
     parser.add_argument('--windows', nargs='+', type=pathlib.Path,
                         help='resume with one trusted Windows run or both halves')
-    parser.add_argument('--dispatch-macs', action='store_true', help='start missing macOS and iOS checks on the pushed WIP')
+    parser.add_argument('--macos', nargs='+', type=pathlib.Path,
+                        help='resume with one or more trusted macOS/Apple check summaries')
+    parser.add_argument('--dispatch-macs', action='store_true',
+                        help='start missing macOS and iOS checks on the pushed WIP instead of using local --macos')
     args = parser.parse_args(argv)
     if not re.fullmatch('[0-9a-f]{40}', args.expect_head):
         parser.error('provide a full candidate SHA')
-    if args.dispatch_macs and not args.windows:
-        parser.error('--dispatch-macs requires a trusted --windows summary')
+    if args.macos and args.dispatch_macs:
+        parser.error('pass either --macos or --dispatch-macs, not both')
     try:
         verify_team(args.batch, args.expect_head)
-        if not args.windows:
-            return dev.main(['check', '--local', '--reuse', '--base', args.base, '--expect-head', args.expect_head])
+        if not args.windows and not args.macos and not args.dispatch_macs:
+            code = dev.main(['check', '--local', '--reuse', '--base', args.base, '--expect-head', args.expect_head])
+            if code == 0:
+                _, local_paths = dev.changed(args.base, dev.ROOT)
+                apple_needed = dev_handoff.required_macos_checks(local_paths)
+                if apple_needed:
+                    print('Linux checks passed, but Apple files changed (requires ' + ', '.join(apple_needed)
+                          + '). Resume with --macos <summary ...>, or pass --dispatch-macs for GitHub Apple CI.',
+                          file=sys.stderr)
+                    return 1
+            return code
         root = dev.ROOT
         folder = dev.default_log_root() / dev.worktree_name(root)
         with dev_reuse.owner(root, folder, args.expect_head, 0) as (proof, _):
             args.base_commit = dev_handoff.base_commit(root, args.base)
-            dev_reuse.verified(root, args, proof, dev_reuse.inputs(root, args), windows=args.windows)
+            if args.windows or args.macos:
+                latest = dev_reuse.verified(root, args, proof, dev_reuse.inputs(root, args),
+                                            windows=args.windows, macos=args.macos)
+            else:
+                merge_base, changed_paths = dev.changed(args.base, root)
+                latest = dev_reuse.verified(root, args, proof, dev_reuse.inputs(root, args),
+                                            merge_base=merge_base, paths=changed_paths)
+            local_paths = json.loads((latest / 'summary.json').read_text(encoding='utf-8'))['paths']
+            apple_needed = dev_handoff.required_macos_checks(local_paths)
+            if apple_needed and not args.macos and not args.dispatch_macs:
+                raise ValueError('Apple files changed (requires ' + ', '.join(apple_needed)
+                                 + '). Resume with --macos <summary ...>, or pass --dispatch-macs for GitHub Apple CI.')
             if not args.dispatch_macs:
-                print(f"Combined checks passed for {args.expect_head}. Review the batch before pushing wip/{args.batch}.")
+                if args.macos:
+                    print(f"Combined checks (including local macOS/Apple) passed for {args.expect_head}. "
+                          f"Review the batch before advancing main or pushing wip/{args.batch}.")
+                else:
+                    print(f"Combined checks passed for {args.expect_head}. Review the batch before pushing wip/{args.batch}.")
                 return 0
             # The dispatch is explicit. Never push, advance main, tag, or publish from this command.
             return subprocess.call([sys.executable, '-B', str(root / 'tools' / 'ci.py'), f'wip/{args.batch}',
