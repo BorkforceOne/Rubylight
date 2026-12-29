@@ -6,6 +6,7 @@
  */
 #include <pthread.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,7 +16,11 @@
 
 #define MAX_SLICES 32
 
-struct part { uint8_t *data; size_t size; int first_mb, last_mb; };
+/* Cache at most 8 MiB of NAL storage per encoder, plus one joined header. */
+#define MAX_RETAINED (256 * 1024)
+
+struct buffer { uint8_t *data; size_t room; };
+struct part { uint8_t *data; size_t size; int first_mb, last_mb, owned; };
 
 struct rl_x264 {
 	x264_t *encoder;
@@ -27,54 +32,64 @@ struct rl_x264 {
 	rl_emit emit;
 	void *context;
 	int keyframe, next_mb, finished, failed;
-	struct part head;               /* parameter sets and SEI, sent with the first slice */
+	atomic_uint next_buffer;
+	struct buffer buffers[MAX_SLICES], head;
+	size_t header_size;               /* parameter sets and SEI, sent with the first slice */
 	struct part waiting[MAX_SLICES];
 	int waiting_count;
 	char why[256];
 };
 
-static int append(uint8_t **data, size_t *size, size_t *room, const uint8_t *more, size_t length)
+static uint8_t *reserve(struct buffer *b, size_t needed)
 {
-	if (*size + length > *room) {
-		size_t wanted = (*size + length) * 2;
-		uint8_t *grown = realloc(*data, wanted);
-		if (!grown) return -1;
-		*data = grown;
-		*room = wanted;
+	if (needed > b->room) {
+		uint8_t *grown = realloc(b->data, needed);
+		if (!grown) return NULL;
+		b->data = grown;
+		b->room = needed;
 	}
-	memcpy(*data + *size, more, length);
-	*size += length;
-	return 0;
+	return b->data;
+}
+
+static void append(struct rl_x264 *e, struct part part)
+{
+	size_t size = e->header_size + part.size;
+	if (!reserve(&e->head, size)) {
+		e->failed = 1;
+		return;
+	}
+	memcpy(e->head.data + e->header_size, part.data, part.size);
+	e->header_size = size;
 }
 
 /* Under the lock: takes over the part's memory. */
 static void deliver(struct rl_x264 *e, struct part part)
 {
 	int last = part.last_mb + 1 >= e->macroblocks;
+	struct rl_piece piece = { part.data, part.size, last, e->keyframe };
 
 	e->next_mb = part.last_mb + 1;
 	e->finished = last;
-	if (e->head.size) {
-		uint8_t *joined = realloc(e->head.data, e->head.size + part.size);
-		if (joined) {
-			memcpy(joined + e->head.size, part.data, part.size);
-			free(part.data);
-			part.data = joined;
-			part.size += e->head.size;
-			e->head = (struct part){0};
-		} else {
-			e->failed = 1;
-		}
+	if (e->header_size) {
+		append(e, part);
+		piece.data = e->head.data;
+		piece.size = e->header_size;
+		e->header_size = 0;
 	}
-	if (!e->failed)
-		e->emit(e->context, &(struct rl_piece){ part.data, part.size, last, e->keyframe });
-	free(part.data);
+	if (!e->failed) e->emit(e->context, &piece);
+	if (part.owned) free(part.data);
 }
 
 static void nal_done(x264_t *h, x264_nal_t *nal, void *opaque)
 {
 	struct rl_x264 *e = opaque;
-	struct part part = { malloc((size_t)nal->i_payload * 3 / 2 + 5 + 64), 0, nal->i_first_mb, nal->i_last_mb };
+	/* Each callback owns one slot until x264 joins its threads. No need to
+	 * wait for a previous slice's emit before encoding this NAL. */
+	unsigned slot = atomic_fetch_add_explicit(&e->next_buffer, 1, memory_order_relaxed);
+	size_t needed = (size_t)nal->i_payload * 3 / 2 + 5 + 64;
+	int owned = slot >= MAX_SLICES || needed > MAX_RETAINED;
+	uint8_t *data = owned ? malloc(needed) : reserve(&e->buffers[slot], needed);
+	struct part part = { data, 0, nal->i_first_mb, nal->i_last_mb, owned };
 	int slice = nal->i_type >= NAL_SLICE && nal->i_type <= NAL_SLICE_IDR;
 
 	if (part.data) {
@@ -87,15 +102,14 @@ static void nal_done(x264_t *h, x264_nal_t *nal, void *opaque)
 	if (!part.data) {
 		e->failed = 1;
 	} else if (!slice) {
-		size_t room = e->head.size;
-		if (append(&e->head.data, &e->head.size, &room, part.data, part.size)) e->failed = 1;
-		free(part.data);
+		append(e, part);
+		if (part.owned) free(part.data);
 	} else if (part.first_mb != e->next_mb) {
 		if (e->waiting_count < MAX_SLICES) {
 			e->waiting[e->waiting_count++] = part;
 		} else {
 			e->failed = 1;
-			free(part.data);
+			if (part.owned) free(part.data);
 		}
 	} else {
 		deliver(e, part);
@@ -133,6 +147,7 @@ struct rl_x264 *rl_x264_open(const struct rl_settings *s, char *error, size_t ro
 	x264_param_t *p;
 
 	if (!e) return NULL;
+	atomic_init(&e->next_buffer, 0);
 	pthread_mutex_init(&e->lock, NULL);
 	p = &e->param;
 	if (x264_param_default_preset(p, s->preset, "zerolatency")) {
@@ -219,6 +234,7 @@ void rl_x264_close(struct rl_x264 *e)
 	x264_encoder_close(e->encoder);
 	x264_picture_clean(&e->picture);
 	pthread_mutex_destroy(&e->lock);
+	for (int i = 0; i < MAX_SLICES; i++) free(e->buffers[i].data);
 	free(e->head.data);
 	free(e);
 }
@@ -263,8 +279,16 @@ int rl_x264_encode(struct rl_x264 *e, int64_t number, int keyframe, float *delta
 	if (e->by_slice) {
 		/* All callbacks returned: x264 waits for its threads. */
 		int failed = size < 0 || e->failed || !e->finished;
-		while (e->waiting_count) free(e->waiting[--e->waiting_count].data);
-		e->head.size = 0;
+		while (e->waiting_count) {
+			struct part part = e->waiting[--e->waiting_count];
+			if (part.owned) free(part.data);
+		}
+		atomic_store_explicit(&e->next_buffer, 0, memory_order_relaxed);
+		e->header_size = 0;
+		if (e->head.room > MAX_RETAINED) {
+			free(e->head.data);
+			e->head = (struct buffer){0};
+		}
 		return failed ? -1 : out.b_keyframe;
 	}
 	if (size <= 0) return -1;

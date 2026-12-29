@@ -45,6 +45,33 @@ This is the dated measurement record. For a guided comparison, start with the [p
 | Temporal upscaler for Nightjar (SGSR 2 adaptation), not landed | [November 16, temporal upscaler](#november-16-a-temporal-upscaler-for-nightjar-measured-offline-not-landed) |
 | A capped path and a busy PC | [November 17, a capped path holds its learned rate](#november-17-a-capped-path-holds-its-learned-rate-and-a-busy-pc-is-not-the-network) |
 
+## December 29, host CPU work
+
+Release microbenchmarks on Linux. Times are median thread CPU times
+from nine warm runs pinned to one logical CPU during concurrent builds.
+The XInput fixture counts writes to a stand-in device within one 250 ms
+refresh interval. It excludes Windows driver time.
+
+| Work | Before | After |
+| --- | ---: | ---: |
+| 100,000 identical native XInput reports | 100,000 writes | 1 write |
+| H.264 recovery, 256 KiB keyframe | 70.5 µs | 12.8 µs |
+| Same keyframe, SPS flag already set | 73.5 µs | 7.5 µs |
+| 64 plain datagrams, all sent | 76.7 ns | 58.7 ns |
+| 64 encrypted datagrams, all sent | 72.7 ns | 54.6 ns |
+| x264 wrapper allocations and reallocations over 300 frames | 1,252 | 19 |
+
+H.264 uses the first 64 bytes of the AMF LTR fixture padded with 0x55,
+400 frames per run. The first case clears bit 6 of byte 10 before each run.
+Each ledger run records 200,000 batches of 1,392-byte
+datagrams. With every other packet sent, the plain and encrypted cases
+went from 46.1 to 36.7 ns and 38.3 to 32.6 ns respectively.
+
+The x264 result is the median of nine runs at 640×360, QP 18, four threads
+and four slices, forcing a keyframe every 30 frames. Counts exclude
+libx264 itself. The emitted bytes and piece lengths matched the previous
+wrapper, including oversized slices and a 40-slice case.
+
 ## December 24, Linux host integration
 
 Release builds on a Ryzen 7 H 255 with Radeon 780M, in private sessions on

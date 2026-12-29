@@ -149,6 +149,80 @@ fn ready(client: &mut Client, slot: u32) {
 }
 
 #[test]
+fn duplicates_skip_only_successful_recent_writes_on_this_pad() {
+    let _alone = players_alone();
+    let sent = Arc::default();
+    let mut client = recorded(None, Arc::clone(&sent), Arc::default());
+    client.plug(0).unwrap();
+    ready(&mut client, 0);
+    for _ in 0..512 {
+        client.submit(0, 0, 0, 0, &[0; 4]).unwrap();
+    }
+    for percent in [50, 50] {
+        client.battery(0, 2, percent).unwrap();
+    }
+    for buttons in [1, 0, 1, 0] {
+        client.submit(0, buttons, 0, 0, &[0; 4]).unwrap();
+    }
+    let Some(Place::Ready(pad)) = client.pads.get_mut(&0) else {
+        panic!()
+    };
+    pad.submitted = Some(Instant::now() - RESUBMIT_AFTER);
+    client.submit(0, 0, 0, 0, &[0; 4]).unwrap();
+    client.unplug(0);
+    client.plug(0).unwrap();
+    ready(&mut client, 0);
+    let writes = sent.lock().unwrap();
+    assert_eq!(writes[0], Submit::default());
+    assert_eq!(writes[7], Submit::default());
+    assert_eq!(writes.len(), 8);
+    for (report, buttons) in writes[1..7].iter().zip([0, 1, 0, 1, 0, 0]) {
+        assert_eq!(report.battery, battery(2, 50));
+        assert_eq!(report.state.buttons, buttons);
+    }
+}
+
+#[test]
+fn failed_changes_and_liveness_probes_are_retried() {
+    struct Intermittent(Arc<Mutex<Vec<Submit>>>);
+    impl Device for Intermittent {
+        fn submit(&self, next: Submit) -> Result<()> {
+            let mut attempts = self.0.lock().unwrap();
+            attempts.push(next);
+            if attempts.len() % 2 == 1 {
+                return Err(anyhow!("write failed"));
+            }
+            Ok(())
+        }
+        fn feedback(&self) -> Result<Feedback> {
+            Ok(Feedback::default())
+        }
+    }
+    let _alone = players_alone();
+    let attempts = Arc::default();
+    let mut pad = Pad {
+        device: Box::new(Intermittent(Arc::clone(&attempts))),
+        _player: Player::reserve().unwrap(),
+        last: Submit::default(),
+        submitted: None,
+        rumble: 0,
+    };
+    let changed = Submit {
+        battery: battery(2, 50),
+        ..Default::default()
+    };
+    for next in [Submit::default(), changed, changed] {
+        pad.submitted = pad.submitted.map(|_| Instant::now() - RESUBMIT_AFTER);
+        let last = pad.last;
+        assert!(pad.submit(next).is_err());
+        assert_eq!(pad.last, last);
+        pad.submit(next).unwrap();
+        pad.submit(next).unwrap();
+    }
+    assert_eq!(attempts.lock().unwrap().len(), 6);
+}
+
+#[test]
 fn a_pad_that_starts_slowly_holds_no_other_up_and_begins_with_the_newest_state() {
     let _alone = players_alone();
     let sent: [Arc<Mutex<Vec<Submit>>>; 2] = Default::default();

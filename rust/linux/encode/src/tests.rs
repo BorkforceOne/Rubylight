@@ -132,6 +132,36 @@ fn h264_comes_in_slices_and_decodes() {
     drop(encoder);
     stream(&whole, 10, "h264-whole");
 }
+
+#[test]
+fn x264_reused_slices_match_whole_frame_nals_across_keyframes() {
+    // Fixed QP keeps thread timing out of rate control. x264 can choose a
+    // different Annex B prefix length when it emits each slice separately.
+    let frames = |whole_frames| {
+        let s = Settings {
+            whole_frames,
+            options: Some("qp=18".into()),
+            ..settings(Codec::H264, 640, 360)
+        };
+        let mut encoder = Encoder::open(&s).unwrap();
+        (0..12)
+            .map(|i| {
+                draw(&mut encoder, &s, i);
+                let packets = encode(&mut encoder, i, i == 6);
+                assert_eq!(packets.len(), if whole_frames { 1 } else { 4 });
+                let bytes: Vec<_> = packets.into_iter().flat_map(|p| p.0).collect();
+                (0..bytes.len())
+                    .filter(|&j| !bytes[j..].starts_with(&[0, 0, 0, 1]))
+                    .map(|j| bytes[j])
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    for (i, (sliced, whole)) in frames(false).into_iter().zip(frames(true)).enumerate() {
+        assert!(sliced == whole, "NAL bytes or order changed at frame {i}");
+    }
+}
+
 #[test]
 fn h264_in_10_bits_and_444() {
     for (ten_bit, yuv444, format) in [

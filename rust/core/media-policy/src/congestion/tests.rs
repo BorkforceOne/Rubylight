@@ -1349,6 +1349,122 @@ fn single_loss_burst_triggers_at_most_one_cut_with_post_cut_fence() {
 }
 
 #[test]
+fn sequential_slab_matches_every_packet_and_feedback_decision() {
+    use crate::{fec_gf16::Gf16Fec, packet::VideoPacketizer, rtsp::Negotiated};
+
+    let payload = vec![0x55; 60_000];
+    let start = Instant::now();
+    for (gf16, encrypted) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut packetizer = VideoPacketizer {
+            sequence: 65_520,
+            iv_counter: 65_504,
+            frame: 1,
+            packet_size: 1024,
+            fec_percent: 20,
+            min_fec: 2,
+            key: encrypted.then_some([42; 16]),
+        };
+        let slab = if gf16 {
+            packetizer
+                .gf16_blocks_slab_pooled_with_options(
+                    payload.as_slice(),
+                    true,
+                    false,
+                    9000,
+                    300,
+                    Gf16Fec {
+                        percentage: 20,
+                        minimum: 2,
+                    },
+                    None,
+                    Default::default(),
+                )
+                .unwrap()
+                .1
+                .next()
+                .unwrap()
+                .unwrap()
+        } else {
+            packetizer
+                .conventional_blocks_slab_pooled_with_options(
+                    &payload,
+                    true,
+                    false,
+                    9000,
+                    300,
+                    Default::default(),
+                    None,
+                )
+                .unwrap()
+                .2
+                .next()
+                .unwrap()
+                .unwrap()
+        };
+        let stream = Negotiated {
+            bitrate_kbps: 20_000,
+            fps: 60,
+            ..Default::default()
+        };
+        let ledgers = [SendLedger::new(start), SendLedger::new(start)];
+        let mut controls = ledgers.each_ref().map(|ledger| {
+            ledger.enable(encrypted);
+            Control::new(&stream, true, 0, false)
+        });
+        let base: u16 = if encrypted { 65_504 } else { 65_520 };
+        for count in 1..=64 {
+            let chunk = slab.range_bytes(0, count);
+            for (case, mask) in [
+                u64::MAX,
+                0xaaaa_aaaa_aaaa_aaaa,
+                (1u64 << (count - 1)) - 1,
+                0,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let seq = (count * 4 + case) as u32;
+                let at = start + Duration::from_millis(u64::from(seq) * 16);
+                let now = ledgers[0].micros(at) + 2000;
+                for ledger in &ledgers {
+                    ledger.new_path(at - Duration::from_millis(1));
+                }
+                ledgers[0].record_slab_mask(chunk, slab.stride(), count, mask, 66, at);
+                ledgers[1].record_sequential_slab(chunk, slab.stride(), count, mask, 66, at);
+                for i in 0..64 {
+                    let id = base.wrapping_add(i);
+                    assert_eq!(ledgers[0].lookup(id, now), ledgers[1].lookup(id, now));
+                }
+                let report = TransportFeedback {
+                    seq,
+                    base,
+                    stride: 1,
+                    base_arrival_us: now as u32,
+                    entries: vec![0; count],
+                    ..Default::default()
+                };
+                let decide = |control: &mut Control, ledger: &SendLedger| {
+                    let accepted = control.on_report_parsed(ledger, now, &report, 24 + count * 2);
+                    let pace = control.tick(
+                        now,
+                        Duration::from_millis(10),
+                        20,
+                        Duration::from_millis(16),
+                        None,
+                        20_000,
+                    );
+                    (accepted, pace, control.snapshot(now))
+                };
+                assert_eq!(
+                    decide(&mut controls[0], &ledgers[0]),
+                    decide(&mut controls[1], &ledgers[1])
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn send_ledger_record_mask_records_only_non_dropped_interior_indices() {
     let start = Instant::now();
     let ledger = SendLedger::new(start);

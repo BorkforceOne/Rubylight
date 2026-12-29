@@ -56,6 +56,17 @@ fn allow_gaps(sps: &[u8]) -> Option<Vec<u8>> {
     }
     let (mut rbsp, _) = rbsp::unescape(&sps[1..], usize::MAX);
     let parsed = h264::parse_sps(&rbsp, false).ok()?;
+    let mut output = Vec::new();
+    write_gaps(sps[0], &mut rbsp, &parsed, &mut output)?;
+    Some(output)
+}
+
+fn write_gaps(
+    header: u8,
+    rbsp: &mut [u8],
+    parsed: &h264::SpsHeader,
+    output: &mut Vec<u8>,
+) -> Option<()> {
     if !matches!(
         parsed.profile,
         66 | 77
@@ -79,9 +90,9 @@ fn allow_gaps(sps: &[u8]) -> Option<Vec<u8>> {
     }
     let gap = parsed.gaps_bit;
     rbsp[gap / 8] |= 1 << (7 - gap % 8);
-    let mut output = vec![sps[0]];
-    rbsp::escape(&rbsp, &mut output);
-    Some(output)
+    output.push(header);
+    rbsp::escape(rbsp, output);
+    Some(())
 }
 /// Preserve every NAL except the SPS flag allowing missing frame numbers.
 /// Hardware LTR references remain usable when a decoder inserts placeholders
@@ -229,6 +240,59 @@ mod tests {
         let mut output = vec![0xee; 7];
         h264_reference_recovery_into(bytes, &mut output);
         assert_eq!(output, expected, "input {bytes:02x?}");
+        assert_fused(bytes, 0);
+    }
+
+    fn assert_fused(bytes: &[u8], skipped: u64) {
+        let old = FrameNumbers::default()
+            .rewrite(bytes, skipped)
+            .map(|out| h264_reference_recovery(out.as_deref().unwrap_or(bytes)));
+        let mut numbers = FrameNumbers::default();
+        let planned = numbers.plan_recovery(bytes, skipped);
+        let mut out = vec![0xee; 7];
+        let fused = planned.map(|changed| {
+            numbers.apply_planned_into(bytes, &mut out).unwrap();
+            if changed {
+                out
+            } else {
+                assert!(out.is_empty());
+                bytes.to_vec()
+            }
+        });
+        assert_eq!(fused, old);
+    }
+
+    #[test]
+    fn recovery_combines_slice_and_sps_edits_and_skips_unchanged_output() {
+        let recovered = include_bytes!("bitstream/fixtures/amf-h264-ltr.bin");
+        let mut original = recovered.to_vec();
+        // This fixture already allows gaps. Clear exactly that SPS bit to
+        // exercise a real edit alongside the slice edits.
+        original[10] &= !0x40;
+        let stream = original.as_slice();
+        assert_ne!(stream[10], recovered[10]);
+        assert!(h264_reference_recovery(stream) == recovered);
+        assert_fused(stream, 0);
+        assert_fused(stream, 3);
+        assert_eq!(
+            FrameNumbers::default().plan_recovery(recovered, 0),
+            Ok(false)
+        );
+        let (start, end) = rbsp::units(stream)[0];
+        let sps = &stream[start..end];
+        for padding in [0, 1, 2, 4, 4096] {
+            let bytes = [
+                &[0, 0, 1][..],
+                sps,
+                &[0, 0, 3, 1],
+                &vec![0; padding],
+                &[0, 0, 0, 1],
+                sps,
+                &[0, 0, 0],
+            ]
+            .concat();
+            assert_fused(&bytes, 0);
+        }
     }
     const SPS: [u8; 11] = [0, 0, 0, 1, 0x67, 0x42, 0, 0x1f, 0xe5, 0x88, 0x68];
     #[test]

@@ -130,6 +130,42 @@ impl SendLedger {
         }
     }
 
+    /// Like [`Self::record_slab_mask`] for a packetizer slab only: RTP
+    /// sequences and encryption counters both advance once per datagram.
+    pub fn record_sequential_slab(
+        &self,
+        slab: &[u8],
+        stride: usize,
+        count: usize,
+        mut sent_mask: u64,
+        overhead: usize,
+        at: Instant,
+    ) {
+        if sent_mask == 0 || !self.live.load(Ordering::Acquire) {
+            return;
+        }
+        let Some(slots) = self.slots.get() else {
+            return;
+        };
+        let encrypted = self.encrypted.load(Ordering::Relaxed);
+        let Some(base) = slab.get(..stride).and_then(|packet| {
+            rubylight_protocol::transport_feedback::packet_id(packet, encrypted)
+        }) else {
+            return;
+        };
+        let stamp = (self.micros(at) as u32).wrapping_add(1).max(1);
+        let word = u64::from(stamp) << 32 | (stride + overhead).min(u32::MAX as usize) as u64;
+        let count = count.min(slab.len() / stride);
+        while sent_mask != 0 {
+            let index = sent_mask.trailing_zeros() as usize;
+            if index >= count {
+                break;
+            }
+            slots[usize::from(base.wrapping_add(index as u16))].store(word, Ordering::Relaxed);
+            sent_mask &= sent_mask - 1;
+        }
+    }
+
     /// The send time (µs since started) and wire bytes of packet `id`, read at `now_us`; `None`
     /// when none was recorded or the record is older than [`STALE_US`] (an id from a wrap ago).
     pub fn lookup(&self, id: u16, now_us: u64) -> Option<(u64, u32)> {

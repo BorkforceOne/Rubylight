@@ -697,7 +697,7 @@ impl Transport<'_> {
                 if sent_mask != 0
                     && let Some(ledger) = s.transport_ledger_for(peer)
                 {
-                    ledger.record_slab_mask(
+                    ledger.record_sequential_slab(
                         chunk,
                         stride,
                         count,

@@ -203,11 +203,18 @@ pub(super) struct StagingTexture {
 /// sharing the device context.
 struct DeviceLock<'a>(&'a ID3D11Multithread);
 
+#[cfg(test)]
+thread_local! {
+    static READBACK_LOCKED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl<'a> DeviceLock<'a> {
     fn enter(lock: &'a ID3D11Multithread) -> Self {
         // SAFETY: `lock` is the live ID3D11Multithread interface of this encoder's D3D11 context;
         // Leave is called once in Drop.
         unsafe { lock.Enter() };
+        #[cfg(test)]
+        assert!(!READBACK_LOCKED.replace(true));
         Self(lock)
     }
 }
@@ -216,6 +223,8 @@ impl Drop for DeviceLock<'_> {
     fn drop(&mut self) {
         // SAFETY: Enter was called on this live interface when the guard was created.
         unsafe { self.0.Leave() };
+        #[cfg(test)]
+        assert!(READBACK_LOCKED.replace(false));
     }
 }
 
@@ -227,6 +236,11 @@ unsafe fn copy_mapped_rows(
     slot: &mut SurfaceSlot,
     shape: Shape,
 ) -> Result<()> {
+    #[cfg(test)]
+    assert!(
+        !READBACK_LOCKED.get(),
+        "pixel copy blocked the shared context"
+    );
     ensure!(!mapped.pData.is_null(), "D3D11 returned no staging pointer");
     let row_pitch = mapped.RowPitch as usize;
     ensure!(
@@ -367,9 +381,13 @@ pub(super) fn readback(
         };
         match status {
             Ok(()) => {
-                // SAFETY: `Map` succeeded under `guard`; copy while mapped, then unmap once.
+                // Only this encoder can access the staging texture. The mapping stays
+                // valid until Unmap, so capture can use the context during the CPU copy.
+                drop(guard);
+                // SAFETY: Map succeeded and the staging texture remains exclusively borrowed.
                 let result = unsafe { copy_mapped_rows(&mapped, slot, shape) };
-                // SAFETY: pairs with the successful `Map` above while `guard` is held.
+                let _guard = DeviceLock::enter(lock);
+                // SAFETY: pair every successful Map, even when the row pitch was invalid.
                 unsafe { gpu.context.Unmap(staging_texture, 0) };
                 return result;
             }

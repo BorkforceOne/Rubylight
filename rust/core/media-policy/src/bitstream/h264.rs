@@ -43,14 +43,63 @@ impl FrameNumbers {
     /// `true`, [`apply_planned_into`](Self::apply_planned_into) writes the
     /// rewritten frame. Parameter sets are always parsed and remembered.
     pub fn plan_rewrite(&mut self, bytes: &[u8], skipped: u64) -> Result<bool> {
+        self.plan(bytes, skipped, false)
+    }
+
+    /// Whole H.264 recovery keyframes also allow gaps in each supported SPS.
+    pub fn plan_recovery(&mut self, bytes: &[u8], skipped: u64) -> Result<bool> {
+        self.plan(bytes, skipped, true)
+    }
+
+    fn plan(&mut self, bytes: &[u8], skipped: u64, recovery: bool) -> Result<bool> {
         self.rbsp.begin(bytes);
         for index in 0..self.rbsp.nals.len() {
             let (start, end) = self.rbsp.nals[index];
-            if let Some((head, rest)) = self.unit_into(&bytes[start..end], skipped)? {
+            if end - start >= 2 && bytes[start] & 31 == 7 {
+                self.rbsp.unescape(&bytes[start + 1..end], usize::MAX);
+                let sps = parse_sps(&self.rbsp.rbsp, true)?;
+                if !sps.frame_mbs_only? {
+                    return Err(Unsupported("H.264 field coding"));
+                }
+                self.sps.resize(self.sps.len().max(sps.id + 1), None);
+                self.sps[sps.id] = Some((sps.log2_max_frame_num, sps.separate_colour_plane));
+                if recovery {
+                    self.plan_gaps(bytes, index, sps);
+                }
+            } else if let Some((head, rest)) = self.unit_into(&bytes[start..end], skipped)? {
                 self.rbsp.push_edit(start, end, head, rest);
             }
         }
         Ok(!self.rbsp.edits.is_empty())
+    }
+
+    fn plan_gaps(&mut self, bytes: &[u8], index: usize, sps: SpsHeader) {
+        let (start, trimmed) = self.rbsp.nals[index];
+        // The standalone edit includes trailing zeros except the next 3/4-byte
+        // prefix. The frame-number parser trims all of them before validation.
+        let end = self.rbsp.starts.get(index + 1).map_or(bytes.len(), |next| {
+            let code = next - 3;
+            code - usize::from(code > trimmed)
+        });
+        if end - start > 4096 {
+            return;
+        }
+        if end != trimmed {
+            self.rbsp.unescape(&bytes[start + 1..end], usize::MAX);
+        }
+        let head = self.rbsp.heads.len();
+        if super::write_gaps(
+            bytes[start],
+            &mut self.rbsp.rbsp,
+            &sps,
+            &mut self.rbsp.heads,
+        )
+        .is_some()
+            && self.rbsp.heads[head..] != bytes[start..end]
+        {
+            self.rbsp
+                .push_edit(start, end, head..self.rbsp.heads.len(), end - start);
+        }
     }
 
     /// Assembles the edits planned by [`plan_rewrite`](Self::plan_rewrite)
@@ -92,13 +141,6 @@ impl FrameNumbers {
             return Ok(None);
         }
         match nal[0] & 31 {
-            7 => {
-                self.rbsp.unescape(&nal[1..], usize::MAX);
-                let (id, sps) = sequence_parameter_set(&self.rbsp.rbsp)?;
-                self.sps.resize(self.sps.len().max(id + 1), None);
-                self.sps[id] = Some(sps);
-                Ok(None)
-            }
             8 => {
                 self.rbsp.unescape(&nal[1..], PREFIX);
                 let (id, sps) = {
@@ -298,15 +340,6 @@ pub(super) fn parse_sps(rbsp: &[u8], stop_on_poc0: bool) -> Result<SpsHeader> {
         gaps_bit,
         frame_mbs_only,
     })
-}
-
-/// The SPS id, log2_max_frame_num and separate_colour_plane_flag.
-fn sequence_parameter_set(rbsp: &[u8]) -> Result<(usize, (u32, bool))> {
-    let sps = parse_sps(rbsp, true)?;
-    if !sps.frame_mbs_only? {
-        return Err(Unsupported("H.264 field coding"));
-    }
-    Ok((sps.id, (sps.log2_max_frame_num, sps.separate_colour_plane)))
 }
 
 #[cfg(test)]

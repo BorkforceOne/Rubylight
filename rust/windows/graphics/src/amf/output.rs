@@ -466,10 +466,14 @@ impl Encoder {
                     }
                 }
             }
+            // Slices may be joined across buffers. Recover their SPS only after joining.
+            let recover =
+                self.slice_blocks == 0 && self.codec == 0 && idr && self.references.enabled();
             let Some(sent) = self.repaired(
                 pts,
                 std::slice::from_raw_parts(raw_slice_ptr, size),
                 skipped,
+                recover,
                 idr && (requested_idr
                     || matches!(
                         self.repair_dropping,
@@ -495,7 +499,8 @@ impl Encoder {
             if self.slice_blocks > 0 && self.units.open_pts().is_some_and(|open| open != pts) {
                 self.frame_bytes = 0;
             }
-            self.frame_bytes += sent.len();
+            // The encoder's keyframe budget excludes the SPS recovery edit.
+            self.frame_bytes += if recover { size } else { sent.len() };
             if last {
                 let frame_bytes = std::mem::take(&mut self.frame_bytes);
                 if idr && over_cap_target(frame_bytes as u64, frame_cap_target) {
@@ -617,7 +622,7 @@ impl Encoder {
                 });
                 return Ok(more);
             }
-            let (bytes, frame_cap_bytes) = if self.codec == 0 && idr && self.references.enabled() {
+            let (bytes, frame_cap_bytes) = if recover && self.repair_headers.is_none() {
                 let mut recovered = crate::frame_pool::take(sent.len());
                 butterpollo_media_policy::bitstream::h264_reference_recovery_into(
                     &sent,
@@ -629,7 +634,11 @@ impl Encoder {
                 (recovered, frame_cap_bytes)
             } else {
                 dynamic::output_cow(
-                    self.dynamic.as_deref_mut(),
+                    if recover {
+                        None
+                    } else {
+                        self.dynamic.as_deref_mut()
+                    },
                     Unit::Whole,
                     sent,
                     frame_cap_bytes,
@@ -744,6 +753,7 @@ impl Encoder {
         pts: i64,
         bytes: &'a [u8],
         skipped: u64,
+        recover: bool,
         requested_keyframe: bool,
     ) -> Option<std::borrow::Cow<'a, [u8]>> {
         #[cfg(test)]
@@ -783,7 +793,12 @@ impl Encoder {
             // so unchanged frames (e.g. ordinary P-frames with skipped == 0)
             // avoid acquiring and immediately freeing one.
             Some(butterpollo_media_policy::bitstream::RepairHeaders::H264(numbers)) => {
-                match numbers.plan_rewrite(bytes, skipped) {
+                let plan = if recover {
+                    numbers.plan_recovery(bytes, skipped)
+                } else {
+                    numbers.plan_rewrite(bytes, skipped)
+                };
+                match plan {
                     Ok(false) => Ok(std::borrow::Cow::Borrowed(bytes)),
                     Ok(true) => {
                         let mut pooled = crate::frame_pool::take(

@@ -510,17 +510,31 @@ impl Device for DriverPad {
     }
 }
 
+// Even a stream of identical reports must notice a lost device promptly.
+const RESUBMIT_AFTER: Duration = Duration::from_millis(250);
+
 struct Pad {
     // The player is free for another once the device is gone.
     device: Box<dyn Device>,
     _player: Player,
     last: Submit,
+    submitted: Option<Instant>,
     /// The last [`Feedback::sequence`] a game's motors were read at.
     rumble: u32,
 }
 impl Pad {
     fn submit(&mut self, next: Submit) -> Result<()> {
+        let now = Instant::now();
+        if self.last == next
+            && self
+                .submitted
+                .is_some_and(|at| now.duration_since(at) < RESUBMIT_AFTER)
+        {
+            return Ok(());
+        }
+        self.submitted = None;
         self.device.submit(next)?;
+        self.submitted = Some(now);
         self.last = next;
         Ok(())
     }
@@ -735,6 +749,7 @@ impl Client {
                         device,
                         _player: player,
                         last: Submit::default(),
+                        submitted: None,
                         rumble: 0,
                     }
                 });

@@ -226,7 +226,7 @@ pub(super) fn run(
                 if sent_mask != 0
                     && let Some(ledger) = current.transport_ledger_for(frame.peer)
                 {
-                    ledger.record_slab_mask(
+                    ledger.record_sequential_slab(
                         chunk,
                         stride,
                         count,

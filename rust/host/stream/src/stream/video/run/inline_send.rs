@@ -668,7 +668,7 @@ pub(super) fn record_inline_sent(
     if sent_mask != 0
         && let Some(ledger) = session.transport_ledger_for(peer)
     {
-        ledger.record_slab_mask(packets, stride, count, sent_mask, wire_overhead, send_at);
+        ledger.record_sequential_slab(packets, stride, count, sent_mask, wire_overhead, send_at);
     }
     let extra =
         wire_overhead.saturating_sub(butterpollo_media_policy::network_pacing::overhead(ipv6));
