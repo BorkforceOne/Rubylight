@@ -390,18 +390,21 @@ fn a_new_bitrate_keeps_only_a_vaapi_encoder_open_that_takes_one() {
 struct OnGpu {
     encoder: Encoder,
     codec: Codec,
+    options: Option<&'static str>,
+    name: String,
     stream: Vec<u8>,
     sizes: Vec<usize>,
     keyframes: Vec<usize>,
+    /// The keyframes there should be.
+    wanted: Vec<usize>,
 }
 impl OnGpu {
-    const START: u32 = 20_000;
-    fn open(codec: Codec, options: Option<&str>) -> Self {
+    fn open(codec: Codec, options: Option<&'static str>, kbps: u32) -> Self {
         let s = Settings {
             backend: Backend::Vaapi,
             device: Some(node()),
-            bitrate_kbps: Self::START,
-            vbv_kbits: Self::START / 60,
+            bitrate_kbps: kbps,
+            vbv_kbits: kbps / 60,
             slices: 1,
             references: 1,
             options: options.map(str::to_owned),
@@ -410,9 +413,12 @@ impl OnGpu {
         Self {
             encoder: Encoder::open(&s).unwrap(),
             codec,
+            options,
+            name: format!("{codec:?}-{}-{kbps}", options.unwrap_or("rc_mode=auto")),
             stream: Vec::new(),
             sizes: Vec::new(),
             keyframes: Vec::new(),
+            wanted: Vec::new(),
         }
     }
     /// Pictures that no other one predicts, from flat to noisy in tiles of 64 pixels: at every
@@ -461,13 +467,72 @@ impl OnGpu {
         let sizes = &self.sizes[start + 11..];
         sizes.iter().sum::<usize>() as f64 * 8. * 60. / 1000. / sizes.len() as f64
     }
-    fn decodes(&self, name: &str) {
-        let (errors, pictures, _) = decode(self.codec, &self.stream, name);
-        assert_eq!(
-            (errors.as_str(), pictures),
-            ("", self.sizes.len()),
-            "{name}"
-        );
+    /// Encodes 120 pictures at `kbps`: without a keyframe where FFmpeg has our change, and with
+    /// one for each step where it hasn't.
+    fn at(&mut self, kbps: u32) {
+        if !self.sizes.is_empty() {
+            assert_eq!(self.encoder.live_bitrate(), PATCHED, "{}", self.name);
+            self.encoder.set_bitrate(kbps, kbps / 60).unwrap();
+        }
+        let start = self.encode(120, false);
+        if start == 0 || !PATCHED {
+            self.wanted.push(start);
+        }
+        let name = &self.name;
+        assert_eq!(self.keyframes, self.wanted, "{name} at {kbps}");
+        let (first, mean) = (self.sizes[start], self.settled(start));
+        let largest = self.sizes[start + 1..].iter().max().unwrap();
+        println!("{name} {kbps}: {first} B, then up to {largest} B and {mean:.0} kbit/s");
+        // Mesa's variable rate is less exact, also right after opening. Of HEVC at a low
+        // bitrate it makes a third more.
+        let allowed = match (self.options, self.codec, kbps) {
+            (Some("rc_mode=VBR"), Codec::Hevc, ..10_000) => 0.4,
+            (Some("rc_mode=VBR"), ..) => 0.1,
+            _ => 0.03,
+        };
+        let off = mean / f64::from(kbps) - 1.;
+        assert!(off.abs() < allowed, "{name} at {kbps}: {mean:.0}");
+    }
+    /// Every picture decodes without an error, on the CPU and the GPU to the same one.
+    fn decodes(&self) {
+        let name = &self.name;
+        let extension = ["h264", "hevc", "obu"][self.codec as usize];
+        let path = format!("rl-gpu-{}-{name}.{extension}", std::process::id());
+        let path = std::env::temp_dir().join(path);
+        std::fs::write(&path, &self.stream).unwrap();
+        let checksums = |input: &[&str], output: &[&str]| {
+            let run = Command::new("ffmpeg")
+                .args(["-nostdin", "-v", "error", "-err_detect", "explode"])
+                .args(input)
+                .arg("-i")
+                .arg(&path)
+                .args(output)
+                .args(["-f", "framecrc", "-"])
+                .output()
+                .expect("these tests need the ffmpeg program");
+            let lines = String::from_utf8(run.stdout).unwrap();
+            let lines = lines.lines().filter(|l| !l.starts_with('#'));
+            let sums = lines.map(|l| l.rsplit(',').next().unwrap().trim().to_owned());
+            (
+                String::from_utf8_lossy(&run.stderr).into_owned(),
+                sums.collect::<Vec<_>>(),
+            )
+        };
+        // Fails if the GPU does not take the stream, rather than decoding on the CPU.
+        let node = node();
+        let on_gpu = ["-hwaccel", "vaapi", "-hwaccel_device", &node];
+        let on_gpu = [&on_gpu[..], &["-hwaccel_output_format", "vaapi"]].concat();
+        let (cpu, gpu) = std::thread::scope(|scope| {
+            let cpu = scope.spawn(|| checksums(&[], &["-pix_fmt", "yuv420p"]));
+            let gpu = checksums(&on_gpu, &["-vf", "hwdownload,format=nv12,format=yuv420p"]);
+            (cpu.join().unwrap(), gpu)
+        });
+        std::fs::remove_file(&path).unwrap();
+        for (decoder, (errors, pictures)) in [("CPU", &cpu), ("GPU", &gpu)] {
+            let result = (errors.as_str(), pictures.len());
+            assert_eq!(result, ("", self.sizes.len()), "{name} on the {decoder}");
+        }
+        assert!(cpu.1 == gpu.1, "{name}: the GPU decodes other pictures");
     }
 }
 fn node() -> String {
@@ -476,62 +541,53 @@ fn node() -> String {
 /// Whether FFmpeg is the one of rust/tools/build_codecs_linux.sh.
 const PATCHED: bool = option_env!("RUBYLIGHT_CODECS").is_some();
 
-/// Goes from the full bitrate to a quarter and back, without a keyframe where FFmpeg has our
-/// change, and with one for each step where it hasn't.
-fn changes_the_bitrate_on_the_gpu(codec: Codec) {
+/// The rate controls to try.
+fn modes(codec: Codec) -> &'static [Option<&'static str>] {
     let name = node();
     let card = std::path::Path::new(&name).file_name().unwrap();
     let vendor = std::path::Path::new("/sys/class/drm").join(card);
     let vendor = std::fs::read_to_string(vendor.join("device/vendor")).unwrap();
-    let modes: &[_] = match vendor.trim() {
+    match vendor.trim() {
         // The host's own choice. A constant rate's padding can reset the GPU in AV1.
         "0x1002" if codec == Codec::Av1 => &[Some("rc_mode=VBR")],
         "0x1002" => &[Some("rc_mode=VBR"), Some("rc_mode=CBR")],
         _ => &[None],
-    };
-    for options in modes {
-        let name = format!("{codec:?}-{}", options.unwrap_or("rc_mode=auto"));
-        let mut run = OnGpu::open(codec, *options);
-        let mut wanted = Vec::new();
+    }
+}
+/// Goes from the full bitrate to a quarter and back.
+fn changes_the_bitrate_on_the_gpu(codec: Codec) {
+    for options in modes(codec) {
+        let mut run = OnGpu::open(codec, *options, 20_000);
         for kbps in [
             20_000, 10_000, 5_000, 15_000, 20_000, 17_000, 12_000, 12_600,
         ] {
-            if !run.sizes.is_empty() {
-                assert_eq!(run.encoder.live_bitrate(), PATCHED, "{name}");
-                run.encoder.set_bitrate(kbps, kbps / 60).unwrap();
-            }
-            let start = run.encode(120, false);
-            if start == 0 || !PATCHED {
-                wanted.push(start);
-            }
-            assert_eq!(run.keyframes, wanted, "{name} at {kbps}");
-            let (first, mean) = (run.sizes[start], run.settled(start));
-            let largest = run.sizes[start + 1..].iter().max().unwrap();
-            println!("{name} {kbps}: {first} B, then up to {largest} B and {mean:.0} kbit/s");
-            // Mesa's variable rate is less exact, also right after opening. Of HEVC at a low
-            // bitrate it makes a third more.
-            let allowed = match (options, codec, kbps) {
-                (Some("rc_mode=VBR"), Codec::Hevc, ..10_000) => 0.4,
-                (Some("rc_mode=VBR"), ..) => 0.1,
-                _ => 0.03,
-            };
-            let off = mean / f64::from(kbps) - 1.;
-            assert!(off.abs() < allowed, "{name} at {kbps}: {mean:.0}");
+            run.at(kbps);
         }
         // Only another buffer, and then a keyframe, which must not bring back the first bitrate.
         run.encoder.set_bitrate(12_600, 420).unwrap();
         let start = run.encode(60, false);
         if !PATCHED {
-            wanted.push(start);
+            run.wanted.push(start);
         }
-        assert_eq!(run.keyframes, wanted, "{name}: the buffer");
+        assert_eq!(run.keyframes, run.wanted, "{}: the buffer", run.name);
         let start = run.encode(120, true);
-        wanted.push(start);
-        assert_eq!(run.keyframes, wanted, "{name}: a keyframe");
+        run.wanted.push(start);
+        assert_eq!(run.keyframes, run.wanted, "{}: a keyframe", run.name);
         let mean = run.settled(start);
-        println!("{name} after a keyframe: {mean:.0} kbit/s");
-        assert!((mean / 12_600. - 1.).abs() < 0.1, "{name}: {mean:.0}");
-        run.decodes(&name);
+        println!("{} after a keyframe: {mean:.0} kbit/s", run.name);
+        assert!((mean / 12_600. - 1.).abs() < 0.1, "{}: {mean:.0}", run.name);
+        run.decodes();
+    }
+}
+/// Goes far above the bitrate it opened with. The header still names that one's level, and in
+/// H.264 its HRD: at 80 Mbit/s all three codecs are above it, which decoders have to take.
+fn climbs_above_the_first_bitrate_on_the_gpu(codec: Codec) {
+    for options in modes(codec) {
+        let mut run = OnGpu::open(codec, *options, 10_000);
+        for kbps in [10_000, 20_000, 80_000, 10_000] {
+            run.at(kbps);
+        }
+        run.decodes();
     }
 }
 /// `RUBYLIGHT_TEST_VAAPI=/dev/dri/renderD128 cargo test --release -p rubylight-linux-encode vaapi_ -- --ignored --nocapture`
@@ -550,17 +606,32 @@ fn vaapi_changes_the_bitrate_of_hevc() {
 fn vaapi_changes_the_bitrate_of_av1() {
     changes_the_bitrate_on_the_gpu(Codec::Av1);
 }
+#[test]
+#[ignore = "set RUBYLIGHT_TEST_VAAPI to a render node"]
+fn vaapi_climbs_above_the_first_bitrate_of_h264() {
+    climbs_above_the_first_bitrate_on_the_gpu(Codec::H264);
+}
+#[test]
+#[ignore = "set RUBYLIGHT_TEST_VAAPI to a render node"]
+fn vaapi_climbs_above_the_first_bitrate_of_hevc() {
+    climbs_above_the_first_bitrate_on_the_gpu(Codec::Hevc);
+}
+#[test]
+#[ignore = "set RUBYLIGHT_TEST_VAAPI to a render node that encodes AV1"]
+fn vaapi_climbs_above_the_first_bitrate_of_av1() {
+    climbs_above_the_first_bitrate_on_the_gpu(Codec::Av1);
+}
 /// Our FFmpeg too starts over where its rate control has no bitrate to change.
 #[test]
 #[ignore = "set RUBYLIGHT_TEST_VAAPI to a render node"]
 fn vaapi_starts_over_without_a_live_bitrate() {
-    let mut run = OnGpu::open(Codec::H264, Some("rc_mode=CQP"));
+    let mut run = OnGpu::open(Codec::H264, Some("rc_mode=CQP"), 20_000);
     run.encode(3, false);
     assert!(!run.encoder.live_bitrate());
     run.encoder.set_bitrate(5_000, 83).unwrap();
     run.encode(3, false);
     assert_eq!(run.keyframes, [0, 3]);
-    run.decodes("cqp");
+    run.decodes();
 }
 
 #[test]

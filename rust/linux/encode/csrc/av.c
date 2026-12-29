@@ -1103,7 +1103,12 @@ int rl_av_bitrate(struct rl_av *e, int32_t kbps, int32_t vbv_kbits, char *error,
 	}
 	if (rl_av_live_bitrate(e)) {
 		/* The next picture takes these to the driver and stays a predicted one. Mesa reads
-		 * a new buffer only together with a new bitrate, and the host changes both. */
+		 * a new buffer only together with a new bitrate, and the host changes both.
+		 *
+		 * The stream's header stays as well. Above the bitrate the encoder opened with, its
+		 * level, and in H.264 its HRD, name less than arrives, as x264's level does then.
+		 * Decoders take that: the vaapi_climbs_above_the_first_bitrate_of_* tests go from 10
+		 * to 80 Mbit/s and decode on the CPU and the GPU. So a raise costs no keyframe either. */
 		e->ctx->bit_rate = e->ctx->rc_max_rate = e->ctx->rc_min_rate = (int64_t)kbps * 1000;
 		e->ctx->rc_buffer_size = vbv_kbits * 1000;
 		return 0;

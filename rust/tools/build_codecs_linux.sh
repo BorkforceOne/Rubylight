@@ -50,7 +50,17 @@ patch=$(cat <<'EOF'
      base_ctx->surface_height = FFALIGN(avctx->height,
 --- a/libavcodec/vaapi_encode.c
 +++ b/libavcodec/vaapi_encode.c
-@@ -346,6 +346,32 @@ static int vaapi_encode_issue(AVCodecContext *avctx,
+@@ -276,6 +276,9 @@ static int vaapi_encode_issue(AVCodecContext *avctx,
+     int err = 0, i;
+     char data[MAX_PARAM_BUFFER_SIZE];
+     size_t bit_len;
++    // Changed for Rubylight on 2026-12-29: what the driver has, for a picture that fails.
++    const VAEncMiscParameterRateControl rc_params = ctx->rc_params;
++    const VAEncMiscParameterHRD        hrd_params = ctx->hrd_params;
+     av_unused AVFrameSideData *sd;
+
+     av_log(avctx, AV_LOG_DEBUG, "Issuing encode for pic %"PRId64"/%"PRId64" "
+@@ -346,6 +349,32 @@ static int vaapi_encode_issue(AVCodecContext *avctx,
              goto fail;
      }
 
@@ -83,7 +93,18 @@ patch=$(cat <<'EOF'
      if (base_pic->type == FF_HW_PICTURE_TYPE_IDR) {
          for (i = 0; i < ctx->nb_global_params; i++) {
              err = vaapi_encode_make_misc_param_buffer(avctx, pic,
-@@ -1555,6 +1581,11 @@ rc_mode_found:
+@@ -645,6 +674,10 @@ fail:
+             av_freep(&pic->slices[i].codec_slice_params);
+     }
+ fail_at_end:
++    // Changed for Rubylight on 2026-12-29: a new bitrate that did not get
++    // through still differs from these, and is not taken for sent.
++    ctx->rc_params  = rc_params;
++    ctx->hrd_params = hrd_params;
+     av_freep(&pic->codec_picture_params);
+     av_freep(&pic->param_buffers);
+     av_freep(&pic->slices);
+@@ -1555,6 +1588,11 @@ rc_mode_found:
                                        sizeof(ctx->hrd_params));
      }
 

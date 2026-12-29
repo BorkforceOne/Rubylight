@@ -181,17 +181,13 @@ fn step(encoder: &mut Encoder, turn: u8, kbps: u32) -> (bool, u32) {
 }
 
 #[test]
-fn a_small_bitrate_step_applies_only_where_it_costs_no_keyframe() {
+fn x264_takes_a_small_bitrate_step_without_a_keyframe() {
     let device = Device::none();
-    // x264 takes any rate in place. x265 starts over, which a twentieth is not worth.
-    for (codec, live) in [(0, true), (1, false)] {
-        let mut encoder =
-            Encoder::new_gpu_options(&stream(codec), &picture(&device, 0), &software_settings())
-                .unwrap();
-        assert_eq!(step(&mut encoder, 0, 4000), (true, 4000));
-        let small = if live { 3800 } else { 4000 };
-        assert_eq!(step(&mut encoder, 1, 3800), (false, small), "codec {codec}");
-        assert_eq!(step(&mut encoder, 2, 2000), (!live, 2000), "codec {codec}");
+    let mut encoder =
+        Encoder::new_gpu_options(&stream(0), &picture(&device, 0), &software_settings()).unwrap();
+    assert_eq!(step(&mut encoder, 0, 4000), (true, 4000));
+    for (turn, kbps) in [(1, 3800), (2, 2000), (3, 6000)] {
+        assert_eq!(step(&mut encoder, turn, kbps), (false, kbps));
     }
 }
 

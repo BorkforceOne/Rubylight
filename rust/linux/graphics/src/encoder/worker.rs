@@ -445,6 +445,11 @@ impl Drop for Spent {
 fn worth_a_keyframe(from: u32, to: u32) -> bool {
     from.abs_diff(to) >= from.max(1).div_ceil(10)
 }
+/// Whether the encoder takes a new rate with this picture: always if it is `live`, or else with
+/// a keyframe that comes anyway or that the step is worth.
+fn takes_rate(from: u32, to: u32, idr: bool, live: bool) -> bool {
+    live || idr || worth_a_keyframe(from, to)
+}
 /// Learn a successful import once. A mode change can bring a different modifier,
 /// so a refusal still has to reach capture after earlier layouts worked.
 fn learn_import(imported: &mut bool, image: &GpuImage, success: bool, refused: bool) {
@@ -670,7 +675,7 @@ impl Encoding {
             return self.wave(&job, plan, shared, finished);
         }
         if (job.kbps, job.vbv_kbits) != (self.kbps, self.vbv_kbits)
-            && (job.idr || worth_a_keyframe(self.kbps, job.kbps) || self.encoder.live_bitrate())
+            && takes_rate(self.kbps, job.kbps, job.idr, self.encoder.live_bitrate())
         {
             self.drain_before_input(shared)?;
             self.encoder.set_bitrate(job.kbps, job.vbv_kbits)?;
@@ -804,6 +809,16 @@ mod tests {
         });
         assert!(waited);
         assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn a_small_bitrate_step_waits_only_where_it_costs_a_keyframe() {
+        let (live, idr) = (true, true);
+        for (to, worth) in [(3800, false), (4399, false), (4400, true), (2000, true)] {
+            assert_eq!(takes_rate(4000, to, !idr, !live), worth, "{to}");
+            assert!(takes_rate(4000, to, idr, !live), "{to} with a keyframe");
+            assert!(takes_rate(4000, to, !idr, live), "{to} in place");
+        }
     }
 
     #[test]
