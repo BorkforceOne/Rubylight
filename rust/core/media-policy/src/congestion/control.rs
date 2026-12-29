@@ -156,6 +156,18 @@ impl SendLedger {
         let stamp = (self.micros(at) as u32).wrapping_add(1).max(1);
         let word = u64::from(stamp) << 32 | (stride + overhead).min(u32::MAX as usize) as u64;
         let count = count.min(slab.len() / stride);
+        #[cfg(debug_assertions)]
+        if count > 1 {
+            let last_offset = (count - 1) * stride;
+            let last_id = slab.get(last_offset..last_offset + stride).and_then(|packet| {
+                rubylight_protocol::transport_feedback::packet_id(packet, encrypted)
+            });
+            debug_assert_eq!(
+                last_id,
+                Some(base.wrapping_add((count - 1) as u16)),
+                "record_sequential_slab requires contiguous packet IDs"
+            );
+        }
         while sent_mask != 0 {
             let index = sent_mask.trailing_zeros() as usize;
             if index >= count {

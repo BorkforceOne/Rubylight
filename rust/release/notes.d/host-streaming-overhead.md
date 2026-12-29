@@ -1,1 +1,1 @@
-- **Lower host CPU overhead.** The host skips repeated XInput updates, does less work on H.264 recovery frames and packet feedback, and reuses Linux software encoder buffers. Quick Sync capture can continue while the host copies pixels in system memory.
+- **Lower host CPU overhead.** The host skips repeated background-game XInput updates, does less work on AMD H.264 recovery frames and packet feedback, and reuses Linux software encoder buffers. Quick Sync capture can continue while the host copies pixels in system memory.

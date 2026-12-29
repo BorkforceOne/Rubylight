@@ -6,6 +6,7 @@ This is the dated measurement record. For a guided comparison, start with the [p
 
 | Find a result | Recorded evidence |
 | --- | --- |
+| Host readback, native XInput, AMF H.264 header repair, packet recording and x264 wrapper | [December 29, host CPU work](#december-29-host-cpu-work) |
 | Linux host | [December 24, UDP, audio and capture measurements](#december-24-linux-host-integration) |
 | Nightjar PyroWave on Apple silicon | [December 16, contributor measurements on an M6 at 4K120](../client/docs/pyrowave-decode.md#apple-silicon-with-native-metal) · CPU, KosmicKrisp and native Metal across two client builds |
 | Each game frame sent once, as it arrives: frames held back, lost and repeated in ten replayed 60 fps sessions and in twenty runs on the RX 7900 XT, beside a second animated window, with hitches, at exactly 60 and 120 fps, 8.0.1 against the change | [December 22, each game frame once, as it arrives](#december-22-each-game-frame-once-as-it-arrives) |
@@ -48,7 +49,7 @@ This is the dated measurement record. For a guided comparison, start with the [p
 ## December 29, host CPU work
 
 Release microbenchmarks on Linux. Times are median thread CPU times
-from nine warm runs pinned to one logical CPU during concurrent builds.
+from nine warm runs during concurrent builds.
 The XInput fixture counts writes to a stand-in device within one 250 ms
 refresh interval. It excludes Windows driver time.
 
