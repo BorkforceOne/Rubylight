@@ -1,0 +1,44 @@
+{
+  "name": "rubylight-decky",
+  "version": "1.0.0",
+  "description": "Decky Loader Quick Access plugin for the Rubylight Linux host.",
+  "type": "module",
+  "license": "GPL-3.0-only",
+  "author": "RamazanKara",
+  "repository": "https://github.com/RamazanKara/Rubylight",
+  "homepage": "https://github.com/RamazanKara/Rubylight/tree/main/rust/decky",
+  "bugs": "https://github.com/RamazanKara/Rubylight/issues",
+  "engines": {
+    "node": "^22.18.0 || >=23.6.0"
+  },
+  "scripts": {
+    "build": "rollup -c",
+    "package": "npm run build && python3 package_plugin.py",
+    "watch": "rollup -c -w",
+    "preview": "npm run build && node preview/preview.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run typecheck && npm run build && python3 -m unittest discover -s tests -v"
+  },
+  "keywords": [
+    "decky",
+    "steam-deck",
+    "steamos",
+    "rubylight",
+    "moonlight",
+    "game-streaming"
+  ],
+  "dependencies": {
+    "@decky/api": "^1.1.3",
+    "react-icons": "^5.4.0"
+  },
+  "devDependencies": {
+    "@decky/rollup": "^1.0.2",
+    "@decky/ui": "^5.0.2",
+    "@types/react": "^18.3.0",
+    "@types/react-dom": "^18.3.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "rollup": "^4.59.0",
+    "typescript": "^5.7.3"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "name": "Rubylight",
+  "author": "RamazanKara",
+  "flags": [],
+  "api_version": 1,
+  "publish": {
+    "tags": ["streaming", "game-streaming", "remote-play", "moonlight"],
+    "description": "Control the local Rubylight Linux host, pair devices and manage viewers from Quick Access."
+  }
+}

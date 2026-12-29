@@ -686,3 +686,7 @@ subject to the following conditions:
   liability, whether in an action of contract, tort or otherwise, arising from,
   out of or in connection with the Software or the use or other dealings in the
   Software.
+
+## Rubylight Quick Access panel
+
+On 2026-12-29 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) adapted the build, preview and panel conventions of its Nightjar Decky plugin (GPL-3.0-only, files in [NOTICE](../NOTICE)) for `rust/decky/`. Nightjar's architectural reference is [Punktfunk](https://git.unom.io/unom/punktfunk) (`clients/decky`, Copyright (c) 2026 unom - Enrico Bühler, MIT OR Apache-2.0). The plugin ZIP carries the notices for `@decky/api` and `react-icons` in `THIRD_PARTY_LICENSES.txt`.

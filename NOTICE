@@ -920,6 +920,10 @@ Nightjar's SteamOS Decky Loader companion plugin (client/decky/) uses Punktfunk
 (https://git.unom.io/unom/punktfunk, clients/decky, Copyright (c) 2026 unom - Enrico Bühler,
 MIT OR Apache-2.0) as an architectural reference for Decky v1 packaging and Quick Access Panel
 structure.
+2026-12-29 — RamazanKara's Rubylight host plugin (rust/decky/, GPL-3.0-only)
+adapts client/decky/'s npm and Rollup files, tsconfig.json, .gitignore,
+package_plugin.py, preview/preview.mjs, preview/steam.js and src/ui.tsx
+for the Linux host. The same Decky architecture credit above applies.
 The FFmpeg that Nightjar desktop ships on Windows carries Moonlight's FFmpeg patch for
 D3D11VA, D3D12VA and DXVA2 decoding of HEVC Range Extension profiles (HEVC 4:4:4), by
 Cameron Gutman, from https://github.com/moonlight-stream/moonlight-qt-deps
