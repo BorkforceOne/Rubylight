@@ -523,6 +523,18 @@ TrackpadContext.java): tap to click, two-finger scroll, tap-and-drag and flick
 momentum are ported from Artemis (https://github.com/ClassicOldSong/moonlight-android)
 by ClassicOldSong, GPL-3.0, by Umberto Marotta (nightjar#91).
 
+On 2026-12-29 RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight, GPL-3.0-only) adapted the optional
+GitHub-only hardware keyboard accessibility service
+(client/app/src/main/java/com/limelight/binding/input/KeyboardAccessibilityService.java
+and client/app/src/main/res/xml/keyboard_accessibility_service.xml) from Artemis
+(https://github.com/ClassicOldSong/moonlight-android, branch moonlight-noir,
+commit 030c79fd9f, axi, ClassicOldSong and contributors, GPL-3.0). Nightjar omits
+window-content retrieval, strips the service in store builds, restricts key
+interception strictly to focused streams with Send system keys enabled, preserves
+device/gamepad/remote/mouse/virtual keys, and retains full key metadata when
+normalizing scan code 1 (KEY_ESC).
+
 Artemis and the derflacco fork (decoder setup and MediaTek keys)
 
 Nightjar's decoder low-latency setup (client/app/src/main/java/com/limelight/binding/
