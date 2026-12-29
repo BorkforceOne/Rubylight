@@ -182,7 +182,55 @@ pub(in crate::stream) struct ControlSocket {
     /// datagrams intercepted before ENet.
     pub(in crate::stream) direct_input: butterpollo_session::direct_input::DirectInputTable<PeerID>,
     /// Decrypted direct-UDP input payloads queued during `service()` for immediate dispatch.
-    pub(in crate::stream) direct_inputs: Vec<DirectInput>,
+    pub(in crate::stream) direct_inputs: DirectInputs,
+}
+
+/// Keep the largest burst's slots warm. Only the authenticated prefix is visible.
+#[derive(Default)]
+pub(in crate::stream) struct DirectInputs {
+    slots: Vec<DirectInput>,
+    queued: usize,
+}
+
+impl DirectInputs {
+    fn open(
+        &mut self,
+        table: &mut butterpollo_session::direct_input::DirectInputTable<PeerID>,
+        peer: SocketAddr,
+        wire: &[u8],
+    ) -> bool {
+        if self.queued == self.slots.len() {
+            self.slots.push(DirectInput {
+                peer: PeerID(0),
+                plain: [0; rubylight_protocol::direct_input::MAX_PAYLOAD_BYTES],
+                len: 0,
+                repeat: None,
+            });
+        }
+        let slot = &mut self.slots[self.queued];
+        let Some((id, len)) = table.open_into(peer, wire, &mut slot.plain) else {
+            return false;
+        };
+        slot.peer = id;
+        slot.len = len;
+        slot.repeat = butterpollo_session::direct_input::repeat_seq(wire);
+        self.queued += 1;
+        true
+    }
+
+    pub(in crate::stream) fn pending(&self) -> &[DirectInput] {
+        &self.slots[..self.queued]
+    }
+
+    pub(in crate::stream) fn clear(&mut self) {
+        self.queued = 0;
+    }
+
+    pub(in crate::stream) fn remove(&mut self, peer: PeerID) {
+        self.slots.truncate(self.queued);
+        self.slots.retain(|input| input.peer != peer);
+        self.queued = self.slots.len();
+    }
 }
 
 /// An authentic direct-UDP datagram's plaintext.
@@ -210,7 +258,7 @@ impl ControlSocket {
             first_received: None,
             roaming: Default::default(),
             direct_input: Default::default(),
-            direct_inputs: Vec::new(),
+            direct_inputs: DirectInputs::default(),
         }
     }
     /// Hold back what ENet sends until release(), and start a pass.
@@ -289,23 +337,16 @@ impl rusty_enet::Socket for ControlSocket {
                     self.roaming.dropped(Instant::now(), from);
                     continue;
                 };
-                let mut plain = [0u8; rubylight_protocol::direct_input::MAX_PAYLOAD_BYTES];
-                if let Some((peer_id, len)) =
-                    self.direct_input
-                        .open_into(peer, &buffer[..size], &mut plain)
+                if self
+                    .direct_inputs
+                    .open(&mut self.direct_input, peer, &buffer[..size])
                 {
                     // Authenticated direct input teaches the reply pin too, as every
                     // ENet datagram does: after an interface/VPN change these may be the
                     // only datagrams arriving, and replies must leave from the same source.
                     self.socket.answer_from(from, local);
                     self.first_received.get_or_insert_with(Instant::now);
-                    self.direct_inputs.push(DirectInput {
-                        peer: peer_id,
-                        plain,
-                        len,
-                        repeat: butterpollo_session::direct_input::repeat_seq(&buffer[..size]),
-                    });
-                    if self.direct_inputs.len() >= SWALLOWED_PER_RECEIVE {
+                    if self.direct_inputs.pending().len() >= SWALLOWED_PER_RECEIVE {
                         return Ok(None);
                     }
                 }
@@ -425,4 +466,59 @@ pub(super) fn follow_roam(
         roaming::canonical(commit.old),
         roaming::canonical(commit.new)
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use butterpollo_session::direct_input::{DirectInputKeys, DirectInputTable, seal_into};
+    use rubylight_protocol::direct_input::{
+        FLAG_ADDITIVE, FLAG_REPEAT, Header, MAX_DATAGRAM_BYTES, MAX_PAYLOAD_BYTES,
+    };
+
+    #[test]
+    fn direct_slots_publish_only_current_authenticated_payloads_in_order() {
+        let addr = SocketAddr::from(([127, 0, 0, 1], 50000));
+        let mut table = DirectInputTable::default();
+        for id in [1u8, 2] {
+            table.insert(PeerID(usize::from(id)), &[id; 16], addr);
+        }
+        let packet = |id, seq, flags, payload: &[u8]| {
+            let keys = DirectInputKeys::derive(&[id; 16]);
+            let header = Header {
+                flags,
+                session_tag: keys.session_tag,
+                seq,
+            };
+            let mut wire = [0; MAX_DATAGRAM_BYTES];
+            let len = seal_into(&keys.key, header, payload, &mut wire).unwrap();
+            wire[..len].to_vec()
+        };
+        let mut queue = DirectInputs::default();
+        let full = packet(1, 1, FLAG_REPEAT, &[7; MAX_PAYLOAD_BYTES]);
+        assert!(queue.open(&mut table, addr, &full));
+        assert_eq!(queue.pending()[0].repeat, Some(1));
+        assert_eq!(queue.pending()[0].payload(), &[7; MAX_PAYLOAD_BYTES]);
+        let slot = queue.pending()[0].payload().as_ptr();
+        queue.clear();
+        let short = packet(2, 1, FLAG_ADDITIVE, &[8; 12]);
+        let mut bad = short.clone();
+        *bad.last_mut().unwrap() ^= 1;
+        assert!(!queue.open(&mut table, addr, &bad));
+        assert!(!queue.open(&mut table, addr, &full));
+        assert!(queue.pending().is_empty());
+        assert!(queue.open(&mut table, addr, &short));
+        assert_eq!(queue.pending()[0].payload().as_ptr(), slot);
+        assert_eq!(queue.pending()[0].repeat, None);
+        assert!(queue.open(&mut table, addr, &packet(1, 2, FLAG_REPEAT, &[9])));
+        assert!(queue.open(&mut table, addr, &packet(2, 2, FLAG_REPEAT, &[10])));
+        queue.remove(PeerID(1));
+        assert_eq!(queue.pending().len(), 2);
+        assert_eq!(queue.pending()[0].payload(), &[8; 12]);
+        assert_eq!(queue.pending()[1].payload(), &[10]);
+        queue.clear();
+        assert!(queue.open(&mut table, addr, &packet(1, 3, FLAG_ADDITIVE, &[11])));
+        queue.remove(PeerID(1));
+        assert!(queue.pending().is_empty());
+    }
 }

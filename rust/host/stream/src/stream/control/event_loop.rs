@@ -15,9 +15,9 @@ use super::input_repeat::{PeerRepeat, send_confirmations, take_datagram, take_me
 use super::peer::{ControlPeer, ReceiveScratch};
 use super::qos::{handle_qos_packet, send_clock_syncs, tick_and_send_qos};
 use super::socket::{
-    CONTROL_EVENT_LIMIT, ControlLoopConfig, ControlSocket, DirectInput, NOTICE_ACK_WAIT,
-    UnattendedSweep, control_wait_timeout, end_unattended_sessions, expire_controllers,
-    follow_roam, tell_client_stopping,
+    CONTROL_EVENT_LIMIT, ControlLoopConfig, ControlSocket, NOTICE_ACK_WAIT, UnattendedSweep,
+    control_wait_timeout, end_unattended_sessions, expire_controllers, follow_roam,
+    tell_client_stopping,
 };
 use butterpollo_input_policy::pad_taps::PadTaps;
 use butterpollo_win_io::os::io::{AsRawSocket, RawSocket};
@@ -105,8 +105,6 @@ impl Media {
             .roaming
             .set_enabled(loop_config.client_roaming);
         let mut injected_peers: Vec<PeerID> = Vec::new();
-        let mut direct_inputs: Vec<DirectInput> = Vec::new();
-        let mut enet_packet: Vec<u8> = Vec::new();
         let mut wake_ready = true;
         while !h.stop.load(Ordering::Acquire) {
             let pass_started = Instant::now();
@@ -180,22 +178,13 @@ impl Media {
                         }
                         let sock = host.socket_mut();
                         sock.direct_input.remove(peer_id);
-                        sock.direct_inputs.retain(|input| input.peer != peer_id);
+                        sock.direct_inputs.remove(peer_id);
                     }
                     Event::Receive { peer, packet, .. } => {
-                        // Copy the ENet payload out so we can drop the mutable borrow on `host`
-                        // and drain any earlier direct-UDP datagrams intercepted during
-                        // `host.service()` before dispatching this ENet packet.
+                        // The packet owns its bytes. End the peer borrow and dispatch
+                        // earlier direct datagrams before reading this ENet payload.
                         let peer_id = peer.id();
-                        enet_packet.clear();
-                        enet_packet.extend_from_slice(packet.data());
-                        drain_direct_inputs(
-                            &h,
-                            &mut host,
-                            &mut peers,
-                            &mut direct_inputs,
-                            &mut scratch.2,
-                        );
+                        drain_direct_inputs(&h, &mut host, &mut peers, &mut scratch.2);
                         handle_receive(
                             &h,
                             &control_wake,
@@ -204,7 +193,7 @@ impl Media {
                             &mut peers,
                             &mut host,
                             peer_id,
-                            &enet_packet,
+                            packet.data(),
                             &mut scratch,
                         );
                     }
@@ -212,13 +201,7 @@ impl Media {
             }
             // Drain any remaining direct-UDP continuous input payloads intercepted after the
             // last ENet event (or when no ENet event arrived in this pass).
-            drain_direct_inputs(
-                &h,
-                &mut host,
-                &mut peers,
-                &mut direct_inputs,
-                &mut scratch.2,
-            );
+            drain_direct_inputs(&h, &mut host, &mut peers, &mut scratch.2);
             let now = Instant::now();
             for p in peers.values_mut() {
                 p.pass_due_taps(now);
@@ -285,7 +268,7 @@ impl Media {
                 }
                 let sock = host.socket_mut();
                 sock.direct_input.remove(peer);
-                sock.direct_inputs.retain(|input| input.peer != peer);
+                sock.direct_inputs.remove(peer);
             }
             // Haptics from game audio, for the waveform controllers the game
             // leaves without haptics or rumble: after the input was applied
@@ -503,7 +486,7 @@ fn handle_connect(
     // queued plaintext even if the new connection will be refused.
     let sock = host.socket_mut();
     sock.direct_input.remove(peer_id);
-    sock.direct_inputs.retain(|input| input.peer != peer_id);
+    sock.direct_inputs.remove(peer_id);
     let socket = sock.socket.clone();
     let peer = host.peer_mut(peer_id);
     let Some(address) = peer.address() else {
@@ -1035,15 +1018,9 @@ fn drain_direct_inputs(
     h: &Shared,
     host: &mut Host<ControlSocket>,
     peers: &mut HashMap<PeerID, ControlPeer>,
-    direct_inputs: &mut Vec<DirectInput>,
     legacy_buf: &mut Vec<u8>,
 ) {
-    if host.socket().direct_inputs.is_empty() {
-        return;
-    }
-    direct_inputs.clear();
-    std::mem::swap(&mut host.socket_mut().direct_inputs, direct_inputs);
-    for input in direct_inputs.iter() {
+    for input in host.socket().direct_inputs.pending() {
         if let Some(p) = peers.get_mut(&input.peer)
             && let Some(s) = p.session.clone()
             && !s.stopping()
@@ -1059,6 +1036,7 @@ fn drain_direct_inputs(
             }
         }
     }
+    host.socket_mut().direct_inputs.clear();
 }
 
 /// Whether the control event loop may park on an infinite wait (`timeout = -1`).
@@ -1349,18 +1327,12 @@ mod direct_input_tests {
         )
         .unwrap();
         client.socket().send_to(&wire[..len], address).unwrap();
-        while host.socket().direct_inputs.is_empty() {
+        while host.socket().direct_inputs.pending().is_empty() {
             assert!(Instant::now() < deadline, "first direct move was dropped");
             host.service().unwrap();
             thread::yield_now();
         }
-        drain_direct_inputs(
-            &fixture.host,
-            &mut host,
-            &mut peers,
-            &mut Vec::new(),
-            &mut Vec::new(),
-        );
+        drain_direct_inputs(&fixture.host, &mut host, &mut peers, &mut Vec::new());
         assert_eq!(
             peers[&peer_id].inputs,
             [input::Input::Relative { x: 14, y: -9 }]
@@ -1606,18 +1578,12 @@ mod direct_input_tests {
         let (pkt2, len2) = make_move(2, 6, 0);
         client1.socket().send_to(&pkt1[..len1], address).unwrap();
         client1.socket().send_to(&pkt2[..len2], address).unwrap();
-        while host.socket().direct_inputs.len() < 2 {
+        while host.socket().direct_inputs.pending().len() < 2 {
             assert!(Instant::now() < deadline, "initial direct moves dropped");
             host.service().unwrap();
             thread::yield_now();
         }
-        drain_direct_inputs(
-            &fixture.host,
-            &mut host,
-            &mut peers,
-            &mut Vec::new(),
-            &mut Vec::new(),
-        );
+        drain_direct_inputs(&fixture.host, &mut host, &mut peers, &mut Vec::new());
         assert_eq!(
             peers[&peer1].inputs,
             [input::Input::Relative { x: 11, y: 0 }],
@@ -1628,9 +1594,7 @@ mod direct_input_tests {
         host.peer_mut(peer1).disconnect_now(0);
         peers.remove(&peer1);
         host.socket_mut().direct_input.remove(peer1);
-        host.socket_mut()
-            .direct_inputs
-            .retain(|input| input.peer != peer1);
+        host.socket_mut().direct_inputs.remove(peer1);
         drop(client1);
 
         // Reconnect ENet control under the same live launch (same rikey).
@@ -1641,18 +1605,12 @@ mod direct_input_tests {
         client2.socket().send_to(&pkt1[..len1], address).unwrap();
         client2.socket().send_to(&pkt2[..len2], address).unwrap();
         client2.socket().send_to(&pkt3[..len3], address).unwrap();
-        while host.socket().direct_inputs.is_empty() {
+        while host.socket().direct_inputs.pending().is_empty() {
             assert!(Instant::now() < deadline, "fresh direct move dropped");
             host.service().unwrap();
             thread::yield_now();
         }
-        drain_direct_inputs(
-            &fixture.host,
-            &mut host,
-            &mut peers,
-            &mut Vec::new(),
-            &mut Vec::new(),
-        );
+        drain_direct_inputs(&fixture.host, &mut host, &mut peers, &mut Vec::new());
         // Only seq 3 must have been accepted; replayed seq 1 & seq 2 were rejected.
         assert_eq!(
             peers[&peer2].inputs,
