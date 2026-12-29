@@ -43,6 +43,8 @@ fn main() {
             "csrc/x264.c",
             "csrc/qp.c",
             "csrc/av.c",
+            "csrc/pipeline.c",
+            "csrc/pipeline_test.c",
             "csrc/priority.c",
             "csrc/worker.c",
             "csrc/worker_main.c",

@@ -30,6 +30,7 @@
 #include "encode.h"
 #include "convert.h"
 #include "surfaces.h"
+#include "pipeline.h"
 #include "wave.h"
 #include "import.h"
 #include "priority.h"
@@ -48,6 +49,7 @@ struct rl_av {
 	AVFrame *input;                    /* the picture planes() hands out */
 	int input_hdr;                     /* current metadata attached to input */
 	AVPacket *packet;
+	struct rl_pipeline pipeline;
 	AVBufferRef *device;               /* the encoder's */
 	AVBufferRef *upload;               /* frames that pictures from memory go to */
 	/* GPU conversion */
@@ -207,7 +209,9 @@ static int try_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t r
 		SET("preset", e->preset ? e->preset : "p1");
 		SET("tune", "ull");
 		SET("rc", "cbr");
-		SET("delay", "0");
+		/* send_frame itself can pull output. NVENC's readiness threshold
+		 * must allow the second submission before the first lock. */
+		SET("delay", e->pipeline.io ? "2" : "0");
 		SET("zerolatency", "1");
 		SET("forced-idr", "1");
 		/* With two passes NVENC's AV1 sends several times the bitrate asked for on noisy pictures. */
@@ -439,10 +443,41 @@ fail:
 	return NULL;
 }
 
+static const struct rl_codec_io codec_io = { avcodec_send_frame, avcodec_receive_packet };
+
+int rl_av_pipeline(struct rl_av *e)
+{
+	if (e->kind != NVENC || e->ctx || e->input) return AVERROR(EINVAL);
+	e->pipeline.io = &codec_io;
+	e->by_dmabuf = 1;
+	return 0;
+}
+
+int rl_av_drain(struct rl_av *e, rl_emit emit, void *context, char *error, size_t room)
+{
+	if (!e->pipeline.held) return 0;
+	int ret = rl_gpu_stopped() ? AVERROR(EIO) :
+		rl_pipeline_step(&e->pipeline, e->ctx, NULL, e->packet, emit, context);
+	/* EOS is terminal. A subsequent DMA-BUF opens a new session. */
+	e->pipeline.held = 0;
+	avcodec_free_context(&e->ctx);
+	if (ret >= 0) return 0;
+	gpu_result(ret);
+	return fail(error, room, "draining NVENC", ret);
+}
+
+void rl_av_close_codec(struct rl_av *e)
+{
+	char error[256];
+	if (rl_av_drain(e, NULL, NULL, error, sizeof(error)) < 0)
+		av_log(NULL, AV_LOG_ERROR, "%s\n", error);
+	avcodec_free_context(&e->ctx);
+}
+
 void rl_av_close(struct rl_av *e)
 {
 	rl_worker_close(e->worker);
-	avcodec_free_context(&e->ctx);
+	rl_av_close_codec(e);
 	avfilter_graph_free(&e->graph);
 	if (rl_convert_close(e->convert)) {
 		rl_surfaces_close(e->surfaces);
@@ -677,8 +712,8 @@ static int through_vulkan(struct rl_av *e, AVFrame *source, AVFrame *converted, 
 		ret = rl_convert_warp(e->convert, mapped, e->warp, error, room);
 	} else if (e->surfaces) {
 		struct rl_linear to;
-		rl_surfaces_next(e->surfaces, &to);
-		ret = rl_convert_to_buffer(e->convert, mapped, &to, view, error, room);
+		ret = rl_surfaces_next(e->surfaces, &to, error, room);
+		if (ret >= 0) ret = rl_convert_to_buffer(e->convert, mapped, &to, view, error, room);
 		if (ret >= 0) ret = rl_surfaces_frame(e->surfaces, converted, error, room);
 	} else {
 		ret = rl_convert_run(e->convert, mapped, converted, view, e->wave, e->budget, error, room);
@@ -801,7 +836,7 @@ static int from_dmabuf(struct rl_av *e, const struct rl_dmabuf *image, AVFrame *
 		return fail(error, room, "no memory for a picture", AVERROR(ENOMEM));
 	}
 	/* One object per plane; the same buffer twice is allowed. The descriptors stay the
-	 * caller's: the picture is encoded before this returns. */
+	 * caller's until the corresponding packet is returned. */
 	drm->nb_objects = image->planes;
 	drm->nb_layers = 1;
 	drm->layers[0].format = image->fourcc;
@@ -852,7 +887,7 @@ static int imported(int ret)
 		atomic_store(&short_of_memory, 0);
 		return ret;
 	}
-	if (ret == AVERROR(ETIMEDOUT) || ret == AVERROR(EMFILE) || ret == AVERROR(ENFILE)) return ret;
+	if (ret == AVERROR(EBUSY) || ret == AVERROR(ETIMEDOUT) || ret == AVERROR(EMFILE) || ret == AVERROR(ENFILE)) return ret;
 	if (!rl_out_of_memory && ret != AVERROR(ENOMEM)) return RL_REFUSED;
 	if (atomic_fetch_add(&short_of_memory, 1) < 14) return AVERROR(ENOMEM);
 	atomic_store(&short_of_memory, 0);
@@ -998,6 +1033,16 @@ int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number,
 	}
 	log_line[0] = 0;
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) ret = stopped(error, room);
+	if (ret >= 0 && e->pipeline.io) {
+		ret = rl_pipeline_step(&e->pipeline, e->ctx, frame, e->packet, emit, context);
+		if (ret < 0) {
+			gpu_result(ret);
+			fail(error, room, "NVENC two-picture pipeline", ret);
+			e->pipeline.held = 0;
+			avcodec_free_context(&e->ctx);
+		}
+		goto done;
+	}
 	if (ret >= 0) ret = avcodec_send_frame(e->ctx, frame);
 	if (ret < 0) {
 		if (e->kind != SOFTWARE) gpu_result(ret);
@@ -1023,17 +1068,13 @@ done:
 	return ret;
 }
 
-void rl_av_close_codec(struct rl_av *e)
-{
-	avcodec_free_context(&e->ctx);
-}
-
 int rl_av_bitrate(struct rl_av *e, int32_t kbps, int32_t vbv_kbits, char *error, size_t room)
 {
 	AVBufferRef *frames;
 	int ret;
 
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) return stopped(error, room);
+	if (e->pipeline.held) return fail(error, room, "drain NVENC before changing rate", AVERROR(EBUSY));
 	e->s.bitrate_kbps = kbps;
 	e->s.vbv_kbits = vbv_kbits;
 	if (!e->ctx) return 0;
@@ -1193,7 +1234,7 @@ int rl_test_nvenc_refs(int scenario, int refs)
 	return ret;
 }
 
-int rl_test_nvenc_options(const char *codec_name, int spatial_aq, int *out_saq, int *out_ldkfs)
+int rl_test_nvenc_options(const char *codec_name, int spatial_aq, int *out_saq, int *out_ldkfs, int pipeline)
 {
 	struct rl_av e = { .kind = NVENC, .codec = avcodec_find_encoder_by_name(codec_name),
 			   .s = { .width = 1, .height = 1080, .fps_num = 60, .fps_den = 1,
@@ -1201,10 +1242,13 @@ int rl_test_nvenc_options(const char *codec_name, int spatial_aq, int *out_saq, 
 				  .references = 1, .spatial_aq = spatial_aq } };
 	char error[256];
 	if (!e.codec) return -1;
+	if (pipeline && rl_av_pipeline(&e) < 0) return -1;
 	start_log();
 	int ret = try_codec(&e, NULL, error, sizeof(error), fake_nvenc);
 	if (ret == 0) {
-		int64_t saq = -1, ldkfs = -1;
+		int64_t saq = -1, ldkfs = -1, delay = -1;
+		(void)av_opt_get_int(e.ctx->priv_data, "delay", 0, &delay);
+		if (delay != (pipeline ? 2 : 0)) ret = AVERROR_INVALIDDATA;
 		(void)av_opt_get_int(e.ctx->priv_data, "spatial-aq", 0, &saq);
 		(void)av_opt_get_int(e.ctx->priv_data, "ldkfs", 0, &ldkfs);
 		*out_saq = (int)saq;
@@ -1234,4 +1278,27 @@ int rl_test_nvenc_depth(const char *name, int ten_bit, int highbitdepth, int bad
 	int result = e.ctx->pix_fmt == AV_PIX_FMT_P010 ? 10 : e.ctx->pix_fmt == AV_PIX_FMT_NV12 ? 8 : 0;
 	avcodec_free_context(&e.ctx);
 	return result;
+}
+
+/* Close a real AVCodecContext around a fake outstanding picture. */
+int rl_test_nvenc_close(const struct rl_codec_io *io, void *opaque, int flush)
+{
+	struct rl_av *e = av_mallocz(sizeof(*e));
+	char error[256];
+	int ret = AVERROR(ENOMEM);
+	if (!e) return ret;
+	e->kind = NVENC;
+	e->packet = av_packet_alloc();
+	e->ctx = avcodec_alloc_context3(NULL);
+	if (e->packet && e->ctx) {
+		e->ctx->opaque = opaque;
+		e->pipeline = (struct rl_pipeline){ .io = io, .held = 1, .pts = 17 };
+		ret = rl_av_bitrate(e, 5000, 100, error, sizeof(error));
+		if (ret == AVERROR(EBUSY)) {
+			ret = flush ? rl_av_drain(e, NULL, NULL, error, sizeof(error)) : 0;
+			if (flush && (e->ctx || e->pipeline.held)) ret = AVERROR_BUG;
+		} else ret = AVERROR_BUG;
+	}
+	rl_av_close(e);
+	return ret;
 }

@@ -867,14 +867,21 @@ fn nvenc_sets_spatial_aq_and_low_delay_keyframe_scale() {
             spatial_aq: i32,
             out_saq: *mut i32,
             out_ldkfs: *mut i32,
+            pipeline: i32,
         ) -> i32;
     }
     for codec in [c"h264_nvenc", c"hevc_nvenc", c"av1_nvenc"] {
-        for spatial_aq in [0, 1] {
+        for (spatial_aq, pipeline) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
             let (mut out_saq, mut out_ldkfs) = (-1, -1);
             // SAFETY: Static C string and valid stack locals for the fake-codec call.
             let ret = unsafe {
-                rl_test_nvenc_options(codec.as_ptr(), spatial_aq, &mut out_saq, &mut out_ldkfs)
+                rl_test_nvenc_options(
+                    codec.as_ptr(),
+                    spatial_aq,
+                    &mut out_saq,
+                    &mut out_ldkfs,
+                    pipeline,
+                )
             };
             assert_eq!(ret, 0, "{codec:?} spatial_aq={spatial_aq}");
             assert_eq!(
@@ -913,4 +920,31 @@ fn nvenc_depth_uses_real_ffmpeg_options_before_open() {
         assert_eq!(upconversion, (-3, -1), "missing required highbitdepth");
     }
     assert_eq!(depth(c"av1_nvenc", 0, 1, 1), (-2, -1), "invalid preset");
+}
+
+#[test]
+fn nvenc_retires_surfaces_only_after_the_last_reference() {
+    unsafe extern "C" {
+        fn rl_test_surface_retirement() -> i32;
+    }
+    // SAFETY: the fixture owns its pool and all AVBufferRefs.
+    assert_eq!(unsafe { rl_test_surface_retirement() }, 0);
+}
+
+#[test]
+fn nvenc_bounds_overlap_checks_pts_and_drains_once() {
+    unsafe extern "C" {
+        fn rl_test_nvenc_pipeline() -> i32;
+    }
+    // SAFETY: the fixture owns the fake codec and every input and output.
+    assert_eq!(unsafe { rl_test_nvenc_pipeline() }, 0, "C assertion line");
+}
+
+#[test]
+fn nvenc_close_drains_once_even_after_failed_flush() {
+    unsafe extern "C" {
+        fn rl_test_nvenc_teardown() -> i32;
+    }
+    // SAFETY: the fixture owns and closes each codec context.
+    assert_eq!(unsafe { rl_test_nvenc_teardown() }, 0, "C assertion line");
 }

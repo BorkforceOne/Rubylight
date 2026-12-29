@@ -150,6 +150,14 @@ unsafe extern "C" {
         room: usize,
     ) -> *mut Av;
     pub fn rl_av_hdr(e: *mut Av, metadata: *const super::Hdr);
+    pub fn rl_av_pipeline(e: *mut Av) -> c_int;
+    pub fn rl_av_drain(
+        e: *mut Av,
+        emit: Emit,
+        context: *mut c_void,
+        error: *mut c_char,
+        room: usize,
+    ) -> c_int;
     pub fn rl_av_close(e: *mut Av);
     pub fn rl_av_planes(e: *mut Av, planes: *mut Plane, error: *mut c_char, room: usize) -> c_int;
     pub fn rl_av_wave(

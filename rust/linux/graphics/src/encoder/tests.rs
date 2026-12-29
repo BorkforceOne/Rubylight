@@ -380,3 +380,14 @@ fn nvenc_only_requests_highbitdepth_for_unpacked_av1_sdr() {
     s.codec = 1;
     assert!(!high(&s));
 }
+
+#[test]
+fn nvenc_pipeline_requires_opt_in_and_never_overrides_lowest_latency() {
+    let balanced = Config::parse("stream_preset = balanced").unwrap();
+    let lowest = Config::parse("stream_preset = lowest_latency").unwrap();
+    assert!(pipeline_enabled("nvenc", true, &balanced, true));
+    assert!(!pipeline_enabled("nvenc", true, &lowest, true));
+    assert!(!pipeline_enabled("nvenc", true, &balanced, false));
+    assert!(!pipeline_enabled("nvenc", false, &balanced, true));
+    assert!(!pipeline_enabled("amf", true, &balanced, true));
+}

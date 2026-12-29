@@ -93,6 +93,8 @@ void rl_vaapi_close(void *device);
 int rl_av1_nvenc_highbitdepth(void);
 struct rl_av *rl_av_open(const struct rl_settings *settings, void *vaapi, char *error, size_t room);
 void rl_av_close(struct rl_av *e);
+int rl_av_pipeline(struct rl_av *e);
+int rl_av_drain(struct rl_av *e, rl_emit emit, void *context, char *error, size_t room);
 void rl_av_hdr(struct rl_av *e, const struct rl_hdr *metadata);
 int rl_av_planes(struct rl_av *e, struct rl_plane planes[3], char *error, size_t room);
 /* What rl_av_encode returns when this GPU cannot read the buffer */

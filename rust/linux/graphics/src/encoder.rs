@@ -81,6 +81,7 @@ const REFUSE: usize = 3;
 
 pub struct Encoder {
     worker: Worker,
+    pipeline: bool,
     focus: focus::Control,
     backend: &'static str,
     adapter: String,
@@ -315,7 +316,7 @@ fn open(
         None
     };
     let encoder = ready.and_then(|()| native::Encoder::open_prepared(&settings, prepared.as_ref()));
-    let encoder = encoder.map_err(|error| {
+    let mut encoder = encoder.map_err(|error| {
         let error = anyhow::Error::new(error);
         if !in_software && let Some(loss) = crate::device_loss::DeviceLost::latched() {
             return error.context(loss);
@@ -334,7 +335,17 @@ fn open(
             _ => check::amf_failed(error, &device.display.adapter),
         }
     })?;
+    let pipeline = pipeline_enabled(
+        backend,
+        on_gpu,
+        tuning,
+        std::env::var("RUBYLIGHT_NVENC_PIPELINE").as_deref() == Ok("2"),
+    );
+    if pipeline {
+        encoder.enable_nvenc_pipeline()?;
+    }
     tracing::info!(
+        pipeline,
         encoder = settings.encoder_name(),
         width = settings.width,
         height = settings.height,
@@ -352,6 +363,7 @@ fn open(
     );
     let fec = tuning.pyrowave_fec_percentage().clamp(0, 255) as u32;
     Ok(Encoder {
+        pipeline,
         backend,
         focus: focus::Control::new(stream, &encoder, in_software),
         wave: wave.then(|| {
@@ -388,6 +400,10 @@ fn open(
         )?,
     })
 }
+fn pipeline_enabled(backend: &str, on_gpu: bool, tuning: &Config, requested: bool) -> bool {
+    requested && backend == "nvenc" && on_gpu && !lowest_latency(tuning)
+}
+
 fn lowest_latency(config: &Config) -> bool {
     butterpollo_media_policy::stream_preset::selected(config).id == "lowest_latency"
 }
@@ -650,7 +666,7 @@ impl Encoder {
         if bitrate > 0 {
             self.bitrate_kbps = bitrate;
         }
-        if self.worker.backlog() < REFUSE {
+        if self.worker.backlog() < if self.pipeline { 2 } else { REFUSE } {
             let now = Instant::now();
             let repeat = std::mem::take(&mut self.repeat);
             let plan = self
@@ -725,10 +741,10 @@ impl Encoder {
         self.worker.backlog()
     }
     pub fn backlog_limit(&self) -> usize {
-        BACKLOG
+        if self.pipeline { 2 } else { BACKLOG }
     }
     pub fn recovery_backlog_limit(&self) -> usize {
-        BACKLOG
+        self.backlog_limit()
     }
     pub fn recovery_lead(&self) -> Option<std::time::Duration> {
         None

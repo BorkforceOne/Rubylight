@@ -553,6 +553,52 @@ impl Encoder {
         }
     }
 
+    /// Before the first GPU input, allow one NVENC picture to remain outstanding.
+    /// Each callback then belongs to the oldest submission (checked against packet PTS).
+    /// A successful call without a callback means the input is still held.
+    /// Keep each DMA-BUF alive and unchanged through its callback or drain.
+    pub fn enable_nvenc_pipeline(&mut self) -> Result<(), Error> {
+        if let Inner::Av(e) = self.inner
+            // SAFETY: exclusive access to a live encoder.
+            && unsafe { ffi::rl_av_pipeline(e.as_ptr()) } == 0
+        {
+            return Ok(());
+        }
+        Err(Error("two-picture encoding requires unopened NVENC".into()))
+    }
+
+    /// Deliver the outstanding NVENC packet before a rate change or at end of input.
+    pub fn drain_nvenc(
+        &mut self,
+        output: &mut (dyn FnMut(Packet<'_>) + Send),
+    ) -> Result<(), Error> {
+        let Inner::Av(e) = self.inner else {
+            return Ok(());
+        };
+        let mut sink = Sink {
+            emit: output,
+            panic: None,
+        };
+        let mut error = [0; ROOM];
+        // SAFETY: the encoder borrows the sink only until this call returns.
+        let result = unsafe {
+            ffi::rl_av_drain(
+                e.as_ptr(),
+                emit,
+                ptr::from_mut(&mut sink).cast(),
+                error.as_mut_ptr(),
+                ROOM,
+            )
+        };
+        if let Some(panic) = sink.panic {
+            std::panic::resume_unwind(panic);
+        }
+        if result < 0 {
+            return Err(text(&error));
+        }
+        Ok(())
+    }
+
     /// Encodes a GPU buffer, scaled and converted on the GPU.
     pub fn encode_dmabuf(
         &mut self,

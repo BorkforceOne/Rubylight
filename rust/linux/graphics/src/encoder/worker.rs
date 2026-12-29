@@ -46,6 +46,7 @@ struct Input {
     /// The first picture the client lost.
     lost: Option<u64>,
     stop: bool,
+    flush: bool,
 }
 #[derive(Default)]
 struct Output {
@@ -124,12 +125,25 @@ impl Worker {
                         repeats: RepeatCache::default(),
                     })),
                     encoder,
+                    pending: None,
                     on_gpu,
                     live_rate: settings.backend == native::Backend::Software
                         && settings.codec == native::Codec::H264,
                     spent: Spent::default(),
                 };
-                while let Some((job, lost)) = state.next() {
+                loop {
+                    let Some((job, lost)) = state.next(encoding.pending.is_some()) else {
+                        if let Err(error) = encoding.drain(&state) {
+                            // Make the failure visible before finish sees zero backlog.
+                            lock(&state.output).error.get_or_insert(error);
+                            state.backlog.fetch_sub(1, Ordering::AcqRel);
+                            let _ = state.signal.set();
+                        }
+                        if lock(&state.input).stop {
+                            break;
+                        }
+                        continue;
+                    };
                     let mut finished = false;
                     state.drawing.store(true, Ordering::Release);
                     let drawn = job.image.texture.drawn();
@@ -141,6 +155,11 @@ impl Worker {
                         _priority = Some(crate::capture::EncoderPriority::new());
                     }
                     if let Err(error) = result {
+                        // Conversion may have failed before submission, or the codec
+                        // may already have released both pictures on a fatal error.
+                        if let Err(tail) = encoding.drain_before_input(&state) {
+                            tracing::warn!(%tail, "could not drain NVENC after an error");
+                        }
                         let loss = if settings.backend == native::Backend::Software {
                             None
                         } else {
@@ -251,6 +270,8 @@ impl Worker {
         Ok(())
     }
     pub fn finish(&self) -> Result<Vec<Encoded>> {
+        lock(&self.shared.input).flush = true;
+        self.shared.work.notify_one();
         let timer = crate::timing::Timer::new()?;
         let until = Instant::now() + std::time::Duration::from_secs(10);
         while self.backlog() > 0 {
@@ -302,8 +323,8 @@ fn join_within(thread: JoinHandle<()>, patience: Duration) -> bool {
     true
 }
 impl Shared {
-    /// The next picture and the loss reported before it; `None` at the end.
-    fn next(&self) -> Option<(Job, Option<u64>)> {
+    /// Return `None` for a drain request, idle tail or shutdown.
+    fn next(&self, held: bool) -> Option<(Job, Option<u64>)> {
         let mut input = lock(&self.input);
         loop {
             if input.stop {
@@ -311,6 +332,23 @@ impl Shared {
             }
             if let Some(job) = input.jobs.pop_front() {
                 return Some((job, input.lost.take()));
+            }
+            if std::mem::take(&mut input.flush) && held {
+                return None;
+            }
+            if held {
+                // A static desktop may never send the second picture.
+                let (guard, timeout) = self
+                    .work
+                    .wait_timeout_while(input, Duration::from_millis(50), |i| {
+                        !i.stop && !i.flush && i.jobs.is_empty()
+                    })
+                    .unwrap_or_else(PoisonError::into_inner);
+                if timeout.timed_out() {
+                    return None;
+                }
+                input = guard;
+                continue;
             }
             input = self
                 .work
@@ -344,6 +382,9 @@ struct Encoding {
     focus: Option<Box<focus::Map>>,
     wave: Option<Box<Wave>>,
     encoder: native::Encoder,
+    /// The compositor may recycle its DMA-BUF when the last Picture goes away.
+    /// Keep it alive across the asynchronous Vulkan read until NVENC returns output.
+    pending: Option<(Stamp, Arc<Picture>)>,
     writer: Writer,
     av1: bool,
     on_gpu: bool,
@@ -395,7 +436,79 @@ fn learn_import(imported: &mut bool, image: &GpuImage, success: bool, refused: b
     }
 }
 
+/// Output tags for one submission. HDR and forced IDR travel on the AVFrame.
+#[derive(Clone, Copy)]
+struct Stamp {
+    cap: Option<u64>,
+    target: Option<u64>,
+    submitted: Instant,
+    captured: Instant,
+    recovers: bool,
+}
+impl Stamp {
+    fn output(pending: Option<Self>, current: Self) -> Self {
+        pending.unwrap_or(current)
+    }
+
+    fn piece(self, bytes: Vec<u8>, unit: Unit, keyframe: bool) -> Encoded {
+        Encoded {
+            bytes,
+            framing: None,
+            unit,
+            idr: keyframe,
+            after_invalidation: self.recovers && !keyframe,
+            ltr_marked: false,
+            frame_cap_bytes: self.cap,
+            reencoded: false,
+            frame_cap_target: self.target,
+            latency: Some(self.submitted.elapsed()),
+            ready_at: Some(Instant::now()),
+            presentation: Some(self.captured),
+        }
+    }
+}
+
+fn copy_packet(av1: bool, packet: &native::Packet<'_>, whole: Option<Vec<u8>>) -> Vec<u8> {
+    // Some VA-API drivers start each AV1 temporal unit directly with the sequence
+    // or frame header. Give raw OBU readers the delimiter during the one required copy.
+    let prefix = av1
+        && packet
+            .data
+            .first()
+            .is_some_and(|byte| (byte >> 3) & 15 != 2);
+    let room = packet.data.len() + if prefix { 2 } else { 0 };
+    let mut bytes = whole.unwrap_or_else(|| frame_pool::take(room));
+    if prefix && bytes.is_empty() {
+        bytes.extend_from_slice(&[0x12, 0]);
+    }
+    bytes.extend_from_slice(packet.data);
+    bytes
+}
+
 impl Encoding {
+    fn drain(&mut self, shared: &Shared) -> Result<()> {
+        let Some((stamp, _source)) = self.pending.take() else {
+            return Ok(());
+        };
+        let mut tail = None;
+        self.encoder.drain_nvenc(&mut |packet| {
+            let bytes = copy_packet(self.av1, &packet, None);
+            tail = Some(stamp.piece(bytes, Unit::Whole, packet.keyframe));
+        })?;
+        shared.deliver(
+            tail.ok_or_else(|| anyhow!("NVENC lost a pending picture"))?,
+            true,
+        );
+        Ok(())
+    }
+
+    /// The current job still owns its credit until the worker reports its result.
+    fn drain_before_input(&mut self, shared: &Shared) -> Result<()> {
+        self.drain(shared).inspect_err(|_| {
+            shared.backlog.fetch_sub(1, Ordering::AcqRel);
+        })
+    }
+
     fn wave(&mut self, job: &Job, plan: Plan, shared: &Shared, finished: &mut bool) -> Result<()> {
         let wave = self
             .wave
@@ -522,14 +635,17 @@ impl Encoding {
         if (job.kbps, job.vbv_kbits) != (self.kbps, self.vbv_kbits)
             && (self.live_rate || job.idr || worth_a_keyframe(self.kbps, job.kbps))
         {
+            self.drain_before_input(shared)?;
             self.encoder.set_bitrate(job.kbps, job.vbv_kbits)?;
             (self.kbps, self.vbv_kbits) = (job.kbps, job.vbv_kbits);
         }
-        if let Some(metadata) = &mut self.metadata
-            && *metadata != job.metadata
+        if self
+            .metadata
+            .is_some_and(|metadata| metadata != job.metadata)
         {
+            self.drain_before_input(shared)?;
             self.encoder.set_hdr(job.metadata);
-            *metadata = job.metadata;
+            self.metadata = Some(job.metadata);
         }
         let mut idr = job.idr;
         let mut recovers = false;
@@ -544,55 +660,34 @@ impl Encoding {
         let av1 = self.av1;
         let mut whole: Option<Vec<u8>> = None;
         let mut index = 0;
-        let piece = |bytes: Vec<u8>, unit: Unit, keyframe: bool| Encoded {
-            bytes,
-            framing: None,
-            unit,
-            idr: keyframe,
-            after_invalidation: recovers && !keyframe,
-            ltr_marked: false,
-            frame_cap_bytes: job.cap,
-            reencoded: false,
-            frame_cap_target: job.target,
-            latency: Some(job.submitted.elapsed()),
-            ready_at: Some(Instant::now()),
-            presentation: Some(job.image.captured),
+        let current = Stamp {
+            cap: job.cap,
+            target: job.target,
+            submitted: job.submitted,
+            captured: job.image.captured,
+            recovers,
         };
+        let prior = self.pending.as_ref().map(|(stamp, _)| *stamp);
+        let stamp = Stamp::output(prior, current);
         let mut emit = |packet: native::Packet<'_>| {
             let ends = packet.last && !std::mem::replace(finished, true);
-            // Some VA-API drivers start each AV1 temporal unit directly with the sequence
-            // or frame header. Give raw OBU readers the delimiter during the one required copy.
-            let prefix = av1
-                && packet
-                    .data
-                    .first()
-                    .is_some_and(|byte| (byte >> 3) & 15 != 2);
-            let room = packet.data.len() + if prefix { 2 } else { 0 };
-            let copy = |mut bytes: Vec<u8>| {
-                if prefix && bytes.is_empty() {
-                    bytes.extend_from_slice(&[0x12, 0]);
-                }
-                bytes.extend_from_slice(packet.data);
-                bytes
-            };
             if joined || packet.keyframe || whole.is_some() || (packet.last && index == 0) {
-                let bytes = whole.take().unwrap_or_else(|| frame_pool::take(room));
-                let bytes = copy(bytes);
+                let bytes = copy_packet(av1, &packet, whole.take());
                 if packet.last {
-                    shared.deliver(piece(bytes, Unit::Whole, packet.keyframe), ends);
+                    shared.deliver(stamp.piece(bytes, Unit::Whole, packet.keyframe), ends);
                 } else {
                     whole = Some(bytes);
                 }
                 return;
             }
-            let bytes = copy(frame_pool::take(room));
+            let bytes = copy_packet(av1, &packet, None);
             let unit = if packet.last {
                 Unit::Last { index }
             } else {
                 Unit::Slice { index }
             };
             index += 1;
-            shared.deliver(piece(bytes, unit, false), ends);
+            shared.deliver(stamp.piece(bytes, unit, false), ends);
         };
         let number = job.number as i64;
         let rate = u64::from(job.kbps) << 32 | u64::from(self.kbps);
@@ -617,6 +712,12 @@ impl Encoding {
                 self.encoder.refused_buffer(),
             );
             result?;
+            // The codec verifies FIFO PTS before calling emit. An old packet
+            // retires only its own backlog credit. Keep the new credit until output.
+            if prior.is_some() || !*finished {
+                self.pending = Some((current, job.image.texture));
+                *finished = true;
+            }
         } else {
             let mut planes = self.encoder.planes()?;
             self.writer.write(&job, &mut planes)?;
@@ -650,6 +751,38 @@ impl Encoding {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nvenc_delayed_output_uses_the_older_capture_and_packet_key_flag() {
+        let now = Instant::now();
+        let older = Stamp {
+            cap: Some(111),
+            target: Some(99),
+            submitted: now - Duration::from_millis(20),
+            captured: now - Duration::from_millis(25),
+            recovers: true,
+        };
+        let current = Stamp {
+            cap: Some(222),
+            target: None,
+            submitted: now,
+            captured: now,
+            recovers: false,
+        };
+        let stamp = Stamp::output(Some(older), current);
+        let idr = stamp.piece(vec![], Unit::Whole, true);
+        assert!(idr.idr && !idr.after_invalidation);
+        assert_eq!(idr.presentation, Some(older.captured));
+        assert_eq!(
+            (idr.frame_cap_bytes, idr.frame_cap_target),
+            (Some(111), Some(99))
+        );
+        assert!(idr.latency.unwrap() >= Duration::from_millis(20));
+        let tail = Stamp::output(None, current).piece(vec![], Unit::Whole, false);
+        assert!(!tail.idr && !tail.after_invalidation);
+        assert_eq!(tail.presentation, Some(now));
+        assert_eq!(tail.frame_cap_bytes, Some(222));
+    }
 
     #[test]
     fn a_thread_the_driver_keeps_is_left_and_a_finished_one_is_joined() {

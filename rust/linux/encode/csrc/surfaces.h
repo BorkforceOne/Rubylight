@@ -11,7 +11,7 @@ struct rl_surfaces *rl_surfaces_open(AVBufferRef *vulkan, AVBufferRef *vaapi, AV
 /* Only when neither the encoder nor the shader uses a picture any more */
 void rl_surfaces_close(struct rl_surfaces *c);
 /* Where the next picture goes */
-void rl_surfaces_next(struct rl_surfaces *c, struct rl_linear *to);
+int rl_surfaces_next(struct rl_surfaces *c, struct rl_linear *to, char *error, size_t room);
 /* The converted picture for the encoder, once it can safely be read. */
 int rl_surfaces_frame(struct rl_surfaces *c, AVFrame *frame, char *error, size_t room);
 #endif

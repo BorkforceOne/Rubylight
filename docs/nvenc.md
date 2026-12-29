@@ -138,6 +138,10 @@ The reported reduction in Task Manager does not establish a power saving. Compar
 
 ## Checking NVIDIA code
 
+Linux normally extracts each NVENC picture synchronously. For a GPU DMA-BUF A/B run, set `RUBYLIGHT_NVENC_PIPELINE=2` on the host. The `lowest_latency` preset always keeps one picture. FFmpeg may pull a packet inside `avcodec_send_frame`, so the two-picture path sets NVENC’s `delay` threshold to 2. One encoder thread checks the oldest PTS before delivery and retains its capture buffer. Each CUDA surface becomes writable only after FFmpeg drops the last buffer reference. A rate or HDR change, finish, shutdown or 50 ms without input drains the tail. After EOS the next picture opens a new session, which can add delay and a keyframe on sparse input.
+
+Fake codec tests cover the delay option, bounded send/receive, PTS and EOS. Reference tests use real FFmpeg buffers. On L4 and T4, compare startup, latency, throughput, drops, pacing and reconnects against the synchronous path, including static desktops and rate changes. No hardware result is assumed. Linux leaves split-frame selection with FFmpeg and the configured mode because this path lacks Windows’ engine count and negotiated NVENC API version.
+
 On Linux, plain AV1 10-bit SDR 4:2:0 uses NV12 when FFmpeg's `av1_nvenc` advertises `highbitdepth`. The host sets it to 1 before opening the codec. Without that option the host chooses P010 before allocating surfaces, as for 10-bit HDR, packed chroma and 10-bit HEVC. An option or driver refusal fails the session. Fake opens check the input format and FFmpeg options. Output depth and performance still need hardware verification.
 
 Linux uses FFmpeg's capability check. In FFmpeg 9.1, `libavcodec/nvenc.c` reports a specific warning followed by `ENOSYS` when `NV_ENC_CAPS_SUPPORT_MULTIPLE_REF_FRAMES` is missing. Only then does the host reopen the same codec and CUDA frames with `NV_ENC_NUM_REF_FRAMES_AUTOSELECT` (0 in `rust/windows/abi/include/nvEncodeAPI.h`). A changed warning leaves the refusal visible. The fake codec test in `rust/linux/encode/src/tests.rs` checks this decision without a GPU. A hardware retest is still needed.

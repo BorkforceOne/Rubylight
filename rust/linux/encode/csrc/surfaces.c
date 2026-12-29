@@ -4,6 +4,7 @@
 #include "surfaces.h"
 #include <dlfcn.h>
 #include <stdio.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <unistd.h>
 #include <libavutil/error.h>
@@ -16,7 +17,7 @@
 #include "dynlink_cuda.h"
 #include <libavutil/hwcontext_cuda.h>
 
-/* One is enough, as an encoder gives its picture back before it returns; not so after an error. */
+/* Rotation spreads writes. Only retirement makes a CUDA slot reusable. */
 #define PICTURES 3
 #define VULKAN_FUNCTIONS(X) \
 	X(CreateBuffer) X(DestroyBuffer) X(GetBufferMemoryRequirements) X(AllocateMemory) X(FreeMemory) \
@@ -26,7 +27,14 @@
 	X(ExternalMemoryGetMappedBuffer) X(ImportExternalSemaphore) X(DestroyExternalSemaphore) \
 	X(WaitExternalSemaphoresAsync)
 
+struct lease {
+	atomic_int busy;
+	struct rl_surfaces *pool;
+};
+
 struct rl_surfaces {
+	atomic_uint owners;
+	struct lease leases[PICTURES];
 	AVBufferRef *vulkan, *device, *frames;
 	AVVulkanDeviceContext *vk;
 	AVCUDADeviceContext *cuda;
@@ -255,7 +263,7 @@ void rl_surfaces_close(struct rl_surfaces *c)
 {
 	CUcontext current;
 
-	if (!c) return;
+	if (!c || atomic_fetch_sub(&c->owners, 1) != 1) return;
 	if (c->cuda && cuda_result(c->cuCtxPushCurrent_v2(c->cuda->cuda_ctx)) == CUDA_SUCCESS) {
 		for (int i = 0; i < PICTURES; i++)
 			if (c->pictures[i].shared) {
@@ -279,14 +287,38 @@ void rl_surfaces_close(struct rl_surfaces *c)
 	av_free(c);
 }
 
-void rl_surfaces_next(struct rl_surfaces *c, struct rl_linear *to)
+int rl_surfaces_next(struct rl_surfaces *c, struct rl_linear *to, char *error, size_t room)
 {
-	c->next = (c->next + 1) % PICTURES;
-	*to = (struct rl_linear){ .buffer = c->pictures[c->next].buffer, .done = c->done, .value = ++c->value, .pitch = c->pitch };
+	/* A single encoder thread selects and converts. FFmpeg may release elsewhere. */
+	for (int i = 0; i < PICTURES; i++) {
+		c->next = (c->next + 1) % PICTURES;
+		if (atomic_load(&c->leases[c->next].busy)) continue;
+		*to = (struct rl_linear){ .buffer = c->pictures[c->next].buffer, .done = c->done,
+					  .value = ++c->value, .pitch = c->pitch };
+		return 0;
+	}
+	snprintf(error, room, "all CUDA encoder surfaces are still in use");
+	return AVERROR(EBUSY);
 }
 
-/* The memory stays ours. */
-static void keep(void *opaque, uint8_t *data) { (void)opaque; (void)data; }
+static void retire(void *opaque, uint8_t *data)
+{
+	struct lease *lease = opaque;
+	struct rl_surfaces *pool = lease->pool;
+	atomic_store(&lease->busy, 0);
+	rl_surfaces_close(pool);
+}
+
+static AVBufferRef *lend(struct rl_surfaces *c, uint8_t *at)
+{
+	struct lease *lease = &c->leases[c->next];
+	AVBufferRef *ref = av_buffer_create(at, c->size, retire, lease, 0);
+	if (ref) {
+		atomic_fetch_add(&c->owners, 1);
+		atomic_store(&lease->busy, 1);
+	}
+	return ref;
+}
 
 int rl_surfaces_frame(struct rl_surfaces *c, AVFrame *frame, char *error, size_t room)
 {
@@ -318,7 +350,7 @@ int rl_surfaces_frame(struct rl_surfaces *c, AVFrame *frame, char *error, size_t
 		return AVERROR_EXTERNAL;
 	}
 	frame->hw_frames_ctx = av_buffer_ref(c->frames);
-	frame->buf[0] = av_buffer_create(at, c->size, keep, NULL, 0);
+	frame->buf[0] = lend(c, at);
 	if (!frame->hw_frames_ctx || !frame->buf[0]) {
 		snprintf(error, room, "no memory for a picture");
 		return AVERROR(ENOMEM);
@@ -331,4 +363,38 @@ int rl_surfaces_frame(struct rl_surfaces *c, AVFrame *frame, char *error, size_t
 		frame->linesize[i] = (int)c->pitch;
 	}
 	return 0;
+}
+
+/* Real AVBufferRef ownership, with no CUDA or Vulkan objects. */
+int rl_test_surface_retirement(void)
+{
+	struct rl_surfaces *c = av_mallocz(sizeof(*c));
+	struct rl_linear to;
+	AVBufferRef *refs[PICTURES] = {0}, *extra = NULL;
+	uint8_t bytes[PICTURES];
+	char error[128];
+	int ret = -1;
+	if (!c) return -1;
+	atomic_init(&c->owners, 1);
+	c->size = 1;
+	for (int i = 0; i < PICTURES; i++) {
+		c->leases[i].pool = c;
+		atomic_init(&c->leases[i].busy, 0);
+	}
+	for (int i = 0; i < PICTURES; i++) {
+		if (rl_surfaces_next(c, &to, error, sizeof(error)) < 0 ||
+		    !(refs[i] = lend(c, &bytes[i]))) goto done;
+	}
+	if (!(extra = av_buffer_ref(refs[1]))) goto done;
+	av_buffer_unref(&refs[1]);
+	if (rl_surfaces_next(c, &to, error, sizeof(error)) != AVERROR(EBUSY)) goto done;
+	av_buffer_unref(&extra);
+	if (rl_surfaces_next(c, &to, error, sizeof(error)) < 0 || c->next != 2) goto done;
+	ret = 0;
+done:
+	/* Close first. The last encoder reference must own the pool until retirement. */
+	rl_surfaces_close(c);
+	av_buffer_unref(&extra);
+	for (int i = 0; i < PICTURES; i++) av_buffer_unref(&refs[i]);
+	return ret;
 }
