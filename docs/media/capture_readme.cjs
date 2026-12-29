@@ -17,6 +17,7 @@
 // Take only some again with README_STILLS=home,games, README_THEMES=dark or
 // README_BROWSER=guest. README_ROUTES=1 lists the requests no fixture answers, and
 // README_TIMEOUT=8000 fails sooner while an entry in `stills` is being changed.
+// README_NOW=2026-12-29T13:28 sets the clock, so a picture taken later agrees with the others.
 //
 // The script finds things by the words on the page. When a page changes, change the
 // entry in `stills`: its state, what to press first, and what the picture ends with.
@@ -31,7 +32,9 @@ const fakeStream = require('../../rust/web/scripts/fake-stream.cjs');
 
 const out = path.resolve(process.argv[2] || 'readme-media');
 const what = process.argv[3] || 'all';
-const now = Math.floor(Date.now() / 1000);
+/** README_NOW: the moment the pictures show, in local time. Without it, they show the present. */
+const MOMENT = process.env.README_NOW ? new Date(process.env.README_NOW).getTime() : undefined;
+const now = Math.floor((MOMENT ?? Date.now()) / 1000);
 /** README_TIMEOUT: how long a control may take to appear, in milliseconds. */
 const TIMEOUT = process.env.README_TIMEOUT ? Number(process.env.README_TIMEOUT) : undefined;
 
@@ -82,18 +85,9 @@ const sessionHistory = [
     bitrate_kbps: 60_000, requested_bitrate_kbps: 60_000, mean_bitrate_kbps: 57_200, loss_percent: 0.05 }),
 ];
 
-// The running stream, with live pipeline rates and telemetry history.
-const stream = {
-  // The phone that Nightjar's own pictures show with the same game and PC.
-  ...film.streamOf('phone', 'Phone', {
-    width: 2400,
-    height: 1080,
-    capture_backend: 'idd-push',
-    chroma: '420',
-    bit_depth: 10,
-    rtt_ms: 2.5,
-    jitter_ms: 0.37,
-  }),
+// A running stream, with live pipeline rates and telemetry history.
+const running = (uuid, name, size) => ({
+  ...film.streamOf(uuid, name, { ...size, capture_backend: 'idd-push', chroma: '420', bit_depth: 10, rtt_ms: 2.5, jitter_ms: 0.37 }),
   pipeline_rates: {
     source_mhz: 120_000,
     capture_mhz: 119_900,
@@ -104,7 +98,11 @@ const stream = {
   },
   stutter: { windows: 507, pictures: 304_200, late_pictures: 0, lost_ms: 0, dominant: null,
     stages: [], not_measured: ['game', 'network', 'decode', 'present'] },
-};
+});
+// The phone that Nightjar's own pictures show with the same game and PC.
+const stream = running('phone', 'Phone', { width: 2400, height: 1080 });
+// With the console on a phone, the game plays on the TV.
+const tvStream = running('tv', 'Living room TV', { width: 3840, height: 2160 });
 
 // Stream DVR: the replay buffer of the running stream and the clips saved from earlier ones, newest first.
 const GB = 1024 ** 3;
@@ -138,14 +136,16 @@ const displays = [
     primary: false, x: 2560, y: 0, width: 2560, height: 1600, refresh: 120, scale: 150, virtual: true, notes: [] },
 ];
 
-// Sample MCP agent lease and recent redacted actions for the README demonstration stills & tours.
+// Sample MCP agent lease for the README's still and film. Its actions are worded as the host's guard and bridge log them
+// (mcp_ipc/guard.rs, mcp_bridge.rs): how much was typed and never what, and a picture only as a frame.
 const mcpAgentActions = [
-  { timestamp_ms: (now - 18) * 1000, tool: 'session_status', summary: '1280x720 @ 1.0x spectator', outcome: 'allowed' },
-  { timestamp_ms: (now - 14) * 1000, tool: 'screen_capture', summary: '1280x720 webp (diff 100%)', outcome: 'allowed' },
-  { timestamp_ms: (now - 9) * 1000, tool: 'mouse_action', summary: 'click search (842, 42)', outcome: 'allowed' },
-  { timestamp_ms: (now - 5) * 1000, tool: 'keyboard_type', summary: '"Redline"', outcome: 'allowed' },
-  { timestamp_ms: (now - 2) * 1000, tool: 'wait_for_visual_change', summary: 'diff 34.2% in 180 ms', outcome: 'allowed' },
+  { timestamp_ms: (now - 18) * 1000, tool: 'agent_control', summary: 'session approved', outcome: 'allowed' },
+  { timestamp_ms: (now - 14) * 1000, tool: 'screen_capture', summary: 'frame', outcome: 'allowed' },
+  { timestamp_ms: (now - 9) * 1000, tool: 'mouse_action', summary: 'Click', outcome: 'allowed' },
+  { timestamp_ms: (now - 5) * 1000, tool: 'keyboard_type', summary: '7 chars', outcome: 'allowed' },
+  { timestamp_ms: (now - 2) * 1000, tool: 'screen_capture', summary: 'frame', outcome: 'allowed' },
 ];
+const mcpTakenOver = { tool: 'panic_kill_switch', summary: 'panic hotkey triggered; all inputs released', outcome: 'preempted' };
 const mcpAgentReady = {
   active: false, paused: false, awaiting_approval: false, killed: false,
   hotkey: 'Ctrl+Alt+Esc', takeover_hotkey_registered: true, cooldown_remaining_ms: 0, recent_actions: [],
@@ -384,7 +384,8 @@ const unfold = (page, name) => page.locator('summary').filter({ hasText: name })
 const heading = (page) => page.getByRole('heading', { level: 1 });
 const row = (key) => (page) => page.locator(`[data-setting="${key}"]`);
 const details = (page) => page.getByRole('region', { name: 'Stream details' });
-const live = { ...streamingDetails, apps: library };
+const live = streamingDetails;
+const onTv = { ...live, streams: [tvStream] };
 /** The PC's name on Home, whose own heading only screen readers get. */
 const pcName = (page) => page.getByRole('main').getByText('Studio PC', { exact: true });
 /** The word DEMO beside a name, where a picture shows readings. */
@@ -406,8 +407,8 @@ const stills = {
   // Where a frame's time goes on the PC: the charts, the bar with its stages and the figures below.
   details: { path: '/', scene: live, window: 1216, crop: true, above: 14, below: 14, from: details, to: details,
     act: async (page) => { await press(page, 'Stream details'); await demo(details(page).getByRole('heading').first()); } },
-  // Two whole rows, with the game that runs marked and the live badge in the rail.
-  games: { path: '/library', scene: { ...live, apps: library.slice(0, 10) }, window: 1216, to: (page) => page.getByRole('link', { name: /Iron Meridian/ }), after: 28 },
+  // Two whole rows, with the game that runs marked and the live badge in the rail. It ends in the gap above the third.
+  games: { path: '/library', scene: live, window: 1216, to: (page) => page.getByRole('link', { name: /Iron Meridian/ }), after: 12 },
   // Pictures that stand side by side, half as wide: the console as a narrow window shows it.
   game: { path: '/library/ashen-crown', scene: idle, window: NARROW, crop: true,
     act: async (page) => {
@@ -428,18 +429,18 @@ const stills = {
     act: async (page) => { await unfold(page, 'Work telemetry'); await demo(heading(page)); }, from: heading, to: (page) => part(page, 'Active Work session') },
   access: { path: '/workstations', scene: idle, window: NARROW + 40, crop: true, from: (page) => page.locator('#device-access'),
     act: (page) => press(page, 'Edit access for Laptop'), to: (page) => page.getByText('Ask for confirmation on this PC'), below: 14 },
-  // Wide enough for a network to fit on a line, down to the last network.
-  networks: { path: '/settings/network', scene: { ...idle, config: { internet_play: true } }, window: 1500, crop: true, above: 20,
-    from: (page) => part(page, 'Private networks'), to: (page) => part(page, 'Private networks').getByRole('button', { name: 'Remove' }).last(), below: 13 },
+  // The whole panel, from its title to the button that adds one more network.
+  networks: { path: '/settings/network', scene: { ...idle, config: { internet_play: true } }, window: 1500, crop: true, above: 20, below: 20,
+    from: (page) => part(page, 'Private networks'), to: (page) => part(page, 'Private networks') },
   devices: { path: '/devices?pair=qr', scene: idle, window: 1216, crop: true, act: (page) => unfocus(page),
     from: heading, to: (page) => part(page, 'Pair a device') },
   sessions: { path: '/sessions', scene: idle, window: 1376, crop: true, act: (page) => demo(heading(page)), from: heading, to: (page) => part(page, 'History') },
   clips: { path: '/clips', scene: live, window: 1400, crop: true, from: heading, to: (page) => part(page, 'Saved clips') },
   'mcp-active': { path: '/workstations', scene: { ...idle, activeWork: true, agent: mcpAgentActive }, window: 1216, crop: true,
     act: async (page) => { await unfold(page, 'Recent agent actions'); await demo(heading(page)); }, from: heading, to: (page) => part(page, 'Active Work session') },
-  'phone-home': { path: '/', scene: live, phone: true, act: (page) => demo(pcName(page)) },
-  'phone-games': { path: '/library', scene: live, phone: true },
-  'phone-clips': { path: '/clips', scene: live, phone: true },
+  'phone-home': { path: '/', scene: onTv, phone: true, act: (page) => demo(pcName(page)) },
+  'phone-games': { path: '/library', scene: onTv, phone: true },
+  'phone-clips': { path: '/clips', scene: onTv, phone: true },
   // The guides' pictures (docs/media/showcase): one part of a page, in the dark theme.
   'guide-devices': { path: '/devices?pair=qr', scene: pairing, guide: [1190, 612], window: 1500, element: (page) => part(page, 'Pair a device'),
     act: (page) => unfocus(page) },
@@ -447,14 +448,17 @@ const stills = {
     from: (page) => part(page, 'Play together'), to: (page) => part(page, 'Play together') },
   'guide-coop-home': { path: '/', scene: { apps: [...library, coopEntry], streams: coopStreams.slice(0, 1), app: coopEntry.name, coop: coopAway },
     guide: [1440, 619], window: 1475, element: (page) => part(page, film.coopGame) },
-  // The card a stream has when more than one device plays.
-  'guide-source-rate': { path: '/', scene: { ...streamingDetails, streams: [coopStreams[0], sourceRate] }, guide: [1190, 330], element: streamCard, pad: 16 },
+  // The card a stream has when more than one device plays, without the lines that part it from the cards around it.
+  'guide-source-rate': { path: '/', scene: { ...streamingDetails, streams: [coopStreams[0], sourceRate] }, guide: true, window: 1216, crop: true, pad: 18, above: 14, below: 2,
+    act: (page) => demo(streamCard(page).getByRole('heading').first()),
+    from: (page) => streamCard(page).getByRole('button', { name: 'Leave' }), to: (page) => streamCard(page).locator('details').first() },
 };
 const README_STILLS = Object.keys(stills);
 
 async function open(browser, base, { width, height, scale, theme }, state) {
   // English dates and numbers, whatever the capturing PC's language.
   const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: scale, colorScheme: theme, locale: 'en-US' });
+  if (MOMENT) await context.clock.install({ time: MOMENT });
   await context.addInitScript((value) => {
     try { localStorage.setItem('butterpollo.theme', value); } catch { /* the console falls back to system */ }
   }, theme);
@@ -510,7 +514,8 @@ async function open(browser, base, { width, height, scale, theme }, state) {
         } else if (body.action === 'pause_agent') {
           nextAgent = { ...current, active: false, paused: true, awaiting_approval: false, killed: false };
         } else if (body.action === 'takeover_agent') {
-          nextAgent = { ...current, active: false, paused: false, awaiting_approval: false, killed: true };
+          nextAgent = { ...current, active: false, paused: false, awaiting_approval: false, killed: true,
+            recent_actions: [...current.recent_actions, { ...mcpTakenOver, timestamp_ms: Date.now() }] };
         } else if (body.action === 'deny_agent') {
           nextAgent = { ...current, active: false, paused: false, awaiting_approval: false, killed: false, recent_actions: [] };
         } else if (body.action === 'reset_agent') {
@@ -629,6 +634,18 @@ async function shootDecky(browser) {
       devices: [{ name: 'Living room TV', uuid: 'a', connected: true, enabled: true }, { name: 'Phone', uuid: 'b', connected: false, enabled: true }],
       streams: [{ uuid: 'a', device_name: 'Living room TV', width: 1280, height: 800, fps: 60, video_format: 1,
         encoder_bitrate_kbps: 20000, encoder: 'VA-API', hdr: false }] };
+    // The preview draws the panel without its title, which Decky puts above it, beside the way back.
+    let show;
+    Object.defineProperty(window, 'showPlugin', { configurable: true, get: () => show, set: (given) => {
+      show = (plugin) => {
+        given(plugin);
+        const bar = document.createElement('header');
+        bar.style.cssText = 'display:flex;align-items:center;gap:14px;padding:15px 16px 13px;font-size:18px;font-weight:700;box-shadow:0 1px 0 #2a3440';
+        bar.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#afbfce" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12H5M11 6l-6 6 6 6"/></svg>';
+        document.querySelector('main').before(bar);
+        window.ReactDOM.createRoot(bar.appendChild(document.createElement('div'))).render(plugin().titleView);
+      };
+    } });
     let api;
     Object.defineProperty(window, name, { configurable: true, get: () => api, set: (given) => {
       api = { connect: (version) => {
@@ -644,9 +661,14 @@ async function shootDecky(browser) {
   await page.evaluate(() => {
     for (const line of document.querySelectorAll('.desc')) if (line.childElementCount === 0) line.textContent = line.textContent.replace(/ · $/, '');
   });
+  await page.getByText('Rubylight', { exact: true }).waitFor();
+  // As much room below the last button as at its sides, and nothing below that.
+  await page.addStyleTag({ content: 'main { min-height: 0; padding-bottom: 14px; } html { background: #171d25; }' });
   await page.waitForTimeout(300);
   const file = path.join(dir, 'panel.png');
-  await page.locator('main').screenshot({ path: file });
+  const end = await page.locator('main').boundingBox();
+  await page.setViewportSize({ width: 400, height: Math.ceil(end.y + end.height) });
+  await page.screenshot({ path: file });
   await context.close();
   console.log(`Wrote ${file}`);
 }
@@ -714,13 +736,14 @@ const POINTER = () => {
   dot.id = 'tour-pointer';
   dot.style.cssText = 'position:fixed;left:0;top:0;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;'
     + 'background:rgba(255,255,255,.28);border:2px solid rgba(255,255,255,.9);box-shadow:0 1px 6px rgba(0,0,0,.5);'
-    + 'pointer-events:none;z-index:2147483647;transition:transform .12s ease;will-change:left,top';
+    + 'pointer-events:none;z-index:2147483647;opacity:0;transition:transform .12s ease,opacity .2s ease;will-change:left,top';
   const place = () => document.body && !dot.isConnected && document.body.append(dot);
   document.addEventListener('DOMContentLoaded', place);
   place();
   addEventListener('mousemove', (event) => { place(); dot.style.left = `${event.clientX}px`; dot.style.top = `${event.clientY}px`; }, true);
   addEventListener('mousedown', () => { dot.style.transform = 'scale(.7)'; }, true);
   addEventListener('mouseup', () => { dot.style.transform = ''; }, true);
+  window.showTourPointer = () => { dot.style.opacity = 1; };
 };
 
 // A README shows a film about 840 pixels wide, so its window is smaller than the stills' and its words stay readable.
@@ -758,8 +781,10 @@ async function recordScreencast(filming, base, subdir, scene, [address, ...other
   // The pointer starts beside the content, not on it.
   let at = { x: 300, y: 600 };
   const pause = (ms) => page.waitForTimeout(ms * SLOW);
+  const showPointer = () => page.evaluate(() => window.showTourPointer());
   // By the clock, not by steps, so a move takes as long on a busy PC.
   const glide = async (x, y, ms = 480) => {
+    await showPointer();
     const [from, began] = [at, Date.now()];
     for (let p = 0; p < 1;) {
       p = Math.min(1, (Date.now() - began) / (ms * SLOW));
@@ -825,9 +850,12 @@ async function recordScreencast(filming, base, subdir, scene, [address, ...other
     keep(frame.metadata.timestamp, Buffer.from(frame.data, 'base64'));
     cdp.send('Page.screencastFrameAck', { sessionId: frame.sessionId }).catch(() => {});
   });
-  /** Films from here on, with the pointer where the scene before left it. */
+  /** Films from here on, with the pointer where the scene before left it. A film's first scene shows none until it moves. */
   const start = async (locator) => {
-    if (locator) at = await middle(locator);
+    if (locator) {
+      at = await middle(locator);
+      await showPointer();
+    }
     await page.mouse.move(at.x, at.y);
     await pause(300);
     await cdp.send('Animation.enable');
@@ -1001,7 +1029,7 @@ async function shootMcp(browser, base) {
       await page.evaluate(([px, py, m, d]) => window.__mcpSetPointer(px, py, m, d), [x, y, mode, down]);
     };
 
-    // 1. Idle / agent active on full 14-game library.
+    // 1. Idle / agent active on the full library.
     await setPtr(260, 440, 'agent', false);
     await snap('active_idle', 400);
     await snap('active_idle', 400);

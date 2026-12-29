@@ -12,10 +12,15 @@ They explain how something works. No length in them is a measurement, and they s
 picture, without web fonts, so every word is drawn with the outlines of the console's own typeface; colours and icons
 are the console's too. Moving dots stand still for whoever asks for less motion.
 
+The wide drawings also hold a small version of themselves, with fewer and larger words, for where they are shown less
+than SMALL pixels wide: in a narrow window, and on a phone whose GitHub is set to dark. GitHub's script then takes the
+first dark source whatever its width, so the README names the wide one first.
+
 Outputs: docs/media/readme/, below README_OUT when it is set. Needs fontTools, and Pillow with Raqm for the kerning.
 """
 import re
 import sys
+from contextlib import contextmanager
 from functools import lru_cache
 from html import escape
 
@@ -27,6 +32,7 @@ from PIL import ImageFont
 from build_readme_media import HOST_OUT, OUT, REPO, THEMES, token
 
 EDGE = '--control-hover'
+SMALL = 640
 FACES = {'r': 'Figtree-400.ttf', 'b': 'Figtree-700.ttf'}
 
 
@@ -102,6 +108,8 @@ class Drawing:
         """One line of text on the baseline `y`. Every letter is drawn once and then used again."""
         _, _, ruler = face(weight)
         x -= {'start': 0, 'middle': 0.5, 'end': 1}[anchor] * length(words, size, weight)
+        if x < 0 or x + length(words, size, weight) > self.size[0]:
+            sys.exit(f'"{words}" does not fit into the drawing "{self.title}".')
         uses = []
         for i, letter in enumerate(words):
             if letter == ' ':
@@ -128,6 +136,16 @@ class Drawing:
         for i in range(count):
             self.circle(x, y, radius, colour, more=f' class="{name}" style="animation-delay:{num(-seconds * i / count)}s"')
 
+    @contextmanager
+    def only(self, when):
+        """What is drawn meanwhile shows only where the picture is `wide`, or only where it is `small`."""
+        rule = f'.small{{display:none}}@media(max-width:{SMALL}px){{.wide{{display:none}}.small{{display:inline}}}}'
+        if rule not in self.styles:
+            self.styles.append(rule)
+        self.add(f'<g class="{when}">')
+        yield
+        self.add('</g>')
+
     def save(self, name):
         width, height = self.size
         letters = ''.join(f'<path id="{key}" d="{d}"/>' for key, d in self.letters.items())
@@ -145,7 +163,7 @@ class Drawing:
 # ---------- the way of a picture ----------
 
 # The console gives its stages these names and colours (Home, Stream details).
-CARD = ('Your graphics card', 'the full picture never leaves it')
+CARD = ('Your graphics card', 'captured, converted and encoded here')
 STEPS = [
     ('Game', 'draws the next picture', 'gamepad', '--ink-2'),
     ('Capture', 'picks it up on the card', 'fullscreen', '--viz-1'),
@@ -161,43 +179,56 @@ NOTE = 'A drawing, not a measurement'
 
 
 def node(draw, x, y, radius, name, colour):
-    draw.circle(x, y, radius, '--sunken', colour, 3)
+    draw.circle(x, y, radius, '--sunken', colour, 3 if radius < 60 else 5)
     draw.icon(name, x, y, radius * 1.02, colour)
 
 
 def pipeline(theme):
     draw = Drawing(1600, 418, theme, *PIPELINE)
-    y, radius = 170, 46
     zones = [(2, 1010), (1050, 252), (1340, 258)]
-    for x, width in zones:
-        draw.rect(x, 2, width, 370, 24, '--panel', EDGE)
-    both = length(CARD[0], 28, 'b') + 16 + length(CARD[1], 24)
-    left = zones[0][0] + (zones[0][1] - both) / 2
-    draw.text(left, 56, CARD[0], 28, weight='b')
-    draw.text(left + both, 56, CARD[1], 24, '--muted', anchor='end')
     middles = [zones[0][0] + zones[0][1] * (2 * i + 1) / 8 for i in range(4)] + [x + width / 2 for x, width in zones[1:]]
-    draw.path(f'M{num(middles[0])} {y}H{num(middles[-1])}', '--line-strong', 4)
-    draw.runs(middles[0], y, (middles[-1] - middles[0], 0), '--accent-text', 4.2, 4)
     rows = [*STEPS, SEND[1:], SHOW[1:]]
-    for x, (name, words, icon, colour) in zip(middles, rows):
-        node(draw, x, y, radius, icon, colour)
-        draw.text(x, 268, name, 30, weight='b', anchor='middle')
-        draw.lines(x, 304, words, 23, 212, anchor='middle')
-    for (x, width), zone in zip(zones[1:], (SEND, SHOW)):
-        draw.text(x + width / 2, 56, zone[0], 28, weight='b', anchor='middle')
-    draw.text(1598, 408, NOTE, 20, '--muted', anchor='end')
+
+    def way(y, line, dot):
+        draw.path(f'M{num(middles[0])} {y}H{num(middles[-1])}', '--line-strong', line)
+        draw.runs(middles[0], y, (middles[-1] - middles[0], 0), '--accent-text', 4.2, 4, dot)
+
+    with draw.only('wide'):
+        for x, width in zones:
+            draw.rect(x, 2, width, 370, 24, '--panel', EDGE)
+        both = length(CARD[0], 28, 'b') + 16 + length(CARD[1], 24)
+        left = zones[0][0] + (zones[0][1] - both) / 2
+        draw.text(left, 56, CARD[0], 28, weight='b')
+        draw.text(left + both, 56, CARD[1], 24, '--muted', anchor='end')
+        way(170, 4, 7)
+        for x, (name, words, icon, colour) in zip(middles, rows):
+            node(draw, x, 170, 46, icon, colour)
+            draw.text(x, 268, name, 30, weight='b', anchor='middle')
+            draw.lines(x, 304, words, 23, 212, anchor='middle')
+        for (x, width), zone in zip(zones[1:], (SEND, SHOW)):
+            draw.text(x + width / 2, 56, zone[0], 28, weight='b', anchor='middle')
+        draw.text(1598, 408, NOTE, 20, '--muted', anchor='end')
+    with draw.only('small'):
+        for (x, width), title in zip(zones, (CARD[0], 'Network', 'Device')):
+            draw.rect(x, 2, width, 414, 30, '--panel', EDGE, 4)
+            draw.text(x + width / 2, 74, title, 48, '--muted', 'b', 'middle')
+        way(214, 7, 12)
+        for x, (name, _, icon, colour) in zip(middles, rows):
+            node(draw, x, 214, 72, icon, colour)
+            draw.text(x, 368, name, 56, weight='b', anchor='middle')
     draw.save(f'pipeline-{theme}')
 
 
 def pipeline_phone(theme):
-    row, x, radius = 108, 78, 38
-    draw = Drawing(720, 1008, theme, *PIPELINE)
-    zones = [(2, 98 + 4 * row), (2 + 98 + 4 * row + 34, 72 + row), (2 + 98 + 4 * row + 34 + 72 + row + 34, 72 + row)]
+    head, row, x, radius = 118, 108, 78, 38
+    draw = Drawing(720, 1042, theme, *PIPELINE)
+    card, other = head + 4 * row + 14, 72 + row
+    zones = [(2, card), (2 + card + 34, other), (2 + card + 34 + other + 34, other)]
     for y, height in zones:
         draw.rect(2, y, 716, height, 26, '--panel', EDGE)
     draw.text(40, 60, CARD[0], 32, weight='b')
-    draw.text(40 + length(CARD[0], 32, 'b') + 16, 60, CARD[1], 25, '--muted')
-    middles = [zones[0][0] + 84 + row * i + row / 2 for i in range(4)] + [y + 62 + row / 2 for y, _ in zones[1:]]
+    draw.text(40, 97, CARD[1], 27, '--muted')
+    middles = [zones[0][0] + head + row * i + row / 2 for i in range(4)] + [y + 62 + row / 2 for y, _ in zones[1:]]
     draw.path(f'M{x} {num(middles[0])}V{num(middles[-1])}', '--line-strong', 4)
     draw.runs(x, middles[0], (0, middles[-1] - middles[0]), '--accent-text', 4.2, 4)
     for y, (name, words, icon, colour) in zip(middles, [*STEPS, SEND[1:], SHOW[1:]]):
@@ -206,7 +237,7 @@ def pipeline_phone(theme):
         draw.text(142, y + 32, words, 27, '--ink-2')
     for (y, _), zone in zip(zones[1:], (SEND, SHOW)):
         draw.text(142, y + 48, zone[0], 27, '--muted', weight='b')
-    draw.text(712, 998, NOTE, 24, '--muted', anchor='end')
+    draw.text(712, 1032, NOTE, 24, '--muted', anchor='end')
     draw.save(f'pipeline-phone-{theme}')
 
 
@@ -234,14 +265,13 @@ def phase_lock(theme):
             if wait > 10:
                 draw.rect(due - wait, y + 8, wait - 3, 8, 4, '--line-strong')
             draw.rect(due - wait - (size if wait <= 10 else size / 2), y, size, size, 6, colour)
-    draw.path('M32 364V380', '--line-strong', 2, dotted)
-    draw.text(44, 379, 'a refresh of the screen', 20, '--muted')
+    draw.text(32, 379, 'Dotted lines: your screen refreshes', 20, '--muted')
     draw.save(f'phase-lock-{theme}')
 
 
 def real_vrr(theme):
-    draw = timing_card(theme, 'Real VRR', 'Your screen refreshes the moment a picture is there, even when the game’s speed varies.',
-                       'Pictures of a game take different times to draw. With variable refresh rate the screen refreshes as each one is done.')
+    draw = timing_card(theme, 'Real VRR', 'Your screen refreshes in step with the game, even when its speed varies.',
+                       'Pictures of a game take different times to draw. With variable refresh rate, the screen refreshes in step with them.')
     draw.text(32, 190, 'Game', 22, '--muted')
     draw.text(32, 376, 'Screen', 22, '--muted')
     x, top, bottom = 32, 206, 332
@@ -260,7 +290,8 @@ def frame_warp(theme):
                        'A camera turn moves the picture that is already there, before the next one from the game arrives.')
     ridge = 'M32 330L92 262L134 304L204 212L262 302L318 286L372 314L432 230L508 326'
     draw.path(ridge + 'V356H32Z', '--line-strong', 2, ' fill-opacity=".5"', '--sunken')
-    draw.rect(88, 178, 236, 162, 14, 'none', '--muted', 2, ' stroke-dasharray="3 9" stroke-linecap="round"')
+    # The view before the turn ends left of the crosshair, which stands in the middle of the one after it.
+    draw.rect(40, 178, 236, 162, 14, 'none', '--muted', 2, ' stroke-dasharray="3 9" stroke-linecap="round"')
     draw.rect(196, 178, 236, 162, 14, 'none', '--accent-text', 4)
     draw.path('M302 259h24M314 247v24', '--accent-text', 3)
     draw.path('M206 374H314M298 362L314 374L298 386', '--ink-2', 3)
@@ -276,34 +307,51 @@ WAYS = [
     ('ZeroTier', 'built into both apps, several at once', 'link', '--viz-4'),
 ]
 AWAY = ('Three ways to your PC, tried together',
-        'Nightjar tries the direct way, which it finds through OpenDHT, and the Tailscale and ZeroTier networks both apps share, all at the same '
-        'time. The first way that answers carries the stream. No Rubylight server stands in between.')
+        'Nightjar tries a direct connection, which it finds through OpenDHT, and the Tailscale and ZeroTier networks both apps share, all at the '
+        'same time. The first to answer carries the stream. No Rubylight server stands in between.')
 AWAY_NOTE = 'All tried at once. The first to answer carries the stream, with no Rubylight server in between.'
-
-
-def end_card(draw, x, y, width, height, icon, title, words):
-    draw.rect(x, y, width, height, 24, '--panel', EDGE)
-    draw.icon(icon, x + width / 2, y + height / 2 - 50, 92, '--accent-text', 1.4)
-    draw.text(x + width / 2, y + height / 2 + 38, title, 30, weight='b', anchor='middle')
-    draw.text(x + width / 2, y + height / 2 + 74, words, 23, '--ink-2', anchor='middle')
+AWAY_NOTE_SMALL = 'The first to answer carries the stream.'
 
 
 def away(theme):
     draw = Drawing(1600, 456, theme, *AWAY)
     left, right, top, height = 300, 1300, 2, 392
-    for i, (name, words, icon, colour) in enumerate(WAYS):
-        y = top + height * (2 * i + 1) / 6
-        draw.path(f'M{left} {num(y)}H{right}', colour, 3)
-        draw.runs(right, y, (left - right, 0), colour, 3 + i * 0.5, 3)
-        width = 132 + max(length(name, 30, 'b'), length(words, 23))
+
+    def ways(line, dot):
+        for i, (*way, colour) in enumerate(WAYS):
+            y = top + height * (2 * i + 1) / 6
+            draw.path(f'M{left} {num(y)}H{right}', colour, line)
+            draw.runs(right, y, (left - right, 0), colour, 3 + i * 0.5, 3, dot)
+            yield y, *way, colour
+
+    with draw.only('wide'):
+        # One width for all three, so the icons and the names stand below each other.
+        width = 140 + max(max(length(name, 30, 'b'), length(words, 23)) for name, words, *_ in WAYS)
         x = (left + right - width) / 2
-        draw.rect(x, y - 46, width, 92, 46, '--panel', colour)
-        draw.icon(icon, x + 52, y, 38, colour)
-        draw.text(x + 92, y - 6, name, 30, weight='b')
-        draw.text(x + 92, y + 25, words, 23, '--ink-2')
-    end_card(draw, 2, top, left, height, 'devices', 'You, anywhere', 'hotel, train, office')
-    end_card(draw, right - 2, top, left, height, 'monitor', 'Your PC', 'at home, with Rubylight')
-    draw.text(800, 444, AWAY_NOTE, 24, '--muted', anchor='middle')
+        for y, name, words, icon, colour in ways(3, 7):
+            draw.rect(x, y - 46, width, 92, 46, '--panel', colour)
+            draw.icon(icon, x + 54, y, 38, colour)
+            draw.text(x + 96, y - 6, name, 30, weight='b')
+            draw.text(x + 96, y + 25, words, 23, '--ink-2')
+        for edge, icon, title, words in ((2, 'devices', 'You, anywhere', 'hotel, train, office'), (right - 2, 'monitor', 'Your PC', 'at home, with Rubylight')):
+            middle, y = edge + left / 2, top + height / 2
+            draw.rect(edge, top, left, height, 24, '--panel', EDGE)
+            draw.icon(icon, middle, y - 50, 92, '--accent-text', 1.4)
+            draw.text(middle, y + 38, title, 30, weight='b', anchor='middle')
+            draw.text(middle, y + 74, words, 23, '--ink-2', anchor='middle')
+        draw.text(800, 444, AWAY_NOTE, 24, '--muted', anchor='middle')
+    with draw.only('small'):
+        width = 180 + max(length(name, 56, 'b') for name, *_ in WAYS)
+        x = (left + right - width) / 2
+        for y, name, _, icon, colour in ways(6, 12):
+            draw.rect(x, y - 56, width, 112, 56, '--panel', colour, 4)
+            draw.icon(icon, x + 66, y, 60, colour, 2)
+            draw.text(x + 120, y + 20, name, 56, weight='b')
+        for edge, icon, title in ((2, 'devices', 'You'), (right - 2, 'monitor', 'Your PC')):
+            draw.rect(edge, top, left, height, 30, '--panel', EDGE, 4)
+            draw.icon(icon, edge + left / 2, top + height / 2 - 48, 150, '--accent-text', 1.5)
+            draw.text(edge + left / 2, top + height / 2 + 106, title, 56, weight='b', anchor='middle')
+        draw.text(800, 446, AWAY_NOTE_SMALL, 46, '--muted', anchor='middle')
     draw.save(f'away-{theme}')
 
 

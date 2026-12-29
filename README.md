@@ -19,8 +19,12 @@
   <a href="#get-started-in-three-steps">Get started</a> ·
   <a href="#play-on-any-screen">Devices</a> ·
   <a href="#away-from-home">Away from home</a> ·
-  <a href="#the-console">Console</a> ·
+  <a href="#friends-join-with-a-link">Friends</a> ·
+  <a href="#from-the-couch">Couch</a> ·
+  <a href="#the-console">Console</a><br>
+  <a href="#linux-and-steam-deck">Linux and Steam Deck</a> ·
   <a href="#work">Work</a> ·
+  <a href="#ai-assistants">AI assistants</a> ·
   <a href="docs/README.md">Guides</a> ·
   <a href="https://rubylight.de/">Website</a>
 </p>
@@ -29,12 +33,15 @@
   <sub><b>DEMO</b> · Every picture on this page shows a sample library with original art, and simulated readings</sub>
 </p>
 
-- **Low latency, smooth motion.** Each picture goes straight to your graphics card's own encoder, and with Nightjar it arrives in step with your screen. [How it works](#engineered-for-low-latency)
+- **Low latency, smooth motion.** Each picture goes straight to your graphics card's own encoder. In Nightjar, **Display phase lock** and **Real VRR** keep game and screen in step, and **Frame Warp** shows a turn of the camera on your next refresh. [How it works](#engineered-for-low-latency)
 - **A display made for each device.** On Windows 11, your phone, TV or ultrawide gets a virtual display in its own shape and refresh rate, with HDR. Your monitors come back afterwards.
 - **Play away from home.** Directly, or over Tailscale and ZeroTier, which are built in. There is no VPN app to install. [How it finds your PC](#away-from-home)
 - **Friends join with a link.** They watch or play along in their browser, without an app or an account. [Invite a friend](#friends-join-with-a-link)
 - **Keep the moment.** Instant replay has the last 30 to 120 seconds ready to save. [From the couch](#from-the-couch)
-- **A console you will enjoy.** Games, displays, devices and live stream details, on the PC or on your phone, in 15 languages. [Take the tour](#the-console)
+- **A console in your browser.** Games, displays, devices and live stream details, on the PC or on your phone, in 15 languages. [Take the tour](#the-console)
+- **Linux and Steam Deck too.** One command installs the host on Linux. On a Steam Deck, an optional panel puts it into Quick Access. [How it runs there](#linux-and-steam-deck)
+- **A second desktop for work.** Your editor, terminal and folders from a laptop, a tablet or a browser, while the game at the desk keeps its focus. [Work](#work)
+- **AI assistants, on your terms.** Claude, Codex or Cursor can use the PC once you approve, and moving your own mouse ends it. [What limits them](#ai-assistants)
 
 > *“It's the lowest latency I got after testing a ton of hosts.”* — **u/LukasSTM** ([more from players](#what-players-are-saying))
 
@@ -44,28 +51,28 @@ A stream feels like sitting at the PC when each picture arrives soon, and when t
 
 <p align="center">
   <picture>
+    <source media="(min-width: 601px) and (prefers-color-scheme: dark)" srcset="docs/media/readme/pipeline-dark.svg">
     <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/readme/pipeline-phone-dark.svg">
     <source media="(max-width: 600px)" srcset="docs/media/readme/pipeline-phone-light.svg">
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/pipeline-dark.svg">
-    <img src="docs/media/readme/pipeline-light.svg" width="900" alt="The way of a frame. On the graphics card, which the full picture never leaves: the game draws it, capture picks it up, it is converted beside the game and encoded in the card’s video chip. Then it is sent over your network, paced and with repair data, and your device shows it just before the refresh.">
+    <img src="docs/media/readme/pipeline-light.svg" width="900" alt="The way of a frame. On the graphics card, the game draws it, capture picks it up, it is converted beside the game and encoded in the card’s video chip. Then it is sent over your network, paced and with repair data, and your device shows it just before the refresh.">
   </picture>
 </p>
 
-- **It stays on the graphics card.** With AMD and NVIDIA on Windows, each picture is captured, converted and encoded there. On Linux, DMA-BUF keeps it there wherever the desktop hands it over that way. Large frames start leaving while the last part is still being encoded.
+- **The graphics card does the work.** With AMD, NVIDIA and Intel on Windows, each picture is captured, converted and encoded there. On Linux, DMA-BUF keeps it there wherever the desktop hands it over that way. At 4K, the first parts of a frame can leave while the encoder finishes the rest.
 - **The bitrate follows your connection.** It steps down when Wi-Fi can't carry it and climbs back when it can. AMF, NVENC, Quick Sync and VA-API all change it while the stream runs.
 - **Lost packets are rebuilt.** With Leopard-RS error correction, Nightjar repairs a frame on arrival instead of asking for it again.
 - **PyroWave for fast home networks.** Up to 8 Gbps, with full 4:4:4 color in 10-bit HDR. Every picture stands alone, so a loss never smears into the next one.
 - **Color that holds up.** HDR10, HDR10+, HLG and Dolby Vision, in 10 bits and up to 8K, or 4K at 120 fps, as far as your hardware goes.
 
-Then the timing. In Nightjar, these three make the picture move the way the game does:
+Then the timing. Nightjar has three ways to make the picture move the way the game does:
 
 <p align="center">
   <a href="docs/configuration.md#picture"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/phase-lock-dark.svg">
-    <img src="docs/media/readme/phase-lock-light.svg" width="270" alt="Display Phase Lock: each frame arrives just before the screen refreshes."></picture></a>
+    <img src="docs/media/readme/phase-lock-light.svg" width="270" alt="Display phase lock: each picture arrives just before the screen refreshes."></picture></a>
   <a href="client/docs/real-vrr.md"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/real-vrr-dark.svg">
-    <img src="docs/media/readme/real-vrr-light.svg" width="270" alt="Real VRR: the screen refreshes when the game has a new frame."></picture></a>
+    <img src="docs/media/readme/real-vrr-light.svg" width="270" alt="Real VRR: the screen refreshes in step with the game, even when its speed varies."></picture></a>
   <a href="docs/frame-warp.md"><picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/frame-warp-dark.svg">
     <img src="docs/media/readme/frame-warp-light.svg" width="270" alt="Frame Warp: a turn of the camera shows on the next refresh, while the HUD stays still."></picture></a>
@@ -112,6 +119,8 @@ Use the version number on the [latest download page](https://github.com/RamazanK
 
 </details>
 
+<a id="every-device-you-have"></a>
+
 ## Play on any screen
 
 [Nightjar](client/README.md) is the app made alongside Rubylight, for **Android, Android TV, Fire TV, Windows, Linux, Steam Deck, macOS, iPhone, iPad, Apple TV and LG TVs**. Moonlight works too, so you can keep the app you have.
@@ -149,6 +158,8 @@ Rubylight speaks the Moonlight protocol. [Extras](docs/native-api.md) switch on 
 | [Nonary’s Moonlight](https://github.com/Nonary/moonlight-qt) | Desktop (Moonlight-Qt fork) | PyroWave 4:4:4 &amp; DualSense controller speakers |
 | Browsers &amp; Samsung TVs | WebRTC (`/play`, `/guest`, `/work`) | H.264, HEVC and AV1 with HDR, surround sound, controllers and on-screen controls ([WebRTC](docs/webrtc.md)) |
 
+<a id="in-a-browser-and-with-friends"></a>
+
 ### In any browser
 
 On a borrowed laptop or in a TV browser, open **`/play`** on your PC's address and pick a game. The player has sound, controllers, HDR and on-screen controls, and a menu for everything else.
@@ -161,13 +172,13 @@ Turn on **WebRTC server** under **Settings → Network → WebRTC** and restart 
 
 ## Away from home
 
-Your device and your PC find each other. Nightjar tries the direct way and your private networks at the same time, and the first to answer carries the stream.
+Your device and your PC find each other. Nightjar tries a direct connection and your private networks at the same time, and the first to answer carries the stream.
 
 <p align="center">
   <picture>
+    <source media="(min-width: 601px) and (prefers-color-scheme: dark)" srcset="docs/media/readme/away-dark.svg">
     <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/media/readme/away-phone-dark.svg">
     <source media="(max-width: 600px)" srcset="docs/media/readme/away-phone-light.svg">
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/away-dark.svg">
     <img src="docs/media/readme/away-light.svg" width="900" alt="Three ways from your device to your PC at home: direct, found through the open directory OpenDHT; Tailscale, built into both apps without a system VPN; and ZeroTier, built into both apps, several networks at once. All are tried at once, and no Rubylight server is in between.">
   </picture>
 </p>
@@ -175,12 +186,12 @@ Your device and your PC find each other. Nightjar tries the direct way and your 
 - **Direct.** Both sides open a path through their routers. They find each other through OpenDHT, a public directory, with notes only the two of them can read.
 - **Tailscale and ZeroTier, built in.** Join up to eight networks at the same time. Rubylight and Nightjar bring their own connection, so your system needs no VPN.
 - **Pair from anywhere.** With Tailscale, add the PC by its name, even if your device has never been on your home network.
-- **Wake the PC from afar.** A computer that stays on at home [passes the call on](docs/play-anywhere.md#wake-the-pc-from-away).
+- **Wake the PC from afar.** A computer that stays on at home [wakes it for you](docs/play-anywhere.md#wake-the-pc-from-away).
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-networks-dark.webp">
-    <img src="docs/media/readme/console-networks-light.webp" width="900" alt="Private networks in the console with three sample networks connected at once: one Tailscale network and two ZeroTier networks, one of them accepting subnet routes.">
+    <img src="docs/media/readme/console-networks-light.webp" width="900" alt="Private networks in the console with three sample networks connected at once: one Tailscale network and two ZeroTier networks, one of them accepting subnet routes. Below them is the form that adds one more.">
   </picture>
 </p>
 
@@ -190,7 +201,7 @@ Turn on **Play over the internet** in both apps. You add your networks under **S
 
 ## Friends join with a link
 
-Send a link that runs out by itself. Up to four friends watch your game or play along, each in their own browser, once **WebRTC server** is on.
+Send a link that expires on its own. Up to four friends watch your game or play along, each in their own browser, once **WebRTC server** is on.
 
 <p align="center">
   <img src="docs/media/readme/browser-guest.webp" width="900" alt="A guest named Sam playing Redline in a browser with a controller, keyboard and mouse. The controls and the stream’s figures are at the top.">
@@ -205,12 +216,12 @@ You can also invite another paired device into a running game, move the game to 
 Hold `L3 + R3` in any Moonlight app, or press `Ctrl+Alt+Backspace`, and the Couch menu opens over your game. The PC draws it into the picture, so it works on every device.
 
 <p align="center">
-  <img src="docs/media/readme/couch-menu.webp" width="900" alt="The Couch menu over the game Redline: back to game, Radeon settings, stream preset, night mode, headphone surround in focus, privacy curtain, leave, leave and restore PC, and quit game.">
+  <img src="docs/media/readme/couch-menu.webp" width="900" alt="The Couch menu over the game Redline: back to game, Radeon settings, stream preset, night mode, headphone surround, privacy curtain, save a clip of the last 30 seconds, encoder focus, sleep when idle, leave, leave and restore PC, and quit game.">
 </p>
 
-- **Save the last two minutes.** Turn on **Instant replay & clips** under **Settings → Picture → Stream DVR and clips**. It keeps the last 30 to 120 seconds ready, without encoding them again.
-- **Pause a game that has no pause.** Set **Settings → Games → App behavior → Pause games** to **Allow from devices**. It works with supported single-player games when anti-cheat is off, and **Pause and play** starts a second game meanwhile.
-- **The game's cover instead of the desktop** while it starts, with **Settings → Games → Launch curtain**.
+- **Save what just happened.** Turn on **Instant replay & clips** under **Settings → Picture → Stream DVR and clips**, and the last 30 to 120 seconds stay ready. Choose **Save clip** in the Couch menu, **More → Clips** in Nightjar, or the console's **Clips** page. Nothing is encoded again.
+- **Pause a game that has no pause.** Set **Settings → Games → App behavior → Pause games** to **Allow from devices**, then choose **Pause** under **More → Power** in Nightjar or on the console's **Home**. It works with supported single-player games when anti-cheat is off, and **Pause and play** starts a second game meanwhile.
+- **The game's cover instead of the desktop, in Nightjar.** Turn on **Settings → Games → Launch curtain**, and it stays until the game is there.
 - **Wake, restart or shut down the PC** from the device.
 
 <p align="center">
@@ -228,7 +239,6 @@ You set Rubylight up in a browser. **Home** shows the running stream, **Games** 
 
 <p align="center">
   <a href="docs/media/readme/console-tour.mp4"><picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)" srcset="docs/media/readme/console-stream-light.webp">
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/readme/console-stream-dark.webp">
     <img src="docs/media/readme/console-tour.webp" width="900" alt="A short film through the console: the live stream with its privacy curtain and details, the games and one game’s own settings, a search in the settings, pairing a device, the displays and the saved clips."></picture></a><br>
   <sub><a href="docs/media/readme/console-tour.mp4">Watch the tour (MP4)</a></sub>
@@ -257,11 +267,11 @@ You set Rubylight up in a browser. **Home** shows the running stream, **Games** 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-game-dark.webp">
-    <img src="docs/media/readme/console-game-light.webp" width="410" alt="The page of the game Ashen Crown with its cover, a saved clip and two settings of its own, one of them a maximum bitrate of 60 Mbps.">
+    <img src="docs/media/readme/console-game-light.webp" width="400" alt="The page of the game Ashen Crown with its cover, a saved clip and two settings of its own, one of them a maximum bitrate of 60 Mbps.">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-search-dark.webp">
-    <img src="docs/media/readme/console-search-light.webp" width="410" alt="A search for clips in the settings: the options that need Instant replay say so, and a changed storage limit offers to go back to its default.">
+    <img src="docs/media/readme/console-search-light.webp" width="400" alt="A search for clips in the settings: the options that need Instant replay say so, and a changed storage limit offers to go back to its default.">
   </picture>
 </p>
 
@@ -270,15 +280,15 @@ You set Rubylight up in a browser. **Home** shows the running stream, **Games** 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-settings-dark.webp">
-    <img src="docs/media/readme/console-settings-light.webp" width="410" alt="The settings for the virtual display and for the monitors while streaming, with a drawing: the PC’s monitors are off and the stream is the main screen.">
+    <img src="docs/media/readme/console-settings-light.webp" width="400" alt="The settings for the virtual display and for the monitors while streaming, with a drawing: the PC’s monitors are off and the stream is the main screen.">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-displays-dark.webp">
-    <img src="docs/media/readme/console-displays-light.webp" width="410" alt="The display layout, drawn to scale: a side monitor, a desk monitor and a virtual display that can be dragged into place.">
+    <img src="docs/media/readme/console-displays-light.webp" width="400" alt="The display layout, drawn to scale: a side monitor, a desk monitor and a virtual display that can be dragged into place.">
   </picture>
 </p>
 
-**Every stream on record.** The **Sessions** page keeps 90 days of them, with picture, frame rate, bitrate and loss, so you know which settings suit which device.
+**Every stream on record.** The **Sessions** page lists up to the last 200 streams, kept for 90 days, with picture, frame rate, bitrate and loss, so you know which settings suit which device.
 
 <p align="center">
   <picture>
@@ -310,11 +320,11 @@ On a Steam Deck or a living room PC, the optional [Decky Loader panel](rust/deck
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-active-dark.webp">
-    <img src="docs/media/readme/console-active-light.webp" width="410" alt="A running Work session with a laptop in control, a tablet watching, its use of the PC and the Emergency disconnect button.">
+    <img src="docs/media/readme/console-active-light.webp" width="400" alt="A running Work session with a laptop in control, a tablet watching, its use of the PC and the Emergency disconnect button.">
   </picture>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-access-dark.webp">
-    <img src="docs/media/readme/console-access-light.webp" width="410" alt="The Work access of a laptop, with switches for viewing, control, internet access and approval at the PC.">
+    <img src="docs/media/readme/console-access-light.webp" width="400" alt="The Work access of a laptop, with switches for viewing, control, internet access and approval at the PC.">
   </picture>
 </p>
 
@@ -330,11 +340,10 @@ On a Steam Deck or a living room PC, the optional [Decky Loader panel](rust/deck
 
 <a id="mcp-remote-computer-use"></a>
 
-An assistant such as Claude, Codex or Cursor can use the PC, if you turn it on and approve each session. It connects through **`rubylight-mcp`**, a separate program, and gets a virtual display of its own where the display driver is installed. Move the mouse or press a key and it stops; **`Ctrl+Alt+Esc`** takes over at any time.
+An assistant such as Claude, Codex or Cursor can use the PC, if you turn it on and approve each session. It connects through **`rubylight-mcp`**, a separate program, and gets a virtual display of its own where the display driver is installed. Move the mouse or press a key and its session ends; **`Ctrl+Alt+Esc`** locks it out until you allow it again.
 
 <p align="center">
   <a href="docs/media/readme/mcp-workstation-demo.mp4"><picture>
-    <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: light)" srcset="docs/media/readme/console-mcp-active-light.webp">
     <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/readme/console-mcp-active-dark.webp">
     <img src="docs/media/readme/mcp-workstation-demo.webp" width="900" alt="A short film in which an AI assistant asks to use the PC, someone approves it, its actions are listed, and Take over stops it."></picture></a><br>
   <sub><a href="docs/media/readme/mcp-workstation-demo.mp4">Watch the film (MP4)</a></sub>
@@ -356,12 +365,19 @@ Turn on **Settings → Advanced → MCP computer use → Allow MCP Computer Use*
 }
 ```
 
-- **You approve each session** at the PC before any input is accepted.
-- **You always come first.** Your own mouse or keyboard pauses the assistant for 5 seconds by default and lets go of every key and button it held. After **Take over**, only someone at the PC can let it continue.
-- **It is limited to 10 actions a second,** and the list of its actions leaves out what it copies.
+- **You approve each session** before it can see the screen or press a key, at the PC or from a paired device with the permissions **Launch apps** and **Host control**.
+- **You always come first.** Your own mouse or keyboard ends its session and lets go of every key and button it held. It has to ask again, 5 seconds later at the earliest by default. After **Take over**, it can't even ask until someone at the PC, or on such a device, chooses **Reset**.
+- **It is limited to 10 actions a second** by default. The list of its actions says how much it typed or copied, never what.
 - **Diagnostic tools stay out** unless you start the server with `--dev`, which is meant for isolated tests.
 
 The same server also works with Nightjar on a computer ([setup](client/README.md)).
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/console-mcp-active-dark.webp">
+    <img src="docs/media/readme/console-mcp-active-light.webp" width="900" alt="The Work page while an assistant is active, with the buttons Pause agent and Take over, and its last five actions: session approved, a picture of the screen, a click, 7 characters typed, and one more picture.">
+  </picture>
+</p>
 
 </details>
 
@@ -378,7 +394,7 @@ The same server also works with Nightjar on a computer ([setup](client/README.md
 | --- | --- |
 | **Virtual display and capture** | Rubylight's display driver (`rubylight-vdisplay`) hands finished frames straight to the encoder and offers up to 1000 Hz. Monitors use Windows Graphics Capture, with Desktop Duplication as the fallback. |
 | **Mouse pointer** | The pointer travels apart from the picture, so Nightjar and browsers draw it at the refresh rate of your screen. **Automatic mouse mode** changes between looking around in a game and pointing on the desktop. |
-| **Smooth motion** | Fixed Grid pacing and Display Phase Lock line the capture up with your screen. [Real VRR](client/docs/real-vrr.md) follows the game on screens with variable refresh, and [Frame Warp](docs/frame-warp.md) shows a turn of the camera on the next refresh. |
+| **Smooth motion** | Fixed Grid pacing and Display phase lock line the capture up with your screen. [Real VRR](client/docs/real-vrr.md) follows the game on screens with variable refresh, and [Frame Warp](docs/frame-warp.md) shows a turn of the camera on the next refresh. |
 | **Codecs and HDR** | AMD Radeon through AMF, NVIDIA through NVENC, Intel through Quick Sync, and VA-API on Linux: H.264, HEVC and AV1. HDR10, HDR10+, HLG and Dolby Vision. 4:4:4 color, and [PyroWave](client/docs/pyrowave-decode.md) up to 8 Gbps for fast home networks. |
 | **Sound** | Up to 7.1.4 Opus, lossless PCM, Dolby Digital and DD+. Sound of the game alone, separate sound per display, mixing for guests, and your device's microphone on the PC. |
 | **Controllers, mouse and keyboard** | The virtual controller can be an Xbox, DualSense ([haptics and speaker](docs/dualsense-haptics.md)), DualShock 4, Switch Pro, Switch 2 Pro or Steam Controller. Windows sees a [real mouse and keyboard](docs/virtual-mouse.md). [USB forwarding](docs/usb-forwarding.md) is optional. |

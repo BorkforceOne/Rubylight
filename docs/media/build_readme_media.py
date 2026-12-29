@@ -11,7 +11,7 @@
     console/decky/panel.png                  node docs/media/capture_readme.cjs <captures>/console decky
     console/tour/*/frame-*.jpg, frames.txt   node docs/media/capture_readme.cjs <captures>/console tour
     console/mcp-demo/*/frame-*.jpg, ...      node docs/media/capture_readme.cjs <captures>/console mcp-demo
-    couch/3200x2000-en-switch-on.png         RUBYLIGHT_COUCH_MENU_DUMP_DIR=<captures>/couch \
+    couch/3200x2000-en-full.png              RUBYLIGHT_COUCH_MENU_DUMP_DIR=<captures>/couch \
                                              RUBYLIGHT_COUCH_MENU_DUMP_SIZES=3200x2000 cargo test ... couch_menu_render_dump
 
 Everything shown is a demo: the console runs against made-up answers (no host, no token, no address), and the menus
@@ -59,6 +59,9 @@ CONSOLE_STILLS = {
 PAIRS = {'game': 'search', 'settings': 'displays', 'active': 'access'}
 PAIRS |= {right: left for left, right in PAIRS.items()}
 PHONE_PAGES = ('phone-home', 'phone-games', 'phone-clips')
+# What the README shows instead of a film to whoever asks for less motion: dark like the film, on both pages. A light
+# one would replace the film for everyone whose GitHub is set to light.
+DARK_ONLY = ('stream',)
 
 # The guides' pictures: one part of a page, in the dark theme.
 GUIDE_STILLS = {
@@ -176,7 +179,7 @@ def console(captures):
         save(card(image, theme, 24 if image.width == WIDE else 18), HOST_OUT / f'console-{name}-{theme}.webp')
 
     with ThreadPoolExecutor(3) as pool:
-        list(pool.map(picture, [(name, theme) for name in CONSOLE_STILLS for theme in THEMES]))
+        list(pool.map(picture, [(name, theme) for name in CONSOLE_STILLS for theme in THEMES if theme == 'dark' or name not in DARK_ONLY]))
 
 
 def phones(captures):
@@ -237,15 +240,15 @@ def browser(captures):
 
 
 def couch(captures):
-    """The couch menu, drawn by the host's own renderer for a large stream, over the demo game."""
-    size = (WIDE, 1000)
-    screen = Image.open(captures / 'couch/3200x2000-en-switch-on.png').convert('RGB')
+    """The couch menu with all its rows, drawn by the host's own renderer for a large stream, over the demo game."""
+    size = (WIDE, 1080)
+    screen = Image.open(captures / 'couch/3200x2000-en-full.png').convert('RGB')
     # The dump puts it over a scene of its own. The menu is what has the panel's colour, and a hairline of two pixels.
     other = ImageChops.difference(screen, Image.new('RGB', screen.size, token('--panel', 'dark'))).convert('L')
     left, top, right, bottom = other.point(lambda value: 0 if value else 255).getbbox()
     menu = screen.crop((left - 2, top - 2, right + 2, bottom + 2))
     menu.putalpha(rounded(menu.size, 36))
-    menu = resized(menu, 820)
+    menu = resized(menu, 750)
     canvas = cover_crop(Image.open(REDLINE).convert('RGB'), size).convert('RGBA')
     canvas.alpha_composite(menu, ((size[0] - menu.width) // 2, (size[1] - menu.height) // 2))
     pill(canvas, size[0] - 24, 24)
@@ -254,7 +257,7 @@ def couch(captures):
 
 def deck(captures):
     """The optional Decky Loader panel where a Steam Deck shows it: over the game, at the right edge."""
-    size = (1600, 1080)
+    size = (WIDE, 1140)
     panel = Image.open(captures / 'console/decky/panel.png').convert('RGB')
     panel = panel.resize((round(panel.width * size[1] / panel.height), size[1]), Image.LANCZOS)
     left = size[0] - panel.width

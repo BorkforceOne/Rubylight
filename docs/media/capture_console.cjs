@@ -39,12 +39,13 @@ const history = Array.from({ length: 120 }, (_, i) => ({
   rtt_ms: +(2.9 + Math.sin(i / 11) * 0.45 + Math.abs(jitter()) * 0.5 + (i === 71 ? 1.6 : 0)).toFixed(2),
   jitter_ms: +(0.35 + Math.abs(jitter()) * 0.25).toFixed(2),
 }));
-// Where a new picture's time goes on the host, in the last five seconds.
+// Where a new picture's time goes on the host, in the last five seconds. The phases add up as they are shown, in
+// milliseconds (0.25 + 0.15 + 2.3 + 0.30 = 3.0) and in percent (8 + 5 + 77 + 10).
 const timing = (mean_ms) => ({ mean_ms, p95_ms: +(mean_ms * 1.3).toFixed(2), p99_ms: +(mean_ms * 1.5).toFixed(2) });
 const stages = () => ({
-  frames: 600, window_seconds: 5, capture: timing(0.2), hold: timing(0.05), claim: timing(0.05),
-  convert: timing(0.15), encode: timing(2.3), queue: timing(0.05), packetize: timing(0.1), send_queue: timing(0.05),
-  send: timing(0.15), present_to_sent: timing(3.1), moonlight_host: timing(2.8),
+  frames: 600, window_seconds: 5, capture: timing(0.15), hold: timing(0.05), claim: timing(0.05),
+  convert: timing(0.15), encode: timing(2.25), queue: timing(0.05), packetize: timing(0.1), send_queue: timing(0.05),
+  send: timing(0.15), present_to_sent: timing(3), moonlight_host: timing(2.8),
 });
 // The measured frame rate follows the stream's own target (120 unless `extra.fps` says otherwise).
 const streamOf = (uuid, device_name, extra = {}, rate = (extra.fps ?? 120) / 120) => ({
@@ -53,7 +54,7 @@ const streamOf = (uuid, device_name, extra = {}, rate = (extra.fps ?? 120) / 120
   encoder_bitrate_kbps: 60000, fec_percent: 20, pyrowave_minimum_kbps: null, pyrowave_recommended_kbps: null,
   audio_channels: 2, frames_sent: 1, bytes_sent: 1, idr_requests: 0, uptime_seconds: 2537, warnings: [],
   performance: {
-    fps: +(119.9 * rate).toFixed(1), bitrate_mbps: 58, encode_mean_ms: 2.6, encode_p95_ms: 3.4, encode_p99_ms: 3.9,
+    fps: +(119.9 * rate).toFixed(1), bitrate_mbps: 58, encode_mean_ms: 2.3, encode_p95_ms: 3, encode_p99_ms: 3.5,
     host_processing_mean_ms: 2.8, host_processing_p95_ms: 3.5, host_processing_p99_ms: 4.1, host_processing_max_ms: 5.2,
     frame_age_mean_ms: 4.6, frame_age_p95_ms: 5.8, present_to_send_mean_ms: 1, send_interval_p99_ms: 9,
     sample_frames: 240, history: history.map((sample) => ({ ...sample, fps: sample.fps * rate })), stages: stages(),
