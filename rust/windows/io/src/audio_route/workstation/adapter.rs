@@ -282,7 +282,7 @@ mod tests {
         let mut s = original;
         s.capture.defaults[1] = Some("capture-virtual".into());
         assert!(RouteChecks::assess(&s).playback.is_ok());
-        assert_eq!(duplex_refusal(&s), PinRefusal::DefaultContainer);
+        assert_eq!(duplex_refusal(&s), PinRefusal::DefaultMicrophone);
         let mut shared_default = s.clone();
         shared_default
             .computer
@@ -309,21 +309,35 @@ mod tests {
         // #425: Internal motherboard audio (e.g. onboard Realtek USB Audio) shares
         // the machine root container with ROOT\SteamStreamingSpeakers while running
         // on its own MEDIA devnode and driver service.
-        let mut s = computer_group();
+        let mut s = valid_snapshot();
         s.render.endpoints[0].container_id = Some("COMPUTER".into());
-        s.computer.as_mut().unwrap().devices.insert(
-            s.render.endpoints[0].endpoint_id.to_ascii_lowercase(),
+        s.render.endpoints[1].container_id = Some("COMPUTER".into());
+        let default_id = s.render.endpoints[0].endpoint_id.to_ascii_lowercase();
+        let speaker_id = s.render.endpoints[1].endpoint_id.to_ascii_lowercase();
+        let mut devices = BTreeMap::new();
+        devices.insert(
+            speaker_id.clone(),
+            Adapter {
+                instance: format!("device-{SPEAKERS}"),
+                service: SPEAKERS.into(),
+                speakers: true,
+            },
+        );
+        devices.insert(
+            default_id.clone(),
             Adapter {
                 instance: r"USB\VID_0DB0&PID_0D64&MI_00\7&12345678&0&0000".into(),
                 service: "usbaudio2".into(),
                 speakers: false,
             },
         );
+        s.computer = Some(Computer {
+            container: "computer".into(),
+            devices,
+        });
         assert!(RouteChecks::assess(&s).playback.is_ok());
         assert_eq!(duplex_refusal(&s), PinRefusal::DefaultContainer);
 
-        let default_id = s.render.endpoints[0].endpoint_id.to_ascii_lowercase();
-        let speaker_id = s.render.endpoints[1].endpoint_id.to_ascii_lowercase();
         for change in 0..7 {
             let mut bad = s.clone();
             let host = bad.computer.as_mut().unwrap();
