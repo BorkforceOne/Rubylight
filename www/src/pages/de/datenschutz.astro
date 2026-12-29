@@ -89,7 +89,7 @@ const lang = 'de'
       </div>
       <div>
         <dt>Über das Internet spielen</dt>
-        <dd><p>Standardmäßig aus. Um von außen erreichbar zu sein, fragt dein PC zwei Server nach seiner öffentlichen Adresse, einen vom Moonlight-Projekt und einen von Cloudflare. Diese Adresse legt er verschlüsselt in einem öffentlichen Verzeichnis ab, das auch BitTorrent-Programme nutzen. Lesen können diesen Eintrag nur deine gekoppelten Geräte. Das Verzeichnis läuft aber auf Rechnern fremder Leute, und die sehen die IP-Adresse deines PCs, wie bei jedem BitTorrent-Programm. Eine Einladung an Freunde nimmt denselben Weg.</p></dd>
+        <dd><p>Standardmäßig aus. Um von außen erreichbar zu sein, fragt dein PC zwei Server nach seiner öffentlichen Adresse, einen vom Moonlight-Projekt und einen von Cloudflare. Diese Adresse legt er verschlüsselt in OpenDHT ab, einem öffentlichen Peer-to-Peer-Verzeichnis, das auch Jami und andere OpenDHT-Apps nutzen (über bootstrap.jami.net:4222). Lesen können diesen Eintrag nur deine gekoppelten Geräte, und er verfällt, kurz nachdem dein PC offline geht. Dein PC speichert nichts für andere und leitet keine Anfragen weiter. Das Verzeichnis läuft aber auf Rechnern von Freiwilligen und fremden Leuten, und die sehen die IP-Adresse und den Port deines PCs, Anfragen nach stündlich wechselnden Hashes und den verschlüsselten Eintrag selbst. Eine Einladung an Freunde nimmt denselben Weg.</p></dd>
       </div>
       <div>
         <dt>KI-Assistenten</dt>
@@ -134,7 +134,7 @@ const lang = 'de'
     <Points>
       <div>
         <dt>Unterwegs spielen</dt>
-        <dd><p>Bietet dein PC <b>Über das Internet spielen</b> an, finden er und dein Gerät sich über zwei Adressserver und das öffentliche Verzeichnis, das oben beschrieben ist. Was sie dort ablegen, ist verschlüsselt, aber die Rechner, auf denen das Verzeichnis läuft, sehen auch die IP-Adresse deines Geräts. Wenn dein PC schläft oder aus ist, sucht Nightjar ihn auch zu Hause auf diesem Weg, etwa alle zwei Minuten, solange die App offen ist.</p></dd>
+        <dd><p>Bietet dein PC <b>Über das Internet spielen</b> an, finden er und dein Gerät sich über zwei Adressserver und das öffentliche Verzeichnis, das oben beschrieben ist. Was sie dort ablegen, ist verschlüsselt, aber die Rechner, auf denen das Verzeichnis läuft, sehen auch die IP-Adresse und den Port deines Geräts. Wenn dein PC schläft oder aus ist, sucht Nightjar ihn auch zu Hause auf diesem Weg, etwa alle zwei Minuten, solange die App offen ist.</p></dd>
       </div>
       <div>
         <dt>Mikrofon, Kamera, Zwischenablage</dt>

@@ -90,7 +90,7 @@ const lang = 'en'
       </div>
       <div>
         <dt>Play over the internet</dt>
-        <dd><p>Off by default. To be reachable from outside, your PC asks two servers for its public address, one of the Moonlight project and one of Cloudflare. It then leaves this address, encrypted, in a public directory that BitTorrent programs use as well. Only your paired devices can read this note. But the directory runs on the computers of strangers, and those see your PC’s IP address, as with any BitTorrent program. An invitation to a friend goes the same way.</p></dd>
+        <dd><p>Off by default. To be reachable from outside, your PC asks two servers for its public address, one of the Moonlight project and one of Cloudflare. It then leaves this address, encrypted, in OpenDHT, a public peer-to-peer directory that Jami and other OpenDHT apps use as well (joined through bootstrap.jami.net:4222). Only your paired devices can read this note, and it expires shortly after your PC goes offline. Your PC stores nothing for others and routes no queries. But the directory runs on computers of volunteers and strangers, and those see your PC’s IP address and port, queries for hashes that change every hour, and the encrypted note itself. An invitation to a friend goes the same way.</p></dd>
       </div>
       <div>
         <dt>AI assistants</dt>
@@ -135,7 +135,7 @@ const lang = 'en'
     <Points>
       <div>
         <dt>Playing away from home</dt>
-        <dd><p>If your PC offers <b>Play over the internet</b>, it and your device find each other through two address servers and the public directory described above. What they leave there is encrypted, but the computers that run the directory see your device’s IP address too. While your PC sleeps or is off, Nightjar also looks for it this way at home, about every two minutes for as long as the app is open.</p></dd>
+        <dd><p>If your PC offers <b>Play over the internet</b>, it and your device find each other through two address servers and the public directory described above. What they leave there is encrypted, but the computers that run the directory see your device’s IP address and port too. While your PC sleeps or is off, Nightjar also looks for it this way at home, about every two minutes for as long as the app is open.</p></dd>
       </div>
       <div>
         <dt>Microphone, camera, clipboard</dt>
