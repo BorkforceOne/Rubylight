@@ -158,7 +158,7 @@ jobs:
           fi
           echo "Changed files:"
           echo "$changed"
-          if grep -Eq '^(client/protocol/desktop-media/(macos-vulkan|macos-deps\.sh|pyrowave-sdk\.pin|build\.rs|Cargo\.toml|pyrowave|ffmpeg-patches/macos/|src/(metal/|pyrowave|stream/(vulkan|pyrowave|macos_|metalfx|metal)|native_decode/vk_))|client/protocol/Cargo\.lock$|client/protocol/vendor/sdl3-src/|client/protocol/desktop/(package-macos|tests/(macos_vulkan_probe\.py|pyrowave_mac_smoke\.sh|verify_macos_bundle\.py))|client/scripts/(build-pyrowave-sdk\.sh|pyrowave-macos/)|client/app/src/main/jni/pyrowave-renderer/patches/|rust/codec-patches/pyrowave/|\.github/workflows/nightjar-macos\.yml$)' <<< "$changed"; then
+          if grep -Eq '^(client/protocol/desktop-media/(macos-vulkan|macos-deps\.sh|pyrowave-sdk\.pin|build\.rs|Cargo\.toml|pyrowave|ffmpeg-patches/macos/|src/(metal/|pyrowave|stream/(vulkan|pyrowave|macos_|metalfx|metal)|native_decode/vk_))|client/protocol/Cargo\.lock$|client/protocol/vendor/sdl3-src/|client/protocol/desktop/(package-macos|tests/(macos_icns\.py|macos_vulkan_probe\.py|pyrowave_mac_smoke\.sh|verify_macos_bundle\.py))|client/scripts/(build-pyrowave-sdk\.sh|pyrowave-macos/)|client/app/src/main/jni/pyrowave-renderer/patches/|rust/codec-patches/pyrowave/|\.github/workflows/nightjar-macos\.yml$)' <<< "$changed"; then
             echo "kosmickrisp=true" >> "$GITHUB_OUTPUT"
           else
             echo "kosmickrisp=false" >> "$GITHUB_OUTPUT"

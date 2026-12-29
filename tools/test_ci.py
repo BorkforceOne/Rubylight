@@ -557,6 +557,14 @@ chmod +x "$2"/configure"""
             )
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertEqual(res.stdout.strip(), 'true')
+            # The bundle check reads the icon with macos_icns.py. The unit tests run in another job.
+            for name, runs in (('verify_macos_bundle.py', 'true'), ('macos_icns.py', 'true'),
+                               ('test_package_macos_universal.py', 'false')):
+                res = subprocess.run(
+                    [bash, '-c', f'changed="$(cat)"; if {m.group(1)}; then echo true; else echo false; fi'],
+                    input=f'client/protocol/desktop/tests/{name}', capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(res.stdout.strip(), runs, name)
 
     def test_rust_windows_shader_cache_key_tracks_d3dcompiler_metadata(self):
         rw = yaml.safe_load((ci.ROOT / '.github/workflows/rust-windows.yml').read_text(encoding='utf-8'))
