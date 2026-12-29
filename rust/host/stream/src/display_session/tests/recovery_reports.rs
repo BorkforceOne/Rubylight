@@ -596,8 +596,8 @@ fn monitor_override_outranks_window_survives_heartbeat_and_restores_on_clear() {
     // Shared MonitorOverride keeps sibling targets (reconnected owner / guests) synchronized.
     let shared = Arc::new(crate::display_session::MonitorOverride::default());
     let peer = CaptureTarget::new((r"\\.\DISPLAY1".into(), 1));
-    target.bind_monitor_override(shared.clone());
-    peer.bind_monitor_override(shared);
+    target.bind_monitor_override(shared.clone(), Part::Alone);
+    peer.bind_monitor_override(shared, Part::Alone);
     let peer_rev = peer.revision();
     assert!(target.set_monitor_override(Some(r"\\.\DISPLAY3".into())));
     assert!(peer.revision() > peer_rev);

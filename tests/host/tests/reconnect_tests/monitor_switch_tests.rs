@@ -5,7 +5,7 @@ use butterpollo_input_policy::monitor_switch::{
     MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_SHIFT, VK_CONTROL, VK_F1, VK_MENU, VK_SHIFT,
 };
 
-fn key_packet(vk: u16, modifiers: u8, down: bool) -> Vec<u8> {
+pub(super) fn key_packet(vk: u16, modifiers: u8, down: bool) -> Vec<u8> {
     let mut b = vec![0u8; 14];
     b[..4].copy_from_slice(&10u32.to_be_bytes());
     b[4..8].copy_from_slice(&if down { 3u32 } else { 4u32 }.to_le_bytes());

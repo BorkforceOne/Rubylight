@@ -19,10 +19,19 @@ use butterpollo_session::{
 };
 use butterpollo_win_display::display;
 use rubylight_native_api::launch_monitor::LAUNCH_OPTION;
-use rubylight_protocol::launch_warning::LAUNCH_MONITOR_UNAVAILABLE;
+use rubylight_protocol::launch_warning::{LAUNCH_MONITOR_NOT_ALLOWED, LAUNCH_MONITOR_UNAVAILABLE};
 
-/// Said to a device whose stream shows the host's choice because its own is off.
-const MONITOR_IS_OFF: &str = "The monitor chosen for this stream is not on, so the stream shows the PC's usual one. Turn the monitor on, or choose another before you start the stream again.";
+/// Why a stream shows the host's choice and not the monitor its launch names: the code and the
+/// words.
+type Reason = (&'static str, &'static str);
+const MONITOR_IS_OFF: Reason = (
+    LAUNCH_MONITOR_UNAVAILABLE,
+    "The monitor chosen for this stream is not on, so the stream shows the PC's usual one. Turn the monitor on, or choose another before you start the stream again.",
+);
+const MAY_NOT_CHOOSE: Reason = (
+    LAUNCH_MONITOR_NOT_ALLOWED,
+    "This device may not choose the monitor, so the stream shows the PC's usual one. To allow it, turn on Keyboard for this device in the Rubylight console.",
+);
 
 /// Whether `client` may name the monitor its stream starts on: as for changing it during the
 /// stream, it has to be allowed to launch and to press keys, and be no guest of an invitation.
@@ -141,27 +150,90 @@ fn kind(h: &Shared, launch: &Launch, config: &Config) -> Kind {
     policy::kind(is_fixed(launch, app, config), &request)
 }
 
-/// The monitor `launch` names, as its device wrote it.
-fn named(launch: &Launch) -> Option<&str> {
-    policy::named(launch.options.get(LAUNCH_OPTION).map(String::as_str))
+/// What a launch says about the monitor of its stream.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Choice<'a> {
+    /// Nothing.
+    None,
+    /// It names one, but what it streams is not a monitor it could change.
+    Fixed(&'a str),
+    /// It names one, but its device may not choose.
+    Denied(&'a str),
+    Named(&'a str),
 }
 
-/// Whether a kept display serves the monitor `launch` names. Reads the monitors only for a display
-/// that was made while its monitor was missing.
-pub(super) fn serves(h: &Shared, launch: &Launch, kept: &Prepared) -> bool {
-    // A device that may not choose got the host's choice, and keeps it.
-    let wanted = named(launch).filter(|_| may_choose(&launch.client));
-    kept.serves(wanted, |name| {
-        monitors(h).is_ok_and(|all| policy::find(&all, name).is_some())
-    })
+fn choice<'a>(launch: &'a Launch, app: Option<&App>, config: &Config) -> Choice<'a> {
+    let Some(name) = policy::named(launch.options.get(LAUNCH_OPTION).map(String::as_str)) else {
+        return Choice::None;
+    };
+    if launch.role != Role::Stream
+        || launch.guest().is_some()
+        || launch.is_guest_room()
+        || is_fixed(launch, app, config)
+    {
+        Choice::Fixed(name)
+    } else if may_choose(&launch.client) {
+        Choice::Named(name)
+    } else {
+        Choice::Denied(name)
+    }
 }
 
-/// Tells the device of `launch`, which takes the display `kept`, that its monitor is still off.
-pub(super) fn report(launch: &Launch, kept: &Prepared) {
-    if kept.missed {
-        launch
-            .warnings
-            .set(LAUNCH_MONITOR_UNAVAILABLE, MONITOR_IS_OFF);
+/// Tells the device of `launch` why its stream shows the host's choice, or nothing.
+fn tell(launch: &Launch, reason: Option<Reason>) {
+    for code in [LAUNCH_MONITOR_UNAVAILABLE, LAUNCH_MONITOR_NOT_ALLOWED] {
+        launch.warnings.clear(code);
+    }
+    if let Some((code, message)) = reason {
+        launch.warnings.set(code, message);
+    }
+}
+
+/// What a launch asks of a display that was kept for its device.
+pub(super) struct Wanted<'a> {
+    choice: Choice<'a>,
+    /// Whether the monitor it names is on, `None` when that is not known.
+    on: Option<bool>,
+}
+
+impl<'a> Wanted<'a> {
+    /// Reads the PC's monitors only for a launch that names the one its display was kept for.
+    pub(super) fn of(h: &Shared, launch: &'a Launch, app: Option<&App>, config: &Config) -> Self {
+        let choice = choice(launch, app, config);
+        let on = match choice {
+            Choice::Named(name) => h
+                .app_display
+                .lock()
+                .unwrap()
+                .get(&launch.client.uuid)
+                .is_some_and(|(kept, _)| kept.launch_monitor.is_for(Some(name)))
+                .then_some(name),
+            _ => None,
+        }
+        .and_then(|name| Some(policy::find(&monitors(h).ok()?, name).is_some()));
+        Self { choice, on }
+    }
+
+    /// Whether the display `kept` serves it.
+    pub(super) fn takes(&self, kept: &Prepared) -> bool {
+        // A device that may not choose got the host's choice, and keeps it.
+        let named = match self.choice {
+            Choice::Named(name) => Some(name),
+            _ => None,
+        };
+        kept.serves(named, self.on)
+    }
+
+    /// Tells the device that takes `kept` again why it does not show the monitor it named.
+    pub(super) fn report(&self, launch: &Launch, kept: &Prepared) {
+        tell(
+            launch,
+            if matches!(self.choice, Choice::Denied(_)) {
+                Some(MAY_NOT_CHOOSE)
+            } else {
+                kept.missed.then_some(MONITOR_IS_OFF)
+            },
+        );
     }
 }
 
@@ -176,40 +248,36 @@ pub(super) struct Picked {
 
 /// The monitor `launch` names, for a stream that shows one of the PC's monitors.
 pub(super) fn pick(h: &Shared, launch: &Launch, app: Option<&App>, config: &Config) -> Picked {
-    let Some(wanted) = named(launch) else {
-        return Picked::default();
-    };
     let client = launch.client.name.as_str();
-    if launch.role != Role::Stream
-        || launch.guest().is_some()
-        || launch.is_guest_room()
-        || is_fixed(launch, app, config)
-    {
-        tracing::info!(%client, monitor = wanted, "this launch cannot choose its monitor; streaming the host's choice");
-        return Picked::default();
-    }
+    let wanted = match choice(launch, app, config) {
+        Choice::None => return Picked::default(),
+        Choice::Fixed(monitor) => {
+            tracing::info!(%client, monitor, "this launch cannot choose its monitor; streaming the host's choice");
+            return Picked::default();
+        }
+        Choice::Denied(monitor) => {
+            tracing::warn!(%client, monitor, "the device may not choose its monitor; streaming the host's choice");
+            tell(launch, Some(MAY_NOT_CHOOSE));
+            return Picked::default();
+        }
+        Choice::Named(monitor) => monitor,
+    };
     let prepared = |missed| Prepared {
         named: Some(wanted.to_owned()),
         missed,
     };
-    if !may_choose(&launch.client) {
-        tracing::warn!(%client, monitor = wanted, "the device may not choose its monitor; streaming the host's choice");
-        launch.warnings.set(LAUNCH_MONITOR_UNAVAILABLE, "This device may not choose the monitor, so the stream shows the PC's usual one. To allow it, turn on Keyboard for this device in the Rubylight console.");
-        return Picked::default();
-    }
     let all = monitors(h)
         .inspect_err(|error| tracing::warn!(%client, error = %format!("{error:#}"), "the PC's monitors could not be read for a launch that names one"))
         .unwrap_or_default();
     let Some(found) = policy::find(&all, wanted) else {
         tracing::warn!(%client, monitor = wanted, on = ?all.iter().map(|m| &m.shown.id).collect::<Vec<_>>(), "the monitor this launch names is not on; streaming the host's choice");
-        let prepared = prepared(true);
-        report(launch, &prepared);
+        tell(launch, Some(MONITOR_IS_OFF));
         return Picked {
             output: None,
-            prepared,
+            prepared: prepared(true),
         };
     };
-    launch.warnings.clear(LAUNCH_MONITOR_UNAVAILABLE);
+    tell(launch, None);
     tracing::info!(%client, monitor = %found.shown.name, name = %found.shown.friendly_name, "streaming the monitor this launch names");
     Picked {
         output: Some(found.shown.id.clone()),
@@ -217,13 +285,34 @@ pub(super) fn pick(h: &Shared, launch: &Launch, app: Option<&App>, config: &Conf
     }
 }
 
-/// Which monitor the fixture's stream is prepared on, in place of a real display.
+/// The output the fixture's stream is prepared on, in place of a real display and by its rules.
+/// `None` is what Windows calls the primary one, a virtual display and a window.
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn fixture_output(h: &Shared, launch: &Launch) -> Option<String> {
     let config = crate::stream::effective_config(h, launch).ok()?;
     let app = crate::stream::launch_app(h, launch);
-    if kind(h, launch, &config) == Kind::Virtual {
+    if kind(h, launch, &config) == Kind::Virtual || super::window_capture(&config) {
         return None;
     }
-    pick(h, launch, app.as_ref(), &config).output
+    let background = butterpollo_session::background::enabled(&config);
+    let output_override = display_output_override(launch, app.as_ref());
+    let joins = launch.is_guest_room()
+        || super::policy::joining_physical_game(h, launch, app.as_ref(), background);
+    let output = super::policy::physical_output(h, launch, &config, output_override);
+    super::virtual_dd::select_virtual_mode(
+        h,
+        launch,
+        app.as_ref(),
+        &config,
+        client_display(launch),
+        background,
+        output_override,
+        &output,
+        // As behind the lock screen: it makes no virtual display on the machine that runs the test.
+        true,
+        joins || display_is_fixed(background),
+    )
+    .ok()
+    .map(|selection| selection.output)
+    .filter(|output| !output.is_empty())
 }

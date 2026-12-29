@@ -593,5 +593,6 @@ Preserves `PROTOCOL_VERSION` and `API_VERSION = 1`. Allocates **no control messa
 | Native API feature | `LAUNCH_MONITOR = "session.launch_monitor"` | Listed to a device with Launch and Keyboard, never to a guest of an invitation. |
 | Native API route | `GET /session/launch-monitors` | `launch` and Keyboard. Read-only. |
 | `/launch`, `/resume` | `rlLaunchMonitor=<id>` (`launch_monitor::LAUNCH_OPTION`) | One launch's monitor. Ignored by hosts that do not know it. |
-| Launch warning | `launch_monitor_unavailable` (`launch_warning::LAUNCH_MONITOR_UNAVAILABLE`) | The named monitor is not on, or the device may not choose. The stream shows the usual display. |
+| Launch warning | `launch_monitor_unavailable` (`launch_warning::LAUNCH_MONITOR_UNAVAILABLE`) | The named monitor is not on. The stream shows the usual display. |
+| Launch warning | `launch_monitor_not_allowed` (`launch_warning::LAUNCH_MONITOR_NOT_ALLOWED`) | The launch names a monitor, but its device may not choose one. The stream shows the usual display. |
 | `HostCapabilities::Feature` | `LaunchMonitor`, in Rust only so far | Proven by the native feature and Launch. The Android app does not offer the choice yet, so Java's `HostCapabilities` does not list it. |

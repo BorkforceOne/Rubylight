@@ -73,12 +73,12 @@ pub(crate) use launch_steps::still_closing;
 use launch_steps::*;
 pub use launch_steps::{
     CARD_HUNG, NOTHING_TO_RESUME, RESUME_GAME_CHANGED, STILL_CLOSING, WEBRTC_HELD_BY_OTHER,
-    check_background_mode,
+    build_launch, check_background_mode,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use launch_steps::{
-    build_launch, build_launch_session, launch_response, resolve_launch_app, started,
-    validate_background_launch, validate_launch_client, validate_launch_request,
+    build_launch_session, launch_response, resolve_launch_app, started, validate_background_launch,
+    validate_launch_client, validate_launch_request,
 };
 #[cfg(any(test, feature = "test-support"))]
 pub use pairing::pairing_id;

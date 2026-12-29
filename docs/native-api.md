@@ -958,7 +958,7 @@ A launch names its monitor with `rlLaunchMonitor=<id>` on `/launch` or `/resume`
 
 - The stream is prepared on that monitor before its first picture. The PC's settings stay as they are, and the next launch without the parameter streams the usual display.
 - The choice never turns a virtual display, a window or a background stream into a monitor. The host ignores it there, for a guest and for a co-op player.
-- A monitor that is not on, or a device without Keyboard, never fails the launch. The stream shows the usual display, and the launch reply carries `<clientWarning>launch_monitor_unavailable</clientWarning>` with the sentence to show.
+- A monitor that is not on, or a device without Keyboard, never fails the launch. The stream shows the usual display, and the launch reply carries `<clientWarning>` with the reason, `launch_monitor_unavailable` or `launch_monitor_not_allowed`, and the sentence to show.
 - A host without the feature ignores the parameter like any other it does not know. Moonlight sends none.
 
 ## Generated frames (`session.frame_generation`)

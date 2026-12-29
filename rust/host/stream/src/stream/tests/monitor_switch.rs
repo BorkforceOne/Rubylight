@@ -341,3 +341,158 @@ fn monitor_switch_ownership_and_keyboard_eligibility_cover_returning_owners_and_
         .store(true, std::sync::atomic::Ordering::Release);
     assert!(monitor_switch_allowed(&owner_session, &config));
 }
+
+const A: &str = r"\\.\DISPLAY1";
+const B: &str = r"\\.\DISPLAY2";
+const C: &str = r"\\.\DISPLAY3";
+
+/// A game on the PC's own monitors: `player` plays it, and guests may have joined.
+struct SharedGame {
+    f: crate::state::test_support::Fixture,
+    config: Config,
+}
+
+impl SharedGame {
+    fn new(player: &str) -> Self {
+        let f = crate::state::test_support::Fixture::new();
+        let mut app = f.host.apps.read().unwrap()[0].clone();
+        app.cmd = "game.exe".into();
+        let mut running =
+            crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+        running.owner = player.into();
+        *f.host.current_app.lock().unwrap() = Some(running);
+        // What the PC is set to stream is not what the player picked.
+        let config = Config::parse("output_name = mon-a\nvirtual_display_mode = disabled").unwrap();
+        Self { f, config }
+    }
+
+    /// `device` streams from the monitor `output`, as a guest where it is not the player.
+    fn stream(
+        &self,
+        device: &str,
+        output: &str,
+        guest: bool,
+    ) -> (Arc<Session>, crate::display_session::StreamPreparation) {
+        let mut client = self.f.client(u32::MAX);
+        client.uuid = device.into();
+        let mut launch = self.f.launch(client, Role::Stream);
+        launch.id = format!("{device}-{output}");
+        if guest {
+            let option = butterpollo_session::multiclient::LAUNCH_OPTION;
+            launch.options.insert(option.into(), "1".into());
+        }
+        let session = Session::new(launch, Default::default());
+        let display = crate::display_session::test_support::stream_on_monitor(
+            &self.f.host,
+            &self.config,
+            output,
+            guest,
+        );
+        let h = &self.f.host;
+        let live = (display.display.clone(), None);
+        h.app_display.lock().unwrap().insert(device.into(), live);
+        let mut sessions = h.sessions.lock().unwrap();
+        let id = session.launch.id.clone();
+        sessions.active.insert(id, session.clone());
+        drop(sessions);
+        Media::share_display(h, &session, &self.config, &display.display);
+        (session, display)
+    }
+
+    fn end(&self, session: &Session) {
+        let mut sessions = self.f.host.sessions.lock().unwrap();
+        sessions.active.remove(&session.launch.id);
+    }
+}
+
+/// The guest's launch resolved the monitor the PC is set to. It never sees it: the first picture is
+/// the player's, and so is every one after a switch, whoever set the displays up.
+#[test]
+fn a_guest_follows_the_players_monitor_from_the_first_picture() {
+    let game = SharedGame::new("player");
+    let h = &game.f.host;
+    let (player, played) = game.stream("player", B, false);
+    let (friend, joined) = game.stream("friend", A, true);
+    assert_eq!(joined.display.output(), B);
+    assert_eq!(joined.display.prepared_display_target().0, B);
+    assert_eq!(
+        *player.switch_scope.read().unwrap(),
+        *friend.switch_scope.read().unwrap()
+    );
+    // One capture serves both.
+    let key = |session, display: &crate::display_session::StreamPreparation| {
+        CaptureKey::new("wgc", &display.display.output(), false, &game.config, "")
+            .with_switch_scope(Media::switch_scope(
+                h,
+                session,
+                &game.config,
+                &display.display,
+            ))
+    };
+    assert_eq!(key(&player, &played), key(&friend, &joined));
+
+    for selected in [A, C, B] {
+        let before = joined.display.target_revision();
+        played.display.apply_monitor_switch(h, &player, selected);
+        for (session, display) in [(&player, &played), (&friend, &joined)] {
+            assert_eq!(display.display.output(), selected);
+            assert_eq!(*session.output.read().unwrap(), selected);
+        }
+        assert_ne!(joined.display.target_revision(), before);
+    }
+    // The guest steers nothing.
+    assert!(joined.display.apply_monitor_switch(h, &friend, A).is_none());
+    assert_eq!(played.display.output(), B);
+    h.current_app.lock().unwrap().take();
+}
+
+/// The player leaves and comes back on another monitor while the guest stays.
+#[test]
+fn a_guest_goes_along_when_the_player_returns_on_another_monitor() {
+    let game = SharedGame::new("player");
+    let (player, played) = game.stream("player", B, false);
+    let (_friend, joined) = game.stream("friend", A, true);
+    game.end(&player);
+    drop(played);
+    assert_eq!(
+        joined.display.output(),
+        B,
+        "nothing changes while it is away"
+    );
+
+    let before = joined.display.target_revision();
+    let (_player, played) = game.stream("player", C, false);
+    assert_eq!(played.display.output(), C);
+    assert_eq!(joined.display.output(), C);
+    assert_ne!(joined.display.target_revision(), before);
+    game.f.host.current_app.lock().unwrap().take();
+}
+
+/// Continue here gives the game to another device, whose guests they are from then on.
+#[test]
+fn guests_go_along_when_the_game_moves_to_another_device() {
+    let game = SharedGame::new("player");
+    let h = &game.f.host;
+    let (player, played) = game.stream("player", B, false);
+    let (friend, joined) = game.stream("friend", A, true);
+    let (stranger, elsewhere) = game.stream("stranger", A, false);
+    h.current_app.lock().unwrap().as_mut().unwrap().owner = "couch".into();
+    let (couch, moved) = game.stream("couch", C, false);
+    assert_eq!(joined.display.output(), C);
+    assert_eq!(
+        *friend.switch_scope.read().unwrap(),
+        *couch.switch_scope.read().unwrap()
+    );
+    moved.display.apply_monitor_switch(h, &couch, A);
+    assert_eq!(joined.display.output(), A);
+    assert_eq!(*friend.output.read().unwrap(), A);
+    // The streams that are nobody's guest stay as they are.
+    assert_eq!(played.display.output(), B);
+    assert_eq!(elsewhere.display.output(), A);
+    assert_ne!(
+        *stranger.switch_scope.read().unwrap(),
+        *couch.switch_scope.read().unwrap()
+    );
+    drop(player);
+    h.current_app.lock().unwrap().take();
+}

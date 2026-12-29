@@ -1742,9 +1742,12 @@ mod drop_outside_lock_tests {
             !launch_steps.contains("*h.app_audio.lock().unwrap() = Some("),
             "nvhttp/launch_steps.rs must replace app_audio and drop previous outside the lock"
         );
+        let retain = &launch_steps[launch_steps.find("fn retain_display(").unwrap()..];
+        let retain = &retain[..retain.find("\n}\n").unwrap()];
         assert!(
-            launch_steps.contains("let previous = h\n                .app_display")
-                && launch_steps.contains("drop(previous);"),
+            retain.contains("let previous = h\n        .app_display")
+                && retain.contains("drop(previous);")
+                && launch_steps.matches(".insert(launch.client.uuid").count() == 1,
             "nvhttp/launch_steps.rs must bind app_display.insert return value and drop outside the lock"
         );
 

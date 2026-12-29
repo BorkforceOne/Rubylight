@@ -1,12 +1,13 @@
 //! Tests for the monitor a launch names: which output its display is prepared on, and which
 //! launches take a display that was kept for a reconnect.
-use super::super::test_support::retained_monitor;
+use super::super::policy::physical_output;
+use super::super::test_support::{retained_monitor, stream_on_monitor};
 use super::super::virtual_dd::select_virtual_mode;
 use super::*;
 use crate::state::test_support::Fixture;
 use butterpollo_media_policy::launch_monitor::{Prepared as Named, Shown};
 use rubylight_native_api::launch_monitor::LAUNCH_OPTION;
-use rubylight_protocol::launch_warning::LAUNCH_MONITOR_UNAVAILABLE;
+use rubylight_protocol::launch_warning::{LAUNCH_MONITOR_NOT_ALLOWED, LAUNCH_MONITOR_UNAVAILABLE};
 
 /// A host that streams its monitors, `monitors` of which are on.
 fn host_with(monitors: &[&str]) -> (Fixture, Config) {
@@ -71,11 +72,12 @@ fn selected(f: &Fixture, launch: &Launch, config: &Config, keeps: bool) -> (Stri
 }
 
 fn warned(launch: &Launch) -> bool {
-    launch
-        .warnings
-        .snapshot()
-        .iter()
-        .any(|warning| warning.code == LAUNCH_MONITOR_UNAVAILABLE)
+    warnings(launch) == [LAUNCH_MONITOR_UNAVAILABLE]
+}
+
+fn warnings(launch: &Launch) -> Vec<String> {
+    let all = launch.warnings.snapshot();
+    all.into_iter().map(|warning| warning.code).collect()
 }
 
 fn named(monitor: &str, missed: bool) -> Named {
@@ -183,13 +185,139 @@ fn a_display_made_while_its_monitor_was_away_is_kept_until_the_monitor_is_back()
     assert!(!warned(&launch));
 }
 
+/// A monitor unplugged while the device was away shows nothing any more: the stream comes back on
+/// the usual one and says so.
 #[test]
-fn a_device_that_may_not_choose_keeps_the_usual_display() {
+fn a_kept_display_whose_monitor_was_unplugged_is_not_taken_again() {
     let (f, config) = host_with(&["mon-a", "mon-b"]);
-    let mut launch = naming(&f, Some("mon-b"));
-    launch.client.perm &= !butterpollo_input_policy::input::KEYBOARD_PERMISSION;
+    let kept = named("mon-b", false);
+    assert!(takes(&f, &config, &kept, &naming(&f, Some("mon-b"))));
+
+    on(&f, &["mon-a"]);
+    let launch = naming(&f, Some("mon-b"));
+    assert!(!takes(&f, &config, &kept, &launch));
+    assert_eq!(
+        selected(&f, &launch, &config, false),
+        ("usual".to_owned(), named("mon-b", true))
+    );
+    assert!(warned(&launch));
+}
+
+#[test]
+fn a_device_that_may_not_choose_keeps_the_usual_display_and_is_told_why() {
+    let (f, config) = host_with(&["mon-a", "mon-b"]);
+    let denied = |monitor| {
+        let mut launch = naming(&f, monitor);
+        launch.client.perm &= !butterpollo_input_policy::input::KEYBOARD_PERMISSION;
+        launch
+    };
+    // Its first launch, and the one that takes the display kept from it.
+    let launch = denied(Some("mon-b"));
+    assert_eq!(
+        selected(&f, &launch, &config, false),
+        ("usual".to_owned(), Named::default())
+    );
+    assert_eq!(warnings(&launch), [LAUNCH_MONITOR_NOT_ALLOWED]);
+    let launch = denied(Some("mon-b"));
     assert!(takes(&f, &config, &Named::default(), &launch));
+    assert_eq!(warnings(&launch), [LAUNCH_MONITOR_NOT_ALLOWED]);
+    // It chose while it still might: that display is not the usual one.
     assert!(!takes(&f, &config, &named("mon-b", false), &launch));
+    // One that names nothing is told nothing.
+    let launch = denied(None);
+    assert!(takes(&f, &config, &Named::default(), &launch));
+    assert!(warnings(&launch).is_empty());
+}
+
+const A: &str = r"\\.\DISPLAY1";
+const B: &str = r"\\.\DISPLAY2";
+
+/// The PC runs a game that `owner` plays on one of its monitors.
+fn playing(f: &Fixture, owner: &str) {
+    let mut app = f.host.apps.read().unwrap()[0].clone();
+    app.cmd = "game.exe".into();
+    let mut running =
+        crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+    running.owner = owner.into();
+    running.id = app.id();
+    *f.host.current_app.lock().unwrap() = Some(running);
+}
+
+/// A launch of `device`, for a guest of the game with `guest`.
+fn device(f: &Fixture, uuid: &str, guest: bool) -> Launch {
+    let mut client = f.client(u32::MAX);
+    client.uuid = uuid.into();
+    let mut launch = f.launch(client, Role::Stream);
+    launch.app_id = f.host.apps.read().unwrap()[0].id();
+    if guest {
+        let option = butterpollo_session::multiclient::LAUNCH_OPTION;
+        launch.options.insert(option.into(), "1".into());
+    }
+    launch
+}
+
+/// The host is set to monitor A and the player launched on B. Whatever sets up the display, and
+/// whatever the app or the guest's own device name, the guest is prepared on B.
+#[test]
+fn a_guest_is_prepared_on_the_monitor_the_player_streams() {
+    for setup in ["disabled", "verify_only", "ensure_active"] {
+        let (f, mut config) = host_with(&["usual", "mon-b"]);
+        let option = ("dd_configuration_option".into(), setup.into());
+        config.values.extend([option]);
+        playing(&f, "player");
+        let (player, guest) = (device(&f, "player", false), device(&f, "friend", true));
+        let output = |launch, own| physical_output(&f.host, launch, &config, own);
+        // Nobody has streamed the game yet: there is nothing to follow.
+        assert_eq!(output(&guest, None), "usual", "{setup}");
+
+        let stream = stream_on_monitor(&f.host, &config, B, false);
+        record_game_display(&f.host, &player, &stream.display);
+        let live = (stream.display.clone(), None);
+        let displays = || f.host.app_display.lock().unwrap();
+        displays().insert("player".into(), live);
+        for own in [None, Some("mon-a"), Some("")] {
+            assert_eq!(output(&guest, own), B, "{setup} {own:?}");
+        }
+        assert_eq!(output(&player, None), "usual", "only guests follow");
+        assert_eq!(output(&player, Some("mon-a")), "mon-a");
+
+        // The player is away and the display given back: the game is still where it was.
+        displays().clear();
+        assert_eq!(output(&guest, None), B, "{setup}");
+        // The player is back, on the usual one this time.
+        let back = stream_on_monitor(&f.host, &config, A, false);
+        record_game_display(&f.host, &player, &back.display);
+        assert_eq!(output(&guest, None), A, "{setup}");
+        // A guest's own stream says nothing about where the game is.
+        let joined = stream_on_monitor(&f.host, &config, B, true);
+        record_game_display(&f.host, &guest, &joined.display);
+        assert_eq!(output(&guest, None), A, "{setup}");
+        f.host.current_app.lock().unwrap().take();
+    }
+}
+
+/// A guest that reconnects takes its display again only where the player still is.
+#[test]
+fn a_kept_guest_display_is_taken_again_only_on_the_players_monitor() {
+    let (f, config) = host_with(&["usual", "mon-b"]);
+    playing(&f, "player");
+    let (player, guest) = (device(&f, "player", false), device(&f, "friend", true));
+    let takes = |players: &str| {
+        let stream = stream_on_monitor(&f.host, &config, players, false);
+        record_game_display(&f.host, &player, &stream.display);
+        let kept = stream_on_monitor(&f.host, &config, B, true);
+        let kept = (kept.display.clone(), None);
+        let mut displays = f.host.app_display.lock().unwrap();
+        displays.insert("friend".into(), kept);
+        drop(displays);
+        let taken =
+            take_retained_display(&f.host, &guest, &config, None, |_| true, |_| true).is_ok();
+        f.host.app_display.lock().unwrap().clear();
+        taken
+    };
+    assert!(takes(B));
+    assert!(!takes(A));
+    f.host.current_app.lock().unwrap().take();
 }
 
 #[test]
@@ -204,6 +332,16 @@ fn a_kept_virtual_display_serves_its_stream_whatever_monitor_the_launch_names() 
         uuid.clone(),
         (retained_on(&f.host, &config, uuid, false), None),
     );
-    assert!(take_retained_display(&f.host, &launch, &config, None, |_| true, |_| true).is_ok());
+    let mut denied = naming(&f, Some("mon-b"));
+    denied.client.perm &= !butterpollo_input_policy::input::KEYBOARD_PERMISSION;
+    for launch in [&launch, &denied] {
+        assert!(take_retained_display(&f.host, launch, &config, None, |_| true, |_| true).is_ok());
+        assert!(warnings(launch).is_empty(), "it asked for no monitor");
+        let mut displays = f.host.app_display.lock().unwrap();
+        displays.insert(
+            uuid.clone(),
+            (retained_on(&f.host, &config, uuid, false), None),
+        );
+    }
     f.host.app_display.lock().unwrap().clear();
 }

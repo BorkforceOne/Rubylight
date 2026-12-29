@@ -218,6 +218,45 @@ pub(super) fn joining_physical_game(
     )
 }
 
+/// The PC's monitor a guest's launch shows: the one the device that plays streams now, else the one
+/// it streamed last. `None` for any other launch, and while no stream has shown the game on a
+/// monitor, as after a start from the console.
+pub(super) fn guests_monitor(h: &Shared, launch: &Launch) -> Option<String> {
+    launch.guest()?;
+    let (owner, last) = h
+        .current_app
+        .lock()
+        .unwrap()
+        .as_ref()
+        .filter(|app| !app.background && app.display.is_none())
+        .map(|app| (app.owner.clone(), app.monitor.clone()))?;
+    let streamed = h
+        .app_display
+        .lock()
+        .unwrap()
+        .get(butterpollo_session::state::device_uuid(&owner))
+        .and_then(|(lease, _)| lease.own_monitor());
+    streamed.or(last)
+}
+
+/// The output a stream of the PC's own monitor is prepared on, unless its launch names another
+/// ([`super::launch_monitor`]).
+pub(super) fn physical_output(
+    h: &Shared,
+    launch: &Launch,
+    config: &Config,
+    output_override: Option<&str>,
+) -> String {
+    // A guest sees what the player sees. The settings of the PC, the app and the guest's own device
+    // may name another monitor, which the player never showed anyone.
+    guests_monitor(h, launch).unwrap_or_else(|| {
+        output_override
+            .unwrap_or(config.get("output_name", ""))
+            .trim()
+            .to_owned()
+    })
+}
+
 /// Whether Steam alone arranges the PC's one display, as in SteamOS' Game Mode: a stream takes it
 /// as it is, whatever the settings ask of a desktop's. Background streaming refuses it like any
 /// monitor.
@@ -294,6 +333,8 @@ pub(crate) fn take_retained_display(
     } else {
         Some(identity)
     };
+    let monitor = super::launch_monitor::Wanted::of(h, launch, app, config);
+    let guests_monitor = guests_monitor(h, launch);
     crate::state::take_retained(
         &mut h.app_display.lock().unwrap(),
         &launch.client.uuid,
@@ -304,7 +345,14 @@ pub(crate) fn take_retained_display(
                 && !lease.is_game_window()
                 && (wants_virtual
                     || joining_physical
-                    || super::launch_monitor::serves(h, launch, &lease.launch_monitor))
+                    || monitor.takes(&lease.launch_monitor))
+                // The player went on with another monitor while this guest was away.
+                && guests_monitor.as_deref().is_none_or(|shown| {
+                    lease
+                        .prepared_display_target()
+                        .0
+                        .eq_ignore_ascii_case(shown)
+                })
                 && serves(lease)
                 && machine::retained_display_matches(
                     lease.display_identity(),
@@ -316,7 +364,12 @@ pub(crate) fn take_retained_display(
                 )
         },
     )
-    .inspect(|lease| super::launch_monitor::report(launch, &lease.launch_monitor))
+    .inspect(|lease| {
+        // On a virtual display no monitor was asked for.
+        if lease.display_identity().is_none() {
+            monitor.report(launch, &lease.launch_monitor);
+        }
+    })
 }
 
 /// Where the running game is once the stream of a press that ended without it came
@@ -357,13 +410,17 @@ pub(crate) fn record_game_display(h: &Shared, launch: &Launch, display: &Ready) 
         .as_mut()
         .filter(|app| app.id == launch.app_id)
     {
+        let plays = app.owner == launch.client.uuid;
         app.display = game_display_after(
             app.display.as_deref(),
             current_live,
-            app.owner == launch.client.uuid,
+            plays,
             display.joined,
             display.identity.as_deref(),
         );
+        if plays && !display.joined {
+            app.monitor = display.own_monitor();
+        }
     }
 }
 

@@ -4,7 +4,7 @@ use super::mode_report::ModeReport;
 use super::policy::{
     client_display, display_ask, display_changes, display_is_fixed, frame_policy, inherited_layout,
     joined_hdr_mismatch, joined_report, joining_physical_game, layout_owner, layout_reason,
-    profile_choice, stream_mode,
+    physical_output, profile_choice, stream_mode,
 };
 use super::scale::{
     holds_layout_while_paused, kept_scale, physical_calibration, physical_scale, render_scales,
@@ -222,9 +222,7 @@ impl Prepared {
         let guest_room = launch.is_guest_room();
         let app = crate::stream::launch_app(h, launch);
         let output_override = display_output_override(launch, app.as_ref());
-        let output = output_override
-            .unwrap_or(config.get("output_name", ""))
-            .trim();
+        let output = physical_output(h, launch, config, output_override);
         let client_display = client_display(launch);
         let background = butterpollo_session::background::enabled(config);
         let joining_physical =
@@ -237,7 +235,7 @@ impl Prepared {
             client_display,
             background,
             output_override,
-            output,
+            &output,
             physical_only,
             joining_physical || display_is_fixed(background),
         )?;

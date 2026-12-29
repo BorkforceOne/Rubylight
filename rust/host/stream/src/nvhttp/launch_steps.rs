@@ -987,6 +987,9 @@ pub(super) fn retain_launch_app(
     #[cfg(any(test, feature = "test-support"))]
     if let Some(fixture) = h.reconnect_fixture() {
         fixture.retain_resources();
+        if let Some(display) = fixture.monitor_of(launch) {
+            retain_display(h, launch, display);
+        }
         return;
     }
     if launch.role == Role::Stream {
@@ -1008,16 +1011,24 @@ pub(super) fn retain_launch_app(
             .as_ref()
             .map(|prepared| prepared.prepared().display.clone())
         {
-            lease.set_after_stream(crate::stream::after_stream_overrides(h, launch));
-            crate::display_session::record_game_display(h, launch, &lease);
-            let previous = h
-                .app_display
-                .lock()
-                .unwrap()
-                .insert(launch.client.uuid.clone(), (lease, None));
-            drop(previous);
+            retain_display(h, launch, lease);
         }
     }
+}
+/// The display of `launch` is the one its device streams now, and the running game's if it plays it.
+fn retain_display(
+    h: &Shared,
+    launch: &Launch,
+    lease: std::sync::Arc<crate::display_session::Ready>,
+) {
+    lease.set_after_stream(crate::stream::after_stream_overrides(h, launch));
+    crate::display_session::record_game_display(h, launch, &lease);
+    let previous = h
+        .app_display
+        .lock()
+        .unwrap()
+        .insert(launch.client.uuid.clone(), (lease, None));
+    drop(previous);
 }
 /// The setup fallback a successful launch reports to the client, if any; a control tile's
 /// launch (Resume, Running Game) reports none.

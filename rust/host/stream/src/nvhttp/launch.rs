@@ -776,8 +776,9 @@ fn launch_back_half(
         #[cfg(any(test, feature = "test-support"))]
         if let Some(fixture) = h.reconnect_fixture() {
             let output = crate::display_session::launch_monitor::fixture_output(h, &launch);
-            fixture.launch_outputs.lock().unwrap().push(output);
             fixture.prepare(&launch);
+            fixture.prepare_monitor(h, &launch, output.as_deref());
+            fixture.launch_outputs.lock().unwrap().push(output);
         }
         if launch.preparation.lock().unwrap().is_none() {
             let prepared = timed("display preparation", || {

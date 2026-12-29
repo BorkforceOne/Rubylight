@@ -1,13 +1,19 @@
 //! Shared live monitor-switch override state for a switch scope (owner streams,
 //! joined peers, and any capture workers they share across reconnects).
 use std::sync::{
-    Mutex,
+    Arc, Mutex,
     atomic::{AtomicU64, Ordering},
 };
+
+/// The display a stream was prepared on and its generation, as its lease publishes them.
+pub(super) type PreparedTarget = Arc<Mutex<(String, u64)>>;
 
 #[derive(Default)]
 struct OverrideState {
     active: Option<(String, u64)>,
+    /// The display of the stream that steers this scope, the last one while nobody does. A guest
+    /// of a game on the PC's own monitor sees this one, whatever its launch was prepared on.
+    leader: Option<PreparedTarget>,
     /// Active owner streams bound to this override slot. Shared virtual displays
     /// and app-identity displays can have multiple simultaneous owner streams;
     /// disconnecting or resuming one preserves the live override while another
@@ -27,6 +33,30 @@ impl MonitorOverride {
     /// Returns the active overridden display name and its revision, if any.
     pub fn current(&self) -> Option<(String, u64)> {
         self.state.lock().unwrap().active.clone()
+    }
+
+    /// The display its owner's stream was prepared on.
+    pub(super) fn leader(&self) -> Option<(String, u64)> {
+        let leader = self.state.lock().unwrap().leader.clone()?;
+        Some(leader.lock().unwrap().clone())
+    }
+
+    /// Guests see `display` from now on, while no override is active.
+    pub(super) fn lead(&self, display: &PreparedTarget) {
+        let mut state = self.state.lock().unwrap();
+        if state
+            .leader
+            .as_ref()
+            .is_none_or(|leader| !Arc::ptr_eq(leader, display))
+        {
+            state.leader = Some(display.clone());
+            self.revision.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// The leader's display is another one now.
+    pub(super) fn leader_moved(&self) {
+        self.revision.fetch_add(1, Ordering::AcqRel);
     }
 
     /// Returns whether an override is currently active.

@@ -112,6 +112,9 @@ pub struct RunningApp {
     /// stays. None on a physical display, or before a stream showed it (a game
     /// the console started).
     pub display: Option<String>,
+    /// The PC's monitor its owner's stream was set up on, which is the one its guests see. None on
+    /// a virtual display, or before a stream showed it.
+    pub monitor: Option<String>,
     pub generation: String,
     pub background: bool,
     undo: Vec<PrepCommand>,
@@ -219,6 +222,7 @@ impl RunningApp {
         self.generation = placeholder.generation.clone();
         self.owner = owner;
         self.display = placeholder.display.take();
+        self.monitor = placeholder.monitor.take();
     }
     /// Id, name and owner for `app.started`, or none for a placeholder that
     /// waits for a sign-in to start, or a game adopted from an earlier host run (it never
@@ -425,6 +429,7 @@ impl RunningApp {
                 .cloned()
                 .unwrap_or_default(),
             display: None,
+            monitor: None,
             generation: uuid::Uuid::new_v4().to_string(),
             background: false,
             undo: vec![],

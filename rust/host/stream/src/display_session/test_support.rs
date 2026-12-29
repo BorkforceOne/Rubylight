@@ -70,6 +70,20 @@ pub(crate) fn retained_monitor(
     Ready::prepare((prepared, limiter)).unwrap().display.clone()
 }
 
+/// The display of a stream that starts on the PC's monitor `output`, or that joined the game there.
+pub(crate) fn stream_on_monitor(
+    host: &Shared,
+    config: &Config,
+    output: &str,
+    joined: bool,
+) -> StreamPreparation {
+    let mut prepared = test_prepared(host);
+    prepared.output = output.to_owned();
+    prepared.joined = joined;
+    let limiter = limiter::Lease::acquire(&host.directory, config, &prepared.framegen).unwrap();
+    Ready::prepare((prepared, limiter)).unwrap()
+}
+
 /// A kept display that is the virtual display `identity`, joined or a stream's own.
 pub fn retained_on(host: &Shared, config: &Config, identity: &str, joined: bool) -> Arc<Ready> {
     let mut prepared = test_prepared(host);

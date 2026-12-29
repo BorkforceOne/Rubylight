@@ -103,6 +103,8 @@ A guest that loses its connection keeps its place and can come back. If the play
 
 Each guest gets **its own encoder on the owner's capture**. The guest's stream shares the virtual display the game is on, as **Stream here too** always has. It takes that display as it is and never changes the display's mode, HDR or scale. The capture is shared between streams of that display, so the GPU captures once. Each stream encodes it at its own codec, size, frame rate and bitrate.
 
+A game on one of the PC's own monitors works the same way. The guest sees the monitor the player streams, whatever monitor the PC's settings, the game or the guest's own device name. That holds from the first picture and wherever the player goes: a monitor picked before the start, `Ctrl+Alt+Shift+F1` to `F12` during the stream, a return on another monitor, and **Continue here** on another device. While the player is away, guests see the monitor the player streamed last. If that one is off, a join fails instead of showing another monitor.
+
 We chose this over sending every viewer one shared encoded stream because:
 
 - **The owner's latency does not change.** The owner's encoder, pacing and bitrate adaptation never wait for a guest or take its link into account. A guest on a slow network lowers only its own bitrate.
@@ -115,7 +117,7 @@ Sound reaches each guest like any second stream of the PC.
 
 ## Privacy
 
-- A guest sees and hears everything the owner's stream shows, including notifications and other windows on that display. Let in only people you'd let watch your screen.
+- A guest sees and hears everything the owner's stream shows, including notifications and other windows on that display. Its stream never shows another monitor than the owner's, with one exception: on a PC that streams its own monitors, a guest's device with two screens shows the PC's next monitor on the second one, as every such device does. Let in only people you'd let watch your screen.
 - The owner's device, the console and devices with Host control see each guest's and requester's device name, what it may do, and when it joined. Guests and other paired devices see the same list but can't change it.
 - An invited friend's device name and when its time ends are listed under **Invited devices** in the console. The host keeps the invite links in memory only, and the invited device with its paired devices until its time ends.
 - The host keeps the guest list in memory only. Nothing about guests is written to disk, except log lines that name the device and what happened (joined, let in, denied, kicked, blocked, ended).

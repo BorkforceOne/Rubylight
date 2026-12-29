@@ -3,7 +3,7 @@
 use super::Prepared;
 use super::apply::{applied_mode, retry_refused_layout};
 use super::mode_report::ModeReport;
-use super::monitor_override::MonitorOverride;
+use super::monitor_override::{MonitorOverride, PreparedTarget};
 use super::policy::{
     frame_policy, joined_report, profile_choice, resumed_profile, stream_mode, take_profile,
 };
@@ -783,8 +783,22 @@ impl Ready {
         self.target.display_target()
     }
 
+    /// The display of [`Self::display_target`] while no monitor switch is in force.
     pub fn prepared_display_target(&self) -> (String, u64) {
         self.target.prepared_display_target()
+    }
+
+    /// Whether it joined a game on the PC's own monitor.
+    pub(crate) fn follows_a_monitor(&self) -> bool {
+        self.joined && self.identity.is_none()
+    }
+
+    /// The PC's monitor this stream was set up on. `None` on a virtual display, and for a stream
+    /// that joined another one's display.
+    pub(crate) fn own_monitor(&self) -> Option<String> {
+        (self.identity.is_none() && !self.joined)
+            .then(|| self.prepared_display_target().0)
+            .filter(|output| !output.is_empty())
     }
 
     pub fn set_monitor_override(&self, display: Option<String>) -> bool {
@@ -945,6 +959,16 @@ impl Ready {
         is_owner: bool,
     ) -> Option<u64> {
         let mut membership = self.override_membership.lock().unwrap();
+        // Someone who joined a game on the PC's own monitor sees what its player sees. A stream
+        // that joined a virtual display leases that same one itself.
+        let part = if is_owner {
+            Part::Leads
+        } else if self.follows_a_monitor() {
+            Part::Follows
+        } else {
+            Part::Alone
+        };
+        self.target.bind_monitor_override(shared.clone(), part);
         if membership
             .attached
             .as_ref()
@@ -963,7 +987,6 @@ impl Ready {
         if let Some(prev) = membership.attached.take() {
             prev.detach_owner();
         }
-        self.target.bind_monitor_override(shared.clone());
         membership.is_owner = is_owner;
         membership.generation = next_override_generation(membership.generation);
         if is_owner && self.active.load(Ordering::Acquire) > 0 {
@@ -1369,10 +1392,28 @@ impl Ready {
 /// and restoration must finish before publishing a new capture identity.
 #[derive(Clone)]
 pub(super) struct CaptureTarget {
-    display: Arc<Mutex<(String, u64)>>,
+    display: PreparedTarget,
     window: Arc<Mutex<Option<String>>>,
-    monitor_override: Arc<Mutex<Arc<MonitorOverride>>>,
+    scope: Arc<Mutex<Scope>>,
     revision: Arc<AtomicU64>,
+}
+
+/// The switch scope of a target, and what the target is in it.
+#[derive(Clone, Default)]
+struct Scope {
+    shared: Arc<MonitorOverride>,
+    part: Part,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Part {
+    /// It shows its own display.
+    #[default]
+    Alone,
+    /// It shows its own display, and guests show it too.
+    Leads,
+    /// A guest's: it shows the leader's.
+    Follows,
 }
 
 impl CaptureTarget {
@@ -1380,18 +1421,26 @@ impl CaptureTarget {
         Self {
             display: Arc::new(Mutex::new(target)),
             window: Arc::new(Mutex::new(None)),
-            monitor_override: Arc::new(Mutex::new(Arc::new(MonitorOverride::default()))),
+            scope: Arc::default(),
             revision: Arc::new(AtomicU64::new(1)),
         }
     }
     fn override_state(&self) -> Arc<MonitorOverride> {
-        self.monitor_override.lock().unwrap().clone()
+        self.scope.lock().unwrap().shared.clone()
     }
-    pub(super) fn bind_monitor_override(&self, shared: Arc<MonitorOverride>) {
-        let mut slot = self.monitor_override.lock().unwrap();
-        if !Arc::ptr_eq(&slot, &shared) {
-            *slot = shared;
-            self.revision.fetch_add(1, Ordering::AcqRel);
+    pub(super) fn bind_monitor_override(&self, shared: Arc<MonitorOverride>, part: Part) {
+        {
+            let mut scope = self.scope.lock().unwrap();
+            if !Arc::ptr_eq(&scope.shared, &shared) || scope.part != part {
+                *scope = Scope {
+                    shared: shared.clone(),
+                    part,
+                };
+                self.revision.fetch_add(1, Ordering::AcqRel);
+            }
+        }
+        if part == Part::Leads {
+            shared.lead(&self.display);
         }
     }
     pub(super) fn current(&self) -> (String, u64) {
@@ -1401,9 +1450,10 @@ impl CaptureTarget {
         if let Some(overridden) = self.override_state().current() {
             return (overridden, true);
         }
-        let target = match &*self.window.lock().unwrap() {
-            Some(window) => (window.clone(), 0),
-            None => self.display.lock().unwrap().clone(),
+        let window = self.window.lock().unwrap().clone();
+        let target = match window {
+            Some(window) => (window, 0),
+            None => self.prepared_display_target(),
         };
         (target, false)
     }
@@ -1411,16 +1461,29 @@ impl CaptureTarget {
         if let Some(overridden) = self.override_state().current() {
             return overridden;
         }
-        self.display.lock().unwrap().clone()
+        self.prepared_display_target()
     }
+    /// The display this stream shows while no monitor switch is in force: its own, or for a guest
+    /// the one its owner's stream was prepared on.
     pub(super) fn prepared_display_target(&self) -> (String, u64) {
-        self.display.lock().unwrap().clone()
+        let scope = self.scope.lock().unwrap().clone();
+        (scope.part == Part::Follows)
+            .then(|| scope.shared.leader())
+            .flatten()
+            .unwrap_or_else(|| self.display.lock().unwrap().clone())
     }
     pub(super) fn publish(&self, target: (String, u64)) {
-        let mut display = self.display.lock().unwrap();
-        if *display != target {
+        {
+            let mut display = self.display.lock().unwrap();
+            if *display == target {
+                return;
+            }
             *display = target;
-            self.revision.fetch_add(1, Ordering::AcqRel);
+        }
+        self.revision.fetch_add(1, Ordering::AcqRel);
+        let scope = self.scope.lock().unwrap().clone();
+        if scope.part == Part::Leads {
+            scope.shared.leader_moved();
         }
     }
     pub(super) fn show_window(&self, window: Option<String>) -> bool {
@@ -1451,7 +1514,7 @@ impl CaptureTarget {
             .wrapping_add(self.override_state().revision())
     }
     pub(super) fn revision_watch(&self) -> (Arc<AtomicU64>, u64, std::sync::Weak<MonitorOverride>) {
-        let ov = self.monitor_override.lock().unwrap().clone();
+        let ov = self.override_state();
         let rev = self.revision.load(Ordering::Acquire);
         (self.revision.clone(), rev, Arc::downgrade(&ov))
     }

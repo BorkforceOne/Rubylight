@@ -75,6 +75,7 @@ struct Claim {
     previous_owner: String,
     /// Where the game was: the launch that follows a press records its own display at once.
     previous_display: Option<String>,
+    previous_monitor: Option<String>,
     /// It started a stream of its own since the press: see [`Late::owner_returned`].
     owner_returned: bool,
     generation: String,
@@ -465,7 +466,7 @@ impl Host {
             return Err(Refusal::Busy.into());
         }
         // Background games and co-op instances are separate from the host's running app.
-        let (previous_owner, previous_display, generation, game, app_id) =
+        let (previous_owner, previous_display, previous_monitor, generation, game, app_id) =
             locked(&self.current_app)
                 .as_ref()
                 .filter(|app| !app.background)
@@ -473,6 +474,7 @@ impl Host {
                     (
                         app.owner.clone(),
                         app.display.clone(),
+                        app.monitor.clone(),
                         app.generation.clone(),
                         app.name.clone(),
                         app.id,
@@ -528,6 +530,7 @@ impl Host {
             name: caller.name.clone(),
             previous_owner,
             previous_display,
+            previous_monitor,
             owner_returned: false,
             generation,
             until: Instant::now() + CLAIM_KEPT,
@@ -622,6 +625,7 @@ impl Host {
         {
             app.owner = claim.previous_owner.clone();
             app.display = claim.previous_display.clone();
+            app.monitor = claim.previous_monitor.clone();
         }
         self.device_guests.wake_sweeper();
         let now = Instant::now();
@@ -693,6 +697,9 @@ impl Host {
                 app.display.as_deref(),
                 stream.as_deref(),
             );
+            if let Some(stream) = stream.filter(|stream| !stream.is_joined()) {
+                app.monitor = stream.own_monitor();
+            }
         } else {
             return;
         }

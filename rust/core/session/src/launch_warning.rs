@@ -5,8 +5,8 @@
 
 use crate::session::Warning;
 pub use rubylight_protocol::launch_warning::{
-    LAUNCH_MONITOR_UNAVAILABLE, MAX_CODE_BYTES, MAX_LINE_BREAKS, MAX_MESSAGE_BYTES,
-    PAIR_CONTROLLERS, STEAM_ACCOUNT_KEPT, VIRTUAL_DISPLAY_DISABLED_BY_CLIENT,
+    LAUNCH_MONITOR_NOT_ALLOWED, LAUNCH_MONITOR_UNAVAILABLE, MAX_CODE_BYTES, MAX_LINE_BREAKS,
+    MAX_MESSAGE_BYTES, PAIR_CONTROLLERS, STEAM_ACCOUNT_KEPT, VIRTUAL_DISPLAY_DISABLED_BY_CLIENT,
     VIRTUAL_DISPLAY_UNAVAILABLE, code, is_control_or_format, message,
 };
 
@@ -17,6 +17,7 @@ const SETUP_WARNINGS: &[(&str, &str)] = &[
     ("display_virtual", VIRTUAL_DISPLAY_UNAVAILABLE),
     // The user asked for this very monitor, just now.
     (LAUNCH_MONITOR_UNAVAILABLE, LAUNCH_MONITOR_UNAVAILABLE),
+    (LAUNCH_MONITOR_NOT_ALLOWED, LAUNCH_MONITOR_NOT_ALLOWED),
     ("display_second_screen", "display_second_screen"),
     ("display_scale", "display_scale"),
     ("display_layout", "display_layout"),
@@ -65,11 +66,13 @@ mod tests {
             pick(&[warnings[2].clone(), kept]),
             Some((STEAM_ACCOUNT_KEPT.into(), "Another account.".into()))
         );
-        let monitor = warning(LAUNCH_MONITOR_UNAVAILABLE, "It is off.");
-        assert_eq!(
-            pick(&[warnings[1].clone(), monitor.clone()]),
-            Some((LAUNCH_MONITOR_UNAVAILABLE.into(), monitor.message))
-        );
+        for code in [LAUNCH_MONITOR_UNAVAILABLE, LAUNCH_MONITOR_NOT_ALLOWED] {
+            let monitor = warning(code, "It is not shown.");
+            assert_eq!(
+                pick(&[warnings[1].clone(), monitor.clone()]),
+                Some((code.into(), monitor.message))
+            );
+        }
         assert_eq!(pick(&warnings[..1]), None);
         assert_eq!(pick(&[warning("display_virtual", "<b>x</b>")]), None);
     }

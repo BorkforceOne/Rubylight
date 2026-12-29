@@ -246,45 +246,7 @@ impl SessionThread<'_> {
         }
         *s.launch.limiter_policy.lock().unwrap() = Some(prepared.framegen());
         stream_preparation.report_limiter(&s.launch.warnings, &c);
-        if let Some(scope) = Media::switch_scope(&h, &s, c, &prepared) {
-            *s.switch_scope.write().unwrap() = Some(scope.clone());
-            let shared = {
-                let mut overrides = h.monitor_overrides.lock().unwrap();
-                overrides.retain(|_, state| state.strong_count() > 0);
-                if let Some(existing) = overrides.get(&scope).and_then(Weak::upgrade) {
-                    existing
-                } else {
-                    let fresh = Arc::new(crate::display_session::MonitorOverride::default());
-                    overrides.insert(scope, Arc::downgrade(&fresh));
-                    fresh
-                }
-            };
-            let is_owner = Media::is_monitor_switch_owner(&h, &s, &prepared);
-            let owner_gen = prepared.bind_monitor_override(shared, is_owner && !s.stopping());
-            let registered = if let Some(owner_gen) = owner_gen {
-                let mut targets = h.monitor_targets.lock().unwrap();
-                targets.retain(|_, target| target.strong_count() > 0);
-                if !s.stopping() {
-                    s.monitor_switch_generation
-                        .store(owner_gen, Ordering::Release);
-                    targets.insert(s.launch.id.clone(), Arc::downgrade(&prepared));
-                    true
-                } else {
-                    false
-                }
-            } else {
-                false
-            };
-            if !registered {
-                s.monitor_switch_generation.store(0, Ordering::Release);
-            }
-            s.monitor_switch_eligible
-                .store(registered, Ordering::Release);
-        } else {
-            *s.switch_scope.write().unwrap() = None;
-            s.monitor_switch_generation.store(0, Ordering::Release);
-            s.monitor_switch_eligible.store(false, Ordering::Release);
-        }
+        Media::share_display(h, s, c, &prepared);
         // A foldable's display changes with its screens from here on. A picture that cannot
         // change its size, known only now, answers every request with a refusal.
         if let Some(screens) = crate::display_session::offered_screens(&h, &s.launch, c, &prepared) {

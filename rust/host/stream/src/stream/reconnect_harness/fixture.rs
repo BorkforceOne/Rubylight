@@ -92,6 +92,8 @@ pub struct Fixture {
     /// because it did.
     pub launch_monitors: Mutex<Vec<butterpollo_media_policy::launch_monitor::Shown>>,
     pub launch_outputs: Mutex<Vec<Option<String>>>,
+    /// The display of each launch that `launch_monitors` has the monitor for, by its id.
+    pub on_monitors: Mutex<HashMap<String, crate::display_session::StreamPreparation>>,
     /// Monitor names selected via live mid-stream monitor switching in fixture sessions.
     pub monitor_switches: Mutex<Vec<String>>,
     /// Captures non-swallowed input batches without instantiating a host desktop injector.
@@ -260,6 +262,41 @@ impl Fixture {
             during();
         }
     }
+    /// Prepares `launch` on the PC's monitor `output`, or its primary one, once a test gave the PC
+    /// monitors. The pictures stay the fixture's; which display a stream shows, who shares it and
+    /// where a switch leads are the host's own.
+    pub(crate) fn prepare_monitor(&self, h: &Shared, launch: &Launch, output: Option<&str>) {
+        let Some(name) = self
+            .launch_monitors
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|on| match output {
+                Some(output) => [&on.id, &on.name]
+                    .iter()
+                    .any(|named| named.eq_ignore_ascii_case(output)),
+                None => on.primary,
+            })
+            .map(|on| on.name.clone())
+        else {
+            return;
+        };
+        let config = effective_config(h, launch).expect("the launch's settings");
+        let display = crate::display_session::test_support::stream_on_monitor(
+            h,
+            &config,
+            &name,
+            launch.guest().is_some(),
+        );
+        self.on_monitors
+            .lock()
+            .unwrap()
+            .insert(launch.id.clone(), display);
+    }
+    pub(crate) fn monitor_of(&self, launch: &Launch) -> Option<Arc<crate::display_session::Ready>> {
+        let displays = self.on_monitors.lock().unwrap();
+        displays.get(&launch.id).map(|on| on.display.clone())
+    }
     pub(crate) fn input(&self) -> Slot {
         Slot::new(&self.inputs)
     }
@@ -410,7 +447,11 @@ impl Fixture {
         // probes are answered from here on.
         let start = Instant::now();
         *s.media_epoch.write().unwrap() = Some(start);
-        if let Some(initial) = butterpollo_media_policy::monitor_switch::select_display(
+        let on_monitor = self.on_monitors.lock().unwrap().remove(&s.launch.id);
+        if let Some(on) = &on_monitor {
+            crate::display_session::record_game_display(h, &s.launch, &on.display);
+            Media::share_display(h, s, &config, &on.display);
+        } else if let Some(initial) = butterpollo_media_policy::monitor_switch::select_display(
             &self.monitor_displays.lock().unwrap(),
             1,
         ) {
@@ -431,6 +472,13 @@ impl Fixture {
             .flatten();
         let _screens = foldable.as_ref().map(|display| display.follow(s));
         while !h.stop.load(Ordering::Acquire) && !s.stopping() {
+            // The capture follows its display, and a guest's stream the capture.
+            if let Some(on) = &on_monitor {
+                let shown = on.display.output();
+                if *s.output.read().unwrap() != shown {
+                    *s.output.write().unwrap() = shown;
+                }
+            }
             if let Some(display) = &foldable {
                 display.feed(s);
             }
@@ -496,6 +544,11 @@ impl Fixture {
                 }
             }
             thread::sleep(Duration::from_millis(10));
+        }
+        // No display waits for the device to come back.
+        if let Some(on) = &on_monitor {
+            let mut displays = h.app_display.lock().unwrap();
+            displays.retain(|_, (display, _)| !Arc::ptr_eq(display, &on.display));
         }
         Ok(())
     }

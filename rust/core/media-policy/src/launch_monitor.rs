@@ -112,14 +112,18 @@ pub struct Prepared {
 }
 
 impl Prepared {
-    /// Whether a launch that names `named` may take the display. One that got the host's choice
-    /// because its monitor was missing does so only while it is still missing (`there`).
-    pub fn serves(&self, named: Option<&str>, there: impl FnOnce(&str) -> bool) -> bool {
+    /// Whether a launch that names `named` may take the display: one made on that monitor while it
+    /// is still `on`, and one that got the host's choice because the monitor was missing while it
+    /// still is. `on` is `None` when the monitors cannot be read, which changes nothing.
+    pub fn serves(&self, named: Option<&str>, on: Option<bool>) -> bool {
+        self.is_for(named) && (named.is_none() || on.is_none_or(|on| on != self.missed))
+    }
+
+    /// Whether the display was prepared for a launch that names `named`.
+    pub fn is_for(&self, named: Option<&str>) -> bool {
         match (self.named.as_deref(), named) {
             (None, None) => true,
-            (Some(before), Some(now)) if before.eq_ignore_ascii_case(now) => {
-                !self.missed || !there(now)
-            }
+            (Some(before), Some(now)) => before.eq_ignore_ascii_case(now),
             _ => false,
         }
     }
@@ -217,21 +221,26 @@ mod tests {
     #[test]
     fn a_kept_display_serves_only_the_monitor_it_was_made_for() {
         let host = Prepared::default();
-        assert!(host.serves(None, |_| unreachable!()));
-        assert!(!host.serves(Some("a"), |_| true));
+        assert!(host.serves(None, None));
+        assert!(!host.serves(Some("a"), Some(true)));
         let on_a = Prepared {
             named: Some("a".into()),
             missed: false,
         };
-        assert!(on_a.serves(Some("A"), |_| unreachable!()));
-        assert!(!on_a.serves(Some("b"), |_| true));
-        assert!(!on_a.serves(None, |_| true));
+        assert!(on_a.serves(Some("A"), Some(true)));
+        assert!(!on_a.serves(Some("b"), Some(true)));
+        assert!(!on_a.serves(None, None));
+        // Unplugged since: its picture is gone.
+        assert!(!on_a.serves(Some("a"), Some(false)));
+        // Monitors that cannot be read are no reason to leave a display that works.
+        assert!(on_a.serves(Some("a"), None));
         // A reconnect keeps the host's choice until the monitor is back.
         let missed = Prepared {
             missed: true,
             ..on_a
         };
-        assert!(missed.serves(Some("a"), |_| false));
-        assert!(!missed.serves(Some("a"), |_| true));
+        assert!(missed.serves(Some("a"), Some(false)));
+        assert!(missed.serves(Some("a"), None));
+        assert!(!missed.serves(Some("a"), Some(true)));
     }
 }
