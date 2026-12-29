@@ -42,6 +42,8 @@ struct Driver {
     /// D3D12 `nvEncInitializeEncoder` refuses this `bufferFormat` with `INVALID_PARAM`.
     reject_d3d12_format: Option<NV_ENC_BUFFER_FORMAT>,
     reject_output: bool,
+    reject_linear: bool,
+    cuda_inputs: Vec<(usize, u32, u32, u32)>,
     reject_reconfigure: bool,
     /// Reconfigures without a reset are refused.
     reject_in_place: bool,

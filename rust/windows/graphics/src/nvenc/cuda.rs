@@ -342,7 +342,7 @@ pub(crate) struct Input {
     _texture: Option<ID3D11Texture2D>,
     /// Present for inputs registered from a D3D11 texture.
     lock: Option<TextureLock>,
-    /// Present for inputs imported from a shared D3D12 texture.
+    /// Present for inputs imported from a shared D3D12 resource.
     imported: Option<compute::Imported>,
     resource: CUgraphicsResource,
     pub pointer: CUdeviceptr,
@@ -497,6 +497,12 @@ impl Input {
             result.and(unmapped)
         }
     }
+    pub(in crate::nvenc) fn linear(&self) -> bool {
+        self.imported
+            .as_ref()
+            .is_some_and(|imported| imported.buffer.is_some())
+    }
+
     /// Whether this imported input uses a GPU D3D12 external fence semaphore.
     #[cfg(test)]
     pub(in crate::nvenc) fn uses_semaphore(&self) -> bool {
@@ -521,6 +527,10 @@ impl Drop for Input {
         // texture drops.
         unsafe {
             let mut still_running = false;
+            if self.linear() {
+                // Imported::close frees this alias before destroying external memory.
+                self.pointer = 0;
+            }
             if let Some(mut imported) = self.imported.take()
                 && let Err(error) = imported.close(stream)
             {

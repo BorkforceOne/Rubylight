@@ -28,7 +28,10 @@ impl Drop for Permit {
 impl Converter {
     pub(crate) fn prefer_fixed_shader(&mut self) {
         if butterpollo_media_policy::encoder_gpu::is_amd(self.compute.vendor_id)
-            && !matches!(self.layout, OutputLayout::Ayuv | OutputLayout::Planes444)
+            && !matches!(
+                self.layout,
+                OutputLayout::Ayuv | OutputLayout::Planes444 | OutputLayout::Linear444
+            )
             && !self.packs_chroma
             && matches!(self.fixed, Selection::General)
         {

@@ -243,20 +243,27 @@ impl Converter {
                         ..Default::default()
                     },
                     self.layout.heap_flags(),
-                    &D3D12_RESOURCE_DESC {
-                        Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
-                        Width: u64::from(self.width),
-                        Height: self.layout.rows(self.height),
-                        DepthOrArraySize: 1,
-                        MipLevels: 1,
-                        Format: self.layout.texture_format(),
-                        SampleDesc: DXGI_SAMPLE_DESC {
-                            Count: 1,
-                            Quality: 0,
-                        },
-                        Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
-                        Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
-                        Alignment: 0,
+                    &if self.layout == OutputLayout::Linear444 {
+                        D3D12_RESOURCE_DESC {
+                            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                            ..buffer_desc(u64::from(linear_elements(self.width, self.height)) * 2)
+                        }
+                    } else {
+                        D3D12_RESOURCE_DESC {
+                            Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+                            Width: u64::from(self.width),
+                            Height: self.layout.rows(self.height),
+                            DepthOrArraySize: 1,
+                            MipLevels: 1,
+                            Format: self.layout.texture_format(),
+                            SampleDesc: DXGI_SAMPLE_DESC {
+                                Count: 1,
+                                Quality: 0,
+                            },
+                            Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
+                            Flags: D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,
+                            Alignment: 0,
+                        }
                     },
                     D3D12_RESOURCE_STATE_COMMON,
                     None,
@@ -341,7 +348,20 @@ impl Converter {
                 device.CreateUnorderedAccessView(
                     target.as_ref(),
                     None,
-                    Some(&texture_uav(uav_format, plane as u32)),
+                    Some(&if self.layout == OutputLayout::Linear444 {
+                        D3D12_UNORDERED_ACCESS_VIEW_DESC {
+                            Format: uav_format,
+                            ViewDimension: D3D12_UAV_DIMENSION_BUFFER,
+                            Anonymous: D3D12_UNORDERED_ACCESS_VIEW_DESC_0 {
+                                Buffer: D3D12_BUFFER_UAV {
+                                    NumElements: linear_elements(self.width, self.height),
+                                    ..Default::default()
+                                },
+                            },
+                        }
+                    } else {
+                        texture_uav(uav_format, plane as u32)
+                    }),
                     handle,
                 );
             }

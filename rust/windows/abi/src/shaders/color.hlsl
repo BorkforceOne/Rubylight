@@ -835,6 +835,28 @@ void yuv444_planes_menu_cs(uint3 id : SV_DispatchThreadID) {
     if (any(id.xy >= menuBlocks)) return;
     yuv444PlanesPixel(menuOriginBlocks + id.xy, true);
 }
+// 2026-12-29: Rubylight shared buffer variant of the Sunshine-derived plane layout.
+// R16_UINT typed stores keep adjacent pixels independent, including menu edges.
+RWBuffer<uint> yuv444Linear : register(u0);
+void yuv444LinearPixel(uint2 at, bool menu) {
+    uint3 c = yuv444Codes(rgb_at(float2(at), menu));
+    uint stride = (targetSize.x + 127u) & ~127u; // linear_pitch / 2
+    uint plane = stride * targetSize.y;
+    uint offset = stride * at.y + at.x;
+    yuv444Linear[offset] = c.x;
+    yuv444Linear[offset + plane] = c.y;
+    yuv444Linear[offset + 2 * plane] = c.z;
+}
+[numthreads(16, 16, 1)]
+void yuv444_linear_cs(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= targetSize)) return;
+    yuv444LinearPixel(id.xy, false);
+}
+[numthreads(8, 8, 1)]
+void yuv444_linear_menu_cs(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= menuBlocks)) return;
+    yuv444LinearPixel(menuOriginBlocks + id.xy, true);
+}
 // Encoder focus (docs/encoder-focus-design.md): `yuv420_cs` plus a still-age
 // per 16x16 block, then the codec blocks' importances AMF reads as its ROI
 // map. Kept apart so the focus-off pipeline stays the shader it was.

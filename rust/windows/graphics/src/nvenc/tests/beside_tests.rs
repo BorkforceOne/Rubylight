@@ -503,6 +503,8 @@ fn async_burst_drains_oldest_before_exhausting_target_pool() -> Result<()> {
     Ok(())
 }
 
+mod linear;
+
 #[test]
 #[ignore = "NVIDIA only, isolated GPU with CUDA external memory and HEVC 10-bit 4:4:4 NVENC"]
 fn nvidia_only_compute_planes_reach_nvenc_unchanged() -> Result<()> {
@@ -558,112 +560,166 @@ fn nvidia_only_compute_planes_reach_nvenc_unchanged() -> Result<()> {
     let image_second = make_sdr(1)?;
     let recorded = Arc::new(RecordedWarnings::default());
     let warnings: Arc<dyn WarningSink> = recorded.clone();
-    let mut encoder = Encoder::new_device_reported(&sdr_config, gpu.clone(), &on, &warnings)?;
-    encoder.convert_beside(&on, true);
-    let luminance = encoder.luminance;
-    let importer = Importer::new(encoder.session.cuda.as_ref().context("no CUDA session")?)?;
+    for linear in [false, true] {
+        let encoder = Encoder::new_device_reported(&sdr_config, gpu.clone(), &on, &warnings)?;
+        let luminance = encoder.luminance;
+        let importer = Importer::new(encoder.session.cuda.as_ref().context("no CUDA session")?)?;
 
-    // Verify SDR first frame + cached-mapping second frame reuse on the same pooled D3D12 texture.
-    let mut planes = Planes::new(&gpu, &on, 326, 180, 1)?;
-    let source = (image.width, image.height, image.pixel);
-    let mut reference = crate::gpu_color::Converter::new(&gpu, &sdr_config, source)?;
-    reference.set_luminance(luminance);
-    let expected0 = crate::gpu_color::readback(&gpu, reference.convert(&image)?.as_ref())?;
-    let converted0 = planes.convert(&Picture {
-        image: &image,
-        config: &sdr_config,
-        luminance,
-        overlay: None,
-    })?;
-    let imported = importer.input(converted0.shared, 326, 180)?;
-    assert!(
-        imported.uses_semaphore(),
-        "expected CUDA D3D12 fence semaphore import to succeed on NVIDIA L4"
-    );
-    let samples0 = external::readback(&imported)?;
-    assert_eq!(samples0.len(), expected0.len());
-    assert!(
-        samples0
-            .iter()
-            .zip(expected0)
-            .all(|(one, other)| *one == other << 6),
-        "SDR frame 0 samples differed from D3D11 reference"
-    );
-    drop(converted0.texture);
-    let expected1 = crate::gpu_color::readback(&gpu, reference.convert(&image_second)?.as_ref())?;
-    let converted1 = planes.convert(&Picture {
-        image: &image_second,
-        config: &sdr_config,
-        luminance,
-        overlay: None,
-    })?;
-    assert_eq!(converted1.key, converted0.key);
-    importer.refresh(&imported, converted1.shared)?;
-    let samples1 = external::readback(&imported)?;
-    assert_eq!(samples1.len(), expected1.len());
-    assert!(
-        samples1
-            .iter()
-            .zip(expected1)
-            .all(|(one, other)| *one == other << 6),
-        "SDR frame 1 cached-mapping refresh differed from D3D11 reference"
-    );
-    drop(imported);
-    drop(converted1.texture);
-    drop(planes);
+        // Verify SDR first frame + cached-mapping second frame reuse on the same pooled D3D12 texture.
+        let mut planes = Planes::new(&gpu, &on, 326, 180, 1, linear)?;
+        let source = (image.width, image.height, image.pixel);
+        let mut reference = crate::gpu_color::Converter::new(&gpu, &sdr_config, source)?;
+        reference.set_luminance(luminance);
+        let expected0 = crate::gpu_color::readback(&gpu, reference.convert(&image)?.as_ref())?;
+        let converted0 = planes.convert(&Picture {
+            image: &image,
+            config: &sdr_config,
+            luminance,
+            overlay: None,
+        })?;
+        let imported = importer.input(converted0.shared.clone(), 326, 180)?;
+        if linear {
+            assert_eq!(imported.pitch, 768);
+            importer.refresh(&imported, converted0.shared)?;
+        }
+        assert!(
+            imported.uses_semaphore(),
+            "expected CUDA D3D12 fence semaphore import to succeed on NVIDIA L4"
+        );
+        let samples0 = external::readback(&imported)?;
+        assert_eq!(samples0.len(), expected0.len());
+        assert!(
+            samples0
+                .iter()
+                .zip(expected0)
+                .all(|(one, other)| *one == other << 6),
+            "SDR frame 0 samples differed from D3D11 reference"
+        );
+        drop(converted0.texture);
+        let expected1 =
+            crate::gpu_color::readback(&gpu, reference.convert(&image_second)?.as_ref())?;
+        let converted1 = planes.convert(&Picture {
+            image: &image_second,
+            config: &sdr_config,
+            luminance,
+            overlay: None,
+        })?;
+        assert_eq!(converted1.key, converted0.key);
+        importer.refresh(&imported, converted1.shared)?;
+        let samples1 = external::readback(&imported)?;
+        assert_eq!(samples1.len(), expected1.len());
+        assert!(
+            samples1
+                .iter()
+                .zip(expected1)
+                .all(|(one, other)| *one == other << 6),
+            "SDR frame 1 cached-mapping refresh differed from D3D11 reference"
+        );
+        drop(imported);
+        drop(converted1.texture);
+        drop(planes);
 
-    // Verify HDR (RgbaF16 -> PQ 10-bit 4:4:4) bit-exact match as well.
-    let hdr_config = Negotiated {
-        hdr: true,
-        sdr_10bit: false,
-        ..sdr_config.clone()
-    };
-    let hdr_image = make_hdr()?;
-    let mut hdr_ref = crate::gpu_color::Converter::new(
-        &gpu,
-        &hdr_config,
-        (hdr_image.width, hdr_image.height, hdr_image.pixel),
-    )?;
-    hdr_ref.set_luminance(luminance);
-    let hdr_expected = crate::gpu_color::readback(&gpu, hdr_ref.convert(&hdr_image)?.as_ref())?;
-    let mut hdr_planes = Planes::new(&gpu, &on, 326, 180, 1)?;
-    let hdr_converted = hdr_planes.convert(&Picture {
-        image: &hdr_image,
-        config: &hdr_config,
-        luminance,
-        overlay: None,
-    })?;
-    let hdr_imported = importer.input(hdr_converted.shared, 326, 180)?;
-    assert!(
-        hdr_imported.uses_semaphore(),
-        "expected HDR CUDA D3D12 fence semaphore import to succeed on NVIDIA L4"
-    );
-    let hdr_samples = external::readback(&hdr_imported)?;
-    assert_eq!(hdr_samples.len(), hdr_expected.len());
-    assert!(
-        hdr_samples
-            .iter()
-            .zip(hdr_expected)
-            .all(|(one, other)| *one == other << 6),
-        "HDR samples differed from D3D11 reference"
-    );
-    drop(hdr_imported);
-    drop(hdr_converted.texture);
-    drop(hdr_planes);
-
-    let mut frames = 0;
-    for at in 0..30 {
-        let mut frame = if at % 2 == 0 {
-            image.clone()
-        } else {
-            image_second.clone()
+        // Verify HDR (RgbaF16 -> PQ 10-bit 4:4:4) bit-exact match as well.
+        let hdr_config = Negotiated {
+            hdr: true,
+            sdr_10bit: false,
+            ..sdr_config.clone()
         };
-        frame.desktop_updated = true;
-        frames += encoder.encode_gpu(&frame, at == 0, 20_000)?.len();
+        let hdr_image = make_hdr()?;
+        let mut hdr_ref = crate::gpu_color::Converter::new(
+            &gpu,
+            &hdr_config,
+            (hdr_image.width, hdr_image.height, hdr_image.pixel),
+        )?;
+        hdr_ref.set_luminance(luminance);
+        let hdr_expected = crate::gpu_color::readback(&gpu, hdr_ref.convert(&hdr_image)?.as_ref())?;
+        let mut hdr_planes = Planes::new(&gpu, &on, 326, 180, 1, linear)?;
+        let hdr_converted = hdr_planes.convert(&Picture {
+            image: &hdr_image,
+            config: &hdr_config,
+            luminance,
+            overlay: None,
+        })?;
+        let hdr_imported = importer.input(hdr_converted.shared.clone(), 326, 180)?;
+        if linear {
+            importer.refresh(&hdr_imported, hdr_converted.shared)?;
+        }
+        assert!(
+            hdr_imported.uses_semaphore(),
+            "expected HDR CUDA D3D12 fence semaphore import to succeed on NVIDIA L4"
+        );
+        let hdr_samples = external::readback(&hdr_imported)?;
+        assert_eq!(hdr_samples.len(), hdr_expected.len());
+        assert!(
+            hdr_samples
+                .iter()
+                .zip(hdr_expected)
+                .all(|(one, other)| *one == other << 6),
+            "HDR samples differed from D3D11 reference"
+        );
+        drop(hdr_imported);
+        drop(hdr_converted.texture);
+        drop(hdr_planes);
+
+        eprintln!("bit-exact SDR, cached SDR and HDR passed, linear={linear}");
     }
-    encoder.session.drain_within(COMPLETION_TIMEOUT)?;
-    frames += encoder.poll()?.len();
-    assert_eq!(frames, 30);
-    assert!(encoder.converts_on_compute(), "{:?}", messages(&recorded));
+    let full = Negotiated {
+        width: 3840,
+        height: 2160,
+        ..sdr_config
+    };
+    let upload = |phase: u8| {
+        GpuImage::upload_settled(
+            &gpu,
+            &Image {
+                width: full.width,
+                height: full.height,
+                stride: 3840 * 4,
+                bytes: (0..3840 * 2160 * 4)
+                    .map(|i| ((i * 7 / 5) as u8).wrapping_add(phase))
+                    .collect(),
+                captured: Instant::now(),
+                pixel: Pixel::Bgra8,
+            },
+        )
+    };
+    let images = [upload(0)?, upload(37)?];
+    for linear in [false, true] {
+        let mut encoder = Encoder::new_device_reported(&full, gpu.clone(), &on, &warnings)?;
+        let targets = encoder.tuning.d3d12_max_in_flight() + 2;
+        encoder.beside_for_test(Box::new(Planes::new(
+            &gpu, &on, 3840, 2160, targets, linear,
+        )?))?;
+        for pictures in [12, 120] {
+            let start = Instant::now();
+            let mut frames = 0;
+            for at in 0..pictures {
+                let mut frame = images[at % 2].clone();
+                frame.desktop_updated = true;
+                frames += encoder
+                    .encode_gpu(&frame, at == 0 && pictures == 12, 20_000)?
+                    .len();
+            }
+            encoder.session.drain_within(COMPLETION_TIMEOUT)?;
+            frames += encoder.poll()?.len();
+            let elapsed = start.elapsed();
+            assert_eq!(frames, pictures);
+            assert!(encoder.converts_on_compute(), "{:?}", messages(&recorded));
+            assert!(!encoder.session.slots.is_empty());
+            assert!(
+                encoder.session.slots.iter().all(|slot| slot
+                    .input
+                    .cuda
+                    .as_ref()
+                    .is_some_and(|input| input.linear() == linear && input.uses_semaphore())),
+                "unexpected input fallback: {:?}",
+                messages(&recorded)
+            );
+            eprintln!(
+                "4K SDR linear={linear} frames={frames} conversion+encode including drain {:.3} ms/frame",
+                elapsed.as_secs_f64() * 1000.0 / frames as f64
+            );
+        }
+    }
     Ok(())
 }

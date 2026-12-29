@@ -2,11 +2,8 @@
 //! (`nvenc_cuda_444_compute`).
 //!
 //! NVENC's D3D12 interface refuses `YUV444_10BIT`, so the session is the same CUDA one either way.
-//! Only its input differs: the converter writes the three planes into a pooled shared `R16_UINT`
-//! texture, CUDA imports each pooled texture and its shared D3D12 fence once, and every frame
-//! orders `cuWaitExternalSemaphoresAsync` + `cuMemcpy2DAsync_v2` directly on NVENC's IO stream
-//! ([`cuda::compute`]). A picture that fails anywhere is converted on the graphics queue instead, in
-//! the same session, and so are all that follow.
+//! A shared linear buffer goes straight to NVENC when accepted. Otherwise the same
+//! picture uses a shared texture copied into pitched CUDA memory.
 
 use super::*;
 use crate::compute::{Compute, Converter};
@@ -18,6 +15,14 @@ use windows::Win32::{
     Graphics::Direct3D12::ID3D12Fence,
 };
 
+#[derive(Debug)]
+pub(super) struct LinearRefused;
+impl std::fmt::Display for LinearRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("NVENC shared linear 4:4:4 input unavailable")
+    }
+}
+
 pub(super) struct Picture<'a> {
     pub image: &'a GpuImage,
     pub config: &'a Negotiated,
@@ -25,7 +30,7 @@ pub(super) struct Picture<'a> {
     pub overlay: Option<&'a crate::overlay::Overlay>,
 }
 
-/// A finished conversion.
+/// A queued conversion and its completion fence.
 pub(super) struct Converted {
     /// Keeps the converter from writing the next picture into it. None in tests.
     pub texture: Option<Arc<ID3D12Resource>>,
@@ -39,6 +44,9 @@ pub(super) struct Converted {
 
 /// [`Planes`], or a test's stand-in. After an error it is only dropped.
 pub(super) trait Convert: Send {
+    fn use_array(&mut self) -> Result<()> {
+        bail!("no array converter")
+    }
     fn convert(&mut self, picture: &Picture<'_>) -> Result<Converted>;
 }
 
@@ -91,7 +99,7 @@ impl Beside {
         Ok((slot, converted))
     }
 
-    /// Wait for the queued copy of `slot` when `submit_frame` failed after [`Self::input`].
+    /// Drain queued CUDA work for `slot` after a failed submission.
     fn finish_failed_submit(&mut self, session: &mut Session, slot: usize) -> Result<()> {
         if let Some((_, importer)) = self.path.as_ref() {
             session.finish_imported_slot(importer, slot)?;
@@ -120,7 +128,15 @@ impl Encoder {
             .and_then(Importer::new)
             .and_then(|importer| {
                 Ok((
-                    Planes::new(&self.gpu, tuning, width, height, max_targets)?,
+                    Planes::new(&self.gpu, tuning, width, height, max_targets, true).or_else(
+                        |error| {
+                            if crate::device_loss::DeviceLost::from_error(&error).is_some() {
+                                return Err(error);
+                            }
+                            self.warn_array(&error);
+                            Planes::new(&self.gpu, tuning, width, height, max_targets, false)
+                        },
+                    )?,
                     importer,
                 ))
             });
@@ -139,6 +155,14 @@ impl Encoder {
                 self.stop_beside(&error);
             }
         }
+    }
+
+    fn warn_array(&self, error: &anyhow::Error) {
+        let message = format!(
+            "NVENC is copying 10-bit 4:4:4 through a shared texture because the shared buffer was refused ({error:#})."
+        );
+        tracing::warn!("{message}");
+        self.warnings.set("encoder_conversion", &message);
     }
 
     /// Ends it for this stream and tells the person why.
@@ -212,7 +236,27 @@ impl Encoder {
             luminance: self.luminance,
             overlay: self.overlay.as_ref(),
         };
-        let (slot, converted) = self.beside.input(&mut self.session, &picture)?;
+        let (slot, converted) = match self.beside.input(&mut self.session, &picture) {
+            Err(error)
+                if error.is::<LinearRefused>()
+                    && !still_running(&error)
+                    && crate::device_loss::DeviceLost::from_error(&error).is_none()
+                    && crate::device_loss::DeviceLost::d3d11(&self.gpu.device).is_none() =>
+            {
+                self.warn_array(&error);
+                // A later pool allocation can fail while earlier buffers are with NVENC.
+                // Drain and unregister those slots before replacing their converter.
+                self.session.clear_inputs()?;
+                self.beside
+                    .path
+                    .as_mut()
+                    .context("no compute conversion")?
+                    .0
+                    .use_array()?;
+                self.beside.input(&mut self.session, &picture)?
+            }
+            result => result?,
+        };
         let kept = Kept::Imported {
             _texture: converted.texture,
         };
@@ -223,7 +267,7 @@ impl Encoder {
             idr,
             image.captured,
             None,
-            // `imported_slot` has queued the GPU wait and copy into the input.
+            // `imported_slot` has ordered the GPU wait and any required copy.
             true,
         ) {
             self.beside.finish_failed_submit(&mut self.session, slot)?;
@@ -268,6 +312,8 @@ pub(super) struct Planes {
     /// textures they name.
     converter: Converter,
     handles: Vec<CachedHandles>,
+    linear: bool,
+    dimensions: (u32, u32, usize),
 }
 
 impl Planes {
@@ -277,10 +323,21 @@ impl Planes {
         width: u32,
         height: u32,
         max_targets: usize,
+        linear: bool,
     ) -> Result<Self> {
         let compute = Compute::for_device_for_config(&gpu.device, tuning)
             .context("opening the compute queue")?;
-        let mut converter = Converter::new_planes444(compute, width, height)
+        Self::prepare(compute, width, height, max_targets, linear)
+    }
+
+    fn prepare(
+        compute: Arc<Compute>,
+        width: u32,
+        height: u32,
+        max_targets: usize,
+        linear: bool,
+    ) -> Result<Self> {
+        let mut converter = Converter::new_planes444(compute, width, height, linear)
             .context("preparing the compute conversion")?;
         converter.set_max_targets(max_targets);
         converter
@@ -289,6 +346,8 @@ impl Planes {
         Ok(Self {
             converter,
             handles: Vec::new(),
+            linear,
+            dimensions: (width, height, max_targets),
         })
     }
 
@@ -301,6 +360,8 @@ impl Planes {
         let key = texture.as_raw() as usize;
         if let Some(cached) = self.handles.iter().find(|known| known.key == key) {
             return Ok(Shared {
+                linear: self.linear,
+                resource: Some(texture.clone()),
                 handle: HANDLE(cached.texture.as_raw_handle()),
                 _owner: Some(cached.texture.clone()),
                 bytes: cached.bytes,
@@ -352,6 +413,8 @@ impl Planes {
             (tex_owner, bytes, fence_owner)
         };
         let shared = Shared {
+            linear: self.linear,
+            resource: Some(texture.clone()),
             handle: HANDLE(tex_owner.as_raw_handle()),
             _owner: Some(tex_owner.clone()),
             bytes,
@@ -375,6 +438,18 @@ impl Planes {
 }
 
 impl Convert for Planes {
+    fn use_array(&mut self) -> Result<()> {
+        let (width, height, max_targets) = self.dimensions;
+        *self = Self::prepare(
+            self.converter.compute().clone(),
+            width,
+            height,
+            max_targets,
+            false,
+        )?;
+        Ok(())
+    }
+
     fn convert(&mut self, picture: &Picture<'_>) -> Result<Converted> {
         let image = picture.image;
         let source = self

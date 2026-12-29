@@ -245,7 +245,10 @@ impl Converter {
             "encoder focus does not support packed 4:4:4"
         );
         anyhow::ensure!(
-            self.layout != OutputLayout::Planes444,
+            !matches!(
+                self.layout,
+                OutputLayout::Planes444 | OutputLayout::Linear444
+            ),
             "encoder focus does not support 10-bit 4:4:4"
         );
         if let Some(focus) = &self.focus {

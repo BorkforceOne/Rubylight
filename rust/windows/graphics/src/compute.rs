@@ -32,6 +32,16 @@ use windows::{
 };
 
 use butterpollo_win_abi::shaders::shader_bytecode;
+
+/// Bytes per row for yuv444LinearPixel. Width is bounded by the D3D12 texture limit.
+pub(crate) const fn linear_pitch(width: u32) -> u32 {
+    width.next_multiple_of(128) * 2
+}
+
+fn linear_elements(width: u32, height: u32) -> u32 {
+    linear_pitch(width) / 2 * height * 3
+}
+
 mod handoff;
 mod retained;
 pub(crate) use handoff::wait_fence;
@@ -130,7 +140,10 @@ const TARGET_UAV_BASE: usize = SLOTS * VIEWS;
 impl Converter {
     pub(crate) fn pack_chroma(&mut self) -> Result<()> {
         anyhow::ensure!(
-            !matches!(self.layout, OutputLayout::Ayuv | OutputLayout::Planes444),
+            !matches!(
+                self.layout,
+                OutputLayout::Ayuv | OutputLayout::Planes444 | OutputLayout::Linear444
+            ),
             "packed 4:4:4 does not use native 4:4:4 targets"
         );
         anyhow::ensure!(
@@ -152,7 +165,11 @@ impl Converter {
         require_format_support(
             &self.compute.device,
             self.layout.texture_format(),
-            D3D12_FORMAT_SUPPORT1_TEXTURE2D,
+            if self.layout == OutputLayout::Linear444 {
+                D3D12_FORMAT_SUPPORT1_BUFFER
+            } else {
+                D3D12_FORMAT_SUPPORT1_TEXTURE2D
+            },
             D3D12_FORMAT_SUPPORT2_NONE,
         )?;
         for &plane in self.layout.uav_formats() {
@@ -230,7 +247,8 @@ impl Converter {
                 InitialPipeline::Yuv
                 | InitialPipeline::PackedYuv
                 | InitialPipeline::Ayuv
-                | InitialPipeline::Planes444 => (Some((root, pso)), None),
+                | InitialPipeline::Planes444
+                | InitialPipeline::Linear444 => (Some((root, pso)), None),
                 InitialPipeline::Planar => (None, Some((root, pso))),
             };
             let heap: ID3D12DescriptorHeap =

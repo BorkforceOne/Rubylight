@@ -39,6 +39,27 @@ fn the_planes_are_stacked_in_one_shared_texture() {
     }
 }
 
+#[test]
+fn shared_linear_planes_have_a_padded_stride_and_one_typed_uav() {
+    let layout = OutputLayout::Linear444;
+    assert_eq!(layout.uav_formats(), &[DXGI_FORMAT_R16_UINT]);
+    assert_eq!(layout.heap_flags(), D3D12_HEAP_FLAG_SHARED);
+    assert_eq!(layout.fence_flags(), D3D12_FENCE_FLAG_SHARED);
+    assert_eq!(layout.shader_entry(), b"yuv444_linear_cs\0");
+    assert_eq!(
+        InitialPipeline::Linear444.shader_entry(),
+        layout.shader_entry()
+    );
+    assert_eq!(
+        layout.menu_entry(false, 0),
+        (&b"yuv444_linear_menu_cs\0"[..], [1, 1])
+    );
+    assert_eq!(linear_pitch(326), 768);
+    assert_eq!(linear_elements(326, 180), 384 * 180 * 3);
+    assert_eq!(linear_pitch(3840), 7680);
+    assert_eq!(linear_elements(3840, 2160) * 2, 49_766_400);
+}
+
 /// Bars whose colours all differ, over a ramp in every channel.
 fn picture(hdr: bool) -> Image {
     let (width, height) = SIZE;
@@ -93,7 +114,7 @@ fn gpu_compute_planes_444_match_d3d11() -> Result<()> {
         let mut reference = gpu_color::Converter::new(&gpu, &config, source)?;
         reference.set_luminance(LUMINANCE);
         let expected = gpu_color::readback(&gpu, reference.convert(&image)?.as_ref())?;
-        let mut converter = Converter::new_planes444(compute.clone(), SIZE.0, SIZE.1)?;
+        let mut converter = Converter::new_planes444(compute.clone(), SIZE.0, SIZE.1, false)?;
         assert!(converter.enable_focus(16).is_err());
         converter.values = gpu_color::frame_constants(&config, &image, LUMINANCE);
         let opened = compute.open(&image.texture)?;

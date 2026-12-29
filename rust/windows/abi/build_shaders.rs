@@ -50,7 +50,7 @@ const PLACEHOLDERS_ENV: &str = "BUTTERPOLLO_SHADER_PLACEHOLDERS";
 #[cfg(any(windows, test))]
 const CACHE_SCHEMA_VERSION: &[u8] = b"rl-dxbc-v1\0";
 
-const ENTRIES: [(&str, &str); 20] = [
+const ENTRIES: [(&str, &str); 22] = [
     ("yuv420_cs", "cs_5_0"),
     ("chroma_pack_cs", "cs_5_0"),
     ("pyro_cs", "cs_5_0"),
@@ -66,6 +66,8 @@ const ENTRIES: [(&str, &str); 20] = [
     ("yuv444_ayuv_cs", "cs_5_0"),
     ("yuv444_ayuv_menu_cs", "cs_5_0"),
     ("yuv444_ayuv_focus_cs", "cs_5_0"),
+    ("yuv444_linear_cs", "cs_5_0"),
+    ("yuv444_linear_menu_cs", "cs_5_0"),
     ("yuv444_planes_cs", "cs_5_0"),
     ("yuv444_planes_menu_cs", "cs_5_0"),
     // HDR dynamic metadata statistics (`compute_hdr_stats.rs`).

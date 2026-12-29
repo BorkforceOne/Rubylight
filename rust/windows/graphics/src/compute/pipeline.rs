@@ -403,6 +403,8 @@ pub(crate) enum OutputLayout {
     /// 10-bit native 4:4:4: Y, U and V below each other in one `R16_UINT` texture, shared
     /// because CUDA reads it.
     Planes444,
+    /// Shared row-major R16_UINT buffer for CUDA.
+    Linear444,
 }
 
 impl OutputLayout {
@@ -414,25 +416,25 @@ impl OutputLayout {
             Self::Nv12 => DXGI_FORMAT_NV12,
             Self::P010 => DXGI_FORMAT_P010,
             Self::Ayuv => DXGI_FORMAT_AYUV,
-            Self::Planes444 => DXGI_FORMAT_R16_UINT,
+            Self::Planes444 | Self::Linear444 => DXGI_FORMAT_R16_UINT,
         }
     }
     /// The texture's rows for a picture of `height`.
     pub(crate) const fn rows(self, height: u32) -> u32 {
         match self {
-            Self::Planes444 => height * 3,
+            Self::Planes444 | Self::Linear444 => height * 3,
             Self::Nv12 | Self::P010 | Self::Ayuv => height,
         }
     }
     pub(super) const fn heap_flags(self) -> D3D12_HEAP_FLAGS {
         match self {
-            Self::Planes444 => D3D12_HEAP_FLAG_SHARED,
+            Self::Planes444 | Self::Linear444 => D3D12_HEAP_FLAG_SHARED,
             Self::Nv12 | Self::P010 | Self::Ayuv => D3D12_HEAP_FLAG_NONE,
         }
     }
     pub(super) const fn fence_flags(self) -> D3D12_FENCE_FLAGS {
         match self {
-            Self::Planes444 => D3D12_FENCE_FLAG_SHARED,
+            Self::Planes444 | Self::Linear444 => D3D12_FENCE_FLAG_SHARED,
             Self::Nv12 | Self::P010 | Self::Ayuv => D3D12_FENCE_FLAG_NONE,
         }
     }
@@ -443,7 +445,7 @@ impl OutputLayout {
             Self::Nv12 => &[DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM],
             Self::P010 => &[DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R16G16_UNORM],
             Self::Ayuv => &[DXGI_FORMAT_R8G8B8A8_UINT],
-            Self::Planes444 => &[DXGI_FORMAT_R16_UINT],
+            Self::Planes444 | Self::Linear444 => &[DXGI_FORMAT_R16_UINT],
         }
     }
     pub(crate) const fn uav_count(self) -> u32 {
@@ -453,6 +455,7 @@ impl OutputLayout {
         match self {
             Self::Nv12 | Self::P010 => b"yuv420_cs\0",
             Self::Ayuv => b"yuv444_ayuv_cs\0",
+            Self::Linear444 => b"yuv444_linear_cs\0",
             Self::Planes444 => b"yuv444_planes_cs\0",
         }
     }
@@ -461,6 +464,7 @@ impl OutputLayout {
             Self::Nv12 | Self::P010 => b"yuv420_focus_cs\0",
             Self::Ayuv => b"yuv444_ayuv_focus_cs\0",
             // `enable_focus` refuses it.
+            Self::Linear444 => b"yuv444_linear_cs\0",
             Self::Planes444 => b"yuv444_planes_cs\0",
         }
     }
@@ -471,6 +475,7 @@ impl OutputLayout {
     ) -> (&'static [u8], [u32; 2]) {
         match (self, packs_chroma, packing) {
             (Self::Ayuv, _, _) => (b"yuv444_ayuv_menu_cs\0", [1, 1]),
+            (Self::Linear444, _, _) => (b"yuv444_linear_menu_cs\0", [1, 1]),
             (Self::Planes444, _, _) => (b"yuv444_planes_menu_cs\0", [1, 1]),
             (_, false, _) => (b"yuv420_menu_cs\0", [2, 2]),
             (_, true, 2) => (b"chroma_pack_menu_cs\0", [2, 2]),
@@ -480,7 +485,9 @@ impl OutputLayout {
     pub(crate) const fn dispatch_groups(self, width: u32, height: u32) -> (u32, u32) {
         match self {
             Self::Nv12 | Self::P010 => ((width / 2).div_ceil(8), (height / 2).div_ceil(8)),
-            Self::Ayuv | Self::Planes444 => (width.div_ceil(16), height.div_ceil(16)),
+            Self::Ayuv | Self::Planes444 | Self::Linear444 => {
+                (width.div_ceil(16), height.div_ceil(16))
+            }
         }
     }
     /// Dispatch groups accounting for packed 4:4:4 v2, where each thread owns

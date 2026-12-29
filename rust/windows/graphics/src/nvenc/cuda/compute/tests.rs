@@ -11,6 +11,8 @@ const FENCE_VALUE: u64 = 7;
 /// A picture the driver double takes, of any size up to 16 MiB, with a shared fence.
 pub(in crate::nvenc) fn shared_with_fence(value: u64) -> Shared {
     Shared {
+        linear: false,
+        resource: None,
         handle: HANDLE(NT as _),
         _owner: None,
         bytes: 16 << 20,
@@ -69,6 +71,25 @@ unsafe extern "C" fn import(
         *out = ptr::without_provenance_mut(1);
     }
     call("import")
+}
+unsafe extern "C" fn map_buffer(
+    out: *mut CUdeviceptr,
+    memory: CUexternalMemory,
+    desc: *const CUDA_EXTERNAL_MEMORY_BUFFER_DESC,
+) -> CUresult {
+    // SAFETY: the importer passes two live locals.
+    unsafe {
+        let desc = &*desc;
+        assert_eq!((memory as usize, desc.offset, desc.flags), (1, 0, 0));
+        assert_eq!(desc.reserved, [0; 16]);
+        assert_eq!(desc.size, 256 * 3 * 64);
+        *out = if REFUSE.get() == "null_buffer" {
+            0
+        } else {
+            0x9000
+        };
+    }
+    call("map_buffer")
 }
 unsafe extern "C" fn map(
     out: *mut CUmipmappedArray,
@@ -162,6 +183,7 @@ unsafe extern "C" fn destroy(memory: CUexternalMemory) -> CUresult {
 pub(super) fn driver() -> Driver {
     Driver {
         import,
+        buffer: Some(map_buffer),
         map,
         level,
         describe,
@@ -266,6 +288,44 @@ fn a_picture_is_imported_once_and_refreshed_without_per_frame_sync_or_reimport()
     assert_eq!(calls(), "wait_sem copy");
     drop(input);
     assert_eq!(calls(), "sync destroy_sem unmap destroy free");
+    Ok(())
+}
+
+#[test]
+fn shared_buffers_require_a_mapping_and_a_fence_and_retain_unfinished_waits() -> Result<()> {
+    let mut importer = importer();
+    let shared = Shared {
+        linear: true,
+        ..shared()
+    };
+    let map = importer.driver.buffer.take();
+    assert!(importer.input(shared.clone(), 64, 64).is_err());
+    assert_eq!(calls(), "import destroy");
+    importer.driver.buffer = map;
+    refuse("null_buffer");
+    assert!(importer.input(shared.clone(), 64, 64).is_err());
+    assert_eq!(calls(), "import map_buffer destroy");
+    refuse("");
+    let input = importer.input(shared.clone(), 64, 64)?;
+    assert_eq!(calls(), "import map_buffer import_sem");
+    assert!(
+        importer
+            .refresh(
+                &input,
+                Shared {
+                    fence: None,
+                    ..shared.clone()
+                }
+            )
+            .is_err()
+    );
+    assert_eq!(calls(), "");
+    importer.refresh(&input, shared)?;
+    assert_eq!(calls(), "wait_sem");
+    refuse("drain");
+    drop(input);
+    assert_eq!(calls(), "sync drain");
+    refuse("");
     Ok(())
 }
 
@@ -429,6 +489,9 @@ fn finish_copy_reports_still_running_when_context_enter_fails() -> Result<()> {
 #[test]
 fn the_descriptors_match_the_windows_cuda_abi() {
     use std::mem::{offset_of, size_of};
+    assert_eq!(size_of::<CUDA_EXTERNAL_MEMORY_BUFFER_DESC>(), 88);
+    assert_eq!(offset_of!(CUDA_EXTERNAL_MEMORY_BUFFER_DESC, size), 8);
+    assert_eq!(offset_of!(CUDA_EXTERNAL_MEMORY_BUFFER_DESC, flags), 16);
     assert_eq!(size_of::<CUDA_EXTERNAL_MEMORY_HANDLE_DESC>(), 104);
     assert_eq!(offset_of!(CUDA_EXTERNAL_MEMORY_HANDLE_DESC, handle), 8);
     assert_eq!(offset_of!(CUDA_EXTERNAL_MEMORY_HANDLE_DESC, size), 24);

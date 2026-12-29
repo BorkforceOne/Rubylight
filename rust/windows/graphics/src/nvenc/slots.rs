@@ -133,9 +133,22 @@ impl Session {
         let status =
             unsafe { (self.functions.nvEncRegisterResource.unwrap())(self.raw, &mut register) };
         self.slots[index].registered = register.registeredResource;
-        self.check(status, "register GPU input")?;
-        if register.registeredResource.is_null() {
-            bail!("NVENC returned no registered resource");
+        let registered = self.check(status, "register GPU input").and_then(|()| {
+            anyhow::ensure!(
+                !register.registeredResource.is_null(),
+                "NVENC returned no registered resource"
+            );
+            Ok(())
+        });
+        if self.slots[index]
+            .input
+            .cuda
+            .as_ref()
+            .is_some_and(cuda::Input::linear)
+        {
+            registered.context(beside::LinearRefused)?;
+        } else {
+            registered?;
         }
         let readback = self.slots[index]
             .input
@@ -294,8 +307,7 @@ impl Session {
             }),
         })
     }
-    /// The input with a compute conversion's texture `key` in it, copied from `shared`. The input
-    /// and its registration stay with the texture, and only the copy is made again.
+    /// One registration per pooled target. Order each conversion on the bound CUDA stream.
     pub(super) fn imported_slot(
         &mut self,
         importer: &cuda::compute::Importer,
@@ -306,9 +318,20 @@ impl Session {
             bail!("an imported NVENC input needs a CUDA session and a texture");
         }
         self.alive()?;
-        let Some(index) = self.slots.iter().position(|slot| slot.input.key == key) else {
-            let input = importer.input(shared, self.stream.width, self.stream.height)?;
-            return self.slot(Input {
+        let cached = self.slots.iter().position(|slot| slot.input.key == key);
+        let index = if let Some(index) = cached {
+            if self.slot_pending(index) || !self.slots[index].mapped.is_null() {
+                bail!("NVENC input is still in flight");
+            }
+            index
+        } else {
+            let prepared = importer.input(shared.clone(), self.stream.width, self.stream.height);
+            let input = if shared.linear {
+                prepared.context(beside::LinearRefused)?
+            } else {
+                prepared?
+            };
+            let index = self.slot(Input {
                 key,
                 raw: input.pointer as usize as *mut c_void,
                 kind: _NV_ENC_INPUT_RESOURCE_TYPE_NV_ENC_INPUT_RESOURCE_TYPE_CUDADEVICEPTR,
@@ -316,11 +339,13 @@ impl Session {
                 _texture: None,
                 cuda: Some(input),
                 d3d12: None,
-            });
+            })?;
+            if !shared.linear {
+                // Allocation already queued the first array copy.
+                return Ok(index);
+            }
+            index
         };
-        if self.slot_pending(index) || !self.slots[index].mapped.is_null() {
-            bail!("NVENC input is still in flight");
-        }
         let input = self.slots[index].input.cuda.as_ref();
         if let Err(error) = importer.refresh(input.context("not an imported NVENC input")?, shared)
         {
@@ -330,10 +355,12 @@ impl Session {
             }
             return Err(error);
         }
-        self.surfaces_444.record_hit(key);
+        if cached.is_some() {
+            self.surfaces_444.record_hit(key);
+        }
         Ok(index)
     }
-    /// Wait for an imported slot's queued CUDA copy after a failed `submit_frame`, forgetting the
+    /// Wait for an imported slot's queued CUDA work after a failed `submit_frame`, forgetting the
     /// slot's CUDA memory if completion cannot be proved.
     pub(super) fn finish_imported_slot(
         &mut self,

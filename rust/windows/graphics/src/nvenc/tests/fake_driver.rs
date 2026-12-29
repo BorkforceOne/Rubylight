@@ -318,6 +318,15 @@ unsafe extern "C" fn register(
         assert_eq!((point.bWait(), point.bSignal()), (1, 0));
         Some((point.pFence as usize, point.waitValue))
     };
+    if p.resourceType == _NV_ENC_INPUT_RESOURCE_TYPE_NV_ENC_INPUT_RESOURCE_TYPE_CUDADEVICEPTR {
+        let pointer = p.resourceToRegister as usize;
+        if state(|d| {
+            d.cuda_inputs.push((pointer, p.width, p.height, p.pitch));
+            d.reject_linear && pointer == 0x9000
+        }) {
+            return _NVENCSTATUS_NV_ENC_ERR_INVALID_PARAM;
+        }
+    }
     p.registeredResource = p.resourceToRegister;
     state(|d| {
         assert!(
