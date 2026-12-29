@@ -161,8 +161,6 @@ test('WorkDiagnosticsCard renders expanded metrics, null dashes, and capability-
       },
       onclose: () => {},
       onretrystream: () => {},
-      onfallbackhevc: () => {},
-      canFallbackHevc: true,
       onresetdisplay: () => {},
       canResetDisplay: true,
     },
@@ -170,7 +168,7 @@ test('WorkDiagnosticsCard renders expanded metrics, null dashes, and capability-
   for (const label of ['Packet loss', 'Decoding', 'Chroma', 'Screen', '1.2%', '4.5 ms', '4:4:4', '120 Hz', '2.3 ms jitter', '2 dropped']) {
     assert.ok(fullHtml.includes(label), `expected ${label}`);
   }
-  for (const btn of ['Refresh picture', 'Use HEVC', 'Reset display']) {
+  for (const btn of ['Refresh picture', 'Reset display']) {
     assert.ok(fullHtml.includes(btn), `expected button ${btn}`);
   }
 
@@ -193,8 +191,6 @@ test('WorkDiagnosticsCard renders expanded metrics, null dashes, and capability-
       },
       onclose: () => {},
       onretrystream: () => {},
-      onfallbackhevc: () => {},
-      canFallbackHevc: false,
       onresetdisplay: () => {},
       canResetDisplay: false,
     },

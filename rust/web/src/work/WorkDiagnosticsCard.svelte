@@ -12,8 +12,6 @@
     onclose,
     onreauthorize,
     onretrystream,
-    onfallbackhevc,
-    canFallbackHevc = false,
     onresetdisplay,
     canResetDisplay = true,
   }: {
@@ -22,15 +20,12 @@
     onclose: () => void;
     onreauthorize?: () => void;
     onretrystream?: () => void;
-    onfallbackhevc?: () => void;
-    canFallbackHevc?: boolean;
     onresetdisplay?: () => void;
     canResetDisplay?: boolean;
   } = $props();
 
-  const showFallbackHevc = $derived(Boolean(onfallbackhevc && canFallbackHevc));
   const showResetDisplay = $derived(Boolean(onresetdisplay && canResetDisplay));
-  const hasRecovery = $derived(Boolean(onretrystream || showFallbackHevc || showResetDisplay));
+  const hasRecovery = $derived(Boolean(onretrystream || showResetDisplay));
 
   /** What is only a fact has no state beside it. */
   const LABELS: Readonly<Record<WorkDiagnosticItem['state'], string>> = { ok: 'OK', warn: 'Limited', blocked: 'Blocked', info: '' };
@@ -55,7 +50,6 @@
 
 {#snippet recover()}
   {#if onretrystream}<WorkButton onclick={onretrystream}>Refresh picture</WorkButton>{/if}
-  {#if showFallbackHevc && onfallbackhevc}<WorkButton onclick={onfallbackhevc}>Use HEVC</WorkButton>{/if}
   {#if showResetDisplay && onresetdisplay}<WorkButton onclick={onresetdisplay}>Reset display</WorkButton>{/if}
   {#if onreauthorize}<WorkButton onclick={onreauthorize}>Use a new code</WorkButton>{/if}
 {/snippet}

@@ -2262,7 +2262,6 @@
               onclose={() => (activeDrawer = null)}
               onreauthorize={handleDisconnect}
               onretrystream={handleRetryStream}
-              canFallbackHevc={false}
               onresetdisplay={handleResetDisplay}
               canResetDisplay={!linuxHost && grant.role === 'controller' && Boolean(activeDisplay)}
             />

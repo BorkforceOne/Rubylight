@@ -259,7 +259,7 @@ test('gamepad loop helpers and Play/Guest stop rAF cleanly when no pads (or Back
 test('/work hides Fallback to HEVC and refreshes live stream softly via keyframe', () => {
   const workSrc = src('./src/work/Work.svelte');
   assert.doesNotMatch(workSrc, /handleFallbackHevc|onfallbackhevc/);
-  assert.match(workSrc, /canFallbackHevc=\{false\}/);
+  assert.doesNotMatch(workSrc, /canFallbackHevc/);
 
   // Retry stream uses live keyframe request and never replays a spent grant via attachWorkstation.
   const retryBody = workSrc.slice(workSrc.indexOf('function handleRetryStream()'), workSrc.indexOf('function handleResetDisplay()'));
