@@ -105,84 +105,12 @@ impl FrameOptions {
 /// Datagram storage for one video FEC block.
 pub type PacketBlock = Vec<Vec<u8>>;
 
-/// A pooled FEC block alongside its count of filled packets in `0..=block.len()`.
-pub type PooledBlock = (PacketBlock, usize);
-
-/// Maximum shard buffers retained per recycled [`PacketBlock`]. Covers all
-/// GF(2^8) blocks (<= 255 packets) and high-bitrate steady-state GF(2^16)
-/// blocks (~1.4 MiB/block) with zero per-frame reallocation while promptly
-/// releasing multi-thousand-packet IDR or PyroWave burst tails.
-pub const RECYCLED_BLOCK_MAX_PACKETS: usize = 1024;
-
-/// Maximum total shard buffers retained across a sender's block pool
-/// (~5.9 MiB at 1440-byte packets), matching 16 full GF(2^8) blocks (4080)
-/// or 4 full 1024-packet GF(2^16) blocks in flight.
-pub const RECYCLED_POOL_MAX_PACKETS: usize = 4096;
-
-/// Shrinks an oversized burst [`PacketBlock`] back to [`RECYCLED_BLOCK_MAX_PACKETS`]
-/// before returning it to a reuse pool.
-pub fn trim_recycled_block(block: &mut PacketBlock) {
-    if block.len() > RECYCLED_BLOCK_MAX_PACKETS {
-        block.truncate(RECYCLED_BLOCK_MAX_PACKETS);
-        block.shrink_to(RECYCLED_BLOCK_MAX_PACKETS);
-    }
-}
-
-/// Blocks the paced sender has sent, for the packetizer to fill again instead
-/// of allocating every packet of every frame. First in, first out: a frame's
-/// blocks come back in order, so the next frame's block takes the buffer of
-/// the same block before it, which already has its size.
-#[derive(Default)]
-pub struct BlockPool(std::sync::Mutex<std::collections::VecDeque<PacketBlock>>);
-
-impl BlockPool {
-    /// Blocks kept; more are freed. A large PyroWave frame takes about a dozen.
-    const KEEP: usize = 16;
-
-    pub fn take(&self) -> PacketBlock {
-        self.0.lock().unwrap().pop_front().unwrap_or_default()
-    }
-
-    pub fn give(&self, mut block: PacketBlock) {
-        if block.is_empty() && block.capacity() == 0 {
-            return;
-        }
-        trim_recycled_block(&mut block);
-        let mut blocks = self.0.lock().unwrap();
-        let pooled_packets: usize = blocks.iter().map(Vec::len).sum();
-        if blocks.len() < Self::KEEP
-            && pooled_packets.saturating_add(block.len()) <= RECYCLED_POOL_MAX_PACKETS
-        {
-            blocks.push_back(block);
-            return;
-        }
-        drop(blocks);
-        drop(block);
-    }
-
-    /// A block taken but not filled goes back first in line.
-    pub(crate) fn unused(&self, mut block: PacketBlock) {
-        if block.is_empty() && block.capacity() == 0 {
-            return;
-        }
-        trim_recycled_block(&mut block);
-        let mut blocks = self.0.lock().unwrap();
-        let pooled_packets: usize = blocks.iter().map(Vec::len).sum();
-        if blocks.len() < Self::KEEP
-            && pooled_packets.saturating_add(block.len()) <= RECYCLED_POOL_MAX_PACKETS
-        {
-            blocks.push_front(block);
-            return;
-        }
-        drop(blocks);
-        drop(block);
-    }
-
-    #[cfg(test)]
-    fn len(&self) -> usize {
-        self.0.lock().unwrap().len()
-    }
-}
+#[cfg(test)]
+mod reference;
+#[cfg(test)]
+pub(crate) use reference::BlockPool;
+#[cfg(test)]
+use reference::{RECYCLED_BLOCK_MAX_PACKETS, RECYCLED_POOL_MAX_PACKETS};
 
 pub use rubylight_wire::packet::{
     ControlCipher, ControlCiphers, LegacyInput, ReplayWindow, control_header, decrypt_control,
@@ -427,41 +355,6 @@ impl VideoPacketizer {
             Some(fec),
         )
     }
-    /// Prepare each FEC block only when the sender needs it. Earlier blocks
-    /// can leave while later blocks still need framing, parity and encryption.
-    /// Dropping the iterator discards the unsent remainder of this frame.
-    pub fn pyrowave_blocks<'a>(
-        &'a mut self,
-        payload: impl Into<Payload<'a>>,
-        timestamp: u32,
-        latency_us: u64,
-        fec: PyrowaveFec,
-    ) -> Result<(usize, bool, impl Iterator<Item = Result<PacketBlock>> + 'a)> {
-        self.pyrowave_blocks_in(payload, timestamp, latency_us, fec, None)
-    }
-    /// [`Self::pyrowave_blocks`], building each block in a buffer from `pool`
-    /// when there is one, so a sent block's packets are filled again.
-    pub fn pyrowave_blocks_in<'a>(
-        &'a mut self,
-        payload: impl Into<Payload<'a>>,
-        timestamp: u32,
-        latency_us: u64,
-        fec: PyrowaveFec,
-        pool: Option<&'a BlockPool>,
-    ) -> Result<(usize, bool, impl Iterator<Item = Result<PacketBlock>> + 'a)> {
-        let (count, limited, blocks) =
-            self.pyrowave_blocks_pooled(payload, timestamp, latency_us, fec, pool)?;
-        Ok((
-            count,
-            limited,
-            blocks.map(|item| {
-                item.map(|(mut packets, filled)| {
-                    packets.truncate(filled);
-                    packets
-                })
-            }),
-        ))
-    }
     /// One frame framed with the stream's negotiated [`FecScheme`] and [`FrameOptions`].
     #[allow(clippy::too_many_arguments)]
     pub fn encode_scheme_with_options(
@@ -498,70 +391,7 @@ impl VideoPacketizer {
             }
         }
     }
-    /// Like [`Self::pyrowave_blocks_pooled`], appending a 64-bit LE capture-start timestamp when
-    /// `capture_start_us` is `Some`.
-    pub fn pyrowave_blocks_pooled_with_capture<'a>(
-        &'a mut self,
-        payload: impl Into<Payload<'a>>,
-        timestamp: u32,
-        latency_us: u64,
-        capture_start_us: Option<u64>,
-        fec: PyrowaveFec,
-        pool: Option<&'a BlockPool>,
-    ) -> Result<(usize, bool, impl Iterator<Item = Result<PooledBlock>> + 'a)> {
-        self.pyrowave_blocks_pooled_with_options(
-            payload,
-            timestamp,
-            latency_us,
-            fec,
-            pool,
-            FrameOptions::default().with_capture_start(capture_start_us),
-        )
-    }
-    /// [`Self::pyrowave_blocks_pooled`] with [`FrameOptions`] (ChaCha20 key, LTR flags, and
-    /// optional capture-start timestamp).
-    pub fn pyrowave_blocks_pooled_with_options<'a>(
-        &'a mut self,
-        payload: impl Into<Payload<'a>>,
-        timestamp: u32,
-        latency_us: u64,
-        fec: PyrowaveFec,
-        pool: Option<&'a BlockPool>,
-        options: FrameOptions,
-    ) -> Result<(usize, bool, impl Iterator<Item = Result<PooledBlock>> + 'a)> {
-        let (count, limited, mut next) = self.frame_blocks_with_options(
-            payload.into(),
-            true,
-            false,
-            timestamp,
-            latency_us,
-            Some(fec),
-            None,
-            options,
-            Self::fill_block,
-        )?;
-        let blocks = std::iter::from_fn(move || {
-            let mut packets = pool.map(BlockPool::take).unwrap_or_default();
-            match next(&mut packets) {
-                Ok(0) => {
-                    if let Some(pool) = pool {
-                        pool.unused(packets);
-                    }
-                    None
-                }
-                Ok(filled) => Some(Ok((packets, filled))),
-                Err(error) => {
-                    if let Some(pool) = pool {
-                        pool.give(packets);
-                    }
-                    Some(Err(error))
-                }
-            }
-        });
-        Ok((count, limited, blocks))
-    }
-    /// [`Self::pyrowave_blocks_pooled_with_options`] writing each block into a contiguous
-    /// [`PacketSlab`] from `pool` for zero per-packet heap allocations and single-`WSABUF` GSO.
+    /// Write each PyroWave FEC block into a contiguous slab from the sender's pool.
     pub fn pyrowave_blocks_slab_pooled_with_options<'a>(
         &'a mut self,
         payload: impl Into<Payload<'a>>,
@@ -603,26 +433,6 @@ impl VideoPacketizer {
         Ok((count, limited, blocks))
     }
 
-    /// [`Self::pyrowave_blocks_in`] returning `(PacketBlock, valid_count)`
-    /// without truncating `packets`, so pooled shard buffers are preserved
-    /// across alternating critical and detail block sizes.
-    pub fn pyrowave_blocks_pooled<'a>(
-        &'a mut self,
-        payload: impl Into<Payload<'a>>,
-        timestamp: u32,
-        latency_us: u64,
-        fec: PyrowaveFec,
-        pool: Option<&'a BlockPool>,
-    ) -> Result<(usize, bool, impl Iterator<Item = Result<PooledBlock>> + 'a)> {
-        self.pyrowave_blocks_pooled_with_options(
-            payload,
-            timestamp,
-            latency_us,
-            fec,
-            pool,
-            FrameOptions::default(),
-        )
-    }
     /// Build the next conventional FEC block in reusable shard buffers. The
     /// returned count selects its packets; zero means the frame is finished.
     /// Later blocks are never built if the sender abandons this frame.
@@ -666,29 +476,6 @@ impl VideoPacketizer {
             latency_us,
             plan,
             FrameOptions::default(),
-        )
-    }
-    /// Like [`Self::conventional_blocks_planned`], appending a 64-bit LE capture-start timestamp
-    /// when `capture_start_us` is `Some`.
-    #[allow(clippy::too_many_arguments)]
-    pub fn conventional_blocks_planned_with_capture<'a>(
-        &'a mut self,
-        payload: &'a [u8],
-        idr: bool,
-        after_invalidation: bool,
-        timestamp: u32,
-        latency_us: u64,
-        capture_start_us: Option<u64>,
-        plan: &ConventionalPlan,
-    ) -> Result<(usize, impl FnMut(&mut PacketBlock) -> Result<usize> + 'a)> {
-        self.conventional_blocks_planned_with_options(
-            payload,
-            idr,
-            after_invalidation,
-            timestamp,
-            latency_us,
-            plan,
-            FrameOptions::default().with_capture_start(capture_start_us),
         )
     }
     /// [`Self::conventional_blocks_planned`] with [`FrameOptions`] (LTR `extra_flags`, optional

@@ -20,8 +20,7 @@ use rubylight_wire::fec::Gf16Encoder;
 use std::cell::RefCell;
 
 use crate::packet::{
-    BlockPool, FrameOptions, InlineBlocks, PacketBlock, PacketSlab, PooledBlock, SlabPool,
-    VideoPacketizer,
+    FrameOptions, InlineBlocks, PacketBlock, PacketSlab, SlabPool, VideoPacketizer,
 };
 use crate::pyrowave::Payload;
 pub use rubylight_protocol::fec_gf16::{
@@ -715,50 +714,6 @@ impl VideoPacketizer {
             Ok(needed)
         };
         Ok((packet_count, blocks_out, next))
-    }
-
-    /// Pooled iterator over GF(2^16) FEC blocks drawing reusable [`PacketBlock`]s from `pool`,
-    /// mirroring [`Self::pyrowave_blocks_pooled_with_options`].
-    #[allow(clippy::too_many_arguments)]
-    pub fn gf16_blocks_pooled_with_options<'a>(
-        &'a mut self,
-        payload: impl Into<Payload<'a>>,
-        idr: bool,
-        after_invalidation: bool,
-        timestamp: u32,
-        latency_us: u64,
-        fec: Gf16Fec,
-        pool: Option<&'a BlockPool>,
-        options: FrameOptions,
-    ) -> Result<(usize, impl Iterator<Item = Result<PooledBlock>> + 'a)> {
-        let (packet_count, _, mut next) = self.gf16_blocks_inner(
-            payload.into(),
-            idr,
-            after_invalidation,
-            timestamp,
-            latency_us,
-            fec,
-            options,
-        )?;
-        let blocks = std::iter::from_fn(move || {
-            let mut packets = pool.map(BlockPool::take).unwrap_or_default();
-            match next(&mut packets) {
-                Ok(0) => {
-                    if let Some(pool) = pool {
-                        pool.unused(packets);
-                    }
-                    None
-                }
-                Ok(filled) => Some(Ok((packets, filled))),
-                Err(error) => {
-                    if let Some(pool) = pool {
-                        pool.give(packets);
-                    }
-                    Some(Err(error))
-                }
-            }
-        });
-        Ok((packet_count, blocks))
     }
 
     /// Build each GF(2^16) FEC block into a caller-provided contiguous [`PacketSlab`],
