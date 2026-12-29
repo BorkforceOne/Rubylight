@@ -1794,8 +1794,8 @@ export const features: Feature[] = [
     area: 'yours',
     name: { en: 'Set it up from your phone', de: 'Vom Handy aus eingerichtet' },
     text: {
-      en: 'Rubylight’s settings open in the browser, in 15 languages. The search finds everything, and pictures show what a choice changes.',
-      de: 'Die Einstellungen von Rubylight öffnen sich im Browser, in 15 Sprachen, auch auf Deutsch. Die Suche findet alles, und Bilder zeigen, was eine Wahl verändert.',
+      en: 'Rubylight’s settings open in the browser, in 15 languages. Every page is there at once, the search finds everything, and pictures show what a choice changes.',
+      de: 'Die Einstellungen von Rubylight öffnen sich im Browser, in 15 Sprachen, auch auf Deutsch. Jede Seite ist sofort da, die Suche findet alles, und Bilder zeigen, was eine Wahl verändert.',
     },
     on: 'any',
     guide: 'everyday-use/#the-console',
