@@ -68,22 +68,22 @@ pub(super) struct Tone {
     method_b: Option<MethodB>,
     tables: Option<Tables>,
     /// For pictures past [`ONE_THREAD`]. It ends with the encoder, where Rayon's global pool would
-    /// keep a thread for every core until the host exits.
-    pool: Option<rayon::ThreadPool>,
+    /// keep a thread for every core until the host exits. `Some(None)`: its threads did not start.
+    pool: Option<Option<rayon::ThreadPool>>,
 }
 /// The codec probe's pictures and smaller ones are not worth starting threads for.
 const ONE_THREAD: usize = 640 * 480;
-fn pool(kept: &mut Option<rayon::ThreadPool>, pixels: usize) -> Option<&rayon::ThreadPool> {
+fn pool(kept: &mut Option<Option<rayon::ThreadPool>>, pixels: usize) -> Option<&rayon::ThreadPool> {
     if pixels <= ONE_THREAD {
         return None;
     }
-    if kept.is_none() {
-        *kept = rayon::ThreadPoolBuilder::new()
+    kept.get_or_insert_with(|| {
+        rayon::ThreadPoolBuilder::new()
             .thread_name(|index| format!("tone-map-{index}"))
             .build()
-            .ok();
-    }
-    kept.as_ref()
+            .ok()
+    })
+    .as_ref()
 }
 impl Tone {
     pub fn new(stream: &Negotiated) -> Self {
@@ -441,8 +441,12 @@ mod tests {
         let probe = run(&mut tone, 640, 480);
         assert!(tone.pool.is_none());
         let large = run(&mut tone, 640, 960);
-        assert!(tone.pool.is_some());
+        assert!(matches!(tone.pool, Some(Some(_))));
         assert!(large[..probe.len()] == probe && large[probe.len()..] == probe);
+        // Threads that did not start are not tried again for every picture.
+        tone.pool = Some(None);
+        assert!(run(&mut tone, 640, 960) == large);
+        assert!(matches!(tone.pool, Some(None)));
     }
     #[test]
     fn only_other_curves_are_changed() {

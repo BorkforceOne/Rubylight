@@ -67,12 +67,10 @@ const KEPT: usize = 4;
 
 /// Free the kept lists; see [`super::clear_after_stream`].
 pub(super) fn clear_spares() {
-    drop(std::mem::take(
-        &mut *SPARE.lock().unwrap_or_else(PoisonError::into_inner),
-    ));
-    drop(std::mem::take(
-        &mut *SPARE_STARTS.lock().unwrap_or_else(PoisonError::into_inner),
-    ));
+    // Freed outside the locks.
+    let pieces = std::mem::take(&mut *SPARE.lock().unwrap_or_else(PoisonError::into_inner));
+    let starts = std::mem::take(&mut *SPARE_STARTS.lock().unwrap_or_else(PoisonError::into_inner));
+    drop((pieces, starts));
 }
 
 /// How many piece and packet-start lists are kept.

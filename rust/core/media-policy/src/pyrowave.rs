@@ -559,9 +559,9 @@ const KEPT: usize = 8;
 /// Free the lists kept between frames once no stream is left to reuse them.
 pub(crate) fn clear_after_stream(active: usize) {
     if active == 0 {
-        drop(std::mem::take(
-            &mut *RECORDS.lock().unwrap_or_else(PoisonError::into_inner),
-        ));
+        // Freed outside the lock.
+        let freed = std::mem::take(&mut *RECORDS.lock().unwrap_or_else(PoisonError::into_inner));
+        drop(freed);
         framing::clear_spares();
     }
 }
