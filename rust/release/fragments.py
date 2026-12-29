@@ -27,6 +27,8 @@ def read(directory):
         if lines and lines[0].startswith('# '):
             lines = lines[1:]
         lines = [line for line in lines if line.strip()]
+        if lines[:1] == ['## en']:
+            lines = lines[1:]
         if not lines or not lines[0].startswith('- '):
             raise SystemExit(f'{path}: a fragment is a list of "- " bullets, and it has none')
         stray = [line for line in lines if not line.startswith('- ') and not line[:1].isspace()]
