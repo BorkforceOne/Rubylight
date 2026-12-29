@@ -168,10 +168,22 @@ static int share_picture(struct rl_surfaces *c, int i)
 						  &(CUDA_EXTERNAL_MEMORY_BUFFER_DESC){ .size = c->size })) == CUDA_SUCCESS ? 0 : -1;
 }
 
+static struct rl_surfaces *new_pool(void)
+{
+	struct rl_surfaces *c = av_mallocz(sizeof(*c));
+	if (!c) return NULL;
+	atomic_init(&c->owners, 1);
+	for (int i = 0; i < PICTURES; i++) {
+		c->leases[i].pool = c;
+		atomic_init(&c->leases[i].busy, 0);
+	}
+	return c;
+}
+
 struct rl_surfaces *rl_surfaces_open(AVBufferRef *vulkan, AVBufferRef *vaapi, AVBufferRef *drm,
 				     const struct rl_settings *s, enum AVPixelFormat format, char *error, size_t room)
 {
-	struct rl_surfaces *c = av_mallocz(sizeof(*c));
+	struct rl_surfaces *c = new_pool();
 	PFN_vkGetDeviceProcAddr get;
 	AVHWFramesContext *frames;
 	CUcontext current;
@@ -179,7 +191,7 @@ struct rl_surfaces *rl_surfaces_open(AVBufferRef *vulkan, AVBufferRef *vaapi, AV
 
 	if (!c || !(c->vulkan = av_buffer_ref(vulkan))) {
 		snprintf(error, room, "no memory for the encoder");
-		av_free(c);
+		rl_surfaces_close(c);
 		return NULL;
 	}
 	c->vk = ((AVHWDeviceContext *)vulkan->data)->hwctx;
@@ -368,19 +380,14 @@ int rl_surfaces_frame(struct rl_surfaces *c, AVFrame *frame, char *error, size_t
 /* Real AVBufferRef ownership, with no CUDA or Vulkan objects. */
 int rl_test_surface_retirement(void)
 {
-	struct rl_surfaces *c = av_mallocz(sizeof(*c));
+	struct rl_surfaces *c = new_pool();
 	struct rl_linear to;
 	AVBufferRef *refs[PICTURES] = {0}, *extra = NULL;
 	uint8_t bytes[PICTURES];
 	char error[128];
 	int ret = -1;
 	if (!c) return -1;
-	atomic_init(&c->owners, 1);
 	c->size = 1;
-	for (int i = 0; i < PICTURES; i++) {
-		c->leases[i].pool = c;
-		atomic_init(&c->leases[i].busy, 0);
-	}
 	for (int i = 0; i < PICTURES; i++) {
 		if (rl_surfaces_next(c, &to, error, sizeof(error)) < 0 ||
 		    !(refs[i] = lend(c, &bytes[i]))) goto done;
@@ -396,5 +403,46 @@ done:
 	rl_surfaces_close(c);
 	av_buffer_unref(&extra);
 	for (int i = 0; i < PICTURES; i++) av_buffer_unref(&refs[i]);
+	return ret;
+}
+
+/* Drive production open through missing entry points and VA-API semaphore failure. */
+static VKAPI_ATTR VkResult VKAPI_CALL refuse_semaphore(VkDevice device, const VkSemaphoreCreateInfo *info,
+						       const VkAllocationCallbacks *alloc, VkSemaphore *out)
+{
+	return VK_ERROR_INITIALIZATION_FAILED;
+}
+
+static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL fake_device_proc(VkDevice device, const char *name)
+{
+	/* Only CreateSemaphore is called before the injected failure. */
+	return (PFN_vkVoidFunction)refuse_semaphore;
+}
+
+static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL fake_instance_proc(VkInstance instance, const char *name)
+{
+	return instance ? (PFN_vkVoidFunction)fake_device_proc : NULL;
+}
+
+int rl_test_surface_open(void)
+{
+	AVBufferRef *device = av_buffer_allocz(sizeof(AVHWDeviceContext));
+	AVVulkanDeviceContext vk = { .get_proc_addr = fake_instance_proc };
+	struct rl_settings settings = { .width = 64, .height = 64 };
+	char error[128];
+	int ret = -1;
+	if (!device) return -1;
+	((AVHWDeviceContext *)device->data)->hwctx = &vk;
+	for (int va = 0; va <= 1; va++) {
+		vk.inst = va ? (VkInstance)&vk : VK_NULL_HANDLE;
+		struct rl_surfaces *c = rl_surfaces_open(device, va ? device : NULL, NULL, &settings,
+							AV_PIX_FMT_NV12, error, sizeof(error));
+		if (c) { rl_surfaces_close(c); goto done; }
+		if (!strstr(error, va ? "VA-API" : "vkCreateBuffer") || av_buffer_get_ref_count(device) != 1)
+			goto done;
+	}
+	ret = 0;
+done:
+	av_buffer_unref(&device);
 	return ret;
 }

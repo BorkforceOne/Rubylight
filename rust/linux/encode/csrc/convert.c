@@ -338,6 +338,39 @@ static VkResult retire(struct rl_convert *c, struct slot *slot)
 	return r;
 }
 
+/* An unsuccessful encode may have queued the Vulkan read without returning
+ * a packet. Keep the compositor buffer until all submitted reads are done. */
+int rl_convert_wait_inputs(struct rl_convert *c)
+{
+	VkFence fences[SLOTS];
+	uint32_t count = 0;
+	if (!c) return 1;
+	for (int i = 0; i < SLOTS; i++)
+		if (c->slots[i].busy) fences[count++] = c->slots[i].fence;
+	return !count || c->WaitForFences(c->vk, count, fences, VK_TRUE, 1000000000ull) == VK_SUCCESS;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL check_wait(VkDevice device, uint32_t count, const VkFence *fences,
+						VkBool32 all, uint64_t timeout)
+{
+	int *calls = (int *)device;
+	(*calls)++;
+	if (count != 2 || !all || !timeout || fences[0] != (VkFence)1 || fences[1] != (VkFence)3)
+		return VK_ERROR_INITIALIZATION_FAILED;
+	return *calls == 1 ? VK_TIMEOUT : VK_SUCCESS;
+}
+
+int rl_test_conversion_wait(void)
+{
+	int calls = 0;
+	struct rl_convert c = { .vk = (VkDevice)&calls, .WaitForFences = check_wait };
+	if (!rl_convert_wait_inputs(&c) || calls) return -1;
+	c.slots[0] = (struct slot){ .busy = 1, .fence = (VkFence)1 };
+	c.slots[2] = (struct slot){ .busy = 1, .fence = (VkFence)3 };
+	if (rl_convert_wait_inputs(&c) || calls != 1) return -1;
+	return rl_convert_wait_inputs(&c) && calls == 2 ? 0 : -1;
+}
+
 static void free_layers(struct rl_convert *c, struct layers *l)
 {
 	if (l->mapped) c->UnmapMemory(c->vk, l->memory);

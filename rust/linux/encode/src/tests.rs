@@ -948,3 +948,21 @@ fn nvenc_close_drains_once_even_after_failed_flush() {
     // SAFETY: the fixture owns and closes each codec context.
     assert_eq!(unsafe { rl_test_nvenc_teardown() }, 0, "C assertion line");
 }
+
+#[test]
+fn nvenc_failed_open_releases_device_including_vaapi() {
+    unsafe extern "C" {
+        fn rl_test_surface_open() -> i32;
+    }
+    // SAFETY: fixture owns its fake devices and releases all references.
+    assert_eq!(unsafe { rl_test_surface_open() }, 0);
+}
+
+#[test]
+fn failed_encode_waits_for_every_busy_vulkan_input() {
+    unsafe extern "C" {
+        fn rl_test_conversion_wait() -> i32;
+    }
+    // SAFETY: fixture owns its fake fences and Vulkan dispatch table.
+    assert_eq!(unsafe { rl_test_conversion_wait() }, 0);
+}

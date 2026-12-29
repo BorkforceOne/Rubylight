@@ -453,6 +453,13 @@ int rl_av_pipeline(struct rl_av *e)
 	return 0;
 }
 
+int rl_av_wait_inputs(struct rl_av *e)
+{
+	if (rl_convert_wait_inputs(e->convert)) return 1;
+	rl_gpu_stop();
+	return 0;
+}
+
 int rl_av_drain(struct rl_av *e, rl_emit emit, void *context, char *error, size_t room)
 {
 	if (!e->pipeline.held) return 0;

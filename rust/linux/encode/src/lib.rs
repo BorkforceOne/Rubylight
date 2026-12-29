@@ -567,6 +567,16 @@ impl Encoder {
         Err(Error("two-picture encoding requires unopened NVENC".into()))
     }
 
+    /// After an error, wait for any queued Vulkan reads before recycling capture buffers.
+    /// If this fails, hardware is stopped and the caller must keep the source alive.
+    pub fn wait_for_inputs(&mut self) -> bool {
+        let Inner::Av(e) = self.inner else {
+            return true;
+        };
+        // SAFETY: exclusive access to the encoder and its conversion queue.
+        unsafe { ffi::rl_av_wait_inputs(e.as_ptr()) != 0 }
+    }
+
     /// Deliver the outstanding NVENC packet before a rate change or at end of input.
     pub fn drain_nvenc(
         &mut self,

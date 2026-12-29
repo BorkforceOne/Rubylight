@@ -26,7 +26,7 @@ fn only_strix_halo_refuses_av1() {
 }
 
 /// A picture that differs from the others, as a moving game does.
-fn picture(device: &Device, turn: u8) -> GpuImage {
+pub(super) fn picture(device: &Device, turn: u8) -> GpuImage {
     let (width, height) = (640u32, 368u32);
     let mut bytes = Vec::with_capacity((width * height * 4) as usize);
     for y in 0..height {
@@ -390,4 +390,20 @@ fn nvenc_pipeline_requires_opt_in_and_never_overrides_lowest_latency() {
     assert!(!pipeline_enabled("nvenc", true, &balanced, false));
     assert!(!pipeline_enabled("nvenc", false, &balanced, true));
     assert!(!pipeline_enabled("amf", true, &balanced, true));
+}
+
+#[test]
+fn finish_collects_all_queued_pictures() {
+    let device = Device::none();
+    let image = picture(&device, 0);
+    let mut encoder = Encoder::new_gpu_options(&stream(0), &image, &software_settings()).unwrap();
+    let mut output = Vec::new();
+    for _ in 0..3 {
+        encoder
+            .encode_gpu_into(&image, false, 0, &mut output)
+            .unwrap();
+    }
+    output.extend(encoder.finish().unwrap());
+    assert_eq!(output.len(), 3);
+    assert_eq!(encoder.backlog(), 0);
 }

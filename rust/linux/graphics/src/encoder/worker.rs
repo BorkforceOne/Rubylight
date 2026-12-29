@@ -90,16 +90,7 @@ impl Worker {
         fec: u32,
         warnings: Arc<dyn WarningSink>,
     ) -> Result<Self> {
-        let shared = Arc::new(Shared {
-            input: Mutex::default(),
-            work: Condvar::new(),
-            output: Mutex::default(),
-            signal: Signal::new()?,
-            backlog: AtomicUsize::new(0),
-            drawing: AtomicBool::new(false),
-            joined: AtomicBool::new(settings.whole_frames),
-            rate: AtomicU64::default(),
-        });
+        let shared = Arc::new(Shared::new(settings.whole_frames)?);
         let state = shared.clone();
         let thread = std::thread::Builder::new()
             .name("encoder".into())
@@ -134,10 +125,7 @@ impl Worker {
                 loop {
                     let Some((job, lost)) = state.next(encoding.pending.is_some()) else {
                         if let Err(error) = encoding.drain(&state) {
-                            // Make the failure visible before finish sees zero backlog.
-                            lock(&state.output).error.get_or_insert(error);
-                            state.backlog.fetch_sub(1, Ordering::AcqRel);
-                            let _ = state.signal.set();
+                            state.fail_drain(error);
                         }
                         if lock(&state.input).stop {
                             break;
@@ -282,7 +270,13 @@ impl Worker {
                 timer.until_or_signal(turn, &self.shared.signal)?;
             }
         }
-        self.take()
+        // Polling can defer an error behind ready pictures. Finish may be the
+        // last call, so report the error now and leave ready pictures retrievable.
+        let mut output = lock(&self.shared.output);
+        if let Some(error) = output.error.take() {
+            return Err(error);
+        }
+        Ok(std::mem::take(&mut output.ready))
     }
     /// The end gives the thread only a moment: somebody waits for the desktop to close.
     pub fn leave_behind(&mut self) {
@@ -323,6 +317,19 @@ fn join_within(thread: JoinHandle<()>, patience: Duration) -> bool {
     true
 }
 impl Shared {
+    fn new(whole_frames: bool) -> Result<Self> {
+        Ok(Self {
+            input: Mutex::default(),
+            work: Condvar::new(),
+            output: Mutex::default(),
+            signal: Signal::new()?,
+            backlog: AtomicUsize::new(0),
+            drawing: AtomicBool::new(false),
+            joined: AtomicBool::new(whole_frames),
+            rate: AtomicU64::default(),
+        })
+    }
+
     /// Return `None` for a drain request, idle tail or shutdown.
     fn next(&self, held: bool) -> Option<(Job, Option<u64>)> {
         let mut input = lock(&self.input);
@@ -356,6 +363,13 @@ impl Shared {
                 .unwrap_or_else(PoisonError::into_inner);
         }
     }
+    fn fail_drain(&self, error: Error) {
+        // Make the failure visible before finish sees zero backlog.
+        lock(&self.output).error.get_or_insert(error);
+        self.backlog.fetch_sub(1, Ordering::AcqRel);
+        let _ = self.signal.set();
+    }
+
     /// Hands over a piece. With a picture's last one the encoder counts as free in the same
     /// moment: whoever takes it, or waits for the encoder to finish, sees both or neither.
     fn deliver(&self, piece: Encoded, ends: bool) {
@@ -485,16 +499,30 @@ fn copy_packet(av1: bool, packet: &native::Packet<'_>, whole: Option<Vec<u8>>) -
     bytes
 }
 
+/// A failed send/receive is no completion fence. On a hung GPU, leave the
+/// capture alive with the abandoned conversion resources.
+fn retire_failed_input(source: Arc<Picture>, wait: impl FnOnce() -> bool) {
+    if !wait() {
+        std::mem::forget(source);
+    }
+}
+
 impl Encoding {
     fn drain(&mut self, shared: &Shared) -> Result<()> {
-        let Some((stamp, _source)) = self.pending.take() else {
+        let Some((stamp, source)) = self.pending.take() else {
             return Ok(());
         };
         let mut tail = None;
-        self.encoder.drain_nvenc(&mut |packet| {
+        let result = self.encoder.drain_nvenc(&mut |packet| {
             let bytes = copy_packet(self.av1, &packet, None);
             tail = Some(stamp.piece(bytes, Unit::Whole, packet.keyframe));
-        })?;
+        });
+        // A failed submission may already have torn down the codec. In that
+        // case drain returns without a callback and the old source still needs a fence.
+        if result.is_err() || tail.is_none() {
+            retire_failed_input(source, || self.encoder.wait_for_inputs());
+        }
+        result?;
         shared.deliver(
             tail.ok_or_else(|| anyhow!("NVENC lost a pending picture"))?,
             true,
@@ -711,7 +739,10 @@ impl Encoding {
                 result.is_ok(),
                 self.encoder.refused_buffer(),
             );
-            result?;
+            if let Err(error) = result {
+                retire_failed_input(job.image.texture, || self.encoder.wait_for_inputs());
+                return Err(error.into());
+            }
             // The codec verifies FIFO PTS before calling emit. An old packet
             // retires only its own backlog credit. Keep the new credit until output.
             if prior.is_some() || !*finished {
@@ -751,6 +782,53 @@ impl Encoding {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_input_keeps_the_compositor_picture_until_the_wait_completes() {
+        let source = super::super::tests::picture(&crate::capture::Device::none(), 0).texture;
+        let weak = Arc::downgrade(&source);
+        let mut waited = false;
+        retire_failed_input(source, || {
+            assert!(weak.upgrade().is_some());
+            waited = true;
+            true
+        });
+        assert!(waited);
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn nvenc_idle_tail_requests_a_drain() {
+        let state = Shared::new(true).unwrap();
+        let start = Instant::now();
+        assert!(state.next(true).is_none());
+        assert!(start.elapsed() >= Duration::from_millis(50));
+    }
+
+    #[test]
+    fn finish_reports_failed_eos_even_with_ready_output() {
+        let worker = Worker {
+            shared: Arc::new(Shared::new(true).unwrap()),
+            thread: None,
+            patience: PATIENCE,
+            on_gpu: true,
+        };
+        let state = &worker.shared;
+        state.backlog.store(2, Ordering::Release);
+        let now = Instant::now();
+        let first = Stamp {
+            cap: None,
+            target: None,
+            submitted: now,
+            captured: now,
+            recovers: false,
+        };
+        state.deliver(first.piece(vec![17], Unit::Whole, true), true);
+        state.fail_drain(anyhow!("failed EOS"));
+        assert_eq!(worker.finish().err().unwrap().to_string(), "failed EOS");
+        assert_eq!(worker.backlog(), 0);
+        assert_eq!(worker.take().unwrap()[0].bytes, [17]);
+    }
 
     #[test]
     fn nvenc_delayed_output_uses_the_older_capture_and_packet_key_flag() {

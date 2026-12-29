@@ -45,6 +45,7 @@ struct rl_linear {
 struct rl_convert *rl_convert_open(AVBufferRef *device, const struct rl_settings *s, enum AVPixelFormat to,
 				   enum rl_target target, uint32_t packing, char *error, size_t room);
 /* 0 when the GPU hangs: then what it was given must stay as it is. */
+int rl_convert_wait_inputs(struct rl_convert *c);
 int rl_convert_close(struct rl_convert *c);
 struct rl_convert *rl_probe_open(const char *node, char *error, size_t room);
 int rl_probe_issue(struct rl_convert *c);
