@@ -237,7 +237,6 @@ impl Encoder {
                     && crate::device_loss::DeviceLost::from_error(&error).is_none()
                     && crate::device_loss::DeviceLost::d3d11(&self.gpu.device).is_none() =>
             {
-                self.warn_array(&error);
                 // A later pool allocation can fail while earlier buffers are with NVENC.
                 // Drain and unregister those slots before replacing their converter.
                 self.session.clear_inputs()?;
@@ -247,6 +246,7 @@ impl Encoder {
                     .context("no compute conversion")?
                     .0
                     .use_array()?;
+                self.warn_array(&error);
                 self.beside.input(&mut self.session, &picture)?
             }
             result => result?,

@@ -173,3 +173,45 @@ fn refused_mapping_or_registration_retries_same_picture_and_stays_on_array() -> 
     }
     Ok(())
 }
+
+#[test]
+fn stalled_linear_slot_aborts_array_fallback_after_second_allocation_fails() -> Result<()> {
+    let _com = ComGuard::new()?;
+    let gpu = Device::warp_for_test()?;
+    let (mut encoder, warnings) = encoder(&gpu)?;
+    let counts = Arc::new(Counts::default());
+    encoder.beside_for_test(Box::new(DirectFirst(
+        StandIn {
+            counts: counts.clone(),
+            fails_at: None,
+            device_lost: false,
+        },
+        true,
+        Some("allocate buffer"),
+    )))?;
+    let result = run(&mut encoder, &gpu, |frame| {
+        if frame == 1 {
+            external::refuse("drain");
+        }
+    });
+    external::refuse("");
+    let error = result.unwrap_err();
+    assert!(cuda::compute::still_running(&error), "{error:#}");
+    assert!(encoder.compute_fell_back());
+    assert_eq!(messages(&warnings).len(), 1);
+    assert_eq!(counts.converted.load(Ordering::SeqCst), 2);
+    drop(encoder);
+    assert_clean();
+    assert_eq!(counts.dropped.load(Ordering::SeqCst), 0);
+    assert_eq!(count("wait_sem"), 1);
+    assert_eq!(count("unregister_linear"), 1);
+    assert_eq!(count("sync"), 1);
+    assert_eq!(count("drain"), 1);
+    assert_eq!(count("free"), 0);
+    assert_eq!(count("destroy"), 0);
+    with_fake(|f| {
+        assert_eq!(f.allocations, 0);
+        assert!(f.async_copy_streams.is_empty() && f.map_streams.is_empty());
+    });
+    Ok(())
+}

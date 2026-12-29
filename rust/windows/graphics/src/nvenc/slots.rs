@@ -394,14 +394,27 @@ impl Session {
     }
     pub(super) fn clear_inputs(&mut self) -> Result<()> {
         self.drain_for_new_surface()?;
-        let _guard = self.guard()?;
+        let guard = self.guard()?;
         let mut first_error = None;
         for slot in &mut self.slots {
             if slot.released() {
                 continue;
             }
             match cleanup_slot(&self.functions, self.raw, self.api, slot) {
-                Ok(()) => slot.release(),
+                Ok(()) => {
+                    if let (Some(input), Some(guard)) = (slot.input.cuda.as_mut(), guard.as_ref())
+                        && input.linear()
+                        && let Err(error) = input.close_imported(guard)
+                    {
+                        // A stalled stream takes precedence over deferred cleanup errors.
+                        if cuda::compute::still_running(&error) {
+                            first_error = Some(error);
+                        } else {
+                            tracing::error!(%error, "CUDA retained a linear 4:4:4 input");
+                        }
+                    }
+                    slot.release();
+                }
                 Err(error) => {
                     // Mark key = 0 so future lookups never reuse a partially
                     // cleaned slot while keeping it for `retry_deferred`/drop.

@@ -503,6 +503,25 @@ impl Input {
             .is_some_and(|imported| imported.buffer.is_some())
     }
 
+    /// Called only after NVENC releases the input. During fallback the caller
+    /// must learn whether the IO stream can be reused, which Drop cannot report.
+    pub(in crate::nvenc) fn close_imported(&mut self, guard: &Guard) -> Result<()> {
+        debug_assert!(Rc::ptr_eq(&self.context, &guard.context));
+        let Some(imported) = self.imported.take() else {
+            return Ok(());
+        };
+        if imported.buffer.is_some() {
+            // Imported::close owns this alias, even if it must retain the mapping.
+            self.pointer = 0;
+        }
+        let result = imported.close(&self.context);
+        if result.as_ref().is_err_and(compute::still_running) {
+            // An outstanding array copy may still write the pitched allocation.
+            self.pointer = 0;
+        }
+        result
+    }
+
     /// Whether this imported input uses a GPU D3D12 external fence semaphore.
     #[cfg(test)]
     pub(in crate::nvenc) fn uses_semaphore(&self) -> bool {
@@ -513,7 +532,10 @@ impl Input {
 }
 impl Drop for Input {
     fn drop(&mut self) {
-        let Ok(_guard) = self.context.enter() else {
+        if self.pointer == 0 && self.imported.is_none() && self.resource.is_null() {
+            return;
+        }
+        let Ok(guard) = self.context.enter() else {
             // Without the context current we cannot sync or destroy imported CUDA objects safely;
             // retain them and the context rather than freeing behind unknown GPU state.
             if self.imported.is_some() {
@@ -526,15 +548,7 @@ impl Drop for Input {
         // SAFETY: The context is current; each resource is released only if acquired, before the
         // texture drops.
         unsafe {
-            let mut still_running = false;
-            if self.linear() {
-                // Imported::close frees this alias before destroying external memory.
-                self.pointer = 0;
-            }
-            if let Some(imported) = self.imported.take()
-                && let Err(error) = imported.close(&self.context)
-            {
-                still_running = compute::still_running(&error);
+            if let Err(error) = self.close_imported(&guard) {
                 tracing::error!(%error, "CUDA kept an imported 4:4:4 picture");
             }
             let _lock = if self.mapped || !self.resource.is_null() {
@@ -549,7 +563,7 @@ impl Drop for Input {
                 let _ = (self.context.api.unregister)(self.resource);
             }
             drop(_lock);
-            if !still_running && self.pointer != 0 {
+            if self.pointer != 0 {
                 let _ = (self.context.api.free)(self.pointer);
             }
         }
