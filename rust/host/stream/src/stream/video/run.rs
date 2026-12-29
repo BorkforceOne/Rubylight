@@ -390,7 +390,6 @@ impl SessionThread<'_> {
                     &mut last_cursor_policy,
                 );
                 sync_stream_output(s, &prepared, latest, &mut output);
-                #[cfg(target_os = "linux")]
                 crate::stream::client_refresh::follow(h, s, &runtime_config, &stream);
                 timings.live_tick(
                     &prepared,

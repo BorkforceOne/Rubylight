@@ -257,6 +257,14 @@ fn limiter_reports_missing_and_failed_providers() {
         .unwrap()
         .contains("60 fps")
     );
+    // Two devices at 120 fps, each at the exact rate of its own display: not a conflict. Twice
+    // the rate is one.
+    let shared =
+        |own, held| limiter_warning(true, true, "rtss", "", (Some(Rate(own)), Some(Rate(held))));
+    assert!(shared(119_730, 120_000).is_none());
+    assert!(shared(120_000, 119_830).is_none());
+    assert!(shared(120_000, 60_000).is_some());
+    assert!(shared(60_000, 120_000).is_some());
     assert!(limiter_warning(false, true, "rtss", "", (None, Some(Rate(60_000)))).is_some());
     assert!(
         limiter_warning(

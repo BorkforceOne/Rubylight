@@ -33,6 +33,68 @@ fn subscription_refused(s: &Session) -> bool {
     s.stats.frames.load(Ordering::Relaxed) > 0 && !link_notices_offered(s)
 }
 
+/// What became of a phase lock report (0x5530).
+#[derive(Debug, PartialEq)]
+enum PhaseReport {
+    Disabled,
+    Released,
+    Invalid,
+    Taken {
+        report: rubylight_protocol::phase_lock::Report,
+        /// [`PhaseSync::standing_aside`](butterpollo_media_policy::phase_sync::PhaseSync::standing_aside)
+        /// with this report.
+        standing_aside: bool,
+    },
+}
+
+/// Gives the lock a report, and nothing else: the video thread takes the same mutex for every
+/// frame, so what else is learned from the report ([`learn_from_report`]) waits until it is free.
+fn phase_report(
+    sync: &std::sync::Mutex<butterpollo_media_policy::phase_sync::PhaseSync>,
+    now: Instant,
+    payload: &[u8],
+) -> PhaseReport {
+    let mut sync = sync.lock().unwrap();
+    if !sync.enabled() {
+        return PhaseReport::Disabled;
+    }
+    if butterpollo_media_policy::phase_sync::PhaseSync::is_release(payload) {
+        sync.release();
+        return PhaseReport::Released;
+    }
+    match sync.on_payload(now, payload) {
+        Some(report) => PhaseReport::Taken {
+            report,
+            standing_aside: sync.standing_aside(),
+        },
+        None => PhaseReport::Invalid,
+    }
+}
+
+/// Measures the client's display with a report, and on Linux places its latch for the game's
+/// limit. Called without the phase lock's mutex.
+fn learn_from_report(
+    s: &Session,
+    report: &rubylight_protocol::phase_lock::Report,
+    standing_aside: bool,
+) {
+    s.client_refresh.report(report);
+    // Otherwise the lock itself places the pictures, and the game's limit has no say in when
+    // they arrive.
+    #[cfg(target_os = "linux")]
+    if standing_aside {
+        s.limit_phase.lock().unwrap().report(report, Instant::now());
+    }
+    tracing::debug!(
+        lead_ns = report.lead_ns,
+        spread_ns = report.spread_ns,
+        period_ns = report.period_ns,
+        frames = report.frames,
+        standing_aside,
+        "phase lock report"
+    );
+}
+
 /// Dispatches QoS, recovery, timing, and feedback control packets. Returns `true` if `kind`
 /// was handled.
 pub(super) fn handle_qos_packet(
@@ -89,35 +151,21 @@ pub(super) fn handle_qos_packet(
             }
         }
         butterpollo_media_policy::phase_sync::REPORT_MESSAGE_TYPE => {
-            let mut sync = s.phase_sync.lock().unwrap();
-            if !sync.enabled() {
-                tracing::trace!("phase lock report ignored while disabled");
-            } else if butterpollo_media_policy::phase_sync::PhaseSync::is_release(payload) {
-                sync.release();
-                tracing::debug!("phase lock released by client");
-            } else {
-                match sync.on_payload(Instant::now(), payload) {
-                    Some(report) => {
-                        #[cfg(target_os = "linux")]
-                        s.client_refresh.report(&report);
-                        // Otherwise the lock itself places the pictures, and the game's
-                        // limit has no say in when they arrive.
-                        #[cfg(target_os = "linux")]
-                        if sync.standing_aside() {
-                            s.limit_phase
-                                .lock()
-                                .unwrap()
-                                .report(&report, Instant::now());
-                        }
-                        tracing::debug!(
-                            lead_ns = report.lead_ns,
-                            spread_ns = report.spread_ns,
-                            period_ns = report.period_ns,
-                            frames = report.frames,
-                            "phase lock report"
-                        );
-                    }
-                    None => tracing::debug!(len = payload.len(), "invalid phase lock report"),
+            match phase_report(&s.phase_sync, Instant::now(), payload) {
+                PhaseReport::Taken {
+                    report,
+                    standing_aside,
+                } => learn_from_report(s, &report, standing_aside),
+                PhaseReport::Disabled => {
+                    s.client_refresh.idle();
+                    tracing::trace!("phase lock report ignored while disabled");
+                }
+                PhaseReport::Released => {
+                    s.client_refresh.idle();
+                    tracing::debug!("phase lock released by client");
+                }
+                PhaseReport::Invalid => {
+                    tracing::debug!(len = payload.len(), "invalid phase lock report")
                 }
             }
         }
@@ -445,5 +493,60 @@ mod tests {
         assert!(subscription_refused(&s));
         s.configure_congestion(true, 0, false);
         assert!(!subscription_refused(&s), "congestion control runs");
+    }
+
+    /// The video thread takes the phase lock's mutex for every frame. What the display's
+    /// measurement does with a report must not hold it up.
+    #[test]
+    fn a_report_is_learned_from_after_the_phase_lock_is_free() {
+        use rubylight_protocol::phase_lock::Report;
+        let f = crate::state::test_support::Fixture::new();
+        let s = Session::new(f.launch(f.client(0), Role::Stream), Negotiated::default());
+        let sent = Report {
+            frames: 60,
+            period_ns: 8_333_333,
+            lead_ns: 1_000_000,
+            spread_ns: 500_000,
+        };
+        let taken = phase_report(&s.phase_sync, Instant::now(), &sent.encode());
+        // What is learned from needs only this value: the guard is gone, and the lock has the
+        // report already.
+        let PhaseReport::Taken {
+            report,
+            standing_aside,
+        } = taken
+        else {
+            panic!("{taken:?}");
+        };
+        assert_eq!((report, standing_aside), (sent, false));
+        assert!(s.phase_sync.try_lock().is_ok());
+        assert!(s.phase_sync.lock().unwrap().locked(Instant::now()));
+
+        // It also ends while somebody else holds the phase lock.
+        let held = s.phase_sync.lock().unwrap();
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                learn_from_report(&s, &report, standing_aside);
+                let _ = done.send(());
+            });
+            let free = finished.recv_timeout(Duration::from_secs(5)).is_ok();
+            drop(held);
+            assert!(free, "the measurement waited for the phase lock");
+        });
+        assert!(s.client_refresh.reporting());
+    }
+
+    #[test]
+    fn reports_that_are_released_disabled_or_broken_measure_nothing() {
+        use rubylight_protocol::phase_lock::Report;
+        let sync =
+            std::sync::Mutex::new(butterpollo_media_policy::phase_sync::PhaseSync::default());
+        let now = Instant::now();
+        assert_eq!(phase_report(&sync, now, &[1, 2, 3]), PhaseReport::Invalid);
+        let release = Report::RELEASE.encode();
+        assert_eq!(phase_report(&sync, now, &release), PhaseReport::Released);
+        sync.lock().unwrap().set_enabled(false);
+        assert_eq!(phase_report(&sync, now, &release), PhaseReport::Disabled);
     }
 }

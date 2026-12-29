@@ -395,9 +395,10 @@ impl<P, A> Session<P, A> {
         stamps: &butterpollo_media_policy::performance::Stamps,
         epoch: Instant,
     ) {
+        self.client_refresh.sent(stamps.last_sent);
+        // Only reports place the latch the limit is steered to; without them this lock is spared.
         #[cfg(target_os = "linux")]
-        {
-            self.client_refresh.sent(stamps.last_sent);
+        if self.client_refresh.reporting() {
             self.limit_phase.lock().unwrap().sent(stamps.claimed);
         }
         self.host_timings.record(wire_frame, stamps, epoch);

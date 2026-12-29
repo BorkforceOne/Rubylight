@@ -503,6 +503,13 @@ pub fn warn_automatic_cap_needs_rtss_once(_config: &Config) {
         );
     }
 }
+/// Whether two caps are for the same nominal rate. Two devices that both stream at 120 fps have
+/// caps a fraction of a percent apart once their displays were measured
+/// (`butterpollo_media_policy::client_refresh`), which is no conflict to warn about.
+fn same_nominal_rate(a: Rate, b: Rate) -> bool {
+    use butterpollo_media_policy::client_refresh::exact_rate;
+    a == b || exact_rate(a, b) == b
+}
 /// `explicit`: the user asked for a cap ("Limit every stream" or a named
 /// provider), rather than the automatic virtual-display limit, which simply
 /// stays off on a host without RTSS.
@@ -533,7 +540,7 @@ fn limiter_warning(
             "Frame limiter settings were not fully applied ({error}). Check RTSS before relying on the requested cap."
         ))
     } else if let Some(rate) = rates.1
-        && rates.0 != rates.1
+        && !rates.0.is_some_and(|own| same_nominal_rate(own, rate))
     {
         Some(if rates.0.is_some() {
             format!(

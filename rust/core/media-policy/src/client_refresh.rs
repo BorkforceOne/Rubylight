@@ -13,7 +13,10 @@ use crate::framegen::Rate;
 use rubylight_protocol::phase_lock::Report;
 use std::{
     collections::VecDeque,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{
+        Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, AtomicU32, Ordering},
+    },
     time::Instant,
 };
 
@@ -26,14 +29,26 @@ const REPORTS: u32 = 60;
 /// How well the reports have to agree at the best rate, from 0 to 1. Reports without a common
 /// rate reach 0.24 at one of the rates tried.
 const AGREEMENT: f64 = 0.4;
+/// Two measurements in a row this close settle the rate, in parts per million: 0.02 Hz at 120 Hz.
+const SETTLED_PPM: u64 = 170;
 /// Sent frames remembered: a report covers up to 256.
 const FRAMES: usize = 512;
 
 /// Measures one stream's client. Reports of another nominal rate start it over.
+///
+/// Every frame and every report comes past here, for a result that is needed once. So without a
+/// client that reports, and once the rate is settled, both cost an atomic load or two: no lock,
+/// no frame remembered, nothing added up.
 #[derive(Default)]
 pub struct ClientRefresh {
+    /// The client reports, so its frames are worth remembering.
+    reporting: AtomicBool,
+    /// The nominal refresh period the rate is settled for, 0 while it is being measured.
+    settled_ns: AtomicU32,
+    /// The last measurement nobody took yet in millihertz, else 0.
+    found_mhz: AtomicU32,
     sent: Mutex<Sent>,
-    /// Held for up to a millisecond by a report, so never by a frame that leaves.
+    /// Never waited for by a frame that leaves, nor by whoever takes the result.
     measuring: Mutex<Measuring>,
 }
 #[derive(Default)]
@@ -48,7 +63,8 @@ struct Measuring {
     reports: u32,
     /// For each rate tried, the sum of the reports' unit vectors.
     sums: Vec<(f64, f64)>,
-    found: Option<Rate>,
+    /// The measurement before, for the same nominal rate.
+    last: Option<Rate>,
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -58,6 +74,9 @@ fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl ClientRefresh {
     /// A frame has left the host.
     pub fn sent(&self, at: Instant) {
+        if !self.reporting() || self.settled_ns.load(Ordering::Relaxed) != 0 {
+            return;
+        }
         let mut sent = locked(&self.sent);
         let epoch = *sent.epoch.get_or_insert(at);
         if sent.at.len() == FRAMES {
@@ -67,22 +86,55 @@ impl ClientRefresh {
             .push_back(at.saturating_duration_since(epoch).as_secs_f64());
     }
 
-    /// The display's rate, once for each complete measurement.
-    pub fn take(&self) -> Option<Rate> {
-        locked(&self.measuring).found.take()
+    /// Whether the client reports: from its first report until [`Self::idle`].
+    pub fn reporting(&self) -> bool {
+        self.reporting.load(Ordering::Relaxed)
     }
 
-    /// Takes a report. [`Self::take`] has the rate when it completes a measurement; the next
-    /// one starts right after it.
+    /// The client's reports have stopped, or are ignored. A settled rate stays settled.
+    pub fn idle(&self) {
+        self.reporting.store(false, Ordering::Relaxed);
+    }
+
+    /// The display's rate, once for each complete measurement.
+    pub fn take(&self) -> Option<Rate> {
+        if self.found_mhz.load(Ordering::Relaxed) == 0 {
+            return None;
+        }
+        let found = self.found_mhz.swap(0, Ordering::Relaxed);
+        (found != 0).then_some(Rate(found))
+    }
+
+    /// Takes a report. [`Self::take`] has the rate when it completes a measurement. The next one
+    /// starts right after it, until two in a row agree: then the rate is settled for as long as
+    /// the client names the same nominal one.
     pub fn report(&self, report: &Report) {
+        let resumed = !self.reporting.swap(true, Ordering::Relaxed);
+        let settled = self.settled_ns.load(Ordering::Relaxed);
+        if settled != 0 && settled == report.period_ns {
+            return;
+        }
+        if resumed || settled != 0 {
+            // The frames of this report were not remembered, and older ones are not its own.
+            locked(&self.sent).at.clear();
+            self.settled_ns.store(0, Ordering::Relaxed);
+            return;
+        }
         let window: Vec<f64> = {
             let sent = locked(&self.sent);
             let frames = usize::from(report.frames).min(sent.at.len());
             sent.at.range(sent.at.len() - frames..).copied().collect()
         };
         let mut measuring = locked(&self.measuring);
-        if let Some(rate) = measuring.measure(report, &window) {
-            measuring.found = Some(rate);
+        let Some(rate) = measuring.measure(report, &window) else {
+            return;
+        };
+        self.found_mhz.store(rate.0, Ordering::Relaxed);
+        let agrees = measuring.last.replace(rate).is_some_and(|last| {
+            u64::from(last.0.abs_diff(rate.0)) * 1_000_000 <= u64::from(rate.0) * SETTLED_PPM
+        });
+        if agrees {
+            self.settled_ns.store(report.period_ns, Ordering::Relaxed);
         }
     }
 }
@@ -95,6 +147,7 @@ impl Measuring {
         }
         if report.period_ns != self.period_ns {
             self.period_ns = report.period_ns;
+            self.last = None;
             self.restart();
         }
         // Frames ready at any time within a refresh say nothing about the latch.
@@ -104,14 +157,24 @@ impl Measuring {
         // The report's lead is its early edge; the middle of the frames is half the spread later.
         let lead = (f64::from(report.lead_ns) + f64::from(report.spread_ns) / 2.) / 1e9;
         let nominal = 1e9 / f64::from(report.period_ns);
-        for (index, sum) in self.sums.iter_mut().enumerate() {
-            let turn = std::f64::consts::TAU * rate_at(nominal, index);
-            let (mut x, mut y) = (0., 0.);
-            for at in sent {
-                let (sin, cos) = (turn * (at + lead)).sin_cos();
-                x += cos;
-                y += sin;
+        let mut places = vec![(0., 0.); self.sums.len()];
+        for at in sent {
+            // The rates are evenly spaced, and so are the places of a frame at them: two angles
+            // give them all, where an angle for each rate took thousands for a report.
+            let turn = std::f64::consts::TAU * (at + lead);
+            let (mut sin, mut cos) = (turn * rate_at(nominal, 0)).sin_cos();
+            let (step_sin, step_cos) =
+                (turn * (rate_at(nominal, 1) - rate_at(nominal, 0))).sin_cos();
+            for (x, y) in &mut places {
+                *x += cos;
+                *y += sin;
+                (sin, cos) = (
+                    sin * step_cos + cos * step_sin,
+                    cos * step_cos - sin * step_sin,
+                );
             }
+        }
+        for (sum, (x, y)) in self.sums.iter_mut().zip(places) {
             let length = x.hypot(y);
             if length > 0. {
                 sum.0 += x / length;
@@ -166,15 +229,29 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    /// A stream of `fps` to a display latching `refresh` times a second that says `nominal`,
-    /// with up to `jitter_ms` of delay on each frame. Returns the first measurement.
+    /// The first measurement of [`stream`] in 40 s.
     fn measure(fps: f64, refresh: f64, nominal: f64, jitter_ms: f64) -> Option<Rate> {
         let measured = ClientRefresh::default();
+        stream(&measured, (fps, refresh, nominal), jitter_ms, 40., |_| {
+            measured.take()
+        })
+    }
+
+    /// `seconds` of a stream of `fps` to a display latching `refresh` times a second that says
+    /// `nominal`, with up to `jitter_ms` of delay on each frame. Ends when `reported`, called
+    /// after each report, has something.
+    fn stream<T>(
+        measured: &ClientRefresh,
+        (fps, refresh, nominal): (f64, f64, f64),
+        jitter_ms: f64,
+        seconds: f64,
+        mut reported: impl FnMut(&Report) -> Option<T>,
+    ) -> Option<T> {
         let start = Instant::now();
         let (latch, period) = (1. / refresh, 1e9 / nominal);
         let mut seed = 7_u32;
         let mut window = Vec::new();
-        for frame in 0..(fps * 40.) as u32 {
+        for frame in 0..(fps * seconds) as u32 {
             let at = f64::from(frame) / fps;
             measured.sent(start + Duration::from_secs_f64(at));
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
@@ -201,8 +278,9 @@ mod tests {
                 };
                 window.clear();
                 measured.report(&report);
-                if let Some(rate) = measured.take() {
-                    return Some(rate);
+                let done = reported(&report);
+                if done.is_some() {
+                    return done;
                 }
             }
         }
@@ -229,6 +307,95 @@ mod tests {
     #[test]
     fn frames_that_come_at_any_time_measure_nothing() {
         assert_eq!(measure(120., 119.73, 120., 40.), None);
+    }
+
+    /// Runs `work` while both locks are held: it returns only if it takes neither.
+    fn takes_no_lock(measured: &ClientRefresh, work: impl FnOnce() + Send) {
+        let sent = locked(&measured.sent);
+        let measuring = locked(&measured.measuring);
+        let (done, finished) = std::sync::mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                work();
+                let _ = done.send(());
+            });
+            let free = finished.recv_timeout(Duration::from_secs(5)).is_ok();
+            // Lets a thread that waits for one of them end, so that the test can fail.
+            drop((sent, measuring));
+            assert!(free, "a lock was waited for");
+        });
+    }
+
+    #[test]
+    fn a_client_that_does_not_report_costs_no_lock_and_no_memory() {
+        let measured = ClientRefresh::default();
+        let now = Instant::now();
+        takes_no_lock(&measured, || {
+            measured.sent(now);
+            assert_eq!(measured.take(), None);
+        });
+        assert!(locked(&measured.sent).at.is_empty());
+
+        // From its first report on its frames are remembered, until it stops.
+        let report = Report {
+            frames: 60,
+            period_ns: 8_333_333,
+            lead_ns: 0,
+            spread_ns: 0,
+        };
+        measured.report(&report);
+        measured.sent(now);
+        assert_eq!(locked(&measured.sent).at.len(), 1);
+        measured.idle();
+        takes_no_lock(&measured, || measured.sent(now));
+        assert_eq!(locked(&measured.sent).at.len(), 1);
+        // Frames from before the pause are not those of the first report after it.
+        measured.report(&report);
+        assert!(locked(&measured.sent).at.is_empty());
+    }
+
+    #[test]
+    fn a_settled_rate_costs_no_lock_until_the_display_names_another() {
+        let measured = ClientRefresh::default();
+        let mut found = Vec::new();
+        let display = (120., 119.73, 120.);
+        let report = stream(&measured, display, 3., 90., |report| {
+            found.extend(measured.take());
+            (measured.settled_ns.load(Ordering::Relaxed) != 0).then_some(*report)
+        })
+        .expect("a settled rate");
+        assert_eq!(found.len(), 2, "two measurements that agree");
+
+        let frames = locked(&measured.sent).at.len();
+        takes_no_lock(&measured, || {
+            for _ in 0..1000 {
+                measured.sent(Instant::now());
+                measured.report(&report);
+                assert_eq!(measured.take(), None);
+            }
+            // Nor after a pause: it is still the same display.
+            measured.idle();
+            measured.report(&report);
+        });
+        assert_eq!(locked(&measured.sent).at.len(), frames);
+        assert_eq!(locked(&measured.measuring).reports, 0);
+
+        // The display went to 60 Hz, which has an exact rate of its own.
+        let Rate(slower) = stream(&measured, (60., 59.94, 60.), 3., 40., |_| measured.take())
+            .expect("a measurement");
+        assert!(slower.abs_diff(59_940) < 20, "{slower} mHz");
+    }
+
+    #[test]
+    fn measurements_that_disagree_do_not_settle() {
+        let measured = ClientRefresh::default();
+        for refresh in [119.73, 119.90] {
+            stream(&measured, (120., refresh, 120.), 3., 40., |_| {
+                measured.take()
+            })
+            .expect("a measurement");
+            assert_eq!(measured.settled_ns.load(Ordering::Relaxed), 0);
+        }
     }
 
     #[test]
