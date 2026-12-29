@@ -100,8 +100,7 @@ jobs:
   decky:
     needs: gate
     if: needs.gate.outputs.green != 'true'
-    # Nightjar's Steam Deck plugin as its release builds it (client/.github/workflows/release.yml),
-    # so that a broken build shows here and not on release day.
+    # Build both Quick Access plugins as their respective releases do.
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -120,3 +119,11 @@ jobs:
           npm run build
           python3 package_plugin.py --out ../dist
           test -s ../dist/nightjar-decky.zip
+      - name: Test and package the Linux host plugin
+        working-directory: rust/decky
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          python3 package_plugin.py
+          test -s out/rubylight-decky.zip
+          npm run test:preview

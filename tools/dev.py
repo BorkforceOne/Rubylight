@@ -309,6 +309,7 @@ WEBSITE_INPUTS = ('www/', 'docs/', 'client/docs/', 'client/site/assets/', 'clien
                   'rust/web/src/styles/tokens.css', 'rust/web/src/assets/fonts/', '.github/workflows/www.yml')
 # The npm projects with a check of their own: the folder, then its commands. --fast runs only the first.
 NPM_CHECKS = {
+    'host-decky': ('rust/decky', 'npm test'),
     'web': ('rust/web', 'npm run check', 'node --test "*.test.mjs"', 'npm run build'),
     'www': ('www', 'npm run check', 'npm test', 'npm run build', 'npm run verify', 'npm run moved'),
 }
@@ -520,7 +521,7 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
 
     host_dirs, client_dirs, wdk_drivers = set(), set(), set()
     app_sources, notes, release, release_paths, tools_paths = [], [], set(), [], []
-    release_full = False
+    release_full = host_decky = False
     client_all = service = gradle_all = web = website = documents = tools = client_scripts = decky = interop_hit = arch_hit = i18n = code_map_hit = False
     for path in paths:
         hit = False
@@ -629,6 +630,9 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
         if path.startswith('client/decky/'):
             decky = True
             hit = True
+        if path.startswith('rust/decky/'):
+            host_decky = True
+            hit = True
         if not hit:
             if not generated_docs.affected([path]):
                 notes.append(path)
@@ -698,6 +702,8 @@ def plan(paths, root=ROOT, fast=False, local=False, platform=None):
         else:
             checks.append(Check('service', 'service', ['butterpollo-service'],
                                 skip='windows-only: butterpollo-service'))
+    if host_decky:
+        checks.append(Check('host-decky', 'web', ['npm test']))
     if fast:
         if gradle_all or app_sources:
             checks.append(Check('app', 'gradle', skip='skipped in --fast'))
@@ -2181,6 +2187,8 @@ def execute(check, root, log, target, fresh_dependencies=False, fast=False, lock
         folder, *commands = NPM_CHECKS[check.name]
         web = root / folder
         env = tool_env(fast=fast, lock_directory=lock_directory) | {'ASTRO_TELEMETRY_DISABLED': '1'}
+        if check.name == 'host-decky':
+            env['npm_config_ignore_scripts'] = 'true'
         if not web_dependencies(web, log, fresh_dependencies, env=env):
             return False
         for command in commands[:1] if fast else commands:

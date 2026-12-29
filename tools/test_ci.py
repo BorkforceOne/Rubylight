@@ -2818,11 +2818,32 @@ class NightjarAutomationScripts(unittest.TestCase):
     def test_the_decky_plugin_is_built_before_release_day(self):
         def commands(path):
             steps = yaml.safe_load((ci.ROOT / path).read_text(encoding='utf-8'))['jobs']['decky']['steps']
-            runs = '\n'.join(s.get('run', '') for s in steps)
+            runs = '\n'.join(s.get('run', '') for s in steps if s.get('working-directory') != 'rust/decky')
             node = next(s['with']['node-version'] for s in steps if s.get('uses', '').startswith('actions/setup-node@'))
             return node, [c for c in runs.splitlines() if c.startswith('npm ')]
 
         self.assertEqual(commands('.github/workflows/developer-tools.yml'), commands('client/.github/workflows/release.yml'))
+
+    def test_host_decky_zip_reaches_linux_checksums_and_keeps_its_name_in_rcs(self):
+        def jobs(workflow):
+            return yaml.safe_load((ci.ROOT / '.github/workflows' / workflow).read_text(encoding='utf-8'))['jobs']
+
+        checks = jobs('developer-tools.yml')['decky']['steps']
+        release = jobs('rust-windows.yml')
+        linux = release['linux-package']['steps']
+        build = next(s for s in linux if s.get('working-directory') == 'rust/decky')
+        check = next(s for s in checks if s.get('working-directory') == 'rust/decky')
+        for step in (build, check):
+            self.assertIn('npm ci --ignore-scripts --no-audit --no-fund\nnpm test\npython3 package_plugin.py', step['run'])
+        self.assertIn('npm run test:preview', check['run'])
+        self.assertIn('cp out/rubylight-decky.zip ../../dist/', build['run'])
+        upload = next(s for s in linux if s.get('with', {}).get('name') == 'rubylight-linux-x86_64')
+        self.assertLess(linux.index(build), linux.index(upload))
+        self.assertEqual(upload['with']['path'], 'dist/')
+        publish = next(s['run'] for s in release['publish']['steps'] if s.get('name') == 'Publish the release')
+        self.assertLess(publish.index('test -s linux/rubylight-decky.zip'), publish.index('sha256sum * > SHA256SUMS-linux'))
+        rc = next(s['run'] for s in release['rc']['steps'] if 'for file in linux/*' in s.get('run', ''))
+        self.assertLess(rc.index('mv linux/rubylight-decky.zip out/'), rc.index('for file in linux/*'))
 
     def test_release_extracts_full_release_notes_with_play_fallback(self):
         release = yaml.safe_load((ci.ROOT / 'client/.github/workflows/release.yml').read_text(encoding='utf-8'))

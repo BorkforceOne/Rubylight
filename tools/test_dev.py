@@ -2316,6 +2316,14 @@ class LinuxTier0(unittest.TestCase):
             self.assertIn('client-scripts', cs, path)
         dk, _ = checks('client/decky/main.py', platform='linux')
         self.assertIn('decky', dk)
+        for fast in (True, False):
+            planned, unchecked = dev.plan(['rust/decky/src/index.tsx', 'client/decky/main.py'],
+                                          ROOT, platform='linux', fast=fast)
+            self.assertEqual(unchecked, [])
+            lanes = {c.name: c for c in planned}
+            self.assertIn('decky', lanes)
+            self.assertEqual(lanes['host-decky'].kind, 'web')
+            self.assertEqual(dev.NPM_CHECKS['host-decky'], ('rust/decky', 'npm test'))
 
         # Token sources trigger generated-docs.
         tok, _ = checks('client/design/tokens.json', platform='linux')

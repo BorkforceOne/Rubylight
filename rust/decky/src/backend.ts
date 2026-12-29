@@ -38,7 +38,7 @@ type Details = {
   devices: { uuid: string; name: string; connected: boolean; enabled: boolean }[];
   pending: Pending[];
 };
-export type State = { unit: string; port: number; notice?: string } &
+export type State = { unit: string; port?: number; notice?: string; canLogout?: boolean } &
   (Details | { auth: "setup" | "login" | "offline" | "error" });
 
 export const getState = callable<[], Answer<State>>("get_state");

@@ -1,4 +1,4 @@
-/** Credentials and invitations live only in mounted, visible controls. */
+/** The panel clears its fields when hidden. Decky handles IPC and its own debug logs. */
 import { PanelSection, PanelSectionRow } from "@decky/ui";
 import { useEffect, useState } from "react";
 import { approve, login, pairingQr, type Answer, type Invitation, type Pending } from "./backend";
@@ -45,20 +45,20 @@ function Code({ invitation, hide }: { invitation: Invitation; hide: () => void }
     <>
       <Note label={address}>Scan in Nightjar. Anyone who sees this code can pair until it expires.</Note>
       <PanelSectionRow>
-        <svg width="100%" viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" aria-label="Pairing code">
+        <svg role="img" width="100%" viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" aria-label="Pairing code">
           <rect width="100%" height="100%" fill="white" />
           <path d={path} fill="black" />
         </svg>
       </PanelSectionRow>
       {invitation.codes.length > 1 &&
         <Button onClick={() => select((index + 1) % invitation.codes.length)}>Next address</Button>}
-      <Button onClick={hide}>Hide code</Button>
+      <Button focusOnMount onClick={hide}>Hide code</Button>
     </>
   );
 }
 
 export function Pairing({ addresses, pending, ...work }: Work & { addresses: string[]; pending: Pending[] }) {
-  const [invitation, setInvitation] = useState<Invitation | null>(null);
+  const [invitation, setInvitation] = useState<Invitation | null>();
   useEffect(() => {
     if (!invitation) return;
     const timer = setTimeout(() => setInvitation(null), invitation.seconds * 1000);
@@ -73,8 +73,8 @@ export function Pairing({ addresses, pending, ...work }: Work & { addresses: str
         The first device gets full access. Later devices get view-only access. Change permissions in the console.
       </Note>
       {pending.map(item => <Request key={item.request_id} item={item} {...work} />)}
-      {invitation ? <Code invitation={invitation} hide={() => setInvitation(null)} /> :
-        <Button disabled={work.busy} onClick={() => work.run(async () => {
+      {invitation ? <Code key="code" invitation={invitation} hide={() => setInvitation(null)} /> :
+        <Button key="show" focusOnMount={invitation === null} disabled={work.busy} onClick={() => work.run(async () => {
           const result = await pairingQr();
           if (result.ok) setInvitation(result);
           return result;

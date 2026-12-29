@@ -16,6 +16,7 @@
     "package": "npm run build && python3 package_plugin.py",
     "watch": "rollup -c -w",
     "preview": "npm run build && node preview/preview.mjs",
+    "test:preview": "node preview/preview.mjs && node --test tests/preview.test.mjs",
     "typecheck": "tsc --noEmit",
     "test": "npm run typecheck && npm run build && python3 -m unittest discover -s tests -v"
   },

@@ -617,6 +617,13 @@ jobs:
         run: |
           python3 client/protocol/traverse/network_sources.py dist/rubylight-network-sdk-sources.tar.gz
           python3 client/protocol/traverse/test_network_sources.py dist/rubylight-network-sdk-sources.tar.gz
+      - name: Build the Quick Access plugin for the Linux host
+        working-directory: rust/decky
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          python3 package_plugin.py
+          cp out/rubylight-decky.zip ../../dist/
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: rubylight-linux-x86_64
@@ -1108,6 +1115,7 @@ jobs:
           fi
           packaging/linux/check-networks.sh linux
           mv linux/rubylight-network-sdk-sources.tar.gz out/
+          mv linux/rubylight-decky.zip out/
           python3 client/protocol/traverse/test_network_sources.py out/rubylight-network-sdk-sources.tar.gz
           python3 client/protocol/traverse/verify_networks.py host "out/rubylight-rc-$VERSION-x64.zip"
           for file in linux/*; do mv "$file" "out/rubylight-rc-$VERSION-linux-x86_64.${file#*-linux-x86_64.}"; done
@@ -1209,6 +1217,7 @@ jobs:
           fi
           # The Linux packages with a list of their own: SHA256SUMS is what the signed Windows files were tested with.
           gh run download "$BUILD" -n rubylight-linux-x86_64 -D linux
+          test -s linux/rubylight-decky.zip
           for format in deb rpm pkg.tar.zst; do test -f "linux/rubylight-$VERSION-linux-x86_64.$format"; done
           if ! command -v bsdtar >/dev/null; then
             apt="-o Acquire::Retries=3 -o Acquire::http::Timeout=30 -o DPkg::Lock::Timeout=300"

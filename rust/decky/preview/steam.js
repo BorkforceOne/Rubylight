@@ -10,8 +10,9 @@
   };
   window.DFL = {
     PanelSection: ({ title, children }) => h("section", null, title && h("h2", null, title), children),
-    PanelSectionRow: ({ children }) => h("div", { className: "row" }, children),
-    Field: ({ label, description }) => h("div", null, label, h("div", { className: "desc" }, description)),
+    PanelSectionRow: React.forwardRef(({ children }, ref) => h("div", { className: "row", ref }, children)),
+    Field: ({ label, description, focusable }) => h("div", { tabIndex: focusable ? 0 : undefined },
+      label, h("div", { className: "desc" }, description)),
     ButtonItem: ({ children, disabled, onClick }) => h("button", { disabled, onClick }, children),
     TextField: ({ label, value, onChange, bIsPassword }) =>
       h("label", null, label, h("input", { value, onChange, type: bIsPassword ? "password" : "text" })),

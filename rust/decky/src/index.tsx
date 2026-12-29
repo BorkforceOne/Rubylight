@@ -9,6 +9,7 @@ import { Button, Note } from "./ui";
 
 function Service({ state, busy, run }: Work & { state: State }) {
   const [confirm, setConfirm] = useState<"stop" | "restart" | null>(null);
+  const restore = useRef<typeof confirm>(null);
   const { unit, auth } = state;
   if (unit === "missing" && auth === "offline") {
     return <Note label="Install Rubylight in Desktop Mode">
@@ -23,21 +24,26 @@ function Service({ state, busy, run }: Work & { state: State }) {
       <Button disabled={busy} onClick={() => run(() => control("start"))}>Start host</Button> :
       <Note label="Running outside the user service" />;
   }
-  if (unit !== "active") return <Note label={`Service · ${unit}`} />;
+  if (unit !== "active" && unit !== "activating") return <Note label={`Service · ${unit}`} />;
   if (confirm) {
-    return <>
+    return <Fragment key={confirm}>
       <Note label="This ends all streams." />
+      <Button focusOnMount onClick={() => {
+        restore.current = confirm;
+        setConfirm(null);
+      }}>Cancel</Button>
       <Button disabled={busy} onClick={() => {
+        restore.current = confirm;
         setConfirm(null);
         run(() => control(confirm));
       }}>{confirm === "stop" ? "Confirm stop" : "Confirm restart"}</Button>
-      <Button onClick={() => setConfirm(null)}>Cancel</Button>
-    </>;
+    </Fragment>;
   }
-  return <>
-    <Button disabled={busy} onClick={() => setConfirm("restart")}>Restart host</Button>
-    <Button disabled={busy} onClick={() => setConfirm("stop")}>Stop host</Button>
-  </>;
+  return <Fragment key="controls">
+    {unit === "active" &&
+      <Button focusOnMount={restore.current === "restart"} disabled={busy} onClick={() => setConfirm("restart")}>Restart host</Button>}
+    <Button focusOnMount={restore.current === "stop"} disabled={busy} onClick={() => setConfirm("stop")}>Stop host</Button>
+  </Fragment>;
 }
 
 function status(state: State) {
@@ -56,6 +62,7 @@ function mode(s: Stream) {
 
 function Panel() {
   const [state, setState] = useState<State>();
+  const [pollError, setPollError] = useState("");
   const [message, tell] = useState("");
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
@@ -68,11 +75,8 @@ function Panel() {
     async function poll() {
       const result = await getState().catch(() => null);
       if (current !== generation.current) return;
-      if (result?.ok) setState(result);
-      else {
-        setState(undefined);
-        tell(result?.error ?? "Decky could not reach the plugin.");
-      }
+      setState(result?.ok ? result : undefined);
+      setPollError(result?.ok ? "" : result?.error ?? "Decky could not reach the plugin.");
       timer = setTimeout(poll, 5000);
     }
     void poll();
@@ -93,7 +97,7 @@ function Panel() {
       setBusy(false);
     }
   };
-  if (!state) return <PanelSection><Note label={message || "Checking Rubylight…"} /></PanelSection>;
+  if (!state) return <PanelSection><Note label={pollError || "Checking Rubylight…"} /></PanelSection>;
   const work = { busy, run };
   return (
     <div style={{ overflowWrap: "anywhere" }}>
@@ -109,12 +113,14 @@ function Panel() {
           {state.streams.map(s => (
             <Fragment key={s.uuid}>
               <Note label={<bdi>{s.device_name}</bdi>}>{mode(s)}<br />{s.encoder}</Note>
-              <Button disabled={busy} onClick={() => run(() => disconnect(s.uuid))}>Disconnect viewer</Button>
+              <Button disabled={busy} onClick={() => run(() => disconnect(s.uuid))}>
+                {state.streams.length > 1 ? <>Disconnect <bdi>{s.device_name}</bdi></> : "Disconnect viewer"}
+              </Button>
             </Fragment>
           ))}
         </>}
         {state.auth === "setup" && <Note label="Set a password in the local console in Desktop Mode." />}
-        {state.auth === "offline" && state.unit === "active" &&
+        {state.auth === "offline" && state.unit === "active" && !state.notice &&
           <Note label="Waiting for the local console. Check Rubylight in Desktop Mode if this persists." />}
       </PanelSection>
       {state.auth === "login" && <Login {...work} />}
@@ -128,8 +134,8 @@ function Panel() {
       </>}
       <PanelSection title="Host">
         <Service key={state.unit} state={state} {...work} />
-        <Note label="Local web console">{`https://localhost:${state.port}`}</Note>
-        {(state.auth === "signed" || state.auth === "error") &&
+        {state.port && <Note label="Local web console">{`https://localhost:${state.port}`}</Note>}
+        {(state.auth === "signed" || state.auth === "error" || state.canLogout) &&
           <Button disabled={busy} onClick={() => run(logout)}>Sign out</Button>}
       </PanelSection>
     </div>

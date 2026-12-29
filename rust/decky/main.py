@@ -48,8 +48,10 @@ class Plugin:
             return {"ok": False, "error": message}
 
     def _local(self):
-        if self._console is None or self._console.port != console_port(self.profile):
+        if self._console is None:
             self._console = Console(self.profile)
+        else:
+            self._console.port = console_port(self.profile)
         return self._console
 
     def _state(self):
@@ -57,7 +59,12 @@ class Plugin:
             unit = service(self.home)
         except Refused:
             unit = "unknown"
-        console = self._local()
+        try:
+            console = self._local()
+        except Refused as e:
+            # Keep systemd recovery and local sign-out usable with a damaged live port file.
+            return {"unit": unit, "auth": "offline", "notice": str(e),
+                    "canLogout": bool(self._console and self._console.access)}
         state = {"unit": unit, "port": console.port, "auth": "offline"}
         try:
             state.update(console.snapshot())
@@ -69,9 +76,9 @@ class Plugin:
             state["notice"] = "Could not verify the local console certificate."
         except (OSError, http.client.HTTPException):
             state["notice"] = "Local console unavailable."
-        if state["auth"] == "offline":
-            # Do not silently restore a signed-in panel after a stop or a lost connection.
-            console.clear()
+        # A restart can briefly interrupt polling. Only the host knows if the session expired.
+        if state["auth"] == "offline" and console.access:
+            state["canLogout"] = True
         return state
 
     async def get_state(self):
@@ -88,7 +95,7 @@ class Plugin:
         return await asyncio.to_thread(self._run, lambda: self._local().login(username, password))
 
     async def logout(self):
-        return await asyncio.to_thread(self._run, lambda: self._local().logout())
+        return await asyncio.to_thread(self._run, lambda: self._console and self._console.logout())
 
     async def disconnect(self, uuid):
         return await asyncio.to_thread(self._run, lambda: self._local().disconnect(uuid))

@@ -129,7 +129,7 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.plugin.profile = self.profile
         self.system = self.enterContext(patch("subprocess.run"))
         self.system.return_value = subprocess.CompletedProcess([], 0, "LoadState=loaded\nActiveState=active\n")
-        self.enterContext(patch("os.geteuid", return_value=1001))
+        self.enterContext(patch("os.geteuid", return_value=1001, create=True))
 
     async def signed(self):
         self.assertEqual(await self.plugin.login("user", "password-private"), {"ok": True})
@@ -158,11 +158,32 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.plugin.login("user", "password-private"))["ok"])
         self.assertEqual(self.host.calls, ["/api/csrf-token"])
 
-    async def test_lost_connection_clears_the_login(self):
+    async def test_restart_and_timeout_preserve_the_session_without_replaying_credentials(self):
+        await self.signed()
+        for error in (ConnectionRefusedError, TimeoutError):
+            with patch("http.client.HTTPSConnection.connect", side_effect=error):
+                offline = await self.plugin.get_state()
+                self.assertEqual(offline["auth"], "offline")
+                self.assertTrue(offline["canLogout"])
+                self.assertNotIn("private", str(offline))
+            self.assertEqual((await self.plugin.get_state())["auth"], "signed")
+        self.assertEqual(self.host.calls.count("/api/auth/login"), 1)
+
+    async def test_offline_logout_still_forgets_the_session(self):
         await self.signed()
         with patch("http.client.HTTPSConnection.connect", side_effect=ConnectionRefusedError):
-            self.assertEqual((await self.plugin.get_state())["auth"], "offline")
+            self.assertFalse((await self.plugin.logout())["ok"])
         self.assertEqual((await self.plugin.get_state())["auth"], "login")
+
+    async def test_bad_live_port_keeps_service_recovery_available_without_connecting(self):
+        with tempfile.TemporaryDirectory() as temp:
+            self.plugin.profile = Path(temp)
+            (self.plugin.profile / "port.conf").write_text("port = bad")
+            state = await self.plugin.get_state()
+            self.assertEqual(state["unit"], "active")
+            self.assertIn("port.conf", state["notice"])
+            self.assertNotIn("port", state)
+            self.assertEqual(self.host.calls, [])
 
     async def test_only_selected_fields_reach_the_panel(self):
         await self.signed()
@@ -259,6 +280,20 @@ class PluginTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["ok"])
         self.assertNotIn("private", str(result))
         self.assertEqual((await self.plugin.get_state())["unit"], "unknown")
+
+    def test_live_port_wins_over_pending_settings_and_allows_quoted_values(self):
+        with tempfile.TemporaryDirectory() as temp:
+            profile = Path(temp)
+            (profile / "sunshine.conf").write_text('port = "48000" # saved\n')
+            self.assertEqual(console_port(profile), 48001)
+            live = profile / "port.conf"
+            for value in ("48100", "'48100'", '"48100"'):
+                live.write_text(f"port = {value}\n")
+                self.assertEqual(console_port(profile), 48101)
+            for value in ("0", "65515", '"48100', "oops"):
+                live.write_text(f"port = {value}\n")
+                with self.assertRaises(main.Refused):
+                    console_port(profile)
 
     def test_port_bounds(self):
         with tempfile.TemporaryDirectory() as temp:

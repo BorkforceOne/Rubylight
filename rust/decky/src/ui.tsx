@@ -1,17 +1,28 @@
 import { ButtonItem, Field, PanelSectionRow, TextField } from "@decky/ui";
-import type { ReactNode } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 
 export function Note({ label, children }: { label: ReactNode; children?: ReactNode }) {
   return (
     <PanelSectionRow>
-      <Field label={label} description={children} bottomSeparator="none" />
+      <Field focusable label={label} description={children} bottomSeparator="none" />
     </PanelSectionRow>
   );
 }
 
-export function Button(props: { children: ReactNode; disabled?: boolean; onClick: () => void }) {
+export function Button({ focusOnMount, ...props }: {
+  children: ReactNode; disabled?: boolean; onClick: () => void; focusOnMount?: boolean;
+}) {
+  // ButtonItem exposes no ref. Focus the actual Steam control inside its row.
+  const row = useRef<HTMLDivElement>(null);
+  const pending = useRef(focusOnMount);
+  useLayoutEffect(() => {
+    if (pending.current && !props.disabled) {
+      pending.current = false;
+      row.current?.querySelector<HTMLElement>('button, [role="button"], [tabindex]')?.focus();
+    }
+  }, [props.disabled]);
   return (
-    <PanelSectionRow>
+    <PanelSectionRow ref={row}>
       <ButtonItem layout="below" {...props} />
     </PanelSectionRow>
   );

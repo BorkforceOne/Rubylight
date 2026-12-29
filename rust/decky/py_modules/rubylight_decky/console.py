@@ -14,16 +14,23 @@ from . import Refused
 
 
 def console_port(profile: Path) -> int:
-    try:
-        with (profile / "sunshine.conf").open(encoding="utf-8") as config:
-            port = 47989
-            for line in config:
-                match = re.fullmatch(r"\s*port\s*=\s*(\d{1,5})\s*(?:#.*)?", line.strip())
-                if match and 1029 <= int(match[1]) <= 65514:
-                    port = int(match[1])
+    # Match the launcher: port.conf records the running host, while edited settings
+    # may still be waiting for a restart. Never guess when the live file is damaged.
+    for name in ("port.conf", "sunshine.conf"):
+        try:
+            with (profile / name).open(encoding="utf-8") as config:
+                port = None
+                for line in config:
+                    match = re.fullmatch(r"""port\s*=\s*(["']?)([0-9]{1,5})\1\s*(?:#.*)?""", line.strip())
+                    if match:
+                        port = int(match[2])
+        except FileNotFoundError:
+            continue
+        if port is not None and 1029 <= port <= 65514:
             return port + 1
-    except FileNotFoundError:
-        return 47990
+        if name == "port.conf":
+            raise Refused("Invalid port.conf. Restart Rubylight in Desktop Mode.")
+    return 47990
 
 
 class Console:
