@@ -1,0 +1,2 @@
+# Play over the internet
+- **Play over the internet now uses OpenDHT.** Direct internet punching and Remote wake relay switched from the BitTorrent Mainline DHT to OpenDHT (`bootstrap.jami.net:4222`) using a self-contained pure-Rust MessagePack client with hourly rotating encrypted records and 5-minute refreshes. Update both Rubylight and Nightjar to keep direct internet punching and Remote wake relay working; local network, IPv6, forwarded IPv4 ports, Tailscale and ZeroTier continue working across versions.
