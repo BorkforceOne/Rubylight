@@ -7,6 +7,8 @@ description: Diagnose live MCP bridges read-only or test isolated host and deskt
 
 Use existing live bridges only for read-only inspection. Check `session_status`, respect human approval and preemption for capture/control, and use `dev_logs` or `dev_telemetry` only with explicit `--dev` opt-in. Never approve your own session, reset the kill switch, edit installed config or control the installed service.
 
+To avoid startup token and SSH overhead, keep persistent `rubylight*` MCP servers disabled by default and invoke tools on demand with `python3 tools/mcp.py tools` / `python3 tools/mcp.py call <tool> [--args '{...}'] [--save-image <path>]` (add `--ssh <host> --remote-bin <path> --target host|nightjar` for remote hosts, or `--manifest <file> --dev` for isolated runs). If a task needs persistent T3 MCP tool bindings instead, toggle just the needed server via `t3_project_list` → `t3_mcp_servers_read` → `t3_mcp_server_update` (takes effect on new delegates/sessions) and disable it again when done.
+
 Process control, config changes, fault injection and GPU/stream tests require an isolated `RunManifest`. **AMD exit 3 means stop, investigate logs and Code 31, never retry.**
 
 ## Isolated run

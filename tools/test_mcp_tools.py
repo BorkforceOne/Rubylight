@@ -164,6 +164,274 @@ class TestMcpTool(unittest.TestCase):
             self.assertEqual(out.getvalue(), '')
             self.assertIn('not found', err.getvalue())
 
+    def test_build_ssh_command_quotes_spaces_and_normalizes_target(self):
+        cmd_win_bare = mcp.build_ssh_command(
+            'example-host',
+            r'C:\Users\Test\rubylight-mcp.exe',
+            target='host',
+        )
+        self.assertEqual(
+            cmd_win_bare[:8],
+            ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5', '--', 'example-host'],
+        )
+        self.assertEqual(cmd_win_bare[8], r'C:\Users\Test\rubylight-mcp.exe --target host')
+
+        cmd_win_cmd = mcp.build_ssh_command(
+            'example-host',
+            r'C:\Program Files\Rubylight\rubylight-mcp.exe',
+            dev=True,
+            target='desktop',
+            manifest='run.json',
+        )
+        self.assertEqual(
+            cmd_win_cmd[8],
+            r'"C:\Program Files\Rubylight\rubylight-mcp.exe" --target nightjar --dev --manifest run.json',
+        )
+
+        cmd_win_ps = mcp.build_ssh_command(
+            'example-host',
+            r"C:\Program Files\Owner's\rubylight-mcp.exe",
+            target='host',
+            remote_shell='powershell',
+        )
+        self.assertEqual(
+            cmd_win_ps[8],
+            r"& 'C:\Program Files\Owner''s\rubylight-mcp.exe' '--target' 'host'",
+        )
+
+        cmd_posix = mcp.build_ssh_command(
+            'example-host',
+            '/opt/rubylight/bin/rubylight-mcp',
+            target='nightjar',
+            manifest='/tmp/run;id.json',
+        )
+        self.assertEqual(
+            cmd_posix[8],
+            "/opt/rubylight/bin/rubylight-mcp --target nightjar --manifest '/tmp/run;id.json'",
+        )
+
+        cmd_win_comma = mcp.build_ssh_command(
+            'example-host',
+            r'C:\a,b=c\rubylight-mcp.exe',
+            target='host',
+        )
+        self.assertEqual(cmd_win_comma[8], r'"C:\a,b=c\rubylight-mcp.exe" --target host')
+
+        for bad_cmd_arg in (r'C:\bad%PATH%\rubylight-mcp.exe', r'a"&calc&b'):
+            with self.assertRaises(ValueError):
+                mcp.build_ssh_command('example-host', bad_cmd_arg, remote_shell='cmd')
+
+    def test_tools_and_call_one_shot_stdio_rpc(self):
+        server_code = r"""
+import base64, json, sys
+for line in sys.stdin:
+    msg = json.loads(line)
+    if 'id' not in msg:
+        continue
+    mid = msg['id']
+    method = msg.get('method')
+    if method == 'initialize':
+        # Emit a notification, a bool-id message, and a server-initiated request with colliding id=1
+        # to verify the client only accepts real integer-id responses.
+        sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'method': 'notifications/log', 'params': {}}) + '\n')
+        sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': True, 'result': {'wrong': True}}) + '\n')
+        sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': mid, 'method': 'roots/list', 'params': {}}) + '\n')
+        sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': mid, 'result': {'protocolVersion': '2025-03-26'}}) + '\n')
+        sys.stdout.flush()
+    elif method == 'tools/list':
+        payload = json.dumps({
+            'jsonrpc': '2.0',
+            'id': mid,
+            'result': {'tools': [{'name': 'session_status', 'description': 'Inspect bridge state.\nMore.'}]},
+        }).encode('utf-8')
+        # Exercise Content-Type preceding Content-Length header order.
+        hdr = f'Content-Type: application/vscode-jsonrpc; charset=utf-8\r\nContent-Length: {len(payload)}\r\n\r\n'
+        sys.stdout.buffer.write(hdr.encode('ascii') + payload)
+        sys.stdout.buffer.flush()
+    elif method == 'tools/call':
+        name = msg['params']['name']
+        args = msg['params']['arguments']
+        if name == 'screen_capture':
+            img = base64.b64encode(b'\x89PNG\r\n\x1a\nfake').decode('ascii')
+            resp = {'jsonrpc': '2.0', 'id': mid, 'result': {'content': [
+                {'type': 'text', 'text': json.dumps({'args': args})},
+                {'type': 'image', 'mimeType': 'image/png', 'data': img},
+            ]}}
+        elif name == 'bad_image':
+            resp = {'jsonrpc': '2.0', 'id': mid, 'result': {'content': [
+                {'type': 'image', 'mimeType': 'image/png', 'data': '!!!not-base64!!!'},
+            ]}}
+        elif name == 'null_image':
+            resp = {'jsonrpc': '2.0', 'id': mid, 'result': {'content': [
+                {'type': 'image', 'mimeType': 'image/png', 'data': None},
+            ]}}
+        elif name == 'int_image':
+            resp = {'jsonrpc': '2.0', 'id': mid, 'result': {'content': [
+                {'type': 'image', 'mimeType': 'image/png', 'data': 1234},
+            ]}}
+        elif name == 'null_content':
+            resp = {'jsonrpc': '2.0', 'id': mid, 'result': {'content': None}}
+        elif name == 'failing_tool':
+            resp = {'jsonrpc': '2.0', 'id': mid, 'result': {'isError': True, 'content': [{'type': 'text', 'text': 'denied'}]}}
+        else:
+            resp = {'jsonrpc': '2.0', 'id': mid, 'error': {'code': -32601, 'message': 'unknown tool'}}
+        sys.stdout.write(json.dumps(resp) + '\n')
+        sys.stdout.flush()
+"""
+        fake_cmd = [sys.executable, '-u', '-c', server_code]
+        with tempfile.TemporaryDirectory() as tmp:
+            img_out = pathlib.Path(tmp) / 'cap.png'
+            img_raw_out = pathlib.Path(tmp) / 'cap-raw.png'
+            args_file = pathlib.Path(tmp) / 'args.json'
+            # Include a UTF-8 BOM to verify Windows PowerShell Set-Content compatibility.
+            args_file.write_bytes(b'\xef\xbb\xbf{"format":"png"}')
+            with mock.patch.object(mcp, '_resolve_rpc_command', return_value=fake_cmd):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = mcp.main(['tools'])
+                self.assertEqual(rc, 0)
+                self.assertEqual(out.getvalue().strip(), 'session_status: Inspect bridge state.')
+
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = mcp.main([
+                        'call', 'screen_capture',
+                        '--args-file', str(args_file),
+                        '--save-image', str(img_out),
+                    ])
+                self.assertEqual(rc, 0)
+                lines = out.getvalue().strip().splitlines()
+                self.assertEqual(json.loads(lines[0]), {'args': {'format': 'png'}})
+                img_meta = json.loads(lines[1])
+                self.assertEqual(img_meta['mimeType'], 'image/png')
+                self.assertEqual(img_meta['bytes'], 12)
+                self.assertEqual(img_out.read_bytes(), b'\x89PNG\r\n\x1a\nfake')
+
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = mcp.main([
+                        'call', 'screen_capture',
+                        '--raw',
+                        '--save-image', str(img_raw_out),
+                    ])
+                self.assertEqual(rc, 0)
+                self.assertEqual(img_raw_out.read_bytes(), b'\x89PNG\r\n\x1a\nfake')
+                self.assertIn('content', json.loads(out.getvalue()))
+
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = mcp.main(['call', 'bad_image', '--save-image', str(img_out)])
+                self.assertEqual(rc, 1)
+                self.assertIn('base64', err.getvalue())
+
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = mcp.main(['call', 'null_image'])
+                self.assertEqual(rc, 0)
+                self.assertEqual(json.loads(out.getvalue())['bytes'], 0)
+
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = mcp.main(['call', 'int_image'])
+                self.assertEqual(rc, 1)
+                self.assertIn('expected base64 string', err.getvalue())
+
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = mcp.main(['call', 'null_content'])
+                self.assertEqual(rc, 0)
+                self.assertEqual(out.getvalue(), '')
+
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    rc = mcp.main(['call', 'failing_tool'])
+                self.assertEqual(rc, 1)
+                self.assertEqual(out.getvalue().strip(), 'denied')
+
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err):
+                    rc = mcp.main(['call', 'nope'])
+                self.assertEqual(rc, 1)
+                self.assertIn('unknown tool', err.getvalue())
+
+    def test_call_preserves_exit_code_3_including_broken_pipe_and_handles_timeout(self):
+        # Deterministically close stdin and exit 3 right after initialize to trigger BrokenPipe on next write.
+        broken_pipe_exit3 = [
+            sys.executable, '-u', '-c',
+            (
+                'import json, os, sys; '
+                'msg = json.loads(sys.stdin.readline()); '
+                'sys.stderr.write("amd hang detected\\n"); sys.stderr.flush(); '
+                'os.close(0); '
+                'sys.stdout.write(json.dumps({"jsonrpc":"2.0","id":msg["id"],"result":{}}) + "\\n"); '
+                'sys.stdout.flush(); '
+                'sys.exit(3)'
+            ),
+        ]
+        # Spawn a descendant holding stdout open so teardown must not hang past timeout.
+        descendant_timeout_cmd = [
+            sys.executable, '-u', '-c',
+            'import subprocess, sys, time; subprocess.Popen([sys.executable, "-c", "import time; time.sleep(2.5)"]); time.sleep(2.5)',
+        ]
+        with mock.patch.object(mcp, '_resolve_rpc_command', return_value=broken_pipe_exit3):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = mcp.main(['call', 'session_status'])
+            self.assertEqual(rc, 3)
+            self.assertIn('amd hang detected', err.getvalue())
+
+        with mock.patch.object(mcp, '_resolve_rpc_command', return_value=descendant_timeout_cmd):
+            err = io.StringIO()
+            t0 = time.monotonic()
+            with contextlib.redirect_stderr(err):
+                rc = mcp.main(['call', 'session_status', '--timeout', '0.15'])
+            elapsed = time.monotonic() - t0
+            self.assertEqual(rc, 2)
+            self.assertIn('timed out', err.getvalue())
+            self.assertLess(elapsed, 2.0)
+
+    def test_call_rejects_bad_protocol_frames_and_invalid_cli_flags(self):
+        # Write raw CRLF bytes via stdout.buffer so Windows text-mode translation does not emit \r\r\n.
+        neg_len_cmd = [sys.executable, '-u', '-c', 'import sys; sys.stdout.buffer.write(b"Content-Length: -1\\r\\n\\r\\n"); sys.stdout.buffer.flush()']
+        non_dict_cmd = [sys.executable, '-u', '-c', 'import sys; sys.stdout.buffer.write(b"[]\\n"); sys.stdout.buffer.flush()']
+        with mock.patch.object(mcp, '_resolve_rpc_command', return_value=neg_len_cmd):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = mcp.main(['tools'])
+            self.assertEqual(rc, 2)
+            self.assertIn('invalid Content-Length', err.getvalue())
+
+        with mock.patch.object(mcp, '_resolve_rpc_command', return_value=non_dict_cmd):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = mcp.main(['tools'])
+            self.assertEqual(rc, 2)
+            self.assertIn('expected JSON-RPC object', err.getvalue())
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_utf8 = pathlib.Path(tmp) / 'bad.json'
+            bad_utf8.write_bytes(b'\xff\xfe{"a":1}')
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = mcp.main(['call', 'session_status', '--args-file', str(bad_utf8)])
+            self.assertEqual(rc, 1)
+            self.assertIn('failed reading --args-file', err.getvalue())
+
+        for bad_argv, expected in (
+            (['tools', '--ssh', 'example-host'], '--remote-bin'),
+            (['tools', '--ssh', ''], 'non-empty host'),
+            (['tools', '--ssh', 'example-host', '--remote-bin', ''], 'non-empty `--remote-bin'),
+            (['tools', '--remote-bin', ''], '--ssh'),
+            (['tools', '--remote-bin', '/usr/bin/rubylight-mcp'], '--ssh'),
+            (['tools', '--timeout', 'nan'], '--timeout'),
+            (['call', 'session_status', '--timeout', '0'], '--timeout'),
+        ):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                rc = mcp.main(bad_argv)
+            self.assertEqual(rc, 1, bad_argv)
+            self.assertIn(expected, err.getvalue())
+
 
 class TestMcpE2e(unittest.TestCase):
     def test_manifest_create_write_and_validate_schema(self):

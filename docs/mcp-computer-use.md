@@ -68,6 +68,8 @@ rubylight-mcp --target auto --dev
 | `build [--release\|--debug] [--incremental] [--install-dir DIR] [--json]` | Build via `tools/dev.py cargo` (warm `sccache` target pool by default; pass `--incremental` for a checkout-pinned slot) and stage the binary outside the target pool. |
 | `doctor [--manifest PATH] [--json] [--build]` | Run `rubylight-mcp --doctor` (with optional `--manifest`) against live bridges and any manifest endpoints. |
 | `run [--dev] [--target auto\|desktop\|nightjar\|host] [--manifest PATH]` | Launch the staged binary by absolute path with inherited stdio. |
+| `tools [--dev] [--target ...] [--manifest PATH] [--ssh HOST --remote-bin PATH] [--remote-shell auto\|posix\|cmd\|powershell] [--timeout SEC] [--json]` | List available MCP tools on demand over stdio (zero persistent client schema cost). |
+| `call TOOL [--args JSON\|--args-file PATH] [--save-image PATH] [--raw] [--dev] [--target ...] [--manifest PATH] [--ssh HOST --remote-bin PATH] [--remote-shell ...] [--timeout SEC]` | Invoke a single MCP tool on demand over stdio without an always-on MCP server. |
 | `print-config [--dev] [--target ...] [--manifest PATH] [--staged-path PATH]` | Emit ready-to-paste MCP client JSON using the exact staged absolute path. |
 
 #### Rubylight Host bridge flags (`rust/host/src/cli.rs`)
@@ -100,7 +102,15 @@ Default socket paths:
 
 ## Client Setup (T3 Code, Claude, Codex, Antigravity)
 
-The repository ships a default [`.mcp.json`](../.mcp.json) that launches `python3 tools/mcp.py run --target auto` (Profile A only) plus a disabled `rubylight-dev` entry that developers can opt into locally.
+The repository ships a default [`.mcp.json`](../.mcp.json) with both `rubylight` (Profile A) and `rubylight-dev` (Profile B) set `"disabled": true` so everyday coding sessions avoid unnecessary MCP schema/startup overhead; developers can opt in locally or call tools on demand without an always-on MCP client:
+
+```bash
+python3 tools/mcp.py tools --target auto
+python3 tools/mcp.py call session_status --target auto
+python3 tools/mcp.py call screen_capture --args '{"format":"webp"}' --save-image /tmp/screen.webp
+```
+
+Pass `--ssh <host> --remote-bin <path>` to query a remote `rubylight-mcp` over non-interactive SSH stdio, or `--manifest <file> --dev` for isolated runs.
 
 For clients that require an absolute binary path (or on Windows where `python` may be preferred over `python3`), generate ready-to-paste JSON after running `python3 tools/mcp.py build`:
 
@@ -109,8 +119,8 @@ python3 tools/mcp.py print-config
 python3 tools/mcp.py print-config --dev
 ```
 
-- **T3 Code:** pass the staged path and args from `print-config` to `t3_mcp_server_update` (keep `rubylight-dev` disabled outside active isolated E2E sessions).
-- **Claude Code / Codex / Antigravity:** paste the `mcpServers` block from `print-config` into the client's MCP config file (or use the repo `.mcp.json` directly on Linux/macOS).
+- **T3 Code:** pass the staged path and args from `print-config` to `t3_mcp_server_update` (keep servers disabled outside active sessions to save startup tokens, and toggle back on when needed).
+- **Claude Code / Codex / Antigravity:** paste the `mcpServers` block from `print-config` into the client's MCP config file (or enable the desired entry in `.mcp.json` locally on Linux/macOS).
 
 ## Tool Profiles & Honest Capability Boundaries
 
