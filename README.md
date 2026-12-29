@@ -35,9 +35,7 @@
 
 ## Get started in three steps
 
-On Linux, run `curl -fsSL https://rubylight.de/install.sh | sh` in a terminal: it [installs the package for your distribution](docs/linux-install.md) and opens the console. Then go on with step 2.
-
-1. **[Download for Windows](https://github.com/RamazanKara/Rubylight/releases/latest) and run the installer.** It sets up the Windows service and the signed drivers for the virtual display and virtual controllers. Already using Sunshine, Apollo or Vibepollo? Replace it and keep your settings and paired devices, or [install alongside it](docs/getting-started.md#coming-from-another-host).
+1. **Install on Windows or Linux.** On Windows, [download the installer](https://github.com/RamazanKara/Rubylight/releases/latest): it sets up the service and the signed drivers for the virtual display and virtual controllers. On Linux, run `curl -fsSL https://rubylight.de/install.sh | sh` to [install the package for your distribution](docs/linux-install.md); on a Steam Deck the bundled [Decky Loader plugin](docs/linux-install.md#steamos) adds Rubylight to the Quick Access menu. Already using Sunshine, Apollo or Vibepollo on Windows? Replace it and keep your settings and paired devices, or [install alongside it](docs/getting-started.md#coming-from-another-host).
 2. **Pair on your home network.** Open [https://localhost:47990](https://localhost:47990) on the PC and choose a password. Under **Devices**, select **Pair a device** and scan the QR code with [Nightjar](client/README.md#download). When a device requests pairing, check its name and enter the PIN it shows.
 3. **Start Desktop or a game.** Begin with 1080p60 without HDR to check picture, sound and controls, then go up. **Home** shows how the stream is doing.
 
@@ -68,13 +66,14 @@ Use the version number on the [latest download page](https://github.com/RamazanK
 
 ## New in 8.1
 
+- **Play away from home without a VPN.** Tailscale and ZeroTier are built in. Turn on **Play over the internet** in both apps, pick a network under **Settings → Network → Private networks**, and connect once at home. Direct internet punching and the away wake relay now use OpenDHT; local network, IPv6, forwarded IPv4 ports and both private networks keep working across versions. [How to set it up](docs/internet-play.md)
+- **Linux host, Steam Deck ready.** One command [installs the package](docs/linux-install.md) for Debian, Ubuntu, Fedora, openSUSE or Arch, and on a Steam Deck the bundled [Decky Loader plugin](docs/linux-install.md#steamos) pairs, starts and stops streams from the Quick Access menu.
 - **Your game survives a dropout.** When a device loses its connection, its virtual display stays for up to a minute while Nightjar tries to come back. Some games used to close with it.
-- **HDR in Elden Ring and similar games.** Some games keep their HDR option grey on a virtual display. Their page in the library now says what helps.
-- **A controller that works while you use the PC.** Stream a game to a tablet and keep working at the desk. Choose the controller type **Xbox 360 (works without focus)** for that game or device.
+- **HDR in Elden Ring and similar games.** Some games keep their HDR option grey on a virtual display. Their page in the library now says what helps, with Undo.
+- **A controller that works while you use the PC.** Stream a game to a tablet and keep working at the desk. Choose the controller type **Xbox 360 (works without focus)** for that game or device; another stream can connect one later without stopping a background game.
 - **Everyone with their own Steam account.** Choose an account for a device, and its Steam games start signed in with it. When the stream is over, Steam goes back to the account from before. [How it works](docs/configuration.md#steam-account-per-device)
-- **The console in your language.** It comes in 15 languages, and so do the browser player and the guest page.
-- **Play in the browser without a controller.** On a phone or tablet, **On-screen controls** puts sticks and buttons over the picture.
-- **Help when a stream stutters.** With Auto and **Stream tips** on, Home can lower the bitrate after a difficult stream. Choose **Undo** to get the previous rate back. **Graphics card check** tests the card, and you can let your own assistant read the measurements with **AI troubleshooting**.
+- **Settings that stay searchable even when inactive.** A setting that another choice has turned off keeps its text, says what unlocks it and stays reachable by keyboard and D-pad. Reset error correction, the display restore delay or **RTX Video** strength to let Rubylight adapt again, one group at a time.
+- **Move a game between screens, or pause it.** **Continue here** moves a running stream to another device, **Quick Suspend** pauses the game while you play something else, and **Set up split screen** pairs supported Steam or launcher games on one TV by install folder.
 - **A new Nightjar.** It opens with your last game, and the menu over a running game is sorted anew. [See what changed there](client/README.md#new-in-81)
 
 [All changes](rust/RELEASE_NOTES.md)
@@ -299,8 +298,8 @@ The same server also works with Nightjar on a computer ([setup](client/README.md
 | **Windows** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. Work needs Windows Pro, Education, or Enterprise. |
 | **Graphics** | AMD Radeon with AMF and AMD Software, or NVIDIA with NVENC and its graphics driver ([NVENC](docs/nvenc.md)). AV1 on Radeon needs an RX 7000 or RX 9000 series GPU or a Radeon 780M or 890M. |
 | **Intel** | [Quick Sync](docs/quick-sync.md) probes supported codecs on an Intel GPU with its Intel graphics driver (automatic selection keeps AMD or NVIDIA preferred on multi-GPU PCs). See the [hardware matrix](docs/hardware-matrix.md) for codec availability and verification status. |
-| **Linux** | [Install the Linux host](docs/linux-install.md) with one command on Debian, Ubuntu, Fedora, openSUSE or Arch, on a Wayland or X11 desktop with PipeWire. |
-| **Network** | Local network, private VPN, or [direct internet play](docs/internet-play.md). Ethernet is recommended for the host. PyroWave works best on Gigabit Ethernet or Wi-Fi 6E/7. |
+| **Linux** | [Install the Linux host](docs/linux-install.md) with one command on Debian, Ubuntu, Fedora, openSUSE or Arch, on a Wayland or X11 desktop with PipeWire. A Steam Deck can [manage it from Quick Access](docs/linux-install.md#steamos). |
+| **Network** | Local network, [Tailscale or ZeroTier](docs/internet-play.md#private-networks), or [direct internet play](docs/internet-play.md). Ethernet is recommended for the host. PyroWave works best on Gigabit Ethernet or Wi-Fi 6E/7. |
 | **Client** | Any [Moonlight-compatible client](#works-with-the-client-you-already-have) or modern WebRTC browser. |
 
 The [hardware matrix](docs/hardware-matrix.md) records what has been tested on each GPU generation, Windows version, and client, with evidence for each entry.
