@@ -363,6 +363,20 @@
           {/if}
         {/if}
       </PairingCinema>
+      {#if !pairingOff && (!welcome || asking)}
+        <div class="more">
+          {#if firstDevice}
+            <p class="muted">The first device gets Everything. Work needs separate permission.</p>
+          {/if}
+          {#if !welcome && !asking}
+            <details class="alternatives">
+              <summary>Other ways to pair</summary>
+              <p>Want to enter a code on your device instead? Create a one-time PIN for Nightjar or Artemis.</p>
+              <OtpPairing access={granted} first={firstDevice} />
+            </details>
+          {/if}
+        </div>
+      {/if}
     </div>
     {#if !welcome && !pairingOff && selected === 'qr'}
       <section class="way qr-way" id="qr-method" aria-labelledby="pair-qr">
@@ -373,20 +387,6 @@
   </div>
 
   {#if bare}<p class="visually-hidden" role="status">{welcome ? `${welcome.name} is paired.` : ''}</p>{/if}
-  {#if !pairingOff && (!welcome || asking)}
-    <div class="more">
-      {#if firstDevice}
-        <p class="muted">The first device gets Everything. Work needs separate permission.</p>
-      {/if}
-      {#if !welcome && !asking}
-        <details class="alternatives">
-          <summary>Other ways to pair</summary>
-          <p>Want to enter a code on your device instead? Create a one-time PIN for Nightjar or Artemis.</p>
-          <OtpPairing access={granted} first={firstDevice} />
-        </details>
-      {/if}
-    </div>
-  {/if}
 {/snippet}
 
 <div class="pairing" class:bare>
@@ -407,7 +407,7 @@
     gap: var(--space-5) var(--space-7);
   }
   .ways:not(:has(> .qr-way)) { grid-template-columns: minmax(0, 1fr); }
-  .words { display: grid; align-content: start; gap: var(--space-4); min-width: 0; }
+  .words { display: grid; align-content: center; gap: var(--space-4); min-width: 0; }
   .words :global(.cinema) { gap: var(--space-5); }
   .way {
     animation: console-fade var(--duration-base) var(--ease-enter);

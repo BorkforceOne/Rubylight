@@ -1,0 +1,2 @@
+- On phones, guest controls leave more room for the picture. Open More for volume, input options and diagnostics.
+- Home and Games show full game titles, and the sidebar wraps long PC names. Pairing options sit together, and the display preview takes less scrolling on phones.

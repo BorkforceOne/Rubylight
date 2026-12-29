@@ -280,6 +280,32 @@ test('A guest picks a name, watches with the controls at hand and leaves', async
   await page.getByRole('button', { name: 'Join again' }).waitFor();
 });
 
+test('Touch guests can reach secondary controls without covering the portrait picture', async t => {
+  const viewport = { width: 390, height: 844 };
+  const page = await open(t, INVITE, 'stream', { viewport, hasTouch: true, reducedMotion: 'reduce' });
+  await page.getByRole('button', { name: 'Join', exact: true }).tap();
+  const more = page.getByRole('button', { name: 'More', exact: true });
+  await more.waitFor();
+  await page.locator('.capsule').waitFor();
+  const volume = page.getByRole('slider', { name: 'Stream volume' });
+  assert.equal(await volume.isVisible(), false);
+  assert.equal(await page.locator('.escape-hint').count(), 0);
+  const margin = (viewport.height - viewport.width * 9 / 16) / 2;
+  const stats = await page.locator('.capsule').boundingBox();
+  assert.ok(stats.y >= viewport.height - margin);
+  for (const expanded of [false, true]) {
+    if (expanded) await more.tap();
+    assert.equal(await more.getAttribute('aria-expanded'), String(expanded));
+    assert.equal(await volume.isVisible(), expanded);
+    assertFits(await layout(page, '.bar'), 'touch guest toolbar');
+    const bar = await page.locator('.bar').boundingBox();
+    assert.ok(bar.y + bar.height <= margin);
+  }
+  await more.press('Enter');
+  assert.equal(await volume.isVisible(), false);
+  assert.ok(await more.evaluate(el => document.activeElement === el));
+});
+
 test('A guest waits for a PC that is not streaming, and an old link says so', async t => {
   const page = await open(t, INVITE, 'waiting', { viewport: SMALL[0] });
   await page.getByRole('button', { name: 'Join', exact: true }).click();

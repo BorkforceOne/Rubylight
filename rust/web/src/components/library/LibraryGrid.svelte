@@ -781,8 +781,8 @@
   }
   .covers-grid .card {
     grid-template-columns: minmax(0, 1fr);
-    align-content: start;
-    align-items: start;
+    align-content: stretch;
+    align-items: stretch;
     padding: 0;
     border: 0;
     border-radius: 0;
@@ -799,12 +799,13 @@
     border-radius: var(--radius);
     transition: translate var(--duration-settle) var(--ease-settle);
   }
+  .covers-grid .title {
+    flex: 1;
+    grid-template-rows: 1fr auto;
+    align-items: start;
+  }
   .covers-grid .name {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    hyphens: auto;
   }
   /* A mark at the end of the name's line, so a game with settings of its own is no taller than the rest. */
   .covers-grid .overrides {

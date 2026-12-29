@@ -678,7 +678,11 @@
     min-width: 0;
     line-height: var(--leading-snug);
   }
-  .pc-text > span {
+  .pc-text > .pc-name {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .pc-text > .pc-address {
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;

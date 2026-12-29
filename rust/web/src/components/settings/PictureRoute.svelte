@@ -35,10 +35,16 @@
 </div>
 
 <style>
-  .preview { padding: var(--space-4) var(--inset); font-size: var(--text-sm); overflow-wrap: anywhere; }
-  dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: var(--space-3); }
+  .preview { container-type: inline-size; padding: var(--space-4) var(--inset); font-size: var(--text-sm); overflow-wrap: anywhere; }
+  dl { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+  @container (min-width: 18rem) {
+    dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @container (min-width: 42rem) {
+    dl { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  }
   dt { color: var(--muted); }
-  dd { margin: 0; }
+  dd { margin: 0; font-weight: var(--weight-semibold); }
   dl, p, .warning { margin: var(--space-2) 0 0; }
   .warning { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 </style>

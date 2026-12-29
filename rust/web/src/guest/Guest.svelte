@@ -5,6 +5,7 @@
   // the page is a stage, dark in both themes, with the join card alone on it until the picture
   // fills it; the stream's bar floats over the picture and hides itself.
   import { onDestroy, onMount, tick } from 'svelte';
+  import { MediaQuery } from 'svelte/reactivity';
   import Button from '../components/Button.svelte';
   import GuestJoinCard, { PERMISSION_TEXT } from './GuestJoinCard.svelte';
   import PlayScreenPad from '../play/PlayScreenPad.svelte';
@@ -77,6 +78,10 @@
   let pointerLocked = $state(false);
   let pointerLockPref = $state(false);
   let canTouch = $state(false);
+  const phone = new MediaQuery('(max-width: 600px), (max-height: 500px) and (pointer: coarse)');
+  const compact = $derived(canTouch && phone.current);
+  let more = $state(false);
+  let touching = $state(false);
   let trackpad = $state(savedTrackpad());
   let screenPad = $state(savedScreenPad());
   /** The picture is drawn with WebGPU, where the browser can (docs/webrtc.md, "Sharper picture"). */
@@ -501,6 +506,7 @@
   // mouse and touch only wake `.bar` when starting or hovering inside the top wake band.
   function stagePointerDown(event: PointerEvent) {
     if (pointerLocked && event.pointerType === 'mouse') return;
+    touching = event.pointerType === 'touch';
     touchStartedInWakeBand = inWakeBand(event);
     if (!playing || touchStartedInWakeBand) wake();
   }
@@ -575,6 +581,7 @@
     if ('gamepadInputEmulation' in xbox) xbox.gamepadInputEmulation = 'gamepad';
     canPointerLock = typeof document.documentElement.requestPointerLock === 'function';
     canTouch = navigator.maxTouchPoints > 0;
+    touching = matchMedia('(pointer: coarse)').matches;
     void canSharpen().then((can) => (canSharper = can));
     windowFocused = initialWindowFocused();
     connectedPads = countConnectedPads();
@@ -667,8 +674,8 @@
         role="application"
         aria-label="Stream picture. Keys and the mouse go to the PC while it has the focus; Ctrl+Alt+Shift+Z gives the keyboard back."
         style:cursor={phase === 'streaming' && typing ? (pointerLocked ? 'none' : surfaceFocused && cursorCss ? cursorCss : null) : null}
-        onfocus={() => (surfaceFocused = true)}
-        onkeydown={(event) => key(event, true)}
+        onfocus={() => { surfaceFocused = true; more = false; }}
+        onkeydown={(event) => { touching = false; key(event, true); }}
         onkeyup={(event) => key(event, false)}
         onpointermove={pointer}
         onpointerrawupdate={pointer}
@@ -693,7 +700,7 @@
           />
         {/if}
       </div>
-      {#if surfaceFocused && phase === 'streaming' && !sharperNotice && !(screenPad && canTouch)}<p class="escape-hint" role="status">Ctrl+Alt+Shift+Z gives the keyboard back to this page</p>{/if}
+      {#if surfaceFocused && !touching && phase === 'streaming' && !sharperNotice && !(screenPad && canTouch)}<p class="escape-hint" role="status">Ctrl+Alt+Shift+Z gives the keyboard back to this page</p>{/if}
       {#if sharperNotice && phase === 'streaming'}<p class="escape-hint" role="status">{sharperNotice}</p>{/if}
       {#if paused}
         <div class="paused">
@@ -703,8 +710,12 @@
       {#if phase === 'streaming' && playing && screenPad && canTouch}<PlayScreenPad send={(pad) => stream?.sendScreenPad(pad, performance.now())} paused={writing} />{/if}
       {#if writing}<PlayTypeText send={(message) => stream?.send(message)} onclose={wrote} />{/if}
       {#if statsOn && phase === 'streaming'}
-        <div class="stats-layer" class:below-bar={barShown || paused} style:--guest-bar-h="{barHeight}px">
-          <PlayStatsCapsule {stats} codec={codecLabel} oncopy={copyDiagnostics} />
+        <div class="stats-layer" class:compact class:below-bar={barShown || paused} style:--guest-bar-h="{barHeight}px">
+          {#if compact}
+            <PlayStatsCapsule {stats} codec={codecLabel} />
+          {:else}
+            <PlayStatsCapsule {stats} codec={codecLabel} oncopy={copyDiagnostics} />
+          {/if}
         </div>
       {/if}
       <!-- The stream's bar: solid, never a blur over the picture, and gone once nobody reaches for it. -->
@@ -713,6 +724,7 @@
         class:shown={barShown || paused}
         role="toolbar"
         aria-label="Stream controls"
+        class:compact
         tabindex="-1"
         bind:clientHeight={barHeight}
         onfocusin={() => hold(true)}
@@ -728,36 +740,43 @@
         {/if}
         <span class="spacer"></span>
         <div class="bar-actions">
-          {#if typing && canPointerLock}
-            <Button icon="lock" pressed={pointerLockPref} onclick={togglePointerLock}>
-              {pointerLocked ? 'Unlock mouse' : pointerLockPref ? 'Lock mouse: On' : 'Lock mouse'}
+          <div class="primary-actions">
+            {#if playing && canTouch}<Button icon="gamepad" pressed={screenPad} onclick={toggleScreenPad}><span class:visually-hidden={compact}>On-screen controls</span></Button>{/if}
+            {#if typeof player?.requestFullscreen === 'function'}
+              <Button icon="fullscreen" onclick={toggleFullscreen}><span class:visually-hidden={compact}>{fullscreen ? 'Exit full screen' : 'Full screen'}</span></Button>
+            {/if}
+            <Button icon="stats" pressed={statsOn} onclick={toggleStats}>Stats</Button>
+            {#if compact}
+              <Button icon="chevron" expanded={more} controls="guest-options" onclick={() => (more = !more)}>More</Button>
+            {/if}
+          </div>
+          <div id="guest-options" class="options" hidden={compact && !more}>
+            {#if typing && canPointerLock}
+              <Button icon="lock" pressed={pointerLockPref} onclick={togglePointerLock}>
+                {pointerLocked ? 'Unlock mouse' : pointerLockPref ? 'Lock mouse: On' : 'Lock mouse'}
+              </Button>
+            {/if}
+            {#if typing && canTouch}<Button icon="trackpad" pressed={trackpad} onclick={toggleTrackpad}>Trackpad</Button>{/if}
+            {#if typing}<Button icon="keyboard" onclick={write}>Type text</Button>{/if}
+            {#if canSharper}<Button icon="image" pressed={sharper} onclick={toggleSharper}>Sharper picture</Button>{/if}
+            <Button icon={diagCopied ? 'check' : 'copy'} onclick={copyDiagnostics}>
+              {diagCopied ? 'Copied' : 'Copy diagnostics'}
             </Button>
-          {/if}
-          {#if playing && canTouch}<Button icon="gamepad" pressed={screenPad} onclick={toggleScreenPad}>On-screen controls</Button>{/if}
-          {#if typing && canTouch}<Button icon="trackpad" pressed={trackpad} onclick={toggleTrackpad}>Trackpad</Button>{/if}
-          {#if typing}<Button icon="keyboard" onclick={write}>Type text</Button>{/if}
-          {#if typeof player?.requestFullscreen === 'function'}
-            <Button icon="fullscreen" onclick={toggleFullscreen}>{fullscreen ? 'Exit full screen' : 'Full screen'}</Button>
-          {/if}
-          {#if canSharper}<Button icon="image" pressed={sharper} onclick={toggleSharper}>Sharper picture</Button>{/if}
-          <Button icon="stats" pressed={statsOn} onclick={toggleStats}>Stats</Button>
-          <Button icon={diagCopied ? 'check' : 'copy'} onclick={copyDiagnostics}>
-            {diagCopied ? 'Copied' : 'Copy diagnostics'}
-          </Button>
-          <div class="volume-control" role="group" aria-label="Stream volume">
-            <Button icon={muted ? 'mute' : 'sound'} onclick={toggleMute}>{muted ? 'Unmute' : 'Mute'}</Button>
-            <input
-              type="range"
-              class="volume-slider"
-              aria-label="Stream volume"
-              aria-valuetext="{volumePercent}%"
-              min="0"
-              max="1"
-              step="0.05"
-              value={shownVolume}
-              oninput={(event) => setVolume(Number(event.currentTarget.value))}
-            />
-            <span class="volume-pct" aria-hidden="true">{volumePercent}%</span>
+            <div class="volume-control" role="group" aria-label="Stream volume">
+              <Button icon={muted ? 'mute' : 'sound'} onclick={toggleMute}>{muted ? 'Unmute' : 'Mute'}</Button>
+              <input
+                type="range"
+                class="volume-slider"
+                aria-label="Stream volume"
+                aria-valuetext="{volumePercent}%"
+                min="0"
+                max="1"
+                step="0.05"
+                value={shownVolume}
+                oninput={(event) => setVolume(Number(event.currentTarget.value))}
+              />
+              <span class="volume-pct" aria-hidden="true">{volumePercent}%</span>
+            </div>
           </div>
           <Button variant="danger" icon="signout" onclick={leave}>Leave</Button>
         </div>
@@ -862,6 +881,7 @@
       opacity var(--duration-base) var(--ease-standard),
       transform var(--duration-base) var(--ease-standard);
   }
+  .primary-actions, .options:not([hidden]) { display: contents; }
   .bar-actions {
     display: flex;
     flex-wrap: wrap;
@@ -976,15 +996,50 @@
     .volume-slider {
       width: 100%;
     }
-    .bar-actions > :global(:nth-child(odd):has(+ .volume-control)),
-    .bar-actions > :global(:last-child:nth-child(odd)) {
+    .bar:not(.compact) .bar-actions > :global(.danger) {
       grid-column: 1 / -1;
     }
     .bar :global(.button) {
       width: 100%;
       min-width: 0;
       padding-inline: var(--space-2);
-      white-space: nowrap;
     }
+  }
+  .bar.compact {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    max-height: calc(100% - max(var(--space-3), env(safe-area-inset-top)) - max(var(--space-3), env(safe-area-inset-bottom)));
+    overflow-y: auto;
+    padding: var(--space-2);
+  }
+  .compact .spacer { display: none; }
+  .compact .bar-actions { display: contents; }
+  .compact .primary-actions {
+    display: flex;
+    flex-wrap: wrap;
+    grid-column: 1 / -1;
+    grid-row: 2;
+    gap: var(--space-2);
+  }
+  .compact .primary-actions :global(.button) {
+    flex: 1 0 auto;
+    width: auto;
+    min-width: var(--control-height);
+  }
+  .compact .bar-actions > :global(.danger) {
+    width: auto;
+    grid-area: 1 / 2;
+  }
+  .compact .options:not([hidden]) {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+  .compact .volume-control { grid-column: 1 / -1; }
+  .stats-layer.compact { transform: none; }
+  .stats-layer.compact :global(.capsule) {
+    top: auto;
+    bottom: max(var(--space-3), env(safe-area-inset-bottom));
   }
 </style>

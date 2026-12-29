@@ -918,7 +918,7 @@
   }
   .game {
     display: grid;
-    align-content: start;
+    grid-template-rows: auto 1fr auto;
     gap: 2px;
     min-width: 0;
     border-radius: var(--radius);
@@ -931,11 +931,8 @@
   }
   .game:hover .thumbnail { transform: translateY(-3px); }
   .game strong {
-    display: -webkit-box;
-    overflow: hidden;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    line-clamp: 2;
+    overflow-wrap: anywhere;
+    hyphens: auto;
     font-weight: var(--weight-semibold);
     line-height: var(--leading-snug);
   }
@@ -1011,6 +1008,7 @@
     .state { column-gap: var(--space-4); }
   }
   @media (max-width: 520px) {
+    .shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     /* A name on two lines still stands clear of the button under it. */
     .machine { padding-block: var(--space-1-5); font-size: var(--text-xl); }
     .state { justify-content: space-between; column-gap: var(--space-2); font-size: var(--text-xs); }
