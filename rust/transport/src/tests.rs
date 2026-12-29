@@ -482,7 +482,15 @@ fn a_batch_counts_equal_sizes_then_at_most_one_shorter() {
     // At most 64 datagrams, and the limit leaves no slot for a tail.
     assert_eq!(count(&[100; 70], 65507), 64);
     assert_eq!(count(&[512, 512, 13], 1024), 2);
+    // A tail can fit even when another full segment would cross the pacing boundary.
+    assert_eq!(count(&[512, 512, 13], 1036), 2);
+    assert_eq!(count(&[512, 512, 13], 1037), 3);
+    assert_eq!(count(&[512, 13], 511), 1);
+    let mut full = [100; 65];
+    full[64] = 1;
+    assert_eq!(count(&full, 65507), 64);
     // At most 65507 bytes, tail included.
+    assert_eq!(count(&[32753, 32753, 1], 65507), 3);
     assert_eq!(count(&[1200; 64], 65507), 54);
     assert_eq!(count(&[65507, 1], 65507), 1);
 }

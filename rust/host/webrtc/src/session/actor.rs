@@ -79,7 +79,7 @@ enum Flow {
 }
 
 /// What came of waiting for the answer.
-enum Waited {
+pub(super) enum Waited {
     Answer {
         sdp: String,
         candidates: Vec<String>,
@@ -587,18 +587,30 @@ impl Actor {
         let _ = tokio::task::spawn_blocking(move || cancel_launch(&h, launch)).await;
     }
 
-    async fn wait_for_answer(&mut self, session_id: u64, launch: &str) -> Waited {
-        let deadline = tokio::time::Instant::now() + ANSWER_TIMEOUT;
+    pub(super) async fn wait_for_answer(
+        &mut self,
+        session_id: u64,
+        launch: &str,
+        start: tokio::time::Instant,
+    ) -> Waited {
+        let deadline = start + ANSWER_TIMEOUT;
+        let mut watch = start + WATCH;
         let mut early_candidates = Vec::new();
         loop {
-            let step = (tokio::time::Instant::now() + WATCH).min(deadline);
-            match tokio::time::timeout_at(step, self.inbox.recv()).await {
-                Err(_) if tokio::time::Instant::now() >= deadline => return Waited::TimedOut,
-                // A newer start by this device took the launch; the socket must be free for it.
-                Err(_) if !self.h.sessions.lock().unwrap().pending.contains_key(launch) => {
+            // A ready inbox wins timeout_at even after expiry. Keep both deadlines
+            // independent of trickled candidates and check them before receiving.
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
+                return Waited::TimedOut;
+            }
+            if now >= watch {
+                if !self.h.sessions.lock().unwrap().pending.contains_key(launch) {
                     return Waited::Superseded;
                 }
-                Err(_) => {}
+                watch = now + WATCH;
+            }
+            match tokio::time::timeout_at(watch.min(deadline), self.inbox.recv()).await {
+                Err(_) => continue,
                 Ok(None) => return Waited::Closed,
                 Ok(Some(Command::Answer {
                     session_id: id,
@@ -701,7 +713,9 @@ impl Actor {
         self.say(ServerMessage::offer(session_id, prepared.offer_sdp()));
         // Every way out but an answer frees the media socket first: releasing the launch can
         // take a while, and the next start needs the port.
-        let (answer, early_candidates) = match self.wait_for_answer(session_id, &launch.id).await {
+        let start = tokio::time::Instant::now();
+        let waited = self.wait_for_answer(session_id, &launch.id, start).await;
+        let (answer, early_candidates) = match waited {
             Waited::Answer { sdp, candidates } => (sdp, candidates),
             Waited::Interrupted(command) => {
                 drop(prepared);

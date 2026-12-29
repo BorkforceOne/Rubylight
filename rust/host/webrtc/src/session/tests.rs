@@ -409,6 +409,39 @@ fn commands_inbox_is_bounded_without_blocking() {
 }
 
 #[tokio::test]
+async fn a_ready_inbox_cannot_extend_an_offer_or_keep_a_replaced_launch_alive() {
+    use actor::{Actor, Waited};
+    let f = Fixture::new();
+    let (commands, inbox) = Commands::test_channel(1);
+    let mut actor = Actor {
+        h: f.host.clone(),
+        media: test_media(&f),
+        client_id: String::new(),
+        peer: "127.0.0.1:5000".parse().unwrap(),
+        local: "127.0.0.1".parse().unwrap(),
+        this_pc: false,
+        inbox,
+        out: tokio::sync::mpsc::channel(1).0,
+        live: None,
+        last_start: None,
+    };
+    assert!(commands.send(Command::Answer {
+        session_id: 7,
+        sdp: String::new(),
+    }));
+    let now = tokio::time::Instant::now();
+    assert!(matches!(
+        actor.wait_for_answer(7, "gone", now - ANSWER_TIMEOUT).await,
+        Waited::TimedOut
+    ));
+    assert!(matches!(
+        actor.wait_for_answer(7, "gone", now - WATCH).await,
+        Waited::Superseded
+    ));
+    assert!(matches!(actor.inbox.try_recv(), Ok(Command::Answer { .. })));
+}
+
+#[tokio::test]
 async fn switch_session_is_refused_when_another_device_owns_remote_session() {
     use butterpollo_session::webrtc::protocol::{
         AudioSettings, ErrorCode, ServerMessage, VideoSettings,

@@ -209,7 +209,7 @@ impl Batch {
         }
         if let Some(tail) = packets.get(count) {
             let len = tail.len();
-            if count < max && len > 0 && len < size && total + len <= 65507 {
+            if count < 64 && len > 0 && len < size && total + len <= limit {
                 count += 1;
             }
         }
