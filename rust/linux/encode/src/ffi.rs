@@ -193,6 +193,7 @@ unsafe extern "C" {
     ) -> c_int;
     #[cfg(test)]
     pub fn rl_av_close_codec(e: *mut Av);
+    pub fn rl_av_live_bitrate(e: *const Av) -> c_int;
     pub fn rl_av_bitrate(
         e: *mut Av,
         kbps: i32,

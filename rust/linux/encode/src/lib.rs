@@ -782,6 +782,16 @@ impl Encoder {
         self.refused
     }
 
+    /// Whether [`Self::set_bitrate`] now costs no keyframe: always with libx264, and with VA-API
+    /// once its encoder has started, if FFmpeg has the change our packages carry.
+    pub fn live_bitrate(&self) -> bool {
+        match &self.inner {
+            Inner::X264(_) => true,
+            // SAFETY: only reads an option of a live encoder.
+            Inner::Av(e) => unsafe { ffi::rl_av_live_bitrate(e.as_ptr()) != 0 },
+        }
+    }
+
     /// From the next picture on. Encoders that cannot change it start again, with a keyframe.
     pub fn set_bitrate(&mut self, kbps: u32, vbv_kbits: u32) -> Result<(), Error> {
         let [kbps, vbv] = [kbps, vbv_kbits].map(|v| v.clamp(1, 2_000_000) as i32);

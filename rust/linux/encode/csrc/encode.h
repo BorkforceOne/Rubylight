@@ -107,6 +107,8 @@ int rl_av_wave(struct rl_av *e, const struct rl_dmabuf *image, size_t budget, si
 	       size_t *bytes, size_t *count, char *error, size_t room);
 int rl_av_packetize(struct rl_av *e, size_t boundary, size_t *count, void *packets, void *bytes, size_t size,
 		    char *error, size_t room);
+/* Whether rl_av_bitrate leaves the open encoder running, without a keyframe */
+int rl_av_live_bitrate(const struct rl_av *e);
 /* 1 when the encoder was started again and its next picture is a keyframe */
 int rl_av_bitrate(struct rl_av *e, int32_t kbps, int32_t vbv_kbits, char *error, size_t room);
 #endif

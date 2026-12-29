@@ -1075,6 +1075,15 @@ done:
 	return ret;
 }
 
+/* The packages' FFmpeg says so of an open encoder (rust/tools/build_codecs_linux.sh). A
+ * distribution's has no such option: there a new bitrate starts VA-API over. */
+int rl_av_live_bitrate(const struct rl_av *e)
+{
+	int64_t live = 0;
+	return e->kind == VAAPI && e->ctx &&
+	       av_opt_get_int(e->ctx->priv_data, "rubylight_live_rate", 0, &live) >= 0 && live;
+}
+
 int rl_av_bitrate(struct rl_av *e, int32_t kbps, int32_t vbv_kbits, char *error, size_t room)
 {
 	AVBufferRef *frames;
@@ -1091,6 +1100,13 @@ int rl_av_bitrate(struct rl_av *e, int32_t kbps, int32_t vbv_kbits, char *error,
 		e->ctx->rc_buffer_size = vbv_kbits * 1000;
 		/* libavcodec starts NVENC over with a keyframe for any change. */
 		return 1;
+	}
+	if (rl_av_live_bitrate(e)) {
+		/* The next picture takes these to the driver and stays a predicted one. Mesa reads
+		 * a new buffer only together with a new bitrate, and the host changes both. */
+		e->ctx->bit_rate = e->ctx->rc_max_rate = e->ctx->rc_min_rate = (int64_t)kbps * 1000;
+		e->ctx->rc_buffer_size = vbv_kbits * 1000;
+		return 0;
 	}
 	frames = e->ctx->hw_frames_ctx ? av_buffer_ref(e->ctx->hw_frames_ctx) : NULL;
 	rl_av_close_codec(e);
@@ -1285,6 +1301,45 @@ int rl_test_nvenc_depth(const char *name, int ten_bit, int highbitdepth, int bad
 	int result = e.ctx->pix_fmt == AV_PIX_FMT_P010 ? 10 : e.ctx->pix_fmt == AV_PIX_FMT_NV12 ? 8 : 0;
 	avcodec_free_context(&e.ctx);
 	return result;
+}
+
+/* What a new bitrate does to a VA-API encoder of which only the options are real: 1 changes it
+ * in place, 2 closes it and opens it again, which fails here without a GPU. */
+int rl_test_vaapi_bitrate(int patched, int live)
+{
+	struct private { const AVClass *class; int live; };
+	static const AVOption options[] = {
+		{ .name = "rubylight_live_rate", .offset = offsetof(struct private, live), .type = AV_OPT_TYPE_BOOL,
+		  .max = 1, .flags = AV_OPT_FLAG_EXPORT | AV_OPT_FLAG_READONLY },
+		{ .name = NULL } };
+	static const AVClass classes[2] = {
+		{ .class_name = "plain", .item_name = av_default_item_name, .version = LIBAVUTIL_VERSION_INT },
+		{ .class_name = "patched", .item_name = av_default_item_name, .option = options,
+		  .version = LIBAVUTIL_VERSION_INT } };
+	struct rl_av e = { .kind = VAAPI, .codec = avcodec_find_encoder_by_name("h264_vaapi"),
+			   .memory_format = AV_PIX_FMT_NV12,
+			   .s = { .width = 1920, .height = 1080, .fps_num = 60, .fps_den = 1,
+				  .bitrate_kbps = 20000, .vbv_kbits = 333, .slices = 1, .references = 1 } };
+	struct private *private = av_mallocz(sizeof(*private));
+	AVCodecContext *open = e.ctx = avcodec_alloc_context3(NULL);
+	char error[256];
+	int ret = -1;
+
+	if (!private || !open) av_free(private);
+	else {
+		*private = (struct private){ &classes[patched], live };
+		open->priv_data = private;
+	}
+	start_log();
+	if (e.codec && open && open->priv_data) {
+		ret = rl_av_bitrate(&e, 5000, 83, error, sizeof(error));
+		if (e.s.bitrate_kbps != 5000 || e.s.vbv_kbits != 83) ret = -1;
+		else if (ret < 0) ret = e.ctx ? -1 : 2;
+		else ret = e.ctx == open && !ret && open->bit_rate == 5000000 && open->rc_max_rate == 5000000 &&
+			   open->rc_buffer_size == 83000 ? 1 : -1;
+	}
+	avcodec_free_context(&e.ctx);
+	return ret;
 }
 
 /* Close a real AVCodecContext around a fake outstanding picture. */

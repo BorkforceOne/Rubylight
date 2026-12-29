@@ -370,6 +370,200 @@ fn the_bitrate_changes_while_encoding() {
     }
 }
 #[test]
+fn a_new_bitrate_keeps_only_a_vaapi_encoder_open_that_takes_one() {
+    unsafe extern "C" {
+        fn rl_test_vaapi_bitrate(patched: i32, live: i32) -> i32;
+    }
+    // SAFETY: the fixture owns its context and opens no device.
+    let change = |patched, live| unsafe { rl_test_vaapi_bitrate(patched, live) };
+    let (in_place, opened_again) = (1, 2);
+    assert_eq!(change(1, 1), in_place);
+    assert_eq!(
+        change(1, 0),
+        opened_again,
+        "a rate control without a bitrate"
+    );
+    assert_eq!(change(0, 0), opened_again, "a distribution's FFmpeg");
+}
+
+/// A VA-API encoder at 1080p60, and what came out of it.
+struct OnGpu {
+    encoder: Encoder,
+    codec: Codec,
+    stream: Vec<u8>,
+    sizes: Vec<usize>,
+    keyframes: Vec<usize>,
+}
+impl OnGpu {
+    const START: u32 = 20_000;
+    fn open(codec: Codec, options: Option<&str>) -> Self {
+        let s = Settings {
+            backend: Backend::Vaapi,
+            device: Some(node()),
+            bitrate_kbps: Self::START,
+            vbv_kbits: Self::START / 60,
+            slices: 1,
+            references: 1,
+            options: options.map(str::to_owned),
+            ..settings(codec, 1920, 1080)
+        };
+        Self {
+            encoder: Encoder::open(&s).unwrap(),
+            codec,
+            stream: Vec::new(),
+            sizes: Vec::new(),
+            keyframes: Vec::new(),
+        }
+    }
+    /// Pictures that no other one predicts, from flat to noisy in tiles of 64 pixels: at every
+    /// quantizer some of it is left, so that the rate control finds one for each bitrate.
+    fn picture(number: usize) -> &'static [u8] {
+        static PICTURES: std::sync::LazyLock<Vec<u8>> = std::sync::LazyLock::new(|| {
+            let mut noise = 7_u32;
+            (0..4 * 1920 * 1080)
+                .map(|i| {
+                    let (x, y) = (i % 1920, i / 1920 % 1080);
+                    let strength = ((x / 64 * 7 + y / 64 * 13) % 16) as u32;
+                    noise = noise.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    64 + (((noise >> 24) * strength * strength) >> 11) as u8
+                })
+                .collect()
+        });
+        &PICTURES[number % 4 * 1920 * 1080..][..1920 * 1080]
+    }
+    /// Encodes `pictures`, the first as a keyframe if `key`. Returns its number.
+    fn encode(&mut self, pictures: usize, key: bool) -> usize {
+        let start = self.sizes.len();
+        for number in start..start + pictures {
+            let mut planes = self.encoder.planes().unwrap();
+            let stride = planes[0].stride;
+            let rows = planes[0].data.chunks_mut(stride);
+            for (row, drawn) in rows.zip(Self::picture(number).chunks(1920)) {
+                row[..1920].copy_from_slice(drawn);
+            }
+            planes[1].data.fill(128);
+            drop(planes);
+            let packets = encode(&mut self.encoder, number, key && number == start);
+            if packets[0].2 {
+                self.keyframes.push(number);
+            }
+            // As the host does: some drivers leave out the temporal delimiter.
+            if self.codec == Codec::Av1 && packets[0].0[0] >> 3 & 15 != 2 {
+                self.stream.extend([0x12, 0]);
+            }
+            self.sizes.push(packets.iter().map(|p| p.0.len()).sum());
+            self.stream.extend(packets.into_iter().flat_map(|p| p.0));
+        }
+        start
+    }
+    /// The bitrate from the 11th picture after `start`, in kbit/s.
+    fn settled(&self, start: usize) -> f64 {
+        let sizes = &self.sizes[start + 11..];
+        sizes.iter().sum::<usize>() as f64 * 8. * 60. / 1000. / sizes.len() as f64
+    }
+    fn decodes(&self, name: &str) {
+        let (errors, pictures, _) = decode(self.codec, &self.stream, name);
+        assert_eq!(
+            (errors.as_str(), pictures),
+            ("", self.sizes.len()),
+            "{name}"
+        );
+    }
+}
+fn node() -> String {
+    std::env::var("RUBYLIGHT_TEST_VAAPI").expect("RUBYLIGHT_TEST_VAAPI names a render node")
+}
+/// Whether FFmpeg is the one of rust/tools/build_codecs_linux.sh.
+const PATCHED: bool = option_env!("RUBYLIGHT_CODECS").is_some();
+
+/// Goes from the full bitrate to a quarter and back, without a keyframe where FFmpeg has our
+/// change, and with one for each step where it hasn't.
+fn changes_the_bitrate_on_the_gpu(codec: Codec) {
+    let name = node();
+    let card = std::path::Path::new(&name).file_name().unwrap();
+    let vendor = std::path::Path::new("/sys/class/drm").join(card);
+    let vendor = std::fs::read_to_string(vendor.join("device/vendor")).unwrap();
+    let modes: &[_] = match vendor.trim() {
+        // The host's own choice. A constant rate's padding can reset the GPU in AV1.
+        "0x1002" if codec == Codec::Av1 => &[Some("rc_mode=VBR")],
+        "0x1002" => &[Some("rc_mode=VBR"), Some("rc_mode=CBR")],
+        _ => &[None],
+    };
+    for options in modes {
+        let name = format!("{codec:?}-{}", options.unwrap_or("rc_mode=auto"));
+        let mut run = OnGpu::open(codec, *options);
+        let mut wanted = Vec::new();
+        for kbps in [
+            20_000, 10_000, 5_000, 15_000, 20_000, 17_000, 12_000, 12_600,
+        ] {
+            if !run.sizes.is_empty() {
+                assert_eq!(run.encoder.live_bitrate(), PATCHED, "{name}");
+                run.encoder.set_bitrate(kbps, kbps / 60).unwrap();
+            }
+            let start = run.encode(120, false);
+            if start == 0 || !PATCHED {
+                wanted.push(start);
+            }
+            assert_eq!(run.keyframes, wanted, "{name} at {kbps}");
+            let (first, mean) = (run.sizes[start], run.settled(start));
+            let largest = run.sizes[start + 1..].iter().max().unwrap();
+            println!("{name} {kbps}: {first} B, then up to {largest} B and {mean:.0} kbit/s");
+            // Mesa's variable rate is less exact, also right after opening. Of HEVC at a low
+            // bitrate it makes a third more.
+            let allowed = match (options, codec, kbps) {
+                (Some("rc_mode=VBR"), Codec::Hevc, ..10_000) => 0.4,
+                (Some("rc_mode=VBR"), ..) => 0.1,
+                _ => 0.03,
+            };
+            let off = mean / f64::from(kbps) - 1.;
+            assert!(off.abs() < allowed, "{name} at {kbps}: {mean:.0}");
+        }
+        // Only another buffer, and then a keyframe, which must not bring back the first bitrate.
+        run.encoder.set_bitrate(12_600, 420).unwrap();
+        let start = run.encode(60, false);
+        if !PATCHED {
+            wanted.push(start);
+        }
+        assert_eq!(run.keyframes, wanted, "{name}: the buffer");
+        let start = run.encode(120, true);
+        wanted.push(start);
+        assert_eq!(run.keyframes, wanted, "{name}: a keyframe");
+        let mean = run.settled(start);
+        println!("{name} after a keyframe: {mean:.0} kbit/s");
+        assert!((mean / 12_600. - 1.).abs() < 0.1, "{name}: {mean:.0}");
+        run.decodes(&name);
+    }
+}
+/// `RUBYLIGHT_TEST_VAAPI=/dev/dri/renderD128 cargo test --release -p rubylight-linux-encode vaapi_ -- --ignored --nocapture`
+#[test]
+#[ignore = "set RUBYLIGHT_TEST_VAAPI to a render node"]
+fn vaapi_changes_the_bitrate_of_h264() {
+    changes_the_bitrate_on_the_gpu(Codec::H264);
+}
+#[test]
+#[ignore = "set RUBYLIGHT_TEST_VAAPI to a render node"]
+fn vaapi_changes_the_bitrate_of_hevc() {
+    changes_the_bitrate_on_the_gpu(Codec::Hevc);
+}
+#[test]
+#[ignore = "set RUBYLIGHT_TEST_VAAPI to a render node that encodes AV1"]
+fn vaapi_changes_the_bitrate_of_av1() {
+    changes_the_bitrate_on_the_gpu(Codec::Av1);
+}
+/// Our FFmpeg too starts over where its rate control has no bitrate to change.
+#[test]
+#[ignore = "set RUBYLIGHT_TEST_VAAPI to a render node"]
+fn vaapi_starts_over_without_a_live_bitrate() {
+    let mut run = OnGpu::open(Codec::H264, Some("rc_mode=CQP"));
+    run.encode(3, false);
+    assert!(!run.encoder.live_bitrate());
+    run.encoder.set_bitrate(5_000, 83).unwrap();
+    run.encode(3, false);
+    assert_eq!(run.keyframes, [0, 3]);
+    run.decodes("cqp");
+}
+
+#[test]
 fn refused_settings_say_why() {
     let error = |s: &Settings| match Encoder::open(s) {
         Ok(mut e) => e.planes().err().expect("accepted").0,

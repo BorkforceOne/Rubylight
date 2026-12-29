@@ -160,6 +160,56 @@ fn repair(config: &Negotiated) {
     assert!(key[0].idr);
 }
 
+/// Encodes one picture at `kbps`. Returns whether it is a keyframe, and the encoder's bitrate.
+fn step(encoder: &mut Encoder, turn: u8, kbps: u32) -> (bool, u32) {
+    let device = encoder.probe.clone().unwrap_or_else(Device::none);
+    let mut out = encoder
+        .encode_gpu(&picture(&device, turn), false, kbps)
+        .unwrap();
+    out.extend(encoder.finish().unwrap());
+    // The encoder's thread hands the picture over first, and then says so.
+    let until = Instant::now() + Duration::from_secs(5);
+    let actual = loop {
+        match encoder.settled(kbps) {
+            Some(Settled::Refused(actual)) => break actual,
+            Some(_) => break kbps,
+            None => assert!(Instant::now() < until, "no rate after a picture"),
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    (out[0].idr, actual)
+}
+
+#[test]
+fn a_small_bitrate_step_applies_only_where_it_costs_no_keyframe() {
+    let device = Device::none();
+    // x264 takes any rate in place. x265 starts over, which a twentieth is not worth.
+    for (codec, live) in [(0, true), (1, false)] {
+        let mut encoder =
+            Encoder::new_gpu_options(&stream(codec), &picture(&device, 0), &software_settings())
+                .unwrap();
+        assert_eq!(step(&mut encoder, 0, 4000), (true, 4000));
+        let small = if live { 3800 } else { 4000 };
+        assert_eq!(step(&mut encoder, 1, 3800), (false, small), "codec {codec}");
+        assert_eq!(step(&mut encoder, 2, 2000), (!live, 2000), "codec {codec}");
+    }
+}
+
+/// `cargo test --release -p rubylight-linux-graphics vaapi_ -- --ignored`
+#[test]
+#[ignore = "encodes on this PC's AMD or Intel GPU"]
+fn vaapi_takes_a_small_bitrate_step_with_the_packages_ffmpeg() {
+    let live = option_env!("RUBYLIGHT_CODECS").is_some();
+    for codec in 0..3 {
+        let mut encoder = Encoder::new_options(&stream(codec), "", &Config::default()).unwrap();
+        assert!(["amf", "qsv"].contains(&encoder.backend()));
+        assert_eq!(step(&mut encoder, 0, 4000), (true, 4000));
+        let small = if live { 3800 } else { 4000 };
+        assert_eq!(step(&mut encoder, 1, 3800), (false, small), "codec {codec}");
+        assert_eq!(step(&mut encoder, 2, 2000), (!live, 2000), "codec {codec}");
+    }
+}
+
 #[test]
 fn hevc_and_av1_encode_in_software_too() {
     let device = Device::none();

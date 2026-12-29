@@ -27,7 +27,7 @@ configure=(
 	--enable-decoder=h264,ac3,eac3
 	--enable-filter=hwmap,pad_vaapi,scale_vaapi
 )
-# Our one change to FFmpeg. build-info.txt carries it into the packages.
+# Our changes to FFmpeg. build-info.txt carries them into the packages.
 patch=$(cat <<'EOF'
 --- a/libavcodec/vaapi_encode_h265.c
 +++ b/libavcodec/vaapi_encode_h265.c
@@ -48,6 +48,77 @@ patch=$(cat <<'EOF'
      base_ctx->surface_width  = FFALIGN(avctx->width,
          FFMAX(priv->min_cb_size, priv->common.surface_alignment_width));
      base_ctx->surface_height = FFALIGN(avctx->height,
+--- a/libavcodec/vaapi_encode.c
++++ b/libavcodec/vaapi_encode.c
+@@ -346,6 +346,32 @@ static int vaapi_encode_issue(AVCodecContext *avctx,
+             goto fail;
+     }
+
++    // Changed for Rubylight on 2026-12-29: a bitrate or buffer size that changed
++    // in the context goes to the driver with this picture. An IDR picture sends
++    // both structures below; any other one stays what it is, not a keyframe.
++    if (ctx->rubylight_live_rate &&
++        avctx->bit_rate > 0 && avctx->bit_rate <= UINT32_MAX && avctx->rc_buffer_size > 0 &&
++        (avctx->bit_rate       != ctx->rc_params.bits_per_second ||
++         avctx->rc_buffer_size != ctx->hrd_params.buffer_size)) {
++        ctx->rc_params.bits_per_second          = avctx->bit_rate;
++        ctx->rc_params.window_size              = avctx->rc_buffer_size * 1000LL / avctx->bit_rate;
++        ctx->hrd_params.buffer_size             = avctx->rc_buffer_size;
++        ctx->hrd_params.initial_buffer_fullness = avctx->rc_buffer_size * 3LL / 4;
++        if (base_pic->type != FF_HW_PICTURE_TYPE_IDR) {
++            // The buffer size last: Mesa derives one from the bitrate.
++            err = vaapi_encode_make_misc_param_buffer(avctx, pic,
++                                                      VAEncMiscParameterTypeRateControl,
++                                                      &ctx->rc_params, sizeof(ctx->rc_params));
++            if (err < 0)
++                goto fail;
++            err = vaapi_encode_make_misc_param_buffer(avctx, pic,
++                                                      VAEncMiscParameterTypeHRD,
++                                                      &ctx->hrd_params, sizeof(ctx->hrd_params));
++            if (err < 0)
++                goto fail;
++        }
++    }
++
+     if (base_pic->type == FF_HW_PICTURE_TYPE_IDR) {
+         for (i = 0; i < ctx->nb_global_params; i++) {
+             err = vaapi_encode_make_misc_param_buffer(avctx, pic,
+@@ -1555,6 +1581,11 @@ rc_mode_found:
+                                       sizeof(ctx->hrd_params));
+     }
+
++    // Changed for Rubylight on 2026-12-29: both modes hold the peak at the
++    // bitrate then, so that a new one needs no other target_percentage.
++    ctx->rubylight_live_rate = (rc_mode->mode == RC_MODE_CBR || rc_mode->mode == RC_MODE_VBR) &&
++                               avctx->rc_max_rate == avctx->bit_rate && avctx->rc_buffer_size > 0;
++
+     if (avctx->framerate.num > 0 && avctx->framerate.den > 0)
+         av_reduce(&fr_num, &fr_den,
+                   avctx->framerate.num, avctx->framerate.den, 65535);
+--- a/libavcodec/vaapi_encode.h
++++ b/libavcodec/vaapi_encode.h
+@@ -158,6 +158,11 @@ typedef struct VAAPIEncodeContext {
+     // Block Level based bitrate control.
+     int             blbrc;
+
++    // Changed for Rubylight on 2026-12-29: set once the encoder is open and
++    // takes a new bitrate and buffer size with the next picture, see
++    // vaapi_encode_issue(). The option lets the host read it.
++    int             rubylight_live_rate;
++
+     // Explicitly-set QP, for use with the "qp" options.
+     // (Forces CQP mode when set, overriding everything else.)
+     int             explicit_qp;
+@@ -362,6 +367,9 @@ int ff_vaapi_encode_close(AVCodecContext *avctx);
+     { #name, desc, 0, AV_OPT_TYPE_CONST, { .i64 = RC_MODE_ ## name }, \
+       0, 0, FLAGS, .unit = "rc_mode" }
+ #define VAAPI_ENCODE_RC_OPTIONS \
++    { "rubylight_live_rate", "Takes a new bitrate without a keyframe", \
++      OFFSET(common.rubylight_live_rate), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, \
++      FLAGS | AV_OPT_FLAG_EXPORT | AV_OPT_FLAG_READONLY }, \
+     { "rc_mode",\
+       "Set rate control mode", \
+       OFFSET(common.explicit_rc_mode), AV_OPT_TYPE_INT, \
 EOF
 )
 info="ffmpeg=$ffmpeg

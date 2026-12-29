@@ -118,8 +118,6 @@ impl Worker {
                     encoder,
                     pending: None,
                     on_gpu,
-                    live_rate: settings.backend == native::Backend::Software
-                        && settings.codec == native::Codec::H264,
                     spent: Spent::default(),
                 };
                 loop {
@@ -415,8 +413,6 @@ struct Encoding {
     writer: Writer,
     av1: bool,
     on_gpu: bool,
-    /// The encoder takes a new rate without starting over.
-    live_rate: bool,
     /// The encoder read a GPU buffer before.
     imported: bool,
     metadata: Option<native::Hdr>,
@@ -444,7 +440,7 @@ impl Drop for Spent {
         );
     }
 }
-/// Whether a new rate is worth the keyframe that most encoders need for it. Less than a tenth
+/// Whether a new rate is worth the keyframe that some encoders need for it. Less than a tenth
 /// is within what the link estimate moves by itself.
 fn worth_a_keyframe(from: u32, to: u32) -> bool {
     from.abs_diff(to) >= from.max(1).div_ceil(10)
@@ -674,7 +670,7 @@ impl Encoding {
             return self.wave(&job, plan, shared, finished);
         }
         if (job.kbps, job.vbv_kbits) != (self.kbps, self.vbv_kbits)
-            && (self.live_rate || job.idr || worth_a_keyframe(self.kbps, job.kbps))
+            && (job.idr || worth_a_keyframe(self.kbps, job.kbps) || self.encoder.live_bitrate())
         {
             self.drain_before_input(shared)?;
             self.encoder.set_bitrate(job.kbps, job.vbv_kbits)?;
