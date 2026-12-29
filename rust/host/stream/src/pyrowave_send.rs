@@ -583,7 +583,7 @@ impl Sender {
 
     pub fn submit(
         &self,
-        frames: Vec<Encoded>,
+        frames: impl IntoIterator<Item = Encoded, IntoIter: ExactSizeIterator>,
         peer: SocketAddr,
         latency: Duration,
         processing_started: Instant,
@@ -592,7 +592,8 @@ impl Sender {
         if let Some(error) = self.slot.error.lock().unwrap().as_ref() {
             bail!("video sender stopped: {error}");
         }
-        if frames.is_empty() {
+        let frames = frames.into_iter();
+        if frames.len() == 0 {
             return Ok(());
         }
         let polled = Instant::now();

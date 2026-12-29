@@ -607,30 +607,36 @@ impl Encoder {
         result
     }
     pub fn poll(&mut self) -> Result<Vec<Encoded>> {
-        self.finish_poll(true)
+        let mut output = Vec::new();
+        self.poll_into(&mut output)?;
+        Ok(output)
+    }
+    pub(crate) fn poll_into(&mut self, output: &mut Vec<Encoded>) -> Result<()> {
+        self.finish_poll(true, output)
     }
     pub(crate) fn output_held(&self) -> bool {
         self.session.output_held
     }
-    fn finish_poll(&mut self, collect: bool) -> Result<Vec<Encoded>> {
+    fn finish_poll(&mut self, collect: bool, frames: &mut Vec<Encoded>) -> Result<()> {
         if let Some(converter) = self.compute.as_deref_mut() {
             converter.release_completed();
         }
-        let mut frames = if collect {
-            let polled = self.session.poll();
+        let start = frames.len();
+        if collect {
+            let polled = self.session.poll_into(frames);
             self.handle_d3d12_error(polled)?
         } else {
-            self.session.ready.drain(..).collect()
-        };
+            frames.extend(self.session.ready.drain(..));
+        }
         self.focus_feedback();
         if let Some(error) = self.session.reencode_failure.take() {
             tracing::warn!(error = %error, "NVENC could not encode an oversize scene cut again as a keyframe");
             self.warnings.event("encoder_reencode", "NVENC could not encode an oversize scene cut again as a keyframe; the frame goes without full FEC and may freeze the picture briefly. Report this with the host log.", butterpollo_media_policy::EVENT_PERIOD);
         }
-        for frame in &mut frames {
+        for frame in &mut frames[start..] {
             splice(self.dynamic.as_deref_mut(), frame);
         }
-        Ok(frames)
+        Ok(())
     }
     /// An event set once the oldest frame in flight is written, armed by
     /// this call (or the oldest pending slot's completion event on async
@@ -715,7 +721,20 @@ impl Encoder {
         idr: bool,
         bitrate: u32,
     ) -> Result<Vec<Encoded>> {
-        let result = self.encode_gpu_inner(image, idr, bitrate);
+        let mut output = Vec::new();
+        self.encode_gpu_into(image, idr, bitrate, &mut output)?;
+        Ok(output)
+    }
+
+    /// Append completed units in delivery order. Discard new units on failure.
+    pub fn encode_gpu_into(
+        &mut self,
+        image: &GpuImage,
+        idr: bool,
+        bitrate: u32,
+        output: &mut Vec<Encoded>,
+    ) -> Result<()> {
+        let result = self.encode_gpu_inner(image, idr, bitrate, output);
         self.handle_d3d12_error(result)
     }
     fn encode_gpu_inner(
@@ -723,7 +742,8 @@ impl Encoder {
         image: &GpuImage,
         idr: bool,
         bitrate: u32,
-    ) -> Result<Vec<Encoded>> {
+        output: &mut Vec<Encoded>,
+    ) -> Result<()> {
         self.session.check_unmap_healthy()?;
         let repeat = std::mem::take(&mut self.repeat);
         if self.gpu.device.as_raw() != image.gpu.device.as_raw() {
@@ -845,7 +865,7 @@ impl Encoder {
             if self.dynamic.is_none() {
                 self.session.dynamic_headroom = static_hdr_headroom(&self.session.stream);
             }
-            return self.finish_poll(self.session.pending.len() > 1);
+            return self.finish_poll(self.session.pending.len() > 1, output);
         }
         self.last_converted = None;
         let source = (image.width, image.height, image.pixel);
@@ -925,7 +945,7 @@ impl Encoder {
             if self.dynamic.is_none() {
                 self.session.dynamic_headroom = static_hdr_headroom(&self.session.stream);
             }
-            return self.finish_poll(self.session.pending.len() > 1);
+            return self.finish_poll(self.session.pending.len() > 1, output);
         }
         let submitted = match self.submit_beside(image, idr)? {
             Some(submitted) => submitted,
@@ -961,7 +981,7 @@ impl Encoder {
         if self.dynamic.is_none() {
             self.session.dynamic_headroom = static_hdr_headroom(&self.session.stream);
         }
-        self.finish_poll(self.session.pending.len() > 1)
+        self.finish_poll(self.session.pending.len() > 1, output)
     }
     /// `image` converted on the D3D11 graphics queue and on its way to NVENC.
     fn submit_on_graphics(

@@ -401,12 +401,32 @@ impl Encoder {
         }
     }
 
+    pub fn take_qsv_readbacks(&mut self) -> u64 {
+        match self {
+            Self::Qsv(e) => e.take_readbacks(),
+            _ => 0,
+        }
+    }
+
     pub fn encode_gpu(
         &mut self,
         image: &GpuImage,
         idr: bool,
         bitrate: u32,
     ) -> Result<Vec<Encoded>> {
+        let mut output = Vec::new();
+        self.encode_gpu_into(image, idr, bitrate, &mut output)?;
+        Ok(output)
+    }
+
+    /// Append completed units in delivery order. Discard new units on failure.
+    pub fn encode_gpu_into(
+        &mut self,
+        image: &GpuImage,
+        idr: bool,
+        bitrate: u32,
+        output: &mut Vec<Encoded>,
+    ) -> Result<()> {
         // Check before the repeat caches too. A changed stream must get a fresh RGB
         // picture, never reinterpret an old YUV ring slot as the original desktop.
         if let Some(request) = image.direct_rgb() {
@@ -416,10 +436,10 @@ impl Encoder {
             );
         }
         match self {
-            Self::Amf(e) => e.encode_gpu(image, idr, bitrate),
-            Self::Nvenc(e) => e.encode_gpu(image, idr, bitrate),
-            Self::Qsv(e) => e.encode_gpu(image, idr, bitrate),
-            Self::Pyrowave(e) => e.encode_gpu(image, idr, bitrate),
+            Self::Amf(e) => e.encode_gpu_into(image, idr, bitrate, output),
+            Self::Nvenc(e) => e.encode_gpu_into(image, idr, bitrate, output),
+            Self::Qsv(e) => e.encode_gpu_into(image, idr, bitrate, output),
+            Self::Pyrowave(e) => e.encode_gpu_into(image, bitrate, output),
         }
     }
     /// Whether this encoder's frames are converted on a compute queue.
@@ -637,11 +657,17 @@ impl Encoder {
         }
     }
     pub fn poll(&mut self) -> Result<Vec<Encoded>> {
+        let mut output = Vec::new();
+        self.poll_into(&mut output)?;
+        Ok(output)
+    }
+    /// Append completed units without losing earlier output on an empty poll.
+    pub fn poll_into(&mut self, output: &mut Vec<Encoded>) -> Result<()> {
         match self {
-            Self::Amf(e) => e.poll(),
-            Self::Nvenc(e) => e.poll(),
-            Self::Qsv(_) => Ok(vec![]),
-            Self::Pyrowave(e) => e.poll(),
+            Self::Amf(e) => e.poll_into(output),
+            Self::Nvenc(e) => e.poll_into(output),
+            Self::Qsv(_) => Ok(()),
+            Self::Pyrowave(e) => e.poll_into(output),
         }
     }
     /// Waits for every frame still in flight and returns them, for a caller

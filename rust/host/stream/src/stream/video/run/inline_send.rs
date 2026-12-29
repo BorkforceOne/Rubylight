@@ -64,6 +64,7 @@ pub(in super::super) struct InlineSender {
     pub(super) streaming_overflow: Vec<Vec<u8>>,
     /// A partial sliced/joined frame was discarded by the router before reaching DVR.
     pub(super) pending_dvr_discontinuity: bool,
+    routed_units: Vec<(butterpollo_win_graphics::encoder::Encoded, bool)>,
     pub(super) send_drop: Option<butterpollo_media_policy::stream_policy::SendDrop>,
     pub(super) batch_kb: usize,
     pub(super) pacing_config: crate::video_send::recovery::PacingConfig,
@@ -138,6 +139,7 @@ impl InlineSender {
         trace_send: bool,
     ) -> Self {
         let mut batch = butterpollo_win_io::net::Batch::default();
+        batch.gso_fallback_batches = Some(s.stats.gso_fallback_batches.clone());
         batch.dont_fragment = crate::stream::video_refuses_fragmentation();
         batch.waits = trace_send.then(Default::default);
         let send_thread = config::video_send_thread(c);
@@ -217,6 +219,7 @@ impl InlineSender {
             streaming_presentation: None,
             streaming_overflow: Vec::new(),
             pending_dvr_discontinuity: false,
+            routed_units: Vec::new(),
             send_drop: butterpollo_media_policy::stream_policy::SendDrop::from_env(),
             batch_kb: 64,
             pacing_config: crate::video_send::recovery::PacingConfig::from_config(c, false),
@@ -332,37 +335,45 @@ impl InlineSender {
         }
         if let Some(sender) = ctx.pyrowave_sender {
             crate::stream::dvr::tap_video(ctx.s, &output);
-            return sender.submit(
-                output,
+            let mut output = output;
+            let sent = sender.submit(
+                output.drain(..),
                 peer,
                 call_latency,
                 processing_started,
                 &mut ctx.claims.borrow_mut(),
             );
+            OUTPUT_UNITS.set(output);
+            return sent;
         }
         if let Some(sender) = ctx.webrtc_sender {
             crate::stream::dvr::tap_video(ctx.s, &output);
-            return sender.submit(
+            let mut output = output;
+            let sent = sender.submit(
                 ctx.s,
-                output,
+                output.drain(..),
                 call_latency,
                 processing_started,
                 &mut ctx.claims.borrow_mut(),
             );
+            OUTPUT_UNITS.set(output);
+            return sent;
         }
         let mut cached_pace = self.maybe_handoff(ctx, &output, peer)?;
-        let output = self.route_slices(ctx.s, output);
+        let mut output = self.route_slices(ctx.s, output);
         if let Some(sender) = self.video_sender.get() {
-            return sender.submit_tick_marked(
-                output,
+            let sent = sender.submit_tick_marked(
+                output.drain(..),
                 peer,
                 call_latency,
                 &mut ctx.claims.borrow_mut(),
                 processing_started,
             );
+            self.routed_units = output;
+            return sent;
         }
         let polled = Instant::now();
-        for (frame, discontinuity_before) in output {
+        for (frame, discontinuity_before) in output.drain(..) {
             if discontinuity_before && (!frame.idr || frame.bytes.is_empty()) {
                 crate::stream::dvr::signal_discontinuity(ctx.s);
             }
@@ -388,6 +399,7 @@ impl InlineSender {
                 )?;
             }
         }
+        self.routed_units = output;
         Ok(())
     }
 
@@ -522,6 +534,8 @@ impl InlineSender {
         s: &Session,
         output: Vec<butterpollo_win_graphics::encoder::Encoded>,
     ) -> Vec<(butterpollo_win_graphics::encoder::Encoded, bool)> {
+        let mut output = output;
+        let mut routed = std::mem::take(&mut self.routed_units);
         // Units of a sliced frame: stream them here, or join them
         // into the whole frame the other paths send.
         if !output
@@ -529,19 +543,17 @@ impl InlineSender {
             .any(|frame| frame.unit != butterpollo_win_graphics::encoder::Unit::Whole)
             && !self.slice_route.active()
         {
-            return output
-                .into_iter()
-                .map(|frame| {
-                    let disc = std::mem::take(&mut self.pending_dvr_discontinuity);
-                    (frame, disc)
-                })
-                .collect();
+            routed.extend(output.drain(..).map(|frame| {
+                let disc = std::mem::take(&mut self.pending_dvr_discontinuity);
+                (frame, disc)
+            }));
+            OUTPUT_UNITS.set(output);
+            return routed;
         }
         let threaded = self.video_sender.get().is_some();
         self.delivery.sync(&s.stats);
         self.packetizer.fec_percent = s.frame_fec_percent(false);
-        let mut routed = Vec::with_capacity(output.len());
-        for frame in output {
+        for frame in output.drain(..) {
             let header_bytes =
                 butterpollo_media_policy::pyrowave::frame_header_bytes(s.config.capture_timing);
             let result = self.slice_route.route(frame, |first| {
@@ -597,6 +609,7 @@ impl InlineSender {
                 routed.push((frame, disc));
             }
         }
+        OUTPUT_UNITS.set(output);
         routed
     }
 }
@@ -821,6 +834,24 @@ mod tests {
             None,
             false,
         );
+
+        // A failed driver poll may have appended units. None may reach the next encoder.
+        let mut storage = Vec::with_capacity(2);
+        let allocation = storage.as_ptr();
+        storage.push(encoded(Unit::Whole, b"before"));
+        let routed = sender.route_slices(&session, storage);
+        assert_eq!(routed[0].0.bytes, b"before");
+        assert!(
+            collect_units(|units| {
+                assert_eq!(units.as_ptr(), allocation);
+                units.push(encoded(Unit::Whole, b"partial"));
+                anyhow::bail!("driver failed")
+            })
+            .is_err()
+        );
+        let next = collect_units(|_| Ok(())).unwrap();
+        assert_eq!(next.as_ptr(), allocation);
+        assert!(next.is_empty());
 
         // 1. Inline Mode::Join interrupted by a Whole frame (even when no slice is in `output`):
         // fast-path must NOT bypass `slice_route`, and the Whole frame gets `discontinuity = true`.

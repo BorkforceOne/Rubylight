@@ -287,6 +287,7 @@ impl<'a> Transport<'a> {
     ) -> Result<Self> {
         let mut batch = Batch::default();
         batch.waits = Some(Default::default());
+        batch.gso_fallback_batches = Some(s.stats.gso_fallback_batches.clone());
         batch.dont_fragment = crate::stream::video_refuses_fragmentation();
         let batch_kb = 64;
         let pacing_config = recovery::PacingConfig::from_config(&c, false);

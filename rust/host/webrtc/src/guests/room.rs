@@ -114,12 +114,12 @@ impl WebRtcVideoSink for FanoutVideoSink {
     fn submit(
         &self,
         session: &Session,
-        frames: Vec<Encoded>,
+        frames: std::vec::Drain<'_, Encoded>,
         call_latency: Duration,
         processing_started: Instant,
         claims: &mut Claims,
     ) -> Result<()> {
-        if frames.is_empty() {
+        if frames.len() == 0 {
             return Ok(());
         }
         let feeds = self.followers.snapshot();

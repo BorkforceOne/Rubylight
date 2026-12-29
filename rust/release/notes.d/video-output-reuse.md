@@ -1,0 +1,1 @@
+- **Video streaming.** The host reuses encoder output buffers. End-of-stream logs now show how often Quick Sync copied pictures to system memory, video packets went out individually after UDP segmentation failed, or encoding and capture used fallback paths.

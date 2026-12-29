@@ -55,10 +55,15 @@ fn a_reencoded_scene_cut_has_its_own_completion_deadline() -> Result<()> {
     encoder.pending[0].submitted -= slow;
     // Its keyframe is not ready at the first lock; that is no timeout.
     state(|d| d.keyframe_busy = 1);
-    assert!(encoder.poll()?.is_empty());
+    let mut output = Vec::with_capacity(2);
+    let storage = output.as_ptr();
+    encoder.poll_into(&mut output)?;
+    assert!(output.is_empty());
     assert!(encoder.output_held);
     assert_eq!(encoder.pending.len(), 1);
-    let output = encoder.poll()?;
+    encoder.poll_into(&mut output)?;
+    assert_eq!(output.as_ptr(), storage);
+    assert_eq!(output.len(), 1);
     assert!(!encoder.output_held);
     assert!(output[0].idr && output[0].reencoded);
     // Its encode time still counts from the first submission.
@@ -303,14 +308,17 @@ fn slice_delivery_reads_p_frames_slice_by_slice_in_subframe_mode() -> Result<()>
     state(|d| d.partial.extend([(0, 0), (2, 20)]));
     encoder.submit(slot, None, false, Instant::now())?;
     assert!(encoder.poll()?.is_empty());
-    let first = encoder.poll()?;
+    let mut first = Vec::with_capacity(2);
+    encoder.poll_into(&mut first)?;
     assert_eq!(first.len(), 1);
     assert_eq!(first[0].unit, crate::encoder::Unit::Slice { index: 0 });
     assert!(!first[0].idr);
     assert!(first[0].frame_cap_bytes.is_some());
     assert_eq!(first[0].bytes[..8], 2u64.to_le_bytes());
-    let last = encoder.poll()?;
-    assert_eq!(last.len(), 1);
+    encoder.poll_into(&mut first)?;
+    encoder.poll_into(&mut first)?; // Empty poll preserves both slices.
+    assert_eq!(first.len(), 2);
+    let (first, last) = first.split_at(1);
     assert_eq!(last[0].unit, crate::encoder::Unit::Last { index: 1 });
     assert!(!last[0].idr);
     let mut picture = first[0].bytes.clone();

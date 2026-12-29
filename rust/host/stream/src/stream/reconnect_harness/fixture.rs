@@ -326,6 +326,7 @@ impl Fixture {
         let codec = s.config.codec;
         let mut first = true;
         let mut position = 0u64;
+        let mut frames = Vec::with_capacity(1);
         let result = (|| -> Result<()> {
             while !h.stop.load(Ordering::Acquire) && !s.stopping() {
                 require_hdr_source(s, || self.display_in_hdr(), true)?;
@@ -339,22 +340,23 @@ impl Fixture {
                 first = false;
                 let frame = access_unit(codec, idr);
                 let started = Instant::now();
+                frames.push(butterpollo_win_graphics::encoder::Encoded {
+                    framing: None,
+                    bytes: frame,
+                    unit: butterpollo_win_graphics::encoder::Unit::Whole,
+                    idr,
+                    after_invalidation: false,
+                    ltr_marked: false,
+                    frame_cap_bytes: None,
+                    reencoded: false,
+                    frame_cap_target: None,
+                    latency: Some(Duration::from_millis(2)),
+                    ready_at: None,
+                    presentation: Some(started),
+                });
                 sender.submit(
                     s,
-                    vec![butterpollo_win_graphics::encoder::Encoded {
-                        framing: None,
-                        bytes: frame,
-                        unit: butterpollo_win_graphics::encoder::Unit::Whole,
-                        idr,
-                        after_invalidation: false,
-                        ltr_marked: false,
-                        frame_cap_bytes: None,
-                        reencoded: false,
-                        frame_cap_target: None,
-                        latency: Some(Duration::from_millis(2)),
-                        ready_at: None,
-                        presentation: Some(started),
-                    }],
+                    frames.drain(..),
                     Duration::from_millis(2),
                     started,
                     &mut claims,

@@ -135,6 +135,14 @@ impl SessionThread<'_> {
         // Keep capture and display leases owned until the encoder has
         // terminated, even if a driver blocks its drop indefinitely.
         drop(pyrowave_sender);
+        tracing::info!(
+            stream_id = %s.launch.id,
+            qsv_readbacks = s.stats.qsv_readbacks.load(Ordering::Relaxed),
+            gso_fallback_batches = s.stats.gso_fallback_batches.load(Ordering::Relaxed),
+            compute_fallbacks = s.stats.compute_fallbacks.load(Ordering::Relaxed),
+            shared_capture_fallbacks = latest.as_ref().map_or(0, |source| source.fallbacks.load(Ordering::Relaxed)),
+            "video fallback totals"
+        );
         // Frees the WebRTC media port; a link the worker never took goes with it.
         drop(webrtc_sender);
         h.webrtc_links.discard(&s.launch.id);

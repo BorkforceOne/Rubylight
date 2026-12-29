@@ -467,6 +467,7 @@ pub(super) fn rebuild_encoder_now(
         timer.until(Instant::now() + encoder_retry_delay(since.elapsed()));
     }
     if apply_runtime_compute_fallback(fell_back_from_compute, compute_demotion, Instant::now()) {
+        s.stats.compute_fallbacks.fetch_add(1, Ordering::Relaxed);
         tracing::warn!(
             client = %s.launch.client.name,
             "encoder compute conversion fell back during encoding; keeping the graphics queue for this stream"
@@ -488,6 +489,7 @@ pub(super) fn rebuild_encoder_now(
         *converting_on_compute || *sticky_compute,
         *sticky_compute,
     ) {
+        s.stats.compute_fallbacks.fetch_add(1, Ordering::Relaxed);
         tracing::warn!(
             client = %s.launch.client.name,
             window_secs = COMPUTE_FAILURE_WINDOW.as_secs(),
@@ -520,6 +522,7 @@ pub(super) fn rebuild_encoder_now(
     ) {
         Ok(mut created) => {
             if created.compute_fell_back() {
+                s.stats.compute_fallbacks.fetch_add(1, Ordering::Relaxed);
                 compute_demotion.demote_sticky(Instant::now());
                 tracing::warn!(
                     client = %s.launch.client.name,

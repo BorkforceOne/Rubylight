@@ -187,7 +187,7 @@ impl Encoder {
         Ok(output)
     }
     /// Append to the submission's earlier output, including capacity and input-full drains.
-    pub(super) fn poll_into(&mut self, output: &mut Vec<Encoded>) -> Result<()> {
+    pub(crate) fn poll_into(&mut self, output: &mut Vec<Encoded>) -> Result<()> {
         loop {
             self.unit_held = false;
             let before = output.len();

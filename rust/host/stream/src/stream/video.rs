@@ -343,9 +343,29 @@ pub(super) fn encoder_progress(
     Ok(())
 }
 
+// All polls, submissions and routing run on the stream thread. Take ownership
+// across recovery and callbacks so no borrow survives a driver call.
+type OutputUnits = Vec<butterpollo_win_graphics::encoder::Encoded>;
+thread_local! {
+    static OUTPUT_UNITS: std::cell::Cell<OutputUnits> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+fn collect_units(fill: impl FnOnce(&mut OutputUnits) -> Result<()>) -> Result<OutputUnits> {
+    let mut output = OUTPUT_UNITS.take();
+    if let Err(error) = fill(&mut output) {
+        output.clear();
+        OUTPUT_UNITS.set(output);
+        return Err(error);
+    }
+    Ok(output)
+}
+
 // Keep recovery testable without constructing a GPU or an AMF runtime.
 pub(super) trait EncoderOutput {
-    fn poll(&mut self) -> Result<Vec<butterpollo_win_graphics::encoder::Encoded>>;
+    fn poll_into(
+        &mut self,
+        output: &mut Vec<butterpollo_win_graphics::encoder::Encoded>,
+    ) -> Result<()>;
     fn pending(&self) -> bool;
     fn backlog(&self) -> usize;
     fn backlog_limit(&self) -> usize;
@@ -375,8 +395,11 @@ pub(super) trait EncoderOutput {
 }
 
 impl EncoderOutput for Encoder {
-    fn poll(&mut self) -> Result<Vec<butterpollo_win_graphics::encoder::Encoded>> {
-        self.poll()
+    fn poll_into(
+        &mut self,
+        output: &mut Vec<butterpollo_win_graphics::encoder::Encoded>,
+    ) -> Result<()> {
+        self.poll_into(output)
     }
     fn pending(&self) -> bool {
         self.pending()
@@ -687,7 +710,7 @@ impl EncoderRecovery {
             progress.mark(crate::stall_watch::Phase::Output);
         }
         let started = self.queries.as_ref().map(|_| Instant::now());
-        let polled = active.poll();
+        let polled = collect_units(|output| active.poll_into(output));
         if let (Some(queries), Some(started)) = (self.queries.as_mut(), started)
             && queries.len() < TRACED_QUERIES
         {

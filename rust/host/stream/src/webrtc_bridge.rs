@@ -87,7 +87,7 @@ pub trait WebRtcVideoSink: Send {
     fn submit(
         &self,
         session: &Session,
-        frames: Vec<Encoded>,
+        frames: std::vec::Drain<'_, Encoded>,
         call_latency: Duration,
         processing_started: Instant,
         claims: &mut Claims,
@@ -435,7 +435,7 @@ impl WebRtcMediaLink for DummyMediaLink {
             fn submit(
                 &self,
                 _session: &Session,
-                _frames: Vec<Encoded>,
+                _frames: std::vec::Drain<'_, Encoded>,
                 _call_latency: Duration,
                 _processing_started: Instant,
                 _claims: &mut Claims,

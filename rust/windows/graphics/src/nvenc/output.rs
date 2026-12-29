@@ -661,7 +661,13 @@ impl Session {
         }
         Ok(drain::DrainWait::Waited)
     }
+    #[cfg(test)]
     pub(super) fn poll(&mut self) -> Result<Vec<Encoded>> {
+        let mut frames = Vec::new();
+        self.poll_into(&mut frames)?;
+        Ok(frames)
+    }
+    pub(super) fn poll_into(&mut self, frames: &mut Vec<Encoded>) -> Result<()> {
         let cuts = self.reencoded_cuts;
         self.collect()?;
         // A replacement has its own completion. Count the resubmission once,
@@ -672,7 +678,8 @@ impl Session {
                     .pending
                     .front()
                     .is_some_and(|p| self.slots[p.slot].signaled));
-        Ok(self.ready.drain(..).collect())
+        frames.extend(self.ready.drain(..));
+        Ok(())
     }
 }
 

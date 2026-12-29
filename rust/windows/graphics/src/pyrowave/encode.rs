@@ -18,12 +18,27 @@ impl Encoder {
     /// one frame in flight that is this one; with two, usually the one before
     /// it, and this one comes from [`Self::poll`].
     pub fn encode_gpu(&mut self, image: &GpuImage, _idr: bool, kbps: u32) -> Result<Vec<Encoded>> {
-        let result = self.encode_gpu_inner(image, kbps);
+        let mut frames = Vec::new();
+        self.encode_gpu_into(image, kbps, &mut frames)?;
+        Ok(frames)
+    }
+    pub(crate) fn encode_gpu_into(
+        &mut self,
+        image: &GpuImage,
+        kbps: u32,
+        frames: &mut Vec<Encoded>,
+    ) -> Result<()> {
+        let result = self.encode_gpu_inner(image, kbps, frames);
         self.settled(result)
     }
     /// The frames done by now, oldest first.
     pub fn poll(&mut self) -> Result<Vec<Encoded>> {
-        let result = self.collect(false);
+        let mut frames = Vec::new();
+        self.poll_into(&mut frames)?;
+        Ok(frames)
+    }
+    pub(crate) fn poll_into(&mut self, frames: &mut Vec<Encoded>) -> Result<()> {
+        let result = self.collect_into(frames, false);
         self.settled(result)
     }
     /// Waits for every frame in flight and returns them, oldest first.
@@ -181,7 +196,12 @@ impl Encoder {
         }
         self.read_out(completed).map(Some)
     }
-    fn encode_gpu_inner(&mut self, image: &GpuImage, kbps: u32) -> Result<Vec<Encoded>> {
+    fn encode_gpu_inner(
+        &mut self,
+        image: &GpuImage,
+        kbps: u32,
+        frames: &mut Vec<Encoded>,
+    ) -> Result<()> {
         // Refuse a device already known or found lost before it gets new work.
         if let Some(loss) = self.device_removed() {
             self.device_lost(loss);
@@ -196,13 +216,12 @@ impl Encoder {
             bail!("capture device changed");
         }
         let begin = Instant::now();
-        let mut frames = Vec::new();
         let source = (image.width, image.height, image.pixel);
         if source_rebuilds_slots(self.source, source) {
             // Only the D3D11 fallback converter depends on source format/size;
             // keep Vulkan PlaneImages and D3D12 ComputeTargets intact.
             if self.slots.iter().any(|slot| slot.converter.is_some()) {
-                self.collect_into(&mut frames, true)?;
+                self.collect_into(frames, true)?;
                 for slot in &mut self.slots {
                     slot.converter = None;
                 }
@@ -227,7 +246,7 @@ impl Encoder {
             self.config.fec_scheme(),
         );
         if budget < 16 {
-            self.collect_into(&mut frames, false)?;
+            self.collect_into(frames, false)?;
             // Deliberate drop, consumed: stamp it like an acceptance and
             // flag it, so the host counts it dropped (never re-offered)
             // rather than refused-and-retried. An instant retry would call
@@ -235,7 +254,7 @@ impl Encoder {
             // next budget with it forever.
             self.submitted = Some(Instant::now());
             self.budget_dropped = true;
-            return Ok(frames);
+            return Ok(());
         }
         let limit = pyrowave::max_frame_bytes_for_header_and_scheme(
             self.config.packet_size,
@@ -279,12 +298,12 @@ impl Encoder {
             if !self.flights.is_empty()
                 && (pending_match || self.repeat_cache.matches(&candidate, limit))
             {
-                self.collect_into(&mut frames, true)?;
+                self.collect_into(frames, true)?;
             }
             if let Some(bytes) = self.repeat_cache.try_hit(&candidate, limit) {
                 self.submitted = Some(Instant::now());
                 frames.push(framing::picture(bytes, None, begin, image.captured));
-                return Ok(frames);
+                return Ok(());
             }
             Some(candidate.retain(self.overlay.as_ref()))
         } else {
@@ -344,8 +363,8 @@ impl Encoder {
             cache_repeat,
         });
         // One frame in flight waits for it here, as the encode always did.
-        self.collect_into(&mut frames, self.depth == 1)?;
-        Ok(frames)
+        self.collect_into(frames, self.depth == 1)?;
+        Ok(())
     }
     /// Converts `image` into `slot`'s planes and submits their encode;
     /// returns the fence value the encode signals when done.

@@ -15,6 +15,8 @@ pub(super) use state::{CaptureKey, CursorPolicy};
 use state::{ClaimGridTracker, CursorPolicyTracker, Targets};
 
 pub(super) struct Source {
+    /// Shared by every viewer of this capture. Count fallback decisions once at the worker.
+    pub(super) fallbacks: Arc<std::sync::atomic::AtomicU64>,
     pub(super) warnings: Arc<butterpollo_session::session::Warnings>,
     pub(super) latest: Arc<Latest>,
     /// The display or window name the worker currently captures (follows live monitor switches).
@@ -301,6 +303,8 @@ impl Media {
         let worker_cursor_policies = cursor_policies.clone();
         let backend = Arc::new(Mutex::new(""));
         let worker_backend = backend.clone();
+        let fallbacks = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let worker_fallbacks = fallbacks.clone();
         let active_output = Arc::new(std::sync::RwLock::new(output.clone()));
         let worker_active_output = active_output.clone();
         let (started_tx, started_rx) = std::sync::mpsc::sync_channel(1);
@@ -544,6 +548,7 @@ impl Media {
                                             capture_warnings.clone(),
                                         ) {
                                             Ok(opened) => {
+                                                worker_fallbacks.fetch_add(1, Ordering::Relaxed);
                                                 if opened.backend() == "wgc" {
                                                     capture_warnings.set("capture_backend", format!("Capturing with Windows Graphics Capture: Desktop Duplication cannot capture this display ({error:#})."));
                                                 }
@@ -1266,6 +1271,7 @@ impl Media {
                                     error = %format!("{e:#}"),
                                     "AMD Direct Capture delivered an unsupported surface format; falling back to WGC"
                                 );
+                                worker_fallbacks.fetch_add(1, Ordering::Relaxed);
                                 amd_fallback_warning = Some((active_output, warning));
                             } else {
                                 capture_warnings.set("capture_recovery", format!("Capture interrupted ({e:#}); reopening capture, with a frozen picture until frames resume. If this repeats, keep the display mode stable and check the WGC helper and graphics driver."));
@@ -1393,6 +1399,7 @@ impl Media {
             );
         })?;
         let latest = Arc::new(Source {
+            fallbacks,
             warnings,
             latest,
             active_output,

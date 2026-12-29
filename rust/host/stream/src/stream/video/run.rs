@@ -211,6 +211,7 @@ impl SessionThread<'_> {
             .as_ref()
             .is_some_and(|encoder| encoder.compute_fell_back())
         {
+            s.stats.compute_fallbacks.fetch_add(1, Ordering::Relaxed);
             compute_demotion.demote_sticky(Instant::now());
         }
         // The encoder failure events already counted towards
@@ -1304,10 +1305,11 @@ fn drain_encoder_before_park<E: EncoderOutput>(
     if !encoder.as_ref().is_some_and(EncoderOutput::pending) {
         return Ok(false);
     }
-    let drained = recovery.collect(encoder, warnings, Instant::now)?;
-    for frame in drained {
+    let mut drained = recovery.collect(encoder, warnings, Instant::now)?;
+    for frame in drained.drain(..) {
         let _ = claims.borrow_mut().take(frame.presentation, frame.ready_at);
     }
+    OUTPUT_UNITS.set(drained);
     Ok(recovery.device_loss.is_some() || encoder.as_ref().is_some_and(EncoderOutput::pending))
 }
 
@@ -1323,10 +1325,14 @@ mod tests {
     }
 
     impl EncoderOutput for FakePendingEncoder {
-        fn poll(&mut self) -> Result<Vec<butterpollo_win_graphics::encoder::Encoded>> {
+        fn poll_into(
+            &mut self,
+            output: &mut Vec<butterpollo_win_graphics::encoder::Encoded>,
+        ) -> Result<()> {
             let batch = self.outputs.pop_front().unwrap_or_default();
             self.pending_count = self.pending_count.saturating_sub(batch.len());
-            Ok(batch)
+            output.extend(batch);
+            Ok(())
         }
         fn pending(&self) -> bool {
             self.pending_count > 0

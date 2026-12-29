@@ -373,6 +373,7 @@ pub struct Encoder {
     pending_hdr_idr: bool,
     repeat: bool,
     repeat_cache: Option<CachedRepeat>,
+    readbacks: u64,
     repairs: Repairs,
     /// The couch menu's panel, drawn into GPU frames by the conversion.
     pub(crate) overlay: Option<crate::overlay::Overlay>,
@@ -483,6 +484,7 @@ impl Encoder {
             pending_hdr_idr: false,
             repeat: false,
             repeat_cache: None,
+            readbacks: 0,
             repairs,
             overlay: None,
         })
@@ -714,6 +716,7 @@ impl Encoder {
                 self.shape,
                 format,
             )?;
+            self.readbacks += 1;
             (index, dispatched)
         };
         if first && began.elapsed() >= SLOW_CONVERSION {
@@ -733,12 +736,29 @@ impl Encoder {
         Ok(slot_index)
     }
 
+    pub(crate) fn take_readbacks(&mut self) -> u64 {
+        std::mem::take(&mut self.readbacks)
+    }
+
     pub fn encode_gpu(
         &mut self,
         image: &GpuImage,
         idr: bool,
         bitrate: u32,
     ) -> Result<Vec<Encoded>> {
+        let mut output = Vec::new();
+        self.encode_gpu_into(image, idr, bitrate, &mut output)?;
+        Ok(output)
+    }
+
+    /// Append completed units in delivery order. Discard new units on failure.
+    pub fn encode_gpu_into(
+        &mut self,
+        image: &GpuImage,
+        idr: bool,
+        bitrate: u32,
+        output: &mut Vec<Encoded>,
+    ) -> Result<()> {
         if let Some(lost) = self.device_removed() {
             return Err(anyhow::Error::new(lost).context("Intel Quick Sync device lost"));
         }
@@ -819,7 +839,8 @@ impl Encoder {
         if encoded.idr {
             ensure_static_hdr_frame(&self.config, &self.hdr_metadata, &mut encoded);
         }
-        Ok(vec![encoded])
+        output.push(encoded);
+        Ok(())
     }
 
     /// Whether another encoder may do better after `error`.

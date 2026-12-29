@@ -652,13 +652,22 @@ pub(super) fn encode_frame(
         .pictures
         .submitted(picture == Picture::New, active.backend() == "nvenc");
     let encode_trace_started = trace_send.then(Instant::now);
-    let encoded = (|| -> Result<Vec<butterpollo_win_graphics::encoder::Encoded>> {
+    let encoded = collect_units(|output| {
         #[cfg(debug_assertions)]
         crate::soak_fault::check("encoder failure")?;
         #[cfg(debug_assertions)]
         crate::soak_fault::check("DXGI_ERROR_DEVICE_REMOVED")?;
-        active.encode_gpu(presented_image, keyframe, picture_bitrate)
-    })();
+        active.encode_gpu_into(presented_image, keyframe, picture_bitrate, output)
+    });
+    #[cfg(windows)]
+    {
+        let readbacks = active.take_qsv_readbacks();
+        if readbacks != 0 {
+            s.stats
+                .qsv_readbacks
+                .fetch_add(readbacks, Ordering::Relaxed);
+        }
+    }
     if let Some(at) = encode_trace_started {
         tracing::trace!(
             target: "pacing",

@@ -380,6 +380,26 @@ fn control_wait_wakes_for_feedback_without_client_input() -> Result<()> {
 }
 
 #[test]
+fn gso_fallback_counts_only_eligible_batches_on_both_paths() -> Result<()> {
+    let sender = ReplySocket::bind("127.0.0.1:0")?;
+    let receiver = UdpSocket::bind("127.0.0.1:0")?;
+    let peer = receiver.local_addr()?;
+    let count = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let mut batch = Batch {
+        offload: false,
+        gso_fallback_batches: Some(count.clone()),
+        ..Batch::default()
+    };
+    batch.send_slab(&sender, &[0; 8], 8, 1, peer)?;
+    batch.send(&sender, &[vec![0; 4], vec![0; 8]], peer)?;
+    assert_eq!(count.load(std::sync::atomic::Ordering::Relaxed), 0);
+    batch.send_slab(&sender, &[0; 16], 8, 2, peer)?;
+    batch.send(&sender, &[vec![0; 8], vec![0; 4]], peer)?;
+    assert_eq!(count.load(std::sync::atomic::Ordering::Relaxed), 2);
+    Ok(())
+}
+
+#[test]
 fn native_udp_batches_preserve_datagrams_destinations_and_short_tail() -> Result<()> {
     for host in ["127.0.0.1:0", "[::1]:0"] {
         let sender = ReplySocket::bind(host)?;

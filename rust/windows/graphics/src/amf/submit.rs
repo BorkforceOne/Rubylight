@@ -62,11 +62,11 @@ pub(super) fn skip_escalation_due(consecutive_skips: u64, span: Duration) -> boo
 }
 /// Outcome of [`Encoder::wait_capacity`]: the queue drained, or an ordinary
 /// submission was shed before it was prepared (the encoder's reference chain
-/// only ever contains frames actually submitted, so shedding is safe). The
-/// carried output is whatever completed during the wait, either way.
+/// only ever contains frames actually submitted, so shedding is safe). Both
+/// outcomes append whatever completed during the wait.
 pub(super) enum CapacityWait {
-    Ready(Vec<Encoded>),
-    Skipped(Vec<Encoded>),
+    Ready,
+    Skipped,
 }
 
 /// High-refresh (VCN5 / RDNA 4) encoder queue-drain telemetry accumulated
@@ -460,15 +460,18 @@ impl Encoder {
     pub fn matches_capture_device(&self, image: &GpuImage) -> bool {
         self._device.device.as_raw() == image.gpu.device.as_raw()
     }
-    fn wait_capacity(&mut self, must_submit: bool) -> Result<CapacityWait> {
+    fn wait_capacity(
+        &mut self,
+        must_submit: bool,
+        output: &mut Vec<Encoded>,
+    ) -> Result<CapacityWait> {
         // Only a full queue waits: a poll blocks for the query timeout while a
         // frame is in flight, which delayed submitting the next frame.
         if self.in_flight.len() < AMF_SURFACE_LIMIT && self.ownership.retained() < AMF_SURFACE_LIMIT
         {
-            return Ok(CapacityWait::Ready(Vec::new()));
+            return Ok(CapacityWait::Ready);
         }
         let budget = capacity_wait_budget(self.config.fps_millihz());
-        let mut output = Vec::new();
         let started = Instant::now();
         let deadline = started
             + if must_submit {
@@ -482,7 +485,7 @@ impl Encoder {
         {
             iterations += 1;
             let queried = Instant::now();
-            self.poll_into(&mut output)?;
+            self.poll_into(output)?;
             let remaining = deadline.saturating_duration_since(Instant::now());
             // One lock for the count and, while the driver owns every
             // input, the wait for its release notification. Output can be
@@ -535,7 +538,7 @@ impl Encoder {
                         consecutive_skips = self.drain_telemetry.consecutive_skips,
                         "AMF queue full; skipping frame submission instead of blocking the stream thread"
                     );
-                    return Ok(CapacityWait::Skipped(output));
+                    return Ok(CapacityWait::Skipped);
                 }
                 tracing::warn!(
                     wait_us = elapsed.as_micros() as u64,
@@ -578,7 +581,7 @@ impl Encoder {
                 "slow AMF queue-drain wait in wait_capacity"
             );
         }
-        Ok(CapacityWait::Ready(output))
+        Ok(CapacityWait::Ready)
     }
     /// Submit `cut`'s converted input again as a keyframe, in place of the
     /// inter frame AMF made of it ([`reencodes_cut`]). The keyframe takes the
@@ -675,13 +678,25 @@ impl Encoder {
         idr: bool,
         bitrate: u32,
     ) -> Result<Vec<Encoded>> {
+        let mut output = Vec::new();
+        self.encode_gpu_into(image, idr, bitrate, &mut output)?;
+        Ok(output)
+    }
+
+    /// Append completed units in delivery order. Discard new units on failure.
+    pub fn encode_gpu_into(
+        &mut self,
+        image: &GpuImage,
+        idr: bool,
+        bitrate: u32,
+        output: &mut Vec<Encoded>,
+    ) -> Result<()> {
         let started = Instant::now();
         let repeat = std::mem::take(&mut self.repeat);
         if self.restart_due {
             self.repeat = repeat;
-            let mut output = Vec::new();
-            self.poll_into(&mut output)?;
-            return Ok(output);
+            self.poll_into(output)?;
+            return Ok(());
         }
         // Snapshot of the recovery state for the capacity wait: a recovery
         // frame must never be shed. The authoritative resolution below still
@@ -693,20 +708,20 @@ impl Encoder {
             || self.recover
             || self.references.needs_idr_rollover(self.index as u64 + 1);
         let must_submit = recovery_submission(needs_idr, self.invalidation_pending());
-        let mut output = match self.wait_capacity(must_submit)? {
-            CapacityWait::Ready(output) => output,
+        match self.wait_capacity(must_submit, output)? {
+            CapacityWait::Ready => (),
             // Shed before anything was prepared: index, references and the
             // backlog are untouched, so the next frame reuses this frame's
             // number. Returning the drained output is the same success the
             // caller already sees for a frame still in flight.
-            CapacityWait::Skipped(output) => {
+            CapacityWait::Skipped => {
                 self.repeat = repeat;
-                return Ok(output);
+                return Ok(());
             }
         };
         if self.restart_due {
             self.repeat = repeat;
-            return Ok(output);
+            return Ok(());
         }
         let rollover_idr = !idr
             && !self.hdr_metadata.needs_idr()
@@ -920,7 +935,7 @@ impl Encoder {
                 // drop the ones it may name.
                 self.preparing = true;
                 let queried = Instant::now();
-                let polled = self.poll_into(&mut output);
+                let polled = self.poll_into(output);
                 self.preparing = false;
                 polled?;
                 if Instant::now() >= deadline {
@@ -965,7 +980,7 @@ impl Encoder {
                             "AMF SubmitInput queue full; skipping frame submission instead of blocking the stream thread"
                         );
                         self.repeat = repeat;
-                        return Ok(output);
+                        return Ok(());
                     }
                     tracing::warn!(
                         wait_us = elapsed.as_micros() as u64,
@@ -1040,8 +1055,8 @@ impl Encoder {
             // Before the poll, so the frame it returns carries the newest
             // finished sample; the frames already collected stay either way.
             self.sample_dynamic();
-            self.poll_into(&mut output)?;
-            Ok(output)
+            self.poll_into(output)?;
+            Ok(())
         }
     }
 }

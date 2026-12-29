@@ -232,13 +232,23 @@ impl Worker {
         }
     }
     pub fn take(&self) -> Result<Vec<Encoded>> {
+        let mut frames = Vec::new();
+        self.take_into(&mut frames)?;
+        Ok(frames)
+    }
+    pub fn take_into(&self, frames: &mut Vec<Encoded>) -> Result<()> {
         let mut output = lock(&self.shared.output);
         if output.ready.is_empty()
             && let Some(error) = output.error.take()
         {
             return Err(error);
         }
-        Ok(std::mem::take(&mut output.ready))
+        if frames.is_empty() && !output.ready.is_empty() {
+            std::mem::swap(frames, &mut output.ready);
+        } else {
+            frames.append(&mut output.ready);
+        }
+        Ok(())
     }
     pub fn finish(&self) -> Result<Vec<Encoded>> {
         let timer = crate::timing::Timer::new()?;

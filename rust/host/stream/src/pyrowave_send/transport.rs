@@ -22,6 +22,7 @@ pub(super) fn run(
     let pacing_config = recovery::PacingConfig::from_config(&config, true);
     let timer = Timer::new()?;
     let mut batch = Batch::default();
+    batch.gso_fallback_batches = Some(current.stats.gso_fallback_batches.clone());
     batch.dont_fragment = crate::stream::video_refuses_fragmentation();
     batch.waits = Some(Default::default());
     let mut pacer = Pacer::new(Instant::now());

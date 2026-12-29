@@ -623,6 +623,19 @@ impl Encoder {
         idr: bool,
         bitrate: u32,
     ) -> Result<Vec<Encoded>> {
+        let mut output = Vec::new();
+        self.encode_gpu_into(image, idr, bitrate, &mut output)?;
+        Ok(output)
+    }
+
+    /// Append completed units in delivery order. Discard new units on failure.
+    pub fn encode_gpu_into(
+        &mut self,
+        image: &GpuImage,
+        idr: bool,
+        bitrate: u32,
+        output: &mut Vec<Encoded>,
+    ) -> Result<()> {
         if let Some(loss) = self.device_removed() {
             return Err(loss.into());
         }
@@ -639,7 +652,7 @@ impl Encoder {
             if plan.is_some_and(|plan| plan.budget < 16) {
                 self.last_submitted = Some(now);
                 self.budget_dropped = true;
-                return self.poll();
+                return self.poll_into(output);
             }
             self.worker.submit(Job {
                 focus: self.focus.request,
@@ -660,7 +673,7 @@ impl Encoder {
             self.next += 1;
             self.last_submitted = Some(now);
         }
-        self.poll()
+        self.poll_into(output)
     }
     /// Host-memory frames use the CPU converter.
     pub fn converts_on_compute(&self) -> bool {
@@ -767,6 +780,9 @@ impl Encoder {
     }
     pub fn poll(&mut self) -> Result<Vec<Encoded>> {
         self.worker.take()
+    }
+    pub fn poll_into(&mut self, output: &mut Vec<Encoded>) -> Result<()> {
+        self.worker.take_into(output)
     }
     /// Waits for the pictures still on their way.
     pub fn finish(&mut self) -> Result<Vec<Encoded>> {

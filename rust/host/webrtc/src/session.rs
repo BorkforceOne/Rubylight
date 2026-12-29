@@ -100,12 +100,12 @@ impl Sender {
     pub fn submit(
         &self,
         session: &Session,
-        frames: Vec<Encoded>,
+        frames: std::vec::Drain<'_, Encoded>,
         call_latency: Duration,
         processing_started: Instant,
         claims: &mut Claims,
     ) -> Result<()> {
-        if frames.is_empty() {
+        if frames.len() == 0 {
             return Ok(());
         }
         if !self.media.is_running() {
@@ -178,7 +178,7 @@ impl WebRtcVideoSink for Sender {
     fn submit(
         &self,
         session: &Session,
-        frames: Vec<Encoded>,
+        frames: std::vec::Drain<'_, Encoded>,
         call_latency: Duration,
         processing_started: Instant,
         claims: &mut Claims,

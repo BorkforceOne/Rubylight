@@ -3,6 +3,12 @@ use super::*;
 
 #[derive(Default)]
 pub struct Stats {
+    /// Completed GPU-to-system-memory copies, excluding cached repeats.
+    pub qsv_readbacks: AtomicU64,
+    /// Transitions off compute conversion, including startup demotion.
+    pub compute_fallbacks: AtomicU64,
+    /// Eligible video batches sent individually after offload failed or was disabled.
+    pub gso_fallback_batches: std::sync::Arc<AtomicU64>,
     /// Pictures that left the host whole, or with no more loss than FEC repairs.
     pub frames: AtomicU64,
     /// Pictures an H.26x or AV1 sender gave up on the way, for any reason, a route that was

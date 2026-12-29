@@ -39,16 +39,18 @@ pub(super) fn frame(idr: bool) -> Encoded {
     }
 }
 impl EncoderOutput for MockEncoder {
-    fn poll(&mut self) -> Result<Vec<Encoded>> {
+    fn poll_into(&mut self, frames: &mut Vec<Encoded>) -> Result<()> {
         anyhow::ensure!(!self.poll_failure, "encoder output unavailable");
         if let Some(directory) = &self.fault_directory {
             crate::soak_fault::check_at(directory, "DXGI_ERROR_DEVICE_REMOVED")?;
         }
-        let output: Vec<_> = self.queued.pop_front().into_iter().collect();
-        if self.keep_backlog && !output.is_empty() {
-            self.queued.push_back(frame(false));
+        if let Some(unit) = self.queued.pop_front() {
+            frames.push(unit);
+            if self.keep_backlog {
+                self.queued.push_back(frame(false));
+            }
         }
-        Ok(output)
+        Ok(())
     }
     fn pending(&self) -> bool {
         !self.queued.is_empty()
@@ -210,7 +212,9 @@ impl Stream {
             encoder
                 .queued
                 .push_back(frame(self.session.idr.swap(false, Ordering::AcqRel)));
-            self.recovery.output(encoder.poll()?, || now)?
+            let mut output = Vec::new();
+            encoder.poll_into(&mut output)?;
+            self.recovery.output(output, || now)?
         };
         for frame in output {
             let packets = self.packetizer.encode_recovery(

@@ -27,8 +27,11 @@ impl FakeOutput {
 }
 
 impl EncoderOutput for FakeOutput {
-    fn poll(&mut self) -> Result<Vec<butterpollo_win_graphics::encoder::Encoded>> {
-        Ok(vec![])
+    fn poll_into(
+        &mut self,
+        _output: &mut Vec<butterpollo_win_graphics::encoder::Encoded>,
+    ) -> Result<()> {
+        Ok(())
     }
     fn pending(&self) -> bool {
         self.pending

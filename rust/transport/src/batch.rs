@@ -47,6 +47,8 @@ pub(super) const UNSEGMENTED_FOR: std::time::Duration = std::time::Duration::fro
 
 /// Per-message segmentation leaves the shared socket's options untouched.
 pub struct Batch {
+    /// Optional per-stream count of eligible batches retried or sent without segmentation.
+    pub gso_fallback_batches: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>,
     pub(super) offload: bool,
     /// The peer whose link refused a segmented send, and when.
     pub(super) unsegmented: Option<(SocketAddr, std::time::Instant)>,
@@ -86,6 +88,7 @@ impl Default for Batch {
     fn default() -> Self {
         Self {
             offload: true,
+            gso_fallback_batches: None,
             unsegmented: None,
             warned_offload: false,
             system_calls: 0,
@@ -258,7 +261,8 @@ impl Batch {
         source: &mut Option<IpAddr>,
         budget: &mut WaitBudget,
     ) -> Result<usize> {
-        if count > 1 && count <= 64 && slab.len() <= 65507 && self.segments(peer) {
+        let eligible = count > 1 && count <= 64 && slab.len() <= 65507;
+        if eligible && self.segments(peer) {
             let result;
             (result, *source) = socket.send_pinned(peer, *source, |source| {
                 self.send_segmented_contiguous(socket, slab, stride, peer, source, budget)
@@ -288,6 +292,7 @@ impl Batch {
                 },
             }
         }
+        self.count_fallback(eligible);
         self.send_datagrams(
             socket,
             slab.chunks_exact(stride).take(count),
@@ -459,15 +464,14 @@ impl Batch {
         source: &mut Option<IpAddr>,
         budget: &mut WaitBudget,
     ) -> Result<usize> {
-        if packets.len() > 1
+        let eligible = packets.len() > 1
             && packets.len() <= 64
             && !packets[0].is_empty()
             && packets[..packets.len() - 1]
                 .iter()
                 .all(|p| p.len() == packets[0].len())
-            && (1..=packets[0].len()).contains(&packets.last().unwrap().len())
-            && self.segments(peer)
-        {
+            && (1..=packets[0].len()).contains(&packets.last().unwrap().len());
+        if eligible && self.segments(peer) {
             let result;
             (result, *source) = socket.send_pinned(peer, *source, |source| {
                 self.send_segmented(socket, packets, peer, source, budget)
@@ -504,6 +508,7 @@ impl Batch {
                 },
             }
         }
+        self.count_fallback(eligible);
         self.send_datagrams(
             socket,
             packets.iter().map(Vec::as_slice),
@@ -511,6 +516,12 @@ impl Batch {
             source,
             budget,
         )
+    }
+
+    fn count_fallback(&self, eligible: bool) {
+        if eligible && let Some(counter) = &self.gso_fallback_batches {
+            counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
 
     /// The GSO fallback preserves the same pacing boundary, source address
