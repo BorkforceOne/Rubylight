@@ -126,9 +126,7 @@ Use the version number on the [latest download page](https://github.com/RamazanK
 [Nightjar](client/README.md) is the app made alongside Rubylight, for **Android, Android TV, Fire TV, Windows, Linux, Steam Deck, macOS, iPhone, iPad, Apple TV and LG TVs**. Moonlight works too, so you can keep the app you have.
 
 <p align="center">
-  <a href="client/README.md"><picture>
-    <source media="(prefers-color-scheme: dark)" srcset="client/docs/assets/readme/showcase.webp">
-    <img src="client/docs/assets/readme/showcase-light.webp" width="900" alt="Nightjar on a computer and a phone, each with the game that is running and the ones played last."></picture></a>
+  <a href="client/README.md"><img src="client/docs/assets/readme/showcase.webp" width="900" alt="Nightjar streaming on a computer and a phone, with the Control Center row along the bottom of the screen."></a>
 </p>
 
 [Download Nightjar](https://github.com/RamazanKara/nightjar/releases/latest) · [Google Play](https://play.google.com/store/apps/details?id=com.butterpollo.client) · [Guide](client/README.md) · [Video tour](client/docs/assets/readme/nightjar-tour.mp4) · [Website](https://rubylight.de/nightjar/)

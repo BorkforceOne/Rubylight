@@ -352,7 +352,7 @@ Check the stream card in the console first.
 
 ## The numeric keypad moves the pointer
 
-Windows' **Mouse Keys** turn the numeric keypad into pointer controls. On a PC without a mouse, hosts up to 8.1.7 turned them on during a stream to keep the pointer visible, which also caught the keypad of the virtual keyboard. From 8.1.8, Rubylight does not turn Mouse Keys on while a stream uses the virtual keyboard. If you turned them on yourself, they stay on.
+Windows' **Mouse Keys** turn the numeric keypad into pointer controls. On a PC without a mouse, hosts up to 8.1.7 turned them on during a stream to keep the pointer visible, which also caught the keypad of the virtual keyboard. From 8.2.0, Rubylight does not turn Mouse Keys on while a stream uses the virtual keyboard. If you turned them on yourself, they stay on.
 
 1. Update Rubylight and reconnect.
 2. In Windows, open **Settings → Accessibility → Mouse** (Windows 10: **Ease of Access → Mouse**) and turn off **Mouse Keys** if you don't use them.

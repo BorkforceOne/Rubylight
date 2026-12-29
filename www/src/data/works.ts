@@ -915,7 +915,7 @@ export const devices: Device[] = [
     ],
     links: [guide('nightjar/desktop/#macos', 'Nightjar for macOS', 'Nightjar für macOS')],
     sources: [
-      'client/README.md, “Install”, “Picture and latency”, “Requirements”',
+      'client/README.md, “Install”, “Picture and sound”, “Requirements”',
       desktop,
       fullRate,
       'support.apple.com/102445 (read 22 December 2026)',

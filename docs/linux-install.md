@@ -69,7 +69,7 @@ A private Work desktop needs `openbox` and `Xvfb`, which SteamOS doesn't have.
 ## Decky Loader plugin
 
 This optional plugin manages the Rubylight host on this PC from Quick Access
-([what it does](linux.md#manage-the-host-from-quick-access)). It doesn't start streams. Releases from 8.1.8
+([what it does](linux.md#manage-the-host-from-quick-access)). It doesn't start streams. Releases from 8.2.0
 carry it beside the Linux packages as `rubylight-decky.zip`, with its checksum in `SHA256SUMS-linux`.
 
 1. Install Rubylight and set the console's password first, in Desktop Mode.

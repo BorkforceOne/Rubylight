@@ -119,7 +119,7 @@ refresh rate, and Rubylight scales it for your device.
 - Game Mode only brings what Steam starts to the front. Add another program to Steam first, or
   stream it from Desktop Mode.
 - Touch and a stylus act as a mouse. Desktop Mode takes them as they are.
-- From 8.1.8, an optional Decky Loader plugin [manages the host from Quick Access](#manage-the-host-from-quick-access).
+- From 8.2.0, an optional Decky Loader plugin [manages the host from Quick Access](#manage-the-host-from-quick-access).
 
 Switching between Game Mode and Desktop Mode ends the login, and the stream with it. Connect again when
 the other mode is up.
