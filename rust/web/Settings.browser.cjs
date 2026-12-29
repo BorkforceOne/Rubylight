@@ -411,8 +411,9 @@ test('inactive shortcuts hide defaults and keep saved or edited values until res
   assert(await page.getByRole('button', { name: 'Save changes' }).isDisabled());
   await hold.getByRole('button', { name: /^Undo/ }).click();
   assert.equal(await duration.inputValue(), '1700');
-  await chord.getByRole('button', { name: /^Undo/ }).click();
+  await chord.getByRole('button', { name: /^Undo/ }).press('Enter');
   await chord.waitFor({ state: 'detached' });
+  await page.locator('main:focus').waitFor();
   await hold.getByRole('button', { name: /^Reset/ }).click();
   assert(await duration.isDisabled());
   await save(page);
@@ -445,6 +446,19 @@ test('Undo focuses the inactive row itself when no actions remain', async t => {
   await rate.getByRole('button', { name: /^Undo/ }).press('Enter');
   await rate.and(page.locator(':focus')).waitFor();
   assert(await rate.getByRole('spinbutton').isDisabled());
+});
+
+test('Undo focuses main when an inactive row disappears under reduced motion', async t => {
+  const { page } = await fixture(t);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto(base + '/settings/sound?setting=key_repeat_frequency');
+  const rate = setting(page, 'key_repeat_frequency');
+  await rate.getByRole('spinbutton').fill('45');
+  await setting(page, 'keyboard').getByRole('switch').uncheck();
+  assert(await rate.getByRole('spinbutton').isDisabled());
+  await rate.getByRole('button', { name: /^Undo/ }).press('Enter');
+  await rate.waitFor({ state: 'detached' });
+  await page.locator('main:focus').waitFor();
 });
 
 test('zero delay disables key repeat rate and turning the keyboard off locks pending edits', async t => {
