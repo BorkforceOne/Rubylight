@@ -19,7 +19,7 @@
   import { returnFocus } from './lib/design/focus';
   import { failed } from './lib/feedback.svelte';
   import { poll } from './lib/format';
-  import { whenIdle } from './lib/idle';
+  import { savesData, whenIdle } from './lib/idle';
   import { advanced, isCurrent, primary, type NavItem } from './lib/navigation';
   import { link, match, mayLeave, route } from './lib/router.svelte';
   import { checkSession, heartbeat, session, signedOut } from './lib/session.svelte';
@@ -120,6 +120,8 @@
     const load = loaders[name];
     if (!load || pages[name]) return;
     const module = await load();
+    // Loaded ahead and visited at the same time: the first to arrive is enough.
+    if (pages[name]) return;
     pages = { ...pages, [name]: module.default };
   }
   $effect(() => {
@@ -134,9 +136,9 @@
       stale = true;
     };
   });
-  // Once a page is up, the others follow, and every move starts the wait anew.
+  // Once a page is up, the others follow unless data is to be saved, and every move starts the wait anew.
   $effect(() => {
-    if (session.state !== 'signed-in' || session.reconnecting || !activePage) return;
+    if (session.state !== 'signed-in' || session.reconnecting || !activePage || savesData()) return;
     return whenIdle(AHEAD.map((name) => () => loadPage(name)));
   });
   const bare = $derived(route.path === '/login' || route.path === '/setup' || session.state !== 'signed-in');

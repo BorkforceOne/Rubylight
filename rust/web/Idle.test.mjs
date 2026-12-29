@@ -5,7 +5,7 @@ import { createTestServer } from './test-server.mjs';
 // What waits for a quiet moment: the pages loaded ahead of a visit (lib/idle.ts).
 
 const server = await createTestServer();
-const { whenIdle } = await server.ssrLoadModule('/src/lib/idle.ts');
+const { savesData, whenIdle } = await server.ssrLoadModule('/src/lib/idle.ts');
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 /** A browser whose idle moments the test hands out. */
@@ -75,4 +75,24 @@ test('without idle callbacks (Safari) a short wait takes their place, and can be
   t.mock.timers.tick(1000);
   await settle();
   assert.deepEqual(ran, ['a']);
+});
+
+test('nothing loads ahead for a browser that saves data, by its own switch or the system’s', (t) => {
+  const own = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const browse = (connection, reduced) => {
+    Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { connection } });
+    globalThis.matchMedia = (query) => ({ matches: reduced && query === '(prefers-reduced-data: reduce)' });
+    return savesData();
+  };
+  t.after(() => {
+    if (own) Object.defineProperty(globalThis, 'navigator', own);
+    else delete globalThis.navigator;
+    delete globalThis.matchMedia;
+  });
+  assert.equal(browse({ saveData: true }, false), true);
+  assert.equal(browse({ saveData: false }, true), true);
+  // Firefox and Safari have no connection to ask.
+  assert.equal(browse(undefined, true), true);
+  assert.equal(browse(undefined, false), false);
+  assert.equal(browse({ saveData: false }, false), false);
 });

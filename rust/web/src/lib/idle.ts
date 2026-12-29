@@ -17,6 +17,12 @@ function idle(task: () => void): () => void {
   return () => clearTimeout(id);
 }
 
+/** Whether the browser was told to save data: then nothing loads before somebody asks for it. */
+export function savesData(): boolean {
+  const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } };
+  return connection?.saveData === true || matchMedia('(prefers-reduced-data: reduce)').matches;
+}
+
 /** Runs `tasks` in order while the browser is idle; the returned function stops before the next one. */
 export function whenIdle(tasks: readonly (() => Promise<unknown>)[]): () => void {
   let stopped = false;

@@ -381,6 +381,47 @@ test('the other pages load while the console rests, so even a first visit does n
   assert.ok(!asked.has('Login') && !asked.has('Setup'), 'the account forms stay out');
 });
 
+test('a page that arrives late never takes the place of the one opened since, and nothing loads ahead while data is saved', async t => {
+  const { page } = await fixture(t, { page: { locale: 'en-US', viewport: { width: 1440, height: 400 } } });
+  await page.addInitScript(() => Object.defineProperty(navigator, 'connection', { value: { saveData: true } }));
+  const asked = new Set();
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/src/pages/*.svelte', async route => {
+    const name = /(\w+)\.svelte$/.exec(new URL(route.request().url()).pathname)[1];
+    asked.add(name);
+    if (name === 'Devices') await held;
+    await route.continue();
+  });
+  await page.goto(base + '/');
+  await page.getByRole('heading', { level: 1, name: 'Home', exact: true }).waitFor();
+  const entries = await page.evaluate(() => history.length);
+  await nav(page, 'Devices');
+  await page.getByText('Loading page…').waitFor();
+  await nav(page, 'Help');
+  const help = page.getByRole('heading', { level: 1, name: 'Help', exact: true });
+  await help.waitFor();
+  await page.waitForFunction(() => document.documentElement.scrollHeight > innerHeight + 200);
+  const state = () => page.evaluate(() => ({ path: location.pathname, entries: history.length, scroll: scrollY,
+    focus: document.activeElement.id, title: document.title, same: window.shown === document.querySelector('main h1') }));
+  await page.evaluate(() => { window.shown = document.querySelector('main h1'); scrollTo(0, 150); });
+  const before = await state();
+  assert.deepEqual(before, { path: '/help', entries: entries + 2, scroll: 150, focus: 'main-content', title: 'Help · Rubylight', same: true });
+  const arrived = page.waitForResponse(response => /\/src\/pages\/Devices\.svelte$/.test(new URL(response.url()).pathname));
+  release();
+  await (await arrived).finished();
+  // The very import the console waits for is done, and so is what it does with it.
+  await page.evaluate(() => import('/src/pages/Devices.svelte').then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))));
+  assert.deepEqual(await state(), before);
+  // Back still leads through each entry, and the late page is there for its own.
+  await page.goBack();
+  await page.getByRole('heading', { level: 1, name: 'Devices', exact: true }).waitFor();
+  assert.equal(await help.count(), 0);
+  await page.goBack();
+  await page.getByRole('heading', { level: 1, name: 'Home', exact: true }).waitFor();
+  assert.deepEqual([...asked].sort(), ['Devices', 'Help', 'Overview']);
+});
+
 test('a cover morphs between Games and its game, and leaving a game for another page takes no clicks', async t => {
   const { page } = await fixture(t, { page: { locale: 'en-US' }, apps: [{ uuid: 'fixture-game', name: 'Fixture game' }] });
   await page.goto(base + '/library');
