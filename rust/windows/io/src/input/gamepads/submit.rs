@@ -3,7 +3,62 @@
 
 use super::*;
 
+// SDL 2.30 waits about 16 ms for a USB report at open. Match a wired pad
+// on the existing feedback poll, including when a game opens it long after plug.
+const PS_INTERVAL: Duration = Duration::from_millis(4);
+
+pub(super) fn streams_ps_reports(profile: u16) -> bool {
+    use butterpollo_input_policy::input_policy::{VHF_DS4, VHF_DUALSENSE};
+    cfg!(any(windows, test)) && matches!(profile, VHF_DS4 | VHF_DUALSENSE)
+}
+
 impl Gamepads {
+    /// The child may still be starting. Keep the plug and let the next poll
+    /// retry the report. Use submit directly so this cannot recurse on removal.
+    pub(super) fn seed_ps(&mut self, id: u16) {
+        let result = match self.initial_vhf_state(id) {
+            Some(Event::Controller {
+                buttons,
+                left_trigger,
+                right_trigger,
+                sticks,
+                ..
+            }) => self.submit(id, buttons, left_trigger, right_trigger, &sticks),
+            _ => self.submit(id, 0, 0, 0, &[0; 4]),
+        };
+        if let Err(error) = result {
+            self.lost |= gamepad_backend::driver_lost(&error);
+            tracing::debug!(controller = id, %error, "initial PlayStation report failed");
+        }
+    }
+
+    pub(super) fn refresh_ps(&mut self, now: Instant) -> Result<()> {
+        let mut result = Ok(());
+        self.ps_reports.retain(|id, (state, sent)| {
+            if now.saturating_duration_since(*sent) < PS_INTERVAL {
+                return true;
+            }
+            let Some(&slot) = self.active.get(id) else {
+                return false;
+            };
+            if let Err(error) = self.backend.submit(
+                u32::from(slot),
+                state.buttons,
+                state.left_trigger,
+                state.right_trigger,
+                &state.sticks,
+            ) {
+                // Leave recovery to feedback or new input, without hammering a lost device.
+                self.lost |= gamepad_backend::driver_lost(&error);
+                result = Err(error);
+                return false;
+            }
+            *sent = now;
+            true
+        });
+        result
+    }
+
     fn submit(
         &mut self,
         id: u16,
@@ -70,8 +125,15 @@ impl Gamepads {
         ) {
             return Ok(());
         }
-        self.backend
-            .submit(self.slot(id)?, next.buttons, left, right, sticks)?;
+        let sent = self
+            .backend
+            .submit(self.slot(id)?, next.buttons, left, right, sticks);
+        if profile.is_some_and(streams_ps_reports) {
+            // A just-plugged child can briefly refuse input. Retry the latest
+            // controls once on the next poll, never an older held button.
+            self.ps_reports.insert(id, (next, Instant::now()));
+        }
+        sent?;
         if profile == Some(VHF_STEAM_CONTROLLER) {
             self.last_submitted_state.insert(id, next);
         }
@@ -120,6 +182,7 @@ impl Gamepads {
         let profile = self.profiles.remove(&id);
         self.log_and_reset_slot_feedback(id, global, profile);
         self.active.remove(&id);
+        self.ps_reports.remove(&id);
         self.stick_touch.remove(&id);
         self.last_submitted_state.remove(&id);
         self.recreated_at.remove(&id);
@@ -135,6 +198,7 @@ impl Gamepads {
         let profile = self.profiles.remove(&id);
         self.log_and_reset_slot_feedback(id, global, profile);
         self.active.remove(&id);
+        self.ps_reports.remove(&id);
         self.xinput_players.remove(&id);
         if self.past_xinput.remove(&id) {
             self.tell_past_xinput();
@@ -185,7 +249,11 @@ impl Gamepads {
         let Some(&profile) = self.profiles.get(&id) else {
             return Ok(());
         };
+        self.ps_reports.remove(&id);
         self.backend.plug(u32::from(global), profile)?;
+        if streams_ps_reports(profile) {
+            self.seed_ps(id);
+        }
         self.stick_touch.remove(&id);
         self.last_submitted_state.remove(&id);
         // Whatever the retired pad had pending belongs to a device Windows
@@ -292,7 +360,10 @@ impl Gamepads {
     pub(in crate::input) fn refresh(&mut self) -> Result<()> {
         let attached = self.finish_attaches();
         let attached = attached.and(self.replace_unlinked_usb_pads(Instant::now()));
-        let keepalive = self.backend.refresh();
+        let mut keepalive = self.backend.refresh();
+        if !self.ps_reports.is_empty() {
+            keepalive = keepalive.and(self.refresh_ps(Instant::now()));
+        }
         let mut updates = Vec::new();
         for (id, (event, back)) in &mut self.states {
             if !self.active.contains_key(id)

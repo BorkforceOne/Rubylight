@@ -1,0 +1,1 @@
+- Virtual DualSense and DualShock 4 controllers now keep sending reports while idle so games such as Baldur’s Gate 3 can recognize the controller and keep it connected between presses.

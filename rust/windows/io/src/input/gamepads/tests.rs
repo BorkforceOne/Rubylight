@@ -655,6 +655,76 @@ fn state(id: u16, active: u16) -> Event {
 }
 
 #[test]
+fn vhf_playstation_reports_start_at_plug_and_follow_the_last_input_until_unplug() {
+    use butterpollo_input_policy::input_policy::{VHF_DS4, VHF_DUALSENSE};
+    let tick = Duration::from_millis(4);
+    for profile in [VHF_DS4, VHF_DUALSENSE] {
+        let mut pads = scripted_pads();
+        pads.profile = profile;
+        pads.available |= 1 << (profile - 1);
+        pads.ensure_and_seed(0).unwrap();
+        let slot = pads.active[&0];
+        let submit = format!("submit {slot}");
+        assert_eq!(
+            script(&mut pads).calls,
+            [format!("plug {slot}"), submit.clone()]
+        );
+        let start = pads.ps_reports[&0].1;
+        script(&mut pads).calls.clear();
+        pads.refresh_ps(start + Duration::from_millis(3)).unwrap();
+        assert!(script(&mut pads).calls.is_empty());
+        pads.refresh_ps(start + tick).unwrap();
+        assert_eq!(script(&mut pads).calls, [submit]);
+
+        // Age the previous send so only a new press can defer the next poll.
+        pads.ps_reports.get_mut(&0).unwrap().1 = start - tick;
+        pads.submit_state(0, 0x1000, 7, 9, &[1, 2, 3, 4]).unwrap();
+        let (held, pressed) = pads.ps_reports[&0];
+        assert!(pressed >= start);
+        assert_eq!(held.sticks, [1, 2, 3, 4]);
+        assert_eq!((held.left_trigger, held.right_trigger), (7, 9));
+        script(&mut pads).calls.clear();
+        pads.refresh_ps(pressed + Duration::from_millis(3)).unwrap();
+        assert!(script(&mut pads).calls.is_empty());
+        script(&mut pads).last_buttons = None;
+        pads.refresh_ps(pressed + tick).unwrap();
+        assert_eq!(script(&mut pads).last_buttons, Some(0x1000));
+
+        pads.apply(&state(0, 0)).unwrap();
+        assert!(pads.ps_reports.is_empty());
+        script(&mut pads).calls.clear();
+        pads.refresh_ps(pressed + tick * 2).unwrap();
+        assert!(script(&mut pads).calls.is_empty());
+    }
+}
+
+#[test]
+fn vhf_playstation_stops_on_refusal_and_never_replays_into_an_xbox_pad() {
+    use butterpollo_input_policy::input_policy::{VHF_DUALSENSE, VHF_XBOX_SERIES};
+    let mut pads = scripted_pads();
+    pads.profile = VHF_DUALSENSE;
+    pads.available |= 1 << (VHF_DUALSENSE - 1);
+    pads.apply(&state(0, 1)).unwrap();
+    script(&mut pads)
+        .submits
+        .push_back(Err(anyhow::anyhow!("refused")));
+    assert!(
+        pads.refresh_ps(Instant::now() + Duration::from_millis(4))
+            .is_err()
+    );
+    assert!(pads.ps_reports.is_empty());
+    pads.apply(&state(0, 1)).unwrap();
+    assert!(pads.ps_reports.contains_key(&0));
+    pads.profile = VHF_XBOX_SERIES;
+    pads.ensure_and_seed(0).unwrap();
+    assert!(pads.ps_reports.is_empty());
+    script(&mut pads).calls.clear();
+    pads.refresh_ps(Instant::now() + Duration::from_secs(1))
+        .unwrap();
+    assert!(script(&mut pads).calls.is_empty());
+}
+
+#[test]
 fn prepared_vhf_xbox_counts_the_actual_profiles_for_this_launch() {
     use butterpollo_input_policy::input_policy::VHF_DUALSENSE;
     let pads = GamepadThread::spawn_reported(

@@ -105,6 +105,8 @@ pub struct Gamepads {
     last_submitted_state: BTreeMap<u16, steam_pad::ControllerState>,
     policy: butterpollo_input_policy::input_policy::Policy,
     started: std::time::Instant,
+    /// Effective controls and last send time for each Windows VHF PlayStation pad.
+    ps_reports: BTreeMap<u16, (steam_pad::ControllerState, Instant)>,
     pointers: BTreeMap<(u8, u32), u8>,
     unsupported_touchpads: BTreeSet<u8>,
     /// The last feedback report forwarded for each controller.
@@ -392,6 +394,7 @@ impl Gamepads {
             last_submitted_state: BTreeMap::new(),
             policy,
             started: std::time::Instant::now(),
+            ps_reports: BTreeMap::new(),
             pointers: BTreeMap::new(),
             unsupported_touchpads: BTreeSet::new(),
             last_feedback: BTreeMap::new(),
@@ -502,6 +505,7 @@ impl Gamepads {
         self.dualsense_failed.retain(|i| active & (1 << *i) != 0);
         self.batteries.retain(|i, _| active & (1 << *i) != 0);
         self.states.retain(|i, _| active & (1 << *i) != 0);
+        self.ps_reports.retain(|i, _| active & (1 << *i) != 0);
         self.last_submitted_state
             .retain(|i, _| active & (1 << *i) != 0);
         if self

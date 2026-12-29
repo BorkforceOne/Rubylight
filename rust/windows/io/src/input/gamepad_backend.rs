@@ -727,7 +727,7 @@ impl Backend {
             client.reset_feedback_state();
         }
     }
-    /// Keeps a ViGEmBus DualShock 4's report flowing; VHF pads need nothing.
+    /// Keeps a ViGEmBus DualShock 4's report flowing. Gamepads refreshes VHF reports.
     pub(super) fn refresh(&mut self) -> Result<()> {
         match self {
             #[cfg(windows)]

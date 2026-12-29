@@ -179,6 +179,7 @@ impl Gamepads {
         let profile = self.profiles.remove(&id);
         self.log_and_reset_slot_feedback(id, global, profile);
         self.active.remove(&id);
+        self.ps_reports.remove(&id);
         self.xinput_players.remove(&id);
         self.last_submitted_state.remove(&id);
         self.recreated_at.remove(&id);
@@ -502,7 +503,7 @@ impl Gamepads {
             )?;
         }
         if !self.ensure_switch2(id)? && !self.ensure_deck(id)? {
-            self.ensure(id)?;
+            self.ensure_inner(id, !self.states.contains_key(&id))?;
         }
         // What is held now, on the virtual pad it plays on meanwhile or from here on.
         if self.active.contains_key(&id) && self.states.contains_key(&id) {
@@ -974,7 +975,11 @@ impl Gamepads {
             self.send_steam_attributes(id);
         }
         self.restore_battery(id);
-        if replaced
+        if seed_replaced && submit::streams_ps_reports(profile) {
+            // Arrival may precede the first state indefinitely. A state event
+            // itself uses ensure() and submits its controls immediately.
+            self.seed_ps(id);
+        } else if replaced
             && seed_replaced
             && let Some(Event::Controller {
                 buttons,
