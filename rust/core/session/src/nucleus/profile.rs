@@ -412,6 +412,24 @@ pub fn default_settings_ini() -> Vec<u8> {
     settings_ini(DEFAULT_SETTINGS.as_bytes()).text
 }
 
+/// Complete any missing keys from [`DEFAULT_SETTINGS`] and set
+/// `[Dev] DisablePathCheck=True` so Nucleus Co-op does not warn about running
+/// from Rubylight's administrator-only folder under `Program Files` when opened
+/// for setup or a one-TV split-screen entry (#405). Every other existing user
+/// setting, BOM, code-page byte and line ending stays untouched.
+pub fn disable_path_check_ini(text: &[u8]) -> Vec<u8> {
+    let mut ini = Ini::parse(text);
+    for (section, key, value) in Ini::parse(DEFAULT_SETTINGS.as_bytes()).entries() {
+        if ini.get(&section, &key).is_none() {
+            ini.set(&section, &key, &value);
+        }
+    }
+    if ini.get("Dev", "DisablePathCheck") != Some(b"True".as_slice()) {
+        ini.set("Dev", "DisablePathCheck", b"True");
+    }
+    ini.bytes()
+}
+
 /// `Settings.ini` with each of `forced` back to the user's value where it
 /// still has the session's: a value Nucleus or the user changed since
 /// stays. Returns the file and how many values it put back.

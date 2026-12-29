@@ -105,6 +105,8 @@ test('not set up: a link to the release’s page and its folder to choose, nothi
   // The release page opens in a new tab; Rubylight downloads nothing itself.
   assert.ok(out.includes(`href="${PAGE}" target="_blank" rel="noreferrer">Download the co-op helper 2.4.2`), out);
   assert.match(out, /Unpack it in a folder under C:\\Program Files, then choose that folder here\./);
+  assert.match(out, /If the co-op helper warns about Program Files, that warning is expected and harmless when Rubylight runs it as administrator\./);
+  assert.doesNotMatch(out.replace(/<[^>]+>/g, ''), /nucleus/i);
   assert.match(out, /aria-label="Co-op helper folder"/);
   assert.match(out, /Use this folder/);
   assert.doesNotMatch(out, /Set up co-op|progressbar|\u00a0MB/);
@@ -311,7 +313,18 @@ test('split screen starts a fresh, unsaved app only for the checked game', () =>
   assert.equal(draft.record().elevated, true);
   assert.equal(draft.record()['allow-client-commands'], false);
   assert.match(html(ready), /Set up split screen/);
+  assert.match(html(ready), /On the first start, Windows may ask once for administrator approval while the co-op helper sets up the game instances\./);
+  assert.doesNotMatch(html(ready), /nucleus/i);
   assert.equal(home.splitScreenApp(ready, 'other'), null);
+  const launcherWithSplit = status({ elevates: true }, { name: 'Enshrouded', status: 'launcher', handler: null, players: null, split_screen: { working_dir, cmd } });
+  assert.deepEqual(home.splitScreenApp(launcherWithSplit, 'portal'), {
+    name: 'Enshrouded (Split screen)', cmd, 'working-dir': working_dir, 'prep-cmd': [],
+    elevated: true, gamepad: 'vhf_xbox_one', 'allow-client-commands': false,
+  });
+  const launcherHtml = html(launcherWithSplit);
+  assert.match(launcherHtml, /Set up split screen/);
+  assert.match(launcherHtml, /On the first start, Windows may ask once for administrator approval/);
+  assert.doesNotMatch(launcherHtml, /nucleus/i);
   const opened = { ...ready, opened: true };
   assert.match(html(opened), /Close the co-op helper/);
   for (const unavailable of [status(), opened, { ...ready, elevates: false }, { ...ready, available: false },

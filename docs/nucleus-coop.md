@@ -55,13 +55,28 @@ To share one TV, start one stream and let Nucleus Co-op split the display.
 1. In **Games**, edit a saved game and choose **Play together → Set up
    split screen**. This option needs a [trusted helper folder](#installing-nucleus-co-op),
    a compatible handler with the game added and a Windows account that can
-   run Nucleus Co-op as administrator.
+   run Nucleus Co-op as administrator. Steam and other launcher-imported
+   library entries also match automatically by their install folder
+   (`steam-install-dir` / `launcher-install-dir`) once the game is added in
+   Nucleus Co-op, so you do not need a separate `.exe` entry.
 2. Review and save the new **Game name (Split screen)** entry. It opens
    Nucleus Co-op with the game selected. Rubylight fills in the helper's
    **Working directory**, enables **Run as administrator** and selects
    **Xbox One** controllers. You can edit this entry separately.
 3. Start the new entry on the shared device. Assign the controllers to
-   players and choose the screen layout in Nucleus Co-op.
+   players and choose the screen layout in Nucleus Co-op. On the very first
+   start, Windows may show one-time UAC prompts while Nucleus Co-op sets up
+   the game instances; later starts run without prompts.
+
+**Why `C:\Program Files` when Nucleus Co-op advises against it?** Rubylight
+starts Nucleus Co-op elevated, so it requires a folder that only
+administrators can change (such as under `C:\Program Files`). Nucleus Co-op's
+own startup check (`StartChecks.CheckInstallFolder`) warns against installing
+in `Program Files` because opening it manually without administrator rights
+prevents it from saving settings there. When Rubylight opens or launches a
+trusted helper folder, it sets `[Dev] DisablePathCheck=True` in `Settings.ini`
+to suppress that dialog; if the warning still appears (for example on a UTF-16
+`Settings.ini`), it is harmless when started elevated through Rubylight.
 
 If the game needs windowed mode, add its settings file under
 [Game settings per device](configuration.md#game-settings-per-device) on

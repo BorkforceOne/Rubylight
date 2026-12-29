@@ -452,3 +452,83 @@ fn api_tokens_cannot_reach_the_coop_panel() {
             .any(|scope| scope.path.contains("coop"))
     );
 }
+
+#[tokio::test]
+async fn steam_and_launcher_apps_prefill_split_screen_from_install_dir() {
+    let f = Fixture::new();
+    let pc = Arc::new(fake::Pc::installed());
+    f.host.nucleus.use_pc(pc.clone());
+    kept_by_hand(&f, r"C:\Program Files\Helper");
+    let portal_dir = fake::EXE
+        .rsplit_once(['\\', '/'])
+        .map(|(dir, _)| dir)
+        .unwrap();
+    let launcher_app = |name: &str, cmd: &str, uuid: &str, key: &str, dir: &str| App {
+        name: name.into(),
+        cmd: cmd.into(),
+        working_dir: String::new(),
+        prep: Vec::new(),
+        computed_id: None,
+        aliases: Vec::new(),
+        extra: [
+            ("uuid".to_string(), json!(uuid)),
+            (key.to_string(), json!(dir)),
+        ]
+        .into_iter()
+        .collect(),
+    };
+    *f.host.apps.write().unwrap() = vec![
+        launcher_app(
+            "Portal 2",
+            "cmd /c start \"\" steam://rungameid/620",
+            "steam-portal",
+            "steam-install-dir",
+            portal_dir,
+        ),
+        launcher_app(
+            "Portal 2 GOG",
+            "cmd /c start \"\" goggalaxy://openGameView/1",
+            "gog-portal",
+            "launcher-install-dir",
+            portal_dir,
+        ),
+        launcher_app(
+            "Other Steam Game",
+            "cmd /c start \"\" steam://rungameid/999",
+            "steam-other",
+            "steam-install-dir",
+            r"D:\SteamLibrary\steamapps\common\Other",
+        ),
+    ];
+    let body = value(
+        request(&f, "GET", "/api/coop", Value::Null).await,
+        StatusCode::OK,
+    )
+    .await;
+    let games = body["games"].as_array().unwrap();
+    assert_eq!(games.len(), 3);
+    for idx in [0, 1] {
+        assert_eq!(games[idx]["status"], "launcher");
+        assert_eq!(
+            games[idx]["split_screen"],
+            json!({
+                "working_dir": r"C:\Program Files\Helper",
+                "cmd": r#""C:\Program Files\Helper\NucleusCoop.exe" "Portal 2""#,
+            })
+        );
+    }
+    assert_eq!(games[2]["status"], "launcher");
+    assert!(games[2].get("split_screen").is_none());
+
+    // Without elevation, launcher entries do not offer a split-screen draft either.
+    *pc.account.lock().unwrap() = Account::Standard;
+    f.host.nucleus.use_pc(pc.clone());
+    let body = value(
+        request(&f, "GET", "/api/coop", Value::Null).await,
+        StatusCode::OK,
+    )
+    .await;
+    for game in body["games"].as_array().unwrap() {
+        assert!(game.get("split_screen").is_none(), "{game}");
+    }
+}

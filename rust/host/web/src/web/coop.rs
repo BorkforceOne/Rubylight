@@ -264,11 +264,20 @@ fn status(h: &Shared) -> Value {
         Some(Err(error)) => (vec![None; apps.len()], Some(error)),
         None => (vec![None; apps.len()], None),
     };
+    let launcher_guids = if catalog_error.is_none() {
+        h.nucleus.launcher_split_screen_guids(&apps, &config)
+    } else {
+        vec![None; apps.len()]
+    };
     let games: Vec<Value> = apps
         .iter()
         .zip(games)
-        .filter(|(app, _)| butterpollo_stream::nucleus::names_executable(app))
-        .filter_map(|(app, status)| {
+        .zip(launcher_guids)
+        .filter(|((app, _), _)| {
+            butterpollo_stream::nucleus::names_executable(app)
+                || !butterpollo_stream::nucleus::install_dirs(app).is_empty()
+        })
+        .filter_map(|((app, status), launcher_guid)| {
             let uuid = app.extra.get("uuid")?.as_str()?;
             let missing_status = |missing: &Missing| match missing {
                 Missing::NoExecutable { .. } => "no_executable",
@@ -287,8 +296,17 @@ fn status(h: &Shared) -> Value {
             };
             let mut draft = None;
             let (status, reason, handler, players) = match status {
-                // Started through a launcher: no handler can match it.
-                _ if !butterpollo_stream::nucleus::starts_exe(app) || butterpollo_stream::nucleus::starts_launcher(app) => {
+                // Started through a launcher: multi-device co-op matches by .exe,
+                // while one-TV split screen can still prefill from an added game in
+                // `steam-install-dir` / `launcher-install-dir` (#405).
+                _ if !butterpollo_stream::nucleus::starts_exe(app)
+                    || butterpollo_stream::nucleus::starts_launcher(app) =>
+                {
+                    if account.is_some_and(Account::elevates)
+                        && let Some(guid) = launcher_guid.as_deref()
+                    {
+                        draft = split_screen(&install, guid);
+                    }
                     ("launcher", None, None, None)
                 }
                 None => ("unknown", None, None, None),

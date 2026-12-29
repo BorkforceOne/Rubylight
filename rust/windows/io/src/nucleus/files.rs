@@ -15,8 +15,8 @@ mod settings_profiles;
 #[cfg(test)]
 use settings_profiles::settings_journal;
 pub use settings_profiles::{
-    SettingsGuard, index_pads, meta_info, restore_settings_left, write_copy_settings,
-    write_profile, write_settings,
+    SettingsGuard, disable_path_check, index_pads, meta_info, restore_settings_left,
+    write_copy_settings, write_profile, write_settings,
 };
 
 /// The handlers and the games added in the Nucleus Co-op at `folder`, from

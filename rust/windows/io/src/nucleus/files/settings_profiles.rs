@@ -216,6 +216,29 @@ fn session_settings(path: &Path) -> Result<(Vec<u8>, profile::Settings)> {
     Ok((text, settings))
 }
 
+/// Set `[Dev] DisablePathCheck=True` in the trusted helper folder's
+/// `Settings.ini` (completing missing keys from defaults first) so opening the
+/// helper for setup or a one-TV split-screen entry from `Program Files` does
+/// not show its install-folder warning (#405). Refuses UTF-16 files and leaves
+/// all other user settings untouched.
+pub fn disable_path_check(folder: &Path) -> Result<()> {
+    let journal = settings_journal(folder);
+    let _lock = Lock::take(&journal, LOCK_WAIT)?;
+    restore_left_locked(folder)?;
+    let path = folder.join("Settings.ini");
+    let text = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+    };
+    ansi_settings(&path, &text)?;
+    let updated = profile::disable_path_check_ini(&text);
+    if updated != text {
+        write_whole(folder, &path, &updated)?;
+    }
+    Ok(())
+}
+
 /// Set what a session needs in the `Settings.ini` of the user's own copy at
 /// `copy` ([`super::super::user_copy`]), called as that user. The copy is
 /// Rubylight's and only its sessions run it, so the values stay: no

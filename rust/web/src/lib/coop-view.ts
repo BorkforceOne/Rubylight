@@ -60,6 +60,12 @@ export function nucleusRelease(status: CoopStatus): { version: string; page: str
  */
 export const UNPACK_WHERE = 'Unpack it in a folder under C:\\Program Files, then choose that folder here.';
 
+/** Nucleus Co-op warns about Program Files by default, even when run elevated through Rubylight. */
+export const PROGRAM_FILES_WARNING = 'If the co-op helper warns about Program Files, that warning is expected and harmless when Rubylight runs it as administrator.';
+
+/** One-time first-run UAC note for one-TV split-screen entries. */
+export const SPLIT_SCREEN_FIRST_RUN = 'On the first start, Windows may ask once for administrator approval while the co-op helper sets up the game instances.';
+
 /** Why the folder chosen can't run Nucleus Co-op, as a title; the host's reason says more. */
 export function folderTitle(problem: CoopInstall['problem']): string {
   switch (problem) {
@@ -140,7 +146,13 @@ export function gameOf(status: CoopStatus, app: string): CoopGame | undefined {
 /** Never copy the source game's ID, launcher metadata, commands or per-device settings. */
 export function splitScreenApp(status: CoopStatus, uuid: string): App | null {
   const game = gameOf(status, uuid);
-  if (status.opened || !status.available || !status.elevates || game?.status !== 'ready' || !game.split_screen) return null;
+  if (
+    status.opened
+    || !status.available
+    || !status.elevates
+    || (game?.status !== 'ready' && game?.status !== 'launcher')
+    || !game.split_screen
+  ) return null;
   return {
     name: `${game.name} (Split screen)`,
     cmd: game.split_screen.cmd,

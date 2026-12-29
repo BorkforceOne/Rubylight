@@ -444,3 +444,19 @@ fn a_guid_that_names_another_folder_is_refused() {
     }
     assert!(!nucleus.path().join("game profiles").exists());
 }
+
+#[test]
+fn disable_path_check_sets_only_path_check_and_leaves_no_journal() {
+    let nucleus = tempfile::tempdir().unwrap();
+    let folder = nucleus.path();
+    std::fs::write(folder.join("Settings.ini"), USERS).unwrap();
+    disable_path_check(folder).unwrap();
+    assert_eq!(ini(folder, "Dev", "DisablePathCheck").unwrap(), b"True");
+    assert_eq!(ini(folder, "Dev", "ShowFavoriteOnly").unwrap(), b"True");
+    assert!(!settings_journal(folder).exists());
+    // A subsequent managed session leaves DisablePathCheck=True in place when it ends.
+    let guard = write_settings(folder).unwrap();
+    drop(guard);
+    assert_eq!(ini(folder, "Dev", "DisablePathCheck").unwrap(), b"True");
+    assert_eq!(ini(folder, "Dev", "ShowFavoriteOnly").unwrap(), b"True");
+}

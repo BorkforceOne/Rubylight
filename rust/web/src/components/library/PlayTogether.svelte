@@ -10,7 +10,7 @@
   import BackgroundGameHint from '../BackgroundGameHint.svelte';
   import Toggle from '../Toggle.svelte';
   import { api, type App, type CoopStatus } from '../../lib/api';
-  import { AWAY_FROM_PC, COOP_LIMITS, OPEN_ON_PC, helperForBackground, playTogether, pollsView, splitScreenApp } from '../../lib/coop-view';
+  import { AWAY_FROM_PC, COOP_LIMITS, OPEN_ON_PC, SPLIT_SCREEN_FIRST_RUN, helperForBackground, playTogether, pollsView, splitScreenApp } from '../../lib/coop-view';
   import { failed } from '../../lib/feedback.svelte';
   import { poll } from '../../lib/format';
   import { statusLoader } from '../maintenance/status-loader';
@@ -91,6 +91,18 @@
   <Button busy={busy === 'close'} disabled={busy !== '' && busy !== 'close'} onclick={close}>Close the co-op helper</Button>
 {/snippet}
 
+{#snippet splitScreenAction()}
+  {#if split}
+    <div>
+      <p class="lead">Playing on one TV?</p>
+      <p class="muted note">Add a separate game that opens the co-op helper as administrator with Xbox One controllers. Choose the players and layout there.</p>
+      <p class="muted note">{SPLIT_SCREEN_FIRST_RUN}</p>
+      <Button icon="plus" disabled={draft.changed || busy !== ''} onclick={() => split && onsplit(split)}>Set up split screen</Button>
+      {#if draft.changed}<p class="muted note">Save or discard this game’s changes first.</p>{/if}
+    </div>
+  {/if}
+{/snippet}
+
 {#if loadError && !status}
   <Panel title="Play together">
     <LoadState error={loadError} what="the co-op status" onretry={load} />
@@ -106,6 +118,7 @@
         <Banner tone="warn" title="Co-op can’t run on this PC">{view.reason}</Banner>
       {:else if view.kind === 'launcher'}
         <p class="muted">{view.text}</p>
+        {@render splitScreenAction()}
       {:else if view.kind === 'setup' && status}
         <p class="lead">{view.text}</p>
         {#if !helperForBackground(status)}<BackgroundGameHint />{/if}
@@ -154,12 +167,7 @@
         <p class="muted note">{COOP_LIMITS}</p>
         {#if view.runs}<p class="muted note">{view.runs}</p>{/if}
         {#if split && !view.refusal}
-          <div>
-            <p class="lead">Playing on one TV?</p>
-            <p class="muted note">Add a separate game that opens the co-op helper as administrator with Xbox One controllers. Choose the players and layout there.</p>
-            <Button icon="plus" disabled={draft.changed || busy !== ''} onclick={() => split && onsplit(split)}>Set up split screen</Button>
-            {#if draft.changed}<p class="muted note">Save or discard this game’s changes first.</p>{/if}
-          </div>
+          {@render splitScreenAction()}
         {/if}
         {#if status?.opened}
           <div class="action">

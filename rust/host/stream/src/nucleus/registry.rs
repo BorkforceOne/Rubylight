@@ -554,6 +554,36 @@ impl Registry {
         Some(Ok(statuses))
     }
 
+    /// For Steam and other launcher-imported library entries whose command does
+    /// not name the game's `.exe` directly, returns the matched hub handler GUID
+    /// when `steam-install-dir` / `launcher-install-dir` uniquely identifies an
+    /// added game in Nucleus Co-op (#405). Used to prefill `<Game> (Split screen)`
+    /// drafts without requiring a dummy `.exe` library entry.
+    pub fn launcher_split_screen_guids(
+        &self,
+        apps: &[App],
+        config: &Config,
+    ) -> Vec<Option<String>> {
+        let configured = configured(config);
+        let Some(folder) = self.pc().installed(&configured).ok().flatten() else {
+            return vec![None; apps.len()];
+        };
+        let Ok(catalog) = self.catalog(&folder, false) else {
+            return vec![None; apps.len()];
+        };
+        apps.iter()
+            .map(|app| {
+                if starts_exe(app) && !starts_launcher(app) {
+                    return None;
+                }
+                install_dirs(app)
+                    .into_iter()
+                    .find_map(|dir| catalog.find_in_dir(dir))
+                    .map(|found| found.handler.guid)
+            })
+            .collect()
+    }
+
     /// [`own_status`] for the console, read again once [`OWN_STATUS_TTL`]
     /// passed or the .exe changed; one Rubylight could not tell is read
     /// again at once. The path is checked before anything opens it, and

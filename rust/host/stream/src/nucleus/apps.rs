@@ -148,6 +148,27 @@ pub fn names_executable(app: &App) -> bool {
     executable(app).is_some()
 }
 
+/// Non-empty install folders recorded on a Steam or launcher-imported library
+/// entry (`steam-install-dir`, `launcher-install-dir`), in priority order.
+pub fn install_dirs(app: &App) -> Vec<&str> {
+    let mut dirs = Vec::new();
+    for key in ["steam-install-dir", "launcher-install-dir"] {
+        if let Some(dir) = app
+            .extra
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|dir| !dir.is_empty())
+            && !dirs
+                .iter()
+                .any(|existing: &&str| existing.eq_ignore_ascii_case(dir))
+        {
+            dirs.push(dir);
+        }
+    }
+    dirs
+}
+
 /// Whether `app` starts a game's .exe itself, which Nucleus Co-op can find a
 /// handler and an added game for; a launcher's link (`steam://`, or
 /// `cmd /c start` with one) never matches.

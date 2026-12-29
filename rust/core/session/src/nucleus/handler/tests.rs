@@ -427,3 +427,66 @@ fn the_coop_library_lists_each_added_game_with_a_handler_once() {
         .collect();
     assert_eq!(names, ["Racer Deluxe", "Twin"]);
 }
+
+#[test]
+fn find_in_dir_matches_unambiguous_install_folders_and_rejects_roots_or_ambiguity() {
+    let mut c = catalog();
+    c.handlers.push(
+        parse(
+            "Enshrouded.js",
+            "Game.GUID='Enshrouded'\nGame.ExecutableName='enshrouded.exe'",
+        )
+        .unwrap(),
+    );
+    c.games.push(Game {
+        guid: "Enshrouded".into(),
+        exe_path: r"D:\SteamLibrary\steamapps\common\Enshrouded\Binaries\Win64\enshrouded.exe"
+            .into(),
+    });
+    c.games.push(Game {
+        guid: "Shooter".into(),
+        exe_path: r"D:\Games\Shooter\Shooter.exe".into(),
+    });
+    // Rubylight's own one-player handler never counts for find_in_dir.
+    let mut own = parse(
+        "Rubylight-solo.js",
+        "// Rubylight one-player handler v1\nGame.GUID='Rubylight-solo'\nGame.ExecutableName='solo.exe'",
+    )
+    .unwrap();
+    own.own = true;
+    c.handlers.push(own);
+    c.games.push(Game {
+        guid: "Rubylight-solo".into(),
+        exe_path: r"D:\Games\Solo\solo.exe".into(),
+    });
+
+    // Direct match, nested subfolder match, forward slashes, trailing slash, case-insensitive.
+    let racer = c.find_in_dir(r"d:/games/racer/").unwrap();
+    assert_eq!(racer.handler.guid, "Racer Deluxe");
+    let enshrouded = c
+        .find_in_dir(r"D:\SteamLibrary\steamapps\common\Enshrouded")
+        .unwrap();
+    assert_eq!(enshrouded.handler.guid, "Enshrouded");
+
+    // Prefix boundary: `Enshrouded` must not match `Enshrouded 2` and vice versa.
+    assert!(
+        c.find_in_dir(r"D:\SteamLibrary\steamapps\common\Enshroud")
+            .is_none()
+    );
+    // Rubylight's own handler is ignored.
+    assert!(c.find_in_dir(r"D:\Games\Solo").is_none());
+    // Ambiguous parent folder containing multiple distinct hub handlers returns None.
+    assert!(c.find_in_dir(r"D:\Games").is_none());
+    // Empty, root-only, traversal, and UNC paths are refused.
+    for bad in [
+        "",
+        "   ",
+        r"D:\",
+        "D:",
+        "/",
+        r"\\server\share\Racer",
+        r"D:\Games\..\Games\Racer",
+    ] {
+        assert!(c.find_in_dir(bad).is_none(), "{bad:?}");
+    }
+}

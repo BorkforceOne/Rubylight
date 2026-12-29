@@ -467,3 +467,40 @@ fn a_metainfo_nucleus_can_t_read_is_refused() {
         assert!(error.starts_with("The co-op helper can't read"), "{error}");
     }
 }
+
+#[test]
+fn disable_path_check_ini_completes_defaults_and_preserves_other_user_settings() {
+    // Missing/empty file gets all 2.4.2 defaults plus DisablePathCheck=True.
+    let fresh = disable_path_check_ini(b"");
+    assert_eq!(value(&fresh, "Dev", "DisablePathCheck").unwrap(), "True");
+    assert_eq!(value(&fresh, "Dev", "UseXinputIndex").unwrap(), "False");
+    assert_eq!(value(&fresh, "Dev", "ShowFavoriteOnly").unwrap(), "False");
+    // Already-configured file keeps BOM, LF line ends, code-page bytes, and unrelated settings.
+    let seeded_ini = seeded();
+    let (before_loc, after_loc) = seeded_ini.split_once("SettingsLocation=454X196\n").unwrap();
+    let mut existing = b"\xef\xbb\xbf".to_vec();
+    existing.extend_from_slice(before_loc.as_bytes());
+    existing.extend_from_slice(b"SettingsLocation=C:\\M\xfcnchen\n");
+    existing.extend_from_slice(after_loc.as_bytes());
+    let updated = disable_path_check_ini(&existing);
+    assert!(updated.starts_with(b"\xef\xbb\xbf"));
+    assert!(!updated.contains(&b'\r'));
+    assert_eq!(
+        ini_value(&updated, "Misc", "SettingsLocation").unwrap(),
+        b"C:\\M\xfcnchen"
+    );
+    assert_eq!(value(&updated, "Dev", "DisablePathCheck").unwrap(), "True");
+    assert_eq!(value(&updated, "Dev", "ShowFavoriteOnly").unwrap(), "True");
+    assert_eq!(
+        value(&updated, "Misc", "GameSortingOpt").unwrap(),
+        "Sort_2,Show_Type2"
+    );
+    // Idempotent, and a later managed session does not revert DisablePathCheck back to False.
+    assert_eq!(disable_path_check_ini(&updated), updated);
+    let session = settings_ini(&updated);
+    assert!(
+        !session.forced.iter().any(|f| f.key == "DisablePathCheck"),
+        "{:?}",
+        session.forced
+    );
+}

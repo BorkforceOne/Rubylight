@@ -205,6 +205,13 @@ pub fn open(folder: &Path) -> Result<Opened> {
     // As a session's launch: checked again, held until Windows started it.
     let held = crate::nucleus::install::hold(folder)?;
     let folder = held.folder();
+    if let Err(error) = files::disable_path_check(folder) {
+        tracing::warn!(
+            folder = %folder.display(),
+            error = format!("{error:#}"),
+            "Co-op helper: could not set DisablePathCheck in Settings.ini before opening"
+        );
+    }
     let program = held.program();
     let line = crate::process::quote(program.as_os_str())?;
     let process = crate::process::Process::spawn_command(
@@ -219,6 +226,23 @@ pub fn open(folder: &Path) -> Result<Opened> {
     .with_context(|| format!("starting {} elevated", program.display()))?;
     tracing::info!(pid = process.pid, folder = %folder.display(), "The co-op helper opened for the user");
     Ok(Opened(process))
+}
+
+/// If `folder` is a trusted, manifest-verified helper install (such as one under
+/// `C:\Program Files`), set `[Dev] DisablePathCheck=True` in its `Settings.ini`
+/// so one-TV split-screen entries do not show Nucleus Co-op's Program Files
+/// warning on every launch (#405). Untrusted manual folders are left untouched.
+pub fn prepare_split_screen_folder(folder: &Path) {
+    let Ok(held) = crate::nucleus::install::hold(folder) else {
+        return;
+    };
+    if let Err(error) = files::disable_path_check(held.folder()) {
+        tracing::warn!(
+            folder = %held.folder().display(),
+            error = format!("{error:#}"),
+            "Co-op helper: could not set DisablePathCheck in Settings.ini before split-screen launch"
+        );
+    }
 }
 
 /// A one-screen library entry starts the helper as an ordinary app. The

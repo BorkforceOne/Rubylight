@@ -9,7 +9,7 @@
   import Icon from '../Icon.svelte';
   import PathPicker from '../PathPicker.svelte';
   import { api, ApiError, type CoopStatus } from '../../lib/api';
-  import { EARLIER_COPY_GAMES, earlierCopyRuns, nucleusRelease, refusalTitle, sentence, UNPACK_WHERE } from '../../lib/coop-view';
+  import { EARLIER_COPY_GAMES, PROGRAM_FILES_WARNING, earlierCopyRuns, nucleusRelease, refusalTitle, sentence, UNPACK_WHERE } from '../../lib/coop-view';
   import { reason } from '../maintenance/util';
 
   let {
@@ -74,6 +74,7 @@
     <a class="release" href={release.page} target="_blank" rel="noreferrer">Download the co-op helper {release.version}<Icon name="external" size={14} /></a>
     <span class="muted">{UNPACK_WHERE}</span>
   </p>
+  <p class="muted note">{PROGRAM_FILES_WARNING}</p>
   <div class="choose">
     <PathPicker kind="directory" value={path} onpick={(picked) => (path = picked)}>
       <input

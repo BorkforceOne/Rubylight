@@ -348,6 +348,33 @@ fn same_path(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
+/// Whether `exe_path` lies inside the non-root local install folder `dir`.
+fn inside_dir(exe_path: &str, dir: &str) -> bool {
+    let trimmed = dir.trim();
+    if trimmed.is_empty() || super::super::network_path::refused(trimmed).is_some() {
+        return false;
+    }
+    let dir_norm = trimmed
+        .replace('/', "\\")
+        .trim_end_matches('\\')
+        .to_lowercase();
+    if dir_norm.is_empty() || dir_norm.split('\\').any(|part| part == ".." || part == ".") {
+        return false;
+    }
+    // Reject bare drive roots (`c:`) or single-segment paths without a directory separator.
+    let without_drive = match dir_norm.as_bytes() {
+        [drive, b':', ..] if drive.is_ascii_alphabetic() => &dir_norm[2..],
+        _ => dir_norm.as_str(),
+    };
+    if !dir_norm.contains('\\') || without_drive.trim_start_matches('\\').is_empty() {
+        return false;
+    }
+    let exe_norm = exe_path.trim().replace('/', "\\").to_lowercase();
+    exe_norm
+        .strip_prefix(dir_norm.as_str())
+        .is_some_and(|rest| rest.starts_with('\\'))
+}
+
 /// The handlers and games of one Nucleus Co-op folder.
 #[derive(Clone, Debug, Default)]
 pub struct Catalog {
@@ -410,6 +437,31 @@ impl Catalog {
                 executable: name.into(),
             }),
         }
+    }
+
+    /// The user's added game whose executable lies inside `dir` (for example a
+    /// Steam or launcher library entry's `steam-install-dir` / `launcher-install-dir`),
+    /// with its hub or user handler. Returns `None` when no added game lies in `dir`
+    /// or when multiple distinct handlers share `dir` (ambiguous).
+    pub fn find_in_dir(&self, dir: &str) -> Option<Match> {
+        let mut found: Option<(&Handler, &str)> = None;
+        for game in &self.games {
+            if !inside_dir(&game.exe_path, dir) {
+                continue;
+            }
+            let Some(handler) = self.handler(&game.guid) else {
+                continue;
+            };
+            match found {
+                None => found = Some((handler, game.exe_path.as_str())),
+                Some((existing, _)) if existing.guid == handler.guid => {}
+                Some(_) => return None,
+            }
+        }
+        found.map(|(handler, exe_path)| Match {
+            handler: handler.clone(),
+            exe_path: exe_path.to_string(),
+        })
     }
 
     /// The user's added game at exactly `exe_path`, with its hub or user

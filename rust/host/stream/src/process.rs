@@ -901,11 +901,13 @@ impl RunningApp {
                 && Path::new(target).file_name().is_some_and(|name| {
                     name.eq_ignore_ascii_case(butterpollo_session::nucleus::install::EXECUTABLE)
                 }) {
-                std::borrow::Cow::Owned(
-                    butterpollo_win_io::nucleus::session::split_screen_environment(
-                        &game_environment,
-                    )?,
-                )
+                let env = butterpollo_win_io::nucleus::session::split_screen_environment(
+                    &game_environment,
+                )?;
+                if let Some(folder) = Path::new(target).parent() {
+                    butterpollo_win_io::nucleus::session::prepare_split_screen_folder(folder);
+                }
+                std::borrow::Cow::Owned(env)
             } else {
                 game_environment
             };
