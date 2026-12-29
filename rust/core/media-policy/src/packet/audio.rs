@@ -309,4 +309,49 @@ mod tests {
         assert!(parity.iter().all(|p| p.len() == 24 + 1200));
         assert_eq!(timestamp(parity[0]), 800);
     }
+
+    #[test]
+    #[ignore = "release benchmark"]
+    fn bench_audio_fec() {
+        for size in [80, 320, 1200] {
+            let mut packetizer = AudioPacketizer::new([1; 16], 42, true, 5);
+            packetizer.set_redundant(true);
+            let mut out = Vec::new();
+            let input = vec![3; size];
+            let mut times = Vec::new();
+            for _ in 0..1000 {
+                let start = std::time::Instant::now();
+                for _ in 0..40 {
+                    packetizer.encode_into(&input, &mut out).unwrap();
+                    std::hint::black_box(&out);
+                }
+                times.push(start.elapsed().as_nanos() / 40);
+            }
+            times.sort_unstable();
+            println!("fec {size}: {} ns", times[500]);
+        }
+    }
+
+    #[test]
+    fn repeats_survive_buffer_recycling_and_toggling() {
+        let mut packetizer = AudioPacketizer::new([1; 16], 42, true, 5);
+        let mut previous = None;
+        let mut output = Vec::new();
+        for n in 0..32 {
+            let on = n % 9 != 4;
+            packetizer.set_redundant(on);
+            packetizer
+                .encode_into(&vec![n; 17 + usize::from(n) * 7], &mut output)
+                .unwrap();
+            let repeat = previous.take().filter(|_| on);
+            assert_eq!(
+                output.len(),
+                1 + 2 * usize::from(n % 4 == 3) + usize::from(repeat.is_some())
+            );
+            if let Some(packet) = repeat {
+                assert_eq!(output.last().unwrap(), &packet);
+            }
+            previous = on.then(|| output[0].clone());
+        }
+    }
 }

@@ -1,0 +1,1 @@
+- **Lower CPU use for surround audio.** The host mixes common speaker layouts and processes 5.1 Night Mode more efficiently while preserving the same samples and timing.

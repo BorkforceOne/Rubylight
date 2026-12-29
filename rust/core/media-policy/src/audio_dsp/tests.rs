@@ -526,6 +526,24 @@ fn bench() {
             },
         ),
         (
+            "night mode, 5.1",
+            6,
+            6,
+            Settings {
+                night_mode: true,
+                ..OFF
+            },
+        ),
+        (
+            "night mode, 7.1",
+            8,
+            8,
+            Settings {
+                night_mode: true,
+                ..OFF
+            },
+        ),
+        (
             "headphone surround, 7.1 to 2",
             8,
             2,

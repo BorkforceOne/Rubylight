@@ -446,3 +446,34 @@ mod fast_math_tests {
         );
     }
 }
+
+#[test]
+fn surround_blocks_match_scalar_samples_and_detector_state() {
+    for channels in [6, 8] {
+        let mut scalar = Night::default();
+        scalar.start();
+        let mut blocked = scalar;
+        for frames in [9, 240, 1, 7, 8, 239, 241, 480] {
+            let mut input: Vec<_> = (0..frames * channels + 1)
+                .map(|i| match i % 101 {
+                    0 => -0.,
+                    1 => f32::NAN,
+                    2 => f32::NEG_INFINITY,
+                    3 => 1e-35,
+                    4 => 10.,
+                    _ => (i as f32 * 0.123).sin(),
+                })
+                .collect();
+            let mut expected = input.clone();
+            assert_eq!(scalar.process_on_generic(&mut expected, channels), frames);
+            assert_eq!(blocked.process(&mut input, channels, true), frames);
+            assert!(
+                input
+                    .iter()
+                    .zip(expected)
+                    .all(|(a, b)| a.to_bits() == b.to_bits())
+            );
+            assert_eq!(blocked, scalar);
+        }
+    }
+}

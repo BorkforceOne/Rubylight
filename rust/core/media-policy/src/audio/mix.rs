@@ -143,13 +143,15 @@ impl SpeakerMix {
             return input;
         }
         output.resize(input.len() / self.inputs * self.outputs, 0.);
-        for (src, dst) in input
-            .chunks_exact(self.inputs)
-            .zip(output.chunks_exact_mut(self.outputs))
-        {
-            for (dest, row) in dst.iter_mut().zip(self.matrix.chunks_exact(self.inputs)) {
-                *dest = src.iter().zip(row).map(|(v, gain)| v * gain).sum();
-            }
+        match (self.inputs, self.outputs) {
+            _ if self.matrix.len() < self.inputs * self.outputs => self.mix_dynamic(input, output),
+            (2, 6) => mix_frames::<2, 6>(input, output, &self.matrix),
+            (2, 8) => mix_frames::<2, 8>(input, output, &self.matrix),
+            (6, 2) => mix_frames::<6, 2>(input, output, &self.matrix),
+            (6, 8) => mix_frames::<6, 8>(input, output, &self.matrix),
+            (8, 2) => mix_frames::<8, 2>(input, output, &self.matrix),
+            (8, 6) => mix_frames::<8, 6>(input, output, &self.matrix),
+            _ => self.mix_dynamic(input, output),
         }
         match &mut self.limiter {
             Some(limiter) => limiter.process(output, self.outputs),
@@ -159,10 +161,40 @@ impl SpeakerMix {
         output
     }
 
+    fn mix_dynamic(&self, input: &[f32], output: &mut [f32]) {
+        for (src, dst) in input
+            .chunks_exact(self.inputs)
+            .zip(output.chunks_exact_mut(self.outputs))
+        {
+            for (dest, row) in dst.iter_mut().zip(self.matrix.chunks_exact(self.inputs)) {
+                *dest = src.iter().zip(row).map(|(v, gain)| v * gain).sum();
+            }
+        }
+    }
+
     /// The capture was silent for a while without delivering samples.
     pub fn silence(&mut self) {
         if let Some(limiter) = &mut self.limiter {
             limiter.reset();
+        }
+    }
+}
+
+// Fixed strides let LLVM unroll the dot products without changing their sum order.
+fn mix_frames<const IN: usize, const OUT: usize>(
+    input: &[f32],
+    output: &mut [f32],
+    matrix: &[f32],
+) {
+    let rows = matrix.as_chunks::<IN>().0.first_chunk::<OUT>().unwrap();
+    for (src, dst) in input
+        .as_chunks::<IN>()
+        .0
+        .iter()
+        .zip(output.as_chunks_mut::<OUT>().0)
+    {
+        for (dest, row) in dst.iter_mut().zip(rows) {
+            *dest = src.iter().zip(row).map(|(v, gain)| v * gain).sum();
         }
     }
 }

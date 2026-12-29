@@ -298,6 +298,8 @@ fn bench() {
         times[times.len() / 2]
     };
     for (channels, mask, outputs) in [
+        (2, 3, 8),
+        (6, FIVE_ONE, 8),
         (6, FIVE_ONE, 2),
         (8, SEVEN_ONE, 2),
         (8, SEVEN_ONE, 6),
@@ -322,6 +324,36 @@ fn bench() {
                 std::hint::black_box(mix.apply(&source[i % 32], &mut output));
             }));
             println!("{channels} to {outputs}, {name}: {before} ns before, {after} ns after");
+        }
+    }
+}
+
+#[test]
+fn common_layouts_match_scalar_rows_and_limiter_bit_for_bit() {
+    for (channels, mask) in [(2, 3), (6, FIVE_ONE), (6, FIVE_ONE_SIDE), (8, SEVEN_ONE)] {
+        for outputs in [2, 6, 8] {
+            if channels == outputs {
+                continue;
+            }
+            let mut mixer = mix(channels, mask, outputs);
+            let mut limiter = mixer.limiter;
+            let mut out = Vec::new();
+            for level in [0.1, 1., 0., 0.3] {
+                let input = frames(PACKET, channels, |i, c| level * sine(89. + c as f64, i));
+                let mut expected = Vec::new();
+                for src in input.chunks_exact(channels) {
+                    for row in mixer.matrix.chunks_exact(channels) {
+                        expected.push(src.iter().zip(row).map(|(v, g)| v * g).sum::<f32>());
+                    }
+                }
+                if let Some(limiter) = &mut limiter {
+                    limiter.process(&mut expected, outputs);
+                } else {
+                    expected.iter_mut().for_each(|v| *v = v.clamp(-1., 1.));
+                }
+                assert_eq!(bits(mixer.apply(&input, &mut out)), bits(&expected));
+                assert_eq!(mixer.limiter, limiter);
+            }
         }
     }
 }

@@ -136,6 +136,7 @@ enum State {
     },
 }
 
+#[cfg_attr(test, derive(Clone, Copy, Debug, PartialEq))]
 pub struct Night {
     state: State,
     detector: f32,
@@ -197,8 +198,10 @@ impl Night {
             State::On => {
                 if channels == 2 {
                     self.process_on_stereo(samples)
+                } else if channels == 6 {
+                    self.process_surround::<6>(samples)
                 } else if channels == 8 {
-                    self.process_on_8ch(samples)
+                    self.process_surround::<8>(samples)
                 } else {
                     self.process_on_generic(samples, channels)
                 }
@@ -368,125 +371,42 @@ impl Night {
         frames.len()
     }
 
-    fn process_on_8ch(&mut self, samples: &mut [f32]) -> usize {
-        let frames = samples.as_chunks_mut::<8>().0;
+    // Keep the frame width constant for the compiler while sharing the detector
+    // and gain updates across the two surround layouts.
+    fn process_surround<const N: usize>(&mut self, samples: &mut [f32]) -> usize {
+        let frames = samples.as_chunks_mut::<N>().0;
         let (blocks, tail) = frames.as_chunks_mut::<8>();
         for block in blocks {
-            let mut xs = [[0f32; 8]; 8];
             let mut peaks = [0f32; 8];
             let mut powers = [0f32; 8];
-            for i in 0..8 {
-                let frame = &block[i];
-                let abs_bits = frame.map(|s| s.to_bits() & 0x7fff_ffff);
-                let max_a = abs_bits[0]
-                    .max(abs_bits[1])
-                    .max(abs_bits[2].max(abs_bits[3]))
-                    .max(
-                        abs_bits[4]
-                            .max(abs_bits[5])
-                            .max(abs_bits[6].max(abs_bits[7])),
-                    );
-                let (x, peak) = if max_a < INF_BITS {
-                    let x: [f32; 8] = std::array::from_fn(|c| {
-                        if abs_bits[c] < FLUSH_BITS {
-                            0.
-                        } else {
-                            frame[c]
-                        }
-                    });
-                    let peak = if max_a < FLUSH_BITS {
-                        0.
-                    } else {
-                        f32::from_bits(max_a)
-                    };
-                    (x, peak)
-                } else {
-                    self.bad_samples = true;
-                    let mut peak = 0f32;
-                    let x: [f32; 8] = std::array::from_fn(|c| {
-                        if abs_bits[c] < INF_BITS && abs_bits[c] >= FLUSH_BITS {
-                            let v = frame[c];
-                            peak = peak.max(v.abs());
-                            v
-                        } else {
-                            0.
-                        }
-                    });
-                    (x, peak)
-                };
-                let lo = x[0] * x[0] + x[1] * x[1] + x[2] * x[2];
-                let hi = x[4] * x[4] + x[5] * x[5] + x[6] * x[6] + x[7] * x[7];
-                xs[i] = x;
-                peaks[i] = peak;
-                powers[i] = (lo + hi) * 0.5;
+            for (i, frame) in block.iter_mut().enumerate() {
+                let mut peak = 0;
+                for sample in &mut *frame {
+                    let bits = sample.to_bits() & 0x7fff_ffff;
+                    self.bad_samples |= bits >= INF_BITS;
+                    let keep = (FLUSH_BITS..INF_BITS).contains(&bits);
+                    let mask = (keep as u32).wrapping_neg();
+                    *sample = f32::from_bits(sample.to_bits() & mask);
+                    peak = peak.max(bits & mask);
+                }
+                peaks[i] = f32::from_bits(peak);
+                powers[i] = power(frame);
             }
             let gains = self.track_block8(&peaks, &powers);
             for i in 0..8 {
                 let gain = gains[i];
                 if peaks[i] * gain <= CLIP_KNEE {
-                    for (dst, src) in block[i].iter_mut().zip(xs[i]) {
-                        *dst = src * gain;
+                    for dst in &mut block[i] {
+                        *dst *= gain;
                     }
                 } else {
-                    for (dst, src) in block[i].iter_mut().zip(xs[i]) {
-                        *dst = soft_clip(src * gain);
+                    for dst in &mut block[i] {
+                        *dst = soft_clip(*dst * gain);
                     }
                 }
             }
         }
-        for frame in tail.iter_mut() {
-            let abs_bits = frame.map(|s| s.to_bits() & 0x7fff_ffff);
-            let max_a = abs_bits[0]
-                .max(abs_bits[1])
-                .max(abs_bits[2].max(abs_bits[3]))
-                .max(
-                    abs_bits[4]
-                        .max(abs_bits[5])
-                        .max(abs_bits[6].max(abs_bits[7])),
-                );
-            let (x, peak) = if max_a < INF_BITS {
-                let x: [f32; 8] = std::array::from_fn(|i| {
-                    if abs_bits[i] < FLUSH_BITS {
-                        0.
-                    } else {
-                        frame[i]
-                    }
-                });
-                let peak = if max_a < FLUSH_BITS {
-                    0.
-                } else {
-                    f32::from_bits(max_a)
-                };
-                (x, peak)
-            } else {
-                self.bad_samples = true;
-                let mut peak = 0f32;
-                let x: [f32; 8] = std::array::from_fn(|i| {
-                    if abs_bits[i] < INF_BITS && abs_bits[i] >= FLUSH_BITS {
-                        let v = frame[i];
-                        peak = peak.max(v.abs());
-                        v
-                    } else {
-                        0.
-                    }
-                });
-                (x, peak)
-            };
-            let gain = self.track_peak_power(peak, || {
-                let lo = x[0] * x[0] + x[1] * x[1] + x[2] * x[2];
-                let hi = x[4] * x[4] + x[5] * x[5] + x[6] * x[6] + x[7] * x[7];
-                (lo + hi) * 0.5
-            });
-            if peak * gain <= CLIP_KNEE {
-                for (dst, src) in frame.iter_mut().zip(x) {
-                    *dst = src * gain;
-                }
-            } else {
-                for (dst, src) in frame.iter_mut().zip(x) {
-                    *dst = soft_clip(src * gain);
-                }
-            }
-        }
+        self.process_on_generic(tail.as_flattened_mut(), N);
         frames.len()
     }
 
