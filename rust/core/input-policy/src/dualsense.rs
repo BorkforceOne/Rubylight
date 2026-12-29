@@ -353,6 +353,11 @@ impl DualSense {
                     let at = 33 + i * 4;
                     if existing.is_none() {
                         self.tracking = self.tracking.wrapping_add(1) & 0x7f;
+                        // A finger can stay down while the other wraps the 7-bit ID.
+                        // Released contacts have bit 7 set, so they cannot match.
+                        if self.input[33 + (1 - i) * 4] == self.tracking {
+                            self.tracking = self.tracking.wrapping_add(1) & 0x7f;
+                        }
                         self.input[at] = self.tracking;
                         self.contacts[i] = Some(key);
                     }

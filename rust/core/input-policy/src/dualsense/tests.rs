@@ -203,6 +203,30 @@ fn hid_input_presses_guide_touchpad_click_and_mute_from_the_extended_flags() {
 }
 
 #[test]
+fn touch_tracking_wrap_skips_the_other_held_contact() {
+    let mut pad = DualSense::new(0, 0);
+    let touch = |pointer, event| Input::ControllerTouch {
+        id: 0,
+        touchpad: 0,
+        event,
+        pointer,
+        x: 0.5,
+        y: 0.5,
+        pressure: 1.,
+    };
+    pad.apply(&touch(0, 1));
+    let held = pad.input_report()[33];
+    for _ in 0..128 {
+        pad.apply(&touch(1, 1));
+        let report = pad.input_report();
+        assert_eq!(report[33], held);
+        assert_eq!(report[37] & 0x80, 0);
+        assert_ne!(report[37], held);
+        pad.apply(&touch(1, 2));
+    }
+}
+
+#[test]
 fn hid_input_keeps_center_motion_and_both_touch_contacts() {
     let mut pad = DualSense::new(0, 0);
     pad.apply(&Input::Controller {
