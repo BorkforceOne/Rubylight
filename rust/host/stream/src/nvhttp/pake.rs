@@ -700,6 +700,18 @@ mod tests {
         assert!(!f.host.pake_sessions.lock().unwrap().locked_out(peer.ip()).0);
     }
 
+    #[test]
+    fn a_locked_out_tailnet_peer_does_not_block_another() {
+        let mut store = PakeStore::default();
+        let first = "127.78.4.5".parse().unwrap();
+        let other = "127.78.4.6".parse().unwrap();
+        for _ in 0..PAKE_MAX_ATTEMPTS {
+            store.record_attempt(first);
+        }
+        assert!(store.locked_out(first).0);
+        assert!(!store.locked_out(other).0);
+    }
+
     #[tokio::test]
     async fn a_device_with_too_many_attempts_is_told_to_wait() {
         let f = crate::state::test_support::Fixture::new();

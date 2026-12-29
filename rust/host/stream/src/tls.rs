@@ -459,6 +459,9 @@ async fn serve_listener(
     let mut refused = Refusals::default();
     loop {
         let (socket, peer) = crate::network::accept(&listener).await;
+        // Preserve the tailnet device's WAN identity for the whole request,
+        // including work that outlives the forwarding socket.
+        let peer = rubylight_traverse::host::pairing_peer(peer);
         let Some(admitted) = admission.admit(peer.ip()) else {
             refused.refused(peer);
             continue;
