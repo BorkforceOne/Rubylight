@@ -296,22 +296,23 @@ function pad(overrides = {}) {
 }
 
 test('pad buttons map to the host’s bits, triggers and sticks as the Gamepad API reads them', () => {
-  // Gamepad API index and the bit rust/core/src/webrtc/gamepad.rs expects.
+  const firstState = (snapshot) => new gamepad.Pads().poll([snapshot], 0).gamepad[0];
+  // Gamepad API index and the bit rust/core/session/src/webrtc/gamepad.rs expects.
   const bits = { 0: 0, 1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 8: 6, 9: 7, 10: 8, 11: 9, 12: 10, 13: 11, 14: 12, 15: 13, 16: 14 };
   for (const [index, bit] of Object.entries(bits)) {
     const buttons = pad().buttons;
     buttons[index] = { pressed: true, value: 1 };
-    assert.equal(gamepad.stateMessage(pad({ buttons }), 1).buttons, 1 << bit, `button ${index}`);
+    assert.equal(firstState(pad({ buttons })).buttons, 1 << bit, `button ${index}`);
   }
   const buttons = pad().buttons;
   buttons[6] = { pressed: true, value: 0.25 };
   buttons[7] = { pressed: false, value: 0.5 };
-  const state = gamepad.stateMessage(pad({ buttons, axes: [0.5, -1, 0.25, 1] }), 7);
+  const state = firstState(pad({ buttons, axes: [0.5, -1, 0.25, 1] }));
   assert.deepEqual(state, {
     v: 2,
     type: 'gamepad-state',
     controllerId: 0,
-    seq: 7,
+    seq: 1,
     buttons: 0,
     leftTrigger: 0.25,
     rightTrigger: 0.5,
@@ -660,19 +661,9 @@ test('idle polling preserves controller identity and keepalives without reading 
   assert.equal(pads.poll([live], 3 + gamepad.KEEPALIVE_MS).gamepad[0].buttons, active.gamepad[0].buttons);
 });
 
-test('releasedPad() and GuestStream.pollPads preserve prototype-getter WebIDL Gamepad attributes on blur/hide', () => {
-  const actuator = { playEffect() {}, reset() {} };
-  const live = new WebIdlGamepad({ index: 3, pressed: [0, 1], axes: [0.5, -1, 0.25, 0.75], vibrationActuator: actuator });
+test('GuestStream.pollPads preserves prototype-getter WebIDL Gamepad attributes on blur/hide', () => {
+  const live = new WebIdlGamepad({ index: 3, pressed: [0, 1, 6, 7], axes: [0.5, -1, 0.25, 0.75] });
   assert.deepEqual(Object.keys(live), [], 'WebIDL Gamepad exposes no own enumerable properties');
-
-  const idle = gamepad.releasedPad(live);
-  assert.equal(idle.index, 3);
-  assert.equal(idle.id, live.id);
-  assert.equal(idle.mapping, 'standard');
-  assert.equal(idle.vibrationActuator, actuator);
-  assert.equal(idle.buttons.length, 17);
-  assert.ok(idle.buttons.every((b) => !b.pressed && b.value === 0));
-  assert.deepEqual(idle.axes, [0, 0, 0, 0]);
 
   const { stream, socket } = joining();
   socket.open();
@@ -689,6 +680,9 @@ test('releasedPad() and GuestStream.pollPads preserve prototype-getter WebIDL Ga
   assert.equal(control.sent[0].type, 'gamepad-connected');
   assert.equal(control.sent[0].controllerId, 3);
   assert.equal(control.sent[0].id, live.id);
+  assert.equal(control.sent[0].mapping, 'standard');
+  assert.equal(control.sent[0].buttons, 17);
+  assert.equal(control.sent[0].axes, 4);
   assert.equal(control.sent[0].dualRumble, true);
   assert.equal(gamepads.sent.length, 1);
   assert.equal(gamepads.sent[0].buttons, 0b11);
@@ -699,6 +693,8 @@ test('releasedPad() and GuestStream.pollPads preserve prototype-getter WebIDL Ga
   assert.equal(gamepads.sent.length, 2);
   assert.equal(gamepads.sent[1].controllerId, 3);
   assert.equal(gamepads.sent[1].buttons, 0);
+  assert.equal(gamepads.sent[1].leftTrigger, 0);
+  assert.equal(gamepads.sent[1].rightTrigger, 0);
   assert.equal(gamepads.sent[1].leftStickX, 0);
   assert.equal(gamepads.sent[1].leftStickY, 0);
   assert.equal(gamepads.sent[1].rightStickX, 0);

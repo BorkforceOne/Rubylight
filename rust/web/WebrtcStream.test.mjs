@@ -853,66 +853,6 @@ test('exitPointerLock exits only when a pointer lock element is active', () => {
   assert.doesNotThrow(() => input.exitPointerLock(undefined));
 });
 
-test('routePointer separates locked relative motion, unlocked absolute motion, and touch/pen bypass', () => {
-  const evt = (overrides) => ({ type: 'pointermove', pointerType: 'mouse', movementX: 0, movementY: 0, buttons: 0, ...overrides });
-
-  // Unlocked with preference off: absolute path with capture on pointerdown.
-  assert.deepEqual(
-    input.routePointer(evt({ type: 'pointerdown', buttons: 1 }), 0, { pointerLockPref: false, pointerLocked: false }),
-    { kind: 'absolute', capture: true },
-  );
-  assert.deepEqual(
-    input.routePointer(evt({ movementX: 10, movementY: -5 }), 0, { pointerLockPref: false, pointerLocked: false }),
-    { kind: 'absolute', capture: false },
-  );
-
-  // Unlocked with preference on: mouse pointerdown requests lock (no capture), touch/pen stays absolute.
-  assert.deepEqual(
-    input.routePointer(evt({ type: 'pointerdown', buttons: 1 }), 0, { pointerLockPref: true, pointerLocked: false }),
-    { kind: 'request-lock' },
-  );
-  for (const pointerType of ['touch', 'pen']) {
-    assert.deepEqual(
-      input.routePointer(evt({ type: 'pointerdown', pointerType, buttons: 1 }), 0, { pointerLockPref: true, pointerLocked: false }),
-      { kind: 'absolute', capture: true },
-      `${pointerType} never requests pointer lock`,
-    );
-  }
-
-  // Locked: mouse pointermove sends relative deltas even without buttons held, plus button transitions.
-  assert.deepEqual(
-    input.routePointer(evt({ movementX: 12, movementY: -4, buttons: 0 }), 0, { pointerLockPref: true, pointerLocked: true }),
-    { kind: 'relative', move: { v: 1, type: 'mouse-move', dx: 12, dy: -4 }, buttons: [], mask: 0 },
-  );
-  assert.deepEqual(
-    input.routePointer(evt({ movementX: 0, movementY: 0, buttons: 3 }), 1, { pointerLockPref: true, pointerLocked: true }),
-    { kind: 'relative', move: null, buttons: [{ v: 1, type: 'mouse-button', button: 2, down: true }], mask: 3 },
-  );
-  // Locked mouse pointerdown/pointerup emit button changes only, never absolute position or movement.
-  assert.deepEqual(
-    input.routePointer(evt({ type: 'pointerdown', movementX: 5, movementY: 5, buttons: 1 }), 0, { pointerLockPref: true, pointerLocked: true }),
-    { kind: 'relative', move: null, buttons: [{ v: 1, type: 'mouse-button', button: 0, down: true }], mask: 1 },
-  );
-  assert.deepEqual(
-    input.routePointer(evt({ type: 'pointerup', buttons: 0 }), 1, { pointerLockPref: true, pointerLocked: true }),
-    { kind: 'relative', move: null, buttons: [{ v: 1, type: 'mouse-button', button: 0, down: false }], mask: 0 },
-  );
-
-  // Locked: touch and pen still bypass relative mode and keep absolute coordinates without pointer capture.
-  for (const pointerType of ['touch', 'pen']) {
-    assert.deepEqual(
-      input.routePointer(evt({ type: 'pointerdown', pointerType, movementX: 8, buttons: 1 }), 0, { pointerLockPref: true, pointerLocked: true }),
-      { kind: 'absolute', capture: false },
-      `${pointerType} pointerdown stays absolute while locked`,
-    );
-    assert.deepEqual(
-      input.routePointer(evt({ type: 'pointermove', pointerType, movementX: 8, buttons: 1 }), 1, { pointerLockPref: true, pointerLocked: true }),
-      { kind: 'absolute', capture: false },
-      `${pointerType} pointermove stays absolute while locked`,
-    );
-  }
-});
-
 test('createSurfaceInput handles pointer lock, Ctrl+Alt+Shift+Z escape, relative motion, and touch/pen guards', () => {
   const prevDoc = globalThis.document;
   const sent = [];

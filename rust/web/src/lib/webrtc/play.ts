@@ -5,7 +5,7 @@
 // on the host's `control` and `gamepad` channels. Navigation is pure here, so Play.test.mjs
 // tests it in Node.
 import { ConsoleStream, type Capabilities } from './client';
-import { Pads, releasedPad, rumble, type PadSnapshot } from './gamepad';
+import { Pads, rumble, type PadSnapshot } from './gamepad';
 import { Signalling, SignallingError } from './signalling';
 
 export const PLAY_PROTOCOL = 'rubylight.play.v2';
@@ -305,11 +305,6 @@ export class PlayStream extends ConsoleStream {
     for (const message of control) this.control.send(JSON.stringify(message));
     for (const message of gamepad) this.pad.send(JSON.stringify(message));
   }
-}
-
-/** A pad with nothing pressed and its sticks centred. */
-export function released(pad: PadSnapshot): PadSnapshot {
-  return releasedPad(pad);
 }
 
 export type Move = 'up' | 'down' | 'left' | 'right';

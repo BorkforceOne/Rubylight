@@ -1,7 +1,6 @@
 // Gamepads for the guest and play pages, on the `control` and `gamepad` channels of the host's offer
 // (docs/webrtc.md, "Gamepads"): the Gamepad API's standard buttons in the TV app's bit order, as
-// rust/core/src/webrtc/gamepad.rs reads them. The mapping is pure, so it is tested in Node
-// (Guests.test.mjs).
+// rust/core/session/src/webrtc/gamepad.rs reads them. Guests.test.mjs checks the messages from Pads.poll.
 
 export type PadSnapshot = {
   index: number;
@@ -21,22 +20,6 @@ export const KEEPALIVE_MS = 250;
  * it had no slot for, or unplugged, gets the slot that became free.
  */
 export const ANNOUNCE_MS = 2000;
-
-/**
- * A neutral snapshot of `pad` with every button released and every axis centred. Copies the
- * WebIDL `Gamepad` attributes explicitly because browsers expose them as prototype getters
- * rather than own enumerable properties, so object spread (`{ ...pad }`) drops them.
- */
-export function releasedPad(pad: PadSnapshot): PadSnapshot {
-  return {
-    index: pad.index,
-    id: pad.id,
-    mapping: pad.mapping,
-    vibrationActuator: pad.vibrationActuator,
-    buttons: Array.from({ length: pad.buttons.length }, () => ({ pressed: false, value: 0 })),
-    axes: Array.from({ length: pad.axes.length }, () => 0),
-  };
-}
 
 export function connectedMessage(pad: PadSnapshot): PadMessage {
   return {
@@ -79,24 +62,6 @@ function padButtons(pad: PadSnapshot): number {
 const flipFaces = (buttons: number) => (buttons & ~15) | ((buttons & 5) << 1) | ((buttons & 10) >> 1);
 
 const sameNumber = (a: number, b: number) => a === b || (Number.isNaN(a) && Number.isNaN(b));
-
-export function stateMessage(pad: PadSnapshot, seq: number): PadMessage {
-  const value = (index: number) => pad.buttons[index]?.value ?? 0;
-  const axis = (index: number) => pad.axes[index] ?? 0;
-  return {
-    v: 2,
-    type: 'gamepad-state',
-    controllerId: pad.index,
-    seq,
-    buttons: padButtons(pad),
-    leftTrigger: value(6),
-    rightTrigger: value(7),
-    leftStickX: axis(0),
-    leftStickY: axis(1),
-    rightStickX: axis(2),
-    rightStickY: axis(3),
-  };
-}
 
 type Actuator = GamepadHapticActuator | null | undefined;
 const actuator = (controllerId: number): Actuator =>

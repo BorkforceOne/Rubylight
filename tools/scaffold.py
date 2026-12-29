@@ -337,7 +337,8 @@ async fn {name}_enforces_caller_permissions() {{
     }
     checklist = [
         f'1. Export `pub mod {name};` and `feature::{upper}` in client/protocol/native-api/src/lib.rs',
-        f'2. Register `mod {name};` and `.route(&path("{path}"), {method}({name}::{"read" if method == "get" else "write"}).fallback(unknown))` in rust/host/web/src/native_api.rs',
+        f'2. In rust/host/web/src/native_api.rs, register `mod {name};` and add '
+        f'`.route(&path("{path}"), {method}({name}::{"read" if method == "get" else "write"}))` before `.method_not_allowed_fallback(unknown)`',
         f'3. Add `mod {name};` in tests/host/tests/nvhttp_parity/native_tests.rs (or parity module)',
         '4. Document the endpoint contract in docs/native-api.md',
         '5. Wire capability (policy/src/http/capabilities/types.rs Feature) + HTTP client (client/src/http/native.rs) in Nightjar, Android + Desktop',

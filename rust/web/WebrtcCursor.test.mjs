@@ -62,32 +62,45 @@ const fakeEncoder = (img) => {
   };
 };
 
-test('decodes valid 0x5541 shape and 0x5542 position frames and rejects malformed ones', () => {
-  assert.deepEqual(cursor.decodeCursorFrame(shapeSimpleFrame(0, 0)), { kind: 'shape', shape: { type: 'hide' } });
-  assert.deepEqual(cursor.decodeCursorFrame(shapeSimpleFrame(1, 0)), { kind: 'shape', shape: { type: 'default' } });
-  assert.deepEqual(cursor.decodeCursorFrame(shapeSimpleFrame(2, 7)), { kind: 'shape', shape: { type: 'show', id: 7 } });
+test('CursorController reads cursor images and positions from binary control frames', () => {
+  const ctrl = new cursor.CursorController(undefined, (image) => {
+    assert.deepEqual(image, {
+      width: 4, height: 6, hotspotX: 1, hotspotY: 2, scale: 200,
+      rgba: new Uint8Array(4 * 6 * 4).fill(0xaa),
+    });
+    return fakeEncoder(image);
+  }, 0);
 
-  const img = cursor.decodeCursorFrame(shapeImageFrame(42, 4, 6, 1, 2, 200, 0xaa));
-  assert.equal(img?.kind, 'shape');
-  assert.equal(img?.shape.type, 'image');
-  assert.equal(img?.shape.id, 42);
-  assert.equal(img?.shape.image.width, 4);
-  assert.equal(img?.shape.image.height, 6);
-  assert.equal(img?.shape.image.hotspotX, 1);
-  assert.equal(img?.shape.image.hotspotY, 2);
-  assert.equal(img?.shape.image.scale, 200);
-  assert.equal(img?.shape.image.rgba.length, 4 * 6 * 4);
+  assert.equal(ctrl.apply(shapeImageFrame(42, 4, 6, 1, 2, 200, 0xaa).buffer), true);
+  assert.equal(ctrl.apply(positionFrame(true, 32768, 16384, 99)), true);
+  const overlay = ctrl.overlay;
+  assert.equal(overlay?.xNorm, 32768);
+  assert.equal(overlay?.yNorm, 16384);
+  assert.equal(overlay?.visible, true);
+  assert.equal(ctrl.apply(positionFrame(false, 0, 0, 99)), false, 'duplicate sequence');
+  assert.equal(ctrl.apply(shapeSimpleFrame(0)), true);
+  assert.equal(ctrl.css, 'none');
+  assert.equal(ctrl.apply(shapeSimpleFrame(2, 42)), true);
+  assert.deepEqual(ctrl.overlay, overlay);
+  assert.equal(ctrl.apply(positionFrame(false, 0, 0, 100)), true);
+  assert.equal(ctrl.overlay, null);
+});
 
-  const pos = cursor.decodeCursorFrame(positionFrame(true, 32768, 16384, 99));
-  assert.deepEqual(pos, { kind: 'position', position: { visible: true, xNorm: 32768, yNorm: 16384, seq: 99 } });
-
-  // Malformed: hide with non-zero id, show with zero id, oversized edge, hotspot out of bounds, truncated pixels.
-  assert.equal(cursor.decodeCursorFrame(shapeSimpleFrame(0, 1)), null);
-  assert.equal(cursor.decodeCursorFrame(shapeSimpleFrame(2, 0)), null);
-  assert.equal(cursor.decodeCursorFrame(shapeImageFrame(1, 97, 4, 0, 0)), null);
-  assert.equal(cursor.decodeCursorFrame(shapeImageFrame(1, 4, 4, 4, 0)), null);
-  assert.equal(cursor.decodeCursorFrame(shapeImageFrame(1, 4, 4, 0, 0).subarray(0, 25)), null);
-  assert.equal(cursor.decodeCursorFrame(new Uint8Array([0x99, 0x99, 1, 0])), null);
+test('malformed cursor frames leave the controller inactive', () => {
+  const ctrl = new cursor.CursorController(() => assert.fail('cursor changed'), fakeEncoder, 0);
+  for (const invalid of [
+    shapeSimpleFrame(0, 1),
+    shapeSimpleFrame(2, 0),
+    shapeImageFrame(1, 97, 4, 0, 0),
+    shapeImageFrame(1, 4, 4, 4, 0),
+    shapeImageFrame(1, 4, 4, 0, 0).subarray(0, 25),
+    positionFrame(true, 1, 2, 3).subarray(0, 13),
+    frame(cursor.CURSOR_POSITION_MESSAGE_TYPE, new Uint8Array(12)),
+    new Uint8Array([0x99, 0x99, 1, 0]),
+  ]) {
+    assert.equal(ctrl.apply(invalid), false);
+    assert.equal(ctrl.active, false);
+  }
 });
 
 test('logicalCursorMetrics scales host HiDPI images back to CSS pixels', () => {
