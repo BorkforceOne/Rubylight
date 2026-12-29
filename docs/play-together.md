@@ -2,7 +2,7 @@
 
 [Rubylight docs](README.md) › [Play together](README.md#play-together) · [Guests from other devices](multiclient.md) · [Guests in the browser](browser-guests.md) · [Co-op and background streaming](nucleus-coop.md)
 
-Rubylight has several ways for more than one person to use the PC. They differ in who sees what and what each person needs.
+Rubylight lets you invite a friend to join your game or share the PC in several ways. They differ in who sees what and what each person needs.
 
 ## Pick the way that fits
 
