@@ -42,6 +42,7 @@ struct Inbox {
 struct Waiting {
     samples: Vec<f32>,
     limit: usize,
+    last_cycle_frames: usize,
     lost: u64,
     ended: bool,
     trace: Option<Vec<butterpollo_media_policy::audio_cadence::Captured>>,
@@ -51,6 +52,7 @@ impl Samples for Inbox {
     fn process(&self, samples: &mut [f32], channels: usize, _: u64) {
         let mut waiting = self.waiting.lock().unwrap_or_else(PoisonError::into_inner);
         let frames = (samples.len() / channels) as u64;
+        waiting.last_cycle_frames = frames as usize;
         let position = waiting.position;
         waiting.position += frames;
         if let Some(trace) = &mut waiting.trace {
@@ -306,6 +308,7 @@ impl Input {
                 waiting: Mutex::new(Waiting {
                     samples: Vec::with_capacity(limit),
                     limit,
+                    last_cycle_frames: 0,
                     lost: 0,
                     ended: false,
                     trace: trace.then(Vec::new),
@@ -325,6 +328,7 @@ impl Input {
                 mix: SpeakerMix::new(matrix, 48_000),
                 input: Vec::with_capacity(limit),
                 output: Vec::with_capacity(limit / channels * output_channels),
+                cycle_frames: 0,
                 trimmed: 0,
             },
             delivered: None,
@@ -370,7 +374,7 @@ impl Input {
         Ok(self.samples.read_into(frames, out, paced))
     }
     fn pull_pending(&mut self) -> bool {
-        let (lost, ended) = {
+        let (lost, ended, cycle_frames) = {
             let mut waiting = self
                 .inbox
                 .waiting
@@ -380,10 +384,15 @@ impl Input {
                 return !waiting.ended;
             }
             std::mem::swap(&mut waiting.samples, &mut self.taken);
-            (std::mem::take(&mut waiting.lost), waiting.ended)
+            (
+                std::mem::take(&mut waiting.lost),
+                waiting.ended,
+                waiting.last_cycle_frames,
+            )
         };
         *self.delivered.get_or_insert(0) += lost;
-        self.samples.push_packet(&self.taken);
+        self.samples
+            .push_packet_with_cycle(&self.taken, cycle_frames);
         self.taken.clear();
         !ended
     }

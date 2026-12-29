@@ -1,6 +1,10 @@
 //! Captured samples on their way to the encoder.
 use butterpollo_media_policy::audio::{Limiter, Resampler, SpeakerMix};
 
+/// Largest standard PipeWire desktop graph quantum (85.3 ms at 48 kHz) exempted
+/// from backlog trimming; larger bursts still trip the bound so stalls do not pile up.
+const MAX_CYCLE_FRAMES: usize = 4096;
+
 /// PCM queued across PipeWire buffers: the Windows host's own bounding and drift rules.
 pub(super) struct CaptureSamples {
     pub(super) resampler: Resampler,
@@ -11,6 +15,8 @@ pub(super) struct CaptureSamples {
     pub(super) mix: SpeakerMix,
     pub(super) input: Vec<f32>,
     pub(super) output: Vec<f32>,
+    /// Frames delivered by a single PipeWire graph callback (at 48 kHz input rate).
+    pub(super) cycle_frames: usize,
     /// Frames, at the resampler's input rate, this host discarded from the queue since
     /// they were last taken: audio PipeWire delivered and nothing sent.
     pub(super) trimmed: u64,
@@ -24,7 +30,15 @@ impl CaptureSamples {
     pub(super) fn queued(&self, rate: u32) -> u64 {
         self.resampler.queued() as u64 * 48_000 / u64::from(rate)
     }
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn push_packet(&mut self, samples: &[f32]) {
+        let cycle_frames = samples.len() / self.mix.inputs().max(1);
+        self.push_packet_with_cycle(samples, cycle_frames);
+    }
+    pub(super) fn push_packet_with_cycle(&mut self, samples: &[f32], cycle_frames: usize) {
+        if cycle_frames > 0 {
+            self.cycle_frames = cycle_frames.min(MAX_CYCLE_FRAMES);
+        }
         self.input.clear();
         self.input.extend_from_slice(samples);
         self.arriving.process(&mut self.input, self.mix.inputs());
@@ -37,12 +51,23 @@ impl CaptureSamples {
     /// the rest of a graph cycle and says nothing about its clock. A node read at that one's pace
     /// (`paced`) may run apart from it, and its queue shows by how much.
     pub(super) fn read_into(&mut self, frames: usize, out: &mut Vec<f32>, paced: bool) -> bool {
-        // Steady state queues under one graph cycle plus a packet;
-        // keep two full packets once a stall left more than 30 ms. Round up
-        // so non-integer-ms packet sizes (e.g. 44.1 kHz 5 ms = 221 frames or
-        // 24-bit Hi-Res PCM) never trim below two full packets.
+        // Steady state queues up to one PipeWire graph cycle plus the sub-packet
+        // residual from the previous drain; keep two full packets once a stall
+        // leaves more than both 30 ms and one healthy graph cycle + residual.
+        // Round up so non-integer-ms packet sizes (e.g. 44.1 kHz 5 ms = 221 frames
+        // or 24-bit Hi-Res PCM) never trim below two full packets.
         let rate = u64::from(self.output_rate.max(1));
-        let limit_ms = (frames as u64).saturating_mul(3000).div_ceil(rate).max(30) as u32;
+        const INPUT_RATE: u64 = 48_000;
+        let packet_in = (frames as u64).saturating_mul(INPUT_RATE).div_ceil(rate);
+        let healthy_ms = (self.cycle_frames as u64)
+            .saturating_add(packet_in)
+            .saturating_mul(1000)
+            .div_ceil(INPUT_RATE);
+        let limit_ms = (frames as u64)
+            .saturating_mul(3000)
+            .div_ceil(rate)
+            .max(30)
+            .max(healthy_ms) as u32;
         let target_ms = (frames as u64).saturating_mul(2000).div_ceil(rate).max(1) as u32;
         let trimmed_frames = self.resampler.bound(limit_ms, target_ms);
         if trimmed_frames > 0 {
@@ -71,13 +96,14 @@ mod tests {
             mix: SpeakerMix::new(matrix, 48_000),
             input: Vec::new(),
             output: Vec::new(),
+            cycle_frames: 0,
             trimmed: 0,
         }
     }
 
     #[test]
     fn stream_capture_follows_the_graph_clock_across_bursts_and_skew() {
-        for quantum in [128, 256, 480, 1024] {
+        for quantum in [128, 256, 480, 1024, 2048] {
             for (channels, packet) in [(8, 50), (2, 240)] {
                 // A clock 100 ppm slow, exact and 100 ppm fast.
                 for scale in [9_999, 10_000, 10_001] {
@@ -154,5 +180,32 @@ mod tests {
         }
         assert!(samples.resampler.drift_ppm() > 0.);
         assert_eq!(samples.trimmed, 0);
+    }
+
+    #[test]
+    fn large_pipewire_quantum_survives_healthy_cycles_but_trims_multi_cycle_stalls() {
+        let (mut samples, mut out) = (capture(2), Vec::new());
+        // Healthy 2048-frame (42.7 ms) PipeWire desktop cycles drained promptly in 5 ms (240-frame)
+        // packets must never be trimmed even with residual frames left from the previous cycle.
+        let cycle: Vec<f32> = (0..2048 * 2)
+            .map(|i| ((i % 257) as f32 / 128.0) - 1.0)
+            .collect();
+        let mut drained_frames = 0usize;
+        for _ in 0..8 {
+            samples.push_packet_with_cycle(&cycle, 2048);
+            while samples.read_into(240, &mut out, false) {
+                drained_frames += 240;
+            }
+        }
+        assert_eq!(samples.trimmed, 0);
+        assert_eq!(drained_frames + samples.resampler.queued(), 8 * 2048);
+
+        // A genuine stall that piles two 2048-frame callbacks into the inbox before a drain
+        // still exceeds the single-cycle + residual bound and trims back to two packets.
+        let stalled = vec![0.25f32; 4096 * 2];
+        samples.push_packet_with_cycle(&stalled, 2048);
+        assert!(samples.read_into(240, &mut out, false));
+        assert!(samples.trimmed > 0);
+        assert!(samples.resampler.queued() <= 480);
     }
 }
