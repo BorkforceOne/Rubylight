@@ -14,6 +14,7 @@
 //! unom - Enrico Bühler, used under MIT (<https://github.com/punktfunk/punktfunk>).
 //! Modified 2026-12-21 for the shared encoder in RamazanKara's
 //! Rubylight (<https://github.com/RamazanKara/Rubylight>).
+//! Modified 2026-12-29 to seal data shards during parallel slab assembly.
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use rubylight_wire::fec::Gf16Encoder;
 use std::cell::RefCell;
@@ -972,6 +973,27 @@ impl VideoPacketizer {
                 };
                 s[HEADER_OFFSET..PAYLOAD_OFFSET].copy_from_slice(&block_header.encode());
             };
+            let base_iv = self.iv_counter;
+            if sealer.is_some() {
+                self.iv_counter = self
+                    .iv_counter
+                    .checked_add(needed as u64)
+                    .context("video nonce exhausted")?;
+            }
+            let finalize_one = |i: usize, shard: &mut [u8]| -> Result<()> {
+                write_headers(i, shard);
+                if let Some(sealer) = &sealer {
+                    let s = &mut shard[envelope..];
+                    let mut iv = [0; 12];
+                    iv[..8].copy_from_slice(&(base_iv + i as u64).to_le_bytes());
+                    iv[11] = b'V';
+                    let tag = sealer.seal(&iv, s)?;
+                    shard[..12].copy_from_slice(&iv);
+                    shard[12..16].copy_from_slice(&frame_bytes);
+                    shard[16..32].copy_from_slice(&tag);
+                }
+                Ok(())
+            };
             let coded_offset = envelope + PAYLOAD_OFFSET;
             let max_chunks = if matches!(payload, Payload::Bytes(_))
                 && block.parity > 0
@@ -982,8 +1004,7 @@ impl VideoPacketizer {
             } else {
                 1
             };
-            let mut plain_data_headers_written = false;
-            if let Payload::Bytes(src) = payload
+            let finalize_from = if let Payload::Bytes(src) = payload
                 && max_chunks > 1
             {
                 // Fuse parallel data-shard copy (disjoint shards per worker) with direct-from-`src`
@@ -995,10 +1016,8 @@ impl VideoPacketizer {
                 let shards_per_chunk = count.div_ceil(actual_chunks);
                 let failed = std::sync::atomic::AtomicBool::new(false);
                 let raw_ptr = SendMutPtr(raw.as_mut_ptr());
-                let write_plain_headers = sealer.is_none();
                 crate::packet::parallel_for_each(actual_chunks, |c| {
-                    // 1. Copy this worker's disjoint data shards into `raw` (and write plain headers
-                    //    while the cache lines are hot in this core's L1d).
+                    // 1. Complete this worker's data packets while the copies are hot.
                     let s0 = (c * shards_per_chunk).min(count);
                     let s1 = ((c + 1) * shards_per_chunk).min(count);
                     for i in s0..s1 {
@@ -1018,8 +1037,11 @@ impl VideoPacketizer {
                             s[h..h + n].copy_from_slice(&src[begin..begin + n]);
                         }
                         s[h + n..].fill(0);
-                        if write_plain_headers {
-                            write_headers(i, shard);
+                        // Parity reads the original payload, so this worker can seal
+                        // its complete data packets before other columns finish.
+                        if finalize_one(i, shard).is_err() {
+                            failed.store(true, std::sync::atomic::Ordering::Release);
+                            return;
                         }
                     }
                     // 2. Encode this worker's disjoint 64B-aligned symbol columns directly from
@@ -1093,9 +1115,9 @@ impl VideoPacketizer {
                 });
                 ensure!(
                     !failed.load(std::sync::atomic::Ordering::Acquire),
-                    "GF(2^16) parallel parity encode failed"
+                    "GF(2^16) parallel packet assembly failed"
                 );
-                plain_data_headers_written = write_plain_headers;
+                count
             } else {
                 for i in 0..count {
                     let s = &mut raw[i * stride + coded_offset..(i + 1) * stride];
@@ -1112,38 +1134,19 @@ impl VideoPacketizer {
                     s[h + n..].fill(0);
                 }
                 encode_parity_slab(raw, stride, count, block.parity, coded_offset)?;
-            }
-            let base_iv = self.iv_counter;
-            if sealer.is_some() {
-                self.iv_counter = self
-                    .iv_counter
-                    .checked_add(needed as u64)
-                    .context("video nonce exhausted")?;
-            }
-            let finalize_one = |i: usize, shard: &mut [u8]| -> Result<()> {
-                write_headers(i, shard);
-                if let Some(sealer) = &sealer {
-                    let s = &mut shard[envelope..];
-                    let mut iv = [0; 12];
-                    iv[..8].copy_from_slice(&(base_iv + i as u64).to_le_bytes());
-                    iv[11] = b'V';
-                    let tag = sealer.seal(&iv, s)?;
-                    shard[..12].copy_from_slice(&iv);
-                    shard[12..16].copy_from_slice(&frame_bytes);
-                    shard[16..32].copy_from_slice(&tag);
-                }
-                Ok(())
+                0
             };
-            if sealer.is_some() && needed >= 96 {
-                let chunks = (needed / 64)
+            let remaining = needed - finalize_from;
+            if sealer.is_some() && remaining >= 96 {
+                let chunks = (remaining / 64)
                     .clamp(2, crate::packet::parallel_concurrency())
-                    .min(needed);
-                let per_chunk = needed.div_ceil(chunks);
-                let actual = needed.div_ceil(per_chunk);
+                    .min(remaining);
+                let per_chunk = remaining.div_ceil(chunks);
+                let actual = remaining.div_ceil(per_chunk);
                 let failed = std::sync::atomic::AtomicBool::new(false);
                 let ptr = SendMutPtr(raw.as_mut_ptr());
                 crate::packet::parallel_for_each(actual, |c| {
-                    let start_i = c * per_chunk;
+                    let start_i = finalize_from + c * per_chunk;
                     let end_i = (start_i + per_chunk).min(needed);
                     for i in start_i..end_i {
                         // SAFETY: Disjoint `i * stride..(i + 1) * stride` range within `raw`.
@@ -1160,8 +1163,7 @@ impl VideoPacketizer {
                     "GF(2^16) video packet sealing failed"
                 );
             } else {
-                let start_i = if plain_data_headers_written { count } else { 0 };
-                for i in start_i..needed {
+                for i in finalize_from..needed {
                     finalize_one(i, &mut raw[i * stride..(i + 1) * stride])?;
                 }
             }

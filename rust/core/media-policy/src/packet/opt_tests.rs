@@ -635,6 +635,9 @@ fn gf16_slab_matches_scalar_wire_bytes_with_layout_and_dirty_slabs() {
         minimum: 2,
     };
     let cases = [
+        // 475 and 476 data shards produce 95 and 96 parity packets.
+        (1, 512, 475 * 488 - 17, false, false, false),
+        (2, 512, 476 * 488 - 17, false, true, false),
         // (codec, packet_size, payload_len, idr, after_invalidation, multi_block)
         (0usize, 1392usize, 5_005usize, true, false, false),
         (1, 1392, 6_327, false, true, false),
@@ -1074,4 +1077,41 @@ fn streamed_slab_matches_recycled_blocks_at_each_slice_and_on_abandonment() {
             assert_eq!(b.take_pieces(), a.take_pieces());
         }
     }
+}
+
+#[test]
+fn gf16_slab_reserves_all_nonces_before_sealing_data_in_parallel() {
+    let mut wire = wire_packetizer(512, Some([0x45; 16]));
+    let payload = codec_payload(1, 200_001);
+    let fec = crate::fec_gf16::Gf16Fec::of(&wire);
+    let mut slab = dirty_slab(512, slab_stride(&wire));
+    let mut reference = wire.clone();
+    let packets = reference
+        .encode_gf16(&payload[..], true, false, 1, 2, fec)
+        .unwrap()
+        .len();
+    // Enough counters for the data, one short for the complete block.
+    wire.iv_counter = u64::MAX - packets as u64 + 1;
+    let before = wire.clone();
+    let (_, _, mut next) = wire
+        .gf16_blocks_slab_with_options(
+            &payload[..],
+            true,
+            false,
+            1,
+            2,
+            fec,
+            FrameOptions::default(),
+        )
+        .unwrap();
+    assert_eq!(
+        next(&mut slab).unwrap_err().to_string(),
+        "video nonce exhausted"
+    );
+    drop(next);
+    assert_eq!(
+        (wire.sequence, wire.frame, wire.iv_counter),
+        (before.sequence, before.frame, before.iv_counter)
+    );
+    assert!(slab.as_bytes().iter().all(|&b| b == 0xaa));
 }
