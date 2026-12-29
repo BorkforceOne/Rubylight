@@ -103,3 +103,13 @@ pub mod truehdr;
 pub mod user_helper;
 #[cfg(windows)]
 pub mod vulkan;
+
+/// #418: capture (including the helper process) starts before the virtual devices.
+/// Only the input owner can tell whether Mouse Keys would take over the keypad.
+#[test]
+fn streaming_scope_leaves_the_numpad_to_input() {
+    assert!(
+        !include_str!("timing.rs").contains("SPI_SETMOUSEKEYS"),
+        "stream startup must not turn keypad input into mouse commands"
+    );
+}

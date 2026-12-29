@@ -17,7 +17,7 @@ mod tests;
 pub(crate) use mouse_keys::recover_mouse_keys;
 pub(super) use mouse_keys::{
     VanishWake, acquire_cursor_wake, has_relative_mouse_move, release_cursor_wake,
-    scan_delivered_cursor_wake, wake_suppressed_cursor_for_absolute,
+    restore_mouse_keys_if_saved, scan_delivered_cursor_wake, wake_suppressed_cursor_for_absolute,
     wake_suppressed_cursor_if_needed,
 };
 #[cfg(test)]

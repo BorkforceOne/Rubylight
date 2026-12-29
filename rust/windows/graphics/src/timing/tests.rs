@@ -283,7 +283,6 @@ fn native_streaming_scope_is_restored_after_the_last_stream() -> Result<()> {
     let streams = STREAMS.lock().unwrap();
     assert_eq!(streams.count, 0);
     assert!(streams.wlan.is_none());
-    assert!(streams.mouse_keys.is_none());
     drop(streams);
 
     // A standalone ProcessPriorityScope (controller-only / mic-only sessions) must
@@ -450,22 +449,4 @@ fn wait_paced_skips_sub_lead_waits_and_decays_latched_lead_over_accumulated_dead
         );
     }
     Ok(())
-}
-
-#[test]
-fn mouse_keys_spi_calls_pass_struct_size_instead_of_zero() {
-    use windows::Win32::UI::Accessibility::MOUSEKEYS;
-    assert_eq!(mouse_keys_spi_size(), size_of::<MOUSEKEYS>() as u32);
-    assert!(mouse_keys_spi_size() > 0);
-    // Guard against regressions back to `uiParam = 0` on SPI_GETMOUSEKEYS / SPI_SETMOUSEKEYS.
-    let src = include_str!("../timing.rs");
-    assert!(
-        !src.contains("SPI_GETMOUSEKEYS,\n            0,"),
-        "SPI_GETMOUSEKEYS must pass size_of::<MOUSEKEYS>()"
-    );
-    assert!(
-        !src.contains("SPI_SETMOUSEKEYS,\n                0,")
-            && !src.contains("SPI_SETMOUSEKEYS,\n                    0,"),
-        "SPI_SETMOUSEKEYS must pass size_of::<MOUSEKEYS>()"
-    );
 }

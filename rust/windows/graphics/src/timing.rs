@@ -486,9 +486,9 @@ impl Drop for ProcessPriorityScope {
 /// fall to about 58 fps at 144 Hz (issue #42, 2.5.6-2.5.8). Without these,
 /// driver waits (an AMF output query, a DXGI acquire) and Windows 11 timer
 /// coalescing can add a scheduler tick to a frame. Like the C++ host it also
-/// schedules the compositor under MMCSS, puts connected Wi-Fi adapters in
-/// media streaming mode, and turns on Mouse Keys when no mouse is connected,
-/// because Windows otherwise hides the cursor the stream should show.
+/// schedules the compositor under MMCSS and puts connected Wi-Fi adapters in
+/// media streaming mode. Only the input owner handles cursor visibility:
+/// enabling Mouse Keys here can take over a virtual keyboard's numpad (#418).
 /// Restored after the last stream.
 pub struct StreamingScope(());
 #[derive(Default)]
@@ -498,71 +498,14 @@ struct Streams {
     gpu_priority: Option<crate::gpu_priority::Raised>,
     /// Optional Wi-Fi media streaming guard returned by the host on stream start.
     wlan: Option<Box<dyn Send>>,
-    /// Mouse Keys as they were before the first stream turned them on.
-    mouse_keys: Option<windows::Win32::UI::Accessibility::MOUSEKEYS>,
 }
 static STREAMS: std::sync::Mutex<Streams> = std::sync::Mutex::new(Streams {
     count: 0,
     process_priority: None,
     gpu_priority: None,
     wlan: None,
-    mouse_keys: None,
 });
-/// `uiParam` size required by `SystemParametersInfoW(SPI_GETMOUSEKEYS / SPI_SETMOUSEKEYS)`.
-const fn mouse_keys_spi_size() -> u32 {
-    size_of::<windows::Win32::UI::Accessibility::MOUSEKEYS>() as u32
-}
 
-/// Mouse Keys on, when Windows has no mouse and would hide the cursor;
-/// returns the previous settings to restore.
-fn force_cursor() -> Option<windows::Win32::UI::Accessibility::MOUSEKEYS> {
-    use windows::Win32::UI::{Accessibility::*, WindowsAndMessaging::*};
-    // SAFETY: Both MOUSEKEYS are locals with cbSize set, and they outlive the SystemParametersInfoW
-    // calls that read and write them.
-    unsafe {
-        if GetSystemMetrics(SM_MOUSEPRESENT) != 0 {
-            return None;
-        }
-        let size = mouse_keys_spi_size();
-        let mut previous = MOUSEKEYS {
-            cbSize: size,
-            ..Default::default()
-        };
-        let mut enabled = MOUSEKEYS {
-            cbSize: size,
-            dwFlags: MKF_MOUSEKEYSON | MKF_AVAILABLE,
-            iMaxSpeed: 10,
-            iTimeToMaxSpeed: 1000,
-            ..Default::default()
-        };
-        let result = SystemParametersInfoW(
-            SPI_GETMOUSEKEYS,
-            size,
-            Some((&mut previous as *mut MOUSEKEYS).cast()),
-            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-        )
-        .and_then(|()| {
-            SystemParametersInfoW(
-                SPI_SETMOUSEKEYS,
-                size,
-                Some((&mut enabled as *mut MOUSEKEYS).cast()),
-                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
-            )
-        });
-        match result {
-            Ok(()) => {
-                tracing::info!(
-                    "no mouse connected; Mouse Keys are on while streaming so the cursor shows"
-                );
-                Some(previous)
-            }
-            Err(error) => {
-                tracing::warn!(%error, "no mouse connected and Mouse Keys could not be turned on; the cursor may stay hidden");
-                None
-            }
-        }
-    }
-}
 /// QueryPerformanceFrequency in ticks per second. Zero if unavailable.
 pub fn qpc_frequency() -> u64 {
     let mut frequency = 0i64;
@@ -648,9 +591,6 @@ impl StreamingScope {
                 let _ = windows::Win32::Graphics::Dwm::DwmEnableMMCSS(true);
             }
             streams.wlan = on_first();
-            if streams.mouse_keys.is_none() {
-                streams.mouse_keys = force_cursor();
-            }
             streams.process_priority = Some(ProcessPriorityScope::enter());
         }
         streams.count += 1;
@@ -673,27 +613,6 @@ impl Drop for StreamingScope {
                 let _ = windows::Win32::Graphics::Dwm::DwmEnableMMCSS(false);
             }
             drop(streams.wlan.take());
-            // Keep the original settings until they are back, as the C++ host does.
-            if let Some(mut previous) = streams.mouse_keys
-                // SAFETY: `previous` is a local MOUSEKEYS, its cbSize set by force_cursor, that
-                // outlives the call.
-                && unsafe {
-                    windows::Win32::UI::WindowsAndMessaging::SystemParametersInfoW(
-                        windows::Win32::UI::WindowsAndMessaging::SPI_SETMOUSEKEYS,
-                        mouse_keys_spi_size(),
-                        Some(
-                            (&mut previous as *mut windows::Win32::UI::Accessibility::MOUSEKEYS)
-                                .cast(),
-                        ),
-                        windows::Win32::UI::WindowsAndMessaging::SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(
-                            0,
-                        ),
-                    )
-                }
-                .is_ok()
-            {
-                streams.mouse_keys = None;
-            }
         }
     }
 }

@@ -227,6 +227,40 @@ fn activate(state: &mut DeviceState, owner: usize, kind: VhidKind, handle: usize
     assert!(state.vhid_on_ready(kind).is_none());
 }
 
+/// Windows chooses digits or navigation. Its Num Lock LED feedback must never
+/// change which physical keypad key the driver reports, or swallow its release.
+#[test]
+fn numpad_reports_are_independent_of_num_lock_feedback() {
+    let mut state = DeviceState::new();
+    let kind = VhidKind::Keyboard;
+    activate(&mut state, 10, kind, 0x1001);
+    for leds in [0, 1, 0] {
+        assert_eq!(
+            state.vhid_on_write_report(kind, KEYBOARD_REPORT_ID, &[KEYBOARD_REPORT_ID, leds]),
+            DriverStatus::Success
+        );
+        for usage in 0x53..=0x63 {
+            for down in [true, false] {
+                let key = VhidKeyboardSubmitRequest::key(usage, down);
+                let report = state.vhid_submit_keyboard(10, &key).unwrap().unwrap();
+                let mut expected = [0; vhid_input::KEYBOARD_REPORT_BYTES];
+                expected[0] = KEYBOARD_REPORT_ID;
+                if down {
+                    expected[1 + usize::from(usage / 8)] = 1 << (usage % 8);
+                }
+                let keyboard = &state.vhid.keyboard;
+                assert_eq!(keyboard.leds, leds);
+                assert_eq!(
+                    keyboard.hdr.queue.in_flight.data[..report.length as usize],
+                    expected
+                );
+                state.vhid_submit_finish(kind, 0x1001, true, false);
+                assert!(state.vhid_on_ready(kind).is_none());
+            }
+        }
+    }
+}
+
 #[test]
 fn keyboard_nkro_modifiers_consumer_leds_and_disconnect_release() {
     let mut state = DeviceState::new();

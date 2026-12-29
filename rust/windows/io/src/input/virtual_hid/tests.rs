@@ -427,6 +427,58 @@ fn suppressed_cursor_wake_triggers_on_suppression_or_mouseless_desktop() {
 }
 
 #[test]
+fn mouse_keys_spi_calls_pass_struct_size_instead_of_zero() {
+    // All reads, writes and recovery must pass the initialized MOUSEKEYS size.
+    let src = include_str!("mouse_keys.rs");
+    let mut calls = src
+        .split("SystemParametersInfoW(")
+        .skip(1)
+        .filter(|args| {
+            let args = args.trim_start();
+            args.starts_with("SPI_GETMOUSEKEYS,") || args.starts_with("SPI_SETMOUSEKEYS,")
+        })
+        .peekable();
+    assert!(calls.peek().is_some());
+    for args in calls {
+        assert!(args.split(',').nth(1).unwrap().trim().ends_with(".cbSize"));
+    }
+}
+
+/// #418: a mouse move can arrive before Windows has attached either HID device.
+/// A keyboard acquired by any stream must leave the numeric keypad available.
+#[test]
+fn mouse_keys_fallback_leaves_the_virtual_keyboards_numpad_alone() {
+    let saved = Mutex::new(None);
+    mouse_keys::enable_mouse_keys_fallback_with(
+        &saved,
+        &AtomicUsize::new(1),
+        || true,
+        |_| panic!("no accessibility settings needed"),
+        |_| panic!("Mouse Keys would intercept the keypad"),
+        |_| panic!("no journal to write"),
+        || panic!("no journal to clear"),
+    );
+    assert!(saved.lock().unwrap().is_none());
+}
+
+#[test]
+fn mouse_keys_fallback_leaves_user_enabled_mouse_keys_alone() {
+    let saved = Mutex::new(None);
+    enable_mouse_keys_fallback_in(
+        &saved,
+        &AtomicUsize::new(1),
+        |mk| {
+            assert_eq!(mk.cbSize, size_of::<MOUSEKEYS>() as u32);
+            mk.dwFlags = MKF_MOUSEKEYSON;
+            true
+        },
+        |_| panic!("retain the user's Mouse Keys settings"),
+        |_| panic!("nothing to restore"),
+    );
+    assert!(saved.lock().unwrap().is_none());
+}
+
+#[test]
 fn mouse_keys_fallback_skips_when_cursor_wake_users_already_released() {
     let saved = Mutex::new(None);
     let users = AtomicUsize::new(0);

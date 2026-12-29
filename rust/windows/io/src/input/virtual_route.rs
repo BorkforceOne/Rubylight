@@ -49,13 +49,13 @@ impl Injector {
             && vhf_input::VHF_KEYBOARD.acquire()
         {
             self.vhf_keyboard = true;
+            // Another stream may already have turned Mouse Keys on for its cursor.
+            virtual_hid::restore_mouse_keys_if_saved();
         }
         if !self.input.policy.mouse {
             return;
         }
-        virtual_hid::acquire_cursor_wake();
-        self.cursor_wake = true;
-        if self.input.policy.mouse_mode.wants_virtual() {
+        let virtual_mouse = if self.input.policy.mouse_mode.wants_virtual() {
             match vhf_input::VHF_MOUSE.acquire() {
                 virtual_hid::Availability::Ready | virtual_hid::Availability::Plugging => {
                     self.vhf_mouse = true;
@@ -64,6 +64,7 @@ impl Injector {
                         mode = ?self.input.policy.mouse_mode,
                         "mouse input uses the first-party VHF virtual mouse once ready"
                     );
+                    true
                 }
                 _ => {
                     virtual_hid::MOUSE.acquire();
@@ -72,9 +73,17 @@ impl Injector {
                         butterpollo_input_policy::virtual_hid::HidMouse::new(virtual_hid::SERIAL)
                     });
                     self.report_virtual_mouse(&availability);
+                    matches!(
+                        availability,
+                        virtual_hid::Availability::Ready | virtual_hid::Availability::Plugging
+                    )
                 }
             }
-        }
+        } else {
+            false
+        };
+        virtual_hid::acquire_cursor_wake(virtual_mouse);
+        self.cursor_wake = true;
         if self.input.policy.native_touchpad {
             if vhf_input::touchpad_available() {
                 vhf_input::VHF_TOUCHPAD.acquire();

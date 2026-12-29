@@ -1,0 +1,1 @@
+- **The numeric keypad works with the virtual keyboard on PCs without a mouse.** Rubylight no longer turns on Windows Mouse Keys for these streams (#418).

@@ -731,6 +731,11 @@ pub static VHF_KEYBOARD: VhfKeyboardSlot = VhfKeyboardSlot {
 };
 
 impl VhfKeyboardSlot {
+    /// Includes the interval before Windows starts the keyboard and any later reopen.
+    pub(super) fn in_use(&self) -> bool {
+        self.inner.lock().unwrap().users != 0
+    }
+
     pub fn ready(&self) -> bool {
         self.ready.load(Ordering::Acquire)
     }
@@ -2362,6 +2367,20 @@ mod tests {
             }),
             ready: AtomicBool::new(verified),
         }
+    }
+
+    #[test]
+    fn the_numpad_is_reserved_from_acquire_until_the_last_keyboard_user_leaves() {
+        let slot = connected_keyboard(2, false);
+        assert!(!slot.ready());
+        assert!(slot.in_use());
+        slot.release();
+        assert!(slot.in_use());
+        assert!(!slot.finish_readiness(1, ReadinessOutcome::Ready, Instant::now()));
+        assert!(slot.ready());
+        assert!(slot.in_use());
+        slot.release();
+        assert!(!slot.in_use());
     }
 
     /// The end of a stream took the keyboard and the mouse out of Windows at once, with a report

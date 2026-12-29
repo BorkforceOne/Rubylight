@@ -291,8 +291,13 @@ pub(in crate::input) fn scan_delivered_cursor_wake(
     (state, has_abs, has_rel)
 }
 
-pub(in crate::input) fn acquire_cursor_wake() {
+pub(in crate::input) fn acquire_cursor_wake(virtual_mouse: bool) {
     CURSOR_WAKE_USERS.fetch_add(1, Ordering::AcqRel);
+    // Keep the cursor visible from the first frame on injection-only hosts.
+    // SAFETY: GetSystemMetrics takes a metric constant and borrows nothing.
+    if !virtual_mouse && unsafe { GetSystemMetrics(SM_MOUSEPRESENT) } == 0 {
+        enable_mouse_keys_fallback();
+    }
 }
 
 pub(in crate::input) fn release_cursor_wake() {
@@ -320,7 +325,7 @@ pub(super) fn restore_mouse_keys_in(
     ok
 }
 
-fn restore_mouse_keys_if_saved() {
+pub(in crate::input) fn restore_mouse_keys_if_saved() {
     let restored = restore_mouse_keys_in(&SAVED_MOUSE_KEYS, |saved| {
         // SAFETY: `saved` is a valid initialized `MOUSEKEYS` struct with `cbSize` set.
         // Do not pass `SPIF_SENDCHANGE`: broadcasting synchronous `WM_SETTINGCHANGE`
@@ -351,6 +356,7 @@ pub(super) fn enable_mouse_keys_fallback_in(
     enable_mouse_keys_fallback_with(
         saved_slot,
         wake_users,
+        || false,
         get_mouse_keys,
         set_mouse_keys,
         persist,
@@ -361,13 +367,16 @@ pub(super) fn enable_mouse_keys_fallback_in(
 pub(super) fn enable_mouse_keys_fallback_with(
     saved_slot: &Mutex<Option<MOUSEKEYS>>,
     wake_users: &AtomicUsize,
+    keyboard_in_use: impl FnOnce() -> bool,
     mut get_mouse_keys: impl FnMut(&mut MOUSEKEYS) -> bool,
     mut set_mouse_keys: impl FnMut(&mut MOUSEKEYS) -> bool,
     persist: impl FnOnce(&MOUSEKEYS),
     clear_journal: impl FnOnce(),
 ) {
     let mut guard = saved_slot.lock().unwrap();
-    if wake_users.load(Ordering::Acquire) == 0 {
+    // Mouse Keys consumes HID keypad events, even when enabled just to show a
+    // cursor (#418). Check under the same lock as the restore on keyboard acquire.
+    if wake_users.load(Ordering::Acquire) == 0 || keyboard_in_use() {
         return;
     }
     let mut mk = MOUSEKEYS {
@@ -408,6 +417,7 @@ fn enable_mouse_keys_fallback() {
     enable_mouse_keys_fallback_with(
         &SAVED_MOUSE_KEYS,
         &CURSOR_WAKE_USERS,
+        || super::super::vhf_input::VHF_KEYBOARD.in_use(),
         |mk| {
             // SAFETY: `mk` is a live `MOUSEKEYS` buffer with `cbSize` initialized.
             unsafe {
