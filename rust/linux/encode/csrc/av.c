@@ -118,10 +118,11 @@ static enum AVPixelFormat gpu_format(const struct rl_settings *s)
 	return s->ten_bit ? AV_PIX_FMT_P010 : AV_PIX_FMT_NV12;
 }
 
-static void set(void *options, const char *key, const char *value)
+int rl_av1_nvenc_highbitdepth(void)
 {
-	/* Not every version of an encoder has every option. */
-	(void)av_opt_set(options, key, value, 0);
+	const AVCodec *codec = avcodec_find_encoder_by_name("av1_nvenc");
+	const AVClass *options = codec ? codec->priv_class : NULL;
+	return options && av_opt_find(&options, "highbitdepth", NULL, 0, AV_OPT_SEARCH_FAKE_OBJ);
 }
 
 static int add_hdr(const struct rl_settings *s, AVFrame *frame);
@@ -184,27 +185,40 @@ static int try_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t r
 		c->pix_fmt = e->memory_format;
 	}
 
+	/* Some tuning knobs are absent on older FFmpeg or individual codecs.
+	 * A present option with a rejected value is always an error. */
+#define SET_OPTION(key, value, optional) do { \
+	ret = av_opt_set(c->priv_data, key, value, 0); \
+	if (ret < 0 && !((optional) && ret == AVERROR_OPTION_NOT_FOUND)) { \
+		avcodec_free_context(&e->ctx); \
+		snprintf(text, sizeof(text), "%s option %s", e->codec->name, key); \
+		return fail(error, room, text, ret); \
+	} \
+} while (0)
+#define SET(key, value) SET_OPTION(key, value, 0)
+#define OPTIONAL(key, value) SET_OPTION(key, value, 1)
+	log_line[0] = 0;
 	switch (e->kind) {
 	case VAAPI:
-		set(c->priv_data, "async_depth", "1");
-		set(c->priv_data, "idr_interval", "0");
+		OPTIONAL("async_depth", "1");
+		OPTIONAL("idr_interval", "0");
 		break;
 	case NVENC:
-		set(c->priv_data, "preset", e->preset ? e->preset : "p1");
-		set(c->priv_data, "tune", "ull");
-		set(c->priv_data, "rc", "cbr");
-		set(c->priv_data, "delay", "0");
-		set(c->priv_data, "zerolatency", "1");
-		set(c->priv_data, "forced-idr", "1");
+		SET("preset", e->preset ? e->preset : "p1");
+		SET("tune", "ull");
+		SET("rc", "cbr");
+		SET("delay", "0");
+		SET("zerolatency", "1");
+		SET("forced-idr", "1");
 		/* With two passes NVENC's AV1 sends several times the bitrate asked for on noisy pictures. */
 		snprintf(text, sizeof(text), "%d", e->codec->id == AV_CODEC_ID_AV1 ? 0 : s->multipass);
-		set(c->priv_data, "multipass", text);
+		SET("multipass", text);
 		/* H.264 cannot be split, and has no such option. */
 		snprintf(text, sizeof(text), "%d", s->split);
-		set(c->priv_data, "split_encode_mode", text);
-		set(c->priv_data, "spatial-aq", s->spatial_aq ? "1" : "0");
-		set(c->priv_data, "ldkfs", "1");
-		set(c->priv_data, "aud", "0");
+		OPTIONAL("split_encode_mode", text);
+		SET("spatial-aq", s->spatial_aq ? "1" : "0");
+		OPTIONAL("ldkfs", "1");
+		OPTIONAL("aud", "0");
 		break;
 	case VULKAN: /* no codec of FFmpeg's */
 		break;
@@ -221,10 +235,10 @@ static int try_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t r
 					 s->metadata.display_primaries[0][0], s->metadata.display_primaries[0][1],
 					 s->metadata.white_point[0], s->metadata.white_point[1],
 					 s->metadata.max_luminance, s->metadata.min_luminance, s->metadata.max_cll, s->metadata.max_fall);
-			set(c->priv_data, "preset", e->preset ? e->preset : "ultrafast");
-			set(c->priv_data, "tune", "zerolatency");
-			set(c->priv_data, "forced-idr", "1");
-			set(c->priv_data, "x265-params", text);
+			SET("preset", e->preset ? e->preset : "ultrafast");
+			SET("tune", "zerolatency");
+			SET("forced-idr", "1");
+			SET("x265-params", text);
 		} else if (!strcmp(e->codec->name, "libaom-av1")) {
 			if (!e->preset) { ret = AVERROR(EINVAL); goto failed; }
 			/* Custom option sets can replace cpu-used. */
@@ -234,27 +248,38 @@ static int try_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t r
 			if (tune && s->threads >= 8 && s->width >= 512 && s->height >= 512)
 				tiles = "2x4";
 			/* Not SVT-AV1: libavcodec asks that for output only when the next picture comes. */
-			set(c->priv_data, "usage", "realtime");
+			SET("usage", "realtime");
 			/* libavcodec's own option ends at 8, and refuses more; libaom goes on to 10. */
 			snprintf(text, sizeof(text), "cpu-used=%s", e->preset);
-			set(c->priv_data, "cpu-used", "8");
-			set(c->priv_data, "aom-params", text);
-			set(c->priv_data, "lag-in-frames", "0");
-			set(c->priv_data, "row-mt", "1");
-			set(c->priv_data, "tiles", tiles);
-			set(c->priv_data, "aq-mode", "3");
-			set(c->priv_data, "error-resilience", "0");
-			set(c->priv_data, "enable-cdef", "1");
-			set(c->priv_data, "enable-global-motion", "0");
+			SET("cpu-used", "8");
+			SET("aom-params", text);
+			SET("lag-in-frames", "0");
+			SET("row-mt", "1");
+			SET("tiles", tiles);
+			SET("aq-mode", "3");
+			SET("error-resilience", "0");
+			OPTIONAL("enable-cdef", "1");
+			OPTIONAL("enable-global-motion", "0");
 			/* At speed 9, refining intra prediction angles can stall a keyframe on
 			 * sharp edges between block boundaries. Keep the base directions. */
 			if (tune)
-				set(c->priv_data, "enable-angle-delta", "0");
+				OPTIONAL("enable-angle-delta", "0");
 		}
 		break;
 	}
 	if (e->kind == NVENC && (ret = hdr_from_start(s, c)) < 0) goto failed;
 	if (e->options && (ret = av_set_options_string(c->priv_data, e->options, "=", ":")) < 0) goto failed;
+	/* Apply last so custom tuning cannot turn a negotiated 10-bit stream into 8-bit. */
+	if (s->highbitdepth) {
+		if (e->kind != NVENC || e->codec->id != AV_CODEC_ID_AV1 || s->ten_bit || s->yuv444 || s->hdr) {
+			ret = AVERROR(EINVAL);
+			goto failed;
+		}
+		SET("highbitdepth", "1");
+	}
+#undef SET
+#undef OPTIONAL
+#undef SET_OPTION
 	log_line[0] = 0;
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) ret = stopped(error, room);
 	else {
@@ -1187,4 +1212,26 @@ int rl_test_nvenc_options(const char *codec_name, int spatial_aq, int *out_saq, 
 	}
 	avcodec_free_context(&e.ctx);
 	return ret;
+}
+
+/* Exercise FFmpeg's real option table before a fake driver open. */
+int rl_test_nvenc_depth(const char *name, int ten_bit, int highbitdepth, int bad_preset, int *out_high)
+{
+	struct rl_av e = { .kind = NVENC, .codec = avcodec_find_encoder_by_name(name),
+			   .s = { .width = 1, .ten_bit = ten_bit, .highbitdepth = highbitdepth },
+			   .preset = bad_preset ? "invalid-preset" : NULL };
+	char error[256];
+	if (!e.codec) return -1;
+	start_log();
+	e.memory_format = gpu_format(&e.s);
+	int ret = try_codec(&e, NULL, error, sizeof(error), fake_nvenc);
+	if (ret < 0)
+		return !e.ctx && strstr(error, "option preset") ? -2 :
+		       !e.ctx && strstr(error, "option highbitdepth") ? -3 : -1;
+	int64_t high = 0;
+	ret = av_opt_get_int(e.ctx->priv_data, "highbitdepth", 0, &high);
+	*out_high = ret >= 0 && high == 1;
+	int result = e.ctx->pix_fmt == AV_PIX_FMT_P010 ? 10 : e.ctx->pix_fmt == AV_PIX_FMT_NV12 ? 8 : 0;
+	avcodec_free_context(&e.ctx);
+	return result;
 }

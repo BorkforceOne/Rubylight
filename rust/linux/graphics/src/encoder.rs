@@ -282,7 +282,7 @@ fn open(
         } else {
             stream.references.max(1)
         },
-        ten_bit: stream.ten_bit(),
+        ten_bit: stream.ten_bit() && !nvenc.highbitdepth,
         yuv444: stream.yuv444,
         whole_frames: slice_blocks == 0,
         colour: colour(stream),
@@ -345,6 +345,7 @@ fn open(
         multipass = settings.nvenc.multipass,
         split = settings.nvenc.split,
         spatial_aq = settings.nvenc.spatial_aq,
+        highbitdepth = settings.nvenc.highbitdepth,
         gpu_buffers = on_gpu,
         open_ms = started.elapsed().as_secs_f64() * 1000.,
         "video encoder opened"
@@ -418,6 +419,13 @@ fn nvenc_choices(
             multipass: tuning.multipass,
             split: tuning.split,
             spatial_aq: tuning.spatial_aq,
+            highbitdepth: nvenc::av1_sdr_nv12(
+                stream.codec,
+                stream.sdr_10bit,
+                stream.hdr,
+                stream.yuv444,
+                stream.chroma_packing,
+            ) && native::av1_nvenc_highbitdepth(),
         },
     ))
 }

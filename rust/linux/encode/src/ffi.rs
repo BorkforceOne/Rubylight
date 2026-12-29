@@ -25,6 +25,7 @@ pub struct Settings {
     pub multipass: i32,
     pub split: i32,
     pub spatial_aq: i32,
+    pub highbitdepth: i32,
     pub primaries: i32,
     pub transfer: i32,
     pub matrix: i32,
@@ -98,6 +99,7 @@ pub struct Warp {
 }
 
 unsafe extern "C" {
+    pub fn rl_av1_nvenc_highbitdepth() -> c_int;
     pub fn rl_gpu_stopped() -> c_int;
     pub fn rl_gpu_stop();
     pub fn rl_probe_open(node: *const c_char, error: *mut c_char, room: usize) -> *mut c_void;

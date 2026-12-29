@@ -786,3 +786,11 @@ fn the_reported_level_reads_each_codecs_own_numbers() {
         assert_eq!(reported_level(codec, value), None, "{codec} {value}");
     }
 }
+
+#[test]
+fn av1_nv12_requires_ten_bit_sdr_and_unpacked_420() {
+    assert!(av1_sdr_nv12(2, true, false, false, 0));
+    assert!(!av1_sdr_nv12(2, true, true, false, 0));
+    assert!(!av1_sdr_nv12(1, true, false, false, 0));
+    assert!(!av1_sdr_nv12(2, true, false, false, 1));
+}

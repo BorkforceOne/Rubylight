@@ -236,6 +236,7 @@ fn nvenc_takes_its_settings_and_the_stream_preset() {
         multipass: 0,
         split: 1,
         spatial_aq: false,
+        highbitdepth: false,
     };
     assert_eq!(
         choices("nvenc", "stream_preset = lowest_latency\n"),
@@ -246,6 +247,7 @@ fn nvenc_takes_its_settings_and_the_stream_preset() {
         multipass: 2,
         split: 15,
         spatial_aq: false,
+        highbitdepth: false,
     };
     assert_eq!(choices("nvenc", chosen), (p(3), slow));
     let none = (None, native::Nvenc::default());
@@ -355,4 +357,26 @@ fn an_encoder_that_hangs_holds_nobody_up() {
         std::thread::sleep(Duration::from_millis(1));
     };
     assert_eq!(encoder.backend(), "software");
+}
+
+#[test]
+fn nvenc_only_requests_highbitdepth_for_unpacked_av1_sdr() {
+    let high = |s: &Negotiated| {
+        nvenc_choices("nvenc", &Config::default(), s)
+            .unwrap()
+            .1
+            .highbitdepth
+    };
+    let mut s = stream(2);
+    assert!(!high(&s));
+    s.sdr_10bit = true;
+    assert_eq!(high(&s), native::av1_nvenc_highbitdepth());
+    s.hdr = true;
+    assert!(!high(&s));
+    s.hdr = false;
+    s.chroma_packing = 1;
+    assert!(!high(&s));
+    s.chroma_packing = 0;
+    s.codec = 1;
+    assert!(!high(&s));
 }

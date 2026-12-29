@@ -1,0 +1,1 @@
+- Linux NVIDIA hosts can use less memory bandwidth for 10-bit SDR AV1 streams by letting the encoder convert 8-bit input to 10-bit output. HDR keeps its full input precision.

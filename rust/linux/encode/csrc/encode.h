@@ -20,7 +20,7 @@ struct rl_settings {
 	int32_t bitrate_kbps, vbv_kbits;
 	int32_t slices, threads, references;
 	int32_t ten_bit, yuv444, whole_frames;
-	int32_t multipass, split, spatial_aq; /* NVENC: its own numbers */
+	int32_t multipass, split, spatial_aq, highbitdepth; /* NVENC: its own numbers */
 	/* ITU-T H.273 numbers */
 	int32_t primaries, transfer, matrix, full_range;
 	int32_t hdr;            /* the fields below are set */
@@ -90,6 +90,7 @@ int rl_warp_run(struct rl_av *e, const struct rl_dmabuf *image, const struct rl_
 int rl_av_prepare(const char *device, char *error, size_t room);
 void *rl_vaapi_open(const char *node, char *error, size_t room);
 void rl_vaapi_close(void *device);
+int rl_av1_nvenc_highbitdepth(void);
 struct rl_av *rl_av_open(const struct rl_settings *settings, void *vaapi, char *error, size_t room);
 void rl_av_close(struct rl_av *e);
 void rl_av_hdr(struct rl_av *e, const struct rl_hdr *metadata);

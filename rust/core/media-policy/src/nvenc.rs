@@ -301,7 +301,18 @@ pub const fn av1_hw_8_to_10_input(
     yuv444: bool,
     chroma_packing: u8,
 ) -> bool {
-    codec == 2 && api.modern_depth() && sdr_10bit && !hdr && !yuv444 && chroma_packing == 0
+    api.modern_depth() && av1_sdr_nv12(codec, sdr_10bit, hdr, yuv444, chroma_packing)
+}
+
+/// Stream eligibility only. Windows checks the API version, Linux checks av1_nvenc's options.
+pub const fn av1_sdr_nv12(
+    codec: u8,
+    sdr_10bit: bool,
+    hdr: bool,
+    yuv444: bool,
+    chroma_packing: u8,
+) -> bool {
+    codec == 2 && sdr_10bit && !hdr && !yuv444 && chroma_packing == 0
 }
 
 /// Pixel-rate threshold (500 Mpix/s) above which multi-engine `auto` split-frame

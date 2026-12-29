@@ -885,3 +885,32 @@ fn nvenc_sets_spatial_aq_and_low_delay_keyframe_scale() {
         }
     }
 }
+
+#[test]
+fn nvenc_depth_uses_real_ffmpeg_options_before_open() {
+    unsafe extern "C" {
+        fn rl_test_nvenc_depth(
+            name: *const std::ffi::c_char,
+            ten_bit: i32,
+            highbitdepth: i32,
+            bad_preset: i32,
+            out_high: *mut i32,
+        ) -> i32;
+    }
+    let depth = |name: &std::ffi::CStr, ten, high, bad| {
+        let mut out_high = -1;
+        // SAFETY: Both the name and the output slot live through the synchronous fake open.
+        let bits = unsafe { rl_test_nvenc_depth(name.as_ptr(), ten, high, bad, &mut out_high) };
+        (bits, out_high)
+    };
+    assert_eq!(depth(c"av1_nvenc", 0, 0, 0), (8, 0));
+    assert_eq!(depth(c"av1_nvenc", 1, 0, 0), (10, 0));
+    assert_eq!(depth(c"hevc_nvenc", 1, 0, 0), (10, 0));
+    let upconversion = depth(c"av1_nvenc", 0, 1, 0);
+    if av1_nvenc_highbitdepth() {
+        assert_eq!(upconversion, (8, 1));
+    } else {
+        assert_eq!(upconversion, (-3, -1), "missing required highbitdepth");
+    }
+    assert_eq!(depth(c"av1_nvenc", 0, 1, 1), (-2, -1), "invalid preset");
+}
