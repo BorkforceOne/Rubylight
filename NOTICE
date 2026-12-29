@@ -1,6 +1,10 @@
 2026-12-28 — RamazanKara's Rubylight (formerly Butterpollo)
 https://github.com/RamazanKara/Rubylight — GPL-3.0-only
 
+2026-12-29 — Nightjar places reordered packets by sequence offset in
+client/protocol/client/src/video/queue.rs, tested in video/queue/tests.rs.
+The moonlight-common-c attribution below applies.
+
 client/protocol/traverse/src/overlay/ and tsnet/main.go implement optional
 application networking for Rubylight and Nightjar. Apollo and Artemis by
 ClassicOldSong inspired the network profile workflow. No Apollo or Artemis
