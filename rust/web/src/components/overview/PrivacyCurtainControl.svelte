@@ -152,6 +152,7 @@
   /* The modes are one choice, so they share a track, like the theme's. */
   .curtain-modes {
     display: flex;
+    flex-wrap: wrap;
     min-width: 0;
     border-radius: var(--radius);
     background: var(--sunken);
@@ -175,8 +176,9 @@
     .curtain-modes {
       flex: 1 1 auto;
     }
+    /* Never narrower than its words: a mode that does not fit takes the next line. */
     .curtain-modes > .curtain-pill {
-      flex: 1 1 auto;
+      flex: 1 0 auto;
     }
     .curtain-pill {
       padding-inline: var(--space-2);

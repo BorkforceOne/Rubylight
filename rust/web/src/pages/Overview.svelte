@@ -768,7 +768,7 @@
           {#if app['not-installed']}
             <small>Not installed</small>
           {:else if plays}
-            <StatusPill status="streaming" label={gameLabel} />
+            <StatusPill status="streaming" label={gameLabel} wrap />
           {:else if game?.app === app}
             <small>{gameLabel}</small>
           {:else if source}
@@ -912,6 +912,8 @@
   }
   .game {
     display: grid;
+    /* The cover is as wide as its column, whatever stands under it. */
+    grid-template-columns: minmax(0, 1fr);
     /* A note stays under its own name when a neighbour's wraps. */
     grid-template-rows: auto auto 1fr;
     gap: 2px;
@@ -1005,6 +1007,10 @@
   @media (max-width: 860px) {
     .shelf { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4) var(--space-3); }
     .state { column-gap: var(--space-4); }
+  }
+  /* The smallest phones: two covers, so a long word under one stays whole. */
+  @media (max-width: 340px) {
+    .shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   }
   @media (max-width: 520px) {
     /* A name on two lines still stands clear of the button under it. */

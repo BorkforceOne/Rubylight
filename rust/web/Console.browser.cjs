@@ -2906,7 +2906,7 @@ test('the game leads with playtime and clips, keeps unsaved changes and shares o
   await page.goto(base + '/library/horizon');
   await page.getByLabel('Game activity').getByText('1 h 25 min played').waitFor();
   const recent = page.getByRole('region', { name: 'Clips', exact: true });
-  await recent.getByRole('button', { name: /^Horizon · / }).waitFor();
+  await recent.getByRole('button', { name: /^Horizon\b/ }).waitFor();
   assert.equal(await recent.getByText('Other').count(), 0);
   assert.equal(await page.getByLabel('Name', { exact: true }).isVisible(), false);
   assert.equal(await page.locator('#game-overrides').isVisible(), false);
@@ -2944,6 +2944,95 @@ test('Home offers the latest session clips with a download when sharing is unava
   assert.equal(await sheet.getByRole('link', { name: 'Download' }).getAttribute('href'), '/api/dvr/clips/horizon1/download');
   await sheet.getByRole('button', { name: 'Cancel' }).click();
   assert.deepEqual(writes, []);
+});
+
+test('the play mark on a clip keeps 3:1 over white art, at rest and under the pointer', async t => {
+  const now = Date.now();
+  const { page } = await fixture(t, { page: { reducedMotion: 'reduce' }, apps: [{ uuid: 'horizon', name: 'Horizon' }], api: (_, path) => ({
+    '/api/dvr/clips': { json: { clips: [{ id: 'horizon1', app_title: 'Horizon', created_unix_ms: now, duration_ms: 20_000, container: 'mp4', size_bytes: 4 }] } },
+    '/api/sessions/history': { json: { sessions: [] } },
+  })[path] });
+  await page.goto(base + '/library/horizon');
+  const clip = page.getByRole('region', { name: 'Clips', exact: true }).getByRole('button', { name: /^Horizon\b/ });
+  // The mark's colour against its shade, drawn over the brightest cover there can be.
+  const contrast = () => clip.locator('.film').evaluate(node => {
+    const numbers = text => text.match(/[\d.]+/g).map(Number);
+    const shade = getComputedStyle(node, '::before');
+    const [r, g, b, alpha = 1] = numbers(shade.backgroundColor);
+    const cover = alpha * Number(shade.opacity);
+    const luminance = rgb => rgb.map(value => value / 255).map(value => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, value, i) => sum + value * [0.2126, 0.7152, 0.0722][i], 0);
+    const back = luminance([r, g, b].map(value => value * cover + 255 * (1 - cover)));
+    const mark = luminance(numbers(getComputedStyle(node).color).slice(0, 3));
+    return (Math.max(mark, back) + 0.05) / (Math.min(mark, back) + 0.05);
+  });
+  await clip.waitFor();
+  const rest = await contrast();
+  assert.ok(rest >= 3, `at rest ${rest.toFixed(2)}`);
+  await clip.hover();
+  const hover = await contrast();
+  assert.ok(hover >= rest, `under the pointer ${hover.toFixed(2)}, at rest ${rest.toFixed(2)}`);
+});
+
+/** In the page: the words of an element that stand on more than one line. */
+function brokenWords() {
+  window.brokenWords = element => {
+    const words = [], walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT), range = document.createRange();
+    for (let node; (node = walker.nextNode());) for (const word of node.data.matchAll(/\S+/g)) {
+      range.setStart(node, word.index);
+      range.setEnd(node, word.index + word[0].length);
+      if (new Set([...range.getClientRects()].map(box => Math.round(box.top))).size > 1) words.push(word[0]);
+    }
+    return words;
+  };
+}
+
+// Brazilian Portuguese has the longest words for a running game, Polish the longest single one.
+for (const [locale, running] of [['pt-BR', 'Em andamento'], ['pl-PL', 'Uruchomiona']]) {
+  test(`a running game's cover stays in its column with a long state, ${locale}`, async t => {
+    const apps = ['Horizon', 'Circuit', 'Summit', 'Courier', 'Vanguard', 'Harbour'].map((name, i) => ({ uuid: `game${i}`, name, cmd: `${name}.exe` }));
+    const { page } = await fixture(t, { page: { locale, viewport: { width: 320, height: 800 } }, apps, api: (_, path) => (path === '/api/session/status'
+      ? { json: { status: true, activeSessions: 0, appRunning: true, app: apps[2], appName: apps[2].name } } : undefined) });
+    await page.addInitScript(brokenWords);
+    await page.goto(base + '/');
+    const state = page.locator('.shelf .plays').getByText(running, { exact: true });
+    await state.waitFor({ timeout: 30000 }); // the language loads first
+    for (const width of [320, 360, 861]) {
+      await page.setViewportSize({ width, height: 800 });
+      const seen = await page.locator('.shelf').evaluate(shelf => {
+        const columns = getComputedStyle(shelf).gridTemplateColumns.split(' ').map(parseFloat);
+        const plays = shelf.querySelector('.plays'), pill = plays.querySelector('[data-status]');
+        return {
+          column: columns[0], cover: plays.querySelector('.thumbnail').getBoundingClientRect().width,
+          past: pill.getBoundingClientRect().right - plays.getBoundingClientRect().right,
+          cut: pill.scrollWidth - pill.clientWidth, sideways: document.documentElement.scrollWidth - innerWidth,
+          broken: window.brokenWords(pill),
+        };
+      });
+      assert.ok(Math.abs(seen.cover - seen.column) < 1, `${width} px: a ${seen.cover} px cover in a ${seen.column} px column`);
+      assert.ok(seen.past < 1 && seen.cut < 1, `${width} px: the state leaves its column by ${seen.past} px, ${seen.cut} px cut`);
+      assert.ok(seen.sideways < 1, `${width} px: the page scrolls sideways`);
+      assert.deepEqual(seen.broken, [], `${width} px: a word breaks inside`);
+    }
+  });
+}
+
+test('the privacy curtain keeps its longest words whole and inside their buttons', async t => {
+  const { page } = await fixture(t, { page: { locale: 'uk-UA', viewport: { width: 320, height: 800 } },
+    streams: [{ uuid: 'phone', device_name: 'Phone', role: 'stream', state: 'RUNNING', encoder: 'amf', warnings: [],
+      fps: 60, video_format: 1, bit_depth: 8, width: 1920, height: 1080, audio_channels: 2, performance: { history: [], sample_frames: 0 } }],
+    api: (_, path) => (path === '/api/privacy-curtain'
+      ? { json: { status: true, mode: 'blank', active: true, emergency_dismissed: false, can_toggle: true, monitors_covered: 1 } } : undefined) });
+  await page.addInitScript(brokenWords);
+  await page.goto(base + '/');
+  await page.locator('.curtain-pill').first().waitFor({ timeout: 30000 }); // the language loads first
+  for (const width of [320, 360, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const faults = await page.locator('.curtain-pill').evaluateAll(pills => pills.flatMap(pill => [
+      ...window.brokenWords(pill), ...(pill.scrollWidth > pill.clientWidth ? [`cut: ${pill.textContent.trim()}`] : []),
+    ]));
+    assert.deepEqual(faults, [], `${width} px`);
+  }
 });
 
 for (const [before, after] of [['ready', 'ready'], ['suspended', 'suspended'], ['ready', 'suspended'], ['suspended', 'ready'], ['ready', 'withdrawn']]) {

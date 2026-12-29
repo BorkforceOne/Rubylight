@@ -92,8 +92,9 @@
   .preview:hover .film { background: var(--control-hover); }
   /* The play mark stands on a shade of its own: it must read on the brightest cover. */
   .film.art { color: var(--media-ink); }
-  .film.art::before { content: ''; grid-area: 1 / 1; width: 100%; height: 100%; z-index: var(--z-base); background: var(--media-scrim-soft); transition: opacity var(--duration-fast); }
-  .preview:hover .film.art::before { opacity: 0.7; }
+  .film.art::before { content: ''; grid-area: 1 / 1; width: 100%; height: 100%; z-index: var(--z-base); background: var(--media-scrim-soft); transition: background var(--duration-fast); }
+  /* Deeper under the pointer, never lighter: on white art the mark needs all of it. */
+  .preview:hover .film.art::before { background: var(--media-scrim); }
   .words { min-width: 0; }
   strong { display: block; overflow-wrap: anywhere; font-weight: var(--weight-semibold); }
   small { font-size: var(--text-sm); color: var(--muted); }

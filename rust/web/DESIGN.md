@@ -56,7 +56,7 @@ Text reaches 4.5:1 on everything it is drawn on, focus rings and outlines 3:1. W
 | `Choices` | A choice worth explaining: radio cards with a name and a sentence. |
 | `Table` | Data with columns. `library/GameLabel` is the first cell when a row is about a game. |
 | `maintenance/Topic` | One thing to check or put right: name, state, sentence, buttons beside it. |
-| `StatusPill` | The state of one thing. Always a word. What is live wears `.live-mark`: a solid dot and a ring that leaves it, never a dot that fades. |
+| `StatusPill` | The state of one thing. Always a word. `wrap` in a narrow column. What is live wears `.live-mark`: a solid dot and a ring that leaves it, never a dot that fades. |
 | `.section-link` | The way from a section to its page ("Open library"), at the end of the section's title. |
 | `Badge` | A tag that is not a state ("New"). Rare. |
 | `Banner`, `.notice` | A problem on a page with its fix. `notify()` is for passing confirmations. |
