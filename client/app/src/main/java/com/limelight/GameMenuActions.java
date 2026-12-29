@@ -574,7 +574,10 @@ final class GameMenuActions {
         options.bitrateLimitKbps = game.adaptation.bitrateLimitKbps();
         options.bitrateChange = game.adaptation::applyBitrateFromMenu;
         options.startBitrateText = game.adaptation::startBitrateText;
-        options.startBitrateKeep = game.adaptation::keepStartBitrate;
+        options.startBitrateKeep = () -> {
+            game.adaptation.keepStartBitrate();
+            if (game.secondScreen.menu() != null) refreshBitrate();
+        };
         options.bitrateWaiting = game.adaptation.bitrateWaiting();
         options.canSendInput = game.conn.canSendInput();
         options.nativeHostControl = game.conn.hasNativeHostControl();
@@ -663,7 +666,11 @@ final class GameMenuActions {
         options.automaticQuality = game.adaptation.showsAdaptiveQuality();
         options.automaticBitrateOn = game.adaptation.automaticBitrateOn();
         options.keepBitrateOn = game.adaptation.keepBitrateShown();
-        options.bitrateModeChange = game.adaptation::chooseLiveBitrate;
+        options.bitrateModeChange = mode -> {
+            game.adaptation.chooseLiveBitrate(mode);
+            // The menu of the other screen shows it too
+            if (game.secondScreen.menu() != null) refreshBitrate();
+        };
         options.rateChange = game.rateChanges != null;
         options.frameRateAutomatic = game.adaptiveQuality != null;
         options.rateChangeBitrate = game.rateChanges != null && game.prefConfig.rateChangeBitrate;
