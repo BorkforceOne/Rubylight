@@ -2,7 +2,7 @@
 
 [Rubylight](../README.md) · [Download](https://github.com/RamazanKara/Rubylight/releases/latest) · [Release notes](../rust/RELEASE_NOTES.md) · [Nightjar docs](../client/docs/index.md)
 
-Install Rubylight on the Windows PC that runs your games. Use [Nightjar](../client/docs/index.md), Moonlight or a browser on the device you play from. The host supports AMD AMF and NVIDIA NVENC, with [Intel Quick Sync](quick-sync.md) codec detection on Intel GPUs (AMD and NVIDIA stay preferred automatically on multi-GPU PCs). Check the [hardware matrix](hardware-matrix.md) for platform coverage and verification status.
+Install Rubylight on the Windows or Linux PC that runs your games. Use [Nightjar](../client/docs/index.md), Moonlight or a browser on the device you play from. On Windows the host supports AMD AMF, NVIDIA NVENC, and [Intel Quick Sync](quick-sync.md) codec detection on Intel GPUs (AMD and NVIDIA stay preferred automatically on multi-GPU PCs); on Linux it encodes with VA-API and NVENC. Check the [hardware matrix](hardware-matrix.md) for platform coverage and verification status.
 
 Use the task lists below to find a guide or search the [configuration reference](configuration.md) for an individual setting.
 
@@ -15,6 +15,7 @@ For a first stream, [install the host](getting-started.md#install-or-run-portabl
 | I want to | Read |
 | --- | --- |
 | Stream from a Linux PC | [Install](linux-install.md) · [First stream, display capture and Gamescope](linux.md) |
+| Manage the Linux host from a Steam Deck's or handheld's Quick Access menu | [Decky Loader plugin](linux-install.md#decky-loader-plugin) |
 | Install Rubylight on Windows, or run it without installing | [Install or run portable](getting-started.md#install-or-run-portable) |
 | Install the host or an app with one command, and see how its updates come | [Install commands and updates](getting-started.md#install-commands-and-updates) |
 | Move from another Moonlight host, or keep it and try Rubylight beside it | [Coming from another host](getting-started.md#coming-from-another-host) · [Install alongside](getting-started.md#keep-another-host-and-install-alongside) · [Import a profile](getting-started.md#bring-an-existing-profile) |
@@ -52,6 +53,7 @@ Streaming from outside your home. Start with the [play anywhere guide](play-anyw
 | --- | --- |
 | Play away from home with the least setup | [Tailscale or another VPN](play-anywhere.md#tailscale-or-another-vpn) |
 | Reach the PC without a VPN | [Automatic port forwarding](play-anywhere.md#automatic-port-forwarding) · [Play over the internet](play-anywhere.md#play-over-the-internet) |
+| Join a Tailscale or ZeroTier network inside the apps, without a system VPN | [Private networks](internet-play.md#private-networks) |
 | Understand how a device finds the PC over the internet | [Play over the internet: how it works](internet-play.md) |
 | Wake the sleeping PC while I am away | [Wake the PC from away](play-anywhere.md#wake-the-pc-from-away) · [Remote wake relay](internet-play.md#away-wake-relay) |
 | Keep a phone's stream when it leaves Wi-Fi | [Roaming](configuration.md#roaming) |
@@ -121,6 +123,7 @@ Controllers, haptics, keyboard, mouse, touch and the microphone. Start with the 
 | The stream stutters, freezes or drops | [The stream breaks up, drops or times out on the network](troubleshooting.md#the-stream-breaks-up-drops-or-times-out-on-the-network) · [Low latency is reported, but motion still stutters](troubleshooting.md#low-latency-is-reported-but-motion-still-stutters) |
 | HDR looks wrong | [HDR troubleshooting](troubleshooting.md#hdr-looks-washed-out-too-bright-or-different-between-clients) |
 | A controller does nothing | [A controller or other input does nothing](troubleshooting.md#a-controller-or-other-input-does-nothing) |
+| The numeric keypad moves the pointer | [The numeric keypad moves the pointer](troubleshooting.md#the-numeric-keypad-moves-the-pointer) |
 | The service is stopped or a driver is missing | [A driver is missing or out of date](troubleshooting.md#a-driver-is-missing-or-out-of-date) |
 | Monitors stay off after a stream | [Monitors stay on, or the display layout does not return](troubleshooting.md#monitors-stay-on-or-the-display-layout-does-not-return) |
 | Let my AI assistant look for the cause | [AI troubleshooting](ai-troubleshooting.md) |

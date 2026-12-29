@@ -10,7 +10,7 @@ Start with the stream card on **Home**, **Help → Log analysis** and the host l
 | Connecting | [Pairing](#moonlight-cannot-find-or-pair-with-the-pc) · [Outside your network](#clients-outside-your-network-cannot-connect) · [Browser stream or guest link](#the-browser-stream-or-a-guest-link-fails-to-connect) · [os error 10035](#the-stream-disconnects-after-a-second-with-os-error-10035) · [Drops and timeouts](#the-stream-breaks-up-drops-or-times-out-on-the-network) |
 | Picture | [Stream card warnings](#what-the-stream-card-warnings-mean) · [Codec not available](#the-client-asks-for-a-codec-this-gpu-cannot-encode) · [Black screen](#black-picture-no-display-or-wgc-fails) · [HDR colour](#hdr-looks-washed-out-too-bright-or-different-between-clients) · [Rainbow bands](#rainbow-bands-or-wrong-colours-on-the-virtual-display-with-a-radeon-gpu) · [Blurred PyroWave](#pyrowave-shows-blurred-grey-blocks) · [Stutter](#low-latency-is-reported-but-motion-still-stutters) · [Frozen picture](#the-picture-freezes-while-audio-and-input-continue) · [GPU reset](#the-picture-freezes-and-the-gpu-resets-during-a-stream) |
 | Displays | [Layout not restored](#monitors-stay-on-or-the-display-layout-does-not-return) · [Mode refused](#windows-refuses-the-virtual-displays-requested-mode) · [Display not active](#virtual-display-did-not-become-active-before-the-deadline) |
-| Sound and input | [Audio](#audio-cuts-out-or-lags) · [Controllers](#a-controller-or-other-input-does-nothing) · [reWASD](#rewasd-or-another-tool-doesnt-see-the-virtual-controller) · [Two controllers in Steam](#steam-shows-two-controllers) · [DualSense keeps vibrating](#a-dualsense-keeps-vibrating-after-steam-stops-it) · [Xbox button prompts](#games-show-xbox-button-prompts-with-a-dualsense) · [Steam Deck](#a-steam-deck-has-no-gyro-trackpads-or-back-grips) |
+| Sound and input | [Audio](#audio-cuts-out-or-lags) · [Controllers](#a-controller-or-other-input-does-nothing) · [Numeric keypad](#the-numeric-keypad-moves-the-pointer) · [reWASD](#rewasd-or-another-tool-doesnt-see-the-virtual-controller) · [Two controllers in Steam](#steam-shows-two-controllers) · [DualSense keeps vibrating](#a-dualsense-keeps-vibrating-after-steam-stops-it) · [Xbox button prompts](#games-show-xbox-button-prompts-with-a-dualsense) · [Steam Deck](#a-steam-deck-has-no-gyro-trackpads-or-back-grips) |
 | Games | [Playnite](#playnite-does-not-launch) · [RTSS](#rtss-does-not-start-or-the-game-ignores-the-cap) · [Nightjar host control](#nightjar-cannot-close-a-game-or-change-radeon-settings) |
 | Reporting | [Logs and a useful report](#logs-and-a-useful-report) |
 
@@ -190,7 +190,7 @@ For a report, include the log from stream startup, especially `stream configured
 
 ## Rainbow bands or wrong colours on the virtual display with a Radeon GPU
 
-If text and layout are readable but smooth areas break into rainbow bands, and **Capture method → Desktop Duplication** looks right, check **AMD Software → Gaming → Graphics → Advanced → 10-Bit Pixel Format**. With it on, the virtual display's 8-bit picture can arrive with 10-bit colours in it. Turn it off, restart Windows and set **Capture method** back to **Automatic**. This fixed the picture on an RX 9060 XT ([#196](https://github.com/RamazanKara/Rubylight/issues/196)).
+If text and layout are readable but smooth areas break into rainbow bands, and **Capture method → Desktop Duplication** looks right, check **AMD Software → Gaming → Graphics → Advanced → 10-Bit Pixel Format**. With it on, the virtual display's 8-bit picture can arrive with 10-bit colours in it. Turn it off, restart Windows and set **Capture method** back to **Automatic**. This fixed the picture for the player who reported it ([#196](https://github.com/RamazanKara/Rubylight/issues/196)).
 
 ## PyroWave shows blurred grey blocks
 
@@ -252,7 +252,7 @@ Send the host log **from `CLIENT CONNECTED` through `CLIENT DISCONNECTED`**, plu
 
 Windows logs a `LiveKernelEvent` 141 (VIDEO_ENGINE_TIMEOUT_DETECTED), and the Radeon may stay in Device Manager error Code 31 until a reboot. This is the AMD driver's video encoder hanging inside an encode call. Rubylight's stall watch then logs `stream thread stopped making progress` with `phase=encoding`; its GPU query probe may answer, or wait about 3 s while Windows resets the engine. About 34 s later the encode call returns `DXGI_ERROR_DEVICE_RESET`. No host process can end a call blocked in the kernel driver, and ending the stream does not stop the reset.
 
-On the project's RX 7900 XT test host this happened with H.264, HEVC and AV1, SDR and HDR, with and without long-term references, at 63 to 399 Mbps, on drivers 32.0.31041.1004 and 32.0.32015.2008, and each time the driver then failed to bring the adapter back (live kernel events 193 and 1B0, Code 31).
+It can happen with H.264, HEVC and AV1, in SDR and HDR, with and without long-term references. The driver can then fail to bring the adapter back (live kernel events 193 and 1B0, Code 31).
 
 If it happens on your PC:
 
@@ -349,6 +349,16 @@ Check the stream card in the console first.
 - **"Xbox 360 (works without focus) controller unavailable"**: that controller type is chosen, but the installed gamepad driver is older and doesn't have it. Run the installer again with the gamepad driver selected, or choose another controller type.
 - **An Xbox controller does nothing at the lock screen and in Windows' menus, but works in most games**: after a second Windows session has closed, for example the one behind "I forgot my PIN" or another person's, Windows can go on handing part of the controller's input to it. A Bluetooth controller, or one that Rubylight creates, is then silent in programs that use Raw Input too. Start a stream with a controller, or restart Rubylight: an installed Rubylight repairs this when it starts and before it creates a controller, and a controller that is already connected then works again at once. A portable host can't: restart the PC.
 - **The controller works only while the game is the window in front**: Windows' Xbox drivers can limit controllers to that window. Choose **Xbox 360 (works without focus)** for that game or device ([Controllers](configuration.md#controllers)). If it still stops, the game itself pauses or ignores input in the background.
+
+## The numeric keypad moves the pointer
+
+Windows' **Mouse Keys** turn the numeric keypad into pointer controls. On a PC without a mouse, hosts up to 8.1.7 turned them on during a stream to keep the pointer visible, which also caught the keypad of the virtual keyboard. From 8.1.8, Rubylight does not turn Mouse Keys on while a stream uses the virtual keyboard. If you turned them on yourself, they stay on.
+
+1. Update Rubylight and reconnect.
+2. In Windows, open **Settings → Accessibility → Mouse** (Windows 10: **Ease of Access → Mouse**) and turn off **Mouse Keys** if you don't use them.
+3. Check that **Keyboard driver mode** under **Settings → Sound & controls** is on **Automatic**, for the device and the game too. Without the virtual keyboard, for example with **Windows injection**, Rubylight can still use Mouse Keys to show the pointer on a PC without a mouse. It puts your own setting back after the stream.
+
+If the keypad sends arrows and **Home** or **End** instead of digits, turn on Num Lock.
 
 ## Only LT and RT work in a game or menu
 

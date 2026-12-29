@@ -119,9 +119,23 @@ refresh rate, and Rubylight scales it for your device.
 - Game Mode only brings what Steam starts to the front. Add another program to Steam first, or
   stream it from Desktop Mode.
 - Touch and a stylus act as a mouse. Desktop Mode takes them as they are.
+- From 8.1.8, an optional Decky Loader plugin [manages the host from Quick Access](#manage-the-host-from-quick-access).
 
 Switching between Game Mode and Desktop Mode ends the login, and the stream with it. Connect again when
 the other mode is up.
+
+### Manage the host from Quick Access
+
+The optional Rubylight plugin for [Decky Loader](https://decky.xyz/) puts this PC's host into the Quick Access menu:
+
+- See whether Rubylight runs, who is streaming and in which format. **Disconnect viewer** ends that device's
+  streams. It stays paired, and the game keeps running.
+- Pair a device by its PIN or with a QR code for Nightjar.
+- Start, stop or restart the host's user service. Stopping or restarting ends every stream.
+
+The plugin belongs on the PC that runs the games and starts no streams itself. To play from a Steam Deck,
+use [Nightjar's own plugin](../client/docs/steam-deck.md#decky-loader-plugin) there.
+[Install the plugin](linux-install.md#decky-loader-plugin) from the release's `rubylight-decky.zip`.
 
 ## Work
 
@@ -217,6 +231,11 @@ Work opens all the same, and Rubylight's start page says why:
   choose **Software** explicitly. Automatic reports an unavailable hardware encoder.
   **Static area sharpening** works with 8-bit H.264 in software. It checks the encoder's
   treatment of static and moving regions before applying the setting.
+- When the bitrate changes during a VA-API stream, the packages' own FFmpeg gives the graphics card the new
+  rate with the next ordinary picture, in H.264, HEVC and AV1. No keyframe is needed, so a slower link gets no
+  extra burst of data and small changes apply too. With a distribution's FFmpeg, as in a package you
+  [built on Arch](linux-install.md#build-it-yourself), and with NVENC, a new rate starts the encoder over with a
+  keyframe. Changes of less than a tenth wait there for the next keyframe.
 - For software HEVC, Balanced gives rate control two frames’ worth of bits to
   keep motion closer to the target bitrate. This can make keyframes larger.
   The encoder still processes one frame at a time.

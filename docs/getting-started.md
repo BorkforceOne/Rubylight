@@ -2,7 +2,7 @@
 
 [Rubylight docs](README.md) › [Get started](README.md#get-started) · [Configuration](configuration.md) · [Troubleshooting](troubleshooting.md)
 
-Install Rubylight on the Windows PC that runs your games. Install a Moonlight-compatible client on the device you play from. Start with **Desktop** to check the picture, sound and controls before opening a game.
+Install Rubylight on the PC that runs your games. This guide covers Windows; for Linux, see [Install Rubylight on Linux](linux-install.md). Install a Moonlight-compatible client on the device you play from. Start with **Desktop** to check the picture, sound and controls before opening a game.
 
 [Before you start](#before-you-start) · [Install](#install-or-run-portable) · [Coming from another host](#coming-from-another-host) · [Open the console](#open-the-console) · [Pair a device](#pair-a-device-and-start-desktop) · [Stream formats](#choose-your-stream-format) · [Displays and updates](#virtual-displays-and-updates) · [Import a profile](#bring-an-existing-profile) · [Upgrading](#upgrading)
 
@@ -52,11 +52,12 @@ The portable package installs no service. Virtual displays and virtual controlle
 
 ### Install commands and updates
 
-What can be installed today, with one command where there is one. Rubylight (the host) is Windows only; every other row is Nightjar, the app you play with. Files are on the release pages of [Rubylight](https://github.com/RamazanKara/Rubylight/releases/latest) and [Nightjar](https://github.com/RamazanKara/nightjar/releases/latest); `<version>` stands for the version in their names.
+What can be installed today, with one command where there is one. The first two rows are Rubylight, the host. The others are Nightjar, the app you play with. Files are on the release pages of [Rubylight](https://github.com/RamazanKara/Rubylight/releases/latest) and [Nightjar](https://github.com/RamazanKara/nightjar/releases/latest); `<version>` stands for the version in their names.
 
 | System | Command or source | Maintained by | How updates come |
 | --- | --- | --- | --- |
 | Windows, Rubylight | `.\rubylight-setup-<version>.exe --quiet` in the download folder, or run it without `--quiet` to be asked. Without the questions it replaces another streaming host; add `--side-by-side` to keep that one | Rubylight | Rubylight offers them under **Settings → This PC → Updates** |
+| Linux, Rubylight | `curl -fsSL https://rubylight.de/install.sh \| sh` ([guide](linux-install.md)) | Rubylight | Rubylight offers them under **Settings → This PC → Updates**, or run the command again |
 | Windows, Nightjar | `.\nightjar-desktop-<version>-windows-x86_64-setup.exe /VERYSILENT` in the download folder (`arm64` for Windows on Arm) | Nightjar | Nightjar offers them with **Update now** |
 | macOS 13 and later | `brew install --cask ramazankara/tap/nightjar`, then [allow it once](../client/protocol/desktop/README.md#install) | Nightjar | **Update now** in Nightjar, or `brew upgrade --cask nightjar` |
 | Linux and Steam Deck, Flatpak | `flatpak install --user --from https://ramazankara.github.io/nightjar/flatpak/nightjar.flatpakref` (needs Flathub for the runtime) | Nightjar | Discover, GNOME Software or `flatpak update` |
@@ -69,7 +70,7 @@ What can be installed today, with one command where there is one. Rubylight (the
 | LG TV, webOS 4 and later | Add `https://ramazankara.github.io/nightjar/webos/repo.json` in Homebrew Channel ([guide](../client/docs/webos.md)) | Nightjar | Homebrew Channel |
 | iPhone, iPad | Sideload the `.ipa` ([guide](../client/docs/ios.md)) | Nightjar | By hand |
 
-On ARM Linux, use the files with `aarch64` in place of `x86_64`; the Flatpak and AUR commands pick the right one. Rubylight and Nightjar are not in winget, Scoop, Chocolatey, nixpkgs, Flathub or F-Droid. A package with their name there does not come from us.
+On ARM Linux, use Nightjar's files with `aarch64` in place of `x86_64`; the Flatpak and AUR commands pick the right one. Rubylight and Nightjar are not in winget, Scoop, Chocolatey, nixpkgs, Flathub or F-Droid. A package with their name there does not come from us.
 
 ### Install with a package manager
 

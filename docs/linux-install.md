@@ -45,10 +45,7 @@ system read-only, so Rubylight goes to `~/.local/lib/rubylight`: without a passw
 update leaves it alone. Set the console's password there. From then on Rubylight also starts with
 Game Mode. [What a Game Mode stream shows](linux.md#game-mode) is in the guide.
 
-To manage the host from Quick Access in Gaming Mode, follow the
-[Decky Loader setup guide](../rust/decky/README.md). When the latest release includes
-[rubylight-decky.zip](https://github.com/RamazanKara/Rubylight/releases/latest/download/rubylight-decky.zip),
-you can install it from that address. Its checksum is in `SHA256SUMS-linux` in the same release.
+To manage the host without leaving Game Mode, add the optional [Decky Loader plugin](#decky-loader-plugin).
 
 Your devices' controllers arrive as Xbox controllers. To let PlayStation and Nintendo controllers keep
 their motion sensors, touchpads and own buttons, run this once:
@@ -68,6 +65,25 @@ with `passwd` first.
 ```
 
 A private Work desktop needs `openbox` and `Xvfb`, which SteamOS doesn't have.
+
+## Decky Loader plugin
+
+This optional plugin manages the Rubylight host on this PC from Quick Access
+([what it does](linux.md#manage-the-host-from-quick-access)). It doesn't start streams. Releases from 8.1.8
+carry it beside the Linux packages as `rubylight-decky.zip`, with its checksum in `SHA256SUMS-linux`.
+
+1. Install Rubylight and set the console's password first, in Desktop Mode.
+2. Install [Decky Loader](https://decky.xyz/) and turn on **Developer mode** in its settings.
+3. Under **Developer → Install Plugin from URL**, enter this address:
+
+   ```
+   https://github.com/RamazanKara/Rubylight/releases/latest/download/rubylight-decky.zip
+   ```
+
+4. In Game Mode, open **Quick Access → Decky → Rubylight** and sign in with the console's username and password.
+
+The [plugin's guide](../rust/decky/README.md) covers pairing, its permissions and what to check when the panel
+can't connect.
 
 ## First launch
 
