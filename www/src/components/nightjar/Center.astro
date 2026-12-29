@@ -451,5 +451,14 @@ const t = words[lang].center
     .stage :global(.glass:has(.more:not([hidden]))) .meter {
       display: none;
     }
+
+    /* in a narrow window More leaves only the place of the left rail, which is gone then */
+    @container screen (width < 660px) {
+      .stage :global(.glass:has(.more:not([hidden]))) .corner {
+        inset-inline-start: var(--space-3);
+        flex-direction: column;
+        align-items: start;
+      }
+    }
   }
 </style>

@@ -22,7 +22,7 @@ const places: Record<string, string> = { picture: 'cc-strip', more: 'cc-more' }
 const word = (name: string) => ({ whole: !name.includes(' '), long: !name.includes(' ') && name.length > 13 })
 ---
 
-<div class="menu in-the-dark" id="control-center" data-menu data-words={JSON.stringify({ auto: said(say.auto), muted: said(say.muted), percent })} role="group" aria-label={said(say.title)}>
+<div class="menu in-the-dark" id="control-center" data-menu data-words={JSON.stringify({ auto: said(say.auto), muted: said(say.muted), percent })} role="group" tabindex="-1" aria-label={said(say.title)}>
   <p class="notice" role="status" data-notice></p>
   <div class="floor" data-floor>
     <div class="letters" data-letters aria-hidden="true" hidden>{letters.map((row) => <div>{[...row].map((key) => <kbd>{key}</kbd>)}</div>)}</div>
@@ -110,6 +110,7 @@ const word = (name: string) => ({ whole: !name.includes(' '), long: !name.includ
     font-size: calc(13 * var(--dp));
     font-weight: var(--weight-semibold);
     line-height: 1.2;
+    outline: none; /* it has the focus itself after a press beside its buttons, so that Escape works */
     pointer-events: none;
     user-select: none;
     -webkit-user-select: none;
@@ -231,7 +232,7 @@ const word = (name: string) => ({ whole: !name.includes(' '), long: !name.includ
     align-items: center;
     justify-content: center;
     gap: var(--gap);
-    min-inline-size: calc(48 * var(--dp));
+    min-inline-size: max(44px, 48 * var(--dp));
     block-size: calc(56 * var(--dp));
     padding-inline: calc(14 * var(--dp));
     background: var(--control);
@@ -457,7 +458,7 @@ const word = (name: string) => ({ whole: !name.includes(' '), long: !name.includ
   .value span {
     display: grid;
     place-items: center;
-    min-inline-size: calc(48 * var(--dp));
+    min-inline-size: max(44px, 48 * var(--dp));
     block-size: calc(56 * var(--dp));
     padding-inline: calc(14 * var(--dp));
     color: var(--ink-2);
@@ -561,7 +562,7 @@ const word = (name: string) => ({ whole: !name.includes(' '), long: !name.includ
   /* ---- a narrow one has no room for every tile: the highest `yields` of app.ts goes first ---- */
 
   @media (min-width: 720px) {
-    @container screen (width < 906px) {
+    @container screen (width < 940px) {
       .row [data-tile='pc_keyboard'] {
         display: none;
       }
@@ -589,6 +590,19 @@ const word = (name: string) => ({ whole: !name.includes(' '), long: !name.includ
 
     .row {
       grid-template-columns: minmax(0, 1fr) calc(128 * var(--dp)) minmax(0, 1fr);
+    }
+  }
+
+  /* German keeps room for Stummgeschaltet, which the sound says when it is off. */
+  @media (min-width: 720px) and (max-width: 999px) {
+    .row [data-tile='pc_keyboard']:where(:lang(de)) {
+      display: none;
+    }
+  }
+
+  @media (min-width: 720px) and (max-width: 879px) {
+    .row [data-tile='screenshot']:where(:lang(de)) {
+      display: none;
     }
   }
 
@@ -647,6 +661,10 @@ const word = (name: string) => ({ whole: !name.includes(' '), long: !name.includ
 
     .long {
       font-size: calc(11.5 * var(--dp));
+    }
+
+    .muted .state:lang(de) {
+      font-size: calc(10 * var(--dp));
     }
 
     /* the nearest to the thumb last, and the ways out beside Return to stream */
@@ -748,9 +766,12 @@ const word = (name: string) => ({ whole: !name.includes(' '), long: !name.includ
       flex-direction: column-reverse;
     }
 
+    /* not higher with two lines of words below the icon, or the rails would be too high */
     .row .tile {
       display: flex;
       min-block-size: calc(56 * var(--dp));
+      padding-block: 0;
+      line-height: 1.15;
     }
 
     .long {
@@ -796,8 +817,47 @@ const word = (name: string) => ({ whole: !name.includes(' '), long: !name.includ
       display: none;
     }
 
+    /* only its light has room beside Return to stream */
+    @container screen (width < 560px) {
+      .floor:has(.row:not([hidden])) .pill span {
+        display: none;
+      }
+    }
+
     .floor:has(.row:not([hidden])) .letters {
       margin-block-end: calc(72 * var(--dp));
+    }
+
+    /* Every word of the strip stays in sight: the narrowest windows have them a little smaller, and the longer German ones
+       leave Undo and Done a line of their own, as on an upright phone. */
+    .strip {
+      --dp: min(1px, 100cqi / 600);
+    }
+
+    @container screen (width < 740px) {
+      .strip:lang(de) {
+        display: grid;
+        grid-template-columns: auto minmax(0, 1fr) calc((100% - var(--gap)) / 2);
+        gap: var(--gap);
+      }
+
+      .control:lang(de) {
+        grid-column: 2 / -1;
+      }
+
+      .value:lang(de) {
+        flex-basis: 0;
+      }
+
+      .undo:lang(de) {
+        grid-column: span 2;
+      }
+
+      .undo:lang(de),
+      .done:lang(de) {
+        block-size: max(44px, 48 * var(--dp));
+        margin: 0;
+      }
     }
 
     /* rails that are too low for five each */

@@ -357,8 +357,8 @@ export const questions = {
       room: 'suspend',
       ask: { en: 'How much delay is there?', de: 'Wie groß ist die Verzögerung?' },
       say: {
-        en: `A picture took ${said(ready).en} from the PC to our handheld, over Wi-Fi, in October 2026. That’s less than half as long as it then stays on the screen at 60 frames per second. Rubylight times each one so that it arrives just before the screen refreshes. With a network cable on the PC and game mode on the TV, it gets faster still, and so it does with “Ultra low latency” in Nightjar for Android, Windows and Linux.`,
-        de: `Vom PC bis zu unserem Handheld brauchte ein Bild im Oktober 2026 über WLAN ${said(ready).de}. Das ist weniger als die Hälfte der Zeit, die es bei 60 Bildern pro Sekunde dann zu sehen ist. Rubylight schickt jedes so los, dass es kurz vor dem nächsten Bildwechsel ankommt. Mit einem Netzwerkkabel am PC und dem Spielemodus am Fernseher geht es noch schneller, und auch mit „Ultraniedrige Latenz“ in Nightjar für Android, Windows und Linux.`,
+        en: `Very little: even over Wi-Fi, a picture from the PC can be ready on your device after just ${said(ready).en}. That’s less than half as long as it then stays on the screen at 60 frames per second. Rubylight times each one so that it arrives just before the screen refreshes. With a network cable on the PC and game mode on the TV, it gets faster still, and so it does with “Ultra low latency” in Nightjar for Android, Windows and Linux.`,
+        de: `Sehr klein: Selbst über WLAN kann ein Bild vom PC schon nach ${said(ready).de} auf deinem Gerät bereitstehen. Das ist weniger als die Hälfte der Zeit, die es bei 60 Bildern pro Sekunde dann zu sehen ist. Rubylight schickt jedes so los, dass es kurz vor dem nächsten Bildwechsel ankommt. Mit einem Netzwerkkabel am PC und dem Spielemodus am Fernseher geht es noch schneller, und auch mit „Ultraniedrige Latenz“ in Nightjar für Android, Windows und Linux.`,
       },
       more: { text: { en: 'Feel what a delay is like', de: 'Spür, wie sich Verzögerung anfühlt' }, route: 'play' },
     },

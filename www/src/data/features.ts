@@ -309,8 +309,8 @@ export const features: Feature[] = [
     area: 'picture',
     name: { en: 'Ultra low latency', de: 'Ultraniedrige Latenz' },
     text: {
-      en: 'Every millisecond counts? This choice shows each picture as soon as it can. In our measurements on Android at 120 fps, that was about 4 ms sooner.',
-      de: 'Jede Millisekunde zählt? Diese Einstellung zeigt jedes Bild, sobald es geht. In unseren Messungen auf Android mit 120 fps war das etwa 4 ms früher.',
+      en: 'Every millisecond counts? This choice shows each picture as soon as it can and holds none back to even out motion. Good for fast games, where your reaction decides.',
+      de: 'Jede Millisekunde zählt? Diese Einstellung zeigt jedes Bild, sobald es geht, und hält keins zurück, um Bewegungen zu glätten. Gut für schnelle Spiele, in denen deine Reaktion entscheidet.',
     },
     on: ['android', 'windows', 'linux'],
     guide: 'nightjar/video-and-latency/#what-ultra-low-latency-leaves-out',
@@ -848,8 +848,8 @@ export const features: Feature[] = [
     area: 'controls',
     name: { en: 'Alt+Tab from a keyboard on Android', de: 'Alt+Tab von der Tastatur am Android-Gerät' },
     text: {
-      en: 'With a keyboard at your phone, tablet or TV, the Windows key and Alt+Tab go to the PC. In the app from GitHub, you turn on Nightjar’s keyboard service for that.',
-      de: 'Mit einer Tastatur an Handy, Tablet oder Fernseher gehen Windows-Taste und Alt+Tab an den PC. In der App von GitHub schaltest du dafür Nightjars Tastaturdienst ein.',
+      en: 'On Android 16.1 and newer, and on many Samsung devices, Alt+Tab and the Windows key go to the PC. On others, you can turn on a keyboard service that only the app from GitHub has.',
+      de: 'Ab Android 16.1 und auf vielen Samsung-Geräten gehen Alt+Tab und die Windows-Taste an den PC. Auf anderen schaltest du einen Tastaturdienst ein, den nur die App von GitHub hat.',
     },
     on: ['android'],
     guide: 'nightjar/settings/#keyboard',
@@ -1229,8 +1229,8 @@ export const features: Feature[] = [
     area: 'playing',
     name: { en: 'Half a second from Play to picture', de: 'Eine halbe Sekunde bis zum ersten Bild' },
     text: {
-      en: 'On our handheld over Wi-Fi, the first picture of a running game arrived 0.53 seconds after pressing “Play”.',
-      de: 'Auf unserem Handheld im WLAN war das erste Bild eines laufenden Spiels 0,53 Sekunden nach „Spielen“ da.',
+      en: 'Press “Play”, and the first picture of a running game can be there about half a second later, even over Wi-Fi.',
+      de: 'Drück „Spielen“, und das erste Bild eines laufenden Spiels kann schon etwa eine halbe Sekunde später da sein, auch im WLAN.',
     },
     on: 'nightjar',
     guide: 'everyday-use/#start-leave-and-end-a-game',

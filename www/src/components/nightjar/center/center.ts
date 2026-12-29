@@ -23,10 +23,14 @@ function center(root: HTMLElement) {
   const words: { auto: string; muted: string; percent: string } = JSON.parse(menu.dataset['words'] ?? '{}')
   const screen = menu.parentElement as HTMLElement
   const [floor, row, strip, more] = [one('floor'), one('row'), one('strip'), one('more')]
+  const resume = row.querySelector('[data-return]') as HTMLElement
   const pages = all('page')
   const names = all('area')
   const combos = all<HTMLButtonElement>('combo')
   const tile = (name: string) => one<HTMLButtonElement>(`tile="${name}"`)
+
+  /** Gives the focus to the first of these that can be seen and used. Escape is heard as long as something in the menu has it. */
+  const focus = (...ones: (HTMLElement | undefined)[]) => ones.find((one) => one?.offsetWidth && !one.matches(':disabled'))?.focus(quiet)
 
   // ---- what stands on the screen: the row, the strip for the picture in its place, or the panel with everything else
 
@@ -120,9 +124,14 @@ function center(root: HTMLElement) {
       mine()
       for (const other of combos) other.classList.toggle('down', on && other === combo)
       open(on)
-      if (on) row.querySelector<HTMLElement>('[data-return]')?.focus(quiet)
+      if (on) resume.focus(quiet)
     })
   }
+  // a window that gets narrower takes tiles out of the row, and maybe the one with the focus
+  new ResizeObserver(() => {
+    const held = document.activeElement as HTMLElement
+    if (row.contains(held)) focus(held, resume)
+  }).observe(screen)
   for (const button of all('return')) button.addEventListener('click', close)
   // as in the app, a press on the game beside the menu goes back to it too
   one('game').addEventListener('click', () => {
@@ -141,7 +150,7 @@ function center(root: HTMLElement) {
     button.addEventListener('click', () => {
       show('row')
       letters(true)
-      tile('pc_keyboard').focus(quiet)
+      focus(tile('pc_keyboard'), resume)
     })
   }
   for (const button of all('tells')) button.addEventListener('click', () => tell(button.dataset['tells'] ?? ''))
@@ -212,6 +221,7 @@ function center(root: HTMLElement) {
   // ---- the picture: each setting works at once, and Undo takes back what has changed since the strip came up
 
   const sliders = all<HTMLInputElement>('rate')
+  const knob = sliders.find((slider) => strip.contains(slider))
   const values = all<HTMLInputElement>('value')
   const settings = all<HTMLButtonElement>('setting')
   const [auto, less, greater, reset, done] = [one('auto'), one('step="-1"'), one('step="1"'), one('undo'), one('done')] as HTMLButtonElement[]
@@ -223,6 +233,7 @@ function center(root: HTMLElement) {
   const changed = () => now.auto !== before.auto || (!now.auto && now.at !== before.at) || Object.entries(now.chosen).some(([name, value]) => before.chosen[name] !== value)
 
   function paint() {
+    const held = document.activeElement
     const mbps = rate(now.at, lang)
     for (const slider of sliders) {
       slider.valueAsNumber = now.at
@@ -238,9 +249,9 @@ function center(root: HTMLElement) {
     if (less) less.disabled = now.auto || now.at === 0
     if (greater) greater.disabled = now.auto || now.at === rates.length - 1
     if (!reset || !done) return
-    const held = document.activeElement === reset
     reset.disabled = !changed()
-    if (held && reset.disabled) done.focus(quiet)
+    // what had the focus can't be used now: − or + at its end, the slider under Auto, or Undo
+    if (held?.matches(':disabled')) focus(held === reset ? done : knob, auto, done)
   }
 
   function undo() {
@@ -262,7 +273,7 @@ function center(root: HTMLElement) {
     choose(settings[0]?.dataset['setting'])
     paint()
     show('picture-strip')
-    ;(now.auto ? auto : strip.querySelector<HTMLElement>('[data-rate]'))?.focus(quiet)
+    focus(knob, auto)
   })
   settings.forEach((setting, i) => {
     setting.addEventListener('click', () => {

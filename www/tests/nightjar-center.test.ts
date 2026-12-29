@@ -190,6 +190,13 @@ test('every tile and line stands on the page the app puts it on', () => {
   assert.equal(areas.flatMap(({ tiles }) => tiles).filter(({ id }) => id === 'rate_change' || id === 'bitrate').length, 0)
 })
 
+test('the focus never goes to a tile alone that a narrower window takes out of the row', () => {
+  const [drawn = '', does = ''] = ['Menu.astro', 'center.ts'].map((file) => readFileSync(new URL(`../src/components/nightjar/center/${file}`, import.meta.url), 'utf8'))
+  const gone = [...drawn.matchAll(/([^{}]*)\{\s*display: none;\s*\}/g)].flatMap(([, where = '']) => [...where.matchAll(/data-tile='(\w+)'/g)].map(([, id = '']) => id))
+  assert.ok(gone.includes('pc_keyboard'))
+  for (const id of gone) assert.ok(!does.includes(`tile('${id}').focus(`), id)
+})
+
 test('a tile has the name and the controller button the app gives it', () => {
   const grid = [...app('protocol/policy/src/stream_menu.rs').matchAll(/\bgrid\(\s*"(\w+)",\s*(?:None|Some\(Hotkey::(\w+)\)),\s*l\("\w+", "([^"]+)"\)/g)]
   assert.ok(grid.length > 15)
