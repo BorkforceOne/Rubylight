@@ -303,7 +303,7 @@ pub(super) const CHOICES: &[(&str, bool, &[&str])] = &[
     ("dd_refresh_rate_option", false, &["auto", "prefer_highest", "disabled", "manual"]),
     ("dd_disconnect_behavior", false, &["restore", "keep_while_paused"]),
     ("remove_remote_monitor", false, &["never", "stream_end", "disconnect"]),
-    ("remote_takeover_confirm", false, &["always", "replace_only", "never"]),
+    ("remote_takeover_confirm", false, &["always", "quit_only", "replace_only", "never"]),
     ("frame_limiter_enable", true, &["auto", "always", "off", "true", "1", "yes", "on", "enabled", "enable", "false", "0", "no", "disabled", "disable", "none", "automatic"]),
     ("virtual_display_refresh", true, &["legacy", "enabled", "480hz", "vrr", "disabled", "0", "1", "480", "1000", "2x", "fixed-2x", "8x", "fixed-480hz", "enable", "true", "yes", "on", "smooth", "smoother", "fixed-1000hz", "1000hz", "disable", "false", "no", "off"]),
     ("rtss_frame_limit_type", true, &["auto", "async", "front edge sync", "back edge sync", "nvidia reflex", "reflex"]),
@@ -1001,11 +1001,12 @@ impl Config {
             }
         }
     }
-    /// Confirmation before another device quits or replaces the running app (`always` by default, `replace_only`, or `never`).
+    /// Confirmation before another device quits or replaces the running app (`always` by default, `quit_only`, `replace_only`, or `never`).
     pub fn remote_takeover_confirm(&self) -> RemoteTakeoverConfirm {
         let value = self.get("remote_takeover_confirm", "always");
         match unquote(value.trim()).to_ascii_lowercase().as_str() {
             "always" => RemoteTakeoverConfirm::Always,
+            "quit_only" => RemoteTakeoverConfirm::QuitOnly,
             "replace_only" => RemoteTakeoverConfirm::ReplaceOnly,
             "never" => RemoteTakeoverConfirm::Never,
             _ => {

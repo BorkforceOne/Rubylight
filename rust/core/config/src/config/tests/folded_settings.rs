@@ -953,46 +953,66 @@ fn nvenc_high_refresh_folds_into_nvenc_twopass_without_shadowing_explicit_choice
 #[test]
 fn remote_takeover_switches_fold_into_remote_takeover_confirm() {
     use super::{Config, RemoteTakeoverConfirm as C, migrate_overrides};
+    let terminate = "remote_monitor_terminate_on_first_request";
+    let replace = "remote_monitor_confirm_app_replacement";
+    let key = "remote_takeover_confirm";
+    let cases = [
+        (false, true, "always", C::Always),
+        (false, false, "quit_only", C::QuitOnly),
+        (true, true, "replace_only", C::ReplaceOnly),
+        (true, false, "never", C::Never),
+    ];
+    for (instant, confirm, name, expected) in cases {
+        let cfg = Config::parse(&format!("{terminate}={instant}\n{replace}={confirm}")).unwrap();
+        assert!(!cfg.values.contains_key(terminate));
+        assert!(!cfg.values.contains_key(replace));
+        cfg.validate_catalog_values().unwrap();
+        assert_eq!(cfg.remote_takeover_confirm(), expected);
+        assert_eq!(expected.confirms_quit(), !instant);
+        assert_eq!(expected.confirms_replacement(), confirm);
+
+        let mut both = serde_json::json!({(terminate): instant, (replace): confirm});
+        assert!(migrate_overrides(both.as_object_mut().unwrap()));
+        assert_eq!(both, serde_json::json!({(key): name}));
+
+        for value in [false, true] {
+            for (field, quit, replacement) in
+                [(terminate, !value, confirm), (replace, !instant, value)]
+            {
+                let mut partial = serde_json::json!({(field): value});
+                let layer = partial.as_object_mut().unwrap();
+                assert!(!migrate_overrides(layer));
+                cfg.fold_layer(layer);
+                let folded = layer[key].as_str().unwrap();
+                let result = Config::parse(&format!("{key}={folded}"))
+                    .unwrap()
+                    .remote_takeover_confirm();
+                assert_eq!(result.confirms_quit(), quit, "{field}={value} over {name}");
+                assert_eq!(
+                    result.confirms_replacement(),
+                    replacement,
+                    "{field}={value} over {name}"
+                );
+            }
+        }
+    }
     for (text, expected) in [
         ("", C::Always),
-        ("remote_monitor_terminate_on_first_request=false", C::Always),
         (
             "remote_monitor_terminate_on_first_request=true",
             C::ReplaceOnly,
         ),
-        (
-            "remote_monitor_terminate_on_first_request=true\nremote_monitor_confirm_app_replacement=true",
-            C::ReplaceOnly,
-        ),
-        ("remote_monitor_confirm_app_replacement=false", C::Never),
-        (
-            "remote_monitor_terminate_on_first_request=true\nremote_monitor_confirm_app_replacement=false",
-            C::Never,
-        ),
+        ("remote_monitor_confirm_app_replacement=false", C::QuitOnly),
         (
             "remote_takeover_confirm=always\nremote_monitor_confirm_app_replacement=false",
             C::Always,
         ),
     ] {
-        let cfg = Config::parse(text).unwrap();
-        assert!(
-            !cfg.values
-                .contains_key("remote_monitor_terminate_on_first_request"),
-            "{text}"
+        assert_eq!(
+            Config::parse(text).unwrap().remote_takeover_confirm(),
+            expected
         );
-        assert!(
-            !cfg.values
-                .contains_key("remote_monitor_confirm_app_replacement"),
-            "{text}"
-        );
-        assert_eq!(cfg.remote_takeover_confirm(), expected, "{text}");
     }
-    let mut layer = serde_json::json!({"remote_monitor_confirm_app_replacement": false})
-        .as_object()
-        .unwrap()
-        .clone();
-    assert!(migrate_overrides(&mut layer));
-    assert_eq!(layer["remote_takeover_confirm"], "never");
 }
 
 #[test]

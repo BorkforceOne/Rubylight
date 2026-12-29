@@ -7,10 +7,10 @@ export const settings: Setting[] = [
     key: 'remote_takeover_confirm',
     label: 'Confirm takeover from other devices',
     description: 'Require a second confirmation within 60 seconds before another paired device can quit or replace the running game.',
-    details: 'Always confirms both quitting and switching to a different app. Only when replacing allows instant quit while still confirming app switches. Never lets another device quit or replace immediately. Remote Monitor and Remote Input still attach without warning.',
+    details: 'Choose which actions need confirmation. Other actions take effect immediately. Remote Monitor and Remote Input still attach without warning.',
     category: 'library',
     group: 'App behavior',
-    control: { kind: 'select', options: [{ value: 'always', label: 'Always (quit and replace)' }, { value: 'replace_only', label: 'Only when replacing app' }, { value: 'never', label: 'Never (allow instant takeover)' }] },
+    control: { kind: 'select', options: [{ value: 'always', label: 'Always (quit and replace)' }, { value: 'quit_only', label: 'Only when quitting' }, { value: 'replace_only', label: 'Only when replacing app' }, { value: 'never', label: 'Never (allow instant takeover)' }] },
     default: 'always',
   },
   {

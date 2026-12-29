@@ -25,7 +25,7 @@ pub const REMOVE_REMOTE_MONITOR: &str = "remove_remote_monitor";
 /// The two switches folded into [`REMOVE_REMOTE_MONITOR`].
 pub const REMOTE_STREAM_END: &str = "remote_monitor_disconnect_on_stream_end";
 pub const REMOTE_CLIENT_DISCONNECT: &str = "remote_monitor_disconnect_on_client_disconnect";
-/// Confirmation before another device quits or replaces the running app (`always`, `replace_only`, `never`).
+/// Confirmation before another device quits or replaces the running app (`always`, `quit_only`, `replace_only`, `never`).
 pub const REMOTE_TAKEOVER_CONFIRM: &str = "remote_takeover_confirm";
 /// The two switches folded into [`REMOTE_TAKEOVER_CONFIRM`].
 pub const REMOTE_TERMINATE_FIRST: &str = "remote_monitor_terminate_on_first_request";
@@ -698,20 +698,19 @@ pub fn folded_remote_takeover_confirm_below(
     if terminate_first.is_none() && confirm_replace.is_none() {
         return None;
     }
-    let below = below.map(|below| unquote(below.trim()));
-    let read =
-        |value: Option<&str>, default: bool| value.and_then(parse_boolean).unwrap_or(default);
-    let confirm_rep = read(confirm_replace, below != Some("never"));
-    let term_first = read(
-        terminate_first,
-        matches!(below, Some("replace_only" | "never")),
-    );
-    Some(if !confirm_rep {
-        "never"
-    } else if term_first {
-        "replace_only"
-    } else {
-        "always"
+    let below = below.unwrap_or("always");
+    let below = unquote(below.trim()).to_ascii_lowercase();
+    let instant_quit = terminate_first
+        .and_then(parse_boolean)
+        .unwrap_or(matches!(below.as_str(), "replace_only" | "never"));
+    let replace = confirm_replace
+        .and_then(parse_boolean)
+        .unwrap_or(!matches!(below.as_str(), "quit_only" | "never"));
+    Some(match (instant_quit, replace) {
+        (false, true) => "always",
+        (false, false) => "quit_only",
+        (true, true) => "replace_only",
+        (true, false) => "never",
     })
 }
 
@@ -733,7 +732,6 @@ fn fold_remote_takeover_confirm_layer(
     let terminate_first = layer_text(layer, REMOTE_TERMINATE_FIRST);
     let confirm_replace = layer_text(layer, REMOTE_CONFIRM_REPLACE);
     let decided = layer_has_value(layer, REMOTE_TAKEOVER_CONFIRM)
-        || confirm_replace.as_deref().and_then(parse_boolean) == Some(false)
         || (terminate_first.is_some() && confirm_replace.is_some());
     if below.is_none() && !decided {
         return false;

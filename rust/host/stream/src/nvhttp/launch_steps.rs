@@ -54,8 +54,12 @@ pub fn validate_launch_request(
                     Some(QUIT_REFUSED.into()),
                 ));
             }
-            let guard = h.config.read().unwrap().remote_takeover_confirm()
-                == butterpollo_config::config::RemoteTakeoverConfirm::Always
+            let guard = h
+                .config
+                .read()
+                .unwrap()
+                .remote_takeover_confirm()
+                .confirms_quit()
                 && !same_device(&game.owner, &client.uuid);
             let mut confirmations = h.confirmations.lock().unwrap();
             if guard
@@ -471,8 +475,11 @@ pub(super) fn replace_launch_app(
             return Err(LaunchFailure(409, "Remote Input or Remote Monitor is running. Open Terminate first, then start this app.").into());
         }
         let generation = &current.as_ref().unwrap().generation;
-        if h.config.read().unwrap().remote_takeover_confirm()
-            != butterpollo_config::config::RemoteTakeoverConfirm::Never
+        if h.config
+            .read()
+            .unwrap()
+            .remote_takeover_confirm()
+            .confirms_replacement()
             && !replacement_confirmed(h, launch, generation)
         {
             return Err(LaunchFailure(410, "An app is already running. Launch this app again within 60 seconds to confirm that you want to close it.").into());

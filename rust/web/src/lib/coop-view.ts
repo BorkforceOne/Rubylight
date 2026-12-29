@@ -8,7 +8,7 @@ import { neutral } from './neutral';
  * The three states of the brief: `setup` (co-op isn't set up), `handler` (no handler for this game, or
  * the game not added in Nucleus Co-op yet) and `ready`. Around them: `hidden` (the app starts nothing,
  * or the host is older), `unavailable` (this PC can't run co-op: setting it up would be for nothing),
- * `launcher` (a launcher's link starts the app, so no handler can match it), `failed` (the folder chosen
+ * `launcher` (a launcher link can offer split screen but other modes need the game’s .exe), `failed` (the folder chosen
  * can't run Nucleus Co-op, and why), `broken` (the handlers didn't load), `taken` (another app of the same
  * name already lists the co-op entry, so the library shows this one's nowhere), `anti_cheat` (the game
  * ships anti-cheat, so neither co-op nor background streams hook it) and `refused` (Rubylight's own handler
@@ -180,7 +180,9 @@ export function playTogether(status: CoopStatus, app: string): PlayTogetherView 
   if (game.status === 'launcher') {
     return {
       kind: 'launcher',
-      text: `Co-op finds a game by its .exe, and ${game.name} starts through a launcher. To play it together, put the game’s .exe in Program or command above and save.`,
+      text: splitScreenApp(status, app)
+        ? 'You can set up split screen on one TV now. For other co-op modes only, enter the game’s .exe in Program or command above and save.'
+        : `Co-op finds a game by its .exe, and ${game.name} starts through a launcher. To play it together, put the game’s .exe in Program or command above and save.`,
     };
   }
   switch (status.install.state) {

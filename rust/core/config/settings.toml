@@ -3907,10 +3907,10 @@ category = "library"
 group = "App behavior"
 label = "Confirm takeover from other devices"
 description = "Require a second confirmation within 60 seconds before another paired device can quit or replace the running game."
-details = "Always confirms both quitting and switching to a different app. Only when replacing allows instant quit while still confirming app switches. Never lets another device quit or replace immediately. Remote Monitor and Remote Input still attach without warning."
+details = "Choose which actions need confirmation. Other actions take effect immediately. Remote Monitor and Remote Input still attach without warning."
 validate = { kind = "select" }
-control = { kind = "select", options = [{ value = "always", label = "Always (quit and replace)" }, { value = "replace_only", label = "Only when replacing app" }, { value = "never", label = "Never (allow instant takeover)" }] }
-rust_accessor = { kind = "enum_ci", method = "remote_takeover_confirm", ret = "RemoteTakeoverConfirm", variants = [["always", "RemoteTakeoverConfirm::Always"], ["replace_only", "RemoteTakeoverConfirm::ReplaceOnly"], ["never", "RemoteTakeoverConfirm::Never"]], doc = "Confirmation before another device quits or replaces the running app (`always` by default, `replace_only`, or `never`)." }
+control = { kind = "select", options = [{ value = "always", label = "Always (quit and replace)" }, { value = "quit_only", label = "Only when quitting" }, { value = "replace_only", label = "Only when replacing app" }, { value = "never", label = "Never (allow instant takeover)" }] }
+rust_accessor = { kind = "enum_ci", method = "remote_takeover_confirm", ret = "RemoteTakeoverConfirm", variants = [["always", "RemoteTakeoverConfirm::Always"], ["quit_only", "RemoteTakeoverConfirm::QuitOnly"], ["replace_only", "RemoteTakeoverConfirm::ReplaceOnly"], ["never", "RemoteTakeoverConfirm::Never"]], doc = "Confirmation before another device quits or replaces the running app (`always` by default, `quit_only`, `replace_only`, or `never`)." }
 
 [[setting]]
 key = "frame_limiter_enable"

@@ -322,6 +322,9 @@ test('split screen starts a fresh, unsaved app only for the checked game', () =>
     elevated: true, gamepad: 'vhf_xbox_one', 'allow-client-commands': false,
   });
   const launcherHtml = html(launcherWithSplit);
+  assert.match(launcherHtml, /You can set up split screen on one TV now/);
+  assert.match(launcherHtml, /For other co-op modes only, enter the game’s \.exe/);
+  assert.doesNotMatch(launcherHtml, /To play it together|Playing on one TV/);
   assert.match(launcherHtml, /Set up split screen/);
   assert.match(launcherHtml, /On the first start, Windows may ask once for administrator approval/);
   assert.doesNotMatch(launcherHtml, /nucleus/i);

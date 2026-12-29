@@ -797,6 +797,10 @@ A program that a preparation command, its undo or a PC command's undo starts and
 
 <a id="close-apps-on-disconnect"></a>
 
+## Confirm takeover from other devices
+
+`remote_takeover_confirm` asks another paired device to repeat an action within 60 seconds. Choose `always` (the default) for both quitting and replacing the running app, `quit_only` or `replace_only` for one action, or `never` for neither.
+
 ## Quit game when everyone leaves
 
 **Settings → Games → App behavior → Quit game when everyone leaves** (`terminate_on_pause`, default `false`) closes the running app after its last streaming device leaves. When off, the app stays running so a device can reconnect. Input-only connections do not keep the app running. The setting takes effect the next time an app starts, including apps started before Windows sign-in.

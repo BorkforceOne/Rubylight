@@ -94,7 +94,7 @@
 {#snippet splitScreenAction()}
   {#if split}
     <div>
-      <p class="lead">Playing on one TV?</p>
+      {#if view?.kind !== 'launcher'}<p class="lead">Playing on one TV?</p>{/if}
       <p class="muted note">Add a separate game that opens the co-op helper as administrator with Xbox One controllers. Choose the players and layout there.</p>
       <p class="muted note">{SPLIT_SCREEN_FIRST_RUN}</p>
       <Button icon="plus" disabled={draft.changed || busy !== ''} onclick={() => split && onsplit(split)}>Set up split screen</Button>

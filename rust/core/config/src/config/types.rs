@@ -126,10 +126,22 @@ pub enum RemoveRemoteMonitor {
 pub enum RemoteTakeoverConfirm {
     /// Require confirmation before quitting or replacing the running app.
     Always,
+    /// Confirm quitting, but allow switching apps immediately.
+    QuitOnly,
     /// Allow instant quit, but confirm before replacing with a different app.
     ReplaceOnly,
     /// Allow another paired device to quit or replace immediately.
     Never,
+}
+
+impl RemoteTakeoverConfirm {
+    pub fn confirms_quit(self) -> bool {
+        matches!(self, Self::Always | Self::QuitOnly)
+    }
+
+    pub fn confirms_replacement(self) -> bool {
+        matches!(self, Self::Always | Self::ReplaceOnly)
+    }
 }
 
 /// `keyboard_layout`: the layout the host types a device's keys with.
