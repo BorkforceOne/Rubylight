@@ -39,6 +39,9 @@ pub(crate) struct RetainedWork {
     /// External driver fences (`(fence, target, driver_gone)`) signaled from the host
     /// ONLY once `driver_gone()` confirms the driver process exited.
     pub(crate) driver_waits: Vec<(ID3D12Fence, u64, DriverGoneCheck)>,
+    /// External GPU work (such as a D3D11 copy whose fence `Signal` failed) that has no
+    /// signaled fence value to poll; keep these resources alive until device removal.
+    pub(crate) unsignaled_external: bool,
     pub(crate) skip_drop_wait: bool,
     /// Since when, for work of a queue beside the conversions' ([`Compute::beside`]). Nothing
     /// waits for it on the CPU, and it never holds back a new conversion queue: what it can pile
@@ -116,6 +119,7 @@ impl RetainedWork {
             tail,
             waits: Vec::new(),
             driver_waits: Vec::new(),
+            unsignaled_external: false,
             skip_drop_wait: false,
             beside_since: compute.parent.is_some().then(Instant::now),
             objects: Vec::new(),
@@ -172,6 +176,9 @@ impl RetainedWork {
     fn external_complete(&self) -> bool {
         if crate::device_loss::DeviceLost::d3d12(&self.device).is_some() {
             return true;
+        }
+        if self.unsignaled_external {
+            return false;
         }
         // SAFETY: Every queried fence is retained by this bundle. Device
         // removal is handled above, not mistaken for a completed UINT64_MAX.

@@ -276,6 +276,10 @@ pub(super) struct Path {
     read: (ID3D12Fence, ID3D11Fence),
     /// The value of the last such copy whose `Signal` succeeded.
     reads: u64,
+    /// Fence value for a D3D11 copy that has been queued onto `context` whose `Signal` has not
+    /// yet succeeded. Kept so teardown retains `shared` and `last_destination` even when `Signal`
+    /// fails.
+    pending_copy: Option<u64>,
     context: ID3D11DeviceContext4,
     lock: ID3D11Multithread,
     converter: Converter,
@@ -371,6 +375,7 @@ impl Path {
             shared,
             read: (read, read11),
             reads: 0,
+            pending_copy: None,
             context: gpu.context.cast()?,
             lock: gpu.context.cast()?,
             converter,
@@ -458,6 +463,10 @@ impl Convert for Path {
     }
 
     fn convert(&mut self, picture: &Picture<'_>, destination: &ID3D11Texture2D) -> Result<()> {
+        anyhow::ensure!(
+            self.pending_copy.is_none(),
+            "previous Quick Sync D3D11 copy has no confirmed completion signal"
+        );
         if self.reads > 0 {
             // Passed long ago, unless the encoder failed with the last picture.
             wait_fence_until(&self.read.0, self.reads, Instant::now() + LIMIT)
@@ -523,6 +532,10 @@ impl Convert for Path {
             ..Default::default()
         };
         let next = self.reads + 1;
+        // Track the outstanding copy and destination before queuing `CopySubresourceRegion` so
+        // teardown still retains `shared` and `destination` if `Signal` fails.
+        self.last_destination = Some(destination.clone());
+        self.pending_copy = Some(next);
         let signalled = {
             let _locked = ContextLock::enter(&self.lock);
             // SAFETY: both textures belong to this device and have the same format, the box lies
@@ -543,10 +556,33 @@ impl Convert for Path {
                 signalled
             }
         };
-        self.last_destination = Some(destination.clone());
         signalled.context("handing the converted picture to Quick Sync")?;
         self.reads = next;
+        self.pending_copy = None;
         Ok(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadFenceTeardown {
+    None,
+    Wait(u64),
+    Unsignaled { prior: u64 },
+}
+
+/// Decides how teardown waits on Quick Sync's D3D11 read fence. An unsignaled queued copy
+/// retries `Signal` once; if that still fails, teardown retains resources until device removal
+/// (while still waiting on any prior signaled copy).
+fn teardown_read_fence(
+    reads: u64,
+    pending_copy: Option<u64>,
+    retry_signal_ok: bool,
+) -> ReadFenceTeardown {
+    match pending_copy {
+        Some(pending) if retry_signal_ok => ReadFenceTeardown::Wait(pending),
+        Some(_) => ReadFenceTeardown::Unsignaled { prior: reads },
+        None if reads > 0 => ReadFenceTeardown::Wait(reads),
+        None => ReadFenceTeardown::None,
     }
 }
 
@@ -557,8 +593,33 @@ impl Drop for Path {
         // complete (or the device is lost). Because `read.0` is an external wait, an unfinished
         // D3D11 copy retains these resources without falsely retiring a healthy compute queue.
         let mut work = RetainedWork::new(&self.compute, &self.compute.queue);
-        if self.reads > 0 {
-            work.waits.push((self.read.0.clone(), self.reads));
+        let prior_reads = self.reads;
+        let pending_copy = self.pending_copy;
+        let retry_signal_ok = pending_copy.is_some_and(|pending| {
+            let _locked = ContextLock::enter(&self.lock);
+            // SAFETY: `context` and `read.1` are live on this device and the context lock is held.
+            let ok = unsafe {
+                let signalled = self.context.Signal(&self.read.1, pending);
+                self.context.Flush();
+                signalled.is_ok()
+            };
+            if ok {
+                self.reads = pending;
+                self.pending_copy = None;
+            }
+            ok
+        });
+        match teardown_read_fence(prior_reads, pending_copy, retry_signal_ok) {
+            ReadFenceTeardown::None => {}
+            ReadFenceTeardown::Wait(value) => {
+                work.waits.push((self.read.0.clone(), value));
+            }
+            ReadFenceTeardown::Unsignaled { prior } => {
+                if prior > 0 {
+                    work.waits.push((self.read.0.clone(), prior));
+                }
+                work.unsignaled_external = true;
+            }
         }
         match &self.output {
             Output::Direct { target } => {
@@ -608,5 +669,38 @@ unsafe fn copy_planes(
         unsafe { list.CopyTextureRegion(&to, 0, 0, 0, &from, None) };
         drop(ManuallyDrop::into_inner(from.pResource));
         drop(ManuallyDrop::into_inner(to.pResource));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ReadFenceTeardown, teardown_read_fence};
+
+    #[test]
+    fn teardown_retains_unsignaled_d3d11_copy_when_signal_fails() {
+        assert_eq!(teardown_read_fence(0, None, false), ReadFenceTeardown::None);
+        assert_eq!(
+            teardown_read_fence(3, None, false),
+            ReadFenceTeardown::Wait(3)
+        );
+        // Signal failed during convert, recovered by retry in Drop: wait for the pending value.
+        assert_eq!(
+            teardown_read_fence(0, Some(1), true),
+            ReadFenceTeardown::Wait(1)
+        );
+        assert_eq!(
+            teardown_read_fence(3, Some(4), true),
+            ReadFenceTeardown::Wait(4)
+        );
+        // Signal failed in both convert and Drop: keep resources until device removal,
+        // without dropping the prior signaled fence wait.
+        assert_eq!(
+            teardown_read_fence(0, Some(1), false),
+            ReadFenceTeardown::Unsignaled { prior: 0 }
+        );
+        assert_eq!(
+            teardown_read_fence(3, Some(4), false),
+            ReadFenceTeardown::Unsignaled { prior: 3 }
+        );
     }
 }
