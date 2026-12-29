@@ -19,7 +19,7 @@ owner exits, so a crashed stage never leaves a lane taken and no lane file is
 ever removed. Cargo and Gradle lock their own target and cache folders against
 a surviving child.
 """
-import argparse, collections, ctypes, datetime, math, os, pathlib, re, shutil, subprocess, sys, threading, time, uuid
+import argparse, collections, contextlib, ctypes, datetime, math, os, pathlib, re, shutil, signal, subprocess, sys, threading, time, uuid
 
 def _user_cache_dir():
     xdg = os.environ.get('XDG_CACHE_HOME', '').strip()
@@ -314,6 +314,7 @@ def peek(path):
 
 NORMAL_PRIORITY_CLASS = 0x00000020
 BELOW_NORMAL_PRIORITY_CLASS = 0x00004000
+POSIX_BUILD_NICE = 10
 NORMAL_PRIORITY_ENV = 'RUBYLIGHT_BUILD_NORMAL_PRIORITY'
 
 
@@ -321,7 +322,7 @@ def lower_handle_priority(handle):
     """Lower a Windows process from Normal to BelowNormal so parallel Cargo/Gradle builds
     never starve DWM or user-mode desktop input hooks (`WH_MOUSE_LL`), while still using
     100% of idle cores. Leaves non-Normal processes (e.g. High-priority stream hosts) alone."""
-    if os.name != 'nt' or not isinstance(handle, int) or handle <= 0:
+    if os.name != 'nt' or isinstance(handle, bool) or not isinstance(handle, int) or handle <= 0:
         return False
     if os.environ.get(NORMAL_PRIORITY_ENV, '').strip() == '1':
         return False
@@ -334,9 +335,33 @@ def lower_handle_priority(handle):
     return bool(kernel.SetPriorityClass(handle, BELOW_NORMAL_PRIORITY_CLASS))
 
 
+def lower_process_priority(pid=0):
+    """Lower a POSIX process from nice 0 to POSIX_BUILD_NICE so parallel Cargo/Gradle
+    builds yield to agents, SSH, and the desktop under load while still using 100% of
+    idle cores. Leaves already-niced (>0) or elevated (<0) processes alone."""
+    if os.name == 'nt' or not hasattr(os, 'getpriority') or not hasattr(os, 'setpriority'):
+        return False
+    if os.environ.get(NORMAL_PRIORITY_ENV, '').strip() == '1':
+        return False
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid < 0:
+        return False
+    try:
+        if os.getpriority(os.PRIO_PROCESS, pid) != 0:
+            return False
+        os.setpriority(os.PRIO_PROCESS, pid, POSIX_BUILD_NICE)
+        return True
+    except OSError:
+        return False
+
+
 def wait_child(child):
     """Keep the lease until the command exits, including while it handles Ctrl+C."""
-    lower_handle_priority(getattr(child, '_handle', None))
+    if os.name == 'nt':
+        lower_handle_priority(getattr(child, '_handle', None))
+    else:
+        pid = getattr(child, 'pid', None)
+        if not isinstance(pid, bool) and isinstance(pid, int) and pid > 0:
+            lower_process_priority(pid)
     while True:
         try:
             return child.wait()
@@ -370,6 +395,7 @@ def end_children_with_me():
     dev check leaves no build running in a slot it no longer holds (lane handles end with
     this process, not with its children). Best effort: False when Windows refuses."""
     if os.name != 'nt':
+        lower_process_priority(0)
         return False
     from ctypes import wintypes
 
@@ -423,6 +449,14 @@ def _sync_lanes_env():
 
 def held_lanes():
     with _LANES_LOCK:
+        return {p for p in os.environ.get(LANES_ENV, '').split(os.pathsep) if p}
+
+
+def inherited_lanes():
+    """Lane files already held by an ancestor process (excluding sibling threads here)."""
+    with _LANES_LOCK:
+        if _ACTIVE_LANES:
+            return set(_EXTERNAL_LANES or ())
         return {p for p in os.environ.get(LANES_ENV, '').split(os.pathsep) if p}
 
 
@@ -574,7 +608,7 @@ class FileSlot:
         self.guard = None
 
     def try_take(self, label):
-        if own_exclusive(self.path):
+        if own_exclusive(self.path) or str(self.path) in inherited_lanes():
             return True
         try:
             self.text, self.guard = _claim_file(self.path, label)
@@ -946,7 +980,25 @@ def builds_without_target_dir(cargo_args):
     return True
 
 
-def main(argv=None):
+def _ancestor_owns_lane(lane, directory=None):
+    """Whether an ancestor process already holds the exclusive BUILD-LOCK or this lane,
+    so a nested wrapper can run directly without AB-BA deadlocking against a new BUILD-LOCK
+    or PRIORITY waiter draining the ancestor's lane."""
+    if own_exclusive(lock_directory(directory) / 'BUILD-LOCK'):
+        return True
+    if lane == 'gradle':
+        gradle_lock = gradle_lane(directory) / 'BUILD-LOCK'
+        return own_exclusive(gradle_lock) or str(gradle_lock) in inherited_lanes()
+    return False
+
+
+def _exit_code(returncode):
+    if os.name != 'nt' and isinstance(returncode, int) and returncode < 0:
+        return 128 + (-returncode)
+    return returncode
+
+
+def main(argv=None, _from_cli=False):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--lock-directory')
     parser.add_argument('--timeout', type=float, default=1800)
@@ -985,13 +1037,59 @@ def main(argv=None):
         if args.drain:
             drain(args.lock_directory, args.timeout)
             return 0
-        lease = StageLease(LANE_GROUPS[args.lane](args.lock_directory), args.lock_directory, args.label, args.timeout) if args.lane else BuildLock(args.lock_directory, args.label, args.timeout)
-        with lease:
-            return wait_child(subprocess.Popen(command, env=build_env()))
+        if args.lane and _ancestor_owns_lane(args.lane, args.lock_directory):
+            lease = contextlib.nullcontext()
+        elif args.lane:
+            lease = StageLease(LANE_GROUPS[args.lane](args.lock_directory), args.lock_directory, args.label, args.timeout)
+        else:
+            lease = BuildLock(args.lock_directory, args.label, args.timeout)
+        active_child = [None]
+        lease_entered = [False]
+        terminated = [False]
+        install_sigterm = (
+            os.name != 'nt'
+            and hasattr(signal, 'SIGTERM')
+            and threading.current_thread() is threading.main_thread()
+        )
+        previous_sigterm = None
+        if install_sigterm:
+            def _on_sigterm(_signum, _frame):
+                terminated[0] = True
+                if not lease_entered[0]:
+                    raise SystemExit(128 + signal.SIGTERM)
+                proc = active_child[0]
+                if proc is not None:
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+            previous_sigterm = signal.signal(signal.SIGTERM, _on_sigterm)
+        try:
+            with lease:
+                lease_entered[0] = True
+                if _from_cli and os.name != 'nt':
+                    lower_process_priority(0)
+                child_env = build_env()
+                if args.lock_directory is not None:
+                    child_env['RUBYLIGHT_LOCK_DIRECTORY'] = str(lock_directory(args.lock_directory))
+                if terminated[0]:
+                    return 128 + signal.SIGTERM
+                proc = subprocess.Popen(command, env=child_env)
+                active_child[0] = proc
+                if terminated[0]:
+                    try:
+                        proc.terminate()
+                    except OSError:
+                        pass
+                rc = wait_child(proc)
+                return (128 + signal.SIGTERM) if (terminated[0] and rc == 0) else _exit_code(rc)
+        finally:
+            if install_sigterm and previous_sigterm is not None:
+                signal.signal(signal.SIGTERM, previous_sigterm)
     except (OSError, RuntimeError) as error:
         print(str(error), file=sys.stderr)
         return 1
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(_from_cli=True))

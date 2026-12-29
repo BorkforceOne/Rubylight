@@ -1,4 +1,4 @@
-import concurrent.futures, contextlib, io, json, os, pathlib, queue, shutil, subprocess, sys, tempfile, threading, time, unittest
+import concurrent.futures, contextlib, io, json, os, pathlib, queue, shutil, signal, subprocess, sys, tempfile, threading, time, unittest
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -966,6 +966,333 @@ class CargoHint(unittest.TestCase):
             out = child.stdout.read().strip()
             child.stdout.close()
             self.assertEqual(out, hex(build_lock.NORMAL_PRIORITY_CLASS))
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX nice levels')
+    def test_posix_priority_lowering_respects_normal_only_and_opt_out(self):
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop(build_lock.NORMAL_PRIORITY_ENV, None)
+            with mock.patch.object(os, 'getpriority', return_value=0) as gp, \
+                    mock.patch.object(os, 'setpriority') as sp:
+                self.assertTrue(build_lock.lower_process_priority(1234))
+                gp.assert_called_once_with(os.PRIO_PROCESS, 1234)
+                sp.assert_called_once_with(os.PRIO_PROCESS, 1234, build_lock.POSIX_BUILD_NICE)
+            for existing in (5, 10, -4):
+                with mock.patch.object(os, 'getpriority', return_value=existing), \
+                        mock.patch.object(os, 'setpriority') as sp:
+                    self.assertFalse(build_lock.lower_process_priority(1234))
+                    sp.assert_not_called()
+            self.assertFalse(build_lock.lower_process_priority(True))
+            self.assertFalse(build_lock.lower_process_priority(-1))
+        with mock.patch.dict(os.environ, {build_lock.NORMAL_PRIORITY_ENV: '1'}):
+            with mock.patch.object(os, 'getpriority', return_value=0), \
+                    mock.patch.object(os, 'setpriority') as sp:
+                self.assertFalse(build_lock.lower_process_priority(1234))
+                sp.assert_not_called()
+        if hasattr(os, 'getpriority') and os.getpriority(os.PRIO_PROCESS, 0) == 0:
+            probe = 'import os; print(os.getpriority(os.PRIO_PROCESS, 0))'
+            with tempfile.TemporaryDirectory() as directory:
+                env = dict(os.environ)
+                env.pop(build_lock.NORMAL_PRIORITY_ENV, None)
+                res = subprocess.run([sys.executable, build_lock.__file__, '--lock-directory', directory,
+                                      '--lane', 'web', '--', sys.executable, '-c', probe],
+                                     env=env, capture_output=True, text=True, timeout=20)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(res.stdout.strip(), str(build_lock.POSIX_BUILD_NICE))
+                env[build_lock.NORMAL_PRIORITY_ENV] = '1'
+                res = subprocess.run([sys.executable, build_lock.__file__, '--lock-directory', directory,
+                                      '--lane', 'web', '--', sys.executable, '-c', probe],
+                                     env=env, capture_output=True, text=True, timeout=20)
+                self.assertEqual(res.returncode, 0, res.stderr)
+                self.assertEqual(res.stdout.strip(), '0')
+
+
+class GradleWrapperLane(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(temp.cleanup)
+        self.root = pathlib.Path(temp.name)
+        self.lock_dir = self.root / 'locks'
+        self.lock_dir.mkdir()
+        self.gradlew = pathlib.Path(__file__).resolve().parents[1] / 'client' / 'gradlew'
+        self.children = []
+
+    def tearDown(self):
+        for child in self.children:
+            kill_tree(child)
+
+    def _clean_env(self, **extra):
+        env = dict(os.environ)
+        for name in (build_lock.OWNER_ENV, build_lock.PATH_ENV, build_lock.LANES_ENV,
+                     build_lock.POOL_ENV, build_lock.GRADLE_ENV, 'RUBYLIGHT_LOCK_DIRECTORY',
+                     'RUBYLIGHT_GRADLEW_LOCKED', 'RUBYLIGHT_NO_GRADLE_LOCK', 'CI'):
+            env.pop(name, None)
+        env['RUBYLIGHT_LOCK_DIRECTORY'] = str(self.lock_dir)
+        env.update(extra)
+        return env
+
+    def _make_fake_java(self, exit_code=0):
+        java_home = self.root / 'fake-jdk'
+        java_bin = java_home / 'bin' / 'java'
+        java_bin.parent.mkdir(parents=True, exist_ok=True)
+        marker = self.root / 'java.ran'
+        java_bin.write_text(
+            '#!/bin/sh\n'
+            f'printf "%s\\n" "$*" >> "{marker}"\n'
+            f'exit {exit_code}\n',
+            encoding='utf-8',
+        )
+        java_bin.chmod(0o755)
+        return java_home, marker
+
+    def test_nested_gradle_lane_reuses_ancestor_lane_and_exclusive_lock(self):
+        env = self._clean_env()
+        lock_file = self.lock_dir / 'gradle-lane' / 'BUILD-LOCK'
+        with mock.patch.dict(os.environ, env, clear=True):
+            groups = build_lock.LANE_GROUPS['gradle'](self.lock_dir)
+            with build_lock.StageLease(groups, self.lock_dir, 'outer-gradle', 5, poll=.01, say=lambda *a, **k: None):
+                before = lock_file.read_text()
+                res = subprocess.run([sys.executable, build_lock.__file__, '--lock-directory', str(self.lock_dir),
+                                      '--lane', 'gradle', '--timeout', '0', '--',
+                                      sys.executable, '-c', 'import sys; sys.exit(9)'],
+                                     capture_output=True, text=True, timeout=20)
+                self.assertEqual(res.returncode, 9, res.stdout + res.stderr)
+                self.assertEqual(lock_file.read_text(), before)
+            self.assertFalse(lock_file.exists())
+
+            # Exclusive lock on gradle-lane directly (documented manual form) must not nest gradle-lane/gradle-lane.
+            lane_dir = self.lock_dir / 'gradle-lane'
+            with build_lock.BuildLock(lane_dir, 'manual-gradle', 5, poll=.01, drain=False):
+                before = lock_file.read_text()
+                res = subprocess.run([sys.executable, build_lock.__file__, '--lane', 'gradle', '--timeout', '0', '--',
+                                      sys.executable, '-c', 'import sys; sys.exit(5)'],
+                                     capture_output=True, text=True, timeout=20)
+                self.assertEqual(res.returncode, 5, res.stdout + res.stderr)
+                self.assertEqual(lock_file.read_text(), before)
+                self.assertFalse((lane_dir / 'gradle-lane').exists())
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX gradlew wrapper')
+    def test_gradlew_waits_for_gradle_lane_and_bypasses_info_flags(self):
+        java_home, marker = self._make_fake_java(exit_code=11)
+        env = self._clean_env(JAVA_HOME=str(java_home))
+
+        # Hold gradle-lane in a separate process until stop file is created.
+        held = self.root / 'held'
+        stop = self.root / 'stop'
+        holder = subprocess.Popen(
+            [sys.executable, build_lock.__file__, '--lock-directory', str(self.lock_dir),
+             '--lane', 'gradle', '--timeout', '10', '--',
+             sys.executable, '-c', HOLD, str(held), '30', str(stop)],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        self.children.append(holder)
+        deadline = time.monotonic() + 15
+        while not held.exists():
+            self.assertIsNone(holder.poll())
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.01)
+
+        # Info/control flags (--status) must bypass the lock immediately.
+        status_res = subprocess.run([str(self.gradlew), '--status'], env=env,
+                                    capture_output=True, text=True, timeout=15)
+        self.assertEqual(status_res.returncode, 11, status_res.stderr)
+        self.assertTrue(marker.exists())
+        marker.unlink()
+
+        # Build tasks must wait for gradle-lane, then run and return the exact exit code.
+        waiter = subprocess.Popen([str(self.gradlew), ':app:testDebugUnitTest'], env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.children.append(waiter)
+        wait_line = ''
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            line = waiter.stdout.readline()
+            if not line:
+                break
+            if 'gradle slots busy' in line:
+                wait_line = line
+                break
+        self.assertIn('gradle slots busy', wait_line)
+        self.assertIsNone(waiter.poll())
+        self.assertFalse(marker.exists())
+
+        stop.touch()
+        holder.wait(timeout=15)
+        _, err = waiter.communicate(timeout=15)
+        self.assertEqual(waiter.returncode, 11, err)
+        self.assertTrue(marker.exists())
+        self.assertIn(':app:testDebugUnitTest', marker.read_text(encoding='utf-8'))
+
+        # Re-entering gradlew from inside an already-held gradle lane must not deadlock,
+        # even when --lock-directory is passed without RUBYLIGHT_LOCK_DIRECTORY set in env.
+        marker.unlink()
+        env_no_lock_dir = dict(env)
+        env_no_lock_dir.pop('RUBYLIGHT_LOCK_DIRECTORY', None)
+        nested = subprocess.run(
+            [sys.executable, build_lock.__file__, '--lock-directory', str(self.lock_dir),
+             '--lane', 'gradle', '--timeout', '2', '--', str(self.gradlew), ':app:assembleDebug'],
+            env=env_no_lock_dir, capture_output=True, text=True, timeout=20,
+        )
+        self.assertEqual(nested.returncode, 11, nested.stdout + nested.stderr)
+        self.assertIn(':app:assembleDebug', marker.read_text(encoding='utf-8'))
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX gradlew wrapper')
+    def test_nested_gradlew_does_not_abba_deadlock_under_concurrent_build_lock_or_priority(self):
+        java_home, marker = self._make_fake_java(exit_code=0)
+        env = self._clean_env(JAVA_HOME=str(java_home))
+        with mock.patch.dict(os.environ, env, clear=True):
+            groups = build_lock.LANE_GROUPS['gradle'](self.lock_dir)
+            with build_lock.StageLease(groups, self.lock_dir, 'outer-gradle', 5, poll=.01, say=lambda *a, **k: None):
+                # Simulate another process arriving with BUILD-LOCK and live PRIORITY while
+                # draining this gradle lane.
+                (self.lock_dir / 'BUILD-LOCK').write_text(f'other-exclusive pid={os.getpid()} token=x', encoding='utf-8')
+                (self.lock_dir / 'PRIORITY').write_text(f'release pid={os.getpid()}', encoding='utf-8')
+                res = subprocess.run([str(self.gradlew), ':app:testDebugUnitTest'],
+                                     capture_output=True, text=True, timeout=15)
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertTrue(marker.exists())
+                # Also verify direct nested build_lock.py --lane gradle avoids AB-BA deadlock.
+                res2 = subprocess.run([sys.executable, build_lock.__file__, '--lock-directory', str(self.lock_dir),
+                                       '--lane', 'gradle', '--timeout', '1', '--',
+                                       sys.executable, '-c', 'pass'],
+                                      capture_output=True, text=True, timeout=15)
+                self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
+                (self.lock_dir / 'BUILD-LOCK').unlink()
+                (self.lock_dir / 'PRIORITY').unlink()
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX SIGTERM handling')
+    def test_sigterm_to_gradlew_cleans_up_child_and_releases_gradle_lane(self):
+        java_home = self.root / 'fake-jdk-sleep'
+        java_bin = java_home / 'bin' / 'java'
+        java_bin.parent.mkdir(parents=True, exist_ok=True)
+        started = self.root / 'java.started'
+        java_bin.write_text(
+            '#!/bin/sh\n'
+            f'touch "{started}"\n'
+            'exec sleep 30\n',
+            encoding='utf-8',
+        )
+        java_bin.chmod(0o755)
+        env = self._clean_env(JAVA_HOME=str(java_home))
+        lock_file = self.lock_dir / 'gradle-lane' / 'BUILD-LOCK'
+
+        # Case 1: SIGTERM while fake java is running under gradle-lane.
+        proc = subprocess.Popen([str(self.gradlew), ':app:testDebugUnitTest'], env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.children.append(proc)
+        deadline = time.monotonic() + 15
+        while not started.exists():
+            self.assertIsNone(proc.poll())
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.01)
+        self.assertTrue(lock_file.exists())
+        proc.terminate()
+        out, err = proc.communicate(timeout=15)
+        self.assertEqual(proc.returncode, 128 + signal.SIGTERM, out + err)
+        self.assertFalse(lock_file.exists(), 'gradle-lane BUILD-LOCK leaked after SIGTERM')
+
+        # Case 2: SIGTERM while waiting on a busy gradle-lane.
+        held = self.root / 'held-sigterm'
+        stop = self.root / 'stop-sigterm'
+        holder = subprocess.Popen(
+            [sys.executable, build_lock.__file__, '--lock-directory', str(self.lock_dir),
+             '--lane', 'gradle', '--timeout', '10', '--',
+             sys.executable, '-c', HOLD, str(held), '30', str(stop)],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        self.children.append(holder)
+        deadline = time.monotonic() + 15
+        while not held.exists():
+            self.assertIsNone(holder.poll())
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.01)
+        waiter = subprocess.Popen([str(self.gradlew), ':app:testDebugUnitTest'], env=env,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.children.append(waiter)
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if 'gradle slots busy' in waiter.stdout.readline():
+                break
+        waiter.terminate()
+        waiter.communicate(timeout=15)
+        self.assertEqual(waiter.returncode, 128 + signal.SIGTERM)
+        self.assertTrue(lock_file.exists(), 'holder lock must stay intact')
+        stop.touch()
+        holder.wait(timeout=15)
+        self.assertFalse(lock_file.exists())
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX gradlew wrapper')
+    def test_gradlew_bypasses_ci_opt_out_standalone_and_locks_help_and_spaces(self):
+        java_home, marker = self._make_fake_java(exit_code=0)
+        env = self._clean_env(JAVA_HOME=str(java_home))
+
+        # Hold gradle-lane so any non-bypassed gradlew invocation must wait.
+        held = self.root / 'held-bypass'
+        stop = self.root / 'stop-bypass'
+        holder = subprocess.Popen(
+            [sys.executable, build_lock.__file__, '--lock-directory', str(self.lock_dir),
+             '--lane', 'gradle', '--timeout', '10', '--',
+             sys.executable, '-c', HOLD, str(held), '30', str(stop)],
+            env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+        )
+        self.children.append(holder)
+        deadline = time.monotonic() + 15
+        while not held.exists():
+            self.assertIsNone(holder.poll())
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(.01)
+
+        # CI=true and RUBYLIGHT_NO_GRADLE_LOCK=1 bypass the lock immediately.
+        for extra in ({'CI': 'true'}, {'RUBYLIGHT_NO_GRADLE_LOCK': '1'}):
+            marker.unlink(missing_ok=True)
+            res = subprocess.run([str(self.gradlew), ':app:testDebugUnitTest'],
+                                 env={**env, **extra}, capture_output=True, text=True, timeout=15)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertTrue(marker.exists())
+
+        # Standalone checkout without ../tools/build_lock.py bypasses silently.
+        standalone = self.root / 'standalone client'
+        standalone.mkdir()
+        standalone_gradlew = standalone / 'gradlew'
+        shutil.copy2(self.gradlew, standalone_gradlew)
+        marker.unlink(missing_ok=True)
+        res = subprocess.run([str(standalone_gradlew), ':app:testDebugUnitTest'],
+                             env=env, capture_output=True, text=True, timeout=15)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertTrue(marker.exists())
+
+        # `help` task must NOT bypass gradle-lane (it boots a full Gradle daemon).
+        marker.unlink(missing_ok=True)
+        help_waiter = subprocess.Popen([str(self.gradlew), 'help'], env=env,
+                                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.children.append(help_waiter)
+        wait_line = ''
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            line = help_waiter.stdout.readline()
+            if not line:
+                break
+            if 'gradle slots busy' in line:
+                wait_line = line
+                break
+        self.assertIn('gradle slots busy', wait_line)
+        self.assertFalse(marker.exists())
+        stop.touch()
+        holder.wait(timeout=15)
+        help_waiter.communicate(timeout=15)
+        self.assertEqual(help_waiter.returncode, 0)
+        self.assertTrue(marker.exists())
+
+        # Checkout path containing spaces works cleanly through build_lock.py.
+        repo_spaces = self.root / 'repo with spaces'
+        (repo_spaces / 'client').mkdir(parents=True)
+        (repo_spaces / 'tools').mkdir(parents=True)
+        shutil.copy2(self.gradlew, repo_spaces / 'client' / 'gradlew')
+        shutil.copy2(pathlib.Path(build_lock.__file__), repo_spaces / 'tools' / 'build_lock.py')
+        marker.unlink(missing_ok=True)
+        res = subprocess.run([str(repo_spaces / 'client' / 'gradlew'), ':app:testDebugUnitTest'],
+                             env=env, capture_output=True, text=True, timeout=15)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertTrue(marker.exists())
 
 
 if __name__ == '__main__':
