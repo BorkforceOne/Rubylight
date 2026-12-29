@@ -1,0 +1,1 @@
+- Stream Doctor waits for enough pictures before naming a host bottleneck and leaves out frame rates averaged over more than 30 seconds.

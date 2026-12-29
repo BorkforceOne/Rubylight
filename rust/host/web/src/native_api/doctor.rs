@@ -11,7 +11,11 @@ use axum::{
     extract::{Request, State},
     http::StatusCode,
 };
-use butterpollo_media_policy::hdr_picture::Plan;
+use butterpollo_media_policy::{
+    hdr_picture::Plan,
+    pipeline_rates::PipelineRates,
+    stutter_report::{MIN_PICTURES, Report},
+};
 use butterpollo_session::{
     native::{
         LAUNCH,
@@ -26,8 +30,8 @@ use butterpollo_stream::{
 };
 use rubylight_native_api::{
     doctor::{
-        DoctorAction, DoctorApplyRequest, DoctorSnapshot, EncoderFacts, HostProblem, RemedyId,
-        WINDOW_SECONDS,
+        DoctorAction, DoctorApplyRequest, DoctorSnapshot, EncoderFacts, HostProblem, HostStages,
+        RemedyId, WINDOW_SECONDS,
     },
     error::ErrorCode,
 };
@@ -299,9 +303,76 @@ fn snapshot(h: &Shared, client: &Client, may_change: bool, s: Option<&Session>) 
         ceiling_kbps: ceiling_kbps(h, s),
         live_keepawake_ms: s.wifi_keepawake_ms(),
         encoder: Some(encoder),
-        stages: doctor::stages(&report, rates.as_ref()),
+        stages: recent_stages(&report, rates.as_ref()),
         problems,
         hdr: hdr_facts(h, client, s, &trials, asked),
     };
     doctor::snapshot(facts, &trials)
+}
+
+fn recent_stages(report: &Report, rates: Option<&PipelineRates>) -> Option<HostStages> {
+    // The console samples on demand. After a long gap its first average can span more
+    // than the entire diagnosis, and the wire carries no duration to tell clients that.
+    let rates = rates.filter(|r| (1..=WINDOW_SECONDS * 1000).contains(&r.window_ms));
+    let mut stages = doctor::stages(report, rates)?;
+    // A provisional window includes even the first few pictures. Keep their counters,
+    // but wait for the same minimum as the video thread before naming a bottleneck.
+    if stages.pictures < MIN_PICTURES as u64 {
+        stages.dominant_stage = None;
+    }
+    Some(stages)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use butterpollo_media_policy::stutter_report::{Picture, Totals};
+    use rubylight_native_api::doctor::HostStage;
+
+    #[test]
+    fn provisional_pictures_need_a_baseline_before_naming_a_stage() {
+        let period = Duration::from_millis(16);
+        let mut pictures = [Picture::default(); MIN_PICTURES];
+        pictures[0] = Picture::new(0, 0, 20_000, 0, 0);
+        let mut totals = Totals::default();
+        assert!(recent_stages(&totals.report(), None).is_none());
+        totals.add(&pictures[..MIN_PICTURES - 1], period);
+        let sparse = recent_stages(&totals.report(), None).unwrap();
+        assert_eq!(sparse.late_pictures, 1);
+        assert_eq!(sparse.lost_us.encode, 20_000);
+        assert_eq!(sparse.dominant_stage, None);
+        totals.add(&pictures[MIN_PICTURES - 1..], period);
+        let ready = recent_stages(&totals.report(), None).unwrap();
+        assert_eq!(ready.dominant_stage, Some(HostStage::Encode));
+    }
+
+    #[test]
+    fn expired_capture_stall_and_old_rates_do_not_mask_sender_pacing() {
+        let period = Duration::from_millis(16);
+        let mut pictures = [Picture::default(); MIN_PICTURES];
+        pictures[0] = Picture::new(50_000, 0, 0, 0, 0);
+        let mut totals = Totals::default();
+        totals.add(&pictures, period);
+        let old = totals.report();
+        assert_eq!(
+            recent_stages(&old, None).unwrap().dominant_stage,
+            Some(HostStage::Capture)
+        );
+        assert!(recent_stages(&old.since(&old), None).is_none());
+        pictures[0] = Picture::new(0, 0, 0, 0, 12_000);
+        totals.add(&pictures, period);
+        let recent = totals.report().since(&old);
+        let mut rates = PipelineRates {
+            window_ms: WINDOW_SECONDS * 1000 + 1,
+            output_mhz: Some(0),
+            ..Default::default()
+        };
+        let stages = recent_stages(&recent, Some(&rates)).unwrap();
+        assert_eq!(stages.dominant_stage, Some(HostStage::Send));
+        assert_eq!(stages.lost_us.capture, 0);
+        assert!(stages.pipeline_rates.is_none());
+        rates.window_ms = 1000;
+        let fresh = recent_stages(&recent, Some(&rates)).unwrap();
+        assert_eq!(fresh.pipeline_rates.unwrap().output_mhz, Some(0));
+    }
 }
