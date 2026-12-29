@@ -797,3 +797,30 @@ fn save_apps_leaves_a_library_changed_since_the_last_reload() {
     .unwrap();
     assert!(save().is_ok());
 }
+
+#[test]
+fn legacy_cleanup_workers_belong_to_one_host_and_release_it_while_sleeping() {
+    use crate::library::legacy_cleanup::{IMPORTED_PENDING, PENDING};
+    let first = test_support::Fixture::new();
+    let second = test_support::Fixture::new();
+    let weak = Arc::downgrade(&first.host);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_time()
+        .build()
+        .unwrap();
+    runtime.block_on(async {
+        for host in [&first.host, &second.host] {
+            host.app_document.write().unwrap()[PENDING] =
+                json!([{ (IMPORTED_PENDING): { "exe": host.directory.join("offline/game.exe") } }]);
+            assert!(host.ensure_legacy_cleanup_retry_with(Duration::from_secs(60), 1));
+            assert!(!host.ensure_legacy_cleanup_retry());
+        }
+        tokio::task::yield_now().await;
+        drop(first);
+        assert!(weak.upgrade().is_none());
+        assert!(second.host.legacy_cleanup_retry_running());
+    });
+    // Cancelling a sleeping worker must release the remaining host's retry slot.
+    drop(runtime);
+    assert!(!second.host.legacy_cleanup_retry_running());
+}

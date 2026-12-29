@@ -117,6 +117,7 @@ pub struct Host {
     pub apps: RwLock<Vec<App>>,
     /// The app library file as the host last read or wrote it; see [`Host::reload_apps`].
     apps_stamp: Mutex<Option<FileStamp>>,
+    legacy_cleanup_retry: lifecycle::LegacyCleanupRetry,
     pub sessions: Mutex<Sessions>,
     pub controller_sessions: crate::controller_sessions::Pool,
     pub hardware_metrics: Mutex<Option<std::sync::mpsc::SyncSender<crate::telemetry::Request>>>,
