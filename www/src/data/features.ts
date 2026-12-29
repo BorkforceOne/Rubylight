@@ -250,8 +250,8 @@ export const features: Feature[] = [
     area: 'picture',
     name: { en: 'Smooth over Wi-Fi on your TV', de: 'Flüssig im WLAN am Fernseher' },
     text: {
-      en: 'Your TV concentrates on the stream: on Android 13 and newer, it stops looking for other devices while you play, and the little pauses that causes all but disappear.',
-      de: 'Dein Fernseher konzentriert sich auf den Stream: Mit Android 13 oder neuer sucht er beim Spielen nicht nach anderen Geräten, und die kleinen Pausen davon verschwinden fast ganz.',
+      en: 'Some TVs look for other devices while you play. On Android 13 and newer, Nightjar notices and asks the TV to stop, which can reduce short pauses.',
+      de: 'Manche Fernseher suchen beim Spielen nach anderen Geräten. Ab Android 13 merkt Nightjar das und bittet den Fernseher aufzuhören. Das kann kurze Aussetzer verringern.',
     },
     on: ['android'],
     guide: 'nightjar/stream-health/#a-tv-that-listens-for-other-devices',
@@ -1526,8 +1526,8 @@ export const features: Feature[] = [
     area: 'work',
     name: { en: 'A preset for reading and working', de: 'Eine Vorgabe zum Lesen und Arbeiten' },
     text: {
-      en: '“Desktop text” brings the PC’s desktop in your screen’s own resolution, at up to 60 calm frames per second.',
-      de: '„Desktop-Text“ holt den Desktop des PCs in der Auflösung deines Bildschirms, mit bis zu 60 ruhigen Bildern pro Sekunde.',
+      en: '“Desktop text” brings the PC’s desktop in your screen’s own resolution, at up to 60 fps.',
+      de: '„Desktop-Text“ holt den Desktop des PCs in der Auflösung deines Bildschirms, mit bis zu 60 Bildern pro Sekunde.',
     },
     on: 'nightjar',
     guide: 'nightjar/settings/#presets',
@@ -1626,7 +1626,7 @@ export const features: Feature[] = [
     name: { en: 'Set it up from your phone', de: 'Vom Handy aus eingerichtet' },
     text: {
       en: 'Rubylight’s settings open in the browser, in 15 languages. The search finds everything, and pictures show what a choice changes.',
-      de: 'Die Einstellungen von Rubylight öffnen sich im Browser, auch auf Deutsch. Die Suche findet alles, und Bilder zeigen, was eine Wahl verändert.',
+      de: 'Die Einstellungen von Rubylight öffnen sich im Browser, in 15 Sprachen, auch auf Deutsch. Die Suche findet alles, und Bilder zeigen, was eine Wahl verändert.',
     },
     on: 'any',
     guide: 'everyday-use/#the-console',

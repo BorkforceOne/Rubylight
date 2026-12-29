@@ -61,7 +61,7 @@ export const hero = {
       'Freunde spielen im Browser mit',
       'Tailscale und ZeroTier eingebaut',
       'Läuft mit Moonlight',
-      'Kostenlos, ohne Registrierung',
+      'Kostenlos, quelloffen, ohne Registrierung',
     ],
   },
   switching: { en: 'On Sunshine, Apollo or Vibepollo? Your devices stay paired.', de: 'Du nutzt Sunshine, Apollo oder Vibepollo? Deine Geräte bleiben gekoppelt.' },

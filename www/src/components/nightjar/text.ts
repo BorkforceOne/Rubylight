@@ -202,7 +202,7 @@ const en = {
       ['They open it in Nightjar', 'No PIN, no open port on your router.'],
       ['You let them in', 'Nightjar asks you first.'],
     ],
-    browser: 'No Nightjar on their side? With Rubylight, up to four friends also join right in their browser.',
+    browser: 'No Nightjar on their side? Open Rubylight’s own page in your browser and create a separate invitation there. Up to four friends then join in theirs.',
     browserMore: 'Friends in the browser',
   },
 
@@ -458,7 +458,7 @@ const de: typeof en = {
       ['Dein Gast öffnet ihn in Nightjar', 'Ohne PIN und ohne offenen Port am Router.'],
       ['Du lässt ihn rein', 'Nightjar fragt dich vorher.'],
     ],
-    browser: 'Dein Gast hat kein Nightjar? Mit Rubylight spielen auch bis zu vier Freunde direkt im Browser mit.',
+    browser: 'Dein Gast hat kein Nightjar? Öffne die Seite von Rubylight in deinem Browser und erstell dort eine eigene Einladung. Bis zu vier Freunde spielen dann in ihrem Browser mit.',
     browserMore: 'Freunde im Browser (Englisch)',
   },
 
