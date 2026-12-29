@@ -1,1 +1,0 @@
-- **Manage the Linux host in Gaming Mode.** The optional Decky Loader plugin lets you start, stop or restart Rubylight, pair by PIN or QR code, check stream details and disconnect a viewer from Quick Access.

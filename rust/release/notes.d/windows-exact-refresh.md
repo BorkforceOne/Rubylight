@@ -1,3 +1,0 @@
-# Exact refresh rate on Windows
-- **Games on Windows keep step with your device's screen.** A screen that says 120 Hz may really refresh 119.73 times a second, so a game at exactly 120 fps makes a picture too many every few seconds. As on Linux, the PC now measures the real rate while Nightjar streams and remembers it for the paired device. From the next stream on, RTSS limits the game to exactly that rate and the virtual display refreshes at a multiple of it. A frame limit you set yourself stays as it is.
-- **Less work for every picture.** The host stops measuring once it knows the screen's rate, and a stream whose device doesn't report its screen isn't measured at all.
