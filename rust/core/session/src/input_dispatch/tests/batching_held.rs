@@ -338,7 +338,12 @@ fn presses_windows_refuses_are_not_held_and_refused_releases_are_forgotten() {
     assert_eq!(injector.apply_all(&[key(0x45, false)]).len(), 1);
     assert!(injector.keys.is_empty() && injector.repeat.is_none());
     assert!(!HELD.lock().unwrap().contains_key(&(true, 0x45)));
-    assert_eq!(calls().len(), 3);
+    // Initial pass + 1 immediate retry for the refused release.
+    assert_eq!(calls().len(), 4);
+    // Disconnect cleanup still releases the key once Windows accepts input again.
+    TAKES.set(usize::MAX);
+    injector.release_all();
+    assert_eq!(calls(), [vec![injector.key_scan(0x45, false, 0)]]);
 }
 
 #[test]
@@ -881,4 +886,147 @@ fn stage_routes_synthetic_modifier_group_to_injection_only_for_non_vhf_target() 
     assert_eq!(repeat_calls[0].len(), 3);
     injector.apply(&Event::Relative { x: 1, y: 0 }).unwrap();
     assert_eq!(injector.0.forced.get(), None);
+}
+
+#[test]
+fn partial_synthetic_chord_injection_issues_compensating_releases_and_disconnect_cleanup() {
+    let _controls = shared_controls();
+    let mut injector = recording();
+    let ctrl_up = injector.key_scan(0x11, false, 0);
+    let shift_up = injector.key_scan(0x10, false, 0);
+    let key_up = injector.key_scan(0x4a, false, 0);
+
+    // 1. [CtrlDown, KeyDown, CtrlUp]: Windows accepts only CtrlDown (1 of 3).
+    // Compensating CtrlUp fires immediately (with TAKES=1 still allowing 1-record sends).
+    let with_ctrl = Event::Keyboard {
+        key: 0x4a,
+        modifiers: 0x02,
+        flags: 0,
+        down: true,
+    };
+    TAKES.set(1);
+    assert_eq!(
+        injector.apply_all(std::slice::from_ref(&with_ctrl)).len(),
+        1
+    );
+    TAKES.set(usize::MAX);
+    let sent = calls();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].len(), 3);
+    assert_eq!(sent[1], [ctrl_up]);
+    assert!(injector.keys.is_empty());
+    assert_eq!(held(true, 0x4a), None);
+
+    // 2. [CtrlDown, KeyDown, CtrlUp]: Windows accepts CtrlDown + KeyDown (2 of 3).
+    // Compensating KeyUp and CtrlUp both fire immediately under SEND_ORDER.
+    TAKES.set(2);
+    assert_eq!(injector.apply_all(&[with_ctrl]).len(), 1);
+    TAKES.set(usize::MAX);
+    let sent = calls();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[1], [key_up]);
+    assert_eq!(sent[2], [ctrl_up]);
+    assert!(injector.keys.is_empty());
+    assert_eq!(held(true, 0x4a), None);
+
+    // 3. [ShiftDown, CtrlDown, KeyDown, CtrlUp, ShiftUp] (5 records):
+    // When 4 of 5 are accepted (CtrlUp already went out, ShiftUp refused), only KeyUp
+    // and ShiftUp are emitted — never a duplicate CtrlUp.
+    let with_shift_ctrl = Event::Keyboard {
+        key: 0x4a,
+        modifiers: 0x01 | 0x02,
+        flags: 0,
+        down: true,
+    };
+    TAKES.set(4);
+    assert_eq!(
+        injector
+            .apply_all(std::slice::from_ref(&with_shift_ctrl))
+            .len(),
+        1
+    );
+    TAKES.set(usize::MAX);
+    let sent = calls();
+    assert_eq!(sent.len(), 3);
+    assert_eq!(sent[1], [key_up]);
+    assert_eq!(sent[2], [shift_up]);
+
+    // 4. When compensating releases also fail during the pass, disconnect cleanup delivers
+    // them once injection recovers, skipping any modifier another client now holds.
+    thread_local! {
+        static QUOTA: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+    fn limited_once(inputs: &[Record]) -> usize {
+        CALLS.with_borrow_mut(|calls| calls.push(inputs.to_vec()));
+        let take = QUOTA.get().min(inputs.len());
+        QUOTA.set(0);
+        take
+    }
+    injector.0.inject = limited_once;
+    QUOTA.set(3); // Accept ShiftDown, CtrlDown, KeyDown; refuse CtrlUp, ShiftUp & immediate compensations.
+    assert_eq!(injector.apply_all(&[with_shift_ctrl]).len(), 1);
+    calls();
+    // Another client holds Ctrl: disconnect cleanup must release Key and Shift, not Ctrl.
+    let mut other = recording();
+    other.apply(&key(0x11, true)).unwrap();
+    calls();
+    injector.0.inject = record;
+    injector.release_all();
+    assert_eq!(calls(), [vec![key_up], vec![shift_up]]);
+    other.release_all();
+    calls();
+}
+
+#[test]
+fn refused_key_up_retries_immediately_and_survives_to_disconnect_cleanup() {
+    let _controls = shared_controls();
+    let mut injector = recording();
+    injector.apply(&key(0x4b, true)).unwrap();
+    calls();
+
+    // 1. A key-up refused once at index 0 (transient desktop transition) succeeds on the
+    // immediate retry without surfacing an error or leaving pending cleanup.
+    thread_local! {
+        static FAIL_ONCE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+    fn fail_first(inputs: &[Record]) -> usize {
+        CALLS.with_borrow_mut(|calls| calls.push(inputs.to_vec()));
+        if FAIL_ONCE.replace(false) {
+            0
+        } else {
+            inputs.len()
+        }
+    }
+    injector.0.inject = fail_first;
+    FAIL_ONCE.set(true);
+    assert!(injector.apply_all(&[key(0x4b, false)]).is_empty());
+    assert_eq!(
+        calls(),
+        [
+            vec![injector.key_scan(0x4b, false, 0)],
+            vec![injector.key_scan(0x4b, false, 0)],
+        ]
+    );
+    injector.0.inject = record;
+    injector.release_all();
+    assert!(calls().is_empty());
+
+    // 2. If both the initial delivery and the immediate retry fail, ownership still clears
+    // (no stuck repeat or blocked re-press), and disconnect cleanup retries the key-up.
+    injector.apply(&key(0x4b, true)).unwrap();
+    calls();
+    TAKES.set(0);
+    assert_eq!(injector.apply_all(&[key(0x4b, false)]).len(), 1);
+    TAKES.set(usize::MAX);
+    assert_eq!(
+        calls(),
+        [
+            vec![injector.key_scan(0x4b, false, 0)],
+            vec![injector.key_scan(0x4b, false, 0)],
+        ]
+    );
+    assert!(injector.keys.is_empty() && injector.repeat.is_none());
+    assert_eq!(held(true, 0x4b), None);
+    injector.release_all();
+    assert_eq!(calls(), [vec![injector.key_scan(0x4b, false, 0)]]);
 }

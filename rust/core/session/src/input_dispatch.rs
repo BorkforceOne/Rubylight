@@ -148,6 +148,21 @@ struct DeferredKeyRelease {
     due: Instant,
 }
 
+/// A key or button release that could not be delivered during a pass (a refused
+/// key-up/button-up or a compensating release after a partial synthetic chord)
+/// and must still be retried on disconnect cleanup.
+struct PendingCleanup<R> {
+    keyboard: bool,
+    /// Held identity `(keyboard, id)` for ordinary keys/buttons; `None` for
+    /// synthetic chord modifiers whose hold check uses `modifier_mask`.
+    id: Option<u32>,
+    /// `MODIFIER_*` mask for synthetic chord modifiers so disconnect cleanup
+    /// never releases a modifier another client now holds.
+    modifier_mask: u8,
+    input: R,
+    route: MouseRoute,
+}
+
 /// State retained across passes. Record storage stays in the target format.
 pub struct State<R, L, D: Driver> {
     keys: BTreeSet<u32>,
@@ -196,6 +211,8 @@ pub struct State<R, L, D: Driver> {
     left_release: Option<std::time::Instant>,
     left_release_virtual: bool,
     pending: Pending<R>,
+    /// Refused releases and partial-chord compensations waiting for disconnect cleanup.
+    pending_cleanup: Vec<PendingCleanup<R>>,
     pub warnings: Arc<Warnings>,
     /// Keyboard-to-Guide-button hotkey state (`guide_button_hotkey`).
     guide_hotkey: butterpollo_input_policy::guide_hotkey::GuideHotkeyState,
@@ -221,8 +238,8 @@ struct Pending<R> {
     inputs: Vec<R>,
     /// Required routes by input index. A missing suffix means automatic routing.
     routes: Vec<MouseRoute>,
-    /// Each event's end in `inputs`, and what it presses or lets go of.
-    events: Vec<(usize, Staged)>,
+    /// Each event's `[start, end)` range in `inputs`, and what it presses or lets go of.
+    events: Vec<(usize, usize, Staged)>,
     /// Why events of the pass failed.
     errors: Vec<anyhow::Error>,
     /// Left button transitions in this pass.
@@ -258,7 +275,10 @@ impl<R> Pending<R> {
 enum Staged {
     Press(Press),
     /// One input, for a key or button already forgotten as held.
-    Release,
+    Release {
+        keyboard: bool,
+        id: u32,
+    },
     Other,
 }
 
@@ -273,6 +293,8 @@ struct Press {
     counted: bool,
     /// The modifiers pressed around a key that repeats.
     repeat: Option<u8>,
+    /// Temporary `MODIFIER_*` keys wrapped around this key-down in `inputs[start..end]`.
+    synthetic_modifiers: u8,
     /// The key meant for the virtual keyboard, which repeats what it takes by itself.
     virtual_key: Option<KeyboardRoute>,
 }
@@ -311,6 +333,7 @@ impl<R, L, D: Driver> State<R, L, D> {
             left_release: None,
             left_release_virtual: false,
             pending: Pending::default(),
+            pending_cleanup: Vec::new(),
             warnings,
             guide_hotkey: Default::default(),
             client_controller_allowed: true,
@@ -531,7 +554,26 @@ impl<T: Target> Dispatch<T> {
             return Ok(());
         }
         let was_virtual = std::mem::take(&mut self.left_release_virtual);
-        self.release_button_on_route_locked(order, 1, was_virtual, teardown)
+        let held_id = 1u32 | if was_virtual { VIRTUAL_BUTTON_FLAG } else { 0 };
+        let result = self.release_button_on_route_locked(order, 1, was_virtual, teardown);
+        if !teardown {
+            if result.is_err() {
+                self.record_pending_cleanup(PendingCleanup {
+                    keyboard: false,
+                    id: Some(held_id),
+                    modifier_mask: 0,
+                    input: Self::button(1, false),
+                    route: if was_virtual {
+                        MouseRoute::Virtual
+                    } else {
+                        MouseRoute::Injection
+                    },
+                });
+            } else {
+                self.clear_pending_cleanup(false, held_id);
+            }
+        }
+        result
     }
     /// Lets go of the mouse buttons, deferred left click, touches, pen and touchpad this
     /// injector holds while keeping its held keyboard keys and controllers: used when
@@ -591,6 +633,7 @@ impl<T: Target> Dispatch<T> {
         if self.left_release.is_some() {
             keep("deferred left button", self.release_deferred_left(true));
         }
+        let had_keys = !self.keys.is_empty();
         if release_keys {
             for key in &self.keys {
                 keep(
@@ -602,6 +645,9 @@ impl<T: Target> Dispatch<T> {
                     ),
                 );
             }
+            self.keys.clear();
+            self.key_sources.clear();
+            self.key_flags.clear();
         }
         for &button in &self.buttons {
             let was_virtual = self.virtual_buttons.contains(&button);
@@ -610,17 +656,31 @@ impl<T: Target> Dispatch<T> {
                 self.release_button_on_route(button, was_virtual, true),
             );
         }
-        // Lift contacts that are still down before their devices go away,
-        // attempting every release even if an earlier device refused it.
-        let keys_down = release_keys && !self.keys.is_empty();
-        self.0.release_devices(keys_down, &mut keep);
-        if release_keys {
-            self.keys.clear();
-            self.key_sources.clear();
-            self.key_flags.clear();
-        }
         self.buttons.clear();
         self.virtual_buttons.clear();
+        let mut remaining_cleanup = Vec::new();
+        let mut had_pending_key_cleanup = false;
+        for entry in std::mem::take(&mut self.pending_cleanup) {
+            if entry.keyboard && !release_keys {
+                remaining_cleanup.push(entry);
+                continue;
+            }
+            if entry.keyboard {
+                had_pending_key_cleanup = true;
+            }
+            let what = match (entry.keyboard, entry.id) {
+                (true, Some(key)) => format!("pending key {key}"),
+                (true, None) => format!("pending modifier {:#x}", entry.modifier_mask),
+                (false, Some(button)) => format!("pending mouse button {button}"),
+                (false, None) => "pending mouse release".into(),
+            };
+            keep(&what, self.release_pending_cleanup(&entry));
+        }
+        self.pending_cleanup = remaining_cleanup;
+        // Lift contacts that are still down before their devices go away,
+        // attempting every release even if an earlier device refused it.
+        let keys_down = release_keys && (had_keys || had_pending_key_cleanup);
+        self.0.release_devices(keys_down, &mut keep);
         if !failures.is_empty() {
             bail!("{}", failures.join("; "));
         }

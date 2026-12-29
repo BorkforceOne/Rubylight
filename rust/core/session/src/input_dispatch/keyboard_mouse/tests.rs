@@ -394,6 +394,7 @@ fn a_key_the_virtual_keyboard_refused_repeats_in_software() {
             flags: 0,
             counted: true,
             repeat: Some(0),
+            synthetic_modifiers: 0,
             virtual_key: Some(KeyboardRoute::Hid(hid)),
         });
         HELD_KEY_ROUTES.lock().unwrap().remove(&hid);
@@ -415,6 +416,7 @@ fn releasing_the_repeating_key_promotes_the_previously_held_one() {
             flags: 0,
             counted: true,
             repeat: Some(0),
+            synthetic_modifiers: 0,
             virtual_key: None,
         });
     };

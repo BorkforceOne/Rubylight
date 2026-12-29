@@ -20,6 +20,39 @@ impl<T: Target> Dispatch<T> {
         };
         self.send(&[input], route)
     }
+    pub(super) fn record_pending_cleanup(&mut self, entry: PendingCleanup<T::Native>) {
+        self.pending_cleanup.retain(|existing| {
+            !(existing.keyboard == entry.keyboard
+                && existing.id == entry.id
+                && existing.modifier_mask == entry.modifier_mask)
+        });
+        self.pending_cleanup.push(entry);
+    }
+    pub(super) fn clear_pending_cleanup(&mut self, keyboard: bool, id: u32) {
+        self.pending_cleanup
+            .retain(|existing| !(existing.keyboard == keyboard && existing.id == Some(id)));
+    }
+    pub(super) fn release_pending_cleanup(&self, entry: &PendingCleanup<T::Native>) -> Result<()> {
+        let _order = SEND_ORDER.lock().unwrap();
+        {
+            let held = HELD.lock().unwrap();
+            if let Some(id) = entry.id {
+                if held.get(&(entry.keyboard, id)).copied().unwrap_or(0) > 0 {
+                    return Ok(());
+                }
+            } else if entry.modifier_mask != 0
+                && unheld_modifiers(0, entry.modifier_mask, &self.keys, &held) == 0
+            {
+                return Ok(());
+            }
+        }
+        let forced = match entry.route {
+            MouseRoute::Auto => None,
+            route => Some(route),
+        };
+        self.send(&[entry.input], forced)
+            .or_else(|_| self.send(&[entry.input], forced))
+    }
     /// Record only the keyboard and mouse presses accepted by the host.
     pub(super) fn flush_locked(&mut self, _order: &std::sync::MutexGuard<'_, ()>) {
         if self.pending.inputs.is_empty() {
@@ -29,33 +62,115 @@ impl<T: Target> Dispatch<T> {
             .0
             .delivery(&self.pending.inputs, &self.pending.routes, None);
         let mut events = std::mem::take(&mut self.pending.events);
-        for (end, staged) in events.drain(..) {
+        for (start, end, staged) in events.drain(..) {
             if end <= sent {
-                if let Staged::Press(press) = staged {
-                    self.hold(press);
+                match staged {
+                    Staged::Press(press) => {
+                        self.clear_pending_cleanup(press.keyboard, press.id);
+                        self.hold(press);
+                    }
+                    Staged::Release { keyboard, id } => {
+                        self.clear_pending_cleanup(keyboard, id);
+                    }
+                    Staged::Other => {}
                 }
                 continue;
             }
             let mut why = refused.as_deref();
             let own;
             match staged {
-                Staged::Press(press) if press.counted => {
-                    let mut held = HELD.lock().unwrap();
-                    let identity = (press.keyboard, press.id);
-                    match held.get(&identity).copied().unwrap_or(0) {
-                        0 | 1 => held.remove(&identity),
-                        count => held.insert(identity, count - 1),
-                    };
+                Staged::Press(press) => {
+                    // A synthetic `[ModDown..., TargetDown, ModUp...]` chord that was
+                    // only partially accepted left modifiers (and possibly the target)
+                    // physically down while ownership rolls back below. Issue
+                    // compensating releases immediately under `SEND_ORDER` and retain
+                    // any that still fail for disconnect cleanup.
+                    if press.keyboard && start < sent && end - start > 1 {
+                        let accepted = sent - start;
+                        let (mod_masks, mod_count) =
+                            synthetic_modifier_masks(press.synthetic_modifiers);
+                        debug_assert_eq!(end - start, 2 * mod_count + 1);
+                        if accepted > mod_count {
+                            let target_up = self.key_scan(press.id, false, press.flags);
+                            let route = self
+                                .pending
+                                .routes
+                                .get(start + mod_count)
+                                .copied()
+                                .unwrap_or_default();
+                            let forced = match route {
+                                MouseRoute::Auto => None,
+                                r => Some(r),
+                            };
+                            if self.0.delivery(&[target_up], &[], forced).1.is_some() {
+                                self.record_pending_cleanup(PendingCleanup {
+                                    keyboard: true,
+                                    id: Some(press.id),
+                                    modifier_mask: 0,
+                                    input: target_up,
+                                    route,
+                                });
+                            }
+                        }
+                        for k in (0..accepted.min(mod_count)).rev() {
+                            if 2 * mod_count - k >= accepted {
+                                let up_idx = end - 1 - k;
+                                let mod_up = self.pending.inputs[up_idx];
+                                let route =
+                                    self.pending.routes.get(up_idx).copied().unwrap_or_default();
+                                let forced = match route {
+                                    MouseRoute::Auto => None,
+                                    r => Some(r),
+                                };
+                                if self.0.delivery(&[mod_up], &[], forced).1.is_some() {
+                                    self.record_pending_cleanup(PendingCleanup {
+                                        keyboard: true,
+                                        id: None,
+                                        modifier_mask: mod_masks[k],
+                                        input: mod_up,
+                                        route,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    if press.counted {
+                        let mut held = HELD.lock().unwrap();
+                        let identity = (press.keyboard, press.id);
+                        match held.get(&identity).copied().unwrap_or(0) {
+                            0 | 1 => held.remove(&identity),
+                            count => held.insert(identity, count - 1),
+                        };
+                    }
                 }
-                // Held up by the refused input before it and never tried. Nothing remembers
-                // the key as held any more, so without this it would stay down for good.
-                Staged::Release if end - 1 > sent => {
-                    let (input, routes) = (end - 1..end, &self.pending.routes);
-                    let route = routes.get(input.clone()).unwrap_or_default();
-                    own = self.0.delivery(&self.pending.inputs[input], route, None).1;
+                // Either refused directly (`end - 1 == sent`) or held up behind an
+                // earlier refused input (`end - 1 > sent`). Nothing remembers the
+                // key or button as held any more, so retry it immediately and keep a
+                // pending cleanup record if delivery still fails.
+                Staged::Release { keyboard, id } => {
+                    let input_range = end - 1..end;
+                    let route_slice = self
+                        .pending
+                        .routes
+                        .get(input_range.clone())
+                        .unwrap_or_default();
+                    let route = route_slice.first().copied().unwrap_or_default();
+                    let input = self.pending.inputs[end - 1];
+                    own = self
+                        .0
+                        .delivery(&self.pending.inputs[input_range], route_slice, None)
+                        .1;
                     if own.is_none() {
+                        self.clear_pending_cleanup(keyboard, id);
                         continue;
                     }
+                    self.record_pending_cleanup(PendingCleanup {
+                        keyboard,
+                        id: Some(id),
+                        modifier_mask: 0,
+                        input,
+                        route,
+                    });
                     why = own.as_deref();
                 }
                 _ => {}
@@ -126,7 +241,7 @@ impl<T: Target> Dispatch<T> {
         self.pending
             .events
             .iter()
-            .any(|(_, staged)| matches!(staged, Staged::Press(p) if p.keyboard == keyboard))
+            .any(|(_, _, staged)| matches!(staged, Staged::Press(p) if p.keyboard == keyboard))
     }
     pub(super) fn key(key: u16, down: bool, unicode: bool) -> T::Native {
         T::record(if unicode {
@@ -212,11 +327,37 @@ impl<T: Target> Dispatch<T> {
                 .then_some(MouseRoute::Injection);
                 (target, mods, forced)
             };
-            let result =
-                Self::with_modifiers(target, mods, self.policy.always_send_scancodes, |inputs| {
-                    self.send(inputs, forced)
-                });
-            if let Err(error) = result {
+            let mut failed = None;
+            Self::with_modifiers(target, mods, self.policy.always_send_scancodes, |inputs| {
+                let (sent, refused) = self.0.delivery(inputs, &[], forced);
+                if let Some(error) = refused {
+                    // Key repeat leaves `key` held in `self.keys`, but any temporary
+                    // synthetic modifier whose down succeeded without its matching up
+                    // must be released immediately (and remembered for teardown if that
+                    // release is also refused).
+                    if mods != 0 && sent > 0 && sent < inputs.len() {
+                        let (mod_masks, mod_count) = synthetic_modifier_masks(mods);
+                        debug_assert_eq!(inputs.len(), 2 * mod_count + 1);
+                        let route = forced.unwrap_or_default();
+                        for k in (0..sent.min(mod_count)).rev() {
+                            if 2 * mod_count - k >= sent {
+                                let mod_up = inputs[inputs.len() - 1 - k];
+                                if self.0.delivery(&[mod_up], &[], forced).1.is_some() {
+                                    self.record_pending_cleanup(PendingCleanup {
+                                        keyboard: true,
+                                        id: None,
+                                        modifier_mask: mod_masks[k],
+                                        input: mod_up,
+                                        route,
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    failed = Some(anyhow::anyhow!(error));
+                }
+            });
+            if let Some(error) = failed {
                 first.get_or_insert(error);
             }
         }
@@ -330,7 +471,19 @@ impl<T: Target> Dispatch<T> {
         }
         self.repeat_released(entry.key);
         let input = self.key_scan(entry.key, false, entry.flags);
-        self.held_locked(order, true, entry.key, false, true, input)
+        let result = self.held_locked(order, true, entry.key, false, true, input);
+        if result.is_err() {
+            self.record_pending_cleanup(PendingCleanup {
+                keyboard: true,
+                id: Some(entry.key),
+                modifier_mask: 0,
+                input,
+                route: MouseRoute::Auto,
+            });
+        } else {
+            self.clear_pending_cleanup(true, entry.key);
+        }
+        result
     }
     /// Modifiers in a key-down packet that neither this client nor another
     /// holds as keys (Moonlight reports Shift/Ctrl/Alt both ways), read under
@@ -552,6 +705,21 @@ pub(super) fn keyboard_identity(key: u16, modifiers: u8) -> u32 {
             0
         }
 }
+/// The `MODIFIER_*` masks in the exact order [`Dispatch::with_modifiers`] places
+/// their key-downs at the start of a synthetic chord (`[SHIFT, CTRL, ALT]` filtered
+/// by `modifiers`).
+fn synthetic_modifier_masks(modifiers: u8) -> ([u8; 3], usize) {
+    let mut masks = [0u8; 3];
+    let mut count = 0usize;
+    for mask in [MODIFIER_SHIFT, MODIFIER_CTRL, MODIFIER_ALT] {
+        if modifiers & mask != 0 {
+            masks[count] = mask;
+            count += 1;
+        }
+    }
+    (masks, count)
+}
+
 pub(super) const MODIFIER_SHIFT: u8 = 0x01;
 const MODIFIER_CTRL: u8 = 0x02;
 const MODIFIER_ALT: u8 = 0x04;

@@ -201,24 +201,19 @@ impl<T: Target> Dispatch<T> {
             _ => {}
         }
         let start = self.pending.inputs.len();
-        let press = self.stage_event(e)?;
+        let staged = self.stage_event(e)?;
         let end = self.pending.inputs.len();
         if end > start {
-            let staged = match (press, e) {
-                (Some(press), _) => Staged::Press(press),
-                (None, Keyboard { down: false, .. } | MouseButton { down: false, .. }) => {
-                    Staged::Release
-                }
-                _ => Staged::Other,
-            };
-            self.pending.events.push((end, staged));
-        } else if let Some(press) = press {
+            self.pending
+                .events
+                .push((start, end, staged.unwrap_or(Staged::Other)));
+        } else if let Some(Staged::Press(press)) = staged {
             // Nothing to send, such as a key another client holds.
             self.hold(press);
         }
         Ok(())
     }
-    fn stage_event(&mut self, e: &Event) -> Result<Option<Press>> {
+    fn stage_event(&mut self, e: &Event) -> Result<Option<Staged>> {
         use Event::*;
         match e {
             Relative { x, y } => {
@@ -305,18 +300,23 @@ impl<T: Target> Dispatch<T> {
                     if virtual_route {
                         self.virtual_buttons.insert(*button);
                     }
-                    return Ok(Some(Press {
+                    return Ok(Some(Staged::Press(Press {
                         keyboard: false,
                         id: held_id,
                         source: 0,
                         flags: 0,
                         counted: !owned,
                         repeat: None,
+                        synthetic_modifiers: 0,
                         virtual_key: None,
-                    }));
+                    })));
                 }
                 // A release is recorded even when the target refuses it.
                 self.buttons.remove(button);
+                return Ok(Some(Staged::Release {
+                    keyboard: false,
+                    id: held_id,
+                }));
             }
             Scroll { amount, horizontal } => {
                 let index = usize::from(*horizontal);
@@ -465,20 +465,25 @@ impl<T: Target> Dispatch<T> {
                 if *down {
                     let virtual_key =
                         T::key_route(&input).filter(|_| self.0.virtual_keyboard_ready());
-                    return Ok(Some(Press {
+                    return Ok(Some(Staged::Press(Press {
                         keyboard: true,
                         id: key,
                         source,
                         flags,
                         counted: !owned,
                         repeat: (!owned && !is_modifier(key)).then_some(modifiers),
+                        synthetic_modifiers: modifiers,
                         virtual_key,
-                    }));
+                    })));
                 }
                 self.keys.remove(&key);
                 self.key_flags.remove(&key);
                 self.key_pressed_at.remove(&key);
                 self.repeat_released(key);
+                return Ok(Some(Staged::Release {
+                    keyboard: true,
+                    id: key,
+                }));
             }
             Text(s) => {
                 let mut units = [0u16; 2];
