@@ -109,26 +109,26 @@ test('only a distinct PIN wait offers Decline, on both pairing surfaces', async 
 test('a button removed under the focus hands it on, and one the focus has left does not', () => {
   const saved = [globalThis.document, globalThis.requestAnimationFrame];
   const body = {};
-  const run = (moves) => {
+  const run = (moves, activeElement = body) => {
+    globalThis.document = { body, activeElement };
     const on = {};
     const node = { closest: () => null, parentElement: null, contains: () => false,
       addEventListener: (type, handler) => (on[type] = handler), removeEventListener() {} };
     let focused = 0;
-    const action = returnFocus(node, () => ({ focus: () => focused++ }));
+    const target = { focus() { focused++; document.activeElement = this; } };
+    const action = returnFocus(node, () => target);
     for (const [type, event] of moves) on[type](event);
     action.destroy();
     return focused;
   };
   try {
-    globalThis.document = { body, activeElement: body };
     globalThis.requestAnimationFrame = (step) => step();
     // Chromium reports the focus leaving, to nowhere, while it removes or disables the button.
     assert.equal(run([['focusin', {}], ['focusout', { relatedTarget: null }]]), 1);
     assert.equal(run([['focusin', {}], ['focusout', { relatedTarget: {} }]]), 0);
     assert.equal(run([]), 0);
     // Another control took the focus meanwhile and keeps it.
-    globalThis.document.activeElement = {};
-    assert.equal(run([['focusin', {}], ['focusout', { relatedTarget: null }]]), 0);
+    assert.equal(run([['focusin', {}], ['focusout', { relatedTarget: null }]], {}), 0);
   } finally {
     [globalThis.document, globalThis.requestAnimationFrame] = saved;
   }

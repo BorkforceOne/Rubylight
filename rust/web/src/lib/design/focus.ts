@@ -20,8 +20,13 @@ export function returnFocus(node: HTMLElement, target?: () => HTMLElement | null
       if (!held) return;
       requestAnimationFrame(() => {
         if (document.activeElement && document.activeElement !== document.body) return;
-        // Undo can remove the entire row, including its intended focus target.
-        if (target) return (target() ?? document.querySelector<HTMLElement>('main'))?.focus({ preventScroll: true });
+        if (target) {
+          target()?.focus();
+          // A callback can move focus itself. Undo can also remove its entire row.
+          if (!document.activeElement || document.activeElement === document.body)
+            document.querySelector<HTMLElement>('main')?.focus({ preventScroll: true });
+          return;
+        }
         home?.querySelector<HTMLElement>('input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled)')?.focus();
       });
     },

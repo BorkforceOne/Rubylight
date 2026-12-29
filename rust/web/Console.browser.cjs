@@ -2377,11 +2377,14 @@ test('closing the review gives focus back to Review changes', async t => {
 });
 
 test('a button that disappears when it is pressed leaves the focus on the page', async t => {
+  const games = Array.from({ length: 40 }, (_, index) => {
+    const id = String(index + 1);
+    return { source: 'steam', id, uuid: 'game-' + id, name: 'Game ' + id, install_dir: '', has_cover: false, already_added: false, unavailable_reason: null };
+  });
   const device = { id: 'a'.repeat(64), name: 'Tablet', enabled: true, grant: { ...workstationGrant, view: true, require_approval: true } };
   const work = { enabled: false, checks: [], background_mode: 'workstation', access: { revision: 1, profile: 'balanced', devices: [device], activity: [] } };
   const { page } = await fixture(t, { apps: [{ uuid: 'one', name: 'One' }, { uuid: 'two', name: 'Two' }], api: (method, path, request) => {
-    if (path === '/api/library/discovery') return { json: { status: true, sources: [{ source: 'steam', name: 'Steam', state: 'available', errors: [] }],
-      games: ['1', '2'].map(id => ({ source: 'steam', id, uuid: 'game-' + id, name: 'Game ' + id, install_dir: '', has_cover: false, already_added: false, unavailable_reason: null })) } };
+    if (path === '/api/library/discovery') return { json: { status: true, sources: [{ source: 'steam', name: 'Steam', state: 'available', errors: [] }], games } };
     if (path === '/api/library/import') return { json: { status: true, results: request.postDataJSON().games.map(game => ({ ...game, result: 'added', error: null })) } };
     if (path !== '/api/workstations') return null;
     if (method === 'GET') return { json: work };
@@ -2406,7 +2409,15 @@ test('a button that disappears when it is pressed leaves the focus on the page',
   await game.press('Space');
   await press('Add games: Clear', button('Clear'));
   await game.press('Space');
+  // Start below the result banner so focus must bring it back into view.
+  await page.getByRole('list', { name: 'Installed games' }).getByRole('listitem').last().scrollIntoViewIfNeeded();
   await press('Add games: Add selected games', button('Add selected games'), page.getByText('1 game added.', { exact: true }));
+  const result = page.getByRole('status').filter({ hasText: '1 game added.' });
+  assert(await focused(result));
+  assert(await result.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    return box.top >= 0 && box.bottom <= innerHeight;
+  }), 'focus scrolls the import result into view');
   await page.goto(base + '/library');
   await press('Games: Select', button('Select'));
   await press('Games: Done', button('Done'));

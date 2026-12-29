@@ -123,6 +123,7 @@ test('direct driver push can be selected, saved, reloaded and reset to Automatic
   assert.match(explanation, /Direct driver push on Rubylight virtual displays/);
   assert.match(explanation, /Windows Graphics Capture on physical displays, and falls back to Desktop Duplication/);
   await save(page);
+  await page.locator('.content:focus').waitFor();
   assert.deepEqual(writes, [{ capture: 'idd-push' }]);
   await page.reload();
   await showAdvanced(page);
