@@ -168,7 +168,10 @@ final class SettingRules {
                     return unusedWithout(context, R.string.title_vulkan_render);
                 }
                 if (vrrOn(context, prefs)) return unusedWith(context, R.string.title_vrr);
-                return showsAsTheyCome(prefs) ? null : unusedWithout(context, R.string.pacing_latency);
+                if (!showsAsTheyCome(prefs)) return unusedWithout(context, R.string.pacing_latency);
+                // The renderer then leaves the picture on screen alone (vulkan_bridge.cpp)
+                return FrameGenerationChoice.read(prefs).lossless() && frameGenerationRests(context, prefs) == null ?
+                        unusedWith(context, R.string.title_frame_generation) : null;
             case FRACTIONAL_VSYNC:
                 // Adaptive refresh and the pacings that place frames themselves hold nothing
                 // (fractionalVsyncApplies); with VRR off, ARR panels pin a fixed mode (nightjar#382).

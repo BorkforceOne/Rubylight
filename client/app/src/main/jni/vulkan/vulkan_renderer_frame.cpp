@@ -591,7 +591,8 @@ bool VulkanRenderer::renderFrame(const FramePtr& frame, uint64_t presentId, int6
     }
     if (frameGen_ && shown && !below && again) {
         genSchedule_.onDrawn(genPhase);
-        if (genPhase > 0.0f && fillNs != 0) predictedFrames_++;
+        // Not one that Frame Warp moved alone
+        if (pc.params2[3] > 0.0f && fillNs != 0) predictedFrames_++;
     }
     if (shown && countedAtTag) {
         if (PendingPresent* p = pendingPresents_.find(taggedPresentId)) {

@@ -178,7 +178,7 @@ public class SecondScreenPanelTest {
         assertFalse(stats.shows(SecondScreenStats.GENERATED));
         panel.showStats(generating(58, 14.2f));
         assertEquals("60+58", stats.value(0).toString());
-        assertEquals("FPS", stats.unit(0).toString());
+        assertEquals("fps", stats.unit(0).toString());
         assertEquals("the PC's have the health's colour", 0, colorAt(stats.value(0), 0));
         assertEquals(generated, colorAt(stats.value(0), 2));
         assertTrue(stats.shows(SecondScreenStats.GENERATED));
@@ -196,7 +196,7 @@ public class SecondScreenPanelTest {
         panel.railEntry(SecondScreenPanel.STATISTICS).performClick();
         SecondScreenGraphs graphs = panel.graphs();
         panel.showStats(second(60, 8));
-        assertEquals("FPS", graphs.title(SecondScreenGraphs.FPS).toString());
+        assertEquals("fps", graphs.title(SecondScreenGraphs.FPS).toString());
         assertEquals("—", graphs.value(SecondScreenGraphs.LATENCY).toString());
         assertEquals("", graphs.stages().toString());
         panel.showStats(generating(58, 14));

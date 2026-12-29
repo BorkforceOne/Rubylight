@@ -1156,7 +1156,7 @@
     <string name="conn_metered_bitrate">Por eso la tasa de bits es más baja aquí. «%1$s» en Ajustes lo cambia.</string>
     <string name="pacing_ultra">Latencia ultrabaja</string>
     <string name="title_frame_generation">Generación de fotogramas</string>
-    <string name="summary_frame_generation">Llena los refrescos libres de la pantalla con fotogramas creados en este dispositivo: 60 fps se mueven con más fluidez en una pantalla de 120 Hz. LSFG 3.1 y LSFG 4 necesitan tu propia copia de Lossless Scaling y añaden retraso. Los fotogramas de Nightjar se predicen y no lo añaden, pero no se usan con Baja latencia. Las escenas rápidas y el texto pequeño pueden mostrar errores, y consume más batería.</string>
+    <string name="summary_frame_generation">Llena los refrescos libres de la pantalla con fotogramas creados en este dispositivo: 60 fps se mueven con más fluidez en una pantalla de 120 Hz. LSFG 3.1 y LSFG 4 necesitan tu propia copia de Lossless Scaling y añaden retraso. Los fotogramas de Nightjar se predicen y requieren el ritmo de fotogramas «Equilibrado», que puede añadir algo de retraso. Las escenas rápidas y el texto pequeño pueden mostrar errores, y consume más batería.</string>
     <string name="frame_generation_unavailable">La generación de fotogramas está desactivada en esta transmisión: %1$s</string>
     <string name="frame_generation_reason_slow">el chip gráfico tarda demasiado</string>
     <string name="frame_generation_reason_search">ninguna búsqueda de movimiento funciona en este chip gráfico</string>

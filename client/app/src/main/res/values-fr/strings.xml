@@ -1156,7 +1156,7 @@
     <string name="conn_metered_bitrate">Le débit est donc plus bas ici. « %1$s » dans les réglages permet de le changer.</string>
     <string name="pacing_ultra">Latence ultra-faible</string>
     <string name="title_frame_generation">Génération d’images</string>
-    <string name="summary_frame_generation">Remplit les rafraîchissements libres de l’écran avec des images créées sur cet appareil : 60 fps sont plus fluides sur un écran 120 Hz. LSFG 3.1 et LSFG 4 ont besoin de votre propre copie de Lossless Scaling et ajoutent du délai. Les images de Nightjar sont prédites et n’en ajoutent pas, mais ne sont pas utilisées avec Faible latence. Les scènes rapides et les petits textes peuvent montrer des erreurs, et la batterie est plus sollicitée.</string>
+    <string name="summary_frame_generation">Remplit les rafraîchissements libres de l’écran avec des images créées sur cet appareil : 60 fps sont plus fluides sur un écran 120 Hz. LSFG 3.1 et LSFG 4 ont besoin de votre propre copie de Lossless Scaling et ajoutent du délai. Les images de Nightjar sont prédites et nécessitent le Frame pacing « Équilibré », qui peut ajouter un peu de délai. Les scènes rapides et les petits textes peuvent montrer des erreurs, et la batterie est plus sollicitée.</string>
     <string name="frame_generation_unavailable">La génération d’images est désactivée pour ce stream : %1$s</string>
     <string name="frame_generation_reason_slow">la puce graphique met trop de temps</string>
     <string name="frame_generation_reason_search">aucune recherche de mouvement ne fonctionne sur cette puce graphique</string>

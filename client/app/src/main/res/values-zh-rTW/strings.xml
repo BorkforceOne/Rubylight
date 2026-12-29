@@ -1154,7 +1154,7 @@
     <string name="conn_metered_bitrate">因此這裡的位元速率較低。可在設定的「%1$s」中變更。</string>
     <string name="pacing_ultra">超低延遲</string>
     <string name="title_frame_generation">影格生成</string>
-    <string name="summary_frame_generation">用在此裝置上生成的影格填補螢幕空閒的更新：60 fps 在 120 Hz 螢幕上更流暢。LSFG 3.1 和 LSFG 4 需要你自己的 Lossless Scaling，並會增加延遲。Nightjar 的影格是預測的，不增加延遲，但「低延遲」下不使用。快速場景和小字可能出現瑕疵，並會消耗更多電量。</string>
+    <string name="summary_frame_generation">用在此裝置上生成的影格填補螢幕空閒的更新：60 fps 在 120 Hz 螢幕上更流暢。LSFG 3.1 和 LSFG 4 需要你自己的 Lossless Scaling，並會增加延遲。Nightjar 的影格是預測的，需要「平衡」影格節奏，這可能會增加一點延遲。快速場景和小字可能出現瑕疵，並會消耗更多電量。</string>
     <string name="frame_generation_unavailable">此串流已關閉影格生成：%1$s</string>
     <string name="frame_generation_reason_slow">圖形晶片處理耗時過長</string>
     <string name="frame_generation_reason_search">此圖形晶片上沒有可用的動態搜尋</string>

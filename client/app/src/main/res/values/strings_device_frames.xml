@@ -20,7 +20,6 @@
     <string name="device_frames_running">%1$d fps from the PC, %2$d made here</string>
     <string name="device_frames_too_slow">This device can\'t keep up. Choose LSFG 3.1 or a lower motion detail.</string>
     <string name="device_frames_nothing">Nothing to fill in: the stream already reaches the target frame rate.</string>
-    <string name="device_frames_not_front_buffer">Not available with front-buffer rendering. Reconnect to use it.</string>
     <string name="device_frames_no_file">Add a Lossless.dll with this version in the settings.</string>
     <string name="device_frames_unsupported">This device\'s GPU driver can\'t run it.</string>
     <string name="device_frames_failed">It could not start on this device.</string>
@@ -28,9 +27,9 @@
     <string name="device_frames_from_pc">From the PC</string>
     <string name="device_frames_generated">Generated</string>
     <string name="device_frames_latency">Latency</string>
-    <string name="device_frames_stats">Generated: %1$s FPS · +%2$s ms</string>
+    <string name="device_frames_stats">Generated: %1$s fps · +%2$s ms</string>
     <string name="frame_generation_off_detail">Only the PC’s frames</string>
-    <string name="frame_generation_nightjar_detail">Predicted, no added delay</string>
+    <string name="frame_generation_nightjar_detail">Predicted, needs Balanced pacing</string>
     <string name="device_frames_lsfg3_detail">About one frame of delay</string>
     <string name="device_frames_lsfg4_detail">Heavier and more delay</string>
     <string name="device_frames_needs_file">Needs your Lossless.dll</string>

@@ -1156,7 +1156,7 @@
     <string name="conn_metered_bitrate">Bu yüzden bit hızı burada daha düşük. Ayarlar’daki “%1$s” bunu değiştirir.</string>
     <string name="pacing_ultra">Ultra düşük gecikme</string>
     <string name="title_frame_generation">Kare üretimi</string>
-    <string name="summary_frame_generation">Ekranın boş kalan yenilemelerini bu cihazda üretilen karelerle doldurur: 60 fps, 120 Hz ekranda daha akıcı hareket eder. LSFG 3.1 ve LSFG 4 kendi Lossless Scaling kopyanı gerektirir ve gecikme ekler. Nightjar’ın kareleri tahmin edilir ve gecikme eklemez, ancak Düşük gecikme ile kullanılmaz. Hızlı sahnelerde ve küçük yazılarda hatalar görülebilir; daha fazla pil kullanır.</string>
+    <string name="summary_frame_generation">Ekranın boş kalan yenilemelerini bu cihazda üretilen karelerle doldurur: 60 fps, 120 Hz ekranda daha akıcı hareket eder. LSFG 3.1 ve LSFG 4 kendi Lossless Scaling kopyanı gerektirir ve gecikme ekler. Nightjar’ın kareleri tahmin edilir ve biraz gecikme ekleyebilen “Dengeli” kare zamanlamasını gerektirir. Hızlı sahnelerde ve küçük yazılarda hatalar görülebilir; daha fazla pil kullanır.</string>
     <string name="frame_generation_unavailable">Kare üretimi bu yayında kapalı: %1$s</string>
     <string name="frame_generation_reason_slow">grafik çipi bunun için çok uzun süre harcıyor</string>
     <string name="frame_generation_reason_search">bu grafik çipinde hiçbir hareket araması çalışmıyor</string>

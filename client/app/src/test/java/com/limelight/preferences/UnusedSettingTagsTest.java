@@ -69,7 +69,7 @@ public class UnusedSettingTagsTest {
         }
         prefs.edit().putString("frame_pacing", "balanced")
                 .putString(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING, "automatic").commit();
-        assertEquals("Not used with Frame generation on this device", reason(key));
+        assertEquals("Not used with Frame generation", reason(key));
         // Ultra low latency has no predicted pictures
         prefs.edit().putString("frame_pacing", "ultra").commit();
         assertNull(reason(key));
@@ -99,7 +99,10 @@ public class UnusedSettingTagsTest {
             assertEquals("Not used without Render through Vulkan", reason(key));
             prefs.edit().putBoolean(PreferenceConfiguration.VULKAN_RENDER_PREF_STRING, true).commit();
             assertNull(reason(key));
-            prefs.edit().putString("frame_pacing", "balanced").commit();
+            com.limelight.binding.video.DeviceFramesFixtures.addBoth(RuntimeEnvironment.getApplication());
+            prefs.edit().putString(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING, "lsfg3").commit();
+            assertEquals("Not used with Frame generation", reason(key));
+            prefs.edit().remove(PreferenceConfiguration.FRAME_GENERATION_PREF_STRING).putString("frame_pacing", "balanced").commit();
             assertEquals("Not used without Low latency", reason(key));
             prefs.edit().putBoolean(PreferenceConfiguration.VRR_PREF_STRING, true).commit();
             assertEquals("Not used with Variable refresh rate", reason(key));

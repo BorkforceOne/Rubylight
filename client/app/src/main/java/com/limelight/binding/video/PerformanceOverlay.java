@@ -86,7 +86,7 @@ public final class PerformanceOverlay {
         return measurement(locale, shownFps, format) + (made.making() ? "+" + String.format(locale, "%d", made.made) : "");
     }
 
-    /** "Generated: 60 FPS · +14.2 ms · GPU 21%", or null while this device makes no frames. */
+    /** "Generated: 60 fps · +14.2 ms · GPU 21%", or null while this device makes no frames. */
     @SuppressWarnings("deprecation")
     static String deviceFramesText(Context context, DeviceFrames.Status frames) {
         if (!frames.making()) return null;

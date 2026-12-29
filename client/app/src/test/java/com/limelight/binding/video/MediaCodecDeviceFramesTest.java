@@ -66,6 +66,7 @@ public class MediaCodecDeviceFramesTest {
         renderer = new MediaCodecDecoderRenderer(activity.get(), prefs, null, 0, false, false, "", null);
         renderer.videoFormat = MoonBridge.VIDEO_FORMAT_H265;
         renderer.videoDecoder = MediaCodec.createByCodecName("c2.android.hevc.decoder");
+        renderer.numFramesOut = 1;
         // 5: LSFG 3.1 and LSFG 4
         assertEquals(DeviceFrames.Import.ADDED,
                 DeviceFrames.add(activity.get(), new ByteArrayInputStream(new byte[] {1}), path -> 5));
@@ -106,6 +107,57 @@ public class MediaCodecDeviceFramesTest {
         renderer.deviceFrames.poll();
         assertFalse(restartAsked());
         assertEquals(State.FAILED, renderer.deviceFramesStatus().state);
+    }
+
+    @Test
+    public void itAsksAgainOnceAPictureIsOutAndNoRecoveryRuns() {
+        renderer.numFramesOut = 0;
+        turn(true);
+        assertFalse("the setup may still run", renderer.wantVulkan);
+        renderer.numFramesOut = 1;
+        renderer.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET);
+        renderer.deviceFrames.poll();
+        assertFalse(renderer.wantVulkan || renderer.rebuildForVulkan);
+        assertEquals("the recovery that runs is left alone", MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESET,
+                renderer.codecRecoveryType.get());
+        renderer.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE);
+        renderer.deviceFrames.poll();
+        assertTrue(restartAsked() && renderer.rebuildForVulkan);
+    }
+
+    @Test
+    public void aRendererThatDidNotStartWithTheStreamIsNotTriedAgain() {
+        choose(true);
+        renderer.deviceFrames.beforeCreate();
+        renderer.deviceFrames.afterCreate();
+        renderer.deviceFrames.poll();
+        assertFalse(restartAsked());
+        assertEquals(State.FAILED, renderer.deviceFramesStatus().state);
+    }
+
+    @Test
+    public void aPictureParkedForAnAppSwitchMovesOnceItIsBack() {
+        android.media.ImageReader sink = android.media.ImageReader.newInstance(16, 16, android.graphics.ImageFormat.PRIVATE, 2);
+        ReflectionHelpers.setField(renderer.backgroundOutput, "sink", sink);
+        turn(true);
+        renderer.deviceFrames.poll();
+        assertFalse("not onto the surface that shows nothing", restartAsked() || renderer.wantVulkan);
+        renderer.backgroundOutput.close();
+        renderer.deviceFrames.poll();
+        assertTrue(restartAsked());
+    }
+
+    /** The codec's lock is held through vendor calls, and closing the stream joins the thread that looks. */
+    @Test(timeout = 10_000)
+    public void askingNeverWaitsForTheCodec() throws Exception {
+        choose(true);
+        synchronized (renderer.codecRecoveryMonitor) {
+            Thread look = new Thread(renderer.deviceFrames::poll);
+            look.start();
+            look.join(5_000);
+            assertFalse(look.isAlive());
+        }
+        assertTrue(restartAsked());
     }
 
     @Test

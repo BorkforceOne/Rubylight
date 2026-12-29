@@ -109,6 +109,8 @@ final class MediaCodecRecovery {
     // thread and must release every waiter even if the last arrival is stuck in a vendor call.
     private final Object participants = new Object();
     private volatile long generation;
+    // A renderer that did not start for frames made on this device does not start a second later either.
+    private volatile boolean movedToVulkan;
 
     long generation() { return generation; }
 
@@ -170,6 +172,35 @@ final class MediaCodecRecovery {
         return true;
     }
 
+    /**
+     * Frames made on this device were chosen in a stream drawn another way: its decoder starts again on the Vulkan
+     * renderer. Asked on the UI and latency threads, so like {@link #requestHdrHandback} it never waits for the codec.
+     * Not before the first picture, while a recovery runs, or while the picture is parked for an app switch: the next
+     * look asks again. Once per stream, and never for one that Vulkan gave back.
+     */
+    void requestVulkan(String reason) {
+        synchronized (participants) {
+            if (movedToVulkan || r.vulkanHandedBack || r.stopping || r.wantVulkan || r.vulkanRenderer != null
+                    || r.videoDecoder == null || r.numFramesOut == 0 || r.backgroundOutput.parked()
+                    || r.codecRecoveryType.get() != MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_NONE) return;
+            movedToVulkan = true;
+            r.wantVulkan = true;
+            r.rebuildForVulkan = true;
+            // A planned restart, not a recovery from a failure.
+            r.codecRecoveryAttempts = 0;
+            r.restartReason = reason;
+            r.codecRecoveryType.set(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART);
+        }
+        LimeLog.info("Decoder restart requested: " + reason);
+        r.asyncMode.requestQuiesce();
+        r.asyncMode.wakeInputWaiters();
+    }
+
+    boolean movedToVulkan() { return movedToVulkan; }
+
+    /** Vulkan was tried for this stream and did not start. */
+    void vulkanDidNotStart() { movedToVulkan = true; }
+
     boolean promote(int from, int to) {
         synchronized (participants) {
             return !r.stopping && r.codecRecoveryType.compareAndSet(from, to);
@@ -229,7 +260,8 @@ final class MediaCodecRecovery {
                 boolean unrecordedBefore = r.session.vendorKeyHangUnrecorded.getAndSet(false);
                 if (r.upscaler != null) {
                     // A flush can strand frames in the texture queue. Restart onto direct output.
-                    if (r.packing == null) r.upscalingPolicy.fail(UpscalingPolicy.Reason.GPU_ERROR);
+                    if (r.packing == null) r.upscalingPolicy.fail(r.rebuildForVulkan ?
+                            UpscalingPolicy.Reason.DISABLED : UpscalingPolicy.Reason.GPU_ERROR);
                     if (promote(MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_FLUSH,
                             MediaCodecDecoderRenderer.CR_RECOVERY_TYPE_RESTART)) {
                         r.restartReason = "flush with the upscaler";

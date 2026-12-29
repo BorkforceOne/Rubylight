@@ -1156,7 +1156,7 @@
     <string name="conn_metered_bitrate">Por isso, a taxa de bits é menor aqui. “%1$s” nas Configurações muda isso.</string>
     <string name="pacing_ultra">Latência ultrabaixa</string>
     <string name="title_frame_generation">Geração de quadros</string>
-    <string name="summary_frame_generation">Preenche as atualizações livres da tela com quadros criados neste dispositivo: 60 fps ficam mais fluidos em uma tela de 120 Hz. LSFG 3.1 e LSFG 4 precisam da sua própria cópia do Lossless Scaling e adicionam atraso. Os quadros do Nightjar são previstos e não adicionam, mas não são usados com Baixa latência. Cenas rápidas e textos pequenos podem mostrar erros, e o uso da bateria aumenta.</string>
+    <string name="summary_frame_generation">Preenche as atualizações livres da tela com quadros criados neste dispositivo: 60 fps ficam mais fluidos em uma tela de 120 Hz. LSFG 3.1 e LSFG 4 precisam da sua própria cópia do Lossless Scaling e adicionam atraso. Os quadros do Nightjar são previstos e requerem o ritmo de quadros “Equilibrado”, que pode adicionar um pouco de atraso. Cenas rápidas e textos pequenos podem mostrar erros, e o uso da bateria aumenta.</string>
     <string name="frame_generation_unavailable">A geração de quadros está desativada nesta transmissão: %1$s</string>
     <string name="frame_generation_reason_slow">o chip gráfico demora demais para isso</string>
     <string name="frame_generation_reason_search">nenhuma busca de movimento funciona neste chip gráfico</string>

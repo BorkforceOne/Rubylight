@@ -1154,7 +1154,7 @@
     <string name="conn_metered_bitrate">그래서 여기서는 비트레이트가 더 낮습니다. 설정의 “%1$s”에서 바꿀 수 있습니다.</string>
     <string name="pacing_ultra">초저지연</string>
     <string name="title_frame_generation">프레임 생성</string>
-    <string name="summary_frame_generation">화면의 남는 새로 고침을 이 기기에서 만든 프레임으로 채웁니다. 120Hz 화면에서 60fps가 더 부드럽게 움직입니다. LSFG 3.1과 LSFG 4는 본인의 Lossless Scaling이 필요하고 지연이 늘어납니다. Nightjar의 프레임은 예측한 것이라 지연이 늘지 않지만 저지연에서는 사용하지 않습니다. 빠른 장면과 작은 글자에서 오류가 보일 수 있고 배터리를 더 사용합니다.</string>
+    <string name="summary_frame_generation">화면의 남는 새로 고침을 이 기기에서 만든 프레임으로 채웁니다. 120Hz 화면에서 60fps가 더 부드럽게 움직입니다. LSFG 3.1과 LSFG 4는 본인의 Lossless Scaling이 필요하고 지연이 늘어납니다. Nightjar의 프레임은 예측한 것이며, 약간의 지연이 생길 수 있는 ‘균형’ 프레임 페이싱이 필요합니다. 빠른 장면과 작은 글자에서 오류가 보일 수 있고 배터리를 더 사용합니다.</string>
     <string name="frame_generation_unavailable">이 스트림에서는 프레임 생성이 꺼져 있습니다: %1$s</string>
     <string name="frame_generation_reason_slow">그래픽 칩이 처리하는 데 너무 오래 걸립니다</string>
     <string name="frame_generation_reason_search">이 그래픽 칩에서 작동하는 움직임 검색이 없습니다</string>

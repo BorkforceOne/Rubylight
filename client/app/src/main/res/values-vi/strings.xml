@@ -1154,7 +1154,7 @@
     <string name="conn_metered_bitrate">Vì vậy tốc độ bit ở đây thấp hơn. “%1$s” trong Cài đặt thay đổi mức này.</string>
     <string name="pacing_ultra">Độ trễ cực thấp</string>
     <string name="title_frame_generation">Tạo khung hình</string>
-    <string name="summary_frame_generation">Lấp các lần làm mới còn trống của màn hình bằng khung hình tạo trên thiết bị này: 60 fps chuyển động mượt hơn trên màn hình 120 Hz. LSFG 3.1 và LSFG 4 cần bản Lossless Scaling của riêng bạn và làm tăng độ trễ. Khung hình của Nightjar được dự đoán nên không tăng độ trễ, nhưng không dùng với Độ trễ thấp. Cảnh nhanh và chữ nhỏ có thể có lỗi, đồng thời tốn thêm pin.</string>
+    <string name="summary_frame_generation">Lấp các lần làm mới còn trống của màn hình bằng khung hình tạo trên thiết bị này: 60 fps chuyển động mượt hơn trên màn hình 120 Hz. LSFG 3.1 và LSFG 4 cần bản Lossless Scaling của riêng bạn và làm tăng độ trễ. Khung hình của Nightjar được dự đoán và cần nhịp độ khung hình “Cân bằng”, có thể thêm một chút độ trễ. Cảnh nhanh và chữ nhỏ có thể có lỗi, đồng thời tốn thêm pin.</string>
     <string name="frame_generation_unavailable">Tạo khung hình đang tắt cho stream này: %1$s</string>
     <string name="frame_generation_reason_slow">chip đồ họa mất quá nhiều thời gian cho việc này</string>
     <string name="frame_generation_reason_search">không có cách tìm chuyển động nào chạy được trên chip đồ họa này</string>

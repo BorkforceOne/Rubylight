@@ -1156,7 +1156,7 @@
     <string name="conn_metered_bitrate">Deshalb ist die Bitrate hier niedriger. „%1$s“ in den Einstellungen ändert das.</string>
     <string name="pacing_ultra">Ultraniedrige Latenz</string>
     <string name="title_frame_generation">Bildgenerierung</string>
-    <string name="summary_frame_generation">Füllt freie Bildwiederholungen des Bildschirms mit Bildern, die dieses Gerät erzeugt: 60 fps bewegen sich auf 120 Hz flüssiger. LSFG 3.1 und LSFG 4 brauchen dein eigenes Lossless Scaling und kosten Verzögerung. Die Bilder von Nightjar werden vorausberechnet und kosten keine, gehen aber nicht mit niedriger Latenz. Schnelle Szenen und kleine Schrift können Fehler zeigen, und es braucht mehr Akku.</string>
+    <string name="summary_frame_generation">Füllt freie Bildwiederholungen des Bildschirms mit Bildern, die dieses Gerät erzeugt: 60 fps bewegen sich auf 120 Hz flüssiger. LSFG 3.1 und LSFG 4 brauchen dein eigenes Lossless Scaling und kosten Verzögerung. Die Bilder von Nightjar werden vorausberechnet und erfordern Frame-Pacing „Ausgewogen“, das etwas Verzögerung hinzufügen kann. Schnelle Szenen und kleine Schrift können Fehler zeigen, und es braucht mehr Akku.</string>
     <string name="frame_generation_unavailable">Die Bildgenerierung ist für diesen Stream aus: %1$s</string>
     <string name="frame_generation_reason_slow">Der Grafikchip braucht zu lange dafür</string>
     <string name="frame_generation_reason_search">Auf diesem Grafikchip funktioniert keine Bewegungssuche</string>

@@ -1154,7 +1154,7 @@
     <string name="conn_metered_bitrate">そのため、ここではビットレートを低くしています。設定の「%1$s」で変更できます。</string>
     <string name="pacing_ultra">超低遅延</string>
     <string name="title_frame_generation">フレーム生成</string>
-    <string name="summary_frame_generation">画面の空いたリフレッシュを、このデバイスで作ったフレームで埋めます。120 Hz の画面で 60 fps がよりなめらかに動きます。LSFG 3.1 と LSFG 4 には自分の Lossless Scaling が必要で、遅延が増えます。Nightjar のフレームは予測で作られ、遅延は増えませんが、「低遅延」では使われません。速い場面や小さな文字では乱れが出ることがあり、バッテリーの消費が増えます。</string>
+    <string name="summary_frame_generation">画面の空いたリフレッシュを、このデバイスで作ったフレームで埋めます。120 Hz の画面で 60 fps がよりなめらかに動きます。LSFG 3.1 と LSFG 4 には自分の Lossless Scaling が必要で、遅延が増えます。Nightjar のフレームは予測で作られ、少し遅延を加えることがある「バランス」のフレームペーシングが必要です。速い場面や小さな文字では乱れが出ることがあり、バッテリーの消費が増えます。</string>
     <string name="frame_generation_unavailable">このストリームではフレーム生成はオフです: %1$s</string>
     <string name="frame_generation_reason_slow">GPU の処理が間に合いません</string>
     <string name="frame_generation_reason_search">この GPU では動き検索が動作しません</string>

@@ -80,7 +80,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     volatile int maxDecodeWidth, maxDecodeHeight, expectedWidth, expectedHeight, framesOutAtHangReset = -1, hottestThermalLevel = ThermalMonitor.NORMAL, thermalLevel = ThermalMonitor.NORMAL, refreshRate, streamFrameRateMilliHz, streamBitrateKbps, heldAnchorRefreshes = 1, numFramesIn, numFramesOut, decoderDepthBase;
     int[] coveringSize;
     volatile Surface renderTarget;
-    private final BackgroundOutput backgroundOutput = new BackgroundOutput(this);
+    final BackgroundOutput backgroundOutput = new BackgroundOutput(this);
     // Published under codecRecoveryMonitor (MediaCodecVulkanHelper.publishUpscaler, which drops
     // the candidate when stopping); volatile for the unsynchronized readers (presenter, pacing,
     // prepareForStop on the UI thread, which must not wait on that monitor).

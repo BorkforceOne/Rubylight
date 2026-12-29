@@ -9,10 +9,9 @@ import com.limelight.nvstream.jni.MoonBridge;
  */
 final class MediaCodecDeviceFrames {
     private final MediaCodecDecoderRenderer r;
-    // Moved once per stream: a renderer that did not start then does not start a second later either.
-    private volatile boolean moved;
-    // What the renderer was told last
-    private volatile DeviceFrames.Choice told;
+    // What the renderer was told last. Read, sent and noted in one go, or the menu's thread and the one that looks every
+    // second could leave the renderer with an older choice than the one noted.
+    private DeviceFrames.Choice told;
 
     MediaCodecDeviceFrames(MediaCodecDecoderRenderer renderer) {
         this.r = renderer;
@@ -40,7 +39,7 @@ final class MediaCodecDeviceFrames {
      * Before a renderer is created: what it starts with, and the files it could turn to later. Without any it is told
      * that too, or it would go by the ones the stream before had.
      */
-    void beforeCreate() {
+    synchronized void beforeCreate() {
         told = choice();
         if (!DeviceFrames.hasAnyFile(r.context)) {
             VulkanRendererBridge.startWithDeviceFrames(null, null, null, choice().off());
@@ -51,16 +50,17 @@ final class MediaCodecDeviceFrames {
                 choice());
     }
 
-    /** A renderer runs. The choice may have changed since {@link #beforeCreate}, when there was none to tell. */
-    void afterCreate() {
+    /** A renderer runs, or none started. The choice may have changed since {@link #beforeCreate}, when there was none to tell. */
+    synchronized void afterCreate() {
         VulkanRendererBridge vulkan = r.vulkanRenderer;
+        if (vulkan == null) r.recovery.vulkanDidNotStart();
         if (vulkan == null || !DeviceFrames.hasAnyFile(r.context)) return;
         told = choice();
         vulkan.setDeviceFrames(told);
     }
 
     /** The stream's choice or what is saved for it changed. Any thread. */
-    void apply() {
+    synchronized void apply() {
         DeviceFrames.Choice choice = choice();
         told = choice;
         LimeLog.info("Frames made on this device: " + choice);
@@ -73,7 +73,7 @@ final class MediaCodecDeviceFrames {
      * Once a second: a stream that turned from HDR to SDR can have them now, and target or motion may have been changed in
      * the settings next to one that plays in picture-in-picture.
      */
-    void poll() {
+    synchronized void poll() {
         if (r.vulkanRenderer == null) moveToVulkan();
         else if (told != null && !told.equals(choice())) apply();
     }
@@ -82,16 +82,8 @@ final class MediaCodecDeviceFrames {
     // decoder starts again on the new renderer's surface at the next key frame.
     private void moveToVulkan() {
         // A stream Vulkan gave back (it showed HDR as SDR) stays where it went
-        if (moved || r.vulkanHandedBack || !bringsVulkan() || !VulkanRendererBridge.isSupported()) return;
-        synchronized (r.codecRecoveryMonitor) {
-            if (moved || r.stopping || r.wantVulkan || r.vulkanRenderer != null || r.videoDecoder == null) return;
-            moved = true;
-            r.wantVulkan = true;
-            r.rebuildForVulkan = true;
-            // A planned restart, not a recovery from a failure.
-            r.codecRecoveryAttempts = 0;
-            r.session.requestRestart("frames made on this device need the Vulkan renderer");
-        }
+        if (r.recovery.movedToVulkan() || r.vulkanHandedBack || !bringsVulkan() || !VulkanRendererBridge.isSupported()) return;
+        r.recovery.requestVulkan("frames made on this device need the Vulkan renderer");
     }
 
     DeviceFrames.Status status() {
@@ -103,7 +95,7 @@ final class MediaCodecDeviceFrames {
         VulkanRendererBridge vulkan = r.vulkanRenderer;
         if (vulkan != null) return vulkan.getDeviceFrames();
         if (!VulkanRendererBridge.isSupported()) return of(DeviceFrames.State.UNSUPPORTED);
-        return of((moved || r.vulkanHandedBack) && !r.wantVulkan ? DeviceFrames.State.FAILED : DeviceFrames.State.SWITCHING);
+        return of((r.recovery.movedToVulkan() || r.vulkanHandedBack) && !r.wantVulkan ? DeviceFrames.State.FAILED : DeviceFrames.State.SWITCHING);
     }
 
     private static DeviceFrames.Status of(DeviceFrames.State state) {

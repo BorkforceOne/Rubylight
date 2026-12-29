@@ -211,6 +211,17 @@ public class StreamMenuDeviceFramesTest {
     }
 
     @Test
+    public void theOtherScreensMenuOpeningKeepsWhatIsAskedHere() {
+        host.pacing = R.string.pacing_latency;
+        openPage();
+        press(FRAMES_NIGHTJAR);
+        section.refresh();
+        menu.refresh();
+        press(FRAMES_PACING);
+        assertEquals(FrameGenerationChoice.AUTOMATIC, host.choice);
+    }
+
+    @Test
     public void aChoiceThatConnectsAnewSaysSoFirst() {
         host.reconnects = true;
         openPage();

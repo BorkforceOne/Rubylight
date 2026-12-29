@@ -168,7 +168,8 @@ public final class StreamMenuDeviceFrames {
             case HDR: return notWith(context, "HDR");
             case COLOR_LUT: return notWith(context, "3D LUT");
             case FRAME_WARP: return notWith(context, "Frame Warp");
-            case FRONT_BUFFER: return context.getString(R.string.device_frames_not_front_buffer);
+            case FRONT_BUFFER: return notWith(context, context.getString(R.string.title_direct_to_screen) + ": "
+                    + context.getString(R.string.direct_to_screen_fastest));
             case PYROWAVE: return notWith(context, "PyroWave");
             case FULL_CHROMA: return notWith(context, "4:4:4");
             case NO_FILE: return context.getString(R.string.device_frames_no_file);
@@ -330,9 +331,9 @@ public final class StreamMenuDeviceFrames {
         if (!words.contentEquals(note.getText())) note.setText(words);
     }
 
-    /** As a menu opens. */
+    /** As a menu opens. What was asked for on a page the other screen still shows stays asked for. */
     public void refresh() {
-        asked = null;
+        if (shown() == 0) asked = null;
         status = host.status();
         if (on()) look();
     }
@@ -344,7 +345,11 @@ public final class StreamMenuDeviceFrames {
 
     /** The page is left: what was asked for there is not any more. */
     void left() {
-        asked = null;
+        if (shown() <= 1) asked = null;
+    }
+
+    private long shown() {
+        return pages.stream().filter(page -> page.page.isAttachedToWindow()).count();
     }
 
     private void look() {

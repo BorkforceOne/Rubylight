@@ -22,6 +22,9 @@ final class GameVideoRecovery {
 
     private GameVideoRecovery() { }
 
+    /** Whether this stream plays with the safer picture. */
+    static boolean active(Intent intent) { return intent.hasExtra(PICTURE); }
+
     static int[] plan(Game game, boolean joined) {
         PreferenceConfiguration config = game.prefConfig;
         if (config == null || game.app == null) return null;
@@ -38,6 +41,7 @@ final class GameVideoRecovery {
     static void prepare(Intent retry, int[] picture) {
         retry.putExtra(PICTURE, picture).putExtra(TELL, true)
                 .putExtra(Game.EXTRA_RECOVERY_MEDIA_FAILURE, true);
+        retry.removeExtra(GameDeviceFrameGeneration.EXTRA_AFTER_RECOVERY);
         // A step from the old picture must not immediately take this one back above its ceiling.
         retry.removeExtra(GameRecovery.EXTRA_RECOVERY_QUALITY_STEP);
         retry.removeExtra(GameRecovery.EXTRA_RECOVERY_RELAUNCH);
@@ -67,7 +71,12 @@ final class GameVideoRecovery {
             if (picture != null) intent.putExtra(PICTURE, picture).putExtra(TELL, true);
         }
         int[] picture = intent.getIntArrayExtra(PICTURE);
-        if (picture != null && picture.length == 3) apply(game.prefConfig, picture);
+        if (picture == null || picture.length != 3) return;
+        apply(game.prefConfig, picture);
+        // Chosen since, on the safer picture: the player's own.
+        if (intent.getBooleanExtra(GameDeviceFrameGeneration.EXTRA_AFTER_RECOVERY, false)) {
+            GameDeviceFrameGeneration.apply(game.prefConfig, intent);
+        }
     }
 
     static void apply(PreferenceConfiguration config, int[] picture) {

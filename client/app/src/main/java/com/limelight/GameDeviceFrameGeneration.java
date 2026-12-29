@@ -19,6 +19,8 @@ final class GameDeviceFrameGeneration {
     static final String EXTRA_CHOICE = "rubylight.frameGeneration";
     /** The player switched to Balanced pacing for it. */
     static final String EXTRA_BALANCED = "rubylight.frameGenerationBalanced";
+    /** Chosen after a video failure turned it off ({@link GameVideoRecovery}). */
+    static final String EXTRA_AFTER_RECOVERY = "rubylight.frameGenerationAfterRecovery";
     /** Target and motion of Lossless Scaling's frames, of a stream that keeps them to itself ({@link DualScreen#keepsToItself}). */
     static final String EXTRA_TUNING = "rubylight.losslessScalingTuning";
 
@@ -39,6 +41,7 @@ final class GameDeviceFrameGeneration {
     private void keep(FrameGenerationChoice choice) {
         game.prefConfig.frameGeneration = choice;
         game.getIntent().putExtra(EXTRA_CHOICE, choice.value);
+        if (GameVideoRecovery.active(game.getIntent())) game.getIntent().putExtra(EXTRA_AFTER_RECOVERY, true);
         if (DualScreen.saveSettings(game, editor -> FrameGenerationChoice.save(editor, choice))) {
             DeviceFrames.rememberSearch(game, choice);
         }

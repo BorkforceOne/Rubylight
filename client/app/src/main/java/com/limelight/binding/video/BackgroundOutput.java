@@ -13,11 +13,14 @@ import com.limelight.LimeLog;
 
 final class BackgroundOutput {
     private final MediaCodecDecoderRenderer renderer;
-    private ImageReader sink;
+    private volatile ImageReader sink;
 
     BackgroundOutput(MediaCodecDecoderRenderer renderer) {
         this.renderer = renderer;
     }
+
+    /** The picture goes nowhere for now. Read without a lock: moving to it and starting a recovery each look again. */
+    boolean parked() { return sink != null; }
 
     synchronized boolean hide() {
         if (sink != null || !direct()) return false;

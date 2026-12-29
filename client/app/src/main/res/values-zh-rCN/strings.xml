@@ -1154,7 +1154,7 @@
     <string name="conn_metered_bitrate">因此这里的码率较低。可在设置的“%1$s”中更改。</string>
     <string name="pacing_ultra">超低延迟</string>
     <string name="title_frame_generation">帧生成</string>
-    <string name="summary_frame_generation">用在此设备上生成的帧填补屏幕空闲的刷新：60 fps 在 120 Hz 屏幕上更流畅。LSFG 3.1 和 LSFG 4 需要您自己的 Lossless Scaling，并会增加延迟。Nightjar 的帧是预测的，不增加延迟，但“低延迟”下不使用。快速场景和小字可能出现瑕疵，并会消耗更多电量。</string>
+    <string name="summary_frame_generation">用在此设备上生成的帧填补屏幕空闲的刷新：60 fps 在 120 Hz 屏幕上更流畅。LSFG 3.1 和 LSFG 4 需要您自己的 Lossless Scaling，并会增加延迟。Nightjar 的帧是预测的，需要“平衡”帧速调节，这可能会增加一点延迟。快速场景和小字可能出现瑕疵，并会消耗更多电量。</string>
     <string name="frame_generation_unavailable">此串流已关闭帧生成：%1$s</string>
     <string name="frame_generation_reason_slow">图形芯片处理耗时过长</string>
     <string name="frame_generation_reason_search">此图形芯片上没有可用的运动搜索</string>

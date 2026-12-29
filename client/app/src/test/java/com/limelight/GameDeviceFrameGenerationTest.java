@@ -107,6 +107,29 @@ public class GameDeviceFrameGenerationTest {
     }
 
     @Test
+    public void aChoiceMadeOnTheSaferPictureAfterAVideoFailureStays() {
+        Game game = GameStreamMenuTest.streamingGame("rubylight-serverinfo.xml");
+        PreferenceConfiguration config = ReflectionHelpers.getField(game, "prefConfig");
+        android.content.SharedPreferences noCrash = game.getSharedPreferences("no-crash", 0);
+        DeviceFramesFixtures.addBoth(game);
+        config.frameGeneration = FrameGenerationChoice.OFF;
+        game.deviceFrameGeneration.choose(FrameGenerationChoice.LSFG4);
+        GameVideoRecovery.prepare(game.getIntent(), new int[3]);
+        GameVideoRecovery.apply(game, noCrash);
+        assertEquals("what may have failed is off", FrameGenerationChoice.OFF, config.frameGeneration);
+
+        game.deviceFrameGeneration.choose(FrameGenerationChoice.LSFG3);
+        config.frameWarp = true;
+        GameVideoRecovery.apply(game, noCrash);
+        assertEquals("chosen since", FrameGenerationChoice.LSFG3, config.frameGeneration);
+        assertFalse("the rest stays safer", config.frameWarp);
+
+        GameVideoRecovery.prepare(game.getIntent(), new int[3]);
+        GameVideoRecovery.apply(game, noCrash);
+        assertEquals("until it fails again", FrameGenerationChoice.OFF, config.frameGeneration);
+    }
+
+    @Test
     public void aStreamInAProcessOfItsOwnKeepsAllOfItToItself() {
         Game game = GameStreamMenuTest.streamingGame("rubylight-serverinfo.xml");
         PreferenceConfiguration config = ReflectionHelpers.getField(game, "prefConfig");

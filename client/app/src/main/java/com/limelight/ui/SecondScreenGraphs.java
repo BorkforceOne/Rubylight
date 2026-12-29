@@ -171,7 +171,7 @@ final class SecondScreenGraphs {
         return false;
     }
 
-    /** "FPS  ● From the PC  ● Generated". */
+    /** "fps  ● From the PC  ● Generated". */
     private CharSequence legend(int[] series, int[] colors) {
         SpannableStringBuilder text = new SpannableStringBuilder(names[FPS]);
         for (int i = 0; i < series.length; i++) entry(text, colors[i], context.getString(series[i]));
