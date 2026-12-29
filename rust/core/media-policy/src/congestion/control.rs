@@ -162,9 +162,11 @@ impl SendLedger {
         #[cfg(debug_assertions)]
         if count > 1 {
             let last_offset = (count - 1) * stride;
-            let last_id = slab.get(last_offset..last_offset + stride).and_then(|packet| {
-                rubylight_protocol::transport_feedback::packet_id(packet, encrypted)
-            });
+            let last_id = slab
+                .get(last_offset..last_offset + stride)
+                .and_then(|packet| {
+                    rubylight_protocol::transport_feedback::packet_id(packet, encrypted)
+                });
             debug_assert_eq!(
                 last_id,
                 Some(base.wrapping_add((count - 1) as u16)),
