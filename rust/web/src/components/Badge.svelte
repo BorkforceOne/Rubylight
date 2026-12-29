@@ -8,7 +8,7 @@
 </script>
 
 <span class="badge {tone}">
-  {#if tone === 'live'}<span class="dot" aria-hidden="true"></span>{/if}
+  {#if tone === 'live'}<span class="dot live-mark" aria-hidden="true"></span>{/if}
   {@render children()}
 </span>
 
@@ -50,11 +50,5 @@
     height: 7px;
     border-radius: 50%;
     background: currentColor;
-    animation: beat var(--pulse-duration) ease-in-out infinite;
-  }
-  @keyframes beat {
-    50% {
-      opacity: 0.35;
-    }
   }
 </style>

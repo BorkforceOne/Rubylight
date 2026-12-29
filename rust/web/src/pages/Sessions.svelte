@@ -262,13 +262,15 @@
               <td class="ended" data-label="How it ended">
                 <span class={tone}>{reasonLabel(entry.end_reason)}</span>
                 {#if categoryLabel(entry.end_category)}<span class="sub">{categoryLabel(entry.end_category)}</span>{/if}
-                {#if entry.end_detail}
-                  <details>
-                    <summary>Why</summary>
-                    <p>{entry.end_detail}</p>
-                  </details>
-                {/if}
-                {#if tone === 'danger'}<a class="help" href="/help" use:link>Get help<span class="visually-hidden"> with {entry.app || 'this session'}</span></a>{/if}
+                <div class="next">
+                  {#if entry.end_detail}
+                    <details>
+                      <summary>Why</summary>
+                      <p>{entry.end_detail}</p>
+                    </details>
+                  {/if}
+                  {#if tone === 'danger'}<a class="help" href="/help" use:link>Get help<span class="visually-hidden"> with {entry.app || 'this session'}</span></a>{/if}
+                </div>
               </td>
             </tr>
           {/each}
@@ -348,11 +350,19 @@
   .session {
     min-width: 180px;
   }
+  .next {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-3);
+  }
+  .next > details[open] { flex: 1 0 100%; }
   .help {
     display: inline-flex;
     align-items: center;
+    min-width: var(--control-height);
     min-height: var(--control-height);
-    font-size: var(--text-sm);
+    font-size: var(--text-xs);
     font-weight: var(--weight-medium);
   }
   td.num {

@@ -20,7 +20,7 @@
 </script>
 
 <span class="pill {status}" data-status={status}>
-  <span class="dot" aria-hidden="true"></span>
+  <span class="dot" class:live-mark={status === 'streaming'} aria-hidden="true"></span>
   {label ?? statusLabels[status]}
 </span>
 
@@ -73,9 +73,6 @@
   .offline .dot {
     background: none;
     box-shadow: var(--ring-hollow);
-  }
-  .streaming .dot {
-    animation: pulse var(--pulse-duration) ease-in-out infinite;
   }
   .busy .dot {
     animation: pulse calc(var(--pulse-duration) / 2) ease-in-out infinite;

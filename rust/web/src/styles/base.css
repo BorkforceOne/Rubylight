@@ -91,6 +91,33 @@ pre,
   color: var(--muted);
 }
 
+/* What is live: a solid dot and a ring that leaves it. The dot never dims, so it reads at a glance
+   and keeps its contrast. Under reduced motion the ring stands still around it. */
+.live-mark {
+  position: relative;
+}
+.live-mark::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: inherit;
+  opacity: 0.24;
+  transform: scale(2);
+  animation: live-mark calc(var(--pulse-duration) * 1.5) var(--ease-enter) infinite;
+}
+@keyframes live-mark {
+  from {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  70%,
+  to {
+    opacity: 0;
+    transform: scale(2.5);
+  }
+}
+
 /* A small label above a title or a figure. */
 .eyebrow {
   color: var(--muted);

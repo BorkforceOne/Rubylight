@@ -363,7 +363,7 @@
           {/if}
         {/if}
       </PairingCinema>
-      {#if !pairingOff && (!welcome || asking)}
+      {#if !pairingOff && (!welcome || asking) && (firstDevice || !asking)}
         <div class="more">
           {#if firstDevice}
             <p class="muted">The first device gets Everything. Work needs separate permission.</p>

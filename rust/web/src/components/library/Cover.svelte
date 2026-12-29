@@ -25,6 +25,9 @@
   let broken = $state('');
   const cut = $derived(resolveCoverStyle(name, style));
   const generated = $derived(generateCoverDataUrl({ name, style }));
+  /** The letters of the longest part that cannot wrap: the words shrink until it fits. Chinese, Japanese and Korean wrap anywhere. */
+  const longest = $derived(Math.max(1, ...name.split(/\s+|(?<=[-/])/).map(
+    (part) => part.replace(/[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}]/gu, '').length)));
 </script>
 
 <!-- data-cover: the router morphs the cover of the game a navigation enters or leaves (lib/router.svelte.ts). -->
@@ -39,6 +42,7 @@
 
     data-cover={uuid}
     data-cover-style={cut}
+    style:--longest={longest}
   >
     <img src={generated} {alt} draggable="false" />
     {#if cut === 'monogram'}<span class="letters" aria-hidden="true">{initials(name)}</span>{/if}
@@ -87,7 +91,7 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 3;
     line-clamp: 3;
-    font-size: 12.5cqw;
+    font-size: clamp(8.5cqw, 148cqw / var(--longest), 12.5cqw);
     font-weight: var(--weight-bold);
     line-height: var(--leading-tight);
     overflow-wrap: break-word;
@@ -97,7 +101,7 @@
     inset-block: 9cqw auto;
     -webkit-line-clamp: 5;
     line-clamp: 5;
-    font-size: 16cqw;
+    font-size: clamp(8.5cqw, 148cqw / var(--longest), 16cqw);
     text-wrap: wrap;
   }
   .letters {

@@ -79,6 +79,21 @@ body {
   }
 }
 
+/* The way from a section to its page, at the end of the section's title. */
+.section-link {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--control-height);
+  color: var(--ink-2);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+}
+.section-link:hover {
+  color: var(--ink);
+}
+
 /* Run as administrator in the app and device command editors. */
 .command-check {
   display: inline-flex;
@@ -117,7 +132,7 @@ button.copy:has(+ [role='status']:not(:empty)) {
     transition: color var(--duration-fast), background-color var(--duration-fast),
       border-color var(--duration-fast), opacity var(--duration-settle) var(--ease-standard);
   }
-  .shell :is(nav a, summary, button:not(.button, :disabled)):active {
+  .shell :is(nav a, main a:not(.button), summary, button:not(.button, :disabled)):active {
     opacity: var(--press-opacity);
     transition-duration: 0s;
   }

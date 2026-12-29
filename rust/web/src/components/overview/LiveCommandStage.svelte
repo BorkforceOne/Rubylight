@@ -167,10 +167,9 @@
 <section class="stage" aria-label={label}>
   <ArtStage {game} footer={figures}>
     <p class="device">
-      {lead.state === 'STOPPING' ? 'Leaving' : status?.paused ? 'Paused on' : game ? 'Playing on' : 'Streaming to'}
-      <strong>{device}</strong>{#if otherCount}{' '}and {otherCount} more{/if}
+      <span>{lead.state === 'STOPPING' ? 'Leaving' : status?.paused ? 'Paused on' : game ? 'Playing on' : 'Streaming to'}
+      <strong>{device}</strong>{#if otherCount}{' '}and {otherCount} more{/if}</span>
       {#if move}
-        <span aria-hidden="true">·</span>
         <button type="button" class="continue" onclick={continueHere}>Continue here</button>
       {/if}
     </p>
@@ -306,7 +305,12 @@
     overflow-wrap: anywhere;
     text-wrap: balance;
   }
+  /* The way to this browser stands beside the device, or under it where a name is long. */
   .device {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0 var(--space-4);
     color: var(--ink-2);
     font-size: var(--text-md);
   }
@@ -432,7 +436,7 @@
   /* On a phone the figures fill the row and the health takes the one above, beside the arrow. */
   @container (max-width: 560px) {
     .quality { position: relative; align-items: start; }
-    .values { display: grid; grid-template-columns: repeat(2, auto); justify-content: space-between; width: 100%; gap: var(--space-3) var(--space-2); }
+    .values { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: var(--space-3) var(--space-2); }
     .health { grid-column: 1 / -1; min-height: var(--space-5); }
     .toggle { position: absolute; inset-block-start: 0; inset-inline-end: 0; min-height: var(--space-5); }
     .figure { font-size: var(--text-xs); }

@@ -91,6 +91,7 @@
   --ring-selected: 0 0 0 2px var(--ink);
   --ring-hollow: inset 0 0 0 1.5px var(--muted);
   --ring-media-focus: inset 0 0 0 3px var(--media-focus);
+  --ring-live: 0 0 0 2px var(--bg), 0 0 0 4px var(--live); /* the game that runs, a gap off its art */
   --ring-art: inset 0 0 0 1px rgb(255 255 255 / 9%); /* a hairline that lifts dark art off a dark page */
   --rule-above: 0 -1px 0 var(--line);
   --rule-grid: 1px 0 0 var(--line), 0 1px 0 var(--line);

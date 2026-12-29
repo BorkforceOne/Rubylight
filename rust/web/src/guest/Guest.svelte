@@ -970,7 +970,7 @@
   .spacer {
     flex: 1;
   }
-  /* A phone puts the guest above a two-column button deck. */
+  /* A phone puts the guest above a deck of buttons, two to a row. */
   @media (max-width: 600px) {
     .bar {
       padding: var(--space-2);
@@ -983,12 +983,10 @@
       display: none;
     }
     .bar-actions {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
       width: 100%;
     }
     .volume-control {
-      grid-column: 1 / -1;
+      flex: 1 1 100%;
       display: grid;
       grid-template-columns: auto minmax(0, 1fr) auto;
       width: 100%;
@@ -996,13 +994,19 @@
     .volume-slider {
       width: 100%;
     }
-    .bar:not(.compact) .bar-actions > :global(.danger) {
-      grid-column: 1 / -1;
-    }
     .bar :global(.button) {
-      width: 100%;
       min-width: 0;
       padding-inline: var(--space-2);
+    }
+    /* Two to a row, and one left over takes the row. */
+    .bar:not(.compact) .bar-actions :global(.button) {
+      flex: 1 1 calc(50% - var(--space-2));
+    }
+    .bar:not(.compact) .bar-actions > :global(.danger) {
+      flex-basis: 100%;
+    }
+    .compact .options :global(.button) {
+      width: 100%;
     }
   }
   .bar.compact {

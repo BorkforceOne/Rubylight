@@ -16,6 +16,7 @@
   import { dismissWarning, fixes } from '../lib/host-fixes.svelte';
   import HostAddress from '../components/HostAddress.svelte';
   import Panel from '../components/Panel.svelte';
+  import StatusPill from '../components/StatusPill.svelte';
   import ConnectHelp from '../components/overview/ConnectHelp.svelte';
   import PairingBanner from '../components/PairingBanner.svelte';
   import PairPanel from '../components/devices/PairPanel.svelte';
@@ -676,7 +677,7 @@
 {/if}
 {#if quick && isSuspended(quick)}<SuspendedGameBanner {quick} onchange={refreshSessions} />{/if}
 {#if sessions && !sessionsError && !streams.length && !firstRun}
-  <RecentClips justFinished={playedHere} />
+  <RecentClips {apps} justFinished={playedHere} />
   <StreamTipCard />
 {/if}
 {#if staleParts.length}
@@ -748,7 +749,7 @@
 <section class="games" aria-label="Games">
   <div class="games-heading">
     <h2>Games</h2>
-    <a href="/library" use:link>Open library <Icon name="chevron" size={15} /></a>
+    <a class="section-link" href="/library" use:link>Open library <Icon name="chevron" size={15} /></a>
   </div>
   {#if appsError}
     <div class="notice danger games-error" role="alert"><FailureText title="Could not load games." detail={appsError} /><Button size="sm" onclick={loadGames}>Retry</Button></div>
@@ -760,11 +761,14 @@
     <div class="shelf">
       {#each shelf as app (app.uuid ?? app.name)}
         {@const source = launcherOf(app)}
-        <a class="game" href={app.uuid ? `/library/${encodeURIComponent(app.uuid)}` : '/library'} use:link>
+        {@const plays = game?.app === app && game.state === 'running'}
+        <a class="game" class:plays href={app.uuid ? `/library/${encodeURIComponent(app.uuid)}` : '/library'} use:link>
           <span class="thumbnail"><AppCover name={app.name} uuid={app.uuid} path={coverPath(app)} style={coverStyle(app)} /></span>
           <strong>{app.name}</strong>
           {#if app['not-installed']}
             <small>Not installed</small>
+          {:else if plays}
+            <StatusPill status="streaming" label={gameLabel} />
           {:else if game?.app === app}
             <small>{gameLabel}</small>
           {:else if source}
@@ -901,16 +905,6 @@
     justify-content: space-between;
     gap: 0 var(--space-5);
   }
-  .games-heading a {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    min-height: var(--control-height);
-    color: var(--ink-2);
-    font-weight: var(--weight-medium);
-    text-decoration: none;
-  }
-  .games-heading a:hover { color: var(--ink); }
   .shelf {
     display: grid;
     grid-template-columns: repeat(6, minmax(0, 1fr));
@@ -918,7 +912,8 @@
   }
   .game {
     display: grid;
-    grid-template-rows: auto 1fr auto;
+    /* A note stays under its own name when a neighbour's wraps. */
+    grid-template-rows: auto auto 1fr;
     gap: 2px;
     min-width: 0;
     border-radius: var(--radius);
@@ -927,9 +922,13 @@
   .thumbnail {
     margin-block-end: var(--space-2);
     border-radius: var(--radius);
-    transition: transform var(--duration-base) var(--ease-standard);
+    transition: translate var(--duration-settle) var(--ease-settle), box-shadow var(--duration-base) var(--ease-standard);
   }
-  .game:hover .thumbnail { transform: translateY(-3px); }
+  @media (prefers-reduced-motion: no-preference) {
+    .game:hover .thumbnail { translate: 0 -3px; }
+  }
+  .game:hover .thumbnail { box-shadow: var(--shadow-raised); }
+  .game.plays .thumbnail { box-shadow: var(--ring-live); }
   .game strong {
     overflow-wrap: anywhere;
     hyphens: auto;
@@ -1008,13 +1007,13 @@
     .state { column-gap: var(--space-4); }
   }
   @media (max-width: 520px) {
-    .shelf { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     /* A name on two lines still stands clear of the button under it. */
     .machine { padding-block: var(--space-1-5); font-size: var(--text-xl); }
     .state { justify-content: space-between; column-gap: var(--space-2); font-size: var(--text-xs); }
     .state > * { gap: var(--space-1-5); }
     .lead p { font-size: var(--text); }
     .work-link { grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-3); }
+    .work-icon { align-self: start; }
     .work-link .mode { grid-column: 2; grid-row: 2; }
     .work-link > :global(svg) { grid-column: 3; grid-row: 1 / span 2; }
   }

@@ -2906,7 +2906,7 @@ test('the game leads with playtime and clips, keeps unsaved changes and shares o
   await page.goto(base + '/library/horizon');
   await page.getByLabel('Game activity').getByText('1 h 25 min played').waitFor();
   const recent = page.getByRole('region', { name: 'Clips', exact: true });
-  await recent.getByText('Horizon', { exact: true }).waitFor();
+  await recent.getByRole('button', { name: /^Horizon · / }).waitFor();
   assert.equal(await recent.getByText('Other').count(), 0);
   assert.equal(await page.getByLabel('Name', { exact: true }).isVisible(), false);
   assert.equal(await page.locator('#game-overrides').isVisible(), false);
@@ -3035,7 +3035,7 @@ async function continueFromHome(t, refuse = false) {
   await page.goto(base + '/');
   const button = page.getByRole('button', { name: 'Continue here', exact: true });
   await button.waitFor();
-  assert.match(await button.locator('..').innerText(), /Playing on\s+Phone\s*·\s*Continue here/);
+  assert.match(await button.locator('..').innerText(), /Playing on\s+Phone\s+Continue here/);
   assert.deepEqual(await page.evaluate(() => window.streamRequests), []);
   await button.click();
   await page.waitForURL(base + '/stream');

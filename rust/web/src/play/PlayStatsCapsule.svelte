@@ -49,7 +49,7 @@
 </script>
 
 <!-- It changes every second: a screen reader reads it when asked, not as it ticks. -->
-<dl class="capsule" aria-label="Stream statistics" aria-live="off">
+<dl class="capsule" class:copies={oncopy} aria-label="Stream statistics" aria-live="off">
   <div>
     <dt>fps</dt>
     <dd>{statText(stats?.fps ?? null)}</dd>
@@ -137,8 +137,16 @@
     color: var(--media-ink-2);
     font-weight: var(--weight-medium);
   }
-  .copy-slot {
-    margin-inline-end: -1em;
+  /* The button has the end of the first line, so it is never left alone on a line of its own. */
+  .copies {
+    min-height: var(--control-height);
+    padding-inline-end: var(--control-height);
+  }
+  .copies > .copy-slot {
+    position: absolute;
+    inset-block-start: 0;
+    inset-inline-end: 0;
+    line-height: 1;
   }
   .copy-btn {
     display: grid;

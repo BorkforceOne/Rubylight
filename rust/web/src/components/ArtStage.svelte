@@ -86,8 +86,10 @@
     box-shadow: var(--media-shadow);
     transition: transform var(--duration-base) var(--ease-standard);
   }
-  a.cover:hover {
-    transform: scale(1.02);
+  @media (prefers-reduced-motion: no-preference) {
+    a.cover:hover {
+      transform: scale(1.02);
+    }
   }
   /* The light the art throws: the same cover, out of focus, under a wash that keeps the words readable. */
   .glow {

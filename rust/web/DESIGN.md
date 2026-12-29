@@ -31,8 +31,8 @@ The game's own art and the live data are the interface. Everything else is quiet
 | Accent | `--accent`, `-strong`, `-ink`, `-soft`, `-line`, `-text` | See rule 1. Words in ruby use `-text`. |
 | Status | `--ok`, `--warn`, `--danger`, each with `-soft`, `-line`; `--live` | Danger leans to vermilion so it never reads as the primary ruby. |
 | Media | `--media-*` | Text and controls over art and video, dark in both themes. |
-| Depth | `--edge`, `--shadow`, `--shadow-raised`, `--shadow-pop` | A surface is a step of tone with a hairline edge. Only menus, dialogs and toasts cast a shadow. |
-| Rings | `--ring-selected`, `--ring-hollow`, `--ring-art`, `--ring-media` | A chosen card, an empty state dot, the hairline around art. |
+| Depth | `--edge`, `--shadow`, `--shadow-raised`, `--shadow-pop` | A surface is a step of tone with a hairline edge. Only menus, dialogs, toasts and a cover lifted under the pointer cast a shadow. |
+| Rings | `--ring-selected`, `--ring-live`, `--ring-hollow`, `--ring-art`, `--ring-media` | A chosen card, the cover of the game that runs, an empty state dot, the hairline around art. |
 | Motion | 120, 200, 320 ms, and two springs | Hover, reveals, page changes. `--ease-spring` for switch knobs and marks, `--ease-settle` over `--duration-settle` for what opens: Nightjar's own springs. Opacity and transform, except that a list and a disclosure open and close by height (`lib/design/reveal.ts`, `console.css`). A control under the finger dims at once (`--press-opacity`) and never shrinks. What closes fades in 120 ms and is out of reach at once; `Dialog instant` for what somebody may lose the right to see. Zero under reduced motion. |
 
 Text reaches 4.5:1 on everything it is drawn on, focus rings and outlines 3:1. When you draw text on a new background, add the pair to `Tokens.test.mjs`. Every hit target is at least 44 × 44 (`--control-height`).
@@ -56,7 +56,8 @@ Text reaches 4.5:1 on everything it is drawn on, focus rings and outlines 3:1. W
 | `Choices` | A choice worth explaining: radio cards with a name and a sentence. |
 | `Table` | Data with columns. `library/GameLabel` is the first cell when a row is about a game. |
 | `maintenance/Topic` | One thing to check or put right: name, state, sentence, buttons beside it. |
-| `StatusPill` | The state of one thing. Always a word. |
+| `StatusPill` | The state of one thing. Always a word. What is live wears `.live-mark`: a solid dot and a ring that leaves it, never a dot that fades. |
+| `.section-link` | The way from a section to its page ("Open library"), at the end of the section's title. |
 | `Badge` | A tag that is not a state ("New"). Rare. |
 | `Banner`, `.notice` | A problem on a page with its fix. `notify()` is for passing confirmations. |
 | `Dialog`, `confirm()` | Short focused tasks and yes or no. Destructive or stream-ending actions ask first. |

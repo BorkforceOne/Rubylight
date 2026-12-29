@@ -509,6 +509,13 @@
     padding-inline: var(--space-3) 0;
     min-height: var(--space-7);
   }
+  /* A page with a search of its own takes this one away, but not the links' place under it. In a
+     short window that room goes first, before a link has to scroll. */
+  .brand-row:not(:has(+ :global(.find))) {
+    flex: 0 1000 calc(var(--space-7) + var(--space-3) + var(--control-height));
+    align-items: start;
+    padding-block-start: 2px;
+  }
   .brand {
     display: inline-flex;
     align-items: center;

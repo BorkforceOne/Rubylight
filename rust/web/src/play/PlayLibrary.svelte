@@ -214,7 +214,8 @@
   .tile {
     display: grid;
     align-content: start;
-    gap: 0.55em;
+    /* Clear of the focus ring, which reaches past the art. */
+    gap: 0.85em;
     width: 100%;
     height: 100%;
     padding: 0;
@@ -242,7 +243,8 @@
     overflow-wrap: anywhere;
   }
   .tile .state {
-    margin-top: -0.35em;
+    /* Belongs to the title above it. */
+    margin-top: -0.75em;
     font-size: 0.7em;
   }
   .tile:hover,

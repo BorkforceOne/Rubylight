@@ -1487,7 +1487,13 @@
     box-shadow: var(--media-shadow);
   }
   .handle:hover, .handle:focus-visible, .handle.peek { opacity: 1; }
-  @media (max-width: 600px) { .chip-label { display: none; } }
+  @media (max-width: 600px) {
+    .chip-label { display: none; }
+    /* The PC keeps its name: the picture goes under it when both do not fit on one line. */
+    .top { flex-wrap: wrap; }
+    .host { flex-basis: min-content; overflow-wrap: anywhere; white-space: normal; }
+    .top:has(.chip) .host { flex-basis: calc(100% - 40px - 0.75em); }
+  }
   @media (prefers-reduced-motion: reduce) {
     .pulse { animation: none; }
     .handle { transition: none; }

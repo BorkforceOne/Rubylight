@@ -38,7 +38,7 @@
     </p>
     <h1>{name}</h1>
     {#if facts.length}
-      <ul class="facts" aria-label="Game activity">
+      <ul class="facts dots" aria-label="Game activity">
         {#each facts as fact (fact.text)}<li class={fact.tone}>{fact.text}</li>{/each}
       </ul>
     {/if}
@@ -59,12 +59,8 @@
     overflow-wrap: anywhere;
     font-size: clamp(var(--text-2xl), 5cqw, var(--text-hero));
   }
-  /* One line of facts with a dot between them; a wrapped line starts clean. */
   .facts {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0 var(--space-4);
-    margin: 0;
+    gap: 0;
     padding: 0;
     color: var(--ink-2);
     list-style: none;

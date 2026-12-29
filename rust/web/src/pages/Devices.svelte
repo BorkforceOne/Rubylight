@@ -360,13 +360,11 @@
                 {:else}<StatusPill status="offline" />{/if}
                 {#if client.webrtc}<Badge>WebRTC</Badge>{/if}
               </div>
+              {#if client.enabled}
+                <p class="permission">{accessSummary(client.perm)}</p>
+              {/if}
               <div class="meta muted">
-                <div>
-                  <span>Game access · {accessLabel(client.perm)}</span>
-                  {#if client.enabled}
-                    <p class="permission">{accessSummary(client.perm)}</p>
-                  {/if}
-                </div>
+                <span>Game access · {accessLabel(client.perm)}</span>
                 {#if grantedLabels(client.perm)}
                   <details class="access-details"><summary>View permissions<span class="visually-hidden">{` ${client.name}`}</span></summary><span>{grantedLabels(client.perm)}</span></details>
                 {/if}
@@ -480,8 +478,8 @@
     flex: none;
     display: grid;
     place-items: center;
-    width: 42px;
-    height: 42px;
+    width: var(--control-height);
+    height: var(--control-height);
     border-radius: var(--radius);
     background: var(--control);
     color: var(--ink-2);
@@ -556,11 +554,15 @@
     font-weight: var(--weight-semibold);
     overflow-wrap: anywhere;
   }
+  /* The preset, and the exact list beside it. A phone gives the list a line of its own. */
   .meta {
-    display: grid;
-    gap: var(--space-1);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: var(--space-1) var(--space-4);
     font-size: var(--text-sm);
   }
+  .access-details { flex: 1 1 10rem; min-width: 0; }
   .access-details summary {
     display: inline-flex;
     align-items: center;
@@ -586,7 +588,6 @@
     display: flex;
     align-items: center;
     gap: var(--space-2);
-    align-self: center;
   }
   /* The menu's words, not its empty edge, end where the row does. */
   .actions .more,

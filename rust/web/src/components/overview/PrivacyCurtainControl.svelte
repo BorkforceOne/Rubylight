@@ -88,18 +88,20 @@
       {/if}
     </span>
     <div class="curtain-pills">
-      {#each MODES as item (item.id)}
-        <button
-          type="button"
-          class="curtain-pill"
-          class:active={selected === item.id}
-          aria-pressed={selected === item.id}
-          disabled={busy !== null || !shown.can_toggle}
-          onclick={() => void setMode(item.id)}
-        >
-          {item.label}
-        </button>
-      {/each}
+      <div class="curtain-modes">
+        {#each MODES as item (item.id)}
+          <button
+            type="button"
+            class="curtain-pill"
+            class:active={selected === item.id}
+            aria-pressed={selected === item.id}
+            disabled={busy !== null || !shown.can_toggle}
+            onclick={() => void setMode(item.id)}
+          >
+            {item.label}
+          </button>
+        {/each}
+      </div>
       {#if shown.active}
         <button
           type="button"
@@ -147,6 +149,13 @@
     align-items: center;
     gap: var(--space-1);
   }
+  /* The modes are one choice, so they share a track, like the theme's. */
+  .curtain-modes {
+    display: flex;
+    min-width: 0;
+    border-radius: var(--radius);
+    background: var(--sunken);
+  }
   .curtain-pill {
     padding: var(--space-1) var(--space-4);
     border: 1px solid transparent;
@@ -154,24 +163,34 @@
     background: none;
     color: var(--ink-2);
     font-weight: var(--weight-medium);
+    /* A narrow track wraps between words, never inside one. */
+    overflow-wrap: normal;
     cursor: pointer;
   }
   @media (max-width: 520px) {
-    /* All four on one row, their words starting under the title. */
+    /* All four on one row where the words fit: the track takes what the way out leaves. */
     .curtain-pills {
-      gap: 0;
-      margin-inline-start: calc(-1 * var(--space-3));
+      flex: 1 1 100%;
+    }
+    .curtain-modes {
+      flex: 1 1 auto;
+    }
+    .curtain-modes > .curtain-pill {
+      flex: 1 1 auto;
     }
     .curtain-pill {
-      padding-inline: var(--space-3);
+      padding-inline: var(--space-2);
     }
   }
   .curtain-pill:hover:not(:disabled):not(.active) {
-    background: var(--sunken);
+    background: var(--control);
     color: var(--ink);
   }
+  .curtain-pill:focus-visible {
+    outline-offset: -2px;
+  }
   .curtain-pill.active {
-    background: var(--control);
+    background: var(--control-hover);
     color: var(--ink);
     font-weight: var(--weight-semibold);
   }
