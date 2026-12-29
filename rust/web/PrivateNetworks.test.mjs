@@ -12,9 +12,12 @@ const { setCsrfToken } = await server.ssrLoadModule('/src/lib/api.ts');
 
 const { render } = await server.ssrLoadModule('svelte/server');
 const Panel = (await server.ssrLoadModule('/src/components/maintenance/PrivateNetworks.svelte')).default;
-function panel(overrides = {}, configured = false) {
+const { awaitingRestart } = await server.ssrLoadModule('/src/components/settings/values.ts');
+function panel(overrides = {}, config = { internet_play: true }) {
   const initial = { enabled: true, tailscale: true, zerotier: true, profiles: [], ...overrides };
-  return render(Panel, { props: { initial, configured, saving: false, onenable() {}, onrestart() {} } }).body;
+  const configured = config.internet_play;
+  const awaitsRestart = awaitingRestart(config).includes('internet_play');
+  return render(Panel, { props: { initial, configured, awaitsRestart, saving: false, onenable() {}, onrestart() {} } }).body;
 }
 
 test('standard Tailscale needs no input and keeps custom options in a closed disclosure', () => {
@@ -53,19 +56,28 @@ test('a saved ZeroTier profile blocks another and eight profiles block either pr
   assert.match(panel({ tailscale: false, profiles: [zt] }), /Remove the current ZeroTier network before joining another/);
 });
 
-test('internet play can be enabled in place and Add waits until the host restarts', () => {
-  const off = panel({ enabled: false });
+test('save → network poll → restart keeps Add hidden until internet play takes effect', () => {
+  const off = panel({ enabled: false }, { internet_play: false });
   assert.match(off, /Turn on Play over the internet/);
   assert.doesNotMatch(off, /Add network/);
-  const saved = panel({ enabled: false }, true);
-  assert.match(saved, /Restart Rubylight/);
-  assert.doesNotMatch(saved, /Add network|Turn on Play over the internet/);
-  assert.match(panel({ enabled: true }, true), /Add network/);
+  const saved = { internet_play: true, restart_pending: ['internet_play', 'port'] };
+  // The next status poll already reports the saved value, even before restart.
+  for (const enabled of [false, true]) {
+    const waiting = panel({ enabled }, saved);
+    assert.match(waiting, /Restart Rubylight/);
+    assert.doesNotMatch(waiting, /Add network|Turn on Play over the internet/);
+  }
+  const restarted = panel({ enabled: true }, { ...saved, restart_pending: [] });
+  assert.match(restarted, /Add network/);
+  assert.doesNotMatch(restarted, /Restart Rubylight/);
+  assert.match(panel({ enabled: true }, { ...saved, restart_pending: ['port'] }), /Add network/);
 });
 
 test('enabling internet play saves just that key and uses the existing confirmed restart', () => {
   const page = readFileSync(new URL('./src/pages/Settings.svelte', import.meta.url), 'utf8');
   assert.match(page, /const change = \{ internet_play: true \};\s+await saveChanges\(stored, change, change\);/);
+  assert.match(page, /awaitsRestart=\{awaiting\.includes\('internet_play'\)\}/);
+  assert.match(page, /await api\.host\.restart\(\);[\s\S]*?await backAfterRestart\([\s\S]*?await load\(\);/);
   assert.match(page, /onenable=\{enableInternetPlay\} onrestart=\{restart\}/);
   assert.match(page, /async function restart\(\) \{\s+if \(!\(await page.confirmRestartHost\(\)\)\) return;/);
 });

@@ -7,9 +7,10 @@
   import { removeNetwork, compactId, networkLimit, networkRequest, type NetworkProfile } from './private-networks';
   import { reason } from './util';
 
-  let { initial, configured, saving, onenable, onrestart }: {
+  let { initial, configured, awaitsRestart, saving, onenable, onrestart }: {
     initial?: PrivateNetworks;
     configured: boolean;
+    awaitsRestart: boolean;
     saving: boolean;
     onenable: () => void;
     onrestart: () => void;
@@ -18,6 +19,7 @@
   // Undefined until the first read, null when this browser cannot manage networks.
   let snapshot = $state<PrivateNetworks | null | undefined>(untrack(() => initial));
   let localOnly = $state(false);
+  let ready = $derived(configured && snapshot?.enabled && !awaitsRestart);
   let supported = $derived(snapshot?.tailscale || snapshot?.zerotier);
   let visible = $derived(supported || snapshot?.profiles.length || snapshot?.error);
   let provider = $state(untrack(() => initial?.tailscale === false ? 'zerotier' : 'tailscale'));
@@ -93,7 +95,7 @@
 
   async function add() {
     const body = request;
-    if (!snapshot?.enabled || limit || !body) return;
+    if (!ready || limit || !body) return;
     await mutate(() => api.health.changeNetwork(body), true);
   }
 
@@ -169,7 +171,7 @@
           <button type="button" disabled={busy} onclick={() => remove(profile)}>Remove</button>
         </div>
       {/each}
-      {#if supported && !snapshot.enabled}
+      {#if supported && !ready}
         {#if configured}
           <p role="status">Restart required</p>
           <button type="button" disabled={saving || busy} onclick={onrestart}>Restart Rubylight</button>

@@ -34,6 +34,7 @@
   import InternetPlayPanel from '../components/maintenance/InternetPlayPanel.svelte';
   import PrivateNetworks from '../components/maintenance/PrivateNetworks.svelte';
   import WakeRelayPanel from '../components/network/WakeRelayPanel.svelte';
+  import { backAfterRestart } from '../components/maintenance/host';
   import { reason } from '../components/maintenance/util';
   import { dvrBufferEstimate } from '../components/settings/dvr-estimate';
   import { essentialSettings } from '../components/settings/essentials';
@@ -131,6 +132,7 @@
   /** Saved settings the host still runs without, by key. */
   let awaiting = $state<string[]>([]);
   let latestLoad = 0;
+  let alive = true;
 
   let showKeys = $state(page.readShowKeys());
   function setShowKeys(show: boolean) {
@@ -428,6 +430,7 @@
     void load();
     // Fresh display, GPU and audio lists for the pickers.
     void loadMetadata();
+    return () => { alive = false; };
   });
 
   function edit(key: string, value: ConfigValue) { edits[key] = value; }
@@ -514,6 +517,11 @@
       for (const [key, value] of Object.entries(submitted)) {
         if (has(edits, key) && sameValue(edits[key], value)) delete edits[key];
       }
+      // A network poll can see the saved switch before the config reload
+      // supplies restart_pending. Keep Add gated through that window too.
+      if (body.internet_play === true && result.restart_required !== false && !awaiting.includes('internet_play')) {
+        awaiting.push('internet_play');
+      }
       const needsRestart = result.restart_required !== false;
       const restartNote = needsRestart || saved ? ' Restart Rubylight for earlier changes to apply.' : '';
       if (needsRestart) saved = true;
@@ -536,8 +544,9 @@
     try {
       await api.host.restart();
       saved = false;
-      awaiting = [];
       notify('Rubylight is restarting. This console reconnects when it is back.', 'info', 8000);
+      // The restart request returns while the old process can still answer.
+      if (await backAfterRestart(() => alive) && alive) await load();
     } catch (error) {
       failed('Restart failed', error);
     } finally {
@@ -819,6 +828,7 @@
           <!-- Status, not settings keys: what the router mapped, how devices reach this PC and its wake relays. -->
           <InternetPlayPanel />
           <PrivateNetworks configured={toBoolean(config.internet_play) === true}
+            awaitsRestart={awaiting.includes('internet_play')}
             saving={saving || restarting || !stored} onenable={enableInternetPlay} onrestart={restart} />
           <WakeRelayPanel saved={stored} />
         {/if}
