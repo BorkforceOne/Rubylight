@@ -60,6 +60,16 @@ fn shared_linear_planes_have_a_padded_stride_and_one_typed_uav() {
     assert_eq!(linear_elements(3840, 2160) * 2, 49_766_400);
 }
 
+#[test]
+fn linear_dimensions_reject_odd_rows_and_excess_typed_elements() {
+    for (width, height) in [(0, 2), (325, 180), (326, 181)] {
+        assert!(planar::validate_planes444(width, height, true).is_err());
+    }
+    assert!(planar::validate_planes444(16384, 2730, true).is_ok());
+    assert!(planar::validate_planes444(16384, 2732, true).is_err());
+    assert!(planar::validate_planes444(16384, 2732, false).is_ok());
+}
+
 /// Bars whose colours all differ, over a ramp in every channel.
 fn picture(hdr: bool) -> Image {
     let (width, height) = SIZE;

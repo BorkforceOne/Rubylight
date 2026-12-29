@@ -42,6 +42,21 @@ fn linear_elements(width: u32, height: u32) -> u32 {
     linear_pitch(width) / 2 * height * 3
 }
 
+#[derive(Debug)]
+pub(crate) struct LinearRefused;
+impl std::fmt::Display for LinearRefused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("shared linear 4:4:4 input unavailable")
+    }
+}
+
+impl LinearRefused {
+    /// Mark only allocation and sharing failures, never queue waits or dispatch errors.
+    pub(crate) fn target<T>(linear: bool, result: Result<T>) -> Result<T> {
+        if linear { result.context(Self) } else { result }
+    }
+}
+
 mod handoff;
 mod retained;
 pub(crate) use handoff::wait_fence;

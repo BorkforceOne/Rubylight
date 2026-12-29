@@ -354,6 +354,9 @@ unsafe extern "C" fn unregister(_: *mut c_void, resource: NV_ENC_REGISTERED_PTR)
         assert!(!d.mapped.contains(&(resource as usize)));
         assert!(d.resources.remove(&(resource as usize)).is_some());
         d.calls.push("unregister input");
+        if resource as usize == 0x9000 {
+            cuda::tests::lock_event("unregister_linear");
+        }
     });
     SUCCESS
 }

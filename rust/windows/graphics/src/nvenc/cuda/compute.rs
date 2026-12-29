@@ -119,7 +119,7 @@ pub(super) struct Imported {
     memory: CUexternalMemory,
     // Keep a COM reference independent of the pool's Arc lease, even after fallback.
     _resource: Option<ID3D12Resource>,
-    pub(super) buffer: Option<(CUdeviceptr, Free)>,
+    pub(super) buffer: Option<CUdeviceptr>,
     mipmap: CUmipmappedArray,
     /// Level zero of `mipmap`, which owns it.
     array: CUarray,
@@ -157,10 +157,19 @@ impl Imported {
         unsafe { (self.driver.sync)(stream) == 0 || (self.driver.drain)() == 0 }
     }
 
-    /// Ensure any queued GPU work on `stream` has finished, then release all imported CUDA
-    /// handles. Must be called with the owning CUDA context current. Returns [`StillRunning`] if
-    /// completion cannot be proved; the caller must then leak both `self` and the target buffer.
-    pub(super) fn close(&mut self, stream: CUstream) -> Result<()> {
+    /// Called with the owning context current, including after a partial import.
+    /// Keep the backing resource, handles and driver alive if CUDA cannot release them.
+    pub(super) fn close(mut self, context: &Rc<Context>) -> Result<()> {
+        let result = self.release(context);
+        if result.is_err() {
+            std::mem::forget(self);
+            std::mem::forget(context.clone());
+        }
+        result
+    }
+
+    fn release(&mut self, context: &Context) -> Result<()> {
+        let stream = context.io_stream();
         if self.queued.get() {
             let ended = self.wait_last_fence() && self.sync_stream(stream);
             if !ended {
@@ -170,7 +179,7 @@ impl Imported {
         }
         let semaphore = self.semaphore.take();
         let mipmap = std::mem::take(&mut self.mipmap);
-        let memory = std::mem::take(&mut self.memory);
+        let memory = self.memory;
         self.array = ptr::null_mut();
         let mut first_error = None;
         // SAFETY: the caller's context is current, and no copy still reads `mipmap`/`memory` or
@@ -181,9 +190,9 @@ impl Imported {
             {
                 first_error.get_or_insert(error);
             }
-            if let Some((pointer, free)) = self.buffer.take() {
+            if let Some(pointer) = self.buffer {
                 // A failed unmap must leave the external memory alive.
-                check(free(pointer), "unmap shared D3D12 buffer")?;
+                check((context.api.free)(pointer), "unmap shared D3D12 buffer")?;
             }
             if !mipmap.is_null()
                 && let Err(error) = check((self.driver.unmap)(mipmap), "unmap D3D12 texture")
@@ -298,10 +307,8 @@ impl Importer {
             ensure!(width <= 16384, "invalid linear picture width");
             let pitch = crate::compute::linear_pitch(width);
             Self::validate_shared(&shared, pitch as usize, rows)?;
-            let imported = self
-                .driver
-                .import(&shared, width, rows, self.context.api.free)?;
-            let pointer = imported.buffer.context("no CUDA buffer")?.0;
+            let imported = self.driver.import(&shared, width, rows, &self.context)?;
+            let pointer = imported.buffer.context("no CUDA buffer")?;
             // Registration comes first. The slot enqueues the wait only after NVENC accepts it.
             return Ok(Input {
                 context: self.context.clone(),
@@ -342,9 +349,7 @@ impl Importer {
             pointer != 0 && input.pitch >= bytes && input.pitch.is_multiple_of(4),
             "invalid CUDA pitched allocation"
         );
-        let imported = self
-            .driver
-            .import(&shared, width, rows, self.context.api.free)?;
+        let imported = self.driver.import(&shared, width, rows, &self.context)?;
         input.imported = Some(imported);
         if let Err(error) = self.order_input(&input, shared.fence.as_ref()) {
             if still_running(&error) {

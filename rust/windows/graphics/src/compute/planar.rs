@@ -4,6 +4,25 @@
 
 use super::*;
 
+pub(super) fn validate_planes444(width: u32, height: u32, linear: bool) -> Result<()> {
+    anyhow::ensure!(
+        width != 0 && height != 0 && width.is_multiple_of(2) && height.is_multiple_of(2),
+        "4:4:4 conversion needs even, nonzero dimensions"
+    );
+    let limit = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
+    anyhow::ensure!(
+        width <= limit && height <= limit / 3,
+        "a 10-bit 4:4:4 picture of {width}x{height} does not fit one texture"
+    );
+    anyhow::ensure!(
+        !linear
+            || linear_elements(width, height)
+                <= 1 << D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP,
+        "the 4:4:4 picture exceeds the D3D12 typed buffer limit"
+    );
+    Ok(())
+}
+
 /// Which conversion pipeline [`Converter`] compiles upfront.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum InitialPipeline {
@@ -101,17 +120,7 @@ impl Converter {
         height: u32,
         linear: bool,
     ) -> Result<Self> {
-        let limit = D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION;
-        anyhow::ensure!(
-            width <= limit && height <= limit / 3,
-            "a 10-bit 4:4:4 picture of {width}x{height} does not fit one texture"
-        );
-        anyhow::ensure!(
-            !linear
-                || linear_elements(width, height)
-                    <= 1 << D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP,
-            "the 4:4:4 picture exceeds the D3D12 typed buffer limit"
-        );
+        validate_planes444(width, height, linear)?;
         Self::new_with_pipeline(
             compute,
             width,

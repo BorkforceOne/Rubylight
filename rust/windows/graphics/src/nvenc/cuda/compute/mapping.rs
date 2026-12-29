@@ -8,7 +8,7 @@ impl Driver {
         shared: &Shared,
         width: u32,
         rows: u32,
-        free: Free,
+        context: &Rc<Context>,
     ) -> Result<Imported> {
         let mut source = CUDA_EXTERNAL_MEMORY_HANDLE_DESC {
             type_: CUexternalMemoryHandleType_enum_CU_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE,
@@ -61,7 +61,7 @@ impl Driver {
                     let mut pointer = 0;
                     check(map(&mut pointer, memory, &desc), "map shared D3D12 buffer")?;
                     ensure!(pointer != 0, "CUDA returned no buffer");
-                    imported.buffer = Some((pointer, free));
+                    imported.buffer = Some(pointer);
                 } else {
                     let mut mipmap = ptr::null_mut();
                     check(
@@ -118,7 +118,9 @@ impl Driver {
             Ok(())
         })();
         if let Err(error) = result {
-            let _ = imported.close(ptr::null_mut());
+            if let Err(cleanup) = imported.close(context) {
+                tracing::error!(%cleanup, "CUDA retained a partially imported 4:4:4 picture");
+            }
             return Err(error);
         }
         Ok(imported)

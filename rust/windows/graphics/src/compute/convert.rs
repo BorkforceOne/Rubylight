@@ -231,6 +231,13 @@ impl Converter {
             }
             bail!("compute conversion queue reached its bounded limit");
         }
+        LinearRefused::target(
+            self.layout == OutputLayout::Linear444,
+            self.allocate_target(),
+        )
+    }
+
+    fn allocate_target(&mut self) -> Result<usize> {
         // SAFETY: `compute.device` is a live D3D12 device and the description and out-parameter
         // outlive the call.
         unsafe {

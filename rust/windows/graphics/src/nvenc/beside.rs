@@ -15,13 +15,7 @@ use windows::Win32::{
     Graphics::Direct3D12::ID3D12Fence,
 };
 
-#[derive(Debug)]
-pub(super) struct LinearRefused;
-impl std::fmt::Display for LinearRefused {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("NVENC shared linear 4:4:4 input unavailable")
-    }
-}
+pub(super) use crate::compute::LinearRefused;
 
 pub(super) struct Picture<'a> {
     pub image: &'a GpuImage,
@@ -472,9 +466,11 @@ impl Convert for Planes {
             .convert(&source, format, pointer.as_ref(), image)
             .context("converting on the compute queue")?;
         self.converter.release_completed();
-        let shared = self
-            .shared(&converted.texture, &converted.fence, converted.value)
-            .context("sharing the converted picture")?;
+        let shared = LinearRefused::target(
+            self.linear,
+            self.shared(&converted.texture, &converted.fence, converted.value)
+                .context("sharing the converted picture"),
+        )?;
         Ok(Converted {
             key: converted.texture.as_raw() as usize,
             texture: Some(converted.texture),

@@ -531,14 +531,10 @@ impl Drop for Input {
                 // Imported::close frees this alias before destroying external memory.
                 self.pointer = 0;
             }
-            if let Some(mut imported) = self.imported.take()
-                && let Err(error) = imported.close(stream)
+            if let Some(imported) = self.imported.take()
+                && let Err(error) = imported.close(&self.context)
             {
                 still_running = compute::still_running(&error);
-                if still_running {
-                    std::mem::forget(imported);
-                    std::mem::forget(self.context.clone());
-                }
                 tracing::error!(%error, "CUDA kept an imported 4:4:4 picture");
             }
             let _lock = if self.mapped || !self.resource.is_null() {
@@ -707,8 +703,10 @@ pub(super) mod tests {
         0
     }
     unsafe extern "C" fn free(_: CUdeviceptr) -> CUresult {
-        with_fake(|f| f.events.push("free"));
-        0
+        with_fake(|f| {
+            f.events.push("free");
+            u32::from(f.refuse == "free")
+        })
     }
     unsafe extern "C" fn copy_sync(_: *const CUDA_MEMCPY2D) -> CUresult {
         with_fake(|f| {

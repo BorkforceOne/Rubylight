@@ -17,7 +17,16 @@ fn shared_pointer_waits_once_per_picture_and_retires_before_unmapping() -> Resul
     let context = fake_context(true);
     let mut session = opt_tests::open_cuda(&stream(), context.clone())?;
     let importer = Importer::new(&context)?;
-    let slot = session.imported_slot(&importer, 0x700, linear(7))?;
+    let owner = Arc::new(std::os::windows::io::OwnedHandle::from(
+        std::fs::File::open("NUL")?,
+    ));
+    external::watch_owner(&owner);
+    let held = Arc::downgrade(&owner);
+    let target = |value| cuda::compute::Shared {
+        _owner: Some(owner.clone()),
+        ..linear(value)
+    };
+    let slot = session.imported_slot(&importer, 0x700, target(7))?;
     state(|d| {
         assert_eq!(d.cuda_inputs, [(0x9000, 64, 64, 256)]);
         assert_eq!(
@@ -28,11 +37,11 @@ fn shared_pointer_waits_once_per_picture_and_retires_before_unmapping() -> Resul
     let pitch = session.slots[slot].input.pitch;
     assert_eq!([0, pitch * 64, pitch * 128], [0, 16384, 32768]);
     session.submit_frame(slot, None, true, Instant::now(), None, true)?;
-    assert!(session.imported_slot(&importer, 0x700, linear(8)).is_err());
+    assert!(session.imported_slot(&importer, 0x700, target(8)).is_err());
     assert_eq!(count("wait_sem"), 1);
     session.drain_within(COMPLETION_TIMEOUT)?;
     assert_eq!(session.poll()?.len(), 1);
-    assert_eq!(session.imported_slot(&importer, 0x700, linear(8))?, slot);
+    assert_eq!(session.imported_slot(&importer, 0x700, target(8))?, slot);
     assert_eq!(count("wait_sem"), 2);
     assert_eq!(count("map_buffer"), 1);
     assert_eq!(count("sync"), 0);
@@ -41,12 +50,20 @@ fn shared_pointer_waits_once_per_picture_and_retires_before_unmapping() -> Resul
         assert!(f.async_copy_streams.is_empty());
     });
     session.submit_frame(slot, None, false, Instant::now(), None, true)?;
+    drop(owner);
+    assert!(held.upgrade().is_some());
     drop(session);
+    assert!(held.upgrade().is_none());
     assert_clean();
     with_fake(|f| {
         assert!(
-            f.events
-                .ends_with(&["sync", "destroy_sem", "free", "destroy"]),
+            f.events.ends_with(&[
+                "unregister_linear",
+                "sync",
+                "destroy_sem",
+                "free",
+                "destroy"
+            ]),
             "{:?}",
             f.events
         );
@@ -56,10 +73,46 @@ fn shared_pointer_waits_once_per_picture_and_retires_before_unmapping() -> Resul
     Ok(())
 }
 
-struct DirectFirst(StandIn, bool);
+#[test]
+fn refused_free_retains_the_mapping_handle_and_context() -> Result<()> {
+    cuda::tests::reset();
+    external::refuse("");
+    external::set_semaphores(true);
+    let context = fake_context(true);
+    context.mark_stream_bound();
+    let retained = Rc::downgrade(&context);
+    let importer = Importer::new(&context)?;
+    let owner = Arc::new(std::os::windows::io::OwnedHandle::from(
+        std::fs::File::open("NUL")?,
+    ));
+    let held = Arc::downgrade(&owner);
+    let shared = cuda::compute::Shared {
+        _owner: Some(owner),
+        ..linear(7)
+    };
+    let input = importer.input(shared.clone(), 64, 64)?;
+    importer.refresh(&input, shared)?;
+    with_fake(|f| f.refuse = "free");
+    drop(input);
+    drop(importer);
+    drop(context);
+    with_fake(|f| f.refuse = "");
+    assert_eq!(count("free"), 1);
+    assert_eq!(count("destroy"), 0);
+    assert!(held.upgrade().is_some() && retained.upgrade().is_some());
+    Ok(())
+}
+
+struct DirectFirst(StandIn, bool, Option<&'static str>);
 impl Convert for DirectFirst {
     fn convert(&mut self, picture: &Picture<'_>) -> Result<Converted> {
         let mut converted = self.0.convert(picture)?;
+        if self.1
+            && let Some(stage) = self.2
+            && converted.key == 0x701
+        {
+            return beside::LinearRefused::target(self.1, Err(anyhow::anyhow!(stage)));
+        }
         converted.shared.linear = self.1;
         Ok(converted)
     }
@@ -73,7 +126,13 @@ impl Convert for DirectFirst {
 fn refused_mapping_or_registration_retries_same_picture_and_stays_on_array() -> Result<()> {
     let _com = ComGuard::new()?;
     let gpu = Device::warp_for_test()?;
-    for (registration, at) in [(false, 0), (true, 0), (true, 1)] {
+    for (registration, at, setup) in [
+        (false, 0, None),
+        (true, 0, None),
+        (true, 1, None),
+        (false, 1, Some("allocate buffer")),
+        (false, 1, Some("create shared handle")),
+    ] {
         let (mut encoder, warnings) = encoder(&gpu)?;
         let counts = Arc::new(Counts::default());
         encoder.beside_for_test(Box::new(DirectFirst(
@@ -83,12 +142,13 @@ fn refused_mapping_or_registration_retries_same_picture_and_stays_on_array() -> 
                 device_lost: false,
             },
             true,
+            setup,
         )))?;
         assert_eq!(
             run(&mut encoder, &gpu, |frame| {
                 if frame == at {
                     state(|d| d.reject_linear = registration);
-                    if !registration {
+                    if !registration && setup.is_none() {
                         external::refuse("map_buffer");
                     }
                 }
@@ -100,14 +160,15 @@ fn refused_mapping_or_registration_retries_same_picture_and_stays_on_array() -> 
         assert!(encoder.converts_on_compute() && !encoder.compute_fell_back());
         assert_eq!(messages(&warnings).len(), 1);
         assert!(messages(&warnings)[0].contains("shared buffer"));
-        assert_eq!(count("map_buffer"), at + 1);
+        let imports = at + usize::from(setup.is_none());
+        assert_eq!(count("map_buffer"), imports);
         assert_eq!(count("wait_sem"), PICTURES);
         assert_eq!(count("free"), at + usize::from(registration));
-        assert_eq!(count("destroy"), at + 1);
+        assert_eq!(count("destroy"), imports);
         with_fake(|f| assert_eq!(f.async_copy_streams.len(), PICTURES - at));
         drop(encoder);
         assert_clean();
-        assert_eq!(count("destroy"), TEXTURES + at + 1);
+        assert_eq!(count("destroy"), TEXTURES + imports);
         assert_eq!(count("free"), TEXTURES + at + usize::from(registration));
     }
     Ok(())

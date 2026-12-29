@@ -30,6 +30,7 @@ pub(in crate::nvenc) fn shared() -> Shared {
 }
 
 thread_local! {
+    static OWNER: RefCell<Option<std::sync::Weak<OwnedHandle>>> = const { RefCell::new(None) };
     static REFUSE: Cell<&'static str> = const { Cell::new("") };
     static SHAPE: Cell<CUDA_ARRAY3D_DESCRIPTOR> = Cell::default();
     static ALLOW_SEMAPHORE: Cell<bool> = const { Cell::new(true) };
@@ -175,8 +176,18 @@ unsafe extern "C" fn unmap(mipmap: CUmipmappedArray) -> CUresult {
     assert_eq!(mipmap as usize, 2);
     call("unmap")
 }
+pub(in crate::nvenc) fn watch_owner(owner: &Arc<OwnedHandle>) {
+    OWNER.replace(Some(Arc::downgrade(owner)));
+}
+
 unsafe extern "C" fn destroy(memory: CUexternalMemory) -> CUresult {
     assert_eq!(memory as usize, 1);
+    if let Some(owner) = OWNER.take() {
+        assert!(
+            owner.upgrade().is_some(),
+            "backing handle released before external memory"
+        );
+    }
     call("destroy")
 }
 
