@@ -118,8 +118,14 @@
   const fallback = $derived(describeDefault(setting));
   /** Reset only when it does something Undo does not. */
   const canReset = $derived(differs && !resetting && (stored || !marked));
-  /** Undo and Reset go away with what they did: the focus moves to the value they changed. */
-  const toControl = () => row?.querySelector<HTMLElement>('.control :is(input, select, textarea, button):not(:disabled)');
+  /** Undo or Reset can leave the editor disabled and no other action on the row. */
+  function toControl() {
+    if (!row) return;
+    const target = row.querySelector<HTMLElement>('.control :is(input, select, textarea, button):enabled')
+      ?? row.querySelector<HTMLElement>('.meta button:enabled, button.reset:enabled');
+    if (!target) row.tabIndex = -1;
+    return target ?? row;
+  }
   const hasMeta = $derived(showKey || marked || resetting || (!compact && differs));
 </script>
 
@@ -171,7 +177,7 @@
       class="control"
       disabled={inactive}
       data-kind={kind}
-      role={grouped ? 'group' : undefined}
+      role={grouped ? 'group' : 'presentation'}
       aria-labelledby={grouped ? `${uid}-label` : undefined}
     >
       {#if !unavailable}

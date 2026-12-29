@@ -1072,15 +1072,16 @@ test('virtual-only tuning follows physical, headless and forced display routes',
   const { displayControl } = await server.ssrLoadModule('/src/components/settings/routing.ts');
   const physical = { virtual_display_mode: 'disabled' };
   const desk = { capture_status: { displays: [{ display_name: 'Desk' }] } };
-  for (const key of ['virtual_display_d3d12', 'virtual_display_refresh', 'virtual_display_hdr_calibration',
-    'vulkan_hdr_layer', 'nvidia_virtual_display_vsync']) {
+  for (const key of ['virtual_display_d3d12', 'virtual_display_refresh']) {
     assert.equal(displayControl(key, physical, desk), false, key);
     assert.equal(displayControl(key, physical, { capture_status: { displays: [] } }), true, key);
     assert.equal(displayControl(key, { ...physical, output_name: 'sunshine:virtual_display' }, desk), true, key);
     assert.equal(displayControl(key, { virtual_display_mode: 'per_client' }, desk), true, key);
     assert.equal(displayControl(key, {}, desk), true, key);
   }
-  assert.equal(displayControl('hdr_peak_brightness', physical, desk), true);
+  for (const key of ['hdr_peak_brightness', 'vulkan_hdr_layer', 'virtual_display_hdr_calibration', 'nvidia_virtual_display_vsync']) {
+    assert.equal(displayControl(key, physical, desk), true, key);
+  }
 });
 
 test('RTX HDR and RTX Video settings show only where the host offers them, with their defaults', () => {

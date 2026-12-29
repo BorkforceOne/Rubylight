@@ -6,7 +6,7 @@ globalThis.location = new URL('http://localhost/');
 globalThis.window = new EventTarget();
 const server = await createTestServer();
 const { schema } = await server.ssrLoadModule('/src/lib/settings-schema.ts');
-const { patchValue, normalise, describeDefault } = await server.ssrLoadModule('/src/components/settings/values.ts');
+const { patchValue, normalise, describeDefault, settingsOnly, currentValues, computeChanges } = await server.ssrLoadModule('/src/components/settings/values.ts');
 const { toDraft, changes, validCouchHold, COUCH_OPEN_WITH_OPTIONS } = await server.ssrLoadModule('/src/components/devices/device.ts');
 const { render } = await server.ssrLoadModule('svelte/server');
 const DeviceEditor = (await server.ssrLoadModule('/src/components/devices/DeviceEditor.svelte')).default;
@@ -49,7 +49,7 @@ test('Couch shortcuts follow exact triggers, including an explicit empty list', 
       const shown = shipped.get(key).visibleWhen;
       assert.equal(shown({}), true, key);
       assert.equal(shown({ couch_menu: false, couch_menu_open_with: [trigger] }), false, key);
-      for (const empty of [[], '', ',', '[]', 'not' + trigger]) {
+      for (const empty of [[], '', ',', ' , , ']) {
         assert.equal(shown({ couch_menu_open_with: empty }), false, key);
       }
       for (const way of Object.keys(children)) {
@@ -60,6 +60,21 @@ test('Couch shortcuts follow exact triggers, including an explicit empty list', 
     }
   }
   assert.deepEqual(normalise(shipped.get('couch_menu_open_with'), ' Controller ,TOUCH'), ['controller', 'touch']);
+});
+
+test('an unreadable Couch trigger list restores all defaults without losing an explicit edit to none', () => {
+  const key = 'couch_menu_open_with';
+  const setting = shipped.get(key);
+  for (const bad of ['[]', 'controler', 'controller,foo', '["keyboard"]', 'notouch', [], ['keyboard']]) {
+    const stored = settingsOnly({ [key]: bad });
+    assert.deepEqual(normalise(setting, stored[key]), ['controller', 'keyboard', 'touch']);
+    for (const child of ['controller_chord', 'keyboard_chord', 'corner_hold_ms']) {
+      const shown = shipped.get('couch_menu_' + child).visibleWhen;
+      assert.equal(shown(stored), true, String(bad));
+      assert.equal(shown(currentValues([setting], { [key]: [] }, stored)), false, child);
+    }
+    assert.deepEqual(computeChanges(shipped, { [key]: [] }, stored), { [key]: ',' });
+  }
 });
 
 test('night mode and headphone surround are host-wide defaults under Sound', () => {

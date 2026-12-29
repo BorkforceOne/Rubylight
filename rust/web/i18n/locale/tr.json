@@ -6984,10 +6984,10 @@
 "Choose Automatic or Steam Controller.": "Otomatik veya Steam Controller seçeneğini belirleyin.",
 "Choose a virtual display.": "Bir sanal ekran seçin.",
 "Choose an enhancement strength above Off.": "İyileştirme gücü için Kapalı'nın üzerinde bir düzey seçin.",
-"Enable Controller shortcut.": "Kumanda kısayolunu etkinleştirin.",
-"Enable Keyboard shortcut.": "Klavye kısayolunu etkinleştirin.",
-"Enable the touch corner.": "Sol üst köşeye basılı tutmayı etkinleştirin.",
 "Set a key repeat delay above zero.": "Tuş yineleme gecikmesini sıfırdan büyük bir değere ayarlayın.",
 "Turn on RTX HDR.": "RTX HDR'yi açın.",
-"Turn on RTX Video.": "RTX Video'yu açın."
+"Turn on RTX Video.": "RTX Video'yu açın.",
+"Enable Controller shortcut under Couch menu triggers.": "“Koltuk menüsü tetikleyicileri” bölümünde “Kumanda kısayolu” seçeneğini etkinleştirin.",
+"Enable Keyboard shortcut under Couch menu triggers.": "“Koltuk menüsü tetikleyicileri” bölümünde “Klavye kısayolu” seçeneğini etkinleştirin.",
+"Enable Top-left corner hold under Couch menu triggers.": "“Koltuk menüsü tetikleyicileri” bölümünde “Sol üst köşeyi basılı tutma” seçeneğini etkinleştirin."
 }

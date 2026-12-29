@@ -6984,10 +6984,10 @@
 "Choose Automatic or Steam Controller.": "Выберите «Автоматически» или Steam Controller.",
 "Choose a virtual display.": "Выберите виртуальный дисплей.",
 "Choose an enhancement strength above Off.": "Для параметра «Сила улучшения» выберите уровень выше «Выкл.».",
-"Enable Controller shortcut.": "Включите сочетание на контроллере.",
-"Enable Keyboard shortcut.": "Включите сочетание клавиш.",
-"Enable the touch corner.": "Включите удержание в левом верхнем углу.",
 "Set a key repeat delay above zero.": "Задайте задержку повтора клавиш больше нуля.",
 "Turn on RTX HDR.": "Включите RTX HDR.",
-"Turn on RTX Video.": "Включите RTX Video."
+"Turn on RTX Video.": "Включите RTX Video.",
+"Enable Controller shortcut under Couch menu triggers.": "В разделе «Вызов экранного меню» включите «Сочетание на контроллере».",
+"Enable Keyboard shortcut under Couch menu triggers.": "В разделе «Вызов экранного меню» включите «Сочетание клавиш».",
+"Enable Top-left corner hold under Couch menu triggers.": "В разделе «Вызов экранного меню» включите «Удержание левого верхнего угла»."
 }

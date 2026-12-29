@@ -538,7 +538,7 @@ export const settings: Setting[] = [
     group: 'Couch menu',
     control: { kind: 'text', placeholder: 'l3+r3', mono: true },
     default: 'l3+r3',
-    inactiveHint: 'Enable Controller shortcut.',
+    inactiveHint: 'Enable Controller shortcut under Couch menu triggers.',
     visibleWhen: couchMenuController,
   },
   {
@@ -549,7 +549,7 @@ export const settings: Setting[] = [
     group: 'Couch menu',
     control: { kind: 'number', min: 300, max: 3000, step: 100, unit: 'ms' },
     default: 1000,
-    inactiveHint: 'Enable Controller shortcut.',
+    inactiveHint: 'Enable Controller shortcut under Couch menu triggers.',
     visibleWhen: couchMenuController,
   },
   {
@@ -560,7 +560,7 @@ export const settings: Setting[] = [
     group: 'Couch menu',
     control: { kind: 'number', min: 500, max: 3000, step: 100, unit: 'ms' },
     default: 1500,
-    inactiveHint: 'Enable the touch corner.',
+    inactiveHint: 'Enable Top-left corner hold under Couch menu triggers.',
     visibleWhen: couchMenuCorner,
   },
   {
@@ -571,7 +571,7 @@ export const settings: Setting[] = [
     group: 'Couch menu',
     control: { kind: 'select', options: [{ value: 'ctrl+alt+backspace', label: 'Ctrl + Alt + Backspace' }, { value: 'ctrl+alt+home', label: 'Ctrl + Alt + Home' }, { value: 'ctrl+alt+end', label: 'Ctrl + Alt + End' }, { value: 'ctrl+alt+insert', label: 'Ctrl + Alt + Insert' }] },
     default: 'ctrl+alt+backspace',
-    inactiveHint: 'Enable Keyboard shortcut.',
+    inactiveHint: 'Enable Keyboard shortcut under Couch menu triggers.',
     visibleWhen: couchMenuKeyboard,
   },
   {

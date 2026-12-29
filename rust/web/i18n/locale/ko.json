@@ -6984,10 +6984,10 @@
 "Choose Automatic or Steam Controller.": "자동 또는 Steam Controller를 선택하세요.",
 "Choose a virtual display.": "가상 디스플레이를 선택하세요.",
 "Choose an enhancement strength above Off.": "향상 강도에서 사용 안함보다 높은 단계를 선택하세요.",
-"Enable Controller shortcut.": "컨트롤러 단축키를 켜세요.",
-"Enable Keyboard shortcut.": "키보드 단축키를 켜세요.",
-"Enable the touch corner.": "왼쪽 위 모서리 길게 누르기를 켜세요.",
 "Set a key repeat delay above zero.": "키 반복 지연을 0보다 큰 값으로 설정하세요.",
 "Turn on RTX HDR.": "RTX HDR을 켜세요.",
-"Turn on RTX Video.": "RTX Video를 켜세요."
+"Turn on RTX Video.": "RTX Video를 켜세요.",
+"Enable Controller shortcut under Couch menu triggers.": "‘카우치 메뉴 여는 방법’에서 ‘컨트롤러 단축키’ 옵션을 켜세요.",
+"Enable Keyboard shortcut under Couch menu triggers.": "‘카우치 메뉴 여는 방법’에서 ‘키보드 단축키’ 옵션을 켜세요.",
+"Enable Top-left corner hold under Couch menu triggers.": "‘카우치 메뉴 여는 방법’에서 ‘왼쪽 위 모서리 길게 누르기’ 옵션을 켜세요."
 }

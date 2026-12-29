@@ -42,7 +42,13 @@ export interface ServerCommand {
 const RATES: ReadonlySet<string> = new Set(['frame_limiter_fps_limit', 'dd_manual_refresh_rate']);
 
 export function settingsOnly(config: Config): Config {
-  return Object.fromEntries(Object.entries(config).filter(([key]) => !NOT_SETTINGS.has(key)));
+  const settings = Object.fromEntries(Object.entries(config).filter(([key]) => !NOT_SETTINGS.has(key)));
+  // GET decodes JSON. A stored array was hand-written bracketed text, which OpenWith rejects.
+  // Only edits use arrays here. The host stores a lone comma when all switches are off.
+  if (Array.isArray(settings.couch_menu_open_with)) {
+    settings.couch_menu_open_with = JSON.stringify(settings.couch_menu_open_with);
+  }
+  return settings;
 }
 
 /** The settings saved since the host started that it still runs without (GET /api/config). */
@@ -170,6 +176,18 @@ export function toList(value: unknown): string[] {
     .filter((item) => item !== '');
 }
 
+function flagItems(value: ConfigValue | undefined): string[] {
+  const items = Array.isArray(value) ? value : toText(value).split(',');
+  return items.map((item) => toText(item).trim().toLowerCase()).filter(Boolean);
+}
+
+/** OpenWith::read keeps all defaults if even one entry is unknown. A valid empty list disables all. */
+export function couchTriggers(value: ConfigValue | undefined): string[] {
+  const defaults = ['controller', 'keyboard', 'touch'];
+  const items = flagItems(value);
+  return value == null || items.some((item) => !defaults.includes(item)) ? defaults : items;
+}
+
 function objects(value: unknown): Record<string, unknown>[] {
   let list = value;
   if (typeof list === 'string') {
@@ -267,7 +285,7 @@ export function normalise(setting: Setting, value: ConfigValue | undefined): Con
     case 'list':
       return toList(value);
     case 'flags':
-      return toList(value).map((item) => item.trim().toLowerCase());
+      return setting.key === 'couch_menu_open_with' ? couchTriggers(value) : toList(value);
     case 'commands':
       return toCommands(value);
     case 'server-commands':
@@ -497,9 +515,7 @@ export function patchValue(setting: Setting | undefined, value: ConfigValue | un
         setting.default,
       );
     case 'flags': {
-      const items = toList(value)
-        .map((item) => item.trim())
-        .filter((item) => item !== '');
+      const items = flagItems(value);
       // An empty list must stay an empty list: the PATCH and the configuration
       // file both drop an empty value, which would fall back to the default.
       // The host reads a lone comma as "every option off" (config's

@@ -6984,10 +6984,10 @@
 "Choose Automatic or Steam Controller.": "請選擇「自動」或「Steam Controller」。",
 "Choose a virtual display.": "請選擇虛擬顯示器。",
 "Choose an enhancement strength above Off.": "請將「增強強度」設為高於「關閉」的等級。",
-"Enable Controller shortcut.": "請啟用控制器快速鍵。",
-"Enable Keyboard shortcut.": "請啟用鍵盤快速鍵。",
-"Enable the touch corner.": "請啟用長按左上角。",
 "Set a key repeat delay above zero.": "請將按鍵重複延遲設為大於零的值。",
 "Turn on RTX HDR.": "請開啟 RTX HDR。",
-"Turn on RTX Video.": "請開啟 RTX Video。"
+"Turn on RTX Video.": "請開啟 RTX Video。",
+"Enable Controller shortcut under Couch menu triggers.": "請在「沙發選單觸發方式」中啟用「控制器快速鍵」。",
+"Enable Keyboard shortcut under Couch menu triggers.": "請在「沙發選單觸發方式」中啟用「鍵盤快速鍵」。",
+"Enable Top-left corner hold under Couch menu triggers.": "請在「沙發選單觸發方式」中啟用「按住左上角」。"
 }

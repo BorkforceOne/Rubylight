@@ -6984,10 +6984,10 @@
 "Choose Automatic or Steam Controller.": "Wybierz „Automatycznie” lub „Steam Controller”.",
 "Choose a virtual display.": "Wybierz ekran wirtualny.",
 "Choose an enhancement strength above Off.": "Wybierz poziom siły ulepszania wyższy niż „Wył.”.",
-"Enable Controller shortcut.": "Włącz skrót na kontrolerze.",
-"Enable Keyboard shortcut.": "Włącz skrót klawiszowy.",
-"Enable the touch corner.": "Włącz przytrzymanie lewego górnego rogu.",
 "Set a key repeat delay above zero.": "Ustaw opóźnienie powtarzania klawisza na wartość większą od zera.",
 "Turn on RTX HDR.": "Włącz RTX HDR.",
-"Turn on RTX Video.": "Włącz RTX Video."
+"Turn on RTX Video.": "Włącz RTX Video.",
+"Enable Controller shortcut under Couch menu triggers.": "W sekcji „Sposoby otwierania menu kanapowego” włącz opcję „Skrót na kontrolerze”.",
+"Enable Keyboard shortcut under Couch menu triggers.": "W sekcji „Sposoby otwierania menu kanapowego” włącz opcję „Skrót klawiszowy”.",
+"Enable Top-left corner hold under Couch menu triggers.": "W sekcji „Sposoby otwierania menu kanapowego” włącz opcję „Przytrzymanie lewego górnego rogu”."
 }

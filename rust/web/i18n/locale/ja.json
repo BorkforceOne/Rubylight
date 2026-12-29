@@ -6984,10 +6984,10 @@
 "Choose Automatic or Steam Controller.": "「自動」または「Steam Controller」を選択してください。",
 "Choose a virtual display.": "仮想ディスプレイを選択してください。",
 "Choose an enhancement strength above Off.": "「補正の強さ」で「オフ」より上のレベルを選択してください。",
-"Enable Controller shortcut.": "コントローラーのショートカットを有効にしてください。",
-"Enable Keyboard shortcut.": "キーボードショートカットを有効にしてください。",
-"Enable the touch corner.": "左上隅の長押しを有効にしてください。",
 "Set a key repeat delay above zero.": "キーリピートの開始時間を 0 より大きい値に設定してください。",
 "Turn on RTX HDR.": "RTX HDR をオンにしてください。",
-"Turn on RTX Video.": "RTX Video をオンにしてください。"
+"Turn on RTX Video.": "RTX Video をオンにしてください。",
+"Enable Controller shortcut under Couch menu triggers.": "「カウチメニューの開き方」で「コントローラーのショートカット」を有効にしてください。",
+"Enable Keyboard shortcut under Couch menu triggers.": "「カウチメニューの開き方」で「キーボードショートカット」を有効にしてください。",
+"Enable Top-left corner hold under Couch menu triggers.": "「カウチメニューの開き方」で「左上隅の長押し」を有効にしてください。"
 }

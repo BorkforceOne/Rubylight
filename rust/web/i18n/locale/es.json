@@ -6984,10 +6984,10 @@
 "Choose Automatic or Steam Controller.": "Elige Automático o Steam Controller.",
 "Choose a virtual display.": "Elige una pantalla virtual.",
 "Choose an enhancement strength above Off.": "Elige un nivel de intensidad de la mejora superior a Desactivado.",
-"Enable Controller shortcut.": "Activa el atajo del mando.",
-"Enable Keyboard shortcut.": "Activa el atajo de teclado.",
-"Enable the touch corner.": "Activa la pulsación prolongada en la esquina superior izquierda.",
 "Set a key repeat delay above zero.": "Establece un retraso de repetición de teclas mayor que cero.",
 "Turn on RTX HDR.": "Activa RTX HDR.",
-"Turn on RTX Video.": "Activa RTX Video."
+"Turn on RTX Video.": "Activa RTX Video.",
+"Enable Controller shortcut under Couch menu triggers.": "Activa «Atajo del mando» en «Cómo abrir el menú del PC».",
+"Enable Keyboard shortcut under Couch menu triggers.": "Activa «Atajo de teclado» en «Cómo abrir el menú del PC».",
+"Enable Top-left corner hold under Couch menu triggers.": "Activa «Mantener la esquina superior izquierda» en «Cómo abrir el menú del PC»."
 }

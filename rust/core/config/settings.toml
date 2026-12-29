@@ -2282,7 +2282,7 @@ group = "Couch menu"
 label = "Controller shortcut"
 description = "Buttons to hold together to open the Couch menu, joined with + (for example, l3+r3 or select)."
 details = "Supported buttons: select, l3, r3, l1, r1, guide, x, y, paddle1 to paddle4, touchpad, misc."
-inactive_hint = "Enable Controller shortcut."
+inactive_hint = "Enable Controller shortcut under Couch menu triggers."
 control = { kind = "text", placeholder = "l3+r3", mono = true }
 visible_when = { ref = "couchMenuController" }
 doc_summary = "Controller buttons held together to open the couch menu, joined with `+` (default `l3+r3`)."
@@ -2297,7 +2297,7 @@ category = "input"
 group = "Couch menu"
 label = "Controller hold duration"
 description = "How long to hold the controller shortcut before opening the Couch menu (300 to 3000 ms)."
-inactive_hint = "Enable Controller shortcut."
+inactive_hint = "Enable Controller shortcut under Couch menu triggers."
 validate = { kind = "host" }
 control = { kind = "number", min = 300, max = 3000, step = 100, unit = "ms" }
 visible_when = { ref = "couchMenuController" }
@@ -2312,7 +2312,7 @@ category = "input"
 group = "Couch menu"
 label = "Corner hold duration"
 description = "How long to hold the top-left corner with touch, pen, or mouse before opening the Couch menu (500 to 3000 ms)."
-inactive_hint = "Enable the touch corner."
+inactive_hint = "Enable Top-left corner hold under Couch menu triggers."
 validate = { kind = "host" }
 control = { kind = "number", min = 500, max = 3000, step = 100, unit = "ms" }
 visible_when = { ref = "couchMenuCorner" }
@@ -2327,7 +2327,7 @@ category = "input"
 group = "Couch menu"
 label = "Keyboard shortcut"
 description = "Keyboard combination that opens the Couch menu."
-inactive_hint = "Enable Keyboard shortcut."
+inactive_hint = "Enable Keyboard shortcut under Couch menu triggers."
 validate = { kind = "host" }
 control = { kind = "select", options = [{ value = "ctrl+alt+backspace", label = "Ctrl + Alt + Backspace" }, { value = "ctrl+alt+home", label = "Ctrl + Alt + Home" }, { value = "ctrl+alt+end", label = "Ctrl + Alt + End" }, { value = "ctrl+alt+insert", label = "Ctrl + Alt + Insert" }] }
 visible_when = { ref = "couchMenuKeyboard" }

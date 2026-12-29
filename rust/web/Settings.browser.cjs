@@ -400,7 +400,7 @@ test('inactive shortcuts hide defaults and keep saved or edited values until res
   }
   assert(await duration.isDisabled());
   assert.equal(await duration.inputValue(), '1700');
-  await hold.getByText('Enable Controller shortcut.').waitFor();
+  await hold.getByText('Enable Controller shortcut under Couch menu triggers.').waitFor();
   await pad.check();
   await chord.getByRole('textbox').fill('select');
   await duration.fill('100');
@@ -420,6 +420,33 @@ test('inactive shortcuts hide defaults and keep saved or edited values until res
   assert.deepEqual(writes, [{ couch_menu_hold_ms: null }]);
 });
 
+test('keyboard focus stays on an inactive row after Reset and Undo', async t => {
+  const { page, writes } = await fixture(t, { key_repeat_delay: 0, key_repeat_frequency: 45 });
+  await page.goto(base + '/settings/sound');
+  const rate = setting(page, 'key_repeat_frequency');
+  const reset = rate.getByRole('button', { name: /^Reset/ });
+  const undo = rate.getByRole('button', { name: /^Undo/ });
+  assert(await rate.getByRole('spinbutton').isDisabled());
+  assert.equal(await rate.locator('fieldset.control').getAttribute('role'), 'presentation');
+  await reset.press('Enter');
+  await undo.and(page.locator(':focus')).waitFor();
+  await undo.press('Enter');
+  await reset.and(page.locator(':focus')).waitFor();
+
+  assert.deepEqual(writes, []);
+});
+
+test('Undo focuses the inactive row itself when no actions remain', async t => {
+  const { page } = await fixture(t);
+  await page.goto(base + '/settings/sound?setting=key_repeat_frequency');
+  const rate = setting(page, 'key_repeat_frequency');
+  await rate.getByRole('spinbutton').fill('45');
+  await setting(page, 'key_repeat_delay').getByRole('spinbutton').fill('0');
+  await rate.getByRole('button', { name: /^Undo/ }).press('Enter');
+  await rate.and(page.locator(':focus')).waitFor();
+  assert(await rate.getByRole('spinbutton').isDisabled());
+});
+
 test('zero delay disables key repeat rate and turning the keyboard off locks pending edits', async t => {
   const { page, writes } = await fixture(t, { key_repeat_delay: 0 });
   await page.goto(base + '/settings/sound');
@@ -434,6 +461,22 @@ test('zero delay disables key repeat rate and turning the keyboard off locks pen
   await rate.getByRole('button', { name: /^Undo/ }).click();
   await rate.waitFor({ state: 'detached' });
   assert.deepEqual(writes, []);
+});
+
+test('host-wide HDR and VSync switches remain editable with a physical display', async t => {
+  const { page, writes } = await fixture(t, { virtual_display_mode: 'disabled', encoder: 'nvenc' }, {
+    capture_status: { displays: [{ display_name: 'Desk' }], virtual_display_configured: false },
+    features: { virtual_display_os: true },
+  });
+  await page.goto(base + '/settings/picture?setting=vulkan_hdr_layer');
+  for (const key of ['vulkan_hdr_layer', 'virtual_display_hdr_calibration']) {
+    await setting(page, key).getByRole('switch').press('Space');
+  }
+  await page.getByRole('link', { name: /^Expert/ }).click();
+  await openGroup(page, 'NVIDIA NVENC');
+  await setting(page, 'nvidia_virtual_display_vsync').getByRole('switch').press('Space');
+  await save(page);
+  assert.deepEqual(writes, [{ vulkan_hdr_layer: false, virtual_display_hdr_calibration: true, nvidia_virtual_display_vsync: true }]);
 });
 
 test('RTX dependencies distinguish an unavailable GPU from a disabled enhancement', async t => {

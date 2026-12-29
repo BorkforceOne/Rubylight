@@ -7,10 +7,8 @@ const same = (a: unknown, b: string) => clean(a).toLowerCase() === b.toLowerCase
 
 const forcedVirtual = (values: Config) => /^(?:sunshine:virtual_display|virtual|virtual[_-]display)$/i.test(clean(values.output_name));
 
-export const virtualTuning = new Set([
-  'virtual_display_d3d12', 'virtual_display_refresh', 'virtual_display_hdr_calibration',
-  'vulkan_hdr_layer', 'nvidia_virtual_display_vsync',
-]);
+// Host-wide HDR and VSync controls also apply to physical streams or device-selected virtual displays.
+export const virtualTuning = new Set(['virtual_display_d3d12', 'virtual_display_refresh']);
 
 export function displayControl(key: string, values: Config, meta?: Metadata | null) {
   const virtual = virtualDisplayUsed(values);
