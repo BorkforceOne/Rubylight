@@ -275,6 +275,8 @@ Nightjar's Android PyroWave renderer is adapted from [joemossjr16/artemis-androi
 
 ## Nightjar's Vulkan renderer from Moonlight-X
 
+On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added Android HDR dataspace checks to the Moonlight-X and MediaCodec paths and corrected missing light levels in both the Moonlight-X and PyroWave renderers. The GPL-3.0 credits and affected files are in the [modification notice](../NOTICE).
+
 On 2026-12-21, [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) updated the frame pacer and HDR metadata queue. The [modification notice](../NOTICE) also covers the changes to the other ports in this profiling pass.
 
 Nightjar's Vulkan renderer for MediaCodec streams is adapted from [MoreOrLessSoftware/moonlight-android](https://github.com/MoreOrLessSoftware/moonlight-android) at commit `3e6665e7d192ac5e7f639f8f8172cda04701924e` (GPL-3.0): the renderer files in `client/app/src/main/jni/vulkan` (including `frame_pacer` and `present_scheduler`) and `VulkanRendererBridge.java` (`client/app/src/main/java/com/limelight/binding/video/VulkanRendererBridge.java`), as `client/app/src/main/jni/vulkan/SOURCE` records. The shipped notice is in `client/app/src/main/assets/pyrowave_notices.txt`.
