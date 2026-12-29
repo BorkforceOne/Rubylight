@@ -320,6 +320,9 @@ pub fn generation_provider(value: &str) -> &'static str {
 #[derive(Clone, Debug)]
 pub struct Policy {
     pub rate: Rate,
+    /// The rate `rate` stands for: the stream's own where `rate` is the exact one for the
+    /// device's display ([`crate::client_refresh`]), else `rate` itself.
+    pub nominal: Rate,
     pub display_rate: Rate,
     pub enabled: bool,
     /// Whether the cap is the automatic one of a virtual display and nothing the user asked
@@ -402,6 +405,7 @@ impl Policy {
         .to_owned();
         Ok(Self {
             rate,
+            nominal: rate,
             display_rate: display_rate(stream, virtual_display, mode),
             enabled: limiter != LimiterMode::Off
                 && (explicit || automatic || (!virtual_display && framegen)),

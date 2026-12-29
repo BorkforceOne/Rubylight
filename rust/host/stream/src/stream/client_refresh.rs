@@ -10,9 +10,13 @@
 //! game stood still for 140 to 240 ms (RTSS 7.3.5), more than the exact rate would win back.
 use crate::state::{Session, Shared};
 use butterpollo_config::config::Config;
-use butterpollo_media_policy::{client_refresh::exact_rate, framegen::Rate, rtsp::Negotiated};
+use butterpollo_media_policy::{
+    client_refresh::{exact_rate, kept_refresh},
+    framegen::Rate,
+    rtsp::Negotiated,
+};
 use butterpollo_session::state::Client;
-use std::sync::atomic::Ordering;
+use std::{sync::atomic::Ordering, time::Instant};
 
 /// The measured refresh in millihertz, in the paired device's entry.
 const MEASURED: &str = "measured_refresh_mhz";
@@ -20,8 +24,7 @@ const MEASURED: &str = "measured_refresh_mhz";
 const CHANGE_MHZ: u32 = 20;
 
 fn measured(client: &Client) -> Option<Rate> {
-    let mhz = client.extra.get(MEASURED)?.as_u64()?;
-    u32::try_from(mhz).ok().filter(|mhz| *mhz > 0).map(Rate)
+    kept_refresh(client.extra.get(MEASURED)?.as_u64()?)
 }
 
 /// The rate to limit a game to and to derive the virtual display's refresh from: the stream's,
@@ -42,9 +45,23 @@ fn known(s: &Session) -> Option<Rate> {
     }
 }
 
+/// Stops the measurement once the client's reports have run out. The phase lock says when: a still
+/// picture, for which no client reports, does not count.
+fn pause_without_reports(s: &Session, now: Instant) {
+    if !s.client_refresh.reporting() {
+        return;
+    }
+    // Under its lock, so that a report that arrives now is not taken for one before the pause.
+    let mut sync = s.phase_sync.lock().unwrap();
+    if !sync.reporting(now) {
+        s.client_refresh.idle();
+    }
+}
+
 /// Takes a finished measurement: keeps it with the device and, on Linux, moves the running limit
 /// to it.
 pub(super) fn follow(h: &Shared, s: &Session, config: &Config, stream: &Negotiated) {
+    pause_without_reports(s, Instant::now());
     let Some(refresh) = s.client_refresh.take() else {
         return;
     };
@@ -110,7 +127,7 @@ fn move_limit(s: &Session, config: &Config, before: Rate, rate: Rate) {
 /// device's latch. Only from a measured rate: at the nominal one they pass the latch anyway.
 #[cfg(target_os = "linux")]
 pub(super) fn steer(s: &Session, stream: &Negotiated) {
-    let now = std::time::Instant::now();
+    let now = Instant::now();
     // Ten times a second; nothing else is looked up between.
     if !s.limit_phase.lock().unwrap().due(now) {
         return;
@@ -153,6 +170,11 @@ mod tests {
         assert_eq!(game_rate(&client, &stream(120)), Rate(119_730));
         assert_eq!(game_rate(&client, &stream(60)), Rate(59_865));
         assert_eq!(game_rate(&client, &stream(144)), Rate(144_000));
+        for damaged in [1_197_300, u64::from(u32::MAX), u64::MAX] {
+            let mut client = client.clone();
+            client.extra.insert(MEASURED.into(), damaged.into());
+            assert_eq!(game_rate(&client, &stream(120)), Rate(120_000), "{damaged}");
+        }
 
         let launch = f.launch(client, butterpollo_session::session::Role::Stream);
         let policy = |config: &str, virtual_mode| {
@@ -171,6 +193,12 @@ mod tests {
             (twice.rate, twice.display_rate),
             (Rate(119_730), Rate(239_460))
         );
+        assert_eq!(twice.nominal, Rate(120_000));
+        let chosen = policy("frame_limiter_fps_limit=116", true);
+        assert_eq!(
+            (chosen.rate, chosen.nominal),
+            (Rate(116_000), Rate(116_000))
+        );
         let same = policy("virtual_display_refresh=disabled", true);
         assert_eq!(same.display_rate, Rate(119_730));
         // A monitor has no such mode; its game can still be limited to the rate.
@@ -179,6 +207,33 @@ mod tests {
             (monitor.rate, monitor.display_rate),
             (Rate(119_730), Rate(120_000))
         );
+    }
+
+    #[test]
+    fn reports_that_run_out_stop_the_measurement() {
+        use butterpollo_media_policy::phase_sync::PhaseSync;
+        let f = crate::state::test_support::Fixture::new();
+        let launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
+        let s = Session::new(launch, stream(120));
+        let report = rubylight_protocol::phase_lock::Report {
+            frames: 60,
+            period_ns: 8_333_333,
+            lead_ns: 1_000_000,
+            spread_ns: 500_000,
+        };
+        let start = Instant::now();
+        let mut sync = s.phase_sync.lock().unwrap();
+        sync.on_payload(start, &report.encode()).unwrap();
+        // A still picture, sent again: no client reports for it.
+        let still = start + PhaseSync::TIMEOUT / 2;
+        sync.resent(still);
+        drop(sync);
+        s.client_refresh.report(&report);
+
+        pause_without_reports(&s, start + PhaseSync::TIMEOUT);
+        assert!(s.client_refresh.reporting());
+        pause_without_reports(&s, still + PhaseSync::TIMEOUT);
+        assert!(!s.client_refresh.reporting());
     }
 
     #[test]

@@ -22,6 +22,9 @@ use std::{
 
 /// How far from the nominal rate a display may be, in parts per million.
 const RANGE_PPM: i64 = 5_000;
+/// The refresh rates a measurement can end at, in millihertz: a report names a period of 2.0 to
+/// 41.7 ms, and a display may be `RANGE_PPM` off it.
+const REFRESH_MHZ: std::ops::RangeInclusive<u32> = 23_860..=502_500;
 /// The step between the rates tried: 0.003 Hz at 120 Hz.
 const STEP_PPM: i64 = 25;
 /// Reports a measurement takes, about 30 s of them.
@@ -91,7 +94,8 @@ impl ClientRefresh {
         self.reporting.load(Ordering::Relaxed)
     }
 
-    /// The client's reports have stopped, or are ignored. A settled rate stays settled.
+    /// The client's reports have stopped, were released or are ignored. What was measured is
+    /// forgotten with the next report: that may come from another display of the same nominal rate.
     pub fn idle(&self) {
         self.reporting.store(false, Ordering::Relaxed);
     }
@@ -107,14 +111,21 @@ impl ClientRefresh {
 
     /// Takes a report. [`Self::take`] has the rate when it completes a measurement. The next one
     /// starts right after it, until two in a row agree: then the rate is settled for as long as
-    /// the client names the same nominal one.
+    /// the client goes on reporting the same nominal one.
     pub fn report(&self, report: &Report) {
-        let resumed = !self.reporting.swap(true, Ordering::Relaxed);
+        if !self.reporting.swap(true, Ordering::Relaxed) {
+            // The first report, or the first after a pause: start over. Its own frames were not
+            // remembered.
+            *locked(&self.measuring) = Measuring::default();
+            locked(&self.sent).at.clear();
+            self.settled_ns.store(0, Ordering::Relaxed);
+            return;
+        }
         let settled = self.settled_ns.load(Ordering::Relaxed);
         if settled != 0 && settled == report.period_ns {
             return;
         }
-        if resumed || settled != 0 {
+        if settled != 0 {
             // The frames of this report were not remembered, and older ones are not its own.
             locked(&self.sent).at.clear();
             self.settled_ns.store(0, Ordering::Relaxed);
@@ -210,18 +221,28 @@ fn rate_at(nominal: f64, index: usize) -> f64 {
     nominal * (1. + (index as i64 * STEP_PPM - RANGE_PPM) as f64 / 1e6)
 }
 
+/// A refresh rate kept from an earlier stream, where a measurement can have ended at it. Anything
+/// else is damaged: 1197.3 Hz would pass for a tenfold 119.73.
+pub fn kept_refresh(mhz: u64) -> Option<Rate> {
+    let mhz = u32::try_from(mhz).ok()?;
+    REFRESH_MHZ.contains(&mhz).then_some(Rate(mhz))
+}
+
 /// The rate that gives a display refreshing at `refresh` one picture for each of its refreshes,
 /// or for every second, third and so on, as `stream` asks: 119.73 for 120 fps on a display of
 /// 119.73 Hz, 59.87 for 60 fps. `stream` itself where no such rate is within half a percent.
 pub fn exact_rate(stream: Rate, refresh: Rate) -> Rate {
-    let every = (refresh.0 + stream.0 / 2) / stream.0.max(1);
+    let (asked, shown) = (u64::from(stream.0), u64::from(refresh.0));
+    let every = (shown + asked / 2) / asked.max(1);
     if every == 0 {
         return stream;
     }
-    let exact = (refresh.0 + every / 2) / every;
-    let near = u64::from(exact.abs_diff(stream.0)) * 1_000_000
-        <= u64::from(stream.0) * RANGE_PPM.unsigned_abs();
-    if near { Rate(exact) } else { stream }
+    let exact = (shown + every / 2) / every;
+    let near = exact.abs_diff(asked) * 1_000_000 <= asked * RANGE_PPM.unsigned_abs();
+    match u32::try_from(exact) {
+        Ok(exact) if near => Rate(exact),
+        _ => stream,
+    }
 }
 
 #[cfg(test)]
@@ -373,9 +394,6 @@ mod tests {
                 measured.report(&report);
                 assert_eq!(measured.take(), None);
             }
-            // Nor after a pause: it is still the same display.
-            measured.idle();
-            measured.report(&report);
         });
         assert_eq!(locked(&measured.sent).at.len(), frames);
         assert_eq!(locked(&measured.measuring).reports, 0);
@@ -387,6 +405,53 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_forgets_the_reports_before_it() {
+        let measured = ClientRefresh::default();
+        let display = (120., 119.73, 120.);
+        let reports = || locked(&measured.measuring).reports;
+        let last = stream(&measured, display, 3., 40., |report| {
+            (reports() == REPORTS - 1).then_some(*report)
+        })
+        .expect("all reports of a measurement but one");
+        measured.idle();
+        measured.report(&last);
+        assert_eq!((measured.take(), reports()), (None, 0));
+        // From here on it takes a whole measurement again.
+        let mut taken = 0;
+        stream(&measured, display, 3., 40., |_| {
+            taken += 1;
+            measured.take()
+        })
+        .expect("a measurement");
+        assert_eq!(taken, REPORTS);
+    }
+
+    #[test]
+    fn another_display_of_the_same_nominal_rate_is_measured_after_a_pause() {
+        let measured = ClientRefresh::default();
+        let settled = || measured.settled_ns.load(Ordering::Relaxed) != 0;
+        let settle = |refresh| {
+            let mut found = Vec::new();
+            stream(&measured, (120., refresh, 120.), 3., 90., |_| {
+                found.extend(measured.take());
+                settled().then_some(())
+            })
+            .expect("a settled rate");
+            found
+        };
+        settle(119.73);
+        measured.idle();
+        // The new display is not settled by its first report, nor by agreeing with the old one.
+        let found = settle(119.90);
+        assert_eq!(found.len(), 2, "{found:?}");
+        for Rate(mhz) in found {
+            assert!(mhz.abs_diff(119_900) < 20, "{mhz} mHz");
+        }
+        measured.idle();
+        assert_eq!(settle(119.90).len(), 2, "the same rate again");
+    }
+
+    #[test]
     fn measurements_that_disagree_do_not_settle() {
         let measured = ClientRefresh::default();
         for refresh in [119.73, 119.90] {
@@ -395,6 +460,32 @@ mod tests {
             })
             .expect("a measurement");
             assert_eq!(measured.settled_ns.load(Ordering::Relaxed), 0);
+        }
+    }
+
+    #[test]
+    fn only_a_rate_that_can_be_measured_is_taken_from_an_earlier_stream() {
+        // The ends of what a report's period and the rates tried allow.
+        let last = (2 * RANGE_PPM / STEP_PPM) as usize;
+        for (period_ns, index) in [(2_000_000., last), (41_700_000., 0)] {
+            let mhz = (rate_at(1e9 / period_ns, index) * 1000.).round() as u32;
+            assert_eq!(kept_refresh(mhz.into()), Some(Rate(mhz)));
+        }
+        assert_eq!(kept_refresh(119_730), Some(Rate(119_730)));
+        for damaged in [0, 1, 1_197_300, u64::from(u32::MAX), u64::MAX] {
+            assert_eq!(kept_refresh(damaged), None, "{damaged}");
+        }
+    }
+
+    #[test]
+    fn no_rate_overflows() {
+        let most = Rate(u32::MAX);
+        assert_eq!(exact_rate(most, most), most);
+        assert_eq!(exact_rate(most, Rate(1)), most);
+        assert_eq!(exact_rate(Rate(0), most), Rate(0));
+        for stream in [1, 60_000, 120_000, 1_000_000].map(Rate) {
+            let Rate(exact) = exact_rate(stream, most);
+            assert!(exact.abs_diff(stream.0) <= stream.0 / 200, "{stream:?}");
         }
     }
 

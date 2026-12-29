@@ -345,10 +345,10 @@ pub struct Session<P = (), A = ()> {
     fec_split_full: AtomicU32,
     /// Capture timing locked to the client's display, from its 0x5530 reports.
     pub phase_sync: std::sync::Mutex<butterpollo_media_policy::phase_sync::PhaseSync>,
-    /// Measures the client's display refresh from the same reports. Linux only.
+    /// Measures the client's display refresh from the same reports.
     pub client_refresh: butterpollo_media_policy::client_refresh::ClientRefresh,
-    /// Its last result in millihertz, 0 before the first: the video thread reads it for every
-    /// limit it steers, and must not wait for the devices' lock. Linux only.
+    /// Its last result in millihertz, 0 before the first. The video thread reads it, on Linux for
+    /// every limit it steers, and must not wait for the devices' lock.
     pub measured_refresh_mhz: AtomicU32,
     /// Steers the game's frame limit to the client's latch. Linux only.
     pub limit_phase: std::sync::Mutex<butterpollo_media_policy::limit_phase::LimitPhase>,

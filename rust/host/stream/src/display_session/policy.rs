@@ -733,13 +733,17 @@ pub(crate) fn frame_policy(
         })
     };
     let device_mode = device_mode(launch);
+    let game_rate = crate::stream::client_refresh::game_rate(&launch.client, stream);
     let mut framegen = Policy::resolve(
         config,
-        crate::stream::client_refresh::game_rate(&launch.client, stream),
+        game_rate,
         virtual_mode,
         generation,
         generation_enabled,
     )?;
+    if framegen.rate == game_rate {
+        framegen.nominal = Rate(stream.fps_millihz());
+    }
     if !virtual_mode {
         // A monitor lists the stream's rate, not what the device's own display was measured at.
         framegen.display_rate = Rate(stream.fps_millihz());
@@ -768,6 +772,7 @@ pub(crate) fn frame_policy(
         .and_then(|a| lossless_rate_millihz(&a, config, stream.generated_fps_millihz(), stream.hdr))
     {
         framegen.rate = Rate(rate_millihz.min(1_000_000));
+        framegen.nominal = framegen.rate;
         framegen.enabled = true;
         framegen.follows_display = false;
         framegen.multiplied = true;

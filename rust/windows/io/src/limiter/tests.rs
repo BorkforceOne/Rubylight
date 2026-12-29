@@ -222,6 +222,12 @@ fn a_provider_is_usable_only_when_rtss_is_there_and_a_limiter_is_asked_for() {
 
 #[test]
 fn limiter_reports_missing_and_failed_providers() {
+    let asked = |mhz| {
+        Some(Cap {
+            rate: Rate(mhz),
+            nominal: Rate(mhz),
+        })
+    };
     assert!(
         limiter_warning(true, true, "none", "", (None, None))
             .unwrap()
@@ -247,35 +253,50 @@ fn limiter_reports_missing_and_failed_providers() {
     );
     assert!(limiter_warning(true, true, "rtss", "", (None, None)).is_none());
     assert!(
-        limiter_warning(
-            true,
-            true,
-            "rtss",
-            "",
-            (Some(Rate(116_000)), Some(Rate(60_000)))
-        )
-        .unwrap()
-        .contains("60 fps")
+        limiter_warning(true, true, "rtss", "", (asked(116_000), asked(60_000)))
+            .unwrap()
+            .contains("60 fps")
     );
-    // Two devices at 120 fps, each at the exact rate of its own display: not a conflict. Twice
-    // the rate is one.
-    let shared =
-        |own, held| limiter_warning(true, true, "rtss", "", (Some(Rate(own)), Some(Rate(held))));
-    assert!(shared(119_730, 120_000).is_none());
-    assert!(shared(120_000, 119_830).is_none());
-    assert!(shared(120_000, 60_000).is_some());
-    assert!(shared(60_000, 120_000).is_some());
-    assert!(limiter_warning(false, true, "rtss", "", (None, Some(Rate(60_000)))).is_some());
-    assert!(
-        limiter_warning(
-            true,
-            true,
-            "rtss",
-            "",
-            (Some(Rate(60_000)), Some(Rate(60_000)))
-        )
-        .is_none()
-    );
+    assert!(limiter_warning(false, true, "rtss", "", (None, asked(60_000))).is_some());
+    assert!(limiter_warning(true, true, "rtss", "", (asked(60_000), asked(60_000))).is_none());
+}
+
+/// Two devices at the same rate, each held at the exact one of its own display, share a cap
+/// without a warning. Rates that were asked for conflict however close they are. Either way it
+/// does not matter which stream came first.
+#[test]
+fn only_caps_for_different_rates_conflict() {
+    let warns = |stream: (u32, u32), owner: (u32, u32)| {
+        let policy = |(rate, nominal)| Policy {
+            nominal: Rate(nominal),
+            ..Policy::resolve(&Config::default(), Rate(rate), true, "none", false).unwrap()
+        };
+        let state = State {
+            users: 2,
+            shared: true,
+            active: "rtss".into(),
+            rate: Some(Rate(owner.0)),
+            policy: Some(policy(owner)),
+            ..State::default()
+        };
+        warning_for_state(&state, &policy(stream), false).is_some()
+    };
+    for (a, b, conflict) in [
+        // Exact rates of 120 fps.
+        ((119_730, 120_000), (120_000, 120_000), false),
+        ((119_730, 120_000), (119_830, 120_000), false),
+        ((119_700, 120_000), (120_300, 120_000), false),
+        // The same two rates, each set by hand.
+        ((119_700, 119_700), (120_300, 120_300), true),
+        // An exact rate of 240 fps is neither 239 nor 120 fps.
+        ((239_000, 239_000), (240_000, 240_000), true),
+        ((239_460, 240_000), (239_000, 239_000), true),
+        ((239_460, 240_000), (240_000, 240_000), false),
+        ((60_000, 60_000), (120_000, 120_000), true),
+    ] {
+        assert_eq!(warns(a, b), conflict, "{a:?} joins {b:?}");
+        assert_eq!(warns(b, a), conflict, "{b:?} joins {a:?}");
+    }
 }
 
 /// RL56's 3.4.0: "RTSS did not confirm restoration of LimitDenominator"

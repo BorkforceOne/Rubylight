@@ -44,6 +44,8 @@ enum PhaseReport {
         /// [`PhaseSync::standing_aside`](butterpollo_media_policy::phase_sync::PhaseSync::standing_aside)
         /// with this report.
         standing_aside: bool,
+        /// The first report, or the first after a pause.
+        resumed: bool,
     },
 }
 
@@ -62,10 +64,12 @@ fn phase_report(
         sync.release();
         return PhaseReport::Released;
     }
+    let resumed = !sync.reporting(now);
     match sync.on_payload(now, payload) {
         Some(report) => PhaseReport::Taken {
             report,
             standing_aside: sync.standing_aside(),
+            resumed,
         },
         None => PhaseReport::Invalid,
     }
@@ -76,8 +80,11 @@ fn phase_report(
 fn learn_from_report(
     s: &Session,
     report: &rubylight_protocol::phase_lock::Report,
-    standing_aside: bool,
+    (standing_aside, resumed): (bool, bool),
 ) {
+    if resumed {
+        s.client_refresh.idle();
+    }
     s.client_refresh.report(report);
     // Otherwise the lock itself places the pictures, and the game's limit has no say in when
     // they arrive.
@@ -155,7 +162,8 @@ pub(super) fn handle_qos_packet(
                 PhaseReport::Taken {
                     report,
                     standing_aside,
-                } => learn_from_report(s, &report, standing_aside),
+                    resumed,
+                } => learn_from_report(s, &report, (standing_aside, resumed)),
                 PhaseReport::Disabled => {
                     s.client_refresh.idle();
                     tracing::trace!("phase lock report ignored while disabled");
@@ -514,11 +522,12 @@ mod tests {
         let PhaseReport::Taken {
             report,
             standing_aside,
+            resumed,
         } = taken
         else {
             panic!("{taken:?}");
         };
-        assert_eq!((report, standing_aside), (sent, false));
+        assert_eq!((report, standing_aside, resumed), (sent, false, true));
         assert!(s.phase_sync.try_lock().is_ok());
         assert!(s.phase_sync.lock().unwrap().locked(Instant::now()));
 
@@ -527,7 +536,7 @@ mod tests {
         let (done, finished) = std::sync::mpsc::channel();
         std::thread::scope(|scope| {
             scope.spawn(|| {
-                learn_from_report(&s, &report, standing_aside);
+                learn_from_report(&s, &report, (standing_aside, resumed));
                 let _ = done.send(());
             });
             let free = finished.recv_timeout(Duration::from_secs(5)).is_ok();
@@ -544,8 +553,25 @@ mod tests {
             std::sync::Mutex::new(butterpollo_media_policy::phase_sync::PhaseSync::default());
         let now = Instant::now();
         assert_eq!(phase_report(&sync, now, &[1, 2, 3]), PhaseReport::Invalid);
+        // One in time goes on, one after a pause or a release starts over.
+        let report = Report {
+            frames: 60,
+            period_ns: 8_333_333,
+            lead_ns: 1_000_000,
+            spread_ns: 500_000,
+        }
+        .encode();
+        let resumed = |at| match phase_report(&sync, at, &report) {
+            PhaseReport::Taken { resumed, .. } => resumed,
+            other => panic!("{other:?}"),
+        };
+        let timeout = butterpollo_media_policy::phase_sync::PhaseSync::TIMEOUT;
+        assert!(resumed(now));
+        assert!(!resumed(now + timeout / 2));
+        assert!(resumed(now + timeout * 2));
         let release = Report::RELEASE.encode();
         assert_eq!(phase_report(&sync, now, &release), PhaseReport::Released);
+        assert!(resumed(now + timeout * 2));
         sync.lock().unwrap().set_enabled(false);
         assert_eq!(phase_report(&sync, now, &release), PhaseReport::Disabled);
     }

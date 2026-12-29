@@ -503,12 +503,25 @@ pub fn warn_automatic_cap_needs_rtss_once(_config: &Config) {
         );
     }
 }
-/// Whether two caps are for the same nominal rate. Two devices that both stream at 120 fps have
-/// caps a fraction of a percent apart once their displays were measured
-/// (`butterpollo_media_policy::client_refresh`), which is no conflict to warn about.
-fn same_nominal_rate(a: Rate, b: Rate) -> bool {
-    use butterpollo_media_policy::client_refresh::exact_rate;
-    a == b || exact_rate(a, b) == b
+/// A cap, and the rate it stands for ([`Policy::nominal`]).
+#[derive(Clone, Copy)]
+struct Cap {
+    rate: Rate,
+    nominal: Rate,
+}
+impl Cap {
+    fn of(policy: &Policy) -> Self {
+        Self {
+            rate: policy.rate,
+            nominal: policy.nominal,
+        }
+    }
+    /// Whether a game can't have both. Two devices that stream at 120 fps have caps a fraction
+    /// apart once their displays were measured, which is nothing to warn about; 239 and 240 fps
+    /// are as close, but were asked for.
+    fn conflicts(self, other: Self) -> bool {
+        self.rate != other.rate && self.nominal != other.nominal
+    }
 }
 /// `explicit`: the user asked for a cap ("Limit every stream" or a named
 /// provider), rather than the automatic virtual-display limit, which simply
@@ -518,9 +531,9 @@ fn limiter_warning(
     explicit: bool,
     active: &str,
     error: &str,
-    rates: (Option<Rate>, Option<Rate>),
+    (own, held): (Option<Cap>, Option<Cap>),
 ) -> Option<String> {
-    if !enabled && rates.1.is_none() {
+    if !enabled && held.is_none() {
         return None;
     }
     if active == "none" || active.is_empty() {
@@ -539,10 +552,11 @@ fn limiter_warning(
         Some(format!(
             "Frame limiter settings were not fully applied ({error}). Check RTSS before relying on the requested cap."
         ))
-    } else if let Some(rate) = rates.1
-        && !rates.0.is_some_and(|own| same_nominal_rate(own, rate))
+    } else if let Some(held) = held
+        && own.is_none_or(|own| own.conflicts(held))
     {
-        Some(if rates.0.is_some() {
+        let rate = held.rate;
+        Some(if own.is_some() {
             format!(
                 "Another stream owns the frame limiter at {rate} fps; this session did not apply its requested cap. Match the other stream or disconnect it before changing the global limit."
             )
@@ -569,12 +583,12 @@ fn warning_for_state(state: &State, policy: &Policy, explicit: bool) -> Option<S
     }
     let explicit = policy.provider != Provider::None
         && (explicit || !policy.follows_display || policy.provider == Provider::Rtss);
-    let own = policy.enabled.then_some(policy.rate);
+    let own = policy.enabled.then(|| Cap::of(policy));
     if driver::wanted(state).is_some() {
         return match driver::standing(state)? {
             // The cap is the one of the stream that opened the lease.
             Standing::Holds { .. } => {
-                let held = state.policy.as_ref().map(|owner| owner.rate);
+                let held = state.policy.as_ref().map(Cap::of);
                 limiter_warning(policy.enabled, explicit, "driver", "", (own, held))
             }
             Standing::Failed(error) => {
@@ -587,12 +601,20 @@ fn warning_for_state(state: &State, policy: &Policy, explicit: bool) -> Option<S
             }
         };
     }
+    // The owner's policy is ahead of the cap while a retarget runs.
+    let held = state.rate.map(|rate| match &state.policy {
+        Some(owner) if owner.rate == rate => Cap::of(owner),
+        _ => Cap {
+            rate,
+            nominal: rate,
+        },
+    });
     limiter_warning(
         policy.enabled,
         explicit,
         &state.active,
         &state.message,
-        (own, state.rate),
+        (own, held),
     )
 }
 
