@@ -1005,6 +1005,69 @@ class CargoHint(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, res.stderr)
                 self.assertEqual(res.stdout.strip(), '0')
 
+    def test_stage_lease_waits_in_fifo_order_and_reaps_dead_tickets(self):
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        queue_dir = root / 'lanes' / '.queue'
+        queue_dir.mkdir(parents=True, exist_ok=True)
+        # An unlocked stale ticket from a crashed waiter must be reaped, not block live callers.
+        dead = queue_dir / '00000000000000000001-1-1-deadbe-cargo.ticket'
+        dead.touch()
+        lane = build_lock.HandleSlot(root / 'lanes' / 'cargo-1.lock')
+        self.assertTrue(lane.try_take('holder'))
+        order = []
+        first_queued = threading.Event()
+        second_queued = threading.Event()
+
+        def waiter(tag, ready, wait_for=None):
+            if wait_for is not None:
+                wait_for.wait(5)
+            def on_say(msg, **_):
+                if 'waiting:' in msg:
+                    ready.set()
+            with build_lock.StageLease(
+                [('cargo', lambda: [build_lock.HandleSlot(root / 'lanes' / 'cargo-1.lock')])],
+                root, tag, timeout=10, poll=0.02, say=on_say,
+            ):
+                order.append(tag)
+                time.sleep(0.03)
+
+        t1 = threading.Thread(target=waiter, args=('first', first_queued))
+        t2 = threading.Thread(target=waiter, args=('second', second_queued, first_queued))
+        t1.start()
+        self.assertTrue(first_queued.wait(5))
+        # Ensure first's ticket timestamp precedes second's.
+        time.sleep(0.05)
+        t2.start()
+        self.assertTrue(second_queued.wait(5))
+        time.sleep(0.05)
+        lane.release()
+        t1.join(timeout=10)
+        t2.join(timeout=10)
+        self.assertEqual(order, ['first', 'second'])
+        self.assertFalse(dead.exists())
+        self.assertEqual(list(queue_dir.glob('*.ticket')), [])
+
+    def test_stage_lease_cancel_aborts_wait_immediately(self):
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        lane = build_lock.HandleSlot(root / 'lanes' / 'cargo-1.lock')
+        self.assertTrue(lane.try_take('holder'))
+        cancelled = threading.Event()
+        try:
+            timer = threading.Timer(0.08, cancelled.set)
+            timer.start()
+            t0 = time.monotonic()
+            with self.assertRaises(build_lock.LeaseCancelled):
+                with build_lock.StageLease(
+                    [('cargo', lambda: [build_lock.HandleSlot(root / 'lanes' / 'cargo-1.lock')])],
+                    root, 'waiter', timeout=30, poll=0.02, say=lambda *a, **k: None,
+                    cancel=cancelled.is_set,
+                ):
+                    pass
+            timer.cancel()
+            self.assertLess(time.monotonic() - t0, 5.0)
+        finally:
+            lane.release()
+
 
 class GradleWrapperLane(unittest.TestCase):
     def setUp(self):

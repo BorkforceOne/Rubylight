@@ -72,6 +72,7 @@ def environment(root, tools, target=TARGET):
         **({'NIGHTJAR_IOS_DEPS_DIR': str(tools)} if target == IOS else {}),
         f'BINDGEN_EXTRA_CLANG_ARGS_{key}': '--target=x86_64-unknown-linux-gnu',
         'RUBYLIGHT_NO_SCCACHE': '1',
+        'CARGO_INCREMENTAL': '0',
     }
 
 

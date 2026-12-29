@@ -53,6 +53,7 @@ class Run(unittest.TestCase):
     def test_build_scripts_find_the_stand_ins_by_name(self):
         with tempfile.TemporaryDirectory() as tools:
             env = maccheck.environment(dev.ROOT, tools)
+            self.assertEqual(env['CARGO_INCREMENTAL'], '0')
             times = {path: path.stat().st_mtime_ns for path in pathlib.Path(tools).rglob('*') if path.is_file()}
             self.assertEqual({path.name for path in times}, {'standin', 'swiftc', 'clang', 'xcrun', 'libde265.a', 'libclang_rt.ios.a', 'sdl3.pc'})
             for name in ('standin', 'swiftc', 'bin/clang', 'bin/xcrun'):

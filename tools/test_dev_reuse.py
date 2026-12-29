@@ -64,7 +64,9 @@ class Reuse(unittest.TestCase):
     def test_only_latest_verified_pass_reused_and_no_extra_summary(self):
         self.assertEqual(self.check(), 0)
         first = self.latest()
-        with mock.patch.dict(os.environ, SHLVL='42', CODEX_THREAD_ID='another', CODEX_TOOL_CALL_ID='later'):
+        with mock.patch.dict(os.environ, SHLVL='42', CODEX_THREAD_ID='another', CODEX_TOOL_CALL_ID='later',
+                             ANTIGRAVITY_SOURCE_METADATA='{"stepIndex":99}', T3CODE_THREAD_ID='thr-2',
+                             CLAUDE_SESSION_ID='sess-2', PWD='/other', OLDPWD='/prev'):
             self.assertEqual(self.check(), 0)
         self.assertIn(f'Logs: {first.parent}', self.out.getvalue())
         self.assertEqual([first], list(self.logs.glob('*/summary.json')))

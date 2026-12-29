@@ -785,16 +785,106 @@ def drain(directory=None, timeout=1800, poll=.5, pool=None, say=print, exclude=N
         time.sleep(poll)
 
 
+class LeaseCancelled(RuntimeError):
+    """Raised when a StageLease waiter's cancel callback requests early abort while queued."""
+
+
+_SHARED_QUEUE_LANES = frozenset({'cargo', 'gradle', 'web'})
+_TICKET_RE = re.compile(r'^\d{20}-\d+-\d+-[0-9a-f]+-([a-z_]+)\.ticket$')
+_REAL_TIME_NS = time.time_ns
+
+
+class _WaitTicket:
+    """Crash-safe FIFO wait ticket for shared build lanes (cargo, gradle, web).
+
+    The requested lane names are encoded in the filename so Windows waiters can inspect
+    earlier tickets without opening an unshared file for reading.
+    """
+
+    def __init__(self, folder, lanes):
+        self.folder = pathlib.Path(folder)
+        self.lanes = frozenset(lanes)
+        self.path = None
+        self.handle = None
+
+    def acquire(self):
+        if self.handle is not None or not self.lanes:
+            return
+        self.folder.mkdir(parents=True, exist_ok=True)
+        tag = '_'.join(sorted(self.lanes))
+        for _ in range(8):
+            raw_ns = time.time_ns()
+            ts_ns = raw_ns if type(raw_ns) is int else _REAL_TIME_NS()
+            name = f'{ts_ns:020d}-{os.getpid()}-{threading.get_ident()}-{uuid.uuid4().hex[:6]}-{tag}.ticket'
+            candidate = self.folder / name
+            handle = _open_unshared(candidate, create=True)
+            if handle:
+                self.path = candidate
+                self.handle = handle
+                return
+            time.sleep(0.001)
+
+    def ahead(self):
+        """Count live earlier tickets waiting for any overlapping shared lane."""
+        if not self.lanes or not self.folder.is_dir():
+            return 0
+        own_name = self.path.name if self.path is not None else None
+        count = 0
+        try:
+            entries = sorted(self.folder.iterdir(), key=lambda p: p.name)
+        except OSError:
+            return 0
+        for entry in entries:
+            if own_name is not None and entry.name >= own_name:
+                break
+            match = _TICKET_RE.fullmatch(entry.name)
+            if not match:
+                continue
+            ticket_lanes = frozenset(match.group(1).split('_'))
+            if not (ticket_lanes & self.lanes):
+                continue
+            try:
+                probe = _open_unshared(entry, create=False)
+            except OSError:
+                continue
+            if probe is False:
+                continue
+            if probe is None:
+                count += 1
+            else:
+                _close(probe)
+                try:
+                    entry.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        return count
+
+    def release(self):
+        handle, path = self.handle, self.path
+        self.handle = None
+        self.path = None
+        if handle is not None:
+            _close(handle)
+        if path is not None:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
 class StageLease:
     """The lanes of one dev-check stage: one free slot from each group, all or none.
 
     groups: [(name, callable returning the candidate slots in preference order)].
-    Waits while BUILD-LOCK or a live release PRIORITY ticket is held by someone else.
+    Waits in FIFO order per shared lane while busy, or while BUILD-LOCK or a live
+    release PRIORITY ticket is held by someone else. Optional `cancel` is polled
+    while waiting so stale runs can leave the queue immediately.
     After entering, taken[name] is the slot taken from that group.
     """
 
-    def __init__(self, groups, directory=None, label='stage', timeout=1800, poll=.5, say=print):
+    def __init__(self, groups, directory=None, label='stage', timeout=1800, poll=.5, say=print, cancel=None):
         self.groups, self.label, self.timeout, self.poll, self.say = groups, label, timeout, poll, say
+        self.cancel = cancel
         self.build = lock_directory(directory) / 'BUILD-LOCK'
         self.taken = {}
         self.waited = 0.0
@@ -838,35 +928,60 @@ class StageLease:
         global _EXTERNAL_LANES
         start = time.monotonic()
         deadline, last = start + self.timeout, None
-        while True:
-            holder = None
-            priority = peek(self.build.with_name('PRIORITY'))
-            if priority and priority_alive(priority) and not own_exclusive(self.build):
-                holder = f'release priority: {priority}'
-            else:
-                for name, candidates in self.groups:
-                    slots = candidates()
-                    slot = next((s for s in slots if s.try_take(self.label)), None)
-                    if slot is None:
-                        holder = f'{name} slots busy: ' + '; '.join(s.holder() for s in slots)
-                        break
-                    self.taken[name] = slot
-                if holder is None and not own_exclusive(self.build):
-                    exclusive = peek(self.build)
-                    if exclusive is not None:
-                        holder = f'BUILD-LOCK: {exclusive}'
-                if holder is not None:
-                    self._release()
-            if holder is None:
-                break
-            if holder != last:
-                self.say(f'{self.label} waiting: {holder}', flush=True)
-                last = holder
-            now = time.monotonic()
-            if now >= deadline:
-                self.waited = now - start
-                raise TimeoutError(f'{self.label}: still waiting after {self.timeout:g}s: {holder}. No lock removed.')
-            time.sleep(self.poll)
+        shared_lanes = [name for name, _ in self.groups if name in _SHARED_QUEUE_LANES]
+        queue_dir = self.build.parent / 'lanes' / '.queue'
+        ticket = _WaitTicket(queue_dir, shared_lanes)
+        try:
+            while True:
+                if self.cancel and self.cancel():
+                    self.waited = time.monotonic() - start
+                    raise LeaseCancelled(f'{self.label}: cancelled while waiting for lanes')
+                holder = None
+                blocked_shared = None
+                priority = peek(self.build.with_name('PRIORITY'))
+                if priority and priority_alive(priority) and not own_exclusive(self.build):
+                    holder = f'release priority: {priority}'
+                    blocked_shared = shared_lanes
+                else:
+                    ahead = ticket.ahead()
+                    if ahead > 0:
+                        holder = f'FIFO queue ({ahead} waiting ahead for {", ".join(shared_lanes)})'
+                        blocked_shared = shared_lanes
+                    else:
+                        for name, candidates in self.groups:
+                            slots = candidates()
+                            slot = next((s for s in slots if s.try_take(self.label)), None)
+                            if slot is None:
+                                holder = f'{name} slots busy: ' + '; '.join(s.holder() for s in slots)
+                                if name in _SHARED_QUEUE_LANES:
+                                    blocked_shared = [name]
+                                break
+                            self.taken[name] = slot
+                        if holder is None and not own_exclusive(self.build):
+                            exclusive = peek(self.build)
+                            if exclusive is not None:
+                                holder = f'BUILD-LOCK: {exclusive}'
+                                blocked_shared = shared_lanes
+                        if holder is not None:
+                            self._release()
+                if holder is None:
+                    break
+                if holder != last:
+                    self.say(f'{self.label} waiting: {holder}', flush=True)
+                    last = holder
+                now = time.monotonic()
+                if now >= deadline:
+                    self.waited = now - start
+                    raise TimeoutError(f'{self.label}: still waiting after {self.timeout:g}s: {holder}. No lock removed.')
+                if blocked_shared:
+                    if ticket.handle is None:
+                        ticket = _WaitTicket(queue_dir, blocked_shared)
+                        ticket.acquire()
+                elif ticket.handle is not None:
+                    ticket.release()
+                time.sleep(min(self.poll, max(0.0, deadline - now)))
+        finally:
+            ticket.release()
         self.waited = time.monotonic() - start
         held = [str(s.path) for s in self.taken.values()]
         with _LANES_LOCK:

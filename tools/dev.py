@@ -808,6 +808,11 @@ def worktree_name(root=ROOT):
 
 
 STAMP = '.rubylight-checkout'
+VENDOR_TREES_STAMP = '.rubylight-vendor-trees.json'
+VENDOR_PREFIX = 'client/protocol/vendor/'
+ACTIVE_SLOT_GRACE_SECONDS = 1800
+WARM_SLOTS_DEFAULT = 4
+WARM_SLOTS_HEADROOM_GB = 60.0
 
 
 def _expand_short_path(text):
@@ -848,7 +853,12 @@ def same_path(a, b):
 def local_packages(root=ROOT):
     """The names of every Cargo package in this checkout and its submodules: the ones Cargo
     builds from paths here and judges by modification time."""
-    names = set()
+    return set(_local_package_dirs(root))
+
+
+def _local_package_dirs(root=ROOT):
+    """Mapping {package_name: repo_relative_dir} for every Cargo package in this checkout."""
+    packages = {}
     out = subprocess.run(['git', '-C', str(root), 'ls-files', '--recurse-submodules', '--', 'Cargo.toml', '*/Cargo.toml'],
                          capture_output=True, text=True, encoding='utf-8')
     for rel in out.stdout.splitlines():
@@ -857,8 +867,54 @@ def local_packages(root=ROOT):
         except (OSError, ValueError):
             continue
         if isinstance(name, str):
-            names.add(name)
-    return names
+            packages[name] = posix(pathlib.PurePosixPath(rel).parent)
+    return packages
+
+
+def _vendor_tree_state(root, pkg_dirs):
+    """Snapshot clean git tree SHAs for self-contained vendor crates and Cargo.lock files.
+
+    Returns a dict suitable for exact comparison across checkouts, or None when git metadata
+    is unavailable. Dirty vendor directories are omitted so they are always invalidated.
+    """
+    vendor_dirs = {name: rel for name, rel in pkg_dirs.items() if rel.startswith(VENDOR_PREFIX)}
+    if not vendor_dirs:
+        return None
+    locks = {}
+    for rel in ('Cargo.lock', f'{CLIENT_WORKSPACE}/Cargo.lock'):
+        path = pathlib.Path(root) / rel
+        if path.is_file():
+            try:
+                locks[rel] = hashlib.sha256(path.read_bytes()).hexdigest()
+            except OSError:
+                return None
+    trees = {}
+    for name, rel in sorted(vendor_dirs.items()):
+        status = subprocess.run(
+            ['git', '-C', str(root), '--no-optional-locks', 'status', '--porcelain',
+             '--ignore-submodules=none', '--', rel],
+            capture_output=True, text=True, encoding='utf-8',
+        )
+        if status.returncode != 0 or status.stdout.strip():
+            continue
+        tree = subprocess.run(
+            ['git', '-C', str(root), 'rev-parse', '--verify', f'HEAD:{rel}'],
+            capture_output=True, text=True, encoding='utf-8',
+        )
+        if tree.returncode == 0 and tree.stdout.strip():
+            trees[name] = tree.stdout.strip()
+    return {'locks': locks, 'trees': trees}
+
+
+def _read_vendor_tree_state(target):
+    path = pathlib.Path(target) / VENDOR_TREES_STAMP
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if isinstance(data, dict) and isinstance(data.get('locks'), dict) and isinstance(data.get('trees'), dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def checked_build_dir(path):
@@ -944,27 +1000,76 @@ def claim_target(target, root=ROOT, previous_owner=None, owner_since=None):
     last = build_lock.read(stamp)
     mine = os.path.normpath(str(pathlib.Path(root).resolve()))
     others = [o for o in (last, previous_owner) if o and o.strip() and not same_path(o, mine)]
-    if owner_since is not None and stamp.exists() and owner_since > stamp.stat().st_mtime + 1:
+    external_write = owner_since is not None and stamp.exists() and owner_since > stamp.stat().st_mtime + 1
+    if external_write:
         others.append('another run since the last claim')
     unknown = last is None and target.is_dir() and bool(fingerprint_dirs(target))
-    removed = invalidate(target, local_packages(root)) if others or unknown else 0
+    pkg_dirs = _local_package_dirs(root)
+    vendor_state = _vendor_tree_state(root, pkg_dirs)
+    removed = 0
+    if others or unknown:
+        to_invalidate = set(pkg_dirs)
+        if not unknown and not external_write and vendor_state is not None:
+            previous_vendor = _read_vendor_tree_state(target)
+            if previous_vendor is not None and previous_vendor['locks'] == vendor_state['locks']:
+                for name, tree_sha in vendor_state['trees'].items():
+                    if previous_vendor['trees'].get(name) == tree_sha:
+                        to_invalidate.discard(name)
+        removed = invalidate(target, to_invalidate)
     target.mkdir(parents=True, exist_ok=True)
     stamp.write_text(mine, encoding='utf-8')
+    vendor_stamp = target / VENDOR_TREES_STAMP
+    if vendor_state is not None:
+        vendor_stamp.write_text(json.dumps(vendor_state, sort_keys=True), encoding='utf-8')
+    else:
+        vendor_stamp.unlink(missing_ok=True)
     return removed
 
 
+def _warm_slot_cap(slots):
+    """How many warm slots may expand into unused directories before stealing hot sibling slots."""
+    override = os.environ.get('RUBYLIGHT_WARM_SLOTS', '').strip()
+    if override.isdigit() and int(override) > 0:
+        return int(override)
+    base = max(build_lock.cargo_slots(), WARM_SLOTS_DEFAULT)
+    if not slots:
+        return base
+    pool_dir = slots[0].path.parent
+    probe = pool_dir if pool_dir.exists() else pool_dir.parent
+    try:
+        free_gb = shutil.disk_usage(probe).free / (2 ** 30)
+        if free_gb < build_lock._min_free_gb() + WARM_SLOTS_HEADROOM_GB:
+            return build_lock.cargo_slots()
+    except OSError:
+        pass
+    return base
+
+
 def by_affinity(slots, root=ROOT):
-    """This checkout's own slots first, then other checkouts' least recently used ones (their
-    dependencies are warm), then never used ones."""
-    def key(slot):
+    """Prefer this checkout's own slots, then idle stale slots from other checkouts, then
+    unused slots within the warm cap (so active sibling worktrees do not steal each other's
+    hot slots), then least-recently-used hot slots, then any remaining unused slots."""
+    now = time.time()
+    warm_cap = _warm_slot_cap(slots)
+    owned_count = sum(1 for slot in slots if (slot.path.with_suffix('.owner')).exists()
+                      and (build_lock.read(slot.path.with_suffix('.owner')) or '').strip())
+
+    def key(item):
+        idx, slot = item
         owner_file = slot.path.with_suffix('.owner')
         owner = build_lock.read(owner_file) if owner_file.exists() else None
         if owner and same_path(owner, root):
-            return (0, 0)
+            return (0, 0, idx)
         if owner and owner.strip():
-            return (1, owner_file.stat().st_mtime)
-        return (2, 0)
-    return sorted(slots, key=key)
+            mtime = owner_file.stat().st_mtime
+            if now - mtime >= ACTIVE_SLOT_GRACE_SECONDS:
+                return (1, mtime, idx)
+            return (3, mtime, idx)
+        if owned_count < warm_cap:
+            return (2, idx, idx)
+        return (4, idx, idx)
+
+    return [slot for _, slot in sorted(enumerate(slots), key=key)]
 
 
 def use_incremental(args=None, env=None):
@@ -1160,14 +1265,25 @@ def _strip_target_dir_env(env):
     return env
 
 
+_SCCACHE_KEEP_ENV = frozenset({
+    'HOME', 'USER', 'LOGNAME', 'USERNAME', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA',
+    'SYSTEMROOT', 'COMSPEC', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR',
+    'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'PATH',
+})
+
+
 def _ensure_sccache_server(wrapper, env):
     """Best-effort start of the sccache server detached from our process group / Windows job
-    object so exiting this dev check never kills a shared sccache server used by concurrent builds."""
-    server_env = dict(env)
+    object so exiting this dev check never kills a shared sccache server used by concurrent builds.
+    Sanitizes the server env so transient job/worktree variables never leak into the daemon."""
+    server_env = {
+        k: v for k, v in env.items()
+        if k.upper() in _SCCACHE_KEEP_ENV or k.upper().startswith('SCCACHE_')
+    }
     server_env.setdefault('SCCACHE_IDLE_TIMEOUT', '3600')
     if os.name != 'nt':
         if sys.platform.startswith('linux'):
-            server_env.setdefault('SCCACHE_CACHE_SIZE', '40G')
+            server_env.setdefault('SCCACHE_CACHE_SIZE', '80G')
         try:
             subprocess.run([wrapper, '--start-server'], env=server_env, stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -1373,6 +1489,13 @@ def gradle_env(fast=False, lock_directory=None, target=None):
         if sdk is not None:
             env.setdefault('ANDROID_HOME', str(sdk))
             env.setdefault('ANDROID_SDK_ROOT', str(sdk))
+        # Normalize locale & strip harness-specific session vars so callers across shells/agents
+        # share one warm Gradle daemon instead of spawning duplicate multi-GB JVMs.
+        env['LANG'] = 'C.UTF-8'
+        for key in ('LC_ALL', 'LC_CTYPE'):
+            env.pop(key, None)
+        for key in [k for k in env if k.startswith(('ANTIGRAVITY_', 'AGY_', 'CODEX_', 'CLAUDE_', 'T3_', 'T3CODE_'))]:
+            env.pop(key, None)
     apply_sccache(env, start_server=True)
     short = short_windows_temp(env)
     if short:
@@ -2388,8 +2511,22 @@ def execute_plan(root, args, log_dir, checks, report):
             # Each stage takes its own lanes; pure Python/static suites take none.
             groups = stage_groups(check, root, args)
             if groups:
+                last_check = [time.monotonic()]
+
+                def cancel_wait():
+                    if stop_event.is_set():
+                        return True
+                    now = time.monotonic()
+                    if now - last_check[0] < 2.0:
+                        return False
+                    last_check[0] = now
+                    if not report.revalidate():
+                        stop_event.set()
+                        return True
+                    return False
+
                 waiting = StageLease(groups, args.lock_directory, f'dev {check.name} {root}',
-                                     args.lock_timeout, say=safe_say)
+                                     args.lock_timeout, say=safe_say, cancel=cancel_wait)
             with waiting or contextlib.nullcontext() as lease:
                 waiting = None
                 if lease and lease.waited >= 1:
@@ -2416,6 +2553,10 @@ def execute_plan(root, args, log_dir, checks, report):
                 if ok and args.reuse and check.kind == 'web':
                     import dev_reuse
                     report.web_install(idx, dev_reuse.npm_lock(root, check.name))
+        except build_lock.LeaseCancelled:
+            if waiting is not None and waiting.waited >= 1:
+                report.record(idx, 'PENDING', '', f'{waiting.waited:.0f} s', '')
+            return
         except (OSError, RuntimeError) as error:
             if waiting is not None and isinstance(error, TimeoutError):
                 wait = f'{waiting.waited:.0f} s' if waiting.waited >= 1 else ''

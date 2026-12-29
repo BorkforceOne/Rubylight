@@ -50,6 +50,7 @@ class NeverPackaged(unittest.TestCase):
     def test_the_stand_ins_need_the_variable_that_packaging_refuses(self):
         name = 'BUTTERPOLLO_SHADER_PLACEHOLDERS'
         self.assertEqual(wincheck.environment(dev.ROOT, 'vulkan')[name], '1')
+        self.assertEqual(wincheck.environment(dev.ROOT, 'vulkan')['CARGO_INCREMENTAL'], '0')
         build = (dev.ROOT / 'rust/build.ps1').read_text(encoding='utf-8')
         self.assertIn(f'if ($Package -and $env:{name}) {{', build)
         script = (dev.ROOT / 'rust/windows/abi/build.rs').read_text(encoding='utf-8')

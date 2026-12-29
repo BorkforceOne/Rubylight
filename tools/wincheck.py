@@ -106,8 +106,10 @@ def environment(root, vulkan):
         'BUTTERPOLLO_SHADER_PLACEHOLDERS': '1',
         'BUTTERPOLLO_PYROWAVE_ROOT': str(root / PYROWAVE),
         'BUTTERPOLLO_VULKAN_INCLUDE': str(vulkan),
-        # sccache would look for a real compiler behind the stand-in.
+        # sccache would look for a real compiler behind the stand-in, and Cargo's default
+        # incremental cache only bloats this shared check-only target dir across worktrees.
         'RUBYLIGHT_NO_SCCACHE': '1',
+        'CARGO_INCREMENTAL': '0',
     }
 
 
