@@ -5,10 +5,11 @@ import { confirm } from '../../lib/feedback.svelte';
 export type NetworkProfile = PrivateNetworks['profiles'][number];
 
 // Match traverse::overlay, counting pending and offline profiles as well.
-export function networkLimit(profiles: NetworkProfile[], provider: string) {
+export function networkLimit(profiles: NetworkProfile[], provider: string, network = '') {
   if (profiles.length >= 8) return 'Remove a network before adding another';
-  if (provider === 'zerotier' && profiles.some((profile) => profile.provider === 'zerotier')) {
-    return 'Remove the current ZeroTier network before joining another';
+  if (provider === 'zerotier' && network && profiles.some((profile) => profile.provider === 'zerotier'
+      && profile.network.toLowerCase() === compactId(network).toLowerCase())) {
+    return 'Network already added';
   }
   return '';
 }

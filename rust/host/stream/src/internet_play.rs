@@ -711,6 +711,14 @@ pub fn networks(h: &Shared, change: Option<&Value>) -> Result<Value> {
     if let Some(data) = change {
         if let Some(id) = data["login"].as_str() {
             overlay::login_again(id).map_err(anyhow::Error::msg)?;
+        } else if let Some(id) = data["routes"].as_str() {
+            overlay::set_routes(
+                id,
+                data["acceptRoutes"]
+                    .as_bool()
+                    .context("Cannot save network")?,
+            )
+            .map_err(anyhow::Error::msg)?;
         } else if let Some(id) = data["remove"].as_str() {
             overlay::remove(id).map_err(anyhow::Error::msg)?;
         } else {
@@ -822,6 +830,9 @@ pub fn start(h: Shared, bind: IpAddr) -> Option<InternetPlay> {
     if bind.is_loopback() {
         traverse::overlay::set_enabled(false);
         return None;
+    }
+    if let Ok(ports) = ports(&h.config_snapshot()) {
+        traverse::overlay::pairing_ports(bind, ports.http, ports.https);
     }
     *BIND.lock().unwrap() = Some(bind);
     refresh_networks(&h);

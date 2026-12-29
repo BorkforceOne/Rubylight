@@ -12,7 +12,7 @@ Devices can reach your PC from outside your network without forwarding ports by 
 1. **The local network.** While the PC answers there nothing else is tried, and nothing is added to the stream.
 2. **The PC's IPv6 address.** No router mapping is needed where the router lets it in (or the host opened a pinhole).
 3. **A forwarded IPv4 port**, at the PC's public address, when every streaming port is forwarded under its own number.
-4. **Play over the internet.** Nightjar tries a direct punch and any shared [private networks](#private-networks) in parallel. The host must offer `RustHostInternetPlayVersion` 1 in paired serverinfo. Connect once at home or through a VPN with the option on to get the details over HTTPS using the certificate the device paired with. Devices paired by [invite](multiclient.md#invite-a-friend-over-the-internet) can try the direct punch but get no private network addresses.
+4. **Play over the internet.** Nightjar tries a direct punch and any shared [private networks](#private-networks) in parallel. The host must offer `RustHostInternetPlayVersion` 1 in paired serverinfo. Nightjar gets the details over pinned HTTPS after pairing on the LAN, through a VPN or directly by Tailscale name or IP. Devices paired by [invite](multiclient.md#invite-a-friend-over-the-internet) can try the direct punch but get no private network addresses.
 
 From another network than the PC's, the punched path starts one second after the first round of polls began, beside the PC's own addresses, and where the device may be at home one second into the second round (desktop: once the second poll has failed too). No round waits for it until the PC reads as offline, so a PC that is off reads as offline as soon as without it; the line then says that Nightjar is still looking over the internet. The first address that answers ends it, whatever the others still do, so for a PC that answers directly within that second the path asks neither the STUN servers nor the directory. When it fails, the next try is at least a minute away. With a VPN on, a PC with an address at home or in the VPN is looked for there first, and over the internet once three rounds have failed (Android and TVs).
 
@@ -101,17 +101,29 @@ LAN, IPv6 and forwarded connections retain their head start.
 3. In Nightjar open **Streaming → Private networks**. Join the same network
    and complete authorization for this second device. On Android TV, Fire TV,
    Apple TV and LG webOS, select **Sign in** and scan the Tailscale code
-   privately with a phone. Tailscale and ZeroTier can run together. Only one
-   ZeroTier network can be active per app. Tailscale node keys expire after
-   180 days by default, after which the app shows **Sign in again**; disable
-   key expiry for the device in Tailscale's admin console to avoid it.
-4. Once both show an address, connect once at home so the paired client learns
-   the PC's addresses. Pair locally first if needed. Repeat this step if a
-   provider changes the PC's address.
+   privately with a phone. Tailscale node keys expire after 180 days by
+   default. Use **Sign in again** to renew an expired key.
+4. For Tailscale, choose **Add PC** in Nightjar and enter the PC’s MagicDNS
+   name (for example `my-pc.tail1234.ts.net` or `my-pc`), its Tailscale IPv4
+   address in `100.64.0.0/10` or its Tailscale IPv6 address in
+   `fd7a:115c:a1e0::/48`. Use the name of the node running Rubylight.
+   Pair with the usual PIN. No earlier LAN connection is needed. Nightjar
+   keeps the address you entered and learns the private paths over paired
+   HTTPS. A reachable system VPN can still provide the ordinary network path.
+   For ZeroTier alone, first reach the paired PC over the LAN or a VPN to
+   learn its private addresses.
+
+You can save up to eight networks in total. Each managed ZeroTier network
+ID can be added once. The networks share one node ID, which needs separate
+approval on each network. Give the node a distinct managed IPv4 address
+on each. The app always uses the assigned subnet. To reach another advertised
+subnet, enable subnet routes on that network’s row. Assigned subnets take
+precedence. The provider ignores default routes (`0.0.0.0/0` and `::/0`),
+uses only IPv4 for its tunnel and never changes the system routing table.
 
 Turning off Internet Play suspends memberships and keeps their identities.
-Removing a profile disconnects it. The app deletes its local identity once the
-provider finishes shutting down. Pending removals resume at the next start.
+Removing a profile disconnects it and deletes its local state after shutdown.
+The shared ZeroTier identity remains until the last ZeroTier profile is removed. Pending removals resume at the next start.
 A build without the provider keeps saved profiles available for removal.
 Revoke the old device in the provider's administration console as well.
 Removing a network retires only the tunnels using it. Nightjar can reconnect
@@ -130,6 +142,13 @@ and reports its progress. Never share sign-in URLs, provider identity directorie
 or private state in diagnostics. Internet Play v1 carries only the host's available
 network selectors and addresses over paired HTTPS. Invited devices cannot use
 these listeners. The provider UDP port is 47998 inside the membership only.
+The in-app Tailscale node also listens on the host’s configured GameStream
+HTTP and HTTPS ports for initial pairing. Allow these two TCP ports and
+UDP 47998 in the tailnet policy. The bridge preserves the existing pairing
+checks and classifies connections as internet traffic. It forwards no web
+console port. Peer-map lookup matches an IPv6 address or MagicDNS name to
+the same peer’s assigned IPv4 address. The stream uses the authenticated
+Internet Play tunnel for launch, RTSP and media.
 A live authenticated reply refreshes the PC's session after a restart. Native
 Internet Play and the private networks try to connect in parallel. A ready
 direct connection wins. Nightjar allows a pending direct attempt up to 200 ms

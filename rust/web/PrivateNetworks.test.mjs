@@ -32,8 +32,8 @@ test('standard Tailscale needs no input and keeps custom options in a closed dis
 test('ZeroTier labels its own advanced option and accepts one managed ID with pasted separators', () => {
   const html = panel({ tailscale: false });
   assert.match(html, /Network ID \(16 hex digits\)/);
-  assert.doesNotMatch(html, /Accept subnet routes|Coordination server URL|maxlength="16"/);
-  assert.match(html, /<details(?![^>]*open)[^>]*>[\s\S]*Advanced[\s\S]*Allow traffic outside the assigned subnet[\s\S]*<\/details>/);
+  assert.doesNotMatch(html, /Coordination server URL|maxlength="16"/);
+  assert.match(html, /<details(?![^>]*open)[^>]*>[\s\S]*Advanced[\s\S]*Accept subnet routes on this network[\s\S]*<\/details>/);
   assert.match(html, /<button[^>]*disabled[^>]*>[^<]*Add network/);
   for (const id of ['', '012', '12345678901234567', '0123456789abcdeg', '0000000000000000', 'FF123456789abcde']) {
     assert.equal(networkRequest('zerotier', id, true), null);
@@ -42,18 +42,21 @@ test('ZeroTier labels its own advanced option and accepts one managed ID with pa
     { provider: 'zerotier', network: '0123456789aBcDeF', acceptRoutes: true });
 });
 
-test('a saved ZeroTier profile blocks another and eight profiles block either provider', () => {
+test('a saved ZeroTier profile blocks a duplicate and eight profiles block either provider', () => {
   const zt = { id: 'zero', provider: 'zerotier', network: '0123456789abcdef', state: 'approve', detail: '' };
   const full = [zt, ...Array.from({ length: 7 }, (_, i) => ({ ...zt, id: String(i), provider: 'tailscale' }))];
   assert.equal(networkLimit([zt], 'tailscale'), '');
-  assert.equal(networkLimit([zt], 'zerotier'), 'Remove the current ZeroTier network before joining another');
+  assert.equal(networkLimit([zt], 'zerotier', '0123456789ABCDEF'), 'Network already added');
+  assert.equal(networkLimit([zt], 'zerotier', '1123456789abcdef'), '');
   assert.equal(networkLimit(full, 'zerotier'), 'Remove a network before adding another');
   const html = panel({ profiles: full });
   assert.match(html, /Remove a network before adding another/);
   assert.match(html, /<button[^>]*disabled[^>]*>[^<]*Add network/);
   assert.match(html, /<button(?![^>]*disabled)[^>]*>[^<]*Remove</);
   assert.match(html, /<select(?![^>]*disabled)/);
-  assert.match(panel({ tailscale: false, profiles: [zt] }), /Remove the current ZeroTier network before joining another/);
+  const two = panel({ tailscale: false, profiles: [zt, {...zt, id: 'b', network: '1123456789abcdef', acceptRoutes: true}] });
+  assert.equal(two.match(/type="checkbox"/g).length, 3);
+  assert.match(two, /checked/);
 });
 
 test('save → network poll → restart keeps Add hidden until internet play takes effect', () => {

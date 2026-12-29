@@ -1,0 +1,1 @@
+- **Private networks.** Pair directly from Nightjar over Tailscale. Join multiple ZeroTier networks and control subnet routes separately without changing the default internet route.

@@ -27,7 +27,7 @@
   let idField = $state<HTMLInputElement>();
   let network = $state('');
   let acceptRoutes = $state(false);
-  let limit = $derived(networkLimit(snapshot?.profiles ?? [], provider));
+  let limit = $derived(networkLimit(snapshot?.profiles ?? [], provider, network));
   let request = $derived(networkRequest(provider, network, acceptRoutes));
   let busy = $state(false);
   let problem = $state('');
@@ -140,16 +140,23 @@
 
 {#if snapshot && visible}
   <Panel title="Private networks" level={3}
-    description="Join the same network in Nightjar. After both devices join, connect once at home so it learns this PC’s address.">
+    description="In Nightjar, add the PC by its Tailscale name or IP address.">
     <div class="stack">
       {#if snapshot.error}<p role="alert">{hostText(snapshot.error)}</p>{/if}
-      <p class="muted">One ZeroTier network can be active alongside Tailscale. Removing a network disconnects its streams and deletes this app’s local network identity.</p>
+      <p class="muted">Up to eight networks can run together. ZeroTier networks share a node. Removing a network disconnects its streams.</p>
       {#each snapshot.profiles as profile (profile.id)}
         <div class="membership">
           <strong>{profile.provider === 'tailscale' ? 'Tailscale' : 'ZeroTier'}</strong>
           <span>{profile.network}</span>
-          {#if profile.acceptRoutes}
-            <span>{profile.provider === 'zerotier' ? 'Allow traffic outside the assigned subnet' : 'Accept subnet routes on this network'}</span>
+          {#if profile.provider === 'zerotier'}
+            <label><input type="checkbox" disabled={busy} checked={!!profile.acceptRoutes}
+              onchange={(event) => {
+                const acceptRoutes = event.currentTarget.checked;
+                event.currentTarget.checked = !!profile.acceptRoutes;
+                void mutate(() => api.health.changeNetwork({routes: profile.id, acceptRoutes}), false);
+              }} />Accept subnet routes on this network</label>
+          {:else if profile.acceptRoutes}
+            <span>Accept subnet routes on this network</span>
           {/if}
           {#if profile.state === 'login'}
             {#if profile.detail.startsWith('https://') || profile.again}
@@ -212,7 +219,7 @@
             </label>
           {/if}
           <label><input type="checkbox" disabled={busy} bind:checked={acceptRoutes} />
-            {provider === 'zerotier' ? 'Allow traffic outside the assigned subnet' : 'Accept subnet routes on this network'}
+            Accept subnet routes on this network
           </label>
         </details>
         {#if limit}<p role="status">{hostText(limit)}</p>{/if}

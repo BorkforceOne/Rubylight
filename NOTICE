@@ -22,6 +22,10 @@ src/Controls.cpp to query service teardown and CMakeLists.txt to select
 Windows SDK libraries and omit Android Java callbacks. The same day's changes
 check Windows socket results in src/Sockets.cpp and use Unicode state paths
 in src/NodeService.cpp and ZeroTierOne's osdep/OSUtils.cpp and OSUtils.hpp.
+On 2026-12-29 Rubylight added virtual interface binding and IPv4 subnet
+selection in libzt's src/Sockets.cpp, src/NodeService.cpp, src/VirtualTap.cpp
+and src/VirtualTap.hpp. Nightjar added tsnet/pairing.go and extended its
+moonlight-android HTTP transport, launch and pairing tests.
 See the patch in
 client/protocol/traverse/libzt/rubylight.patch, rust/THIRD_PARTY.md and
 the dependency notices and source archive accompanying the SDKs.
