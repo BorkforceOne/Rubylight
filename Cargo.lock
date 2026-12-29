@@ -743,6 +743,7 @@ dependencies = [
  "hyper-util",
  "if-addrs",
  "igd-next",
+ "libc",
  "log",
  "mdns-sd",
  "proptest",

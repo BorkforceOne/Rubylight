@@ -67,6 +67,23 @@ pub(super) struct Tone {
     matrix: u8,
     method_b: Option<MethodB>,
     tables: Option<Tables>,
+    /// For pictures past [`ONE_THREAD`]. It ends with the encoder, where Rayon's global pool would
+    /// keep a thread for every core until the host exits.
+    pool: Option<rayon::ThreadPool>,
+}
+/// The codec probe's pictures and smaller ones are not worth starting threads for.
+const ONE_THREAD: usize = 640 * 480;
+fn pool(kept: &mut Option<rayon::ThreadPool>, pixels: usize) -> Option<&rayon::ThreadPool> {
+    if pixels <= ONE_THREAD {
+        return None;
+    }
+    if kept.is_none() {
+        *kept = rayon::ThreadPoolBuilder::new()
+            .thread_name(|index| format!("tone-map-{index}"))
+            .build()
+            .ok();
+    }
+    kept.as_ref()
 }
 impl Tone {
     pub fn new(stream: &Negotiated) -> Self {
@@ -84,6 +101,7 @@ impl Tone {
             matrix: stream.color_matrix(),
             method_b: None,
             tables: None,
+            pool: None,
         }
     }
     pub fn needed(&self, pixel: Pixel) -> bool {
@@ -142,7 +160,8 @@ impl Tone {
             None
         };
         let bits = self.bits;
-        transform(bytes, stride, fourcc, bits, source, |colour| {
+        let pool = pool(&mut self.pool, bytes.len() / 4);
+        transform(pool, bytes, stride, fourcc, bits, source, |colour| {
             tables.pixel(colour, matrix, bits)
         })
     }
@@ -161,15 +180,17 @@ impl Tone {
         }
         let mapper = self.method_b.as_ref().unwrap();
         let bits = self.bits;
-        transform(bytes, stride, fourcc, bits, Some(source), |colour| {
+        let pool = pool(&mut self.pool, bytes.len() / 4);
+        transform(pool, bytes, stride, fourcc, bits, Some(source), |colour| {
             let [r, g, b] = mapper.map(colour).map(u32::from);
             r << (2 * bits) | g << bits | b
         })
     }
 }
 
-/// Apply a transfer to the capture, or in place to the menu.
+/// Apply a transfer to the capture, or in place to the menu; on this thread without a `pool`.
 fn transform(
+    pool: Option<&rayon::ThreadPool>,
     bytes: &mut [u8],
     stride: usize,
     fourcc: u32,
@@ -188,34 +209,40 @@ fn transform(
     );
     // The table has ten bits a value.
     let widen = |value: u32| if ten { value } else { value << 2 | value >> 6 };
-    bytes
-        .par_chunks_mut(stride)
-        .enumerate()
-        .for_each(|(y, row)| {
-            // Desktops repeat the same colour a lot.
-            let mut last = (0u32, map([0; 3]));
-            let mut change = |pixel| {
-                let value = u32::from_le_bytes(pixel) & ((1 << (3 * bits)) - 1);
-                if value != last.0 {
-                    let (low, high) = (value & mask, value >> (2 * bits) & mask);
-                    let (red, blue) = if red_low { (low, high) } else { (high, low) };
-                    let colour = [red, value >> bits & mask, blue].map(widen);
-                    last = (value, map(colour));
-                }
-                last.1.to_le_bytes()
-            };
-            let pixels = row.as_chunks_mut::<4>().0;
-            if let Some(input) = source {
-                let from = input.row(y).as_chunks::<4>().0;
-                for (to, &old) in pixels.iter_mut().zip(from) {
-                    *to = change(old);
-                }
-            } else {
-                for pixel in pixels {
-                    *pixel = change(*pixel);
-                }
+    let convert_row = |(y, row): (usize, &mut [u8])| {
+        // Desktops repeat the same colour a lot.
+        let mut last = (0u32, map([0; 3]));
+        let mut change = |pixel| {
+            let value = u32::from_le_bytes(pixel) & ((1 << (3 * bits)) - 1);
+            if value != last.0 {
+                let (low, high) = (value & mask, value >> (2 * bits) & mask);
+                let (red, blue) = if red_low { (low, high) } else { (high, low) };
+                let colour = [red, value >> bits & mask, blue].map(widen);
+                last = (value, map(colour));
             }
-        });
+            last.1.to_le_bytes()
+        };
+        let pixels = row.as_chunks_mut::<4>().0;
+        if let Some(input) = source {
+            let from = input.row(y).as_chunks::<4>().0;
+            for (to, &old) in pixels.iter_mut().zip(from) {
+                *to = change(old);
+            }
+        } else {
+            for pixel in pixels {
+                *pixel = change(*pixel);
+            }
+        }
+    };
+    match pool {
+        Some(pool) => pool.install(|| {
+            bytes
+                .par_chunks_mut(stride)
+                .enumerate()
+                .for_each(convert_row)
+        }),
+        None => bytes.chunks_mut(stride).enumerate().for_each(convert_row),
+    }
     if out_bits == 10 {
         convert::XRGB2101010
     } else {
@@ -389,6 +416,33 @@ mod tests {
             let (was, is) = (0x0080_4020u32 >> shift & 0xff, sdr >> shift & 0xff);
             assert!(was.abs_diff(is) <= 3, "{was} {is}");
         }
+    }
+    #[test]
+    fn only_large_pictures_start_threads_and_they_look_the_same() {
+        let stream = Negotiated {
+            hdr: true,
+            ..Negotiated::default()
+        };
+        let run = |tone: &mut Tone, width: usize, height: usize| {
+            let mut bytes: Vec<u8> = (0..width * height)
+                .flat_map(|at| ((at % width * 7919) as u32).to_le_bytes())
+                .collect();
+            tone.run(
+                &mut bytes,
+                width * 4,
+                convert::XRGB8888,
+                Pixel::Bgra8,
+                203.,
+                None,
+            );
+            bytes
+        };
+        let mut tone = Tone::new(&stream);
+        let probe = run(&mut tone, 640, 480);
+        assert!(tone.pool.is_none());
+        let large = run(&mut tone, 640, 960);
+        assert!(tone.pool.is_some());
+        assert!(large[..probe.len()] == probe && large[probe.len()..] == probe);
     }
     #[test]
     fn only_other_curves_are_changed() {

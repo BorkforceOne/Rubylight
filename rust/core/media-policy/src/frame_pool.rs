@@ -129,9 +129,11 @@ pub fn clear() {
 /// [`clear`] once no stream is left to reuse the buffers. A session calls it
 /// after its `StreamingScope` has ended and its encoder and senders have
 /// given their buffers back, so the last stream to end empties the pool and
-/// one ending beside another leaves the other its buffers.
+/// one ending beside another leaves the other its buffers. PyroWave's record
+/// and piece lists go with them.
 pub fn clear_after_stream(active: usize) {
     clear_unless_streaming(&POOL, active);
+    crate::pyrowave::clear_after_stream(active);
 }
 
 fn clear_unless_streaming(pool: &Mutex<Pool>, streams: usize) {

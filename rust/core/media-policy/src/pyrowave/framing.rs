@@ -65,6 +65,27 @@ static SPARE_STARTS: Mutex<Vec<Vec<bool>>> = Mutex::new(Vec::new());
 /// One framing being built, one waiting and one being sent, and one more.
 const KEPT: usize = 4;
 
+/// Free the kept lists; see [`super::clear_after_stream`].
+pub(super) fn clear_spares() {
+    drop(std::mem::take(
+        &mut *SPARE.lock().unwrap_or_else(PoisonError::into_inner),
+    ));
+    drop(std::mem::take(
+        &mut *SPARE_STARTS.lock().unwrap_or_else(PoisonError::into_inner),
+    ));
+}
+
+/// How many piece and packet-start lists are kept.
+#[cfg(test)]
+pub(super) fn spares() -> (usize, usize) {
+    let pieces = SPARE.lock().unwrap_or_else(PoisonError::into_inner).len();
+    let starts = SPARE_STARTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .len();
+    (pieces, starts)
+}
+
 /// A framed picture as pieces of the bitstream it was framed from; see the
 /// module. It reads only that bitstream: [`Framing::view`] pairs them.
 #[derive(Debug, Default, PartialEq, Eq)]

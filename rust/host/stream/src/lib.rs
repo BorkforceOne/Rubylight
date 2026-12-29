@@ -19,6 +19,7 @@ pub mod gamepad_driver;
 pub mod gamescope;
 pub mod host_warnings;
 pub mod hub_store;
+mod idle_memory;
 pub mod internet_play;
 pub mod invites;
 pub mod launch_curtain;

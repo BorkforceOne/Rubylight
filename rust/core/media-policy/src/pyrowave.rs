@@ -556,6 +556,15 @@ pub struct Record {
 static RECORDS: Mutex<Vec<Vec<Record>>> = Mutex::new(Vec::new());
 /// One list being parsed, one being framed, one being sent, and spare.
 const KEPT: usize = 8;
+/// Free the lists kept between frames once no stream is left to reuse them.
+pub(crate) fn clear_after_stream(active: usize) {
+    if active == 0 {
+        drop(std::mem::take(
+            &mut *RECORDS.lock().unwrap_or_else(PoisonError::into_inner),
+        ));
+        framing::clear_spares();
+    }
+}
 /// A parsed record list, handed back to [`RECORDS`] when it drops.
 struct Records(Vec<Record>);
 impl Records {

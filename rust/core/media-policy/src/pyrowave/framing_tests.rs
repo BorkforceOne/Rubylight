@@ -414,3 +414,23 @@ fn the_framing_carries_the_bitstreams_records() {
         }
     }
 }
+
+/// The lists are shared with the tests beside this one, which may take or return one at any
+/// moment, so each half needs to see its state once.
+#[test]
+fn the_kept_lists_go_with_the_last_stream() {
+    let kept = || {
+        let records = RECORDS.lock().unwrap().len();
+        let (pieces, starts) = framing::spares();
+        [records, pieces, starts]
+    };
+    let after = |active| {
+        let frame = synthetic(1920, 1080, false, 1, 0);
+        let payload = aligned_payload(1392);
+        drop(Framing::records(&frame, payload, max_frame_bytes(1392, true), false).unwrap());
+        crate::frame_pool::clear_after_stream(active);
+        kept()
+    };
+    assert!((0..100).any(|_| after(1).iter().all(|&lists| lists > 0)));
+    assert!((0..100).any(|_| after(0) == [0; 3]));
+}

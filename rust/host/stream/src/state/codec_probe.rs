@@ -326,6 +326,7 @@ impl Host {
                     h.probe_codecs_once(&config, retrying)
                 });
                 retrying = true;
+                crate::idle_memory::release();
                 let Some((flags, error, retry_pyrowave)) =
                     result.unwrap_or_else(|error| Some((0, Some(format!("{error:#}")), None)))
                 else {
@@ -378,7 +379,10 @@ impl Host {
                     let (host, rehearsed) = (h.clone(), config.clone());
                     std::thread::Builder::new()
                         .name("encoder-rehearsal".into())
-                        .spawn(move || host.rehearse_encoder(&rehearsed, flags))
+                        .spawn(move || {
+                            host.rehearse_encoder(&rehearsed, flags);
+                            crate::idle_memory::release();
+                        })
                         .ok();
                     if let Some(delay) = retry_pyrowave {
                         h.retry_pyrowave_probe(delay, crate::win_bridge::probe_pyrowave);
