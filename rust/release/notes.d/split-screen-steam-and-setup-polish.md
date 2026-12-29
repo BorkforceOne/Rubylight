@@ -1,2 +1,0 @@
-# Split screen on one device
-- **Split screen setup for Steam and launcher games.** **Play together → Set up split screen** now matches Steam and other launcher-imported library entries by their install folder so you do not need a separate `.exe` entry to create a clean `<Game> (Split screen)` entry. Rubylight also suppresses the co-op helper's harmless `Program Files` folder warning for its trusted folder and notes the one-time first-run administrator prompt in the Play together panel (#405).

@@ -1,2 +1,0 @@
-- Changing pairing access hides the previous QR code and links immediately, even if the new code fails to load.
-- The console keeps the live badge and assistant indicators in sync when status checks overlap or the host restarts.

@@ -1,1 +1,0 @@
-- **Faster preparation of encrypted video.** On streams using GF(2^16) error correction, Rubylight now encrypts large frames as it assembles their data packets, avoiding a separate pass over them.

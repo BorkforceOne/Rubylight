@@ -1,3 +1,0 @@
-- If setup stops a running host to recover an interrupted update and the next package fails verification, it starts the host again.
-- A virtual display driver that appears late during startup now gets a full minute to become ready before Rubylight tries to repair it.
-- Reconnecting a display while it is disabled now resets the time Rubylight keeps its saved settings for restoration.

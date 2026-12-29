@@ -1,2 +1,0 @@
-# Workstation isolated audio playback
-- **Workstation playback check with onboard audio.** The isolated playback readiness check no longer reports a shared-device conflict when your PC's default speakers, headphones or microphone use an internal motherboard audio adapter (such as onboard Realtek USB Audio) that Windows places in the computer container alongside Steam Streaming Speakers. Shared hardware containers, shared audio drivers and setting Steam Streaming Speakers as a Windows default still block the check (#425).

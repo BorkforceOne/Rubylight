@@ -1,1 +1,0 @@
-- **High-rate input.** Rubylight reuses receive buffers for direct mouse, controller and motion input and skips an extra copy of each ENet control packet.

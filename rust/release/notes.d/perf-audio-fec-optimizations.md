@@ -1,3 +1,0 @@
-# Host audio and ARM64 FEC efficiency
-- **Faster 5.1 surround resampling and lower passthrough audio overhead.** Specialized the 6-channel polyphase resampler layout (1.09x faster per 240-frame 44.1 to 48 kHz block in release benchmarks) and replaced front-draining in the long-packet passthrough audio assembler with a read cursor so steady-state AC3/E-AC3 assembly avoids per-frame shifts and reallocations.
-- **Vectorized ARM64 Cauchy FEC encoding.** Added 4-row-grouped AArch64 NEON kernels with worker-pool striping for host GF(2^8) Cauchy Reed-Solomon parity encoding, removing the separate zero-fill pass and scalar fallback on ARM64 hosts.

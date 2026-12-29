@@ -1,1 +1,0 @@
-- Linux touch and pen movements avoid repeated display name allocations. Long-held touches keep distinct tracking IDs even after the counter wraps.
