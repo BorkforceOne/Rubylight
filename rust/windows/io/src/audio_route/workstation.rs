@@ -962,8 +962,10 @@ enum RouteUse {
     DuplexCapture,
 }
 
-// The disconnected playback-only check may distinguish separate software
-// adapters in the computer container. Defaults and duplex stay strict.
+// For playback alone, Windows groups both root-enumerated virtual speakers and
+// internal onboard audio adapters under the computer container. Distinct
+// verified adapters there may remain active (including as console defaults);
+// shared hardware containers, shared drivers and duplex stay strict.
 fn validate_candidate(
     snapshot: &Snapshot,
     candidate: &PinnedDevice,
@@ -1016,17 +1018,20 @@ fn validate_candidate(
             if other != container {
                 continue;
             }
-            if is_default_endpoint(direction, endpoint) {
-                shares_default = true;
-            } else if !matches!(route, RouteUse::PlaybackOnly)
-                || !snapshot.computer.as_ref().is_some_and(|computer| {
+            let separated = matches!(route, RouteUse::PlaybackOnly)
+                && snapshot.computer.as_ref().is_some_and(|computer| {
                     computer.separate_speakers(
                         &container,
                         &candidate.endpoint_id,
                         &endpoint.endpoint_id,
                     )
-                })
-            {
+                });
+            if separated {
+                continue;
+            }
+            if is_default_endpoint(direction, endpoint) {
+                shares_default = true;
+            } else {
                 shares_nondefault = true;
             }
         }
