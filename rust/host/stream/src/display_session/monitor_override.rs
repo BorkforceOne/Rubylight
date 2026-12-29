@@ -17,6 +17,9 @@ struct OverrideState {
     /// The monitor the last owner had switched to when it left. The guests stay on it, not on the
     /// one that stream was prepared on, until somebody leads again.
     left_on: Option<(String, u64)>,
+    /// The last owner left and nobody has led since. An owner whose launch is only being prepared
+    /// is attached already, but shows nothing yet.
+    left: bool,
     /// Active owner streams bound to this override slot. Shared virtual displays
     /// and app-identity displays can have multiple simultaneous owner streams;
     /// disconnecting or resuming one preserves the live override while another
@@ -54,6 +57,7 @@ impl MonitorOverride {
     /// Guests see `display` from now on, while no override is active.
     pub(super) fn lead(&self, display: &PreparedTarget) {
         let mut state = self.state.lock().unwrap();
+        state.left = false;
         let returned = state.left_on.take().is_some();
         let another = state
             .leader
@@ -67,10 +71,10 @@ impl MonitorOverride {
         }
     }
 
-    /// Whoever led this scope is away: only its guests may be left.
+    /// Whoever led this scope is away, until its stream leads again: only its guests may be left.
     pub(super) fn left_alone(&self) -> bool {
         let state = self.state.lock().unwrap();
-        state.leader.is_some() && state.active_owners == 0
+        state.leader.is_some() && state.left
     }
 
     /// The leader's display is another one now.
@@ -106,9 +110,11 @@ impl MonitorOverride {
     pub fn detach_owner(&self) {
         let mut state = self.state.lock().unwrap();
         state.active_owners = state.active_owners.saturating_sub(1);
-        if state.active_owners == 0
-            && let Some(shown) = state.active.take()
-        {
+        if state.active_owners > 0 {
+            return;
+        }
+        state.left = true;
+        if let Some(shown) = state.active.take() {
             state.left_on = Some(shown);
             self.revision.fetch_add(1, Ordering::AcqRel);
         }

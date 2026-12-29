@@ -496,8 +496,10 @@ fn guests_stay_on_the_monitor_the_player_had_switched_to_when_it_left() {
         .unwrap();
     assert_eq!(resumed.display.output(), B, "where its own stream starts");
     assert_eq!(joined.display.capture_target(), shown);
+    assert!(joined.display.waits_for_its_player(), "still");
     drop(resumed);
     assert_eq!(joined.display.capture_target(), shown);
+    assert!(joined.display.waits_for_its_player());
 
     let back = kept
         .resume(&h.directory, &game.config, Default::default())

@@ -748,10 +748,24 @@ mod tests {
             .resume(&fixture.host.directory, &cfg, Default::default())
             .unwrap();
         assert_eq!(targets.capture_target().0, SWITCHED, "not streaming yet");
+        assert!(targets.wait_for_their_player(), "nor is it back");
         back.display.bind_monitor_override(scope, true);
         assert_ne!(watch.revision(&targets), before);
         assert_eq!(targets.capture_target().0, LAUNCHED);
         assert!(!targets.wait_for_their_player());
+
+        // The same for a player who left without a switch.
+        let kept = back.display.clone();
+        drop(back);
+        assert!(targets.wait_for_their_player());
+        let pending = kept
+            .clone()
+            .resume(&fixture.host.directory, &cfg, Default::default())
+            .unwrap();
+        assert!(targets.wait_for_their_player(), "not streaming yet");
+        drop(pending);
+        assert!(targets.wait_for_their_player(), "and it gave up");
+        assert_eq!(targets.capture_target().0, LAUNCHED);
     }
 
     #[test]
