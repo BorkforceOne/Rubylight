@@ -1,4 +1,4 @@
-//! Native 10-bit 4:4:4 converted on the compute queue: off by default, and every way back to the
+//! Native 10-bit 4:4:4 converted on the compute queue: on by default, and every way back to the
 //! usual conversion. A stand-in takes the place of the D3D12 work, and driver doubles that of CUDA
 //! and NVENC. The last test needs an NVIDIA card.
 
@@ -169,7 +169,11 @@ fn off_is_the_usual_conversion_call_by_call() -> Result<()> {
     let _com = ComGuard::new()?;
     let gpu = Device::warp_for_test()?;
     let mut traces = Vec::new();
-    for asked in [None, Some(""), Some("nvenc_cuda_444_compute = false\n")] {
+    for asked in [
+        None,
+        Some("nvenc_cuda_444_compute = off\n"),
+        Some("nvenc_cuda_444_compute = false\n"),
+    ] {
         let (mut encoder, warnings) = encoder(&gpu)?;
         if let Some(settings) = asked {
             encoder.convert_beside(&Config::parse(settings)?, true);
@@ -376,7 +380,7 @@ fn an_encoder_that_cannot_prepare_it_opens_all_the_same() -> Result<()> {
     let (mut encoder, warnings) = encoder(&gpu)?;
     // Three planes of this height fit no texture.
     let height = std::mem::replace(&mut encoder.session.stream.height, 8192);
-    encoder.convert_beside(&Config::parse(&format!("{SETTING} = true\n"))?, true);
+    encoder.convert_beside(&Config::default(), true);
     encoder.session.stream.height = height;
     assert!(!encoder.converts_on_compute() && encoder.compute_fell_back());
     assert_eq!(messages(&warnings).len(), 1);

@@ -636,23 +636,24 @@ mod tests {
     }
 
     #[test]
-    fn the_analysis_shares_the_conversions_queue_unless_asked() {
-        for config in ["", "frame_warp_separate_analysis = false\n"] {
-            let mut rig = Rig::new(config);
+    fn analysis_defaults_to_a_separate_queue_unless_disabled() {
+        {
+            let mut rig = Rig::new("frame_warp_separate_analysis = false\n");
             assert!(rig.make().unwrap() && rig.submit().unwrap());
             rig.poll().unwrap();
             assert_eq!(rig.made(), ["shared"]);
             assert_eq!(rig.warned(), None);
         }
-        let mut rig = Rig::asked();
-        assert!(rig.make().unwrap() && rig.make().unwrap() && rig.submit().unwrap());
-        assert_eq!(rig.made(), ["apart"]);
-        assert_eq!(rig.warned(), None);
+        for mut rig in [Rig::new(""), Rig::asked()] {
+            assert!(rig.make().unwrap() && rig.make().unwrap() && rig.submit().unwrap());
+            assert_eq!(rig.made(), ["apart"]);
+            assert_eq!(rig.warned(), None);
+        }
     }
 
     #[test]
     fn a_card_without_a_second_queue_shares_with_a_warning() {
-        let mut rig = Rig::asked();
+        let mut rig = Rig::new("");
         rig.card.no_second_queue.set(true);
         assert!(rig.make().unwrap() && rig.submit().unwrap());
         assert_eq!(rig.made(), ["shared"]);

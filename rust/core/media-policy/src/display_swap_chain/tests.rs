@@ -33,8 +33,16 @@ fn choice(text: &str) -> Choice {
 }
 
 #[test]
-fn a_saved_switch_keeps_its_meaning_and_nothing_saved_is_automatic() {
-    assert_eq!(choice(""), Choice::Automatic);
+fn a_saved_switch_keeps_its_meaning_and_nothing_saved_requests_direct_conversion() {
+    let default = choice("");
+    assert_eq!(default, Choice::Direct);
+    assert_eq!(decide(default, CAPABLE, None).why, Why::SetDirect);
+    let windows_10 = Pc {
+        build: Some(19045),
+        ..CAPABLE
+    };
+    assert!(!decide(default, windows_10, None).d3d12);
+    assert!(!decide(choice("virtual_display_d3d12 = disabled"), CAPABLE, None).d3d12);
     for (value, expected) in [
         ("auto", Choice::Automatic),
         ("enable", Choice::Direct),

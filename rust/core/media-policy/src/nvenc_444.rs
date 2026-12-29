@@ -1,6 +1,6 @@
 //! Whether the pictures of a native 10-bit 4:4:4 stream are converted for NVENC on the compute
-//! queue, beside a game's own graphics work, instead of on the graphics queue. Off unless a person
-//! turns it on. Whatever goes wrong ends it for the encoder at hand, once and with a sentence for
+//! queue, beside a game's own graphics work, instead of on the graphics queue. On by default.
+//! Whatever goes wrong ends it for the encoder at hand, once and with a sentence for
 //! the stream's warnings, and the pictures go on in the usual way.
 
 use crate::rtsp::Negotiated;
@@ -26,7 +26,7 @@ impl Beside {
                 && coded.yuv444
                 && coded.ten_bit()
                 && packing == 0
-                && config.boolean(SETTING, false),
+                && config.boolean(SETTING, true),
         }
     }
 
@@ -61,10 +61,10 @@ mod tests {
     }
 
     #[test]
-    fn it_is_off_until_a_person_turns_it_on() {
+    fn native_ten_bit_444_defaults_to_compute_unless_disabled_or_demoted() {
         let off = Config::parse(&format!("{SETTING} = false\n")).unwrap();
         for hdr in [false, true] {
-            assert!(!Beside::new(&Config::default(), &native(hdr), 0, true).wanted());
+            assert!(Beside::new(&Config::default(), &native(hdr), 0, true).wanted());
             assert!(!Beside::new(&off, &native(hdr), 0, true).wanted());
             assert!(Beside::new(&on(), &native(hdr), 0, true).wanted());
             assert!(!Beside::new(&on(), &native(hdr), 0, false).wanted());

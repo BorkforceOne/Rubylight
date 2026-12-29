@@ -3604,12 +3604,12 @@ visible_when = { ref = "nvenc" }
 key = "nvenc_cuda_444_compute"
 part = "video_encoders"
 type = "bool"
-default = false
+default = true
 advanced = true
 category = "encoders"
 group = "NVIDIA NVENC"
 label = "Prepare NVIDIA 10-bit 4:4:4 beside the game"
-description = "Lets an NVIDIA card convert 10-bit 4:4:4 pictures apart from the game's own graphics work. Leave it off unless such a stream stutters while a game fills the card."
+description = "Lets an NVIDIA card convert 10-bit 4:4:4 pictures apart from the game's own graphics work. Turn it off if it adds delay or stutter."
 details = "Only HEVC streams with native 4:4:4 color in HDR or 10-bit use it. The encoder waits for each picture to be ready, which can add delay. Turn it off again if colors look wrong or the picture stutters more. Applies when the next stream starts. If the graphics card or its driver cannot do it, or fails later, the same stream goes on in the usual way and shows the reason."
 inactive_hint = "Applies when encoding with NVIDIA NVENC."
 control = { kind = "toggle" }
@@ -3686,7 +3686,7 @@ key = "virtual_display_d3d12"
 search = ["stutter", "gpu load", "compute queue", "direct conversion", "nv12", "p010"]
 part = "display_screen"
 type = "enum"
-default = "auto"
+default = "enable"
 override_allowed = true
 advanced = true
 category = "encoders"
@@ -3699,7 +3699,7 @@ control = { kind = "select", options = [{ value = "auto", label = "Automatic" },
 aliases_ref = "swapChainWords"
 visible_when = { ref = "virtualDisplayOs" }
 host_gated = "virtual_display_os"
-caution_when = { when = { read_eq = "virtual_display_d3d12", default = "auto", value = "enabled" }, message = "If 4K HDR feels slower, try D3D11." }
+caution_when = { when = { read_eq = "virtual_display_d3d12", default = "enable", value = "enabled" }, message = "If 4K HDR feels slower, try D3D11." }
 validate = { kind = "swap_chain" }
 
 [[setting]]
@@ -5231,7 +5231,7 @@ default = true
 key = "frame_warp_separate_analysis"
 part = "outside_console"
 type = "bool"
-default = false
+default = true
 rust_accessor = { kind = "bool", method = "frame_warp_separate_analysis", doc = "Whether Frame Warp analyses the picture apart from colour conversion (`frame_warp_separate_analysis`, Windows)." }
 
 [[setting]]

@@ -69,7 +69,7 @@ These keys are read from the configuration file (`sunshine.conf` in the profile 
 | `wgc_helper_zero_copy` | `true` | The conversion reads the capture helper's shared texture in place on AMD with compute copies, instead of copying it first. |
 | `wgc_user_helper` | `false` | Runs the capture helper in the signed-in user's session even when the host runs as the system service. Leave it off unless the service's helper cannot start. |
 | `idd_push_zero_copy` | `true` | On a Rubylight virtual display, the compute conversion reads the display driver's shared textures in place instead of copying each frame (see [Capture and video](#capture-and-video)). |
-| `frame_warp_separate_analysis` | `false` | Windows. While a device uses Frame Warp, the graphics card looks at each picture for it apart from colour conversion instead of in line with it. If that fails, the stream shows a warning and goes on as with `false`. Takes effect the next time a stream starts to use Frame Warp or reopens its capture. |
+| `frame_warp_separate_analysis` | `true` | Windows. While a device uses Frame Warp, the graphics card looks at each picture for it apart from colour conversion instead of in line with it. If that fails, the stream shows a warning and goes on as with `false`. Takes effect the next time a stream starts to use Frame Warp or reopens its capture. |
 | `frame_pacing_predictive` | `true` | Predictive frame pacing for variable-refresh streams. Leave it on. |
 | `video_send_thread` | `true` | Send video from its own thread when pacing needs it. `false` sends on the stream thread. |
 | `packetsize` | — | Ignored when set: video packets always use the size the device asks for, and a saved value is reported at stream start. Remove it from the file. |
@@ -193,7 +193,7 @@ Keep **Capture method** on **Automatic** for normal use. On Radeon and NVIDIA gr
 
 A GPU fence transport carries the frames for direct driver push. It uses D3D12-owned shared textures and GPU fences, whichever of the two swap chains below the display driver uses. It requires a compatible Rubylight display driver and D3D12 compute on the graphics card. Without them, or when its setup fails, the stream captures with WGC and shows a warning. If it fails twice before the first picture, that display stays on WGC through capture restarts. Recreate the virtual display or restart the host to retry. WGC and Desktop Duplication remain available. The earlier `idd_push_fence_ring` setting is retired: a saved value is dropped when the host loads it.
 
-**D3D12 for virtual displays** (`virtual_display_d3d12`, default `auto`; **Settings → Expert → Capture**, also per app and device) chooses how the display driver takes the pictures of a virtual display from Windows. On D3D11 the copy can wait behind the game's graphics work. D3D12 uses a separate compute queue, so the copy can run alongside the game. Both can still wait for Windows to finish drawing the picture on a busy card. Rubylight 8.1.3 and earlier used the card's copy engine there. It needs Windows 11 24H2 or later.
+**D3D12 for virtual displays** (`virtual_display_d3d12`, default `enable`; **Settings → Expert → Capture**, also per app and device) chooses how the display driver takes the pictures of a virtual display from Windows. On D3D11 the copy can wait behind the game's graphics work. D3D12 uses a separate compute queue, so the copy can run alongside the game. Both can still wait for Windows to finish drawing the picture on a busy card. Rubylight 8.1.3 and earlier used the card's copy engine there. It needs Windows 11 24H2 or later.
 
 | Choice in the console | Saved value | What it does |
 | --- | --- | --- |
@@ -206,7 +206,7 @@ A GPU fence transport carries the frames for direct driver push. It uses D3D12-o
 
 Automatic needs the display driver of 8.1.4 or later: earlier ones copied with the copy engine, which made 4K HDR far slower on Radeon RX 9000 cards (issues [#256](https://github.com/RamazanKara/Rubylight/issues/256) and [#370](https://github.com/RamazanKara/Rubylight/issues/370)). A display or a card that had trouble with D3D12 (below) stays on D3D11 until Rubylight restarts, whichever D3D12 choice is set. **If a stream stutters, stays black or has wrong colors, choose D3D12, copy only first. If that does not help, choose D3D11.**
 
-**Direct conversion** is optional and meant to save AMD Radeon cards work at high resolutions. It has not been tested on NVIDIA cards, and Intel cards always use the copy. The stream starts with the copy and changes over once the display driver is ready. It needs:
+**Direct conversion** is the default and is meant to save AMD Radeon cards work at high resolutions. It has not been tested on NVIDIA cards, and Intel cards always use the copy. The stream starts with the copy and changes over once the display driver is ready. It needs:
 
 - the display driver of 8.1.7 or later, and a display that uses D3D12;
 - one streaming device, at the display's own size, in 8-bit SDR 4:2:0 or HDR 4:2:0 (when the virtual display runs faster than the stream, the driver converts at the stream's frame rate; HDR dynamic metadata stays active).
@@ -1444,7 +1444,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 
 | Setting | Key | Default | What it does |
 | --- | --- | --- | --- |
-| Capture: D3D12 for virtual displays | `virtual_display_d3d12` | `auto` (Automatic) | Keeps a stream smoother while a game uses the whole graphics card. If streams with a virtual display stutter or stay black, try D3D12, copy only first, then D3D11. |
+| Capture: D3D12 for virtual displays | `virtual_display_d3d12` | `enable` (D3D12, direct conversion) | Keeps a stream smoother while a game uses the whole graphics card. If streams with a virtual display stutter or stay black, try D3D12, copy only first, then D3D11. |
 | Encoder: Video encoder | `encoder` | `auto` (Automatic) | Warning: selecting an encoder your GPU lacks causes all streams to fail. Automatic picks your GPU's native encoder (AMD AMF, NVIDIA NVENC or Intel Quick Sync). |
 | Encoder: Graphics card | `adapter_name` | empty | GPU used for capture and video encoding. Automatic uses the GPU driving the streamed display. |
 | Encoder: Static area sharpening | `encoder_focus` | `off` (Off) | Allocate extra bitrate to static regions such as text and HUDs. See [Encoder focus](#encoder-focus). |
@@ -1494,7 +1494,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | NVIDIA NVENC: HEVC minimum QP | `nvenc_min_qp_hevc` | `0` (off) | Minimum quantization parameter for HEVC (0-51; 0 disables). |
 | NVIDIA NVENC: AV1 minimum QP | `nvenc_min_qp_av1` | `0` (off) | Minimum quantization parameter for AV1 (0-255; 0 disables). |
 | NVIDIA NVENC: Realtime GPU priority (HAGS) | `nvenc_realtime_hags` | `true` | Keeps the stream fast and even beside a game that fills the GPU, with hardware GPU scheduling (HAGS) on. It can cost the game a few fps and make other programs stutter or freeze. |
-| NVIDIA NVENC: Prepare NVIDIA 10-bit 4:4:4 beside the game | `nvenc_cuda_444_compute` | `false` | Converts native 10-bit 4:4:4 pictures apart from the game's graphics work. See [10-bit 4:4:4 beside the game](nvenc.md#10-bit-444-beside-the-game). |
+| NVIDIA NVENC: Prepare NVIDIA 10-bit 4:4:4 beside the game | `nvenc_cuda_444_compute` | `true` | Converts native 10-bit 4:4:4 pictures apart from the game's graphics work. See [10-bit 4:4:4 beside the game](nvenc.md#10-bit-444-beside-the-game). |
 
 ### Sound & controls
 

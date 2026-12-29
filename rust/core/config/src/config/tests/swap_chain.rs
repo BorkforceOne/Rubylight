@@ -58,7 +58,7 @@ fn only_enable_and_direct_ask_for_direct_conversion() {
         assert!(error.contains("enable"), "{word}: {error}");
         assert_eq!(Choice::of(&config), Choice::Automatic, "{word}");
     }
-    assert_eq!(Choice::of(&Config::default()), Choice::Automatic);
+    assert_eq!(Choice::of(&Config::default()), Choice::Direct);
 }
 
 /// 8.1.6 reads the saved word as On and saves it back; it refuses `direct`. Measured with its own

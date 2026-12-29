@@ -321,6 +321,15 @@ fn capture_gpu_priority_setting_is_kept_and_on_by_default() {
 }
 
 #[test]
+fn frame_warp_analysis_defaults_to_a_separate_queue_and_keeps_a_saved_opt_out() {
+    assert!(Config::default().frame_warp_separate_analysis());
+    let (config, retired) =
+        Config::parse_retiring("frame_warp_separate_analysis = false\n").unwrap();
+    assert!(retired.is_empty());
+    assert!(!config.frame_warp_separate_analysis());
+}
+
+#[test]
 fn virtual_display_d3d12_takes_automatic_beside_the_switch_it_was() {
     let key = "virtual_display_d3d12";
     assert!(super::override_allowed(key));

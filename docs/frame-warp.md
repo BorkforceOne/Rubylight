@@ -58,10 +58,10 @@ content moved from the previous one (`rust/core/src/frame_warp/motion.rs`): row 
 profiles of a 3×3 grid of cells are correlated, refined to a tenth of a pixel by gradient steps,
 and the median cell wins.
 
-The GPU passes run on the compute queue that converts the capture, after its frame went to the
-encoder, so the next conversion can wait behind them. With `frame_warp_separate_analysis` (a
-[setting outside the console](configuration.md#settings-outside-the-console), off by default,
-Windows only) they run on a normal-priority queue beside it instead:
+On Windows, Frame Warp runs its GPU passes on a separate normal-priority queue by default.
+This lets the next color conversion start without waiting for analysis. Set
+`frame_warp_separate_analysis = false` in the [configuration file](configuration.md#settings-outside-the-console)
+to share the conversion queue. With separate queues:
 
 - The passes keep their capture until they have read it. Its release (a display driver's ring slot,
   a capture helper's keyed texture or a pooled copy) also waits for their queue's fence, on the GPU.

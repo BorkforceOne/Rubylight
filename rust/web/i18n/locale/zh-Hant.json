@@ -2622,7 +2622,7 @@
 "Lets Vulkan games show HDR on virtual displays.": "讓 Vulkan 遊戲能在虛擬顯示器上顯示 HDR。",
 "Lets adapters wake the PC after Shut down. Windows then starts a little slower.": "讓網路卡能在關機後喚醒電腦。Windows 的啟動速度會稍微變慢。",
 "Lets an Intel graphics card convert pictures for Quick Sync apart from the game's own graphics work. Leave it off unless the stream stutters while a game fills an Intel card.": "讓 Intel 顯示卡在轉換 Quick Sync 所需的畫面時，與遊戲本身的圖形處理分開進行。除非遊戲占滿 Intel 顯示卡時串流卡頓，否則請保持關閉。",
-"Lets an NVIDIA card convert 10-bit 4:4:4 pictures apart from the game's own graphics work. Leave it off unless such a stream stutters while a game fills the card.": "讓 NVIDIA 顯示卡在轉換 10 位元 4:4:4 畫面時，與遊戲本身的圖形處理分開進行。除非遊戲占滿顯示卡時此類串流卡頓，否則請保持關閉。",
+"Lets an NVIDIA card convert 10-bit 4:4:4 pictures apart from the game's own graphics work. Turn it off if it adds delay or stutter.": "讓 NVIDIA 顯示卡在轉換 10 位元 4:4:4 畫面時，與遊戲本身的圖形處理分開進行。如果延遲增加或畫面卡頓，請關閉此選項。",
 "Lets capture and colour conversion go ahead of a game that fills the GPU. Turn it off if the GPU is busy or the picture flickers while a still desktop is streamed.": "讓畫面擷取與色彩轉換排在占滿 GPU 的遊戲之前。如果 GPU 很忙，或串流靜止桌面時畫面閃爍，請關閉。",
 "Lets controllers, handhelds, or TV remotes without a usable Guide button open Steam Overlay or Big Picture. Values from 0 to 60000 ms press Guide for 100 ms once held (0 fires immediately); -1 disables.": "讓沒有可用 Guide 按鈕的控制器、掌機或電視遙控器，也能開啟 Steam 覆蓋層或 Big Picture。設為 0 到 60000 ms 時，按住達該時間後會按下 Guide 100 ms（0 為立即觸發）；-1 為停用。",
 "Lets keyboard and HTPC users open Steam Overlay or Big Picture without a physical controller. If no virtual controller is active yet, pressing this shortcut connects one automatically.": "讓使用鍵盤和 HTPC 的使用者不需實體控制器，就能開啟 Steam 覆蓋層或 Big Picture。如果尚無使用中的虛擬控制器，按下此快速鍵會自動連接一個。",

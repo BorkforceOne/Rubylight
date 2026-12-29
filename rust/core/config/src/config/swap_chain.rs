@@ -17,9 +17,9 @@ const DIRECT: &str = "direct";
 /// What the setting asks for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SwapChainChoice {
-    #[default]
     Automatic,
     /// D3D12, and the driver may convert the picture for the encoder.
+    #[default]
     Direct,
     /// D3D12 with the copy.
     On,
@@ -29,10 +29,10 @@ pub enum SwapChainChoice {
 
 impl SwapChainChoice {
     pub fn of(config: &Config) -> Self {
-        let value = config.get(VIRTUAL_DISPLAY_D3D12, "");
+        let value = config.get(VIRTUAL_DISPLAY_D3D12, DIRECT_CONVERSION);
         Self::parse(value).unwrap_or_else(|| {
             invalid(VIRTUAL_DISPLAY_D3D12, value);
-            Self::default()
+            Self::Automatic
         })
     }
 

@@ -31,7 +31,7 @@ fn only_the_direct_choice_lets_the_driver_convert() {
         in_place: true,
     };
     for (word, chosen) in [
-        ("", false),
+        ("", true),
         ("auto", false),
         ("enabled", false),
         ("true", false),

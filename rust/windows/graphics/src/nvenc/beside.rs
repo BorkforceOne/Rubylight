@@ -1,4 +1,4 @@
-//! Native 10-bit 4:4:4 pictures converted on the D3D12 compute queue, if a person asks for it
+//! Native 10-bit 4:4:4 pictures converted on the D3D12 compute queue, by default
 //! (`nvenc_cuda_444_compute`).
 //!
 //! NVENC's D3D12 interface refuses `YUV444_10BIT`, so the session is the same CUDA one either way.
@@ -101,8 +101,8 @@ impl Beside {
 }
 
 impl Encoder {
-    /// Has the pictures converted on the compute queue from now on, if the stream is one for it and
-    /// a person asked for it. Failing only leaves a warning.
+    /// Has the pictures converted on the compute queue from now on, when the stream qualifies and
+    /// the setting allows it. Failing only leaves a warning.
     pub(crate) fn convert_beside(&mut self, tuning: &Config, allowed: bool) {
         let stream = &self.session.stream;
         let choice = nvenc_444::Beside::new(tuning, stream, self.session.chroma_packing, allowed);

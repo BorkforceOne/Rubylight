@@ -365,11 +365,11 @@ test('the Intel conversion shows only where Quick Sync encodes on Windows, and i
   assert.ok(!linuxSettings(parts).some(setting => setting.key === beside.key));
 });
 
-test('the NVIDIA 10-bit 4:4:4 conversion shows only where NVENC encodes on Windows, and is off', async () => {
+test('the NVIDIA 10-bit 4:4:4 conversion shows only where NVENC encodes on Windows, and defaults on', async () => {
   const { NATIVE_ENCODERS } = types;
   const beside = settings.get('nvenc_cuda_444_compute');
   assert.equal(beside.group, 'NVIDIA NVENC');
-  assert.equal(beside.default, false);
+  assert.equal(beside.default, true);
   assert.equal(beside.advanced, true);
   assert.equal(beside.visibleWhen({ encoder: 'nvenc', [NATIVE_ENCODERS]: ['nvenc'] }), true);
   assert.equal(beside.visibleWhen({ encoder: 'auto', [NATIVE_ENCODERS]: ['nvenc'] }), true);
@@ -438,7 +438,7 @@ test('the NVENC group holds exactly the settings the NVENC encoder reads, with i
     ['nvenc_latency_over_power', true],
     ['nvenc_vbv_increase', 0], ['nvenc_weighted_prediction', false], ['nvenc_insert_filler_data', false],
     ['nvenc_min_qp_h264', 0], ['nvenc_min_qp_hevc', 0], ['nvenc_min_qp_av1', 0],
-    ['nvenc_cuda_444_compute', false],
+    ['nvenc_cuda_444_compute', true],
   ]) {
     assert.equal(settings.get(key).default, value, key);
   }
@@ -1295,7 +1295,7 @@ test('D3D12 for virtual displays has four choices, keeps what was saved and neve
   const { VIRTUAL_DISPLAY_OS } = types;
   const setting = settings.get('virtual_display_d3d12');
   assert.ok(setting);
-  assert.equal(setting.default, 'auto');
+  assert.equal(setting.default, 'enable');
   assert.equal(setting.advanced, true);
   assert.deepEqual(setting.control.options.map((option) => [option.value, option.label]), [
     ['auto', 'Automatic'], ['enable', 'D3D12, direct conversion'], ['enabled', 'D3D12, copy only'], ['disabled', 'D3D11'],
@@ -1307,8 +1307,8 @@ test('D3D12 for virtual displays has four choices, keeps what was saved and neve
   assert.doesNotMatch(`${setting.description} ${setting.details}`, /queue|CUDA|Experimental/i);
   // Only the two words for it are direct conversion. What a switch saved is the copy.
   const words = {
-    auto: ['auto', undefined],
-    enable: ['enable', 'direct', 'Enable', 'DIRECT', ' direct '],
+    auto: ['auto'],
+    enable: [undefined, 'enable', 'direct', 'Enable', 'DIRECT', ' direct '],
     enabled: [true, 1, 'true', 'enabled', 'yes', 'on', '1', 'ON'],
     disabled: [false, 0, 'false', 'disabled', 'disable', 'no', 'off', '0'],
   };
