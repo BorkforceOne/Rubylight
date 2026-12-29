@@ -91,7 +91,7 @@ jobs:
         run: python3 -m unittest test_package_webos test_check_webos_package test_gen_webos_repo
       - name: Test private network SDK packaging
         working-directory: client/protocol/traverse
-        run: python3 -m unittest test_webos_networks test_verify_networks
+        run: python3 -m unittest test_webos_networks test_verify_networks test_build_android
       - name: Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
       # Compiled dependencies, after the toolchain.
