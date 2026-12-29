@@ -648,7 +648,7 @@ chmod +x "$2"/configure"""
             entries = re.findall(r'\("(\w+)", "[vpc]s_5_0"\)', production)
             rtx = ('vertex', 'prepare', 'resolve')
             blobs = [f'rtx_video_{e}' if e in rtx else e for e in entries]
-            self.assertEqual(len(blobs), 23)
+            self.assertEqual(len(blobs), 25)
             # Each kind of stream and capture in fixed.rs, at the capture's own size and scaled.
             kinds = (ci.ROOT / 'rust/windows/abi/src/shaders/fixed.rs').read_text(encoding='utf-8')
             kinds = re.findall(r'^ +"(\w+)": \d', kinds, re.M)
