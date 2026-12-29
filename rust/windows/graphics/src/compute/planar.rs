@@ -126,15 +126,11 @@ impl Converter {
         self.release_completed();
         validate_planar_size(self.width, self.height)?;
         validate_colour_input(&self.values)?;
-        let (root, planar) = match &self.planar {
-            Some(planar) => planar.clone(),
-            None => {
-                let root = root_signature(&self.compute.device, 2, 3)?;
-                let planar = pipeline(&self.compute.device, &root, b"pyro_cs\0")?;
-                self.planar = Some((root.clone(), planar.clone()));
-                (root, planar)
-            }
-        };
+        if self.planar.is_none() {
+            let root = root_signature(&self.compute.device, 2, 3)?;
+            let planar = pipeline(&self.compute.device, &root, b"pyro_cs\0")?;
+            self.planar = Some((root, planar));
+        }
         self.poll_shader(true)?;
         let slot = self.slot;
         self.slot = (self.slot + 1) % SLOTS;
@@ -182,8 +178,8 @@ impl Converter {
             self.write_values(slot);
             self.update_input_srvs(slot, source, format, pointer);
             let device = &self.compute.device;
-            let cpu = self.heap.GetCPUDescriptorHandleForHeapStart();
-            let gpu = self.heap.GetGPUDescriptorHandleForHeapStart();
+            let cpu = self.cpu_start;
+            let gpu = self.gpu_start;
             let at = |index: usize| D3D12_CPU_DESCRIPTOR_HANDLE {
                 ptr: cpu.ptr + (slot * VIEWS + index) * self.increment as usize,
             };
@@ -201,8 +197,9 @@ impl Converter {
             let Slot {
                 allocator, list, ..
             } = &self.slots[slot];
+            let (root, planar) = self.planar.as_ref().expect("planar pipeline ensured above");
             allocator.Reset()?;
-            list.Reset(allocator, self.fixed_shader(true).unwrap_or(&planar))?;
+            list.Reset(allocator, self.fixed_shader(true).unwrap_or(planar))?;
             if let Some(uploads) = &pointer_uploads {
                 Self::record_pointer_uploads(list, &uploads.buffer, &uploads.copies);
             }
@@ -218,12 +215,9 @@ impl Converter {
             });
             list.ResourceBarrier(&barriers);
             drop_barriers(&mut barriers);
-            list.SetComputeRootSignature(&root);
+            list.SetComputeRootSignature(root);
             list.SetDescriptorHeaps(&[Some(self.heap.clone())]);
-            list.SetComputeRootConstantBufferView(
-                0,
-                self.constants.GetGPUVirtualAddress() + (slot * 256) as u64,
-            );
+            list.SetComputeRootConstantBufferView(0, self.config_base + (slot * 256) as u64);
             let table = |index: usize| D3D12_GPU_DESCRIPTOR_HANDLE {
                 ptr: gpu.ptr + ((slot * VIEWS + index) * self.increment as usize) as u64,
             };
@@ -235,7 +229,7 @@ impl Converter {
                 1,
             );
             if let Some(menu) = &menu {
-                menu.record(list, self.constants.GetGPUVirtualAddress(), slot, table);
+                menu.record(list, self.config_base, slot, table);
             }
             let mut barriers = target.planes.each_ref().map(|plane| {
                 transition(

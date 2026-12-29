@@ -114,6 +114,22 @@ fn completed_planar_slots_retain_resources_until_their_views_are_replaced() -> R
     converter.release_completed();
     assert!(converter.slots[slot].planar_view.is_none());
     assert!(converter.slots[slot].outputs.is_empty());
+    // SAFETY: Both resources remain live after switching back from planar
+    // conversion and cycling through every command list twice.
+    unsafe {
+        assert_eq!(
+            converter.cpu_start,
+            converter.heap.GetCPUDescriptorHandleForHeapStart()
+        );
+        assert_eq!(
+            converter.gpu_start,
+            converter.heap.GetGPUDescriptorHandleForHeapStart()
+        );
+        assert_eq!(
+            converter.config_base,
+            converter.constants.GetGPUVirtualAddress()
+        );
+    }
     Ok(())
 }
 

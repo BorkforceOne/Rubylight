@@ -333,7 +333,7 @@ impl Converter {
         // SAFETY: `self.heap` is live on `device` and holds `MAX_TARGETS * 2` descriptors past
         // `TARGET_UAV_BASE`.
         unsafe {
-            let cpu = self.heap.GetCPUDescriptorHandleForHeapStart();
+            let cpu = self.cpu_start;
             for (plane, &uav_format) in self.layout.uav_formats().iter().enumerate() {
                 let handle = D3D12_CPU_DESCRIPTOR_HANDLE {
                     ptr: cpu.ptr + (TARGET_UAV_BASE + index * 2 + plane) * self.increment as usize,
@@ -372,7 +372,7 @@ impl Converter {
         // SAFETY: `self.heap` is live on `device` and the caller waited for `slot` to finish.
         unsafe {
             let device = &self.compute.device;
-            let cpu = self.heap.GetCPUDescriptorHandleForHeapStart();
+            let cpu = self.cpu_start;
             let at = |index: usize| D3D12_CPU_DESCRIPTOR_HANDLE {
                 ptr: cpu.ptr + (slot * VIEWS + index) * self.increment as usize,
             };
@@ -411,7 +411,7 @@ impl Converter {
         // SAFETY: `self.heap` is live on `device` and the caller guarantees `slot` is idle.
         unsafe {
             let device = &self.compute.device;
-            let cpu = self.heap.GetCPUDescriptorHandleForHeapStart();
+            let cpu = self.cpu_start;
             let at = |index: usize| D3D12_CPU_DESCRIPTOR_HANDLE {
                 ptr: cpu.ptr + (slot * VIEWS + index) * self.increment as usize,
             };
@@ -457,7 +457,7 @@ impl Converter {
             self.write_values(slot);
             self.update_input_srvs(slot, source, format, pointer);
             let target = &self.targets[index].texture;
-            let gpu = self.heap.GetGPUDescriptorHandleForHeapStart();
+            let gpu = self.gpu_start;
             let Slot {
                 allocator, list, ..
             } = &self.slots[slot];
@@ -489,10 +489,7 @@ impl Converter {
             drop_barriers(&mut barriers);
             list.SetComputeRootSignature(root);
             list.SetDescriptorHeaps(&[Some(self.heap.clone())]);
-            list.SetComputeRootConstantBufferView(
-                0,
-                self.constants.GetGPUVirtualAddress() + (slot * 256) as u64,
-            );
+            list.SetComputeRootConstantBufferView(0, self.config_base + (slot * 256) as u64);
             let target_uav = D3D12_GPU_DESCRIPTOR_HANDLE {
                 ptr: gpu.ptr + ((TARGET_UAV_BASE + index * 2) * self.increment as usize) as u64,
             };
@@ -521,7 +518,7 @@ impl Converter {
                 focus.record(list, slot);
             }
             if let Some(menu) = menu {
-                menu.record(list, self.constants.GetGPUVirtualAddress(), slot, table);
+                menu.record(list, self.config_base, slot, table);
             }
             let mut barriers = [transition(
                 target.as_ref(),

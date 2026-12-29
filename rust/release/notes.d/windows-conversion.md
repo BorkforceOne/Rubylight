@@ -1,0 +1,1 @@
+- **Windows streaming.** Rubylight makes fewer calls to Windows when several screen regions change together and reuses GPU buffer addresses during colour conversion.

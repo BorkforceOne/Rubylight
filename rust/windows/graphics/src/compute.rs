@@ -74,6 +74,11 @@ pub struct Converter {
     /// [`Self::new_planar`] or when [`Self::convert_planes`] is first used.
     planar: Option<(ID3D12RootSignature, ID3D12PipelineState)>,
     heap: ID3D12DescriptorHeap,
+    // The heap and committed upload buffer live at fixed addresses for
+    // this converter's lifetime, including across command list resets.
+    cpu_start: D3D12_CPU_DESCRIPTOR_HANDLE,
+    gpu_start: D3D12_GPU_DESCRIPTOR_HANDLE,
+    config_base: u64,
     increment: u32,
     constants: ID3D12Resource,
     mapped: *mut u8,
@@ -284,6 +289,9 @@ impl Converter {
                 yuv,
                 fixed: fixed::Selection::General,
                 planar,
+                cpu_start: heap.GetCPUDescriptorHandleForHeapStart(),
+                gpu_start: heap.GetGPUDescriptorHandleForHeapStart(),
+                config_base: constants.GetGPUVirtualAddress(),
                 heap,
                 increment,
                 constants,

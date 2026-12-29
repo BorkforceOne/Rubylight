@@ -16,6 +16,36 @@ use windows::Win32::{
     UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic},
 };
 
+/// Batch the WinRT calls on fragmented updates. If bulk reads are unsupported
+/// or short, finish from the first unread rectangle using the original API.
+fn read_regions<T: Copy + Default, E>(
+    count: u32,
+    mut many: impl FnMut(u32, &mut [T]) -> u32,
+    mut one: impl FnMut(u32) -> Result<T, E>,
+    mut visit: impl FnMut(T),
+) -> Result<(), E> {
+    let mut index = 0;
+    if count > 1 {
+        let mut batch = [T::default(); 32];
+        while count - index > 1 {
+            let len = batch.len().min((count - index) as usize);
+            let read = many(index, &mut batch[..len]) as usize;
+            if read == 0 || read > len {
+                break;
+            }
+            batch[..read].iter().copied().for_each(&mut visit);
+            index += read as u32;
+            if read < len {
+                break;
+            }
+        }
+    }
+    for i in index..count {
+        visit(one(i)?);
+    }
+    Ok(())
+}
+
 pub(super) struct Focus {
     /// The captured display's desktop rectangle; `None` for a window
     /// capture, whose every update is the window's own.
@@ -66,18 +96,21 @@ impl Focus {
             }
         };
         self.dirty.clear();
-        let read = (|| -> windows::core::Result<()> {
-            for index in 0..regions.Size()? {
-                let rect = regions.GetAt(index)?;
-                self.dirty.push([
-                    rect.X,
-                    rect.Y,
-                    rect.X.saturating_add(rect.Width),
-                    rect.Y.saturating_add(rect.Height),
-                ]);
-            }
-            Ok(())
-        })();
+        let read = regions.Size().and_then(|count| {
+            read_regions(
+                count,
+                |index, batch| regions.GetMany(index, batch).unwrap_or(0),
+                |index| regions.GetAt(index),
+                |rect| {
+                    self.dirty.push([
+                        rect.X,
+                        rect.Y,
+                        rect.X.saturating_add(rect.Width),
+                        rect.Y.saturating_add(rect.Height),
+                    ])
+                },
+            )
+        });
         // A list read only in part could miss the focus window's rectangle:
         // that composition is a picture of its own, as without the labels.
         if let Err(error) = read {
@@ -224,5 +257,79 @@ fn foreground() -> Option<(usize, [i32; 4])> {
         .ok()?;
         let bounds = [rect.left, rect.top, rect.right, rect.bottom];
         Some((window.0 as usize, bounds))
+    }
+}
+
+#[cfg(test)]
+mod region_tests {
+    use super::read_regions;
+
+    #[test]
+    fn bulk_reads_preserve_order_and_fall_back_after_short_reads() {
+        for count in [0, 1, 2, 31, 32, 33, 65, 99] {
+            for limit in [0, 3, 32] {
+                let mut calls = 0;
+                let mut seen = Vec::new();
+                read_regions(
+                    count,
+                    |start, batch| {
+                        calls += 1;
+                        let n = batch.len().min(limit);
+                        for (i, item) in batch[..n].iter_mut().enumerate() {
+                            *item = start + i as u32;
+                        }
+                        n as u32
+                    },
+                    Ok::<_, ()>,
+                    |item| seen.push(item),
+                )
+                .unwrap();
+                assert_eq!(seen, (0..count).collect::<Vec<_>>());
+                if limit == 32 {
+                    assert_eq!(calls, count / 32 + u32::from(count % 32 > 1));
+                }
+            }
+        }
+        assert_eq!(
+            read_regions(3, |_, _| 0, |_| Err::<u32, _>("failed"), |_| {}),
+            Err("failed")
+        );
+    }
+    #[test]
+    #[ignore = "release CPU microbenchmark with simulated region calls"]
+    fn fragmented_region_reads() {
+        use std::{hint::black_box, time::Instant};
+        let regions = [[1i32, 2, 3, 4]; 128];
+        let mut dirty = Vec::with_capacity(regions.len());
+        for bulk in [false, true] {
+            let start = Instant::now();
+            let mut calls = 0;
+            for _ in 0..100_000 {
+                dirty.clear();
+                if bulk {
+                    read_regions(
+                        regions.len() as u32,
+                        |i, out| {
+                            calls += 1;
+                            let start = i as usize;
+                            out.copy_from_slice(&black_box(&regions)[start..start + out.len()]);
+                            out.len() as u32
+                        },
+                        |_| Err(()),
+                        |rect| dirty.push(rect),
+                    )
+                    .unwrap();
+                } else {
+                    for i in 0..regions.len() {
+                        calls += 1;
+                        dirty.push(black_box(&regions)[i]);
+                    }
+                }
+                black_box(&dirty);
+            }
+            eprintln!("bulk={bulk} calls={calls} elapsed={:?}", start.elapsed());
+            assert_eq!(dirty, regions);
+            assert_eq!(calls, if bulk { 400_000 } else { 12_800_000 });
+        }
     }
 }
