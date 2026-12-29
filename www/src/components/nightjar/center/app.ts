@@ -104,8 +104,6 @@ export const areas: Area[] = [
     tiles: [
       { id: 'clipboard_send', icon: 'clipboard_send', name: ['stream_tile_send_clipboard', 'Send clipboard', 'Text senden'] },
       { id: 'clipboard_receive', icon: 'clipboard_receive', name: ['stream_tile_get_clipboard', 'Get clipboard', 'Text holen'] },
-      { id: 'image_clipboard_send', icon: 'image_send', name: ['stream_clipboard_image_send', 'Send clipboard image to PC', 'Bild an PC senden'] },
-      { id: 'image_clipboard_receive', icon: 'image_receive', name: ['stream_clipboard_image_receive', 'Copy PC clipboard image', 'Bild vom PC kopieren'] },
       { id: 'privacy_curtain', icon: 'visibility', name: ['stream_privacy_curtain', 'Privacy curtain', 'Sichtschutz'], on: false },
     ],
     rows: [
