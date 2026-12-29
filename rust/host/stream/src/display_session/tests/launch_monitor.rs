@@ -296,6 +296,39 @@ fn a_guest_is_prepared_on_the_monitor_the_player_streams() {
     }
 }
 
+/// The player switched monitors during its stream. A guest is prepared where the player is, not where
+/// it launched: while it streams, after it left, and once its display was given back.
+#[test]
+fn a_guest_is_prepared_on_the_monitor_the_player_switched_to() {
+    let (f, config) = host_with(&["usual", "mon-b"]);
+    playing(&f, "player");
+    let (player, guest) = (device(&f, "player", false), device(&f, "friend", true));
+    let output = || physical_output(&f.host, &guest, &config, None);
+    let scope = Arc::new(crate::display_session::MonitorOverride::default());
+
+    let stream = stream_on_monitor(&f.host, &config, B, false);
+    record_game_display(&f.host, &player, &stream.display);
+    let live = (stream.display.clone(), None);
+    let displays = || f.host.app_display.lock().unwrap();
+    displays().insert("player".into(), live);
+    stream.display.bind_monitor_override(scope.clone(), true);
+    assert_eq!(output(), B);
+    stream.display.set_monitor_override(Some(A.into()));
+    assert_eq!(output(), A);
+    // A guest's kept display is still good: it goes where the player goes.
+    let kept = stream_on_monitor(&f.host, &config, B, true);
+    kept.display.bind_monitor_override(scope, false);
+    displays().insert("friend".into(), (kept.display.clone(), None));
+    let taken = take_retained_display(&f.host, &guest, &config, None, |_| true, |_| true);
+    assert!(taken.is_ok());
+
+    drop(stream);
+    assert_eq!(output(), A, "the player left");
+    displays().clear();
+    assert_eq!(output(), A, "and its display was given back");
+    f.host.current_app.lock().unwrap().take();
+}
+
 /// A guest that reconnects takes its display again only where the player still is.
 #[test]
 fn a_kept_guest_display_is_taken_again_only_on_the_players_monitor() {

@@ -75,7 +75,7 @@ struct Claim {
     previous_owner: String,
     /// Where the game was: the launch that follows a press records its own display at once.
     previous_display: Option<String>,
-    previous_monitor: Option<String>,
+    previous_monitor: Option<crate::display_session::PlayersMonitor>,
     /// It started a stream of its own since the press: see [`Late::owner_returned`].
     owner_returned: bool,
     generation: String,

@@ -218,9 +218,9 @@ pub(super) fn joining_physical_game(
     )
 }
 
-/// The PC's monitor a guest's launch shows: the one the device that plays streams now, else the one
-/// it streamed last. `None` for any other launch, and while no stream has shown the game on a
-/// monitor, as after a start from the console.
+/// The PC's monitor a guest's launch shows: the one the device that plays streams now, a switch
+/// during the stream included, else the one it streamed last. `None` for any other launch, and while
+/// no stream has shown the game on a monitor, as after a start from the console.
 pub(super) fn guests_monitor(h: &Shared, launch: &Launch) -> Option<String> {
     launch.guest()?;
     let (owner, last) = h
@@ -236,7 +236,10 @@ pub(super) fn guests_monitor(h: &Shared, launch: &Launch) -> Option<String> {
         .unwrap()
         .get(butterpollo_session::state::device_uuid(&owner))
         .and_then(|(lease, _)| lease.own_monitor());
-    streamed.or(last)
+    [streamed, last]
+        .into_iter()
+        .flatten()
+        .find_map(|monitor| monitor.output())
 }
 
 /// The output a stream of the PC's own monitor is prepared on, unless its launch names another
@@ -348,10 +351,7 @@ pub(crate) fn take_retained_display(
                     || monitor.takes(&lease.launch_monitor))
                 // The player went on with another monitor while this guest was away.
                 && guests_monitor.as_deref().is_none_or(|shown| {
-                    lease
-                        .prepared_display_target()
-                        .0
-                        .eq_ignore_ascii_case(shown)
+                    lease.display_target().0.eq_ignore_ascii_case(shown)
                 })
                 && serves(lease)
                 && machine::retained_display_matches(

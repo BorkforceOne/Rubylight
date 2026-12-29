@@ -124,10 +124,11 @@ enum ReopenOn {
 /// on or recreates it and publishes it, possibly under a new name. Capture
 /// waits for that and never quietly shows another desktop: only after
 /// `DISPLAY_RETURN_WAIT` does a foreground stream open the primary display.
-/// A background stream must never expose the local user's desktop.
+/// `only_there`: a background stream must never expose the local user's desktop, nor guests see
+/// another monitor than the one their player left them on.
 fn reopen_on(
     present: bool,
-    background: bool,
+    only_there: bool,
     missing_since: &mut Option<Instant>,
     now: Instant,
 ) -> ReopenOn {
@@ -136,7 +137,7 @@ fn reopen_on(
         return ReopenOn::Stream;
     }
     let since = *missing_since.get_or_insert(now);
-    if !background && now.duration_since(since) >= DISPLAY_RETURN_WAIT {
+    if !only_there && now.duration_since(since) >= DISPLAY_RETURN_WAIT {
         ReopenOn::Primary
     } else {
         ReopenOn::Wait

@@ -468,6 +468,49 @@ fn a_guest_goes_along_when_the_player_returns_on_another_monitor() {
     game.f.host.current_app.lock().unwrap().take();
 }
 
+/// The player launched on B, switched to A and left. Its guests stay on A, also while its launch is
+/// being prepared again, and see B only once the player's stream shows it.
+#[test]
+fn guests_stay_on_the_monitor_the_player_had_switched_to_when_it_left() {
+    let game = SharedGame::new("player");
+    let h = &game.f.host;
+    let (player, played) = game.stream("player", B, false);
+    let (friend, joined) = game.stream("friend", A, true);
+    played.display.apply_monitor_switch(h, &player, A);
+    let shown = joined.display.capture_target();
+    assert_eq!(shown.0, A);
+    assert!(!joined.display.waits_for_its_player());
+
+    let kept = played.display.clone();
+    game.end(&player);
+    drop(played);
+    assert_eq!(joined.display.capture_target(), shown, "the same picture");
+    assert!(joined.display.waits_for_its_player());
+    let (_late, second) = game.stream("late", B, true);
+    assert_eq!(second.display.output(), A, "a guest who joins meanwhile");
+
+    // The player's launch comes, and is given up before its stream starts.
+    let resumed = kept
+        .clone()
+        .resume(&h.directory, &game.config, Default::default())
+        .unwrap();
+    assert_eq!(resumed.display.output(), B, "where its own stream starts");
+    assert_eq!(joined.display.capture_target(), shown);
+    drop(resumed);
+    assert_eq!(joined.display.capture_target(), shown);
+
+    let back = kept
+        .resume(&h.directory, &game.config, Default::default())
+        .unwrap();
+    Media::share_display(h, &player, &game.config, &back.display);
+    for display in [&back, &joined, &second] {
+        assert_eq!(display.display.output(), B, "where the player is again");
+    }
+    assert!(!joined.display.waits_for_its_player());
+    drop(friend);
+    h.current_app.lock().unwrap().take();
+}
+
 /// Continue here gives the game to another device, whose guests they are from then on.
 #[test]
 fn guests_go_along_when_the_game_moves_to_another_device() {
@@ -476,9 +519,13 @@ fn guests_go_along_when_the_game_moves_to_another_device() {
     let (player, played) = game.stream("player", B, false);
     let (friend, joined) = game.stream("friend", A, true);
     let (stranger, elsewhere) = game.stream("stranger", A, false);
+    // Its connection was just lost: its display is kept, and may still speak for a shared capture.
+    let (gone, kept) = game.stream("gone", A, true);
+    game.end(&gone);
     h.current_app.lock().unwrap().as_mut().unwrap().owner = "couch".into();
     let (couch, moved) = game.stream("couch", C, false);
     assert_eq!(joined.display.output(), C);
+    assert_eq!(kept.display.output(), C);
     assert_eq!(
         *friend.switch_scope.read().unwrap(),
         *couch.switch_scope.read().unwrap()

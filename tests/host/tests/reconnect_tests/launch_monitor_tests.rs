@@ -210,6 +210,16 @@ async fn both_show(what: &str, player: &Session, guest: &Session, monitor: &str)
     .await;
 }
 
+/// `guest` shows `monitor` with every picture of the next while.
+async fn stays_on(guest: &Session, client: &Client, monitor: &str) {
+    let frames = client.frames.load(Ordering::Acquire);
+    until("the guest's stream goes on", WAIT, || {
+        assert_eq!(*guest.output.read().unwrap(), monitor);
+        client.frames.load(Ordering::Acquire) > frames + 20
+    })
+    .await;
+}
+
 /// Ends the stream of `session` while others go on.
 async fn leave(h: &Harness, session: &Session, client: Client) -> Result<()> {
     h.rtsp(&session.launch, 3, "TEARDOWN", "").await?;
@@ -220,6 +230,46 @@ async fn leave(h: &Harness, session: &Session, client: Client) -> Result<()> {
     .await;
     drop(client);
     Ok(())
+}
+
+/// The player picks the second monitor, switches to the first one and leaves. Whoever watches stays
+/// on the first one, and so does a guest who joins meanwhile. Nobody sees the second one again before
+/// the player streams it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn guests_stay_on_the_monitor_the_player_switched_to_when_it_leaves() -> Result<()> {
+    const FIRST: &str = r"\\.\DISPLAY1";
+    const SECOND: &str = r"\\.\DISPLAY2";
+    let settings = "guest_join=allow\noutput_name=mon-a\ndd_configuration_option=verify_only\n";
+    let h = two_monitors_with(3, settings).await?;
+    *h.fixture.monitor_displays.lock().unwrap() = vec![FIRST.into(), SECOND.into()];
+    h.h.current_app.lock().unwrap().as_mut().unwrap().owner = "0".into();
+    let pick = [(LAUNCH_OPTION, "mon-b")];
+    let launch = h.launch_with(0, false, None, &pick).await?;
+    let (player, played) = h.play(&launch).await?;
+    let joined = h.launch_with(1, true, None, &[]).await?;
+    let (guest, watched) = h.play(&joined).await?;
+    both_show("the player's monitor", &player, &guest, SECOND).await;
+    press_switch(&played, &launch, &mut 0, 1);
+    both_show("the switch to the first one", &player, &guest, FIRST).await;
+
+    leave(&h, &player, played).await?;
+    stays_on(&guest, &watched, FIRST).await;
+    let joined = h.launch_with(2, true, None, &[]).await?;
+    assert_eq!(prepared_on(&h).as_deref(), Some(FIRST));
+    let (late, watched_too) = h.play(&joined).await?;
+    both_show("a guest who joins meanwhile", &late, &guest, FIRST).await;
+
+    // The player's launch names the second one again: its guests see it with the player's stream.
+    let launch = h.launch_with(0, true, None, &pick).await?;
+    assert_eq!(prepared_on(&h).as_deref(), Some("mon-b"));
+    stays_on(&guest, &watched, FIRST).await;
+    let (player, played) = h.play(&launch).await?;
+    both_show("where the player is now", &player, &guest, SECOND).await;
+    both_show("for the other guest too", &player, &late, SECOND).await;
+    leave(&h, &player, played).await?;
+    leave(&h, &late, watched_too).await?;
+    h.end(&guest, watched).await?;
+    h.finish().await
 }
 
 /// Two devices, a PC set to its first monitor, and a player who picked the second one. The guest

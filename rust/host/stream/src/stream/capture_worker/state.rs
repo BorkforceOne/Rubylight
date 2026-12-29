@@ -109,6 +109,9 @@ pub(super) struct TargetWatch {
 }
 
 struct TargetsState {
+    /// The first one alive says what the capture shows. Guests of a game on the PC's own monitor
+    /// come first: their displays follow the player, and stay on the monitor it left from, while
+    /// the player's own, kept for its return, is the one that stream starts on again.
     attached: Vec<Weak<crate::display_session::Ready>>,
     last_capture: (String, u64),
     last_display: (String, u64),
@@ -146,7 +149,12 @@ impl Targets {
         let mut state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         state.attached.retain(|entry| entry.strong_count() > 0);
         if !state.attached.iter().any(|entry| entry.ptr_eq(&weak)) {
-            state.attached.push(weak);
+            let at = if prepared.follows_a_monitor() {
+                0
+            } else {
+                state.attached.len()
+            };
+            state.attached.insert(at, weak);
         }
         state.last_capture = capture;
         state.last_display = display;
@@ -214,6 +222,15 @@ impl Targets {
             .unwrap_or_else(PoisonError::into_inner)
             .last_capture = target.clone();
         (target, is_override)
+    }
+
+    /// Whether only guests are left, whose player is away.
+    pub(super) fn wait_for_their_player(&self) -> bool {
+        let live = {
+            let state = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
+            state.attached.iter().find_map(Weak::upgrade)
+        };
+        live.is_some_and(|ready| ready.waits_for_its_player())
     }
 
     pub(super) fn clear_monitor_override_if(&self, output: &str) -> bool {
@@ -692,6 +709,49 @@ mod tests {
         assert_eq!(watch.revision(&targets), 0);
         targets.prune();
         assert!(targets.inner.lock().unwrap().attached.is_empty());
+    }
+
+    /// The player's display is kept for its return and was there first. What the capture shows is
+    /// still the guests' to say: the monitor the player left from, not the one it launched on.
+    #[test]
+    fn a_shared_capture_stays_where_the_player_left_its_guests() {
+        use crate::display_session::test_support::stream_on_monitor;
+        const LAUNCHED: &str = r"\\.\DISPLAY2";
+        const SWITCHED: &str = r"\\.\DISPLAY1";
+        let fixture = crate::state::test_support::Fixture::new();
+        let cfg = Config::default();
+        let scope = Arc::new(crate::display_session::MonitorOverride::default());
+        let player = stream_on_monitor(&fixture.host, &cfg, LAUNCHED, false);
+        player.display.bind_monitor_override(scope.clone(), true);
+        let targets = Targets::new(&player.display);
+        let guest = stream_on_monitor(&fixture.host, &cfg, LAUNCHED, true);
+        guest.display.bind_monitor_override(scope.clone(), false);
+        targets.attach(&guest.display);
+        assert_eq!(targets.capture_target().0, LAUNCHED);
+
+        player.display.set_monitor_override(Some(SWITCHED.into()));
+        let mut watch = targets.watch();
+        let shown = targets.capture_target();
+        assert_eq!(shown.0, SWITCHED);
+        assert!(!targets.wait_for_their_player());
+
+        let kept = player.display.clone();
+        drop(player);
+        assert_eq!(targets.capture_target(), shown);
+        assert_eq!(targets.display_target(), shown);
+        assert_eq!(targets.capture_target_with_override(), (shown, false));
+        // Should that monitor go off, no other one takes its place.
+        assert!(targets.wait_for_their_player());
+
+        let before = watch.revision(&targets);
+        let back = kept
+            .resume(&fixture.host.directory, &cfg, Default::default())
+            .unwrap();
+        assert_eq!(targets.capture_target().0, SWITCHED, "not streaming yet");
+        back.display.bind_monitor_override(scope, true);
+        assert_ne!(watch.revision(&targets), before);
+        assert_eq!(targets.capture_target().0, LAUNCHED);
+        assert!(!targets.wait_for_their_player());
     }
 
     #[test]

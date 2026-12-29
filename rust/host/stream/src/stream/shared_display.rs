@@ -116,6 +116,22 @@ impl Media {
             .filter(|other| other.launch.guest().is_some() && !other.stopping())
             .cloned()
             .collect();
+        // A guest that is away for a moment goes along too: a capture its display shares with the
+        // others' asks it where the game is.
+        let away: Vec<Arc<Ready>> = h
+            .app_display
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|(device, (display, _))| {
+                display.follows_a_monitor()
+                    && guests.iter().all(|g| g.launch.client.uuid != **device)
+            })
+            .map(|(_, (display, _))| display.clone())
+            .collect();
+        for display in away {
+            display.bind_monitor_override(shared.clone(), false);
+        }
         for guest in guests {
             let display = h
                 .app_display

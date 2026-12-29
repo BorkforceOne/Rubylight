@@ -793,12 +793,15 @@ impl Ready {
         self.joined && self.identity.is_none()
     }
 
-    /// The PC's monitor this stream was set up on. `None` on a virtual display, and for a stream
-    /// that joined another one's display.
-    pub(crate) fn own_monitor(&self) -> Option<String> {
-        (self.identity.is_none() && !self.joined)
-            .then(|| self.prepared_display_target().0)
-            .filter(|output| !output.is_empty())
+    /// Whether it is a guest's whose player streamed here and is away.
+    pub(crate) fn waits_for_its_player(&self) -> bool {
+        self.target.waits_for_its_leader()
+    }
+
+    /// The PC's monitor this stream shows its guests. `None` on a virtual display, and for a
+    /// stream that joined another one's display.
+    pub(crate) fn own_monitor(&self) -> Option<PlayersMonitor> {
+        (self.identity.is_none() && !self.joined).then(|| PlayersMonitor(self.target.clone()))
     }
 
     pub fn set_monitor_override(&self, display: Option<String>) -> bool {
@@ -1398,6 +1401,18 @@ pub(super) struct CaptureTarget {
     revision: Arc<AtomicU64>,
 }
 
+/// The PC's monitor the player of a game streams, wherever it switches, and the one it streamed last
+/// once it left: also after its display was given back.
+#[derive(Clone)]
+pub struct PlayersMonitor(CaptureTarget);
+
+impl PlayersMonitor {
+    /// Its name. `None` for the primary one, where the stream's settings named none.
+    pub(super) fn output(&self) -> Option<String> {
+        Some(self.0.shown_to_guests().0).filter(|output| !output.is_empty())
+    }
+}
+
 /// The switch scope of a target, and what the target is in it.
 #[derive(Clone, Default)]
 struct Scope {
@@ -1464,13 +1479,25 @@ impl CaptureTarget {
         self.prepared_display_target()
     }
     /// The display this stream shows while no monitor switch is in force: its own, or for a guest
-    /// the one its owner's stream was prepared on.
+    /// the one its owner's stream was prepared on or left from.
     pub(super) fn prepared_display_target(&self) -> (String, u64) {
         let scope = self.scope.lock().unwrap().clone();
         (scope.part == Part::Follows)
             .then(|| scope.shared.leader())
             .flatten()
             .unwrap_or_else(|| self.display.lock().unwrap().clone())
+    }
+    /// The display guests of this stream see.
+    fn shown_to_guests(&self) -> (String, u64) {
+        let shared = self.override_state();
+        shared
+            .current()
+            .or_else(|| shared.leader())
+            .unwrap_or_else(|| self.display.lock().unwrap().clone())
+    }
+    fn waits_for_its_leader(&self) -> bool {
+        let scope = self.scope.lock().unwrap().clone();
+        scope.part == Part::Follows && scope.shared.left_alone()
     }
     pub(super) fn publish(&self, target: (String, u64)) {
         {

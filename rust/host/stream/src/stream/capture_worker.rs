@@ -496,7 +496,7 @@ impl Media {
                         let chosen = if reset_backend { kind.as_str() } else { chosen };
                         let on = reopen_on(
                             present,
-                            background,
+                            background || worker_targets.wait_for_their_player(),
                             &mut missing_since,
                             Instant::now(),
                         );

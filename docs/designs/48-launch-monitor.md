@@ -26,7 +26,7 @@ Streaming every monitor at once would need a capture, an encoder session and a s
 - A monitor that is gone, or a device that may not choose, gets the stream it would have had without a choice, and a launch warning says which of the two it was. A reconnect that takes its kept display is told again. No launch fails for it, and it does not reach the choice of the encoder.
 - The choice belongs to its launch. It is not saved on the PC.
 - A display kept for a reconnect serves only a launch that names the same monitor, and only while that monitor is on. One that was made while the monitor was away is kept until the monitor is back.
-- A guest sees the monitor the player streams, not the one the PC is set to. The streams of a game on a monitor share one switch scope, and the player's stream leads it: guests take its display from there, during a switch and after the player returned on another monitor (`rust/host/stream/src/stream/shared_display.rs`).
+- A guest sees the monitor the player streams, not the one the PC is set to. The streams of a game on a monitor share one switch scope, and the player's stream leads it: guests take its display from there, during a switch and after the player returned on another monitor (`rust/host/stream/src/stream/shared_display.rs`). When the player leaves after a switch, the scope keeps the monitor it left from until its stream leads again (`rust/host/stream/src/display_session/monitor_override.rs`).
 - `Ctrl+Alt+Shift+F1` to `F12` work as before, count the monitors in the same order, and return to the picked one when another disappears.
 
 ## Rules in Nightjar

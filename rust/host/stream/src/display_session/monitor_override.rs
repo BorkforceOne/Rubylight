@@ -14,6 +14,9 @@ struct OverrideState {
     /// The display of the stream that steers this scope, the last one while nobody does. A guest
     /// of a game on the PC's own monitor sees this one, whatever its launch was prepared on.
     leader: Option<PreparedTarget>,
+    /// The monitor the last owner had switched to when it left. The guests stay on it, not on the
+    /// one that stream was prepared on, until somebody leads again.
+    left_on: Option<(String, u64)>,
     /// Active owner streams bound to this override slot. Shared virtual displays
     /// and app-identity displays can have multiple simultaneous owner streams;
     /// disconnecting or resuming one preserves the live override while another
@@ -35,23 +38,39 @@ impl MonitorOverride {
         self.state.lock().unwrap().active.clone()
     }
 
-    /// The display its owner's stream was prepared on.
+    /// What guests see while no override is active: the display its owner's stream was prepared on,
+    /// or the monitor that owner left from.
     pub(super) fn leader(&self) -> Option<(String, u64)> {
-        let leader = self.state.lock().unwrap().leader.clone()?;
+        let leader = {
+            let state = self.state.lock().unwrap();
+            if state.left_on.is_some() {
+                return state.left_on.clone();
+            }
+            state.leader.clone()?
+        };
         Some(leader.lock().unwrap().clone())
     }
 
     /// Guests see `display` from now on, while no override is active.
     pub(super) fn lead(&self, display: &PreparedTarget) {
         let mut state = self.state.lock().unwrap();
-        if state
+        let returned = state.left_on.take().is_some();
+        let another = state
             .leader
             .as_ref()
-            .is_none_or(|leader| !Arc::ptr_eq(leader, display))
-        {
+            .is_none_or(|leader| !Arc::ptr_eq(leader, display));
+        if another {
             state.leader = Some(display.clone());
+        }
+        if returned || another {
             self.revision.fetch_add(1, Ordering::AcqRel);
         }
+    }
+
+    /// Whoever led this scope is away: only its guests may be left.
+    pub(super) fn left_alone(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        state.leader.is_some() && state.active_owners == 0
     }
 
     /// The leader's display is another one now.
@@ -82,11 +101,15 @@ impl MonitorOverride {
     }
 
     /// Unregisters an active owner stream from this switch scope, clearing the
-    /// override only when the last active owner leaves.
+    /// override only when the last active owner leaves. Its guests stay where it was
+    /// ([`Self::leader`]), in the same step: no reader sees them on another monitor.
     pub fn detach_owner(&self) {
         let mut state = self.state.lock().unwrap();
         state.active_owners = state.active_owners.saturating_sub(1);
-        if state.active_owners == 0 && state.active.take().is_some() {
+        if state.active_owners == 0
+            && let Some(shown) = state.active.take()
+        {
+            state.left_on = Some(shown);
             self.revision.fetch_add(1, Ordering::AcqRel);
         }
     }

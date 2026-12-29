@@ -103,7 +103,9 @@ A guest that loses its connection keeps its place and can come back. If the play
 
 Each guest gets **its own encoder on the owner's capture**. The guest's stream shares the virtual display the game is on, as **Stream here too** always has. It takes that display as it is and never changes the display's mode, HDR or scale. The capture is shared between streams of that display, so the GPU captures once. Each stream encodes it at its own codec, size, frame rate and bitrate.
 
-A game on one of the PC's own monitors works the same way. The guest sees the monitor the player streams, whatever monitor the PC's settings, the game or the guest's own device name. That holds from the first picture and wherever the player goes: a monitor picked before the start, `Ctrl+Alt+Shift+F1` to `F12` during the stream, a return on another monitor, and **Continue here** on another device. While the player is away, guests see the monitor the player streamed last. If that one is off, a join fails instead of showing another monitor.
+A game on one of the PC's own monitors works the same way. The guest sees the monitor the player streams, whatever monitor the PC's settings, the game or the guest's own device name. That holds from the first picture and wherever the player goes: a monitor picked before the start, `Ctrl+Alt+Shift+F1` to `F12` during the stream, a return on another monitor, and **Continue here** on another device. While the player is away, guests stay on the monitor the player streamed last, also when that is one it had switched to and not the one its stream started on. They move only when the player streams again. If that monitor is off, a join fails and a guest's stream ends instead of showing another monitor.
+
+When the player of a game on a virtual display switches to one of the PC's monitors and leaves from there, its guests go back to the game's virtual display.
 
 We chose this over sending every viewer one shared encoded stream because:
 

@@ -112,9 +112,9 @@ pub struct RunningApp {
     /// stays. None on a physical display, or before a stream showed it (a game
     /// the console started).
     pub display: Option<String>,
-    /// The PC's monitor its owner's stream was set up on, which is the one its guests see. None on
-    /// a virtual display, or before a stream showed it.
-    pub monitor: Option<String>,
+    /// The PC's monitor its owner streams or streamed last, which is the one its guests see. None
+    /// on a virtual display, or before a stream showed it.
+    pub monitor: Option<crate::display_session::PlayersMonitor>,
     pub generation: String,
     pub background: bool,
     undo: Vec<PrepCommand>,
