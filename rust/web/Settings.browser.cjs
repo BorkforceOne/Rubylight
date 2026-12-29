@@ -1023,3 +1023,51 @@ test('search results keep their places while a switch in them turns another sett
   });
   assert.deepEqual(writes, []);
 });
+
+test('resetting a disconnected card stages only its two keys and preserves the explicit encoder', async t => {
+  const { page, writes } = await fixture(t, {
+    adapter_name: 'Old card', adapter_pnp_id: 'OLD', encoder: 'nvenc', capture_window: 'window',
+  }, { gpus: [{ name: 'Current', vendor: 0x1002, pnp_id: 'NEW', luid: [1, 0] }] });
+  await page.goto(base + '/settings/expert');
+  await page.locator('#encoder').getByText('Only Windows Graphics Capture (WGC) can capture a single window.').waitFor();
+  await page.getByRole('button', { name: 'Use automatic GPU selection' }).click();
+  assert.deepEqual(writes, []);
+  await save(page);
+  assert.deepEqual(writes, [{ adapter_name: null, adapter_pnp_id: null }]);
+});
+
+test('pause controls follow the draft layout and do not clear a hidden timeout', async t => {
+  const { page, writes } = await fixture(t, {
+    dd_paused_virtual_display_timeout_secs: 743, dd_snapshot_restore_hotkey: 'F9',
+    virtual_display_mode: 'shared',
+  });
+  await page.goto(base + '/settings/picture');
+  await page.getByText('Ctrl+Alt+Shift+F9', { exact: true }).waitFor();
+  await openGroup(page, 'After a stream');
+  const hold = setting(page, 'dd_hold_layout_while_paused');
+  const timeout = setting(page, 'dd_paused_virtual_display_timeout_secs');
+  assert.equal(await hold.count(), 0);
+  assert.equal(await timeout.count(), 0);
+  await setting(page, 'dd_disconnect_behavior').getByRole('combobox').selectOption('keep_while_paused');
+  await hold.getByRole('switch').click();
+  await timeout.waitFor();
+  await hold.getByRole('switch').click();
+  await timeout.waitFor({ state: 'detached' });
+  await save(page);
+  assert.deepEqual(writes, [{ dd_disconnect_behavior: 'keep_while_paused' }]);
+});
+
+test('virtual device precedence is shown before saving and responds to PC playback', async t => {
+  const { page, writes } = await fixture(t, {}, {
+    audio_sinks: [{ id: 'loop', name: 'Headset', description: '', adapter: '', virtual_sink: false }],
+  });
+  await page.goto(base + '/settings/sound?setting=virtual_sink');
+  await setting(page, 'virtual_sink').getByRole('combobox').selectOption('loop');
+  const preview = fold(page, 'Audio devices').locator('.routing');
+  assert.equal(await page.locator('.routing').count(), 1);
+  await preview.getByText(/PC playback requests bypass/).waitFor();
+  await preview.getByText(/Preview · Headset/).waitFor();
+  await setting(page, 'play_audio_on_pc').getByRole('switch').click();
+  await preview.getByText(/Preview · System default/).waitFor();
+  assert.deepEqual(writes, []);
+});

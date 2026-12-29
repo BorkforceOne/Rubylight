@@ -12,6 +12,9 @@
   import McpSetupCard from '../components/settings/McpSetupCard.svelte';
   import PresetNote from '../components/settings/PresetNote.svelte';
   import SaveBar from '../components/settings/SaveBar.svelte';
+  import PictureRoute from '../components/settings/PictureRoute.svelte';
+  import AudioRoute from '../components/settings/AudioRoute.svelte';
+  import { displayControl, recoveryBeside, restoreChord } from '../components/settings/routing';
   import SettingRow from '../components/settings/SettingRow.svelte';
   import LanguageRow from '../components/settings/LanguageRow.svelte';
   import DisclosureMeta from '../components/settings/DisclosureMeta.svelte';
@@ -168,7 +171,8 @@
   );
   const cautions = $derived(stored === null ? [] : handSetCautions(described, values, edits, config));
 
-  const visible = (setting: Setting) => page.isSettingVisible(setting, values);
+  const visible = (setting: Setting) => page.isSettingVisible(setting, values)
+    && (linuxHost || displayControl(setting.key, values));
   const missing = (setting: Setting) => page.isSettingMissing(setting, values);
 
   type Group = LayoutGroup;
@@ -218,6 +222,22 @@
   );
 
   /** The tab's sections in page order, for its sticky contents: groups, and the panels that are not settings. */
+  const isGroupOpen = (item: Group) => {
+    if (!folds(item.name)) return true;
+    const fold = foldStatus(item.settings.concat(item.automatic ?? []), edits, config, pending);
+    return (foldOpen[item.name] ?? fold.customized > 0) || fold.mustOpen;
+  };
+  const virtualSinkShown = $derived.by(() => {
+    if (browsingResults) return results.some((result) => result.settings.some((s) => s.key === 'virtual_sink' && visible(s)));
+    if (start) return essentials.some((s) => s.key === 'virtual_sink' && visible(s));
+    return tabGroups.some((item) =>
+      isGroupOpen(item) && (
+        item.settings.some((s) => s.key === 'virtual_sink' && visible(s))
+        || (!!automaticOpen[item.name] && (item.automatic ?? []).some((s) => s.key === 'virtual_sink' && visible(s)))
+      ),
+    );
+  });
+
   const sections = $derived(
     start ? [] : page.buildTabSections(active.id, active.label, tabGroups, !!debugGroup, {
       security: SECURITY,
@@ -550,6 +570,20 @@
     onundo={() => { undo(setting.key); if (part) undo(part.key); }}
     oninvalid={(text) => setInvalid(setting.key, text)}
   />
+  {#if !linuxHost && setting.key === 'capture_window' && (model.value === 'window' || model.value === 'window_focus')}
+    <p class="host-note">Only Windows Graphics Capture (WGC) can capture a single window.</p>
+  {/if}
+  {#if !linuxHost && !inactive && recoveryBeside(setting.key, values)}
+    {@const chord = restoreChord(values.dd_snapshot_restore_hotkey)}
+    <div class="host-note">
+      <Button size="sm" href="/settings/picture?setting=dd_snapshot_restore_hotkey">Emergency restore hotkey</Button>
+      <strong>{chord || 'Off'}</strong>
+      {#if chord}Ends all streams and restores your monitors.{/if}
+    </div>
+  {/if}
+  {#if !linuxHost && !inactive && (setting.key === 'virtual_sink' ? virtualSinkShown : setting.key === 'play_audio_on_pc' && !virtualSinkShown)}
+    <AudioRoute {values} metadata={session.metadata} />
+  {/if}
   {#if setting.key === PRESET && (presetProblem || handSet.length || (!compact && preset.id !== 'balanced'))}
     <PresetNote description={compact ? '' : preset.description} problem={presetProblem} {handSet} />
   {/if}
@@ -573,6 +607,9 @@
 
 {#snippet rows(group: Group)}
   <div class="rows">
+    {#if !linuxHost && group.settings.some(item => item.key === 'encoder' || item.key === 'virtual_display_mode')}
+      <PictureRoute {values} metadata={session.metadata} onautomatic={() => { reset('adapter_name'); reset('adapter_pnp_id'); }} />
+    {/if}
     <!-- Keyed by object: a key may be listed in two categories. -->
     {#each group.settings as setting (setting)}
       {@render row(setting, !visible(setting))}

@@ -91,6 +91,10 @@ export const schema: Schema = {
     .filter(setting => !setting.pending || ALWAYS_ON.includes(setting.key))
     .map(setting => (ALWAYS_ON.includes(setting.key) ? asDebugSwitch(setting) : setting))
     .map(setting => (DIAGNOSTICS.includes(setting.key) ? asDiagnostic(setting) : setting))
+    .map(setting => !linuxHost && setting.key === 'virtual_sink' ? {
+      ...setting,
+      details: 'PC playback requests bypass the virtual device. Background streams use it even when PC playback is requested.',
+    } : setting)
     .map(setting => ({ ...setting, advanced: !basicKeys.has(setting.key) })),
 };
 
@@ -256,6 +260,10 @@ function grouped(list: readonly Setting[], tab: TabId, name: (setting: Setting) 
     if (AUTOMATIC_KEYS.has(setting.key) && setting.key !== input.requested && (input.automaticOpen?.[key] || !input.changed(setting))) {
       (group.automatic ??= []).push(setting);
     } else {
+      // Pair the physical display with its action, after the virtual display choices.
+      if (!linuxHost && setting.key === 'dd_configuration_option' && group.settings[0]?.key === 'output_name') {
+        group.settings.push(group.settings.shift()!);
+      }
       group.settings.push(setting);
     }
   }
