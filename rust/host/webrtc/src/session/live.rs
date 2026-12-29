@@ -22,7 +22,7 @@ use butterpollo_stream::{
 use std::{
     net::{IpAddr, SocketAddr, UdpSocket},
     sync::{Arc, atomic::AtomicBool},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 /// Why an answered session did not start.
@@ -98,13 +98,9 @@ pub(super) async fn prepare(
         // NACK and RTX are always enabled for video recovery.
         rtx: true,
     };
-    let mut rtc = sdp::rtc_config(&spec)?.build(Instant::now());
     // `bind_socket` binds a single-family unicast socket on `local`, so advertise only addresses
     // this socket can actually receive on.
-    for candidate in collect_local_candidates(local, &[]) {
-        rtc.add_local_candidate(candidate);
-    }
-    let offer = sdp::create_offer(&mut rtc, &spec)?;
+    let (rtc, offer) = sdp::fresh_offer(&spec, || collect_local_candidates(local, &[]))?;
     Ok(Prepared {
         socket: Some(socket),
         local,

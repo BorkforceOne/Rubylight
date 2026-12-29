@@ -318,6 +318,32 @@ pub fn rtc_config(spec: &OfferSpec) -> Result<RtcConfig> {
     Ok(config)
 }
 
+/// str0m checks random MIDs against established media, but all three sections
+/// here are pending together. Rebuild the peer on collision so the SDP, pending
+/// changes and channel allocations always describe the same offer.
+pub(crate) fn fresh_offer(
+    spec: &OfferSpec,
+    candidates: impl Fn() -> Vec<str0m::Candidate>,
+) -> Result<(Rtc, Offer)> {
+    for _ in 0..3 {
+        let mut rtc = rtc_config(spec)?.build(std::time::Instant::now());
+        for candidate in candidates() {
+            rtc.add_local_candidate(candidate);
+        }
+        let offer = create_offer(&mut rtc, spec)?;
+        if distinct_mids(&offer.sdp) {
+            return Ok((rtc, offer));
+        }
+    }
+    bail!("could not assign distinct WebRTC media IDs")
+}
+
+fn distinct_mids(sdp: &str) -> bool {
+    let mut mids = sdp.lines().filter_map(|line| line.strip_prefix("a=mid:"));
+    matches!((mids.next(), mids.next(), mids.next(), mids.next()),
+        (Some(a), Some(b), Some(c), None) if a != b && a != c && b != c)
+}
+
 /// Add the media and the two host-created DataChannels to a fresh Rtc and return the edited offer.
 pub fn create_offer(rtc: &mut Rtc, spec: &OfferSpec) -> Result<Offer> {
     let mut api = rtc.sdp_api();
@@ -726,10 +752,7 @@ pub mod testing {
     /// The host's Rtc (ICE-lite) and the offer text for it.
     pub fn host_offer(spec: &OfferSpec, addr: SocketAddr) -> (Rtc, Offer) {
         install_crypto();
-        let mut rtc = rtc_config(spec).unwrap().build(Instant::now());
-        rtc.add_local_candidate(Candidate::host(addr, "udp").unwrap());
-        let offer = create_offer(&mut rtc, spec).unwrap();
-        (rtc, offer)
+        fresh_offer(spec, || vec![Candidate::host(addr, "udp").unwrap()]).unwrap()
     }
 
     /// A browser-like client: full ICE, the same codecs, raw packets on so tests can read headers.

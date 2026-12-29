@@ -660,17 +660,13 @@ async fn prepare(
     };
     let bound = socket.local_addr().context("reading the media address")?;
     tracing::info!(media = %bound, advertised = ?advertised, "guest offer's host candidate");
-    let mut rtc = sdp::rtc_config(spec)?.build(Instant::now());
     let mut extra_ips = Vec::new();
     if let Some(host) = advertised
         && let Some(public) = advertised_address(host, bound.ip()).await
     {
         extra_ips.push(public);
     }
-    for candidate in collect_local_candidates(bound, &extra_ips) {
-        rtc.add_local_candidate(candidate);
-    }
-    let offer = sdp::create_offer(&mut rtc, spec)?;
+    let (rtc, offer) = sdp::fresh_offer(spec, || collect_local_candidates(bound, &extra_ips))?;
     Ok(Prepared {
         socket,
         local: bound,

@@ -18,6 +18,21 @@ fn video_section_of(sdp: &str) -> Vec<String> {
 }
 
 #[test]
+fn pending_media_and_data_channels_must_have_distinct_ids() {
+    for (audio, data, valid) in [
+        ("b", "c", true),
+        ("a", "c", false),
+        ("b", "a", false),
+        ("b", "b", false),
+    ] {
+        let sdp = format!(
+            "m=video 9\r\na=mid:a\r\nm=audio 9\r\na=mid:{audio}\r\nm=application 9\r\na=mid:{data}\r\n"
+        );
+        assert_eq!(distinct_mids(&sdp), valid);
+    }
+}
+
+#[test]
 fn offer_has_one_codec_at_the_fixed_payload_type() {
     for (codec, name) in [
         (VideoCodec::H264, "H264/90000"),
