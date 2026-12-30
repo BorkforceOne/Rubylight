@@ -38,6 +38,7 @@ pub fn prepare(
     let (making, ready) = mpsc::channel();
     let generation = advance();
     if !encoder::software(config) && crate::device_loss::DeviceLost::selected(config).is_none() {
+        encoder::apply_gpu_priority(config);
         let adapter = config.get("adapter_name", "").to_owned();
         let pnp_id = config.get("adapter_pnp_id", "").to_owned();
         let setting = config.get("encoder", "auto").to_owned();

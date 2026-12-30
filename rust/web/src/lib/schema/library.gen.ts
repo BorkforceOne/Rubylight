@@ -69,6 +69,16 @@ export const settings: Setting[] = [
     default: false,
   },
   {
+    key: 'gamescope_provider',
+    label: 'Gamescope to use',
+    description: 'Automatic uses Rubylight’s own Gamescope when it is installed, for HDR and even frame timing. Choose the system’s if a game has trouble with it.',
+    details: 'A change counts from the next game start. If Rubylight’s own Gamescope can’t start, the system’s takes over.',
+    category: 'library',
+    group: 'App behavior',
+    control: { kind: 'select', options: [{ value: 'auto', label: 'Automatic' }, { value: 'system', label: 'The system’s Gamescope' }] },
+    default: 'auto',
+  },
+  {
     key: 'gamescope_close_steam',
     label: 'Close idle Steam before a Gamescope game',
     description: 'Ask Steam to exit so the private display can start it. Leave off to keep Steam open on the desktop.',
