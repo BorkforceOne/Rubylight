@@ -72,7 +72,6 @@ GET /api/native/v1/capabilities
 | `workstation.workspaces.v1` | only for the verified controller with View streams and an explicit Work control grant | [Workstation workspaces](#workstation-workspaces) |
 | `workstation.control.v1` | only while a real, verified Work provider is registered, for the paired device with a live Work grant (view or control) on its access path; never from a gaming grant or a second screen | [Workstation control](#workstation-control) |
 | `workstation_agent` | for a device with View, Launch or Host control | [Workstation AI agent supervision](#workstation-ai-agent-supervision-workstation_agent) |
-| `stream.measurement` | View or Launch | [Encoder and link observations](#encoder-and-link-observations) |
 | `stream.doctor_v2` | for a device with View or Launch | [Stream Doctor](#stream-doctor-streamdoctor_v2) |
 
 - `permissions` belongs to the calling device. `list`, `view` and `launch` are the List apps, View streams and Launch apps bits. `host_control` is the device's **Host control** grant (see [The host control permission](#the-host-control-permission)), and `usb` and `shared_folders` are described with their features. `file_upload` and `file_download` (bits `1 << 18` and `1 << 19`) are missing from hosts before file transfer and decode as `false`. `coop_join` is whether the device may join co-op games (Launch apps and its **Can join co-op games** setting, which follows Launch apps until set), never a permission bit; hosts before 3.0 leave it out, which decodes as `false`. `restart_shutdown` is the device's **Restart and shut down PC** grant (see Power and update); older hosts leave it out. `pairing_approve` is the device's **Approve new devices** grant (see Approve a device), which is not implied by Host control and is reported apart from it; older hosts leave it out. With a feature listed but its permission off, the client shows the control disabled, with the sentence from the matching error (for example "Turn on Host control for this device in the Rubylight console").
@@ -157,39 +156,11 @@ All paths start with `/api/native/v1`. "Owner" means the caller owns the current
 | POST | `/pairing/approve` `{"id", "pin"}` | **approve new devices** or **host control** | PairingApproved `{"name"}` once the device has paired. 403 `permission_required`, 404 `not_found`, 409 `pairing_ended`, `pairing_cooldown` or `pairing_unconfirmed`, 422 `wrong_pin` or `invalid_value` |
 | POST | `/pairing/deny` `{"id"}` | **approve new devices** or **host control** | PairingRequests: those still waiting. 404 `not_found` |
 | POST | `/coop/join` `{"session": N}` | Launch; **Can join co-op games** to take another device's free slot | Joined `{"session", "slot", "app_id"}`: the slot is held until this device launches `app_id`. 403 `permission_required`, 409 `no_session` or `coop_refused`, 503 `temporarily_unavailable` while Nucleus Co-op cannot run |
-| GET | `/stream/measurement` | View or Launch | [Recent encoder measurements](#encoder-and-link-observations) |
 | GET | `/stream/doctor` | View or Launch | DoctorSnapshot (feature `stream.doctor_v2`, see [Stream Doctor](#stream-doctor-streamdoctor_v2)) |
 | POST | `/stream/doctor/apply` `{"action", "remedy", "trial_id"?}` | Launch, the stream's owner | DoctorSnapshot after it. 409 `no_session` or `not_session_owner`, 422 `not_writable` (`message` says why) or `invalid_value` |
 | GET | `/usb/tunnel` | `usb`, a token from `0x553A` | 101, then USB/IP (feature `usb`, see [USB forwarding](#usb-forwarding)) |
 
 Permission bits are the existing ones: List `1 << 24`, View `1 << 25`, Launch `1 << 26`, Upload files `1 << 18`, Download files `1 << 19`. Host control and Approve new devices are separate per-device flags (see below).
-
-## Encoder and link observations
-
-With `stream.measurement`, GET `/stream/measurement` returns the [timing fixture](../client/protocol/native-api/tests/fixtures/measurement.json)
-shape over paired HTTPS. The host checks View or Launch again (403 without either).
-Replace prior observations on every successful reply, including an empty array. Include
-the opaque fingerprint in the PC key. A change of capture backend, GPU, driver, encoder
-or preset invalidates older observations. No device, app, address or path appears in the reply.
-
-The host retains up to 32 successful observations for this process and at most one day.
-Each describes an exact codec, size and whole fps. The last two seconds must include at least
-20 frames and reach 95% of the mode rate. For each mode the host reports the largest observed
-encode p95 in microseconds and highest delivered bitrate in kbps across these windows.
-This is evidence for ordinary 8-bit 4:2:0 streams only. The first-packet codec check cannot
-supply a percentile. Reading this endpoint never runs an encoder.
-
-The same offer enables a short form of the existing paired HTTPS GET
-`/pyrowave-udp-probe?idle=<32 hex digits>` outside the native prefix.
-Use a fresh random token. Only while pairing or idle on this PC's page, on a known
-unmetered network without a local stream, allow 500 ms including discovery.
-The host refuses unpaired callers (401), invalid tokens (400), active or starting
-streams (409) and repeated checks (429). Each pull to the HTTPS peer's
-`X-PyroWave-Udp-Port` carries the ASCII token and a one-byte burst index (0 through 23).
-The host replies only to the same IP, with 48 datagrams of 1440 bytes per pull,
-echoing those fields followed by the packet index (0 through 47). Pull again on completion or after 18 ms.
-Require the final HTTPS body `ok`. Input, page exit and launch cancel the dedicated client.
-At most 1,658,880 UDP reply bytes leave the host. A new stream stops the sender.
 
 ## Library
 

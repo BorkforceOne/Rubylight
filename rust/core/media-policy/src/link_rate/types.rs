@@ -95,8 +95,9 @@ pub(super) const EXCESS_CREDIT_CAP: i64 = 64;
 pub const DELIVERED_PERCENT: u64 = 85;
 /// One cut lowers the target by at least 15 % ...
 pub const MAX_CUT_PERCENT: u64 = 85;
-/// ... and a first cut at most by half, so one late or inflated estimate
-/// cannot collapse the stream. A further cut inside [`EVIDENCE_WINDOW`] is
+/// ... and an ordinary first cut by at most half. During sustained startup
+/// failure, verified packet loss can justify two such cuts at once.
+/// A further cut inside [`EVIDENCE_WINDOW`] is
 /// not held to half (see [`REPEAT_CUT_FLOOR_BPS`]).
 pub const MIN_CUT_PERCENT: u64 = 50;
 /// A further cut within [`EVIDENCE_WINDOW`] of the last one is not held to
@@ -352,6 +353,8 @@ pub(super) struct Sent {
     /// upstream `moonlight-common-c` (`RtpVideoQueue.c:644`) emits as a stale report
     /// when Block 0 of a multi-block frame is completely lost.
     pub(super) clean_status: bool,
+    /// Missing packets in the first unrepaired ordinary block during startup.
+    pub(super) startup_missing: u32,
     /// `Events::window_gen` when `packets` were added to `Events::sent`, so reconciling
     /// a pre-recorded frame after a 500 ms window roll/clear never double-counts packets.
     pub(super) window_gen: u64,
@@ -407,6 +410,8 @@ pub(super) struct Events {
     /// have been reported yet (feedback lag), so the loss share is measured
     /// only up to here.
     pub(super) last_loss: Option<u32>,
+    /// Offered wire rate and packet loss when almost every opening frame failed.
+    pub(super) startup_delivery: Option<(u64, f64)>,
     /// During a latch watch: a keyframe the client could not rebuild, or a
     /// keyframe request made while no keyframe had arrived whole since the
     /// latch. Either shows the latch did not fix the loss.
@@ -435,6 +440,7 @@ impl Events {
         self.hot = 0;
         self.first_loss = None;
         self.last_loss = None;
+        self.startup_delivery = None;
         self.latch_failed = false;
     }
     pub(super) fn lost(&mut self, frame: u32) {

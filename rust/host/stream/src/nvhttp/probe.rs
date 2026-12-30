@@ -111,7 +111,7 @@ pub(super) async fn bandwidth_probe(
     )
         .into_response()
 }
-pub(super) async fn probe_refused_async(
+async fn probe_refused_async(
     h: &Shared,
     limiter: fn(&crate::state::Host) -> &Mutex<butterpollo_media_policy::bandwidth_probe::Limiter>,
     client: Client,
@@ -271,9 +271,6 @@ pub(super) async fn pyrowave_udp_probe(
     Query(args): Query<Args>,
 ) -> Response {
     static RUNNING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if let Some(token) = args.get("idle") {
-        return super::idle_probe::reply(h, connection, token).await;
-    }
     if authenticated(&h, &connection, 0).is_err() {
         return StatusCode::UNAUTHORIZED.into_response();
     }

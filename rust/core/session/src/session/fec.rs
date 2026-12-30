@@ -237,7 +237,7 @@ impl<P, A> Session<P, A> {
                 block,
                 butterpollo_media_policy::performance::Block::Unrecoverable
             );
-            let (keyframe, network_loss, outcome) = {
+            let (keyframe, network_loss, startup_loss, outcome) = {
                 let mut loss = self.keyframe_loss.lock().unwrap();
                 if loss.is_abandoned(frame) {
                     return;
@@ -248,7 +248,8 @@ impl<P, A> Session<P, A> {
                     let latched = loss.unrecoverable(frame, last_sent.unwrap(), period, now);
                     (latched, loss.take_ignored())
                 });
-                (keyframe, network_loss, outcome)
+                let startup_loss = failed && !network_loss && loss.startup_window(now);
+                (keyframe, network_loss, startup_loss, outcome)
             };
             let status_received =
                 u32::from(status.received_data) + u32::from(status.received_parity);
@@ -264,7 +265,7 @@ impl<P, A> Session<P, A> {
                 self.audio_redundancy_active
                     .store(active, Ordering::Release);
             }
-            self.link_status_parsed(&status, network_loss, keyframe, now);
+            self.link_status_parsed(&status, network_loss, startup_loss, keyframe, now);
             if let Some((latched, ignored)) = outcome {
                 self.report_keyframe_loss_for_epoch(latched, ignored, path_epoch);
                 if self.host_fec_on.load(Ordering::Acquire) {

@@ -958,8 +958,6 @@ impl Host {
             launch_cancel: Mutex::new(None),
             power: Default::default(),
             bandwidth_probes: Default::default(),
-            idle_probes: Default::default(),
-            measured: Default::default(),
             pyrowave_probes: Mutex::new(butterpollo_media_policy::bandwidth_probe::Limiter::new(
                 butterpollo_media_policy::bandwidth_probe::PYROWAVE,
             )),
