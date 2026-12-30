@@ -386,15 +386,20 @@ fn measured_start_uses_one_wire_budget_then_climbs_to_the_full_ceiling() {
     let change = rig.lr.take_change().unwrap();
     assert_eq!(change.reason, "rate_check");
     assert_eq!(change.delivered_kbps, 15_000);
-    assert_eq!(rig.lr.current, 12_750_000);
+    assert_eq!(rig.lr.current, 15_000_000);
+    assert_eq!(rig.lr.bad, Some(15_000_000));
     assert_eq!(rig.lr.ceiling_kbps(), 40_000);
     assert_eq!(rig.lr.learned_bps(), 0);
     assert_eq!(
-        rig.lr.budget().encoder_kbps(12_750_000, 40_000, 20, period),
+        rig.lr.budget().encoder_kbps(15_000_000, 40_000, 20, period),
         change.to_kbps
     );
     rig.kbps = change.to_kbps;
+    rig.clean(2_100);
+    assert!(rig.lr.current > 15_000_000 && rig.lr.current < 15_000_000 * 9 / 8);
+    assert_eq!(rig.lr.bad, Some(15_000_000));
     rig.clean(60_000);
+    assert_eq!(rig.lr.bad, None);
     assert_eq!(rig.lr.state(), State::Full);
     assert_eq!(rig.lr.ceiling_kbps(), 40_000);
 }

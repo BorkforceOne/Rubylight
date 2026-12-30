@@ -491,13 +491,19 @@ impl LinkRate {
         if delivered >= ceiling {
             return;
         }
-        let total = (delivered * DELIVERED_PERCENT / 100).max(self.floor_total(fec, period));
+        // The check counts total wire bytes, like current and bad. Unlike
+        // a loss estimate from a few broken frames it already filled the
+        // path twice. WireBudget reserves audio and 10% video headroom.
+        let total = delivered.max(self.floor_total(fec, period));
         let to_kbps = self.kbps_for(total, fec, period);
         if to_kbps >= self.ceiling_kbps {
             return;
         }
         self.current = total;
         self.good = total;
+        // Cross the measured edge one small step at a time. A confirmed
+        // step above it clears bad, even on the first stream.
+        self.bad = Some(delivered);
         self.state = State::Limited;
         self.reason = "rate_check";
         self.next_probe = Some(now + HOLD);
