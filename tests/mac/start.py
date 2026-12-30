@@ -7,7 +7,7 @@ Needs requests and cryptography, and the console built with `RUBYLIGHT_TARGET=ma
 It binds to loopback, writes only to a temporary folder, and stops the one process it started. It starts no
 stream, so it needs no permission and leaves the screen asleep; stream.py does that.
 """
-import argparse, hashlib, json, os, pathlib, signal, subprocess, sys, tempfile, time, uuid
+import argparse, hashlib, json, os, pathlib, signal, socket, subprocess, sys, tempfile, time, uuid
 import requests
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -101,8 +101,16 @@ def main():
                 assert codecs & 0x101 == 0x101, 'every Apple silicon Mac encodes H.264 and HEVC'
                 open_files = [f.name for f in profile.rglob('*') if f.is_file() and f.suffix in ('.pem', '.key') and f.stat().st_mode & 0o077]
                 assert not open_files, f'others may read {open_files}'
+                play = requests.get(f'https://127.0.0.1:{a.port + 2}/play/', verify=False, timeout=5)
+                assert play.ok and '<html' in play.text.lower(), 'browser play page missing'
+                assert not any(w['code'] == 'guest_port' for w in console.get(web + '/api/meta', timeout=5).json()['warnings'])
                 print(f'stopped in {stop(host):.2f} s')
-                host, took = start(exe, profile, a.port, out)
+                with socket.create_server(('127.0.0.1', a.port + 2)):
+                    host, took = start(exe, profile, a.port, out)
+                    web, console, _ = owner(a.port)
+                    warnings = console.get(web + '/api/meta', timeout=5).json()['warnings']
+                    assert any(w['code'] == 'guest_port' for w in warnings), 'busy guest port went unreported'
+                    print('PASS play page served, occupied guest port reported and console still usable')
                 assert client.info().findtext('PairStatus') == '1', 'the pairing was lost'
                 print(f'restarted in {took:.2f} s, still paired'); stop(host); host = None
             except BaseException:
