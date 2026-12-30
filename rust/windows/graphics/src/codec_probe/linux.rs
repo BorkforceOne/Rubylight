@@ -1,6 +1,6 @@
 //! The AMD check owns the card until the helper exits, even when a
 //! launch cancels it while the kernel is still doing driver work.
-use super::{Crashed, Interrupted, TimedOut, UserChild};
+use super::{Crashed, Interrupted, SessionNotReady, TimedOut, UserChild};
 use crate::encoder::{CheckBusy, ChildCheck};
 use anyhow::Error;
 use std::time::Duration;
@@ -13,10 +13,21 @@ pub(super) fn admission(error: Error) -> Error {
     }
 }
 
+// Let the existing bounded sign-in retry handle a helper that could
+// not receive its task. The driver has not been tested yet.
+pub(super) fn before_dispatch(error: Error) -> Error {
+    if error.is::<Crashed>() || error.is::<TimedOut>() {
+        SessionNotReady(error.to_string()).into()
+    } else {
+        error
+    }
+}
+
 fn failed(dispatched: bool, error: &Error, code: Option<u32>) -> bool {
     dispatched
         && (error.is::<TimedOut>()
             || error.is::<Crashed>()
+            || crate::device_loss::DeviceLost::from_error(error).is_some_and(|loss| loss.fatal())
             || !error.is::<Interrupted>() && code.is_some_and(|c| c != 0))
 }
 
@@ -111,6 +122,7 @@ mod tests {
         for error in [Error::new(TimedOut), Crashed::new("GPU reset").into()] {
             assert!(!failed(false, &error, Some(1)));
             assert!(failed(true, &error, None));
+            assert!(before_dispatch(error).is::<SessionNotReady>());
         }
     }
 }

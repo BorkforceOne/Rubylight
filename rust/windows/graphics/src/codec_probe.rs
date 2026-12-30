@@ -398,10 +398,15 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
     let mut dispatched = false;
     let result = exchange(request, stop, &*worker, &*pipe, &mut dispatched);
     #[cfg(target_os = "linux")]
-    if let Some(lease) = lease
-        && let Err(error) = &result
-    {
-        linux::finish(lease, worker, dispatched, error);
+    if let Some(lease) = lease {
+        return result.map_err(|error| {
+            linux::finish(lease, worker, dispatched, &error);
+            if dispatched {
+                error
+            } else {
+                linux::before_dispatch(error)
+            }
+        });
     }
     result
 }
