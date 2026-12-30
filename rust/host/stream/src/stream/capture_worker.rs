@@ -205,7 +205,10 @@ impl Source {
         *self.backend.lock().unwrap()
     }
 
-    pub(super) fn attach_target(&self, prepared: &Arc<crate::display_session::Ready>) {
+    fn attach_target(&self, prepared: &Arc<crate::display_session::Ready>, hdr: bool) {
+        if hdr {
+            self.targets.hdr_joined.store(true, Ordering::Release);
+        }
         self.targets.attach(prepared);
     }
 
@@ -282,7 +285,7 @@ impl Media {
             &IN_FLIGHT_CAPTURES,
             key,
             |source| source.check().is_ok(),
-            |source| source.attach_target(&prepared),
+            |source| source.attach_target(&prepared, hdr),
         )? {
             SingleFlight::Ready(existing) => return Ok(existing),
             SingleFlight::Leader(flight) => flight,
@@ -338,6 +341,9 @@ impl Media {
                 // Duplicate the desktop that is showing, including the secure
                 // desktop of a UAC prompt or the lock screen.
                 butterpollo_win_io::input::follow_input_desktop();
+                // Keep the original format order on an SDR-only fallback.
+                let mut opened_for_hdr = hdr;
+                let wants_hdr = || hdr || worker_targets.hdr_joined.load(Ordering::Acquire);
                 let mut cursor_policy_rev = 0u64;
                 let opened = open_first(
                     || worker_targets.capture_target(),
@@ -345,7 +351,7 @@ impl Media {
                         wb::open_capture(
                             &target.0,
                             &kind,
-                            hdr,
+                            wants_hdr(),
                             &capture_config,
                             capture_warnings.clone(),
                         )
@@ -521,7 +527,7 @@ impl Media {
                                 match wb::open_capture(
                                     &next.0,
                                     stream_kind,
-                                    hdr,
+                                    wants_hdr(),
                                     &capture_config,
                                     capture_warnings.clone(),
                                 ) {
@@ -543,7 +549,7 @@ impl Media {
                                         match wb::open_capture(
                                             &next.0,
                                             fallback_kind,
-                                            hdr,
+                                            wants_hdr(),
                                             &capture_config,
                                             capture_warnings.clone(),
                                         ) {
@@ -577,7 +583,7 @@ impl Media {
                                         wb::open_capture(
                                             &primary,
                                             primary_kind,
-                                            hdr,
+                                            wants_hdr(),
                                             &capture_config,
                                             capture_warnings.clone(),
                                         )
@@ -769,7 +775,12 @@ impl Media {
                             && butterpollo_win_graphics::capture::display_present(&next.0);
                         // A foldable's display is about to change its size: the capture goes
                         // first, and opens again when `reopen` finds that over.
-                        let restart = worker.take_device_restart()? || target_watch.changing();
+                        // Native Windows capture already carries the display's
+                        // full range. Only a fallback opened in SDR needs upgrading.
+                        let upgrade = !opened_for_hdr && wants_hdr();
+                        opened_for_hdr |= upgrade;
+                        let restart = worker.take_device_restart()? || target_watch.changing()
+                            || (upgrade && current_backend == "ddx");
                         // The app's window found, minimised or restored on the same display
                         // and not recreated: the new target opens on the capture's own device
                         // and the encoder keeps going. A device problem, another display or
@@ -785,7 +796,7 @@ impl Media {
                                 active_capture.as_mut().expect("active capture"),
                                 &next.0,
                                 &kind,
-                                hdr,
+                                wants_hdr(),
                                 &capture_config,
                                 capture_warnings.clone(),
                             )
@@ -1424,7 +1435,7 @@ impl Media {
             &self.captures,
             latest,
             |source| source.check().is_ok(),
-            |source| source.attach_target(&prepared),
+            |source| source.attach_target(&prepared, hdr),
         ))
     }
 }

@@ -279,6 +279,36 @@ fn a_joined_stream_leaves_the_displays_hdr_scale_and_mode_alone() {
 }
 
 #[test]
+#[cfg(windows)]
+fn a_joined_sdr_viewer_accepts_the_owners_hdr_only_on_automatic() {
+    let auto = Config::default();
+    let forced = Config::parse("dd_hdr_option=force_off").unwrap();
+    let wanted = joined_hdr_request(&auto, true, false, Some(false));
+    let warnings = Arc::new(Warnings::default());
+    let report = ModeReport::new(
+        warnings.clone(),
+        joined_report(Rate(60_000), wanted),
+        60_000,
+    )
+    .shared();
+    report.publish(Ok((1600, 900, 60_000, true)));
+    assert!(codes(&warnings).is_empty());
+    assert_eq!(joined_hdr_mismatch(true, wanted, Some(true)), None);
+    assert_eq!(
+        joined_hdr_request(&auto, true, true, Some(true)),
+        Some(true)
+    );
+    assert_eq!(
+        joined_hdr_request(&auto, false, false, Some(false)),
+        Some(false)
+    );
+    assert_eq!(
+        joined_hdr_request(&forced, true, false, Some(false)),
+        Some(false)
+    );
+}
+
+#[test]
 fn only_a_joined_stream_with_other_hdr_than_its_display_is_logged() {
     assert_eq!(
         joined_hdr_mismatch(true, Some(true), Some(false)),

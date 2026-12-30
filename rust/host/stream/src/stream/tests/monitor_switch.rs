@@ -162,7 +162,7 @@ fn switch_scope_shares_capture_across_streams_on_same_virtual_display_and_isolat
     );
 
     // Compatible settings on the same shared virtual display produce identical CaptureKeys,
-    // while incompatible capture settings (HDR, backend, zero-copy) or separate virtual displays
+    // while incompatible capture settings (backend, zero-copy) or separate virtual displays
     // still separate CaptureKeys.
     let key_for = |kind: &str,
                    output: &str,
@@ -208,17 +208,15 @@ fn switch_scope_shares_capture_across_streams_on_same_virtual_display_and_isolat
             &joined_vd
         )
     );
-    assert_ne!(
-        shared_key_a,
-        key_for(
-            "idd-push",
-            r"\\.\DISPLAY31",
-            true,
-            &config,
-            &session_b,
-            &shared_b
-        )
+    let shared_hdr = key_for(
+        "idd-push",
+        r"\\.\DISPLAY31",
+        true,
+        &config,
+        &session_b,
+        &shared_b,
     );
+    assert_eq!(shared_key_a == shared_hdr, cfg!(windows));
     assert_ne!(
         shared_key_a,
         key_for(

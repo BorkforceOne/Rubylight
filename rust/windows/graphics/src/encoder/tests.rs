@@ -4,6 +4,15 @@
 use super::*;
 
 #[test]
+fn amf_opening_timeout_is_not_a_compute_queue_failure() {
+    let error = anyhow::Error::new(crate::amf::OpeningBusy);
+    assert!(!retries_on_graphics(&error));
+    let message = format!("{:#}", amf_failed(error, "Radeon"));
+    assert!(message.contains("restart Rubylight"));
+    assert!(!message.contains("update the AMD"));
+}
+
+#[test]
 fn amf_failure_names_the_adapter_and_console_recovery() {
     let message = format!(
         "{:#}",

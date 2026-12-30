@@ -68,19 +68,23 @@ pub(super) fn size_failed(
     adapter: &str,
 ) -> Option<anyhow::Error> {
     let size = error.downcast_ref::<SizeTooLarge>()?;
-    Some(anyhow::anyhow!(
-        "{encoder} could not start on {adapter}: {size}"
-    ))
+    Some(
+        anyhow::Error::new(size.clone()).context(format!("{encoder} could not start on {adapter}")),
+    )
 }
 
 /// Whether an AMF encoder that failed with a compute queue is tried again on
-/// the graphics queue: not for a size the encoder cannot take on any queue.
+/// the graphics queue. Queue choice cannot change a size limit or let
+/// two encoders open at once.
 pub(super) fn retries_on_graphics(error: &anyhow::Error) -> bool {
-    error.downcast_ref::<SizeTooLarge>().is_none()
+    !error.is::<SizeTooLarge>() && !error.is::<crate::amf::OpeningBusy>()
 }
 
 /// What a stream reports when AMF does not start on `adapter`.
 pub(super) fn amf_failed(error: anyhow::Error, adapter: &str) -> anyhow::Error {
+    if error.is::<crate::amf::OpeningBusy>() || error.is::<NotOnThisGpu>() {
+        return error.context(format!("AMF could not start on {adapter}"));
+    }
     if let Some(size) = size_failed(&error, "AMF", adapter) {
         return size;
     }
