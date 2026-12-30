@@ -305,7 +305,13 @@ impl LinkRate {
                 return false;
             }
             let flat = excess.abs_diff(before) <= slack;
-            if flat || self.queue_steps >= QUEUE_STEPS_MAX {
+            // The first cut is capped at half. When both video and the
+            // round trip are still far behind, try one ordinary queue step
+            // before accepting a full buffer as the new propagation delay.
+            let full = self.queue_steps == 1
+                && excess >= QUEUE_FULL_MARGIN
+                && self.video_still_queued(now);
+            if (flat && !full) || self.queue_steps >= QUEUE_STEPS_MAX {
                 // A slower route, or a flow that keeps the queue full whatever
                 // the stream sends. Only the queue's own floor is re-learned:
                 // `minimum_rtt` stays, so `rtt_elevated` keeps holding probes

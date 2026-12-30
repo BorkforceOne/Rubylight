@@ -83,3 +83,67 @@ fn healthy_progress_a_pause_or_a_flat_delay_step_keeps_the_requested_rate() {
         .is_none()
     );
 }
+
+/// A fresh ping may still name the same picture during a pause, even on a busy stream.
+#[test]
+fn video_pauses_and_host_gaps_are_not_a_slow_wireless_link() {
+    for (host, duration) in [
+        (false, 200),
+        (false, 250),
+        (false, 300),
+        (false, 400),
+        (true, 250),
+        (true, 300),
+        (true, 500),
+    ] {
+        let mut cuts = 0;
+        for phase in (0..100u32).step_by(5) {
+            let stream = Negotiated {
+                client_wireless: true,
+                fps: 120,
+                ..stream(50_188)
+            };
+            let mut rate = LinkRate::new(true, &stream, 0, 20);
+            let start = Instant::now();
+            let mut last = 0;
+            let pause = 1000 + phase..1000 + phase + duration;
+            for at in (0..=2000u32).step_by(4) {
+                let now = start + Duration::from_millis(u64::from(at));
+                if at % 8 == 0 && !(host && pause.contains(&at)) {
+                    let frame = at / 8 + 1;
+                    rate.on_sent(frame, 48, 69_000, now);
+                    if !pause.contains(&at) {
+                        last = frame;
+                    }
+                }
+                if at % 100 == 0 {
+                    rate.on_ping(now, &progress_ping(last));
+                }
+                let rtt = Duration::from_millis(if at < 900 { 7 } else { 10 });
+                rate.tick(now, rtt, 20, Duration::from_micros(8333), 50_188, true);
+                if rate.take_change().is_some() {
+                    cuts += 1;
+                    break;
+                }
+            }
+        }
+        eprintln!("pause host={host} duration={duration} cuts={cuts}/20");
+        assert_eq!(cuts, 0, "host={host} duration={duration}");
+    }
+}
+
+#[test]
+fn one_late_interval_after_a_brief_slowdown_does_not_cut() {
+    // Lag grows through 8, 33 and 83 ms, then reaches 150 ms for one ping.
+    let brief = |at: u32| {
+        let late_frames = match at {
+            1000 => 1,
+            1100 => 4,
+            1200 => 10,
+            1300 => 18,
+            _ => 0,
+        };
+        at * 120 / 1000 - late_frames
+    };
+    assert!(first_cut(true, false, true, 39, brief).is_none());
+}

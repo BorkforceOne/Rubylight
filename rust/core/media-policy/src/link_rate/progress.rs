@@ -44,8 +44,20 @@ impl LinkRate {
         samples[3] = sample;
     }
 
-    /// The last three ping intervals' delivered video rate, in bits/s. Stalls
-    /// up to 200 ms, a route change to a higher flat RTT, a single delayed
+    /// If the first step down left a full buffer, its RTT can look flat.
+    /// Only a fresh ping that still puts video well behind can contradict it.
+    pub(super) fn video_still_queued(&self, now: Instant) -> bool {
+        let Some(last) = self.progress.as_ref().and_then(|p| p.samples[3]) else {
+            return false;
+        };
+        now.saturating_duration_since(last.ping) <= Duration::from_millis(120)
+            && self.rtt_floor().is_some_and(|floor| {
+                last.ping.saturating_duration_since(last.sent) > floor + Duration::from_millis(120)
+            })
+    }
+
+    /// The last three ping intervals' delivered video rate, in bits/s. Stalls,
+    /// a route change to a higher flat RTT, a single delayed
     /// ping and catching up after a pause are not sustained overload.
     pub(super) fn progress_delivery(
         &self,
@@ -60,19 +72,22 @@ impl LinkRate {
         let elapsed = last.ping.saturating_duration_since(first.ping);
         let advanced = last.sent.saturating_duration_since(first.sent);
         let age = |sample: Sample| sample.ping.saturating_duration_since(sample.sent);
-        // A short radio pause can span two reports. Act earlier only
-        // when pictures kept arriving but fell behind in all three intervals.
+        // During a radio pause, a capture restart or a stalled encoder the
+        // last frame can be old without any evidence of the delivered rate.
+        // Require pictures to keep arriving and falling further behind.
         let slowing = |a: Sample, b: Sample| b.sent > a.sent && age(b) > age(a) + period;
         let growing = slowing(first, second) && slowing(second, prev) && slowing(prev, last);
-        let margin = Duration::from_millis(if growing { 120 } else { 200 });
-        if !busy
+        if !growing
+            || !busy
             || !prev.elevated
             || !last.elevated
             || self.queue_excess_now().is_zero()
             || now.saturating_duration_since(last.ping) > Duration::from_millis(120)
             || elapsed < Duration::from_millis(240)
-            || age(last) <= self.rtt_floor()? + margin + period
-            || age(last) <= age(prev) + period
+            // The previous ping must already have been a whole ping
+            // interval behind. A brief slowdown can catch up on the next.
+            || age(prev) <= Duration::from_millis(100)
+            || age(last) <= self.rtt_floor()? + Duration::from_millis(120) + period
             || advanced * 4 > elapsed * 3
             || !self.admits(Some(first.frame), now)
         {
