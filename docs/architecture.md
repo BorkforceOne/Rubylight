@@ -179,9 +179,38 @@ Guests can capture its audio without changing the owner’s speaker route. Losin
 ends capture. The private compositor runs as the same user and supplies no account boundary.
 
 When capture and encoder agree on the device, format, modifier and synchronization, DMA-BUF
-keeps the image on the GPU. Otherwise the capture backend can supply a memory buffer. The
-selected encoder still applies. A hardware failure never selects software automatically. Work,
-described below, is the exception: it opens with software and says so.
+keeps the image on the GPU. Otherwise the capture backend can supply a memory buffer.
+The first reader of a PipeWire buffer waits on its drawing fence. The encoder includes
+that wait in submission latency. Cursor updates share the acquire result even when
+the original frame was replaced in the queue. An unread buffer returns without signalling
+a release. The selected encoder still applies. A hardware failure never selects software
+automatically. Work sessions, described below, open with software and say so.
+
+On AMD, the host checks DMA-BUF import through conversion and the VA surface wait.
+It asks VA-API for the requested encode profile, entry point and size limits without
+opening a codec. Packed ANNOUNCE checks the full coded size on the selected
+card before PLAY. AMD queries run outside the shared probe lock. Each card
+opens its own Vulkan device independently. A busy encoder gets four checks
+with increasing delays while idle, then waits for a new launch or retry.
+A crashed or hung child pauses that card once it has received its task.
+Cancellation allows two seconds for cleanup. The parent keeps its lease
+until the child exits. A stream waits up to two seconds for a check or closing
+worker on its render node. Active streams can still share it.
+A clean first-picture failure can move that capture to shared memory on the
+same encoder. Only a confirmed buffer incompatibility affects later captures.
+Each affected stream shows a notice.
+
+The Linux host maps one small file per AMD render node and profile in the login’s
+runtime directory, with the profile as a fallback. The encoder records an outstanding
+picture after its drawing fence. The waiting thread updates a heartbeat. Within the
+same boot a lost context or a picture pending for at least one second at the last
+heartbeat pauses checks on that card. Another host holding the file also blocks it.
+Missing storage disables the note. A live AMD stall requires two seconds of polling
+without a gap over half a second. **Try again** releases the pause once the workers
+have closed. A native driver I/O failure blocks the affected render node until
+Rubylight restarts. Home and the launch check use the selected card. If the
+pause stopped startup checks, a card change resumes them when the host is idle.
+
 [The shared UDP transport](../rust/transport/src) owns batching, per-frame retry limits and
 reply address selection. Only socket operations, control messages and timers are platform
 specific. Linux uses native UDP segmentation for regular batches and `sendmmsg` for uneven
@@ -298,19 +327,40 @@ Full-resolution chroma gives each pixel its own colour samples. Use [Nightjar](h
 
 Pairing, app discovery and launch requests enter through the [Moonlight HTTP endpoints](../rust/host/stream/src/nvhttp.rs). An authorized launch lets the [RTSP server](../rust/host/stream/src/rtsp_server.rs) negotiate stream settings; the [stream host](../rust/host/stream/src/stream.rs) then manages display preparation, capture, encoding and media workers. The browser console has a separate [administration API](api.md). Paired clients that want more than Moonlight offers use the [native API](native-api.md) on the same HTTPS port: library, session state, and, with the device's host control permission, session actions and the graphics driver's settings (Radeon or NVIDIA).
 
-At the end of the video loop the host reads the existing two-second performance window. [Encoder observations](../rust/host/stream/src/state/measurement.rs) stay in memory and leave the PC only as anonymous mode timings over paired HTTPS. The [idle UDP check](../rust/host/stream/src/nvhttp/idle_probe.rs) uses a separate cooldown so an automatic check cannot consume a manual test’s budget. Nightjar’s [adapters](../client/protocol/policy/src/measurement/facts.rs) keep missing measurements unknown. The connection test supplies rate and probe loss, bandwidth traces supply throughput, Doctor supplies stream loss and a successful packet trial supplies packet size. Neither mean jitter nor throughput establishes p95 jitter or burst capacity. The short check measures both from numbered bursts.
-
 The host retries failed standard profiles after 5, 10 and 20 seconds while idle. If no standard codec works, retries continue at up to one minute apart. When only HEVC Main10 works, DESCRIBE carries `a=x-rl-hevc-main10:1` instead of the legacy HEVC offer. Nightjar also requires Main10 in ServerCodecModeSupport and in its decoder offer.
 
 The host keeps an explicit session state (idle, preparing, launching, streaming, suspended, stopping) that records what the stock Moonlight flows already do. Disconnect, End session and Close game are transitions between those states. Radeon or NVIDIA driver settings a client writes are journaled on disk and restored when the session ends, so a crash cannot leave them changed. [Session actions](configuration.md#session-actions) and [Radeon settings](configuration.md#radeon-settings-with-restore) describe the behaviour.
 
 Audio uses [WASAPI loopback capture and Opus encoding](../rust/windows/io/src/audio.rs) on its own worker. Client input follows the control path back to Windows. [Virtual controllers have a separate worker](../rust/core/session/src/gamepad_thread.rs), so a blocking controller-driver call does not hold up keyboard, mouse or touch input. [Control messages](control-messages.md) and [microphone transport](microphone.md) describe Rubylight's client extensions.
 
+On Windows, each ENet peer has one [desktop input worker](../rust/windows/io/src/input/worker.rs).
+Key, mouse, touch and pen events share its queue so a click stays between the same
+modifier press and release. A controller update goes straight to the controller worker.
+The desktop worker opens the virtual devices before processing the first queued input.
+It owns the state used to route a release back to the device that
+accepted its press. On disconnect it drains the queue and releases held controls.
+[Pending input](../rust/windows/io/src/input/worker/queue.rs) combines neighbouring
+moves and wheel deltas without crossing a click, key or state change. Moves from
+different fingers can interleave. There is one pending refresh. The worker drains
+long pastes in groups of up to 16 characters. Completing device discovery starts
+the clock. After 250 ms without progress, the worker skips stale presses but keeps
+movement and releases in order so a drag ends where the button went up. Keys and
+touchpad clicks still held by the player stay down. On overflow the worker clears
+pending input, releases held controls and accepts new input on the same connection.
+The control loop reports an input warning on dropped input or a desktop call
+taking a second. Logs include counts without key or text contents. A synchronous driver call can
+delay other peers' desktop input until Windows returns. The stream timing field
+`input_receive_to_injected_ms` includes the queue and driver. Pointer arrival
+logs report `queue_max_ms` and `inject_max_ms` separately.
+A [pointer handoff](../rust/windows/io/src/input/worker/handoff.rs) cancels
+the previous holder’s queued pointer events. The next worker waits for the
+release, up to 100 ms from the handoff. The control loop keeps serving peers.
+
 ## Stream extensions
 
 Each of these sits beside the paths above; none replaces one.
 
-- **Dolby Vision, HDR10+ and HLG.** While the compute conversion writes a frame, a GPU pass measures its brightness ([`compute_hdr_stats.rs`](../rust/windows/graphics/src/compute_hdr_stats.rs)), and the host turns the previous frame's statistics into HDR10+ and HDR Vivid metadata ([`hdr_dynamic`](../rust/core/media-policy/src/hdr_dynamic.rs)) or a Dolby Vision RPU ([`dovi`](../rust/core/media-policy/src/dovi.rs)), placed in the encoded frame: a NAL unit for HEVC, a metadata OBU for AV1. HLG changes only the transfer curve of the same conversion. A device that did not ask for a format gets the plain HDR10 or HLG stream.
+- **Dolby Vision, HDR10+ and HLG.** While the compute conversion writes a frame, a GPU pass measures its brightness ([`compute_hdr_stats.rs`](../rust/windows/graphics/src/compute_hdr_stats.rs)), and the host turns the previous frame's statistics into HDR10+ and HDR Vivid metadata ([`hdr_dynamic`](../rust/core/media-policy/src/hdr_dynamic.rs)) or a Dolby Vision RPU ([`dovi`](../rust/core/media-policy/src/dovi.rs)), placed in the encoded frame: a NAL unit for HEVC, a metadata OBU for AV1. The host ignores the outer 0.01% of grid samples at each end for Dolby Vision and Vivid extrema. Both means and HDR10+ percentiles still use all samples. HLG changes only the transfer curve of the same conversion. A device that did not ask for a format gets the plain HDR10 or HLG stream.
 - **Scene cuts and recovery inside error correction.** The automatic frame cap keeps every frame within what Moonlight's four FEC blocks can fully protect ([`network_pacing.rs`](../rust/core/media-policy/src/network_pacing.rs)). Neither AMF nor NVENC encodes a frame twice on its own, so an inter frame that still comes out past that bound, a scene cut, goes back to the encoder once as a keyframe from the same converted input, and only the keyframe is sent. A device that chooses its own error correction ([`statistical_fec.rs`](../rust/core/media-policy/src/statistical_fec.rs)) moves the bound with its share.
 - **Frame Warp.** For a Nightjar client that asks (control messages `0x5543` to `0x5546` and `0x5549`), the host keeps the client's recent input, measures how far each picture moved with small GPU thumbnail and HUD passes ([`compute_frame_warp.rs`](../rust/windows/graphics/src/compute_frame_warp.rs)), learns each game's gain, lag and HUD ([`frame_warp`](../rust/core/media-policy/src/frame_warp), [host side](../rust/host/stream/src/stream/frame_warp.rs)) and tags every frame with the input it shows. The client shifts each picture by the turn the game has not drawn yet; the encoded frames are unchanged. See [Frame Warp](frame-warp.md).
 - **Long-term reference recovery.** On H.264 and HEVC the host rewrites AMF's slice headers for a device that skipped lost frames, so a repair frame built on an older reference decodes on stock decoders ([`ltr.rs`](../rust/core/media-policy/src/ltr.rs), [`bitstream`](../rust/core/media-policy/src/bitstream.rs)); it sends a keyframe instead when that would be smaller.

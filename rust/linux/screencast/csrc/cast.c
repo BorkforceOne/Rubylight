@@ -54,11 +54,10 @@ struct rl_cast {
 	struct pw_core *core;
 	struct pw_stream *stream;
 	struct spa_hook listener, core_listener;
-	// Only a private game uses this registry. Follow the producer and its actual
-	// link on the same connection that receives the pictures.
+	// Follow a private game and its link, or identify a portal producer once.
 	struct pw_registry *registry;
 	struct spa_hook registry_listener;
-	uint64_t serial;
+	uint64_t serial, portal_serial;
 	uint32_t cookie, node, link;
 	bool server_seen, node_seen;
 	int sync;
@@ -77,6 +76,7 @@ struct rl_cast {
 	struct early early;
 	struct spa_source *patience, *release;
 	bool ran;
+	void (*on_streaming)(void);
 	int event, error, drm;
 	char message[256];
 };
@@ -349,6 +349,7 @@ static void state_changed(void *data, enum pw_stream_state old, enum pw_stream_s
 	if (state == PW_STREAM_STATE_ERROR) fail(c, -EIO, error ? error : "the desktop ended the screen cast");
 	else if (state == PW_STREAM_STATE_UNCONNECTED && old > PW_STREAM_STATE_CONNECTING) fail(c, -EPIPE, "the desktop ended the screen cast");
 	else if (state == PW_STREAM_STATE_STREAMING) {
+		if (!c->ran && c->on_streaming) c->on_streaming();
 		c->ran = true;
 		wait_paused(c, 0);
 	} else if (state == PW_STREAM_STATE_PAUSED && c->ran) wait_paused(c, PAUSE_NS);
@@ -376,13 +377,38 @@ static void core_info(void *data, const struct pw_core_info *info)
 static void core_done(void *data, uint32_t id, int seq)
 {
 	struct rl_cast *c = data;
-	if (c->serial && id == PW_ID_CORE && seq == c->sync) {
+	if (c->sync && id == PW_ID_CORE && seq == c->sync) {
 		c->sync = 0;
 		pw_thread_loop_signal(c->loop, false);
 	}
 }
 static const struct pw_core_events CORE = {
 	PW_VERSION_CORE_EVENTS, .info = core_info, .done = core_done, .error = core_error,
+};
+
+// Identify the source on the restricted socket, even with multiple desktops
+// on the same session bus. Unknown producers keep ordinary portal pacing.
+bool rl_cast_is_kwin(const char *name, const char *kind)
+{
+	return name && !strcmp(name, "kwin_wayland") && kind && !strcmp(kind, "Stream/Output/Video");
+}
+
+static void portal_global(void *data, uint32_t id, uint32_t permissions, const char *type,
+			  uint32_t version, const struct spa_dict *props)
+{
+	struct rl_cast *c = data;
+	(void)permissions;
+	(void)version;
+	if (id != c->node || !props || strcmp(type, PW_TYPE_INTERFACE_Node)) return;
+	const char *serial = spa_dict_lookup(props, PW_KEY_OBJECT_SERIAL);
+	if (c->portal_serial && (!serial || strtoull(serial, NULL, 10) != c->portal_serial)) return;
+	if (rl_cast_is_kwin(spa_dict_lookup(props, PW_KEY_NODE_NAME), spa_dict_lookup(props, PW_KEY_MEDIA_CLASS))) {
+		c->refresh = 0;
+		c->skip_unchanged = true;
+	}
+}
+static const struct pw_registry_events PORTAL = {
+	PW_VERSION_REGISTRY_EVENTS, .global = portal_global,
 };
 
 static void game_global(void *data, uint32_t id, uint32_t permissions, const char *type,
@@ -436,7 +462,7 @@ void rl_cast_close(struct rl_cast *c)
 struct rl_cast *rl_cast_open(int remote, uint32_t node, uint32_t cookie, uint64_t serial,
 			     uint32_t refresh, uint32_t width,
 			     uint32_t height, const uint64_t *modifiers,
-			     uint32_t modifier_count, uint32_t patience_ms, bool skip_unchanged, int render_node, bool hdr, bool metadata,
+			     uint32_t modifier_count, uint32_t patience_ms, bool skip_unchanged, int render_node, bool hdr, bool metadata, void (*on_streaming)(void),
 			     char *message, size_t room)
 {
 	pw_init(NULL, NULL);
@@ -453,12 +479,15 @@ struct rl_cast *rl_cast_open(int remote, uint32_t node, uint32_t cookie, uint64_
 	c->node = node;
 	// A portal restricts its supplied socket to the selected source. Only Gamescope
 	// connects through the default server and can inspect the complete link graph.
-	c->serial = remote < 0 ? serial : 0;
+	const bool portal = remote >= 0;
+	c->serial = portal ? 0 : serial;
+	c->portal_serial = portal ? serial : 0;
 	c->cookie = cookie;
 	c->link = PW_ID_ANY;
 	c->refresh = SPA_MIN(refresh, 1000u);
 	c->skip_unchanged = skip_unchanged;
 	c->metadata = metadata;
+	c->on_streaming = on_streaming;
 	c->width = width;
 	c->height = height;
 	c->modifier_count = SPA_MIN(modifier_count, (uint32_t)MODIFIERS);
@@ -481,14 +510,21 @@ struct rl_cast *rl_cast_open(int remote, uint32_t node, uint32_t cookie, uint64_
 	pw_core_add_listener(c->core, &c->core_listener, &CORE, c);
 	struct timespec until;
 	pw_thread_loop_get_time(c->loop, &until, (int64_t)patience_ms * SPA_NSEC_PER_MSEC);
-	if (c->serial) {
+	if (portal || c->serial) {
 		c->registry = pw_core_get_registry(c->core, PW_VERSION_REGISTRY, 0);
 		if (!c->registry) goto locked;
-		pw_registry_add_listener(c->registry, &c->registry_listener, &GAME, c);
+		pw_registry_add_listener(c->registry, &c->registry_listener, portal ? &PORTAL : &GAME, c);
 		c->sync = pw_core_sync(c->core, PW_ID_CORE, 0);
 		while (c->sync > 0 && !c->error)
 			if (pw_thread_loop_timed_wait_full(c->loop, &until) < 0) break;
-		if (c->sync || c->error || !c->server_seen || !c->node_seen) {
+		if (portal) {
+			pw_proxy_destroy((struct pw_proxy *)c->registry);
+			c->registry = NULL;
+			if (c->sync || c->error) {
+				why = c->error ? c->message : "the portal connection to PipeWire did not answer";
+				goto locked;
+			}
+		} else if (c->sync || c->error || !c->server_seen || !c->node_seen) {
 			why = c->error ? c->message : "The game's PipeWire stream is gone. Relaunch the game.";
 			goto locked;
 		}
@@ -630,7 +666,7 @@ int rl_cast_take(struct rl_cast *c, struct rl_cast_picture *out, struct rl_curso
 int rl_cast_acquire(const struct rl_cast_picture *p)
 {
 #ifdef RL_TIMELINE
-	return wait_timeline(&p->memory->sync);
+	return p->memory ? wait_timeline(&p->memory->sync) : 0;
 #else
 	(void)p;
 	return 0;

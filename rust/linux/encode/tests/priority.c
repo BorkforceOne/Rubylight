@@ -83,7 +83,7 @@ static void picture(struct rl_worker **w, unsigned width, int die)
 	size_t bytes, count;
 	struct pollfd p = { (*w)->sock, POLLIN, 0 };
 	if (!(*w)->ready) assert(poll(&p, 1, 2000) == 1);
-	int ok = rl_worker_frame(w, &image, die ? 17 : 16, 1024, &bytes, &count);
+	int ok = rl_worker_frame(w, &image, 0, die ? 17 : 16, 1024, &bytes, &count);
 	assert(fcntl(fd, F_GETFD) >= 0);
 	close(fd);
 	if (die) {
@@ -114,7 +114,7 @@ static void undrawn(struct rl_worker **w)
 	assert(!pipe2(ends, O_CLOEXEC));
 	struct rl_worker *before = *w;
 	struct rl_dmabuf image = { .planes = 1, .fds = { ends[0] } };
-	assert(!rl_worker_frame(w, &image, 16, 1024, &bytes, &count) && *w == before);
+	assert(!rl_worker_frame(w, &image, 0, 16, 1024, &bytes, &count) && *w == before);
 	close(ends[0]);
 	close(ends[1]);
 }
@@ -127,9 +127,9 @@ static void never_ready(void)
 	size_t bytes, count;
 	assert(w);
 	pid_t child = w->pid;
-	assert(!rl_worker_frame(&w, &image, 16, 1024, &bytes, &count) && w);
+	assert(!rl_worker_frame(&w, &image, 0, 16, 1024, &bytes, &count) && w);
 	w->started.tv_sec -= RL_READY_SECONDS + 1;
-	assert(!rl_worker_frame(&w, &image, 16, 1024, &bytes, &count) && !w);
+	assert(!rl_worker_frame(&w, &image, 0, 16, 1024, &bytes, &count) && !w);
 	for (int i = 0; i < 200 && !kill(child, 0); i++) poll(NULL, 0, 10);
 	assert(kill(child, 0) && errno == ESRCH);
 }

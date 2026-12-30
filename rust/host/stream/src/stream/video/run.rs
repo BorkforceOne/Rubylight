@@ -333,8 +333,13 @@ impl SessionThread<'_> {
             if let Some(loss) = recovery.take_device_loss() {
                 #[cfg(target_os = "linux")]
                 if loss.fatal() {
-                    let stopped = crate::win_bridge::GPU_STOPPED;
-                    h.warnings.set("video_encoder", stopped);
+                    let stopped =
+                        if loss == butterpollo_win_graphics::device_loss::DeviceLost::AMD_TIMEOUT {
+                            butterpollo_win_graphics::encoder::interrupted::messages::STOPPED
+                        } else {
+                            crate::win_bridge::GPU_STOPPED
+                        };
+                    h.refresh_card_warning();
                     return Err(anyhow::Error::new(loss).context(stopped));
                 }
                 // A GPU reset or device loss is not the compute path's
@@ -540,6 +545,8 @@ impl SessionThread<'_> {
                     &mut inline_sender,
                     peer,
                     latest,
+                    #[cfg(windows)]
+                    last_image.as_ref(),
                     &mut admission_trace,
                 )?;
             }
@@ -1100,7 +1107,6 @@ impl SessionThread<'_> {
                 );
             }
         }
-        crate::state::measurement::ended(h, s, &focus.gpu, backend, &runtime_config);
         Ok(())
     }
 }

@@ -2,6 +2,24 @@
 
 use super::*;
 
+// A thread that injects input follows a desktop change on a refused SendInput.
+// The cursor reader is now a different thread and must follow independently.
+fn read_cursor<T>(
+    retry: &mut Option<Instant>,
+    mut read: impl FnMut() -> Option<T>,
+    follow: impl FnOnce(),
+) -> Option<T> {
+    read().or_else(|| {
+        let now = Instant::now();
+        if retry.is_some_and(|due| now < due) {
+            return None;
+        }
+        *retry = Some(now + Duration::from_millis(250));
+        follow();
+        read()
+    })
+}
+
 /// A display looked up on its own thread.
 pub(super) struct Lookup {
     pub(super) output: String,
@@ -139,7 +157,13 @@ impl Injector {
     /// The stream's size, so absolute input skips the bars around a display of
     /// another shape, as the encoder adds them.
     pub fn set_stream_size(&mut self, width: u32, height: u32) {
-        self.stream = (width > 0 && height > 0).then_some((width, height));
+        let size = (width > 0 && height > 0).then_some((width, height));
+        if self.stream != size
+            && let Some(worker) = &self.desktop
+        {
+            worker.update(move |i| i.set_stream_size(width, height));
+        }
+        self.stream = size;
     }
     /// Where the display's picture sits in the stream, when it does not fill it.
     pub(super) fn picture(&self) -> Option<(Size, Picture)> {
@@ -156,11 +180,14 @@ impl Injector {
         self.settle_lookup(false);
         let rect = self.rect?;
         let mut point = POINT::default();
-        // SAFETY: `point` is a live POINT for the call to write.
-        if let Err(error) = unsafe { GetCursorPos(&mut point) } {
-            tracing::warn!(%error, "couch menu: the cursor position is unavailable");
-            return None;
-        }
+        read_cursor(
+            &mut self.cursor_retry,
+            || {
+                // SAFETY: Windows writes to a live POINT.
+                unsafe { GetCursorPos(&mut point) }.ok()
+            },
+            keep_on_input_desktop,
+        )?;
         bounds(rect).cursor([point.x, point.y], self.picture())
     }
     /// Windows' cursor on the stream's display, read on the control thread once a pass for a
@@ -178,11 +205,18 @@ impl Injector {
             cbSize: size_of::<CURSORINFO>() as u32,
             ..Default::default()
         };
-        // SAFETY: `info` is a live CURSORINFO with its `cbSize` set, for the call to fill.
-        unsafe { GetCursorInfo(&mut info) }.ok()?;
         let mut clip = RECT::default();
-        // SAFETY: `clip` is a live RECT for the call to write.
-        unsafe { GetClipCursor(&mut clip) }.ok()?;
+        read_cursor(
+            &mut self.cursor_retry,
+            || {
+                // SAFETY: Both outputs are live and CURSORINFO has the required size.
+                unsafe {
+                    GetCursorInfo(&mut info).ok()?;
+                    GetClipCursor(&mut clip).ok()
+                }
+            },
+            keep_on_input_desktop,
+        )?;
         // Read again only after the display's rectangle was (`refresh`, `found`).
         let screen = *self.virtual_screen.get_or_insert_with(virtual_screen);
         let showing = os_cursor_showing(info.flags.0, !info.hCursor.0.is_null());
@@ -208,6 +242,10 @@ impl Injector {
     /// Map absolute input onto `output` from now on: the stream's display can
     /// be created, recreated or renamed after input began.
     pub fn set_output(&mut self, output: &str) {
+        if let Some(worker) = &self.desktop {
+            let output = output.to_owned();
+            worker.update(move |i| i.set_output(&output));
+        }
         if output.is_empty() {
             return;
         }
@@ -248,8 +286,13 @@ impl Injector {
         if hold == self.resizing {
             return;
         }
+        if let Some(worker) = &self.desktop {
+            worker.update(move |i| i.hold_positions(hold));
+        }
         if hold {
-            self.release_mouse();
+            if self.desktop.is_none() {
+                self.release_mouse();
+            }
             self.resizing = true;
             return;
         }
@@ -346,6 +389,29 @@ impl Injector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refused_cursor_read_follows_the_desktop_and_throttles_retries() {
+        let moved = std::cell::Cell::new(false);
+        let mut retry = None;
+        assert_eq!(
+            read_cursor(&mut retry, || moved.get().then_some(42), || moved.set(true)),
+            Some(42)
+        );
+        assert_eq!(
+            read_cursor(&mut retry, || None::<u8>, || unreachable!()),
+            None
+        );
+        retry = Some(Instant::now());
+        assert_eq!(
+            read_cursor(
+                &mut retry,
+                || (!moved.get()).then_some(1),
+                || moved.set(false)
+            ),
+            Some(1)
+        );
+    }
 
     #[test]
     fn cursor_suppressed_is_not_classified_as_showing() {

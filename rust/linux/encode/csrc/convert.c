@@ -68,6 +68,7 @@ struct slot {
 };
 
 struct rl_convert {
+	unsigned card;
 	AVBufferRef *device_ref, *frames;
 	AVHWDeviceContext *device;
 	VkDevice vk;
@@ -248,6 +249,7 @@ static struct rl_convert *open_queue(AVBufferRef *device, char *error, size_t ro
 		av_free(c);
 		return NULL;
 	}
+	c->card = rl_gpu_current();
 	c->device = (AVHWDeviceContext *)device->data;
 	vk = c->device->hwctx;
 	c->vk = vk->act_dev;
@@ -389,6 +391,7 @@ static void free_layers(struct rl_convert *c, struct layers *l)
 int rl_convert_close(struct rl_convert *c)
 {
 	if (!c) return 1;
+	RL_GPU_SCOPE(c->card);
 	for (int i = 0; i < SLOTS; i++) {
 		/* Any failed wait leaves ownership with the GPU. A failed reset
 		 * after a successful wait still permits destruction. */
@@ -845,6 +848,7 @@ int rl_convert_warp(struct rl_convert *c, AVFrame *from, const struct rl_warp *p
  * Record once. Neither issue nor done waits for the GPU. */
 struct rl_convert *rl_probe_open(const char *node, char *error, size_t room)
 {
+	RL_GPU_SCOPE(rl_gpu_node(node));
 	if (rl_gpu_stopped()) {
 		snprintf(error, room, "GPU work stopped after a driver failure");
 		return NULL;
@@ -882,6 +886,7 @@ struct rl_convert *rl_probe_open(const char *node, char *error, size_t room)
 }
 int rl_probe_issue(struct rl_convert *c)
 {
+	RL_GPU_SCOPE(c->card);
 	if (rl_gpu_stopped()) return VK_ERROR_DEVICE_LOST;
 	struct slot *slot = &c->slots[0];
 	if (slot->busy) {
@@ -894,6 +899,7 @@ int rl_probe_issue(struct rl_convert *c)
 }
 int rl_probe_done(struct rl_convert *c)
 {
+	RL_GPU_SCOPE(c->card);
 	if (rl_gpu_stopped()) return VK_ERROR_DEVICE_LOST;
 	return vk_result(c->GetFenceStatus(c->vk, c->slots[0].fence));
 }

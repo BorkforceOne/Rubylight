@@ -1047,6 +1047,43 @@ class CargoHint(unittest.TestCase):
         self.assertFalse(dead.exists())
         self.assertEqual(list(queue_dir.glob('*.ticket')), [])
 
+    def test_a_busy_target_folder_lets_others_pass_but_keeps_the_place_in_line(self):
+        root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        slot = lambda name: build_lock.HandleSlot(root / 'lanes' / f'{name}.lock')
+        tickets = lambda: list((root / 'lanes' / '.queue').glob('*.ticket'))
+        def until(ready):
+            deadline = time.monotonic() + 10
+            while not ready():
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.005)
+        def take(held):
+            until(lambda: held.try_take('holder'))
+        lane, folder, order, said = slot('cargo-1'), slot('check'), [], []
+        take(lane), take(folder)
+
+        def waiter(tag, *names):
+            with build_lock.StageLease([(name, lambda name=name: [slot('cargo-1' if name == 'cargo' else name)]) for name in names],
+                                       root, tag, timeout=10, poll=0.01, say=lambda msg, **_: said.append(msg)):
+                order.append(tag)
+
+        first = threading.Thread(target=waiter, args=('first', 'cargo', 'check'))
+        first.start()
+        until(lambda: len(tickets()) == 1)
+        lane.release()
+        until(lambda: any('first waiting: check slots busy' in line for line in said))
+        until(lambda: not tickets())
+        # The line is open for others now: one of them builds, the next one waits.
+        take(lane)
+        second = threading.Thread(target=waiter, args=('second', 'cargo'))
+        second.start()
+        until(lambda: any(line.startswith('second waiting') for line in said))
+        folder.release()
+        until(lambda: len(tickets()) == 2)
+        lane.release()
+        first.join(10), second.join(10)
+        self.assertEqual(order, ['first', 'second'])
+        self.assertEqual(tickets(), [])
+
     def test_stage_lease_cancel_aborts_wait_immediately(self):
         root = pathlib.Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         lane = build_lock.HandleSlot(root / 'lanes' / 'cargo-1.lock')

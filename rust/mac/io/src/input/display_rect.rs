@@ -7,16 +7,17 @@ use objc2_core_graphics::{
     CGMainDisplayID,
 };
 use std::{
-    sync::OnceLock,
+    sync::{OnceLock, mpsc},
     time::{Duration, Instant},
 };
 
-/// A display looked up on its own thread so CoreGraphics enumeration never stalls input passes.
+/// Only the current request has a receiver. A late reply cannot undo a rename or resize.
 pub(super) struct Lookup {
     pub(super) output: String,
     pub(super) started: Instant,
+    wait_once: bool,
     /// `None` once its result has been consumed.
-    pub(super) thread: Option<std::thread::JoinHandle<Result<DisplayGeometry>>>,
+    pub(super) reply: Option<mpsc::Receiver<Result<DisplayGeometry>>>,
 }
 
 /// Resolved target display rectangle and whole-desktop bounding box, both in CoreGraphics points.
@@ -38,6 +39,8 @@ pub(super) type DisplayEnumerator = fn() -> Result<Vec<OutputInfo>>;
 
 /// How often a display's rectangle is re-read, and a missing display retried.
 pub(super) const RECT_INTERVAL: Duration = Duration::from_millis(500);
+/// Maximum wait for the first positioned event at startup or after a resize.
+pub(super) const FIRST_POSITION_WAIT: Duration = Duration::from_millis(100);
 /// How often absolute input ignored for a missing display is reported.
 const MISSING_DISPLAY_WARNING: Duration = Duration::from_secs(10);
 /// Window capture prefix (`capture::WindowTarget`), unsupported on macOS.
@@ -250,7 +253,7 @@ impl Injector {
     /// The host cursor as fractions of the whole stream, bars included, or `None` when off the
     /// streamed display or before its rectangle is known.
     pub fn pointer_in_stream(&mut self) -> Option<(f32, f32)> {
-        self.settle_lookup(false);
+        self.settle_lookup();
         let rect = self.rect?;
         let (_, (x, y)) = self.current_cursor_reading()?;
         rect.cursor([x.floor() as i32, y.floor() as i32], self.picture())
@@ -261,7 +264,7 @@ impl Injector {
         if self.resizing {
             return None;
         }
-        self.settle_lookup(false);
+        self.settle_lookup();
         let rect = self.rect?;
         let (showing, (x, y)) = self.current_cursor_reading()?;
         Some(OsCursorReading {
@@ -286,12 +289,12 @@ impl Injector {
         {
             self.lookup = None;
         }
-        self.settle_lookup(false);
+        self.settle_lookup();
         let renamed = !output.eq_ignore_ascii_case(&self.output);
         if self.rect.is_none() {
             if renamed || self.rect_read.elapsed() >= RECT_INTERVAL {
                 output.clone_into(&mut self.output);
-                self.resolve_rect();
+                self.resolve_rect(false);
             }
             return;
         }
@@ -301,7 +304,7 @@ impl Injector {
                     || lookup.started.elapsed() >= RECT_INTERVAL
             })
         {
-            self.look_up(output);
+            self.look_up(output, false);
         }
     }
 
@@ -317,67 +320,79 @@ impl Injector {
             self.absolute_at = None;
             return;
         }
-        if let Some(lookup) = self.lookup.take().filter(|l| l.thread.is_some()) {
-            self.look_up(&lookup.output);
-        }
-        self.rect_read = Instant::now();
-        if let Ok(geom) = resolve_output_geometry(&self.output, self.enumerate) {
-            self.apply_geometry(self.output.clone(), geom);
-        }
+        // A pending query may still refer to the pre-resize coordinates.
+        let output = self
+            .lookup
+            .take()
+            .filter(|l| l.reply.is_some())
+            .map_or_else(|| self.output.clone(), |l| l.output);
+        self.rect = None;
+        self.absolute_at = None;
+        self.output = output;
+        self.resolve_rect(true);
     }
 
-    pub(super) fn resolve_rect(&mut self) {
+    pub(super) fn resolve_rect(&mut self, wait_once: bool) {
         self.rect_read = Instant::now();
         let output = self.output.clone();
-        self.look_up(&output);
+        self.look_up(&output, wait_once);
     }
 
     pub(super) fn refresh_rect(&mut self) {
         if self.resizing {
             return;
         }
-        self.settle_lookup(false);
+        self.settle_lookup();
         if self.rect_read.elapsed() >= RECT_INTERVAL {
-            self.resolve_rect();
+            self.resolve_rect(false);
         }
     }
 
-    pub(super) fn look_up(&mut self, output: &str) {
+    fn look_up(&mut self, output: &str, wait_once: bool) {
         if self.lookup.as_ref().is_some_and(|lookup| {
-            lookup.thread.is_some() && lookup.output.eq_ignore_ascii_case(output)
+            lookup.reply.is_some() && lookup.output.eq_ignore_ascii_case(output)
         }) {
             return;
         }
         let name = output.to_owned();
         let enumerate = self.enumerate;
-        let thread = std::thread::Builder::new()
-            .name("display lookup".into())
-            .spawn(move || resolve_output_geometry(&name, enumerate));
+        let (send, reply) = mpsc::channel();
+        // Dispatch reuses its worker pool for periodic refreshes.
+        self.display_queue.exec_async(move || {
+            let _ = send.send(resolve_output_geometry(&name, enumerate));
+        });
         self.lookup = Some(Lookup {
             output: output.to_owned(),
             started: Instant::now(),
-            thread: None,
+            reply: Some(reply),
+            wait_once,
         });
-        match thread {
-            Ok(thread) => self.lookup.as_mut().unwrap().thread = Some(thread),
-            Err(_) => {
-                let geom = resolve_output_geometry(output, enumerate);
-                self.found(output.to_owned(), geom);
-            }
-        }
     }
 
-    pub(super) fn settle_lookup(&mut self, wait: bool) {
+    pub(super) fn settle_lookup(&mut self) {
+        self.read_lookup(false);
+    }
+
+    fn read_lookup(&mut self, positioned: bool) {
         let Some(lookup) = &mut self.lookup else {
             return;
         };
-        let Some(thread) = lookup.thread.take_if(|thread| wait || thread.is_finished()) else {
-            return;
+        let Some(reply) = &lookup.reply else { return };
+        let wait = if positioned && std::mem::take(&mut lookup.wait_once) {
+            FIRST_POSITION_WAIT
+        } else {
+            Duration::ZERO
         };
+        let result = match reply.recv_timeout(wait) {
+            Err(mpsc::RecvTimeoutError::Timeout) => return,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                Err(anyhow::anyhow!("display lookup ended"))
+            }
+            Ok(result) => result,
+        };
+        lookup.reply = None;
         let output = lookup.output.clone();
-        if let Ok(geom) = thread.join() {
-            self.found(output, geom);
-        }
+        self.found(output, result);
     }
 
     fn apply_geometry(&mut self, output: String, geom: DisplayGeometry) {
@@ -399,14 +414,18 @@ impl Injector {
         }
     }
 
-    /// Returns the streamed display's rectangle in CoreGraphics points. Waits only for the initial
-    /// lookup; later refreshes and renames settle asynchronously so they never block input passes.
+    /// Only the first position without usable geometry can wait. A timeout
+    /// leaves the reply available for later events.
     pub(super) fn display(&mut self) -> Option<Rect> {
         if self.resizing {
             return None;
         }
-        self.settle_lookup(self.rect.is_none());
+        self.read_lookup(self.rect.is_none());
         if self.rect.is_none()
+            && self
+                .lookup
+                .as_ref()
+                .is_some_and(|l| l.reply.is_none() || l.started.elapsed() >= FIRST_POSITION_WAIT)
             && self
                 .display_warned
                 .is_none_or(|at| at.elapsed() >= MISSING_DISPLAY_WARNING)

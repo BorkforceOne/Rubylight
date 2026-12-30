@@ -83,6 +83,34 @@ fn precise_waits_end_on_the_signal_or_at_the_deadline() -> Result<()> {
     Ok(())
 }
 #[test]
+fn claim_tail_preserves_encoder_wakes_and_capture_wins_ties() -> Result<()> {
+    let timer = Timer::new()?;
+    let capture = Signal::new()?;
+    let output = Signal::new()?;
+    let signals = [&capture, &output];
+    output.set()?;
+    let later = Instant::now() + Duration::from_secs(2);
+    assert_eq!(
+        timer.until_claim(later, &signals, || unreachable!())?,
+        WaitEnd::Extra
+    );
+    let expired = Instant::now();
+    assert_eq!(
+        timer.until_claim(expired, &signals, || true)?,
+        WaitEnd::Extra
+    );
+    capture.set()?;
+    assert_eq!(
+        timer.until_claim(expired, &signals, || true)?,
+        WaitEnd::Signal
+    );
+    let due = Instant::now() + Duration::from_micros(200);
+    assert_eq!(timer.until_claim(due, &[], || false)?, WaitEnd::Deadline);
+    assert!(Instant::now() >= due);
+    Ok(())
+}
+
+#[test]
 fn short_and_expired_deadlines_do_not_return_early() -> Result<()> {
     let timer = Timer::new()?;
     for wait in [

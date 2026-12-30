@@ -17,6 +17,8 @@ pub(super) struct MockEncoder {
     pub(super) removed: Option<DeviceLost>,
     pub(super) poll_failure: bool,
     pub(super) input_pending: bool,
+    #[cfg(target_os = "linux")]
+    pub(super) stop: Option<fn()>,
     /// What the encoder arms for its output, and whether its poll returns at once.
     pub(super) event: Option<butterpollo_win_graphics::timing::Signal>,
     pub(super) immediate: bool,
@@ -62,6 +64,14 @@ impl EncoderOutput for MockEncoder {
         self.limit.unwrap_or(encoder_backlog::DEFAULT_LIMIT)
     }
     fn log_stall(&self) {}
+    #[cfg(target_os = "linux")]
+    fn amd_video(&self) -> bool {
+        self.stop.is_some()
+    }
+    #[cfg(target_os = "linux")]
+    fn stop_on_timeout(&self) {
+        self.stop.unwrap()();
+    }
     fn input_pending(&self) -> bool {
         self.input_pending
     }
@@ -612,6 +622,8 @@ fn output_resets_the_stall_even_if_the_encoder_backlog_stays_full() -> Result<()
         failing: Some(start),
         failure_epoch: 0,
         full_backlog: Some(encoder_backlog::StallTimer::new(start)),
+        #[cfg(target_os = "linux")]
+        last_amd_poll: None,
         recreations: 3,
         failed_again: false,
         device_loss: None,
@@ -723,5 +735,77 @@ fn a_failed_poll_at_the_stall_deadline_schedules_one_recreation() -> Result<()> 
     assert!(recovery.full_backlog.is_none());
     assert_eq!(recovery.recreations, 0);
     assert_eq!(warnings.snapshot().len(), 1);
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_hardware_timeout_ends_the_stream_without_reopening() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static STOPS: AtomicUsize = AtomicUsize::new(0);
+    let mut stream = Stream::new()?;
+    stream.encoder.as_mut().unwrap().stop = Some(|| {
+        STOPS.fetch_add(1, Ordering::SeqCst);
+    });
+    let start = Instant::now();
+    let mut poll = |ms| {
+        stream
+            .recovery
+            .poll_full(&mut stream.encoder, &stream.session.launch.warnings, || {
+                start + Duration::from_millis(ms)
+            })
+    };
+    for ms in [0, 260, 750, 1200, 1600, 1999] {
+        assert!(poll(ms)?.is_some());
+        assert_eq!(STOPS.load(Ordering::SeqCst), 0);
+    }
+    let failure = poll(2000).err().expect("fatal timeout");
+    assert!(failure.is::<butterpollo_session::session::EncoderFailure>());
+    stream.session.fail_with(&failure);
+    assert!(stream.session.stopping());
+    assert_eq!(
+        stream.session.failure().as_deref(),
+        Some(butterpollo_win_graphics::encoder::interrupted::messages::STOPPED)
+    );
+    assert!(failure.to_string().contains("Try again"));
+    assert_eq!(STOPS.load(Ordering::SeqCst), 1);
+    assert_eq!(stream.recovery.recreations, 0);
+    assert!(stream.encoder.is_some());
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn linux_hardware_timeout_does_not_count_a_paused_process() -> Result<()> {
+    for amd in [true, false] {
+        let mut stream = Stream::new()?;
+        if amd {
+            stream.encoder.as_mut().unwrap().stop = Some(|| panic!("counted time asleep"));
+        }
+        let start = Instant::now();
+        for ms in [0, 100, 3100, 3105] {
+            if ms == 3105 {
+                stream
+                    .encoder
+                    .as_mut()
+                    .unwrap()
+                    .queued
+                    .push_back(frame(true));
+            }
+            let output = stream.recovery.poll_full(
+                &mut stream.encoder,
+                &stream.session.launch.warnings,
+                || start + Duration::from_millis(ms),
+            )?;
+            if !amd && ms == 3100 {
+                assert!(
+                    output.is_none() && stream.encoder.is_none(),
+                    "other encoders still recover"
+                );
+                break;
+            }
+            assert_eq!(output.unwrap().len(), usize::from(ms == 3105));
+        }
+    }
     Ok(())
 }

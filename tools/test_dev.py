@@ -141,6 +141,18 @@ class Plan(unittest.TestCase):
         self.assertEqual(planned['client-protocol'].items, ['nightjar-desktop'])
         self.assertNotIn('host', planned)
 
+    def test_plugin_payload_checks_all_launchers(self):
+        for path in ('client/plugins/showcase/plugin.json', 'client/plugins/showcase/shots/tv-day-home.webp',
+                     'client/app/src/main/res/font/plugin_mono_400.ttf',
+                     'client/app/src/main/assets/PluginFonts-OFL.txt'):
+            with self.subTest(path=path):
+                planned, unchecked = checks(path)
+                self.assertFalse(unchecked)
+                self.assertIn('nightjar-policy', planned['client-protocol'].items)
+                expected = ci.expected('main', [path])
+                for platform in ['android', 'windows', 'windows-arm64', 'macos', 'ios', 'webos']:
+                    self.assertIn(platform, expected)
+
     def test_client_lock_file_checks_the_default_members(self):
         planned, _ = checks('client/protocol/Cargo.lock')
         client = planned['client-protocol'].items

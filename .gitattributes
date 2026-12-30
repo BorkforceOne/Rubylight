@@ -14,6 +14,9 @@ client/protocol/policy/settings.toml text eol=lf
 rust/assets/locale/*.json text eol=lf
 client/app/src/main/res/values*/*.xml text eol=lf
 .agents/skills/**/*.md text eol=lf
+# Keep the plugin recipe stamp stable across checkouts.
+client/plugins/** text=auto eol=lf
+client/plugins/**/*.webp binary
 # The website: LF everywhere, and its pictures and 3D data as they are.
 www/** text=auto eol=lf
 www/**/*.avif binary
