@@ -1,3 +1,5 @@
+2026-12-30 — Nightjar updated callback monitoring in binding/video/MediaCodecDecoderRenderer.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
 2026-12-30 — Nightjar updated USB handling in binding/input/driver/{UsbDriverService,AbstractXboxController,Xbox360Controller}.java, preferences/StreamSettingsFragment.java and res/xml/usb_device_filter.xml (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
 
 2026-12-30 — Nightjar updated PyroWave bitrate fallback in GameConnection.java, nvstream/NvConnection.java and NvConnectionPreflight.java (Moonlight Android) and client/protocol/client/src/rtsp/handshake.rs (moonlight-common-c), Cameron Gutman and contributors, GPL-3.0.
