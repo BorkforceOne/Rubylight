@@ -1,1 +1,1 @@
-- **Copy and paste.** Pictures and files on the clipboard now share the file transfer speed limit while anyone streams. Larger copies can take longer. You’ll see progress on the stream while you wait.
+- **Copy and paste.** Pictures and files on the clipboard now share the file transfer speed limit while anyone streams. Larger copies can take longer. The stream shows progress unless it uses direct display conversion. Update Nightjar on slow connections so large copies can finish.

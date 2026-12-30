@@ -311,6 +311,10 @@ pub async fn clipboard_write(
         None => None,
     };
     if kind == ClipboardType::Png {
+        // The upload and conversion queue can both outlive a permission change.
+        if !matches!(clipboard_client(&h, &c, 1 << 16, &args), Ok((_, id)) if id == device) {
+            return StatusCode::FORBIDDEN.into_response();
+        }
         let write = move || {
             let _turn = turn;
             clipboard::write_png(&body)
@@ -578,7 +582,7 @@ pub(super) async fn file_transfer_download(
             progress.done += start;
             let file = tokio::fs::File::from_std(file).take(len);
             let source = Body::from_stream(ReaderStream::with_capacity(file, transfer::SLICE));
-            let body = Transfer::new(&h, &device, source, progress, false).file(permit);
+            let body = Transfer::new(&h, &device, source, progress, false).file(permit, c);
             let mut response = (
                 [
                     (header::CONTENT_TYPE, "application/octet-stream".to_owned()),
@@ -657,6 +661,33 @@ mod tests {
     use super::*;
     use crate::state::{Session, test_support::Fixture};
     use butterpollo_session::{multiclient::LAUNCH_OPTION, session::Role};
+
+    #[tokio::test]
+    async fn clipboard_pacing_rechecks_access_before_writing_a_png() {
+        use tokio::io::AsyncWriteExt;
+        let f = Fixture::new();
+        let stream = f.session(f.client(u32::MAX), Role::Stream);
+        let (mut sender, source) = tokio::io::duplex(128);
+        let request = axum::extract::Request::builder()
+            .header(header::CONTENT_TYPE, "image/png")
+            .body(Body::from_stream(tokio_util::io::ReaderStream::new(source)))
+            .unwrap();
+        let mut write = std::pin::pin!(clipboard_write(
+            State(f.host.clone()),
+            Extension(f.connection(true)),
+            Query(Args::from([("type".into(), "png".into())])),
+            request,
+        ));
+        tokio::select! {
+            biased;
+            _ = &mut write => panic!("the upload should still be reading"),
+            _ = tokio::task::yield_now() => {}
+        }
+        stream.stop();
+        sender.write_all(b"not an image").await.unwrap();
+        drop(sender);
+        assert_eq!(write.await.status(), StatusCode::FORBIDDEN);
+    }
 
     #[test]
     fn clipboard_client_refuses_guest_without_full_access() {

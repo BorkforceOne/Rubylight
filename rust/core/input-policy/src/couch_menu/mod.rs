@@ -102,6 +102,8 @@ pub struct Shared {
     /// The published panel, from `Arc::into_raw`, or null.
     frame: AtomicPtr<Frame>,
     warning: Mutex<Option<Arc<Frame>>>,
+    /// A cosmetic transfer notice must never force the encoder back to RGB.
+    direct_conversion: AtomicBool,
     /// Readers between loading `frame` and holding their own reference: a
     /// change frees the panel it replaced only once there are none.
     readers: AtomicUsize,
@@ -230,11 +232,28 @@ impl Shared {
         });
     }
 
+    /// Called by the video loop. A change to direct conversion drops even a
+    /// notice that was drawn between polling the panel and taking the picture.
+    pub fn set_direct_conversion(&self, direct: bool) -> bool {
+        if self.direct_conversion.load(Ordering::Acquire) == direct {
+            return false;
+        }
+        self.direct_conversion.store(direct, Ordering::Release);
+        if direct {
+            self.progress(None, None);
+        }
+        true
+    }
+
     /// A transfer can draw only while there is neither a menu nor a privacy
     /// warning. Cleanup is conditional so a previous copy can't hide a new one.
     pub fn progress(&self, next: Option<Arc<Frame>>, previous: Option<&Arc<Frame>>) -> bool {
         self.change(|state, frame| {
-            if Self::is_open(state) || self.warning.lock().unwrap().is_some() {
+            if (next.is_some() && self.direct_conversion.load(Ordering::Acquire))
+                || (next.is_none() && self.frame.load(Ordering::Acquire).is_null())
+                || Self::is_open(state)
+                || self.warning.lock().unwrap().is_some()
+            {
                 return None;
             }
             if let Some(expected) = previous

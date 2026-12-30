@@ -19,11 +19,13 @@ pub(super) fn accepts(
     image: &GpuImage,
     leave_pointer_out: bool,
     encoder: &Encoder,
-    menu: &crate::couch_menu::VideoOverlay,
+    menu: &mut crate::couch_menu::VideoOverlay,
     focus: &crate::stream_focus::Focus,
     sdr_white_nits: Option<f32>,
 ) -> bool {
-    let Some(tag) = image.direct_rgb() else {
+    let direct = image.direct_rgb();
+    menu.follow_conversion(&s.couch_menu, direct.is_some());
+    let Some(tag) = direct else {
         return true;
     };
     if !Choice::of(config).converts()

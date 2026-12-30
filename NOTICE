@@ -486,7 +486,8 @@ On 2026-12-30 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
 formerly Butterpollo) added pacing and progress to these transfers in
 rust/host/stream/src/nvhttp/{clipboard_route.rs,clipboard_route/transfer.rs} and
 rust/host/stream/src/stream/{clipboard_blobs.rs,clipboard_sync.rs,clipboard_sync/watch.rs},
-and adjusted the image deadline in client/protocol/client/src/http/clipboard_image.rs.
+and changed clipboard downloads to use the file transfer timeout in
+client/protocol/client/src/http/{clipboard_image.rs,transport.rs,transport/transfer.rs}.
 
 The per-application design of the NVIDIA image enhancements, the single pre-encode
 slot that RTX HDR takes first, and the scaled bilinear downsample proxy and

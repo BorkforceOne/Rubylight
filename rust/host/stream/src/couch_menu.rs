@@ -1402,6 +1402,14 @@ pub(crate) struct VideoOverlay {
 }
 
 impl VideoOverlay {
+    /// Refresh the cached overlay on the first converted picture, before
+    /// checking whether any effect on that picture needs RGB.
+    #[cfg(any(windows, test))]
+    pub(crate) fn follow_conversion(&mut self, shared: &menu::Shared, direct: bool) {
+        if shared.set_direct_conversion(direct) {
+            self.poll(shared, self.target);
+        }
+    }
     /// Two atomic loads while nothing changed. The worker draws at the
     /// session's mode, which can differ from the `target` encode size (a mode
     /// the client just asked for, or one the encoder refused): a panel laid

@@ -27,7 +27,13 @@ pub(super) struct Transfer {
     next_update: Instant,
     shown: Option<(Arc<Overlay>, Arc<Frame>)>,
     upload: bool,
-    _permit: Option<SemaphorePermit<'static>>,
+    read: Option<FileRead>,
+}
+
+struct FileRead {
+    _permit: SemaphorePermit<'static>,
+    connection: super::Connection,
+    next_check: Instant,
 }
 
 impl Transfer {
@@ -48,12 +54,20 @@ impl Transfer {
             progress,
             shown: None,
             upload,
-            _permit: None,
+            read: None,
         }
     }
 
-    pub(super) fn file(mut self, permit: SemaphorePermit<'static>) -> Body {
-        self._permit = Some(permit);
+    pub(super) fn file(
+        mut self,
+        permit: SemaphorePermit<'static>,
+        connection: super::Connection,
+    ) -> Body {
+        self.read = Some(FileRead {
+            _permit: permit,
+            connection,
+            next_check: Instant::now(),
+        });
         Body::new(self)
     }
 
@@ -77,6 +91,12 @@ impl Transfer {
         else {
             return;
         };
+        if let Some((old, frame)) = &self.shown
+            && !Arc::ptr_eq(old, &stream.couch_menu)
+        {
+            old.progress(None, Some(frame));
+            self.shown = None;
+        }
         let Some(frame) = crate::couch_menu::clipboard_progress(
             &self.host,
             &stream,
@@ -132,6 +152,18 @@ impl HttpBody for Transfer {
         if let Some(wait) = &mut self.waiting {
             ready!(wait.as_mut().poll(cx));
             self.waiting = None;
+        }
+        let this = &mut *self;
+        if let Some(read) = &mut this.read
+            && Instant::now() >= read.next_check
+        {
+            let permission = (1 << 17) | butterpollo_session::native::FILE_DOWNLOAD;
+            let allowed =
+                super::active_clipboard_device(&this.host, &read.connection, permission, true);
+            if !matches!(allowed, Ok(id) if id == this.device) {
+                return Poll::Ready(Some(Err(axum::Error::new("clipboard file access ended"))));
+            }
+            read.next_check = Instant::now() + REFRESH;
         }
         self.progress.done += count as u64;
         self.update();
@@ -221,12 +253,44 @@ mod tests {
         let len = 4 * SLICE;
         let copy = CopyProgress::new(len as u64);
         let body = Body::from(vec![42; len]);
-        let mut transfer =
-            Transfer::new(&f.host, "device", body, copy, false).file(READS.try_acquire().unwrap());
+        let stream = f.session(f.client(u32::MAX), Role::Stream);
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("file_transfer".into(), "true".into());
+        let mut transfer = Transfer::new(&f.host, &stream.launch.client.uuid, body, copy, false)
+            .file(READS.try_acquire().unwrap(), f.connection(true));
         assert_eq!(read(&mut transfer).await.len(), SLICE);
         assert!(READS.try_acquire().is_err());
+        stream.stop();
+        tokio::time::sleep(REFRESH).await;
+        assert!(
+            std::future::poll_fn(|cx| Pin::new(&mut transfer).poll_frame(cx))
+                .await
+                .unwrap()
+                .is_err()
+        );
         drop(transfer);
         assert!(READS.try_acquire().is_ok());
+    }
+
+    #[tokio::test]
+    async fn clipboard_progress_moves_off_an_earlier_monitor() {
+        let f = Fixture::new();
+        let device = f.client(u32::MAX);
+        let monitor = f.session(device.clone(), Role::RemoteMonitor);
+        let mut progress = CopyProgress::new(100);
+        progress.started -= SHOW_AFTER;
+        let mut copy = Transfer::new(&f.host, &device.uuid, Body::empty(), progress, false);
+        copy.update();
+        assert!(monitor.couch_menu.frame().is_some());
+        let game = f.session(device, Role::Stream);
+        tokio::time::sleep(REFRESH).await;
+        copy.update();
+        assert!(monitor.couch_menu.frame().is_none());
+        assert!(game.couch_menu.frame().is_some());
     }
 
     #[tokio::test]
