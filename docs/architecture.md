@@ -37,6 +37,11 @@ The earlier C++ host was removed after 2.0.0-rc.23; [that tag](https://github.co
 captures, VideoToolbox encodes and CoreGraphics events carry the input. What [a Mac can't do
 yet](macos.md) reports that it isn't available.
 
+Browser sessions use the shared WebRTC server with the Mac's probed video modes and stereo Opus.
+Instant replay uses frames from the running encoder. A reconnect without a mode reuses the device's
+retained virtual display geometry. The crash handler reads bounded image metadata collected when
+libraries load, so it needs no live loader queries during a fault.
+
 The host runs as the signed-in user, never as root. macOS has to allow it to record the screen and
 to control the Mac. It asks when a stream starts, never at startup, and a stream wakes the screen.
 

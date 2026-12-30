@@ -1,6 +1,6 @@
 # Stream from a Mac
 
-Rubylight runs on a Mac and streams its desktop and games to Nightjar or Moonlight. There is no
+Rubylight runs on a Mac and streams its desktop and games to Nightjar, Moonlight or a web browser. There is no
 package yet: build it and start it yourself. It was made and tried on one Mac, a Mac mini with an M6
 and macOS 27.3. Other Macs, Intel ones included, are untested, so Mac hosting is
 [Experimental](hardware-matrix.md) for now.
@@ -12,7 +12,16 @@ and macOS 27.3. Other Macs, Intel ones included, are untested, so Mac hosting is
 | Sound in stereo, with the Mac's speakers muted meanwhile | Surround, sound of one game only, microphone |
 | Keyboard, mouse and scrolling, also on the lock screen | Pen and touch as such: they move the mouse |
 | Controllers, with [one more app](#controllers) | Forwarding USB devices, controller speakers |
-| Steam, Epic, GOG and local games in the library | Work, clips, streams to a browser, updates, power controls |
+| Steam, Epic, GOG, Heroic and local games in the library | Work, updates, power controls |
+| Browser play, clips, instant replay and manual pause and play | Browser surround sound |
+
+In the console, open Stream to play in a browser. The codec choices depend on what the browser
+can decode. Enable instant replay in Settings before saving a clip. Troubleshoot has crash reports,
+and Help offers a support bundle with names and addresses removed.
+
+For CrossOver or Game Porting Toolkit, add the folder containing your games’ Mac app launchers
+to the library. Rubylight opens the app wrappers and leaves the choice of Wine settings to them.
+A Windows executable alone does not tell Rubylight which bottle to use.
 
 ## Build and start
 
