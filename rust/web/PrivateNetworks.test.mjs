@@ -152,3 +152,9 @@ test('PrivateNetworks.svelte guards the Remove button behind removeNetwork confi
   assert.match(source, /await removeNetwork\(profile,/);
   assert.match(source, /Manage private networks in the console opened on the PC itself\./);
 });
+
+test('a loopback-only host cannot open private networks with a restart', () => {
+  const html = panel({ loopbackOnly: true, enabled: true });
+  assert.doesNotMatch(html, /Restart Rubylight|Add network/);
+  assert.match(html, /Listen address/);
+});

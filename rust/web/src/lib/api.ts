@@ -361,6 +361,7 @@ export function coverSearchPath(search: CoverSearch): string {
 }
 
 export interface PrivateNetworks {
+  loopbackOnly?: boolean;
   enabled: boolean;
   tailscale: boolean;
   zerotier: boolean;
