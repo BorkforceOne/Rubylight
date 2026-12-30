@@ -793,7 +793,9 @@ pub(super) fn prepare_launch_app(
         let config = timed("app configuration", || {
             crate::stream::effective_config(h, launch)
         })?;
-        timed("privacy curtain", || h.privacy_curtain.before_app(h, launch, &config))?;
+        timed("privacy curtain", || {
+            h.privacy_curtain.before_app(h, launch, &config)
+        })?;
         // A stream of a paused game runs it again before its capture starts.
         if launch.role == Role::Stream {
             crate::quick_suspend::resume_for(h, "a stream of the game starts");
