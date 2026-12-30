@@ -1,4 +1,4 @@
-//! The scan codes of the keyboard layouts clients report. Only the US layout is known on macOS yet.
+//! The scan codes of the keyboard layouts clients report.
 
 pub use butterpollo_input_policy::keyboard_layout::SCANCODES;
 use butterpollo_input_policy::keyboard_layout::US;
@@ -11,13 +11,56 @@ pub struct Layout {
 
 impl Layout {
     pub fn load(klid: u32) -> anyhow::Result<Self> {
-        if klid == US {
-            return Ok(Self {
-                klid,
-                scancodes: SCANCODES,
-            });
+        let mut scancodes = SCANCODES;
+        // The layout is the client's. The Mac input source still selects the
+        // character at each physical key. Normalized packets never use this table.
+        match klid {
+            US | 0x0002_0409 => (),
+            0x0809 => {
+                scancodes[0xc0] = 40;
+                scancodes[0xde] = 43;
+                scancodes[0xdf] = 41;
+                scancodes[0xdc] = 86;
+            }
+            0x0407 => {
+                scancodes.swap(0x59, 0x5a);
+                for (vk, scan) in [
+                    (0xba, 26),
+                    (0xbb, 27),
+                    (0xbd, 53),
+                    (0xbf, 43),
+                    (0xc0, 39),
+                    (0xdb, 12),
+                    (0xdc, 41),
+                    (0xdd, 13),
+                    (0xde, 40),
+                ] {
+                    scancodes[vk] = scan;
+                }
+            }
+            0x040c => {
+                scancodes.swap(0x41, 0x51);
+                scancodes.swap(0x57, 0x5a);
+                for (vk, scan) in [
+                    (0x4d, 39),
+                    (0xba, 27),
+                    (0xbc, 50),
+                    (0xbd, 0),
+                    (0xbe, 51),
+                    (0xbf, 52),
+                    (0xc0, 40),
+                    (0xdb, 12),
+                    (0xdc, 43),
+                    (0xdd, 26),
+                    (0xde, 41),
+                    (0xdf, 53),
+                ] {
+                    scancodes[vk] = scan;
+                }
+            }
+            _ => anyhow::bail!("Keyboard layout {klid:08X} isn't mapped on macOS yet"),
         }
-        anyhow::bail!("Keyboard layout {klid:08X} isn't mapped on macOS yet")
+        Ok(Self { klid, scancodes })
     }
 
     pub fn klid(&self) -> u32 {
@@ -84,6 +127,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn client_layouts_follow_physical_letter_positions() {
+        for (id, vk, scan) in [
+            (0x0407, 0x59, 44),
+            (0x0407, 0x5a, 21),
+            (0x040c, 0x41, 16),
+            (0x040c, 0x5a, 17),
+            (0x040c, 0x4d, 39),
+            (0x0809, 0xdc, 86),
+        ] {
+            let layout = Layout::load(id).unwrap();
+            assert_eq!(layout.scancode(vk), Some(scan));
+            assert_eq!(layout.scancode(0x31), Some(2));
+        }
+    }
+
+    #[test]
     fn us_layout_loads_and_unmapped_layouts_report_unavailable_once() {
         let us = Layout::load(US).unwrap();
         assert_eq!(us.klid(), US);
@@ -91,10 +150,10 @@ mod tests {
         assert_eq!(us.scancode(0x00), None);
 
         let mut layouts = Layouts::default();
-        let (first_res, first_new) = layouts.get(0x0407);
+        let (first_res, first_new) = layouts.get(0xffff_0407);
         assert!(first_res.is_err());
         assert!(first_new);
-        let (second_res, second_new) = layouts.get(0x0407);
+        let (second_res, second_new) = layouts.get(0xffff_0407);
         assert!(second_res.is_err());
         assert!(!second_new);
     }

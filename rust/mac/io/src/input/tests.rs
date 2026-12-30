@@ -1823,3 +1823,26 @@ fn only_letting_go_is_a_release() {
     assert!(!modifier(KVK_CAPS_LOCK, true, 0).is_release());
     assert!(!modifier(KVK_SHIFT, true, control).is_release());
 }
+
+#[test]
+fn transport_keys_release_on_disconnect() {
+    for (vk, key) in [(0xb0, 17), (0xb1, 18), (0xb3, 16)] {
+        let sink = MockSink::new((100.0, 100.0));
+        let mut injector = make_injector(
+            "display-1",
+            "",
+            sink.clone(),
+            dual_displays,
+            Duration::from_millis(500),
+        );
+        injector.apply(&key_event(vk, true)).unwrap();
+        injector.release_all();
+        assert_eq!(
+            sink.take_events(),
+            vec![
+                PostedEvent::Media { key, down: true },
+                PostedEvent::Media { key, down: false }
+            ]
+        );
+    }
+}
