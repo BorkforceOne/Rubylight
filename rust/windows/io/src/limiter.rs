@@ -850,6 +850,7 @@ impl Lease {
         let (mut active, mut rate, mut message, mut follow, mut pending_sign_in) =
             (String::from("none"), None, String::new(), None, None);
         if use_rtss {
+            start_apply(&mut state().lock().unwrap());
             ready();
             let applied = apply_cap(
                 directory,
@@ -1070,6 +1071,15 @@ struct RetargetOps<Avail, StandDown, RetargetCap, ApplyFromNone> {
     stand_down: StandDown,
     retarget_cap: RetargetCap,
     apply_from_none: ApplyFromNone,
+}
+
+/// The first lease is committed before the caller can start a Desktop
+/// stream. Retarget requests can now queue behind the initial RTSS I/O on
+/// rtss_op. Their generation and policy survive publication of its result.
+fn start_apply(state: &mut State) {
+    debug_assert_eq!(state.users, 0);
+    state.users = 1;
+    sync_flags(state);
 }
 
 /// Whether one stream alone holds the cap, and RTSS or nothing yet applies it.

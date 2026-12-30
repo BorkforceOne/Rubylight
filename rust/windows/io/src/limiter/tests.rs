@@ -1355,6 +1355,59 @@ mod sign_in_tests {
     }
 
     #[test]
+    fn a_live_rate_change_during_the_first_apply_survives_its_completion() {
+        let root = PathBuf::from(r"C:\RTSS");
+        let state = std::sync::Mutex::new(State {
+            active: "none".into(),
+            policy: Some(sample_policy()),
+            ..Default::default()
+        });
+        let op = std::sync::Mutex::new(());
+        let applying = op.lock().unwrap();
+        start_apply(&mut state.lock().unwrap());
+        let mut policy = sample_policy();
+        policy.enabled = true;
+        policy.provider = Provider::Rtss;
+        let mut change = |rate| {
+            policy.rate = Rate(rate);
+            begin_retarget(&mut state.lock().unwrap(), &root, &policy, false, false).unwrap()
+        };
+        let old = change(90_000);
+        let generation = change(60_000);
+        assert_ne!(generation, old);
+        {
+            let mut s = state.lock().unwrap();
+            s.active = "rtss".into();
+            s.rate = Some(Rate(120_000));
+        }
+        drop(applying);
+        run_retarget_worker(
+            &state,
+            &op,
+            RetargetRequest {
+                generation,
+                root,
+                policy,
+                clamp_on: false,
+                explicit: false,
+            },
+            RetargetOps {
+                rtss_available: |_: &Path| true,
+                stand_down: |_: &Path, _: &Path| unreachable!(),
+                retarget_cap: |_: &Path, _: &Path, cap: (Rate, u32)| {
+                    assert_eq!(cap.0, Rate(60_000));
+                    Ok(vec![])
+                },
+                apply_from_none: |_: &Path, _: &Path, _, _: &mut ManagedProcess| unreachable!(),
+            },
+            || {},
+        );
+        let s = state.lock().unwrap();
+        assert_eq!(s.rate, Some(Rate(60_000)));
+        assert_eq!(s.policy.as_ref().unwrap().rate, Rate(60_000));
+    }
+
+    #[test]
     fn live_retarget_stand_down_clears_follow_and_from_none_failure_records_state() {
         use std::sync::Mutex;
 
