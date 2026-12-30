@@ -26,7 +26,9 @@ band, roaming, hotspot or metering changes. Reject clock reversal and absent ide
 Use local salted identifiers. No upload. Discard incompatible records. Keep up to 16 contexts, 48 samples per context and 64 encoder modes per PC.
 Reject malformed, oversized or unknown-version blobs. Failed paths are quarantined
 by device, system and app across networks, including after Measure again. At 64 failures
-stop probing. Prefer real streams over probes, then newer samples within a source.
+stop probing. Keep the latest stream and probe separately per path. Reject streams
+shorter than 120 seconds. Supply foreground playback seconds, especially when timing
+covers only part of the stream. Discard hot, throttled, low-battery and background runs.
 Keep HDR, chroma, scaling and timing features in the screen key and filter Caps for them.
 The platform skips start on heat or power restrictions. Rejoins retain the current stream.
 
@@ -62,12 +64,21 @@ Keep the highest fps, then pixels, then bitrate, then fewest changes and lowest 
 All changed rows share the same reason and confidence. Show the old and new wire kbps,
 microseconds or misses per thousand. A slower mode has its own new frame interval.
 
-**Faster** keeps size, fps, bitrate, packets and repair fixed. Require both 2 ms and
+A rescue judges each path by its real stream when available. It can try a probed
+alternative to a bad real baseline. A real result that fails to improve the targeted
+miss rate or device share of the frame interval rolls back and blocks another trial
+for seven days. Packet and rate changes alone have no distinct device path.
+
+**Faster** compares two real streams when both exist, otherwise two idle clips.
+A lone observation of either kind cannot stand in for the other. The idle check
+may need a baseline clip even after playing on that path. Only codec and output
+may change. Keep pacing fixed because lower latency can hide worse cadence
+([Retroid measurements](../../client/docs/measurements.md#low-latency-ultra-low-latency-and-balanced)). Require both 2 ms and
 25% less device time (median decode plus its p95 spread plus p95 output), no more
 misses and no greater decode spread. HEVC and AV1 may trade places only with fresh
-encoder measurements for both and no higher encode time. Local output or pacing alone
-needs neither link nor PC facts. Do not offer pacing where display variation is unknown
-or worse. The sample records misses and decoder spread, not display interval variation.
+encoder measurements for both and no higher encode time. Local output alone
+needs neither link nor PC facts. Only Rescue may change pacing. Exclude choices with
+unknown or worse display variation. The sample records misses and decoder spread, not display interval variation.
 
 Gate each platform default on release device comparisons. Home might say “Set up for this TV · 1080p at 60 fps,
 HEVC”. Details explain each change, e.g. “Vulkan missed 4 refreshes per thousand instead
