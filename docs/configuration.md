@@ -872,7 +872,7 @@ In **Settings → Games → Playnite**, **Playnite Fullscreen app** (`playnite_f
 
 The fullscreen menu works without the plugin. To sync individual games, choose **Games → Where your games come from → Playnite → Install plugin**, then restart Playnite. Keep Playnite running while playing without the plugin so it can return to the menu.
 
-To go straight there, open the tile’s menu in Nightjar and choose **Open this when Nightjar starts**. You can cancel the three-second countdown. If the last automatic start failed, Nightjar skips the next one.
+To go straight there, open the tile’s menu in Nightjar and choose **Open when Nightjar starts**. You can cancel the three-second countdown. If the last automatic start failed, Nightjar skips the next one.
 
 The stream of a tracked Steam, launcher, or Playnite game ends once no process in the game's folder has run for **Game exit grace delay** (`game_exit_grace_secs`, default `5` seconds, range `0` to `60`, under **Settings → Games → App behavior**). The wait keeps the stream open while a launcher hands over to its game or a game restarts itself; until it is over, the stream shows the desktop. Lower it to leave sooner, or set `0` to end the stream at the first check after the game closed; raise it if a stream ends while a game is still starting. It applies to the next game started.
 
