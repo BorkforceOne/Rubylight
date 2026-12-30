@@ -26,6 +26,9 @@ pub(crate) fn require_hdr_source(
         Some(false) if running => bail!(
             "the display left HDR during the stream; the HDR stream ended instead of showing SDR as HDR. Keep Windows HDR on for this display, or start an SDR stream"
         ),
+        Some(false) if cfg!(target_os = "macos") => bail!(
+            "HDR was requested but this display can't send HDR from a Mac; choose a physical HDR display on a Mac with macOS 15 or later, or start an SDR stream"
+        ),
         Some(false) => bail!(
             "HDR was requested but the display is not in HDR; turn on HDR for this display in Windows settings (or set Windows HDR mode to Match stream in the host's display settings), or start an SDR stream"
         ),
@@ -243,6 +246,8 @@ fn fallback_is_mid_stream(tracker: &HdrFallback, encoder_missing: bool) -> bool 
 fn hdr_fallback_warning(mid_stream: bool) -> &'static str {
     if mid_stream {
         "Display HDR turned off during the stream; this stream fell back to 10-bit SDR and will return to HDR automatically if HDR turns back on."
+    } else if cfg!(target_os = "macos") {
+        "This display can't send HDR from a Mac, so this stream uses 10-bit SDR. For HDR, choose a physical HDR display on a Mac with macOS 15 or later."
     } else {
         "Requested display HDR state was not applied; capture source HDR is off, so this stream fell back to SDR. Check Windows HDR and the display settings, or reconnect with HDR disabled."
     }
@@ -310,7 +315,12 @@ mod tests {
         let startup = hdr_fallback_warning(false);
         let mid_stream = hdr_fallback_warning(true);
         assert_ne!(startup, mid_stream);
-        assert!(startup.contains("not applied"));
+        let cause = if cfg!(target_os = "macos") {
+            "can't send HDR from a Mac"
+        } else {
+            "not applied"
+        };
+        assert!(startup.contains(cause));
         assert!(mid_stream.contains("during the stream"));
         assert!(mid_stream.contains("return to HDR automatically"));
 
