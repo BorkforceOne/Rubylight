@@ -494,24 +494,15 @@ fn offloaded_host_output_and_unregister_preserve_fifo_order_and_emit_state_sync(
 
     // Last-stream FIFO check: enqueue SetHostOutput(CouchMirror) then unregister the last stream
     // while holding `mirror_lifecycle`; unregister must win after SetHostOutput finishes.
+    // The guest leaves and the owner returns alone. Only an owner can
+    // enqueue a speaker change, even if a guest has Host control.
+    hub.unregister_stream(&guest.launch.id, &f.host.directory);
+    hub.register_stream(&owner);
     let lifecycle_guard = hub.mirror_lifecycle.lock().unwrap();
-    {
-        hub.inner.lock().unwrap().host_output_mode = HostOutputMode::RemoteOnly;
-    }
-    // Grant guest host_control so its SetHostOutput is admitted.
-    f.host
-        .paired
-        .write()
-        .unwrap()
-        .clients
-        .iter_mut()
-        .find(|c| c.uuid == guest.launch.client.uuid)
-        .unwrap()
-        .perm = u32::MAX;
     apply_wire_host_output(
         &f.host,
-        &guest_wake,
-        &guest,
+        &owner_wake,
+        &owner,
         &PartyAudioCommand {
             opcode: Opcode::SetHostOutput,
             flags: wire_flags::HOST_COUCH_MIRROR,
@@ -523,7 +514,7 @@ fn offloaded_host_output_and_unregister_preserve_fifo_order_and_emit_state_sync(
             target_slot_id: 0,
         },
     );
-    hub.unregister_stream_async(&f.host, &guest.launch.id);
+    hub.unregister_stream_async(&f.host, &owner.launch.id);
     drop(lifecycle_guard);
 
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -623,4 +614,48 @@ fn set_host_output_rejected_after_teardown_epoch_bump_under_mirror_lifecycle() {
         hub.inner.lock().unwrap().host_output_mode,
         HostOutputMode::RemoteOnly
     );
+}
+
+#[test]
+fn guest_rights_exclude_the_pc_speakers_even_with_host_control() {
+    let f = Fixture::new();
+    let mut device = f.client(u32::MAX);
+    device.extra.insert("host_control".into(), true.into());
+    f.host.paired.write().unwrap().clients[0] = device.clone();
+    let guest = f.guest_stream(device.clone());
+    let hub = &f.host.party_audio;
+    hub.logical_mirror_only.store(true, Ordering::Release);
+    let available = || MirrorAvailability::Available("Test".into());
+    let state = hub.api_state_with_probe(&f.host, &device, available);
+    assert!(state.active && !state.host_output.configurable);
+    let write = PartyAudioWrite {
+        host_output_mode: Some(HostOutputMode::CouchMirror),
+        slot_updates: vec![],
+        own_mix: None,
+    };
+    assert!(
+        hub.apply_api_write_with_probe(&f.host, &device, &write, available)
+            .is_err()
+    );
+    let (wake, _rx) = loopback_wake_pair();
+    apply_wire_host_output(
+        &f.host,
+        &wake,
+        &guest,
+        &PartyAudioCommand {
+            opcode: Opcode::SetHostOutput,
+            flags: wire_flags::HOST_COUCH_MIRROR,
+            revision: 0,
+            game_gain_q15: UNITY_GAIN_Q15,
+            voice_gain_q15: UNITY_GAIN_Q15,
+            duck_depth_q15: DUCK_OFF_Q15,
+            target_pan_q15: 0,
+            target_slot_id: 0,
+        },
+    );
+    assert!(
+        hub.outgoing_pending.load(Ordering::Acquire),
+        "refusals immediately resync the guest"
+    );
+    assert!(hub.worker.lock().unwrap().is_none());
 }

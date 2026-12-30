@@ -1,0 +1,1 @@
+- **Playing together.** Guests can no longer see or run PC commands or trigger device commands when joining or leaving. Disconnect in the couch menu ends only that guest’s stream.

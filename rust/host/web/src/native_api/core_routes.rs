@@ -134,8 +134,9 @@ pub(super) async fn continue_here(
     caller(&h, &c)?;
     expect_empty_body(request).await?;
     tokio::task::spawn_blocking(move || {
-        // The permission checks use the device as the console has it now.
-        let client = caller(&h, &c)?;
+        // Continue here explicitly changes roles, subject to the pairing's
+        // permissions and the game's own handover checks.
+        let client = super::paired_caller(&h, &c)?;
         require(&client, VIEW, "View streams")?;
         require(&client, LAUNCH, "Launch apps")?;
         h.continue_here(&client)?;

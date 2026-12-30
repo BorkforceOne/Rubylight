@@ -141,7 +141,10 @@ fn run(
 /// off while a game is paused, the host still answers and resumes it;
 /// otherwise a request only learns the state (Unavailable, turned off), so the
 /// device stops offering it instead of waiting for an answer.
-fn permitted(on: bool, op: Op, suspended: impl FnOnce() -> bool) -> Op {
+fn permitted(on: bool, op: Op, guest: bool, suspended: impl FnOnce() -> bool) -> Op {
+    if guest {
+        return Op::QueryState;
+    }
     match op {
         Op::Suspend if !on => Op::QueryState,
         Op::Resume if !on && !suspended() => Op::QueryState,
@@ -170,9 +173,11 @@ pub(super) fn request(
         return;
     };
     let on = crate::extensions::quick_suspend(&config);
-    let op = permitted(on, request.op, || h.quick_suspend.suspended_now());
+    let op = permitted(on, request.op, s.launch.guest().is_some(), || {
+        h.quick_suspend.suspended_now()
+    });
     if op != request.op {
-        tracing::debug!("Quick Suspend request while it is off");
+        tracing::debug!("Quick Suspend action unavailable for this stream");
     }
     if !p.quick_suspend.active {
         p.quick_suspend.active = true;
@@ -233,7 +238,9 @@ pub(super) fn send(
         let on = p
             .config(h, s)
             .is_ok_and(|config| crate::extensions::quick_suspend(&config));
-        let op = permitted(on, op, || h.quick_suspend.suspended_now());
+        let op = permitted(on, op, s.launch.guest().is_some(), || {
+            h.quick_suspend.suspended_now()
+        });
         let ids = waited.into_iter().map(|(id, _)| id).collect();
         run(h, control_wake, &mut p.quick_suspend, s, op, ids);
     }
@@ -323,13 +330,16 @@ mod tests {
         let paused = || true;
         let running = || false;
         for op in [Op::QueryState, Op::Suspend, Op::Resume] {
-            assert_eq!(permitted(true, op, || unreachable!()), op);
+            assert_eq!(permitted(true, op, false, || unreachable!()), op);
+            for on in [true, false] {
+                assert_eq!(permitted(on, op, true, paused), Op::QueryState);
+            }
         }
-        assert_eq!(permitted(false, Op::Suspend, paused), Op::QueryState);
-        assert_eq!(permitted(false, Op::Resume, paused), Op::Resume);
-        assert_eq!(permitted(false, Op::Resume, running), Op::QueryState);
+        assert_eq!(permitted(false, Op::Suspend, false, paused), Op::QueryState);
+        assert_eq!(permitted(false, Op::Resume, false, paused), Op::Resume);
+        assert_eq!(permitted(false, Op::Resume, false, running), Op::QueryState);
         assert_eq!(
-            permitted(false, Op::QueryState, || unreachable!()),
+            permitted(false, Op::QueryState, false, || unreachable!()),
             Op::QueryState
         );
         // A request that waited for the worker is checked again before it

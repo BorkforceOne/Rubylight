@@ -9,7 +9,6 @@ use axum::{
     http::StatusCode,
 };
 use butterpollo_session::{
-    invites::invited_guest,
     mcp_bridge::{AgentActionError, McpSessionStatus, unix_time_ms},
     native::{
         self, LAUNCH, VIEW,
@@ -29,19 +28,19 @@ use rubylight_native_api::{
 
 /// Who may see what the PC's AI agent does: a device with View, Launch or Host control. A friend
 /// paired from an invite has View to join the game being played, and sees only that.
-pub(super) fn may_read(client: &Client) -> bool {
-    native::host_control(client)
-        || ((client.allows(VIEW) || client.allows(LAUNCH)) && invited_guest(client).is_none())
+pub(super) fn may_read(h: &Shared, client: &Client) -> bool {
+    (native::host_control(client) || client.allows(VIEW) || client.allows(LAUNCH))
+        && !super::guest(h, client)
 }
 
-fn require_read_access(client: &Client) -> Result<(), Failure> {
-    if may_read(client) {
+fn require_read_access(h: &Shared, client: &Client) -> Result<(), Failure> {
+    if may_read(h, client) {
         return Ok(());
     }
     require_view_or_launch(client)?;
     Err(Failure::new(
         ErrorCode::Forbidden,
-        "A device paired from an invite can't see what the PC's AI agent does.",
+        "Guests can't see what the PC's AI agent does.",
     ))
 }
 
@@ -89,10 +88,10 @@ fn map_action_error(error: AgentActionError) -> Failure {
 /// (or `{ available: false, state: "disabled", ... }` when the host MCP bridge is not active).
 pub async fn read(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {
     let client = caller(&h, &c)?;
-    require_read_access(&client)?;
+    require_read_access(&h, &client)?;
     let status = tokio::task::spawn_blocking(move || -> Result<WorkstationAgentStatus, Failure> {
         let client = caller(&h, &c)?;
-        require_read_access(&client)?;
+        require_read_access(&h, &client)?;
         let Some(bridge) = active_bridge(&h) else {
             return Ok(project_workstation_agent_status(None));
         };
@@ -229,6 +228,10 @@ mod tests {
         // Work is never offered on macOS, even to an owner-paired device.
         assert_eq!(offered().await, !cfg!(target_os = "macos"));
 
+        let guest = f.guest_stream(f.host.paired.read().unwrap().clients[0].clone());
+        assert_eq!(status().await.unwrap_err().0.code, ErrorCode::Forbidden);
+        assert!(!offered().await);
+        guest.stop();
         f.host.paired.write().unwrap().clients[0].extra.insert(
             butterpollo_session::invites::MARKER.into(),
             serde_json::json!({"until": u64::MAX, "permission": "view"}),

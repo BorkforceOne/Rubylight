@@ -347,7 +347,7 @@ Only asking for the game shares: `/resume`, or a `/launch` of a Resume tile. Any
 
 **Radeon profile (`radeon.profile`).** An app with `radeon-profile` set (see [Radeon settings per game](configuration.md#radeon-settings-per-game)) puts `radeon_profile` in the owner's Session: `profile` (`competitive`, `smoothness`, `quality` or `custom`), `state` (`applying`, `applied` or `failed`), `settings` (the ids written, which go back when the session ends) and, when something was left out or failed, `message`. A failed profile does not stop the launch: the game runs without it, the host log names the setting with `ERROR`, and the session shows `failed` with the reason. The profile goes through the same journaled path as `POST /radeon/settings` and is restored by the same session-end hooks. It needs no `host_control` on the device: the app's config is the consent.
 
-**Guests from other devices (`session.guests`).** Listed while the host's `guest_join` is not `off` ([Guests from other devices](multiclient.md)). A paired device that resumes the running game of another device, or launches its app, is that device's guest: its `/launch` or `/resume` waits while the owner decides (up to 45 s under `ask`), then succeeds or fails with the reason as its `status_message`. The routes below need View or Launch. Every caller reads the list; answering and managing need the owner device or **Host control**, otherwise 409 `not_session_owner`.
+**Guests from other devices (`session.guests`).** Listed while the host's `guest_join` is not `off` ([Guests from other devices](multiclient.md)). A paired device that resumes the running game of another device, or launches its app, is that device's guest: its `/launch` or `/resume` waits while the owner decides (up to 45 s under `ask`), then succeeds or fails with the reason as its `status_message`. The routes below need View or Launch. Every caller reads the list. Answering and managing need the owner device or **Host control**, otherwise 409 `not_session_owner`. While a device plays as a guest, [guest permissions](multiclient.md#what-a-guest-may-do) limit both screens, even if its pairing grants Host control.
 
 | Method | Path | Body | Result |
 |---|---|---|---|
@@ -756,7 +756,7 @@ POST /api/native/v1/audio/party
 
 - Requires a live stream for the caller (`409 no_session` when idle) and rejects unknown fields or out-of-range values with `400 invalid_request`.
 - Any live participant may update `own_mix` and `slot_updates` for their own stream.
-- Only the session owner (or a device with Host control) may change `host_output_mode`; a guest attempting to set `host_output_mode` receives `409 not_session_owner` with zero host speaker side effects. All writes return the updated `PartyAudioState` and broadcast `0x554C StateSync` to opted-in streams.
+- Only the session owner may change `host_output_mode`. A guest attempting to set `host_output_mode` receives `409 not_session_owner` with zero host speaker side effects. All writes return the updated `PartyAudioState` and broadcast `0x554C StateSync` to opted-in streams.
 
 ## Files
 

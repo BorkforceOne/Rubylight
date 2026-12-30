@@ -237,6 +237,18 @@ pub fn session_action_at(
     }
     let device = client.uuid.as_str();
     let disconnect = matches!(action, Action::Disconnect);
+    if h.device_guests.guest_id(h, device).is_some() {
+        if !disconnect {
+            return Err(Refusal::NotOwner.into());
+        }
+        let stream = target.as_ref().and_then(QuitTarget::stream_id);
+        for session in crate::pc_access::own_streams(h, device) {
+            if session.launch.guest().is_some() && stream.is_none_or(|id| id == session.launch.id) {
+                session.stop();
+            }
+        }
+        return Ok(());
+    }
     // End returns the PC's display to normal. Like Disconnect, it must
     // leave a background game open. Only an explicit Quit may close it.
     let keep_game = !matches!(action, Action::CloseGame);

@@ -841,7 +841,8 @@ impl Page {
 /// The session's device as the console has it now, as the screen the session streams to: a
 /// second screen's menu ends or disconnects its own stream, not the first screen's.
 fn client(h: &Shared, s: &Session, not_paired: &str) -> Result<Client, Failure> {
-    h.paired
+    let mut client = h
+        .paired
         .read()
         .unwrap()
         .clients
@@ -851,14 +852,15 @@ fn client(h: &Shared, s: &Session, not_paired: &str) -> Result<Client, Failure> 
                 && client.uuid == butterpollo_session::state::device_uuid(&s.launch.client.uuid)
         })
         .cloned()
-        .map(|client| {
-            if client.uuid == s.launch.client.uuid {
-                client
-            } else {
-                client.second_screen()
-            }
-        })
-        .ok_or_else(|| Failure::new(ErrorCode::NotPaired, not_paired))
+        .ok_or_else(|| Failure::new(ErrorCode::NotPaired, not_paired))?;
+    if let Some(id) = s.launch.guest() {
+        h.device_guests.restrict_guest(&mut client, id);
+    }
+    Ok(if client.uuid == s.launch.client.uuid {
+        client
+    } else {
+        client.second_screen()
+    })
 }
 
 /// Runs a row's action with the same functions as the native API, checking
@@ -905,6 +907,10 @@ fn act(h: &Shared, s: &Session, action: &Action, strings: &Strings) -> Result<()
                     .as_deref()
                     .unwrap_or(&strings.fail_command_changed),
             ))
+        }
+        Action::Disconnect if s.launch.guest().is_some() => {
+            s.stop();
+            Ok(())
         }
         Action::Disconnect => session_action(session_actions::Action::Disconnect),
         Action::EndSession => session_action(session_actions::Action::End),

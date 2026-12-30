@@ -546,3 +546,29 @@ fn sweeper_exits_when_host_drops_without_stop_flag() {
         .expect("dropping the Host must wake and end the sweeper");
     thread.join().unwrap();
 }
+
+#[test]
+fn guest_rights_follow_the_grant_and_never_add_input_or_pc_controls() {
+    for permission in [Permission::Controller, Permission::ControllerKeyboardMouse] {
+        let f = Fixture::new();
+        let (id, s) = guest_session(&f, "friend", permission);
+        let mut device = s.launch.client.clone();
+        device.extra.insert("allow_usb".into(), true.into());
+        device.extra.insert("host_control".into(), true.into());
+        f.host.device_guests.restrict_guest(&mut device, id);
+        assert!(device.allows(permission.input_mask()));
+        assert!(!device.allows_host_control());
+        assert_eq!(device.allows_usb(), permission.keyboard_mouse());
+        assert_eq!(
+            device.allows((1 << 16) | (1 << 17)),
+            permission.keyboard_mouse()
+        );
+        assert_eq!(
+            device.perm & ((1 << 20) | butterpollo_session::native::LAUNCH),
+            0
+        );
+        device.perm = butterpollo_session::native::VIEW;
+        f.host.device_guests.restrict_guest(&mut device, id);
+        assert_eq!(device.perm, butterpollo_session::native::VIEW);
+    }
+}

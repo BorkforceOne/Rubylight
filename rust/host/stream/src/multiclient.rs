@@ -531,7 +531,9 @@ impl DeviceGuests {
         } else {
             JoinPolicy::from_config(&config)
         };
-        if invited.is_some() && (!join.plain || !join.joins_game) {
+        if (!join.plain || !join.joins_game)
+            && (invited.is_some() || self.guest_id(h, &join.client.uuid).is_some())
+        {
             return Err(Refusal::InvitedJoinsOnly);
         }
         // Its time ended: the sweep unpairs it soon, and until then it joins nothing.
@@ -788,6 +790,50 @@ impl DeviceGuests {
             return false;
         }
         owner != device && !h.claimed_by(device)
+    }
+
+    /// HTTPS requests identify a pairing, not a stream. Either screen of a
+    /// device playing as a guest is bound by the same guest grant.
+    pub fn guest_id(&self, h: &Host, device: &str) -> Option<u32> {
+        let sessions = locked(&h.sessions);
+        sessions
+            .active
+            .values()
+            .filter(|s| !s.stopping())
+            .map(|s| &s.launch)
+            .chain(sessions.pending.values())
+            .filter(|l| device_uuid(&l.client.uuid) == device_uuid(device))
+            .find_map(Launch::guest)
+    }
+
+    /// The caller of a menu or API action. Only narrow this request's copy.
+    /// Clipboard transfers and live input check the grant on their own stream.
+    pub fn restrict_guest(&self, client: &mut Client, id: u32) {
+        let permission = locked(&self.state)
+            .get(id)
+            .filter(|g| g.device == device_uuid(&client.uuid) && !g.expired(unix_now()))
+            .map_or(Permission::View, |g| g.permission);
+        if client.allows(butterpollo_session::native::LAUNCH) {
+            // Launch also grants viewing and leaving a stream.
+            client.perm |= butterpollo_session::native::VIEW;
+        }
+        let mut allowed = butterpollo_session::invites::device_permission(permission);
+        if permission.keyboard_mouse() {
+            allowed |= (1 << 16) | (1 << 17); // Clipboard write and read.
+        }
+        client.perm &= allowed;
+        for key in [
+            "host_control",
+            butterpollo_session::state::PAIRING_APPROVE_KEY,
+            "allow_sleep",
+            "allow_restart_shutdown",
+            "shared_folders",
+        ] {
+            client.extra.remove(key);
+        }
+        if !permission.keyboard_mouse() {
+            client.extra.remove("allow_usb");
+        }
     }
 
     /// Whether `launch` may have controllers on the PC: any stream but a view-only guest's,

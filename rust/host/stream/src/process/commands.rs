@@ -32,6 +32,7 @@ pub struct ClientCommands {
 impl ClientCommands {
     pub fn start(h: &crate::state::Shared, s: &crate::state::Session) -> Result<Self> {
         if s.launch.role == butterpollo_session::session::Role::InputOnly
+            || s.launch.guest().is_some()
             || !s.launch.client.allows_commands()
             || h.current_app
                 .lock()
@@ -332,4 +333,26 @@ pub(crate) fn expand(value: &str, environment: &BTreeMap<String, String>) -> Res
     }
     output.push_str(rest);
     Ok(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn guest_rights_skip_connect_and_disconnect_hooks() {
+        let f = crate::state::test_support::Fixture::new();
+        let mut client = f.client(u32::MAX);
+        // Empty command lines are valid and never spawn a shell.
+        for key in ["do", "undo"] {
+            client
+                .extra
+                .insert(key.into(), serde_json::json!([{"cmd":""}]));
+        }
+        let game = RunningApp::with_environment(&App::desktop(), Default::default()).unwrap();
+        *f.host.current_app.lock().unwrap() = Some(game);
+        let guest = f.guest_stream(client);
+        let hooks = ClientCommands::start(&f.host, &guest).unwrap();
+        assert!(hooks.environment.is_empty());
+        assert!(hooks.undo.is_empty());
+    }
 }

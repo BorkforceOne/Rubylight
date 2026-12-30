@@ -318,7 +318,7 @@ async fn unknown() -> ApiFailure {
 /// The paired device behind this connection, as the console has it now; its second screen for a
 /// request of that screen ([`nvhttp::as_requested`]). A device the PC knows but refuses is told
 /// what to turn on, under the same code: pairing again would not help it.
-pub(super) fn caller(h: &Shared, connection: &Connection) -> Result<Client, Failure> {
+fn paired_caller(h: &Shared, connection: &Connection) -> Result<Client, Failure> {
     let not_paired = || {
         Failure::new(
             ErrorCode::NotPaired,
@@ -347,6 +347,21 @@ pub(super) fn caller(h: &Shared, connection: &Connection) -> Result<Client, Fail
             .explained("This device needs a permission", None),
         None => not_paired(),
     })
+}
+
+/// Apply guest rights after releasing the pairing lock, on every live recheck.
+pub(super) fn caller(h: &Shared, connection: &Connection) -> Result<Client, Failure> {
+    let mut client = paired_caller(h, connection)?;
+    if let Some(id) = h.device_guests.guest_id(h, &client.uuid) {
+        h.device_guests.restrict_guest(&mut client, id);
+    }
+    Ok(client)
+}
+
+/// A stream grant never includes recordings or the PC's agent activity.
+fn guest(h: &Shared, client: &Client) -> bool {
+    butterpollo_session::invites::invited_guest(client).is_some()
+        || h.device_guests.guest_id(h, &client.uuid).is_some()
 }
 
 fn validate_json_content_type(request: &Request) -> Result<(), Failure> {
@@ -594,12 +609,11 @@ pub(super) async fn build_capabilities(h: &Shared, client: &Client) -> Capabilit
         // Stream DVR clip download (`GET /dvr/clips/{id}/content`), for a device that may view or
         // launch and was not paired from an invite.
         .chain(
-            ((client.allows(VIEW) || client.allows(LAUNCH))
-                && butterpollo_session::invites::invited_guest(client).is_none())
-            .then_some(feature::DVR_DOWNLOAD),
+            ((client.allows(VIEW) || client.allows(LAUNCH)) && !guest(h, client))
+                .then_some(feature::DVR_DOWNLOAD),
         )
         // Workstation AI agent safety HUD and remote takeover.
-        .chain(workstation_agent::may_read(client).then_some(feature::WORKSTATION_AGENT))
+        .chain(workstation_agent::may_read(h, client).then_some(feature::WORKSTATION_AGENT))
         // While full hibernation (S4 + full hiberfile) is enabled on this PC.
         .chain(
             h.power
@@ -660,6 +674,52 @@ mod tests {
     use tokio_util::io::ReaderStream;
 
     const LIMIT: usize = 64 * 1024;
+
+    #[test]
+    fn guest_rights_limit_both_screens_without_changing_the_pairing() {
+        let f = butterpollo_stream::state::test_support::Fixture::new();
+        let device = f.client(u32::MAX);
+        {
+            let mut paired = f.host.paired.write().unwrap();
+            let extra = &mut paired.clients[0].extra;
+            for key in [
+                "host_control",
+                "pairing_approve",
+                "allow_sleep",
+                "allow_restart_shutdown",
+                "allow_usb",
+            ] {
+                extra.insert(key.into(), true.into());
+            }
+            extra.insert(
+                "shared_folders".into(),
+                serde_json::json!({"games":"write"}),
+            );
+        }
+        let mut c = f.connection(true);
+        let guest = f.guest_stream(device);
+        for second in [false, true] {
+            c.second_screen = second;
+            let caller = caller(&f.host, &c).unwrap();
+            assert!(caller.allows(VIEW));
+            assert_eq!(
+                caller.perm & (LAUNCH | FILE_UPLOAD | FILE_DOWNLOAD | (1 << 20)),
+                0
+            );
+            assert!(!caller.allows_host_control());
+            assert!(!caller.may_approve_pairing());
+            assert!(!caller.allows_sleep());
+            assert!(!caller.allows_restart_shutdown());
+            assert!(!caller.allows_usb());
+            assert!(!caller.has_folders());
+        }
+        guest.stop();
+        let normal = caller(&f.host, &c).unwrap();
+        assert!(
+            normal.allows_host_control() && normal.allows(LAUNCH | FILE_UPLOAD | FILE_DOWNLOAD)
+        );
+        assert!(normal.has_folders() && normal.allows_usb());
+    }
 
     #[test]
     fn a_switched_off_device_is_told_what_to_turn_on_and_not_to_pair() {
