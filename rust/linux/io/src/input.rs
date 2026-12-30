@@ -253,8 +253,12 @@ impl Injector {
             && pointing()
         {
             for (device, code, ready) in [
-                ("Touch screen", "input_touch", injector.touch.prepare()),
-                ("Pen", "input_pen", injector.pen.prepare()),
+                (
+                    "Touch screen",
+                    "input_touch",
+                    injector.touch.prepare(output),
+                ),
+                ("Pen", "input_pen", injector.pen.prepare(output)),
             ] {
                 match ready {
                     Ok(()) => injector.input.warnings.clear(code),

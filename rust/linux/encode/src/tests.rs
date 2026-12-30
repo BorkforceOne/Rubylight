@@ -1261,3 +1261,102 @@ fn failed_encode_waits_for_every_busy_vulkan_input() {
     // SAFETY: fixture owns its fake fences and Vulkan dispatch table.
     assert_eq!(unsafe { rl_test_conversion_wait() }, 0);
 }
+
+#[test]
+fn repeats_require_an_open_codec_and_preserve_keyframe_requests() {
+    let settings = settings(Codec::Hevc, 320, 192);
+    let mut encoder = Encoder::open(&settings).unwrap();
+    assert!(encoder.repeat(0, false, &mut |_| {}).is_none());
+    draw(&mut encoder, &settings, 0);
+    encode(&mut encoder, 0, true);
+    assert!(encoder.repeat(1, true, &mut |_| {}).unwrap().unwrap());
+    if let Inner::Av(e) = encoder.inner {
+        // SAFETY: this test has exclusive access to a live encoder.
+        unsafe { ffi::rl_av_close_codec(e.as_ptr()) };
+    }
+    assert!(encoder.repeat(2, false, &mut |_| {}).is_none());
+}
+
+#[test]
+fn a_busy_surface_is_never_repeated() {
+    unsafe extern "C" {
+        fn rl_test_repeat() -> i32;
+    }
+    // SAFETY: local fixture holding extra references to a dummy allocation.
+    assert_eq!(unsafe { rl_test_repeat() }, 1);
+}
+
+#[test]
+fn intel_can_cache_imports_without_requiring_dedicated_memory() {
+    unsafe extern "C" {
+        fn rl_import_mapping(vendor: u32) -> u32;
+    }
+    // SAFETY: pure mapping of the Vulkan vendor number.
+    unsafe {
+        assert_eq!(rl_import_mapping(0x8086), 2); // cache, with FFmpeg on ENOSYS
+        assert_eq!(rl_import_mapping(0x1002), 1); // dedicated memory required
+        assert_eq!(rl_import_mapping(0x10de), 1);
+        assert_eq!(rl_import_mapping(0), 0); // keep FFmpeg's own import
+    }
+}
+
+#[test]
+fn vaapi_import_check_rejects_bad_formats_and_modifiers_before_encoding() {
+    unsafe extern "C" {
+        fn rl_test_check_import() -> i32;
+    }
+    // SAFETY: the fixture owns its descriptors and opens no device.
+    assert_eq!(unsafe { rl_test_check_import() }, 1);
+}
+
+#[test]
+fn vaapi_query_requires_an_encode_profile_entrypoint_and_coded_size() {
+    unsafe extern "C" {
+        fn rl_test_vaapi_supports() -> i32;
+    }
+    // SAFETY: only the fake attribute query is reached.
+    assert_eq!(unsafe { rl_test_vaapi_supports() }, 1);
+}
+
+#[test]
+fn vaapi_fatal_error_stops_only_its_render_node() {
+    unsafe extern "C" {
+        fn rl_test_two_cards() -> i32;
+    }
+    // SAFETY: the fixture uses synthetic node numbers and no driver.
+    assert_eq!(unsafe { rl_test_two_cards() }, 1);
+    assert!(Card::new(Some("/dev/dri/renderD249")).stopped());
+    assert!(!Card::new(Some("/dev/dri/renderD250")).stopped());
+    assert!(!Card::default().stopped());
+}
+
+#[test]
+fn frame_warp_stops_an_open_worker_only_on_its_own_node() {
+    // Implicit layout is refused before a device can be opened.
+    let image = DmaBuf {
+        width: 4,
+        height: 4,
+        planes: vec![DmaBufPlane {
+            fd: -1,
+            offset: 0,
+            stride: 16,
+        }],
+        fourcc: 0,
+        modifier: (1 << 56) - 1,
+    };
+    let run = |worker: &mut Warp| {
+        let mut constants = [0; 16];
+        constants[..4].fill(4);
+        worker
+            .run(&image, constants, 4, &mut [0; 16], &mut [])
+            .unwrap_err()
+            .to_string()
+    };
+    let node = "/dev/dri/renderD247";
+    let mut a = Warp::open(node).unwrap();
+    let mut b = Warp::open("/dev/dri/renderD248").unwrap();
+    assert!(run(&mut a).contains("buffer layout"));
+    Card::new(Some(node)).stop();
+    assert!(run(&mut a).contains("GPU work stopped"));
+    assert!(run(&mut b).contains("buffer layout"));
+}

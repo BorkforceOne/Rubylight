@@ -3,7 +3,6 @@
 #include "convert.h"
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <sys/stat.h>
 #include <string.h>
 #include <unistd.h>
@@ -18,6 +17,7 @@
 	X(FreeMemory) X(BindImageMemory) X(CreateSemaphore) X(DestroySemaphore)
 #define NVIDIA 0x10de
 #define AMD 0x1002
+#define INTEL 0x8086
 /* As many buffers as a screen cast may have, and for how many pictures an unused one stays */
 #define KEPT 16
 #define STALE 240
@@ -33,6 +33,7 @@ struct kept {
 };
 
 struct rl_import {
+	int optional;
 	AVBufferRef *frames;
 	AVVulkanDeviceContext *vk;
 	VkPhysicalDeviceMemoryProperties memory;
@@ -51,6 +52,14 @@ struct owner {
 	PFN_vkDestroySemaphore DestroySemaphore;
 };
 
+enum mapping { DIRECT, DEDICATED, OPTIONAL };
+enum mapping rl_import_mapping(uint32_t vendor)
+{
+	if (vendor == NVIDIA || vendor == AMD) return DEDICATED;
+	if (vendor == INTEL) return OPTIONAL;
+	return DIRECT;
+}
+
 struct rl_import *rl_import_open(AVBufferRef *frames, int *ret)
 {
 	AVVulkanDeviceContext *vk = ((AVHWFramesContext *)frames->data)->device_ctx->hwctx;
@@ -66,15 +75,17 @@ struct rl_import *rl_import_open(AVBufferRef *frames, int *ret)
 	if (!properties || !memory || !get) return NULL;
 	properties(vk->phys_dev, &gpu);
 	*ret = 0;
-	if (gpu.vendorID != NVIDIA && gpu.vendorID != AMD) return NULL;
+	enum mapping mode = rl_import_mapping(gpu.vendorID);
+	if (mode == DIRECT) return NULL;
 	m = av_mallocz(sizeof(*m));
 	if (!m || !(m->frames = av_buffer_ref(frames))) {
 		*ret = AVERROR(ENOMEM);
 		goto fail;
 	}
+	m->optional = mode == OPTIONAL;
 	m->vk = vk;
 	memory(vk->phys_dev, &m->memory);
-	*ret = AVERROR(ENOSYS);
+	*ret = m->optional ? 0 : AVERROR(ENOSYS);
 #define X(name) if (!(m->name = (PFN_vk##name)get(vk->act_dev, "vk" #name))) goto fail;
 	FUNCTIONS(X)
 #undef X
@@ -213,18 +224,15 @@ static int import(struct rl_import *m, const AVFrame *from, AVFrame *to)
 
 /* The compositor's few buffers come again and again, and importing one takes longer than the rest of a
  * picture's work on the CPU. */
-int rl_import_run(struct rl_import *m, const AVFrame *from, AVFrame *to)
+static int cached(struct rl_import *m, const AVFrame *from, AVFrame *to)
 {
 	const AVDRMFrameDescriptor *drm = (const AVDRMFrameDescriptor *)from->data[0];
-	struct pollfd written = { drm->objects[0].fd, POLLIN, 0 };
 	struct kept *place = &m->kept[0], *found = NULL;
 	struct stat buffer;
 	AVVkFrame *f;
 	int ret;
 
-	while ((ret = poll(&written, 1, RL_DRAWN_MS)) < 0 && errno == EINTR);
-	if (ret <= 0) return ret ? AVERROR(errno) : AVERROR(ETIMEDOUT);
-	if (!(written.revents & POLLIN)) return AVERROR(EIO);
+	/* Picture::dmabuf acquired the producer's explicit or implicit fence. */
 	if (fstat(drm->objects[0].fd, &buffer) < 0) return AVERROR(errno);
 	/* The metadata must belong to this same allocation. Do not bind separate objects as one. */
 	for (int i = 1; i < drm->nb_objects; i++) {
@@ -265,4 +273,15 @@ int rl_import_run(struct rl_import *m, const AVFrame *from, AVFrame *to)
 	to->width = from->width;
 	to->height = from->height;
 	return 0;
+}
+
+/* Only Intel can use the regular FFmpeg mapping for unsupported layouts.
+ * The other two drivers need dedicated allocations. A failed import builds
+ * into a private frame, so the destination is still empty on ENOSYS. */
+int rl_import_run(struct rl_import *m, const AVFrame *from, AVFrame *to)
+{
+	int ret = cached(m, from, to);
+	if (ret == AVERROR(ENOSYS) && m->optional)
+		return av_hwframe_map(to, from, AV_HWFRAME_MAP_READ);
+	return ret;
 }

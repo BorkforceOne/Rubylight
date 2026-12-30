@@ -26,7 +26,7 @@ reconnect. For discovery and connection problems, see [Troubleshooting](troubles
 
 | Source | How it works |
 | --- | --- |
-| Wayland desktop | Rubylight uses image copy or screencopy where available, Mutter on GNOME and KWin on Plasma. Plasma 6.6.3 or newer gives the smoothest picture; before, KWin paces pictures by a clock of its own, so a display above 60 Hz may be less even. The screen-sharing portal may ask you to select a screen locally. |
+| Wayland desktop | Rubylight uses image copy or screencopy where available, Mutter on GNOME and KWin on Plasma. Plasma 6.6.3 or newer gives the smoothest picture; before, KWin paces pictures by a clock of its own, so a display above 60 Hz may be less even. The screen-sharing portal may ask you to select a screen locally. If KWin supplies the pictures, Rubylight uses the same timing through the portal as on a direct connection. |
 | X11 desktop | A local X server supplies changed pictures through shared memory. Select a RandR output to limit capture to one monitor. |
 | App window | Select **App window** in the game's capture settings. Rubylight follows a window belonging to the game. A launcher that exits early may need the executable name of the actual game. |
 | Virtual display | Use a compositor's supported virtual output or the [optional display driver](linux-vdisplay-install.md). The driver is unnecessary for ordinary desktop capture and Gamescope. KDE Plasma before 6.6 makes virtual displays at 60 Hz only; for more, install the driver or stream a monitor of the PC. |
@@ -271,6 +271,8 @@ Work opens all the same, and Rubylight's start page says why:
 - To lock the stream to the device’s requested fps, choose **Settings → Picture → Frame pacing
   → Constant frame rate → Constant**. The host repeats pictures on a still desktop and in
   slower games, using more bandwidth and power. **Automatic** saves both when nothing moves.
+  When the picture, pointer, menus and colours stay the same, the encoder can use the
+  previous conversion again as soon as the codec releases it.
 
 - PyroWave keeps up when a game fills the card: the system package encodes it in
   a small worker of its own, whose GPU work goes before the game's. The game then
@@ -291,6 +293,8 @@ Work opens all the same, and Rubylight's start page says why:
   extra burst of data and small changes apply too. With a distribution's FFmpeg, as in a package you
   [built on Arch](linux-install.md#build-it-yourself), and with NVENC, a new rate starts the encoder over with a
   keyframe. Changes of less than a tenth wait there for the next keyframe.
+- To keep older decoders playing during long HEVC streams, the host sends a keyframe
+  at least every 30,000 pictures. It prefers a repeated picture in the last 600.
 - For software HEVC, Balanced gives rate control two frames’ worth of bits to
   keep motion closer to the target bitrate. This can make keyframes larger.
   The encoder still processes one frame at a time.
@@ -301,6 +305,31 @@ Work opens all the same, and Rubylight's start page says why:
 - The capture log names the protocol and whether pictures pass directly to the GPU or
   through shared memory. For high refresh rates leave some GPU time for capture and encoding.
   On Sway and other wlroots desktops, a turned or mirrored monitor goes through shared memory.
+- On AMD the host checks that the driver supports the requested codec and size.
+  If the first direct encode fails cleanly, the host can try shared memory during the
+  same launch. Each affected stream shows a notice and keeps using the selected
+  GPU. If the driver was only busy, the next stream tries direct capture again.
+- After two seconds of continuous polling without a picture, Rubylight stops streams
+  on the affected AMD card. Check the system log for a graphics driver reset. On a
+  Radeon 780M the kernel can report `vcn_unified_0 timeout`. A driver that crashed
+  during a stream can leave the card paused on the next launch too. A codec
+  check that crashes or hangs also pauses that card. You can still select
+  another card or use software encoding. If the pause prevented the startup
+  check, Rubylight checks your new choice once the host is idle.
+- If Linux gives a replacement graphics card the same device number as a
+  paused card, restart Rubylight and choose **Try again** if Home still shows
+  the pause.
+- Close any other copy of Rubylight using the same profile. When the driver responds
+  again, choose **Try again** on Home. If the card stays paused, restart the PC.
+  Without the console, the same retry is available through the
+  [host API](api.md#authentication). Use your administrator name and a trusted
+  host certificate. The command asks for your password.
+
+  ```sh
+  curl --fail-with-body --user YOUR_ADMIN_NAME --cacert /path/to/host-certificate.pem \
+    --json '{"code":"encoder_crash_amd","retry":true}' https://localhost:47990/api/warnings/dismiss
+  ```
+
 - AV1 is unavailable on **AMD Radeon 8050S/8060S (PCI 1002:1586)**. The current Mesa driver can
   reset the GPU there. Use HEVC or H.264.
 - For a 64-bit Vulkan game, including compatible Proton and Wine games, the host can
@@ -323,7 +352,9 @@ A desktop with a system tray can also open the console from the Rubylight icon.
 For kernel input, the active local graphical session on the primary seat needs access to
 `/dev/uinput` and `/dev/uhid`. The package installs and reapplies udev rules. See
 [input access](linux-install.md#first-launch) if a controller is missing. Switching users revokes virtual input and ends the session. A compositor
-can also handle input scoped to its own display.
+can also handle input scoped to its own display. While Plasma assigns a touch screen or
+pen to the streamed display, Rubylight maps contacts across the desktop and keeps
+processing other input.
 
 Desktop automation has separate [computer-use permissions](linux-mcp.md).
 

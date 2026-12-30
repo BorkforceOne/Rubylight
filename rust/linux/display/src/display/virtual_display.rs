@@ -186,6 +186,26 @@ const ROUNDED: u32 = 15;
 fn same(wanted: Timing, shown: Timing) -> bool {
     (wanted.0, wanted.1) == (shown.0, shown.1) && wanted.2.abs_diff(shown.2) <= ROUNDED
 }
+/// Output events may trail a successful mode set. A compositor that
+/// omits the rate can only confirm the size.
+fn visible(wanted: Timing, shown: Timing, kwin: bool) -> bool {
+    // Older KWin output management takes a requested rate, not an
+    // exact modeline. Allow the 1000/1001 variants and pixel-clock
+    // rounding on readback. Keep mode selection itself exact.
+    let tolerance = if kwin {
+        // Plasma 6.7 OutputModeline::custom uses libxcvt with reduced
+        // blanking, rounding the pixel clock down in 250 kHz steps.
+        // Active pixels bound the error even without blanking totals.
+        let pixels = (u64::from(wanted.0) * u64::from(wanted.1)).max(1);
+        let step = 250_000_000_u64.div_ceil(pixels) as u32;
+        (wanted.2 / 800).max(step).clamp(ROUNDED, 500)
+    } else {
+        ROUNDED
+    };
+    (shown.0, shown.1) == (wanted.0, wanted.1)
+        && (shown.2 == 0 || shown.2.abs_diff(wanted.2) <= tolerance)
+}
+
 pub struct VirtualDisplay {
     pub name: String,
     source: Source,
@@ -316,8 +336,8 @@ impl VirtualDisplay {
                 mode: Some(size),
                 ..Change::of(&name)
             }])?;
-            self.wait_size(self.mode)?;
         }
+        ensure!(self.wait_rate(self.mode, READ)?, UNCHANGED);
         Ok(())
     }
     /// Makes the desktop list `mode`. The driver's displays say their modes themselves, which the
@@ -342,28 +362,28 @@ impl VirtualDisplay {
             }
         }
     }
-    /// Waits until every reader of the desktop's outputs sees the display in this size.
-    fn wait_size(&self, mode: Timing) -> Result<()> {
-        let seen = self.seen(APPEAR, |shown| (shown.0, shown.1) == (mode.0, mode.1))?;
-        ensure!(seen, UNCHANGED);
-        Ok(())
-    }
-    /// The same with its rate, where the desktop says one.
+    /// Confirm the watcher used by capture has caught up with the mode set.
     fn wait_rate(&self, mode: Timing, timeout: Duration) -> Result<bool> {
-        self.seen(timeout, |shown| {
-            same(mode, shown) || same(mode, (shown.0, shown.1, mode.2)) && shown.2 == 0
-        })
-    }
-    fn seen(&self, timeout: Duration, is: impl Fn(Timing) -> bool) -> Result<bool> {
         let shown = desktop::wait_outputs(timeout, |all| {
             let mut own = all.iter().filter(|output| output.name == self.name);
-            own.any(|output| is((output.mode.0, output.mode.1, output.refresh_mhz)))
+            own.any(|output| {
+                visible(
+                    mode,
+                    (output.mode.0, output.mode.1, output.refresh_mhz),
+                    matches!(self.source, Source::Kwin(_)),
+                )
+            })
         })?;
         Ok(shown.is_some())
     }
     fn shows(&self, mode: Timing) -> bool {
-        modes::mode(&self.name)
-            .is_ok_and(|now| same(mode, (now.dmPelsWidth, now.dmPelsHeight, now.refresh_mhz)))
+        modes::mode(&self.name).is_ok_and(|now| {
+            visible(
+                mode,
+                (now.dmPelsWidth, now.dmPelsHeight, now.refresh_mhz),
+                matches!(self.source, Source::Kwin(_)),
+            )
+        })
     }
     /// Checks that the display is still there and makes it again when it is not. True when it
     /// is a new one.
@@ -398,6 +418,7 @@ impl VirtualDisplay {
     /// Gives the live display another mode.
     pub(super) fn retime(&mut self, mode: Timing) -> Result<()> {
         if self.mode == mode && self.shows(mode) {
+            ensure!(self.wait_rate(mode, READ)?, UNCHANGED);
             return Ok(());
         }
         if let Source::Driver(display) = &self.source {
@@ -432,7 +453,7 @@ impl VirtualDisplay {
             }
         } else {
             taken?;
-            self.wait_size(mode)?;
+            ensure!(self.wait_rate(mode, READ)?, UNCHANGED);
         }
         self.mode = mode;
         Ok(())
@@ -596,4 +617,46 @@ fn a_rounded_rate_is_the_same_and_the_nearest_other_one_is_not() {
         assert!(!same(mode(asked), mode(other)));
     }
     assert!(!same(mode(60_000), (800, 600, 60_000)));
+}
+
+#[test]
+fn the_right_size_does_not_confirm_a_new_refresh_rate() {
+    let desired = (1920, 1080, 480_000);
+    let updates = [(1920, 1080, 60_000), (1920, 1080, 479_995)];
+    assert_eq!(
+        updates
+            .into_iter()
+            .find(|&shown| visible(desired, shown, false)),
+        Some(updates[1])
+    );
+    for (asked, shown) in [(120_000, 119_880), (144_000, 143_860), (60_000, 59_930)] {
+        assert!(visible((1920, 1080, asked), (1920, 1080, shown), true));
+        assert!(!visible((1920, 1080, asked), (1920, 1080, shown), false));
+        assert!(!visible(
+            (1920, 1080, asked),
+            (1920, 1080, asked - 1000),
+            true
+        ));
+    }
+    assert!(visible(desired, (1920, 1080, 0), false));
+    assert!(!visible(desired, (1280, 720, 0), true));
+}
+
+#[test]
+fn plasma_virtual_outputs_take_the_requested_or_cvt_rounded_deck_rate() {
+    // Plasma 6.6 keeps 90000 mHz. 6.7 uses libxcvt_gen_mode_info
+    // and OutputModeline::custom's integer mHz from the pixel clock.
+    for (height, clock_khz, vtotal, reported) in
+        [(720, 97_250_u64, 752, 89_807), (800, 108_000, 835, 89_820)]
+    {
+        assert_eq!(
+            (clock_khz * 1_000_000 / 1440 + vtotal / 2) / vtotal,
+            u64::from(reported)
+        );
+        let wanted = (1280, height, 90_000);
+        assert!(visible(wanted, wanted, true));
+        assert!(visible(wanted, (1280, height, reported), true));
+        assert!(!visible(wanted, (1280, height, 89_000), true));
+        assert!(!visible(wanted, (1280, height, reported), false));
+    }
 }

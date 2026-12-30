@@ -8,8 +8,10 @@
 //! as it is done. The stream sees it as it sees the asynchronous encoders on Windows: pictures
 //! go in, an event tells of output, and the backlog says when the next picture is welcome.
 
+mod amd;
 mod check;
 mod focus;
+pub mod interrupted;
 use butterpollo_media_policy::pyrowave::encode as framing;
 mod packed;
 mod picture;
@@ -31,7 +33,7 @@ use butterpollo_media_policy::{
     WarningSink, encoder_focus, encoder_policy, hdr, nvenc, rate_change::Settled,
     recorded_warnings, rtsp::Negotiated,
 };
-pub use check::{Rehearsed, SharedDevice};
+pub use check::{Rehearsed, SharedDevice, packed_amd};
 use rubylight_linux_encode as native;
 use std::{
     sync::{Arc, mpsc},
@@ -47,6 +49,37 @@ pub fn focus_cursor(image: &GpuImage, target: (u32, u32)) -> Option<(i32, i32)> 
 /// Whether the settings ask for the encoder on the CPU, whose pictures it must be able to read.
 pub(crate) fn software(config: &Config) -> bool {
     encoder_policy::canonical_name(config.get("encoder", "auto")) == "software"
+}
+
+/// The optional probe owns its lease in the parent, including cancellation
+/// and reaping of the child. The child has a separate address space.
+pub struct ChildCheck(amd::Lease);
+pub use amd::CheckBusy;
+impl ChildCheck {
+    pub fn pause(&self) {
+        if let Some(record) = &self.0.recording {
+            interrupted::child_failed(record);
+        }
+        self.0.pause();
+    }
+}
+pub fn stream_vendor(config: &Config) -> Option<u32> {
+    if software(config) {
+        return None;
+    }
+    crate::capture::stream_gpu_vendor(config)
+}
+pub fn child_check(config: &Config) -> Result<Option<ChildCheck>> {
+    if !stream_vendor(config).is_some_and(butterpollo_media_policy::encoder_gpu::is_amd) {
+        return Ok(None);
+    }
+    let node = crate::capture::stream_node(config)?;
+    let node = node.to_str().context("missing AMD render node")?;
+    let Some(mut lease) = amd::enter("amf", Some(node), true)? else {
+        return Ok(None);
+    };
+    lease.recording = interrupted::child_check(node)?;
+    Ok(Some(ChildCheck(lease)))
 }
 
 /// Does `work` on a thread of its own, whose result is thrown away where nobody waits for it any more.
@@ -138,17 +171,18 @@ impl WaveRate {
 
 /// Whether the encoder gets the picture's GPU buffer: not after its GPU refused such ones.
 fn takes_buffer(image: &GpuImage) -> bool {
-    image
-        .texture
-        .maker()
-        .is_some_and(|maker| route::import(image.gpu.key(), maker) != Import::Refused)
+    image.texture.maker().is_some_and(|maker| match maker {
+        route::Maker::Capture => !image.gpu.through_memory(),
+        route::Maker::Display => route::import(image.gpu.key(), maker) != Import::Refused,
+    })
 }
 /// Prepare only the backend selected by this launch. A failed preparation never changes it.
 pub(crate) fn prepare(adapter: &str, pnp_id: &str, setting: &str) -> Result<Option<native::Vaapi>> {
-    crate::device_loss::DeviceLost::check()?;
     let device = Device::for_probe("", adapter, pnp_id)?;
     let backend = encoder_policy::backend(setting, device.vendor, &device.display.adapter)?;
     let node = device.render_node()?;
+    crate::device_loss::DeviceLost::check(Some(node))?;
+    let _launch = amd::enter(backend, Some(node), false)?;
     if backend == "nvenc" {
         native::prepare_nvenc(Some(node))?;
         Ok(None)
@@ -156,24 +190,34 @@ pub(crate) fn prepare(adapter: &str, pnp_id: &str, setting: &str) -> Result<Opti
         Ok(Some(native::Vaapi::open(node)?))
     }
 }
-/// Encodes one picture's GPU buffer to learn whether the GPU of its stream can read it.
-pub(crate) fn imports(image: &GpuImage) -> Result<()> {
-    crate::device_loss::DeviceLost::check()?;
-    let buffer = image
-        .texture
-        .dmabuf()?
-        .context("the picture is in memory")?;
+/// Learn whether the encoder can use the compositor's buffer. On AMD,
+/// opening a small encoder and replacing it immediately can hang VCN.
+fn check_import<T>(
+    backend: &str,
+    device: &mut T,
+    convert: impl FnOnce(&mut T) -> Result<()>,
+    encode: impl FnOnce(&mut T) -> Result<()>,
+) -> Result<()> {
+    match backend {
+        "amf" => convert(device),
+        _ => encode(device),
+    }
+}
+
+/// Admission is separate from the import result. A busy check can
+/// delay or refuse this start, never teach capture to leave the GPU.
+pub(crate) fn import_check(image: &GpuImage) -> Result<impl FnOnce() -> Result<()> + '_> {
+    let backend = encoder_policy::backend("auto", image.gpu.vendor, &image.gpu.display.adapter)?;
+    let node = image.gpu.render_node()?;
+    crate::device_loss::DeviceLost::check(Some(node))?;
+    let mut launch = amd::enter(backend, Some(node), false)?;
     let settings = native::Settings {
-        backend: match encoder_policy::backend(
-            "auto",
-            image.gpu.vendor,
-            &image.gpu.display.adapter,
-        )? {
+        backend: match backend {
             "nvenc" => native::Backend::Nvenc,
             _ => native::Backend::Vaapi,
         },
         codec: native::Codec::H264,
-        device: Some(image.gpu.render_node()?.to_owned()),
+        device: Some(node.to_owned()),
         // As small as every encoder takes, and even.
         width: 320,
         height: 240,
@@ -192,17 +236,45 @@ pub(crate) fn imports(image: &GpuImage) -> Result<()> {
         nvenc: native::Nvenc::default(),
         options: None,
     };
-    let mut bytes = 0;
-    let mut encoder = native::Encoder::open(&settings).map_err(anyhow::Error::new)?;
-    let result = encoder.encode_dmabuf(&buffer, 0, true, &mut |packet| bytes += packet.data.len());
-    if (result.is_ok() || encoder.refused_buffer())
-        && let Some(maker) = image.texture.maker()
-    {
-        route::learn(image.gpu.key(), maker, result.is_ok());
+    if let Some(launch) = &mut launch {
+        launch.record("import", &settings)?;
     }
-    result.map_err(anyhow::Error::new)?;
-    ensure!(bytes > 0, "the encoder gave no picture");
-    Ok(())
+    Ok(move || {
+        let _launch = launch;
+        let buffer = image
+            .texture
+            .dmabuf()?
+            .context("the picture is in memory")?;
+        let mut encoder = native::Encoder::open(&settings)?;
+        let result = check_import(
+            backend,
+            &mut encoder,
+            |encoder| encoder.check_import(&buffer).map_err(Into::into),
+            |encoder| {
+                let mut bytes = 0;
+                encoder
+                    .encode_dmabuf(&buffer, 0, true, &mut |packet| bytes += packet.data.len())?;
+                ensure!(bytes > 0, "the encoder gave no picture");
+                Ok(())
+            },
+        );
+        if result.is_err() {
+            worker::retire_failed_input(image.texture.clone(), || encoder.wait_for_inputs());
+        }
+        if (result.is_ok() || encoder.refused_buffer())
+            && let Some(maker) = image.texture.maker()
+        {
+            route::learn(image.gpu.key(), maker, result.is_ok());
+        }
+        result
+    })
+}
+
+fn encoding_threads() -> u32 {
+    let threads = std::thread::available_parallelism().map_or(1, usize::from) as u32;
+    // One thread per physical core, taking two logical ones each: x264 gains nothing from the
+    // second, which the game and the compositor can use.
+    (threads / 2).clamp(1, 8)
 }
 
 fn open(
@@ -211,11 +283,14 @@ fn open(
     image: Option<&GpuImage>,
     tuning: &Config,
     warnings: &Arc<dyn WarningSink>,
+    threads: u32,
 ) -> Result<Encoder> {
     let wave = stream.codec == 3;
     let in_software = !wave && software(tuning);
     if !in_software {
-        crate::device_loss::DeviceLost::check()?;
+        crate::device_loss::DeviceLost::check(
+            device.node.as_deref().and_then(std::path::Path::to_str),
+        )?;
     }
     let backend = encoder_policy::for_stream(
         tuning.get("encoder", "auto"),
@@ -235,10 +310,6 @@ fn open(
     } else {
         0
     };
-    let threads = std::thread::available_parallelism().map_or(1, usize::from) as u32;
-    // One thread per physical core, taking two logical ones each: x264 gains nothing from the
-    // second, which the game and the compositor can use.
-    let threads = (threads / 2).clamp(1, 8);
     let mut slices = stream.slices.max(u32::from(slice_blocks)).max(1);
     if in_software {
         // Slices are what the threads share, and a picture on one core takes too long. Each
@@ -301,12 +372,19 @@ fn open(
     };
     let started = Instant::now();
     let on_gpu = !in_software && image.is_some_and(takes_buffer);
+    if backend == "amf" && !on_gpu && image.is_some() && device.through_memory() {
+        warnings.set("encoder_memory", interrupted::messages::MEMORY);
+    }
     // Here, as the stream takes a first picture that lasts this long for a stalled encoder.
     let ready = if on_gpu && backend == "nvenc" {
         native::prepare_nvenc(settings.device.as_deref())
     } else {
         Ok(())
     };
+    let mut lease = amd::enter(backend, settings.device.as_deref(), image.is_none())?;
+    if let Some(lease) = &mut lease {
+        lease.record(if image.is_none() { "check" } else { "stream" }, &settings)?;
+    }
     let prepared = if settings.backend == native::Backend::Vaapi && image.is_some() {
         settings
             .device
@@ -318,7 +396,9 @@ fn open(
     let encoder = ready.and_then(|()| native::Encoder::open_prepared(&settings, prepared.as_ref()));
     let mut encoder = encoder.map_err(|error| {
         let error = anyhow::Error::new(error);
-        if !in_software && let Some(loss) = crate::device_loss::DeviceLost::latched() {
+        if !in_software
+            && let Some(loss) = crate::device_loss::DeviceLost::latched(settings.device.as_deref())
+        {
             return error.context(loss);
         }
         match backend {
@@ -335,6 +415,16 @@ fn open(
             _ => check::amf_failed(error, &device.display.adapter),
         }
     })?;
+    if backend == "amf" && encoder.vaapi_supports() == Some(false) {
+        tracing::warn!(
+            codec = settings.encoder_name(),
+            width,
+            height,
+            ten_bit = settings.ten_bit,
+            "AMD VA-API reports no encoding support for this mode"
+        );
+        return Err(NotOnThisGpu(interrupted::messages::UNSUPPORTED.into()).into());
+    }
     let pipeline = pipeline_enabled(
         backend,
         on_gpu,
@@ -391,7 +481,10 @@ fn open(
         overlay: None,
         metadata: device.hdr_metadata(),
         worker: Worker::start(
-            encoder,
+            amd::Active {
+                encoder,
+                lease: lease.map(Arc::new),
+            },
             settings,
             stream.clone(),
             on_gpu,
@@ -638,7 +731,14 @@ impl Encoder {
         }
         let mut stream = config.clone();
         stream.sdr_tone_map = tuning.hdr_sdr_tone_map();
-        open(&stream, &image.gpu, Some(image), tuning, warnings)
+        open(
+            &stream,
+            &image.gpu,
+            Some(image),
+            tuning,
+            warnings,
+            encoding_threads(),
+        )
     }
     /// Gives the picture to the encoder's thread and returns what is done already.
     pub fn encode_gpu(
@@ -764,11 +864,18 @@ impl Encoder {
             "the encoder does not answer"
         );
     }
+    pub fn pause_amd(&self) {
+        if let Some(amd) = self.worker.amd() {
+            amd.pause();
+        }
+    }
     pub fn device_removed(&self) -> Option<crate::device_loss::DeviceLost> {
         if self.backend == "software" {
             None
+        } else if self.worker.amd().is_some_and(amd::Lease::paused) {
+            Some(crate::device_loss::DeviceLost::AMD_TIMEOUT)
         } else {
-            crate::device_loss::DeviceLost::latched()
+            self.worker.native_loss()
         }
     }
     pub fn adapter(&self) -> Option<&str> {
@@ -838,11 +945,15 @@ impl Encoder {
         tuning: &Config,
         shared: &mut SharedDevice,
     ) -> Result<Self> {
-        if config.codec == 3 || !software(tuning) {
-            crate::device_loss::DeviceLost::check()?;
-        }
         let device = shared.open(display, tuning)?;
-        open(config, device, None, tuning, &recorded_warnings())
+        open(
+            config,
+            device,
+            None,
+            tuning,
+            &recorded_warnings(),
+            encoding_threads(),
+        )
     }
     pub fn encode(&mut self, image: &Image, idr: bool, bitrate: u32) -> Result<Vec<Encoded>> {
         ensure!(
