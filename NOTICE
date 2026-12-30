@@ -1,3 +1,7 @@
+2026-12-30 — Nightjar fixed tablet rotation in GameVideoReconfigure.java
+and binding/video/{MediaCodecDecoderRenderer,MediaCodecReconfigure}.java
+(Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
 2026-12-30 — Nightjar fixed controller navigation in the First row editor
 in GameMenuActions.java and ui/{StreamMenu,ControlCenterFavorites}.java
 (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
