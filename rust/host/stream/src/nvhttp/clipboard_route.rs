@@ -866,7 +866,9 @@ mod tests {
         use rubylight_protocol::clipboard_sync::{MIME_FILE_OFFER, MIME_PNG};
         let f = Fixture::new();
         let host = &f.host;
-        let device = f.client(u32::MAX);
+        let mut device = f.client(u32::MAX);
+        device.uuid = "settings".into(); // The store is shared with other tests.
+        f.host.paired.write().unwrap().clients[0].uuid = device.uuid.clone();
         let id = device.uuid.clone();
         let _stream = f.session(device, Role::Stream);
         let get = |id: &String| {
@@ -984,7 +986,9 @@ mod tests {
         use crate::stream::clipboard_blobs::{CLIPBOARD_BLOBS as store, ChunkWait};
         use axum::extract::Path;
         let f = Fixture::new();
-        let device = f.client(u32::MAX);
+        let mut device = f.client(u32::MAX);
+        device.uuid = "pacing".into(); // The store is shared with other tests.
+        f.host.paired.write().unwrap().clients[0].uuid = device.uuid.clone();
         let id = device.uuid.clone();
         let _stream = f.session(device, Role::Stream);
         for (key, value) in [
@@ -1025,7 +1029,9 @@ mod tests {
         use rubylight_protocol::clipboard_sync::BlobRef;
         let f = Fixture::new();
         let host = &f.host;
-        let device = f.client(u32::MAX);
+        let mut device = f.client(u32::MAX);
+        device.uuid = "budget".into(); // The store is shared with other tests.
+        f.host.paired.write().unwrap().clients[0].uuid = device.uuid.clone();
         let id = device.uuid.clone();
         let _stream = f.session(device, Role::Stream);
         let h = || State(host.clone());

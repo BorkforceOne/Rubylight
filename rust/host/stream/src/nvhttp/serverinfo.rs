@@ -453,8 +453,11 @@ pub fn serverinfo_response(
         ("ControllerPreparation", "1".into()),
         (
             "VirtualDisplayHDRCapable",
-            (config.virtual_display_mode(windows_11) != "disabled" && supports_hdr(codecs))
-                .to_string(),
+            // macOS has no HDR on virtual displays.
+            (!cfg!(target_os = "macos")
+                && config.virtual_display_mode(windows_11) != "disabled"
+                && supports_hdr(codecs))
+            .to_string(),
         ),
         // The web console ships the Devices page and global pending banner, so Nightjar may use
         // this host's pre-pairing guidance copy. Informational only, and sent unpaired too.
@@ -665,6 +668,10 @@ pub(crate) mod tests {
             let body = serverinfo_xml(&f.host, client).await;
             assert!(
                 body.contains("<HostPlatform>macos</HostPlatform>"),
+                "{body}"
+            );
+            assert!(
+                body.contains("<VirtualDisplayHDRCapable>false</VirtualDisplayHDRCapable>"),
                 "{body}"
             );
             for field in [

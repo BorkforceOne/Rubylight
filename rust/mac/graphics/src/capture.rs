@@ -327,10 +327,6 @@ impl Capture {
             "Window capture isn't available on macOS yet."
         );
         ensure!(
-            !hdr || hdr_capture_available(),
-            "HDR capture requires Apple silicon and macOS 15 or later."
-        );
-        ensure!(
             objc2_core_graphics::CGPreflightScreenCaptureAccess(),
             "Allow Rubylight in System Settings > Privacy & Security > Screen & System Audio Recording, then restart Rubylight."
         );
@@ -339,10 +335,8 @@ impl Capture {
             config.get("adapter_name", ""),
             config.get("adapter_pnp_id", ""),
         )?;
-        ensure!(
-            !hdr || !gpu.virtual_display,
-            "Choose a physical HDR display or turn off HDR on the device."
-        );
+        // Where HDR can't be captured the pictures say SDR, and the stream falls back with a notice.
+        let hdr = hdr && !gpu.virtual_display && hdr_capture_available();
         gpu.hdr = hdr;
         let mode = device::Mode::current(&gpu)?;
         let cursor = config.boolean("wgc_cursor_capture", true);

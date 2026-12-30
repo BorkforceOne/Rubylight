@@ -46,10 +46,11 @@ impl Guard {
         physical_refresh: Option<Rate>,
         options: &VirtualOptions,
     ) -> Result<Self> {
-        if virtual_mode && hdr == Some(true) {
-            bail!("Choose a physical HDR display or turn off HDR on the device.");
-        }
         if virtual_mode {
+            // As on the other systems, the capture reports SDR and the stream goes on in 10-bit SDR.
+            if hdr == Some(true) {
+                tracing::warn!("a virtual display on macOS has no HDR and stays SDR");
+            }
             let (display, view, attached_existing) =
                 VirtualDisplay::acquire(stable_id, (width, height, rate.0), options.clone())?;
             return Ok(Self {
@@ -89,7 +90,8 @@ impl Guard {
             self.hdr = requested;
             return Ok(true);
         }
-        bail!("Choose a physical HDR display or turn off HDR on the device.")
+        tracing::warn!(output = %self.output, "a virtual display on macOS has no HDR and stays SDR");
+        Ok(false)
     }
 
     pub fn rotate(&mut self, degrees: u16) -> Result<()> {
