@@ -91,11 +91,19 @@ pub fn buttons(buttons: u32, capabilities: u16) -> u32 {
 
 /// The driver remembers explicit reports until the slot is unplugged. Once the
 /// host takes over, it must also implement 10% when the setting returns to default.
-/// Track client touch separately so a real sensor's release always wins.
+/// Track client touch separately so a real sensor's release always wins, except for a
+/// client that says its sticks have no sensors ([`without_stick_sensors`]).
 #[derive(Default)]
 pub struct StickTouch {
     host_explicit: bool,
     client_touch: bool,
+}
+
+/// Explicit buttons without stick touch: Nightjar's on-screen Steam controls joined to a
+/// controller whose own sticks have no sensors. Touches come only from the screen's
+/// sticks, so movement still has to stand in for the controller's.
+fn without_stick_sensors(capabilities: u16) -> bool {
+    capabilities & (LI_CCAP_SC26_BUTTONS | LI_CCAP_STICK_TOUCH) == LI_CCAP_SC26_BUTTONS
 }
 
 impl StickTouch {
@@ -113,7 +121,9 @@ impl StickTouch {
         };
         let bits = &mut state.buttons;
         self.client_touch |= *bits & (LEFT_STICK_TOUCH_FLAG | RIGHT_STICK_TOUCH_FLAG) != 0;
-        self.host_explicit |= percent != 10;
+        // The driver stops deriving touch once buttons are explicit, at 10% too.
+        let no_sensors = without_stick_sensors(capabilities);
+        self.host_explicit |= percent != 10 || no_sensors;
         if !self.host_explicit {
             return;
         }
@@ -141,7 +151,8 @@ impl StickTouch {
                 }
             }
         }
-        if percent == 0 || self.client_touch || capabilities & LI_CCAP_STICK_TOUCH != 0 {
+        let sensors = self.client_touch || capabilities & LI_CCAP_STICK_TOUCH != 0;
+        if percent == 0 || (sensors && !no_sensors) {
             return;
         }
         let limit = i32::from(i16::MAX) * i32::from(percent) / 100;
@@ -378,6 +389,35 @@ mod tests {
                 real | BUTTONS_EXPLICIT
             );
         }
+    }
+
+    #[test]
+    fn on_screen_stick_touch_leaves_the_movement_rule_to_the_controllers_own_sticks() {
+        use rubylight_protocol::steam_controller::{
+            LEFT_STICK_TOUCH_FLAG as LEFT, RIGHT_STICK_TOUCH_FLAG as RIGHT,
+        };
+        let joined = LI_CCAP_GRIP_SENSE | LI_CCAP_STEAM_HAPTIC | LI_CCAP_SC26_BUTTONS;
+        let report = |touch: &mut StickTouch, raw, percent, left| {
+            let mut state = ControllerState {
+                buttons: buttons(raw, joined),
+                left_trigger: 0,
+                right_trigger: 0,
+                sticks: [left, 0, 0, 0],
+            };
+            touch.apply(&mut state, joined, percent, [false, false]);
+            state.buttons & !BUTTONS_EXPLICIT
+        };
+        for percent in [10, 4] {
+            let mut touch = StickTouch::default();
+            assert_eq!(report(&mut touch, 0, percent, 4000), LEFT, "{percent}%");
+            assert_eq!(report(&mut touch, 0, percent, 0), 0);
+            // A finger on the screen's right stick, then lifted: the left stick still counts.
+            assert_eq!(report(&mut touch, RIGHT, percent, 0), RIGHT);
+            assert_eq!(report(&mut touch, RIGHT, percent, 4000), LEFT | RIGHT);
+            assert_eq!(report(&mut touch, 0, percent, 4000), LEFT);
+        }
+        let mut off = StickTouch::default();
+        assert_eq!(report(&mut off, RIGHT, 0, i16::MAX), RIGHT);
     }
 
     #[test]
