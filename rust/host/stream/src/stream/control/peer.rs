@@ -82,6 +82,7 @@ pub(in crate::stream) struct ControlPeer {
     pub(super) quick_suspend: super::quick_suspend::PeerSuspend,
     /// The launch curtain's state (0x5548), for a stream whose launch asked.
     pub(super) launch_curtain: super::launch_curtain::PeerCurtain,
+    pub(super) guest_revision: Option<((u64, u64), u64)>,
     /// The session's settings for control packets that read them.
     pub(super) config: PeerConfig,
     /// The display scale a client-drawn cursor's shapes are sized for, read off this thread.
@@ -165,6 +166,8 @@ impl ControlPeer {
             clipboard_sync: Default::default(),
             quick_suspend: Default::default(),
             launch_curtain: Default::default(),
+            guest_revision: crate::extensions::guests_changed_stream(launch)
+                .then(|| super::guests::revision(h)),
             config: Default::default(),
             cursor_scale: Default::default(),
             pre_active_packets: std::collections::VecDeque::new(),

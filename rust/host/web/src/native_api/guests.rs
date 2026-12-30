@@ -44,6 +44,7 @@ pub(crate) fn project(view: View, client: &Client, manage: bool) -> SessionGuest
         policy: view.policy.as_str().into(),
         default_permission: view.default_permission.as_str().into(),
         manage,
+        quiet: false,
         you,
         asking,
         owner: view.owner_name,
@@ -76,10 +77,13 @@ pub(crate) fn project(view: View, client: &Client, manage: bool) -> SessionGuest
 
 fn answer(h: &Shared, client: &Client) -> Reply {
     let manage = h.device_guests.may_manage(h, client);
-    Ok(json(
-        StatusCode::OK,
-        &project(h.device_guests.view(h), client, manage),
-    ))
+    let mut list = project(h.device_guests.view(h), client, manage);
+    list.quiet = manage
+        && list.policy == "off"
+        && list.guests.is_empty()
+        && list.waiting.is_empty()
+        && !invites::has_pending_work(h);
+    Ok(json(StatusCode::OK, &list))
 }
 
 pub async fn list(State(h): State<Shared>, Extension(c): Extension<Connection>) -> Reply {

@@ -235,6 +235,7 @@ pub fn create(
         by = creator.map_or("the console", |c| c.name.as_str()),
         "invite to play over the internet made"
     );
+    h.device_guests.changed();
     Ok(Created {
         id,
         link,
@@ -292,6 +293,7 @@ pub fn view(h: &Shared) -> Value {
 pub fn revoke(h: &Shared, id: u32) -> bool {
     let gone = h.invites.locked().revoke(id).is_some();
     if gone {
+        h.device_guests.changed();
         tracing::info!(invite = id, "invite taken back");
         crate::internet_play::refresh(h);
     }
@@ -312,6 +314,7 @@ pub fn remove(h: &Shared, uuid: &str) -> Result<bool> {
         return Ok(false);
     }
     h.unpair_with_network_history(Some(uuid))?;
+    h.device_guests.changed();
     h.notify_webrtc_clients_changed();
     crate::nvhttp::end_device(h, uuid);
     crate::nvhttp::release_device(h, uuid);
@@ -430,13 +433,16 @@ pub fn sweep(h: &Shared) {
             }
         }
     }
+    if expired {
+        h.device_guests.changed();
+    }
     if expired && !refreshed {
         crate::internet_play::refresh(h);
     }
 }
 
 /// Whether any open invite or paired invited guest exists that needs periodic expiry sweeps.
-fn has_pending_work(h: &crate::state::Host) -> bool {
+pub fn has_pending_work(h: &crate::state::Host) -> bool {
     !h.invites.locked().list().is_empty()
         || h.paired
             .read()
