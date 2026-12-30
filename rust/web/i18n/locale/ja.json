@@ -1,4 +1,9 @@
 {
+"Clipping. Lower the recording level and test again.": "音割れしています。録音レベルを下げて再テストしてください。",
+"Microphone test failed.": "マイクテストに失敗しました。",
+"Open the console on this PC to test the microphone.": "この PC でコンソールを開いてマイクをテストしてください。",
+"Signal received": "信号を受信しました",
+"Test microphone": "マイクをテスト",
 "\n\nOther saved permissions include ": "\n\nその他の保存済みの権限: ",
 " Restored devices need new approval for Work access.": "復元したデバイスには、仕事へのアクセスの新しい承認が必要です。",
 " of {value}": "（{value}）",
@@ -6846,6 +6851,8 @@
 "{pass} of {dueChecks} passed": "{dueChecks} 件中 {pass} 件合格",
 "{pass} passed": "合格 {pass} 件",
 "{path} is listed twice.": "{path} が重複しています。",
+"{peakDb} dBFS · Unavailable": "{peakDb} dBFS · 利用不可",
+"{peakDb} dBFS · {delayMs} ms": "{peakDb} dBFS · {delayMs} ms",
 "{pending} devices are waiting. Enter a PIN only for a device you recognize.": "{pending} 台のデバイスが待機中です。心当たりのあるデバイスだけに PIN を入力してください。",
 "{pending} unsaved change || {pending} unsaved changes": {"other":"未保存の変更 {pending} 件"},
 "{percent}% in {stageWords}": "{percent}% が{stageWords}",

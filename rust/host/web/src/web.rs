@@ -393,6 +393,25 @@ pub(crate) async fn api(
     body: Bytes,
 ) -> Response {
     let path = uri.path();
+    #[cfg(windows)]
+    if method == Method::POST && path == "/api/config/test-microphone" {
+        if !butterpollo_stream::network::browser_on_this_pc(
+            connection.peer,
+            connection.local,
+            &headers,
+        ) {
+            return error(
+                StatusCode::FORBIDDEN,
+                "Open the console on this PC to test the microphone.",
+            );
+        }
+        return match tokio::task::spawn_blocking(butterpollo_win_io::audio_route::mic_check::run)
+            .await
+        {
+            Ok(report) => Json(report).into_response(),
+            Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "Microphone test failed."),
+        };
+    }
     let close_target = if method == Method::POST && path == "/api/apps/close" {
         butterpollo_stream::nvhttp::QuitTarget::capture(&h)
     } else {

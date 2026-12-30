@@ -826,6 +826,8 @@ fn render(
 ) -> Result<()> {
     let _com = ComGuard::new()?;
     let _priority = Priority::input();
+    #[cfg(windows)]
+    let _exclusive = audio_route::mic_check::forwarding();
     let endpoint = endpoint(config)?;
     // Stopped while installing: neither open the device nor move the defaults.
     if stop.load(Ordering::Acquire) {

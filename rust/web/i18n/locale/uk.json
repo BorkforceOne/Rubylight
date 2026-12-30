@@ -1,4 +1,9 @@
 {
+"Clipping. Lower the recording level and test again.": "Перевантаження. Зменште рівень запису й повторіть перевірку.",
+"Microphone test failed.": "Не вдалося перевірити мікрофон.",
+"Open the console on this PC to test the microphone.": "Для перевірки мікрофона відкрийте консоль на цьому ПК.",
+"Signal received": "Сигнал отримано",
+"Test microphone": "Перевірити мікрофон",
 "\n\nOther saved permissions include ": "\n\nІнші збережені дозволи: ",
 " Restored devices need new approval for Work access.": " Відновлені пристрої потребують нового дозволу на доступ до розділу «Робота».",
 " of {value}": " «{value}»",
@@ -6846,6 +6851,8 @@
 "{pass} of {dueChecks} passed": "Пройдено {pass} з {dueChecks}",
 "{pass} passed": "пройдено: {pass}",
 "{path} is listed twice.": "{path} вказано двічі.",
+"{peakDb} dBFS · Unavailable": "{peakDb} dBFS · Недоступно",
+"{peakDb} dBFS · {delayMs} ms": "{peakDb} dBFS · {delayMs} ms",
 "{pending} devices are waiting. Enter a PIN only for a device you recognize.": "Пристроїв, що чекають: {pending}. Вводьте PIN-код лише для пристрою, який упізнаєте.",
 "{pending} unsaved change || {pending} unsaved changes": {"few":"{pending} незбережені зміни","many":"{pending} незбережених змін","one":"{pending} незбережена зміна"},
 "{percent}% in {stageWords}": "{percent}%: {stageWords}",

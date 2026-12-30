@@ -26,6 +26,8 @@
 //! reordering it saves. A packet behind the last one decoded is dropped,
 //! and a short gap is covered by Opus loss concealment and the in-band FEC
 //! of the packet after it.
+pub mod check;
+
 use std::collections::VecDeque;
 
 pub use rubylight_wire::mic::{

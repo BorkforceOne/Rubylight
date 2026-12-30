@@ -1,4 +1,6 @@
 //! Steam Streaming Microphone routing, driver installation, format matching, and gain capping.
+pub mod check;
+
 use super::{
     ACTIVE, ReleaseOutcome, clear_pending_capture_before,
     format::{describe_format, sample_layout},

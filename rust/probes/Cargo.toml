@@ -38,6 +38,12 @@ test = false
 required-features = ["dev-probes"]
 
 [[bin]]
+name = "mic_probe"
+path = "src/mic_probe.rs"
+test = false
+required-features = ["dev-probes"]
+
+[[bin]]
 name = "audio_probe"
 path = "src/audio_probe.rs"
 test = false

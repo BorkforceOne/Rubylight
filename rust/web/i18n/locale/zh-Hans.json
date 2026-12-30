@@ -1,4 +1,9 @@
 {
+"Clipping. Lower the recording level and test again.": "声音削波。请降低录音音量后重试。",
+"Microphone test failed.": "麦克风测试失败。",
+"Open the console on this PC to test the microphone.": "请在此电脑上打开控制台来测试麦克风。",
+"Signal received": "已收到信号",
+"Test microphone": "测试麦克风",
 "\n\nOther saved permissions include ": "\n\n其他已保存的权限包括",
 " Restored devices need new approval for Work access.": "恢复的设备需要重新获得工作访问批准。",
 " of {value}": "（{value}）",
@@ -6846,6 +6851,8 @@
 "{pass} of {dueChecks} passed": "{pass}/{dueChecks} 项通过",
 "{pass} passed": "{pass} 项通过",
 "{path} is listed twice.": "{path} 重复列出。",
+"{peakDb} dBFS · Unavailable": "{peakDb} dBFS · 不可用",
+"{peakDb} dBFS · {delayMs} ms": "{peakDb} dBFS · {delayMs} ms",
 "{pending} devices are waiting. Enter a PIN only for a device you recognize.": "有 {pending} 台设备在等待。仅为你认识的设备输入 PIN 码。",
 "{pending} unsaved change || {pending} unsaved changes": {"other":"{pending} 项未保存的更改"},
 "{percent}% in {stageWords}": "{percent}% 耗在{stageWords}",

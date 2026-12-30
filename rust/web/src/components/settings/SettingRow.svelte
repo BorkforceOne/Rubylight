@@ -1,5 +1,7 @@
 <script lang="ts">
   import { reveal } from '../../lib/design/reveal';
+  import { linuxHost } from '../../lib/platform';
+  import MicrophoneCheck from './MicrophoneCheck.svelte';
   import InfoTip from '../InfoTip.svelte';
   import DisplayLayoutPreview from './DisplayLayoutPreview.svelte';
   import SettingControl from './SettingControl.svelte';
@@ -163,6 +165,7 @@
         {/if}
       </div>
       {#if description}<p class="description" id="{uid}-description">{description}</p>{/if}
+      {#if !linuxHost && setting.key === 'stream_mic'}<MicrophoneCheck />{/if}
       {#if also}<p class="also">Also: {also}</p>{/if}
       {#if setting.restart && (marked || resetting)}
         <p class="restart" data-restart>Save it, then restart Rubylight: until then the old value stays in use.</p>

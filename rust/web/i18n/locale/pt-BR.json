@@ -1,4 +1,9 @@
 {
+"Clipping. Lower the recording level and test again.": "O som está saturado. Reduza o nível de gravação e teste novamente.",
+"Microphone test failed.": "Falha no teste do microfone.",
+"Open the console on this PC to test the microphone.": "Abra o console neste PC para testar o microfone.",
+"Signal received": "Sinal recebido",
+"Test microphone": "Testar microfone",
 "\n\nOther saved permissions include ": "\n\nOutras permissões salvas: ",
 " Restored devices need new approval for Work access.": " Os dispositivos restaurados precisam de nova aprovação para acessar o Trabalho.",
 " of {value}": " de {value}",
@@ -6846,6 +6851,8 @@
 "{pass} of {dueChecks} passed": "{pass} de {dueChecks} em ordem",
 "{pass} passed": "Em ordem: {pass}",
 "{path} is listed twice.": "{path} está listado duas vezes.",
+"{peakDb} dBFS · Unavailable": "{peakDb} dBFS · Indisponível",
+"{peakDb} dBFS · {delayMs} ms": "{peakDb} dBFS · {delayMs} ms",
 "{pending} devices are waiting. Enter a PIN only for a device you recognize.": "{pending} dispositivos estão aguardando. Insira um PIN somente para um dispositivo que você reconhece.",
 "{pending} unsaved change || {pending} unsaved changes": {"one":"{pending} alteração não salva","other":"{pending} alterações não salvas"},
 "{percent}% in {stageWords}": "{percent}% em {stageWords}",

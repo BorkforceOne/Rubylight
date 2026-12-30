@@ -1,4 +1,9 @@
 {
+"Clipping. Lower the recording level and test again.": "聲音破音。請降低錄音音量後再試。",
+"Microphone test failed.": "麥克風測試失敗。",
+"Open the console on this PC to test the microphone.": "請在這台電腦上開啟主控台以測試麥克風。",
+"Signal received": "已收到訊號",
+"Test microphone": "測試麥克風",
 "\n\nOther saved permissions include ": "\n\n其他已儲存的權限包括",
 " Restored devices need new approval for Work access.": "還原的裝置需要重新核准才能存取工作。",
 " of {value}": "（{value}）",
@@ -6846,6 +6851,8 @@
 "{pass} of {dueChecks} passed": "{pass} / {dueChecks} 項通過",
 "{pass} passed": "{pass} 項通過",
 "{path} is listed twice.": "{path} 重複列出。",
+"{peakDb} dBFS · Unavailable": "{peakDb} dBFS · 無法使用",
+"{peakDb} dBFS · {delayMs} ms": "{peakDb} dBFS · {delayMs} ms",
 "{pending} devices are waiting. Enter a PIN only for a device you recognize.": "有 {pending} 部裝置正在等待。請只為你認得的裝置輸入 PIN 碼。",
 "{pending} unsaved change || {pending} unsaved changes": {"other":"{pending} 項未儲存的變更"},
 "{percent}% in {stageWords}": "{percent}% 在{stageWords}",

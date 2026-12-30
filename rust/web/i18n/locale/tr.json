@@ -1,4 +1,9 @@
 {
+"Clipping. Lower the recording level and test again.": "Ses kırpılıyor. Kayıt düzeyini düşürüp tekrar deneyin.",
+"Microphone test failed.": "Mikrofon testi başarısız oldu.",
+"Open the console on this PC to test the microphone.": "Mikrofonu sınamak için konsolu bu bilgisayarda açın.",
+"Signal received": "Sinyal alındı",
+"Test microphone": "Mikrofonu sına",
 "\n\nOther saved permissions include ": "\n\nDiğer kayıtlı izinler: ",
 " Restored devices need new approval for Work access.": " Geri yüklenen cihazların İş erişimi için yeniden onay gerekir.",
 " of {value}": " ({value})",
@@ -6846,6 +6851,8 @@
 "{pass} of {dueChecks} passed": "{pass}/{dueChecks} geçti",
 "{pass} passed": "{pass} geçti",
 "{path} is listed twice.": "İki kez listelenmiş: {path}.",
+"{peakDb} dBFS · Unavailable": "{peakDb} dBFS · Kullanılamıyor",
+"{peakDb} dBFS · {delayMs} ms": "{peakDb} dBFS · {delayMs} ms",
 "{pending} devices are waiting. Enter a PIN only for a device you recognize.": "{pending} cihaz bekliyor. PIN’i yalnızca tanıdığınız bir cihaz için girin.",
 "{pending} unsaved change || {pending} unsaved changes": {"one":"{pending} kaydedilmemiş değişiklik","other":"{pending} kaydedilmemiş değişiklik"},
 "{percent}% in {stageWords}": "{stageWords}: %{percent}",
