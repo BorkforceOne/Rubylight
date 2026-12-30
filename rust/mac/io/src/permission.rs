@@ -3,8 +3,7 @@
 //! The checks never show a prompt. The requests do, at most once per program and only because
 //! somebody is starting a stream; after that macOS leaves the choice to System Settings.
 use objc2_core_graphics::{
-    CGPreflightPostEventAccess, CGPreflightScreenCaptureAccess, CGRequestPostEventAccess,
-    CGRequestScreenCaptureAccess,
+    CGPreflightPostEventAccess, CGPreflightScreenCaptureAccess, CGRequestScreenCaptureAccess,
 };
 use std::sync::Once;
 
@@ -27,31 +26,18 @@ pub fn needs_input(config: &butterpollo_config::config::Config) -> bool {
     config.boolean("keyboard", true) || config.boolean("mouse", true)
 }
 
+/// Only command-line builds ask at stream start. The menu app asks from a local button.
 pub fn request_screen_recording() {
     static ASKED: Once = Once::new();
-    ask(
-        "rubylight-ask-screen",
-        || CGRequestScreenCaptureAccess(),
-        &ASKED,
-    );
-}
-pub fn request_post_events() {
-    static ASKED: Once = Once::new();
-    ask(
-        "rubylight-ask-control",
-        || CGRequestPostEventAccess(),
-        &ASKED,
-    );
-}
-/// Off the caller's thread: a launch must not wait for somebody to answer on the Mac.
-fn ask(name: &str, request: fn() -> bool, asked: &'static Once) {
-    // A remote stream must never raise a dialog on an unattended Mac.
-    // The menu app requests both permissions from a local button instead.
     if crate::tray::bundled() {
+        crate::tray::notify("Rubylight", SCREEN_RECORDING);
         return;
     }
-    asked.call_once(|| {
-        if let Err(error) = std::thread::Builder::new().name(name.into()).spawn(request) {
+    ASKED.call_once(|| {
+        if let Err(error) = std::thread::Builder::new()
+            .name("rubylight-ask-screen".into())
+            .spawn(|| CGRequestScreenCaptureAccess())
+        {
             tracing::warn!(%error, "macOS could not be asked for a permission");
         }
     });

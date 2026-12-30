@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { posixHost } from '../../lib/platform';
+  import { macHost, posixHost } from '../../lib/platform';
   import { onDestroy } from 'svelte';
   import Button from '../Button.svelte';
   import { api } from '../../lib/api';
@@ -79,6 +79,9 @@
       <Button variant="danger" icon="power" busy={action === 'quit'} disabled={phase === 'stopped' || action !== null} onclick={quit}>Quit</Button>
     {/if}
   {/snippet}
+  {#if macHost}
+    <p class="notice">Before streaming away from home, check Screen Recording on your Mac. macOS may ask you to allow it again. Choose Review permissions in the Rubylight menu.</p>
+  {/if}
   {#if phase === 'restarting'}
     <p class="notice" role="status">Restarting. This console reconnects when Rubylight is back.</p>
   {:else if phase === 'late'}

@@ -1,6 +1,6 @@
 //! Only release metadata from our fixed GitHub repository can select an installer.
-//! Installation is limited to the installed service (Windows) or a release package (Linux) and
-//! serialized with launches.
+//! Only a Windows service, Linux release package or signed Mac app can install updates.
+//! Installation is serialized with launches.
 use crate::state::Shared;
 use anyhow::{Context, Result, bail};
 use butterpollo_session::version::newer;
@@ -70,7 +70,7 @@ pub fn now() -> u64 {
         .as_secs()
 }
 
-/// The host installs its own updates: an installed Windows service or a Linux release package.
+/// Whether this installation can update itself.
 pub fn install_supported(h: &Shared) -> bool {
     platform::supported(h)
 }

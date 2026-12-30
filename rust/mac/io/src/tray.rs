@@ -6,7 +6,10 @@ use serde_json::{Value, json};
 pub use status::WorkStatus;
 use std::{
     io::{BufRead, BufReader, Write},
-    os::{fd::AsFd, unix::net::UnixStream},
+    os::{
+        fd::{AsFd, AsRawFd},
+        unix::net::UnixStream,
+    },
     path::PathBuf,
     sync::{Mutex, mpsc},
     time::Instant,
@@ -108,6 +111,12 @@ impl Tray {
         ensure!(bundled(), "Start Rubylight.app to use the menu bar");
         let socket = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned()?);
         socket.peer_addr()?;
+        // Never give a game or helper a copy of the menu channel as its standard input.
+        let null = std::fs::File::open("/dev/null")?;
+        // SAFETY: null is open throughout dup2. The socket above already owns a separate fd.
+        if unsafe { libc::dup2(null.as_raw_fd(), libc::STDIN_FILENO) } < 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
         let mut writer = socket.try_clone()?;
         let (events, rx) = mpsc::channel();
         let (tx, messages) = mpsc::channel();

@@ -677,10 +677,11 @@ async fn run_logged(
     let port_forward = network::port_forward(h.clone(), bind);
     let internet_play = internet_play::start(h.clone(), bind);
     let invite_sweep = invites::start(h.clone());
-    let (tray, actions) = if args.no_tray
-        || (!cfg!(target_os = "macos") && !h.config.read().unwrap().boolean("system_tray", true))
-        || (cfg!(target_os = "macos") && std::env::var_os("RUBYLIGHT_MENU").is_none())
-    {
+    #[cfg(target_os = "macos")]
+    let tray_enabled = butterpollo_win_io::tray::bundled();
+    #[cfg(not(target_os = "macos"))]
+    let tray_enabled = h.config.read().unwrap().boolean("system_tray", true);
+    let (tray, actions) = if args.no_tray || !tray_enabled {
         (None, None)
     } else {
         let icon = h.assets.parent().unwrap_or(&h.assets).join("apollo.ico");
@@ -697,11 +698,7 @@ async fn run_logged(
                 .unwrap()
                 .boolean("hide_tray_controls", false),
         ) {
-            Ok((tray, events)) => {
-                #[cfg(target_os = "macos")]
-                butterpollo_win_io::tray::setup(ports.web, &h.config.read().unwrap());
-                (Some(tray), Some(events))
-            }
+            Ok((tray, events)) => (Some(tray), Some(events)),
             Err(e) => {
                 tracing::warn!(error=%e,"tray unavailable");
                 (None, None)
@@ -836,6 +833,10 @@ async fn run_logged(
         web_port = ports.web,
         "Butterpollo Rust host started"
     );
+    #[cfg(target_os = "macos")]
+    if tray.is_some() {
+        butterpollo_win_io::tray::setup(ports.web, &h.config.read().unwrap());
+    }
     h.power.log_availability();
     // A block rule, left when Windows' "allow access" prompt was dismissed,
     // overrides the installer's allow rule: say so rather than leave users to
