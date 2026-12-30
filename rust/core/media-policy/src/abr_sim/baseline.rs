@@ -109,6 +109,25 @@ mod tests {
         }
     }
 
+    #[test]
+    fn wifi_clients_with_and_without_progress_pings_drain_a_deep_queue() {
+        let mut sc = scenarios::all()
+            .into_iter()
+            .find(|sc| sc.name == "deep_buffer")
+            .unwrap();
+        sc.stream.wireless = true;
+        for progress in [false, true] {
+            sc.stream.progress_pings = progress;
+            let m = run(&sc);
+            assert!(m.cuts >= 1, "progress={progress}: {m:?}");
+            assert!(m.over_link_pct < 50, "progress={progress}: {m:?}");
+            assert!(
+                m.queue_p95_ms < sc.link.buffer_ms,
+                "progress={progress}: {m:?}"
+            );
+        }
+    }
+
     /// A game slower than the stream gets its whole bitrate back, under both controllers.
     #[test]
     fn a_game_at_half_the_stream_rate_gets_its_bitrate_back() {

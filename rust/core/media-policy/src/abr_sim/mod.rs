@@ -119,6 +119,8 @@ struct StreamCfg {
     wireless: bool,
     /// `link_rate_adaptation` (on by default).
     link_rate: bool,
+    /// Older clients send the same heartbeat with no video progress.
+    progress_pings: bool,
     /// `congestion_control` with 0x5547 arrival feedback.
     congestion: bool,
     content: Vec<ContentPhase>,
@@ -145,6 +147,7 @@ impl Default for StreamCfg {
             raise_pct: 100,
             wireless: false,
             link_rate: true,
+            progress_pings: true,
             congestion: false,
             content: vec![ContentPhase::default()],
             size_jitter_pct: 20,
@@ -362,7 +365,8 @@ fn simulate(sc: &Scenario) -> Trace {
     let mut rc_debt = 0u64;
     let mut inbox = Inbox::default();
     let mut due = Vec::new();
-    let progress = sc.stream.wireless && sc.stream.link_rate && cc.is_none();
+    let progress =
+        sc.stream.progress_pings && sc.stream.wireless && sc.stream.link_rate && cc.is_none();
     let mut latest = 0u32;
     let seconds = sc.duration_ms.div_ceil(1_000) as usize;
     let mut t = Trace {
