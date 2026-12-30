@@ -521,3 +521,78 @@ fn measured_start_recovers_on_a_faster_link_with_keyframes_and_triple_size_burst
         assert!(sim.mean_wire_bps(40., 55.) > 25e6);
     }
 }
+
+#[test]
+fn a_burst_after_a_noisy_measured_start_does_not_restore_the_opening_rate() {
+    fn burst(measured: bool) -> (u32, u64) {
+        let mut rig = Rig::new(50_000);
+        if measured {
+            rig.lr.start_measured(rig.now(), 9_000, FEC, PERIOD);
+            rig.kbps = rig.lr.take_change().unwrap().to_kbps;
+        }
+        rig.rtt_jitter_ms = 5;
+        rig.run(30_000, |lr, frame, at| {
+            if frame.is_multiple_of(59) {
+                repaired(lr, frame, 1, at);
+            }
+        });
+        assert_eq!(rig.kbps, 50_000);
+        if measured {
+            assert_eq!(rig.lr.bad, Some(9_000_000));
+        }
+        let before = rig.ms;
+        rig.lose_three();
+        rig.clean(200);
+        let low = rig.kbps;
+        while rig.kbps < 45_000 && rig.ms < before + 30_000 {
+            rig.clean(100);
+        }
+        assert!(rig.kbps >= 45_000);
+        (low, rig.ms - before)
+    }
+    let old = burst(false);
+    let new = burst(true);
+    assert!(new.0 >= old.0 && new.1 <= old.1, "{old:?} -> {new:?}");
+}
+
+#[test]
+fn lost_key_during_a_measured_start_cannot_hide_behind_the_pacing_fence() {
+    // 15 Mbps, 1080p120. A step at 7.392 s, losses 918–929 including
+    // key 924, pacing latch at 8.095 s, then 962–982 by 8.56 s.
+    // Previously another raise at 8.875 s preceded a 1.5 s freeze.
+    let mut rig = Rig::new(21_615);
+    rig.lr.start_measured(rig.now(), 15_000, FEC, PERIOD);
+    rig.kbps = rig.lr.take_change().unwrap().to_kbps;
+    rig.ms = 7_391;
+    rig.frame = 881;
+    rig.clean(609);
+    assert!(rig.lr.pending[0].is_some());
+    let trial = rig.kbps;
+    for (first, last, ms) in [(918, 929, 8_095), (962, 982, 8_560)] {
+        rig.ms = ms;
+        let now = rig.now();
+        for f in first..=last {
+            rig.lr.on_sent(f, PACKETS, WIRE_BYTES, now);
+            if f == 924 {
+                lost_keyframe(&mut rig.lr, f, now);
+            } else {
+                unrecoverable(&mut rig.lr, f, now);
+            }
+        }
+        if first == 918 {
+            rig.lr.on_latch(now, true, true);
+            rig.frame = last;
+            rig.clean(450);
+        }
+    }
+    rig.frame = 982;
+    rig.clean(535);
+    assert!(rig.kbps <= trial);
+    assert_eq!(
+        rig.changes
+            .iter()
+            .filter(|(_, c)| c.kind == ChangeKind::Probe)
+            .count(),
+        1
+    );
+}

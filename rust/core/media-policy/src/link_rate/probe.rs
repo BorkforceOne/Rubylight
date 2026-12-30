@@ -125,10 +125,16 @@ impl LinkRate {
         let Some(edge) = self.bad else {
             return Some(PROBE_STEP_DIVISOR);
         };
-        let flat = step.flat;
+        let (flat, before) = (step.flat, step.before);
         let above = self.carried_above(edge, end);
-        if above && flat {
-            return Some(PROBE_STEP_DIVISOR);
+        if above {
+            // Even with ordinary jitter the previous step carried video.
+            // A later failure need only go back that far. Keep the check
+            // until the stricter confirmation below succeeds.
+            self.good = self.good.max(before);
+            if flat {
+                return Some(PROBE_STEP_DIVISOR);
+            }
         }
         // An underfilled picture (e.g. 60 fps in a 120 fps stream)
         // cannot confirm this step. Retain the rollback rate and only
@@ -147,8 +153,7 @@ impl LinkRate {
         if expired {
             self.bad = None;
         }
-        // Sustained traffic with ordinary jitter allows normal steps,
-        // without treating the new rate as a safe rollback point.
+        // Only a trial that carried the traffic can take a normal step.
         Some(if above {
             PROBE_STEP_DIVISOR
         } else {
@@ -159,14 +164,15 @@ impl LinkRate {
     /// No evidence this round: confirm earlier probe steps, then probe or
     /// return to `Full`.
     pub(super) fn advance(&mut self, now: Instant, probe_load: bool, fec: usize, period: Duration) {
-        // A still picture or a lower applied bitrate cannot test a step.
-        // Do not bank confirmation time or stack more probes behind a cap.
-        if !probe_load || !self.events.uncovered_requests.is_empty() {
+        let measured = self.measured_start_only() && self.failed_at.is_none();
+        // A pacing change hides in-flight loss. Require a new half-second
+        // of visible feedback after that fence, even without an open step.
+        let fenced = measured && self.fence.is_some_and(|f| now < f.at + PROBE_EVERY);
+        if !probe_load || fenced || !self.events.uncovered_requests.is_empty() {
             self.reset_confirmation();
             return;
         }
         let ceiling = self.ceiling_total(fec, period);
-        let measured = self.measured_start_only() && self.failed_at.is_none();
         let near_step = if measured {
             let Some(divisor) = self.measured_trial(now, ceiling) else {
                 return;
