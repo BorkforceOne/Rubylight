@@ -306,7 +306,7 @@ CLIENT_WIDE = (
 )
 # The website, the documents it shows with their pictures, and the console's colours and font, which it shares.
 # Together with every *.md they are the paths of its workflow.
-WEBSITE_INPUTS = ('www/', 'docs/', 'client/docs/', 'client/site/assets/', 'client/app/src/main/res/values/',
+WEBSITE_INPUTS = ('www/', 'docs/', 'client/docs/', 'client/plugins/', 'client/site/assets/', 'client/app/src/main/res/values/',
                   'client/app/src/main/res/values-de/', 'client/app/src/main/res/drawable/',
                   'client/protocol/policy/src/control_center.rs',
                   'rust/web/src/styles/tokens.css', 'rust/web/src/assets/fonts/', '.github/workflows/www.yml')

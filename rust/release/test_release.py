@@ -1854,7 +1854,7 @@ class HostThirdPartyNotices(unittest.TestCase):
     def test_the_nayuki_notice_is_complete_and_covers_the_console(self):
         third_party = (ROOT / 'rust/THIRD_PARTY.md').read_text(encoding='utf-8')
         contributors = (ROOT / 'client/CONTRIBUTORS.md').read_text(encoding='utf-8')
-        notice = contributors[contributors.index('QR Code generator library (Rust)'):].strip()
+        notice = contributors[contributors.index('QR Code generator library (Rust)'):].split('\n## ')[0].strip()
         self.assertIn(notice, third_party)
         self.assertIn('host console', third_party)
         self.assertIn('rust/host/web/Cargo.toml', third_party)

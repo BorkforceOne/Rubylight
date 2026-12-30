@@ -226,10 +226,10 @@ export const features: Feature[] = [
     area: 'picture',
     name: { en: 'Pictures that arrive on the dot', de: 'Bilder, die pünktlich ankommen' },
     text: {
-      en: 'Rubylight times each picture to arrive just before your screen refreshes, so you see it right away.',
-      de: 'Rubylight schickt jedes Bild so los, dass es kurz vor dem nächsten Bildwechsel ankommt und du es sofort siehst.',
+      en: 'Rubylight times each picture to arrive just before your screen refreshes, so you see it right away. On LG TVs, you turn it on yourself.',
+      de: 'Rubylight schickt jedes Bild so los, dass es kurz vor dem nächsten Bildwechsel ankommt und du es sofort siehst. Auf LG-Fernsehern schaltest du es selbst ein.',
     },
-    on: [...both, 'ios', 'appletv'],
+    on: 'nightjar',
     guide: 'picture-and-smoothness/#smooth-motion',
   },
   {
@@ -634,7 +634,7 @@ export const features: Feature[] = [
       en: 'Music and voices play on evenly: Nightjar learns how late sound arrives on your network and keeps just enough of it ready.',
       de: 'Musik und Stimmen laufen ruhig weiter: Nightjar lernt, wie spät der Ton in deinem Netz ankommt, und hält gerade genug davon bereit.',
     },
-    on: [...computers, 'ios', 'appletv', 'lg'],
+    on: 'nightjar',
     guide: 'nightjar/video-and-latency/#sound',
     since: '8.1',
   },
@@ -986,12 +986,13 @@ export const features: Feature[] = [
     area: 'games',
     name: { en: 'Stream from your Mac', de: 'Streame von deinem Mac' },
     text: {
-      en: 'Play games from Steam, Epic, GOG and Heroic or use your whole desktop. A virtual display matches the size and refresh rate of your device.',
-      de: 'Spiel deine Spiele aus Steam, Epic, GOG und Heroic oder nutze den ganzen Desktop. Ein virtuelles Display übernimmt Größe und Bildrate deines Geräts.',
+      en: 'Play your games from Steam, Epic, GOG and Heroic, or use the whole desktop. A virtual display takes on the size and refresh rate of your device.',
+      de: 'Spiel deine Spiele aus Steam, Epic, GOG und Heroic oder nutz den ganzen Desktop. Ein virtuelles Display übernimmt Größe und Bildrate deines Geräts.',
     },
     on: 'any',
     guide: 'macos/',
     pc: 'mac',
+    since: '8.3',
   },
   {
     id: 'linux-pc',
@@ -1455,6 +1456,18 @@ export const features: Feature[] = [
     on: ['android'],
     guide: 'nightjar/settings/#other-streaming-settings',
   },
+  {
+    id: 'connection-check',
+    area: 'playing',
+    name: { en: 'Checked before you press Play', de: 'Geprüft, bevor du auf „Spielen“ drückst' },
+    text: {
+      en: 'While you choose a game at home, Nightjar checks what your network can carry. With “Auto”, the picture starts at a bitrate that fits and gets better from there.',
+      de: 'Während du zu Hause ein Spiel aussuchst, prüft Nightjar, was dein Netz schafft. Mit „Auto“ startet das Bild mit passender Bitrate und wird dann noch besser.',
+    },
+    on: [...both, 'ios', 'appletv'],
+    guide: 'nightjar/video-and-latency/#lower-bitrate-when-the-network-is-busy',
+    since: '8.3',
+  },
 
   /* ---- Together ---- */
   {
@@ -1624,8 +1637,8 @@ export const features: Feature[] = [
     area: 'away',
     name: { en: 'A picture that fits the connection', de: 'Ein Bild, das zur Leitung passt' },
     text: {
-      en: 'Nightjar uses recent connection measurements to choose a starting bitrate. Rubylight can adjust it as you play.',
-      de: 'Nightjar wählt die Startbitrate anhand aktueller Messwerte deiner Verbindung. Rubylight kann sie beim Spielen anpassen.',
+      en: 'If the network gets tight while you play, Rubylight lowers the bitrate and raises it again once there’s room.',
+      de: 'Wird es beim Spielen im Netz eng, senkt Rubylight die Bitrate und hebt sie wieder an, sobald Platz ist.',
     },
     on: 'any',
     guide: 'configuration/#lower-bitrate-when-the-link-cannot-carry-it',
@@ -1998,6 +2011,30 @@ export const features: Feature[] = [
     },
     on: [...both, 'ios'],
     guide: 'nightjar/console/#accessibility-on-android',
+  },
+  {
+    id: 'looks',
+    area: 'yours',
+    name: { en: 'Five new looks for Nightjar', de: 'Fünf neue Designs für Nightjar' },
+    text: {
+      en: 'One big Play button, soft colors, a night at the arcade, a quick list or a page for each game: try a look and keep the one you like. On Android 11 and newer.',
+      de: 'Ein großer Spielen-Knopf, sanfte Farben, eine Nacht in der Spielhalle, eine schnelle Liste oder eine Seite pro Spiel: Probier ein Design aus und behalte es. Auf Android ab 11.',
+    },
+    on: 'nightjar',
+    guide: 'nightjar/plugins/',
+    since: '8.3',
+  },
+  {
+    id: 'your-own-look',
+    area: 'yours',
+    name: { en: 'Design a look yourself', de: 'Gestalte dein eigenes Design' },
+    text: {
+      en: 'Copy one small text file, change colors, shapes and rows, and send it in on GitHub. Once we accept it, it comes with Nightjar for everybody.',
+      de: 'Kopier eine kleine Textdatei, änder Farben, Formen und Reihen und reich sie auf GitHub ein. Nehmen wir sie auf, kommt sie mit Nightjar zu allen.',
+    },
+    on: 'nightjar',
+    guide: 'nightjar/plugins/',
+    since: '8.3',
   },
   {
     id: 'no-account',

@@ -610,3 +610,98 @@ fn reconnect_preserves_retained_fractional_limiter_rate_and_detects_framegen_mis
     assert!(!display.matches(&launched, &config));
     drop(preparation);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn preparation_waits_for_a_named_physical_connector_with_default_settings() {
+    use crate::display_session::command_output_with;
+    let f = crate::state::test_support::Fixture::new();
+    let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+    let app = f.host.apps.read().unwrap()[0].clone();
+    launch.app_id = app.id();
+    let set = |key: &str, value: &str| {
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert(key.into(), value.into());
+    };
+    let output = |available: Option<bool>, off: Option<bool>| {
+        command_output_with(
+            &f.host,
+            &mut launch.clone(),
+            &app,
+            false,
+            || available.expect("no probe expected"),
+            |_| off.expect("no display check expected"),
+        )
+        .unwrap()
+    };
+    set("output_name", "HDMI-A-1");
+    let mut clean = launch.clone();
+    let start = std::time::Instant::now();
+    for _ in 0..10_000 {
+        assert_eq!(
+            command_output_with(
+                &f.host,
+                &mut clean,
+                &app,
+                false,
+                || unreachable!(),
+                |_| unreachable!()
+            )
+            .unwrap(),
+            None
+        );
+    }
+    eprintln!(
+        "no prep commands: {:?} per decision",
+        start.elapsed() / 10_000
+    );
+    set("global_prep_cmd", r#"[{"do":"notify-send Ready"}]"#);
+    assert_eq!(output(Some(true), Some(false)), None);
+    assert_eq!(
+        output(Some(false), Some(false)).as_deref(),
+        Some("HDMI-A-1")
+    );
+    set(
+        "global_prep_cmd",
+        r#"[{"do":"kscreen-doctor output.HDMI-A-1.enable"}]"#,
+    );
+    set("output_name", "");
+    assert_eq!(output(Some(false), None).as_deref(), Some(""));
+    assert_eq!(output(Some(true), None), None);
+    set("output_name", "HDMI-A-1");
+    let plan = |launch: &mut Launch, resume| {
+        command_output_with(
+            &f.host,
+            launch,
+            &app,
+            resume,
+            || unreachable!(),
+            |_| {
+                assert!(!resume);
+                true
+            },
+        )
+        .unwrap()
+    };
+    let mut first = launch.clone();
+    let connector = plan(&mut first, false);
+    assert_eq!(connector.as_deref(), Some("HDMI-A-1"));
+    assert_eq!(client_display(&first), Some(HostDisplay::Physical));
+    let mut running =
+        crate::process::RunningApp::with_environment(&app, Default::default()).unwrap();
+    running.command_monitor = connector;
+    *f.host.current_app.lock().unwrap() = Some(running);
+    let mut again = launch.clone();
+    assert_eq!(plan(&mut again, true), None);
+    assert_eq!(client_display(&again), Some(HostDisplay::Physical));
+    drop(f.host.current_app.lock().unwrap().take());
+    set("virtual_display_mode", "per_client");
+    assert_eq!(output(Some(true), None), None);
+    assert_eq!(output(Some(false), None).as_deref(), Some("HDMI-A-1"));
+    set("output_name", "virtual");
+    assert_eq!(output(None, None), None);
+}

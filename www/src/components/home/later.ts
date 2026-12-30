@@ -312,8 +312,8 @@ export const questions = {
       room: 'own-screen',
       ask: { en: 'Does it run on Linux?', de: 'Läuft es auch unter Linux?' },
       say: {
-        en: `Yes, both do. Rubylight streams from your Linux PC, too: one line in a terminal installs it on Ubuntu, Debian, Fedora, openSUSE, Arch or SteamOS, and your games or the whole desktop are on every screen. New versions install right from Nightjar. And Nightjar plays on Linux, on the Steam Deck as well. New in ${checked.version}: on SteamOS, an optional Decky plugin puts Rubylight into Quick Access, where you start it, pair devices and see who is playing.`,
-        de: `Ja, beide. Rubylight streamt auch von deinem Linux-PC: Eine Zeile im Terminal installiert es auf Ubuntu, Debian, Fedora, openSUSE, Arch oder SteamOS, und deine Spiele oder der ganze Desktop sind auf jedem Bildschirm. Neue Versionen installierst du direkt aus Nightjar. Und Nightjar spielt unter Linux, auch auf dem Steam Deck. Neu in ${checked.version}: Auf SteamOS holt ein optionales Decky-Plugin Rubylight in den Schnellzugriff. Dort startest du es, koppelst Geräte und siehst, wer gerade spielt.`,
+        en: `Yes, both do. Rubylight streams from your Linux PC, too: one line in a terminal installs it on Ubuntu, Debian, Fedora, openSUSE, Arch or SteamOS, and your games or the whole desktop are on every screen. New versions install right from Nightjar. And Nightjar plays on Linux, on the Steam Deck as well. On SteamOS, an optional Decky plugin puts Rubylight into Quick Access, where you start it, pair devices and see who is playing.`,
+        de: `Ja, beide. Rubylight streamt auch von deinem Linux-PC: Eine Zeile im Terminal installiert es auf Ubuntu, Debian, Fedora, openSUSE, Arch oder SteamOS, und deine Spiele oder der ganze Desktop sind auf jedem Bildschirm. Neue Versionen installierst du direkt aus Nightjar. Und Nightjar spielt unter Linux, auch auf dem Steam Deck. Auf SteamOS holt ein optionales Decky-Plugin Rubylight in den Schnellzugriff. Dort startest du es, koppelst Geräte und siehst, wer gerade spielt.`,
       },
       more: { text: { en: 'Rubylight on Linux, step by step', de: 'Rubylight unter Linux, Schritt für Schritt (Englisch)' }, guide: 'linux-install' },
     },
@@ -339,8 +339,8 @@ export const questions = {
       room: 'power',
       ask: { en: 'Does it work with my graphics card?', de: 'Geht es mit meiner Grafikkarte?' },
       say: {
-        en: 'With Radeon, GeForce and Intel graphics. Rubylight uses the video chip that is built into the card: AMF on Radeon, NVENC on NVIDIA and Quick Sync on Intel. In the sentence above, choose yours and see what it can do.',
-        de: 'Mit Radeon, GeForce und Intel-Grafik. Rubylight nutzt den Videochip, der in der Karte steckt: AMF bei Radeon, NVENC bei NVIDIA und Quick Sync bei Intel. Wähl deine oben im Satz aus und sieh, was sie kann.',
+        en: 'With AMD, NVIDIA and Intel graphics, and on a Mac with Apple’s own chip. On a PC, Rubylight uses the video chip that is built into the card: AMF on Radeon, NVENC on NVIDIA and Quick Sync on Intel. In the sentence above, choose yours and see what it can do.',
+        de: 'Mit Grafik von AMD, NVIDIA und Intel, und am Mac mit dem Chip von Apple. Am PC nutzt Rubylight den Videochip, der in der Karte steckt: AMF bei Radeon, NVENC bei NVIDIA und Quick Sync bei Intel. Wähl deine oben im Satz aus und sieh, was sie kann.',
       },
       more: { text: { en: 'Every card', de: 'Alle Karten' }, route: 'works' },
     },
@@ -357,8 +357,8 @@ export const questions = {
       room: 'monitors-back',
       ask: { en: 'My PC has two monitors. Which one will I see?', de: 'Mein PC hat zwei Monitore. Welchen sehe ich dann?' },
       say: {
-        en: `On Windows 11, neither: Rubylight adds a screen in your device’s own size, and both monitors go dark until you’re done. When the PC streams its own monitors, the choice is yours. New in ${checked.version}: a button beside “Play” lists them in Nightjar on computers, iPhone, iPad and Apple TV, and the first picture already comes from the one you pick. While you play, Ctrl + Alt + Shift + F1 to F12 jumps from one to the next.`,
-        de: `Unter Windows 11 keinen von beiden: Rubylight legt einen Bildschirm in genau der Größe deines Geräts an, und beide Monitore bleiben dunkel, bis du fertig bist. Streamt der PC seine eigenen Monitore, hast du die Wahl. Neu in ${checked.version}: Eine Taste neben „Spielen“ zeigt sie dir in Nightjar am Computer, auf iPhone, iPad und Apple TV, und schon das erste Bild kommt von dem, den du aussuchst. Beim Spielen springst du mit Strg + Alt + Umschalt + F1 bis F12 von einem zum anderen.`,
+        en: `On Windows 11, neither: Rubylight adds a screen in your device’s own size, and both monitors go dark until you’re done. When the PC streams its own monitors, the choice is yours. A button beside “Play” lists them in Nightjar on computers, iPhone, iPad and Apple TV, and the first picture already comes from the one you pick. While you play, Ctrl + Alt + Shift + F1 to F12 jumps from one to the next.`,
+        de: `Unter Windows 11 keinen von beiden: Rubylight legt einen Bildschirm in genau der Größe deines Geräts an, und beide Monitore bleiben dunkel, bis du fertig bist. Streamt der PC seine eigenen Monitore, hast du die Wahl. Eine Taste neben „Spielen“ zeigt sie dir in Nightjar am Computer, auf iPhone, iPad und Apple TV, und schon das erste Bild kommt von dem, den du aussuchst. Beim Spielen springst du mit Strg + Alt + Umschalt + F1 bis F12 von einem zum anderen.`,
       },
       more: { text: { en: 'Displays in detail', de: 'Bildschirme im Einzelnen (Englisch)' }, guide: 'picture-and-smoothness', anchor: 'displays' },
     },
@@ -375,8 +375,8 @@ export const questions = {
       room: 'pin-lock',
       ask: { en: 'Is it safe to install?', de: 'Kann ich es bedenkenlos installieren?' },
       say: {
-        en: 'Yes. The source code is public, GitHub builds every release from it, and the installer for Windows is signed by Open Source Developer Ramazan Kara. It tells you beforehand what it adds: a service, a firewall rule, a virtual display and a virtual controller. And if you ever want to, the uninstaller takes all of it away again.',
-        de: 'Ja. Der Quellcode ist öffentlich, GitHub baut daraus jede Version, und das Setup für Windows ist mit dem Namen „Open Source Developer Ramazan Kara“ signiert. Es sagt dir vorher, was dazukommt: ein Dienst, eine Firewallregel, ein virtuelles Display und ein virtueller Controller. Und wenn du willst, nimmt die Deinstallation alles wieder mit.',
+        en: 'Yes. The source code is public, GitHub builds every release from it, and the installer for Windows is signed by Open Source Developer Ramazan Kara. On a Mac, you allow the app once under “Privacy & Security”, because Apple hasn’t notarized it. On Windows, the installer tells you beforehand what it adds: a service, a firewall rule, a virtual display and a virtual controller. And if you ever want to, the uninstaller takes all of it away again.',
+        de: 'Ja. Der Quellcode ist öffentlich, GitHub baut daraus jede Version, und das Setup für Windows ist mit dem Namen „Open Source Developer Ramazan Kara“ signiert. Am Mac erlaubst du die App einmal unter „Datenschutz & Sicherheit“, weil Apple sie nicht beglaubigt hat. Unter Windows sagt dir das Setup vorher, was dazukommt: ein Dienst, eine Firewallregel, ein virtuelles Display und ein virtueller Controller. Und wenn du willst, nimmt die Deinstallation alles wieder mit.',
       },
       more: { text: { en: 'What happens on your PC', de: 'Was auf deinem PC passiert' }, route: 'pc' },
     },

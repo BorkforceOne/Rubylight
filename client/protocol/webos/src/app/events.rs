@@ -101,12 +101,13 @@ impl<'a> App<'a> {
             self.poll_frame_generation();
         }
         if self.streaming_input()
-            && self.pads.mouse_active()
             && let Some(running) = &self.running
         {
-            let pads = &mut self.pads;
             let now = Instant::now();
-            running.session.input(|q| pads.mouse_tick(q, now));
+            if self.pads.mouse_next_tick_in(now) == Some(Duration::ZERO) {
+                let pads = &mut self.pads;
+                running.session.input(|q| pads.mouse_tick(q, now));
+            }
         }
         if self
             .overlay
@@ -615,6 +616,7 @@ impl<'a> App<'a> {
                 self.running = Some(running);
                 self.sync_stream_input_mode();
                 nightjar_desktop_ui::theme::set_over_video(&self.egui, true);
+                self.launcher.finish_plugins();
                 if let Some(hint) = stream_start_controls_toast(
                     self.stream_shows.hide_warnings,
                     self.pads.start_back_count(),

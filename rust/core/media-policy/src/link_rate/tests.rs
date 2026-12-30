@@ -376,3 +376,223 @@ fn the_opening_cut_uses_packet_receipts_only_for_sustained_severe_overload() {
         }
     }
 }
+
+#[test]
+fn measured_start_uses_one_wire_budget_then_climbs_to_the_full_ceiling() {
+    let mut rig = Rig::new(40_000);
+    let at = rig.now();
+    let period = Duration::from_micros(16_667);
+    rig.lr.start_measured(at, 15_000, 20, period);
+    let change = rig.lr.take_change().unwrap();
+    assert_eq!(change.reason, "rate_check");
+    assert_eq!(change.delivered_kbps, 15_000);
+    assert_eq!(rig.lr.current, 15_000_000);
+    assert_eq!(rig.lr.bad, Some(15_000_000));
+    assert_eq!(rig.lr.ceiling_kbps(), 40_000);
+    assert_eq!(rig.lr.learned_bps(), 0);
+    assert_eq!(
+        rig.lr.budget().encoder_kbps(15_000_000, 40_000, 20, period),
+        change.to_kbps
+    );
+    rig.kbps = change.to_kbps;
+    rig.clean(2_100);
+    assert!(rig.lr.current > 15_000_000 && rig.lr.current < 15_000_000 * 9 / 8);
+    assert_eq!(rig.lr.bad, Some(15_000_000));
+    rig.clean(60_000);
+    assert_eq!(rig.lr.bad, None);
+    assert_eq!(rig.lr.state(), State::Full);
+    assert_eq!(rig.lr.ceiling_kbps(), 40_000);
+}
+
+#[test]
+fn no_seed_after_a_picture_or_client_takeover_or_on_a_link_that_fits() {
+    for case in 0..4 {
+        let mut rig = Rig::new(40_000);
+        let at = rig.now();
+        match case {
+            0 => rig.lr.client_takeover(),
+            1 => rig.lr.on_sent(1, PACKETS, WIRE_BYTES, at),
+            _ => {}
+        }
+        let delivered = [9000, 9000, 0, 90_000][case];
+        rig.lr
+            .start_measured(at, delivered, 20, Duration::from_micros(16_667));
+        assert!(rig.lr.take_change().is_none());
+    }
+}
+
+#[test]
+fn measured_start_does_not_confirm_a_busy_but_underfilled_step_or_a_lone_burst() {
+    let mut rig = Rig::new(21_615);
+    rig.lr.start_measured(rig.now(), 9_000, FEC, PERIOD);
+    rig.kbps = rig.lr.take_change().unwrap().to_kbps;
+    let seed = rig.lr.current;
+    rig.busy = false;
+    rig.picture_percent = 15;
+    rig.clean(10_000);
+    assert_eq!(rig.lr.current, seed);
+    rig.busy = true;
+    rig.picture_percent = 70;
+    rig.clean(1_200);
+    let first = rig.lr.current;
+    assert!(first > seed);
+    assert_eq!(rig.lr.good, seed);
+    assert_eq!(rig.lr.bad, Some(seed));
+    // One large key can lift a two-second average above the measured
+    // edge while most of the picture still costs less than that.
+    rig.picture_percent = 95;
+    rig.clean(800);
+    rig.picture_percent = 300;
+    rig.clean(85);
+    rig.picture_percent = 95;
+    rig.clean(500);
+    assert!(rig.lr.current > first);
+    assert_eq!(rig.lr.good, seed);
+    assert_eq!(rig.lr.bad, Some(seed));
+    rig.lose_three();
+    rig.clean(150);
+    assert!(rig.lr.current <= seed);
+}
+
+#[test]
+fn measured_start_needs_feedback_for_each_raise_and_low_delay_throughout() {
+    let mut rig = Rig::new(21_615);
+    rig.lr.start_measured(rig.now(), 9_000, FEC, PERIOD);
+    rig.kbps = rig.lr.take_change().unwrap().to_kbps;
+    rig.clean(2_100);
+    let step = rig.lr.current;
+    rig.picture_percent = 125;
+    rig.rtt += Duration::from_millis(12);
+    rig.clean(400);
+    assert_eq!(rig.lr.current, step);
+    rig.clean(350);
+    assert!(rig.lr.current < step);
+    assert_eq!(rig.lr.learned_bps(), 0);
+    assert_eq!(rig.changes.last().unwrap().1.reason, "queue");
+    assert_eq!(rig.cuts(), 0);
+
+    let mut rig = Rig::new(21_615);
+    rig.lr.start_measured(rig.now(), 9_000, FEC, PERIOD);
+    rig.kbps = rig.lr.take_change().unwrap().to_kbps;
+    rig.picture_percent = 140;
+    rig.clean(3_500);
+    assert_eq!(rig.lr.bad, None);
+    let raised = rig.lr.current;
+    // The last ping is still fresh, but it predates the new step.
+    rig.lr.last_ping = rig.lr.raised_at;
+    rig.lr.advance(rig.now() + PROBE_EVERY, true, FEC, PERIOD);
+    assert_eq!(rig.lr.current, raised);
+}
+
+#[test]
+fn measured_start_keeps_an_underfilled_climb_slow_but_can_outlive_the_check() {
+    let mut rig = Rig::new(21_615);
+    rig.lr.start_measured(rig.now(), 9_000, FEC, PERIOD);
+    rig.kbps = rig.lr.take_change().unwrap().to_kbps;
+    rig.picture_percent = 25;
+    rig.clean(10_000);
+    assert_eq!(rig.lr.good, 9_000_000);
+    assert_eq!(rig.lr.bad, Some(9_000_000));
+    let probes: Vec<_> = rig.changes.iter().map(|(ms, _)| *ms).collect();
+    assert!(probes.windows(2).all(|p| p[1] - p[0] >= 500));
+    assert!(probes.windows(2).any(|p| p[1] - p[0] >= 2_000));
+    rig.clean(75_000);
+    assert_eq!(rig.lr.bad, None);
+    assert_eq!(rig.kbps, 21_615);
+}
+
+#[test]
+fn measured_start_recovers_on_a_faster_link_with_keyframes_and_triple_size_bursts() {
+    // Sim varies picture sizes, sends a large first key and triples
+    // the frame every two seconds. Include the two-frame encoder lag.
+    for noisy in [false, true] {
+        let mut sim = Sim::new(Link::constant(50.), 21_615, 6.);
+        sim.start_measured(9_000);
+        if noisy {
+            sim.link.random_loss = 0.01;
+            let mut rng = Rng::new(322);
+            sim.run_with_jitter(55., || rng.next() * 0.005);
+        } else {
+            sim.run(55.);
+        }
+        let at = sim.reaches(0., 21_615).unwrap_or(f64::MAX);
+        assert!(at < 16., "{at} s with noise={noisy}");
+        assert_eq!(sim.frame_loss(0., 55.), 0.);
+        assert!(sim.mean_wire_bps(40., 55.) > 25e6);
+    }
+}
+
+#[test]
+fn a_burst_after_a_noisy_measured_start_does_not_restore_the_opening_rate() {
+    fn burst(measured: bool) -> (u32, u64) {
+        let mut rig = Rig::new(50_000);
+        if measured {
+            rig.lr.start_measured(rig.now(), 9_000, FEC, PERIOD);
+            rig.kbps = rig.lr.take_change().unwrap().to_kbps;
+        }
+        rig.rtt_jitter_ms = 5;
+        rig.run(30_000, |lr, frame, at| {
+            if frame.is_multiple_of(59) {
+                repaired(lr, frame, 1, at);
+            }
+        });
+        assert_eq!(rig.kbps, 50_000);
+        if measured {
+            assert_eq!(rig.lr.bad, Some(9_000_000));
+        }
+        let before = rig.ms;
+        rig.lose_three();
+        rig.clean(200);
+        let low = rig.kbps;
+        while rig.kbps < 45_000 && rig.ms < before + 30_000 {
+            rig.clean(100);
+        }
+        assert!(rig.kbps >= 45_000);
+        (low, rig.ms - before)
+    }
+    let old = burst(false);
+    let new = burst(true);
+    assert!(new.0 >= old.0 && new.1 <= old.1, "{old:?} -> {new:?}");
+}
+
+#[test]
+fn lost_key_during_a_measured_start_cannot_hide_behind_the_pacing_fence() {
+    // 15 Mbps, 1080p120. A step at 7.392 s, losses 918–929 including
+    // key 924, pacing latch at 8.095 s, then 962–982 by 8.56 s.
+    // Previously another raise at 8.875 s preceded a 1.5 s freeze.
+    let mut rig = Rig::new(21_615);
+    rig.lr.start_measured(rig.now(), 15_000, FEC, PERIOD);
+    rig.kbps = rig.lr.take_change().unwrap().to_kbps;
+    rig.ms = 7_391;
+    rig.frame = 881;
+    rig.clean(609);
+    assert!(rig.lr.pending[0].is_some());
+    let trial = rig.kbps;
+    for (first, last, ms) in [(918, 929, 8_095), (962, 982, 8_560)] {
+        rig.ms = ms;
+        let now = rig.now();
+        for f in first..=last {
+            rig.lr.on_sent(f, PACKETS, WIRE_BYTES, now);
+            if f == 924 {
+                lost_keyframe(&mut rig.lr, f, now);
+            } else {
+                unrecoverable(&mut rig.lr, f, now);
+            }
+        }
+        if first == 918 {
+            rig.lr.on_latch(now, true, true);
+            rig.frame = last;
+            rig.clean(450);
+        }
+    }
+    rig.frame = 982;
+    rig.clean(535);
+    assert!(rig.kbps <= trial);
+    assert_eq!(
+        rig.changes
+            .iter()
+            .filter(|(_, c)| c.kind == ChangeKind::Probe)
+            .count(),
+        1
+    );
+}

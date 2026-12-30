@@ -1296,7 +1296,7 @@ done:
 }
 
 /* For tests: converts one BGR0 picture on the first Vulkan device, which may run on the CPU.
- * `slices`: 2 for a buffer. `out` gets the planes one after the other without gaps. */
+ * `slices`: 2 for a buffer, 3 for PyroWave planes. `out` gets the planes one after the other without gaps. */
 int rl_convert_once(const struct rl_settings *s, const uint8_t *bgr0, int width, int height, const struct rl_view *view,
 		    uint8_t *out, size_t length, int times, char *error, size_t room)
 {
@@ -1316,8 +1316,9 @@ int rl_convert_once(const struct rl_settings *s, const uint8_t *bgr0, int width,
 		if (!rl_gpu_stopped()) ret = 1;
 		goto done;
 	}
-	convert = rl_convert_open(device, s, gpu_format(s), s->slices == 2 ? RL_BUFFER : RL_IMAGES, 0,
-				  error, room);
+	enum rl_target target = s->slices == 3 ? RL_PLANAR : s->slices == 2 ? RL_BUFFER : RL_IMAGES;
+	convert = rl_convert_open(device, s, target == RL_PLANAR ? wave_format(s) : gpu_format(s),
+				  target, 0, error, room);
 	if (!convert) { ret = AVERROR_EXTERNAL; goto done; }
 	frames = av_hwframe_ctx_alloc(device);
 	f = (AVHWFramesContext *)frames->data;

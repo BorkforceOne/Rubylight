@@ -90,8 +90,8 @@ export async function verify(build) {
       if (mac && !parts.some(({ attributes }) => attributes.href === mac.url)) tell(file, 'missing Mac disk image link')
       const digest = parts.find(({ attributes }) => attributes['data-part'] === 'checksum')
       if (!digest || digest.attributes.href !== (mac && checksum(mac))) tell(file, 'incorrect Mac checksum link')
-      for (const app of ['rubylight', 'nightjar']) {
-        for (const command of [`brew install --cask ramazankara/tap/${app}`, `brew upgrade --cask ${app}`]) {
+      for (const [app, update] of [['rubylight', 'brew upgrade --cask --greedy rubylight'], ['nightjar', 'brew upgrade --cask nightjar']]) {
+        for (const command of [`brew install --cask ramazankara/tap/${app}`, update]) {
           if (!parts.some(({ attributes, name, text }) => attributes['data-copy'] === command || (name === 'code' && text === command))) tell(file, `missing Homebrew command: ${command}`)
         }
       }
