@@ -76,10 +76,11 @@ host publishes its profile. AV1 needs a complete sequence header in the bitstrea
 
 The bounded rate controller processes one picture at a time. High pixel rates, low
 bitrates above 60 Hz and advanced HEVC profiles use two pictures in flight. For HEVC with
-two pictures in flight, a gap of at least 250 ms advances the encoder clock by just one
-microsecond so a still desktop cannot accumulate a large motion budget. Network and
-capture timestamps keep their true intervals. Recovery requests
-a keyframe. The browser throughput estimate uses short 1440p encodes while idle and
+two pictures in flight, repeats sharpen the image for 450 ms after each change. Later
+repeats advance the encoder clock by one microsecond to reduce bursts when motion
+resumes. Network and capture timestamps keep their true intervals. Changed pictures
+retain their usual budget. Recovery requests a keyframe. The browser throughput estimate
+uses short 1440p encodes while idle and
 caches the result by chip and macOS build.
 
 One host uses a profile at a time (`host.lock`). Switching to another user of the Mac ends the

@@ -52,6 +52,8 @@ pub(super) struct Session {
     floor: u8,
     /// When the last picture was handed over.
     last: Instant,
+    /// A page change starts a fresh interval for sharpening its details.
+    changed: Instant,
     /// The time it was given, in microseconds.
     stamp: i64,
 }
@@ -109,6 +111,7 @@ impl Session {
             kbps: 0,
             floor: limit::FREE,
             last: Instant::now(),
+            changed: Instant::now(),
             stamp: -1,
         };
         this.configure(plan)?;
@@ -241,13 +244,18 @@ impl Session {
         &mut self,
         picture: &CVPixelBuffer,
         keyframe: bool,
+        repeat: bool,
         at: Instant,
         answer: impl Fn(Answer) + Send + Sync + 'static,
     ) -> Result<()> {
         // Only VideoToolbox sees this clock. Capture, pacing and RTP keep their original times.
+        if !repeat || keyframe {
+            self.changed = at;
+        }
         self.stamp += step(
             self.codec,
             self.control,
+            at.saturating_duration_since(self.changed),
             at.saturating_duration_since(self.last),
         );
         self.last = at;
@@ -293,14 +301,14 @@ impl Session {
 }
 
 /// How much later than the last a picture is for VideoToolbox, in microseconds.
-fn step(codec: Codec, control: Control, gap: Duration) -> i64 {
+fn step(codec: Codec, control: Control, unchanged: Duration, gap: Duration) -> i64 {
     let gap = match control {
         Control::Bounded => gap,
-        // At two desktop refreshes a second, even a 50 ms credit per picture
-        // lets HEVC spend twice the target when motion resumes. Keep stamps
-        // strictly increasing without banking that idle time. Normal motion,
-        // including film, still earns the bits for its actual frame interval.
-        Control::Streaming if codec == Codec::Hevc && gap >= Duration::from_millis(250) => {
+        // A long run of desktop repeats banks bits that HEVC spends all at
+        // once when motion resumes. Keep the first 450 ms for sharpening text
+        // and for games repeated to a higher frame rate. Then advance by the
+        // smallest possible step, even if repeats arrive at the stream rate.
+        Control::Streaming if codec == Codec::Hevc && unchanged >= Duration::from_millis(450) => {
             return 1;
         }
         Control::Streaming => gap.min(LONGEST_GAP),
@@ -343,21 +351,50 @@ mod tests {
 
     #[test]
     fn hevc_does_not_accumulate_bits_during_desktop_keepalives() {
-        let step_at = |ms| step(Codec::Hevc, Control::Streaming, Duration::from_millis(ms));
-        assert_eq!(step_at(42), 42_000);
-        assert_eq!(step_at(100), 50_000);
-        assert_eq!(step_at(249), 50_000);
-        assert_eq!(step_at(250), 1);
-        assert_eq!(step_at(500), 1);
+        let hevc = |ms| {
+            step(
+                Codec::Hevc,
+                Control::Streaming,
+                Duration::from_millis(ms),
+                Duration::from_millis(500),
+            )
+        };
+        assert_eq!(hevc(0), 50_000);
+        assert_eq!(hevc(400), 50_000);
+        assert_eq!(hevc(449), 50_000);
+        assert_eq!(hevc(450), 1);
+        assert_eq!(hevc(500), 1);
         assert_eq!(
-            step(Codec::Hevc, Control::Bounded, Duration::from_millis(500)),
+            step(
+                Codec::Hevc,
+                Control::Bounded,
+                Duration::from_secs(2),
+                Duration::from_millis(500)
+            ),
             500_000
         );
     }
 
     #[test]
+    fn constant_rate_credits_a_slow_game_but_not_a_still_desktop() {
+        let period = Duration::from_secs(1) / 120;
+        let advance = |frames: u32| step(Codec::Hevc, Control::Streaming, period * frames, period);
+        // A new picture every fourth slot earns all four intervals.
+        assert_eq!((0..120).map(|i| advance(i % 4)).sum::<i64>(), 120 * 8333);
+        assert_eq!(advance(120), 1);
+        assert_eq!(advance(0), 8333);
+    }
+
+    #[test]
     fn gaps_are_shortened_only_below_20_pictures_a_second() {
-        let h264 = |control, us| step(Codec::H264, control, Duration::from_micros(us));
+        let h264 = |control, us| {
+            step(
+                Codec::H264,
+                control,
+                Duration::from_secs(1),
+                Duration::from_micros(us),
+            )
+        };
         assert_eq!(h264(Control::Streaming, 8_333), 8_333);
         assert_eq!(h264(Control::Streaming, 41_667), 41_667);
         assert_eq!(h264(Control::Streaming, 500_000), 50_000);

@@ -66,6 +66,7 @@ pub struct Encoder {
     last_submitted: Option<Instant>,
     overlay: Option<Overlay>,
     metadata: Option<hdr::Metadata>,
+    repeat: bool,
 }
 
 fn open(stream: &Negotiated, device: &Device, tuning: &Config, probe: bool) -> Result<Encoder> {
@@ -97,6 +98,7 @@ fn start(plan: Plan, session: session::Session, device: &Device, probe: bool) ->
         keyframe: None,
         last_submitted: None,
         overlay: None,
+        repeat: false,
         metadata: (plan.matrix == plan::Matrix::Pq).then(hdr::Metadata::default),
     })
 }
@@ -223,7 +225,9 @@ impl Encoder {
 
     pub fn set_packets_lost(&mut self, _lost: impl FnOnce() -> bool) {}
 
-    pub fn set_repeat(&mut self, _repeat: bool) {}
+    pub fn set_repeat(&mut self, repeat: bool) {
+        self.repeat = repeat;
+    }
 
     /// Gives the picture to the encoder's thread and returns what is done already.
     pub fn encode_gpu(
@@ -259,6 +263,7 @@ impl Encoder {
                 cut: self.cut,
                 overlay: self.overlay.clone(),
                 metadata: self.metadata,
+                repeat: self.repeat,
                 submitted: now,
             })?;
             if idr || self.last_submitted.is_none() {
