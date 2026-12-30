@@ -18,7 +18,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import triage
 import triage_tools
 
-BOT = "rubylight-pretriage-bot[bot]"
+BOT = "rubylight-bot[bot]"
 WARNING = '2026-12-24T02:07:35Z  WARN butterpollo: RTSS is not installed; the game is not capped fps=144'
 GUIDE = "Install RTSS so that Rubylight can cap the game at the stream's frame rate."
 
