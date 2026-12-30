@@ -187,19 +187,39 @@ fn candidates(exe: Option<&Path>, home: Option<&Path>) -> Vec<PathBuf> {
 
 /// Whether the app at `app` is MacUSBIP as its author signed it: the bundle identifier, the
 /// Developer ID team and an intact seal. The host runs a program it did not ship.
-fn signed(app: &Path) -> bool {
+fn signed(app: &Path, until: Instant, cancel: &AtomicBool) -> bool {
     let requirement = format!(
         "-R=identifier \"{BUNDLE_ID}\" and anchor apple generic and certificate leaf[subject.OU] = \"{TEAM_ID}\""
     );
-    Command::new("/usr/bin/codesign")
-        .arg("--verify")
+    let mut command = Command::new("/usr/bin/codesign");
+    command
+        .args(["--verify", "--strict", "--all-architectures"])
         .arg(requirement)
         .arg(app)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
+        .stderr(Stdio::null());
+    verified(&mut command, until, cancel)
+}
+
+fn verified(command: &mut Command, until: Instant, cancel: &AtomicBool) -> bool {
+    let expired = || cancel.load(Ordering::Acquire) || Instant::now() >= until;
+    if expired() {
+        return false;
+    }
+    let Ok(mut child) = command.spawn() else {
+        return false;
+    };
+    while !expired() {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
 }
 
 /// Whether only this user and the Mac's administrators can change `file`, going by the owner and
@@ -242,7 +262,8 @@ static CHECKED: Mutex<Vec<Checked>> = Mutex::new(Vec::new());
 
 /// The helper's program, when the app is installed and its signature holds. The signature is
 /// checked once for each app as it is on disk (50 ms), and again before the app runs.
-fn binary() -> Option<PathBuf> {
+fn binary(cancel: &AtomicBool) -> Option<PathBuf> {
+    let until = Instant::now() + Duration::from_secs(2);
     let exe = std::env::current_exe().ok();
     let home = std::env::var_os("HOME").map(PathBuf::from);
     for app in candidates(exe.as_deref(), home.as_deref()) {
@@ -256,20 +277,29 @@ fn binary() -> Option<PathBuf> {
             continue;
         }
         let Some(now) = stamp(&binary) else { continue };
-        let mut checked = CHECKED.lock().unwrap();
-        let known = checked
+        let known = CHECKED
+            .lock()
+            .unwrap()
             .iter()
             .find(|(path, was, _)| *path == binary && *was == now)
             .map(|(.., good)| *good);
-        let good = known.unwrap_or_else(|| {
-            let good = signed(app);
-            if !good {
-                tracing::warn!(app = %app.display(), "this app is not MacUSBIP as its author signed it; controllers do not use it");
+        let good = if let Some(good) = known {
+            good
+        } else {
+            // Verification may run for seconds. Do not block unrelated cache lookups or
+            // turn an interrupted verification into a permanent negative cache entry.
+            let good = signed(app, until, cancel);
+            if cancel.load(Ordering::Acquire) || Instant::now() >= until {
+                return None;
             }
+            if !good {
+                tracing::warn!("the installed USBIP Client signature was not accepted");
+            }
+            let mut checked = CHECKED.lock().unwrap();
             checked.retain(|(path, ..)| *path != binary);
             checked.push((binary.clone(), now, good));
             good
-        });
+        };
         if good {
             return Some(binary);
         }
@@ -427,21 +457,29 @@ pub fn clean_up_after_earlier_hosts() {
 /// is no longer wanted stops waiting.
 pub struct UsbipDriver {
     binary: PathBuf,
-    pub(super) cancel: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl UsbipDriver {
     pub fn find() -> Option<Self> {
+        Self::find_until_cancelled(Arc::default())
+    }
+    pub(super) fn find_until_cancelled(cancel: Arc<AtomicBool>) -> Option<Self> {
         clean_up_after_earlier_hosts();
         Some(Self {
-            binary: binary()?,
-            cancel: Arc::default(),
+            binary: binary(&cancel)?,
+            cancel,
         })
     }
 
     /// Whether the connection from `peer` to the export at `server` is the helper's that this
     /// host started for that export.
     pub fn connected(peer: SocketAddr, server: SocketAddr) -> Result<bool> {
+        if peer.ip() != std::net::Ipv4Addr::LOCALHOST
+            || server.ip() != std::net::Ipv4Addr::LOCALHOST
+        {
+            return Ok(false);
+        }
         let deadline = Instant::now() + PEER_WAIT;
         let mut peers = PEERS.0.lock().unwrap();
         let pid = loop {
@@ -472,15 +510,15 @@ impl UsbipDriver {
             !ATTACHED.lock().unwrap().contains_key(&key),
             "USB/IP connection already attached"
         );
+        let deadline = Instant::now() + ATTACH_WAIT;
         // Again right before it runs: the app may have been replaced since it was found.
         let app = bundle(&self.binary).context("no app folder")?;
         ensure!(
-            protected(&self.binary) && signed(app),
+            protected(&self.binary) && signed(app, deadline, &self.cancel),
             "MacUSBIP is no longer as its author signed it"
         );
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let (running, ready) = start(&self.binary, id, tcp_port, busid)?;
-        let deadline = Instant::now() + ATTACH_WAIT;
         let outcome = loop {
             match ready.recv_timeout(Duration::from_millis(20)) {
                 Ok(outcome) => break outcome,
@@ -699,12 +737,40 @@ mod tests {
     }
 
     #[test]
+    fn slow_verification_is_cancelled_or_times_out_and_is_reaped() {
+        for cancel_early in [false, true] {
+            let cancelled = Arc::new(AtomicBool::new(false));
+            let started = Instant::now();
+            let timeout = if cancel_early {
+                let cancel = cancelled.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(50));
+                    cancel.store(true, Ordering::Release);
+                });
+                Duration::from_secs(5)
+            } else {
+                Duration::from_millis(50)
+            };
+            assert!(!verified(
+                Command::new("/bin/sleep").arg("4"),
+                started + timeout,
+                &cancelled
+            ));
+            assert!(started.elapsed() < Duration::from_secs(2));
+        }
+    }
+
+    #[test]
     fn an_unsigned_app_of_that_name_is_refused() -> Result<()> {
         let folder = tempfile::tempdir()?;
         let app = folder.path().canonicalize()?.join(APP);
         std::fs::create_dir_all(app.join("Contents/MacOS"))?;
         std::fs::write(app.join(BINARY), "#!/bin/sh\n")?;
-        assert!(!signed(&app));
+        assert!(!signed(
+            &app,
+            Instant::now() + Duration::from_secs(2),
+            &AtomicBool::new(false)
+        ));
         Ok(())
     }
 
@@ -740,6 +806,10 @@ mod tests {
             .unwrap()
             .insert(server.port(), (0, std::process::id() as i32));
         assert!(UsbipDriver::connected(peer, server)?);
+        assert!(!UsbipDriver::connected(
+            (Ipv4Addr::UNSPECIFIED, peer.port()).into(),
+            server
+        )?);
         PEERS.0.lock().unwrap().remove(&server.port());
         Ok(())
     }

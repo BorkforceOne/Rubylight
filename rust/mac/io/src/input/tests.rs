@@ -231,10 +231,15 @@ fn opening_without_permission_fails_with_one_plain_sentence_and_never_opens_sink
 fn capabilities_and_pointing_fallback_tell_the_truth() {
     let config = Config::parse("mouse=true\nnative_pen_touch=true\nnative_touchpad=true").unwrap();
     // Nothing native for touch, pen or touchpad; controller motion and touch with the helper.
-    assert_eq!(capabilities_with(&config, false), 0);
-    assert_eq!(capabilities_with(&config, true), 2);
+    assert_eq!(capabilities_with(&config, || false), 0);
+    assert_eq!(capabilities_with(&config, || true), 2);
     let off = Config::parse("controller=false").unwrap();
-    assert_eq!(capabilities_with(&off, true), 0);
+    assert_eq!(
+        capabilities_with(&off, || panic!(
+            "disabled controllers must not run codesign"
+        )),
+        0
+    );
     let fallback = pointing_fallback();
     assert!(fallback.contains("mouse mode"));
     assert!(!fallback.contains("Experimental"));
