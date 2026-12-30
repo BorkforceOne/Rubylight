@@ -546,7 +546,7 @@
     // so Home does not trigger periodic DXGI/WASAPI/VDD enumeration during gaming.
     if (metadataNeedsPoll() || !(session.live?.streams ?? 0)) startMetadataPoll();
     const stopCoop = posixHost ? undefined : poll(refreshCoop, 3000);
-    const stopGuests = macHost ? undefined : poll(refreshDeviceGuests, 2000);
+    const stopGuests = poll(refreshDeviceGuests, 2000);
     const onVisibility = () => {
       if (document.visibilityState === 'visible' && !live && !stopMetadata) {
         void marked(loadMetadata).then(syncMetadataPoll);
@@ -673,7 +673,7 @@
 {/snippet}
 
 {#if staged}
-  <LiveCommandStage label="Live stream" {streams} {game} {status} stale={Boolean(sessionsError)} browserReady={!macHost && Boolean(metadata?.webrtc?.running && !unavailable)} {quick} {curtain} {disconnecting} ondisconnect={disconnect} onchange={refreshSessions} />
+  <LiveCommandStage label="Live stream" {streams} {game} {status} stale={Boolean(sessionsError)} browserReady={Boolean(metadata?.webrtc?.running && !unavailable)} {quick} {curtain} {disconnecting} ondisconnect={disconnect} onchange={refreshSessions} />
 {/if}
 {#if quick && isSuspended(quick)}<SuspendedGameBanner {quick} onchange={refreshSessions} />{/if}
 {#if !macHost && sessions && !sessionsError && !streams.length && !firstRun}

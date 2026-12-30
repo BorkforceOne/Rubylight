@@ -502,21 +502,6 @@ async fn switch_session_is_refused_when_another_device_owns_remote_session() {
         .await
         .expect("timed out waiting for switch-session reply")
         .expect("actor exited without replying");
-    // A Mac refuses capture before considering a switch. Either refusal
-    // must leave the running app and the other device's monitor alone.
-    #[cfg(target_os = "macos")]
-    assert!(
-        matches!(
-            reply,
-            ServerMessage::Error {
-                ref request_type,
-                code: ErrorCode::UnsupportedSettings,
-                ref message,
-            } if request_type == "switch-session" && message == butterpollo_stream::MACOS_BROWSER_STREAM_UNAVAILABLE
-        ),
-        "expected the capture refusal, got {reply:?}"
-    );
-    #[cfg(any(windows, target_os = "linux"))]
     assert!(
         matches!(
             reply,

@@ -13,7 +13,6 @@ export const posixHost = !windowsHost;
 
 /** What a Mac host can't do yet. The host's own words where it has them. */
 export const MAC_UNAVAILABLE = {
-  browser: "Streaming to a browser isn't available on macOS yet. Use Nightjar or Moonlight.",
   clips: "Clips aren't available on macOS yet.",
   updates: "Updates aren't available on macOS yet.",
   work: "Work isn't available on macOS yet.",

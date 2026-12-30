@@ -5,6 +5,7 @@ import { linuxSettings } from './linux';
 
 const offered = new Set([
   'sunshine_name', 'enable_pairing', 'min_log_level', 'log_path',
+  'webrtc_server', 'webrtc_port', 'webrtc_media_port',
   'port', 'address_family', 'bind_address', 'enable_discovery', 'upnp',
   'lan_encryption_mode', 'wan_encryption_mode', 'ping_timeout',
   'virtual_display_mode', 'output_name', 'hevc_mode', 'max_bitrate', 'bitrate_adaptation', 'fec_percentage',
