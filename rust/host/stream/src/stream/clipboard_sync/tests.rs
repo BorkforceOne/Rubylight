@@ -649,6 +649,31 @@ fn compound_text_and_png_burst_and_pixel_hash_echo_suppression() {
 }
 
 #[test]
+fn a_copy_whose_picture_is_no_longer_allowed_still_brings_its_text() {
+    let copy = || Item::TextAndPng {
+        text: "caption".into(),
+        png: vec![7; 100].into(),
+    };
+    for (png, picture) in [(None, false), (Some(99), false), (Some(100), true)] {
+        let fake = Fake::default();
+        let mut watch = Watch::new(fake.clone(), Allowed { png, ..ALL });
+        watch.write(copy(), None, None).unwrap();
+        assert_eq!(fake.text(), "caption");
+        assert_eq!(fake.0.lock().unwrap().png.is_some(), picture);
+        // Without the right to write neither arrives.
+        let fake = Fake::default();
+        let allowed = Allowed {
+            write: false,
+            png,
+            ..ALL
+        };
+        let mut watch = Watch::new(fake.clone(), allowed);
+        watch.write(copy(), None, None).unwrap();
+        assert_eq!(fake.text(), "");
+    }
+}
+
+#[test]
 fn large_png_uses_kind_ref_and_files_offer_honors_permissions() {
     let fake = Fake::default();
     let mut watch = Watch::new(fake.clone(), ALL);

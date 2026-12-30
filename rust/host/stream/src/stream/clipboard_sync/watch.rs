@@ -199,10 +199,14 @@ impl<C: Clipboard> Watch<C> {
 
         // A queued copy may outlive its permission. Check actual blob bytes,
         // even if the size in a device's reference was smaller.
+        let png_allowed = |png: &[u8]| self.allowed.png.is_some_and(|max| png.len() <= max);
+        let resolved = match resolved {
+            // Only the picture is refused: the text beside it still arrives.
+            Item::TextAndPng { text, png } if !png_allowed(&png) => Item::Text(text),
+            other => other,
+        };
         let permitted = match &resolved {
-            Item::Png(png) | Item::TextAndPng { png, .. } => {
-                self.allowed.png.is_some_and(|max| png.len() <= max)
-            }
+            Item::Png(png) | Item::TextAndPng { png, .. } => png_allowed(png),
             Item::Files(_) => self.allowed.files_write,
             Item::Text(_) => true,
             Item::BlobRef { .. } => unreachable!(),
