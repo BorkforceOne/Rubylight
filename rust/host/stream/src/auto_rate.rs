@@ -374,9 +374,13 @@ pub(crate) fn receive(
         return true;
     }
     match msg {
-        Message::Hello if job.challenge.is_none() => {
-            let nonce = rand::random();
-            job.challenge = Some((peer, nonce));
+        Message::Hello if job.started.is_none() => {
+            // The one retry also covers a lost reply. Keep the original
+            // nonce and return port so either copy can complete the round.
+            let (bound, nonce) = *job.challenge.get_or_insert_with(|| (peer, rand::random()));
+            if bound != peer {
+                return true;
+            }
             drop(state);
             // The OS may otherwise reply from a different adapter or a VPN.
             socket.answer_from(peer, local);
