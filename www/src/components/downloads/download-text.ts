@@ -226,7 +226,7 @@ const en = {
     works: 'Find your card',
     get: 'Rubylight for Windows',
     install: 'Open the file and let setup do the rest.',
-    updates: 'Rubylight tells you about a new version. When it’s installed is up to you: <b>Settings → This PC → Updates</b>.',
+    updates: 'A new version comes out every week, and Rubylight tells you about it. When it’s installed is up to you: <b>Settings → This PC → Updates</b>. For experienced players, <b>Beta releases</b> there offers a new build every day.',
     others: 'Portable version and NVIDIA components',
     portable: {
       title: 'Portable version',
@@ -559,7 +559,7 @@ const de: DownloadText = {
     works: 'Deine Karte finden',
     get: 'Rubylight für Windows',
     install: 'Öffne die Datei und lass das Setup machen.',
-    updates: 'Rubylight meldet neue Versionen. Wann sie installiert werden, entscheidest du: <b>Einstellungen → Dieser PC → Updates</b>.',
+    updates: 'Jede Woche erscheint eine neue Version, und Rubylight sagt dir Bescheid. Wann sie installiert wird, entscheidest du: <b>Einstellungen → Dieser PC → Updates</b>. Für erfahrene Spieler bietet <b>Beta-Versionen</b> dort jeden Tag einen neuen Stand an.',
     others: 'Portable Version und NVIDIA-Komponenten',
     portable: {
       title: 'Portable Version',

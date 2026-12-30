@@ -103,7 +103,7 @@
         <dt>Latest release</dt>
         <dd>
           {#if latest}<span class="num">{latest.tag_name}</span>
-            {#if latest.prerelease}<span class="muted"> · Pre-release</span>{/if}
+            {#if latest.prerelease}<span class="muted"> · Beta</span>{/if}
             {#if latest.published_at}<span class="muted"> · {localTime(latest.published_at)}</span>{/if}
           {:else}<span class="muted">{updates.checked_at ? 'No releases found for your update settings' : updates.previous_check_at ? 'Not checked since Rubylight started' : 'Not checked yet'}</span>{/if}
         </dd>

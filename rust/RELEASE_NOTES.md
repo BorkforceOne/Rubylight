@@ -28,6 +28,11 @@ Thanks to [@luchoarielramirez](https://github.com/RamazanKara/Rubylight/issues/3
 
 Nightjar 8.3.0 has changes by **Kamil Postrożny**, **Slowie**, **cliwen21** and **NickMagic25**. [Its notes](https://github.com/RamazanKara/nightjar/releases/tag/v8.3.0) say what they made.
 
+#### A new version every week
+
+- **Weekly, for everyone.** From now on, Rubylight and Nightjar get a new version every week. You no longer wait long for a fix.
+- **Daily, for the curious.** Beta releases come out every day with the newest features and fixes. Expect a rough edge now and then: they’re made for experienced players who don’t mind one. Turn on **Settings → This PC → Updates → Beta releases**, and Rubylight offers them to you. Turn it off, and you go on with the next weekly version. Nightjar has the same switch.
+
 #### What’s new
 
 New in Nightjar 8.3.0, together with this version: a connection check while you choose a game, five new looks, controls below the picture, and your own actions in the Control Center. [Its notes](https://github.com/RamazanKara/nightjar/releases/tag/v8.3.0) have the details.

@@ -101,8 +101,8 @@ export const settings: Setting[] = [
   },
   {
     key: 'notify_pre_releases',
-    label: 'Include pre-releases',
-    description: 'Check for beta and pre-release builds. They receive fixes earlier but may contain bugs.',
+    label: 'Beta releases',
+    description: 'Offers the daily beta releases too, for experienced players. New features and fixes arrive early, with a rough edge now and then.',
     category: 'general',
     group: 'Updates',
     control: { kind: 'toggle' },

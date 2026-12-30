@@ -488,7 +488,8 @@ Report problems in [GitHub issues](https://github.com/RamazanKara/Rubylight/issu
 
 ## Project status
 
-- Rubylight is developed on `main` for Windows and Linux PCs with AMD, NVIDIA and Intel graphics and for Macs with Apple silicon. Nightjar is the matching client. Patch releases fix bugs and minor releases add features. The [release notes](rust/RELEASE_NOTES.md) list every change.
+- Rubylight is developed on `main` for Windows and Linux PCs with AMD, NVIDIA and Intel graphics and for Macs with Apple silicon. Nightjar is the matching client. The [release notes](rust/RELEASE_NOTES.md) list every change.
+- **A new version comes out every week.** Beta releases come out every day for experienced players who want the newest features first and don’t mind a rough edge: turn on **Settings → This PC → Updates → Beta releases** in Rubylight, and **Settings → App → Beta releases** in Nightjar.
 - Rubylight was called **Butterpollo** until October 2026. The executable (`butterpollo.exe`), the profile folder (`%ProgramData%\Butterpollo`), and the `BUTTERPOLLO_*` environment variables keep that name, so existing installations and scripts continue to work.
 
 ## Credits and license

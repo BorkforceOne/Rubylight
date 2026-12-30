@@ -145,7 +145,7 @@ Each default below is what a fresh install uses, checked against the host code. 
 | Automatic updates — `updates` | `tell_me` | The host checks for a new release and tells you; you install it when you choose. |
 | Update check frequency — `update_check_interval` | `3600` seconds | Once an hour. |
 | Daily check time — `update_check_time` | empty | The interval decides when the host checks, not a time of day. |
-| Include pre-releases — `notify_pre_releases` | `false` | Release candidates are offered only when you ask for them. |
+| Beta releases — `notify_pre_releases` | `false` | You get the weekly version; the daily beta releases are offered only when you ask for them. |
 
 These are defaults for **unset** keys, not a list of values you must copy into a configuration file.
 
@@ -1370,7 +1370,7 @@ In **Settings → This PC → Sleep and wake**, the installed Windows service ca
 
 Updates and game covers trust the operating system’s root certificates alongside the bundled roots. For a Windows service, install the inspection CA in the computer’s trusted roots. HTTPS_PROXY, ALL_PROXY and NO_PROXY apply. Without an explicit proxy, Windows uses the signed-in user’s manual proxy and exceptions. PAC and WPAD are not evaluated. Webhooks keep their direct connection and address checks.
 
-**Automatic updates** (`updates`) is `off`, `tell_me` (the default) or `install`. **Notify only** checks automatically and tells you about a new release; **Install automatically** also installs it; **Off** stops the automatic checks. Earlier versions kept this in `auto_update` and an `update_check_interval` of `0`: a saved `auto_update = true` becomes `install`, and an interval of `0` becomes `off`. **Settings → This PC → Updates** shows the release status, checks on request (**Check now**) and installs an offered update. **Include pre-releases** there also offers release candidates.
+**Automatic updates** (`updates`) is `off`, `tell_me` (the default) or `install`. **Notify only** checks automatically and tells you about a new release; **Install automatically** also installs it; **Off** stops the automatic checks. Earlier versions kept this in `auto_update` and an `update_check_interval` of `0`: a saved `auto_update = true` becomes `install`, and an interval of `0` becomes `off`. **Settings → This PC → Updates** shows the release status, checks on request (**Check now**) and installs an offered update. A new version comes out every week. **Beta releases** (`notify_pre_releases`) there also offers the beta releases that come out every day: new features and fixes arrive early, and a rough edge now and then is part of it, so they suit experienced players. Turn it off again and Rubylight waits for the next full version.
 
 If you choose **Install automatically**, the installed Windows service waits for one minute without active streams, pending connections, remote-monitor sessions or running host apps. The updater validates the selected installer against the release's size and SHA-256. A download that a stream pauses, or that breaks off, goes on from where it stopped the next time (an HTTP range request, for the same installer only; a server that does not resume it gets a fresh download), and it counts as broken off only after 60 seconds without data, so a slow link finishes in time. An automatic installation that fails, also one setup rolled back, shows a warning in the console with the reason until you dismiss it; that release is not tried again automatically, and **Install when idle** or **Install now** installs it. Portable installations use the release download page instead.
 
@@ -1414,7 +1414,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Updates: Automatic updates | `updates` | `tell_me` (Notify only) | Notify checks for new releases and alerts you. Install automatically downloads and installs verified updates while idle. |
 | Updates: Update check frequency | `update_check_interval` | `3600` s | How often to check for new releases, or check daily at a set time. |
 | Updates: Daily check time | `update_check_time` | empty | Local time (24-hour clock) for the daily update check when Update check frequency is set to daily. |
-| Updates: Include pre-releases | `notify_pre_releases` | `false` | Check for beta and pre-release builds. They receive fixes earlier but may contain bugs. |
+| Updates: Beta releases | `notify_pre_releases` | `false` | Offers the daily beta releases too, for experienced players. New features and fixes arrive early, with a rough edge now and then. |
 | Sleep and wake: Sleep after idle | `sleep_after_idle_minutes` | `0` min | Minutes of inactivity before putting this PC to sleep (0 disables). |
 | Sleep and wake: Allow sleep while paused | `sleep_while_suspended` | `false` | Allow idle sleep even while a stream is suspended or a launched app is still running. |
 | Privacy: Lock PC after streaming | `lock_on_last_disconnect` | `false` | Lock Windows 10 seconds after the last device disconnects so the PC is not left unlocked. |
