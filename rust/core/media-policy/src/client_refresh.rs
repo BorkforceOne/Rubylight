@@ -227,6 +227,11 @@ pub fn kept_refresh(mhz: u64) -> Option<Rate> {
     REFRESH_MHZ.contains(&mhz).then_some(Rate(mhz))
 }
 
+/// How far (millihertz) [`exact_rate`] can be from `stream`.
+pub(crate) fn farthest(stream: u32) -> u32 {
+    (u64::from(stream) * RANGE_PPM.unsigned_abs() / 1_000_000) as u32
+}
+
 /// The rate that gives a display refreshing at `refresh` one picture for each of its refreshes,
 /// or for every second, third and so on, as `stream` asks: 119.73 for 120 fps on a display of
 /// 119.73 Hz, 59.87 for 60 fps. `stream` itself where no such rate is within half a percent.

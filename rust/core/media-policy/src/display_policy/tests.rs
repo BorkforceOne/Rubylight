@@ -471,6 +471,34 @@ fn unapplied_display_modes_are_visible_and_recovery_clears_them() {
     assert!(message.contains("at 60 Hz without") && message.contains("Install the driver"));
 }
 
+/// A virtual display runs at what the device's own display was measured at, so it is no news
+/// that it is a little slower than the stream's nominal rate.
+#[test]
+fn a_display_at_the_devices_measured_refresh_is_not_reported() {
+    use crate::framegen::Rate;
+    for (stream, device) in [
+        (240_000, 239_460),
+        (240_000, 238_800),
+        (120_000, 119_450),
+        (60_000, 59_870),
+    ] {
+        let display = crate::client_refresh::exact_rate(Rate(stream), Rate(device)).0;
+        assert_eq!(display, device);
+        let warnings = crate::TestWarnings::default();
+        let requested = (Some((2560, 1440)), Some(display), None);
+        let shown = (2560, 1440, display, false);
+        super::report_mode(&warnings, requested, shown, stream, None);
+        assert!(warnings.snapshot().is_empty(), "{stream} on {device}");
+    }
+    // A display that is slower than that still drops pictures.
+    for (stream, display) in [(240_000, 238_700), (120_000, 119_390), (60_000, 59_490)] {
+        let warnings = crate::TestWarnings::default();
+        let shown = (2560, 1440, display, false);
+        super::report_mode(&warnings, (None, None, None), shown, stream, None);
+        assert_eq!(warnings.snapshot()[0].code, "display_refresh");
+    }
+}
+
 #[test]
 fn refresh_matching_distinguishes_fractional_ntsc_from_integer_neighbors() {
     for (fractional, integer) in [
