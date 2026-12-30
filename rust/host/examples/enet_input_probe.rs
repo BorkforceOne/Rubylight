@@ -125,6 +125,7 @@ fn main() {
                 },
             )
             .unwrap();
+            #[cfg(not(target_os = "macos"))]
             let _priority = butterpollo_win_graphics::capture::Priority::input();
             let mut woke = Instant::now();
             let (mut total, mut after_wake, mut drain) = (vec![], vec![], vec![]);

@@ -3,7 +3,7 @@
 use super::Inbox;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use block2::RcBlock;
-use dispatch2::{DispatchQueue, DispatchQueueAttr, DispatchRetained};
+use dispatch2::{DispatchQoS, DispatchQueue, DispatchQueueAttr, DispatchRetained};
 use objc2::{
     AnyThread, DefinedClass, define_class, msg_send,
     rc::{Retained, Weak, autoreleasepool},
@@ -275,7 +275,12 @@ impl Capture {
             });
             // SAFETY: Every ivar is set, and init is NSObject's designated initializer.
             let output: Retained<Output> = unsafe { msg_send![super(output), init] };
-            let queue = DispatchQueue::new("org.rubylight.sound", DispatchQueueAttr::SERIAL);
+            let attr = DispatchQueueAttr::with_qos_class(
+                DispatchQueueAttr::SERIAL,
+                DispatchQoS::UserInteractive,
+                0,
+            );
+            let queue = DispatchQueue::new("org.rubylight.sound", Some(&attr));
             // SAFETY: All inputs are live, and the output and its serial queue live as long as
             // the stream.
             let stream = unsafe {

@@ -4,7 +4,7 @@ use super::{Device, WGC_START_TIMEOUT, output::Output};
 use crate::timing::Timer;
 use anyhow::{Context, Result, anyhow, bail};
 use block2::RcBlock;
-use dispatch2::{DispatchQueue, DispatchQueueAttr, DispatchRetained};
+use dispatch2::{DispatchQoS, DispatchQueue, DispatchQueueAttr, DispatchRetained};
 use objc2::{
     AnyThread,
     rc::{Retained, Weak, autoreleasepool},
@@ -97,7 +97,7 @@ pub(super) struct Stream {
     stream: Retained<SCStream>,
     filter: Filter,
     pub(super) output: Retained<Output>,
-    _queue: DispatchRetained<DispatchQueue>,
+    queue: DispatchRetained<DispatchQueue>,
 }
 
 // SAFETY: SCStream has no main-thread affinity. All control calls are serialized by
@@ -105,11 +105,13 @@ pub(super) struct Stream {
 unsafe impl Send for Stream {}
 
 impl Stream {
-    pub(super) fn open(id: u32, gpu: &Device, cursor: bool) -> Result<Self> {
+    pub(super) fn open(id: u32, gpu: &Device, cursor: bool, qos: DispatchQoS) -> Result<Self> {
         autoreleasepool(|_| {
             let deadline = Instant::now() + WGC_START_TIMEOUT;
             let filter = filter(id, deadline)?;
-            Self::start(filter, gpu, cursor, deadline)
+            let attr = DispatchQueueAttr::with_qos_class(DispatchQueueAttr::SERIAL, qos, 0);
+            let queue = DispatchQueue::new("org.rubylight.capture", Some(&attr));
+            Self::start(filter, gpu, cursor, deadline, queue)
         })
     }
 
@@ -122,13 +124,19 @@ impl Stream {
                 gpu,
                 cursor,
                 Instant::now() + WGC_START_TIMEOUT,
+                self.queue.clone(),
             )
         })
     }
 
-    fn start(filter: Filter, gpu: &Device, cursor: bool, deadline: Instant) -> Result<Self> {
+    fn start(
+        filter: Filter,
+        gpu: &Device,
+        cursor: bool,
+        deadline: Instant,
+        queue: DispatchRetained<DispatchQueue>,
+    ) -> Result<Self> {
         let output = Output::new(gpu.clone())?;
-        let queue = DispatchQueue::new("org.rubylight.capture", DispatchQueueAttr::SERIAL);
         let config = configuration(gpu.display.width, gpu.display.height, cursor, gpu.hdr);
         // SAFETY: All inputs are live, the configuration is local and the output and
         // its serial callback queue live with the stream. No main queue is involved.
@@ -152,7 +160,7 @@ impl Stream {
             stream,
             output,
             filter,
-            _queue: queue,
+            queue,
         };
         let (tx, rx) = mpsc::channel();
         let starting = Weak::from_retained(&session.stream);
