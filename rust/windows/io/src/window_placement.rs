@@ -4,6 +4,7 @@ use butterpollo_session::background::{Rect, placement};
 use std::{
     collections::{BTreeMap, BTreeSet},
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    time::{Duration, Instant},
 };
 use windows::{
     Win32::{
@@ -399,7 +400,12 @@ impl Displaced {
         }
     }
 
-    pub fn restore(self, pids: &BTreeSet<u32>, target: Rect) {
+    /// Put the windows back on `target`, and say which ones were moved: Windows
+    /// can still take them away again ([`Returned::look`]).
+    pub fn restore(self, pids: &BTreeSet<u32>, target: Rect) -> Returned {
+        let mut returned = Returned::default();
+        // From here on: a press before the return moved nothing off the stream.
+        snap_keys();
         for ((handle, pid), (rect, monitor)) in self.windows {
             if !pids.contains(&pid) || !crate::wake::unchanged_since(self.input) {
                 continue;
@@ -437,8 +443,153 @@ impl Displaced {
             let to = destination(rect, monitor, target);
             if move_window(&candidate, to) {
                 tracing::info!("returned a game window to the resumed virtual display");
+                returned.windows.push(ReturnedWindow {
+                    window: handle,
+                    pid,
+                    saved: (rect, monitor),
+                    watch: Watch::default(),
+                    moved: Instant::now(),
+                });
             }
         }
+        returned
+    }
+}
+
+/// Whether a Windows key is down or was pressed since the last call: the shortcuts
+/// that move a window to another monitor all take one.
+fn snap_keys() -> bool {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LWIN, VK_RWIN};
+    // SAFETY: only reads the state of two keys. Both are read, so both start anew.
+    let states = [VK_LWIN, VK_RWIN].map(|key| unsafe { GetAsyncKeyState(i32::from(key.0)) });
+    states.into_iter().any(|state| state != 0)
+}
+
+/// How often one returned window is put back once more after Windows took it away.
+const RETURN_AGAIN: u32 = 3;
+/// How long a move may be on its way: a game that was just resumed answers late.
+const MOVE_LANDS: Duration = Duration::from_millis(400);
+
+/// What a look at one returned window asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Next {
+    Wait,
+    MoveBack,
+    /// The player moved it, or it keeps leaving: never touch it again.
+    LeaveAlone,
+}
+
+/// One returned window between two looks. While the PC's displays settle after a
+/// resume, Windows puts a window back where it last stood in that layout, which
+/// for a game that was paused is the PC's own monitor. Input alone says nothing
+/// about who moved it: the start of a stream is input too.
+#[derive(Debug, Default)]
+struct Watch {
+    /// The player was moving it at the last look.
+    held: bool,
+    arrived: bool,
+    again: u32,
+}
+
+impl Watch {
+    /// `held`: the player moves it now, or since the last look. `moving`: how long
+    /// ago it was last moved from here.
+    fn next(&mut self, on_stream: bool, held: bool, moving: Duration) -> Next {
+        let player = std::mem::replace(&mut self.held, held) || held;
+        if on_stream {
+            self.arrived = true;
+            return Next::Wait;
+        }
+        if player || self.again >= RETURN_AGAIN {
+            return Next::LeaveAlone;
+        }
+        if !self.arrived && moving < MOVE_LANDS {
+            return Next::Wait;
+        }
+        self.again += 1;
+        self.arrived = false;
+        Next::MoveBack
+    }
+}
+
+struct ReturnedWindow {
+    window: isize,
+    pid: u32,
+    saved: (Rect, Rect),
+    watch: Watch,
+    moved: Instant,
+}
+
+/// The windows a [`Displaced::restore`] moved, to be looked at again for a
+/// moment. No other window is ever touched.
+#[derive(Default)]
+pub struct Returned {
+    windows: Vec<ReturnedWindow>,
+}
+
+impl Returned {
+    pub fn is_empty(&self) -> bool {
+        self.windows.is_empty()
+    }
+
+    /// Put those windows back on `target` that Windows took off it since.
+    pub fn look(&mut self, target: Rect) {
+        let snap = snap_keys();
+        self.windows.retain_mut(|returned| {
+            let window = HWND(returned.window as _);
+            let mut now = RECT::default();
+            // SAFETY: these queries take plain values and a live RECT, fail for a
+            // closed window and never wait on the game.
+            let (zoomed, dragged) = unsafe {
+                let mut owner = 0;
+                let thread = GetWindowThreadProcessId(window, Some(&mut owner));
+                if owner != returned.pid || !IsWindowVisible(window).as_bool() {
+                    return false;
+                }
+                // Minimised, by the player or until the first move lands.
+                if IsIconic(window).as_bool() {
+                    return true;
+                }
+                if GetWindowRect(window, &mut now).is_err() {
+                    return false;
+                }
+                let mut gui = GUITHREADINFO {
+                    cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
+                    ..Default::default()
+                };
+                let dragged = GetGUIThreadInfo(thread, &mut gui).is_ok()
+                    && gui.flags.contains(GUI_INMOVESIZE);
+                (IsZoomed(window).as_bool(), dragged)
+            };
+            let now = rect_of(now);
+            let on_stream = placement(now, now, target).is_none();
+            let next = returned
+                .watch
+                .next(on_stream, dragged || snap, returned.moved.elapsed());
+            match next {
+                Next::Wait => true,
+                Next::LeaveAlone => false,
+                Next::MoveBack => {
+                    let (rect, monitor) = returned.saved;
+                    let candidate = Candidate {
+                        window,
+                        pid: returned.pid,
+                        rect: now,
+                        monitor,
+                        maximized: zoomed,
+                    };
+                    returned.moved = Instant::now();
+                    let moved = move_window(&candidate, destination(rect, monitor, target));
+                    if moved {
+                        tracing::info!(
+                            again = returned.watch.again,
+                            "Windows moved a returned game window off the stream's display; put it back"
+                        );
+                    }
+                    moved
+                }
+            }
+        });
     }
 }
 
@@ -490,6 +641,58 @@ fn resume_preserves_window_offsets_and_fullscreen_across_monitor_changes() {
 mod tests {
     use super::*;
     use anyhow::{Context, Result};
+
+    const SOON: Duration = Duration::from_millis(100);
+
+    #[test]
+    fn a_window_windows_takes_off_the_stream_returns_to_it() {
+        let mut watch = Watch::default();
+        // The first move is still on its way.
+        assert_eq!(watch.next(false, false, SOON), Next::Wait);
+        assert_eq!(watch.next(true, false, SOON), Next::Wait);
+        assert_eq!(watch.next(false, false, SOON), Next::MoveBack);
+        assert_eq!(watch.next(false, false, SOON), Next::Wait);
+        assert_eq!(watch.next(true, false, SOON), Next::Wait);
+        assert_eq!(watch.again, 1);
+    }
+
+    #[test]
+    fn a_move_that_was_undone_between_two_looks_is_repeated() {
+        let mut watch = Watch::default();
+        assert_eq!(watch.next(false, false, SOON), Next::Wait);
+        assert_eq!(watch.next(false, false, MOVE_LANDS), Next::MoveBack);
+    }
+
+    #[test]
+    fn a_window_the_player_moves_is_left_alone() {
+        // Let go of between two looks, and still held.
+        for held in [false, true] {
+            let mut watch = Watch::default();
+            assert_eq!(watch.next(true, false, SOON), Next::Wait);
+            assert_eq!(watch.next(true, true, SOON), Next::Wait);
+            assert_eq!(watch.next(false, held, SOON), Next::LeaveAlone);
+        }
+        // By a shortcut between two looks.
+        let mut watch = Watch::default();
+        assert_eq!(watch.next(true, false, SOON), Next::Wait);
+        assert_eq!(watch.next(false, true, SOON), Next::LeaveAlone);
+        // Moved about on the stream's display it is where it belongs.
+        let mut watch = Watch::default();
+        assert_eq!(watch.next(true, true, SOON), Next::Wait);
+        assert_eq!(watch.next(true, false, SOON), Next::Wait);
+        assert_eq!(watch.next(false, false, SOON), Next::MoveBack);
+    }
+
+    #[test]
+    fn a_window_that_keeps_leaving_is_given_up() {
+        let mut watch = Watch::default();
+        for _ in 0..RETURN_AGAIN {
+            assert_eq!(watch.next(true, false, SOON), Next::Wait);
+            assert_eq!(watch.next(false, false, SOON), Next::MoveBack);
+        }
+        assert_eq!(watch.next(true, false, SOON), Next::Wait);
+        assert_eq!(watch.next(false, false, SOON), Next::LeaveAlone);
+    }
 
     #[test]
     #[ignore = "temporarily changes this test process's power throttling"]
