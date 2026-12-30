@@ -255,6 +255,32 @@ mod tests {
     const HEADSET: Device = ("headset", false, Some(false), true);
 
     #[test]
+    fn a_profile_without_the_lease_cannot_undo_the_owner_or_change_a_new_default() {
+        let folder = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let devices = Fake::new("tv", &[SPEAKERS, TV, HEADSET]);
+        let owner = Mute::new(folder.path());
+        owner.hold(&devices).unwrap();
+        std::fs::copy(folder.path().join(JOURNAL), other.path().join(JOURNAL)).unwrap();
+        let refused = super::super::Active {
+            mute: Mute::new(other.path()),
+            guard: None,
+            routes: Default::default(),
+            heard: Heard::Yes,
+        };
+        refused.release(&devices).unwrap();
+        assert!(devices.is_muted("speakers"));
+        assert!(other.path().join(JOURNAL).exists());
+        devices.play_on("headset");
+        // Host killed before another maintenance pass.
+        Mute::release(folder.path(), &devices).unwrap();
+        assert_eq!(*devices.default.lock().unwrap(), "headset");
+        assert!(!devices.is_muted("speakers"));
+        refused.release(&devices).unwrap();
+        assert!(other.path().join(JOURNAL).exists());
+    }
+
+    #[test]
     fn unreadable_recovery_blocks_both_changes_and_cleanup() {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join(JOURNAL);
