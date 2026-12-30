@@ -206,6 +206,11 @@ PyroWave protocol
 The PyroWave Moonlight protocol and clients are joemossjr16's work
 (https://github.com/joemossjr16/pyrowave-streaming).
 
+On 2026-12-30 Nightjar stopped extra camera redraws into a shared front buffer
+in client/app/src/main/jni/pyrowave-renderer/pyrowave_warp.cpp and
+client/app/src/main/jni/vulkan/vulkan_renderer_loop.cpp. The following two GPL-3.0
+renderer credits apply.
+
 PyroWave Android renderer
 
 Nightjar's Android PyroWave renderer is adapted from

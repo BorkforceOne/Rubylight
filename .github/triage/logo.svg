@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- The triage bot's picture: Rubylight's gem (www/public/favicon.svg) with a face. -->
+  <rect width="64" height="64" fill="#0c0b10"/>
+  <g transform="translate(2 2) scale(1.875)">
+    <path fill="#ce1e49" d="M16 0 32 16 16 32 0 16Z"/>
+    <g fill="#fff">
+      <path opacity=".15" d="M0 16 16 0V16Z"/>
+      <path opacity=".24" d="M16 0 12 16H5Z"/>
+      <path opacity=".09" d="M16 0 32 16H20Z"/>
+    </g>
+    <path opacity=".15" d="M0 16H16V32Z"/>
+    <path opacity=".3" d="M16 16H32L16 32Z"/>
+    <path opacity=".24" d="M16 32 20 16H26Z"/>
+  </g>
+  <rect x="13.500" y="23" width="37" height="18" rx="9" fill="#0c0b10"/>
+  <g fill="#fff">
+    <rect x="21" y="27" width="6.500" height="10" rx="3.250"/>
+    <rect x="36.500" y="27" width="6.500" height="10" rx="3.250"/>
+  </g>
+</svg>

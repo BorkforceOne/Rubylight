@@ -52,7 +52,7 @@ export const settings: Setting[] = [
     key: 'virtual_display_d3d12',
     label: 'D3D12 for virtual displays',
     description: 'Keeps a stream smoother while a game uses the whole graphics card. If streams with a virtual display stutter or stay black, try D3D12, copy only first, then D3D11.',
-    details: 'Automatic tries D3D12 with direct conversion when supported. With direct conversion, the display driver prepares the picture for the encoder itself, which is meant to save AMD Radeon cards work at high resolutions. It is untested on NVIDIA cards and not available on Intel cards. It needs a single viewer; otherwise the stream uses the copy, and Stream details says why. D3D12 needs Windows 11 24H2 or later. A change applies when the next virtual display is created. If D3D12 has trouble on this PC, Rubylight uses D3D11 until it restarts.',
+    details: 'Automatic tries D3D12 with direct conversion when supported. With direct conversion, the display driver prepares the picture for the encoder itself, which is meant to save AMD Radeon cards work at high resolutions. It is not available on Intel cards. It needs a single viewer; otherwise the stream uses the copy, and Stream details says why. D3D12 needs Windows 11 24H2 or later. A change applies when the next virtual display is created. If D3D12 has trouble on this PC, Rubylight uses D3D11 until it restarts.',
     category: 'encoders',
     group: 'Capture',
     control: { kind: 'select', options: [{ value: 'auto', label: 'Automatic' }, { value: 'enable', label: 'D3D12, direct conversion' }, { value: 'enabled', label: 'D3D12, copy only' }, { value: 'disabled', label: 'D3D11' }] },

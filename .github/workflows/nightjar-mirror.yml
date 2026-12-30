@@ -8,7 +8,7 @@ name: Nightjar mirror
 # Each run mirrors main as it is when the run starts, once the CI runs of its newest client
 # changes passed, so an older run that waited adds nothing. Nothing here waits for a Mac:
 # nightjar-apple.yml reports the Mac runs to nightjar.
-# The push and the dispatch use the rubylight-pretriage-bot app, which needs Contents and
+# The push and the dispatch use the rubylight-bot app, which needs Contents and
 # Workflows write on nightjar and bypasses nightjar main's owner-only ruleset.
 # tools/mirror-nightjar.ps1 stays the manual way.
 

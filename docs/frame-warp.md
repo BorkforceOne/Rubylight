@@ -197,7 +197,17 @@ up to 35% over the first 8% of the picture, so it reads as an edge rather than a
 outermost pixels.
 
 On presenters that can redraw between pictures, Nightjar samples the turn again on each
-eligible refresh. If a tag is late, Nightjar estimates the reflected input for up to four
+eligible refresh. With V-Sync on, redraws leave room for the next picture. With desktop V-Sync
+off on a fixed refresh, an extra flip could split a turn across one scan, so Nightjar shifts only
+pictures it would present anyway. With variable refresh, a redraw goes out only once the display
+is seen to follow the pictures, and only if its own scan ends before the next picture with room
+to spare: at 60 fps once on a 144 Hz display and twice at 240 Hz, but not at 120 Hz. All this also
+applies to “Smooth over lost frames” when both features are enabled.
+On Android, Vulkan and PyroWave skip extra turns while drawing directly into the shared
+front buffer (“Fastest, may tear”). That setting can still tear on real pictures. Mailbox
+and the composited OpenGL ES path can still redraw between pictures.
+
+If a tag is late, Nightjar estimates the reflected input for up to four
 pictures. After that it stops adding input and fades the last turn to zero over about 67 ms.
 It blends back to the measured turn over the same time when tags return. A jump of more than
 four picture numbers between draws discards the old turn immediately. When the host updates
