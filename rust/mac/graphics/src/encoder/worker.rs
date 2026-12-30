@@ -83,7 +83,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 pub(super) struct Worker(Arc<Shared>);
 
 impl Worker {
-    pub fn start(plan: Plan, session: Session) -> Result<Self> {
+    pub fn start(plan: Plan, session: Session, probe: bool) -> Result<Self> {
         let shared = Arc::new(Shared {
             input: Mutex::default(),
             work: Condvar::new(),
@@ -100,7 +100,7 @@ impl Worker {
         std::thread::Builder::new()
             .name("encoder".into())
             .spawn(move || {
-                interactive();
+                priority(probe);
                 let ran = objc2::rc::autoreleasepool(|_| run(plan, session, &state));
                 if let Err(error) = ran {
                     state.fail(error);
@@ -510,11 +510,14 @@ fn wait(answers: &mpsc::Receiver<Answer>, deadline: Instant, stopped: impl Fn() 
 }
 
 /// The stream waits for this thread: it must not run on the slow cores behind other work.
-fn interactive() {
-    // SAFETY: Sets the class of the calling thread only.
-    let status = unsafe {
-        libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0)
+fn priority(probe: bool) {
+    let qos = if probe {
+        libc::qos_class_t::QOS_CLASS_UTILITY
+    } else {
+        libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE
     };
+    // SAFETY: Sets the class of the calling thread only.
+    let status = unsafe { libc::pthread_set_qos_class_self_np(qos, 0) };
     if status != 0 {
         tracing::debug!(status, "the encoder thread keeps its ordinary priority");
     }

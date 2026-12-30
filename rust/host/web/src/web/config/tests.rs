@@ -54,6 +54,28 @@ fn integrated_display() -> Vec<Display> {
     }]
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_hdr_requires_capture_and_a_successful_main10_probe() {
+    let fixture = Fixture::new();
+    for codecs in [0x100, 0x300] {
+        fixture
+            .host
+            .codecs
+            .store(codecs, std::sync::atomic::Ordering::Release);
+        let value = metadata(
+            &fixture.host,
+            || Ok(hybrid_gpus()),
+            || Ok(integrated_display()),
+        )
+        .unwrap();
+        assert_eq!(
+            value["features"]["hdr"],
+            codecs == 0x300 && butterpollo_win_graphics::capture::hdr_capture_available()
+        );
+    }
+}
+
 #[test]
 fn metadata_lists_render_only_gpus_independently_of_display_adapters() {
     let fixture = Fixture::new();
