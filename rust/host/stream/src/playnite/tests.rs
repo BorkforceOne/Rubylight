@@ -320,6 +320,28 @@ fn fullscreen_without_a_plugin_focuses_once_and_ends_after_exit_grace() {
 }
 
 #[test]
+fn fullscreen_without_a_plugin_stays_with_a_game_that_closes_the_menu() {
+    let mut state = LaunchState {
+        fullscreen: true,
+        ..Default::default()
+    };
+    let at = Instant::now();
+    state.poll_menu(true, false, at);
+    state.poll_menu(false, true, at + EXIT_GRACE);
+    state.poll_menu(false, true, at + Duration::from_secs(60));
+    assert_ne!(state.phase, Phase::Exited);
+    assert!(!state.relaunch_menu(false));
+    let end = at + Duration::from_secs(61);
+    state.poll_menu(false, false, end);
+    assert!(!state.relaunch_menu(false));
+    state.poll_menu(false, false, end + EXIT_GRACE);
+    assert!(state.relaunch_menu(false));
+    assert!(!state.relaunch_menu(false));
+    state.poll_menu(true, false, end + EXIT_GRACE * 2);
+    assert!(state.focus_menu);
+}
+
+#[test]
 fn fullscreen_returns_to_the_menu_after_a_game_and_can_launch_another() {
     let mut state = LaunchState {
         fullscreen: true,

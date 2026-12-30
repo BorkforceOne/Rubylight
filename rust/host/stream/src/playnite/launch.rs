@@ -20,6 +20,7 @@ use std::{
 };
 
 mod fallback;
+mod handoff;
 mod menu;
 use menu::Menu;
 
@@ -511,6 +512,7 @@ fn run(
         .unwrap_or_else(PoisonError::into_inner)
         .watch
         .take();
+    let mut handoff = handoff::Handoff::default();
     let mut poll_cache: HashMap<(u32, u64), bool> = HashMap::new();
     // The connection stays open for the stream: Playnite keeps the
     // stream's environment for the game until it closes.
@@ -598,6 +600,24 @@ fn run(
                 poll.matched.clone_from(&direct.tracked);
                 poll.alive = Some(!poll.matched.is_empty());
             }
+            if fullscreen
+                && pipe.is_none()
+                && let Ok(scan) = &result
+            {
+                let child = handoff.observe(
+                    &scan.processes,
+                    baseline,
+                    butterpollo_win_graphics::foreground::process(),
+                    |pid| !butterpollo_win_io::lossless::windows_of(pid).is_empty(),
+                );
+                if let Some(pid) = child
+                    && settings.focus_attempts > 0
+                {
+                    butterpollo_win_io::lossless::focus_quietly(pid);
+                }
+            } else if pipe.is_some() {
+                handoff = handoff::Handoff::default();
+            }
             if fullscreen && waiting_for_menu && settings.focus_attempts > 0 {
                 menu_ready = result.as_ref().is_ok_and(|scan| {
                     scan.processes.iter().any(|p| {
@@ -624,7 +644,10 @@ fn run(
                             guard.tracked_audio_ready = true;
                         }
                         guard.poll(checked, poll.alive);
-                        guard.poll_fullscreen_at(poll.fullscreen_running, checked);
+                        if handoff.playing() {
+                            focus = None;
+                        }
+                        guard.poll_menu(poll.fullscreen_running, handoff.playing(), checked);
                         relaunch = guard.relaunch_menu(poll.fullscreen_running);
                         reconnect = fullscreen
                             && connector == Connector::Script

@@ -362,6 +362,26 @@ impl LaunchState {
     pub(super) fn poll_fullscreen(&mut self, running: bool) {
         self.poll_fullscreen_at(running, Instant::now());
     }
+    /// A game can outlive the menu even when no extension reported its ID.
+    /// Wait for that process to exit, then use the normal grace and return path.
+    pub(super) fn poll_menu(&mut self, running: bool, playing: bool, at: Instant) {
+        if self.fullscreen && matches!(self.phase, Phase::Starting | Phase::Untracked) {
+            if running {
+                self.game_ended = false;
+            }
+            if playing {
+                self.focus_menu = false;
+                self.fullscreen_missing_since = None;
+                self.fullscreen_seen |= running;
+                if !running {
+                    self.game_ended = true;
+                }
+                return;
+            }
+        }
+        self.poll_fullscreen_at(running, at);
+    }
+
     pub(super) fn poll_fullscreen_at(&mut self, running: bool, at: Instant) {
         if !self.fullscreen {
             return;
