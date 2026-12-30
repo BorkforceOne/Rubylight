@@ -180,13 +180,6 @@ static enum AVPixelFormat gpu_format(const struct rl_settings *s)
 	return s->ten_bit ? AV_PIX_FMT_P010 : AV_PIX_FMT_NV12;
 }
 
-int rl_av1_nvenc_highbitdepth(void)
-{
-	const AVCodec *codec = avcodec_find_encoder_by_name("av1_nvenc");
-	const AVClass *options = codec ? codec->priv_class : NULL;
-	return options && av_opt_find(&options, "highbitdepth", NULL, 0, AV_OPT_SEARCH_FAKE_OBJ);
-}
-
 static int add_hdr(const struct rl_settings *s, AVFrame *frame);
 
 /* NVENC writes the display's metadata only when it is there as the encoder opens. */
@@ -333,14 +326,6 @@ static int try_codec(struct rl_av *e, AVBufferRef *frames, char *error, size_t r
 	}
 	if (e->kind == NVENC && (ret = hdr_from_start(s, c)) < 0) goto failed;
 	if (e->options && (ret = av_set_options_string(c->priv_data, e->options, "=", ":")) < 0) goto failed;
-	/* Apply last so custom tuning cannot turn a negotiated 10-bit stream into 8-bit. */
-	if (s->highbitdepth) {
-		if (e->kind != NVENC || e->codec->id != AV_CODEC_ID_AV1 || s->ten_bit || s->yuv444 || s->hdr) {
-			ret = AVERROR(EINVAL);
-			goto failed;
-		}
-		SET("highbitdepth", "1");
-	}
 #undef SET
 #undef OPTIONAL
 #undef SET_OPTION
@@ -858,8 +843,9 @@ int rl_worker_prime(struct rl_av *e)
 		.format = AV_PIX_FMT_BGR0, .width = 64, .height = 64,
 		.data = { (uint8_t *)black }, .linesize = { 64 * 4 } }, 0) < 0) goto done;
 	e->convert = rl_convert_open(e->vulkan, &e->s, wave_format(&e->s), RL_PLANAR, 0, error, sizeof(error));
-	/* Once at the picture's own size and once made smaller, which has a shader of its own. */
-	ok = e->convert != NULL;
+	/* A desktop can change size or switch to PQ after the worker is ready.
+	 * Build every variant outside the reply deadline, then exercise both sizes. */
+	ok = e->convert && rl_convert_prime(e->convert) >= 0;
 	for (int i = 0; ok && i < 2; i++) {
 		const struct rl_view view = { .active = { 0, 0, i ? 32 : 0, i ? 32 : 0 } };
 		av_frame_unref(planes);
@@ -870,6 +856,18 @@ done:
 	av_frame_free(&rgb);
 	av_buffer_unref(&frames);
 	return ok;
+}
+
+/* Run the worker's real startup without the optional wavelet SDK. */
+int rl_test_worker_prime(int hdr)
+{
+	struct rl_av e = { .card = current_card, .s = { .width = 96, .height = 96, .ten_bit = hdr,
+		.matrix = hdr ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709, .transfer = hdr ? AVCOL_TRC_SMPTE2084 : AVCOL_TRC_BT709 } };
+	if (av_hwdevice_ctx_create(&e.vulkan, AV_HWDEVICE_TYPE_VULKAN, NULL, NULL, 0) < 0) return 1;
+	int ready = rl_worker_prime(&e) && rl_convert_prime(e.convert) == 0;
+	int closed = rl_convert_close(e.convert);
+	av_buffer_unref(&e.vulkan);
+	return ready && closed ? 0 : -1;
 }
 
 /* The way through Vulkan: the source is mapped into it and a shader of ours writes the planes. */
@@ -1556,22 +1554,17 @@ int rl_test_nvenc_options(const char *codec_name, int spatial_aq, int *out_saq, 
 }
 
 /* Exercise FFmpeg's real option table before a fake driver open. */
-int rl_test_nvenc_depth(const char *name, int ten_bit, int highbitdepth, int bad_preset, int *out_high)
+int rl_test_nvenc_depth(const char *name, int ten_bit, int bad_preset)
 {
 	struct rl_av e = { .kind = NVENC, .codec = avcodec_find_encoder_by_name(name),
-			   .s = { .width = 1, .ten_bit = ten_bit, .highbitdepth = highbitdepth },
+			   .s = { .width = 1, .ten_bit = ten_bit },
 			   .preset = bad_preset ? "invalid-preset" : NULL };
 	char error[256];
 	if (!e.codec) return -1;
 	start_log();
 	e.memory_format = gpu_format(&e.s);
 	int ret = try_codec(&e, NULL, error, sizeof(error), fake_nvenc);
-	if (ret < 0)
-		return !e.ctx && strstr(error, "option preset") ? -2 :
-		       !e.ctx && strstr(error, "option highbitdepth") ? -3 : -1;
-	int64_t high = 0;
-	ret = av_opt_get_int(e.ctx->priv_data, "highbitdepth", 0, &high);
-	*out_high = ret >= 0 && high == 1;
+	if (ret < 0) return !e.ctx && strstr(error, "option preset") ? -2 : -1;
 	int result = e.ctx->pix_fmt == AV_PIX_FMT_P010 ? 10 : e.ctx->pix_fmt == AV_PIX_FMT_NV12 ? 8 : 0;
 	avcodec_free_context(&e.ctx);
 	return result;

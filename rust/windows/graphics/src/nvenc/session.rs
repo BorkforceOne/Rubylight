@@ -159,7 +159,6 @@ impl Session {
             config: Box::default(),
             initialize: Box::default(),
             stream: stream.clone(),
-            av1_nv12: None,
             chroma_packing: stream.chroma_packing | chroma_packing,
             metadata: Metadata::new(stream.codec),
             hdr_metadata: butterpollo_media_policy::hdr::Metadata::default(),
@@ -242,24 +241,10 @@ impl Session {
             bail!("NVENC returned no session");
         }
         session.configure(tuning)?;
-        // The negotiated output stays 10-bit. NVENC handles the upconversion
-        // when this API accepted 8-bit input (nvEncodeAPI.h:2116-2119).
-        if stream.sdr_10bit
-            && session.input_buffer_format() == _NV_ENC_BUFFER_FORMAT_NV_ENC_BUFFER_FORMAT_NV12
-        {
-            let mut input = stream.clone();
-            input.sdr_10bit = false;
-            session.av1_nv12 = Some(Box::new(input));
-        }
         Ok(session)
     }
-    /// Borrow the original, unpacked settings for the conversion shaders
-    /// except when the encoder itself converts 8-bit NV12 to 10-bit AV1.
-    pub(super) fn conversion_config<'a>(&'a self, original: &'a Negotiated) -> &'a Negotiated {
-        self.av1_nv12.as_deref().unwrap_or(original)
-    }
     pub(super) fn input_buffer_format(&self) -> NV_ENC_BUFFER_FORMAT {
-        input_buffer_format(&self.stream, self.api, self.chroma_packing)
+        buffer_format(&self.stream)
     }
     /// Before calls into the driver: the session is open, its device is not
     /// lost, and its CUDA context, if it has one, is current until the guard

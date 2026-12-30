@@ -446,7 +446,8 @@ rust/windows/abi/src/shaders/color.hlsl, rust/core/media-policy/src/hdr/color.rs
 rust/linux/encode/csrc/rgb.glsl (used by rust/linux/encode/csrc/convert_buffer.comp)
 and rust/linux/graphics/src/encoder/tone.rs. On 2026-12-30 RamazanKara’s Rubylight
 (https://github.com/RamazanKara/Rubylight) limited the Linux HLG and wide SDR
-signals before forming luma and chroma in rgb.glsl.
+signals before forming luma and chroma in rgb.glsl and adapted the Windows
+linear-light HDR filter for both Linux Vulkan outputs.
 
 HDR desktops streamed as SDR use ITU-R BT.2446-1 Method B. The conversion and gamut
 mapping in rust/windows/abi/src/shaders/color.hlsl, their shared CPU reference in
