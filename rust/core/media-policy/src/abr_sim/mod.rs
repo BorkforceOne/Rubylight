@@ -4,52 +4,47 @@
 //! Adapted from Punktfunk's `abr/sim` (<https://github.com/punktfunk/punktfunk>, Copyright (c)
 //! 2026 unom - Enrico Bühler, used under the MIT license); modified for Rubylight in 2026. The
 //! method is Punktfunk's: integer arithmetic (kbps, bytes, µs) and an inline splitmix64 seeded
-//! per scenario, a 1 ms tick, an `Instant` that is `base + Duration`, a table of recorded and
-//! modelled links ([`scenarios`]), and a checked-in numeric baseline ([`baseline`]) compared
-//! for equality. What runs in the loop is Rubylight's: [`LinkRate`] (loss after FEC, standing
-//! queues and probes, over [`WireBudget`]), the packet-level [`Congestion`] controller fed
-//! per-packet arrival feedback, the route pacing of [`network_pacing::rate_bps`] (Wi-Fi keeps
-//! twice the bitrate, a wired route 800 Mbps) or the controller's own pace, and Moonlight's
-//! FEC block layout from [`VideoPacketizer`].
+//! per scenario, an `Instant` that is `base + Duration`, a table of recorded and modelled links
+//! ([`scenarios`]), and a checked-in numeric baseline ([`baseline`]) compared for equality.
 //!
-//! Nothing here changes production behaviour. The controllers are the fixed point: a change
-//! that moves a cell re-blesses `baseline.tsv` in the same diff
+//! What runs is a whole stream ([`stream`]): the production controllers for bitrate, repair and
+//! send speed, wired as the session wires them, behind the production pacer. Several streams, TCP
+//! downloads ([`download`]) and other traffic can share the link ([`link`]).
+//!
+//! Nothing here changes production behaviour. The controllers are the fixed point: a change that
+//! moves a cell re-blesses `baseline.tsv` in the same diff
 //! (`ABR_SIM_BLESS=1 python tools/dev.py cargo -- test -p butterpollo-media-policy --lib
-//! abr_sim`) and the reviewer reads which rows moved and why.
+//! abr_sim -- --include-ignored`) and the reviewer reads which rows moved and why.
 //!
 //! The controllers keep a few floating-point terms (`powf`, `exp`), whose last bit may differ
-//! on another C library: the baseline is compared on x86_64 Windows, where the host builds and
-//! where it was blessed; every target still checks that a run is reproducible and the
-//! behavioural assertions in [`baseline`].
+//! on another C library: the baseline is compared on x86_64 Windows, where the host builds;
+//! every target still checks that a run is reproducible and the behavioural assertions in
+//! [`baseline`].
 
+mod air;
 mod baseline;
+mod download;
 mod link;
 mod pace;
+mod pie;
 mod scenarios;
+mod stream;
 
-use std::time::{Duration, Instant};
+use std::collections::BTreeMap;
+use std::time::Instant;
 
-use crate::adaptive_bitrate::WireBudget;
-use crate::congestion::{self, Congestion, Feedback, PacketResult};
-use crate::link_rate::{self, LinkRate};
-use crate::network_pacing;
-use crate::packet::VideoPacketizer;
-use crate::rtsp::{FEC_STATUS_FEATURE, Negotiated};
-use link::{Fate, Link, LinkCfg};
-use rubylight_wire::fec_status::Status;
+use download::{Download, Heard};
+use link::{Link, LinkCfg};
+use stream::{Report, Stream, Trace};
 
-/// The FEC share every simulated stream sends with.
-const FEC: usize = 20;
-/// Payload bytes per video packet, and the bytes each one puts on the wire (payload, video
-/// header, encryption tag and IPv6/UDP framing).
-const PACKET_SIZE: usize = 1024;
-const DATAGRAM: u64 = 1024 + 16 + 86;
-/// How often the stream tick runs the controllers, and how often the client pings.
-const TICK_MS: u64 = 8;
-const PING_MS: u64 = 100;
-/// A frame that would wait this long behind the send thread's backlog is abandoned: the
-/// host's own send loss (`LinkRate::on_send_loss`).
-const SEND_BACKLOG_US: u64 = 100_000;
+/// The first seconds, while streams still join and their controllers do not know the link yet.
+const START_US: u64 = 5_000_000;
+/// How much later than one frame time a picture may be before it counts as late.
+const LATE_US: u64 = 5_000;
+const QUEUE_EVERY_US: u64 = 100_000;
+/// Further streams join one after another, not in step with each other's pictures.
+const NEXT_STREAM_US: u64 = 1_002_700;
+const DOWNLOAD_FROM_US: u64 = 1_500_000;
 
 /// splitmix64: one word of state, no dependency, identical everywhere.
 #[derive(Clone, Debug)]
@@ -87,8 +82,10 @@ struct ContentPhase {
     /// What the picture needs at most, encoder kbps: a calm scene takes this much however high
     /// the bitrate, and fills its frames once the bitrate is below it.
     need_kbps: u32,
-    /// Still picture: frames are a few packets and the controllers are told it is idle.
+    /// Still picture: frames are a few packets.
     idle: bool,
+    /// The game draws one picture for this many of the stream's, and the host sends no repeats.
+    every: u64,
 }
 
 impl Default for ContentPhase {
@@ -98,6 +95,7 @@ impl Default for ContentPhase {
             fill_pct: 90,
             need_kbps: u32::MAX,
             idle: false,
+            every: 1,
         }
     }
 }
@@ -109,14 +107,13 @@ struct StreamCfg {
     width: u32,
     height: u32,
     fps: u32,
-    /// The game renders this many frames a second, fewer than the stream's `fps`, and the host
-    /// sends no repeats: each picture still gets one stream frame's share of the bitrate.
-    source_fps: Option<u32>,
-    /// How much of a stream frame's share each picture of such a game gets, percent: up to 200
-    /// (`stream_policy::BitrateShare`).
-    raise_pct: u32,
-    /// The client's route is Wi-Fi (`clientWireless`): route pacing keeps twice the bitrate.
+    /// The client says it is on Wi-Fi (`clientWireless`, which stock Moonlight does not send):
+    /// route pacing keeps twice the bitrate.
     wireless: bool,
+    /// It comes from the internet, and the host knows no speed for its link.
+    away: bool,
+    /// The speed of its wired port in Mbps, which Nightjar tells; 0 for unknown.
+    port_mbps: u32,
     /// `link_rate_adaptation` (on by default).
     link_rate: bool,
     /// `congestion_control` with 0x5547 arrival feedback.
@@ -130,8 +127,24 @@ struct StreamCfg {
     /// ordinary frame: it predicts from an older picture, so it codes more than one frame of
     /// change. The host answers invalidations with these, not keyframes (`ltr.rs`).
     repair_pct: u32,
-    /// Delay from a frame's last packet to the host reading the client's report.
+    /// How long the client takes to report on a frame, the way back aside.
     feedback_ms: u64,
+    /// The client says which blocks lost packets (`FEC_STATUS_FEATURE`) and, to a host that
+    /// asks, when each packet arrived. Without, it only asks for repairs.
+    reports: bool,
+    /// The encoder writes at least this much, whatever it is asked for.
+    lowest_kbps: u32,
+    /// What the client's socket holds, in KiB; 0 for enough ([`stream::Socket`]).
+    recv_buf_kib: u32,
+    /// How many such streams share the link, one more every [`NEXT_STREAM_US`].
+    count: usize,
+}
+
+impl StreamCfg {
+    fn phase(&self, now_ms: u64) -> ContentPhase {
+        let phase = self.content.iter().find(|p| now_ms < p.until_ms);
+        *phase.unwrap_or(&self.content[self.content.len() - 1])
+    }
 }
 
 impl Default for StreamCfg {
@@ -141,9 +154,9 @@ impl Default for StreamCfg {
             width: 1920,
             height: 1080,
             fps: 60,
-            source_fps: None,
-            raise_pct: 100,
             wireless: false,
+            away: false,
+            port_mbps: 0,
             link_rate: true,
             congestion: false,
             content: vec![ContentPhase::default()],
@@ -151,10 +164,15 @@ impl Default for StreamCfg {
             keyframe_pct: 300,
             repair_pct: 150,
             feedback_ms: 2,
+            reports: true,
+            lowest_kbps: 0,
+            recv_buf_kib: 0,
+            count: 1,
         }
     }
 }
 
+#[derive(Clone)]
 struct Scenario {
     name: &'static str,
     seed: u64,
@@ -167,34 +185,55 @@ struct Scenario {
     recover_from_ms: u64,
 }
 
-/// What one run did, every figure an integer.
+/// What the runs of one scenario did, every figure an integer: the mean of all their streams, or
+/// the sum for counts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Metrics {
     mean_kbps: u32,
+    /// The stream with the lowest bitrate: whether several share fairly.
+    least_kbps: u32,
     delivered_kbps: u32,
+    download_kbps: u32,
     to90_s: u64,
     cuts: u32,
     probes: u32,
     failed_probes: u32,
+    /// Pictures not shown, as they or one before them never arrived whole or the host skipped
+    /// them, per ten minutes.
     lost_10min: u64,
+    /// Pictures lost or [`LATE_US`] later than one frame time: in the first [`START_US`], and
+    /// after it. The delays and the lost pictures are of those after it.
+    start_late_permille: u32,
+    late_permille: u32,
+    delay_p50_us: u64,
+    delay_p99_us: u64,
+    /// Repair's share of the packets sent.
+    repair_permille: u32,
     queue_p95_ms: u64,
     over_link_pct: u32,
     decisions: u32,
 }
 
-const HEADER: &str = "scenario\tmean_kbps\tdelivered_kbps\tto90_s\tcuts\tprobes\tfailed_probes\tlost_10min\tqueue_p95_ms\tover_link_pct\tdecisions_fnv1a";
+const HEADER: &str = "scenario\tmean_kbps\tleast_kbps\tdelivered_kbps\tdownload_kbps\tto90_s\tcuts\tprobes\tfailed_probes\tlost_10min\tstart_late_permille\tlate_permille\tdelay_p50_us\tdelay_p99_us\trepair_permille\tqueue_p95_ms\tover_link_pct\tdecisions_fnv1a";
 
 impl Metrics {
     fn row(&self, name: &str) -> String {
         format!(
-            "{name}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:08x}",
+            "{name}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:08x}",
             self.mean_kbps,
+            self.least_kbps,
             self.delivered_kbps,
+            self.download_kbps,
             self.to90_s,
             self.cuts,
             self.probes,
             self.failed_probes,
             self.lost_10min,
+            self.start_late_permille,
+            self.late_permille,
+            self.delay_p50_us,
+            self.delay_p99_us,
+            self.repair_permille,
             self.queue_p95_ms,
             self.over_link_pct,
             self.decisions,
@@ -216,435 +255,216 @@ impl Fnv {
             self.0 = self.0.wrapping_mul(0x0100_0193);
         }
     }
+
+    fn log(&mut self, now_us: u64, what: std::fmt::Arguments) {
+        self.eat(&now_us.to_le_bytes());
+        self.eat(what.to_string().as_bytes());
+    }
 }
 
-/// A client report on its way to the host.
-enum Report {
-    Status(Status),
-    /// The client could not rebuild the frame: Moonlight asks for a reference invalidation.
-    Lost(u32),
-    Arrivals(Vec<PacketResult>),
+/// Who an event is for.
+#[derive(Clone, Copy, Debug)]
+enum Who {
+    Stream(usize),
+    Download(usize),
 }
 
-/// The client's reports in flight, delivered in due order (ties in the order sent).
+enum Event {
+    /// The host captures the next picture.
+    Capture,
+    /// The sender may send again.
+    Send,
+    /// The control loop, the client's ping, ENet's own.
+    Tick,
+    Ping,
+    RoundTrip,
+    /// A client report reaches the host; an acknowledgement or a gap reaches a download's sender.
+    Report(Report),
+    Heard(Heard),
+}
+
+/// What is still to happen, in time order; ties in the order they were added.
 #[derive(Default)]
-struct Inbox {
-    queue: Vec<(u64, u64, Report)>,
-    seq: u64,
+struct Agenda {
+    due: BTreeMap<(u64, u64), (Who, Event)>,
+    added: u64,
 }
 
-impl Inbox {
-    fn push(&mut self, due_us: u64, report: Report) {
-        self.seq += 1;
-        self.queue.push((due_us, self.seq, report));
-    }
-
-    fn take_due(&mut self, now_us: u64, out: &mut Vec<Report>) {
-        if !self.queue.iter().any(|(due, _, _)| *due <= now_us) {
-            return;
-        }
-        self.queue.sort_by_key(|(due, seq, _)| (*due, *seq));
-        let split = self.queue.partition_point(|(due, _, _)| *due <= now_us);
-        out.extend(self.queue.drain(..split).map(|(_, _, report)| report));
-    }
-}
-
-fn negotiated(stream: &StreamCfg) -> Negotiated {
-    Negotiated {
-        width: stream.width,
-        height: stream.height,
-        fps: stream.fps,
-        bitrate_kbps: stream.requested_kbps,
-        packet_size: PACKET_SIZE,
-        client_wireless: stream.wireless,
-        moonlight_features: FEC_STATUS_FEATURE,
-        ..Default::default()
-    }
-}
-
-/// The congestion controller as `congestion::Control` builds it: video wire bps of the floor
-/// and the requested rate, with the headroom [`WireBudget::encoder_kbps`] takes back.
-struct Cc {
-    cc: Congestion,
-    budget: WireBudget,
-    floor_kbps: u32,
-    ceiling_kbps: u32,
-    wanted: Option<u32>,
-    pace_bps: Option<u64>,
-}
-
-impl Cc {
-    fn new(stream: &Negotiated, period: Duration) -> Self {
-        let ceiling = stream.bitrate_kbps.max(1);
-        let floor = congestion::FLOOR_KBPS.min(ceiling);
-        let budget = WireBudget::of(stream);
-        let (min, max) = Self::bounds(&budget, floor, ceiling, period);
-        let mut cc = Congestion::new(min, max);
-        cc.set_frame_period(period);
-        Cc {
-            cc,
-            budget,
-            floor_kbps: floor,
-            ceiling_kbps: ceiling,
-            wanted: None,
-            pace_bps: None,
-        }
-    }
-
-    fn bounds(budget: &WireBudget, floor: u32, ceiling: u32, period: Duration) -> (u64, u64) {
-        let video = |kbps| {
-            budget
-                .total_bps(kbps, FEC, period)
-                .saturating_sub(budget.audio_bps)
-        };
-        (video(floor), video(ceiling))
-    }
-
-    fn tick(
-        &mut self,
-        now_us: u64,
-        rtt: Duration,
-        period: Duration,
-        source: Option<f64>,
-        applied_kbps: u32,
-    ) {
-        self.cc
-            .set_applied(now_us, self.budget.video_bps(applied_kbps, FEC, period));
-        let decision = self.cc.tick(now_us, rtt, FEC as u32, source);
-        let (budget, floor, ceiling) = (self.budget, self.floor_kbps, self.ceiling_kbps);
-        self.wanted = decision.video_bps.map(|bps| {
-            budget
-                .encoder_kbps(bps + budget.audio_bps, ceiling, FEC, period)
-                .clamp(floor, ceiling)
-        });
-        self.pace_bps = decision.pace_bps;
+impl Agenda {
+    fn add(&mut self, at_us: u64, who: Who, event: Event) {
+        self.added += 1;
+        self.due.insert((at_us, self.added), (who, event));
     }
 }
 
 /// Everything a run keeps for its metrics.
-struct Trace {
-    /// `(t_ms, encoder kbps)` per frame.
-    frames: Vec<(u64, u32)>,
-    lost_frames: u64,
-    /// Wire bytes offered and delivered per second.
-    offered: Vec<u64>,
-    delivered_bytes: u64,
-    /// Queue delay every [`PING_MS`], µs.
+struct Run {
+    streams: Vec<Trace>,
+    /// Queue delay every [`QUEUE_EVERY_US`], µs.
     queue: Vec<u64>,
-    /// Capacity at the middle of every second, kbps.
+    /// Mean capacity in every second, kbps; for a radio its own speed, whoever else uses it.
     capacity: Vec<u32>,
-    cuts: u32,
-    probes: u32,
-    failed_probes: u32,
-    decisions: Fnv,
+    download_bytes: u64,
 }
 
-fn run(sc: &Scenario) -> Metrics {
-    let trace = simulate(sc);
-    metrics(sc, &trace)
-}
-
-fn simulate(sc: &Scenario) -> Trace {
+fn simulate(sc: &Scenario, seed: u64) -> Run {
     let base = Instant::now();
-    let at = |us: u64| base + Duration::from_micros(us);
-    let stream = negotiated(&sc.stream);
-    let period = crate::reconfigure::Mode::of(&stream).period();
-    let mut link = Link::new(sc.link.clone(), sc.seed);
-    let mut rng = Rng::new(sc.seed ^ 0x5157_0001);
-    let mut lr = LinkRate::new(sc.stream.link_rate, &stream, 0, FEC);
-    let mut cc = sc.stream.congestion.then(|| Cc::new(&stream, period));
-    let requested = sc.stream.requested_kbps;
-    let mut encoder_kbps = requested;
-    let mut keyframe_due = true;
-    let mut repair_due = false;
-    let mut rc_debt = 0u64;
-    let mut inbox = Inbox::default();
-    let mut due = Vec::new();
+    let end_us = sc.duration_ms * 1_000;
     let seconds = sc.duration_ms.div_ceil(1_000) as usize;
-    let mut t = Trace {
-        frames: Vec::new(),
-        lost_frames: 0,
-        offered: vec![0; seconds],
-        delivered_bytes: 0,
-        queue: Vec::new(),
-        capacity: (0..seconds as u64)
-            .map(|s| link.nominal_kbps(s * 1_000 + 500))
-            .collect(),
-        cuts: 0,
-        probes: 0,
-        failed_probes: 0,
-        decisions: Fnv::new(),
-    };
-    let fps = u64::from(sc.stream.source_fps.unwrap_or(sc.stream.fps).max(1));
-    let mut busy = crate::link_control::LinkControl::default();
-    let mut sent_bytes = 0u64;
-    let mut sent_frames = 0u64;
-    let mut index: u32 = 0;
-    let mut sender_free_us = 0u64;
-    for now_ms in 0..sc.duration_ms {
-        let now_us = now_ms * 1_000;
-        let phase = *sc
-            .stream
-            .content
-            .iter()
-            .find(|p| now_ms < p.until_ms)
-            .unwrap_or(&sc.stream.content[sc.stream.content.len() - 1]);
-        // Every frame due inside this millisecond, at its own µs.
-        loop {
-            let frame_us = u64::from(index) * 1_000_000 / fps;
-            if frame_us >= now_us + 1_000 {
-                break;
-            }
-            index += 1;
-            let wire_frame = index;
-            let idr = std::mem::take(&mut keyframe_due);
-            let repair = !idr && std::mem::take(&mut repair_due);
-            let budget = |kbps: u32| u64::from(kbps) * 125 * period.as_micros() as u64 / 1_000_000;
-            let allowance = budget(encoder_kbps) * u64::from(sc.stream.raise_pct) / 100;
-            let need = budget(phase.need_kbps);
-            let jitter = sc.stream.size_jitter_pct;
-            let scale = 100 + rng.below(u64::from(2 * jitter) + 1) - u64::from(jitter);
-            let mut bytes = if phase.idle {
-                1_500
-            } else {
-                (allowance * u64::from(phase.fill_pct) / 100).min(need) * scale / 100
-            };
-            // Rate control holds the average: a large frame is paid back by the next ones,
-            // half an allowance a frame at most.
-            let big_pct = if idr {
-                sc.stream.keyframe_pct
-            } else if repair {
-                sc.stream.repair_pct
-            } else {
-                0
-            };
-            if big_pct > 0 {
-                let big = bytes.max(allowance) * u64::from(big_pct) / 100;
-                rc_debt += big.saturating_sub(bytes);
-                bytes = big;
-            } else {
-                let pay = rc_debt.min(bytes / 2);
-                rc_debt -= pay;
-                bytes -= pay;
-            }
-            let packetizer = VideoPacketizer {
-                sequence: 0,
-                frame: wire_frame,
-                iv_counter: 0,
-                packet_size: PACKET_SIZE,
-                fec_percent: FEC,
-                min_fec: 0,
-                key: None,
-            };
-            let layout = packetizer.block_layout(bytes.max(1) as usize);
-            let packets: u64 = layout.iter().map(|(d, p)| (d + p) as u64).sum();
-            let pace_bps = cc.as_ref().and_then(|c| c.pace_bps).unwrap_or_else(|| {
-                let needed =
-                    network_pacing::video_wire_rate_bps(&packetizer, encoder_kbps, period, true);
-                network_pacing::rate_bps(0, encoder_kbps, 0, sc.stream.wireless, needed)
-            });
-            let gap_us = DATAGRAM * 8 * 1_000_000 / pace_bps.max(1);
-            t.frames.push((frame_us / 1_000, encoder_kbps));
-            if sender_free_us > frame_us + SEND_BACKLOG_US {
-                // Too far behind the send thread: nothing of it leaves, the client loses it
-                // and the host recovers it as its own send loss.
-                lr.on_sent(wire_frame, 0, 0, at(frame_us));
-                lr.on_send_loss(wire_frame, at(frame_us));
-                t.lost_frames += 1;
-                keyframe_due = true;
-                continue;
-            }
-            lr.on_sent(
-                wire_frame,
-                packets as u32,
-                (packets * DATAGRAM) as u32,
-                at(frame_us),
-            );
-            if idr {
-                lr.on_keyframe_sent(wire_frame, at(frame_us));
-            }
-            t.offered[(frame_us / 1_000_000) as usize % seconds] += packets * DATAGRAM;
-            sent_frames += 1;
-            sent_bytes += bytes;
-            let mut results = Vec::with_capacity(packets as usize);
-            let mut last_arrival = frame_us;
-            let mut complete = true;
-            // The send thread is serial: a frame starts once the one before has left.
-            let mut send_us = frame_us.max(sender_free_us);
-            let blocks = layout.len() as u8;
-            for (block, &(data, parity)) in layout.iter().enumerate() {
-                let (mut got_data, mut got_parity) = (0u16, 0u16);
-                for i in 0..data + parity {
-                    let sent_us = send_us;
-                    send_us += gap_us;
-                    let fate = link.offer(sent_us, DATAGRAM);
-                    let arrival = match fate {
-                        Fate::Arrived(us) => {
-                            last_arrival = last_arrival.max(us);
-                            t.delivered_bytes += DATAGRAM;
-                            if i < data {
-                                got_data += 1;
-                            } else {
-                                got_parity += 1;
-                            }
-                            Some(us)
-                        }
-                        Fate::Lost | Fate::Refused => None,
-                    };
-                    results.push(PacketResult {
-                        sent_us,
-                        arrival_us: arrival,
-                        wire_bytes: DATAGRAM as u32,
-                    });
-                }
-                let received = got_data + got_parity;
-                if usize::from(received) < data {
-                    complete = false;
-                }
-                // Moonlight reports a block that lost packets, unless it lost all of them.
-                if usize::from(received) < data + parity && received > 0 {
-                    let status = Status {
-                        frame: wire_frame,
-                        highest_received: 0,
-                        next_contiguous: 0,
-                        missing_before_highest: 0,
-                        data: data as u16,
-                        parity: parity as u16,
-                        received_data: got_data,
-                        received_parity: got_parity,
-                        percentage: FEC as u8,
-                        block: block as u8,
-                        blocks,
-                    };
-                    inbox.push(
-                        last_arrival + sc.stream.feedback_ms * 1_000,
-                        Report::Status(status),
-                    );
-                }
-            }
-            let report_at = last_arrival.max(frame_us + period.as_micros() as u64)
-                + sc.stream.feedback_ms * 1_000;
-            sender_free_us = send_us;
-            if !complete {
-                t.lost_frames += 1;
-                inbox.push(report_at, Report::Lost(wire_frame));
-            }
-            if cc.is_some() {
-                inbox.push(report_at, Report::Arrivals(results));
-            }
+    let mut link = Link::new(sc.link.clone(), seed);
+    let mut agenda = Agenda::default();
+    let mut streams: Vec<Stream> = (0..sc.stream.count)
+        .map(|i| {
+            let who = Who::Stream(i);
+            let (seed, start) = (seed ^ ((i as u64) << 32), i as u64 * NEXT_STREAM_US);
+            Stream::new(&sc.stream, seed, who, base, start, seconds, &mut agenda)
+        })
+        .collect();
+    let mut downloads: Vec<Download> = (0..sc.link.downloads)
+        .map(|i| {
+            agenda.add(DOWNLOAD_FROM_US, Who::Download(i), Event::Send);
+            Download::new()
+        })
+        .collect();
+    let mut queue = Vec::new();
+    let mut now = 0;
+    while let Some(((due, _), (who, event))) = agenda.due.pop_first()
+        && due < end_us
+    {
+        // A block's fate can be settled before its last packet is sent.
+        now = due.max(now);
+        while queue.len() as u64 * QUEUE_EVERY_US <= now {
+            queue.push(link.queue_us(queue.len() as u64 * QUEUE_EVERY_US));
         }
-        // Reports that reached the host.
-        due.clear();
-        inbox.take_due(now_us, &mut due);
-        for report in due.drain(..) {
-            match report {
-                Report::Status(status) => {
-                    lr.on_status(&status, at(now_us));
-                    if lr.frame_lost(&status) {
-                        lr.on_unrecoverable(status.frame, false, at(now_us));
-                    }
+        match who {
+            Who::Stream(i) => streams[i].on(now, event, &mut link, &mut agenda),
+            Who::Download(i) => {
+                if let Event::Heard(what) = event {
+                    downloads[i].heard(now, what);
                 }
-                Report::Lost(frame) => {
-                    // The host answers the invalidation with a long-term reference repair.
-                    lr.on_invalidation(u64::from(frame), u64::from(frame), true, at(now_us));
-                    repair_due = true;
-                }
-                Report::Arrivals(packets) => {
-                    if let Some(c) = cc.as_mut() {
-                        let feedback = Feedback {
-                            packets: &packets,
-                            stride: 1,
-                            late: 0,
-                            skipped: 0,
-                        };
-                        c.cc.on_feedback(now_us, feedback, 16 + packets.len() * 2);
-                    }
-                }
+                downloads[i].send(now, who, &mut link, &mut agenda);
             }
-        }
-        let rtt = Duration::from_micros(
-            2 * link.base_delay_us() + link.queue_us(now_us) + sc.stream.feedback_ms * 1_000,
-        );
-        if now_ms % PING_MS == 0 {
-            lr.on_ping(at(now_us), &[4, 0, 0, 0, 0, 0, 0, 0]);
-            t.queue.push(link.queue_us(now_us));
-        }
-        if now_ms % TICK_MS == 0 {
-            let moving = busy.busy(
-                at(now_us),
-                sent_frames,
-                sent_bytes,
-                period,
-                encoder_kbps,
-                crate::link_control::BYTE_SHARE,
-            );
-            let limited = lr.tick(at(now_us), rtt, FEC, period, encoder_kbps, moving);
-            if let Some(change) = lr.take_change() {
-                use link_rate::ChangeKind;
-                match change.kind {
-                    ChangeKind::StepDown | ChangeKind::Floor => t.cuts += 1,
-                    ChangeKind::Probe => t.probes += 1,
-                    ChangeKind::ProbeFailed => t.failed_probes += 1,
-                    ChangeKind::EncoderFloor | ChangeKind::Full => {}
-                }
-                t.decisions.eat(&now_ms.to_le_bytes());
-                t.decisions
-                    .eat(format!("lr {:?} {}", change.kind, change.to_kbps).as_bytes());
-            }
-            let mut wanted = limited.unwrap_or(requested);
-            if let Some(c) = cc.as_mut() {
-                c.tick(now_us, rtt, period, busy.source_share(), encoder_kbps);
-                if let Some(change) = c.cc.take_change() {
-                    if matches!(
-                        change.kind,
-                        congestion::ChangeKind::Overuse | congestion::ChangeKind::Loss
-                    ) {
-                        t.cuts += 1;
-                    }
-                    t.decisions.eat(&now_ms.to_le_bytes());
-                    t.decisions
-                        .eat(format!("cc {:?} {}", change.kind, change.to_bps / 1_000).as_bytes());
-                }
-                if let Some(kbps) = c.wanted {
-                    wanted = wanted.min(kbps);
-                }
-            }
-            encoder_kbps = wanted;
         }
     }
-    t
+    Run {
+        streams: streams.into_iter().map(|stream| stream.trace).collect(),
+        queue,
+        capacity: (0..seconds as u64)
+            .map(|s| {
+                (0..5)
+                    .map(|i| link.nominal_kbps(s * 1_000 + i * 200) / 5)
+                    .sum()
+            })
+            .collect(),
+        download_bytes: downloads.iter().map(|d| d.delivered_bytes).sum(),
+    }
 }
 
-fn metrics(sc: &Scenario, t: &Trace) -> Metrics {
-    let frames = t.frames.len().max(1) as u64;
-    let mean_kbps = (t.frames.iter().map(|(_, k)| u64::from(*k)).sum::<u64>() / frames) as u32;
+/// Several runs of one scenario, which differ in their chances alone. With 5, other chances for
+/// the sender's timer move `mean_kbps` by 10 % at most (three standard errors) in all scenarios but
+/// the [`scenarios::NOISY`]; with 24, these by 8 %.
+fn run(sc: &Scenario) -> Metrics {
+    let noisy = scenarios::NOISY.contains(&sc.name);
+    let runs: Vec<Run> = (0..if noisy { 24 } else { 5 })
+        .map(|i| simulate(sc, sc.seed ^ (i << 56)))
+        .collect();
+    metrics(sc, &runs)
+}
+
+/// The value below which `percent` of the sorted `values` lie.
+fn percentile(values: &[u64], percent: usize) -> u64 {
+    let at = (values.len() * percent / 100).min(values.len().saturating_sub(1));
+    values.get(at).copied().unwrap_or(0)
+}
+
+fn metrics(sc: &Scenario, runs: &[Run]) -> Metrics {
+    let streams: Vec<&Trace> = runs.iter().flat_map(|run| &run.streams).collect();
+    let count = streams.len().max(1) as u64;
+    let millis = sc.duration_ms.max(1);
+    let sum = |of: fn(&Trace) -> u64| streams.iter().map(|t| of(t)).sum::<u64>();
+    let means: Vec<u64> = streams
+        .iter()
+        .map(|t| {
+            t.frames.iter().map(|f| u64::from(f.kbps)).sum::<u64>() / t.frames.len().max(1) as u64
+        })
+        .collect();
     let target = u64::from(sc.achievable_kbps) * 9 / 10;
-    let to90_s = t
-        .frames
+    // The run that took longest: one that never gets there must show.
+    let to90_s = runs
         .iter()
-        .find(|(ms, kbps)| *ms >= sc.recover_from_ms && u64::from(*kbps) >= target)
-        .map_or(99_999, |(ms, _)| (ms - sc.recover_from_ms) / 1_000);
-    let mut queue = t.queue.clone();
+        .map(|run| {
+            run.streams[0]
+                .frames
+                .iter()
+                .map(|f| (f.at_us / 1_000, u64::from(f.kbps)))
+                .find(|(ms, kbps)| *ms >= sc.recover_from_ms && *kbps >= target)
+                .map_or(99_999, |(ms, _)| (ms - sc.recover_from_ms) / 1_000)
+        })
+        .max()
+        .unwrap_or(0);
+    let mut queue: Vec<u64> = runs.iter().flat_map(|run| run.queue.clone()).collect();
     queue.sort_unstable();
-    let queue_p95_ms = queue
-        .get((queue.len() * 95 / 100).min(queue.len().saturating_sub(1)))
-        .map_or(0, |us| us / 1_000);
-    let over = t
-        .offered
+    let seconds: usize = runs.iter().map(|run| run.capacity.len()).sum();
+    let over: usize = runs
         .iter()
-        .zip(&t.capacity)
-        .filter(|(bytes, kbps)| **bytes * 8 > u64::from(**kbps) * 1_000)
-        .count();
+        .map(|run| {
+            let offered = |s: usize| run.streams.iter().map(|t| t.offered[s]).sum::<u64>();
+            let over = |&(s, kbps): &(usize, &u32)| offered(s) * 8 > u64::from(*kbps) * 1_000;
+            run.capacity.iter().enumerate().filter(over).count()
+        })
+        .sum();
+    // What the person watching gets: the start of a stream apart from the rest of it.
+    let on_time = 1_000_000 / u64::from(sc.stream.fps.max(1)) + LATE_US;
+    let (mut start, mut rest) = ((0u64, 0u64), (0u64, 0u64));
+    let (mut delays, mut lost) = (Vec::new(), 0);
+    for t in &streams {
+        // The last pictures may still be on their way.
+        for f in t
+            .frames
+            .iter()
+            .filter(|f| f.at_us + 1_000_000 < millis * 1_000)
+        {
+            let part = if f.at_us < START_US {
+                &mut start
+            } else {
+                &mut rest
+            };
+            part.0 += u64::from(
+                f.delay_us
+                    .is_none_or(|us| us > on_time + sc.link.base_delay_us(f.at_us)),
+            );
+            part.1 += 1;
+            if f.at_us >= START_US {
+                lost += u64::from(f.delay_us.is_none());
+                delays.extend(f.delay_us);
+            }
+        }
+    }
+    delays.sort_unstable();
+    let mut decisions = Fnv::new();
+    // A run without a single decision leaves the empty hash.
+    for t in streams.iter().filter(|t| t.decisions.0 != Fnv::new().0) {
+        decisions.eat(&t.decisions.0.to_le_bytes());
+    }
     Metrics {
-        mean_kbps,
-        delivered_kbps: (t.delivered_bytes * 8 / sc.duration_ms.max(1)) as u32,
+        mean_kbps: (means.iter().sum::<u64>() / count) as u32,
+        least_kbps: means.iter().min().copied().unwrap_or(0) as u32,
+        delivered_kbps: (sum(|t| t.delivered_bytes) * 8 / millis / count) as u32,
+        download_kbps: (runs.iter().map(|run| run.download_bytes).sum::<u64>() * 8
+            / millis
+            / runs.len() as u64) as u32,
         to90_s,
-        cuts: t.cuts,
-        probes: t.probes,
-        failed_probes: t.failed_probes,
-        lost_10min: t.lost_frames * 600_000 / sc.duration_ms.max(1),
-        queue_p95_ms,
-        over_link_pct: (over * 100 / t.offered.len().max(1)) as u32,
-        decisions: t.decisions.0,
+        cuts: sum(|t| u64::from(t.cuts)) as u32,
+        probes: sum(|t| u64::from(t.probes)) as u32,
+        failed_probes: sum(|t| u64::from(t.failed_probes)) as u32,
+        lost_10min: lost * 600 * u64::from(sc.stream.fps) / rest.1.max(1),
+        start_late_permille: (start.0 * 1_000 / start.1.max(1)) as u32,
+        late_permille: (rest.0 * 1_000 / rest.1.max(1)) as u32,
+        delay_p50_us: percentile(&delays, 50),
+        delay_p99_us: percentile(&delays, 99),
+        repair_permille: (sum(|t| t.packets.1) * 1_000 / sum(|t| t.packets.0).max(1)) as u32,
+        queue_p95_ms: percentile(&queue, 95) / 1_000,
+        over_link_pct: (over * 100 / seconds.max(1)) as u32,
+        decisions: decisions.0,
     }
 }

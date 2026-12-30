@@ -7,15 +7,35 @@
 //! tolerance. A change that moves a cell re-blesses `baseline.tsv` in the same diff
 //! (`ABR_SIM_BLESS=1`) and the reviewer reads which rows moved and why.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use super::{HEADER, run, scenarios};
 
 const BASELINE: &str = include_str!("baseline.tsv");
 
 fn table() -> String {
     let mut out = String::from(HEADER);
-    for sc in scenarios::all() {
+    let rows = scenarios::all();
+    let next = AtomicUsize::new(0);
+    let work = || {
+        std::iter::from_fn(|| {
+            let n = next.fetch_add(1, Ordering::Relaxed);
+            rows.get(n).map(|sc| (n, run(sc).row(sc.name)))
+        })
+        .collect::<Vec<_>>()
+    };
+    let mut done = std::thread::scope(|scope| {
+        let threads = std::thread::available_parallelism().map_or(1, usize::from);
+        let threads: Vec<_> = (0..threads).map(|_| scope.spawn(work)).collect();
+        let done = threads
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap());
+        done.collect::<Vec<_>>()
+    });
+    done.sort_unstable();
+    for (_, row) in done {
         out.push('\n');
-        out.push_str(&run(&sc).row(sc.name));
+        out.push_str(&row);
     }
     out.push('\n');
     out
@@ -37,7 +57,7 @@ mod tests {
     #[test]
     #[cfg_attr(
         not(all(target_os = "windows", target_arch = "x86_64")),
-        ignore = "blessed on x86_64 Windows; another libm may move a controller's powf/exp by a bit"
+        ignore = "compared on x86_64 Windows; another libm may move a controller's powf/exp by a bit"
     )]
     fn the_baseline_is_what_todays_controllers_do() {
         let got = table();
@@ -46,17 +66,110 @@ mod tests {
             std::fs::write(path, &got).expect("rewrite the baseline");
             return;
         }
-        for (want, row) in BASELINE.lines().zip(got.lines()) {
-            assert_eq!(
-                want, row,
-                "baseline row moved: re-bless it deliberately. The table is now\n{got}"
-            );
-        }
-        assert_eq!(
-            BASELINE.lines().count(),
-            got.lines().count(),
-            "the scenario table and the baseline have different rows"
+        assert!(
+            BASELINE.lines().eq(got.lines()),
+            "the controllers do something else now, saved > new:\n{}\nIf every one of these is \
+             meant, save them and say why in the commit:\nABR_SIM_BLESS=1 python tools/dev.py cargo \
+             -- test -p butterpollo-media-policy --locked --lib abr_sim -- --include-ignored\n\
+             The table is now\n{got}",
+            moved(&got)
         );
+    }
+
+    fn cells(row: &str) -> impl Iterator<Item = &str> {
+        row.split('\t')
+    }
+
+    /// The rows that are not as they were saved, with the cells that differ.
+    fn moved(new: &str) -> String {
+        let row = |table: &'static str, name| table.lines().find(|r| cells(r).next() == name);
+        let gone = BASELINE.lines().map(|old| cells(old).next().unwrap());
+        let gone = gone.filter(|name| !new.lines().any(|row| cells(row).next() == Some(name)));
+        let gone = gone.map(|name| format!("{name}: gone\n"));
+        let moved = new
+            .lines()
+            .filter(|new| !BASELINE.lines().any(|old| old == *new));
+        let moved = moved.map(|new| {
+            let name = cells(new).next();
+            let old = row(BASELINE, name).unwrap_or_default();
+            let differs = cells(HEADER).zip(cells(old).zip(cells(new)));
+            let differs = differs.filter(|(_, (a, b))| a != b);
+            let differs: Vec<_> = differs
+                .map(|(head, (a, b))| format!("{head} {a} > {b}"))
+                .collect();
+            format!("{}: {}\n", name.unwrap(), differs.join(", "))
+        });
+        moved.chain(gone).collect()
+    }
+
+    /// What no saved table may say, however it came about. A stream that its link carries with
+    /// ease keeps its bitrate; any other gets two fifths of what the link holds, and its bitrate
+    /// back once the link recovers. No link costs more than one picture in ten, or makes two in
+    /// three late.
+    #[test]
+    fn no_saved_scenario_does_harm() {
+        const EASE: [&str; 13] = [
+            "lan_1g",
+            "lan_10g_4k120",
+            "lan_random_loss",
+            "lan_burst_loss",
+            "wifi_neighbour_downloads_60fps",
+            "wifi_neighbour_downloads_480fps",
+            "wifi_neighbour_downloads_not_told_60fps",
+            "wifi_laptop_pauses_60fps",
+            "wifi_laptop_pauses_480fps",
+            "device_256kib_buffer_60fps",
+            "device_256kib_buffer_480fps",
+            "wifi_packets_overtake_60fps",
+            "way_becomes_18ms_longer_60fps",
+        ];
+        // Refused today. A controller that does better takes its scenarios off.
+        const KNOWN: [&str; 6] = [
+            // The downloads keep the router's queue full, and nothing gives way to them. The Wi-Fi
+            // swings so much that the stream gets under two fifths of what its median would hold.
+            "shared_100mbps_download_60fps",
+            "wifi_restaurant_swings_60fps",
+            "shared_100mbps_download_480fps",
+            "wifi_restaurant_swings_480fps",
+            // The host does not know what this encoder writes at least, and raises the repair
+            // share until both together are more than the link holds.
+            "encoder_lowest_14mbps_on_20mbps_60fps",
+            // The client tells of a 100 Mbps port and its user wants more. The host paces to the
+            // port, so nothing gets lost on the way; it skips every ninth picture instead, and
+            // `LinkRate` never hears of that.
+            "limited_100mbps_port_told_60fps",
+        ];
+        let column = |name| cells(HEADER).position(|head| head == name).unwrap();
+        let (mean, back) = (column("mean_kbps"), column("to90_s"));
+        let (lost, late) = (column("lost_10min"), column("late_permille"));
+        let rows: Vec<Vec<&str>> = BASELINE
+            .lines()
+            .skip(1)
+            .map(|r| cells(r).collect())
+            .collect();
+        let scenarios = scenarios::all();
+        assert!(
+            rows.iter()
+                .map(|row| row[0])
+                .eq(scenarios.iter().map(|sc| sc.name))
+        );
+        for name in EASE.iter().chain(&scenarios::NOISY) {
+            assert!(rows.iter().any(|row| row[0] == *name), "{name}");
+        }
+        let harmed = rows.iter().zip(&scenarios).filter(|(row, sc)| {
+            let cell = |i: usize| row[i].parse::<u32>().unwrap();
+            let least = if EASE.contains(&sc.name) {
+                sc.stream.requested_kbps
+            } else {
+                sc.achievable_kbps * 2 / 5
+            };
+            cell(mean) < least
+                || cell(back) == 99_999
+                || cell(lost) > sc.stream.fps * 60
+                || cell(late) > 667
+        });
+        let harmed: Vec<_> = harmed.map(|(_, sc)| sc.name).collect();
+        assert_eq!(harmed, KNOWN);
     }
 
     #[test]
@@ -101,11 +214,14 @@ mod tests {
     /// A stream over its path is held near the path and does not keep the queue full.
     #[test]
     fn a_wall_is_found_and_respected() {
-        for name in ["shallow_wall", "deep_buffer"] {
+        // Behind the 8 ms of queue `LinkRate` stays at the link's speed, in half of the seconds a
+        // little above it: repair packets make up for what is lost there.
+        for (name, over_link_pct, queue_ms) in [("shallow_wall", 67, 5), ("deep_buffer", 50, 300)] {
             let m = by_name(name);
             assert!(m.cuts >= 1, "{name}: {m:?}");
             assert!(m.mean_kbps < 75_000, "{name}: {m:?}");
-            assert!(m.over_link_pct < 50, "{name}: {m:?}");
+            assert!(m.over_link_pct < over_link_pct, "{name}: {m:?}");
+            assert!(m.queue_p95_ms <= queue_ms, "{name}: {m:?}");
         }
     }
 
@@ -123,13 +239,13 @@ mod tests {
     /// or a calm one.
     #[test]
     fn short_wifi_stalls_do_not_cut_under_congestion_control() {
-        for (name, kbps) in [
-            ("wifi_good_congestion", 150_000),
-            ("light_stalls_congestion", 40_000),
-        ] {
-            let m = by_name(name);
-            assert_eq!((m.cuts, m.mean_kbps), (0, kbps), "{name}: {m:?}");
-        }
+        let m = by_name("light_stalls_congestion");
+        assert_eq!((m.cuts, m.mean_kbps), (0, 40_000), "{m:?}");
+        // Here a stall loses packets, which raises the repair share, and the video gives a little
+        // for that.
+        let m = by_name("wifi_good_congestion");
+        assert_eq!(m.cuts, 0, "{m:?}");
+        assert!(m.mean_kbps >= 148_500, "{m:?}");
     }
 
     /// What congestion control is for: on a link that carries less than the stream it keeps
@@ -141,7 +257,7 @@ mod tests {
         assert!(delay.queue_p95_ms * 2 < on.queue_p95_ms, "{on:?} {delay:?}");
         assert!(delay.lost_10min < on.lost_10min, "{on:?} {delay:?}");
         assert!(delay.mean_kbps * 20 > on.mean_kbps * 17, "{on:?} {delay:?}");
-        // A game at half the stream's rate that sends the whole bitrate is no exception.
+        // A game at half the stream's rate whose pictures get more each is no exception.
         let raised = by_name("raised_wall_congestion");
         assert!(raised.cuts >= 1, "{raised:?}");
         assert!(
