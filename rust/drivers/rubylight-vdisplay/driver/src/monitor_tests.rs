@@ -180,8 +180,8 @@ fn departure_waits_for_a_replacement_that_already_took_the_worker() {
     *lock(&monitor.swap) = Some(SwapChainProcessor::new());
     let (worker, guard) = monitor.take_swap().unwrap();
     assert!(worker.is_some());
+    let (depart, departed) = std::sync::mpsc::channel();
     thread::scope(|scope| {
-        let (depart, departed) = std::sync::mpsc::channel();
         let removal = scope.spawn(|| {
             monitor.teardown();
             depart.send(()).unwrap();
