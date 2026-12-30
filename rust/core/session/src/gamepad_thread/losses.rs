@@ -174,6 +174,22 @@ pub(super) fn forget_lost<D: Driver, P: Pads<D::Source>>(
     true
 }
 
+// Only one open failure applies, even when the cause changes between retries.
+fn open_warning(warnings: &Warnings, current: Option<(&str, String)>) {
+    for code in [
+        "input_gamepad",
+        "input_gamepad_admin",
+        "input_gamepad_repair",
+    ] {
+        if current.as_ref().is_none_or(|(now, _)| *now != code) {
+            warnings.clear(code);
+        }
+    }
+    if let Some((code, message)) = current {
+        warnings.set(code, message);
+    }
+}
+
 /// Opens the driver, retrying faster while bounded PnP recovery is active.
 pub(super) fn open_driver<D: Driver, P: Pads<D::Source>>(
     shared: &Shared<D>,
@@ -185,7 +201,7 @@ pub(super) fn open_driver<D: Driver, P: Pads<D::Source>>(
     let now = Instant::now();
     match open() {
         Ok(mut opened) => {
-            shared.warnings.lock().unwrap().clear("input_gamepad");
+            open_warning(&shared.warnings.lock().unwrap(), None);
             shared.refused.store(false, Ordering::Release);
             losses.recovering = false;
             losses.open_failures = 0;
@@ -197,11 +213,8 @@ pub(super) fn open_driver<D: Driver, P: Pads<D::Source>>(
         }
         Err(error) => {
             losses.recovering = P::recovering_driver();
-            shared
-                .warnings
-                .lock()
-                .unwrap()
-                .set("input_gamepad", D::unavailable(&error));
+            let warning = D::open_warning(&error);
+            open_warning(&shared.warnings.lock().unwrap(), Some(warning));
             if P::refused_for_good(&error) {
                 shared.refused.store(true, Ordering::Release);
                 // A launch about to wait holds the queue: it sees this, or is woken.
@@ -232,4 +245,21 @@ pub(super) fn reopen_at(
         return None;
     }
     retry
+}
+
+#[test]
+fn gamepad_open_warning_tracks_the_latest_cause_and_clears_on_success() {
+    let warnings = Warnings::default();
+    for code in [
+        "input_gamepad_admin",
+        "input_gamepad_repair",
+        "input_gamepad",
+    ] {
+        open_warning(&warnings, Some((code, "details".into())));
+        let shown = warnings.snapshot();
+        assert_eq!(shown.len(), 1);
+        assert_eq!(shown[0].code, code);
+    }
+    open_warning(&warnings, None);
+    assert!(warnings.snapshot().is_empty());
 }

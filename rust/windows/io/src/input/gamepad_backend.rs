@@ -152,22 +152,47 @@ pub(super) fn unavailable(error: &anyhow::Error) -> String {
 /// What the stream says about a driver that won't open, with what fixes it.
 #[cfg(windows)]
 pub(super) fn unavailable(error: &anyhow::Error) -> String {
+    open_warning(error).1
+}
+
+#[cfg(windows)]
+pub(super) fn open_warning(error: &anyhow::Error) -> (&'static str, String) {
     if chosen_pad_missing(error) {
-        return unavailable_detail(
-            error,
-            None,
-            recovery::DevnodeState::Unknown,
-            recovery::RecoveryState::Idle,
+        // ViGEmBus is installed separately, so Rubylight setup cannot repair it.
+        let code = if error.downcast_ref::<XinputPadMissing>().is_some() {
+            "input_gamepad_repair"
+        } else {
+            "input_gamepad"
+        };
+        return (
+            code,
+            unavailable_detail(
+                error,
+                None,
+                recovery::DevnodeState::Unknown,
+                recovery::RecoveryState::Idle,
+            ),
         );
     }
     if refused_for_good(error) {
-        return administrator::CONTROLLERS.into();
+        return ("input_gamepad_admin", administrator::CONTROLLERS.into());
     }
-    unavailable_detail(
-        error,
-        gamepad_driver_problem(),
-        recovery::inspect(),
-        recovery::state(),
+    let device = recovery::inspect();
+    let state = recovery::state();
+    let code = if matches!(
+        without_interface(device),
+        GamepadDriver::Missing | GamepadDriver::Broken(_)
+    ) && matches!(
+        state,
+        recovery::RecoveryState::Idle | recovery::RecoveryState::Exhausted
+    ) {
+        "input_gamepad_repair"
+    } else {
+        "input_gamepad"
+    };
+    (
+        code,
+        unavailable_detail(error, gamepad_driver_problem(), device, state),
     )
 }
 #[cfg(all(test, windows))]

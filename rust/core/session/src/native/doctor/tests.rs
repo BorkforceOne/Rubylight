@@ -275,6 +275,15 @@ fn the_streams_warnings_reach_its_player_as_problems_until_the_host_clears_them(
     use crate::session::Warnings;
     let warnings = Warnings::default();
     assert!(problems(&warnings.snapshot()).is_empty());
+    for (code, expected) in [
+        ("input_gamepad", HostProblem::ControllerDriver),
+        ("input_gamepad_admin", HostProblem::ControllerAdmin),
+        ("input_gamepad_repair", HostProblem::ControllerRepair),
+    ] {
+        warnings.set(code, "local details");
+        assert_eq!(problems(&warnings.snapshot()), [expected]);
+        warnings.clear(code);
+    }
     // Two causes of one problem, a warning only the console shows, and a second problem.
     warnings.set(
         "input_gamepad",
@@ -298,11 +307,11 @@ fn the_streams_warnings_reach_its_player_as_problems_until_the_host_clears_them(
     );
     assert_eq!(
         told.problems,
-        [HostProblem::SoundUnavailable, HostProblem::ControllerDriver]
+        [HostProblem::SoundUnavailable, HostProblem::ControllerRepair]
     );
     let wire = serde_json::to_string(&told).unwrap();
     assert!(
-        wire.contains(r#""problems":["sound_unavailable","controller_driver"]"#)
+        wire.contains(r#""problems":["sound_unavailable","controller_repair"]"#)
             && !wire.contains("0x80070002"),
         "the kinds, never the host's own error text: {wire}"
     );
@@ -310,7 +319,7 @@ fn the_streams_warnings_reach_its_player_as_problems_until_the_host_clears_them(
     warnings.set("audio_game_only", "Game-only audio is unavailable");
     assert_eq!(
         problems(&warnings.snapshot()),
-        [HostProblem::AppSoundMissing, HostProblem::ControllerDriver],
+        [HostProblem::AppSoundMissing, HostProblem::ControllerRepair],
         "the PC's sound output is fine, so nobody is sent there"
     );
     warnings.clear("audio_game_only");

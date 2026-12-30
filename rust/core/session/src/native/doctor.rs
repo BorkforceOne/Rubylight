@@ -32,8 +32,6 @@ const PROBLEMS: &[(&str, HostProblem)] = &[
     ("audio_game_only", HostProblem::AppSoundMissing),
     ("audio_route", HostProblem::SoundUnavailable),
     ("audio_ping", HostProblem::SoundNotConnected),
-    ("input_gamepad", HostProblem::ControllerDriver),
-    ("input_gamepad_driver", HostProblem::ControllerDriver),
     ("input_initialization", HostProblem::InputNotReady),
     ("input_injection", HostProblem::InputBlocked),
     ("input_permission_controller", HostProblem::InputNotAllowed),
@@ -55,6 +53,18 @@ pub fn problems(warnings: &[Warning]) -> Vec<HostProblem> {
         .filter(|(code, _)| warnings.iter().any(|warning| warning.code == *code))
         .map(|&(_, problem)| problem)
         .collect();
+    // A previous lost handle can still be reported while a new open fails.
+    if let Some((_, problem)) = [
+        ("input_gamepad_admin", HostProblem::ControllerAdmin),
+        ("input_gamepad_repair", HostProblem::ControllerRepair),
+        ("input_gamepad_driver", HostProblem::ControllerRepair),
+        ("input_gamepad", HostProblem::ControllerDriver),
+    ]
+    .into_iter()
+    .find(|(code, _)| warnings.iter().any(|w| w.code == *code))
+    {
+        problems.push(problem);
+    }
     problems.sort_unstable();
     problems.dedup();
     problems

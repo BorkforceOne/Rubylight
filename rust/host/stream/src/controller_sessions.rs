@@ -691,6 +691,8 @@ fn prepare_with_timeout(
 /// USB/IP, and whatever else refused the controller.
 fn not_ready(warnings: &[Warning]) -> String {
     let reason = [
+        "input_gamepad_admin",
+        "input_gamepad_repair",
         "input_gamepad",
         "input_gamepad_driver",
         "input_dualsense",
