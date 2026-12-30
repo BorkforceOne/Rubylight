@@ -1,3 +1,9 @@
+On 2026-12-30 RamazanKara's Rubylight (formerly Butterpollo,
+https://github.com/RamazanKara/Rubylight) added HEVC startup diagnostics in
+client/protocol/client/src/{session/video.rs,video/mod.rs,video/depacketizer.rs,
+control/session/fec.rs}, based on moonlight-common-c by Cameron Gutman and
+contributors (GPL-3.0).
+
 2026-12-30 — Nightjar updated rotation in GameVideoOutput.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
 
 2026-12-30 — Nightjar limited screen measurements in binding/video/MediaCodecDecoderRenderer.java and MediaCodecVsyncPacer.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).

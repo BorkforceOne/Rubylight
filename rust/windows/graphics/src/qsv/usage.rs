@@ -1,24 +1,38 @@
 //! First HEVC picture headers and how much of its bitrate the encoder really uses.
 //!
 //! At a constant bitrate Intel's encoder fills up what a picture leaves over with zero bytes, and
-//! those are sent too. So a stream can show 60 Mbps while its pictures have two and look blurred. A
+//! the host removes them before sending. A stream can show 60 Mbps while its pictures use two. A
 //! driver may also run at another rate than the one it was opened with. Neither shows elsewhere.
 
 use butterpollo_media_policy::{dvr::nal, rtsp::Negotiated};
 
 /// Inspect the first picture after reference repair, without logging any picture data.
-pub(super) fn hevc_start(bytes: &[u8]) {
+pub(super) fn hevc_start(bytes: &[u8], stream: &Negotiated) {
     let mut vps = false;
     let mut pps = false;
     let mut sps = None;
     let mut slice = None;
+    let mut prefix = [(0u8, 0usize); 8];
+    let mut count = 0;
+    let mut slice_offset = None;
+    let mut first_segment = None;
     for unit in nal::units(bytes) {
-        match nal::hevc_type(unit) {
-            Some(nal::HEVC_VPS) => vps = true,
-            Some(nal::HEVC_PPS) => pps = true,
-            Some(nal::HEVC_SPS) => sps = nal::hevc_sps(unit),
-            Some(kind @ 0..=31) => {
+        let Some(kind) = nal::hevc_type(unit) else {
+            continue;
+        };
+        let offset = unit.as_ptr().addr() - bytes.as_ptr().addr();
+        if let Some(slot) = prefix.get_mut(count) {
+            *slot = (kind, offset);
+            count += 1;
+        }
+        match kind {
+            nal::HEVC_VPS => vps = true,
+            nal::HEVC_PPS => pps = true,
+            nal::HEVC_SPS => sps = nal::hevc_sps(unit),
+            0..=31 => {
                 slice = Some(kind);
+                slice_offset = Some(offset);
+                first_segment = unit.get(2).map(|byte| byte & 0x80 != 0);
                 break;
             }
             _ => {}
@@ -28,9 +42,27 @@ pub(super) fn hevc_start(bytes: &[u8]) {
         vps,
         pps,
         ?slice,
+        ?slice_offset,
+        ?first_segment,
+        nal_type_offsets = ?&prefix[..count],
+        payload_bytes = bytes.len(),
+        first_packet_bytes = first_packet_bytes(stream),
+        gf16 = stream.fec_gf16,
         ?sps,
         "Intel Quick Sync first HEVC picture"
     );
+}
+
+/// Access-unit bytes that fit before the first packet boundary, excluding the frame header.
+fn first_packet_bytes(stream: &Negotiated) -> usize {
+    let shard = if stream.fec_gf16 {
+        butterpollo_media_policy::fec_gf16::slice_bytes(stream.packet_size).unwrap_or(0)
+    } else {
+        stream.packet_size.saturating_sub(16)
+    };
+    shard.saturating_sub(butterpollo_media_policy::pyrowave::frame_header_bytes(
+        stream.capture_timing,
+    ))
 }
 
 const SECONDS: u32 = 10;
@@ -179,6 +211,20 @@ mod tests {
             fps: 60,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn hevc_start_tracks_the_first_packet_boundary() {
+        let mut coded = Negotiated {
+            codec: 1,
+            packet_size: 1392,
+            ..stream()
+        };
+        assert_eq!(first_packet_bytes(&coded), 1368);
+        coded.capture_timing = true;
+        assert_eq!(first_packet_bytes(&coded), 1360);
+        coded.fec_gf16 = true;
+        assert_eq!(first_packet_bytes(&coded), 1352);
     }
 
     fn written(real: usize, all: usize) -> Vec<u8> {
