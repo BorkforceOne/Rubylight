@@ -34,6 +34,10 @@ MediaCodecTelemetry,FrameLatencyStats,LatencyRecording}.java and
 preferences/StreamSettingsChrome.java (Moonlight Android, Cameron Gutman
 and contributors, GPL-3.0).
 
+2026-12-30 — Nightjar's stream report counts the wait at a full decoder queue in
+client/app/src/main/java/com/limelight/binding/video/MediaCodecTelemetry.java
+(Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
 2026-12-30 — Nightjar updated heat handling in GameAdaptation.java,
 GameRateChangeControl.java and binding/video/{MediaCodecDecoderRenderer,
 MediaCodecTelemetry,MediaCodecVulkanHelper}.java (Moonlight Android, Cameron
