@@ -200,10 +200,12 @@ fn report_mode_with(
     } else {
         warnings.clear("display_resolution");
     }
+    // A virtual display runs at the device's measured refresh, up to half a percent off nominal.
+    let slower = NOMINAL_RATE_TOLERANCE_MHZ.max(crate::client_refresh::farthest(stream_rate));
     if requested
         .1
         .is_some_and(|rate| !refresh_matches(rate, actual.2))
-        || actual.2.saturating_add(NOMINAL_RATE_TOLERANCE_MHZ) < stream_rate
+        || actual.2.saturating_add(slower) < stream_rate
     {
         let hertz = |rate: u32| f64::from(rate) / 1000.;
         if let Some(only) = only_virtual {

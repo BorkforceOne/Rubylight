@@ -107,16 +107,29 @@ pub fn kind(fixed: bool, request: &VirtualDisplayRequest<'_>) -> Kind {
 pub struct Prepared {
     /// What the launch named.
     pub named: Option<String>,
-    /// It was not there, so the display is the host's choice.
-    pub missed: bool,
+    /// The device name that monitor had, such as `\\.\DISPLAY1`. `None`: it was not there, so the
+    /// display is the host's choice.
+    pub shown_as: Option<String>,
 }
 
 impl Prepared {
     /// Whether a launch that names `named` may take the display: one made on that monitor while it
-    /// is still `on`, and one that got the host's choice because the monitor was missing while it
-    /// still is. `on` is `None` when the monitors cannot be read, which changes nothing.
-    pub fn serves(&self, named: Option<&str>, on: Option<bool>) -> bool {
-        self.is_for(named) && (named.is_none() || on.is_none_or(|on| on != self.missed))
+    /// is still there under the same device name, and one that got the host's choice because the
+    /// monitor was missing while it still is. A monitor that comes back after it was unplugged can
+    /// have another device name, and its old one can be another monitor's, which the display would
+    /// then show. `now` is the name it has, or that it is not on; without, the monitors cannot be
+    /// read, which changes nothing.
+    pub fn serves(&self, named: Option<&str>, now: Option<Option<&str>>) -> bool {
+        let same = |now: Option<&str>| match (self.shown_as.as_deref(), now) {
+            (Some(then), Some(now)) => then.eq_ignore_ascii_case(now),
+            (then, now) => then.is_none() && now.is_none(),
+        };
+        self.is_for(named) && (named.is_none() || now.is_none_or(same))
+    }
+
+    /// Whether the launch named a monitor that was not there.
+    pub fn missed(&self) -> bool {
+        self.named.is_some() && self.shown_as.is_none()
     }
 
     /// Whether the display was prepared for a launch that names `named`.
@@ -220,27 +233,33 @@ mod tests {
 
     #[test]
     fn a_kept_display_serves_only_the_monitor_it_was_made_for() {
+        let (one, two) = (Some(r"\\.\DISPLAY1"), Some(r"\\.\DISPLAY2"));
         let host = Prepared::default();
+        assert!(!host.missed());
         assert!(host.serves(None, None));
-        assert!(!host.serves(Some("a"), Some(true)));
+        assert!(!host.serves(Some("a"), Some(one)));
         let on_a = Prepared {
             named: Some("a".into()),
-            missed: false,
+            shown_as: one.map(str::to_owned),
         };
-        assert!(on_a.serves(Some("A"), Some(true)));
-        assert!(!on_a.serves(Some("b"), Some(true)));
+        assert!(!on_a.missed());
+        assert!(on_a.serves(Some("A"), Some(one)));
+        assert!(!on_a.serves(Some("b"), Some(one)));
         assert!(!on_a.serves(None, None));
+        // Its old name is another monitor's now.
+        assert!(!on_a.serves(Some("a"), Some(two)));
         // Unplugged since: its picture is gone.
-        assert!(!on_a.serves(Some("a"), Some(false)));
+        assert!(!on_a.serves(Some("a"), Some(None)));
         // Monitors that cannot be read are no reason to leave a display that works.
         assert!(on_a.serves(Some("a"), None));
         // A reconnect keeps the host's choice until the monitor is back.
         let missed = Prepared {
-            missed: true,
+            shown_as: None,
             ..on_a
         };
-        assert!(missed.serves(Some("a"), Some(false)));
+        assert!(missed.missed());
+        assert!(missed.serves(Some("a"), Some(None)));
         assert!(missed.serves(Some("a"), None));
-        assert!(!missed.serves(Some("a"), Some(true)));
+        assert!(!missed.serves(Some("a"), Some(one)));
     }
 }

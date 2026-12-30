@@ -192,15 +192,15 @@ fn tell(launch: &Launch, reason: Option<Reason>) {
 /// What a launch asks of a display that was kept for its device.
 pub(super) struct Wanted<'a> {
     choice: Choice<'a>,
-    /// Whether the monitor it names is on, `None` when that is not known.
-    on: Option<bool>,
+    /// The device name of the monitor it names, or that it is not on. `None` when that is not known.
+    now: Option<Option<String>>,
 }
 
 impl<'a> Wanted<'a> {
     /// Reads the PC's monitors only for a launch that names the one its display was kept for.
     pub(super) fn of(h: &Shared, launch: &'a Launch, app: Option<&App>, config: &Config) -> Self {
         let choice = choice(launch, app, config);
-        let on = match choice {
+        let now = match choice {
             Choice::Named(name) => h
                 .app_display
                 .lock()
@@ -210,8 +210,11 @@ impl<'a> Wanted<'a> {
                 .then_some(name),
             _ => None,
         }
-        .and_then(|name| Some(policy::find(&monitors(h).ok()?, name).is_some()));
-        Self { choice, on }
+        .and_then(|name| {
+            let all = monitors(h).ok()?;
+            Some(policy::find(&all, name).map(|monitor| monitor.shown.name.clone()))
+        });
+        Self { choice, now }
     }
 
     /// Whether the display `kept` serves it.
@@ -221,7 +224,7 @@ impl<'a> Wanted<'a> {
             Choice::Named(name) => Some(name),
             _ => None,
         };
-        kept.serves(named, self.on)
+        kept.serves(named, self.now.as_ref().map(Option::as_deref))
     }
 
     /// Tells the device that takes `kept` again why it does not show the monitor it named.
@@ -231,7 +234,7 @@ impl<'a> Wanted<'a> {
             if matches!(self.choice, Choice::Denied(_)) {
                 Some(MAY_NOT_CHOOSE)
             } else {
-                kept.missed.then_some(MONITOR_IS_OFF)
+                kept.missed().then_some(MONITOR_IS_OFF)
             },
         );
     }
@@ -262,9 +265,9 @@ pub(super) fn pick(h: &Shared, launch: &Launch, app: Option<&App>, config: &Conf
         }
         Choice::Named(monitor) => monitor,
     };
-    let prepared = |missed| Prepared {
+    let prepared = |shown_as| Prepared {
         named: Some(wanted.to_owned()),
-        missed,
+        shown_as,
     };
     let all = monitors(h)
         .inspect_err(|error| tracing::warn!(%client, error = %format!("{error:#}"), "the PC's monitors could not be read for a launch that names one"))
@@ -274,14 +277,14 @@ pub(super) fn pick(h: &Shared, launch: &Launch, app: Option<&App>, config: &Conf
         tell(launch, Some(MONITOR_IS_OFF));
         return Picked {
             output: None,
-            prepared: prepared(true),
+            prepared: prepared(None),
         };
     };
     tell(launch, None);
     tracing::info!(%client, monitor = %found.shown.name, name = %found.shown.friendly_name, "streaming the monitor this launch names");
     Picked {
         output: Some(found.shown.id.clone()),
-        prepared: prepared(false),
+        prepared: prepared(Some(found.shown.name.clone())),
     }
 }
 
