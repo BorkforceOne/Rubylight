@@ -370,6 +370,12 @@ pub(super) trait EncoderOutput {
     fn backlog(&self) -> usize;
     fn backlog_limit(&self) -> usize;
     fn log_stall(&self);
+    /// A Linux driver can abort the process on a video ring reset. Never
+    /// start another hardware encoder beside one that has stopped answering.
+    #[cfg(target_os = "linux")]
+    fn stop_on_timeout(&self) -> Option<fn()> {
+        None
+    }
     fn input_pending(&self) -> bool {
         false
     }
@@ -412,6 +418,12 @@ impl EncoderOutput for Encoder {
     }
     fn log_stall(&self) {
         self.log_stall();
+    }
+    #[cfg(target_os = "linux")]
+    fn stop_on_timeout(&self) -> Option<fn()> {
+        (self.backend() != "software").then_some(|| {
+            DeviceLost::latch();
+        })
     }
     fn input_pending(&self) -> bool {
         self.input_pending()
@@ -784,6 +796,22 @@ impl EncoderRecovery {
             return Ok(None);
         }
         if timer.expired(at, self.recreations, || active.input_pending()) {
+            #[cfg(target_os = "linux")]
+            if let Some(stop) = active.stop_on_timeout() {
+                // A cold shader can exceed the first recovery interval. Give
+                // the same encoder the full existing allowance, once.
+                if timer.elapsed(at)
+                    < butterpollo_media_policy::stream_policy::encoder_stall_limit(u32::MAX)
+                {
+                    self.full_backlog = Some(timer);
+                    return Ok(Some(output));
+                }
+                stop();
+                active.log_stall();
+                let reason = crate::win_bridge::GPU_STOPPED;
+                warnings.set("encoder_recovery", reason);
+                return Err(EncoderFailure(reason).into());
+            }
             if self.card_silent() {
                 active.log_stall();
                 self.hold(at);

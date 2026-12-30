@@ -79,6 +79,7 @@ pub(super) struct Worker {
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
     patience: Duration,
+    hardware: bool,
     on_gpu: bool,
 }
 impl Worker {
@@ -92,6 +93,7 @@ impl Worker {
     ) -> Result<Self> {
         let shared = Arc::new(Shared::new(settings.whole_frames)?);
         let state = shared.clone();
+        let hardware = settings.backend != native::Backend::Software;
         let thread = std::thread::Builder::new()
             .name("encoder".into())
             .spawn(move || {
@@ -192,6 +194,7 @@ impl Worker {
             shared,
             thread: Some(thread),
             patience: PATIENCE,
+            hardware,
             on_gpu,
         })
     }
@@ -280,7 +283,12 @@ impl Worker {
         let timer = crate::timing::Timer::new()?;
         let until = Instant::now() + std::time::Duration::from_secs(10);
         while self.backlog() > 0 {
-            anyhow::ensure!(Instant::now() < until, "the encoder does not answer");
+            if Instant::now() >= until {
+                if self.hardware {
+                    return Err(crate::device_loss::DeviceLost::latch().into());
+                }
+                anyhow::bail!("the encoder does not answer");
+            }
             self.shared.signal.reset()?;
             if self.backlog() > 0 {
                 let turn = Instant::now() + std::time::Duration::from_millis(100);
@@ -320,6 +328,10 @@ impl Drop for Worker {
             return;
         };
         if !join_within(thread, self.patience) {
+            // The short hand-off used when leaving a desktop is not a hang.
+            if self.hardware && self.patience == PATIENCE {
+                tracing::error!("{}", crate::device_loss::DeviceLost::latch());
+            }
             tracing::warn!("the graphics driver does not answer; its encoder is left behind");
         }
     }
@@ -933,6 +945,7 @@ mod tests {
             shared: Arc::new(Shared::new(true).unwrap()),
             thread: None,
             patience: PATIENCE,
+            hardware: false,
             on_gpu: true,
         }
     }
