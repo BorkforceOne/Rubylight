@@ -31,6 +31,7 @@ Internal engineering design specifications for Rubylight and Nightjar 7.x and 8.
 | [44-two-games-on-one-tv.md](44-two-games-on-one-tv.md) | Two windowed games from one Windows PC | In progress |
 | [45-automatic-settings.md](45-automatic-settings.md) | Automatic stream settings and manual overrides | In progress |
 | [48-launch-monitor.md](48-launch-monitor.md) | Pick the PC's monitor before the stream starts | Implemented, awaiting device verification |
+| [49-measured-start.md](49-measured-start.md) | Choose a stream from local measurements | Shared decision only |
 
 ## Finished designs
 
