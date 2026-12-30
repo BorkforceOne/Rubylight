@@ -1,0 +1,186 @@
+---
+/** The whole page /nightjar/plugins/ in one language: every look on a screen it was made for and on a phone, then how to
+ *  try one, and how to make one. */
+import { Image } from 'astro:assets'
+import Button from '@/components/Button.astro'
+import Frame from '@/components/nightjar/Frame.astro'
+import PageHead from '@/components/PageHead.astro'
+import { links } from '@/data/links.ts'
+import { frameOf, looks, said, shots } from '@/data/looks.ts'
+import { type Lang, to } from '@/i18n/routes.ts'
+import Page from '@/layouts/Page.astro'
+import { words } from './text.ts'
+
+interface Props {
+  lang: Lang
+}
+const { lang } = Astro.props
+const t = words[lang]
+/** Almanac is about the page of a game, all others about Home. */
+const page = (id: string) => (id === 'almanac' ? 'game' : 'home')
+---
+
+<Page lang={lang} route="plugins" title={t.title} description={t.description}>
+  <PageHead title={t.head} lead={t.lead} seed={6} low />
+  <div class="wrap looks">
+    {
+      looks.map((look, i) => {
+        const { summary, description, colors } = said(look, lang)
+        const device = frameOf(look)
+        const alt = (on: keyof typeof t.alt) => t.alt[on].replace('{name}', look.name)
+        return (
+          <section class="look" id={look.id} aria-labelledby={`${look.id}-title`}>
+            <div class="pictures">
+              <Frame device={device}>
+                {shots(look, device === 'tv' ? 'tv' : 'desktop', page(look.id)).map(({ time, image }) => (
+                  <Image class={time} src={image} alt={alt(device)} widths={[320, image.width]} sizes="(min-width: 1240px) 640px, (min-width: 860px) 52vw, 92vw" loading={i || time ? 'lazy' : 'eager'} />
+                ))}
+              </Frame>
+              <div class="phone">
+                <Frame device="phone">
+                  {shots(look, 'phone', page(look.id)).map(({ time, image }) => (
+                    <Image class={time} src={image} alt={alt('phone')} width={image.width} loading="lazy" />
+                  ))}
+                </Frame>
+              </div>
+            </div>
+            <div class="text">
+              <h2 class="headline" id={`${look.id}-title`}>{look.name}</h2>
+              <p class="lead">{summary}</p>
+              <p>{description}</p>
+              <dl>
+                <div><dt>{t.best}</dt><dd>{look.best.map((one) => t.devices[one]).join(', ')}</dd></div>
+                <div>
+                  <dt>{t.colors}</dt>
+                  <dd class="colors">{colors.map(({ name, accent }) => <span><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6.5" fill={accent} stroke="currentColor" stroke-opacity="0.35" /></svg>{name}</span>)}</dd>
+                </div>
+                {look.author !== 'RamazanKara' && <div><dt>{t.by}</dt><dd>{look.author}</dd></div>}
+              </dl>
+            </div>
+          </section>
+        )
+      })
+    }
+    <p class="fine">{t.sample}</p>
+  </div>
+  <div class="wrap ways">
+    <section aria-labelledby="try-title">
+      <h2 class="headline" id="try-title">{t.try.title}</h2>
+      <p class="lead">{t.try.lead}</p>
+      <p>{t.try.back}</p>
+      <p class="on"><Button href={to('nightjar', lang, 'get')} kind="primary" size="large" icon="down" lang={lang}>{t.try.get}</Button></p>
+    </section>
+    <section aria-labelledby="own-title">
+      <h2 class="headline" id="own-title">{t.own.title}</h2>
+      <p class="lead">{t.own.lead}</p>
+      <p>{t.own.more}</p>
+      <p class="on">
+        <Button href="/docs/nightjar/plugins/" size="large" lang={lang}>{t.own.guide}</Button>
+        <Button href={`${links.host}/tree/main/client/plugins`} size="large" lang={lang}>{t.own.source}</Button>
+      </p>
+    </section>
+  </div>
+</Page>
+
+<style>
+  .looks {
+    display: grid;
+    gap: var(--section);
+    padding-block: var(--stack) var(--section);
+  }
+
+  .look {
+    display: grid;
+    gap: var(--stack);
+    align-items: center;
+    padding-block: 0;
+    scroll-margin-block-start: calc(var(--head) + var(--space-4));
+  }
+
+  .pictures {
+    position: relative;
+    max-inline-size: 640px;
+    padding-block-end: clamp(20px, 4vw, 44px);
+  }
+
+  /* The phone leans on the larger screen, low at its edge. */
+  .phone {
+    position: absolute;
+    inset-block-end: 0;
+    inset-inline-end: 0;
+    inline-size: 21%;
+  }
+
+  .text > * + * {
+    margin-block-start: var(--space-4);
+  }
+
+  .lead {
+    color: var(--ink);
+  }
+
+  dl {
+    display: grid;
+    gap: var(--space-2);
+  }
+
+  dl > div {
+    display: grid;
+    grid-template-columns: 7.5em minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+
+  dd {
+    color: var(--ink);
+  }
+
+  .colors {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-1) var(--space-4);
+  }
+
+  .colors span {
+    display: inline-flex;
+    gap: var(--space-2);
+    align-items: center;
+  }
+
+  .ways {
+    display: grid;
+    gap: var(--stack);
+    padding-block-end: var(--section);
+  }
+
+  .ways section {
+    padding-block: 0;
+  }
+
+  .ways section > * + * {
+    margin-block-start: var(--space-4);
+  }
+
+  .on {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+
+  @media (min-width: 53.75em) {
+    .look {
+      grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+    }
+
+    .look:nth-of-type(even) .pictures {
+      order: 1;
+    }
+
+    .look:nth-of-type(even) {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    }
+
+    .ways {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+</style>

@@ -2013,6 +2013,30 @@ export const features: Feature[] = [
     guide: 'nightjar/console/#accessibility-on-android',
   },
   {
+    id: 'looks',
+    area: 'yours',
+    name: { en: 'Five new looks for Nightjar', de: 'Fünf neue Designs für Nightjar' },
+    text: {
+      en: 'One big Play button, soft colors, a night at the arcade, a quick list or a page for each game: try a look and keep the one you like. On Android 11 and newer.',
+      de: 'Ein großer Spielen-Knopf, sanfte Farben, eine Nacht in der Spielhalle, eine schnelle Liste oder eine Seite pro Spiel: Probier ein Design aus und behalte es. Auf Android ab 11.',
+    },
+    on: 'nightjar',
+    guide: 'nightjar/plugins/',
+    since: '8.3',
+  },
+  {
+    id: 'your-own-look',
+    area: 'yours',
+    name: { en: 'Design a look yourself', de: 'Gestalte dein eigenes Design' },
+    text: {
+      en: 'Copy one small text file, change colors, shapes and rows, and send it in on GitHub. Once we accept it, it comes with Nightjar for everybody.',
+      de: 'Kopier eine kleine Textdatei, änder Farben, Formen und Reihen und reich sie auf GitHub ein. Nehmen wir sie auf, kommt sie mit Nightjar zu allen.',
+    },
+    on: 'nightjar',
+    guide: 'nightjar/plugins/',
+    since: '8.3',
+  },
+  {
     id: 'no-account',
     area: 'yours',
     name: { en: 'Free, open source, no sign-up', de: 'Kostenlos, quelloffen, ohne Registrierung' },

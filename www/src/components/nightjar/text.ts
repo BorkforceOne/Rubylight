@@ -39,6 +39,7 @@ const en = {
     title: 'Your last game is already waiting.',
     lead: 'Open Nightjar, and the game you played last fills the screen. One press and you’re back in it. If the PC is asleep, Nightjar wakes it up first.',
     more: 'Below it are the games of all your PCs with their covers, even while a PC sleeps. With Rubylight they are sorted into rows for Steam, Epic Games, GOG and your other launchers.',
+    looks: 'Give it another look',
   },
 
   center: {
@@ -295,6 +296,7 @@ const de: typeof en = {
     title: 'Dein letztes Spiel wartet schon.',
     lead: 'Öffne Nightjar, und das Spiel vom letzten Mal füllt den Bildschirm. Ein Knopfdruck, und du bist wieder drin. Schläft der PC, weckt Nightjar ihn vorher auf.',
     more: 'Darunter stehen die Spiele all deiner PCs mit ihren Covern, auch wenn ein PC gerade schläft. Mit Rubylight sind sie nach Steam, Epic Games, GOG und deinen anderen Launchern geordnet.',
+    looks: 'Gib ihm ein neues Design',
   },
 
   center: {
