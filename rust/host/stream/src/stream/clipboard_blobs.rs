@@ -493,6 +493,12 @@ impl ClipboardBlobs {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn blob_count(&self, device: &str) -> usize {
+        let inner = self.inner.lock().unwrap();
+        inner.blobs.iter().filter(|b| b.device == device).count()
+    }
+
     /// Reads a blob by `id` if it belongs to `device` and has not expired.
     pub fn get_blob(&self, device: &str, id: &str) -> Option<(String, Bytes)> {
         if !is_hex_id(id, 1, 128) {

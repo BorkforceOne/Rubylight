@@ -1,8 +1,15 @@
 //! Clipboard HTTP bodies share the file-transfer pacer. Poll at most one slice
 //! ahead so a slow or cancelled paste never queues a whole file on the host.
+//! Both directions end within [`REFRESH`] once the device may not go on.
 
-use crate::{state::Shared, stream::clipboard_blobs::CopyProgress};
-use axum::body::{Body, Bytes, HttpBody};
+use crate::{
+    state::Shared,
+    stream::clipboard_blobs::{CLIPBOARD_BLOBS, CopyProgress},
+};
+use axum::{
+    body::{Body, Bytes, HttpBody},
+    http::StatusCode,
+};
 use butterpollo_input_policy::couch_menu::{Frame, Shared as Overlay};
 use hyper::body::{Frame as HttpFrame, SizeHint};
 use std::{
@@ -27,14 +34,44 @@ pub(super) struct Transfer {
     next_update: Instant,
     shown: Option<(Arc<Overlay>, Arc<Frame>)>,
     upload: bool,
-    read: Option<Download>,
+    access: Option<Access>,
+    /// When to check the access again, even while nothing arrives or the pacer holds a slice.
+    tick: Option<Pin<Box<Sleep>>>,
 }
 
-struct Download {
-    offer: bool,
-    file_permit: Option<SemaphorePermit<'static>>,
-    connection: super::Connection,
-    next_check: Instant,
+/// What a running transfer must still have.
+pub(super) struct Access {
+    pub connection: super::Connection,
+    /// The clipboard's files or their list, rather than an image.
+    pub file: bool,
+    /// The part of a paste that an upload is for.
+    pub ticket: Option<String>,
+    /// Held as long as the transfer runs.
+    pub _permit: Option<SemaphorePermit<'static>>,
+}
+
+/// The device may not go on with this transfer, and what to answer.
+#[derive(Debug)]
+struct Ended(StatusCode);
+
+impl std::fmt::Display for Ended {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("clipboard access ended")
+    }
+}
+
+impl std::error::Error for Ended {}
+
+/// The answer to a body that failed: what [`Ended`] says, else 400.
+pub(super) fn answer(error: &axum::Error) -> StatusCode {
+    let mut cause = Some(error as &(dyn std::error::Error + 'static));
+    while let Some(error) = cause {
+        if let Some(Ended(status)) = error.downcast_ref() {
+            return *status;
+        }
+        cause = error.source();
+    }
+    StatusCode::BAD_REQUEST
 }
 
 impl Transfer {
@@ -55,23 +92,37 @@ impl Transfer {
             progress,
             shown: None,
             upload,
-            read: None,
+            access: None,
+            tick: None,
         }
     }
 
-    pub(super) fn download(
-        mut self,
-        file_permit: Option<SemaphorePermit<'static>>,
-        offer: bool,
-        connection: super::Connection,
-    ) -> Body {
-        self.read = Some(Download {
-            file_permit,
-            offer,
-            connection,
-            next_check: Instant::now(),
-        });
+    pub(super) fn while_allowed(mut self, access: Access) -> Body {
+        self.access = Some(access);
         Body::new(self)
+    }
+
+    fn check(&self) -> Result<(), Ended> {
+        let Some(access) = &self.access else {
+            return Ok(());
+        };
+        let device =
+            super::clipboard_device(&self.host, &access.connection, self.upload, access.file);
+        if !matches!(device, Ok(id) if id == self.device) {
+            return Err(Ended(StatusCode::FORBIDDEN));
+        }
+        if !access.file {
+            super::image_access(&self.host, self.progress.total).map_err(Ended)?;
+        }
+        // A newer copy, on either side, gives the older paste up.
+        if let Some(ticket) = &access.ticket
+            && CLIPBOARD_BLOBS
+                .chunk_progress(&self.device, ticket)
+                .is_err()
+        {
+            return Err(Ended(StatusCode::NOT_FOUND));
+        }
+        Ok(())
     }
 
     pub(super) fn image(host: &Shared, device: &str, data: Bytes) -> Self {
@@ -134,51 +185,42 @@ impl HttpBody for Transfer {
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<HttpFrame<Bytes>, Self::Error>>> {
-        if self.tail.is_empty() {
-            let frame = match ready!(Pin::new(&mut self.source).poll_frame(cx)) {
+        let this = &mut *self;
+        while this
+            .tick
+            .as_mut()
+            .is_none_or(|tick| tick.as_mut().poll(cx).is_ready())
+        {
+            if let Err(ended) = this.check() {
+                return Poll::Ready(Some(Err(axum::Error::new(ended))));
+            }
+            this.tick = Some(Box::pin(tokio::time::sleep(REFRESH)));
+        }
+        if this.tail.is_empty() {
+            let frame = match ready!(Pin::new(&mut this.source).poll_frame(cx)) {
                 Some(Ok(frame)) => frame,
                 other => return Poll::Ready(other),
             };
-            self.tail = match frame.into_data() {
+            this.tail = match frame.into_data() {
                 Ok(data) => data,
                 Err(other) => return Poll::Ready(Some(Ok(other))),
             };
         }
-        let count = self.tail.len().min(SLICE);
-        if self.waiting.is_none() {
-            let delay = self.host.file_transfers.pace(&self.host, count as u64);
-            self.progress.arrived(delay);
+        let count = this.tail.len().min(SLICE);
+        if this.waiting.is_none() {
+            let delay = this.host.file_transfers.pace(&this.host, count as u64);
+            this.progress.arrived(delay);
             if !delay.is_zero() {
-                self.waiting = Some(Box::pin(tokio::time::sleep(delay)));
+                this.waiting = Some(Box::pin(tokio::time::sleep(delay)));
             }
         }
-        if let Some(wait) = &mut self.waiting {
+        if let Some(wait) = &mut this.waiting {
             ready!(wait.as_mut().poll(cx));
-            self.waiting = None;
+            this.waiting = None;
         }
-        let this = &mut *self;
-        if let Some(read) = &mut this.read
-            && Instant::now() >= read.next_check
-        {
-            let file = read.file_permit.is_some() || read.offer;
-            let permission = (1 << 17)
-                | if file {
-                    butterpollo_session::native::FILE_DOWNLOAD
-                } else {
-                    0
-                };
-            let allowed =
-                super::active_clipboard_device(&this.host, &read.connection, permission, file);
-            if !matches!(allowed, Ok(id) if id == this.device)
-                || (!file && super::image_access(&this.host, this.progress.total).is_err())
-            {
-                return Poll::Ready(Some(Err(axum::Error::new("clipboard access ended"))));
-            }
-            read.next_check = Instant::now() + REFRESH;
-        }
-        self.progress.done += count as u64;
-        self.update();
-        Poll::Ready(Some(Ok(HttpFrame::data(self.tail.split_to(count)))))
+        this.progress.done += count as u64;
+        this.update();
+        Poll::Ready(Some(Ok(HttpFrame::data(this.tail.split_to(count)))))
     }
 }
 
@@ -272,11 +314,12 @@ mod tests {
             .values
             .insert("file_transfer".into(), "true".into());
         let mut transfer = Transfer::new(&f.host, &stream.launch.client.uuid, body, copy, false)
-            .download(
-                Some(READS.try_acquire().unwrap()),
-                false,
-                f.connection(true),
-            );
+            .while_allowed(Access {
+                connection: f.connection(true),
+                file: true,
+                ticket: None,
+                _permit: Some(READS.try_acquire().unwrap()),
+            });
         assert_eq!(read(&mut transfer).await.len(), SLICE);
         assert!(READS.try_acquire().is_err());
         stream.stop();
@@ -300,7 +343,12 @@ mod tests {
             &stream.launch.client.uuid,
             Bytes::from(vec![1; SLICE * 2]),
         )
-        .download(None, false, f.connection(true));
+        .while_allowed(Access {
+            connection: f.connection(true),
+            file: false,
+            ticket: None,
+            _permit: None,
+        });
         assert_eq!(read(&mut body).await.len(), SLICE);
         stream.stop();
         tokio::time::sleep(REFRESH).await;
