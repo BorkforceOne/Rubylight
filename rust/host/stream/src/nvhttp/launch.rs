@@ -150,7 +150,13 @@ fn start_received(
     // and the client is the device's second screen (`as_requested`), which every session rule
     // treats as a device of its own, so it neither replaces the first screen's stream nor shares
     // its display. Only a launch of a paired, authorized device gets there.
-    let joins_running = control.is_none() && !resume && names_game(&h, requested, active.as_ref());
+    let names_running = |game: Option<&remote::Game>| {
+        control.is_none()
+            && game.is_some_and(|game| {
+                game.app.id == launch_steps::launch_target(&h, &args, requested)
+            })
+    };
+    let joins_running = !resume && names_running(active.as_ref());
     let mut invited_view = false;
     let mut guest_view_only = false;
     let authorized = validate_launch_client(&h, &connection, control, resume).or_else(|error| {
@@ -245,7 +251,7 @@ fn start_received(
         let active_now = remote_game(&h);
         let joins_game = resume
             || matches!(control, Some(Control::Resume | Control::RunningGame))
-            || (control.is_none() && names_game(&h, requested, active_now.as_ref()));
+            || names_running(active_now.as_ref());
         let guest = match h.device_guests.gate(
             &h,
             &crate::multiclient::Join {
@@ -266,7 +272,7 @@ fn start_received(
         let transition = h.launch_transition.lock().unwrap();
         let joins_now = resume
             || matches!(control, Some(Control::Resume | Control::RunningGame))
-            || (control.is_none() && names_game(&h, requested, remote_game(&h).as_ref()));
+            || names_running(remote_game(&h).as_ref());
         if guest.is_none() && plain && joins_now && h.device_guests.requires_guest_gate(&h, &client)
         {
             drop(transition);
@@ -293,7 +299,7 @@ fn start_received(
         invited_view,
         client.allows(butterpollo_session::state::LAUNCH_APPS),
         guest.is_some(),
-        h.app_id_now(requested),
+        launch_steps::launch_target(&h, &args, requested),
         running_app_id,
     ) {
         tracing::warn!(
@@ -412,6 +418,16 @@ fn start_received(
         let (role, app, app_id, coop) = timed("app lookup", || {
             resolve_launch_app(&h, &args, &client, requested, control, owner, resume)
         })?;
+        // A library reload inside resolve_launch_app can change the target
+        // after admission. Never turn that change into an unapproved join.
+        if guest.is_none()
+            && plain
+            && role == Role::Stream
+            && names_game(&h, app_id, remote_game(&h).as_ref())
+            && h.device_guests.requires_guest_gate(&h, &client)
+        {
+            return Err(still_closing(&h));
+        }
         if role != Role::InputOnly {
             timed("codec wait", || {
                 h.wait_for_startup_codecs_blocking(STARTUP_CODEC_WAIT)

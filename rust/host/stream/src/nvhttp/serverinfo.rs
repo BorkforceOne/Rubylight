@@ -334,6 +334,7 @@ pub fn serverinfo_response(
         ("PairStatus", u8::from(paired).to_string()),
         ("currentgame", current.to_string()),
         ("currentgameuuid", current_uuid),
+        ("GuestLaunchVersion", "1".into()),
         (
             "state",
             if current == 0 {

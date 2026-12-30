@@ -171,6 +171,22 @@ pub(super) fn plays_game(h: &Shared, device: &str) -> bool {
         .as_ref()
         .is_some_and(|game| device_uuid(&game.owner) == device_uuid(device))
 }
+/// Admission and launch must pick the same entry, including an old list's
+/// alias or a shortcut carrying both a number and a UUID.
+fn launch_entry<'a>(apps: &'a [App], id: u32, uuid: Option<&String>) -> Option<&'a App> {
+    apps.iter().find(|app| {
+        (id != 0 && (app.id() == id || app.aliases.contains(&id)))
+            || uuid.is_some_and(|uuid| {
+                !uuid.is_empty()
+                    && app.extra.get("uuid").and_then(serde_json::Value::as_str) == Some(uuid)
+            })
+    })
+}
+
+pub(super) fn launch_target(h: &Shared, args: &Args, requested: u32) -> u32 {
+    launch_entry(&h.apps.read().unwrap(), requested, args.get("appuuid")).map_or(requested, App::id)
+}
+
 pub fn resolve_launch_app(
     h: &Shared,
     args: &Args,
@@ -260,21 +276,9 @@ pub fn resolve_launch_app(
     } else {
         requested
     };
-    let app = h
-        .apps
-        .read()
-        .unwrap()
-        .iter()
-        .find(|a| {
-            a.id() == app_id
-                || a.aliases.contains(&app_id)
-                // A resume is of the running game, whatever the client still calls it.
-                || (!resume
-                    && args.get("appuuid").is_some_and(|id| {
-                        a.extra.get("uuid").and_then(serde_json::Value::as_str) == Some(id)
-                    }))
-        })
-        .cloned();
+    // A resume is of the running game, whatever the client still calls it.
+    let uuid = if resume { None } else { args.get("appuuid") };
+    let app = launch_entry(&h.apps.read().unwrap(), app_id, uuid).cloned();
     // A Resume or Running Game tile names only a way to reach the game, and a device's own game
     // is its own whatever it calls it. Anyone else who names another game asked before it changed.
     if resume
