@@ -237,6 +237,7 @@ async fn capabilities_list_the_radeon_features_only_with_a_worker() {
             "session.targeted_end",
             "session.couch_menu",
             "stream.doctor_v2",
+            "stream.measurement",
             "session.privacy_curtain",
             "session.monitor_switch",
             "stream.dvr.download",
