@@ -956,11 +956,16 @@ pub(super) fn prepare_launch_app(
                         config.get("dd_configuration_option", "verify_only"),
                         "ensure_active" | "ensure_primary" | "ensure_only_display"
                     );
-                    butterpollo_win_display::display::after_display_commands(
+                    if !butterpollo_win_display::display::after_display_commands(
                         &output,
                         activate,
                         || h.launch_stopped(),
-                    )?;
+                    )? {
+                        let message = "The desktop did not confirm the layout after preparation commands. Rubylight will use the displays visible to capture when the stream starts.";
+                        tracing::warn!(output, message);
+                        launch.warnings.set("display_layout", message);
+                        return Ok(());
+                    }
                     let prepared = timed("display preparation", || {
                         prepare_launch_display(h, args, launch)
                     })?;

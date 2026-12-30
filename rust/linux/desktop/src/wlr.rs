@@ -250,19 +250,26 @@ struct Link {
     connection: Connection,
     queue: QueueHandle<Watcher>,
 }
-static LINK: Mutex<Option<Arc<Link>>> = Mutex::new(None);
+static LINK: crate::discovery::Discovery<Link> = crate::discovery::Discovery::new();
 
 fn link() -> Result<Arc<Link>> {
-    let mut slot = LINK.lock().unwrap_or_else(PoisonError::into_inner);
-    let open = |link: &&Arc<Link>| {
-        let state = link.shared.state.lock();
-        !state.unwrap_or_else(PoisonError::into_inner).closed
-    };
-    if let Some(link) = slot.as_ref().filter(open) {
-        return Ok(link.clone());
-    }
-    *slot = None;
-    let connection = crate::connect()?;
+    LINK.get(
+        std::time::Instant::now() + Duration::from_millis(250),
+        |link| {
+            !link
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .closed
+        },
+        open_link,
+    )
+}
+fn open_link() -> Result<Arc<Link>> {
+    discover(crate::connect()?)
+}
+fn discover(connection: Connection) -> Result<Arc<Link>> {
     let mut events = connection.new_event_queue();
     let queue = events.handle();
     connection.display().get_registry(&queue, ());
@@ -289,7 +296,6 @@ fn link() -> Result<Arc<Link>> {
             watcher.with(|state| state.closed = true);
             shared.changed.notify_all();
         })?;
-    *slot = Some(link.clone());
     Ok(link)
 }
 pub(crate) fn available() -> bool {
@@ -410,4 +416,30 @@ fn configure(
         head.set_transform(turn);
     }
     Ok(())
+}
+
+#[test]
+fn silent_registry_does_not_block_the_next_reader() {
+    use std::{io::Read, os::unix::net::UnixStream, time::Instant};
+    static SLOT: crate::discovery::Discovery<Link> = crate::discovery::Discovery::new();
+    let (client, mut compositor) = UnixStream::pair().unwrap();
+    compositor
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let until = || Instant::now() + Duration::from_millis(30);
+    let result = SLOT.get(
+        until(),
+        |_| true,
+        move || discover(Connection::from_socket(client)?),
+    );
+    assert!(result.is_err());
+    // The real Wayland registry request is on the wire. Leave it unanswered.
+    compositor.read_exact(&mut [0; 8]).unwrap();
+    let start = Instant::now();
+    assert!(
+        SLOT.get(until(), |_| true, || panic!("duplicate registry"))
+            .is_err()
+    );
+    assert!(start.elapsed() < Duration::from_secs(1));
+    drop(compositor);
 }

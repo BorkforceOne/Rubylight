@@ -1,6 +1,9 @@
 //! What a stream changed of the displays, on disk until it is undone, so that a host that dies
 //! leaves nothing behind: the next start, or the process watching this one, puts it back.
-use crate::{display::Snapshot, lock_unpoisoned};
+use crate::{
+    display::{Identity, Monitor, Snapshot},
+    lock_unpoisoned,
+};
 use anyhow::{Context, Result};
 use butterpollo_media_policy::topology::Position;
 use rubylight_linux_desktop::{Change, Head, Mode};
@@ -20,6 +23,8 @@ pub struct RecoveryHooks {
 
 #[derive(Clone, Default, Serialize, Deserialize, PartialEq)]
 struct Settings {
+    #[serde(default)]
+    identity: Option<Identity>,
     name: String,
     mode: Option<(u32, u32, u32)>,
     scale: f64,
@@ -29,6 +34,7 @@ struct Settings {
 impl Settings {
     fn of(head: &Head) -> Self {
         Self {
+            identity: Some(Identity::of(head)),
             name: head.name.clone(),
             mode: head
                 .mode
@@ -37,6 +43,21 @@ impl Settings {
             transform: head.transform,
             hdr: head.hdr,
         }
+    }
+    fn verify(&self, id: &str, heads: &[Head]) -> Result<()> {
+        if let Some(identity) = &self.identity {
+            return identity.check(&self.name, heads);
+        }
+        // Older journals recorded only the public id in the map key.
+        anyhow::ensure!(
+            id != self.name
+                && heads
+                    .iter()
+                    .any(|head| head.name == self.name && Monitor::of(head).device_id == id),
+            "cannot verify the saved monitor {id} on {}, leaving its settings untouched",
+            self.name
+        );
+        Ok(())
     }
     fn change(&self) -> Change {
         Change {
@@ -143,11 +164,13 @@ fn undo(left: &mut Journal, directory: &Path, hooks: Option<RecoveryHooks>) -> R
             left.switched_on.clear();
         }
     }
-    left.displays.retain(|_, settings| {
+    left.displays.retain(|id, settings| {
         !desktop
             || !keep(
                 "display settings",
-                rubylight_linux_desktop::apply(&[settings.change()]),
+                rubylight_linux_desktop::apply_checked(&[settings.change()], |heads| {
+                    settings.verify(id, heads)
+                }),
             )
     });
     if desktop && !left.positions.is_empty() {
@@ -311,6 +334,27 @@ pub fn audio(pending: bool) -> Result<()> {
 }
 pub fn microphone(pending: bool) -> Result<()> {
     update(|state| state.live.microphone = pending)
+}
+
+#[test]
+fn interrupted_restore_keeps_the_serial_across_restart() {
+    let mut head = Head {
+        name: "DP-1".into(),
+        serial: "B".into(),
+        ..Default::default()
+    };
+    let id = Monitor::of(&head).device_id;
+    let saved = serde_json::to_string(&Settings::of(&head)).unwrap();
+    let mut settings: Settings = serde_json::from_str(&saved).unwrap();
+    for legacy in [false, true] {
+        if legacy {
+            settings.identity = None;
+        }
+        head.serial = "B".into();
+        assert!(settings.verify(&id, std::slice::from_ref(&head)).is_ok());
+        head.serial = "A".into();
+        assert!(settings.verify(&id, std::slice::from_ref(&head)).is_err());
+    }
 }
 
 #[cfg(test)]

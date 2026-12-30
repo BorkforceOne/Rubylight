@@ -480,18 +480,34 @@ fn preparation_undo_and_failed_preparation_keep_global_order_and_rollback() {
     std::fs::write(&trace, "").unwrap();
     #[cfg(target_os = "linux")]
     {
-        let error = super::launch_after_prep(&f.host, &app, &HashMap::new(), || {
-            assert_eq!(std::fs::read_to_string(&trace).unwrap(), "global\napp\n");
-            anyhow::bail!("display never appeared")
-        })
-        .err()
-        .unwrap();
-        assert_eq!(error.to_string(), "display never appeared");
-        assert_eq!(
-            std::fs::read_to_string(&trace).unwrap(),
-            "global\napp\nundo-app\nundo-global\n"
-        );
-        std::fs::write(&trace, "").unwrap();
+        for cancel in [false, true] {
+            let error = super::launch_after_prep(&f.host, &app, &HashMap::new(), || {
+                assert_eq!(std::fs::read_to_string(&trace).unwrap(), "global\napp\n");
+                if cancel {
+                    butterpollo_win_display::display::after_display_commands(
+                        "DP-1",
+                        false,
+                        || true,
+                    )?;
+                }
+                anyhow::bail!("display never appeared")
+            })
+            .err()
+            .unwrap();
+            assert_eq!(
+                error.to_string(),
+                if cancel {
+                    super::LAUNCH_STOPPED
+                } else {
+                    "display never appeared"
+                }
+            );
+            assert_eq!(
+                std::fs::read_to_string(&trace).unwrap(),
+                "global\napp\nundo-app\nundo-global\n"
+            );
+            std::fs::write(&trace, "").unwrap();
+        }
     }
     app.prep.push(PrepCommand {
         r#do: if cfg!(windows) { "exit /b 7" } else { "exit 7" }.into(),

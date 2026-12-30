@@ -305,11 +305,15 @@ impl Guard {
         let entry = all
             .get_mut(&self.output)
             .context("the display is not held")?;
+        let original = super::Identity::of(&entry.before);
+        original.check(&self.output, std::slice::from_ref(&monitor.head))?;
         crate::display_recovery::display_changing(&self.identity, &entry.before)?;
         let mut change = Change::of(&self.output);
         edit(&mut change, &monitor);
         entry.change(change, |change| {
-            desktop::apply(std::slice::from_ref(change))
+            desktop::apply_checked(std::slice::from_ref(change), |now| {
+                original.check(&self.output, now)
+            })
         })
     }
     /// Give this running stream's display another HDR state (`requested`, or without one what it
@@ -603,7 +607,26 @@ fn give_back(entry: &Changed) -> Result<()> {
         .iter()
         .find(|head| head.name == entry.before.name)
         .context("the display is not connected")?;
-    desktop::apply(&[entry.undo(now)])
+    desktop::apply_checked(&[entry.undo(now)], |heads| {
+        verify_original(&entry.before, heads)
+    })
+}
+
+fn verify_original(before: &Head, heads: &[Head]) -> Result<()> {
+    super::Identity::of(before).check(&before.name, heads)
+}
+
+#[test]
+fn returning_settings_requires_the_original_serial() {
+    let before = Head {
+        name: "DP-1".into(),
+        serial: "B".into(),
+        ..Default::default()
+    };
+    let mut now = before.clone();
+    assert!(verify_original(&before, std::slice::from_ref(&now)).is_ok());
+    now.serial = "A".into();
+    assert!(verify_original(&before, &[now]).is_err());
 }
 /// The displays that are on, with those moved for remote monitors in their own places.
 pub fn baseline_nodes() -> Result<Vec<Node>> {
