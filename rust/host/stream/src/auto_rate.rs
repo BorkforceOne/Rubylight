@@ -189,7 +189,7 @@ fn port(h: &Shared) -> Option<u16> {
 
 pub fn idle(h: &Shared, c: &Connection, device: &str, req: Request) -> Option<Offer> {
     let port = port(h)?;
-    if !authorized(h, c, device) || !allowed(h, None) {
+    if !authorized(h, c, device) || peer_reach(c.peer) > Reach::Lan || !allowed(h, None) {
         return None;
     }
     let route = Route::new(device, c.peer, req.link_mbps);

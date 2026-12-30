@@ -468,7 +468,7 @@ Rubylight notes your value before it changes it and puts it back about two secon
 
 **Auto** (and **Auto · Favor low delay**) lowers the encoder bitrate when the network cannot carry the stream, for example 150 Mbps requested on a 100 Mbps link. If the link carries the stream, the host keeps the requested bitrate. A higher round-trip time alone does not lower it.
 
-Nightjar can [check the Auto budget](native-api.md#check-the-auto-bitrate-sessionauto_rate_check) while you choose a game. The check uses the video path for up to 230 ms and stops when you start playing. An overloaded connection starts at a lower rate and climbs back toward the requested quality. Manual bitrate, PyroWave, data saver and a mobile data cap skip the check. No test runs alongside a stream.
+Nightjar can [check the Auto budget](native-api.md#check-the-auto-bitrate-sessionauto_rate_check) while you choose a game on the local network. The check uses the video path for up to 230 ms and stops when you start playing. An overloaded connection starts at a lower rate and climbs back toward the requested quality. Manual bitrate, PyroWave, data saver and a mobile data cap skip the check. No test runs alongside a stream.
 
 The result is good for one launch on the same path for up to a minute. Without it, an internet, VPN or uncapped mobile connection can spend up to 300 ms checking during launch. The same applies for 24 hours if the last stream from that device on that route needed an early network cut. The PC remembers only that a new check would help, never the old rate. Both the flag and the page answer live in memory and disappear when the host restarts.
 

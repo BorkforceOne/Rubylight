@@ -28,6 +28,17 @@ fn pending(f: &Fixture) -> (Launch, Args) {
 }
 
 #[test]
+fn an_internet_peer_can_check_at_launch_but_never_while_browsing() {
+    let f = Fixture::new();
+    let mut c = f.connection(true);
+    c.peer = "203.0.113.1:4096".parse().unwrap();
+    let client = f.client(LAUNCH);
+    assert!(idle(&f.host, &c, &client.uuid, REQUEST).is_none());
+    let (l, args) = pending(&f);
+    assert!(launch(&f.host, &c, &l, &args).is_some());
+}
+
+#[test]
 fn the_paired_address_has_to_answer_and_still_have_permission() {
     let f = Fixture::new();
     let client = f.client(LAUNCH);
