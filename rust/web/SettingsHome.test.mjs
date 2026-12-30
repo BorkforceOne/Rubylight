@@ -266,6 +266,24 @@ test('Capture method lists only what this PC can run, and what is chosen', async
   assert.match(await source('pages/Settings.svelte'), /setting=\{offeredHere\(setting, model\.value, session\.metadata\)\}/);
 });
 
+test('Video encoder lists only the makers whose card this PC has, and what is chosen', async () => {
+  const { offeredHere } = await server.ssrLoadModule('/src/components/settings/values.ts');
+  const { schema } = await server.ssrLoadModule('/src/lib/settings-schema.ts');
+  const encoder = schema.settings.find((setting) => setting.key === 'encoder');
+  const offered = (value, metadata, linux = false) => offeredHere(encoder, value, metadata, linux).control.options.map((option) => option.value);
+  const all = encoder.control.options.map((option) => option.value);
+  const without = (...left) => all.filter((value) => !left.includes(value));
+  const pc = (...vendors) => ({ gpus: vendors.map((vendor) => ({ name: 'GPU', vendor })), features: {} });
+  for (const linux of [false, true]) {
+    assert.deepEqual(offered('auto', pc(0x10de), linux), without('amf', 'qsv'));
+    assert.deepEqual(offered('auto', pc(0x8086, 0x10de), linux), without('amf'));
+    assert.deepEqual(offered('auto', pc(0x1002), linux), without('nvenc', 'qsv'));
+    assert.deepEqual(offered('amf', pc(0x10de), linux), without('qsv'), 'a choice stays visible');
+    // A host that doesn't say, or lists no card, counts as able.
+    for (const unknown of [null, { gpus: null, features: {} }, pc()]) assert.deepEqual(offered('auto', unknown, linux), all);
+  }
+});
+
 test('Essentials offers the monitors choice only where streams can use a virtual display, gated as the categories are', async () => {
   const { withHostGates, virtualDisplayUsed } = await server.ssrLoadModule('/src/components/settings/values.ts');
   const { VIRTUAL_DISPLAY_OS, NATIVE_ENCODERS, NVIDIA_ENHANCEMENTS } = await server.ssrLoadModule('/src/lib/settings-types.ts');

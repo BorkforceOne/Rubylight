@@ -36,6 +36,7 @@
   import { readFolders, type SharedFolder } from '../../lib/shared-folders';
   import { session } from '../../lib/session.svelte';
   import { presets } from '../../lib/stream-presets';
+  import { cardFor } from '../settings/values';
 
   let {
     client,
@@ -497,7 +498,7 @@
   </section>
   </details>
 
-  {#if !linuxHost || draft.ltr_frames}
+  {#if (!linuxHost && cardFor('amf', session.metadata)) || draft.ltr_frames}
   <details class="override" bind:open={encoderOpen}><summary>Encoder for this device {#if ltrUnknown}<Badge tone="danger">Needs fixing</Badge>{/if}</summary>
   <section>
     <div class="form-grid">
