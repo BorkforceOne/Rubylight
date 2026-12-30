@@ -74,7 +74,12 @@ pub(super) async fn download(h: &Shared, id: &str, candidate: &Installer) -> Res
             match resumable(&kept, &candidate) {
                 Some(path) => Ok(path),
                 None => {
-                    Ok(prepare_download(&platform::download_folder(&h)?, &id)?.join("setup.exe"))
+                    let file = if cfg!(target_os = "macos") {
+                        "Rubylight.dmg"
+                    } else {
+                        "setup.exe"
+                    };
+                    Ok(prepare_download(&platform::download_folder(&h)?, &id)?.join(file))
                 }
             }
         })

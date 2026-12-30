@@ -1234,14 +1234,24 @@ fn snapshot(
         });
     Snapshot {
         // Facts the panel can drop from the end when they do not all fit.
-        status: ascii_name(&format!(
-            "{} × {} · {} Hz · {} · {} Mbps",
-            mode.width,
-            mode.height,
-            Rate(mode.fps_millihz),
-            codec(s.config.codec.into()),
-            s.bitrate.load(Ordering::Relaxed) / 1000
-        )),
+        status: if s
+            .launch
+            .warnings
+            .snapshot()
+            .iter()
+            .any(|w| w.code == "privacy_curtain")
+        {
+            i18n::catalogue(locale, "couch_menu/curtain_warning").unwrap_or_default()
+        } else {
+            ascii_name(&format!(
+                "{} × {} · {} Hz · {} · {} Mbps",
+                mode.width,
+                mode.height,
+                Rate(mode.fps_millihz),
+                codec(s.config.codec.into()),
+                s.bitrate.load(Ordering::Relaxed) / 1000
+            ))
+        },
         host_control,
         paused: device.as_ref().and_then(|client| menu_paused(h, s, client)),
         radeon,
@@ -1323,6 +1333,17 @@ fn preset_setting(config: &Config) -> Option<Setting> {
     })
 }
 
+pub(crate) fn privacy_warning(h: &Shared, s: &Session) {
+    let mode = s.stream_mode();
+    if let Ok(layout) = Layout::for_stream(mode.width, mode.height) {
+        let config = h.config.read().unwrap();
+        let text = i18n::catalogue(config.get("locale", "en"), "couch_menu/curtain_warning")
+            .unwrap_or_else(|| "Privacy curtain incomplete. The PC screen may be visible.".into());
+        drop(config);
+        s.couch_menu.warning(Some(render::warning(&layout, &text)));
+    }
+}
+
 /// The video loop's view of the menu: the overlay it gives the encoder.
 #[derive(Default)]
 pub(crate) struct VideoOverlay {
@@ -1353,9 +1374,7 @@ impl VideoOverlay {
         }
         if state != self.state {
             self.state = state;
-            self.frame = menu::Shared::is_open(state)
-                .then(|| shared.frame())
-                .flatten();
+            self.frame = shared.frame();
         }
         self.target = target;
         let overlay = self.frame.as_deref().and_then(|frame| {

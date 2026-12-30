@@ -181,8 +181,28 @@ struct Filter(Retained<SCContentFilter>);
 // SAFETY: Made on ScreenCaptureKit's completion queue and then moved to its only owner.
 unsafe impl Send for Filter {}
 
-/// A capture belongs to a display, but hears every program wherever its windows are.
-fn filter(deadline: Instant) -> Result<Filter> {
+/// A missing application must never become an empty exclusion list (all system audio).
+fn selected_index(pid: u32, candidates: impl IntoIterator<Item = i32>) -> Result<usize> {
+    ensure!(
+        pid != 0 && pid != std::process::id(),
+        "invalid game audio process"
+    );
+    candidates
+        .into_iter()
+        .position(|candidate| u32::try_from(candidate) == Ok(pid))
+        .context("macOS does not list the game as a running application")
+}
+
+#[test]
+fn game_filter_only_matches_the_selected_application() {
+    assert_eq!(selected_index(13, [3, 13, 1]).unwrap(), 1);
+    assert!(selected_index(13, [3, 1]).is_err());
+    assert!(selected_index(13, std::iter::empty()).is_err());
+    assert!(selected_index(0, [0]).is_err());
+    assert!(selected_index(std::process::id(), [std::process::id() as i32]).is_err());
+}
+
+fn filter(deadline: Instant, pid: Option<u32>) -> Result<Filter> {
     let (tx, rx) = mpsc::channel();
     let completion = RcBlock::new(
         move |content: *mut SCShareableContent, error: *mut NSError| {
@@ -192,11 +212,24 @@ fn filter(deadline: Instant) -> Result<Filter> {
                     if let Some(error) = error.as_ref() {
                         bail!("macOS did not list the displays: {error}");
                     }
-                    let displays = content
+                    let content = content
                         .as_ref()
-                        .context("macOS did not list the displays")?
-                        .displays();
+                        .context("macOS did not list the displays")?;
+                    let displays = content.displays();
                     let display = displays.firstObject().context("no display is awake")?;
+                    if let Some(pid) = pid {
+                        let apps = content.applications();
+                        let index = selected_index(pid, apps.iter().map(|app| app.processID()))?;
+                        let chosen = NSArray::from_retained_slice(&[apps.objectAtIndex(index)]);
+                        return Ok(Filter(
+                            SCContentFilter::initWithDisplay_includingApplications_exceptingWindows(
+                                SCContentFilter::alloc(),
+                                &display,
+                                &chosen,
+                                &NSArray::new(),
+                            ),
+                        ));
+                    }
                     Ok(Filter(SCContentFilter::initWithDisplay_excludingWindows(
                         SCContentFilter::alloc(),
                         &display,
@@ -232,10 +265,10 @@ fn configuration() -> Retained<SCStreamConfiguration> {
 }
 
 impl Capture {
-    pub(super) fn open(inbox: Arc<Inbox>) -> Result<Self> {
+    pub(super) fn open(inbox: Arc<Inbox>, pid: Option<u32>) -> Result<Self> {
         autoreleasepool(|_| {
             let deadline = Instant::now() + START_TIMEOUT;
-            let filter = filter(deadline)?;
+            let filter = filter(deadline, pid)?;
             let output = Output::alloc().set_ivars(Receiver {
                 inbox,
                 room: Mutex::default(),

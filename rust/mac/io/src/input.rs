@@ -28,7 +28,9 @@ pub use butterpollo_session::gamepad_thread::PadReport;
 pub use desktop::*;
 pub use display_rect::{CursorAt, OsCursorReading, RectHooks, set_cursor_source, set_rect_hooks};
 pub use gamepads::{GamepadThread, Gamepads};
-pub use usb_helper::{UsbipDriver, clean_up_after_earlier_hosts, invalidate_usbip_cache};
+pub use usb_helper::{
+    UsbipDriver, clean_up_after_earlier_hosts, invalidate_usbip_cache, watch_mac_usb,
+};
 
 use backend::Backend;
 use display_rect::{DisplayEnumerator, Lookup};
@@ -51,12 +53,15 @@ pub fn check_controller(_pad: &str) -> Result<()> {
 /// native pen/touch or native touchpad. Controllers carry motion and their touchpad when the
 /// helper app is there to make them.
 pub fn capabilities(config: &butterpollo_config::config::Config) -> u32 {
-    capabilities_with(config, UsbipDriver::find().is_some())
+    capabilities_with(config, || UsbipDriver::find().is_some())
 }
 
-fn capabilities_with(config: &butterpollo_config::config::Config, helper: bool) -> u32 {
+fn capabilities_with(
+    config: &butterpollo_config::config::Config,
+    helper: impl FnOnce() -> bool,
+) -> u32 {
     // Stock Moonlight sends controller touch and motion only with this bit.
-    if helper && config.boolean("controller", true) {
+    if config.boolean("controller", true) && helper() {
         2
     } else {
         0

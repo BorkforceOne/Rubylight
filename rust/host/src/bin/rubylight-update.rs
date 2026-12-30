@@ -13,5 +13,5 @@ fn main() {}
 
 #[cfg(target_os = "macos")]
 fn main() -> anyhow::Result<()> {
-    anyhow::bail!(butterpollo_stream::updater::MACOS_UNAVAILABLE);
+    anyhow::bail!("Use the Updates page in Rubylight.app on macOS");
 }

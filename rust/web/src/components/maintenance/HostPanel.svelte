@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { linuxHost, macHost } from '../../lib/platform';
+  import { macHost, posixHost } from '../../lib/platform';
   import { onDestroy } from 'svelte';
   import Button from '../Button.svelte';
   import { api } from '../../lib/api';
@@ -47,9 +47,7 @@
     if (action || phase === 'stopped') return;
     const ok = await confirm({
       title: 'Quit Rubylight?',
-      message: macHost
-        ? 'This console goes offline. Start Rubylight again to reconnect.'
-        : linuxHost
+      message: posixHost
         ? 'Streaming stops and this console goes offline. Start Rubylight again to reconnect.'
         : 'Streaming stops and this console goes offline.\n\nWhen Rubylight runs as a service, Windows restarts it after a crash but not after Quit. It stays stopped until you start the service again or restart the PC.',
       confirm: 'Quit',
@@ -73,7 +71,7 @@
   title="Rubylight"
   level={2}
   state={states[phase]}
-  text={macHost ? 'Restart applies settings that need it. Quit stops Rubylight until it is started again.' : 'Restart ends streams and applies settings that need it. Quit stops Rubylight until it is started again.'}
+  text="Restart ends streams and applies settings that need it. Quit stops Rubylight until it is started again."
 >
   {#snippet actions()}
     {#if phase !== 'late'}
@@ -81,6 +79,9 @@
       <Button variant="danger" icon="power" busy={action === 'quit'} disabled={phase === 'stopped' || action !== null} onclick={quit}>Quit</Button>
     {/if}
   {/snippet}
+  {#if macHost}
+    <p class="notice">Before streaming away from home, check Screen Recording on your Mac. macOS may ask you to allow it again. Choose Review permissions in the Rubylight menu.</p>
+  {/if}
   {#if phase === 'restarting'}
     <p class="notice" role="status">Restarting. This console reconnects when Rubylight is back.</p>
   {:else if phase === 'late'}

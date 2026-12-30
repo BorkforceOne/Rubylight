@@ -14,6 +14,8 @@ use std::{
     },
     time::Duration,
 };
+mod guard;
+pub use guard::watch_mac_audio;
 mod mute;
 use mute::{Heard, JOURNAL, Mute};
 pub mod workstation {
@@ -116,9 +118,10 @@ pub fn snapshot_before_display(_directory: &Path) -> Option<PreDisplayDefaults> 
 pub fn recover(directory: &Path) -> Result<()> {
     // Held to the end, so that no stream starts meanwhile.
     let active = active();
-    if active.is_some() {
+    if active.is_some() || !directory.join(JOURNAL).try_exists()? {
         return Ok(());
     }
+    let _lease = guard::lock()?;
     Mute::release(directory, &CoreAudio)
 }
 pub fn recover_microphone(_directory: &Path) -> Result<()> {
@@ -173,15 +176,27 @@ impl Drop for PendingRestoreWatch {
 /// that: sound somebody asked for is heard.
 struct Active {
     mute: Mute,
+    guard: Option<guard::Guard>,
     /// Whether each route wants the sound heard on the Mac as well.
     routes: BTreeMap<u64, bool>,
     heard: Heard,
 }
 impl Active {
+    fn release(&self, devices: &dyn Outputs) -> Result<()> {
+        if self.guard.is_some() {
+            Mute::release(self.mute.directory(), devices)?;
+        }
+        Ok(())
+    }
     fn settle(&mut self, devices: &dyn Outputs) -> Result<()> {
         if self.routes.values().any(|&aloud| aloud) {
             self.heard = Heard::OnRequest;
-            return Mute::release(self.mute.directory(), devices);
+            return self.release(devices);
+        }
+        if let Some(guard) = self.guard.as_mut() {
+            guard.check()?;
+        } else {
+            self.guard = Some(guard::Guard::start(self.mute.directory())?);
         }
         self.heard = self.mute.hold(devices)?;
         Ok(())
@@ -267,6 +282,7 @@ impl Route {
         let mut slot = active();
         let active = slot.get_or_insert_with(|| Active {
             mute: Mute::new(directory),
+            guard: None,
             routes: BTreeMap::new(),
             heard: Heard::No,
         });
@@ -314,7 +330,7 @@ impl Drop for Route {
             return;
         }
         let settled = if active.routes.is_empty() {
-            let settled = Mute::release(active.mute.directory(), &CoreAudio);
+            let settled = active.release(&CoreAudio);
             *slot = None;
             settled
         } else {

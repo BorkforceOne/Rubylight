@@ -56,8 +56,10 @@ fn for_this_system(name: &str) -> bool {
 }
 
 #[cfg(target_os = "macos")]
-fn for_this_system(_: &str) -> bool {
-    false
+fn for_this_system(name: &str) -> bool {
+    name.starts_with("rubylight-")
+        && !name.starts_with("rubylight-rc-")
+        && name.ends_with("-macos-arm64.dmg")
 }
 
 fn release_metadata(mut release: Value) -> Value {
@@ -93,9 +95,6 @@ fn release_metadata(mut release: Value) -> Value {
 /// Look for a newer release. The console's Updates and the tray's menu show the
 /// result; no check puts up a notification.
 pub fn trigger_update(h: &Shared) {
-    if cfg!(target_os = "macos") {
-        return;
-    }
     let support_dir = h.directory.clone();
     tokio::task::spawn_blocking(move || sweep_support_bundles_once(&support_dir));
     let mut state = h.updates.lock().unwrap();

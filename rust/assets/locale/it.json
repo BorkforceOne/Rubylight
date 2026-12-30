@@ -1459,7 +1459,9 @@
       "save_clip": "Salva clip"
     },
     "curtain_blank": "Nero",
-    "curtain_poster": "Locandina"
+    "curtain_poster": "Locandina",
+    "curtain_warning": "Copertura incompleta. Lo schermo del PC potrebbe essere visibile.",
+    "curtain_unknown": "Copertura non confermata"
   },
   "support": {
     "bundle_desc": "Il pacchetto di supporto contiene i log e la diagnostica dell’host per la risoluzione dei problemi, con indirizzi, nomi di utenti e dispositivi e titoli dei giochi sostituiti da segnaposto.",

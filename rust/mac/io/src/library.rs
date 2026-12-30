@@ -4,7 +4,9 @@
 //! GOG games it installed. Folders of games and ROMs are scanned alongside.
 //!
 //! The folder scans and Heroic's records are read as on Linux (`rust/linux/io/src/library.rs`).
+mod bundles;
 mod launch;
+use bundles::{application, gog_applications, wrapper_folder};
 #[path = "../../../linux/io/src/library/tracking.rs"]
 mod tracking;
 
@@ -424,22 +426,6 @@ fn roms(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<St
     }
 }
 
-/// An application right in a folder of games, which is how most come on macOS.
-fn application(folder: &Path) -> Option<Game> {
-    let mut game = Game::new(
-        Source::Local,
-        library::folder_key(&folder.to_string_lossy()),
-        folder.file_stem()?.to_string_lossy().trim().to_owned(),
-        folder,
-        Some(Launch::Program {
-            program: folder.to_str()?.to_owned(),
-            arguments: String::new(),
-        }),
-    );
-    game.working_dir = folder.parent()?.into();
-    Some(game)
-}
-
 /// One game per subfolder of the configured game folders. A folder that is missing is an
 /// error of its own; the other folders are still read.
 fn local(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<String>) {
@@ -449,7 +435,10 @@ fn local(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<S
             continue;
         }
         for folder in catalogue(root, errors) {
-            if !folder.is_dir() || hidden_folder(&folder) || settings.excluded(&folder) {
+            if !folder.symlink_metadata().is_ok_and(|m| m.is_dir())
+                || hidden_folder(&folder)
+                || settings.excluded(&folder)
+            {
                 continue;
             }
             if crate::process::bundle_program(&folder).is_some() {
@@ -457,6 +446,30 @@ fn local(settings: &library::Settings, games: &mut Vec<Game>, errors: &mut Vec<S
                 continue;
             }
             let (found, cut_short) = programs(&folder, errors);
+            // CrossOver and Game Porting Toolkit front ends can put several launchers
+            // under one bottle. Only use actual Mac app wrappers, never infer a Wine
+            // command from an .exe or start one of the bottle's shared helpers.
+            if [root.as_path(), folder.as_path()]
+                .into_iter()
+                .any(wrapper_folder)
+            {
+                for program in found {
+                    let path = folder.join(&program.path);
+                    if path.extension().is_some_and(|ext| ext == "app")
+                        && !settings.excluded(&path)
+                        && library::local(&folder, &[program]).is_some()
+                    {
+                        add(Ok(application(&path)), games, errors);
+                    }
+                }
+                if cut_short {
+                    errors.push(format!(
+                        "Only the first {GAME_FOLDER_ENTRIES} files in {} were read.",
+                        folder.display()
+                    ));
+                }
+                continue;
+            }
             let game = library::local(&folder, &found);
             if cut_short {
                 if game.is_none() {
@@ -521,11 +534,19 @@ fn heroic() -> Option<PathBuf> {
 }
 /// The games of Epic's own launcher, from its records below `data`.
 fn epic_launcher(data: &Path, games: &mut Vec<Game>, errors: &mut Vec<String>) {
+    let covers = bytes(&data.join("Catalog/catcache.bin"), 64 << 20)
+        .and_then(|record| library::epic_covers(&record))
+        .unwrap_or_default();
     for path in files(&data.join("Manifests"), 10_000, errors) {
         if path.extension().is_some_and(|kind| kind == "item") {
-            let game = bytes(&path, 16 * 1024 * 1024)
+            let mut game = bytes(&path, 16 * 1024 * 1024)
                 .and_then(|record| library::epic(&record))
                 .with_context(|| format!("Reading {}", path.display()));
+            if let Ok(Some(game)) = &mut game
+                && let Some(key) = library::epic_cover_key(&game.id)
+            {
+                game.cover_url = covers.get(&key).cloned();
+            }
             add(game, games, errors);
         }
     }
@@ -660,7 +681,19 @@ pub fn discover(settings: &library::Settings) -> Discovery {
                 if let Some(data) = own {
                     epic_launcher(data, games, errors);
                 }
-                heroic.is_some() || own.is_some()
+                let mut native = false;
+                if source == Source::Gog {
+                    for root in [
+                        Path::new("/Applications/GOG Galaxy/Games"),
+                        Path::new("/Applications/GOG Games"),
+                    ] {
+                        if root.is_dir() {
+                            native = true;
+                            gog_applications(root, games, errors);
+                        }
+                    }
+                }
+                native || heroic.is_some() || own.is_some()
             }
             Source::Local => {
                 local(settings, games, errors);
@@ -767,6 +800,58 @@ mod tests {
     }
 
     #[test]
+    fn wrappers_are_separate_games_and_do_not_launch_bottle_helpers_or_links() {
+        let root = tempfile::tempdir().unwrap();
+        let launchers = root.path().join("CrossOver");
+        let bottle = launchers.join("Shared bottle");
+        bundle(&bottle.join("Orbit.app"), "orbit");
+        bundle(&bottle.join("Comet.app"), "comet");
+        bundle(&bottle.join("Steam.app"), "steam");
+        std::fs::write(bottle.join("Comet.png"), b"cover").unwrap();
+        std::os::unix::fs::symlink(&bottle, launchers.join("Alias")).unwrap();
+        let settings = library::Settings {
+            local_folders: vec![launchers],
+            ..Default::default()
+        };
+        let (mut games, mut errors) = (vec![], vec![]);
+        local(&settings, &mut games, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+        games.sort_by(|a, b| a.name.cmp(&b.name));
+        assert_eq!(
+            games.iter().map(|g| g.name.as_str()).collect::<Vec<_>>(),
+            ["Comet", "Orbit"]
+        );
+        assert_eq!(games[0].cover, Some(bottle.join("Comet.png")));
+        assert!(games[1].cover.is_none());
+    }
+
+    #[test]
+    fn native_gog_launch_uses_the_bundle_not_the_record_or_its_dlc() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("Orbit.app");
+        bundle(&app, "orbit");
+        let folder = app.join("Contents/Resources/game");
+        std::fs::create_dir_all(&folder).unwrap();
+        for id in ["42", "43"] {
+            let record = serde_json::json!({"gameId":id, "rootGameId":"42", "name":"Orbit Deluxe", "playTasks":[{"path":"other"}]});
+            std::fs::write(
+                folder.join(format!("goggame-{id}.info")),
+                record.to_string(),
+            )
+            .unwrap();
+        }
+        let (mut games, mut errors) = (vec![], vec![]);
+        gog_applications(root.path(), &mut games, &mut errors);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(games.len(), 1);
+        assert_eq!(games[0].id, "42");
+        assert_eq!(games[0].name, "Orbit Deluxe");
+        assert!(
+            matches!(&games[0].launch, Some(Launch::Program{program,..}) if Path::new(program)==app)
+        );
+    }
+
+    #[test]
     fn heroic_lists_epic_and_gog_games() {
         let dir = tempfile::tempdir().unwrap();
         let write = |path: &str, text: &str| {
@@ -799,6 +884,8 @@ mod tests {
         let game = dir.path().join("Three");
         std::fs::create_dir_all(dir.path().join("Manifests")).unwrap();
         std::fs::create_dir(&game).unwrap();
+        std::fs::create_dir(dir.path().join("Catalog")).unwrap();
+        std::fs::write(dir.path().join("Catalog/catcache.bin"), "W3sibmFtZXNwYWNlIjoibnMiLCJpZCI6Iml0ZW0iLCJrZXlJbWFnZXMiOlt7InR5cGUiOiJEaWVzZWxHYW1lQm94VGFsbCIsInVybCI6Imh0dHBzOi8vY2RuLmVwaWNnYW1lcy5jb20vdGhyZWUuanBnIn1dfV0=").unwrap();
         let record = serde_json::json!({"AppName": "Abc", "CatalogNamespace": "ns",
             "CatalogItemId": "item", "DisplayName": "Three", "InstallLocation": game,
             "LaunchExecutable": "Three.app/Contents/MacOS/Three"});
@@ -807,5 +894,9 @@ mod tests {
         epic_launcher(dir.path(), &mut games, &mut errors);
         assert_eq!((games.len(), errors.len()), (1, 0));
         assert_eq!(games[0].name, "Three");
+        assert_eq!(
+            games[0].cover_url.as_deref(),
+            Some("https://cdn.epicgames.com/three.jpg")
+        );
     }
 }

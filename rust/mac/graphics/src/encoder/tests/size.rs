@@ -114,3 +114,22 @@ fn a_low_bitrate_does_not_make_picture_after_picture_again() {
         assert!(again <= 5, "codec {codec}: {again} pictures made again");
     }
 }
+
+#[test]
+fn low_rate_keeps_the_pictures_after_a_keyframe() {
+    let _alone = alone();
+    for (width, height, fps) in [(1728, 1080, 144), (1280, 720, 120), (1920, 1080, 120)] {
+        let images = there_and_back(width, height);
+        for codec in [0, 1] {
+            let config = Negotiated {
+                fps,
+                bitrate_kbps: 10_000,
+                ..stream(codec, width, height)
+            };
+            let mut encoder = Encoder::new_gpu(&config, &images[0]).unwrap();
+            encoder.set_frame_cap(5_000_000 / fps as u64, 0);
+            let out = paced(&mut encoder, &images, fps, 48, |i| i % 16 == 0);
+            assert_eq!(out.len(), 48, "{width}x{height}@{fps} codec {codec}");
+        }
+    }
+}

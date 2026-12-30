@@ -1,4 +1,5 @@
 //! Tests for UDP datagram retries, wait budgets, segmented batches, and socket waits.
+mod loopback;
 mod reply;
 
 use super::batch::segmented_retries_in_place;

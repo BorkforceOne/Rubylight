@@ -294,7 +294,14 @@ export const warningKey = (warning: { code: string; message: string }) => `${war
 /** The checks; with the wake status, also whether devices can wake this PC. */
 export function hostChecks(metadata: Metadata, power?: PowerStatus | null): Check[] {
   const wake = power && !macHost ? wakeCheck(power) : null;
-  return [encoder(metadata), virtualDisplay(metadata), audio(metadata), capture(metadata), ...(wake ? [wake] : [])];
+  const checks = [encoder(metadata), virtualDisplay(metadata), audio(metadata), capture(metadata)];
+  if (macHost && metadata.capture_status.input_denied) {
+    checks.push({
+      id: 'accessibility', title: 'Input', tone: 'warn', state: 'Not allowed', headline: 'Input devices',
+      text: 'Check that Rubylight is allowed in System Settings, Privacy & Security, Accessibility.',
+    });
+  }
+  return wake ? [...checks, wake] : checks;
 }
 
 export const isProblem = (check: Check) => check.tone === 'warn' || check.tone === 'danger';

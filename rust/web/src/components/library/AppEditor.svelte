@@ -452,7 +452,7 @@
         }}>Edit game</Button>
       {/snippet}
     </GameStudioHeader>
-    {#if savedName && !macHost}<RecentClips game={savedName} apps={[draft.saved]} />{/if}
+    {#if savedName}<RecentClips game={savedName} apps={[draft.saved]} />{/if}
   {/if}
 
   <form class="sections" tabindex="-1" bind:this={formEl} onsubmit={save} aria-label={isNew ? 'New app' : `Edit ${savedName}`}>

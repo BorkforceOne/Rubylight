@@ -50,15 +50,12 @@ fn authority(client: &Client) -> Authority {
 /// Why `action` can't be done on this system at all, whatever the device may do. Asked before a
 /// request is accepted: an accepted one tells the device that the PC goes down.
 fn unsupported(action: Action) -> Option<&'static str> {
-    if !cfg!(target_os = "macos") {
-        return None;
+    #[cfg(target_os = "macos")]
+    if matches!(action, Action::Restart | Action::Shutdown) {
+        return butterpollo_win_io::power::power_off_unavailable(matches!(action, Action::Restart));
     }
-    match action {
-        Action::Restart => Some("Restarting the PC isn't available on macOS yet"),
-        Action::Shutdown => Some("Shutting down the PC isn't available on macOS yet"),
-        // Hibernate asks the system itself.
-        Action::Hibernate => None,
-    }
+    let _ = action;
+    None
 }
 
 /// `GET /power`.

@@ -41,3 +41,12 @@ impl SessionLockWatch {
         }
     }
 }
+
+// The shared Work runtime takes and drops its watch explicitly to stop callbacks.
+// The inactive Mac type has the same lifetime contract as a live watcher.
+#[cfg(not(feature = "test-session-lock"))]
+impl Drop for SessionLockWatch {
+    fn drop(&mut self) {
+        match self.0 {}
+    }
+}

@@ -12,6 +12,7 @@ serde.workspace = true
 serde_json.workspace = true
 tracing.workspace = true
 butterpollo-config = { path = "../../core/config" }
+butterpollo-session = { path = "../../core/session" }
 butterpollo-media-policy = { path = "../../core/media-policy" }
 
 [target.'cfg(target_os = "macos")'.dependencies]

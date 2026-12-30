@@ -1,6 +1,4 @@
 <script lang="ts">
-  import Unavailable from '../components/Unavailable.svelte';
-  import { MAC_UNAVAILABLE, macHost } from '../lib/platform';
   /**
    * Clips: Stream DVR in the console. The live panel (instant replay and recording while a device
    * streams, polled every 2 s) above the saved clips with the quota, previews, downloads, deletes
@@ -161,7 +159,6 @@
   }
 
   onMount(() => {
-    if (macHost) return;
     void api.apps.list().then((reply) => (apps = reply.apps), () => {});
     const stopStatus = poll(loadStatus, 2000);
     const stopClips = poll(loadClips, 15_000);
@@ -172,12 +169,6 @@
   });
 </script>
 
-{#if macHost}
-<div class="page">
-  <PageHeader title="Clips" />
-  <Unavailable text={MAC_UNAVAILABLE.clips} />
-</div>
-{:else}
 <div class="page">
   <PageHeader title="Clips" subtitle="Instant replays and recordings saved on this PC, newest first.">
     {#snippet actions()}
@@ -212,7 +203,6 @@
 </div>
 
 <ClipPreview bind:clip={previewing} />
-{/if}
 
 <style>
   .page {

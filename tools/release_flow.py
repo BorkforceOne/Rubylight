@@ -30,6 +30,12 @@ def published(project, version, get, *, digest=None, sums=None):
     rows = [check(key, "passed", f"Public {tag} and required package names confirmed.",
                   url=f"https://github.com/{source.REPO}/releases/tag/{tag}")]
     if project == "host":
+        # Windows and Linux can ship first. Check the pair once a Mac upload starts.
+        mac = release_host.macos_files(version)
+        if mac & assets.keys():
+            missing = mac - assets.keys()
+            rows.append(check("host_macos", "missing" if missing else "passed", "Mac host release assets.",
+                              "Check the signed upload for " + ", ".join(sorted(missing))))
         rows.extend(release_host.published_reports(version, assets, get, digest))
         review = "Verify signed downloads, release notes, links and website. Get approval before deployment."
     else:

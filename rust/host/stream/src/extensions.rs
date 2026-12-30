@@ -18,6 +18,8 @@ pub fn offered(h: &Shared, config: &Config) -> Offered {
         return Offered {
             bandwidth_probe: bandwidth_probe(h, config),
             pake_pairing: config.boolean("enable_pairing", true),
+            stream_dvr: true,
+            quick_suspend: quick_suspend(config),
             ..Offered::default()
         };
     }
@@ -511,7 +513,12 @@ fn rate_change(options: &std::collections::BTreeMap<String, String>) -> bool {
 /// don't take `h.config` again.
 pub fn native_features(h: &Shared, config: &Config) -> Vec<&'static str> {
     if cfg!(target_os = "macos") {
-        return folders_features(h, config);
+        let mut features = folders_features(h, config);
+        features.push(feature::STREAM_DVR);
+        if quick_suspend(config) {
+            features.extend([feature::QUICK_SUSPEND, feature::PAUSE_AND_PLAY]);
+        }
+        return features;
     }
     [
         usb_feature(h, config),
@@ -584,6 +591,22 @@ fn folders_features(_h: &Shared, config: &Config) -> Vec<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_replay_is_discoverable_and_pause_needs_consent() {
+        let f = crate::state::test_support::Fixture::new();
+        for (mode, enabled) in [("off", false), ("manual", true)] {
+            let config = Config::parse(&format!("quick_suspend = {mode}\n")).unwrap();
+            let offer = offered(&f.host, &config);
+            assert!(offer.stream_dvr);
+            assert_eq!(offer.quick_suspend, enabled);
+            let features = native_features(&f.host, &config);
+            assert!(features.contains(&feature::STREAM_DVR));
+            assert_eq!(features.contains(&feature::QUICK_SUSPEND), enabled);
+            assert_eq!(features.contains(&feature::PAUSE_AND_PLAY), enabled);
+        }
+    }
 
     /// Pen barrel roll is offered while the setting and native pen input are on.
     #[test]

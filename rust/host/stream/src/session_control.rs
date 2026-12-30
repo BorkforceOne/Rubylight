@@ -517,6 +517,7 @@ impl Host {
     /// ends, a launch is never joined, the game exits. Every housekeeping
     /// tick.
     pub fn session_tick(self: &std::sync::Arc<Self>) {
+        self.privacy_curtain.tick(self);
         self.with_session(|_, _, _| ());
         // A teardown that outlives TEARDOWN_MAX_AGE is wedged: forget its
         // registry entry (its stream thread's own removal then no-ops)

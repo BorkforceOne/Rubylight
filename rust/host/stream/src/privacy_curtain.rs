@@ -10,13 +10,16 @@
 
 use butterpollo_config::config::{Config, PrivacyCurtainMode};
 use butterpollo_session::privacy_curtain::{
-    CurtainState, DesiredCurtain, Journal, MAX_IMAGE_DIMENSION, validate_image_file,
+    Coverage, CoverageAction, CoverageWatch, CurtainState, DesiredCurtain, Journal,
+    MAX_IMAGE_DIMENSION, validate_image_file,
 };
 use butterpollo_win_display::privacy_curtain::{CurtainHandle, CurtainSpec, PosterBitmap};
 use serde::Serialize;
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
+    time::{Duration, Instant},
 };
 
 /// Live snapshot reported to the Web Console and Native API.
@@ -27,6 +30,8 @@ pub struct CurtainSnapshot {
     pub emergency_dismissed: bool,
     pub can_toggle: bool,
     pub monitors_covered: u32,
+    pub monitors_total: u32,
+    pub coverage_complete: bool,
 }
 
 type Key = (PrivacyCurtainMode, Option<String>, Option<String>);
@@ -52,6 +57,7 @@ enum ActiveCurtain {
 #[cfg(test)]
 struct FakeCurtain {
     monitors: u32,
+    total: u32,
     on_drop: Option<Box<dyn FnOnce() + Send>>,
 }
 
@@ -65,11 +71,14 @@ impl Drop for FakeCurtain {
 }
 
 impl ActiveCurtain {
-    fn monitors_covered(&self) -> u32 {
+    fn coverage(&self) -> Coverage {
         match self {
-            Self::Platform { handle, .. } => handle.monitors_covered(),
+            Self::Platform { handle, .. } => handle.coverage(),
             #[cfg(test)]
-            Self::Fake(f) => f.monitors,
+            Self::Fake(f) => Coverage {
+                covered: f.monitors,
+                total: f.total,
+            },
         }
     }
 }
@@ -136,7 +145,17 @@ fn load_poster(raw: Option<&str>) -> Option<PosterBitmap> {
     }
 }
 
+struct Lease {
+    session: std::sync::Weak<crate::state::Session>,
+    required: bool,
+    watch: CoverageWatch,
+    warning: bool,
+    hide_at: Option<Instant>,
+}
+
 struct Inner {
+    leases: HashMap<String, Lease>,
+    retry_at: Option<Instant>,
     state: CurtainState,
     active_key: Option<Key>,
     handle: Option<ActiveCurtain>,
@@ -165,6 +184,8 @@ impl PrivacyCurtain {
     fn with_backend(backend: Arc<dyn Backend>) -> Self {
         Self {
             inner: Arc::new(Mutex::new(Inner {
+                leases: HashMap::new(),
+                retry_at: None,
                 state: CurtainState::default(),
                 active_key: None,
                 handle: None,
@@ -247,12 +268,12 @@ impl PrivacyCurtain {
     pub fn snapshot(&self, can_toggle: bool) -> CurtainSnapshot {
         let inner = self.lock();
         let desired = inner.state.desired();
-        let raw_covered = inner
+        let coverage = inner
             .handle
             .as_ref()
-            .map_or(0, ActiveCurtain::monitors_covered);
-        let active = desired.active && raw_covered > 0;
-        let monitors_covered = if active { raw_covered } else { 0 };
+            .map_or_else(Coverage::default, ActiveCurtain::coverage);
+        let active = desired.active && coverage.complete();
+        let monitors_covered = if desired.active { coverage.covered } else { 0 };
         CurtainSnapshot {
             mode: if desired.active {
                 desired.mode
@@ -263,15 +284,124 @@ impl PrivacyCurtain {
             emergency_dismissed: desired.emergency_dismissed,
             can_toggle: can_toggle && inner.state.active_session_count() > 0,
             monitors_covered,
+            monitors_total: coverage.total,
+            coverage_complete: active,
         }
     }
 
     fn end_stream(&self, session_id: &str, profile_dir: &Path) {
         let desired = {
             let mut inner = self.lock();
+            inner.leases.remove(session_id);
             inner.state.end_stream(session_id)
         };
         self.apply_desired(&desired, profile_dir);
+    }
+
+    /// Called by the host's session tick, never on a frame or control thread.
+    pub(crate) fn tick(&self, h: &crate::state::Shared) {
+        self.tick_at(h, Instant::now());
+    }
+
+    fn tick_at(&self, h: &crate::state::Shared, now: Instant) {
+        let mut inner = self.lock();
+        if inner.leases.is_empty() {
+            return;
+        }
+        let Inner {
+            state,
+            leases,
+            handle,
+            retry_at,
+            ..
+        } = &mut *inner;
+        let up = state.raised();
+        let coverage = if up {
+            handle
+                .as_ref()
+                .map_or_else(Coverage::default, ActiveCurtain::coverage)
+        } else {
+            Coverage::default()
+        };
+        // The Windows worker can replace a missing popup between two session ticks.
+        #[cfg(windows)]
+        let repaired =
+            matches!(handle, Some(ActiveCurtain::Platform { handle, .. }) if handle.take_loss());
+        #[cfg(not(windows))]
+        let repaired = false;
+        let mut changes = Vec::new();
+        for (id, lease) in leases {
+            let requested = state.requested(id);
+            let action = lease
+                .watch
+                .observe(now, requested, coverage, lease.required);
+            let action = if repaired && requested && coverage.complete() {
+                CoverageAction::Warn
+            } else {
+                action
+            };
+            let hide = lease.hide_at.is_some_and(|at| now >= at || !requested);
+            if !hide
+                && (action == CoverageAction::Wait
+                    || (action == CoverageAction::Clear && !lease.warning))
+            {
+                continue;
+            }
+            if let Some(session) = lease.session.upgrade().filter(|s| !s.stopping()) {
+                if action == CoverageAction::Warn {
+                    lease.hide_at = Some(now + Duration::from_secs(5));
+                } else if hide {
+                    lease.hide_at = None;
+                }
+                lease.warning = action != CoverageAction::Clear;
+                changes.push((session, action, hide));
+            }
+        }
+        let retry = up
+            && retry_at.is_none_or(|at| now >= at)
+            && (handle.is_none()
+                || matches!(handle, Some(ActiveCurtain::Platform { handle, .. }) if handle.needs_retry()));
+        if retry {
+            *retry_at = Some(now + Duration::from_secs(1));
+        }
+        drop(inner);
+        for (s, action, hide) in changes {
+            if hide {
+                s.couch_menu.warning(None);
+            }
+            const CODE: &str = "privacy_curtain";
+            match action {
+                CoverageAction::Stop => {
+                    // A device may have switched off while we released the coordinator lock.
+                    if self.lock().state.requested(&s.launch.id) {
+                        s.fail("Privacy curtain could not cover every physical monitor for three seconds. Check the displays before reconnecting.");
+                    }
+                }
+                CoverageAction::Warn => {
+                    s.launch.warnings.set(
+                        CODE,
+                        "Privacy curtain incomplete. Someone at the PC may see the screen.",
+                    );
+                    crate::couch_menu::privacy_warning(h, &s);
+                }
+                CoverageAction::Clear => {
+                    s.launch.warnings.clear(CODE);
+                }
+                CoverageAction::Wait => {}
+            }
+        }
+        // A compositor disconnect, a topology event on Linux, or startup on a
+        // secure desktop can end the window worker. Never retry a local dismissal.
+        if retry && self.apply_lock.try_lock().is_ok() {
+            let coordinator = self.clone_handle();
+            let directory = h.directory.clone();
+            let _ = std::thread::Builder::new()
+                .name("curtain-retry".into())
+                .spawn(move || {
+                    let desired = coordinator.lock().state.desired();
+                    coordinator.apply_desired(&desired, &directory);
+                });
+        }
     }
 
     fn clone_handle(&self) -> Self {
@@ -305,7 +435,10 @@ impl PrivacyCurtain {
                     latest.image_path.clone(),
                     latest.captured_output.clone(),
                 );
-                if inner.active_key.as_ref() == Some(&latest_key) && inner.handle.is_some() {
+                if inner.active_key.as_ref() == Some(&latest_key)
+                    && inner.handle.is_some()
+                    && !matches!(&inner.handle, Some(ActiveCurtain::Platform { handle, .. }) if handle.needs_retry())
+                {
                     return;
                 }
                 inner.generation = inner.generation.wrapping_add(1);
@@ -336,7 +469,7 @@ impl PrivacyCurtain {
 
             match self.backend.raise(&desired, on_emergency) {
                 Ok(handle) => {
-                    let covered = handle.monitors_covered();
+                    let covered = handle.coverage().covered;
                     let mut installed = false;
                     let mut retry = false;
                     let (replaced, discard) = {
@@ -347,11 +480,7 @@ impl PrivacyCurtain {
                             latest.image_path.clone(),
                             latest.captured_output.clone(),
                         );
-                        if inner.generation == raise_gen
-                            && latest.active
-                            && latest_key == key
-                            && covered > 0
-                        {
+                        if inner.generation == raise_gen && latest.active && latest_key == key {
                             let count = inner.state.active_session_count();
                             inner.active_key = Some(key);
                             let replaced = inner.handle.replace(handle);
@@ -379,7 +508,7 @@ impl PrivacyCurtain {
                         tracing::info!(
                             mode = ?desired.mode,
                             monitors_covered = covered,
-                            "physical monitor privacy curtain active"
+                            "physical monitor privacy curtain worker started"
                         );
                     }
                     if !retry {
@@ -401,6 +530,22 @@ pub struct StreamCurtainGuard {
     coordinator: PrivacyCurtain,
     session_id: String,
     profile_dir: PathBuf,
+}
+
+impl StreamCurtainGuard {
+    pub(crate) fn watch(self, session: &Arc<crate::state::Session>, required: bool) -> Self {
+        self.coordinator.lock().leases.insert(
+            self.session_id.clone(),
+            Lease {
+                session: Arc::downgrade(session),
+                required,
+                watch: CoverageWatch::default(),
+                warning: false,
+                hide_at: None,
+            },
+        );
+        self
+    }
 }
 
 impl Drop for StreamCurtainGuard {
@@ -431,6 +576,7 @@ mod tests {
             *self.last_emergency.lock().unwrap() = Some(on_emergency);
             Ok(ActiveCurtain::Fake(FakeCurtain {
                 monitors: self.monitors,
+                total: self.monitors,
                 on_drop: None,
             }))
         }
@@ -523,6 +669,64 @@ mod tests {
     }
 
     #[test]
+    fn partial_coverage_warns_and_local_dismissal_stops_only_a_requesting_stream() {
+        use crate::state::test_support::Fixture;
+        use butterpollo_session::session::Role;
+        let f = Fixture::new();
+        let session = f.session(f.client(0), Role::Stream);
+        let other = f.session(f.client(0), Role::Stream);
+        let curtain = PrivacyCurtain::with_backend(Arc::new(FakeBackend {
+            raises: AtomicUsize::new(0),
+            monitors: 2,
+            last_emergency: Mutex::new(None),
+        }));
+        let config = Config::parse("privacy_curtain_mode = blank\n").unwrap();
+        let dir = &f.host.directory;
+        let _on = curtain
+            .begin_stream(session.launch.id.clone(), &config, None, dir)
+            .watch(&session, true);
+        let _off = curtain
+            .begin_stream(other.launch.id.clone(), &Config::default(), None, dir)
+            .watch(&other, true);
+        let now = Instant::now();
+        curtain.tick_at(&f.host, now);
+        assert!(curtain.snapshot(true).coverage_complete);
+        if let Some(ActiveCurtain::Fake(fake)) = &mut curtain.lock().handle {
+            fake.monitors = 1;
+        }
+        let snap = curtain.snapshot(true);
+        assert_eq!((snap.monitors_covered, snap.monitors_total), (1, 2));
+        assert!(!snap.active && !snap.coverage_complete);
+        curtain.tick_at(&f.host, now);
+        assert!(
+            session
+                .launch
+                .warnings
+                .snapshot()
+                .iter()
+                .any(|w| w.code == "privacy_curtain")
+        );
+        curtain.set_mode(PrivacyCurtainMode::Off, dir);
+        curtain.tick_at(&f.host, now + Duration::from_secs(4));
+        assert!(!session.stopping());
+        assert!(session.launch.warnings.snapshot().is_empty());
+        // Restore the configured per-stream intent for a new group of streams.
+        drop((_on, _off));
+        let _on = curtain
+            .begin_stream(session.launch.id.clone(), &config, None, dir)
+            .watch(&session, true);
+        let _off = curtain
+            .begin_stream(other.launch.id.clone(), &Config::default(), None, dir)
+            .watch(&other, true);
+        curtain.emergency_dismiss(dir);
+        curtain.tick_at(&f.host, now + Duration::from_secs(5));
+        curtain.tick_at(&f.host, now + Duration::from_secs(8));
+        assert!(session.stopping());
+        assert!(session.failure().unwrap().contains("Privacy curtain"));
+        assert!(!other.stopping());
+    }
+
+    #[test]
     fn overlapping_apply_drops_replaced_handle_outside_lock_and_checks_full_key() {
         let dir = TempDir::new("overlap");
         let entered = Arc::new(std::sync::Barrier::new(2));
@@ -566,6 +770,7 @@ mod tests {
                 let flag = Arc::clone(&self.dropped_outside_lock);
                 Ok(ActiveCurtain::Fake(FakeCurtain {
                     monitors: (n + 1) as u32,
+                    total: (n + 1) as u32,
                     on_drop: Some(Box::new(move || {
                         // Must not deadlock / fail try_lock when replaced.
                         let _guard = inner_arc

@@ -4,8 +4,11 @@ use super::*;
 use anyhow::Context;
 
 #[test]
-fn windows_and_hdr_are_refused_before_accessing_a_display() {
-    for (name, hdr, reason) in [(WAITING_WINDOW, false, "Window"), ("", true, "HDR")] {
+fn windows_are_refused_before_accessing_a_display() {
+    for (name, hdr, reason) in [
+        (WAITING_WINDOW, false, "Window"),
+        (WAITING_WINDOW, true, "Window"),
+    ] {
         let error = Capture::new_format(name, "wgc", hdr).err().unwrap();
         assert!(error.to_string().contains(reason));
     }

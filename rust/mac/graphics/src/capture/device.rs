@@ -12,6 +12,8 @@ pub struct Device {
     pub(crate) luid: (u32, i32),
     refresh_mhz: u32,
     display_id: u32,
+    pub(super) hdr: bool,
+    pub(super) virtual_display: bool,
 }
 
 impl Device {
@@ -33,6 +35,8 @@ impl Device {
             display: Arc::new(display),
             refresh_mhz: monitor.refresh_mhz(),
             display_id: monitor.core_graphics_id(),
+            virtual_display: monitor.is_rubylight(),
+            hdr: false,
         })
     }
 
@@ -56,6 +60,8 @@ impl Device {
             luid: (0, 0),
             refresh_mhz: 0,
             display_id: 0,
+            virtual_display: false,
+            hdr: false,
         }
     }
 
@@ -83,7 +89,7 @@ impl Device {
     }
 
     pub fn display_in_hdr(&self) -> Option<bool> {
-        Some(false)
+        Some(self.hdr)
     }
 }
 

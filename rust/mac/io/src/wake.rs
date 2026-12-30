@@ -43,6 +43,7 @@ pub fn adapters() -> Result<Vec<Adapter>> {
             };
             Adapter {
                 index: item.index,
+                guid: item.name.to_ascii_uppercase(),
                 name: item.name,
                 mac: item.mac,
                 hardware: item.hardware,
@@ -62,17 +63,66 @@ pub fn armed(_adapter: &Adapter) -> Option<bool> {
 }
 pub fn remember_armed(_armed: impl IntoIterator<Item = (String, bool)>) {}
 pub fn on_battery() -> bool {
-    false
+    // SAFETY: IOKit returns -2.0 for external power and -1.0 while estimating.
+    unsafe { IOPSGetTimeRemainingEstimate() != -2.0 }
 }
 pub const READ_TIMEOUT: Duration = Duration::from_secs(60);
 pub const APPLY_TIMEOUT: Duration = Duration::from_secs(180);
 pub const SETTINGS_TIMEOUT: Duration =
     Duration::from_secs(READ_TIMEOUT.as_secs() + APPLY_TIMEOUT.as_secs() + 20);
 pub fn read_nics() -> Result<NicReport> {
-    bail!("Reading Wake-on-LAN settings isn't available on macOS yet")
+    use butterpollo_session::wake::NicSettings;
+    let output = std::process::Command::new("/usr/bin/pmset")
+        .args(["-g", "live"])
+        .output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "macOS did not report its network wake setting"
+    );
+    let enabled = network_wake(&String::from_utf8_lossy(&output.stdout));
+    // womp is the active power profile's policy. It cannot certify any individual
+    // adapter, switch or access point. Only a disabled policy rules out wake.
+    Ok(NicReport {
+        adapters: adapters()?
+            .into_iter()
+            .filter(Adapter::physical)
+            .map(|adapter| {
+                let mut settings = NicSettings {
+                    guid: adapter.guid,
+                    name: adapter.name,
+                    wake_enable: enabled.filter(|on| !on),
+                    ..Default::default()
+                };
+                if let Some(on) = enabled {
+                    settings
+                        .keywords
+                        .insert("*WAKEONMAGICPACKET".into(), u8::from(on).to_string());
+                }
+                settings
+            })
+            .collect(),
+    })
+}
+
+fn network_wake(settings: &str) -> Option<bool> {
+    settings.lines().find_map(|line| {
+        let mut words = line.split_whitespace();
+        match (words.next()?, words.next()?) {
+            ("womp", "0") => Some(false),
+            ("womp", "1") => Some(true),
+            _ => None,
+        }
+    })
+}
+
+#[test]
+fn active_profile_wake_distinguishes_off_from_unknown() {
+    assert_eq!(network_wake("Currently in use:\n womp 1\n"), Some(true));
+    assert_eq!(network_wake(" womp   0"), Some(false));
+    assert_eq!(network_wake(" sleep 1\n womp unknown"), None);
 }
 pub fn apply_nics(_plan: &FixPlan) -> Result<ApplyReport> {
-    bail!("Changing Wake-on-LAN settings isn't available on macOS yet")
+    bail!("Change Wake for network access in System Settings on the Mac")
 }
 /// Only the wake-settings helper uses this entry point. Keep the
 /// unsupported operation in-process instead of launching another host.
@@ -81,10 +131,13 @@ pub fn output_within(
     _input: &[u8],
     _timeout: Duration,
 ) -> Result<(std::process::ExitStatus, String, String)> {
-    bail!("Changing Wake-on-LAN settings isn't available on macOS yet")
+    bail!("Change Wake for network access in System Settings on the Mac")
 }
 pub fn system_facts() -> Result<SystemFacts> {
-    bail!("Power diagnostics aren't available on macOS yet")
+    Ok(SystemFacts {
+        s3: crate::power::sleep_states()?.s3,
+        ..Default::default()
+    })
 }
 pub fn execution_state() -> Result<u32> {
     bail!("Power request inspection isn't available on macOS yet")
@@ -118,6 +171,7 @@ pub fn suspend() -> Result<()> {
 
 #[link(name = "IOKit", kind = "framework")]
 unsafe extern "C" {
+    fn IOPSGetTimeRemainingEstimate() -> f64;
     fn IOPMAssertionCreateWithName(
         kind: &CFString,
         level: u32,

@@ -1,0 +1,27 @@
+cask "rubylight" do
+  version "@VERSION@"
+  sha256 "@SHA256@"
+
+  url "https://github.com/RamazanKara/Rubylight/releases/download/v#{version}/rubylight-#{version}-macos-arm64.dmg"
+  name "Rubylight"
+  desc "Stream this Mac to Nightjar and Moonlight"
+  homepage "https://github.com/RamazanKara/Rubylight"
+
+  auto_updates true
+  depends_on arch: :arm64
+  depends_on macos: ">= :ventura"
+
+  app "Rubylight.app"
+
+  uninstall quit:      "io.github.ramazankara.rubylight",
+            launchctl: "io.github.ramazankara.rubylight",
+            delete:    "~/Library/LaunchAgents/io.github.ramazankara.rubylight.plist"
+
+  caveats <<~EOS
+    Rubylight is signed by the project and has not been notarized by Apple.
+    If macOS cannot verify the app, choose Done. For a trusted download, go to
+    System Settings > Privacy & Security > Security, click Open Anyway and confirm.
+  EOS
+
+  zap trash: "~/Library/Application Support/Rubylight"
+end

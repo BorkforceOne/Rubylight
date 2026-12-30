@@ -1508,7 +1508,9 @@
       "save_clip": "Save clip"
     },
     "curtain_blank": "Blank",
-    "curtain_poster": "Poster"
+    "curtain_poster": "Poster",
+    "curtain_warning": "Privacy curtain incomplete. The PC screen may be visible.",
+    "curtain_unknown": "Coverage unconfirmed"
   },
   "support": {
     "bundle_desc": "The support bundle includes host logs and diagnostics for troubleshooting, with addresses, user and device names and game titles replaced by marks.",

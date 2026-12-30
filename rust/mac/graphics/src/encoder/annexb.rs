@@ -1,4 +1,4 @@
-//! VideoToolbox's sample buffers as the Annex B stream clients decode.
+//! VideoToolbox samples as Annex B NAL units or low-overhead AV1 OBUs.
 
 use super::plan::Codec;
 use anyhow::{Context, Result, ensure};
@@ -25,7 +25,7 @@ pub(super) fn picture(sample: &CMSampleBuffer, codec: Codec) -> Result<Picture> 
     // SAFETY: `data` is a live block buffer.
     let length = unsafe { data.data_length() };
     ensure!(length > 0, "the encoder gave an empty picture");
-    let sets = if keyframe {
+    let sets = if keyframe && codec != Codec::Av1 {
         parameter_sets(
             &*format.context("the encoder gave a keyframe without its format")?,
             codec,
@@ -50,8 +50,47 @@ pub(super) fn picture(sample: &CMSampleBuffer, codec: Codec) -> Result<Picture> 
         )?;
         bytes.set_len(head + length);
     }
-    start_codes(&mut bytes[head..])?;
+    if codec == Codec::Av1 {
+        validate_av1(&bytes, keyframe)?;
+    } else {
+        start_codes(&mut bytes[head..])?;
+    }
     Ok(Picture { bytes, keyframe })
+}
+
+/// A client joining on a keyframe must get the sequence in-band. A driver
+/// returning only a container configuration record cannot serve this stream.
+fn validate_av1(bytes: &[u8], keyframe: bool) -> Result<()> {
+    use butterpollo_media_policy::dvr::av1;
+    let (mut length, mut sequence, mut frame, mut header) = (0, false, false, false);
+    for obu in av1::obus(bytes) {
+        ensure!(obu.header[0] & 3 == 2, "AV1 requires sized OBUs");
+        length += obu.sized_len();
+        match obu.kind {
+            av1::OBU_SEQUENCE_HEADER => {
+                let info =
+                    av1::sequence_header(obu.payload).context("invalid AV1 sequence header")?;
+                ensure!(
+                    info.profile == 0
+                        && info.bit_depth() == 8
+                        && info.subsampling_x
+                        && info.subsampling_y
+                        && !info.monochrome,
+                    "unexpected AV1 colour format"
+                );
+                sequence = true;
+            }
+            3 if !obu.payload.is_empty() => header = true,
+            4 if header && !obu.payload.is_empty() => frame = true,
+            6 if !obu.payload.is_empty() => frame = true,
+            _ => {}
+        }
+    }
+    ensure!(
+        length == bytes.len() && frame && (!keyframe || sequence),
+        "the Mac's AV1 encoder did not return a complete streaming picture"
+    );
+    Ok(())
 }
 
 /// Turns the four-byte length before each unit into a start code.
@@ -102,6 +141,7 @@ fn parameter_sets(format: &CMFormatDescription, codec: Codec) -> Result<Vec<Vec<
         // SAFETY: Every out pointer is a live local of the type the function writes.
         let status = unsafe {
             match codec {
+                Codec::Av1 => anyhow::bail!("AV1 has no NAL parameter sets"),
                 Codec::H264 => CMVideoFormatDescriptionGetH264ParameterSetAtIndex(
                     format,
                     index,
@@ -140,6 +180,14 @@ fn parameter_sets(format: &CMFormatDescription, codec: Codec) -> Result<Vec<Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn av1_probe_rejects_empty_truncated_and_container_only_samples() {
+        for bytes in [&[][..], &[0x32, 2, 1], &[0x0a, 1, 1], &[0x32, 1, 1]] {
+            assert!(validate_av1(bytes, true).is_err());
+        }
+        assert!(validate_av1(&[0x32, 1, 1], false).is_ok());
+    }
 
     #[test]
     fn unit_lengths_become_start_codes() {

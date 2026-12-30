@@ -79,6 +79,10 @@ test('api.privacyCurtain exposes status, setMode and dismiss endpoints with live
 
   // Active state shows emergency Dismiss and covered display count.
   const activeCurtain = { status: true, mode: 'blank', active: true, emergency_dismissed: false, can_toggle: true, monitors_covered: 2 };
+  const partial = { ...activeCurtain, monitors_covered: 1, monitors_total: 2, coverage_complete: false };
+  const partialHtml = render(PrivacyCurtainControl, { props: { curtain: partial } }).body;
+  assert.match(partialHtml, /Monitors covered 1\/2/);
+  assert.doesNotMatch(partialHtml, /aria-pressed="true"/);
   const activeHtml = render(PrivacyCurtainControl, { props: { curtain: activeCurtain } }).body;
   assert.match(activeHtml, /2 displays/);
   assert.match(activeHtml, />Dismiss</);

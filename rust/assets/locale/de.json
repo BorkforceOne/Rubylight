@@ -1462,7 +1462,9 @@
       "save_clip": "Clip speichern"
     },
     "curtain_blank": "Schwarz",
-    "curtain_poster": "Poster"
+    "curtain_poster": "Poster",
+    "curtain_warning": "Sichtschutz unvollständig. Der Bildschirm am PC ist möglicherweise sichtbar.",
+    "curtain_unknown": "Abdeckung unbestätigt"
   },
   "support": {
     "bundle_desc": "Das Support-Paket enthält die Protokolle und Diagnosedaten des Hosts zur Fehlersuche; Adressen, Benutzer- und Gerätenamen sowie Spieltitel sind durch Platzhalter ersetzt.",
