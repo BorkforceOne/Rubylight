@@ -181,6 +181,8 @@ test('Mac settings expose supported stream and session controls with their depen
     'library_limit_total', 'library_limit_steam', 'library_limit_epic', 'library_limit_gog', 'library_limit_local', 'library_limit_rom',
   ]) assert.ok(settings.has(key), key);
   says(await page('/src/pages/Webhooks.svelte'), 'Webhooks');
+  const presets = settings.get('stream_preset').control.options.map(({ value }) => value);
+  assert.ok(presets.length >= 3 && !presets.includes('workstation'));
   const metrics = settings.get('hardware_metrics');
   assert.match(metrics.description, /Mac.*CPU and GPU load/);
   assert.doesNotMatch(metrics.description, /temperature|power|PC/);

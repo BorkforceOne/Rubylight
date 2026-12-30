@@ -38,6 +38,16 @@ function adapt(setting: Setting): Setting {
   switch (setting.key) {
     case 'hardware_metrics':
       return { ...setting, description: 'Let connected devices show this Mac’s CPU and GPU load while streaming.' };
+    // Its Work choice is for the Work desktop, which a Mac host doesn't have.
+    case 'stream_preset': {
+      const { control } = setting;
+      return {
+        ...setting,
+        control: control.kind === 'select'
+          ? { ...control, options: control.options.filter(({ value }) => value !== 'workstation') }
+          : control,
+      };
+    }
     case 'enable_dsu_server':
     case 'guest_permission':
       return { ...setting, details: undefined };
