@@ -6,7 +6,8 @@ and contributors, GPL-3.0).
 client/protocol/client/src/{session/start.rs,control/driver.rs}
 (moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
 
-2026-12-30 — Nightjar overlapped video receive, decoder and audio startup in
+2026-12-30 — Nightjar overlapped video receive, decoder and audio startup
+and bounded the initial backlog for queued and direct decoders in
 client/protocol/client/src/session/{mod.rs,start.rs,video.rs,video/queue.rs,video/sink.rs}
 (moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
 
