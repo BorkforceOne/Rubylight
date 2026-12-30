@@ -322,8 +322,10 @@ Work opens all the same, and Rubylight's start page says why:
 - AV1 is unavailable on **AMD Radeon 8050S/8060S (PCI 1002:1586)**. The current Mesa driver can
   reset the GPU there. Use HEVC or H.264.
 - For a 64-bit Vulkan game, including compatible Proton and Wine games, the host can
-  pass a frame cap to its Vulkan layer. When Steam is already open, use
-  `RUBYLIGHT_LIMITER=1 %command%` in the game's launch options. Set
+  pass a frame cap to its Vulkan layer. A Steam that is already open
+  starts games without it, even when the client launches them. Use
+  `RUBYLIGHT_LIMITER=1 %command%` in the game's launch options then; **Settings → Picture →
+  Frame limiter** has it ready to copy. Set
   `DISABLE_RUBYLIGHT_LIMITER=1` for games with their own limiter. Use the game's controls
   with OpenGL, 32-bit games and containers that cannot see the layer.
 
