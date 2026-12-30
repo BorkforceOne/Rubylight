@@ -865,9 +865,26 @@ impl Host {
             }
             return Ok(Some((flags | pyrowave, first_error, None)));
         }
-        self.codecs
-            .store(flags | pyrowave, std::sync::atomic::Ordering::Release);
+        // Publish the known modes before waking a launch waiting for startup.
+        #[cfg(windows)]
+        let cached = checked
+            .as_ref()
+            .filter(|_| {
+                butterpollo_win_io::process::is_system()
+                    && !butterpollo_win_io::process::user_signed_in()
+            })
+            .and_then(|gpu| self.cached_pyrowave(gpu));
+        #[cfg(not(windows))]
+        let cached: Option<u32> = None;
+        self.codecs.store(
+            flags | cached.unwrap_or(pyrowave),
+            std::sync::atomic::Ordering::Release,
+        );
         self.publish_standard_codecs(config, flags, crate::win_bridge::probe_packed);
+        if let Some(modes) = cached {
+            tracing::info!("using the last successful PyroWave check before sign-in");
+            return Ok(Some((flags | modes, first_error, None)));
+        }
         let mut retry_pyrowave = None;
         if !self.stop.load(std::sync::atomic::Ordering::Acquire)
             && !crate::win_bridge::hardware_stopped()
@@ -931,7 +948,9 @@ impl Host {
             flags => Ok(flags),
         });
         let error = match &result {
-            Ok(_) => {
+            Ok(_flags) => {
+                #[cfg(windows)]
+                self.remember_pyrowave(*_flags);
                 self.warnings.clear(PYROWAVE_WARNING);
                 return result;
             }
@@ -945,6 +964,10 @@ impl Host {
             }
             Err(error) => error,
         };
+        #[cfg(windows)]
+        if !error.is::<SessionNotReady>() {
+            self.remember_pyrowave(0);
+        }
         // A crash while a card is hung is not one of the three.
         if error.is::<Crashed>() && !self.cards.hung() {
             self.pyrowave_crashes
@@ -1049,7 +1072,10 @@ impl Host {
             } else {
                 idle_since = None;
                 if !std::mem::replace(&mut waiting, true) {
-                    tracing::info!(probe, "optional codec probe waits until no stream runs");
+                    tracing::info!(
+                        probe,
+                        "optional codec probe waits for a signed-in user and an idle host"
+                    );
                 }
             }
             std::thread::sleep(PROBE_POLL);
