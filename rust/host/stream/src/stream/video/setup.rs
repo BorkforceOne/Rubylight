@@ -98,7 +98,7 @@ impl SessionThread<'_> {
     pub(super) fn configure(&self, workers: &mut Workers) -> Result<Option<Configured>> {
         let SessionThread { h, s, .. } = *self;
         let config_version = h.config_version.load(Ordering::Acquire);
-        let c = effective_config(&h, &s.launch)?;
+        let c = config::video_config(s, effective_config(h, &s.launch)?);
         if s.config.hdr
             && s.launch.role != Role::InputOnly
             && let Some(calibrated) =

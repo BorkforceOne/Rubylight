@@ -836,7 +836,7 @@ fn poll_peer(
         p.roaming = true;
     }
     if !p.guest_blocked && !p.input_released && p.seen.elapsed() >= Duration::from_secs(1) {
-        super::input::release_input(h, p);
+        super::input::release_input(h, p, false);
     }
     tick_and_send_qos(host, peer_id, p, &s, poll_feedback);
     send_extension_updates(h, control_wake, host, peer_id, p, &s);
@@ -869,7 +869,7 @@ fn poll_peer(
         && !p.was_suspended
         && let Some(i) = &mut p.injector
     {
-        i.release_all();
+        i.revoke_all();
         p.let_go();
         p.monitor_switch.reset();
     }

@@ -23,6 +23,12 @@ const settings = new Map(schema.settings.map(setting => [
 ]));
 const categoryOf = setting => schema.categories.find(category => category.id === setting.category);
 
+test('stream setup settings say when a change takes effect', () => {
+  for (const key of ['frame_pacing', 'bitrate_adaptation', 'packet_pacing']) {
+    assert.match(settings.get(key).details, /reconnect|next connection/i, key);
+  }
+});
+
 test('Linux keeps shared encoder IDs and window matching, with a private close default', async () => {
   const { linuxSettings } = await server.ssrLoadModule('/src/lib/schema/linux.ts');
   const linux = new Map(linuxSettings(parts).map(setting => [setting.key, setting]));

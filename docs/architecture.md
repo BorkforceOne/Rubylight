@@ -356,7 +356,9 @@ Key, mouse, touch and pen events share its queue so a click stays between the sa
 modifier press and release. A controller update goes straight to the controller worker.
 The desktop worker opens the virtual devices before processing the first queued input.
 It owns the state used to route a release back to the device that
-accepted its press. On disconnect it drains the queue and releases held controls.
+accepted its press. Disconnect, suspension and loss of permission cancel pending
+input and release held controls on that worker. A second without packets and the opening
+Couch Menu release held controls after the pending input.
 [Pending input](../rust/windows/io/src/input/worker/queue.rs) combines neighbouring
 moves and wheel deltas without crossing a click, key or state change. Moves from
 different fingers can interleave. There is one pending refresh. The worker drains
@@ -371,7 +373,8 @@ delay other peers' desktop input until Windows returns. The stream timing field
 `input_receive_to_injected_ms` includes the queue and driver. Pointer arrival
 logs report `queue_max_ms` and `inject_max_ms` separately.
 A [pointer handoff](../rust/windows/io/src/input/worker/handoff.rs) cancels
-the previous holder’s queued pointer events. The next worker waits for the
+the previous holder’s queued pointer events and releases buttons ahead of any
+remaining keyboard input. The next worker waits for the
 release, up to 100 ms from the handoff. The control loop keeps serving peers.
 
 ## Stream extensions

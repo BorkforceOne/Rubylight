@@ -543,11 +543,13 @@ KIND_FILE_CHUNK_REQ = 5, token-grouped compound text+image bursts, pixel-hash ec
 suppression, and Linux Wayland data-control) follows AlkaidLab/foundation-sunshine (#633,
 #1385) and qiin2333/moonlight-qt (#75, #211, #214, #306, #317, #335), both GPLv3.
 On 2026-12-30 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
-formerly Butterpollo) added pacing and progress to these transfers in
+formerly Butterpollo) added pacing, progress, stall limits and live clipboard permission checks in
 rust/host/stream/src/nvhttp/{clipboard_route.rs,clipboard_route/transfer.rs} and
-rust/host/stream/src/stream/{clipboard_blobs.rs,clipboard_sync.rs,clipboard_sync/watch.rs},
-and changed clipboard downloads to use the file transfer timeout in
-client/protocol/client/src/http/{clipboard_image.rs,transport.rs,transport/transfer.rs}.
+rust/host/stream/src/stream/{clipboard_blobs.rs,clipboard_sync.rs,clipboard_sync/watch.rs,control/clipboard.rs},
+changed clipboard downloads to use the file transfer timeout in
+client/protocol/client/src/http/{clipboard_image.rs,transport.rs,transport/transfer.rs},
+and let a newer copy cancel an older transfer there and in
+client/protocol/desktop-media/src/stream/{clipboard_sync.rs,mod.rs}.
 
 The per-application design of the NVIDIA image enhancements, the single pre-encode
 slot that RTX HDR takes first, and the scaled bilinear downsample proxy and

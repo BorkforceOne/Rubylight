@@ -270,7 +270,7 @@ impl Queue {
     }
 
     pub fn revoke(&self, keyboard: bool, release: Work) {
-        use butterpollo_input_policy::input::{KEYBOARD_PERMISSION, required_permission};
+        use butterpollo_input_policy::input::required_permission;
         use butterpollo_session::multiclient::is_keyboard_mouse;
         let mut pending = self.pending.lock().unwrap();
         let mut remaining = 0;
@@ -278,20 +278,32 @@ impl Queue {
             let Work::Input(batch) = work else {
                 return true;
             };
-            batch.events.retain(|event| {
-                let need = required_permission(event);
-                !(is_keyboard_mouse(need) || keyboard && need == KEYBOARD_PERMISSION)
-            });
+            if keyboard {
+                return false;
+            }
+            batch
+                .events
+                .retain(|event| !is_keyboard_mouse(required_permission(event)));
             remaining += batch.edges();
             !batch.events.is_empty()
         });
         pending.events = remaining;
-        pending.push(release);
+        // The new holder waits for this release. A paste may take seconds.
+        if pending.push(release) {
+            pending.commands.rotate_right(1);
+        }
         self.wake.notify_one();
     }
 
     pub fn close(&self) {
-        self.pending.lock().unwrap().closed = true;
+        let mut pending = self.pending.lock().unwrap();
+        pending.closed = true;
+        // Keep outstanding handoff notifications. The injector itself
+        // releases any controls still held when the worker exits.
+        pending
+            .commands
+            .retain(|work| matches!(work, Work::Update(_)));
+        pending.events = 0;
         self.wake.notify_one();
     }
 

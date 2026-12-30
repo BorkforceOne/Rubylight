@@ -394,6 +394,21 @@ impl Control {
         }
     }
 
+    /// The user's `max_bitrate` moved and stays above the bitrate in use. The next
+    /// [`Self::tick`] gives the rate control its bounds; what it learned stays. `full` is the
+    /// bitrate to return to.
+    pub fn move_ceiling(&mut self, stream: &crate::rtsp::Negotiated, maximum_kbps: u32, full: u32) {
+        if self.cc.is_none() {
+            return;
+        }
+        let bounds =
+            crate::adaptive_bitrate::BitrateBounds::for_stream(stream, maximum_kbps, false);
+        self.ceiling_kbps = bounds.ceiling_kbps.max(1);
+        self.own_floor_kbps = bounds.floor_kbps.max(1).min(self.ceiling_kbps);
+        self.floor_kbps = self.own_floor_kbps;
+        self.restore = self.restore.map(|_| full);
+    }
+
     /// The client set the bitrate itself: it owns it from now on.
     pub fn takeover(&mut self) {
         self.taken = true;

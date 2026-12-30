@@ -3300,7 +3300,7 @@
 "On another device? Open this page on the PC itself: only there can the first account be made.": "Ви на іншому пристрої? Відкрийте цю сторінку на самому ПК: перший обліковий запис можна створити лише там.",
 "On arrival (lowest latency)": "Щойно надійшли (найменша затримка)",
 "On arrival encodes each frame immediately for lowest latency. Fixed grid encodes on a fixed timer, which adds delay.": "«Щойно надійшли» кодує кожен кадр одразу й дає найменшу затримку. «Стала сітка» кодує за таймером, що додає затримки.",
-"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams.": "«Щойно надійшли» все одно обмежує кодування частотою кадрів трансляції. Не діє в трансляціях зі змінною частотою оновлення (VRR).",
+"On arrival still caps encoding to the stream's frame rate. Ignored during Variable Refresh Rate (VRR) streams. Reconnect to apply.": "«Щойно надійшли» все одно обмежує кодування частотою кадрів трансляції. Не діє в трансляціях зі змінною частотою оновлення (VRR). Щоб застосувати, підключіться знову.",
 "On closes this game when the last device disconnects (unsaved progress may be lost). Off keeps it running to resume later. Host setting: <a>Settings › Games</a>.": "«Увімкнено» закриває цю гру, коли відключається останній пристрій (незбережений прогрес може бути втрачено). «Вимкнено» залишає її запущеною, щоб продовжити пізніше. Налаштування хоста: <a>«Налаштування» › «Ігри»</a>.",
 "On device disconnect": "Після відключення пристрою",
 "On disconnect": "Після відключення",

@@ -317,6 +317,11 @@ impl Injector {
     pub fn release_all(&mut self) {
         Dispatch(self).release_all()
     }
+
+    /// Nothing waits here: input is injected as it comes.
+    pub fn revoke_all(&mut self) {
+        self.release_all();
+    }
     pub fn apply(&mut self, e: &Event) -> Result<()> {
         Dispatch(self).apply(e)
     }

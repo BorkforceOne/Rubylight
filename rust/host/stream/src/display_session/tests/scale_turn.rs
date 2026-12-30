@@ -735,3 +735,30 @@ fn custom_scaling_keeps_the_desktop_and_warns_without_learning_or_retrying() {
         assert!(setup.finish(Err(anyhow::anyhow!("write failed"))).is_err());
     }
 }
+
+/// Pause and play lets the first game's display go. If the second game fails, the display is
+/// made again as the device asked for it.
+#[test]
+fn a_rebuilt_display_keeps_the_scale_and_brightness_its_launch_asked_for() {
+    let f = crate::state::test_support::Fixture::new();
+    let mut launch = f.launch(
+        f.client(u32::MAX),
+        butterpollo_session::session::Role::Stream,
+    );
+    let asked = [
+        ("scaleFactor", "150"),
+        ("rlDisplayScale", "200"),
+        ("rlHdrPeakNits", "800"),
+        ("uniqueid", "0123"),
+    ]
+    .map(|(key, value)| (key.to_owned(), value.to_owned()));
+    launch.options.extend(asked.clone());
+    launch.options.insert("rikey".into(), "secret".into());
+    let mut prepared = test_prepared(&f.host);
+    prepared.launch_options = lifecycle::display_options(&launch);
+    let config = Config::default();
+    let limiter = limiter::Lease::acquire(&f.host.directory, &config, &prepared.framegen).unwrap();
+    let display = Ready::prepare((prepared, limiter)).unwrap().display.clone();
+    let (_, args) = display.paused_request();
+    assert_eq!(args, asked.into());
+}
