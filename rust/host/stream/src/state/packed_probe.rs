@@ -227,14 +227,28 @@ impl Host {
         }
     }
 
-    /// Runs a per-ANNOUNCE packed 4:4:4 probe serialized against background
-    /// optional probes and concurrent ANNOUNCEs (`optional_probe`), and skips
-    /// hardware probing while another video stream is active to avoid
-    /// concurrent AMD AMF encoder sessions.
+    /// Use the card selected for this launch, which can differ from the
+    /// startup check. The AMD size query runs without the global codec lock.
     pub(crate) fn probe_packed_for_announce(
         &self,
         config: &Config,
         negotiated: &butterpollo_media_policy::rtsp::Negotiated,
+        probe: PackedProbe,
+    ) -> Result<()> {
+        self.announce_on(
+            config,
+            negotiated,
+            #[cfg(target_os = "linux")]
+            butterpollo_win_graphics::encoder::stream_vendor(config),
+            probe,
+        )
+    }
+
+    fn announce_on(
+        &self,
+        config: &Config,
+        negotiated: &butterpollo_media_policy::rtsp::Negotiated,
+        #[cfg(target_os = "linux")] vendor: Option<u32>,
         probe: impl FnOnce(
             &Config,
             &butterpollo_media_policy::rtsp::Negotiated,
@@ -242,13 +256,13 @@ impl Host {
         ) -> Result<()>,
     ) -> Result<()> {
         use std::sync::atomic::Ordering;
-        let _probe = self.optional_probe.lock().unwrap();
         // The advertised bit already passed the packed startup check. Do
         // not run another AMD video session between ANNOUNCE and PLAY.
         #[cfg(target_os = "linux")]
-        if *self.probed_encoder.lock().unwrap() == "amf" {
+        if vendor.is_some_and(butterpollo_media_policy::encoder_gpu::is_amd) {
             return butterpollo_win_graphics::encoder::packed_amd(config, negotiated);
         }
+        let _probe = self.optional_probe.lock().unwrap();
         let active_video = || {
             self.sessions.lock().unwrap().active.values().any(|s| {
                 !s.stopping() && s.launch.role != butterpollo_session::session::Role::InputOnly
@@ -419,12 +433,35 @@ mod tests {
     #[test]
     fn amd_announce_uses_the_packed_mode_already_checked_at_startup() {
         let f = Fixture::new();
-        *f.host.probed_encoder.lock().unwrap() = "amf";
+        *f.host.probed_encoder.lock().unwrap() = "nvenc";
         f.host
-            .probe_packed_for_announce(&Config::default(), &Default::default(), |_, _, _| {
-                panic!("a second AMD encoder immediately before PLAY")
-            })
+            .announce_on(
+                &Config::default(),
+                &Default::default(),
+                Some(butterpollo_media_policy::encoder_gpu::AMD_VENDOR),
+                |_, _, _| panic!("a second AMD encoder immediately before PLAY"),
+            )
             .expect_err("the invalid geometry must still be refused before PLAY");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn switching_from_amd_to_nvidia_checks_packed_video_on_the_new_card() {
+        let f = Fixture::new();
+        *f.host.probed_encoder.lock().unwrap() = "amf";
+        let called = AtomicBool::new(false);
+        f.host
+            .announce_on(
+                &Config::default(),
+                &Default::default(),
+                Some(butterpollo_media_policy::encoder_gpu::NVIDIA_VENDOR),
+                |_, _, _| {
+                    called.store(true, Ordering::Release);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert!(called.load(Ordering::Acquire));
     }
 
     #[test]
@@ -438,10 +475,16 @@ mod tests {
         let active = f.session(f.client(u32::MAX), Role::Stream);
         let called = AtomicUsize::new(0);
         f.host
-            .probe_packed_for_announce(&config, &negotiated, |_, _, _| {
-                called.fetch_add(1, Ordering::Relaxed);
-                Ok(())
-            })
+            .announce_on(
+                &config,
+                &negotiated,
+                #[cfg(target_os = "linux")]
+                None,
+                |_, _, _| {
+                    called.fetch_add(1, Ordering::Relaxed);
+                    Ok(())
+                },
+            )
             .unwrap();
         assert_eq!(called.load(Ordering::Relaxed), 0);
         f.host
@@ -459,10 +502,16 @@ mod tests {
         let host = f.host.clone();
         let entered_bg = entered.clone();
         let handle = std::thread::spawn(move || {
-            host.probe_packed_for_announce(&Config::default(), &Default::default(), |_, _, _| {
-                entered_bg.store(true, Ordering::Release);
-                Ok(())
-            })
+            host.announce_on(
+                &Config::default(),
+                &Default::default(),
+                #[cfg(target_os = "linux")]
+                None,
+                |_, _, _| {
+                    entered_bg.store(true, Ordering::Release);
+                    Ok(())
+                },
+            )
             .unwrap();
         });
         std::thread::sleep(Duration::from_millis(30));

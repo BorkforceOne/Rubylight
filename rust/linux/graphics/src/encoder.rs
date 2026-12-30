@@ -63,11 +63,14 @@ impl ChildCheck {
         self.0.pause();
     }
 }
+pub fn stream_vendor(config: &Config) -> Option<u32> {
+    if software(config) {
+        return None;
+    }
+    crate::capture::stream_gpu_vendor(config)
+}
 pub fn child_check(config: &Config) -> Result<Option<ChildCheck>> {
-    let amd = !software(config)
-        && crate::capture::stream_gpu_vendor(config)
-            .is_some_and(butterpollo_media_policy::encoder_gpu::is_amd);
-    if !amd {
+    if !stream_vendor(config).is_some_and(butterpollo_media_policy::encoder_gpu::is_amd) {
         return Ok(None);
     }
     let node = crate::capture::stream_node(config)?;
