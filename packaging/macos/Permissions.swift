@@ -35,6 +35,7 @@ enum Permission: String, CaseIterable {
             alert.addButton(withTitle: "Allow notifications")
             alert.addButton(withTitle: "Not now")
         }
+        alert.accessoryView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 1))
         return alert
     }
 }

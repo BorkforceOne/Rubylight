@@ -245,6 +245,18 @@ pub fn virtual_display(host: &Path, stop: &Signal) -> Result<Driver> {
         stop,
     )?)
 }
+/// Use setup's own profile resolution and positive session-count check.
+pub fn display_idle(setup: &Path, stop: &Signal) -> Result<bool> {
+    Ok(run(
+        setup,
+        &["--check-display-idle".into()],
+        Duration::from_secs(8),
+        stop,
+    )?
+    .code
+        == 0)
+}
+
 /// Target only the hardware ID in our INF. Never choose a WUDFHost by PID.
 pub fn restart_display(stop: &Signal) -> Result<()> {
     let system = std::env::var_os("SystemRoot").context("no Windows directory")?;

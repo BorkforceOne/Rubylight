@@ -7,8 +7,8 @@ Apple silicon Mac running macOS 13 Ventura or later. Sign in to your Mac before 
 
 | Works | Not yet |
 | --- | --- |
-| H.264 and HEVC up to 4K 120, encoded by the Mac's own video encoder. AV1 on a Mac that can encode it, which the M5 and M6 can't | PyroWave |
-| 10-bit color, full color (4:4:4) and HDR from an HDR screen | HDR on a virtual display |
+| H.264 and HEVC in hardware. AV1 on a Mac that can encode it | PyroWave |
+| 10-bit color, full color (4:4:4) and HDR from an HDR screen over HEVC | HDR on a virtual display |
 | A virtual display in your device's own size and refresh rate, with optional black screens on the Mac | Hiding a physical screen that is itself being streamed |
 | System or game sound in stereo, with optional speaker mute | Surround and client microphone |
 | Keyboard, mouse and scrolling, also on the lock screen | Pen and touch as such: they move the mouse |
@@ -59,6 +59,8 @@ If it is missing, drag it in from Finder or use **+**. You can turn access off t
 Rubylight checks for changes for five minutes and restarts after setup. If you grant access later,
 choose **Restart Rubylight**. Home reports missing screen access separately from missing input.
 
+Using the same signing certificate for each update lets macOS remember your permissions.
+
 Before leaving the Mac unattended, try a short stream. macOS may ask you to confirm screen access
 again. Respond on the Mac. The host cannot answer for you.
 
@@ -68,11 +70,11 @@ Choose **Check for updates** from the menu, or open **Settings → This Mac → 
 ends streams. Install when idle waits until streams and apps have stopped. The host checks the
 GitHub download and signing certificate, then restarts. Settings and pairings stay in your profile.
 To go back, quit Rubylight and replace it with the copy in the **Rubylight Previous** folder beside
-the app. Delete old backup folders when you no longer need them.
+the app. Rubylight keeps the previous version only.
 
-If the folder is read-only, download the new image and replace the old app in Finder. Same-signer
-updates are designed to retain permissions. An ad hoc test build has a separate identity and needs
-a manual install. Moving to a future Apple Developer ID release changes the identity too. Expect
+If the folder is read-only, download the new image and replace the old app in Finder.
+An ad hoc test build has a separate identity and needs a manual install.
+Moving to a future Apple Developer ID release changes the identity too. Expect
 to grant Screen Recording and Accessibility again on the Mac.
 
 ## Remove
@@ -85,6 +87,17 @@ use **Go → Go to Folder** in Finder to open `~/Library/Application Support` an
 `Rubylight` folder.
 
 ## Screen and sound
+
+For HDR10, use an HDR-capable physical display on an Apple silicon Mac with macOS 15 or
+later. Choose that display on the host and enable HDR on your device. The Mac captures
+HDR for that stream and leaves the desktop settings alone. For a virtual display, turn
+off HDR on the device. You can still use 10-bit SDR over HEVC.
+
+For sharp coloured text, choose HEVC with native 4:4:4 if both devices support it.
+The host checks each profile by encoding a picture. AV1 requires a hardware encoder
+that can send a complete 8-bit picture with its sequence header. An AV1 decoder alone
+cannot do this. For high resolutions at 120 Hz, prefer HEVC and reduce the refresh
+rate if frames arrive unevenly.
 
 A stream wakes the Mac's screen output, which can turn on a monitor or TV connected to it. The virtual
 display is the main display meanwhile, so the menu bar, new windows and the lock screen's password

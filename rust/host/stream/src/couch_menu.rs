@@ -782,7 +782,7 @@ impl Page {
         let scale = effective.as_ref().and_then(text_scale);
         match Layout::for_stream_with_scale(mode.width, mode.height, scale) {
             Ok(layout) => {
-                let mut snap = snapshot(h, s, items::ITEMS, locale, cache, effective.as_ref());
+                let mut snap = snapshot(h, s, items::OFFERED, locale, cache, effective.as_ref());
                 // The filter warns about values it refuses; here they are
                 // only read again for the hint.
                 let open_with = effective

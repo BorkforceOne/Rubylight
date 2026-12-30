@@ -1,5 +1,5 @@
 //! Input-transparent X11 covers with a server-side backing pixmap.
-use super::{MonitorRect, PosterBitmap, Ready, desktop, rows};
+use super::{PosterBitmap, Ready, desktop, rows};
 use anyhow::{Result, ensure};
 use desktop::x11rb::{
     connection::Connection,
@@ -18,7 +18,6 @@ use desktop::x11rb::{
 pub(super) fn run(
     connection: RustConnection,
     screen: usize,
-    targets: &[MonitorRect],
     poster: Option<PosterBitmap>,
     ready: &mut Ready,
     cancel: &std::os::unix::net::UnixStream,
@@ -32,7 +31,25 @@ pub(super) fn run(
         NotifyMask::SCREEN_CHANGE | NotifyMask::OUTPUT_CHANGE | NotifyMask::CRTC_CHANGE,
     )?
     .check()?;
+    let outputs = desktop::x11::read(c, root)?;
+    let names = outputs.iter().map(|o| o.name.as_str()).collect::<Vec<_>>();
+    let targets = ready.plan(&names)?;
     for target in targets {
+        ensure!(
+            outputs.iter().any(|o| o.name == target.display_name
+                && (
+                    o.rect.left,
+                    o.rect.top,
+                    o.rect.right - o.rect.left,
+                    o.rect.bottom - o.rect.top
+                ) == (
+                    target.x,
+                    target.y,
+                    target.width as i32,
+                    target.height as i32
+                )),
+            "privacy output moved"
+        );
         let w = u16::try_from(target.width)?;
         let h = u16::try_from(target.height)?;
         ensure!(w <= 16384 && h <= 16384, "invalid privacy window size");
@@ -120,9 +137,13 @@ pub(super) fn run(
             "privacy window is not covering the output"
         );
     }
-    ready.mapped()?;
+    // Complete a round trip, then drain changes queued during setup.
+    c.get_input_focus()?.reply()?;
     loop {
         let Some(event) = c.poll_for_event()? else {
+            if ready.sender.is_some() {
+                ready.mapped()?;
+            }
             if !super::wait(c.stream(), cancel)? {
                 return Ok(());
             }

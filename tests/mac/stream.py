@@ -69,10 +69,15 @@ def main():
     p.add_argument('--keep', type=pathlib.Path, help='an empty or new folder for the logs')
     p.add_argument('--slot', type=pathlib.Path, help='signed app launcher with lock, stage and run commands')
     checks = p.add_mutually_exclusive_group()
+    checks.add_argument('--curtain', action='store_true', help='briefly black out local screens and verify the client picture (needs ffmpeg)')
     checks.add_argument('--browser', action='store_true', help='console playback with Playwright, Chromium and afplay')
     checks.add_argument('--relaunch', action='store_true', help='five instant same-size and resized launches, app switch and shutdown')
     checks.add_argument('--short', action='store_true', help='reconnect, resize, replay, quit, restart and crash recovery (needs ffmpeg)')
     a = p.parse_args(); failed = 0
+    if a.curtain:
+        if not a.slot:
+            p.error('--curtain requires the signed app slot')
+        a.config.append('privacy_curtain_mode=blank')
     if a.short:
         a.config.append('dvr_enabled=true')
     if a.relaunch:
@@ -106,8 +111,8 @@ def main():
                 return wait_ready(SlotHost(a.slot, profile, out), a.port, began)[0]
             return start(exe, profile, a.port, out)[0]
 
-        if a.short or a.relaunch or a.browser:
-            if a.short or a.relaunch:
+        if a.curtain or a.short or a.relaunch or a.browser:
+            if a.curtain or a.short or a.relaunch:
                 from lifecycle import exercise
             else:
                 from browser import exercise

@@ -20,6 +20,21 @@ if args.count == 3 && args[1] == "--preflight" {
     exit(allowed ? 0 : 1)
 }
 
+if needsInstallation(bundle.bundleURL) {
+    if !background {
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Move Rubylight to Applications first"
+        alert.informativeText = "Open the copy in Applications so permissions, login and updates keep working."
+        alert.addButton(withTitle: "Show in Finder")
+        alert.addButton(withTitle: "Quit")
+        if alert.runModal() == .alertFirstButtonReturn {
+            NSWorkspace.shared.activateFileViewerSelecting([bundle.bundleURL])
+        }
+    }
+    exit(0)
+}
+
 let profile = files.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Rubylight")
 do { try files.createDirectory(at: profile, withIntermediateDirectories: true) } catch { fail(error) }
 let lock = open(profile.appendingPathComponent(".menu.lock").path, O_CREAT | O_RDWR | O_CLOEXEC, 0o600)
@@ -30,7 +45,7 @@ signal(SIGPIPE, SIG_IGN)
 final class Supervisor: NSObject, NSApplicationDelegate {
     var child: Process?
     var channel: FileHandle?
-    var failures = [Date]()
+    var crashes = CrashHistory()
     var stopping = false
     let menu = Menu()
     var buffer = Data()
@@ -89,7 +104,14 @@ final class Supervisor: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        do { try process.run(); try input.close() } catch { fail(error) }
+        do { try process.run() } catch {
+            parent.readabilityHandler = nil
+            channel = nil
+            child = nil
+            retryAfterFailure()
+            return
+        }
+        try? input.close()
     }
     func finished(_ process: Process) {
         channel?.readabilityHandler = nil
@@ -105,10 +127,19 @@ final class Supervisor: NSObject, NSApplicationDelegate {
                 fail(Failure("Could not restart Rubylight."))
             }
         }
-        failures = failures.filter { Date().timeIntervalSince($0) < 60 }
-        failures.append(Date())
-        if failures.count > 3 {
-            menu.notify("Rubylight stopped", "The host stopped several times. Open Rubylight again to retry.")
+        retryAfterFailure()
+    }
+    func retryAfterFailure() {
+        if crashes.shouldStop() {
+            let advice = recoveryAdvice(for: bundle.bundleURL, identifier: bundle.bundleIdentifier!)
+            if background {
+                menu.notify("Rubylight stopped", advice)
+            } else {
+                let alert = NSAlert()
+                alert.messageText = "Rubylight stopped three times in a minute"
+                alert.informativeText = advice
+                alert.runModal()
+            }
             NSApp.terminate(nil)
             return
         }

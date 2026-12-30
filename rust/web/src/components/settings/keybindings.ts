@@ -1,3 +1,5 @@
+import { macHost } from '../../lib/platform';
+
 // The host reads a flat list of decimal or hex Windows virtual keys. A later
 // entry for the same key wins, including over the built-in modifier mappings.
 export type KeyPair = readonly [number, number];
@@ -6,7 +8,7 @@ const keys = new Map<number, string>([
   [8, 'Backspace'], [9, 'Tab'], [13, 'Enter'], [16, 'Shift'], [17, 'Ctrl'], [18, 'Alt'],
   [19, 'Pause'], [20, 'Caps Lock'], [27, 'Esc'], [32, 'Space'], [33, 'Page Up'], [34, 'Page Down'],
   [35, 'End'], [36, 'Home'], [37, '←'], [38, '↑'], [39, '→'], [40, '↓'],
-  [44, 'Print Screen'], [45, 'Insert'], [46, 'Delete'], [91, 'Left Windows'], [92, 'Right Windows'],
+  [44, 'Print Screen'], [45, 'Insert'], [46, 'Delete'], [91, macHost ? 'Left ⌘' : 'Left Windows'], [92, macHost ? 'Right ⌘' : 'Right Windows'],
   [93, 'Menu'], [106, 'Num ×'], [107, 'Num +'], [109, 'Num −'], [110, 'Num .'], [111, 'Num /'],
   [144, 'Num Lock'], [145, 'Scroll Lock'], [160, 'Left Shift'], [161, 'Right Shift'],
   [162, 'Left Ctrl'], [163, 'Right Ctrl'], [164, 'Left Alt'], [165, 'Right Alt'],

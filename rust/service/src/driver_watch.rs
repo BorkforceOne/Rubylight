@@ -305,6 +305,33 @@ fn watched_drivers(install: &Path, build: Option<u32>) -> Vec<Driver> {
         .collect()
 }
 
+#[derive(Default)]
+struct Silence {
+    consecutive: u8,
+    attempted: bool,
+}
+
+impl Silence {
+    fn observed(&mut self, answer: Option<&tasks::Driver>) {
+        if matches!(answer, Some(tasks::Driver::Silent)) {
+            self.consecutive = self.consecutive.saturating_add(1);
+        } else {
+            self.consecutive = 0;
+            if matches!(answer, Some(tasks::Driver::Installed)) {
+                self.attempted = false;
+            }
+        }
+    }
+
+    fn claim(&mut self, idle: impl FnOnce() -> Option<bool>) -> bool {
+        if self.attempted || self.consecutive < 2 || idle() != Some(true) {
+            return false;
+        }
+        self.attempted = true;
+        true
+    }
+}
+
 /// Watch the drivers whose installer `install` holds, until `stop` is set;
 /// None when there is nothing to watch.
 pub fn watch(
@@ -344,8 +371,7 @@ pub fn watch(
                 tracing::warn!(%error, "cannot listen for display driver timeouts");
             })
             .ok();
-        let mut silent = false;
-        let mut restarted = false;
+        let mut silence = Silence::default();
         // Until the service stops, which also ends a task that runs.
         let stopped = |interval| {
             stop.wait(interval).unwrap_or_else(|error| {
@@ -391,19 +417,13 @@ pub fn watch(
                 if stopped(Duration::ZERO) {
                     return None;
                 }
-                match tasks::virtual_display(&host, &stop) {
-                    Ok(tasks::Driver::Installed) => {
-                        silent = false;
-                        restarted = false;
-                        Some(true)
-                    }
-                    Ok(tasks::Driver::Silent) => {
-                        silent = true;
-                        Some(false)
-                    }
+                let check = tasks::virtual_display(&host, &stop);
+                silence.observed(check.as_ref().ok());
+                match check {
+                    Ok(tasks::Driver::Installed) => Some(true),
+                    Ok(tasks::Driver::Silent) => Some(false),
                     Ok(tasks::Driver::Missing(reason)) => {
                         tracing::warn!(%reason, "the host cannot use the virtual display driver");
-                        silent = false;
                         refusal = reason;
                         Some(false)
                     }
@@ -432,14 +452,23 @@ pub fn watch(
                     !left_out
                 });
             }
-            if silent && due.contains(&(Driver::Display, true)) {
+            if silence.consecutive > 0 && due.contains(&(Driver::Display, true)) {
                 due.retain(|(driver, _)| *driver != Driver::Display);
-                if !std::mem::replace(&mut restarted, true) {
+                if silence.claim(|| tasks::display_idle(&setup, &stop).ok()) {
                     tracing::warn!(
                         "the virtual display is present but its handshake timed out again; restarting the device once"
                     );
                     if let Err(error) = tasks::restart_display(&stop) {
                         tracing::warn!(%error, "the virtual display device restart failed");
+                    }
+                } else if !silence.attempted {
+                    // First actual timeout, or no positive idle answer. Confirm
+                    // the handshake again in a minute without spending a restart.
+                    if let Some((_, display)) =
+                        watches.iter_mut().find(|(d, _)| *d == Driver::Display)
+                    {
+                        display.quiet_until = None;
+                        display.missing_since = Some(Instant::now());
                     }
                 }
             }

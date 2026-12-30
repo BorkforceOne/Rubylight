@@ -296,11 +296,6 @@ fn surface_service_restart_limit(h: &state::Shared) {
     delete_restart_limit_marker(&marker);
 }
 
-enum ExitAction {
-    Return,
-    Exit(i32),
-}
-
 pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     anyhow::ensure!(
@@ -417,7 +412,7 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
         });
     }
     install_panic_hook(shared_log);
-    let action = match run_logged(
+    let code = match run_logged(
         &args,
         h.clone(),
         supervised,
@@ -428,7 +423,7 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
     )
     .await
     {
-        Ok(action) => action,
+        Ok(code) => code,
         Err(error) => {
             tracing::error!(
                 reason = h.stop_reason().unwrap_or("startup_or_runtime_error"),
@@ -436,15 +431,15 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
                 exit_code = 1u32,
                 "host exiting with error"
             );
-            drop(log_guard);
-            return Err(error);
+            eprintln!("Error: {error:?}");
+            1
         }
     };
     drop(log_guard);
-    if let ExitAction::Exit(code) = action {
-        std::process::exit(code);
-    }
-    Ok(())
+    // The shutdown has waited for all that must finish. Returning would drop the runtime, whose
+    // timers end at once: a cover download still going on a blocking thread then panics, which
+    // aborts the host.
+    std::process::exit(code)
 }
 
 /// Ends the streams once another user has the screen.
@@ -509,7 +504,7 @@ async fn run_logged(
     unusable_log: Option<(PathBuf, anyhow::Error)>,
     crash_reporting: Option<anyhow::Error>,
     display_recovery: Option<anyhow::Error>,
-) -> Result<ExitAction> {
+) -> Result<i32> {
     #[cfg(target_os = "macos")]
     let mut terminate = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     if let Some((path, error)) = unusable_log {
@@ -1190,12 +1185,12 @@ async fn run_logged(
     let reason = stop_source.or_else(|| h.stop_reason()).unwrap_or("unknown");
     if let Some(code) = session_end::exit_code(supervised, session_ended) {
         tracing::info!(reason, exit_code = code, "host exiting");
-        return Ok(ExitAction::Exit(code as i32));
+        return Ok(code as i32);
     }
     if h.restart.load(Ordering::Acquire) {
         #[cfg(target_os = "macos")]
         if butterpollo_win_io::tray::bundled() {
-            return Ok(ExitAction::Exit(75));
+            return Ok(75);
         }
         let exit_code = if supervised {
             butterpollo_win_io::service::RESTART_EXIT_CODE
@@ -1204,7 +1199,7 @@ async fn run_logged(
         };
         tracing::info!(reason, exit_code, supervised, "host exiting for restart");
         if supervised {
-            return Ok(ExitAction::Exit(exit_code as i32));
+            return Ok(exit_code as i32);
         } else {
             use butterpollo_win_io::os::process::CommandExt;
             std::process::Command::new(std::env::current_exe()?)
@@ -1212,12 +1207,12 @@ async fn run_logged(
                 .creation_flags(0x08000000)
                 .spawn()?;
             outcome?;
-            return Ok(ExitAction::Return);
+            return Ok(0);
         }
     }
     outcome?;
     tracing::info!(reason, exit_code = 0u32, "host exiting");
-    Ok(ExitAction::Return)
+    Ok(0)
 }
 fn is_reparse_point(meta: &std::fs::Metadata) -> bool {
     #[cfg(windows)]

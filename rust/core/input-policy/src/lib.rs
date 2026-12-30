@@ -29,6 +29,7 @@ pub mod steam_pad;
 pub mod switch2;
 pub mod text_input;
 pub mod touch_profile;
+pub mod usb_microphone;
 pub mod usbip;
 pub mod virtual_devices_end;
 pub mod virtual_hid;

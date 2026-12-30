@@ -142,8 +142,16 @@ pub(super) fn open_for_create() -> anyhow::Result<Control> {
         .map_err(|error| anyhow::anyhow!("{error}"))?
         .try_send((reply, repair.clone()))
         .map_err(|_| anyhow::anyhow!("display driver is busy"))?;
+    wait_for_open(result, &repair, LAUNCH)
+}
+
+pub(super) fn wait_for_open<T>(
+    result: std::sync::mpsc::Receiver<anyhow::Result<T>>,
+    repair: &OnceLock<Instant>,
+    wait: Duration,
+) -> anyhow::Result<T> {
     result
-        .recv_timeout(LAUNCH)
+        .recv_timeout(wait)
         .or_else(|e| match repair.get() {
             Some(until) => result.recv_timeout(until.saturating_duration_since(Instant::now())),
             None => Err(e),

@@ -115,10 +115,6 @@ unsafe impl Sync for Control {}
 impl Control {
     /// Session operations may repair a confirmed failed driver. Status/availability
     /// queries keep using `open`, and never change device state.
-    pub fn open_recovering() -> Result<Self> {
-        Self::open_for_launch(&std::sync::OnceLock::new())
-    }
-
     pub(super) fn open_for_launch(repair: &std::sync::OnceLock<Instant>) -> Result<Self> {
         let mut error = match Self::open() {
             Ok(control) => {

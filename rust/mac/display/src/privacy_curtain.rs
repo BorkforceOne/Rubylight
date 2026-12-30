@@ -9,8 +9,8 @@ use anyhow::{Context, Result, ensure};
 use butterpollo_config::config::PrivacyCurtainMode;
 use butterpollo_session::privacy_curtain::Coverage;
 
-const CLICKED: i32 = 42;
 use std::{
+    collections::BTreeMap,
     io::Read,
     sync::{
         Arc,
@@ -76,21 +76,29 @@ fn targets(captured: &[u32], displays: &[(u32, bool, bool)]) -> Result<Layout> {
     Ok(Layout { total, panels })
 }
 
+// The host owns the virtual displays. Its per-process registry is empty in
+// the panel helper, so Topology::query_all would omit the captured display.
+fn online_layout(
+    captured: &[u32],
+    online: impl Iterator<Item = (u32, u32, bool)>,
+) -> Result<Layout> {
+    let displays = online
+        .map(|(id, vendor, coverable)| (id, vendor == display::VIRTUAL_VENDOR, coverable))
+        .collect::<Vec<_>>();
+    targets(captured, &displays)
+}
+
 fn screens(captured: &[u32]) -> Result<Layout> {
-    targets(
+    use objc2_core_graphics::{CGDisplayIsInMirrorSet, CGDisplayVendorNumber};
+    online_layout(
         captured,
-        &display::Topology::query_all()?
-            .monitors()
-            .iter()
-            .map(|m| {
-                let id = m.core_graphics_id();
-                (
-                    id,
-                    m.is_rubylight(),
-                    m.info.active && !objc2_core_graphics::CGDisplayIsInMirrorSet(id),
-                )
-            })
-            .collect::<Vec<_>>(),
+        crate::cg::display_ids(true)?.into_iter().map(|id| {
+            (
+                id,
+                CGDisplayVendorNumber(id),
+                crate::cg::display_active(id) && !CGDisplayIsInMirrorSet(id),
+            )
+        }),
     )
 }
 
@@ -176,6 +184,50 @@ impl CurtainHandle {
 #[link(name = "AppKit", kind = "framework")]
 unsafe extern "C" {}
 
+const CLICKED: i32 = 42;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Frame {
+    bounds: objc2_foundation::NSRect,
+    scale: f64,
+}
+
+// AppKit can replace the NSScreen object for the same display ID. Keep only
+// value snapshots, in the same point coordinates we use to place the panels.
+fn frames(ids: &[u32]) -> Result<BTreeMap<u32, Frame>> {
+    use objc2::{
+        class, msg_send,
+        rc::{Retained, autoreleasepool},
+        runtime::AnyObject,
+    };
+    use objc2_foundation::{NSArray, ns_string};
+    autoreleasepool(|_| {
+        let mut current = BTreeMap::new();
+        // SAFETY: Called on the helper's main thread. The array owns the screens
+        // until their display IDs, frames and backing scales have been copied.
+        unsafe {
+            let available: Retained<NSArray<AnyObject>> = msg_send![class!(NSScreen), screens];
+            for screen in available.iter() {
+                let desc: Retained<AnyObject> = msg_send![&*screen, deviceDescription];
+                let number: Retained<AnyObject> =
+                    msg_send![&*desc,objectForKey:ns_string!("NSScreenNumber")];
+                let id: u32 = msg_send![&*number, unsignedIntValue];
+                if ids.contains(&id) {
+                    current.insert(
+                        id,
+                        Frame {
+                            bounds: msg_send![&*screen, frame],
+                            scale: msg_send![&*screen, backingScaleFactor],
+                        },
+                    );
+                }
+            }
+        }
+        ensure!(current.len() == ids.len(), "Local display layout changed");
+        Ok(current)
+    })
+}
+
 /// Runs on the main thread of the display helper. A click on a black panel
 /// dismisses all of them. Never change display settings or take keyboard focus.
 pub fn cover_screens(args: &[u32]) -> Result<()> {
@@ -184,7 +236,7 @@ pub fn cover_screens(args: &[u32]) -> Result<()> {
         rc::{Retained, autoreleasepool},
         runtime::AnyObject,
     };
-    use objc2_foundation::{NSArray, NSDate, NSRect, ns_string};
+    use objc2_foundation::{NSDate, NSRect, ns_string};
     // An independent exit path even when WindowServer stops answering.
     thread::spawn(|| {
         let _ = std::io::stdin().read(&mut [0]);
@@ -200,23 +252,16 @@ pub fn cover_screens(args: &[u32]) -> Result<()> {
         args.get(split + 1) == Some(&local.total) && local.panels == args[split + 2..],
         "Local display layout changed"
     );
-    // SAFETY: All AppKit messages run on this process's main thread. The array
-    // retains its screens and the panels live until this process exits.
+    // SAFETY: All AppKit messages run on this process's main thread. The panels
+    // are retained until the helper exits.
     unsafe {
         let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
         let _: bool = msg_send![&*app,setActivationPolicy:2isize];
         let _: () = msg_send![&*app, finishLaunching];
-        let available: Retained<NSArray<AnyObject>> = msg_send![class!(NSScreen), screens];
+        let initial = frames(&local.panels)?;
         let mut panels = Vec::new();
-        for screen in available.iter() {
-            let desc: Retained<AnyObject> = msg_send![&*screen, deviceDescription];
-            let number: Retained<AnyObject> =
-                msg_send![&*desc,objectForKey:ns_string!("NSScreenNumber")];
-            let id: u32 = msg_send![&*number, unsignedIntValue];
-            if !local.panels.contains(&id) {
-                continue;
-            }
-            let bounds: NSRect = msg_send![&*screen, frame];
+        for frame in initial.values() {
+            let bounds = frame.bounds;
             let panel: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSPanel), alloc];
             let panel: Retained<AnyObject> = msg_send![panel,initWithContentRect:bounds,styleMask:128usize,backing:2usize,defer:false];
             let black: Retained<AnyObject> = msg_send![class!(NSColor), blackColor];
@@ -228,12 +273,10 @@ pub fn cover_screens(args: &[u32]) -> Result<()> {
             let _: () = msg_send![&*panel, display];
             let visible: bool = msg_send![&*panel, isVisible];
             ensure!(visible, "A local screen could not be covered");
-            panels.push((panel, screen));
+            let actual: NSRect = msg_send![&*panel, frame];
+            ensure!(actual == bounds, "A panel did not cover the whole screen");
+            panels.push((panel, bounds));
         }
-        ensure!(
-            panels.len() == local.panels.len(),
-            "Local display layout changed"
-        );
         helper::answer(Ok(()))?;
         let mut next = Instant::now();
         loop {
@@ -253,14 +296,14 @@ pub fn cover_screens(args: &[u32]) -> Result<()> {
                 std::process::exit(CLICKED);
             }
             if Instant::now() >= next {
-                if screens(captured)? != local {
+                if screens(captured)? != local || frames(&local.panels)? != initial {
                     return Ok(());
                 }
-                for (panel, screen) in &panels {
-                    let bounds: NSRect = msg_send![&**screen, frame];
-                    let previous: NSRect = msg_send![&**panel, frame];
-                    if bounds != previous {
-                        let _: () = msg_send![&**panel,setFrame:bounds,display:true];
+                for (panel, bounds) in &panels {
+                    let actual: NSRect = msg_send![&**panel, frame];
+                    let visible: bool = msg_send![&**panel, isVisible];
+                    if !visible || actual != *bounds {
+                        return Ok(());
                     }
                 }
                 next = Instant::now() + Duration::from_secs(1);
@@ -345,4 +388,41 @@ fn only_a_deliberate_click_dismisses_the_curtain() {
         );
         assert_eq!(dismissed.load(Ordering::Acquire), click);
     }
+}
+
+#[test]
+fn same_display_id_still_needs_new_panels_after_move_resize_or_scale_change() {
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    let snapshot = |x, y, w, h, scale| {
+        BTreeMap::from([(
+            7u32,
+            Frame {
+                bounds: NSRect::new(NSPoint::new(x, y), NSSize::new(w, h)),
+                scale,
+            },
+        )])
+    };
+    let first = snapshot(0., 0., 1440., 900., 2.);
+    assert_eq!(first, snapshot(0., 0., 1440., 900., 2.));
+    assert_ne!(first, snapshot(-1440., 0., 1440., 900., 2.));
+    assert_ne!(first, snapshot(0., 80., 1440., 900., 2.));
+    assert_ne!(first, snapshot(0., 0., 1680., 1050., 2.));
+    assert_ne!(first, snapshot(0., 0., 1440., 900., 1.));
+}
+
+#[test]
+fn helper_recognizes_the_hosts_virtual_screen_without_a_local_lease() {
+    let online = [
+        (12, display::VIRTUAL_VENDOR, true),
+        (17, 0x610, true),
+        (24, 0x610, false),
+    ];
+    assert_eq!(
+        online_layout(&[12], online.into_iter()).unwrap(),
+        Layout {
+            total: 2,
+            panels: vec![17]
+        }
+    );
+    assert!(online_layout(&[12], online.into_iter().skip(1)).is_err());
 }

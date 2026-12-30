@@ -31,7 +31,16 @@ pub(super) fn catalogue(locale: &str, path: &str) -> Option<String> {
         .and_then(read)
         .filter(|s| font::uncovered(s).is_none())
         .or_else(|| read(&MENUS["en"]))
-        .map(str::to_owned)
+        .map(|text| host_wording(text, cfg!(target_os = "macos")))
+}
+
+/// The console calls this computer a Mac on macOS, and so does the menu.
+fn host_wording(text: &str, mac: bool) -> String {
+    if mac {
+        text.replace("PC", "Mac")
+    } else {
+        text.to_owned()
+    }
 }
 
 #[cfg(test)]
@@ -58,6 +67,25 @@ mod tests {
         for code in ["ja", "ko", "ru", "zh", "zh_TW", "uk"] {
             assert_eq!(catalogue(code, "couch_menu/title"), Some(english.clone()));
         }
+    }
+
+    #[test]
+    fn a_mac_is_never_called_a_pc() {
+        for (code, text) in MENUS.iter() {
+            let read = |key: &str| text.get(key).and_then(Value::as_str);
+            for key in ["end_session", "fail_command_permission", "curtain_warning"] {
+                if let Some(text) = read(key) {
+                    assert!(!host_wording(text, true).contains("PC"), "{code} {key}");
+                    assert_eq!(host_wording(text, false), text);
+                }
+            }
+        }
+        assert_eq!(
+            host_wording("Leave and restore PC", true),
+            "Leave and restore Mac"
+        );
+        let shown = catalogue("en", "couch_menu/end_session").unwrap();
+        assert_eq!(shown.contains("Mac"), cfg!(target_os = "macos"));
     }
 
     #[test]

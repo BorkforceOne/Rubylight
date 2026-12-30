@@ -34,8 +34,9 @@ fn heard(capture: &mut Loopback, channels: usize) -> Vec<f32> {
     wait_for("sound", || {
         capture.wait(Duration::from_millis(20));
         while capture.read_into(4_800, &mut packet).unwrap() {
-            // A whole packet of it, not the moment it starts.
-            if packet[..channels].iter().any(|v| v.abs() > 0.01) {
+            // A whole packet of it, not the moment it starts or, on a busy PC, a gap in the player.
+            let loud = |frame: &[f32]| frame.iter().any(|v| v.abs() > 0.01);
+            if loud(&packet[..channels]) && loud(&packet[packet.len() - channels..]) {
                 return Some(());
             }
         }

@@ -31,11 +31,12 @@ use windows::{
         Foundation::{
             COLORREF, CloseHandle, HANDLE, HWND, LPARAM, LRESULT, RECT, WAIT_OBJECT_0, WPARAM,
         },
+        Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute},
         Graphics::Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BeginPaint, CreateSolidBrush, DIB_RGB_COLORS,
             DT_CENTER, DT_WORDBREAK, DeleteObject, DrawTextW, EndPaint, FillRect, HALFTONE, HBRUSH,
             PAINTSTRUCT, SRCCOPY, SetBkMode, SetStretchBltMode, SetTextColor, StretchDIBits,
-            TRANSPARENT,
+            TRANSPARENT, UpdateWindow,
         },
         System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForSingleObject},
         UI::{
@@ -44,14 +45,16 @@ use windows::{
             },
             WindowsAndMessaging::{
                 CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
-                DispatchMessageW, GWLP_USERDATA, GetClientRect, GetWindowLongPtrW, GetWindowRect,
-                HTTRANSPARENT, HWND_TOPMOST, IsWindowVisible, KillTimer, LWA_ALPHA, MSG,
+                DispatchMessageW, EnumWindows, GWLP_USERDATA, GetClassNameW, GetClientRect,
+                GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, HTTRANSPARENT,
+                HWND_TOPMOST, IsIconic, IsWindowVisible, KillTimer, LWA_ALPHA, MSG,
                 MsgWaitForMultipleObjects, PM_NOREMOVE, PM_REMOVE, PeekMessageW, QS_ALLINPUT,
                 RegisterClassW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
                 SetLayeredWindowAttributes, SetTimer, SetWindowDisplayAffinity, SetWindowLongPtrW,
                 SetWindowPos, ShowWindow, WDA_EXCLUDEFROMCAPTURE, WM_DISPLAYCHANGE, WM_ERASEBKGND,
-                WM_HOTKEY, WM_NCHITTEST, WM_PAINT, WM_QUIT, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
-                WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+                WM_HOTKEY, WM_NCDESTROY, WM_NCHITTEST, WM_PAINT, WM_QUIT, WM_TIMER, WNDCLASSW,
+                WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
@@ -60,14 +63,9 @@ use windows::{
 
 const EMERGENCY_HOTKEY_ID: i32 = 0x524C;
 const DESKTOP_CHECK_INTERVAL_MS: u32 = 500;
-/// How long [`CurtainHandle::show`] — and, on that timeout, its watchdog —
-/// waits for the worker's startup report before giving up on it.
-const STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Manual-reset shutdown event shared by the curtain handle, its worker and
-/// the startup watchdog. Signaling it (never a thread id) asks the worker to
-/// leave its message loop, so a recycled thread id can never be signaled by
-/// mistake once the worker has exited.
+/// Manual-reset event shared by the window worker and its owner.
 struct ShutdownEvent(HANDLE);
 
 impl ShutdownEvent {
@@ -183,6 +181,12 @@ impl CurtainHandle {
         sample
     }
 
+    pub fn signal_stop(&self) {
+        if let Some(shutdown) = &self.shutdown {
+            shutdown.set();
+        }
+    }
+
     pub fn take_loss(&self) -> bool {
         std::mem::take(&mut self.coverage.lock().unwrap().lost)
     }
@@ -200,10 +204,18 @@ impl CurtainHandle {
         spec: CurtainSpec,
         on_emergency_dismiss: impl Fn() + Send + 'static,
     ) -> Result<Self> {
+        Self::show_until(spec, on_emergency_dismiss, || false)
+    }
+
+    pub fn show_until(
+        spec: CurtainSpec,
+        on_emergency_dismiss: impl Fn() + Send + 'static,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<Self> {
         if spec.mode == PrivacyCurtainMode::Off {
             anyhow::bail!("cannot show privacy curtain when mode is off");
         }
-        let monitors = current_monitor_rects()?;
+        let deadline = std::time::Instant::now() + STARTUP_TIMEOUT;
         let shutdown = Arc::new(ShutdownEvent::new()?);
         let worker_shutdown = Arc::clone(&shutdown);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
@@ -215,6 +227,13 @@ impl CurtainHandle {
         let worker = thread::Builder::new()
             .name("privacy-curtain".into())
             .spawn(move || {
+                let Ok(monitors) = read_layout(STARTUP_TIMEOUT) else {
+                    return;
+                };
+                // SAFETY: this worker retains the event until it exits.
+                if unsafe { WaitForSingleObject(worker_shutdown.0, 0) } == WAIT_OBJECT_0 {
+                    return;
+                }
                 run_curtain_thread(
                     monitors,
                     captured_output,
@@ -226,48 +245,23 @@ impl CurtainHandle {
             })
             .context("starting privacy curtain thread")?;
 
-        match ready_rx.recv_timeout(STARTUP_TIMEOUT) {
-            Ok(coverage) => Ok(Self {
-                shutdown: Some(shutdown),
-                coverage,
-                worker: Some(worker),
-            }),
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                // The curtain thread never reported in. It may only be slow,
-                // in which case it will still paint its windows once it gets
-                // there, with no handle left to stop it. A watchdog therefore
-                // owns the report channel and the thread: it waits a bounded
-                // additional interval for the report, then signals the
-                // shutdown event (manual-reset, so the signal latches even if
-                // the worker has not reached its loop yet, and harmless if it
-                // already exited) and reaps the thread.
-                let watcher_shutdown = Arc::clone(&shutdown);
-                let watcher = thread::Builder::new()
-                    .name("privacy-curtain-watchdog".into())
-                    .spawn(move || {
-                        let _ = ready_rx.recv_timeout(STARTUP_TIMEOUT);
-                        watcher_shutdown.set();
-                        // Unblock a late startup send before joining.
-                        drop(ready_rx);
-                        let _ = worker.join();
+        while !cancelled() && std::time::Instant::now() < deadline {
+            match ready_rx.recv_timeout(Duration::from_millis(25)) {
+                Ok(coverage) => {
+                    return Ok(Self {
+                        shutdown: Some(shutdown),
+                        coverage,
+                        worker: Some(worker),
                     });
-                if let Err(error) = watcher {
-                    // The failed spawn dropped the watchdog closure (and its
-                    // JoinHandle, detaching the worker); signal the event so
-                    // the detached worker still exits at its message loop.
-                    shutdown.set();
-                    tracing::warn!(
-                        %error,
-                        "privacy curtain watchdog did not start; the slow curtain thread is left detached but signaled to exit"
-                    );
                 }
-                anyhow::bail!("privacy curtain thread did not start within 10 s");
-            }
-            Err(mpsc::RecvTimeoutError::Disconnected) => {
-                let _ = worker.join();
-                anyhow::bail!("privacy curtain thread exited before startup");
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
         }
+        // Latches even before the first popup. The worker owns its windows
+        // and event until cleanup, and a late ready send never blocks.
+        shutdown.set();
+        anyhow::bail!("privacy curtain startup cancelled, failed or timed out")
     }
 }
 
@@ -276,9 +270,7 @@ impl Drop for CurtainHandle {
         // Signal by event, never by thread id: the manual-reset event stays
         // valid (and harmless) even if the worker already exited, and wakes
         // its message loop immediately if it has not.
-        if let Some(shutdown) = &self.shutdown {
-            shutdown.set();
-        }
+        self.signal_stop();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -288,6 +280,47 @@ impl Drop for CurtainHandle {
 /// Enumerate active Windows monitors with desktop coordinates and virtual-display flags.
 pub fn current_monitor_rects() -> Result<Vec<MonitorRect>> {
     crate::desktop::on_input_desktop(monitor_rects)
+}
+
+type LayoutReply = mpsc::SyncSender<Result<Vec<MonitorRect>>>;
+
+/// One outstanding driver call for the whole process. The HWND owner must
+/// always get back to its shutdown event, even when QueryDisplayConfig hangs.
+fn read_layout(timeout: Duration) -> Result<Vec<MonitorRect>> {
+    static READER: std::sync::OnceLock<mpsc::SyncSender<LayoutReply>> = std::sync::OnceLock::new();
+    let reader = READER.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel::<LayoutReply>(1);
+        let _ = thread::Builder::new()
+            .name("curtain-layout".into())
+            .spawn(move || {
+                for reply in rx {
+                    let _ = reply.send(current_monitor_rects());
+                }
+            });
+        tx
+    });
+    query_layout(reader, timeout)
+}
+
+fn query_layout(
+    reader: &mpsc::SyncSender<LayoutReply>,
+    timeout: Duration,
+) -> Result<Vec<MonitorRect>> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    reader
+        .try_send(tx)
+        .map_err(|_| anyhow::anyhow!("monitor query busy"))?;
+    rx.recv_timeout(timeout)
+        .context("monitor query timed out")?
+}
+
+#[test]
+fn stalled_driver_cannot_block_the_popup_owner_or_queue_unbounded_queries() {
+    let (reader, stalled) = mpsc::sync_channel(1);
+    assert!(query_layout(&reader, Duration::ZERO).is_err());
+    assert!(query_layout(&reader, Duration::ZERO).is_err());
+    assert!(stalled.try_recv().unwrap().send(Ok(vec![])).is_err());
+    assert!(stalled.try_recv().is_err());
 }
 
 fn monitor_rects() -> Result<Vec<MonitorRect>> {
@@ -327,8 +360,87 @@ fn monitor_rects() -> Result<Vec<MonitorRect>> {
 }
 
 thread_local! {
-    // Windows sends the change to every popup. Read the new layout once, outside the callback.
+    static PAINTED: std::cell::RefCell<std::collections::HashSet<isize>> = Default::default();
+    // Windows sends the change to every popup. Read the layout once outside the callback.
     static DISPLAY_CHANGED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn cloaked(hwnd: HWND) -> Option<bool> {
+    let mut value = 0u32;
+    // SAFETY: DWM writes the four-byte cloak value or rejects a stale HWND.
+    unsafe { DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut value as *mut u32).cast(), 4) }
+        .ok()
+        .map(|()| value != 0)
+}
+
+/// Ordinary app windows count at any size. Limit the shell exception to
+/// compact overlays: CoreWindow can also be a full application.
+fn obstruction(screen: RECT, other: RECT, class: &str) -> bool {
+    let w = screen
+        .right
+        .min(other.right)
+        .saturating_sub(screen.left.max(other.left));
+    let h = screen
+        .bottom
+        .min(other.bottom)
+        .saturating_sub(screen.top.max(other.top));
+    if w <= 0 || h <= 0 {
+        return false;
+    }
+    let area = i64::from(screen.right - screen.left) * i64::from(screen.bottom - screen.top);
+    !(matches!(
+        class,
+        "tooltips_class32" | "ToastWnd" | "Windows.UI.Core.CoreWindow" | "Xaml_WindowedPopupClass"
+    ) && i64::from(w) * i64::from(h) <= area / 5)
+}
+
+fn unobscured(curtain: HWND, screen: RECT) -> bool {
+    struct Scan {
+        curtain: HWND,
+        screen: RECT,
+        reached: bool,
+    }
+    unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> windows::core::BOOL {
+        // SAFETY: EnumWindows calls synchronously with our stack-owned Scan.
+        // Each read may fail if the other program has just closed its window.
+        unsafe {
+            let scan = &mut *(data.0 as *mut Scan);
+            if hwnd == scan.curtain {
+                scan.reached = true;
+                return false.into();
+            }
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return true.into();
+            }
+            let mut pid = 0;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == std::process::id() || cloaked(hwnd) == Some(true) {
+                return true.into();
+            }
+            let mut rect = RECT::default();
+            if GetWindowRect(hwnd, &mut rect).is_err() {
+                return false.into();
+            }
+            let mut name = [0; 64];
+            let length = GetClassNameW(hwnd, &mut name).max(0) as usize;
+            (!obstruction(
+                scan.screen,
+                rect,
+                &String::from_utf16_lossy(&name[..length]),
+            ))
+            .into()
+        }
+    }
+    let mut scan = Scan {
+        curtain,
+        screen,
+        reached: false,
+    };
+    // SAFETY: the callback borrows scan only during this z-order walk.
+    unsafe {
+        let _ = EnumWindows(Some(visit), LPARAM((&mut scan as *mut Scan) as isize));
+    }
+    scan.reached
 }
 
 fn arrange<T>(
@@ -418,6 +530,9 @@ fn run_curtain_thread(
         let mut windows: Vec<(HWND, MonitorRect)> = Vec::with_capacity(targets.len());
 
         let create = |monitor: &MonitorRect| {
+            if WaitForSingleObject(shutdown.0, 0) == WAIT_OBJECT_0 {
+                return None;
+            }
             let Ok(hwnd) = CreateWindowExW(
                 ex_style,
                 class_name,
@@ -490,11 +605,17 @@ fn run_curtain_thread(
                 .iter()
                 .filter(|(hwnd, m)| {
                     let mut r = RECT::default();
-                    ours(*hwnd)
-                        && IsWindowVisible(*hwnd).as_bool()
+                    if !ours(*hwnd) {
+                        return false;
+                    }
+                    let _ = UpdateWindow(*hwnd);
+                    IsWindowVisible(*hwnd).as_bool()
+                        && PAINTED.with_borrow(|seen| seen.contains(&(hwnd.0 as isize)))
+                        && cloaked(*hwnd) == Some(false)
                         && GetWindowRect(*hwnd, &mut r).is_ok()
                         && (r.left, r.top, r.right - r.left, r.bottom - r.top)
                             == (m.x, m.y, m.width as i32, m.height as i32)
+                        && unobscured(*hwnd, r)
                 })
                 .count() as u32
         };
@@ -544,7 +665,7 @@ fn run_curtain_thread(
                     continue;
                 }
                 windows.retain(|(hwnd, _)| ours(*hwnd));
-                let Ok(monitors) = monitor_rects() else {
+                let Ok(monitors) = read_layout(Duration::from_millis(100)) else {
                     count.lock().unwrap().sample.covered = 0;
                     continue;
                 };
@@ -616,6 +737,11 @@ unsafe extern "system" fn curtain_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_NCDESTROY => {
+            PAINTED.with_borrow_mut(|seen| seen.remove(&(hwnd.0 as isize)));
+            // SAFETY: continue normal cleanup of this window.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+        }
         WM_DISPLAYCHANGE => {
             DISPLAY_CHANGED.set(true);
             LRESULT(0)
@@ -629,7 +755,8 @@ unsafe extern "system" fn curtain_wnd_proc(
                 let mut ps = PAINTSTRUCT::default();
                 let hdc = BeginPaint(hwnd, &mut ps);
                 let mut rect = RECT::default();
-                let _ = GetClientRect(hwnd, &mut rect);
+                let sized =
+                    GetClientRect(hwnd, &mut rect).is_ok() && rect.right > 0 && rect.bottom > 0;
                 let ptr = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *const PaintState;
                 let state = ptr.as_ref();
                 let bg_color = match state.map(|s| s.mode) {
@@ -637,7 +764,7 @@ unsafe extern "system" fn curtain_wnd_proc(
                     _ => COLORREF(0x0000_0000),
                 };
                 let brush: HBRUSH = CreateSolidBrush(bg_color);
-                FillRect(hdc, &rect, brush);
+                let filled = sized && !hdc.is_invalid() && FillRect(hdc, &rect, brush) != 0;
                 let _ = DeleteObject(brush.into());
 
                 if let Some(state) = state
@@ -696,7 +823,14 @@ unsafe extern "system" fn curtain_wnd_proc(
                         let _ = DrawTextW(hdc, &mut text, &mut text_rect, DT_CENTER | DT_WORDBREAK);
                     }
                 }
-                let _ = EndPaint(hwnd, &ps);
+                let painted = EndPaint(hwnd, &ps).as_bool() && filled && state.is_some();
+                PAINTED.with_borrow_mut(|seen| {
+                    if painted {
+                        seen.insert(hwnd.0 as isize);
+                    } else {
+                        seen.remove(&(hwnd.0 as isize));
+                    }
+                });
             }
             LRESULT(0)
         }
@@ -765,6 +899,32 @@ mod tests {
         );
         assert_eq!(windows, [(2, moved), (3, screen("three"))]);
         assert_eq!(closed, [1]);
+    }
+
+    #[test]
+    fn topmost_apps_obstruct_but_small_shell_surfaces_do_not() {
+        let screen = RECT {
+            left: -1920,
+            top: 0,
+            right: 0,
+            bottom: 1080,
+        };
+        let popup = RECT {
+            left: -100,
+            top: 20,
+            right: 100,
+            bottom: 120,
+        };
+        assert!(obstruction(screen, popup, "ExamplePlayer"));
+        assert!(!obstruction(
+            screen,
+            RECT { left: 0, ..popup },
+            "ExamplePlayer"
+        ));
+        for class in ["tooltips_class32", "Windows.UI.Core.CoreWindow", "ToastWnd"] {
+            assert!(!obstruction(screen, popup, class));
+            assert!(obstruction(screen, screen, class));
+        }
     }
 
     #[test]

@@ -4,6 +4,16 @@ import type { Setting } from '../settings-types';
 import { linuxSettings } from './linux';
 
 const offered = new Set([
+  'hardware_metrics', 'hardware_metrics_interval', 'stream_tips',
+  'minimum_fps_target', 'frame_pacing', 'packet_pacing', 'stream_preset', 'prefer_sdr_10bit',
+  'fallback_mode', 'max_stream_resolution', 'dscp_tagging', 'file_transfer_stream_mbps',
+  'enable_input_only_mode', 'keybindings', 'key_repeat_delay', 'key_repeat_frequency', 'guide_button_hotkey',
+  'enable_dsu_server', 'dsu_server_port', 'dsu_server_lan',
+  'couch_menu', 'couch_menu_open_with', 'couch_menu_controller_chord', 'couch_menu_hold_ms',
+  'couch_menu_corner_hold_ms', 'couch_menu_keyboard_chord', 'couch_menu_text_scale',
+  'terminate_on_pause', 'remote_takeover_confirm', 'guest_join', 'guest_permission',
+  'server_cmd', 'global_state_cmd', 'webhooks',
+  'library_limit_total', 'library_limit_steam', 'library_limit_epic', 'library_limit_gog', 'library_limit_local', 'library_limit_rom',
   'updates', 'update_check_interval', 'update_check_time', 'notify_pre_releases',
   'sunshine_name', 'enable_pairing', 'min_log_level', 'log_path',
   'quick_suspend', 'dvr_enabled', 'dvr_ring_seconds', 'dvr_max_ram_mb', 'dvr_quota_gb', 'dvr_directory',
@@ -26,6 +36,21 @@ const offered = new Set([
 
 function adapt(setting: Setting): Setting {
   switch (setting.key) {
+    case 'hardware_metrics':
+      return { ...setting, description: 'Let connected devices show this Mac’s CPU and GPU load while streaming.' };
+    // Its Work choice is for the Work desktop, which a Mac host doesn't have.
+    case 'stream_preset': {
+      const { control } = setting;
+      return {
+        ...setting,
+        control: control.kind === 'select'
+          ? { ...control, options: control.options.filter(({ value }) => value !== 'workstation') }
+          : control,
+      };
+    }
+    case 'enable_dsu_server':
+    case 'guest_permission':
+      return { ...setting, details: undefined };
     case 'library_local_folders':
       return { ...setting, description: 'Folders containing one game per subfolder.', details: undefined };
     case 'library_epic_enabled':

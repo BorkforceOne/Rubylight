@@ -41,6 +41,7 @@ trait Backend: Send + Sync {
         &self,
         desired: &DesiredCurtain,
         on_emergency: Arc<dyn Fn() + Send + Sync>,
+        _cancelled: &dyn Fn() -> bool,
     ) -> anyhow::Result<ActiveCurtain>;
 }
 
@@ -90,20 +91,23 @@ impl Backend for PlatformBackend {
         &self,
         desired: &DesiredCurtain,
         on_emergency: Arc<dyn Fn() + Send + Sync>,
+        _cancelled: &dyn Fn() -> bool,
     ) -> anyhow::Result<ActiveCurtain> {
         let poster = if desired.mode == PrivacyCurtainMode::Poster {
             load_poster(desired.image_path.as_deref())
         } else {
             None
         };
-        let handle = CurtainHandle::show(
-            CurtainSpec {
-                mode: desired.mode,
-                captured_output: desired.captured_output.clone(),
-                poster,
-            },
-            move || on_emergency(),
-        )?;
+        let spec = CurtainSpec {
+            mode: desired.mode,
+            captured_output: desired.captured_output.clone(),
+            poster,
+        };
+        anyhow::ensure!(!_cancelled(), "privacy curtain cancelled");
+        #[cfg(target_os = "macos")]
+        let handle = CurtainHandle::show(spec, move || on_emergency())?;
+        #[cfg(not(target_os = "macos"))]
+        let handle = CurtainHandle::show_until(spec, move || on_emergency(), _cancelled)?;
         #[cfg(target_os = "linux")]
         let hotkey = handle.dismiss_signal().and_then(|dismiss| {
             butterpollo_win_io::hotkey::Hotkey::register(0x1b, 3, dismiss)
@@ -164,6 +168,32 @@ struct Inner {
     generation: u64,
 }
 
+/// Serialize writes and clears, sampling the newest published state only
+/// after taking our turn. The session tick never waits for the filesystem.
+fn persist(inner: &Mutex<Inner>, serial: &Mutex<()>, profile_dir: &Path) {
+    let _writing = serial.lock().unwrap_or_else(PoisonError::into_inner);
+    let entry = {
+        let inner = inner.lock().unwrap_or_else(PoisonError::into_inner);
+        inner
+            .active_key
+            .as_ref()
+            .map(|key| (key.0, inner.state.active_session_count()))
+    };
+    if let Some((mode, active_sessions)) = entry {
+        let updated_at_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_millis() as u64);
+        let _ = Journal {
+            mode,
+            active_sessions,
+            updated_at_ms,
+        }
+        .write(profile_dir);
+    } else {
+        let _ = Journal::clear(profile_dir);
+    }
+}
+
 /// Host-owned coordinator for physical monitor privacy curtains across concurrent streams.
 pub struct PrivacyCurtain {
     inner: Arc<Mutex<Inner>>,
@@ -171,6 +201,7 @@ pub struct PrivacyCurtain {
     /// `Ctrl+Alt+Esc` emergency hotkey) ever exists at a time. Never acquired by
     /// `emergency_dismiss`, `on_emergency`, or `snapshot`.
     apply_lock: Arc<Mutex<()>>,
+    journal_lock: Arc<Mutex<()>>,
     backend: Arc<dyn Backend>,
 }
 
@@ -192,6 +223,7 @@ impl PrivacyCurtain {
                 generation: 0,
             })),
             apply_lock: Arc::new(Mutex::new(())),
+            journal_lock: Arc::default(),
             backend,
         }
     }
@@ -238,12 +270,18 @@ impl PrivacyCurtain {
         }
     }
 
-    /// Live mode toggle (`off` / `blank` / `poster`) for active streams.
+    /// Console or host-control request without a streaming lease.
     pub fn set_mode(&self, mode: PrivacyCurtainMode, profile_dir: &Path) -> CurtainSnapshot {
-        let desired = {
-            let mut inner = self.lock();
-            inner.state.set_override(mode)
-        };
+        self.set_mode_for(None, mode, profile_dir)
+    }
+
+    pub fn set_mode_for(
+        &self,
+        requester: Option<&str>,
+        mode: PrivacyCurtainMode,
+        profile_dir: &Path,
+    ) -> CurtainSnapshot {
+        let desired = self.lock().state.set_override(requester, mode);
         self.apply_desired(&desired, profile_dir);
         self.snapshot(true)
     }
@@ -258,7 +296,7 @@ impl PrivacyCurtain {
             (was_active, inner.handle.take())
         };
         drop(old_handle);
-        let _ = Journal::clear(profile_dir);
+        persist(&self.inner, &self.journal_lock, profile_dir);
         if was_active {
             tracing::info!("physical monitor privacy curtain dismissed");
         }
@@ -293,9 +331,43 @@ impl PrivacyCurtain {
         let desired = {
             let mut inner = self.lock();
             inner.leases.remove(session_id);
-            inner.state.end_stream(session_id)
+            let desired = inner.state.end_stream(session_id);
+            if !desired.active {
+                // Invalidate even a pre-ready worker before waiting on any
+                // serialization. The apply worker retains ownership until reaped.
+                inner.generation = inner.generation.wrapping_add(1);
+                inner.active_key = None;
+                match inner.handle.as_ref() {
+                    None => return,
+                    Some(ActiveCurtain::Platform { handle, .. }) => {
+                        #[cfg(not(target_os = "macos"))]
+                        handle.signal_stop();
+                        #[cfg(target_os = "macos")]
+                        if let Some(stop) = handle.dismiss_signal() {
+                            stop();
+                        }
+                    }
+                    #[cfg(test)]
+                    Some(ActiveCurtain::Fake(_)) => {}
+                }
+            }
+            desired
         };
-        self.apply_desired(&desired, profile_dir);
+        if desired.active {
+            self.apply_desired(&desired, profile_dir);
+            return;
+        }
+        let coordinator = self.clone_handle();
+        let directory = profile_dir.to_owned();
+        if let Err(error) = std::thread::Builder::new()
+            .name("curtain-retire".into())
+            .spawn(move || coordinator.apply_desired(&desired, &directory))
+        {
+            tracing::warn!(%error, "could not start curtain cleanup");
+            // The stop signal was already sent. Preserve cleanup on resource exhaustion.
+            let latest = self.lock().state.desired();
+            self.apply_desired(&latest, profile_dir);
+        }
     }
 
     /// Called by the host's session tick, never on a frame or control thread.
@@ -408,6 +480,7 @@ impl PrivacyCurtain {
         Self {
             inner: Arc::clone(&self.inner),
             apply_lock: Arc::clone(&self.apply_lock),
+            journal_lock: Arc::clone(&self.journal_lock),
             backend: Arc::clone(&self.backend),
         }
     }
@@ -427,7 +500,7 @@ impl PrivacyCurtain {
                     let old = inner.handle.take();
                     drop(inner);
                     drop(old);
-                    let _ = Journal::clear(profile_dir);
+                    persist(&self.inner, &self.journal_lock, profile_dir);
                     return;
                 }
                 let latest_key: Key = (
@@ -453,6 +526,7 @@ impl PrivacyCurtain {
 
             let inner_weak = Arc::downgrade(&self.inner);
             let dismiss_dir = profile_dir.to_path_buf();
+            let journal_lock = self.journal_lock.clone();
             let on_emergency: Arc<dyn Fn() + Send + Sync> = Arc::new(move || {
                 if let Some(inner_arc) = inner_weak.upgrade() {
                     let mut inner = inner_arc.lock().unwrap_or_else(PoisonError::into_inner);
@@ -463,11 +537,14 @@ impl PrivacyCurtain {
                     inner.generation = inner.generation.wrapping_add(1);
                     inner.active_key = None;
                     // Do not take/drop handle here — we are executing on the curtain thread itself.
+                    drop(inner);
+                    persist(&inner_arc, &journal_lock, &dismiss_dir);
                 }
-                let _ = Journal::clear(&dismiss_dir);
             });
 
-            match self.backend.raise(&desired, on_emergency) {
+            match self.backend.raise(&desired, on_emergency, &|| {
+                self.lock().generation != raise_gen
+            }) {
                 Ok(handle) => {
                     let covered = handle.coverage().covered;
                     let mut installed = false;
@@ -481,19 +558,9 @@ impl PrivacyCurtain {
                             latest.captured_output.clone(),
                         );
                         if inner.generation == raise_gen && latest.active && latest_key == key {
-                            let count = inner.state.active_session_count();
                             inner.active_key = Some(key);
                             let replaced = inner.handle.replace(handle);
                             installed = true;
-                            let now_ms = std::time::SystemTime::now()
-                                .duration_since(std::time::UNIX_EPOCH)
-                                .map_or(0, |d| d.as_millis() as u64);
-                            let _ = Journal {
-                                mode: latest.mode,
-                                active_sessions: count,
-                                updated_at_ms: now_ms,
-                            }
-                            .write(profile_dir);
                             (replaced, None)
                         } else {
                             // Desired state changed while raising: discard this handle and
@@ -504,6 +571,9 @@ impl PrivacyCurtain {
                     };
                     drop(replaced);
                     drop(discard);
+                    if !retry {
+                        persist(&self.inner, &self.journal_lock, profile_dir);
+                    }
                     if installed {
                         tracing::info!(
                             mode = ?desired.mode,
@@ -517,7 +587,7 @@ impl PrivacyCurtain {
                 }
                 Err(error) => {
                     tracing::warn!(%error, "could not raise physical monitor privacy curtain");
-                    let _ = Journal::clear(profile_dir);
+                    persist(&self.inner, &self.journal_lock, profile_dir);
                     return;
                 }
             }
@@ -571,6 +641,7 @@ mod tests {
             &self,
             _desired: &DesiredCurtain,
             on_emergency: Arc<dyn Fn() + Send + Sync>,
+            _cancelled: &dyn Fn() -> bool,
         ) -> anyhow::Result<ActiveCurtain> {
             self.raises.fetch_add(1, Ordering::SeqCst);
             *self.last_emergency.lock().unwrap() = Some(on_emergency);
@@ -628,8 +699,44 @@ mod tests {
         assert!(!snap.active);
         assert_eq!(snap.mode, PrivacyCurtainMode::Off);
         assert_eq!(snap.monitors_covered, 0);
+        let until = Instant::now() + Duration::from_secs(3);
+        while Journal::read(dir.path()).is_some() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
         assert!(Journal::read(dir.path()).is_none());
         assert_eq!(backend.raises.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn last_lease_invalidates_pending_work_without_waiting_for_setup_or_disk() {
+        let dir = TempDir::new("blocked");
+        let curtain = PrivacyCurtain::with_backend(Arc::new(FakeBackend {
+            raises: AtomicUsize::new(0),
+            monitors: 1,
+            last_emergency: Mutex::new(None),
+        }));
+        let config = Config::parse("privacy_curtain_mode = blank\n").unwrap();
+        let lease = curtain.begin_stream("s".into(), &config, None, dir.path());
+        let generation = curtain.lock().generation;
+        let applying = curtain.apply_lock.lock().unwrap();
+        let writing = curtain.journal_lock.lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ending = std::thread::spawn(move || {
+            drop(lease);
+            let _ = tx.send(());
+        });
+        let result = rx.recv_timeout(Duration::from_secs(2));
+        drop(applying);
+        drop(writing);
+        ending.join().unwrap();
+        result.expect("teardown waited for a slow apply or journal");
+        assert_ne!(curtain.lock().generation, generation);
+        assert!(!curtain.snapshot(true).active);
+
+        // A late cleanup must never clear the next stream's entry.
+        let _next = curtain.begin_stream("next".into(), &config, None, dir.path());
+        assert!(Journal::read(dir.path()).is_some());
+        assert!(curtain.snapshot(true).active);
     }
 
     #[test]
@@ -706,24 +813,24 @@ mod tests {
                 .iter()
                 .any(|w| w.code == "privacy_curtain")
         );
-        curtain.set_mode(PrivacyCurtainMode::Off, dir);
+        curtain.set_mode_for(Some(&session.launch.id), PrivacyCurtainMode::Off, dir);
         curtain.tick_at(&f.host, now + Duration::from_secs(4));
         assert!(!session.stopping());
         assert!(session.launch.warnings.snapshot().is_empty());
-        // Restore the configured per-stream intent for a new group of streams.
-        drop((_on, _off));
-        let _on = curtain
-            .begin_stream(session.launch.id.clone(), &config, None, dir)
-            .watch(&session, true);
-        let _off = curtain
-            .begin_stream(other.launch.id.clone(), &Config::default(), None, dir)
-            .watch(&other, true);
+        curtain.set_mode_for(Some(&session.launch.id), PrivacyCurtainMode::Poster, dir);
+        let late = f.session(f.client(0), Role::Stream);
+        let _late = curtain
+            .begin_stream(late.launch.id.clone(), &Config::default(), None, dir)
+            .watch(&late, true);
         curtain.emergency_dismiss(dir);
         curtain.tick_at(&f.host, now + Duration::from_secs(5));
         curtain.tick_at(&f.host, now + Duration::from_secs(8));
         assert!(session.stopping());
         assert!(session.failure().unwrap().contains("Privacy curtain"));
-        assert!(!other.stopping());
+        for peer in [other, late] {
+            assert!(!peer.stopping());
+            assert!(peer.launch.warnings.snapshot().is_empty());
+        }
     }
 
     #[test]
@@ -754,6 +861,7 @@ mod tests {
                 &self,
                 _desired: &DesiredCurtain,
                 on_emergency: Arc<dyn Fn() + Send + Sync>,
+                _cancelled: &dyn Fn() -> bool,
             ) -> anyhow::Result<ActiveCurtain> {
                 let active = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
                 self.max_in_flight.fetch_max(active, Ordering::SeqCst);

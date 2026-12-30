@@ -54,7 +54,17 @@ pub fn restore_nucleus_exit_code(profile: &Path) -> i32 {
 /// repair watch; when it is missing, standard output says why.
 pub fn virtual_display_installed_exit_code() -> i32 {
     log_to_stderr();
-    match butterpollo_win_display::display::installation_check() {
+    // Only the Windows driver can say why it is missing; the service that asks
+    // runs there alone.
+    #[cfg(windows)]
+    let check = butterpollo_win_display::display::installation_check();
+    #[cfg(not(windows))]
+    let check = if butterpollo_win_display::display::virtual_display_installed() {
+        Ok(())
+    } else {
+        Err((false, "This system has no virtual display.".to_owned()))
+    };
+    match check {
         Ok(()) => 0,
         Err((silent, reason)) => {
             println!("{reason}");

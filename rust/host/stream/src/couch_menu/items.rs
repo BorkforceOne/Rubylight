@@ -152,6 +152,8 @@ impl Item for AudioItem {
 }
 
 struct PrivacyCurtainItem;
+/// Off, Blank and Poster; a Mac's curtain has no poster.
+const CURTAIN_CHOICES: usize = if cfg!(target_os = "macos") { 2 } else { 3 };
 
 /// Whether `uuid` (with `host_control`) may toggle the physical monitor curtain:
 /// Host control, or the device playing the game (same rule as `native_api/privacy_curtain.rs`).
@@ -193,7 +195,8 @@ impl Item for PrivacyCurtainItem {
             PrivacyCurtainMode::Off => 0,
             PrivacyCurtainMode::Blank => 1,
             PrivacyCurtainMode::Poster => 2,
-        };
+        }
+        .min(CURTAIN_CHOICES - 1);
         let label = |path: &str, fallback: &str| {
             i18n::catalogue(locale, path).unwrap_or_else(|| fallback.to_owned())
         };
@@ -211,7 +214,7 @@ impl Item for PrivacyCurtainItem {
         };
         Control::Choice {
             index,
-            options: vec![
+            options: [
                 Choice {
                     value: "off".into(),
                     label: label("couch_menu/off", "Off"),
@@ -224,7 +227,10 @@ impl Item for PrivacyCurtainItem {
                     value: "poster".into(),
                     label: mode_label(2, label("couch_menu/curtain_poster", "Poster")),
                 },
-            ],
+            ]
+            .into_iter()
+            .take(CURTAIN_CHOICES)
+            .collect(),
         }
     }
 
@@ -265,7 +271,8 @@ impl Item for PrivacyCurtainItem {
                 .for_setting(self.key()));
             }
         };
-        h.privacy_curtain.set_mode(mode, &h.directory);
+        h.privacy_curtain
+            .set_mode_for(Some(&s.launch.id), mode, &h.directory);
         tracing::info!(
             client = %client.name,
             mode = ?mode,
@@ -390,6 +397,13 @@ pub(crate) static ITEMS: &[&dyn Item] = &[
     &PRIVACY_CURTAIN,
     &SAVE_CLIP,
 ];
+
+/// The rows this host can carry out. A Mac's sound is stereo, so there is no surround sound to
+/// bring to headphones.
+#[cfg(target_os = "macos")]
+pub(crate) static OFFERED: &[&dyn Item] = &[&NIGHT_MODE, &PRIVACY_CURTAIN, &SAVE_CLIP];
+#[cfg(not(target_os = "macos"))]
+pub(crate) use ITEMS as OFFERED;
 
 /// The registered row with `key`.
 pub(crate) fn find<'a>(items: &[&'a dyn Item], key: &str) -> Option<&'a dyn Item> {
@@ -671,12 +685,19 @@ mod tests {
         };
         assert_eq!(index, 0);
         let labels: Vec<&str> = options.iter().map(|c| c.label.as_str()).collect();
-        assert_eq!(labels, ["Aus", "Schwarz", "Poster"]);
+        assert_eq!(
+            labels,
+            &["Aus", "Schwarz", "Poster"][..super::CURTAIN_CHOICES]
+        );
 
         // Cycle Off -> Blank -> Poster -> Off and verify live readback at each step.
         for (wire, expected_idx, expected_mode) in [
             ("blank", 1, PrivacyCurtainMode::Blank),
-            ("poster", 2, PrivacyCurtainMode::Poster),
+            (
+                "poster",
+                super::CURTAIN_CHOICES - 1,
+                PrivacyCurtainMode::Poster,
+            ),
             ("off", 0, PrivacyCurtainMode::Off),
         ] {
             PRIVACY_CURTAIN

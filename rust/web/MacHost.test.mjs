@@ -164,3 +164,31 @@ test('Mac settings offer picture, sound, input and controllers, but no controlle
     assert.doesNotMatch(`${label} ${description ?? ''} ${details ?? ''}`, otherSystems, key);
   }
 });
+
+test('Mac settings expose supported stream and session controls with their dependencies', async () => {
+  const { schema } = await load('/src/lib/settings-schema.ts');
+  const settings = new Map(schema.settings.map(s => [s.key, s]));
+  for (const key of [
+    'hardware_metrics', 'hardware_metrics_interval', 'stream_tips',
+    'minimum_fps_target', 'frame_pacing', 'packet_pacing', 'stream_preset', 'prefer_sdr_10bit',
+    'fallback_mode', 'max_stream_resolution', 'dscp_tagging', 'file_transfer_stream_mbps',
+    'enable_input_only_mode', 'keybindings', 'key_repeat_delay', 'key_repeat_frequency', 'guide_button_hotkey',
+    'enable_dsu_server', 'dsu_server_port', 'dsu_server_lan',
+    'couch_menu', 'couch_menu_open_with', 'couch_menu_controller_chord', 'couch_menu_hold_ms',
+    'couch_menu_corner_hold_ms', 'couch_menu_keyboard_chord', 'couch_menu_text_scale',
+    'terminate_on_pause', 'remote_takeover_confirm', 'guest_join', 'guest_permission',
+    'server_cmd', 'global_state_cmd',
+    'library_limit_total', 'library_limit_steam', 'library_limit_epic', 'library_limit_gog', 'library_limit_local', 'library_limit_rom',
+  ]) assert.ok(settings.has(key), key);
+  says(await page('/src/pages/Webhooks.svelte'), 'Webhooks');
+  const presets = settings.get('stream_preset').control.options.map(({ value }) => value);
+  assert.ok(presets.length >= 3 && !presets.includes('workstation'));
+  const metrics = settings.get('hardware_metrics');
+  assert.match(metrics.description, /Mac.*CPU and GPU load/);
+  assert.doesNotMatch(metrics.description, /temperature|power|PC/);
+  assert.equal(settings.get('hardware_metrics_interval').visibleWhen({ hardware_metrics: false }), false);
+  assert.ok(settings.get('minimum_fps_target').control.presets.some(item => item.value === -1));
+  const { keyName } = await load('/src/components/settings/keybindings.ts');
+  assert.match(keyName(91), /⌘/);
+  assert.match(keyName(92), /⌘/);
+});

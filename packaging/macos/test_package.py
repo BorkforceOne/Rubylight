@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 from unittest.mock import patch
 
 import package
@@ -46,6 +47,80 @@ FileHandle.standardOutput.write(data)
             self.assertTrue(job["RunAtLoad"])
             self.assertEqual(job["ProgramArguments"],
                              ["/usr/bin/open", "-gn", str(root / "My Host.app"), "--args", "--background"])
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Swift on macOS")
+    def test_install_paths_backup_rotation_and_crash_limit(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            main = root / "main.swift"
+            main.write_text("""
+import Foundation
+let mounted = URL(fileURLWithPath: "/Volumes/Rubylight/Rubylight.app")
+precondition(needsInstallation(mounted, readOnly: { _ in true }))
+precondition(!needsInstallation(mounted, readOnly: { _ in false }))
+let translocated = "/private/var/folders/x/AppTranslocation/UUID/d/Rubylight.app"
+precondition(needsInstallation(URL(fileURLWithPath: translocated), readOnly: { _ in false }))
+precondition(!needsInstallation(URL(fileURLWithPath: "/Applications/Rubylight.app"), readOnly: { _ in true }))
+precondition(!onReadOnlyVolume(FileManager.default.temporaryDirectory))
+var history = CrashHistory()
+let now = Date()
+for t in [0.0, 20, 60] { precondition(!history.shouldStop(at: now.addingTimeInterval(t))) }
+precondition(history.shouldStop(at: now.addingTimeInterval(61)))
+
+let root = URL(fileURLWithPath: CommandLine.arguments[1])
+let mount = root.appendingPathComponent("test image")
+for busy in [0, 2, 4, 5] {
+    var calls = 0
+    var pauses = 0
+    detachUpdate(mount, run: { tool, args in
+        precondition(tool == "/usr/bin/hdiutil")
+        precondition(args == (calls < 4 ? ["detach", mount.path] : ["detach", "-force", mount.path]))
+        calls += 1
+        if calls <= busy { throw Failure("busy") }
+    }, pause: { pauses += 1 })
+    precondition(calls == min(5, busy + 1) && pauses == min(3, busy))
+}
+let app = root.appendingPathComponent("Rubylight.app")
+let latest = root.appendingPathComponent(CommandLine.arguments[2])
+keepLatest(latest, for: app, identifier: "test.host")
+precondition(recoveryAdvice(for: app, identifier: "test.host").contains("Rubylight Previous"))
+""")
+            binary = root / "installation"
+            subprocess.run(["xcrun", "swiftc", Path(__file__).with_name("Installation.swift"),
+                            Path(__file__).with_name("Update.swift"), main, "-o", binary], check=True)
+
+            def copy(name, identifier="test.host"):
+                folder = root / name
+                contents = folder / "Rubylight.app/Contents"
+                contents.mkdir(parents=True)
+                (contents / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": identifier}))
+                return folder
+
+            def legacy(identifier="test.host"):
+                return copy("Rubylight Previous " + str(uuid.uuid4()).upper(), identifier)
+
+            old = legacy()
+            wrong = legacy("another.app")
+            extra = legacy()
+            (extra / "notes").touch()
+            unrelated = copy("Rubylight Previous notes")
+            link = root / ("Rubylight Previous " + str(uuid.uuid4()).upper())
+            link.symlink_to(unrelated)
+            plain = root / "Rubylight Previous"
+            for version in ("one", "two"):
+                latest = legacy()
+                (latest / "Rubylight.app/version").write_text(version)
+                subprocess.run([binary, root, latest.name], check=True)
+                self.assertEqual((plain / "Rubylight.app/version").read_text(), version)
+                self.assertFalse(latest.exists())
+                self.assertFalse(old.exists())
+                for folder in (wrong, extra, unrelated, link):
+                    self.assertTrue((folder / "Rubylight.app/Contents/Info.plist").is_file())
+            (plain / "notes").touch()
+            latest = legacy()
+            subprocess.run([binary, root, latest.name], check=True)
+            self.assertTrue((plain / "notes").exists())
+            self.assertTrue(latest.exists())
 
     def test_library_paths_and_os_floor(self):
         with patch.object(package, "run"), patch.object(package.desktop, "minimum_version") as minimum, \
