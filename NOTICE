@@ -1,3 +1,9 @@
+2026-12-30 — Nightjar updated heat handling in GameAdaptation.java,
+GameRateChangeControl.java and binding/video/{MediaCodecDecoderRenderer,
+MediaCodecTelemetry,MediaCodecVulkanHelper}.java (Moonlight Android, Cameron
+Gutman and contributors), and PyroWaveDecoderRenderer.java (joemossjr16's
+Artemis PyroWave port). Both projects are GPL-3.0.
+
 2026-12-30 — Nightjar applies the chosen launcher palette to the PC and game
 grids, Settings rows and system bars in AppView.java, PcView.java,
 ui/AdapterFragment.java, preferences/StreamSettings.java and utils/UiHelper.java
