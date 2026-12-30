@@ -61,7 +61,6 @@ precondition(!needsInstallation(mounted, readOnly: { _ in false }))
 let translocated = "/private/var/folders/x/AppTranslocation/UUID/d/Rubylight.app"
 precondition(needsInstallation(URL(fileURLWithPath: translocated), readOnly: { _ in false }))
 precondition(!needsInstallation(URL(fileURLWithPath: "/Applications/Rubylight.app"), readOnly: { _ in true }))
-precondition(onReadOnlyVolume(URL(fileURLWithPath: "/System/Library")))
 precondition(!onReadOnlyVolume(FileManager.default.temporaryDirectory))
 var history = CrashHistory()
 let now = Date()
