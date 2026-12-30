@@ -15,6 +15,14 @@ pub(super) const PACKED_SESSION_RETRY: Duration =
 
 /// Packed 4:4:4 probes in a row that may find the session not ready.
 pub(super) const PACKED_SESSION_TRIES: u8 = 6;
+const IDLE_TRIES: u8 = 4;
+
+fn retry_delay(waits: u8) -> Duration {
+    match waits {
+        0 => Duration::ZERO,
+        n => (PACKED_SESSION_RETRY * (1 << (n - 1).min(4))).min(PACKED_SESSION_RETRY * 12),
+    }
+}
 
 pub(super) const PACKED_MODES: [(u8, bool); 4] = [(1, false), (1, true), (2, false), (2, true)];
 
@@ -136,6 +144,16 @@ impl Host {
         self.start_packed_probe(probe);
     }
 
+    pub(crate) fn resume_packed_probe(self: &Arc<Self>) {
+        if self
+            .packed_probe_pending
+            .load(std::sync::atomic::Ordering::Acquire)
+            != 0
+        {
+            self.start_packed_probe(crate::win_bridge::probe_packed);
+        }
+    }
+
     /// Probe the pending packed 4:4:4 modes on a thread once no stream runs,
     /// unless one already waits or probes.
     pub(super) fn start_packed_probe(self: &Arc<Self>, probe: PackedProbe) {
@@ -145,20 +163,32 @@ impl Host {
         }
         let h = self.clone();
         std::thread::spawn(move || {
+            let mut blocked = 0;
             loop {
                 while h.packed_probe_pending.load(Ordering::Acquire) != 0 {
-                    // A session not ready yet after sign-in gets longer each try.
                     let waits = h.packed_session_waits.load(Ordering::Acquire);
-                    let delay = match waits {
-                        0 => Duration::ZERO,
-                        n => (PACKED_SESSION_RETRY * (1 << (n - 1).min(4)))
-                            .min(PACKED_SESSION_RETRY * 12),
-                    };
+                    let delay = retry_delay(waits.max(blocked));
                     if !h.wait_for_session(delay, "packed 4:4:4") {
                         h.packed_reprobing.store(false, Ordering::Release);
                         return;
                     }
-                    h.reprobe_packed_modes(probe);
+                    if h.reprobe_packed_modes(probe)
+                        || !cfg!(target_os = "linux")
+                        || !h.sessions.lock().unwrap().idle()
+                    {
+                        blocked = 0;
+                        continue;
+                    }
+                    // A previous encoder may never finish closing. Keep
+                    // these modes pending for the next launch or retry.
+                    blocked += 1;
+                    if blocked == 1 {
+                        tracing::info!("packed 4:4:4 check deferred while the encoder is busy");
+                    }
+                    if blocked == IDLE_TRIES {
+                        h.packed_reprobing.store(false, Ordering::Release);
+                        return;
+                    }
                 }
                 h.packed_reprobing.store(false, Ordering::Release);
                 // A save between the last check and the store found this
@@ -219,6 +249,7 @@ impl Host {
             }
             None => {
                 self.packed_probe_pending.fetch_or(modes, Ordering::AcqRel);
+                #[cfg(not(target_os = "linux"))]
                 tracing::info!(
                     "packed 4:4:4 probe stopped for a stream; it runs again once no stream runs"
                 );
@@ -428,6 +459,37 @@ mod tests {
     use crate::state::test_support::Fixture;
     use butterpollo_session::session::Role;
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_busy_encoder_backs_off_then_leaves_packed_modes_pending_for_the_next_launch() {
+        static ATTEMPTS: AtomicUsize = AtomicUsize::new(0);
+        let f = Fixture::new();
+        let host = &f.host;
+        host.codecs.store(0x100, Ordering::Release);
+        let mode = rubylight_protocol::packed444::mode_bit(1, false);
+        host.packed_probe_pending.store(mode, Ordering::Release);
+        let finished = || {
+            let deadline = Instant::now() + Duration::from_secs(8);
+            while host.packed_reprobing.load(Ordering::Acquire) {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        assert!(retry_delay(2) > retry_delay(1));
+        assert!(retry_delay(3) > retry_delay(2));
+        host.start_packed_probe(|_, _, _| {
+            ATTEMPTS.fetch_add(1, Ordering::Release);
+            Err(butterpollo_win_graphics::codec_probe::Interrupted.into())
+        });
+        finished();
+        assert_eq!(ATTEMPTS.load(Ordering::Acquire), usize::from(IDLE_TRIES));
+        assert_eq!(host.packed_probe_pending.load(Ordering::Acquire), mode);
+        host.start_packed_probe(|_, _, _| Ok(()));
+        finished();
+        assert_eq!(host.packed_probe_pending.load(Ordering::Acquire), 0);
+        assert_ne!(host.packed_modes.load(Ordering::Acquire) & mode, 0);
+    }
 
     #[cfg(target_os = "linux")]
     #[test]

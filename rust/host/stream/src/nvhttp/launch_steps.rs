@@ -167,7 +167,12 @@ pub(super) fn card_answers(h: &Shared, role: Role) -> Result<()> {
         }
         #[cfg(not(target_os = "linux"))]
         None
-    })
+    })?;
+    #[cfg(target_os = "linux")]
+    if role != Role::InputOnly {
+        h.resume_packed_probe();
+    }
+    Ok(())
 }
 
 fn check_card(h: &Shared, role: Role, selected: impl FnOnce() -> Option<(u32, i32)>) -> Result<()> {

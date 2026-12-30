@@ -425,9 +425,7 @@ impl Host {
                 h.metadata.lock().unwrap().take();
                 // A stream stopped the pass's packed probe: probe those modes
                 // once it has ended, not every codec again.
-                if h.packed_probe_pending.load(Ordering::Acquire) != 0 {
-                    h.start_packed_probe(crate::win_bridge::probe_packed);
-                }
+                h.resume_packed_probe();
                 if first_success {
                     // On its own thread: a driver that never returns holds up nothing else.
                     let (host, rehearsed) = (h.clone(), config.clone());
@@ -472,6 +470,8 @@ impl Host {
         let forgotten = retry()?;
         self.warnings.clear(code);
         if !forgotten {
+            #[cfg(target_os = "linux")]
+            self.resume_packed_probe();
             return Ok(());
         }
         let host = self.clone();
