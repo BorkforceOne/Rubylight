@@ -8,7 +8,8 @@ import { areas, icons, left, right, say, settings, type Word } from '../src/comp
 import { first, rate, rates } from '../src/components/nightjar/center/rates.ts'
 import { words } from '../src/components/nightjar/text.ts'
 
-const app = (path: string) => readFileSync(new URL(`../../client/${path}`, import.meta.url), 'utf8')
+/** A file of the app, with the line ends it has here: a checkout on Windows may give it others. */
+const app = (path: string) => readFileSync(new URL(`../../client/${path}`, import.meta.url), 'utf8').replaceAll('\r\n', '\n')
 const res = 'app/src/main/res'
 
 /** What stands between two pieces of the app's source. */
