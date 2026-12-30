@@ -1,6 +1,7 @@
 //! Mesa can abort the process on a VCN reset without returning an error.
 //! A note from this boot blocks hardware only for a lost context or a
 //! picture that was still unanswered after a second at the last heartbeat.
+pub mod messages;
 mod page;
 use anyhow::{Context, Result, ensure};
 use page::Page;
@@ -16,6 +17,13 @@ use std::{
     },
 };
 
+static NOTIFY: OnceLock<Box<dyn Fn(&'static str) + Send + Sync>> = OnceLock::new();
+pub(super) fn notify(reason: &'static str) {
+    if let Some(show) = NOTIFY.get() {
+        show(reason);
+    }
+}
+
 pub const WARNING: &str = "encoder_crash_amd";
 static HOST: OnceLock<Journal> = OnceLock::new();
 
@@ -24,88 +32,177 @@ struct Journal {
     prefix: String,
     boot: Vec<u8>,
     paused: AtomicBool,
-    previous: Mutex<Vec<(PathBuf, File)>>,
+    previous: Mutex<HashMap<PathBuf, Option<File>>>,
     nodes: Mutex<HashMap<PathBuf, Weak<Page>>>,
+}
+
+// A live owner is different from a missing/unwritable note. Never
+// replace another host's lock, even on an explicit retry.
+fn locked(path: &Path) -> Result<Option<File>> {
+    let file = match OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW)
+        .open(path)
+    {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    file.try_lock()?;
+    Ok(Some(file))
+}
+
+fn remove(path: &Path) -> Result<()> {
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        _ => Ok(()),
+    }
 }
 
 impl Journal {
     fn open(directory: PathBuf, prefix: String, boot: Vec<u8>) -> Result<Self> {
         ensure!(boot.len() == 36, "invalid boot id");
-        let mut previous = Vec::new();
-        for entry in fs::read_dir(&directory)? {
-            let path = entry?.path();
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-                continue;
-            };
-            let Some(node) = name.strip_prefix(&prefix) else {
-                continue;
-            };
-            if !render_node(node) {
-                continue;
-            }
-            let file = OpenOptions::new()
-                .read(true)
-                .custom_flags(libc::O_NOFOLLOW)
-                .open(&path)?;
-            match file.try_lock() {
-                Ok(()) => {}
-                Err(std::fs::TryLockError::WouldBlock) => continue,
-                Err(error) => return Err(error.into()),
-            }
-            if let Some(session) = page::failure(&file, &boot) {
-                tracing::error!(node, %session, "AMD video stopped. Check the kernel log for a VCN ring timeout (vcn_unified_0)");
-                previous.push((path, file));
-            } else {
-                fs::remove_file(path)?;
-            }
-        }
-        Ok(Self {
+        let journal = Self {
             directory,
             prefix,
             boot,
-            paused: (!previous.is_empty()).into(),
-            previous: Mutex::new(previous),
+            paused: false.into(),
+            previous: Mutex::default(),
             nodes: Mutex::default(),
-        })
+        };
+        for entry in fs::read_dir(&journal.directory)? {
+            let path = entry?.path();
+            if path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.strip_prefix(&journal.prefix))
+                .is_some_and(render_node)
+            {
+                journal.inspect(&path)?;
+            }
+        }
+        Ok(journal)
+    }
+
+    fn inspect(&self, path: &Path) -> Result<()> {
+        let owner = match locked(path) {
+            Ok(Some(file)) => {
+                let Some(session) = page::failure(&file, &self.boot) else {
+                    return remove(path);
+                };
+                tracing::error!(?path, %session, "AMD video stopped. Check the kernel log for a VCN ring timeout (vcn_unified_0)");
+                Some(file)
+            }
+            Ok(None) => return Ok(()),
+            Err(error)
+                if matches!(
+                    error.downcast_ref(),
+                    Some(std::fs::TryLockError::WouldBlock)
+                ) =>
+            {
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        self.previous
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(path.into(), owner);
+        self.paused.store(true, Ordering::Release);
+        Ok(())
     }
 
     fn paused(&self) -> bool {
         self.paused.load(Ordering::Acquire)
     }
 
+    fn path(&self, node: &str) -> Option<PathBuf> {
+        let node = Path::new(node).file_name()?.to_str()?;
+        render_node(node).then(|| self.directory.join(format!("{}{node}", self.prefix)))
+    }
+
+    fn reason(&self, node: &str) -> Option<&'static str> {
+        if !self.paused() {
+            return None;
+        }
+        let path = self.path(node)?;
+        self.previous
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&path)
+            .map(|file| {
+                if file.is_some() {
+                    messages::STOPPED
+                } else {
+                    messages::BUSY
+                }
+            })
+    }
+
     fn begin(&self, node: &str, name: &str) -> Result<Arc<Recording>> {
-        ensure!(!self.paused(), "AMD video is paused after a driver failure");
-        let node = Path::new(node)
-            .file_name()
-            .and_then(|n| n.to_str())
-            .filter(|n| render_node(n))
-            .context("missing AMD render node")?;
-        let path = self.directory.join(format!("{}{node}", self.prefix));
+        let path = self.path(node).context("missing AMD render node")?;
         let mut nodes = self.nodes.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(reason) = self.reason(node) {
+            anyhow::bail!(reason);
+        }
         let entry = nodes.entry(path.clone()).or_default();
         let page = if let Some(page) = entry.upgrade() {
             page
         } else {
-            // create_new never replaces a second host's note.
-            let page = Arc::new(
-                Page::create(&path, &self.boot)
-                    .context("could not reserve the AMD encoder recovery note")?,
-            );
+            let created = match Page::create(&path, &self.boot) {
+                Err(error)
+                    if error
+                        .downcast_ref::<std::io::Error>()
+                        .is_some_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists) =>
+                {
+                    // Another host started after us, or the previous owner
+                    // has just released its last reference.
+                    self.inspect(&path)?;
+                    if let Some(reason) = self.reason(node) {
+                        anyhow::bail!(reason);
+                    }
+                    Page::create(&path, &self.boot)?
+                }
+                result => result?,
+            };
+            let page = Arc::new(created);
             *entry = Arc::downgrade(&page);
             page
         };
         Ok(Arc::new(page.begin(name)?))
     }
 
+    fn record(&self, node: &str, name: &str) -> Result<Option<Arc<Recording>>> {
+        match self.begin(node, name) {
+            Ok(record) => Ok(Some(record)),
+            Err(error) => {
+                if let Some(reason) = self.reason(node) {
+                    notify(reason);
+                    anyhow::bail!(reason);
+                }
+                static WARNED: AtomicBool = AtomicBool::new(false);
+                if !WARNED.swap(true, Ordering::Relaxed) {
+                    tracing::warn!(%error, "AMD video continues without a recovery note");
+                }
+                Ok(None)
+            }
+        }
+    }
+
     fn retry(&self) -> Result<bool> {
         let mut previous = self.previous.lock().unwrap_or_else(|e| e.into_inner());
-        if !self.paused() {
+        if previous.is_empty() {
             return Ok(false);
         }
-        while let Some((path, _lock)) = previous.last() {
-            fs::remove_file(path)?;
-            previous.pop();
+        for (path, file) in previous.iter_mut() {
+            if file.is_none() {
+                *file = locked(path).context(messages::BUSY)?;
+            }
+            if file.is_some() {
+                remove(path)?;
+            }
         }
+        previous.clear();
         self.paused.store(false, Ordering::Release);
         Ok(true)
     }
@@ -158,19 +255,18 @@ pub(super) fn begin(
     stage: &str,
     settings: &rubylight_linux_encode::Settings,
 ) -> Result<Option<Arc<Recording>>> {
-    HOST.get()
-        .map(|journal| {
-            journal.begin(
-                settings.device.as_deref().unwrap_or_default(),
-                &format!(
-                    "{stage} {} {}x{}",
-                    settings.encoder_name(),
-                    settings.width,
-                    settings.height
-                ),
-            )
-        })
-        .transpose()
+    let Some(journal) = HOST.get() else {
+        return Ok(None);
+    };
+    journal.record(
+        settings.device.as_deref().unwrap_or_default(),
+        &format!(
+            "{stage} {} {}x{}",
+            settings.encoder_name(),
+            settings.width,
+            settings.height
+        ),
+    )
 }
 
 #[cfg(test)]

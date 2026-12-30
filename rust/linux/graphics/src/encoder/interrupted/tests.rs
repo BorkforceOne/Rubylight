@@ -56,7 +56,8 @@ fn hosts_cannot_replace_live_notes_and_a_lost_context_survives_close() -> Result
     let stream = first.begin(NODE, NAME)?;
     let another = first.begin(NODE, "stream hevc_vaapi 1920x1080")?;
     let second = host()?;
-    assert!(!second.paused());
+    assert!(second.paused());
+    assert!(second.retry().is_err());
     assert!(second.begin(NODE, NAME).is_err());
     let other_card = second.begin("renderD129", NAME)?;
     stream.finished(true);
@@ -66,5 +67,36 @@ fn hosts_cannot_replace_live_notes_and_a_lost_context_survives_close() -> Result
     assert!(next.paused());
     assert!(next.retry()?);
     assert!(!next.paused());
+    Ok(())
+}
+
+#[test]
+fn retry_tolerates_a_missing_note_and_only_blocks_the_affected_card() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = || Journal::open(dir.path().into(), "test-".into(), vec![1; 36]);
+    host()?.begin(NODE, NAME)?.finished(true);
+    let next = host()?;
+    assert!(next.paused());
+    let _other = next.begin("renderD129", NAME)?;
+    fs::remove_file(dir.path().join("test-renderD128"))?;
+    assert!(next.retry()?);
+    Ok(())
+}
+
+#[test]
+fn writing_a_note_is_optional_and_later_starts_can_try_again() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let host = Journal::open(dir.path().into(), "test-".into(), vec![1; 36])?;
+    std::fs::remove_dir(dir.path())?;
+    assert!(host.record(NODE, NAME)?.is_none());
+    std::fs::create_dir(dir.path())?;
+    assert!(host.record(NODE, NAME)?.is_some());
+    let other = Journal::open(dir.path().into(), "test-".into(), vec![1; 36])?;
+    let record = host.begin(NODE, NAME)?;
+    assert!(other.record(NODE, NAME).is_err());
+    assert_eq!(other.reason(NODE), Some(messages::BUSY));
+    drop(record);
+    assert!(other.retry()?);
+    assert!(other.record(NODE, NAME)?.is_some());
     Ok(())
 }

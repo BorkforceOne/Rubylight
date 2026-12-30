@@ -51,11 +51,27 @@ impl Page {
             .write(true)
             .mode(0o600)
             .open(path)?;
+        // If locking, writing or mapping fails, leave the name free for a
+        // later attempt. Never unlink a different owner's replacement.
+        let result = Self::map(&file, boot);
+        if result.is_err() {
+            remove_ours(path, &file);
+        }
+        Ok(Self {
+            path: path.into(),
+            counters: result?,
+            file,
+            start: Instant::now(),
+        })
+    }
+
+    fn map(file: &File, boot: &[u8]) -> Result<NonNull<Progress>> {
         file.try_lock()?;
         ensure!(
             file.metadata()?.nlink() == 1,
             "AMD session note was replaced"
         );
+        ensure!(boot.len() == 36, "invalid boot id");
         file.set_len(4096)?;
         file.write_all_at(boot, BOOT)?;
         // SAFETY: new, zero-filled file held exclusively for this mapping's
@@ -73,13 +89,7 @@ impl Page {
         if ptr == libc::MAP_FAILED {
             return Err(std::io::Error::last_os_error().into());
         }
-        let counters = NonNull::new(ptr.cast()).expect("non-null mapping");
-        Ok(Self {
-            path: path.into(),
-            file,
-            start: Instant::now(),
-            counters,
-        })
+        Ok(NonNull::new(ptr.cast()).expect("non-null mapping"))
     }
 
     fn slot(&self, index: usize) -> &Progress {
@@ -112,13 +122,22 @@ impl Page {
     }
 }
 
+fn remove_ours(path: &Path, file: &File) {
+    if let (Ok(own), Ok(now)) = (file.metadata(), fs::symlink_metadata(path))
+        && (own.dev(), own.ino()) == (now.dev(), now.ino())
+        && let Err(error) = fs::remove_file(path)
+    {
+        tracing::warn!(%error, "could not clear the AMD session note");
+    }
+}
+
 impl Drop for Page {
     fn drop(&mut self) {
         let lost = (0..SLOTS).any(|i| self.slot(i).submitted.load(Relaxed) == LOST);
         // SAFETY: the last owner releases exactly the range mmap returned.
         unsafe { libc::munmap(self.counters.as_ptr().cast(), label(0) as usize) };
-        if !lost && let Err(error) = fs::remove_file(&self.path) {
-            tracing::warn!(%error, "could not clear the AMD session note");
+        if !lost {
+            remove_ours(&self.path, &self.file);
         }
     }
 }
@@ -197,4 +216,13 @@ pub(super) fn failure(file: &File, boot: &[u8]) -> Option<String> {
         return Some(format!("{} ({reason})", name.trim_end_matches('\0')));
     }
     None
+}
+
+#[test]
+fn an_error_writing_the_note_leaves_the_name_available() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("renderD128");
+    assert!(Page::create(&path, &[]).is_err());
+    let _next = Page::create(&path, &[1; 36])?;
+    Ok(())
 }
