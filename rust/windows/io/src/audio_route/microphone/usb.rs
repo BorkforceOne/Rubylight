@@ -134,6 +134,14 @@ impl UsbRoute {
         if !self.changed.swap(false, Ordering::AcqRel) {
             return Ok(());
         }
+        let read = self.keep_choices();
+        if read.is_err() {
+            self.changed.store(true, Ordering::Release);
+        }
+        read
+    }
+
+    fn keep_choices(&self) -> Result<()> {
         let directory = &self.route.directory;
         let mut journal =
             microphone_pending(directory)?.context("missing USB microphone journal")?;

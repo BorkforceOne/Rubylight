@@ -91,7 +91,12 @@ pub(super) fn play(
             device.linked(),
             "Rubylight Microphone disconnected. Check USB audio support in Rubylight Setup."
         );
-        route.observe()?;
+        if let Err(error) = route.observe() {
+            // Windows can be between two devices. The saved defaults stay, and the microphone
+            // plays on while it is asked again.
+            tracing::debug!(%error, "the recording defaults could not be read");
+            thread::sleep(Duration::from_millis(100));
+        }
         if Instant::now() >= next {
             if let Ok(gain) = &level
                 && let Err(error) = gain.limit()
