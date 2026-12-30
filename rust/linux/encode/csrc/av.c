@@ -46,6 +46,7 @@ struct rl_av {
 	enum kind kind;
 	enum AVPixelFormat memory_format;  /* what planes() offers */
 	AVCodecContext *ctx;
+	AVFrame *converted;                /* last completed GPU input, until the next conversion */
 	AVFrame *input;                    /* the picture planes() hands out */
 	int input_hdr;                     /* current metadata attached to input */
 	AVPacket *packet;
@@ -475,6 +476,7 @@ int rl_av_drain(struct rl_av *e, rl_emit emit, void *context, char *error, size_
 
 void rl_av_close_codec(struct rl_av *e)
 {
+	av_frame_free(&e->converted);
 	char error[256];
 	if (rl_av_drain(e, NULL, NULL, error, sizeof(error)) < 0)
 		av_log(NULL, AV_LOG_ERROR, "%s\n", error);
@@ -961,6 +963,7 @@ int rl_av_packetize(struct rl_av *e, size_t boundary, size_t *count, void *packe
 void rl_av_hdr(struct rl_av *e, const struct rl_hdr *metadata)
 {
 	if (!e->s.hdr) return;
+	av_frame_free(&e->converted);
 	e->s.metadata = *metadata;
 	e->input_hdr = 0;
 }
@@ -988,26 +991,42 @@ static int add_hdr(const struct rl_settings *s, AVFrame *frame)
 	return 0;
 }
 
-int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number, int keyframe,
+/* Only repeat after synchronous output, once the codec has returned
+ * every input reference. Mapped VA frames have one more permanent owner
+ * in the conversion pool. A pending NVENC input keeps its own lease. */
+int rl_av_can_repeat(const struct rl_av *e)
+{
+	if (!e->ctx || e->pipeline.io || e->wave) return 0;
+	if (e->kind == SOFTWARE) return e->input && av_frame_is_writable(e->input);
+	if (!e->converted || !e->converted->buf[0]) return 0;
+	int owners = 1 + (e->surfaces && e->kind == VAAPI);
+	return av_buffer_get_ref_count(e->converted->buf[0]) == owners;
+}
+
+int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number, int keyframe, int repeat,
 		 rl_emit emit, void *context, char *error, size_t room)
 {
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) return stopped(error, room);
 	if (e->wave) return fail(error, room, "PyroWave requires a frame budget", AVERROR(EINVAL));
-	if (!image && !e->input) return fail(error, room, "no picture was given", AVERROR(EINVAL));
+	if (repeat && !rl_av_can_repeat(e)) return fail(error, room, "the encoder still holds the picture", AVERROR(EBUSY));
+	if (!repeat) av_frame_free(&e->converted);
+	if (!image && !e->input && !repeat) return fail(error, room, "no picture was given", AVERROR(EINVAL));
 	if (image && e->input) return fail(error, room, "the encoder takes pictures from memory", AVERROR(EINVAL));
 
 	/* avcodec_send_frame takes its own reference. Only GPU transfers need a
 	 * separate destination. planes() makes the input writable before reuse. */
-	AVFrame *frame = image || e->upload ? av_frame_alloc() : e->input;
+	AVFrame *frame = repeat ? (e->converted ? e->converted : e->input) :
+		image || e->upload ? av_frame_alloc() : e->input;
+	e->converted = NULL;
 	int ret = 0;
 
 	if (!frame) return fail(error, room, "no memory for a picture", AVERROR(ENOMEM));
-	if (image) {
+	if (image && !repeat) {
 		e->by_dmabuf = 1;
 		ret = imported(from_dmabuf(e, image, frame, error, room));
 		if (ret >= 0 && !e->ctx) ret = open_codec(e, frame->hw_frames_ctx, error, room);
 		if (ret < 0) goto done;
-	} else {
+	} else if (!repeat) {
 		/* A failed bitrate change left the input planes but closed the codec. */
 		if (!e->ctx && (ret = open_codec(e, e->upload, error, room)) < 0) goto done;
 		if (e->upload) {
@@ -1071,7 +1090,10 @@ int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number,
 	emit(context, &(struct rl_piece){ e->packet->data, e->packet->size, 1, ret });
 	av_packet_unref(e->packet);
 done:
-	if (frame != e->input) av_frame_free(&frame);
+	if (frame != e->input) {
+		if (ret >= 0 && !e->pipeline.io) e->converted = frame;
+		else av_frame_free(&frame);
+	}
 	return ret;
 }
 
@@ -1091,6 +1113,7 @@ int rl_av_bitrate(struct rl_av *e, int32_t kbps, int32_t vbv_kbits, char *error,
 
 	if (e->kind != SOFTWARE && rl_gpu_stopped()) return stopped(error, room);
 	if (e->pipeline.held) return fail(error, room, "drain NVENC before changing rate", AVERROR(EBUSY));
+	av_frame_free(&e->converted);
 	e->s.bitrate_kbps = kbps;
 	e->s.vbv_kbits = vbv_kbits;
 	if (!e->ctx) return 0;
@@ -1345,6 +1368,31 @@ int rl_test_vaapi_bitrate(int patched, int live)
 	}
 	avcodec_free_context(&e.ctx);
 	return ret;
+}
+
+/* A synchronous packet can be returned before the codec releases its
+ * last reference. Only the mapped pool and this encoder may own a repeat. */
+int rl_test_repeat(void)
+{
+	AVCodecContext context = { 0 };
+	AVFrame frame = { 0 };
+	struct rl_av e = { .ctx = &context, .converted = &frame, .kind = NVENC };
+	AVBufferRef *held;
+	int ok;
+	frame.buf[0] = av_buffer_alloc(1);
+	if (!frame.buf[0]) return 0;
+	ok = rl_av_can_repeat(&e);
+	held = av_buffer_ref(frame.buf[0]);
+	ok &= held && !rl_av_can_repeat(&e);
+	e.kind = VAAPI;
+	e.surfaces = (struct rl_surfaces *)&context; /* permanent VA pool reference */
+	ok &= rl_av_can_repeat(&e);
+	AVBufferRef *busy = av_buffer_ref(frame.buf[0]);
+	ok &= busy && !rl_av_can_repeat(&e);
+	av_buffer_unref(&busy);
+	av_buffer_unref(&held);
+	av_buffer_unref(&frame.buf[0]);
+	return ok;
 }
 
 /* Close a real AVCodecContext around a fake outstanding picture. */

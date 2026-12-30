@@ -316,6 +316,7 @@ fn x264_focus_measures_the_encoded_bitstream() {
         None,
         &software_settings(),
         &recorded_warnings(),
+        encoding_threads(),
     )
     .unwrap();
     let measured = encoder.probe_focus().unwrap();
@@ -340,6 +341,7 @@ fn x264_focus_tracks_mixed_motion_and_switches_live_without_a_keyframe() {
             None,
             &software_settings(),
             &recorded_warnings(),
+            encoding_threads(),
         )
         .unwrap();
         let mut image = Image {
@@ -460,4 +462,66 @@ fn finish_collects_all_queued_pictures() {
     output.extend(encoder.finish().unwrap());
     assert_eq!(output.len(), 3);
     assert_eq!(encoder.backlog(), 0);
+}
+
+#[test]
+fn repeated_pixels_match_fresh_conversions_through_cursor_menu_and_rate_changes() {
+    fn run(codec: u8, repeat: bool) -> Vec<Vec<u8>> {
+        let device = Device::none();
+        let mut image = picture(&device, 1);
+        // A sliced x264 encoder can spend a different number of bits on
+        // identical pixels depending on which slice finishes first.
+        let mut enc = open(
+            &stream(codec),
+            &device,
+            Some(&image),
+            &software_settings(),
+            &recorded_warnings(),
+            1,
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        for n in 0..18 {
+            match n {
+                2 => {
+                    image.cursor = Some(crate::cursor::Cursor {
+                        width: 16,
+                        height: 16,
+                        position: [10, 10],
+                        hotspot: [0; 2],
+                        sdr_white_nits: None,
+                        pixels: vec![255; 16 * 16 * 4].into(),
+                    })
+                }
+                4 => image.cursor.as_mut().unwrap().position[0] += 50,
+                6 | 8 => enc.set_overlay(Some(Overlay::new(
+                    n,
+                    [0; 2],
+                    [64; 2],
+                    1,
+                    vec![n as u8 * 30; 64 * 64 * 4].into(),
+                ))),
+                10 => enc.set_overlay(None),
+                14 => image = picture(&device, 2),
+                _ => {}
+            }
+            enc.set_repeat(repeat && n > 0);
+            let mut pieces = enc
+                .encode_gpu(&image, n == 16, if n == 12 { 7000 } else { 0 })
+                .unwrap();
+            pieces.extend(enc.finish().unwrap());
+            assert_eq!(pieces.len(), 1);
+            if n == 16 {
+                assert!(pieces[0].idr);
+            }
+            out.push(pieces[0].bytes.to_vec());
+        }
+        out
+    }
+    for codec in [0, 1] {
+        let fresh = run(codec, false);
+        for (index, (bytes, reference)) in run(codec, true).iter().zip(fresh).enumerate() {
+            assert!(bytes == &reference, "codec {codec}, picture {index}");
+        }
+    }
 }

@@ -320,11 +320,15 @@ int rl_surfaces_next(struct rl_surfaces *c, struct rl_linear *to, char *error, s
 	for (int i = 0; i < PICTURES; i++) {
 		c->next = (c->next + 1) % PICTURES;
 		if (atomic_load(&c->leases[c->next].busy)) continue;
+		/* The VA pool owns one reference. A codec that still reads this
+		 * surface must keep it out of the rotation as well as out of repeats. */
+		AVFrame *va = c->pictures[c->next].va;
+		if (va && av_buffer_get_ref_count(va->buf[0]) != 1) continue;
 		*to = (struct rl_linear){ .buffer = c->pictures[c->next].buffer, .done = c->done,
 					  .value = ++c->value, .pitch = c->pitch };
 		return 0;
 	}
-	snprintf(error, room, "all CUDA encoder surfaces are still in use");
+	snprintf(error, room, "all encoder surfaces are still in use");
 	return AVERROR(EBUSY);
 }
 
@@ -409,6 +413,12 @@ int rl_test_surface_retirement(void)
 	}
 	if (!(extra = av_buffer_ref(refs[1]))) goto done;
 	av_buffer_unref(&refs[1]);
+	if (rl_surfaces_next(c, &to, error, sizeof(error)) != AVERROR(EBUSY)) goto done;
+	av_buffer_unref(&extra);
+	if (rl_surfaces_next(c, &to, error, sizeof(error)) < 0 || c->next != 2) goto done;
+	/* Make the one free slot a mapped VA frame with an outstanding reader. */
+	AVFrame *va = c->pictures[2].va = av_frame_alloc();
+	if (!va || !(va->buf[0] = av_buffer_alloc(1)) || !(extra = av_buffer_ref(va->buf[0]))) goto done;
 	if (rl_surfaces_next(c, &to, error, sizeof(error)) != AVERROR(EBUSY)) goto done;
 	av_buffer_unref(&extra);
 	if (rl_surfaces_next(c, &to, error, sizeof(error)) < 0 || c->next != 2) goto done;

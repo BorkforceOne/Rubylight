@@ -181,11 +181,13 @@ unsafe extern "C" {
         error: *mut c_char,
         room: usize,
     ) -> c_int;
+    pub fn rl_av_can_repeat(e: *const Av) -> c_int;
     pub fn rl_av_encode(
         e: *mut Av,
         image: *const DmaBuf,
         number: i64,
         keyframe: c_int,
+        repeat: c_int,
         emit: Emit,
         context: *mut c_void,
         error: *mut c_char,

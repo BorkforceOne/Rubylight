@@ -1261,3 +1261,27 @@ fn failed_encode_waits_for_every_busy_vulkan_input() {
     // SAFETY: fixture owns its fake fences and Vulkan dispatch table.
     assert_eq!(unsafe { rl_test_conversion_wait() }, 0);
 }
+
+#[test]
+fn repeats_require_an_open_codec_and_preserve_keyframe_requests() {
+    let settings = settings(Codec::Hevc, 320, 192);
+    let mut encoder = Encoder::open(&settings).unwrap();
+    assert!(encoder.repeat(0, false, &mut |_| {}).is_none());
+    draw(&mut encoder, &settings, 0);
+    encode(&mut encoder, 0, true);
+    assert!(encoder.repeat(1, true, &mut |_| {}).unwrap().unwrap());
+    if let Inner::Av(e) = encoder.inner {
+        // SAFETY: this test has exclusive access to a live encoder.
+        unsafe { ffi::rl_av_close_codec(e.as_ptr()) };
+    }
+    assert!(encoder.repeat(2, false, &mut |_| {}).is_none());
+}
+
+#[test]
+fn a_busy_surface_is_never_repeated() {
+    unsafe extern "C" {
+        fn rl_test_repeat() -> i32;
+    }
+    // SAFETY: local fixture holding extra references to a dummy allocation.
+    assert_eq!(unsafe { rl_test_repeat() }, 1);
+}

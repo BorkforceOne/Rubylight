@@ -527,8 +527,28 @@ impl Encoder {
         keyframe: bool,
         emit: &mut (dyn FnMut(Packet<'_>) + Send),
     ) -> Result<bool, Error> {
-        self.run(None, number, keyframe, &mut [], emit)
+        self.run(None, number, keyframe, false, &mut [], emit)
     }
+    /// Encode the previous pixels with fresh timing and keyframe flags.
+    /// None means the codec still owns them or has been reopened.
+    pub fn repeat(
+        &mut self,
+        number: i64,
+        keyframe: bool,
+        emit: &mut (dyn FnMut(Packet<'_>) + Send),
+    ) -> Option<Result<bool, Error>> {
+        if self.restart {
+            return None;
+        }
+        if let Inner::Av(e) = self.inner
+            // SAFETY: this live encoder retains its last converted frame.
+            && unsafe { ffi::rl_av_can_repeat(e.as_ptr()) } == 0
+        {
+            return None;
+        }
+        Some(self.run(None, number, keyframe, true, &mut [], emit))
+    }
+
     /// Whether this exact x264 session accepts macroblock QP offsets.
     pub fn supports_focus(&self) -> bool {
         // SAFETY: this live encoder retains its effective parameters.
@@ -544,7 +564,7 @@ impl Encoder {
         if deltas.is_empty() || !self.supports_focus() {
             return Err(Error("this encoder cannot apply the QP map".into()));
         }
-        self.run(None, number, false, deltas, emit)
+        self.run(None, number, false, false, deltas, emit)
     }
     /// Update the metadata attached to subsequent HDR10 frames.
     pub fn set_hdr(&mut self, metadata: Hdr) {
@@ -632,7 +652,7 @@ impl Encoder {
         emit: &mut (dyn FnMut(Packet<'_>) + Send),
     ) -> Result<bool, Error> {
         let raw = Self::dma(image, view)?;
-        self.run(Some(&raw), number, keyframe, &mut [], emit)
+        self.run(Some(&raw), number, keyframe, false, &mut [], emit)
     }
 
     fn dma(image: &DmaBuf, view: &View<'_>) -> Result<ffi::DmaBuf, Error> {
@@ -727,6 +747,7 @@ impl Encoder {
         image: Option<&ffi::DmaBuf>,
         number: i64,
         keyframe: bool,
+        repeat: bool,
         deltas: &mut [f32],
         output: &mut (dyn FnMut(Packet<'_>) + Send),
     ) -> Result<bool, Error> {
@@ -757,6 +778,7 @@ impl Encoder {
                     image.map_or(ptr::null(), ptr::from_ref),
                     number,
                     keyframe,
+                    i32::from(repeat),
                     emit,
                     context,
                     error.as_mut_ptr(),

@@ -205,12 +205,20 @@ pub(crate) fn imports(image: &GpuImage) -> Result<()> {
     Ok(())
 }
 
+fn encoding_threads() -> u32 {
+    let threads = std::thread::available_parallelism().map_or(1, usize::from) as u32;
+    // One thread per physical core, taking two logical ones each: x264 gains nothing from the
+    // second, which the game and the compositor can use.
+    (threads / 2).clamp(1, 8)
+}
+
 fn open(
     stream: &Negotiated,
     device: &Device,
     image: Option<&GpuImage>,
     tuning: &Config,
     warnings: &Arc<dyn WarningSink>,
+    threads: u32,
 ) -> Result<Encoder> {
     let wave = stream.codec == 3;
     let in_software = !wave && software(tuning);
@@ -235,10 +243,6 @@ fn open(
     } else {
         0
     };
-    let threads = std::thread::available_parallelism().map_or(1, usize::from) as u32;
-    // One thread per physical core, taking two logical ones each: x264 gains nothing from the
-    // second, which the game and the compositor can use.
-    let threads = (threads / 2).clamp(1, 8);
     let mut slices = stream.slices.max(u32::from(slice_blocks)).max(1);
     if in_software {
         // Slices are what the threads share, and a picture on one core takes too long. Each
@@ -638,7 +642,14 @@ impl Encoder {
         }
         let mut stream = config.clone();
         stream.sdr_tone_map = tuning.hdr_sdr_tone_map();
-        open(&stream, &image.gpu, Some(image), tuning, warnings)
+        open(
+            &stream,
+            &image.gpu,
+            Some(image),
+            tuning,
+            warnings,
+            encoding_threads(),
+        )
     }
     /// Gives the picture to the encoder's thread and returns what is done already.
     pub fn encode_gpu(
@@ -842,7 +853,14 @@ impl Encoder {
             crate::device_loss::DeviceLost::check()?;
         }
         let device = shared.open(display, tuning)?;
-        open(config, device, None, tuning, &recorded_warnings())
+        open(
+            config,
+            device,
+            None,
+            tuning,
+            &recorded_warnings(),
+            encoding_threads(),
+        )
     }
     pub fn encode(&mut self, image: &Image, idr: bool, bitrate: u32) -> Result<Vec<Encoded>> {
         ensure!(

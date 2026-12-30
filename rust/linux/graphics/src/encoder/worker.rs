@@ -106,6 +106,7 @@ impl Worker {
                     size: (settings.width, settings.height),
                     focus: None,
                     imported: false,
+                    converted: None,
                     metadata: settings.hdr,
                     av1: settings.codec == native::Codec::Av1,
                     kbps: settings.bitrate_kbps,
@@ -423,6 +424,7 @@ struct Encoding {
     /// Keep it alive across the asynchronous Vulkan read until NVENC returns output.
     pending: Option<(Stamp, Arc<Picture>)>,
     writer: Writer,
+    converted: Option<Converted>,
     av1: bool,
     on_gpu: bool,
     /// The encoder read a GPU buffer before.
@@ -432,6 +434,42 @@ struct Encoding {
     vbv_kbits: u32,
     spent: Spent,
 }
+/// Weak ownership keeps an allocation identifiable without withholding a
+/// PipeWire buffer while waiting for the next desktop update.
+struct Converted {
+    source: std::sync::Weak<Picture>,
+    size: (u32, u32),
+    pixel: crate::capture::Pixel,
+    cursor: Option<crate::cursor::Cursor>,
+    overlay: Option<Overlay>,
+    white: f32,
+    hdr: native::Hdr,
+}
+
+impl Converted {
+    fn new(job: &Job) -> Self {
+        Self {
+            source: Arc::downgrade(&job.image.texture),
+            size: (job.image.width, job.image.height),
+            pixel: job.image.pixel,
+            cursor: job.image.cursor.clone(),
+            overlay: job.overlay.clone(),
+            white: job.white_nits,
+            hdr: job.metadata,
+        }
+    }
+
+    fn matches(&self, job: &Job) -> bool {
+        self.source.as_ptr() == Arc::as_ptr(&job.image.texture)
+            && self.size == (job.image.width, job.image.height)
+            && self.pixel == job.image.pixel
+            && self.white == job.white_nits
+            && self.hdr == job.metadata
+            && self.cursor == job.image.cursor
+            && self.overlay == job.overlay
+    }
+}
+
 /// Where the encoder thread's time went, for the log when a stream ends.
 #[derive(Default)]
 struct Spent {
@@ -698,6 +736,7 @@ impl Encoding {
             && takes_rate(self.kbps, job.kbps, job.idr, self.encoder.live_bitrate())
         {
             self.drain_before_input(shared)?;
+            self.converted = None;
             self.encoder.set_bitrate(job.kbps, job.vbv_kbits)?;
             (self.kbps, self.vbv_kbits) = (job.kbps, job.vbv_kbits);
         }
@@ -756,7 +795,16 @@ impl Encoding {
         let start = Instant::now();
         self.spent.waited += start - job.submitted;
         let converted;
-        if self.on_gpu {
+        let last = self.converted.take();
+        if job.repeat
+            && job.focus.is_none()
+            && last.as_ref().is_some_and(|last| last.matches(&job))
+            && let Some(result) = self.encoder.repeat(number, idr, &mut emit)
+        {
+            result?;
+            converted = start;
+            self.converted = last;
+        } else if self.on_gpu {
             let image = job
                 .image
                 .texture
@@ -776,6 +824,9 @@ impl Encoding {
             if let Err(error) = result {
                 retire_failed_input(job.image.texture, || self.encoder.wait_for_inputs());
                 return Err(error.into());
+            }
+            if prior.is_none() && *finished {
+                self.converted = Some(Converted::new(&job));
             }
             // The codec verifies FIFO PTS before calling emit. An old packet
             // retires only its own backlog credit. Keep the new credit until output.
@@ -803,6 +854,7 @@ impl Encoding {
                 self.focus = None;
                 converted = Instant::now();
                 self.encoder.encode(number, idr, &mut emit)?;
+                self.converted = Some(Converted::new(&job));
             }
         }
         self.spent.pictures += 1;
@@ -858,12 +910,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn idle_finish_does_not_flush_the_next_submission() {
-        let worker = test_worker();
-        assert!(worker.finish().unwrap().is_empty());
-        assert!(!lock(&worker.shared.input).flush);
-        worker.submit(Job {
+    fn test_job() -> Job {
+        Job {
             image: super::super::tests::picture(&crate::capture::Device::none(), 0),
             focus: None,
             plan: None,
@@ -878,7 +926,33 @@ mod tests {
             metadata: native::Hdr::default(),
             overlay: None,
             submitted: Instant::now(),
-        });
+        }
+    }
+
+    #[test]
+    fn repeats_require_the_same_source_and_colour_conversion() {
+        let mut job = test_job();
+        let saved = Converted::new(&job);
+        job.idr = false;
+        job.number += 1;
+        assert!(saved.matches(&job));
+        job.metadata.max_cll = 1000;
+        assert!(!saved.matches(&job));
+        job.metadata = saved.hdr;
+        job.white_nits += 1.;
+        assert!(!saved.matches(&job));
+        job.white_nits = saved.white;
+        job.image = test_job().image;
+        assert!(!saved.matches(&job));
+        assert!(saved.source.upgrade().is_none());
+    }
+
+    #[test]
+    fn idle_finish_does_not_flush_the_next_submission() {
+        let worker = test_worker();
+        assert!(worker.finish().unwrap().is_empty());
+        assert!(!lock(&worker.shared.input).flush);
+        worker.submit(test_job());
         assert_eq!(worker.shared.next(false).unwrap().0.number, 1);
         assert!(!lock(&worker.shared.input).flush);
     }
