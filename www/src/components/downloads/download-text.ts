@@ -121,7 +121,7 @@ const en = {
           { title: 'Pair the PC or Mac with your games', text: 'Nightjar finds it on your home network and shows a PIN. Type it there.' },
           { title: 'Choose a game', text: 'They’re all there, with their covers.' },
         ],
-        more: 'Is this the PC or Mac with your games?',
+        more: 'Is this the PC with your games?',
         link: 'Then get Rubylight',
       },
       linux: {
@@ -242,7 +242,7 @@ const en = {
       credit: 'built Rubylight for Mac.',
       get: 'Rubylight for Mac',
       install: 'Open the disk image, drag Rubylight to <b>Applications</b> and open it there. Or use Homebrew.',
-      first: 'If Apple can’t verify the app, click <b>Done</b>. For a download you trust, go to <b>System Settings → Privacy & Security</b> and click <b>Open Anyway</b>.',
+      first: 'If macOS stops Rubylight on first launch, click <b>Done</b>. For a download you trust, go to <b>System Settings → Privacy & Security</b> and click <b>Open Anyway</b>.',
       updates: 'Choose <b>Check for updates</b> in the menu bar or run <code>brew upgrade --cask rubylight</code>.',
     },
     linux: {
@@ -575,7 +575,7 @@ const de: DownloadText = {
       credit: 'hat Rubylight für den Mac entwickelt.',
       get: 'Rubylight für den Mac',
       install: 'Öffne das Image, zieh Rubylight in den Ordner <b>Programme</b> und öffne es dort. Oder nutze Homebrew.',
-      first: 'Kann Apple die App nicht überprüfen, klick auf <b>Fertig</b>. Wenn du dem Download vertraust, geh zu <b>Systemeinstellungen → Datenschutz & Sicherheit</b> und klick auf <b>Dennoch öffnen</b>.',
+      first: 'Hält macOS Rubylight beim ersten Start an, klick auf <b>Fertig</b>. Wenn du dem Download vertraust, geh zu <b>Systemeinstellungen → Datenschutz & Sicherheit</b> und klick auf <b>Dennoch öffnen</b>.',
       updates: 'Wähl in der Menüleiste <b>Nach Updates suchen</b> oder nutze <code>brew upgrade --cask rubylight</code>.',
     },
     linux: {
