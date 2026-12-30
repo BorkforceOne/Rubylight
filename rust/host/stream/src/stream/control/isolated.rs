@@ -312,8 +312,11 @@ mod tests {
             crate::extensions::stream_offered(&fixture.host, &config, dolby, launch)
         };
         let usual = offered(&launch);
-        assert_ne!(usual.hdr_formats & !hdr::PQ, 0);
-        assert_ne!(usual.audio_codecs, 0);
+        // A Mac host offers neither, and has no such games.
+        if !cfg!(target_os = "macos") {
+            assert_ne!(usual.hdr_formats & !hdr::PQ, 0);
+            assert_ne!(usual.audio_codecs, 0);
+        }
         launch.isolated = true;
         let game = offered(&launch);
         assert_eq!(game.hdr_formats, usual.hdr_formats & hdr::PQ);

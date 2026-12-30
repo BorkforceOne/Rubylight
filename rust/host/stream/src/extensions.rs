@@ -51,6 +51,43 @@ pub async fn probe_serverinfo_audio(_config: &Config) -> anyhow::Result<()> {
 /// for the launch's channels (`audio_encoder::dolby_codecs`) and `launch` the
 /// launch, whose parameters ask for the per-stream offers.
 pub fn stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -> Offered {
+    let offered = any_stream_offered(h, config, dolby, launch);
+    if cfg!(target_os = "macos") {
+        what_a_mac_has(offered)
+    } else {
+        offered
+    }
+}
+
+/// Without what only the Windows and Linux hosts can do: a device that was offered it and took it
+/// would lose the stream at its start, or wait for something that never comes. Serverinfo's
+/// [`offered`] lists none of it on a Mac either.
+fn what_a_mac_has(offered: Offered) -> Offered {
+    Offered {
+        // HDR10 needs no offer, and VideoToolbox writes no other format.
+        hdr_formats: 0,
+        packed_hdr10_plus: false,
+        usb: false,
+        // Stereo Opus. `hires_pcm` stays: it also offers repeated packets on a bad connection.
+        audio_codecs: 0,
+        surround_714: false,
+        party_audio: false,
+        party_audio_stream: false,
+        text_input: false,
+        keyboard_layout: false,
+        pen_barrel_roll: false,
+        cursor_shape: false,
+        frame_warp: false,
+        motion_cover: false,
+        motion_cover_stream: false,
+        nvidia_enhancements: 0,
+        hdr_calibration: false,
+        gamepad_override: false,
+        ..offered
+    }
+}
+
+fn any_stream_offered(h: &Shared, config: &Config, dolby: u8, launch: &Launch) -> Offered {
     // Its own statement: inside the literal the lock would last until `offer` takes it again.
     let backend = *h.probed_encoder.lock().unwrap();
     let offered = Offered {
@@ -379,6 +416,10 @@ pub fn cursor_shape_for_launch(h: &Shared, config: &Config, launch: &Launch) -> 
 }
 
 fn cursor_shape(h: &Shared, config: &Config, launch: Option<&Launch>) -> bool {
+    // ScreenCaptureKit draws the pointer into the picture, whatever `capture` says.
+    if cfg!(target_os = "macos") {
+        return false;
+    }
     let driver_hw_cursor = h
         .vdisplay_hardware_cursor
         .load(std::sync::atomic::Ordering::Acquire);
@@ -642,6 +683,58 @@ mod tests {
             assert_eq!(features.contains(&feature::QUICK_SUSPEND), enabled);
             assert_eq!(features.contains(&feature::PAUSE_AND_PLAY), enabled);
         }
+    }
+
+    /// Everything turned on and asked for, on an encoder with 10-bit HEVC.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_mac_stream_is_offered_nothing_that_serverinfo_leaves_out() {
+        use rubylight_protocol::{audio_ext, hdr};
+        let f = crate::state::test_support::Fixture::new();
+        f.host
+            .codecs
+            .store(0x301, std::sync::atomic::Ordering::Release);
+        let config = Config::parse("capture = ddx\n").unwrap();
+        let mut launch = f.launch(
+            f.client(u32::MAX),
+            butterpollo_session::session::Role::Stream,
+        );
+        for option in ["rlPartyAudio", "rlMotionCover", "rlClipboardSync"] {
+            launch.options.insert(option.into(), "1".into());
+        }
+        let listed = offered(&f.host, &config);
+        let dolby = audio_ext::CODEC_AC3 | audio_ext::CODEC_EAC3;
+        assert_ne!(offer(&f.host, &config, dolby).hdr_formats & hdr::HLG, 0);
+        let stream = stream_offered(&f.host, &config, dolby, &launch);
+        let features = |o: &Offered| {
+            let (hdr, sound, nvidia) = (o.hdr_formats, o.audio_codecs, o.nvidia_enhancements);
+            let input = [o.text_input, o.keyboard_layout, o.pen_barrel_roll, o.usb];
+            let picture = [o.cursor_shape, o.frame_warp, o.motion_cover];
+            let party = [o.surround_714, o.party_audio, o.party_audio_stream];
+            (hdr, sound, nvidia, input, picture, party)
+        };
+        assert_eq!(features(&stream), features(&listed));
+        let lines = stream.describe_lines();
+        for attribute in [
+            hdr::DESCRIBE_ATTRIBUTE,
+            audio_ext::CODECS_DESCRIBE_ATTRIBUTE,
+            rubylight_protocol::pen::DESCRIBE_ATTRIBUTE,
+        ] {
+            assert!(!lines.contains(attribute), "{lines}");
+        }
+        assert!(stream.clipboard_sync && stream.hires_pcm.is_some());
+        // Refused with its reason before the encoder starts.
+        let mut wanted = butterpollo_media_policy::rtsp::Negotiated {
+            codec: 1,
+            hdr: true,
+            ..Default::default()
+        };
+        assert!(stream.check_announce(&wanted).is_ok());
+        wanted.hdr_format = hdr::HLG;
+        assert!(stream.check_announce(&wanted).is_err());
+        wanted.hdr_format = 0;
+        wanted.audio_channels = audio_ext::CHANNELS_714;
+        assert!(stream.check_announce(&wanted).is_err());
     }
 
     /// Pen barrel roll is offered while the setting and native pen input are on.
