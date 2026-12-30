@@ -436,7 +436,7 @@ pub struct Session<P = (), A = ()> {
     roam: std::sync::Mutex<Roam>,
     /// Roams so far, for senders that keep state about the client's path.
     roams: AtomicU32,
-    /// Only a new address invalidates the ANNOUNCE hints. Returning cannot restore them.
+    /// A new path invalidates the ANNOUNCE hints. Returning cannot restore them.
     left_launch_path: AtomicBool,
     /// Night mode and headphone surround: the live choice and why either
     /// doesn't apply. Written through `audio_dsp::{state, apply}`.
@@ -470,7 +470,7 @@ pub struct Session<P = (), A = ()> {
 struct Roam {
     client: IpAddr,
     /// Keep a move pending across any port rebinds before the first video ping.
-    address_changed: bool,
+    path_changed: bool,
     at: Option<Instant>,
     /// Destination confirmed by the latest video ping. Cleared on every
     /// roam, including a port change behind the same NAT.
@@ -608,7 +608,7 @@ impl<P, A> Session<P, A> {
             encoder_focus_state: Default::default(),
             roam: std::sync::Mutex::new(Roam {
                 client: launch_peer,
-                address_changed: false,
+                path_changed: false,
                 at: None,
                 video_peer: None,
             }),
@@ -682,12 +682,16 @@ impl<P, A> Session<P, A> {
     /// The client proved it moved to `client` (`crate::roaming`). Its media pings come
     /// from there from now on.
     pub fn roamed(&self, client: IpAddr, now: Instant) {
+        self.roamed_with_scope(client, now, false);
+    }
+    /// Off the LAN, a router can hide an address change behind a port change.
+    pub fn roamed_with_scope(&self, client: IpAddr, now: Instant, off_lan: bool) {
         let client = client.to_canonical();
         let mut roam = self.roam.lock().unwrap();
-        let changed = client != roam.client;
+        let changed = off_lan || client != roam.client;
         if changed {
             self.left_launch_path.store(true, Ordering::Release);
-            roam.address_changed = true;
+            roam.path_changed = true;
         }
         roam.client = client;
         roam.at = Some(now);
@@ -702,7 +706,7 @@ impl<P, A> Session<P, A> {
     pub fn roams(&self) -> u32 {
         self.roams.load(Ordering::Acquire)
     }
-    /// The client's link hint (`pyrowaveLinkMbps`), 0 after an address change: the hint came
+    /// The client's link hint (`pyrowaveLinkMbps`), 0 after a path change: the hint came
     /// with the ANNOUNCE and describes the path the client left.
     pub fn client_link_mbps(&self) -> u32 {
         if !self.left_launch_path.load(Ordering::Acquire) {
@@ -715,7 +719,7 @@ impl<P, A> Session<P, A> {
     pub fn client_wireless(&self) -> bool {
         self.config.client_wireless && !self.left_launch_path.load(Ordering::Acquire)
     }
-    /// The client's pace hint (`pyrowavePaceMbps`), 0 after an address change, as
+    /// The client's pace hint (`pyrowavePaceMbps`), 0 after a path change, as
     /// [`Self::client_link_mbps`].
     pub fn client_pace_mbps(&self) -> u32 {
         if !self.left_launch_path.load(Ordering::Acquire) {
@@ -774,12 +778,12 @@ impl<P, A> Session<P, A> {
     /// The client's video now takes the path it roamed to: what pacing learned about
     /// the old path no longer holds. The automatic pacing estimate starts over and
     /// the keyframe-loss guard starts over without the old path's latch.
-    /// Returns false for a port-only rebind. Fence feedback from the previous
+    /// Returns false for a LAN port-only rebind. Fence feedback from the previous
     /// socket in either case, but keep the same path's pacing and rate estimates.
     pub fn new_network_path(&self) -> bool {
         let changed = {
             let mut roam = self.roam.lock().unwrap();
-            roam.at.is_none() || std::mem::take(&mut roam.address_changed)
+            roam.at.is_none() || std::mem::take(&mut roam.path_changed)
         };
         let mut feedback = self.fec_report_sync.lock().unwrap();
         let now = Instant::now();

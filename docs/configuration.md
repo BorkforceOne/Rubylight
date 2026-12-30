@@ -511,7 +511,7 @@ A device that supports it (Nightjar) chooses its own share of error-correction p
 
 **Client roaming** lets a device whose address changes, such as a phone moving from Wi-Fi to mobile data, keep its stream. The device proves the new address with the stream key first; the host then sends there and drops what arrives from the old address. Only devices that support it (Nightjar) use it; other Moonlight clients stream as before. The earlier `client_roaming` setting is retired: a saved value is dropped when the host loads it.
 
-A change of port at the same address keeps the current packet spacing and Wi-Fi settings. After an address change, the host forgets the previous link speed and Wi-Fi hint and checks the new route. Both ends stop sending Wi-Fi keep-awake packets when their address for the client changes.
+On the LAN, a change of port at the same address keeps the current bitrate, packet spacing and Wi-Fi settings. Over the internet, a router can hide a change of network behind a new port. The host then starts fresh, just as it does when the address changes. It clears the old link speed and Wi-Fi hint and stops sending keep-awake packets. Nightjar stops sending them when its own address changes.
 
 ## Prioritize stream traffic (DSCP)
 
