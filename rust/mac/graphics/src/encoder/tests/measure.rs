@@ -72,6 +72,21 @@ fn measure(run: &Run, images: &[GpuImage], seconds: u32) {
     out.extend(encoder.finish().unwrap());
     // A picture the encoder left out has no output, and nothing tells which one it was.
     let left_out = due_at.len() - out.len();
+    for index in 0..seconds {
+        let group = out.iter().filter(|picture| {
+            let at = picture
+                .ready_at
+                .unwrap()
+                .saturating_duration_since(began)
+                .as_secs();
+            at.min(u64::from(seconds - 1)) == u64::from(index)
+        });
+        println!(
+            "second {}: {:.2} Mbps",
+            index + 1,
+            group.map(|p| p.bytes.len()).sum::<usize>() as f64 / 125000.
+        );
+    }
     let since_due: Vec<_> = (left_out == 0)
         .then(|| out.iter().zip(&due_at))
         .into_iter()
@@ -196,10 +211,48 @@ fn measure_after_stillness() {
         let out = size::paced(&mut encoder, &images, 120, 120, |_| false);
         let mut took: Vec<_> = out.iter().filter_map(|picture| picture.latency).collect();
         took.sort();
+        assert_eq!(out.len(), 120);
+        assert!(
+            out.iter().map(|p| p.bytes.len()).sum::<usize>() <= 12_500_000,
+            "over 100 Mbps in second {second}"
+        );
         println!(
-            "second {second}: 120 pictures in {:.2} s, half within {:.1} ms",
+            "second {second}: {:.2} Mbps, {} pictures in {:.2} s, half within {:.1} ms",
+            out.iter().map(|p| p.bytes.len()).sum::<usize>() as f64 / 125000.,
+            out.len(),
             began.elapsed().as_secs_f64(),
             took[took.len() / 2].as_secs_f64() * 1000.
         );
+    }
+}
+
+#[test]
+#[ignore = "release measurement on an idle Mac"]
+fn measure_motion() {
+    let _alone = alone();
+    for (size, fps) in [
+        ((1920, 1080), 120),
+        ((2560, 1440), 120),
+        ((3456, 2170), 120),
+        ((3840, 2160), 60),
+    ] {
+        let images = surfaces(size.0, size.1);
+        for kbps in [10_000, 20_000, 80_000] {
+            if kbps == 20_000 && size.0 != 1920 {
+                continue;
+            }
+            for codec in [1, 0] {
+                measure(
+                    &Run {
+                        codec,
+                        size,
+                        fps,
+                        kbps,
+                    },
+                    &images,
+                    3,
+                );
+            }
+        }
     }
 }

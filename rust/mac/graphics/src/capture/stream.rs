@@ -57,15 +57,32 @@ fn filter(id: u32, deadline: Instant) -> Result<Filter> {
         .context("Timed out listing ScreenCaptureKit displays")?
 }
 
-fn configuration(width: u32, height: u32, cursor: bool) -> Retained<SCStreamConfiguration> {
+fn configuration(
+    width: u32,
+    height: u32,
+    cursor: bool,
+    hdr: bool,
+) -> Retained<SCStreamConfiguration> {
     // SAFETY: The new configuration is private until passed to SCStream. Both framework
     // constants are available on every supported macOS version.
     unsafe {
         let config = SCStreamConfiguration::new();
         config.setWidth(width as usize);
         config.setHeight(height as usize);
-        config.setPixelFormat(kCVPixelFormatType_32BGRA);
-        config.setColorSpaceName(kCGColorSpaceSRGB);
+        if hdr {
+            // Capture in PQ with full chroma so 4:4:4 clients keep coloured text.
+            // Dynamic range belongs to this stream, never the desktop's settings.
+            config.setCaptureDynamicRange(
+                objc2_screen_capture_kit::SCCaptureDynamicRange::HDRCanonicalDisplay,
+            );
+            config
+                .setPixelFormat(objc2_core_video::kCVPixelFormatType_444YpCbCr10BiPlanarFullRange);
+            config.setColorSpaceName(objc2_core_graphics::kCGColorSpaceITUR_2100_PQ);
+            config.setColorMatrix(objc2_core_video::kCVImageBufferYCbCrMatrix_ITU_R_2020);
+        } else {
+            config.setPixelFormat(kCVPixelFormatType_32BGRA);
+            config.setColorSpaceName(kCGColorSpaceSRGB);
+        }
         config.setShowsCursor(cursor);
         // Zero follows the display, avoiding the default 60 Hz cap and fractional
         // refresh rounding. Eight is Apple's upper limit. The encoder and consumers
@@ -112,7 +129,7 @@ impl Stream {
     fn start(filter: Filter, gpu: &Device, cursor: bool, deadline: Instant) -> Result<Self> {
         let output = Output::new(gpu.clone())?;
         let queue = DispatchQueue::new("org.rubylight.capture", DispatchQueueAttr::SERIAL);
-        let config = configuration(gpu.display.width, gpu.display.height, cursor);
+        let config = configuration(gpu.display.width, gpu.display.height, cursor, gpu.hdr);
         // SAFETY: All inputs are live, the configuration is local and the output and
         // its serial callback queue live with the stream. No main queue is involved.
         let stream = unsafe {
@@ -192,10 +209,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hdr_is_scoped_to_one_capture() {
+        if !super::super::hdr_capture_available() {
+            return;
+        }
+        autoreleasepool(|_| {
+            let hdr = configuration(1920, 1080, true, true);
+            let sdr = configuration(1920, 1080, true, false);
+            // SAFETY: Both configurations are local and this Mac supports HDR capture.
+            unsafe {
+                assert_eq!(
+                    hdr.captureDynamicRange(),
+                    objc2_screen_capture_kit::SCCaptureDynamicRange::HDRCanonicalDisplay
+                );
+                assert_eq!(
+                    hdr.pixelFormat(),
+                    objc2_core_video::kCVPixelFormatType_444YpCbCr10BiPlanarFullRange
+                );
+                assert_eq!(
+                    sdr.captureDynamicRange(),
+                    objc2_screen_capture_kit::SCCaptureDynamicRange::SDR
+                );
+            }
+        });
+    }
+
+    #[test]
     fn native_rate_and_cursor_policy_reach_the_screen_configuration() {
         autoreleasepool(|_| {
             for cursor in [false, true] {
-                let config = configuration(2560, 1440, cursor);
+                let config = configuration(2560, 1440, cursor, false);
                 // SAFETY: Reading the private configuration starts no stream.
                 unsafe {
                     assert_eq!((config.width(), config.height()), (2560, 1440));
