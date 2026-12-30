@@ -131,6 +131,10 @@ pub(super) struct PostLoss {
     retries: u8,
     /// Rate proven before a long recheck, until the next quiet interval ends.
     released: Option<(u64, std::time::Instant)>,
+    /// A single outage says nothing about port speed. Even repeated losses
+    /// after a probe can lower its limit by only two eighth-steps.
+    last_failure: Option<std::time::Instant>,
+    retreats: u8,
     fec_percent: usize,
     keyframe_failed: bool,
 }
@@ -145,6 +149,8 @@ impl PostLoss {
             retry_repair: false,
             retries: 0,
             released: None,
+            last_failure: None,
+            retreats: 0,
             fec_percent: 20,
             keyframe_failed: false,
         }
@@ -219,12 +225,17 @@ impl PostLoss {
         now: std::time::Instant,
         clean: std::time::Duration,
     ) {
-        if self.learned_ceiling == Some(current) && clean >= self.retry_interval() {
+        if self.at_learned_limit(current) && clean >= self.retry_interval() {
             self.learned_ceiling = None;
             self.retries = self.retries.saturating_add(1);
             self.retry_repair = false;
             self.released = Some((current, now + self.retry_interval()));
         }
+    }
+
+    /// The wire floor may have risen above the learned limit.
+    pub(super) fn at_learned_limit(&self, current: u64) -> bool {
+        self.learned_ceiling().is_some_and(|limit| current >= limit)
     }
 
     pub(super) fn limit_failed(
@@ -234,18 +245,26 @@ impl PostLoss {
         loss: bool,
         failed_picture: bool,
     ) -> bool {
-        // A short probe of small pictures can overestimate even the
-        // original port limit. When an ordinary picture actually fails at
-        // that limit, retreat one eighth. Repairs alone are not evidence.
-        if failed_picture && self.learned_ceiling == Some(current) {
-            self.learned_ceiling = Some(current - current / 8);
-            return true;
+        // A tiny picture can pass a probe that the next scene change
+        // overflows. Two failures within a minute warrant a smaller limit.
+        // Two 7/8 steps keep at least 49/64 of the original learned pace.
+        if failed_picture && self.learned_ceiling == Some(current) && self.retreats < 2 {
+            let recent = self.last_failure.replace(now).is_some_and(|at| {
+                now.saturating_duration_since(at) <= std::time::Duration::from_secs(60)
+            });
+            if recent {
+                self.retreats += 1;
+                self.learned_ceiling = Some(current - current / 8);
+                return true;
+            }
         }
         let Some((limit, until)) = self.released else {
             return false;
         };
         if now >= until {
             self.released = None;
+            self.retreats = 0;
+            self.last_failure = None;
         } else if loss && current > limit {
             self.learned_ceiling = Some(limit);
             self.released = None;

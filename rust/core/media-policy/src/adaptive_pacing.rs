@@ -784,8 +784,12 @@ impl AdaptivePacing {
                 reason = Some(PacingReason::ProbeLoss);
                 probe.stable
             } else if retry_failed && !substantial {
-                self.reject_probe(old, false);
-                reason = Some(PacingReason::ProbeLoss);
+                // No probe failed here. Keep the existing recovery interval.
+                self.startup = false;
+                if let Some(post_loss) = &self.post_loss {
+                    self.ceiling = post_loss.cap_ceiling(self.ceiling, self.floor);
+                }
+                reason = Some(PacingReason::PacketLoss);
                 self.ceiling
             } else {
                 self.startup = false;
@@ -929,10 +933,7 @@ impl AdaptivePacing {
                         if old == self.ceiling {
                             // A lower cut may have recovered to a learned wired
                             // limit. Keep sampling clean time there for a retry.
-                            if !self
-                                .post_loss
-                                .is_some_and(|p| p.learned_ceiling() == Some(old))
-                            {
+                            if !self.post_loss.is_some_and(|p| p.at_learned_limit(old)) {
                                 self.limit = None;
                             }
                             self.startup = false;

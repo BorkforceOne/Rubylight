@@ -55,6 +55,7 @@ enum FrameMix {
     DurKMixed,
     PeriodicKeyframes,
     Variable,
+    Outages,
 }
 
 #[derive(Clone, Copy)]
@@ -116,7 +117,8 @@ fn simulate_wired_handoff(sc: Scenario, cand: WiredCandidate, post_frames: u32) 
     let mut loss_guard = KeyframeLoss::new(true);
     loss_guard.set_reports_losses(true);
 
-    let mut pacing: Option<AdaptivePacing> = None;
+    let mut pacing = matches!(sc.mix, FrameMix::Outages)
+        .then(|| AdaptivePacing::new_after_loss(Some(0), Some(FAST)));
     let mut fixed_safe_active = false;
     let mut traffic = Traffic::default();
     let mut pending: VecDeque<(Instant, u32, Block, bool)> = VecDeque::new();
@@ -172,7 +174,9 @@ fn simulate_wired_handoff(sc: Scenario, cand: WiredCandidate, post_frames: u32) 
         };
         let keyframe = frame == 1
             || frame == 61
-            || (!matches!(sc.mix, FrameMix::Variable) && frame > 61 && (frame - 61) % 300 == 0);
+            || (!matches!(sc.mix, FrameMix::Variable | FrameMix::Outages)
+                && frame > 61
+                && (frame - 61) % 300 == 0);
         loss_guard.sending_at(frame, keyframe, now);
         let rate = if let Some(ap) = pacing.as_mut() {
             ap.rate(FAST, needed, sc.bitrate_kbps)
@@ -202,7 +206,7 @@ fn simulate_wired_handoff(sc: Scenario, cand: WiredCandidate, post_frames: u32) 
                     base_payload
                 }
             }
-            FrameMix::Variable if !keyframe => {
+            FrameMix::Variable | FrameMix::Outages if !keyframe => {
                 // A fixed sequence of ordinary pictures from half to one and
                 // a half times average, with occasional larger scene changes.
                 let n = frame.wrapping_mul(2_654_435_761);
@@ -212,7 +216,7 @@ fn simulate_wired_handoff(sc: Scenario, cand: WiredCandidate, post_frames: u32) 
                     base_payload * (50 + (n >> 24) as usize % 101) / 100
                 }
             }
-            FrameMix::Variable | FrameMix::PeriodicKeyframes => {
+            FrameMix::Variable | FrameMix::Outages | FrameMix::PeriodicKeyframes => {
                 if keyframe {
                     base_payload * 4
                 } else {
@@ -225,7 +229,9 @@ fn simulate_wired_handoff(sc: Scenario, cand: WiredCandidate, post_frames: u32) 
             .min(65507)
             / datagram)
             .clamp(1, 64);
-        let force_transient = sc.transient_outage_at_handoff && frame == 61;
+        let force_transient = (sc.transient_outage_at_handoff && frame == 61)
+            || (matches!(sc.mix, FrameMix::Outages)
+                && (frame == 181 || frame.is_multiple_of(60 * 240)));
         let mut failed_frame = false;
         let mut frame_lost_data = false;
 
@@ -580,4 +586,23 @@ fn an_hour_at_a_hundred_megabits_keeps_wired_retries_rare() {
     eprintln!("hour {m:?}");
     assert_eq!(m.post_frames, 216_000);
     assert!(m.unrecoverable_frames <= 4, "{m:?}");
+}
+
+#[test]
+fn isolated_wired_outages_do_not_lower_the_limit_forever() {
+    let sc = Scenario {
+        name: "900 Mbps, single picture outages four minutes apart",
+        egress_bps: 900_000_000,
+        bitrate_kbps: 40_000,
+        fec_percent: 20,
+        queue_bytes: 64 * 1024,
+        feedback_delay_ms: 2,
+        mix: FrameMix::Outages,
+        transient_outage_at_handoff: false,
+    };
+    let m = simulate_wired_handoff(sc, WiredCandidate::Cand3PktHalf, 60 * 3600);
+    let mean = m.delivery_total_ms / m.complete_frames as f64;
+    eprintln!("outages {mean:.3} ms {m:?}");
+    assert_eq!(m.unrecoverable_frames, 16);
+    assert!(mean < 6.0, "{m:?}");
 }

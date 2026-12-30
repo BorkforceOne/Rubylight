@@ -258,3 +258,22 @@ fn later_loss_above_a_released_wired_limit_restores_the_original_limit() {
     assert_eq!(stream.healthy(), Some((400_000_000, 200_000_000)));
     assert_eq!(stream.pacing.rate(FAST, DEMAND, 40_000), 200_000_000);
 }
+
+#[test]
+fn the_wired_limit_retreat_is_bounded_and_can_retry_at_the_wire_floor() {
+    let mut limit = PostLoss::new(None, PostLossConfig::DEFAULT);
+    limit.on_probe_loss(128_000_000, false);
+    let start = Instant::now();
+    for second in 1..=12 {
+        let now = start + Duration::from_secs(second);
+        let current = limit.learned_ceiling().unwrap();
+        limit.limit_failed(now, current, true, true);
+    }
+    let learned = limit.learned_ceiling().unwrap();
+    assert!((96_000_000..128_000_000).contains(&learned));
+    let floor = 120_000_000;
+    assert_eq!(limit.cap_ceiling(FAST, floor), floor);
+    let interval = Duration::from_secs(300);
+    limit.retry_after_clean(floor, start + Duration::from_secs(12) + interval, interval);
+    assert_eq!(limit.learned_ceiling(), None);
+}
