@@ -505,6 +505,11 @@ impl KeyframeLoss {
             .filter(|(_, until, _)| now < *until)
             .map(|(frame, _, window)| (frame, window))
     }
+    /// Only the initial keyframe gets the short start-up window. A later
+    /// encoder change or route recovery must keep its full protection.
+    pub fn startup_window(&self, now: Instant) -> bool {
+        matches!(self.host_changed(now), Some((_, STARTUP_WINDOW)))
+    }
     /// Whether the host dropped this frame because the client's network route
     /// was unavailable (`WSAENETUNREACH`, etc.).
     pub fn is_route_abandoned(&self, frame: u32) -> bool {

@@ -249,8 +249,17 @@ impl LinkRate {
         let repeat = self
             .last_cut
             .is_some_and(|at| now.saturating_duration_since(at) < EVIDENCE_WINDOW);
+        // Sustained startup overload is the other exception. The frame
+        // failure share saturates at 75% even on a path delivering half the
+        // packets. Use only a measured packet share here, at most two
+        // ordinary half cuts in one, with the same encoder and wire floors.
+        let startup = self.events.startup_delivery.filter(|_| {
+            !host_only && why.share_known && self.state == State::Full && self.steps_down == 0
+        });
         let lowest = if repeat {
             REPEAT_CUT_FLOOR_BPS
+        } else if startup.is_some() {
+            from / 4
         } else if holdable && held.is_none() && self.isolated_burst(now, period) {
             // All three frames in a short gap failed, but that tiny sample
             // cannot estimate sustained throughput. Still make the ordinary
@@ -259,7 +268,7 @@ impl LinkRate {
         } else {
             from * MIN_CUT_PERCENT / 100
         };
-        let estimate = estimate.filter(|_| why.share_known);
+        let estimate = startup.or(estimate.filter(|_| why.share_known));
         // A queue standing at a rate the stream climbed to after an earlier
         // cut: the link edge is just under it, not far below.
         let climbing = self.state == State::Limited && self.bad.is_some() && self.rtt_elevated();

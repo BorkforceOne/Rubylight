@@ -891,7 +891,7 @@ impl Host {
             started_config: config.clone(),
             config: RwLock::new(config),
             config_snapshot: Mutex::new(None),
-            config_version: std::sync::atomic::AtomicU64::new(0),
+            config_version: Default::default(),
             config_save: Mutex::new(()),
             port_override: port,
             identity,
@@ -958,8 +958,6 @@ impl Host {
             launch_cancel: Mutex::new(None),
             power: Default::default(),
             bandwidth_probes: Default::default(),
-            idle_probes: Default::default(),
-            measured: Default::default(),
             pyrowave_probes: Mutex::new(butterpollo_media_policy::bandwidth_probe::Limiter::new(
                 butterpollo_media_policy::bandwidth_probe::PYROWAVE,
             )),

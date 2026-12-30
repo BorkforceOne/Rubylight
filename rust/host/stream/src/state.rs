@@ -18,6 +18,7 @@ use std::{
 
 mod auth;
 mod codec_probe;
+mod config_version;
 mod desktop_sound;
 pub mod encoder_starts;
 pub mod graphics_check;
@@ -25,7 +26,6 @@ mod library_file;
 mod lifecycle;
 pub(crate) mod loss_memory;
 pub(crate) mod lost_connection;
-pub(crate) mod measurement;
 pub(crate) mod pace_memory;
 mod packed_probe;
 mod pairing;
@@ -102,7 +102,7 @@ pub struct Host {
     pub started_config: Config,
     /// What [`Host::config_snapshot`] last handed out.
     config_snapshot: Mutex<Option<Arc<Config>>>,
-    pub config_version: std::sync::atomic::AtomicU64,
+    pub config_version: config_version::ConfigVersion,
     pub config_save: Mutex<()>,
     pub port_override: Option<u16>,
     pub identity: Identity,
@@ -225,8 +225,6 @@ pub struct Host {
     pub power: crate::power_action::PowerActions,
     /// Each paired client's `GET /bandwidth-probe` cooldown and budget.
     pub bandwidth_probes: Mutex<butterpollo_media_policy::bandwidth_probe::Limiter>,
-    pub idle_probes: Mutex<butterpollo_media_policy::bandwidth_probe::Limiter>,
-    pub(crate) measured: Mutex<measurement::Recent>,
     /// `/pyrowave-bandwidth-probe`'s cooldown and budget per client.
     pub pyrowave_probes: Mutex<butterpollo_media_policy::bandwidth_probe::Limiter>,
     /// File transfer uploads and downloads, all paced together.

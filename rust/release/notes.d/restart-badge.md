@@ -1,0 +1,1 @@
+- A small warning badge beside a setting makes **Applies after a restart** easier to spot. Thanks to **Soladus** ([#329](https://github.com/RamazanKara/Rubylight/issues/329)).
