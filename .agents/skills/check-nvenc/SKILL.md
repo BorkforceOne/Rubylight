@@ -5,7 +5,7 @@ description: Review NVIDIA NVENC, CUDA, NVAPI, NGX and RTX code against headers 
 
 # NVIDIA review
 
-Author and independent reviewer each verify ABI and call order. Give the reviewer exact header paths. Report header/sample and fake-driver evidence separately from hardware assumptions. Never claim NVIDIA hardware testing. Fail visibly on unsupported formats, refused sessions or resource exhaustion. Never silently change encoders or downgrade chroma.
+Author and independent reviewer each verify ABI and call order. Give the reviewer exact header paths. Report header/sample and fake-driver evidence separately from hardware runs. Claim NVIDIA hardware testing only for recorded runs and name the GPU. Fail visibly on unsupported formats, refused sessions or resource exhaustion. Never silently change encoders or downgrade chroma.
 
 - Check `nvEncodeAPI.h` (SDK 13.0) and `dynlink_cuda.h` under `rust/windows/abi/include/` plus vendor samples. For RTX Video/TrueHDR inspect `rtx-video-sdk-1.1.0` after `rust\build.ps1 -Nvidia`. NVAPI headers are absent. Flag calls supported only by other hosts' code.
 - Check every FFI signature, calling convention, struct layout, bitfield and version macro. Support API 11–13. AV1/D3D12 need 12.0 (driver 522.25+), block stats 12.1 (531.61+), split-frame 12.2.
