@@ -921,7 +921,7 @@ fn a_launch_stops_the_watch_before_it_looks_at_a_display() {
     let args = super::Args::from([("mode".to_owned(), "not a mode".to_owned())]);
     WAKE_WATCH_HOLDS.with(|holds| holds.set(0));
     // Refused before any display: what a launch does first is all this reaches.
-    assert!(super::prepare_launch_display(&f.host, &args, &launch).is_err());
+    assert!(super::prepare_launch_display(&f.host, &args, &launch, &Default::default()).is_err());
     assert_eq!(WAKE_WATCH_HOLDS.with(std::cell::Cell::get), 1);
 }
 #[test]

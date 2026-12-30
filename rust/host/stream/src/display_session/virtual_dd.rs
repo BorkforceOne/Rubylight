@@ -374,6 +374,24 @@ pub(super) fn planned_exclusive_layout(
         == Arrangement::Exclusive
 }
 
+/// After display selection, before creating or moving any display. A virtual display
+/// may have fallen back to a real one, whose layout is a separate setting.
+pub(super) fn can_disable_monitors(
+    launch: &Launch,
+    app: Option<&butterpollo_session::state::App>,
+    config: &Config,
+    client_display: Option<HostDisplay>,
+    virtual_mode: bool,
+) -> bool {
+    if virtual_mode {
+        return planned_exclusive_layout(launch, app, config, client_display);
+    }
+    let physical = config.get("dd_configuration_option", "verify_only");
+    launch.role == Role::Stream
+        && !browser_keeps_monitors(launch, physical, false)
+        && Arrangement::parse(physical).ok() == Some(Arrangement::Exclusive)
+}
+
 /// Whether a virtual display launch may skip `hotplug::Protection::settle()`'s
 /// 500 ms quiet-period wait (while still running one immediate protection pass).
 /// Joined streams and launches arriving while another stream or remote monitor
@@ -612,6 +630,29 @@ mod tests {
             layout_mismatch("extended", r"\\.\DISPLAY2", &active, Some(&with_physical)),
             Some("exclusive")
         );
+    }
+
+    #[test]
+    fn hdmi_snapshot_follows_the_selected_display_including_physical_fallback() {
+        let f = crate::state::test_support::Fixture::new();
+        let launch = f.launch(f.client(u32::MAX), Role::Stream);
+        let remote = f.launch(f.client(u32::MAX), Role::RemoteMonitor);
+        for (physical, virtual_layout, need_physical, need_virtual) in [
+            ("disabled", "exclusive", false, true),
+            ("verify_only", "extended", false, false),
+            ("ensure_primary", "extended_primary", false, false),
+            ("ensure_only_display", "extended", true, false),
+            ("ensure_active", "exclusive", false, true),
+        ] {
+            let config = Config::parse(&format!(
+                "dd_configuration_option={physical}\nvirtual_display_layout={virtual_layout}"
+            ))
+            .unwrap();
+            let needs = |l, v| can_disable_monitors(l, None, &config, None, v);
+            assert_eq!(needs(&launch, false), need_physical, "{physical}");
+            assert_eq!(needs(&launch, true), need_virtual, "{virtual_layout}");
+            assert!(!needs(&remote, true) && !needs(&remote, false));
+        }
     }
 
     #[test]

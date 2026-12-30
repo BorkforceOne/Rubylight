@@ -91,6 +91,17 @@ pub fn prepare_stream(
     config: &Config,
     stop: &Stop,
 ) -> Result<StreamPreparation> {
+    prepare_for_launch(h, launch, stream, config, stop, &|| {})
+}
+
+pub(crate) fn prepare_for_launch(
+    h: &Shared,
+    launch: &Launch,
+    stream: &Negotiated,
+    config: &Config,
+    stop: &Stop,
+    before_exclusive: &(dyn Fn() + Sync),
+) -> Result<StreamPreparation> {
     let _wake_watch = hold_off_wake_watch();
     // No GPU device may be older than the display this makes, not even an earlier launch's.
     // `create_display` waits for those that are still in the driver.
@@ -128,6 +139,7 @@ pub fn prepare_stream(
                 config,
                 physical_only,
                 stop,
+                before_exclusive,
             )?)
         })
     };
@@ -217,6 +229,7 @@ impl Prepared {
         config: &Config,
         physical_only: bool,
         stop: &Stop,
+        before_exclusive: &dyn Fn(),
     ) -> Result<(Self, limiter::Lease)> {
         butterpollo_win_io::wake::wake_console_if_idle("launch");
         let guest_room = launch.is_guest_room();
@@ -240,6 +253,17 @@ impl Prepared {
             joining_physical || display_is_fixed(background),
         )?;
         let virtual_mode = selection.virtual_mode;
+        if !display_is_fixed(background)
+            && super::virtual_dd::can_disable_monitors(
+                launch,
+                app.as_ref(),
+                config,
+                client_display,
+                virtual_mode,
+            )
+        {
+            before_exclusive();
+        }
         if virtual_mode {
             h.refresh_vdisplay_capabilities();
         }

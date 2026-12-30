@@ -802,14 +802,14 @@ fn launch_back_half(
         });
     #[cfg(not(target_os = "linux"))]
     let after_commands = false;
-    // Snapshot the user's pre-stream audio defaults BEFORE display preparation can
-    // turn off physical HDMI/DP monitors in exclusive virtual-display mode and cause
-    // Windows to fall back to Steam Streaming Speakers (#217).
-    let pre_display_audio = if role != Role::InputOnly {
-        butterpollo_win_io::audio_route::snapshot_before_display(&h.directory)
-    } else {
-        None
-    };
+    // Windows takes this only once the layout is known. Linux saves the endpoints
+    // even for a window stream, before its audio routing can change them.
+    let pre_display_audio = std::sync::OnceLock::new();
+    #[cfg(not(windows))]
+    if role != Role::InputOnly {
+        pre_display_audio
+            .get_or_init(|| butterpollo_win_io::audio_route::snapshot_before_display(&h.directory));
+    }
     if role != Role::InputOnly {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(fixture) = h.reconnect_fixture() {
@@ -820,7 +820,7 @@ fn launch_back_half(
         }
         if !after_commands && launch.preparation.lock().unwrap().is_none() {
             let prepared = timed("display preparation", || {
-                prepare_launch_display(h, args, &launch)
+                prepare_launch_display(h, args, &launch, &pre_display_audio)
             });
             match prepared {
                 Ok(prepared) => *launch.preparation.lock().unwrap() = Some(Box::new(prepared)),
@@ -905,7 +905,7 @@ fn launch_back_half(
                 app.as_ref(),
                 &launch,
                 resume,
-                pre_display_audio.as_ref(),
+                pre_display_audio.get().and_then(Option::as_ref),
                 prepared_controllers
                     .as_ref()
                     .map_or(0, |pads| pads.vhf_xbox),

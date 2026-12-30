@@ -677,6 +677,7 @@ pub(super) fn prepare_launch_display(
     h: &Shared,
     args: &Args,
     launch: &Launch,
+    defaults: &std::sync::OnceLock<Option<butterpollo_win_io::audio_route::PreDisplayDefaults>>,
 ) -> Result<crate::display_session::StreamPreparation> {
     // First: a watched display still reads as live to what follows, and a kept
     // display's resume or a co-op player's window prepares no stream of its own.
@@ -731,6 +732,20 @@ pub(super) fn prepare_launch_display(
             h.launch_stopped()
         });
     }
+    // Save the original HDMI/DP endpoints before Windows can disconnect them (#217).
+    // A layout retry must keep the first snapshot, even after Windows picked another sink.
+    let before_exclusive = || {
+        if cfg!(windows)
+            && config.boolean("stream_audio", true)
+            && config.get("audio_capture_mode", "system") == "system"
+        {
+            defaults.get_or_init(|| {
+                launch.timeline.step("audio snapshot", || {
+                    butterpollo_win_io::audio_route::snapshot_before_display(&h.directory)
+                })
+            });
+        }
+    };
     // A co-op player streams its game window: no display is prepared.
     if launch.nucleus.is_some() {
         return crate::nucleus::prepare(h, launch, &stream, &config, crate::nucleus::WINDOW_WAIT);
@@ -758,6 +773,9 @@ pub(super) fn prepare_launch_display(
         );
         match retained {
             Ok(lease) => {
+                if lease.exclusive_layout() {
+                    before_exclusive();
+                }
                 lease.follow_resume_settings(app.as_ref(), launch, &stream, &config)?;
                 return lease.resume(&h.directory, &config, launch.warnings.clone());
             }
@@ -765,7 +783,14 @@ pub(super) fn prepare_launch_display(
             Err(released) => drop(released),
         }
     }
-    crate::display_session::prepare_stream(h, launch, &stream, &config, &|| h.launch_stopped())
+    crate::display_session::prepare_for_launch(
+        h,
+        launch,
+        &stream,
+        &config,
+        &|| h.launch_stopped(),
+        &before_exclusive,
+    )
 }
 pub(super) fn prepare_launch_app(
     h: &Shared,
@@ -971,7 +996,7 @@ pub(super) fn prepare_launch_app(
                         return Ok(());
                     }
                     let prepared = timed("display preparation", || {
-                        prepare_launch_display(h, args, launch)
+                        prepare_launch_display(h, args, launch, &Default::default())
                     })?;
                     *launch.preparation.lock().unwrap() = Some(Box::new(prepared));
                     Ok(())
