@@ -113,20 +113,16 @@ impl ClientRefresh {
     /// starts right after it, until two in a row agree: then the rate is settled for as long as
     /// the client goes on reporting the same nominal one.
     pub fn report(&self, report: &Report) {
-        if !self.reporting.swap(true, Ordering::Relaxed) {
-            // The first report, or the first after a pause: start over. Its own frames were not
-            // remembered.
-            *locked(&self.measuring) = Measuring::default();
-            locked(&self.sent).at.clear();
-            self.settled_ns.store(0, Ordering::Relaxed);
-            return;
-        }
+        let resumed = !self.reporting.swap(true, Ordering::Relaxed);
         let settled = self.settled_ns.load(Ordering::Relaxed);
-        if settled != 0 && settled == report.period_ns {
+        if !resumed && settled != 0 && settled == report.period_ns {
             return;
         }
-        if settled != 0 {
-            // The frames of this report were not remembered, and older ones are not its own.
+        if resumed || settled != 0 {
+            // No frames were remembered for this report. The previous display's last
+            // measurement may still be waiting for the video thread to collect it.
+            self.found_mhz.store(0, Ordering::Relaxed);
+            *locked(&self.measuring) = Measuring::default();
             locked(&self.sent).at.clear();
             self.settled_ns.store(0, Ordering::Relaxed);
             return;
@@ -137,6 +133,9 @@ impl ClientRefresh {
             sent.at.range(sent.at.len() - frames..).copied().collect()
         };
         let mut measuring = locked(&self.measuring);
+        if measuring.period_ns != report.period_ns {
+            self.found_mhz.store(0, Ordering::Relaxed);
+        }
         let Some(rate) = measuring.measure(report, &window) else {
             return;
         };
@@ -402,6 +401,27 @@ mod tests {
         let Rate(slower) = stream(&measured, (60., 59.94, 60.), 3., 40., |_| measured.take())
             .expect("a measurement");
         assert!(slower.abs_diff(59_940) < 20, "{slower} mHz");
+    }
+
+    #[test]
+    fn a_new_display_discards_an_uncollected_measurement() {
+        for (pause, settled) in [(false, false), (false, true), (true, false)] {
+            let measured = ClientRefresh::default();
+            let mut last = stream(&measured, (120., 119.73, 120.), 3., 90., |report| {
+                (measured.found_mhz.load(Ordering::Relaxed) != 0
+                    && (measured.settled_ns.load(Ordering::Relaxed) != 0) == settled)
+                    .then_some(*report)
+            })
+            .expect("a completed measurement");
+            if pause {
+                measured.idle();
+            } else {
+                last.period_ns = 16_666_666;
+                last.frames = 30;
+            }
+            measured.report(&last);
+            assert_eq!(measured.take(), None, "pause: {pause}");
+        }
     }
 
     #[test]
