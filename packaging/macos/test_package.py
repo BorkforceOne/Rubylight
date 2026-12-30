@@ -55,10 +55,14 @@ FileHandle.standardOutput.write(data)
             main = root / "main.swift"
             main.write_text("""
 import Foundation
-for path in ["/Volumes/Rubylight/Rubylight.app", "/private/var/folders/x/AppTranslocation/UUID/d/Rubylight.app"] {
-    precondition(needsInstallation(URL(fileURLWithPath: path)))
-}
-precondition(!needsInstallation(URL(fileURLWithPath: "/Applications/Rubylight.app")))
+let mounted = URL(fileURLWithPath: "/Volumes/Rubylight/Rubylight.app")
+precondition(needsInstallation(mounted, readOnly: { _ in true }))
+precondition(!needsInstallation(mounted, readOnly: { _ in false }))
+let translocated = "/private/var/folders/x/AppTranslocation/UUID/d/Rubylight.app"
+precondition(needsInstallation(URL(fileURLWithPath: translocated), readOnly: { _ in false }))
+precondition(!needsInstallation(URL(fileURLWithPath: "/Applications/Rubylight.app"), readOnly: { _ in true }))
+precondition(onReadOnlyVolume(URL(fileURLWithPath: "/System/Library")))
+precondition(!onReadOnlyVolume(FileManager.default.temporaryDirectory))
 var history = CrashHistory()
 let now = Date()
 for t in [0.0, 20, 60] { precondition(!history.shouldStop(at: now.addingTimeInterval(t))) }

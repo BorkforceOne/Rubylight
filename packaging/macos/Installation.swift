@@ -1,9 +1,14 @@
 // Keep login and privacy settings tied to a persistent installation.
 import Foundation
 
-func needsInstallation(_ app: URL) -> Bool {
+// A disk image is read-only. An external drive, also under /Volumes, is a fine place for an app.
+func needsInstallation(_ app: URL, readOnly: (URL) -> Bool = onReadOnlyVolume) -> Bool {
     let path = app.standardizedFileURL.path
-    return path.hasPrefix("/Volumes/") || path.contains("/AppTranslocation/")
+    return path.contains("/AppTranslocation/") || (path.hasPrefix("/Volumes/") && readOnly(app))
+}
+
+func onReadOnlyVolume(_ app: URL) -> Bool {
+    (try? app.resourceValues(forKeys: [.volumeIsReadOnlyKey]).volumeIsReadOnly) == true
 }
 
 private let previous = "Rubylight Previous"
