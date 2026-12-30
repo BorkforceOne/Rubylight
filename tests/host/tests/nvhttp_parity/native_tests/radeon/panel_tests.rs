@@ -239,6 +239,7 @@ async fn capabilities_list_the_radeon_features_only_with_a_worker() {
             "stream.doctor_v2",
             "session.privacy_curtain",
             "session.monitor_switch",
+            "session.auto_rate_check",
             "stream.dvr.download",
             "workstation_agent",
             "pairing.approve",

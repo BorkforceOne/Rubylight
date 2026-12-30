@@ -363,7 +363,11 @@ fn missing_driver_is_visible_without_blocking_other_input() {
         std::thread::sleep(Duration::from_millis(1));
     }
     let entries = warnings.snapshot();
-    assert_eq!(entries[0].code, "input_gamepad");
+    // Whether the driver itself needs a repair depends on the PC running the test.
+    assert!(matches!(
+        entries[0].code.as_str(),
+        "input_gamepad" | "input_gamepad_repair"
+    ));
     assert!(entries[0].message.contains("test driver missing"));
     assert!(
         entries[0]

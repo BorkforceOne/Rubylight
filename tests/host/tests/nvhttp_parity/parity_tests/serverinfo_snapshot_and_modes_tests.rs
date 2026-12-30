@@ -88,6 +88,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <FrameLimiterFpsLimitMilliHz>0</FrameLimiterFpsLimitMilliHz>\
              <VirtualDisplayCapable>true</VirtualDisplayCapable>\
              <VirtualDisplayDriverReady>true</VirtualDisplayDriverReady>\
+             <VirtualDisplayDefault>true</VirtualDisplayDefault>\
              <ControllerPreparation>1</ControllerPreparation>\
              <VirtualDisplayHDRCapable>true</VirtualDisplayHDRCapable>\
              <PairingGuide>1</PairingGuide>\
@@ -174,6 +175,7 @@ async fn serverinfo_for_a_default_config_is_byte_identical() {
              <FrameLimiterFpsLimitMilliHz>0</FrameLimiterFpsLimitMilliHz>\
              <VirtualDisplayCapable>true</VirtualDisplayCapable>\
              <VirtualDisplayDriverReady>false</VirtualDisplayDriverReady>\
+             <VirtualDisplayDefault>false</VirtualDisplayDefault>\
              <ControllerPreparation>1</ControllerPreparation>\
              <VirtualDisplayHDRCapable>true</VirtualDisplayHDRCapable>\
              <PairingGuide>1</PairingGuide>\

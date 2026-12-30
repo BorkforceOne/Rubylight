@@ -229,6 +229,7 @@ const SERVERINFO_FIELDS: &[(&str, Reading)] = &[
     ("PairingGuide", Reading::Read),
     ("VirtualDisplayCapable", Reading::Read),
     ("VirtualDisplayDriverReady", Reading::Read),
+    ("VirtualDisplayDefault", Reading::Read),
     ("VirtualDisplayHDRCapable", Reading::Read),
     ("FrameLimiterSupported", Reading::Read),
     ("FrameLimiterEnabled", Reading::Read),
