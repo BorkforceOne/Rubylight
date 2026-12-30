@@ -68,10 +68,14 @@ def main():
     p.add_argument('--port', type=int, default=42689); p.add_argument('--min-fps-share', type=float, default=.9)
     p.add_argument('--keep', type=pathlib.Path, help='an empty or new folder for the logs')
     p.add_argument('--slot', type=pathlib.Path, help='signed app launcher with lock, stage and run commands')
-    p.add_argument('--short', action='store_true', help='reconnect, resize, replay, quit, restart and crash recovery (needs ffmpeg)')
+    checks = p.add_mutually_exclusive_group()
+    checks.add_argument('--browser', action='store_true', help='console playback with Playwright, Chromium and afplay')
+    checks.add_argument('--short', action='store_true', help='reconnect, resize, replay, quit, restart and crash recovery (needs ffmpeg)')
     a = p.parse_args(); failed = 0
     if a.short:
         a.config.append('dvr_enabled=true')
+    if a.browser:
+        a.config.extend(['webrtc_server=true', f'webrtc_port={a.port + 40}', f'webrtc_media_port={a.port + 41}'])
     if a.slot:
         # lockf may fork. Pass the marker through env to the child, never to the invoking shell.
         if os.environ.pop('RUBYLIGHT_STREAM_LOCK', None) != 'held':
@@ -96,8 +100,11 @@ def main():
                 return wait_ready(SlotHost(a.slot, profile, out), a.port, began)[0]
             return start(exe, profile, a.port, out)[0]
 
-        if a.short:
-            from lifecycle import exercise
+        if a.short or a.browser:
+            if a.short:
+                from lifecycle import exercise
+            else:
+                from browser import exercise
             with subprocess.Popen([str(motion)]) as moving:
                 try:
                     exercise(a, work, launch_host, motion)
