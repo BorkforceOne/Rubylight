@@ -59,10 +59,26 @@ and lists 2560×1440 at 120 Hz. Pick **HDMI-A-1** as the physical display, set *
 action** to **Do nothing**, and add this pair to the game's preparation commands or to
 **Settings → Games → Global prep commands**.
 
-**Do**
+**Do** — save this as a script and run it with `sh` in the foreground. It uses `jq`
+to check that Plasma has applied the requested mode. If the check times out after the
+switch, the script restores DP-1 itself because a failed command gets no Undo.
 
 ```sh
-kscreen-doctor output.HDMI-A-1.enable output.HDMI-A-1.mode.2560x1440@120 output.HDMI-A-1.primary output.DP-1.disable
+command -v jq >/dev/null || exit 1
+kscreen-doctor output.HDMI-A-1.enable output.HDMI-A-1.mode.2560x1440@120 output.HDMI-A-1.primary output.DP-1.disable || exit 1
+for attempt in $(seq 1 50); do
+    if kscreen-doctor -j | jq -e '
+        .outputs[] | select(.name == "HDMI-A-1" and .enabled) |
+        .currentModeId as $id | .modes[] |
+        select(.id == $id and .size.width == 2560 and .size.height == 1440
+               and (.refreshRate | round) == 120)' >/dev/null
+    then
+        exit 0
+    fi
+    sleep 0.1
+done
+kscreen-doctor output.DP-1.enable output.DP-1.primary output.HDMI-A-1.disable
+exit 1
 ```
 
 **Undo**
@@ -71,10 +87,12 @@ kscreen-doctor output.HDMI-A-1.enable output.HDMI-A-1.mode.2560x1440@120 output.
 kscreen-doctor output.DP-1.enable output.DP-1.primary output.HDMI-A-1.disable
 ```
 
-Adapt both commands to your normal layout before saving. Keep each switch in one command
-and let it finish. Rubylight waits up to four seconds for the output and mode to settle before
-it starts the game. If the screen never appears, the launch error lists the displays the
-desktop reported. Completed commands are undone in reverse order on failure or when the app
+Adapt both commands to your normal layout before saving. Name the EDID connector explicitly.
+Automatic waits briefly for the layout to stop changing and can still see the old primary if
+a script returns too soon. Rubylight waits up to ten seconds for a named display and starts
+as soon as it settles. If the desktop confirms it is missing, the error lists the displays
+it found. If the layout cannot be verified, the device gets a warning and capture tries the
+requested screen at stream start. Completed commands are undone in reverse order on failure or when the app
 ends. Disconnecting while the game stays open leaves its layout in place for resume.
 
 ## Gamescope

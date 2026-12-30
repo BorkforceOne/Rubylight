@@ -1,5 +1,5 @@
 //! A display command can finish before the compositor publishes its new layout.
-use super::{Topology, guard::choose};
+use super::{Monitor, guard::choose};
 use anyhow::{Result, bail, ensure};
 use rubylight_linux_desktop as desktop;
 use std::time::{Duration, Instant};
@@ -20,65 +20,163 @@ fn published(head: &desktop::Head, outputs: &[desktop::Output], can_enable: bool
     })
 }
 
-/// Wait for the output seen by display management to reach capture, including
-/// the last change of mode, scale or position. Never hold the watch lock over
-/// a compositor request. Some management protocols report primary changes only
-/// on a fresh query, so check both sides of the quiet interval.
+const POLL: Duration = Duration::from_millis(50);
+const SAMPLE: Duration = Duration::from_millis(180);
+
+#[derive(Default)]
+struct Layout {
+    heads: Option<Vec<desktop::Head>>,
+    outputs: Option<Vec<desktop::Output>>,
+}
+
+impl Layout {
+    fn chosen(&self, name: &str, activate: bool) -> Option<desktop::Head> {
+        let mut monitors: Vec<_> = self
+            .heads
+            .as_ref()?
+            .iter()
+            .filter(|h| h.enabled || (activate && !name.is_empty()))
+            .map(Monitor::of)
+            .collect();
+        monitors.sort_by_key(|m| (!m.primary, m.head.position));
+        let head = choose(&monitors, name)?.head;
+        published(&head, self.outputs.as_ref()?, activate).then_some(head)
+    }
+
+    fn missing(&self, name: &str, activate: bool) -> bool {
+        let (Some(heads), Some(outputs)) = (&self.heads, &self.outputs) else {
+            return false;
+        };
+        !name.is_empty()
+            && !outputs.iter().any(|o| o.name.eq_ignore_ascii_case(name))
+            && !heads
+                .iter()
+                .any(|h| (h.enabled || activate) && Monitor::of(h).matches(name))
+    }
+}
+
+/// True when launch can prepare the settled layout. Otherwise let the
+/// negotiated stream prepare from capture, with a warning to the player.
+/// Only a confirmed missing named display refuses the launch.
 pub fn after_display_commands(
     output: &str,
-    can_enable: bool,
+    activate: bool,
     stopped: impl Fn() -> bool,
-) -> Result<()> {
-    const QUIET: Duration = Duration::from_millis(180);
-    let deadline = Instant::now() + Duration::from_secs(4);
+) -> Result<bool> {
     let output = desktop::game_mode::display(output);
-    let mut previous = None;
+    settle(
+        output,
+        activate,
+        stopped,
+        Instant::now,
+        |until, stop| desktop::sample_until(until, stop),
+        |deadline, previous| desktop::wait_outputs_until(deadline, |seen| Some(seen) != previous),
+    )
+}
+
+fn settle(
+    output: &str,
+    activate: bool,
+    stopped: impl Fn() -> bool,
+    clock: impl Fn() -> Instant,
+    sample: impl Fn(Instant, &dyn Fn() -> bool) -> Result<Vec<desktop::Head>>,
+    wait: impl Fn(Instant, Option<&[desktop::Output]>) -> Result<Option<Vec<desktop::Output>>>,
+) -> Result<bool> {
+    let automatic = output.is_empty();
+    let budget = if automatic {
+        Duration::from_millis(1350)
+    } else {
+        Duration::from_secs(10)
+    };
+    // A script can return while the old primary is still perfectly usable.
+    // Require a longer quiet window for the whole layout in Automatic.
+    let quiet = if automatic {
+        Duration::from_millis(650)
+    } else {
+        SAMPLE
+    };
+    let deadline = clock() + budget;
+    let mut previous = Layout::default();
+    let mut since = clock();
     loop {
         ensure!(
             !stopped(),
             "The launch was stopped before the game started."
         );
-        let outputs = desktop::outputs()?;
-        let monitors = Topology::query_all().map(|all| all.monitors());
-        let target = monitors.as_ref().ok().and_then(|all| {
-            let eligible: Vec<_> = all
-                .iter()
-                .filter(|m| m.head.enabled || (can_enable && !output.is_empty()))
-                .cloned()
-                .collect();
-            let head = choose(&eligible, output)?.head;
-            published(&head, &outputs, can_enable).then_some(head)
-        });
-        if target.is_some() && target == previous && desktop::outputs()? == outputs {
-            return Ok(());
+        let now = clock();
+        if now >= deadline {
+            break;
         }
-        let left = deadline.saturating_duration_since(Instant::now());
-        if left < QUIET {
-            let wanted = if output.is_empty() { "primary" } else { output };
-            let seen = match monitors {
-                Ok(all) if all.is_empty() => "none".into(),
-                Ok(all) => all
-                    .iter()
-                    .map(|m| {
-                        if m.head.enabled {
-                            m.display_name.clone()
-                        } else {
-                            format!("{} (off)", m.display_name)
-                        }
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", "),
-                Err(error) => error.to_string(),
-            };
-            bail!(
-                "Timed out waiting for display {wanted} after preparation commands. Displays: {seen}"
+        let heads = sample(deadline, &stopped).ok();
+        let outputs = wait(deadline.min(clock() + POLL), None).ok().flatten();
+        ensure!(
+            !stopped(),
+            "The launch was stopped before the game started."
+        );
+        let now = clock();
+        let current = Layout { heads, outputs };
+        if current.heads != previous.heads || current.outputs != previous.outputs {
+            since = now;
+        }
+        previous = current;
+        if now >= deadline {
+            break;
+        }
+        if now.duration_since(since) >= quiet
+            && let Some(chosen) = previous.chosen(output, activate)
+        {
+            // Wayland without output management may have no primary at all.
+            return Ok(!automatic
+                || chosen.primary
+                || previous.outputs.as_ref().is_some_and(|o| o.len() == 1));
+        }
+        let next = deadline.min(now + SAMPLE);
+        while clock() < next {
+            ensure!(
+                !stopped(),
+                "The launch was stopped before the game started."
             );
-        }
-        previous = target;
-        if desktop::wait_outputs(QUIET, |now| now != outputs)?.is_some() {
-            previous = None;
+            let until = next.min(clock() + POLL);
+            match wait(until, previous.outputs.as_deref()) {
+                Ok(Some(changed)) => {
+                    // In particular, keep the event at the deadline. Don't
+                    // undo a switch just as the named connector appeared.
+                    previous.outputs = Some(changed);
+                    since = clock();
+                    break;
+                }
+                Ok(None) => (),
+                Err(_) => {
+                    previous.outputs = None;
+                    std::thread::sleep(until.saturating_duration_since(clock()));
+                }
+            }
         }
     }
+    ensure!(
+        !stopped(),
+        "The launch was stopped before the game started."
+    );
+    if previous.missing(output, activate) {
+        let seen = previous
+            .heads
+            .iter()
+            .flatten()
+            .map(|h| {
+                if h.enabled {
+                    h.name.clone()
+                } else {
+                    format!("{} (off)", h.name)
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        let seen = if seen.is_empty() { "none" } else { &seen };
+        bail!(
+            "Timed out waiting for display {output} after preparation commands. Displays: {seen}"
+        );
+    }
+    Ok(false)
 }
 
 #[test]
@@ -106,4 +204,107 @@ fn capture_must_see_the_chosen_connectors_new_mode() {
     head.enabled = false;
     assert!(!published(&head, &[], false));
     assert!(published(&head, &[], true));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    // Run the real deadline and quiet-window loop against a compositor clock.
+    fn switched(name: &str, at: Duration, cancel: Option<Duration>) -> (Result<bool>, Duration) {
+        let start = Instant::now();
+        let now = Cell::new(start);
+        let connector = || {
+            if now.get() < start + at {
+                "DP-1"
+            } else {
+                "HDMI-A-1"
+            }
+        };
+        let result = settle(
+            name,
+            false,
+            || cancel.is_some_and(|after| now.get() >= start + after),
+            || now.get(),
+            |_, _| {
+                Ok(vec![desktop::Head {
+                    name: connector().into(),
+                    enabled: true,
+                    mode: Some(desktop::Mode {
+                        width: 640,
+                        height: 360,
+                        refresh_mhz: 60000,
+                    }),
+                    ..Default::default()
+                }])
+            },
+            |until, previous| {
+                if previous.is_some() {
+                    let event = start + at;
+                    now.set(if now.get() < event {
+                        until.min(event)
+                    } else {
+                        until
+                    });
+                }
+                let output = desktop::Output {
+                    name: connector().into(),
+                    mode: (640, 360),
+                    ..Default::default()
+                };
+                Ok((previous != Some(std::slice::from_ref(&output))).then_some(vec![output]))
+            },
+        );
+        (result, now.get() - start)
+    }
+
+    #[test]
+    fn late_named_output_and_deadline_event_are_not_undone() {
+        let (ready, elapsed) = switched("HDMI-A-1", Duration::from_secs(8), None);
+        assert!(ready.unwrap() && elapsed < Duration::from_secs(9));
+        assert!(
+            !switched("HDMI-A-1", Duration::from_secs(10), None)
+                .0
+                .unwrap()
+        );
+        let (missing, elapsed) = switched("HDMI-A-1", Duration::from_secs(12), None);
+        assert_eq!(elapsed, Duration::from_secs(10));
+        let message = missing.unwrap_err().to_string();
+        assert!(message.contains("HDMI-A-1") && message.contains("DP-1"));
+    }
+
+    #[test]
+    fn automatic_waits_for_the_new_layout_and_cancel_interrupts_the_wait() {
+        let (ready, elapsed) = switched("", Duration::from_millis(450), None);
+        assert!(ready.unwrap() && elapsed >= Duration::from_millis(1100));
+        let (cancelled, elapsed) = switched("HDMI-A-1", Duration::from_secs(8), Some(POLL));
+        assert!(cancelled.is_err());
+        assert_eq!(elapsed, POLL);
+    }
+
+    #[test]
+    fn unrelated_command_without_management_defers_to_capture() {
+        let start = Instant::now();
+        let now = Cell::new(start);
+        let result = settle(
+            "",
+            false,
+            || false,
+            || now.get(),
+            |_, _| bail!("no management"),
+            |until, previous| {
+                if previous.is_some() {
+                    now.set(until);
+                    return Ok(None);
+                }
+                Ok(Some(vec![desktop::Output {
+                    name: "DP-1".into(),
+                    ..Default::default()
+                }]))
+            },
+        );
+        assert!(!result.unwrap());
+        assert!(now.get() - start < Duration::from_secs(2));
+    }
 }
