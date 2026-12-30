@@ -239,3 +239,128 @@ fn input_and_monitor_roles_resolve_without_starting_an_app_or_preparing_hardware
     assert!(f.host.current_app.lock().unwrap().is_none());
     assert!(session.launch.preparation.lock().unwrap().is_none());
 }
+
+#[tokio::test]
+async fn remote_monitor_turned_off_is_not_listed_and_starts_no_new_session() {
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    let app_id = f.host.apps.read().unwrap()[0].id();
+    let switch = |on: bool| {
+        f.host
+            .config
+            .write()
+            .unwrap()
+            .values
+            .insert("enable_remote_monitor".into(), on.to_string());
+    };
+    let listed = async || -> Vec<String> {
+        document(request(&f, true, "GET", "/applist").await)
+            .await
+            .children
+            .iter()
+            .filter_map(xmltree::XMLNode::as_element)
+            .map(|entry| field(entry, "AppTitle"))
+            .collect()
+    };
+    let tile = Args::new();
+    let mut query = Args::new();
+    query.insert("remote_monitor".into(), "1".into());
+    let resolve = |args: &Args, control, owner, resume| {
+        resolve_launch_app(&f.host, args, &client, app_id, control, owner, resume)
+            .map(|resolved| resolved.0)
+            .map_err(|error| error.to_string())
+    };
+    // Listed and started unless it is turned off.
+    let by_default = listed().await;
+    assert!(by_default.contains(&"Remote Monitor".to_string()));
+    switch(false);
+    let without = listed().await;
+    assert_eq!(without.len(), by_default.len() - 1);
+    assert!(!without.contains(&"Remote Monitor".to_string()));
+    // The tile an old list still shows, and the query on /launch and /resume.
+    for (args, control, resume) in [
+        (&tile, Some(Control::Monitor), false),
+        (&query, None, false),
+        (&query, None, true),
+        (&query, Some(Control::Resume), true),
+    ] {
+        assert_eq!(
+            resolve(args, control, remote::Owner::None, resume).unwrap_err(),
+            "Remote Monitor is off on this PC. Turn on Remote Monitor app entry in the Rubylight console, under Settings.",
+            "{control:?} resume={resume}"
+        );
+    }
+    // The monitor a device still has stays its to resume.
+    for (args, control) in [
+        (&tile, Some(Control::Resume)),
+        (&query, Some(Control::Resume)),
+        (&query, None),
+    ] {
+        assert_eq!(
+            resolve(args, control, remote::Owner::Monitor, true).unwrap(),
+            Role::RemoteMonitor,
+            "{control:?}"
+        );
+    }
+    // Everything else starts as before.
+    assert_eq!(
+        resolve(&tile, None, remote::Owner::None, false).unwrap(),
+        Role::Stream
+    );
+    switch(true);
+    assert_eq!(listed().await, by_default);
+    assert_eq!(
+        resolve(&tile, Some(Control::Monitor), remote::Owner::None, false).unwrap(),
+        Role::RemoteMonitor
+    );
+}
+
+#[tokio::test]
+async fn remote_monitor_switch_keeps_only_the_existing_owner_until_disconnect() {
+    let f = Fixture::new();
+    let client = f.client(u32::MAX);
+    let monitor = f.session(client.clone(), Role::RemoteMonitor);
+    f.host
+        .config
+        .write()
+        .unwrap()
+        .values
+        .insert("enable_remote_monitor".into(), "false".into());
+    // Resolve ownership from the live session on every request. Stop before hardware setup.
+    f.host.codecs.store(0, Ordering::Release);
+    let listed = document(request(&f, true, "GET", "/applist").await).await;
+    let titles: Vec<_> = listed
+        .children
+        .iter()
+        .filter_map(xmltree::XMLNode::as_element)
+        .map(|entry| field(entry, "AppTitle"))
+        .collect();
+    assert_eq!(titles, ["Resume", "Disconnect Monitor"]);
+    let query = "remote_monitor=1&rikey=00000000000000000000000000000000&rikeyid=1";
+    let resume = format!("/resume?{query}");
+    let result = document(request(&f, true, "GET", &resume).await).await;
+    assert!(
+        result.attributes["status_message"].contains("No video encoder is ready"),
+        "{result:?}"
+    );
+    let launch = format!("/launch?appid=1&{query}");
+    let cold = document(request(&f, true, "GET", &launch).await).await;
+    assert!(
+        cold.attributes["status_message"].contains("Remote Monitor is off"),
+        "{cold:?}"
+    );
+    let stopped = document(request(&f, true, "GET", "/launch?appid=2147483502").await).await;
+    assert_eq!(
+        stopped.attributes["status_message"],
+        "Remote monitor disconnected"
+    );
+    assert!(monitor.stopping());
+    assert!(remote_owner(&f.host, &client.uuid) == remote::Owner::None);
+    for path in [resume, launch] {
+        let refusal = document(request(&f, true, "GET", &path).await).await;
+        assert!(
+            refusal.attributes["status_message"].contains("Remote Monitor is off"),
+            "{refusal:?}"
+        );
+    }
+}

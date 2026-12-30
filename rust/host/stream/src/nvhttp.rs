@@ -580,6 +580,7 @@ async fn applist(
             remote_owner(&h, &client.uuid),
             game.as_ref(),
             config.boolean("enable_input_only_mode", false),
+            config.enable_remote_monitor(),
             configured,
         )
         .entries
