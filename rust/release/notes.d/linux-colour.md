@@ -1,0 +1,1 @@
+- **More accurate colour on Linux.** Bright highlights keep their colour in HLG and wide-gamut SDR. PyroWave 4:2:0 now lines up colour with edges and small text.

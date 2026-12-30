@@ -12,7 +12,7 @@ use nightjar_policy::http::AppRole;
 use super::{App, MAX_COVER_TEXTURES, MAX_WIDE_TEXTURES};
 
 impl<'a> App<'a> {
-    fn wait_schedule(&self) -> WaitSchedule {
+    fn wait_schedule(&self, now: Instant) -> WaitSchedule {
         WaitSchedule {
             background: self.background,
             dirty: self.dirty,
@@ -30,9 +30,9 @@ impl<'a> App<'a> {
             in_controller_test: self.in_controller_test(),
             curtain_down: self.curtain_down(),
             streaming_input: self.streaming_input(),
-            mouse_active: self.pads.mouse_active(),
+            mouse_tick_in: self.pads.mouse_next_tick_in(now),
             guide_check_until: self.guide_check_until,
-            nav_repeat_in: self.nav_repeat.next(Instant::now()),
+            nav_repeat_in: self.nav_repeat.next(now),
             hold_ok_until: self.held_ok.until(),
             overlay_sampling: self.stream_shows.overlay || self.overlay.open,
             overlay_sample_at: self.overlay.sample.map(|(at, ..)| at),
@@ -42,7 +42,8 @@ impl<'a> App<'a> {
     /// How long the main loop may wait for an SDL event: computed from the nearest active
     /// deadline so idle launcher/streaming sleeps cleanly instead of polling at 250 Hz.
     pub fn wait_ms(&self) -> i32 {
-        self.wait_schedule().wait_ms(Instant::now())
+        let now = Instant::now();
+        self.wait_schedule(now).wait_ms(now)
     }
 
     /// Whether to draw this round: driven by dirty state, queued input, egui's scheduled
@@ -225,7 +226,8 @@ pub(super) struct WaitSchedule {
     pub(super) in_controller_test: bool,
     pub(super) curtain_down: bool,
     pub(super) streaming_input: bool,
-    pub(super) mouse_active: bool,
+    /// Until the next 250 Hz controller-mouse tick, or `None` when inactive.
+    pub(super) mouse_tick_in: Option<Duration>,
     pub(super) guide_check_until: Option<Instant>,
     /// Until a held direction steps again.
     pub(super) nav_repeat_in: Option<Duration>,
@@ -276,8 +278,10 @@ impl WaitSchedule {
                 cap(Duration::from_millis(50));
             }
             if self.streaming_input {
-                if self.mouse_active {
-                    cap(Duration::from_millis(25));
+                if let Some(next) = self.mouse_tick_in {
+                    // SDL waits whole milliseconds. Rounding 3.99 down to 3 would wake
+                    // twice per tick, first too early to send any input.
+                    cap(Duration::from_millis(next.as_nanos().div_ceil(1_000_000) as u64));
                 }
                 if self.guide_check_until.is_some_and(|until| now < until) {
                     cap(Duration::from_millis(20));
@@ -321,5 +325,80 @@ pub(super) fn duration_to_wait_ms(d: Duration) -> i32 {
         0
     } else {
         d.as_millis().clamp(1, i32::MAX as u128) as i32
+    }
+}
+
+/// Only the launch curtain can still draw a poster. Dropped entries keep their version
+/// so the launcher asks the disk cache for just the pictures it shows on return.
+pub(super) fn trim_stream_art(
+    model: &mut super::UiHosts,
+    ctx: &egui::Context,
+    playing: (u64, i32),
+) {
+    let mut curtain = None;
+    for host in &mut model.list {
+        for (&app, art) in Arc::make_mut(&mut host.art) {
+            if (host.id, app) == playing {
+                if let Art::Ready(texture) = art {
+                    curtain = Some(texture.id());
+                }
+            } else if matches!(art, Art::Ready(_) | Art::Loading) {
+                *art = Art::Dropped;
+            }
+        }
+        for art in Arc::make_mut(&mut host.hero_art).values_mut() {
+            if matches!(art, Art::Ready(_) | Art::Loading) {
+                *art = Art::Dropped;
+            }
+        }
+    }
+    nightjar_desktop_ui::ambient::retain_covers(ctx, |id| Some(id) == curtain);
+}
+
+#[cfg(test)]
+mod art_tests {
+    use super::*;
+    use nightjar_desktop_ui::{ambient, hosts_model::Hosts};
+
+    #[test]
+    fn stream_releases_posters_except_the_curtain_and_back_can_read_the_same_versions() {
+        let ctx = egui::Context::default();
+        let mut model = Hosts::without_discovery(
+            vec![Default::default(), Default::default()],
+            Arc::new(|| {}),
+        );
+        let image = egui::ColorImage::filled([32, 48], egui::Color32::RED);
+        let texture = || {
+            let handle = ctx.load_texture("cover", image.clone(), egui::TextureOptions::LINEAR);
+            ambient::register_prepared(
+                &ctx,
+                handle.id(),
+                ambient::PreparedCover::from_cover(&image),
+            );
+            Art::Ready(handle)
+        };
+        for host in &mut model.list {
+            host.begin_art(1, "poster");
+            Arc::make_mut(&mut host.art).insert(1, texture());
+            host.begin_hero_art(1, "wide");
+            Arc::make_mut(&mut host.hero_art).insert(1, texture());
+            host.begin_art(2, "pending");
+        }
+        let Art::Ready(other) = &model.list[1].art[&1] else {
+            unreachable!()
+        };
+        let other = other.id();
+        let soft = ambient::soft_texture(&ctx, other).unwrap().id();
+        let playing = model.list[0].id;
+        trim_stream_art(&mut model, &ctx, (playing, 1));
+        assert!(matches!(model.list[0].art[&1], Art::Ready(_)));
+        assert!(ctx.tex_manager().read().meta(other).is_none());
+        assert!(ctx.tex_manager().read().meta(soft).is_none());
+        assert!(ambient::soft_texture(&ctx, other).is_none());
+        assert_eq!(model.list[1].begin_art(1, "").as_deref(), Some("poster"));
+        for host in &mut model.list {
+            assert_eq!(host.begin_art(2, "").as_deref(), Some("pending"));
+            assert_eq!(host.begin_hero_art(1, "").as_deref(), Some("wide"));
+        }
     }
 }

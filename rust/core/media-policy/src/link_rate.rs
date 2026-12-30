@@ -475,6 +475,58 @@ impl LinkRate {
         this
     }
 
+    /// Start below the unchanged ceiling only when a fresh check proved
+    /// that the requested wire budget does not fit. No historical rate or
+    /// learned ceiling. The ordinary controller owns every following step.
+    pub fn start_measured(
+        &mut self,
+        now: Instant,
+        delivered_kbps: u32,
+        fec: usize,
+        period: Duration,
+    ) {
+        if self.state != State::Full
+            || self.last_sent.is_some()
+            || delivered_kbps == 0
+            || self.budget().pyrowave_records.is_some()
+        {
+            return;
+        }
+        let ceiling = self.ceiling_total(fec, period);
+        let delivered = u64::from(delivered_kbps) * 1000;
+        if delivered >= ceiling {
+            return;
+        }
+        // The check counts total wire bytes, like current and bad. Unlike
+        // a loss estimate from a few broken frames it already filled the
+        // path twice. WireBudget reserves audio and 10% video headroom.
+        let total = delivered.max(self.floor_total(fec, period));
+        let to_kbps = self.kbps_for(total, fec, period);
+        if to_kbps >= self.ceiling_kbps {
+            return;
+        }
+        self.current = total;
+        self.good = total;
+        // Cross the measured edge one small step at a time. A confirmed
+        // step above it clears bad, even on the first stream.
+        self.bad = Some(delivered);
+        self.state = State::Limited;
+        self.reason = "rate_check";
+        self.next_probe = Some(now + HOLD);
+        self.set_fence(now);
+        self.record(
+            now,
+            Change {
+                kind: ChangeKind::StepDown,
+                reason: self.reason,
+                from_kbps: self.ceiling_kbps,
+                to_kbps,
+                delivered_kbps,
+                evidence: Evidence::default(),
+            },
+        );
+    }
+
     /// A new controller for a reconfigured stream (new bitrate, FEC or
     /// codec). It keeps what the stream already decided: once the client set
     /// the bitrate, it stays in charge.
@@ -488,6 +540,11 @@ impl LinkRate {
 
     pub fn state(&self) -> State {
         self.state
+    }
+
+    /// An initial rate and the probes up from it precede any in-play cut.
+    pub fn measured_start_only(&self) -> bool {
+        self.reason == "rate_check"
     }
 
     pub fn ceiling_kbps(&self) -> u32 {

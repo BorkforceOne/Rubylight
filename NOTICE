@@ -1,3 +1,42 @@
+2026-12-30 — Nightjar updated heat handling in GameAdaptation.java,
+GameRateChangeControl.java and binding/video/{MediaCodecDecoderRenderer,
+MediaCodecTelemetry,MediaCodecVulkanHelper}.java (Moonlight Android, Cameron
+Gutman and contributors), and PyroWaveDecoderRenderer.java (joemossjr16's
+Artemis PyroWave port). Both projects are GPL-3.0.
+
+2026-12-30 — Nightjar applies the chosen launcher palette to the PC and game
+grids, Settings rows and system bars in AppView.java, PcView.java,
+ui/AdapterFragment.java, preferences/StreamSettings.java and utils/UiHelper.java
+under client/app/src/main/java/com/limelight (Moonlight Android,
+https://github.com/moonlight-stream/moonlight-android, Cameron Gutman and
+contributors, GPL-3.0).
+
+2026-12-30 — Nightjar reloads the restored look after manual backup restore in
+client/app/src/main/java/com/limelight/backup/BackupSyncActivity.java (adapted
+from Moonlight V+ by qiin2333 and contributors, GPL-3.0, credited below).
+
+2026-12-30 — Nightjar prepares the optional Control Center look before opening
+a stream in Game.java and ui/StreamWindow.java under client/app/src/main/java/com/limelight
+(Moonlight Android, https://github.com/moonlight-stream/moonlight-android,
+Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar updated rotation in GameVideoOutput.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar limited screen measurements in binding/video/MediaCodecDecoderRenderer.java and MediaCodecVsyncPacer.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar updated callback monitoring in binding/video/MediaCodecDecoderRenderer.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar updated USB handling in binding/input/driver/{UsbDriverService,AbstractXboxController,Xbox360Controller}.java, preferences/StreamSettingsFragment.java and res/xml/usb_device_filter.xml (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar includes the local plugin choice in manual backups,
+excluding folder sync and startup markers (ClientBackupManager.java, adapted
+from Moonlight V+ by qiin2333 and contributors, GPL-3.0, credited below).
+
+On 2026-12-30 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) corrected display timing in the Nightjar video path based on
+Moonlight Android by Cameron Gutman and contributors, GPL-3.0. This updates
+client/app/src/main/java/com/limelight/binding/video/FrameLatencyStats.java.
+
 2026-12-30 — RamazanKara's Rubylight (formerly Butterpollo)
 https://github.com/RamazanKara/Rubylight — GPL-3.0-only
 Nightjar updated client/protocol/client/src/control/{messages.rs,driver.rs}
@@ -274,6 +313,9 @@ video path by Cameron Gutman and contributors (HdrPolicy.java, MediaCodecRecover
 and MediaCodecVulkanHelper.java in the same Java package) and joemossjr16's PyroWave
 path (jni/pyrowave-renderer/pyrowave_hdr_timing.cpp). These changes retain GPL-3.0.
 
+2026-12-30 — Nightjar updated keyframe requests during decoder stalls in
+binding/video/MediaCodecRecovery.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
 Nightjar reprojection changes, 2026-12-28
 
 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight, formerly Butterpollo)
@@ -346,7 +388,9 @@ scRGBTo2100HLG, DisplayLinearToHLGScene and LinearToHLG in that commit's
 src_assets/windows/assets/shaders/directx/include/common.hlsl. The implementations are in
 rust/windows/abi/src/shaders/color.hlsl, rust/core/media-policy/src/hdr/color.rs,
 rust/linux/encode/csrc/rgb.glsl (used by rust/linux/encode/csrc/convert_buffer.comp)
-and rust/linux/graphics/src/encoder/tone.rs.
+and rust/linux/graphics/src/encoder/tone.rs. On 2026-12-30 RamazanKara’s Rubylight
+(https://github.com/RamazanKara/Rubylight) limited the Linux HLG and wide SDR
+signals before forming luma and chroma in rgb.glsl.
 
 HDR desktops streamed as SDR use ITU-R BT.2446-1 Method B. The conversion and gamut
 mapping in rust/windows/abi/src/shaders/color.hlsl, their shared CPU reference in
@@ -437,6 +481,10 @@ mac-precision-touchpad, AmtPtpDeviceSpiKm/Hid.h
 MIT License; full text in third-party/licenses/mac-precision-touchpad-LICENSE.txt.
 
 LizardByte Sunshine
+
+2026-12-30 — Rubylight corrected the tilt signs in rust/linux/io/src/input/touch_pen.rs.
+Its pen axes follow LizardByte Sunshine's src/platform/linux/input/inputtino_pen.cpp
+(a991a9622cd01f06217d32e1a129b6601b8683e6, LizardByte and contributors, GPL-3.0).
 
 The NVIDIA encoder's native YUV 4:4:4 path is ported from LizardByte Sunshine
 (https://github.com/LizardByte/Sunshine) commit
@@ -666,6 +714,11 @@ commit bfdadbb8, GPL-3.0). Modified for Rubylight/Nightjar by RamazanKara
 signaling, direct BufferInfo forwarding, format-change propagation, strict 1:1 rate
 matching, bounded drain/wait/spin, static rate tables, and propagated codec errors.
 
+On 2026-12-30 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) separated Nightjar camera motion from desktop pointer movement
+in client/app/src/main/java/com/limelight/GameOnscreenControls.java, split from the
+Moonlight Android stream activity by Cameron Gutman and contributors (GPL-3.0).
+
 Moonlight iOS/tvOS (Apple TV controller selection)
 
 Nightjar's Apple TV controller filter (client/protocol/desktop-media/src/gamepad.rs)
@@ -727,6 +780,13 @@ Its rumble stop on an unflagged zero-motor output report follows Vibepollo commi
 Composite descriptors use HIDMaestro's MIT profile, Copyright 2026 HIDMaestro
 Contributors. Original notices remain in rust/core/input-policy/src/dualsense/descriptors.rs;
 the complete MIT terms are also included in rust/THIRD_PARTY.md.
+
+On 2026-12-30 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) connected Nightjar's desktop quick wheel to Guide and Start
+in client/protocol/desktop/src/app/session.rs, session/runtime.rs, split.rs and
+client/protocol/desktop-media/src/stream/direct_motion.rs, gamepad.rs,
+gamepad/{controls,protocol}.rs and steam_controller_2026/{controller,manager,
+mapping,reports,scan}.rs. The Moonlight V+ wheel and Steam Controller credits below apply.
 
 Steam Controller (2026)
 
@@ -1138,6 +1198,19 @@ These components ship with their license texts beside them:
   - the browser players' WGSL port, rust/web/src/lib/webrtc/sharper.wgsl.ts (2026-12-25): text in
     rust/web/public/licenses/FSR1-MIT.txt, which the host serves beside them and host packages
     carry as licenses/FSR1-MIT.txt.
+- Nightjar plugin fonts in client/app/src/main/res/font/plugin_*.ttf,
+  SIL Open Font License 1.1. Static subsets, renamed and extended with symbols
+  by Rubylight contributors on 2026-12-30. See client/scripts/plugin_fonts.py
+  and client/app/src/main/assets/PluginFonts-OFL.txt.
+  - plugin_serif, Source Serif 4 © 2014 The Source Serif 4 Project Authors
+    (https://github.com/adobe-fonts/source-serif), © 2014–2021 Adobe Systems
+    Incorporated, with Reserved Font Name ‘Source’.
+  - plugin_rounded, Nunito © 2014 The Nunito Project Authors
+    (https://github.com/googlefonts/nunito).
+  - plugin_mono, JetBrains Mono © 2020 The JetBrains Mono Project Authors
+    (https://github.com/JetBrains/JetBrainsMono).
+  - plugin_pixel, Pixelify Sans © 2021 The Pixelify Sans Project Authors
+    (https://github.com/eifetx/Pixelify-Sans).
 - Figtree font (SIL Open Font License 1.1, Copyright 2022 The Figtree Project Authors,
   https://github.com/erikdkennedy/figtree), in Nightjar and in the Rubylight host:
   - Nightjar's Android, desktop and website copies: text in
@@ -1329,6 +1402,11 @@ https://github.com/RamazanKara/Rubylight, GPL-3.0-only, and stay under that lice
 adapts or shares files of rust/linux/io/, and so builds on Joar Fogler's work in #337 and
 ouryuk's in #366 and #365; rust/mac/graphics/ and rust/mac/display/ adapt rust/linux/graphics/
 and rust/linux/display/.
+
+2026-12-30 — Kamil Postrożny’s test-only MoonshinePhaseLock in
+client/protocol/webos/src/phase.rs adapts the phase controller from Moonshine
+by Hans Gaiser (BSD-2-Clause, ae28881d). The license is in client/CONTRIBUTORS.md.
+https://github.com/hgaiser/moonshine/blob/ae28881d7e1cf08d7b2550f34c10b164fe6112b1/src/session/stream/control/phase_lock.rs
 
 Design references (no source copied): PipeWire cursor metadata, sync timelines, pixel format negotiation
 and paced packet batches in Punktfunk (Enrico Bühler, MIT, c52f2e06, pf-capture/src/linux/

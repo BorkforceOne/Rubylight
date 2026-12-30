@@ -13,6 +13,9 @@ public final class NightjarPolicyJni {
     private NightjarPolicyJni() {
     }
 
+    /** Offline plugin cards, look or lifecycle event as JSON. */
+    public static native String plugin(String request);
+
     // One choice for the starting target and adjustments. Zero means a computed target.
     public static native String bitrateMode(int targetKbps, String lower);
     public static native String bitrateAdjustment(String mode, int manualKbps);
@@ -41,6 +44,7 @@ public final class NightjarPolicyJni {
     public static native void powerAdd(long handle, long nowMs, boolean onBattery, int drawMw, int leftMwh);
     public static native int powerDrawMw(long handle);
     public static native int powerMinutesLeft(long handle);
+    public static native boolean powerHeatRest(long handle, long nowMs, int thermalLevel);
     public static native boolean powerHeatNotice(long handle, long nowMs, int thermalLevel);
 
     // The word about a network that may charge for data (nightjar_policy::metered): 0 none, 1 plain, 2 naming the limit,

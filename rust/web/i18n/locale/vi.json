@@ -1,4 +1,9 @@
 {
+"This AMD card cannot encode the requested video. Choose another codec or a smaller resolution.": "Card AMD này không thể mã hóa video được yêu cầu. Hãy chọn bộ mã hóa khác hoặc độ phân giải thấp hơn.",
+"AMD could not encode the first picture directly. The same encoder now reads pictures from system memory.": "AMD không thể mã hóa trực tiếp hình ảnh đầu tiên. Bộ mã hóa đó hiện đọc hình ảnh từ bộ nhớ hệ thống.",
+"AMD video is paused": "Video AMD đang tạm dừng",
+"AMD video stopped responding. Choose Try again on Home. If it stays paused, restart the PC.": "Video AMD đã ngừng phản hồi. Chọn “Thử lại” trên Trang chủ. Nếu video vẫn tạm dừng, hãy khởi động lại máy tính.",
+"Another copy of Rubylight is using AMD video. Close it and choose Try again on Home.": "Một bản Rubylight khác đang dùng video AMD. Hãy đóng bản đó và chọn “Thử lại” trên Trang chủ.",
 "Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "Che các màn hình vật lý bằng màu đen hoặc áp phích khi phát. Phím tắt có thể dùng xuất hiện trong phần tổng quan.",
 "Dismiss curtain <dismissShortcut/>": "Gỡ màn che <dismissShortcut/>",
 "End the stream to dismiss the curtain.": "Kết thúc phiên phát để gỡ màn che.",

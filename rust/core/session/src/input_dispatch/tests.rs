@@ -566,3 +566,47 @@ fn guide_hotkey_preinitializes_gamepads_before_send_order() {
     assert!(injector.gamepads.is_some());
     assert!(injector.guide_hotkey.is_pressed());
 }
+
+#[cfg(windows)]
+#[test]
+fn desktop_guide_does_not_hold_the_controller_across_reconnect() {
+    let mut owner = recording();
+    let mut worker = recording();
+    let pads = owner.gamepads().unwrap();
+    let count = Arc::strong_count(pads);
+    worker.share_for_guide(Arc::downgrade(pads));
+    worker.set_guide(true);
+    worker.set_guide(false);
+    assert_eq!(Arc::strong_count(pads), count);
+    owner.detach_gamepads();
+    worker.set_guide(false);
+    assert!(worker.gamepads.is_none());
+}
+
+#[cfg(windows)]
+#[test]
+fn guide_pressed_during_controller_open_does_not_create_an_extra_pad() {
+    let mut worker = recording();
+    worker.policy.controller = true;
+    worker.policy.guide_button_hotkey = Some(GuideHotkey {
+        key: 0x7c,
+        modifiers: 0,
+    });
+    worker.share_for_guide(std::sync::Weak::new());
+    let key = |down| Event::Keyboard {
+        key: 0x7c,
+        down,
+        flags: 0,
+        modifiers: 0,
+    };
+    worker.apply(&key(true)).unwrap();
+    assert!(worker.guide_hotkey.is_pressed());
+    assert!(worker.gamepads.is_none());
+    // Also cover adopting a transport after a previously lazy acquisition.
+    let mut owner = recording();
+    let _ = worker.gamepads().unwrap();
+    worker.share_for_guide(Arc::downgrade(owner.gamepads().unwrap()));
+    worker.apply(&key(false)).unwrap();
+    assert!(!worker.guide_hotkey.is_pressed());
+    assert!(worker.gamepads.is_none());
+}

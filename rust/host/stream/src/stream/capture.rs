@@ -630,7 +630,11 @@ impl<T> Latest<T> {
         state.check()?;
         if predicate(&state) && wake.prepare_wait()? {
             drop(state);
-            if precise {
+            #[cfg(windows)]
+            if precise && let Some(output) = extra {
+                return Ok(timer.until_claim(deadline, &[wake, output], || true)? == WaitEnd::Extra);
+            }
+            if precise && extra.is_none() {
                 timer.until_or_signal_precise(deadline, wake)?;
             } else {
                 return Ok(timer.until_or_signals(deadline, wake, extra)? == WaitEnd::Extra);
@@ -680,6 +684,20 @@ impl<T> Latest<T> {
                 .is_some_and(|current| Arc::ptr_eq(current, image))
         })
     }
+    /// Recheck the grid slot just before the timer's spin tail. Compare the
+    /// pinned allocation without holding a capture texture through the wait.
+    #[cfg(windows)]
+    pub(super) fn fresh_for_grid(&self, last: Option<&Weak<T>>) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .image
+            .as_ref()
+            .is_some_and(|image| {
+                last.is_none_or(|old| !std::ptr::eq(old.as_ptr(), Arc::as_ptr(image)))
+            })
+    }
+
     /// Wait for a frame claim with a high-resolution timer, remaining
     /// interruptible by capture and recovery for the entire wait.
     pub(super) fn wait_if_current_precise(
@@ -688,8 +706,9 @@ impl<T> Latest<T> {
         wake: &Consumer,
         image: &Arc<T>,
         deadline: Instant,
+        extra: Option<&Signal>,
     ) -> Result<()> {
-        self.wait_if(timer, wake, deadline, true, None, |state| {
+        self.wait_if(timer, wake, deadline, true, extra, |state| {
             state
                 .image
                 .as_ref()
@@ -703,6 +722,23 @@ impl<T> Latest<T> {
 mod cursor_state_tests {
     use super::*;
     use std::time::Duration;
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_new_picture_earns_a_precise_grid_claim() -> Result<()> {
+        let latest = Latest::new();
+        assert!(!latest.fresh_for_grid(None));
+        let image = Arc::new(1u8);
+        let last = Arc::downgrade(&image);
+        latest.publish_captured(image, Instant::now())?;
+        assert!(latest.fresh_for_grid(None));
+        assert!(!latest.fresh_for_grid(Some(&last)));
+        latest.publish_captured(Arc::new(2), Instant::now())?;
+        assert!(latest.fresh_for_grid(Some(&last)));
+        latest.begin_recovery()?;
+        assert!(!latest.fresh_for_grid(Some(&last)));
+        Ok(())
+    }
 
     #[test]
     fn combined_check_and_release_needed_matches_separate_checks_and_keeps_errors_first()

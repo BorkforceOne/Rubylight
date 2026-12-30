@@ -43,6 +43,7 @@ fn main() {
             "csrc/x264.c",
             "csrc/qp.c",
             "csrc/av.c",
+            "csrc/vaapi.c",
             "csrc/pipeline.c",
             "csrc/pipeline_test.c",
             "csrc/priority.c",
@@ -68,6 +69,7 @@ fn main() {
         ("libavfilter", "9", "ffmpeg"),
         ("libavutil", "58", "ffmpeg"),
         ("libdrm", "2.4", "libdrm"),
+        ("libva", "1.8", "libva"),
     ] {
         let found = pkg_config::Config::new()
             .atleast_version(version)
@@ -84,7 +86,7 @@ fn main() {
             println!("cargo:rustc-link-search=native={prefix}/lib");
             ("static", &["va", "va-drm", "drm", "m", "pthread"])
         }
-        Err(_) => ("dylib", &["pthread"]),
+        Err(_) => ("dylib", &["va", "pthread"]),
     };
     for library in ["x264", "avfilter", "avcodec", "avutil"] {
         println!("cargo:rustc-link-lib={kind}={library}");

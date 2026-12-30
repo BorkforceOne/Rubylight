@@ -436,6 +436,12 @@ pub fn serverinfo_response(
             (config.virtual_display_mode(windows_11) != "disabled").to_string(),
         ),
         ("VirtualDisplayDriverReady", driver_ready.to_string()),
+        (
+            "VirtualDisplayDefault",
+            (driver_ready
+                && crate::extensions::default_virtual_display(offered_config, windows_11, client))
+            .to_string(),
+        ),
         ("ControllerPreparation", "1".into()),
         (
             "VirtualDisplayHDRCapable",
@@ -503,6 +509,9 @@ pub fn serverinfo_response(
             & crate::state::packed_modes_allowed(offered_config))
         .to_string(),
     ));
+    if paired && offered_config.link_rate_adaptation() {
+        fields.push(("AutoRateCheckVersion", "1".into()));
+    }
     fields.extend(crate::extensions::offered(h, offered_config).serverinfo_fields());
     fields.extend(commands.into_iter().map(|name| ("ServerCommand", name)));
     let mut response = xml(200, &fields, None);
@@ -554,6 +563,24 @@ pub(crate) mod tests {
         let mut headers = axum::http::HeaderMap::new();
         headers.insert(axum::http::header::HOST, "127.0.0.1:47984".parse().unwrap());
         serverinfo_xml_with_headers(h, &headers, client).await
+    }
+
+    #[tokio::test]
+    async fn virtual_display_default_follows_this_device_without_changing_capability() {
+        let f = crate::state::test_support::Fixture::new();
+        let mut client = f.client(u32::MAX);
+        let default = serverinfo_xml(&f.host, Some(&client)).await;
+        assert!(default.contains("<VirtualDisplayDefault>true</VirtualDisplayDefault>"));
+        for (key, value) in [
+            ("virtual_display_mode", "disabled"),
+            ("output_name_override", "monitor"),
+        ] {
+            client.extra.insert(key.into(), serde_json::json!(value));
+            let physical = serverinfo_xml(&f.host, Some(&client)).await;
+            assert!(physical.contains("<VirtualDisplayCapable>true</VirtualDisplayCapable>"));
+            assert!(physical.contains("<VirtualDisplayDefault>false</VirtualDisplayDefault>"));
+            client.extra.remove(key);
+        }
     }
 
     #[test]

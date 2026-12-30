@@ -215,6 +215,15 @@ impl Sim {
         }
     }
 
+    /// Start the encoder itself and both in-flight frames at the measured
+    /// rate, as the real host does before encoding the first keyframe.
+    pub fn start_measured(&mut self, delivered_kbps: u32) {
+        self.lr
+            .start_measured(self.base, delivered_kbps, FEC, self.period);
+        self.encoder_kbps = self.lr.take_change().unwrap().to_kbps;
+        self.applied = [self.encoder_kbps; 2];
+    }
+
     /// A 1080p60 PyroWave stream with record framing. Its rate control holds
     /// every picture to one frame's budget, keyframes included, and a game
     /// scene fills about 60 % of it (2026-10-29: 239 of 414 KB at 200 Mbps).
@@ -434,6 +443,10 @@ impl Sim {
     }
 
     pub fn run(&mut self, seconds: f64) {
+        self.run_with_jitter(seconds, || 0.);
+    }
+
+    pub fn run_with_jitter(&mut self, seconds: f64, mut jitter: impl FnMut() -> f64) {
         let base_rtt = 2. * (self.link.delay + self.feedback) + 0.001;
         let mut rtt = Duration::from_secs_f64(base_rtt);
         let ms = (seconds * 1000.) as u64;
@@ -449,7 +462,7 @@ impl Sim {
             }
             self.deliver(t);
             if k % 100 == 0 {
-                rtt = Duration::from_secs_f64(base_rtt + self.link.queue_delay(t));
+                rtt = Duration::from_secs_f64(base_rtt + self.link.queue_delay(t) + jitter());
                 self.queue_log.push((t, self.link.queue_delay(t) * 1000.));
             }
             if self.client_pings && k % 100 == 0 {

@@ -141,7 +141,9 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
                 }
                 searchSummariesStale = true;
                 refreshState();
-                if (PreferenceConfiguration.USB_FORWARDING_PREF_STRING.equals(key)) {
+                if (PreferenceConfiguration.USB_FORWARDING_PREF_STRING.equals(key) ||
+                        PreferenceConfiguration.USB_DRIVER_PREF_SRING.equals(key) ||
+                        PreferenceConfiguration.USB_SWITCH_PRO_PREF_STRING.equals(key)) {
                     com.limelight.binding.usb.UsbForwarding.syncPersistentPermission(getActivity());
                 }
             };
@@ -302,7 +304,8 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
     }
 
     private com.limelight.ui.ControllerStudioCardView newStudioCard() {
-        com.limelight.ui.ControllerStudioCardView card = new com.limelight.ui.ControllerStudioCardView(getActivity());
+        com.limelight.ui.ControllerStudioCardView card = new com.limelight.ui.ControllerStudioCardView(
+                com.limelight.ui.NightjarActivity.launcherContext(getActivity()));
         StreamSettings activity = (StreamSettings) getActivity();
         card.showParts(activity.controllerPart, new com.limelight.ui.ControllerStudioCardView.Parts() {
             @Override public void onPart(com.limelight.ui.ControllerPart part) {
@@ -866,6 +869,9 @@ public abstract class StreamSettingsFragment extends PreferenceFragment {
 
     @Override
     public View onCreateView(LayoutInflater inflater, ViewGroup container, Bundle savedInstanceState) {
+        if (container != null && com.limelight.ui.PluginContext.of(container.getContext()) != null) {
+            inflater = inflater.cloneInContext(container.getContext());
+        }
         View view = super.onCreateView(inflater, container, savedInstanceState);
         StreamSettingsChrome.stylePreferenceList(view, getActivity(), true);
         ListView list = view.findViewById(android.R.id.list);

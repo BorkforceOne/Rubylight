@@ -184,7 +184,8 @@ pub struct Plane<'a> {
     pub data: &'a mut [u8],
     pub stride: usize,
 }
-/// A picture in GPU memory. The descriptors stay the caller's.
+/// A completed picture in GPU memory. The caller acquires its producer fence
+/// and keeps the descriptors and pixels valid until the encoder is done.
 #[derive(Clone, Debug)]
 pub struct DmaBuf {
     pub planes: Vec<DmaBufPlane>,
@@ -325,15 +326,29 @@ unsafe extern "C" fn emit(context: *mut c_void, piece: *const ffi::Piece) {
     }
 }
 
-/// Stop all further GPU work in this process, including when a codec child
-/// reports a fatal driver error. This state has no reset short of a restart.
-pub fn stop_hardware() {
-    // SAFETY: this only stores to the native process-wide atomic.
-    unsafe { ffi::rl_gpu_stop() }
-}
-pub fn hardware_stopped() -> bool {
-    // SAFETY: this only reads the same atomic.
-    unsafe { ffi::rl_gpu_stopped() != 0 }
+/// A native I/O failure is terminal for this render node until restart.
+/// The index is resolved once, before the worker starts.
+#[derive(Clone, Copy, Default)]
+pub struct Card(u32);
+
+impl Card {
+    pub fn new(node: Option<&str>) -> Self {
+        let path = node.and_then(|path| CString::new(path).ok());
+        // SAFETY: the name remains valid while the native parser reads it.
+        Self(unsafe { ffi::rl_gpu_node(path.as_ref().map_or(ptr::null(), |s| s.as_ptr())) })
+    }
+    pub fn stop(self) {
+        // SAFETY: only the native parser or the default slot can construct a card.
+        unsafe { ffi::rl_gpu_fail(self.0) }
+    }
+    pub fn stopped(self) -> bool {
+        // SAFETY: the index is valid for the lifetime of the process.
+        unsafe { ffi::rl_gpu_failed(self.0) != 0 }
+    }
+    pub fn any_stopped() -> bool {
+        // SAFETY: reads only the native summary flag.
+        unsafe { ffi::rl_gpu_any_failed() != 0 }
+    }
 }
 
 /// Opens what NVENC needs to take GPU buffers from the render node `device`, and keeps it for the
@@ -378,6 +393,15 @@ impl Vaapi {
             identity,
             device: ptr::NonNull::new(device).ok_or_else(|| text(&error))?,
         })
+    }
+    /// A check of the packed surface, before PLAY. Unknown size
+    /// limits leave the result of the startup codec check in force.
+    pub fn packed(&self, av1: bool, ten_bit: bool, size: (u32, u32)) -> bool {
+        let (Ok(w), Ok(h)) = (i32::try_from(size.0), i32::try_from(size.1)) else {
+            return false;
+        };
+        // SAFETY: this display owns the VA device until after the query.
+        unsafe { ffi::rl_vaapi_packed(self.device.as_ptr(), av1.into(), ten_bit.into(), w, h) != 0 }
     }
     pub fn node(&self) -> &str {
         &self.node
@@ -526,8 +550,28 @@ impl Encoder {
         keyframe: bool,
         emit: &mut (dyn FnMut(Packet<'_>) + Send),
     ) -> Result<bool, Error> {
-        self.run(None, number, keyframe, &mut [], emit)
+        self.run(None, number, keyframe, false, &mut [], emit)
     }
+    /// Encode the previous pixels with fresh timing and keyframe flags.
+    /// None means the codec still owns them or has been reopened.
+    pub fn repeat(
+        &mut self,
+        number: i64,
+        keyframe: bool,
+        emit: &mut (dyn FnMut(Packet<'_>) + Send),
+    ) -> Option<Result<bool, Error>> {
+        if self.restart {
+            return None;
+        }
+        if let Inner::Av(e) = self.inner
+            // SAFETY: this live encoder retains its last converted frame.
+            && unsafe { ffi::rl_av_can_repeat(e.as_ptr()) } == 0
+        {
+            return None;
+        }
+        Some(self.run(None, number, keyframe, true, &mut [], emit))
+    }
+
     /// Whether this exact x264 session accepts macroblock QP offsets.
     pub fn supports_focus(&self) -> bool {
         // SAFETY: this live encoder retains its effective parameters.
@@ -543,7 +587,7 @@ impl Encoder {
         if deltas.is_empty() || !self.supports_focus() {
             return Err(Error("this encoder cannot apply the QP map".into()));
         }
-        self.run(None, number, false, deltas, emit)
+        self.run(None, number, false, false, deltas, emit)
     }
     /// Update the metadata attached to subsequent HDR10 frames.
     pub fn set_hdr(&mut self, metadata: Hdr) {
@@ -565,6 +609,20 @@ impl Encoder {
             return Ok(());
         }
         Err(Error("two-picture encoding requires unopened NVENC".into()))
+    }
+
+    /// Ask about the actual coded dimensions and codec without creating
+    /// an encode context. None means the driver could not answer.
+    pub fn vaapi_supports(&self) -> Option<bool> {
+        let Inner::Av(e) = self.inner else {
+            return None;
+        };
+        // SAFETY: the encoder holds the VA display for this call.
+        match unsafe { ffi::rl_av_supports(e.as_ptr()) } {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
     }
 
     /// After an error, wait for any queued Vulkan reads before recycling capture buffers.
@@ -609,6 +667,25 @@ impl Encoder {
         Ok(())
     }
 
+    /// Import and convert into a VA surface, without opening a codec. As for
+    /// encode_view, on failure retire outstanding reads before recycling the source.
+    pub fn check_import(&mut self, image: &DmaBuf) -> Result<(), Error> {
+        let Inner::Av(e) = self.inner else {
+            return Err(Error("expected a VA-API device".into()));
+        };
+        let raw = Self::dma(image, &View::default())?;
+        let mut error = [0; ROOM];
+        // SAFETY: the encoder is borrowed exclusively. The caller retains
+        // the DMA-BUF while the device reads it and the error array is live.
+        let result = unsafe { ffi::rl_av_check_import(e.as_ptr(), &raw, error.as_mut_ptr(), ROOM) };
+        self.refused = result == ffi::REFUSED;
+        if result < 0 {
+            Err(text(&error))
+        } else {
+            Ok(())
+        }
+    }
+
     /// Encodes a GPU buffer, scaled and converted on the GPU.
     pub fn encode_dmabuf(
         &mut self,
@@ -631,7 +708,7 @@ impl Encoder {
         emit: &mut (dyn FnMut(Packet<'_>) + Send),
     ) -> Result<bool, Error> {
         let raw = Self::dma(image, view)?;
-        self.run(Some(&raw), number, keyframe, &mut [], emit)
+        self.run(Some(&raw), number, keyframe, false, &mut [], emit)
     }
 
     fn dma(image: &DmaBuf, view: &View<'_>) -> Result<ffi::DmaBuf, Error> {
@@ -726,6 +803,7 @@ impl Encoder {
         image: Option<&ffi::DmaBuf>,
         number: i64,
         keyframe: bool,
+        repeat: bool,
         deltas: &mut [f32],
         output: &mut (dyn FnMut(Packet<'_>) + Send),
     ) -> Result<bool, Error> {
@@ -756,6 +834,7 @@ impl Encoder {
                     image.map_or(ptr::null(), ptr::from_ref),
                     number,
                     keyframe,
+                    i32::from(repeat),
                     emit,
                     context,
                     error.as_mut_ptr(),

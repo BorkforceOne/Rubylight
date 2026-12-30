@@ -215,6 +215,9 @@ MACOS_CHECKS = ('macos-desktop', 'macos-universal', 'ios-device', 'ios-simulator
 MACOS_PATHS = (
     'client/protocol/**',
     'client/design/sounds/**',
+    'client/plugins/**',
+    'client/app/src/main/res/font/plugin_*',
+    'client/app/src/main/assets/PluginFonts-OFL.txt',
     'client/scripts/**',
     'client/packaging/homebrew/**',
     'client/app/build.gradle',
@@ -244,6 +247,9 @@ MACOS_PATHS = (
 IOS_PATHS = (
     'client/protocol/**',
     'client/design/sounds/**',
+    'client/plugins/**',
+    'client/app/src/main/res/font/plugin_*',
+    'client/app/src/main/assets/PluginFonts-OFL.txt',
     'client/scripts/**',
     'client/app/build.gradle',
     'client/app/src/main/assets/pyrowave_notices.txt',

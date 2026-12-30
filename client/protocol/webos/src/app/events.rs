@@ -48,11 +48,23 @@ impl<'a> App<'a> {
         {
             self.guide_check_until = None;
         }
-        if let Some(running) = &self.running
-            && running.media.stalled() != self.overlay.stalled
-        {
-            self.overlay.stalled = !self.overlay.stalled;
-            self.dirty = true;
+        if let Some(running) = &self.running {
+            running.media.flush_phase_actions(|action| {
+                let report = match action {
+                    crate::phase::PhaseAction::Report(report) => report,
+                    crate::phase::PhaseAction::Release => {
+                        rubylight_protocol::phase_lock::Report::RELEASE
+                    }
+                };
+                running
+                    .session
+                    .send(ClientMessage::PhaseLockReport(report))
+                    .is_ok()
+            });
+            if running.media.stalled() != self.overlay.stalled {
+                self.overlay.stalled = !self.overlay.stalled;
+                self.dirty = true;
+            }
         }
         self.repeat_navigation();
         if self.running.is_some() {
@@ -89,12 +101,13 @@ impl<'a> App<'a> {
             self.poll_frame_generation();
         }
         if self.streaming_input()
-            && self.pads.mouse_active()
             && let Some(running) = &self.running
         {
-            let pads = &mut self.pads;
             let now = Instant::now();
-            running.session.input(|q| pads.mouse_tick(q, now));
+            if self.pads.mouse_next_tick_in(now) == Some(Duration::ZERO) {
+                let pads = &mut self.pads;
+                running.session.input(|q| pads.mouse_tick(q, now));
+            }
         }
         if self
             .overlay
@@ -173,7 +186,11 @@ impl<'a> App<'a> {
         }
         match event {
             Event::HostsChanged => self.sync_model(),
-            Event::Panel(display) => self.launcher.display = display,
+            Event::Panel { display, hdr } => {
+                self.launcher.display = display;
+                self.launcher.hdr_display = hdr;
+                self.dirty = true;
+            }
             Event::SystemLanguage(language) => {
                 self.launcher.system_languages = vec![language];
                 self.dirty = true;
@@ -265,6 +282,8 @@ impl<'a> App<'a> {
                 let egui = self.egui.clone();
                 if let Some(host) = self.model.get_mut(id)
                     && host.art_versions.get(&app_id) == Some(&version)
+                    // The disk cache already has the result of a request overtaken by a stream.
+                    && !matches!(host.art.get(&app_id), Some(Art::Dropped))
                 {
                     let art = egui.load_texture(
                         format!("art-{id}-{app_id}"),
@@ -371,6 +390,7 @@ impl<'a> App<'a> {
                 if let Some(id) = self.id_of(&uuid)
                     && let Some(host) = self.model.get_mut(id)
                     && host.hero_art_versions.get(&app_id) == Some(&version)
+                    && !matches!(host.hero_art.get(&app_id), Some(Art::Dropped))
                 {
                     let art = match art {
                         Some((image, prepared)) => {
@@ -512,6 +532,13 @@ impl<'a> App<'a> {
                 self.held_keys.clear();
                 self.pads.held_mouse_buttons.clear();
                 self.running_launch = Some(connecting.launch);
+                super::render::trim_stream_art(
+                    &mut self.model,
+                    &self.egui,
+                    (connecting.launch.host, connecting.launch.app),
+                );
+                self.art_used.clear();
+                self.art_landed = false;
                 self.overlay = Overlay {
                     bitrate_kbps: running.bitrate_kbps,
                     curtain_native,
@@ -589,6 +616,7 @@ impl<'a> App<'a> {
                 self.running = Some(running);
                 self.sync_stream_input_mode();
                 nightjar_desktop_ui::theme::set_over_video(&self.egui, true);
+                self.launcher.finish_plugins();
                 if let Some(hint) = stream_start_controls_toast(
                     self.stream_shows.hide_warnings,
                     self.pads.start_back_count(),

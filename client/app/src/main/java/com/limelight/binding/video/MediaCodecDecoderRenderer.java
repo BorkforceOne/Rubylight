@@ -288,6 +288,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     /** How late the latest frame of the last sample came, in milliseconds. */
     public long worstLateMs() { return lateFrames.worstMs(); }
     public LatencyProbe getLatencyProbe() { return frameLatencyStats.latencyProbe; }
+    public boolean restingForHeat() { return telemetry.powerMonitor != null && telemetry.powerMonitor.resting(); }
     public int getThermalLevel() { return thermalLevel; }
     /** True once after heat began to slow this device down. */
     public boolean takeHeatNotice() { return telemetry.powerMonitor != null && telemetry.powerMonitor.takeHeatNotice(); }
@@ -369,10 +370,8 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     public void resetCompositorWatchWindow() { compositorWatch.resetWindow(); }
     public int pollCompositorKeepaliveAction(boolean overlayVisible, boolean manualKeepaliveOn) {
         vulkanHelper.drainVulkanPresentReports(vulkanRenderer);
-        if (vsyncPacer.streamExceedsDisplayRefresh()) {
-            return CompositorWatch.ACTION_NONE;
-        }
-        return compositorWatch.poll(System.nanoTime(), overlayVisible, manualKeepaliveOn);
+        return compositorWatch.poll(System.nanoTime(), overlayVisible, manualKeepaliveOn,
+                vsyncPacer.streamExceedsDisplayRefresh());
     }
     public String takeCompositorWatchEvent() { return compositorWatch.takeEvent(); }
     public boolean isCompositorKeepaliveLockedOn() { return compositorWatch.isLockedOn(); }
@@ -812,7 +811,9 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         sourceBeatEnabled = MediaCodecHelper.debugSwitch("source_beat", true);
         bunchesEnabled = MediaCodecHelper.debugSwitch("balanced_bunches", true);
         startHostFrameClock(trackContentRate, clockSync);
-        writtenTimes.start(benchmarkedLagNs(), vsyncPacer);
+        boolean measureWrites = configuredFormat != null && VendorLowLatencyKeys.asksForOutputFence(configuredFormat)
+                && vulkanRenderer == null && upscaler == null && outputVsyncAvailable && !prefs.ultraLowLatency;
+        writtenTimes.start(measureWrites ? benchmarkedLagNs() : 0, vsyncPacer, measureWrites);
         if (asyncMode.isActive()) {
             asyncMode.commitMode();
             asyncMode.startPerformanceHints();

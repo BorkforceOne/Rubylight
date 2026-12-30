@@ -326,7 +326,10 @@ impl Prepared {
                 app_scale,
             );
         let joined_any = joined_mode.is_some() || joining_physical;
-        let keeps_physical = joining_physical || display_is_fixed(background);
+        // A Mac's own screen keeps its mode, and every capture of it chooses HDR for itself.
+        let keeps_physical = joining_physical
+            || display_is_fixed(background)
+            || (cfg!(target_os = "macos") && !virtual_mode);
         let mut request = butterpollo_media_policy::display_policy::display_request_rate(
             config,
             render_width,

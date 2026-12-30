@@ -1,0 +1,1 @@
+- The graphics card list hides a second entry when a virtual display repeats the same card. Two identical physical cards still appear separately. Thanks to **luchoarielramirez** ([#383](https://github.com/RamazanKara/Rubylight/issues/383)).

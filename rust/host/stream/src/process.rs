@@ -117,6 +117,10 @@ pub struct RunningApp {
     /// The PC's monitor its owner streams or streamed last, which is the one its guests see. None
     /// on a virtual display, or before a stream showed it.
     pub monitor: Option<crate::display_session::PlayersMonitor>,
+    /// A Linux preparation command brought this connector online. Keep
+    /// selecting it while the game runs, including before the first PLAY.
+    #[cfg(target_os = "linux")]
+    pub(crate) command_monitor: Option<String>,
     #[cfg(windows)]
     pub(crate) displaced: Option<(String, butterpollo_win_io::window_placement::Displaced)>,
     pub generation: String,
@@ -434,6 +438,8 @@ impl RunningApp {
                 .unwrap_or_default(),
             display: None,
             monitor: None,
+            #[cfg(target_os = "linux")]
+            command_monitor: None,
             #[cfg(windows)]
             displaced: None,
             generation: uuid::Uuid::new_v4().to_string(),
@@ -675,6 +681,13 @@ impl RunningApp {
         #[cfg(target_os = "linux")]
         {
             after_prep()?;
+            // The Linux display lease installs the cap. A prep command can
+            // create its monitor, so only now is the game's cap file known.
+            for (name, value) in
+                butterpollo_win_io::limiter::game_environment(running.environment.keys())
+            {
+                running.environment.insert(name.into(), value);
+            }
             if stopped() {
                 bail!(LAUNCH_STOPPED);
             }

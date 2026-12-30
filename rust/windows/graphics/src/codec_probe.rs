@@ -21,6 +21,9 @@ use std::{
 #[cfg(windows)]
 use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 
+#[cfg(target_os = "linux")]
+mod linux;
+
 const PIPE_PREFIX: &str = r"\\.\pipe\Butterpollo.CodecProbe.";
 const TIMEOUT: Duration = Duration::from_secs(15);
 /// A packed probe takes about 0.4 s per mode; a hardware encoder call over 2 s
@@ -272,6 +275,18 @@ fn checked(reply: Result<Reply>) -> Result<Outcome> {
 }
 
 impl Request {
+    #[cfg(target_os = "linux")]
+    fn selection(&self) -> Config {
+        let mut config = Config::default();
+        config.values.clone_from(&self.encoder_options);
+        config
+            .values
+            .insert("adapter_name".into(), self.adapter_name.clone());
+        config
+            .values
+            .insert("adapter_pnp_id".into(), self.adapter_pnp_id.clone());
+        config
+    }
     /// A request for the GPU a stream with `config` encodes on.
     fn on_gpu_of(config: &Config) -> Self {
         Self {
@@ -351,11 +366,19 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, _: &dyn UserLauncher) -> Resu
 #[cfg(not(target_os = "macos"))]
 fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) -> Result<Reply> {
     #[cfg(target_os = "linux")]
-    crate::device_loss::DeviceLost::check()?;
+    if let Some(loss) = crate::device_loss::DeviceLost::selected(&request.selection()) {
+        return Err(loss.into());
+    }
     // A stream that started while the caller waited gets the encoder alone.
     if stop() {
         return Err(Interrupted.into());
     }
+    #[cfg(target_os = "linux")]
+    let lease = if request.packed.is_some() || request.check.is_some() {
+        crate::encoder::child_check(&request.selection()).map_err(linux::admission)?
+    } else {
+        None
+    };
     // The pipe admits only the signed-in user, so it fails before sign-in.
     let (pipe, name) = launcher
         .pipe_server(PIPE_PREFIX)
@@ -372,6 +395,30 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
             ],
         )
         .map_err(|error| SessionNotReady(format!("start optional codec probe: {error:#}")))?;
+    let mut dispatched = false;
+    let result = exchange(request, stop, &*worker, &*pipe, &mut dispatched);
+    #[cfg(target_os = "linux")]
+    if let Some(lease) = lease {
+        return result.map_err(|error| {
+            linux::finish(lease, worker, dispatched, &error);
+            if dispatched {
+                error
+            } else {
+                linux::before_dispatch(error)
+            }
+        });
+    }
+    result
+}
+
+#[cfg(not(target_os = "macos"))]
+fn exchange(
+    request: &Request,
+    stop: &dyn Fn() -> bool,
+    worker: &dyn UserChild,
+    pipe: &dyn crate::user_helper::HelperPipe,
+    dispatched: &mut bool,
+) -> Result<Reply> {
     let pid = worker.pid();
     let deadline = Instant::now() + TIMEOUT;
     let check = |requested: Option<Instant>| -> Result<()> {
@@ -389,28 +436,34 @@ fn ask(request: &Request, stop: &dyn Fn() -> bool, launcher: &dyn UserLauncher) 
         check(None)?;
     }
     pipe.send_json(request)
-        .map_err(|error| ended(&*worker, error))?;
+        .map_err(|error| ended(worker, error))?;
+    *dispatched = true;
     let requested = hang_watch(request.packed.as_ref());
     let reply = loop {
         match pipe.receive_json::<Reply>() {
             Ok(Some(reply)) => break reply,
             Ok(None) => check(requested)?,
-            Err(error) => return Err(ended(&*worker, error)),
+            Err(error) => return Err(ended(worker, error)),
         }
     };
     // Record a fatal reply before acknowledging it, even if the worker
     // then crashes or the pipe closes during shutdown.
     #[cfg(target_os = "linux")]
     if matches!(reply, Reply::Lost { fatal: true, .. }) {
-        crate::device_loss::DeviceLost::latch();
+        let node = capture::stream_node(&request.selection()).ok();
+        crate::device_loss::DeviceLost::latch(node.as_deref().and_then(std::path::Path::to_str));
     }
     pipe.send_json(&())?;
-    ensure!(
-        worker.wait(Duration::from_secs(1))? == 0,
-        "optional codec probe failed during shutdown"
-    );
+    let exit = worker.wait(Duration::from_secs(1));
     #[cfg(target_os = "linux")]
-    crate::device_loss::DeviceLost::check()?;
+    let exit = exit.map_err(|_| TimedOut)?;
+    #[cfg(windows)]
+    let exit = exit?;
+    ensure!(exit == 0, "optional codec probe failed during shutdown");
+    #[cfg(target_os = "linux")]
+    if let Some(loss) = crate::device_loss::DeviceLost::selected(&request.selection()) {
+        return Err(loss.into());
+    }
     Ok(reply)
 }
 
@@ -463,7 +516,7 @@ fn probe(request: &Request, open: &mut Vec<Encoder>) -> Result<Reply> {
                         Some(_) => Reply::Lost {
                             message,
                             #[cfg(target_os = "linux")]
-                            fatal: crate::device_loss::DeviceLost::fatal_latched(),
+                            fatal: crate::device_loss::DeviceLost::selected(&gpu).is_some(),
                         },
                         None => Reply::Error { message },
                     }
@@ -502,7 +555,9 @@ fn probe(request: &Request, open: &mut Vec<Encoder>) -> Result<Reply> {
         (true, true, 0x0400_0000),
     ] {
         #[cfg(target_os = "linux")]
-        crate::device_loss::DeviceLost::check()?;
+        if let Some(loss) = crate::device_loss::DeviceLost::selected(&request.selection()) {
+            return Err(loss.into());
+        }
         let mode = Negotiated {
             width: 640,
             height: 480,
@@ -627,7 +682,7 @@ pub fn worker_with(name: &str, parent: u32, launcher: &dyn UserLauncher) -> Resu
         message: format!("{error:#}").chars().take(600).collect(),
     });
     #[cfg(target_os = "linux")]
-    let reply = match crate::device_loss::DeviceLost::latched() {
+    let reply = match crate::device_loss::DeviceLost::selected(&request.selection()) {
         Some(loss) => Reply::Lost {
             message: loss.to_string(),
             fatal: true,

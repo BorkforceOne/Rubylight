@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use super::{Evidence, LinkRate, State, types::*};
 
 /// Require a much flatter path for a speculative floor change than for ordinary probes.
-const FLAT_MARGIN: Duration = Duration::from_millis(2);
+pub(super) const FLAT_MARGIN: Duration = Duration::from_millis(2);
 
 pub(super) struct FlatRtt {
     since: Instant,
@@ -56,9 +56,18 @@ impl LinkRate {
             // A verification step also needs to have reached the encoder.
             // Keep the ordinary standing-queue watch live at any busy rate.
             let verification = self.pending[0].and_then(|step| step.verify_floor);
+            let measuring =
+                self.measured_start_only() && self.failed_at.is_none() && self.pending[0].is_some();
             let probe_load = busy
                 && !self.probe_capped
-                && (verification.is_none() || current_kbps >= self.encoder_kbps(fec, period));
+                && ((verification.is_none() && !measuring)
+                    || current_kbps >= self.encoder_kbps(fec, period));
+            // A sustained rise during a measured trial need not wait for
+            // lost video. Ignore jitter inside the normal RTT threshold.
+            let floor = verification.or_else(|| {
+                self.minimum_rtt
+                    .filter(|_| measuring && self.rtt_elevated())
+            });
             if let Some(why) = self.triggered(now) {
                 self.clear_queue_watch();
                 self.on_evidence(now, why, fec, period, current_kbps);
@@ -67,9 +76,13 @@ impl LinkRate {
             } else if self.standing_queue(now, busy) {
                 self.queue_cut(now, fec, period, current_kbps, None);
             } else if verification.is_some() && self.has_loss() {
-                self.abort_verification(now, fec, period);
-            } else if self.verification_queued(now, verification, probe_load) {
-                self.queue_cut(now, fec, period, current_kbps, None);
+                self.withdraw_step(now, fec, period);
+            } else if self.verification_queued(now, floor, probe_load) {
+                if measuring {
+                    self.withdraw_step(now, fec, period);
+                } else {
+                    self.queue_cut(now, fec, period, current_kbps, None);
+                }
             } else if self.state != State::Full {
                 self.advance(now, probe_load, fec, period);
             }
@@ -156,7 +169,7 @@ impl LinkRate {
         }
     }
 
-    fn has_loss(&self) -> bool {
+    pub(super) fn has_loss(&self) -> bool {
         !self.events.unrecoverable.is_empty()
             || !self.events.requests.is_empty()
             || !self.events.uncovered_requests.is_empty()

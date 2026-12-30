@@ -98,7 +98,10 @@ def main():
     profile = work / 'config'; write_profile(profile, a.port)
     if a.relaunch:
         (profile / 'apps.json').write_text('{"apps":[{"name":"Desktop","cmd":""},{"name":"Second","cmd":""}]}')
-    with (profile / 'sunshine.conf').open('a') as conf: conf.writelines(line.replace('=', ' = ', 1) + '\n' for line in a.config)
+    # The host keeps the first of two equal keys, so a given value has to replace the profile's own.
+    conf = profile / 'sunshine.conf'
+    values = dict(re.split(r'\s*=\s*', line, maxsplit=1) for line in [*conf.read_text().splitlines(), *a.config])
+    conf.write_text(''.join(f'{key} = {value}\n' for key, value in values.items()))
     log = work / 'host.log'; print('logs in', work, flush=True)
     with log.open('w') as out:
         exe = pathlib.Path(a.exe).resolve(strict=True)

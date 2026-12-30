@@ -319,6 +319,33 @@ fn a_client_that_takes_the_bitrate_over_is_told_it_is_no_longer_lowered() {
     assert_eq!((notice.ceiling_kbps, notice.current_kbps), (12_000, 12_000));
 }
 #[test]
+fn a_measured_start_and_its_probes_are_silent_but_a_later_cut_is_reported() {
+    let (s, at) = link_session(0, true);
+    ask_for_notices(&s);
+    s.start_measured(9_000);
+    let initial = s.bitrate.load(Ordering::Acquire);
+    assert!(initial < 20_000);
+    assert_eq!(s.info()["link_rate"]["reason"], "rate_check");
+    assert_eq!(notice_at(&s, at), None);
+    for ms in (8..=3_000).step_by(8) {
+        recovery_tick(&s, at, ms, 5, true);
+        assert_eq!(notice_at(&s, at + Duration::from_millis(ms)), None);
+    }
+    assert!(s.bitrate.load(Ordering::Acquire) > initial);
+
+    let (s, at) = link_session(0, true);
+    s.start_measured(15_000);
+    ask_for_notices(&s);
+    assert_eq!(notice_at(&s, at), None);
+    let now = at + Duration::from_secs(1);
+    for frame in 20..25 {
+        s.link_rate.lock().unwrap().rate.on_send_loss(frame, now);
+    }
+    s.tick_link_rate(now, Duration::from_millis(5)).unwrap();
+    assert!(notice_at(&s, now).unwrap().limited());
+}
+
+#[test]
 fn every_controller_change_has_its_notice() {
     use butterpollo_media_policy::link_notice::{LinkReason, LinkState};
     use butterpollo_media_policy::link_rate::{Change, ChangeKind, Evidence};
