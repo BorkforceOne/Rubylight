@@ -84,24 +84,27 @@ impl Desktop {
                     let started = Instant::now();
                     match next {
                         Some(Work::Update(update)) => update(&mut device),
-                        Some(Work::Input(batch)) => {
+                        Some(Work::Input(mut batch)) => {
                             device.follow_keyboard_layout();
-                            let result = Dispatch(&mut device)
+                            let errors = Dispatch(&mut device)
                                 .apply_if_current(&batch.events, || {
                                     progress.current(batch.queued, Instant::now())
+                                })
+                                .unwrap_or_else(|| {
+                                    batch.retain_releases();
+                                    if batch.events.is_empty() {
+                                        Vec::new()
+                                    } else {
+                                        device.apply_all(&batch.events)
+                                    }
                                 });
                             let injected = Instant::now();
                             measured.record(batch.queued, started, injected);
-                            if let Some(errors) = result {
+                            if !batch.events.is_empty() {
                                 delivered(&batch.events, batch.received, injected);
-                                for error in errors {
-                                    device.warn_delivery(error);
-                                }
-                            } else {
-                                device.release_keyboard_mouse();
-                                device.warn_delivery(anyhow::anyhow!(
-                                    "discarded stalled input and released held controls"
-                                ));
+                            }
+                            for error in errors {
+                                device.warn_delivery(error);
                             }
                         }
                         None => {}

@@ -188,7 +188,10 @@ fn blocked_worker_never_queues_refreshes_or_replays_stale_clicks() -> Result<()>
     }
     drop(peer);
     go.send(())?;
-    assert!(rx.into_iter().next().is_none());
+    assert_eq!(
+        rx.into_iter().collect::<Vec<_>>(),
+        [(MOUSEEVENTF_MOVE.0, 3000)]
+    );
     Ok(())
 }
 
@@ -247,5 +250,42 @@ fn pointer_handoff_releases_the_old_drag_before_either_schedule_of_the_new_click
             [(MOUSEEVENTF_LEFTDOWN.0, 0), (MOUSEEVENTF_LEFTUP.0, 0)]
         );
     }
+    Ok(())
+}
+
+#[test]
+fn held_w_survives_a_300_ms_stall_but_stale_clicks_do_not() -> Result<()> {
+    let (tx, rx) = mpsc::channel();
+    let mut peer = Injector::new("", "vhf")?;
+    peer.desktop = Some(Desktop::start(
+        move || {
+            let mut injector = recording(tx).unwrap();
+            injector.input.policy.repeat_delay = None;
+            injector
+        },
+        |_, _, _| {},
+    )?);
+    let key = |down| Event::Keyboard {
+        key: 87,
+        down,
+        flags: 0,
+        modifiers: 0,
+    };
+    let second = Duration::from_secs(1);
+    peer.apply(&key(true))?;
+    assert_eq!(rx.recv_timeout(second)?, (0, -1));
+    let (go, wait) = mpsc::channel();
+    peer.desktop.as_ref().unwrap().update(move |_| {
+        wait.recv_timeout(second).unwrap();
+    });
+    peer.apply(&CLICK)?;
+    peer.apply(&Event::Relative { x: 17, y: 0 })?;
+    std::thread::sleep(Duration::from_millis(300));
+    go.send(())?;
+    assert_eq!(rx.recv_timeout(second)?, (MOUSEEVENTF_MOVE.0, 17));
+    peer.apply(&key(false))?;
+    assert_eq!(rx.recv_timeout(second)?, (KEYEVENTF_KEYUP.0, -1));
+    drop(peer);
+    assert!(rx.into_iter().next().is_none());
     Ok(())
 }

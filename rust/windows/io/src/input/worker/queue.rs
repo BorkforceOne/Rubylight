@@ -5,8 +5,7 @@ use butterpollo_input_policy::input::Batch;
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex};
 
-// A quarter second without service is a stall. Release what the game saw
-// instead of replaying old clicks after an unlock or a driver restart.
+// After a quarter second without service avoid replaying old clicks.
 const MAX_AGE: Duration = Duration::from_millis(250);
 const MAX_EVENTS: usize = 1024;
 const MAX_COMMANDS: usize = 256;
@@ -42,6 +41,47 @@ pub(super) struct Input {
 }
 
 impl Input {
+    /// Do not replay an old press or wheel tick. A held key without an up
+    /// stays held. Keep releases and the final pointer position.
+    pub fn retain_releases(&mut self) {
+        let mut final_position = self
+            .events
+            .iter()
+            .rposition(|event| matches!(event, Event::Absolute { .. }));
+        self.events.retain_mut(|event| {
+            let at = final_position;
+            final_position = final_position.and_then(|n| n.checked_sub(1));
+            match event {
+                Event::Keyboard { down, .. } | Event::MouseButton { down, .. } => !*down,
+                Event::Relative { .. } => at.is_none(),
+                Event::Absolute { .. } => at == Some(0),
+                Event::Touch { event, .. } | Event::Pen { event, .. } => {
+                    matches!(*event, 2 | 4 | 6 | 7)
+                }
+                Event::Touchpad {
+                    buttons,
+                    contacts,
+                    contacts_len,
+                    ..
+                } => {
+                    let mut count = 0;
+                    for index in 0..usize::from(*contacts_len) {
+                        if matches!(contacts[index].event, 2 | 4 | 6 | 7) {
+                            contacts[count] = contacts[index];
+                            count += 1;
+                        }
+                    }
+                    *contacts_len = count as u8;
+                    if count > 0 {
+                        *buttons = 0;
+                    }
+                    *buttons == 0
+                }
+                _ => false,
+            }
+        });
+    }
+
     fn merge(&mut self, event: &Event) -> bool {
         // Skip allows independent fingers in the same gesture to interleave.
         // Keys, button edges and contact transitions always stop this search.
