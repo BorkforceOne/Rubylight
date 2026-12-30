@@ -404,3 +404,139 @@ fn rates_are_measured_once_and_never_while_busy() {
         assert_eq!(encoder.measured_throughput(temp.path(), &|| true), rate);
     }
 }
+
+#[test]
+fn native_capture_requires_video_range_sdr_and_matching_chroma() {
+    let config = Config::default();
+    let mut negotiated = stream(1, 640, 368);
+    let hd = native_capture(&negotiated, &config).unwrap();
+    assert_eq!(hd.size, (640, 368));
+    negotiated.csc_mode = 0;
+    assert!(native_capture(&negotiated, &config).is_none());
+    negotiated.csc_mode = 3;
+    assert!(native_capture(&negotiated, &config).is_none());
+    negotiated.csc_mode = 2;
+    negotiated.yuv444 = true;
+    assert!(native_capture(&negotiated, &config).is_none());
+    negotiated.yuv444 = false;
+    negotiated.sdr_10bit = true;
+    assert!(native_capture(&negotiated, &config).is_none());
+    negotiated.sdr_10bit = false;
+    negotiated.hdr = true;
+    negotiated.csc_mode = 4;
+    assert!(native_capture(&negotiated, &config).is_none());
+}
+
+#[test]
+fn native_video_surfaces_are_shared_read_only_and_read_back_as_bgra() {
+    let _alone = alone();
+    let config = stream(1, 640, 368);
+    let plan = Plan::new(&config, &Config::default()).unwrap();
+    let mut converter = convert::Converter::new(plan).unwrap();
+    let buffer = converter
+        .convert(&upload(&bars(640, 368)), None)
+        .unwrap()
+        .picture;
+    let mut device = Device::none();
+    device.yuv = plan.native_capture();
+    let now = Instant::now();
+    let captured = GpuImage::from_pixel_buffer(device.clone(), buffer.clone(), now, now).unwrap();
+    let direct = converter.convert(&captured, None).unwrap();
+    assert!(std::ptr::eq(&*direct.picture, &*buffer));
+    let before = captured.readback().unwrap();
+    for (i, rgb) in BARS.iter().enumerate() {
+        let at = (i * 80 + 40) * 4;
+        for (got, want) in before.bytes[at..at + 3].iter().rev().zip(rgb) {
+            assert!(got.abs_diff(*want) <= 5, "bar {i}, {got} vs {want}");
+        }
+    }
+    let menu = Overlay::new(1, [0, 0], [32, 16], 1, vec![255; 32 * 16 * 4].into());
+    let drawn = converter.convert(&captured, Some(&menu)).unwrap();
+    assert!(!std::ptr::eq(&*drawn.picture, &*buffer));
+    assert_eq!(before.bytes, captured.readback().unwrap().bytes);
+    let mut other = plan;
+    other.width = 320;
+    let mut scaled = convert::Converter::new(other).unwrap();
+    let smaller = scaled.convert(&captured, None).unwrap();
+    assert!(!std::ptr::eq(&*smaller.picture, &*buffer));
+    // Hold one encoder input while the producer recycles other surfaces.
+    drop(captured);
+    drop(buffer);
+    for n in 0..10 {
+        let next = converter
+            .convert(&upload(&numbered(640, 368, n)), None)
+            .unwrap();
+        assert!(!std::ptr::eq(&*next.picture, &*direct.picture));
+    }
+}
+
+#[test]
+fn native_capture_rejects_missing_colour_attachments() {
+    use objc2_core_video::*;
+    let _alone = alone();
+    let plan = Plan::new(&stream(1, 640, 368), &Config::default()).unwrap();
+    let mut converter = convert::Converter::new(plan).unwrap();
+    let mut device = Device::none();
+    device.yuv = plan.native_capture();
+    let now = Instant::now();
+    // SAFETY: The keys are constants. These private test buffers have not
+    // been submitted or shared with a reader.
+    unsafe {
+        for key in [
+            kCVImageBufferColorPrimariesKey,
+            kCVImageBufferTransferFunctionKey,
+            kCVImageBufferYCbCrMatrixKey,
+        ] {
+            let buffer = converter
+                .convert(&upload(&bars(640, 368)), None)
+                .unwrap()
+                .picture;
+            buffer.remove_attachment(key);
+            assert!(GpuImage::from_pixel_buffer(device.clone(), buffer, now, now).is_err());
+        }
+    }
+}
+
+#[test]
+fn two_viewers_copy_when_a_third_keeps_three_capture_surfaces() {
+    let _alone = alone();
+    let config = stream(1, 640, 368);
+    let plan = Plan::new(&config, &Config::default()).unwrap();
+    let mut device = Device::none();
+    device.yuv = plan.native_capture();
+    let mut source = convert::Converter::new(plan).unwrap();
+    let mut fresh = |index| {
+        let input = source
+            .convert(&upload(&numbered(640, 368, index)), None)
+            .unwrap();
+        let now = Instant::now();
+        GpuImage::from_pixel_buffer(device.clone(), input.picture, now, now).unwrap()
+    };
+    let mut stalled = convert::Converter::new(plan).unwrap();
+    let mut held: Vec<_> = (0..3)
+        .map(|i| stalled.convert(&fresh(i), None).unwrap())
+        .collect();
+    assert!(held.iter().all(|input| input.loan.is_some()));
+    let initial = fresh(3);
+    let mut first = Encoder::new_gpu(&config, &initial).unwrap();
+    let mut second = Encoder::new_gpu(&config, &initial).unwrap();
+    for index in 4..12 {
+        let frame = fresh(index);
+        let copy = stalled.convert(&frame, None).unwrap();
+        assert!(copy.loan.is_none());
+        assert!(!std::ptr::eq(&*copy.picture, frame.pixel_buffer().unwrap()));
+        for encoder in [&mut first, &mut second] {
+            assert_eq!(encode(encoder, &frame, index == 4).len(), 1);
+        }
+    }
+    drop(held.pop());
+    // Each answer returns its slot for the next viewer.
+    for encoder in [&mut first, &mut second] {
+        assert_eq!(encode(encoder, &fresh(12), false).len(), 1);
+        assert!(stalled.convert(&fresh(13), None).unwrap().loan.is_some());
+    }
+    held[0].loan.as_ref().unwrap().finish(true);
+    drop(held);
+    assert!(stalled.convert(&fresh(14), None).unwrap().loan.is_none());
+    assert!(Device::none().surfaces.lend().is_some());
+}

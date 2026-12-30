@@ -260,13 +260,19 @@ pub(super) fn capture_config(config: &Config) -> Config {
 impl Media {
     pub(super) fn capture(
         &self,
-        hdr: bool,
+        #[cfg(not(target_os = "macos"))] hdr: bool,
+        #[cfg(target_os = "macos")] session: &Session,
         config: &Config,
         rate: butterpollo_media_policy::framegen::Rate,
         phase: &str,
         switch_scope: Option<String>,
         prepared: Arc<crate::display_session::Ready>,
     ) -> Result<Arc<Source>> {
+        #[cfg(target_os = "macos")]
+        let (hdr, yuv) = (
+            session.config.hdr,
+            butterpollo_win_graphics::encoder::native_capture(&session.effective_config(), config),
+        );
         let kind = prepared.capture();
         let output = prepared.prepared_display_target().0;
         // The user's Capture method, not the resolved backend: an explicit method is
@@ -277,6 +283,11 @@ impl Media {
         let capture_config = capture_config(config);
         let key = CaptureKey::new(&kind, &output, hdr, &capture_config, phase)
             .with_switch_scope(switch_scope);
+        #[cfg(target_os = "macos")]
+        let key = key.with_native(
+            yuv,
+            yuv.and_then(|_| butterpollo_win_graphics::capture::display_pixels(&output)),
+        );
         let flight = match acquire_single_flight(
             &self.captures,
             &IN_FLIGHT_CAPTURES,
@@ -339,17 +350,28 @@ impl Media {
                 // desktop of a UAC prompt or the lock screen.
                 butterpollo_win_io::input::follow_input_desktop();
                 let mut cursor_policy_rev = 0u64;
+                #[cfg(target_os = "macos")]
+                let policy = butterpollo_win_graphics::capture::YuvRequest::default();
+                #[cfg(target_os = "macos")]
+                let native_request = || worker.native_request(&capture_config, yuv);
+                let open_capture = |target: &str, kind: &str| {
+                    wb::open_capture(
+                        target,
+                        kind,
+                        hdr,
+                        &capture_config,
+                        capture_warnings.clone(),
+                        #[cfg(target_os = "macos")]
+                        {
+                            let mut request = policy.clone();
+                            request.wanted = native_request();
+                            request
+                        },
+                    )
+                };
                 let opened = open_first(
                     || worker_targets.capture_target(),
-                    |target| {
-                        wb::open_capture(
-                            &target.0,
-                            &kind,
-                            hdr,
-                            &capture_config,
-                            capture_warnings.clone(),
-                        )
-                    },
+                    |target| open_capture(&target.0, &kind),
                     |tried| {
                         let replaced = worker_targets.capture_target() != *tried;
                         wait_to_open_again(started, &worker_stop, replaced)
@@ -518,13 +540,7 @@ impl Media {
                                 if held_up(stream_kind) {
                                     continue;
                                 }
-                                match wb::open_capture(
-                                    &next.0,
-                                    stream_kind,
-                                    hdr,
-                                    &capture_config,
-                                    capture_warnings.clone(),
-                                ) {
+                                match open_capture(&next.0, stream_kind) {
                                     Ok(opened) => Ok((opened, next.0.clone())),
                                     // Keep the backend that was working: Desktop
                                     // Duplication cannot capture this display (another
@@ -540,13 +556,7 @@ impl Media {
                                             amd_rejected_output,
                                             &next.0,
                                         );
-                                        match wb::open_capture(
-                                            &next.0,
-                                            fallback_kind,
-                                            hdr,
-                                            &capture_config,
-                                            capture_warnings.clone(),
-                                        ) {
+                                        match open_capture(&next.0, fallback_kind) {
                                             Ok(opened) => {
                                                 worker_fallbacks.fetch_add(1, Ordering::Relaxed);
                                                 if opened.backend() == "wgc" {
@@ -574,13 +584,7 @@ impl Media {
                                             amd_rejected_output,
                                             &primary,
                                         );
-                                        wb::open_capture(
-                                            &primary,
-                                            primary_kind,
-                                            hdr,
-                                            &capture_config,
-                                            capture_warnings.clone(),
-                                        )
+                                        open_capture(&primary, primary_kind)
                                         .map(|opened| (opened, primary))
                                     })
                             }
@@ -929,6 +933,8 @@ impl Media {
                         if capture.direct_rgb_available() {
                             capture.set_direct_rgb(worker.direct_rgb())?;
                         }
+                        #[cfg(target_os = "macos")]
+                        capture.refresh_format(native_request)?;
                         let image = capture.next_gpu(publication);
                         #[cfg(windows)]
                         {

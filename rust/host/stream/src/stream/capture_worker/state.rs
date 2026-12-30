@@ -16,6 +16,9 @@ pub(in crate::stream) struct CaptureKey {
     /// capture, or the fallback would move it behind the user's back.
     automatic: bool,
     hdr: bool,
+    // A viewer needing full chroma must never inherit another viewer's subsampling.
+    #[cfg(target_os = "macos")]
+    yuv: Option<butterpollo_win_graphics::capture::Yuv420>,
     adapter: String,
     adapter_id: String,
     /// A session following an app window (`capture_window = window`) or targeting a specific
@@ -60,6 +63,8 @@ impl CaptureKey {
                 config::capture_setting(config),
             ),
             hdr,
+            #[cfg(target_os = "macos")]
+            yuv: None,
             adapter: config::adapter_name(config).into(),
             adapter_id: config::adapter_pnp_id(config).into(),
             capture_window,
@@ -83,6 +88,16 @@ impl CaptureKey {
             background: butterpollo_session::background::enabled(config),
             switch_scope: None,
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn with_native(
+        mut self,
+        request: Option<butterpollo_win_graphics::capture::Yuv420>,
+        display: Option<(u32, u32)>,
+    ) -> Self {
+        self.yuv = request.filter(|y| display.is_some_and(|size| y.matches(size)));
+        self
     }
 
     pub(in crate::stream) fn with_switch_scope(mut self, scope: Option<String>) -> Self {
@@ -485,6 +500,35 @@ impl CursorPolicyTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn native_capture_key_separates_matching_sizes_but_shares_scaled_bgra() {
+        let config = Config::default();
+        let key = |size: (u32, u32), display, csc_mode| {
+            let stream = butterpollo_media_policy::rtsp::Negotiated {
+                width: size.0,
+                height: size.1,
+                csc_mode,
+                fps: 120,
+                bitrate_kbps: 20000,
+                codec: 1,
+                ..Default::default()
+            };
+            let request = butterpollo_win_graphics::encoder::native_capture(&stream, &config);
+            CaptureKey::new("wgc", "display-1", false, &config, "")
+                .with_native(request, Some(display))
+        };
+        let small = (1280, 720);
+        let full = (1920, 1080);
+        let large = (2560, 1440);
+        assert_eq!(key(full, full, 2), key(full, full, 2));
+        assert_ne!(key(full, full, 2), key(large, large, 2));
+        assert_ne!(key(full, full, 2), key(full, full, 0));
+        assert_ne!(key(full, full, 2), key(small, full, 2));
+        assert_eq!(key(full, large, 2), key(small, large, 2));
+        assert_eq!(key(full, large, 2), key(large, large, 0));
+    }
 
     #[test]
     fn capture_key_separates_window_capture_and_window_targets_from_shared_display_streams() {

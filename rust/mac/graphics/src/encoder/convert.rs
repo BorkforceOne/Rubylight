@@ -171,17 +171,40 @@ pub(super) struct Converter {
     panel: panel::Panel,
 }
 
+fn new_transfer() -> Result<CFRetained<VTPixelTransferSession>> {
+    let mut transfer = null_mut();
+    // SAFETY: `transfer` receives a +1 reference.
+    Ok(unsafe {
+        let status = VTPixelTransferSession::create(None, NonNull::from(&mut transfer));
+        check(status, "the colour conversion could not start")?;
+        CFRetained::from_raw(
+            NonNull::new(transfer).context("VideoToolbox gave no colour conversion")?,
+        )
+    })
+}
+
+/// CPU readers need packed BGRA, independent of the capture's native layout.
+pub(crate) fn readable_bgra(
+    source: &CVPixelBuffer,
+    width: u32,
+    height: u32,
+) -> Result<CFRetained<CVPixelBuffer>> {
+    let picture = Pool::new(width, height, kCVPixelFormatType_32BGRA)?.take()?;
+    let transfer = new_transfer()?;
+    // SAFETY: The captured source is immutable and the destination private.
+    let status = unsafe { transfer.transfer_image(source, &picture) };
+    check(status, "could not read back a video-range picture")?;
+    Ok(picture)
+}
+
+pub(super) struct Input {
+    pub picture: CFRetained<CVPixelBuffer>,
+    pub loan: Option<std::sync::Arc<crate::capture::Loan>>,
+}
+
 impl Converter {
     pub fn new(plan: Plan) -> Result<Self> {
-        let mut transfer = null_mut();
-        // SAFETY: `transfer` receives a +1 reference.
-        let transfer = unsafe {
-            let status = VTPixelTransferSession::create(None, NonNull::from(&mut transfer));
-            check(status, "the colour conversion could not start")?;
-            CFRetained::from_raw(
-                NonNull::new(transfer).context("VideoToolbox gave no colour conversion")?,
-            )
-        };
+        let transfer = new_transfer()?;
         let mut this = Self {
             pool: Pool::new(
                 plan.width,
@@ -210,7 +233,8 @@ impl Converter {
                 kVTPixelTransferPropertyKey_DestinationYCbCrMatrix,
                 signal(plan.matrix).matrix,
             )?;
-            // Leaving out every second colour sample frays coloured text.
+            // Ask for averaged chroma when supported. On M5 the transfer
+            // can still select the top-left sample of each 2x2 block.
             this.set(
                 kVTPixelTransferPropertyKey_DownsamplingMode,
                 kVTDownsamplingMode_Average,
@@ -242,12 +266,8 @@ impl Converter {
         Ok(())
     }
 
-    /// The picture for the encoder. The captured one is done with when this returns.
-    pub fn convert(
-        &mut self,
-        image: &GpuImage,
-        overlay: Option<&Overlay>,
-    ) -> Result<CFRetained<CVPixelBuffer>> {
+    /// The encoder input owns either a private copy or a retained native surface.
+    pub fn convert(&mut self, image: &GpuImage, overlay: Option<&Overlay>) -> Result<Input> {
         let target = (self.plan.width, self.plan.height);
         if let Some(overlay) = overlay {
             overlay.validate([target.0, target.1])?;
@@ -256,6 +276,17 @@ impl Converter {
             return Err(
                 NotOnThisGpu("The captured colours do not match the video format.".into()).into(),
             );
+        }
+        // Never label or draw into a ScreenCaptureKit buffer. A menu always
+        // uses a private output, even when no colour conversion is needed.
+        if overlay.is_none()
+            && let Some(wanted) = self.plan.native_capture()
+            && let Some((picture, loan)) = image.native_surface(wanted)
+        {
+            return Ok(Input {
+                picture,
+                loan: Some(loan),
+            });
         }
         let (_, _, width, height) = display_policy::letterbox((image.width, image.height), target);
         let letterboxed = (width, height) != target;
@@ -278,7 +309,10 @@ impl Converter {
         if let Some(overlay) = overlay {
             self.menu(overlay, &picture)?;
         }
-        Ok(picture)
+        Ok(Input {
+            picture,
+            loan: None,
+        })
     }
 
     fn label(&self, picture: &CVPixelBuffer) {
