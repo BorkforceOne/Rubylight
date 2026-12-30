@@ -295,9 +295,18 @@ export const questions = {
       room: 'microphone',
       ask: { en: 'What is the difference between Rubylight and Nightjar?', de: 'Was ist der Unterschied zwischen Rubylight und Nightjar?' },
       say: {
-        en: 'Rubylight is the program on your PC, with Windows or Linux. It runs in the background and streams your games. Nightjar is the app on the TV, phone, handheld or computer you play on. They are made for each other, and each one also works with others: Rubylight with Moonlight, Nightjar with Sunshine, Apollo or Vibepollo.',
-        de: 'Rubylight ist das Programm auf deinem PC, mit Windows oder Linux. Es läuft im Hintergrund und streamt deine Spiele. Nightjar ist die App auf dem Fernseher, Handy, Handheld oder Computer, auf dem du spielst. Die beiden sind füreinander gemacht und verstehen sich auch mit anderen: Rubylight mit Moonlight, Nightjar mit Sunshine, Apollo oder Vibepollo.',
+        en: 'Rubylight streams games and your desktop from Windows, Mac or Linux. Nightjar is the app on the TV, phone, handheld or computer you play on.',
+        de: 'Rubylight streamt Spiele und deinen Desktop von Windows, Mac oder Linux. Nightjar ist die App auf dem Fernseher, Handy, Handheld oder Computer, auf dem du spielst.',
       },
+    },
+    {
+      room: 'own-screen',
+      ask: { en: 'Can I stream from my Mac?', de: 'Kann ich von meinem Mac streamen?' },
+      say: {
+        en: 'Yes. On a Mac with Apple silicon and macOS 13 or later, Rubylight gives your game a display that fits your device. Play in Nightjar, Moonlight or a browser.',
+        de: 'Ja. Auf einem Mac mit Apple-Chip und macOS ab 13 gibt Rubylight deinem Spiel ein Display, das zu deinem Gerät passt. Spiel mit Nightjar, Moonlight oder im Browser.',
+      },
+      more: { text: { en: 'Set up your Mac', de: 'Mac einrichten (Englisch)' }, guide: 'macos' },
     },
     {
       room: 'own-screen',

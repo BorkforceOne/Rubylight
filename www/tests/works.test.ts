@@ -106,7 +106,7 @@ test('links stay in their language, and say so when they can’t', () => {
 
 test('the answer is yes; where it is a way to go, it says which and shows every step of it', () => {
   const ways = topics.filter(({ result }) => result === 'way')
-  assert.deepEqual(ways.map(({ id }) => id), ['mac-pc', 'unknown'])
+  assert.deepEqual(ways.map(({ id }) => id), ['unknown'])
   for (const { id, verdict, steps } of ways) assert.ok(verdict && steps.length > 1, id)
   for (const { id, result, verdict } of topics) {
     if (!verdict) continue
@@ -144,7 +144,7 @@ test('what an answer promises, its steps turn on', () => {
 
 test('a card and a screen make one plan: first the PC, then the device, then the game', () => {
   const tasks = (answer: Answer) => answer.steps.map((step) => ({ step, at: step.at ?? 'device', rubylight: getsRubylight(step) }))
-  for (const card of cards.filter(({ whole }) => !whole)) {
+  for (const card of cards) {
     for (const screen of devices) {
       const both = `${card.id}, ${screen.id}`
       const parts = plan(tasks(card), tasks(screen))
@@ -155,7 +155,7 @@ test('a card and a screen make one plan: first the PC, then the device, then the
       for (const stage of stages) assert.ok(parts[stage].every(({ at }) => at === stage), `${both}: ${stage}`)
     }
   }
-  assert.deepEqual(cards.filter(({ whole }) => whole).map(({ id }) => id), ['mac-pc'])
+  assert.equal(cards.find(({ id }) => id === 'mac-pc')?.result, 'yes')
 })
 
 test('every screen lights up a room, and every place has its screens', () => {
@@ -185,13 +185,13 @@ test('a card and a screen give one answer', () => {
   const yes: Half = { id: 'nvidia', result: 'yes' }
   const chip: Half = { id: 'rx-6400', result: 'yes', verdict: 'Yes, with the graphics chip in your processor' }
   const stick: Half = { id: 'fire-tv-vega', result: 'yes', verdict: 'Yes, with a Google TV stick in the same TV' }
-  const mac: Half = { id: 'mac-pc', result: 'way', verdict: 'A Mac plays the games of your PC' }
+  const unknown: Half = { id: 'unknown', result: 'way', verdict: 'Find your card in two steps' }
   assert.deepEqual(together(yes, { id: 'x', result: 'yes' }, 'en'), { result: 'yes', text: 'Yes, that works' })
   assert.deepEqual(together(yes, { id: 'x', result: 'yes' }, 'de'), { result: 'yes', text: 'Ja, das geht' })
   assert.deepEqual(together(yes, stick, 'en'), { result: 'yes', text: stick.verdict })
   // a stream begins at the PC, so its words come first
   assert.deepEqual(together(chip, stick, 'en'), { result: 'yes', text: chip.verdict })
-  assert.deepEqual(together(mac, stick, 'en'), { result: 'way', text: mac.verdict })
+  assert.deepEqual(together(unknown, stick, 'en'), { result: 'way', text: unknown.verdict })
 })
 
 test('the address keeps the choice', () => {

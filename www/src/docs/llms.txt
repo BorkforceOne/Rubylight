@@ -1,6 +1,6 @@
 # Rubylight
 
-> Rubylight is a free, open-source program for a Windows or Linux PC. It streams the PC's games, or its whole desktop, to a TV, phone, tablet, handheld or another computer. Nightjar is the matching app for the screen you play on. Each also works with others: Rubylight with Moonlight, Nightjar with Sunshine, Apollo, Vibepollo and other Moonlight-compatible programs.
+> Rubylight is a free, open-source program for Windows, macOS and Linux. It streams the PC's games, or its whole desktop, to a TV, phone, tablet, handheld or another computer. Nightjar is the matching app for the screen you play on. Each also works with others: Rubylight with Moonlight, Nightjar with Sunshine, Apollo, Vibepollo and other Moonlight-compatible programs.
 
 What people use them for:
 
@@ -14,9 +14,10 @@ What people use them for:
 
 What to know before you answer a question about them:
 
-- **Which is which.** Rubylight runs on the PC with the games, Nightjar on the device you play on. Rubylight runs on Windows and Linux, SteamOS included, not on a Mac.
+- **Which is which.** Rubylight runs on the PC with the games, Nightjar on the device you play on. Rubylight runs on Windows, macOS and Linux, including SteamOS.
 - **Cost and privacy.** No sign-up, no ads, no tracking. Picture, sound and controls travel between the device and the PC, and no server of the project carries a stream. Rubylight is free. Nightjar is free from GitHub; Google Play charges for it and can be some versions behind.
 - **The PC, with Windows.** Windows 10 or 11, 64-bit (x64), with a video encoder in the graphics card and its driver: AMD Radeon (AMF), NVIDIA (NVENC) or Intel (Quick Sync). AV1 on Radeon needs an RX 7000 or RX 9000 card, a Radeon 780M or a Radeon 890M. The Radeon RX 6300, 6400 and 6500 have no video encoder.
+- **The Mac.** On Apple silicon with macOS 13 or later, install Rubylight from the disk image or with `brew install --cask ramazankara/tap/rubylight`. Nightjar also runs on Intel Macs and installs with `brew install --cask ramazankara/tap/nightjar`.
 - **The PC, with Linux.** A 64-bit Intel or AMD processor and Ubuntu 24.04 or newer, Debian 13, Fedora 40 or newer, openSUSE Tumbleweed, Arch, SteamOS 3.8 or newer or a system built on them, with a Wayland or X11 desktop and PipeWire. `curl -fsSL https://rubylight.de/install.sh | sh` picks the package, installs it and opens the settings page; the same line updates it. Encoding runs over VA-API (AMD, Intel), NVENC (NVIDIA) or, when chosen, on the processor. Games from Steam, Epic and GOG (through Heroic), Lutris, Bottles and ROM folders show up in the library, and a game can get a screen of its own through Gamescope. Games in the background, the co-op helper for split-screen games, RTX HDR and RTX Video belong to Windows. On Linux, a virtual display comes from the desktop or an optional driver.
 - **SteamOS.** SteamOS 3.8 or newer. Run the same line in Desktop Mode: Rubylight goes into the home folder without a password, and a SteamOS update leaves it alone. It streams Desktop Mode and Game Mode. Game Mode comes at the display's own resolution, in SDR and without a mouse pointer. An optional Decky Loader plugin controls Rubylight from Quick Access. Updates install from Rubylight's settings page, and `~/.local/bin/rubylight-home back` returns to the version before.
 - **The screen you play on.** On Windows 11 23H2 or later, the PC makes an extra display in the device's own size and refresh rate. Earlier versions of Windows stream a connected monitor.
@@ -55,6 +56,7 @@ Every guide is there as plain Markdown, too: take its address and put `.md` in p
 ## Rubylight guides
 
 - [All guides](https://rubylight.de/docs/): sorted by what you want to do
+- [Stream from a Mac](https://rubylight.de/docs/macos/): installation, permissions, updates, displays and controllers
 - [Install on Linux](https://rubylight.de/docs/linux-install/): the line for the terminal, packages, updates and removing it
 - [Stream from Linux](https://rubylight.de/docs/linux/): desktops, Gamescope, SteamOS' Game Mode, Work, picture, input and sound
 - [Install and first stream](https://rubylight.de/docs/getting-started/): requirements, setup, pairing, coming from another program, install commands and updates

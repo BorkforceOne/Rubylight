@@ -2,7 +2,7 @@
 /** One answer as a line of the table: its mark, its name, what one gets. It opens, and there is what to do. Its id is its
  *  address, so it can be sent to somebody. */
 import Icon from '@/components/Icon.astro'
-import { type Answer, type Device, type Topic, unbroken, yes } from '@/data/works.ts'
+import { type Device, type Topic, unbroken, yes } from '@/data/works.ts'
 import type { Lang } from '@/i18n/routes.ts'
 import Go from './Go.astro'
 import Mark from './Mark.astro'
@@ -12,7 +12,7 @@ import Words from './Words.astro'
 import { words } from './words.ts'
 
 interface Props {
-  topic: Topic & Partial<Pick<Answer, 'whole'> & Pick<Device, 'screen'>>
+  topic: Topic & Partial<Pick<Device, 'screen'>>
   lang: Lang
   /** The room of the paper house that belongs to it. */
   room?: Device['screen'] | 'desk'
@@ -27,7 +27,7 @@ const Name = `h${level}` as const
 const name = topic.name[lang]
 ---
 
-<article class:list={['entry', { mark }]} id={topic.id} data-room={room} data-whole={topic.whole ? '' : undefined}>
+<article class:list={['entry', { mark }]} id={topic.id} data-room={room}>
   <details>
     <summary>
       {mark && <Mark result={topic.result} />}

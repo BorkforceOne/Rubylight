@@ -46,7 +46,6 @@ const halves: ['card' | 'screen', string, Answer][] = [
         ))
       }
     </Steps>
-    <div class="whole" data-whole hidden><Steps /></div>
     <details data-stage="more">
       <summary><span>{t.more}<span data-names>{names(first.more)}</span></span><Icon name="chevron" /></summary>
       <Todo steps={first.more.map(({ step }) => step)} lang={lang} notes />
@@ -84,8 +83,7 @@ const halves: ['card' | 'screen', string, Answer][] = [
       for (const part of plan.querySelectorAll<HTMLElement>(`[data-of="${half}"] [data-part]`)) part.textContent = answer.querySelector(`[data-part="${part.dataset['part']}"]`)?.textContent ?? ''
     }
 
-    const whole = 'whole' in card.dataset
-    const list = whole ? together([], []) : together(steps(card), steps(screen))
+    const list = together(steps(card), steps(screen))
     for (const stage of stages) {
       const place = find(`[data-stage="${stage}"]`)
       if (!place) continue
@@ -96,9 +94,6 @@ const halves: ['card' | 'screen', string, Answer][] = [
     if (title) title.textContent = title.dataset[lights] ?? ''
     const names = find('[data-names]')
     if (names) names.textContent = [...new Set(list.more.map(({ step }) => step.dataset['about']))].join(', ')
-    const alone = find('[data-whole]')
-    if (alone) alone.hidden = !whole
-    alone?.firstElementChild?.replaceChildren(...(whole ? steps(card).map(({ step }) => step) : []))
 
     // the page for the PC goes on with what was chosen here
     for (const link of plan.querySelectorAll<HTMLAnchorElement>('[data-rubylight] a')) link.search = write('', known)

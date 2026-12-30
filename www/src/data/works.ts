@@ -4,7 +4,7 @@
 
 import { type Route, to } from '../i18n/routes.ts'
 import type { Result, Stage } from '../lib/choice.ts'
-import { linuxHost } from '../components/downloads/download-text.ts'
+import { hostBrew, linuxHost } from '../components/downloads/download-text.ts'
 import { links as out } from './links.ts'
 import type { Text } from './text.ts'
 
@@ -53,8 +53,6 @@ export interface Answer extends Topic {
   inline: Text
   /** The entry in the sentence's list, where the heading isn't the best word for it. */
   option?: Text
-  /** Its steps are the whole way: those for the other half of the choice don't come on top. */
-  whole?: true
 }
 
 export interface Device extends Answer {
@@ -80,6 +78,7 @@ export const sentence = { en: ['My PC has ', ' and I want to play on ', '.'], de
 export const yes = t('Yes', 'Ja')
 
 const rubylight = page('pc', 'Get Rubylight', 'Rubylight holen')
+const macHost = page('download', 'Rubylight for Mac', 'Rubylight für den Mac', 'pc-mac')
 const downloads = page('download', 'All downloads', 'Alle Downloads')
 const googleTv = answer('android-tv', 'The steps for Google TV', 'Die Schritte für Google TV')
 const fireTv = answer('fire-tv', 'The steps for Fire TV', 'Die Schritte für Fire TV')
@@ -98,11 +97,11 @@ const moonlight = site(
 /** What every answer about a screen begins with. The plan leaves out the first where the answer about the card says it,
  *  and /pc/ has chapters of its own for both. */
 export const onThePc = [
-  pc('Install Rubylight on the PC with your games.', 'Installiere Rubylight auf dem PC mit deinen Spielen.', { link: rubylight }),
-  pc('Open Rubylight on that PC and choose a password. You can keep the suggested username.', 'Öffne Rubylight dort und wähl ein Passwort. Du kannst den vorgeschlagenen Benutzernamen behalten.'),
+  pc('Install Rubylight on the PC or Mac with your games.', 'Installiere Rubylight auf dem PC oder Mac mit deinen Spielen.', { link: rubylight }),
+  pc('Open Rubylight there and choose a password. You can keep the suggested username.', 'Öffne Rubylight dort und wähl ein Passwort. Du kannst den vorgeschlagenen Benutzernamen behalten.'),
 ]
 /** The step that says where to get Rubylight. */
-export const getsRubylight = ({ link }: Step) => link?.href.en === rubylight.href.en
+export const getsRubylight = ({ link }: Step) => link?.href.en === rubylight.href.en || link?.href.en === macHost.href.en
 const setup = pc(
   'Install Rubylight on the PC with your games. Setup checks your card.',
   'Installiere Rubylight auf dem PC mit deinen Spielen. Das Setup prüft deine Karte.',
@@ -383,21 +382,19 @@ export const cards: Answer[] = [
     id: 'mac-pc',
     inline: t('macOS on it', 'macOS'),
     name: t('Mac', 'Mac'),
-    option: t('macOS instead of Windows', 'macOS statt Windows'),
-    result: 'way',
-    verdict: t('A Mac plays the games of your PC', 'Ein Mac spielt die Spiele deines PCs'),
-    get: t('The games of your PC, on your Mac', 'Die Spiele deines PCs, auf deinem Mac'),
+    option: t('Mac with Apple silicon', 'Mac mit Apple-Chip'),
+    result: 'yes',
+    get: t('Your Mac games on every screen', 'Deine Mac-Spiele auf jedem Bildschirm'),
     short: t(
-      'With Nightjar on the Mac, you play the games of a PC with Windows or Linux.',
-      'Mit Nightjar auf dem Mac spielst du die Spiele eines PCs mit Windows oder Linux.',
+      'With Apple silicon and macOS 13 or later, stream games or your desktop. A virtual display fits the size and refresh rate of the screen you play on.',
+      'Mit Apple-Chip und macOS ab 13 streamst du Spiele oder deinen Desktop. Ein virtuelles Display passt sich an Größe und Bildrate deines Geräts an.',
     ),
     steps: [
-      step('Install Rubylight on the PC with your games, with Windows or Linux.', 'Installiere Rubylight auf dem PC mit deinen Spielen, mit Windows oder Linux.', { link: rubylight }),
-      step('Install Nightjar on the Mac and pair the two.', 'Installiere Nightjar auf dem Mac und kopple die beiden.', { link: downloads }),
+      pc('Drag Rubylight to Applications or use Homebrew.', 'Zieh Rubylight in den Ordner Programme oder nutze Homebrew.', { copy: hostBrew, link: macHost }),
+      pc('Open Rubylight and allow screen recording. Allow Accessibility for keyboard and mouse.', 'Öffne Rubylight und erlaube die Bildschirmaufnahme. Für Tastatur und Maus erlaube die Bedienungshilfen.', { link: guide('macos/', 'First start and permissions', 'Erster Start und Berechtigungen') }),
     ],
-    whole: true,
-    links: [answer('mac', 'The steps for a Mac', 'Die Schritte für den Mac')],
-    sources: [requirements, apps, 'docs/linux-install.md'],
+    links: [guide('macos/#controllers', 'Connect controllers', 'Controller verbinden')],
+    sources: ['docs/macos.md'],
   },
   {
     id: 'unknown',

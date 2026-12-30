@@ -5,16 +5,29 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { downloadText } from '../src/components/downloads/download-text.ts'
 import { pcText } from '../src/components/downloads/pc-text.ts'
-import { type FileKey, type Releases, checksums, forApple, names, pick, productOf, releases, source, version } from '../src/data/releases.ts'
+import { type FileKey, type Releases, checksum, checksums, forApple, names, pick, productOf, releases, source, version } from '../src/data/releases.ts'
 import { compare, day, newer, read } from '../src/lib/releases.ts'
 import { visitor } from '../src/lib/visitor.ts'
 
 const keys = Object.keys(names) as FileKey[]
 const release = (tag: string, ...files: string[]) => ({ tag, date: '2026-12-24T10:00:00Z', files: files.map((name) => ({ name, size: 21_400_000 })) })
 
-test('the copy from the build has every file but the Apple TV’s', () => {
+test('the copy from the build has every required file', () => {
   const missing = keys.filter((key) => !pick(releases, key))
-  assert.deepEqual(missing.filter((key) => key !== 'tvos'), [])
+  assert.deepEqual(missing.filter((key) => key !== 'tvos' && key !== 'macHost'), [])
+})
+
+test('the Mac host appears with its image and only links a matching checksum', () => {
+  const name = 'rubylight-9.1.2-macos-arm64.dmg'
+  const from = { ...releases, rubylight: [release('v9.1.2', name + '.sha256')] }
+  assert.equal(pick(from, 'macHost'), undefined)
+  from.rubylight = [release('v9.1.2', name), release('v9.1.1', name + '.sha256')]
+  const found = pick(from, 'macHost')
+  assert.ok(found)
+  assert.equal(found.url, 'https://github.com/RamazanKara/Rubylight/releases/download/v9.1.2/' + name)
+  assert.equal(checksum(found), undefined)
+  found.release.files.push({ name: name + '.sha256', size: 96 })
+  assert.equal(checksum(found), found.url + '.sha256')
 })
 
 test('every file’s address leads to the release it was found in', () => {

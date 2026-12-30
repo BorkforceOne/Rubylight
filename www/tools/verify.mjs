@@ -13,6 +13,7 @@ import { extname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { brotliCompress } from 'node:zlib'
+import { checksum, pick, releases } from '../src/data/releases.ts'
 import { findPrivate } from '../src/docs/private.ts'
 import { elements, list } from './site.mjs'
 
@@ -82,6 +83,19 @@ export async function verify(build) {
   const pages = new Map()
   for (const file of files.filter((name) => name.endsWith('.html'))) {
     const parts = elements(await read(file))
+    if (['download/index.html', 'de/download/index.html'].includes(file)) {
+      const mac = pick(releases, 'macHost')
+      const box = parts.find(({ attributes }) => attributes['data-file'] === 'macHost')
+      if (!box || ('hidden' in box.attributes) !== !mac) tell(file, 'Mac download visibility disagrees with release data')
+      if (mac && !parts.some(({ attributes }) => attributes.href === mac.url)) tell(file, 'missing Mac disk image link')
+      const digest = parts.find(({ attributes }) => attributes['data-part'] === 'checksum')
+      if (!digest || digest.attributes.href !== (mac && checksum(mac))) tell(file, 'incorrect Mac checksum link')
+      for (const app of ['rubylight', 'nightjar']) {
+        for (const command of [`brew install --cask ramazankara/tap/${app}`, `brew upgrade --cask ${app}`]) {
+          if (!parts.some(({ attributes, name, text }) => attributes['data-copy'] === command || (name === 'code' && text === command))) tell(file, `missing Homebrew command: ${command}`)
+        }
+      }
+    }
     const anchors = new Set(parts.flatMap(({ name, attributes }) => [attributes.id, name === 'a' && attributes.name]).filter(Boolean))
     pages.set(file, { address: `/${file.replace(/(^|\/)index\.html$/, '$1')}`, parts, anchors })
   }

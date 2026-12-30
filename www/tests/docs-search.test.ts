@@ -30,6 +30,7 @@ test('everyday questions find the page that answers them first', async (t) => {
   const index = begin(await import(pathToFileURL(join(own, 'pagefind.mjs')).href))
 
   const expected = {
+    'stream from a mac': '/docs/macos/',
     'fire tv': '/works/#fire-tv',
     'install on fire tv': '/works/#fire-tv',
     'google tv': '/works/#android-tv',

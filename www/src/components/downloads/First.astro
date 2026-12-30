@@ -53,10 +53,16 @@ const answers = heres.flatMap((one) => {
         <p><a href="#pc-linux">{pc.more}</a></p>
       </div>
     </Own>
-    <Own who={[...hands, ...others]}>
+    <Own who={['mac']}>
+      <div class="answer">
+        <p>{downloadText[lang].rubylight.mac.needs}</p>
+        <Button href="#pc-mac" kind="primary" size="large" lang={lang}>{downloadText[lang].rubylight.mac.get}</Button>
+      </div>
+    </Own>
+    <Own who={[...hands, ...others].filter((who) => who !== 'mac')}>
       <div class="answer">
         <Own who={['windows-arm']}><p>{pc.arm}</p></Own>
-        <Own who={[...hands, ...others].filter((who) => who !== 'windows-arm')}><p>{pc.elsewhere}</p></Own>
+        <Own who={[...hands, ...others].filter((who) => who !== 'windows-arm' && who !== 'mac')}><p>{pc.elsewhere}</p></Own>
         <p><a class="address" href={steps}>rubylight.de/pc</a></p>
       </div>
     </Own>

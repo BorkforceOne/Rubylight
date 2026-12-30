@@ -1,7 +1,7 @@
 ---
 /** /pc/: the page a phone sends to the PC. One button, what the PC then does for every device in the house, and the way to
  *  the first game with what people will really see. On a phone the button sends the link on, on a Linux PC there is a line to
- *  copy in its place, and on a Mac the page leads to Nightjar for it: here.ts says who gets what.
+ *  copy in its place, and on a Mac it offers both apps: here.ts says who gets what.
  *  What somebody chose elsewhere arrives in the address only: ?card=nvidia&screen=fire-tv (ids from data/works.ts). */
 import Button from '@/components/Button.astro'
 import Command from '@/components/Command.astro'
@@ -47,6 +47,7 @@ interface Props {
 }
 const { lang } = Astro.props
 const t = pcText[lang]
+const mac = downloadText[lang].rubylight.mac
 const setup = pick(releases, 'setup')
 if (!setup) throw new Error('no release has the setup file')
 const site = Astro.site ?? new URL('https://rubylight.de')
@@ -95,10 +96,17 @@ const { iphone } = downloadText[lang].here.on
             <p class="small">{t.linux.play} <a href={to('nightjar', lang, 'linux')}>{t.linux.nightjar}</a></p>
           </div>
         </Own>
-        <Own who={others}>
+        <Own who={['mac']}>
+          <div class="on-other">
+            <p><b>{t.other.mac}</b> {mac.needs}</p>
+            <div class="act"><Button href={to('download', lang, 'pc-mac')} kind="primary" size="large" lang={lang}>{mac.get}</Button></div>
+            <p class="small"><a href="https://github.com/kidoman">Karan Misra</a> {mac.credit}</p>
+            <p class="small"><a href={to('download', lang, 'mac')}>{downloadText[lang].mac.get}</a></p>
+          </div>
+        </Own>
+        <Own who={others.filter((who) => who !== 'mac')}>
           <div class="on-other">
             <Own who={['windows-arm']}><p><b>{t.other.arm}</b> {t.other.there} {t.other.here}</p></Own>
-            <Own who={['mac']}><p><b>{t.other.needs}</b> {t.other.there} {t.other.mac}</p></Own>
             <Own who={['steam-deck']}><p><b>{t.other.needs}</b> {t.other.there} {t.other.deck}</p></Own>
             <Own who={['chromebook']}><p><b>{t.other.needs}</b> {t.other.there}</p></Own>
             <div class="act"><HereButton lang={lang} /></div>
@@ -127,7 +135,7 @@ const { iphone } = downloadText[lang].here.on
 
     <section class="steps-head wrap">
       <h2 class="headline">{t.steps.heading}</h2>
-      <p class="lead">{t.steps.lead}</p>
+      <p class="lead">{t.steps.lead} <a href="/docs/macos/">{mac.guide}</a></p>
     </section>
 
     <div class="wrap way">
@@ -384,7 +392,7 @@ const { iphone } = downloadText[lang].here.on
 
   .fits {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: repeat(5, minmax(0, 1fr));
     gap: var(--space-5) clamp(24px, 3vw, 48px);
     padding-block-start: clamp(36px, 4vw, 60px);
   }
