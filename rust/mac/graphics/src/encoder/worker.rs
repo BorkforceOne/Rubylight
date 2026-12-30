@@ -440,6 +440,7 @@ fn bounded(
     cut: u64,
     shared: &Shared,
 ) -> Result<Option<Encoded>> {
+    let deadline = Instant::now() + Duration::from_secs(2);
     let mut floor = limit.floor(keyframe, asked.cap);
     let mut attempt = 0;
     let mut before = None;
@@ -449,7 +450,7 @@ fn bounded(
         session.encode(picture, keyframe, asked.submitted, move |answer| {
             let _ = send.send(answer);
         })?;
-        let Some(made) = wait(&answers, shared)? else {
+        let Some(made) = wait(&answers, deadline, || shared.stopped())? else {
             // Also when it only became one here: the picture it replaces was never sent.
             if keyframe {
                 shared.owes_keyframe.store(true, Ordering::Release);
@@ -474,12 +475,20 @@ fn bounded(
     }
 }
 
-fn wait(answers: &mpsc::Receiver<Answer>, shared: &Shared) -> Answer {
+fn wait(answers: &mpsc::Receiver<Answer>, deadline: Instant, stopped: impl Fn() -> bool) -> Answer {
     loop {
-        match answers.recv_timeout(Duration::from_millis(100)) {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        match answers.recv_timeout(remaining.min(Duration::from_millis(100))) {
             Ok(answer) => return answer,
-            Err(mpsc::RecvTimeoutError::Timeout) if !shared.stopped() => {}
-            Err(mpsc::RecvTimeoutError::Timeout) => return Ok(None),
+            Err(mpsc::RecvTimeoutError::Timeout) if stopped() => return Ok(None),
+            Err(mpsc::RecvTimeoutError::Timeout) if Instant::now() >= deadline => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the Mac's video encoder did not return a picture in time",
+                )
+                .into());
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 return Err(anyhow!("the Mac's video encoder lost a picture"));
             }
@@ -501,6 +510,21 @@ fn interactive() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_callback_times_out_but_shutdown_is_quiet() {
+        let (_retained, answers) = mpsc::channel();
+        let error = wait(&answers, Instant::now() + Duration::from_millis(5), || {
+            false
+        })
+        .err()
+        .unwrap();
+        assert_eq!(
+            error.downcast_ref::<std::io::Error>().unwrap().kind(),
+            std::io::ErrorKind::TimedOut
+        );
+        assert!(wait(&answers, Instant::now(), || true).unwrap().is_none());
+    }
 
     #[test]
     fn a_streaming_keyframe_gets_a_lower_rate_only_where_the_cap_asks_for_it() {
