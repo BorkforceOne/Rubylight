@@ -3,6 +3,7 @@ mod advice;
 mod apps;
 mod assistant;
 mod auth;
+mod autostart;
 mod backup;
 mod clients;
 mod coop;
@@ -648,6 +649,9 @@ pub(crate) async fn api(
             | ("GET", "/api/clients/display-layout")
             | ("PUT", "/api/clients/display-layout") => {
                 displays::handle(&h, method.as_str(), &uri, &data)?
+            }
+            ("GET" | "POST", "/api/autostart") => {
+                autostart::handle(&h, (method == Method::POST).then_some(&data))?
             }
             ("GET" | "POST", "/api/private-networks") => {
                 butterpollo_stream::internet_play::networks(

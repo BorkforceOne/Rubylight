@@ -247,7 +247,7 @@ pub struct Webhooks {
 
 impl Webhooks {
     pub fn new(policy: Policy) -> anyhow::Result<Self> {
-        let client = reqwest::Client::builder()
+        let client = crate::outbound::builder()
             .no_proxy()
             // A redirect could send the signed body somewhere else.
             .redirect(reqwest::redirect::Policy::none())

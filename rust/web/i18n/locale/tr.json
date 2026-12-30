@@ -7053,5 +7053,9 @@
 "No matching game is running. Other programs stay out of the stream.": "Eşleşen bir oyun çalışmıyor. Diğer programların sesi yayına dahil edilmiyor.",
 "Power action unavailable": "Bu güç işlemi kullanılamıyor",
 "Shut down": "Kapat",
-"This Mac streams stereo audio only.": "Bu Mac yalnızca stereo ses aktarır."
+"This Mac streams stereo audio only.": "Bu Mac yalnızca stereo ses aktarır.",
+"Could not change automatic startup": "Otomatik başlatma değiştirilemedi",
+"If you turn this off, you can’t connect after a restart until you open Rubylight on this PC.": "Bunu kapatırsanız yeniden başlattıktan sonra bu bilgisayarda Rubylight’ı açana kadar bağlanamazsınız.",
+"Start Rubylight when I sign in": "Oturum açtığımda Rubylight’ı başlat",
+"Start Rubylight with Windows": "Rubylight’ı Windows ile başlat"
 }

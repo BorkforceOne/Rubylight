@@ -7053,5 +7053,9 @@
 "No matching game is running. Other programs stay out of the stream.": "沒有符合的遊戲正在執行。不會串流其他程式的聲音。",
 "Power action unavailable": "無法使用此電源操作",
 "Shut down": "關機",
-"This Mac streams stereo audio only.": "這部 Mac 只能串流立體聲音訊。"
+"This Mac streams stereo audio only.": "這部 Mac 只能串流立體聲音訊。",
+"Could not change automatic startup": "無法變更自動啟動設定",
+"If you turn this off, you can’t connect after a restart until you open Rubylight on this PC.": "關閉後，重新啟動電腦時必須先在這台電腦上開啟 Rubylight 才能連線。",
+"Start Rubylight when I sign in": "登入時啟動 Rubylight",
+"Start Rubylight with Windows": "隨 Windows 啟動 Rubylight"
 }

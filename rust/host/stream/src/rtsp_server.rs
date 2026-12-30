@@ -365,6 +365,11 @@ async fn connection(
                         config.phase_lock(),
                     )
                     .into_bytes();
+                    // A legacy HEVC offer permits 8-bit playback unconditionally.
+                    // Give Main10-only devices a separate, profile-specific offer.
+                    if flags & 0x300 == 0x200 {
+                        body.extend_from_slice(b"a=x-rl-hevc-main10:1\r\n");
+                    }
                     // AMF and Quick Sync's HEVC recover lost references unless
                     // long-term references are turned off; NVENC invalidates them
                     // natively. Flag 0x40000000: the driver took the settings for it when the

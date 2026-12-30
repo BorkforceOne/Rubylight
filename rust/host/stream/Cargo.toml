@@ -27,11 +27,12 @@ butterpollo-win-io = { path = "../../windows/io" }
 tokio = { version = "1.48", features = ["fs", "io-util", "macros", "net", "process", "rt-multi-thread", "sync", "time"] }
 axum = { version = "0.8", features = ["ws"] }
 hyper = { version = "1", features = ["http1"] }
-hyper-util = { version = "0.1", features = ["server-auto", "tokio", "service"] }
+hyper-util = { version = "0.1", features = ["server-auto", "tokio", "service", "client-proxy"] }
 tower = "0.5"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-pemfile = "2.2"
+rustls-native-certs = "0.8"
 rustls-webpki = { version = "0.103", default-features = false }
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 hex = "0.4"
@@ -58,6 +59,7 @@ test-support = ["butterpollo-win-io/test-folder", "butterpollo-win-io/test-route
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
+windows-registry = "0.6"
 windows = { version = "0.62.2", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
@@ -73,6 +75,7 @@ windows = { version = "0.62.2", features = [
 serde_json.workspace = true
 
 [dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "pem"] }
 butterpollo-session = { path = "../../core/session", features = ["test-internals"] }
 butterpollo-win-io = { path = "../../windows/io", features = ["test-devices", "test-folder", "test-route", "test-session-lock"] }
 proptest = { version = "1", default-features = false, features = ["std"] }

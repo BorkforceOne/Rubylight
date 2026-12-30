@@ -7053,5 +7053,9 @@
 "No matching game is running. Other programs stay out of the stream.": "일치하는 게임이 실행 중이 아닙니다. 다른 앱의 오디오는 스트리밍되지 않습니다.",
 "Power action unavailable": "이 전원 작업을 사용할 수 없습니다",
 "Shut down": "시스템 종료",
-"This Mac streams stereo audio only.": "이 Mac은 스테레오 오디오만 스트리밍합니다."
+"This Mac streams stereo audio only.": "이 Mac은 스테레오 오디오만 스트리밍합니다.",
+"Could not change automatic startup": "자동 시작 설정을 변경하지 못했습니다",
+"If you turn this off, you can’t connect after a restart until you open Rubylight on this PC.": "이 옵션을 끄면 다시 시작한 후 이 PC에서 Rubylight를 열 때까지 연결할 수 없습니다.",
+"Start Rubylight when I sign in": "로그인할 때 Rubylight 시작",
+"Start Rubylight with Windows": "Windows와 함께 Rubylight 시작"
 }

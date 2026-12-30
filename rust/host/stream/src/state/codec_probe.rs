@@ -10,6 +10,7 @@ pub(super) const CODEC_RETRY_MIN: Duration = Duration::from_secs(5);
 pub(super) const CODEC_RETRY_MAX: Duration = Duration::from_secs(60);
 
 pub(super) struct CodecRetry {
+    partial: u8,
     pub(super) delay: Duration,
     pub(super) next: Option<Instant>,
     pub(super) on_demand: Instant,
@@ -18,6 +19,7 @@ pub(super) struct CodecRetry {
 impl CodecRetry {
     pub(super) fn new(now: Instant) -> Self {
         Self {
+            partial: 0,
             delay: CODEC_RETRY_MIN,
             next: None,
             on_demand: now,
@@ -48,9 +50,17 @@ impl CodecRetry {
             self.warning = None;
         }
         if flags & STANDARD_CODECS != 0 {
-            self.next = None;
-            self.delay = CODEC_RETRY_MIN;
-            return false;
+            // A driver can still be starting even after a different profile works.
+            // Don't keep waking a GPU that permanently refuses one profile.
+            if error.is_none() || self.partial >= 3 {
+                self.next = None;
+                self.delay = CODEC_RETRY_MIN;
+                return false;
+            }
+            if self.partial == 0 {
+                self.delay = CODEC_RETRY_MIN;
+            }
+            self.partial += 1;
         }
         self.next = Some(now + self.delay);
         self.on_demand = now + CODEC_RETRY_MIN;
@@ -326,11 +336,11 @@ impl Host {
                 // Nor may a codec depend on the map; the focus check asks for it by itself.
                 config.values.remove("encoder_focus");
                 let result = butterpollo_win_io::input::on_input_desktop(|| {
-                    h.probe_codecs_once(&config, retrying)
+                    h.probe_codecs_once(&config, retrying, retry.partial != 0)
                 });
                 retrying = true;
                 crate::idle_memory::release();
-                let Some((flags, error, retry_pyrowave)) =
+                let Some((mut flags, error, retry_pyrowave)) =
                     result.unwrap_or_else(|error| Some((0, Some(format!("{error:#}")), None)))
                 else {
                     // A stream is starting: leave the encoder to it and probe
@@ -345,7 +355,14 @@ impl Host {
                     }
                     continue;
                 };
-                h.codecs.store(flags, Ordering::Release);
+                if retry.partial != 0 {
+                    // Optional checks publish independently after the startup pass.
+                    flags |= h
+                        .codecs
+                        .fetch_or(flags & !PYROWAVE_CODECS, Ordering::AcqRel);
+                } else {
+                    h.codecs.store(flags, Ordering::Release);
+                }
                 *h.encoder_probe_error.lock().unwrap() = (flags & !0x40000000 == 0).then(|| {
                     error
                         .clone()
@@ -367,6 +384,7 @@ impl Host {
                     return;
                 }
                 let now = Instant::now();
+                let first_success = retry.partial == 0 && flags & STANDARD_CODECS != 0;
                 let again = retry.completed(flags, error.as_deref(), &h.warnings, now);
                 if flags & !0x40000000 != 0 {
                     tracing::info!(codec_flags = flags, "encoder capability probe completed");
@@ -377,7 +395,7 @@ impl Host {
                 if h.packed_probe_pending.load(Ordering::Acquire) != 0 {
                     h.start_packed_probe(crate::win_bridge::probe_packed);
                 }
-                if !again {
+                if first_success {
                     // On its own thread: a driver that never returns holds up nothing else.
                     let (host, rehearsed) = (h.clone(), config.clone());
                     std::thread::Builder::new()
@@ -388,11 +406,13 @@ impl Host {
                         })
                         .ok();
                     if let Some(delay) = retry_pyrowave {
-                        h.retry_pyrowave_probe(delay, crate::win_bridge::probe_pyrowave);
+                        let host = h.clone();
+                        std::thread::spawn(move || {
+                            host.retry_pyrowave_probe(delay, crate::win_bridge::probe_pyrowave);
+                        });
                     }
-                    return;
                 }
-                if !h.wait_for_codec_retry(&retry) {
+                if !again || !h.wait_for_codec_retry(&retry) {
                     return;
                 }
             }
@@ -648,14 +668,16 @@ impl Host {
         &self,
         config: &Config,
         yield_to_streams: bool,
+        partial: bool,
     ) -> Result<Option<ProbePass>> {
         self.refresh_vdisplay_capabilities();
         let _com = butterpollo_win_graphics::capture::ComGuard::new()?;
-        let busy = || yield_to_streams && !self.sessions.lock().unwrap().idle();
+        let busy = || yield_to_streams && self.launching_or_streaming();
         // Until this pass publishes its result, keep advertising what the
         // separate PyroWave probe found last time.
         let pyrowave = self.codecs.load(std::sync::atomic::Ordering::Acquire) & PYROWAVE_CODECS;
-        let mut first_error = None;
+        let previous = self.codecs.load(std::sync::atomic::Ordering::Acquire);
+
         let image = butterpollo_win_graphics::capture::Image {
             width: 640,
             height: 480,
@@ -664,7 +686,11 @@ impl Host {
             captured: Instant::now(),
             pixel: butterpollo_win_graphics::capture::Pixel::Bgra8,
         };
-        let mut flags = 0u32;
+        let mut flags = if partial {
+            previous & !PYROWAVE_CODECS
+        } else {
+            0
+        };
         let mut outcomes: Vec<(
             butterpollo_media_policy::codec_support::Codec,
             butterpollo_media_policy::codec_support::Outcome,
@@ -674,9 +700,12 @@ impl Host {
         let mut adapter = String::new();
         // A later probe can open a different GPU after an adapter change.
         // Use this pass's first 4:2:0 encoder even when H.264 is unavailable.
-        let mut selected_backend = None;
+        let mut selected_backend = partial.then(|| *self.probed_encoder.lock().unwrap());
         let mut focus: [butterpollo_media_policy::encoder_focus::Support; 5] =
             std::array::from_fn(|_| butterpollo_media_policy::encoder_focus::Support::NotProbed);
+        if partial {
+            focus = self.focus_support.lock().unwrap().clone();
+        }
         // Bits follow moonlight-common-c's SCM_* values. Native 4:4:4 is
         // probed after the 4:2:0 modes, as Sunshine's encoder check does
         // (`src/video.cpp`), and only where its 4:2:0 mode works: a real
@@ -695,7 +724,12 @@ impl Host {
             let (codec, hdr, bit) = (probed.id, probed.hdr, probed.bit());
             let mode = config.integer(if codec == 1 { "hevc_mode" } else { "av1_mode" }, 0);
             if matches!(codec, 1 | 2) && mode == 1 {
+                flags &= !bit;
                 outcomes.push((probed, Outcome::Disabled));
+                continue;
+            }
+            if flags & bit != 0 {
+                outcomes.push((probed, Outcome::Available));
                 continue;
             }
             if probed.yuv444 {
@@ -722,12 +756,14 @@ impl Host {
             let gpu = match shared.next_gpu(config.get("output_name", ""), config) {
                 Ok(gpu) => gpu,
                 Err(error) => {
-                    first_error.get_or_insert_with(|| format!("{error:#}"));
                     tracing::debug!(%error, codec, hdr, "encoder capability probe found no GPU");
                     outcomes.push((probed, failed_outcome(&error)));
                     continue;
                 }
             };
+            if partial && gpu != self.encoder_starts.checked() {
+                anyhow::bail!("graphics card changed during codec retry");
+            }
             if checked.as_ref() != Some(&gpu) {
                 self.encoder_starts.checks(&gpu, &self.warnings);
                 checked = Some(gpu.clone());
@@ -782,7 +818,6 @@ impl Host {
                                 break;
                             }
                             Err(error) => {
-                                first_error.get_or_insert_with(|| format!("{error:#}"));
                                 tracing::debug!(%error, codec, hdr, "encoder capability probe failed");
                                 outcome = butterpollo_media_policy::codec_support::Outcome::Failed(
                                     format!("{error:#}"),
@@ -810,13 +845,18 @@ impl Host {
                     outcomes.push((probed, outcome));
                 }
                 Err(error) => {
-                    first_error.get_or_insert_with(|| format!("{error:#}"));
                     tracing::debug!(%error, codec, hdr, "encoder capability initialization failed");
                     outcomes.push((probed, failed_outcome(&error)));
                 }
             }
         }
         drop(shared);
+        // Only a failed standard check warrants another pass. A disabled,
+        // crash-quarantined or absent encoder and optional 4:4:4 do not.
+        let first_error = outcomes.iter().find_map(|(codec, outcome)| match outcome {
+            Outcome::Failed(reason) if !codec.yuv444 => Some(reason.clone()),
+            _ => None,
+        });
         if selected_backend.is_none() {
             *self.probed_encoder.lock().unwrap() = "";
         }
@@ -825,9 +865,32 @@ impl Host {
         *self.focus_support.lock().unwrap() = focus;
         // Publish standard codecs together before the optional Vulkan
         // probe. A driver/overlay failure in that child cannot kill them.
-        self.codecs
-            .store(flags | pyrowave, std::sync::atomic::Ordering::Release);
+        if partial {
+            if flags & STANDARD_CODECS != previous & STANDARD_CODECS {
+                self.publish_standard_codecs(config, flags, crate::win_bridge::probe_packed);
+            }
+            return Ok(Some((flags | pyrowave, first_error, None)));
+        }
+        // Publish the known modes before waking a launch waiting for startup.
+        #[cfg(windows)]
+        let cached = checked
+            .as_ref()
+            .filter(|_| {
+                butterpollo_win_io::process::is_system()
+                    && !butterpollo_win_io::process::user_signed_in()
+            })
+            .and_then(|gpu| self.cached_pyrowave(gpu));
+        #[cfg(not(windows))]
+        let cached: Option<u32> = None;
+        self.codecs.store(
+            flags | cached.unwrap_or(pyrowave),
+            std::sync::atomic::Ordering::Release,
+        );
         self.publish_standard_codecs(config, flags, crate::win_bridge::probe_packed);
+        if let Some(modes) = cached {
+            tracing::info!("using the last successful PyroWave check before sign-in");
+            return Ok(Some((flags | modes, first_error, None)));
+        }
         let mut retry_pyrowave = None;
         if !self.stop.load(std::sync::atomic::Ordering::Acquire)
             && !crate::win_bridge::hardware_stopped()
@@ -892,7 +955,9 @@ impl Host {
             flags => Ok(flags),
         });
         let error = match &result {
-            Ok(_) => {
+            Ok(_flags) => {
+                #[cfg(windows)]
+                self.remember_pyrowave(*_flags);
                 self.warnings.clear(PYROWAVE_WARNING);
                 return result;
             }
@@ -906,6 +971,10 @@ impl Host {
             }
             Err(error) => error,
         };
+        #[cfg(windows)]
+        if !error.is::<SessionNotReady>() {
+            self.remember_pyrowave(0);
+        }
         // A crash while a card is hung is not one of the three.
         if error.is::<Crashed>() && !self.cards.hung() {
             self.pyrowave_crashes
@@ -983,7 +1052,7 @@ impl Host {
             {
                 // Standard encoders also serve the sign-in screen. Only the
                 // optional user-session helper must wait for a signed-in user.
-                if self.sessions.lock().unwrap().idle() {
+                if !self.launching_or_streaming() {
                     return true;
                 }
                 session_check = now + CODEC_RETRY_MIN;
@@ -1010,7 +1079,10 @@ impl Host {
             } else {
                 idle_since = None;
                 if !std::mem::replace(&mut waiting, true) {
-                    tracing::info!(probe, "optional codec probe waits until no stream runs");
+                    tracing::info!(
+                        probe,
+                        "optional codec probe waits for a signed-in user and an idle host"
+                    );
                 }
             }
             std::thread::sleep(PROBE_POLL);

@@ -383,6 +383,13 @@ pub fn explain_with_backend(
                 },
             ),
         ),
+        Outcome::Failed(error) if error == "the encoder produced no packets" => (
+            Cause::Failed,
+            format!(
+                "{} encoding is not available: the encoder opened but produced no packets.",
+                codec.label()
+            ),
+        ),
         // AMD's table says nothing about 4:4:4, which VCN never encodes: the
         // encoder's own words say why (NVENC's capability or AMF's 4:2:0).
         Outcome::Failed(error) if codec.yuv444 => (

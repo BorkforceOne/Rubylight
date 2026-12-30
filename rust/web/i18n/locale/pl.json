@@ -7053,5 +7053,9 @@
 "No matching game is running. Other programs stay out of the stream.": "Nie działa żadna pasująca gra. Dźwięk innych programów nie jest przesyłany.",
 "Power action unavailable": "Ta opcja zasilania jest niedostępna",
 "Shut down": "Wyłącz",
-"This Mac streams stereo audio only.": "Ten Mac przesyła dźwięk tylko w stereo."
+"This Mac streams stereo audio only.": "Ten Mac przesyła dźwięk tylko w stereo.",
+"Could not change automatic startup": "Nie udało się zmienić automatycznego uruchamiania",
+"If you turn this off, you can’t connect after a restart until you open Rubylight on this PC.": "Po wyłączeniu tej opcji po ponownym uruchomieniu komputera połączenie będzie możliwe dopiero po otwarciu na nim Rubylight.",
+"Start Rubylight when I sign in": "Uruchamiaj Rubylight po zalogowaniu",
+"Start Rubylight with Windows": "Uruchamiaj Rubylight razem z systemem Windows"
 }

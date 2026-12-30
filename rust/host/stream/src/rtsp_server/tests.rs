@@ -505,3 +505,15 @@ fn software_reference_repair_needs_the_linux_x264_probe() {
         cfg!(target_os = "linux")
     );
 }
+
+#[tokio::test]
+async fn main10_alone_does_not_advertise_legacy_hevc() {
+    let f = crate::state::test_support::Fixture::new();
+    f.host
+        .codecs
+        .store(0x201, std::sync::atomic::Ordering::Release);
+    let launch = f.launch(f.client(0), butterpollo_session::session::Role::Stream);
+    let described = Rtsp::new(&f.host, launch, "").describe().await;
+    assert!(described.contains("a=x-rl-hevc-main10:1\r\n"));
+    assert!(!described.contains("sprop-parameter-sets=AAAAAU"));
+}
