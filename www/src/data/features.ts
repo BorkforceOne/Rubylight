@@ -1456,6 +1456,18 @@ export const features: Feature[] = [
     on: ['android'],
     guide: 'nightjar/settings/#other-streaming-settings',
   },
+  {
+    id: 'connection-check',
+    area: 'playing',
+    name: { en: 'Checked before you press Play', de: 'Geprüft, bevor du auf „Spielen“ drückst' },
+    text: {
+      en: 'While you choose a game at home, Nightjar checks what your network can carry. With “Auto”, the picture starts at a bitrate that fits and gets better from there.',
+      de: 'Während du zu Hause ein Spiel aussuchst, prüft Nightjar, was dein Netz schafft. Mit „Auto“ startet das Bild mit passender Bitrate und wird dann noch besser.',
+    },
+    on: [...both, 'ios', 'appletv'],
+    guide: 'nightjar/video-and-latency/#lower-bitrate-when-the-network-is-busy',
+    since: '8.3',
+  },
 
   /* ---- Together ---- */
   {
@@ -1625,8 +1637,8 @@ export const features: Feature[] = [
     area: 'away',
     name: { en: 'A picture that fits the connection', de: 'Ein Bild, das zur Leitung passt' },
     text: {
-      en: 'Nightjar uses recent connection measurements to choose a starting bitrate. Rubylight can adjust it as you play.',
-      de: 'Nightjar wählt die Startbitrate anhand aktueller Messwerte deiner Verbindung. Rubylight kann sie beim Spielen anpassen.',
+      en: 'If the network gets tight while you play, Rubylight lowers the bitrate and raises it again once there’s room.',
+      de: 'Wird es beim Spielen im Netz eng, senkt Rubylight die Bitrate und hebt sie wieder an, sobald Platz ist.',
     },
     on: 'any',
     guide: 'configuration/#lower-bitrate-when-the-link-cannot-carry-it',
