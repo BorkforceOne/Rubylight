@@ -171,7 +171,7 @@ impl EncoderStarts {
         }
     }
 
-    fn warn(&self, gpu: &Gpu, warnings: &Warnings) {
+    pub(super) fn warn(&self, gpu: &Gpu, warnings: &Warnings) {
         if self.left_out(gpu, 0, true) {
             warnings.set(
                 FOCUS_LEFT_OUT,

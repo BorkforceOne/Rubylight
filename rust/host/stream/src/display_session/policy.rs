@@ -828,7 +828,10 @@ pub(crate) fn frame_policy(
         framegen.follows_display = false;
         framegen.multiplied = true;
     }
-    let stream_card = framegen.enabled.then(|| stream_vendor(config)).flatten();
+    let stream_card = framegen
+        .enabled
+        .then(|| stream_vendor(config, virtual_mode))
+        .flatten();
     framegen = framegen.with_driver(nvidia_holds_games(
         butterpollo_win_io::limiter::driver_usable(),
         stream_card,
@@ -887,11 +890,14 @@ fn lossless_rate_millihz(
 
 /// The maker of the GPU this host streams with, for RTSS's Reflex mode and the driver's limit.
 #[cfg(not(any(test, feature = "test-support")))]
-fn stream_vendor(config: &Config) -> Option<u32> {
-    butterpollo_win_graphics::capture::stream_gpu_vendor(config)
+fn stream_vendor(config: &Config, virtual_mode: bool) -> Option<u32> {
+    butterpollo_win_graphics::capture::stream_gpu_vendor(&crate::win_bridge::probe_config(
+        config,
+        Some(virtual_mode),
+    ))
 }
 /// Tests stream on no known GPU.
 #[cfg(any(test, feature = "test-support"))]
-fn stream_vendor(_: &Config) -> Option<u32> {
+fn stream_vendor(_: &Config, _: bool) -> Option<u32> {
     None
 }
