@@ -67,6 +67,7 @@ impl attached::Slot for Slot {
 }
 
 impl attached::Importer for UsbipDriver {
+    #[cfg(windows)]
     fn bus_frame() -> u32 {
         // Match usbip-win2's root hub filter (ude_filter/query_interface.cpp).
         // QueryBusTime counts interrupt time in milliseconds, wrapping at 32 bits.
