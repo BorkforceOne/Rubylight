@@ -1,0 +1,12 @@
+Install Rubylight on Apple silicon, macOS 13 or later
+
+1. Drag Rubylight to Applications. Eject the disk image and open the copy in Applications.
+2. This app is signed by the project. Apple has not notarized it. If macOS says it cannot
+   verify that Rubylight is free of malware, choose Done.
+3. Only for a copy you trust from github.com/RamazanKara/Rubylight/releases, open
+   System Settings > Privacy & Security. Under Security, find Rubylight and choose
+   Open Anyway. Confirm and use your Mac login password if asked. If the button is
+   missing, try opening the app again. It appears for about an hour.
+4. Use the menu bar icon to open the console or review screen and input permissions.
+
+Stop if the download is damaged or macOS reports malware.

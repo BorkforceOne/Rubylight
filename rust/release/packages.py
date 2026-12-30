@@ -132,6 +132,10 @@ def rubylight(release: Release, released: str) -> dict[str, str]:
             "DOCS": DOCS,
         },
     )
+    dmg = f"rubylight-{version}-macos-arm64.dmg"
+    if dmg in release.digests:
+        files |= folder(ROOT / "packaging/macos/homebrew", "homebrew/Casks",
+                        {"VERSION": version, "SHA256": release.sha256(dmg)})
     return files
 
 

@@ -824,7 +824,6 @@
 
         {#if macHost && active.id === 'pc'}
           <Panel title="Language" level={3} flush><LanguageRow /></Panel>
-          <UpdatesPanel id={groupAnchor('Updates')} />
           <PowerPanel id={groupAnchor('Sleep and wake')} />
         {/if}
 

@@ -1,5 +1,17 @@
 use super::*;
 
+#[test]
+fn only_the_mac_names_videotoolbox() {
+    assert_eq!(
+        encoder_driver_label("videotoolbox", "", ""),
+        if cfg!(target_os = "macos") {
+            "Mac's video encoder"
+        } else {
+            "encoder driver"
+        }
+    );
+}
+
 /// A fake probe for one GPU: the codecs its engine encodes succeed, the
 /// rest fail with the driver's text.
 fn pass(_adapter: &str, found: &[Codec]) -> Vec<(Codec, Outcome)> {

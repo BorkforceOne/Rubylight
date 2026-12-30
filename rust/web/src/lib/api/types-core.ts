@@ -176,6 +176,7 @@ export interface Metadata {
     game_mode?: boolean;
     /** What a Mac still has to be allowed, in the host's words. */
     permission?: string | null;
+    input_denied?: boolean;
   };
   /** `d3d12.note`: what Automatic does here with `virtual_display_d3d12`. Absent without the driver and from older hosts. */
   virtual_display: { capable: boolean; ready: boolean; reason: string; protocol: string; d3d12?: { note: string } };

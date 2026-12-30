@@ -67,6 +67,6 @@ test('an empty log is the icon card, and an empty history has no search field', 
 });
 
 test('the support bundle’s download sits a step under its toggle, and Display mode’s placeholder is not monospace', () => {
-  assert.match(source('components/help/SupportBundlePanel.svelte'), /<div class="stack">\s*<Toggle[\s\S]*<div class="row">/);
+  assert.match(source('components/help/SupportBundlePanel.svelte'), /<div class="stack">\s*\{#if !macHost\}\s*<Toggle[\s\S]*?\{\/if\}\s*<div class="row">/);
   assert.match(source('components/devices/DeviceDisplayOverrides.svelte'), /\.input\.mono::placeholder \{\s*font-family: var\(--font\);/);
 });
