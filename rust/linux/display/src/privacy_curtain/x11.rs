@@ -9,7 +9,7 @@ use desktop::x11rb::{
         shape::{ConnectionExt as _, SK, SO},
         xproto::{
             ClipOrdering, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, ImageFormat,
-            Rectangle, Visibility, WindowClass,
+            MapState, Rectangle, Visibility, WindowClass,
         },
     },
     rust_connection::RustConnection,
@@ -108,6 +108,17 @@ pub(super) fn run(
         c.free_gc(gc)?;
         c.free_pixmap(backing)?;
         c.map_window(window)?.check()?;
+        let rect = c.get_geometry(window)?.reply()?;
+        anyhow::ensure!(
+            c.get_window_attributes(window)?.reply()?.map_state == MapState::VIEWABLE
+                && (
+                    i32::from(rect.x),
+                    i32::from(rect.y),
+                    rect.width,
+                    rect.height
+                ) == (target.x, target.y, w, h),
+            "privacy window is not covering the output"
+        );
     }
     ready.mapped()?;
     loop {
@@ -118,7 +129,8 @@ pub(super) fn run(
             continue;
         };
         match event {
-            Event::UnmapNotify(_)
+            Event::ConfigureNotify(_)
+            | Event::UnmapNotify(_)
             | Event::DestroyNotify(_)
             | Event::RandrNotify(_)
             | Event::RandrScreenChangeNotify(_)

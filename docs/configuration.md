@@ -1372,6 +1372,7 @@ Every setting in the console, with its key and the default an unset key uses, in
 | Sleep and wake: Allow sleep while paused | `sleep_while_suspended` | `false` | Allow idle sleep even while a stream is suspended or a launched app is still running. |
 | Privacy: Lock PC after streaming | `lock_on_last_disconnect` | `false` | Lock Windows 10 seconds after the last device disconnects so the PC is not left unlocked. |
 | Privacy: Physical monitor privacy curtain | `privacy_curtain_mode` | `off` (Off) | Cover physical monitors with a black screen or poster while streaming, hidden from stream capture. Press Ctrl+Alt+Esc or the restore hotkey to dismiss. |
+| Privacy: Require full monitor coverage | `privacy_curtain_required` | `false` | End the stream if the privacy curtain leaves any monitor uncovered for three seconds. Leave this off if you want to keep playing after someone dismisses the curtain at the PC. |
 | Privacy: Privacy poster image | `privacy_curtain_image` | empty | Local PNG, JPEG, or BMP image shown on physical monitors in Privacy poster mode. Falls back to a built-in dark poster if empty or unreadable. |
 | Tray: System tray icon | `system_tray` | `true` | Show a Rubylight icon in the Windows system tray with a quick link to this console. |
 | Tray: Hide tray stop controls | `hide_tray_controls` | `false` | Hide Disconnect, Restart, and Quit from the tray menu so local users cannot stop Rubylight from the tray. |
