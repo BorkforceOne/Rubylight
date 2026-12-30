@@ -25,7 +25,6 @@ mod library_file;
 mod lifecycle;
 pub(crate) mod loss_memory;
 pub(crate) mod lost_connection;
-pub(crate) mod measurement;
 pub(crate) mod pace_memory;
 mod packed_probe;
 mod pairing;
@@ -225,8 +224,6 @@ pub struct Host {
     pub power: crate::power_action::PowerActions,
     /// Each paired client's `GET /bandwidth-probe` cooldown and budget.
     pub bandwidth_probes: Mutex<butterpollo_media_policy::bandwidth_probe::Limiter>,
-    pub idle_probes: Mutex<butterpollo_media_policy::bandwidth_probe::Limiter>,
-    pub(crate) measured: Mutex<measurement::Recent>,
     /// `/pyrowave-bandwidth-probe`'s cooldown and budget per client.
     pub pyrowave_probes: Mutex<butterpollo_media_policy::bandwidth_probe::Limiter>,
     /// File transfer uploads and downloads, all paced together.

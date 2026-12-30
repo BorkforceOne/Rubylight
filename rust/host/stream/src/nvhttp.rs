@@ -46,7 +46,6 @@ pub use test_support::clipboard;
 
 mod clipboard_route;
 mod game_limits;
-mod idle_probe;
 pub use game_limits::game_list_filter;
 pub(crate) mod launch;
 pub(crate) mod launch_steps;
