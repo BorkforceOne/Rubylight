@@ -1102,3 +1102,56 @@ fn usb_microphone_partial_recovery_only_retries_unfinished_roles() -> Result<()>
     );
     Ok(())
 }
+
+#[test]
+fn second_usb_microphone_forward_keeps_the_absent_original_until_release() -> Result<()> {
+    use butterpollo_media_policy::audio_defaults::MicrophoneDefaults;
+    let dir = tempfile::tempdir()?;
+    let mut first = MicrophoneDefaults::new(roles_of("original"), "usb".into(), None);
+    first.temporary = true;
+    let mut observed = roles_of("usb");
+    observed[2] = Some("chosen".into());
+    assert!(first.observe_selection(&observed));
+    butterpollo_session::state::write_json(&microphone_path(dir.path()), &Some(&first))?;
+
+    // Both USB and the original have gone. Windows chose a fallback.
+    let mut fallback = roles_of("fallback");
+    fallback[2] = Some("chosen".into());
+    let active = [
+        endpoint("fallback", "Fallback", "Microphone", "Fallback"),
+        endpoint("chosen", "Chosen", "Microphone", "Chosen"),
+    ];
+    let (result, called) = restore_microphone_with_endpoints(
+        dir.path(),
+        &active,
+        || Ok(fallback.clone()),
+        |_, _| unreachable!(),
+    );
+    assert!(result.is_err() && !called);
+
+    let pending = microphone_pending(dir.path())?;
+    let mut second = MicrophoneDefaults::new(fallback, String::new(), pending.as_ref());
+    second.temporary = true;
+    second.applied = "usb".into();
+    butterpollo_session::state::write_json(&microphone_path(dir.path()), &Some(&second))?;
+    let current = Mutex::new(roles_of("usb"));
+    let mut returned = active.to_vec();
+    returned.push(endpoint("original", "Original", "Microphone", "Original"));
+    returned.push(endpoint("usb", "USB", "Microphone", "Rubylight Microphone"));
+    let (result, _) = restore_microphone_with_endpoints(
+        dir.path(),
+        &returned,
+        || Ok(current.lock().unwrap().clone()),
+        |id, role| {
+            let index = ROLES.iter().position(|r| *r == role).unwrap();
+            current.lock().unwrap()[index] = Some(id.to_owned());
+            Ok(())
+        },
+    );
+    result?;
+    let mut expected = roles_of("original");
+    expected[2] = Some("chosen".into());
+    assert_eq!(*current.lock().unwrap(), expected);
+    assert!(microphone_pending(dir.path())?.is_none());
+    Ok(())
+}

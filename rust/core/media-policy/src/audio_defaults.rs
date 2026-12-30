@@ -33,6 +33,9 @@ pub struct MicrophoneDefaults {
 impl MicrophoneDefaults {
     pub fn new(current: Defaults, applied: String, pending: Option<&Self>) -> Self {
         let before = std::array::from_fn(|index| match pending {
+            // A vanished USB endpoint can leave a fallback selected. Only
+            // unfinished roles still have a target in the temporary journal.
+            Some(old) if old.temporary && old.before[index].is_some() => old.before[index].clone(),
             Some(old)
                 if current[index]
                     .as_deref()
