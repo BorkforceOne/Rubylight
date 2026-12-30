@@ -3,6 +3,7 @@
 import io
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
@@ -351,6 +352,20 @@ class Workflow(unittest.TestCase):
         self.assertNotIn("PRETRIAGE_APP_KEY", look)
         self.assertNotIn("OPENCODE_API_KEY", post)
         self.assertEqual(self.jobs["look"]["permissions"], {"contents": "read", "issues": "read"})
+
+    def test_only_a_run_that_posts_may_write(self):
+        *_, app, post = self.jobs["post"]["steps"]
+
+        def value(text, variable):
+            """What GitHub makes of `${{ vars.TRIAGE_POST == 'true' && 'a' || 'b' }}`."""
+            same, yes, no = re.fullmatch(r"\$\{\{ vars\.TRIAGE_POST (==|!=) 'true' && '([^']+)' \|\| '([^']*)' \}\}", text).groups()
+            return yes if (variable == "true") == (same == "==") else no
+
+        for variable, right, mode in (("true", "write", ""), ("false", "read", "--dry-run"), ("", "read", "--dry-run")):
+            self.assertEqual(value(app["with"]["permission-issues"], variable), right)
+            self.assertEqual(value(post["env"]["MODE"], variable), mode)
+        self.assertEqual([name for name in app["with"] if name.startswith("permission-")], ["permission-issues"])
+        self.assertEqual(self.jobs["post"]["permissions"], {"contents": "read"})
 
     def test_text_from_an_issue_never_becomes_a_command(self):
         for job in self.jobs.values():

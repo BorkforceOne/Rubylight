@@ -110,7 +110,7 @@ jobs:
         with:
           client-id: ${{ vars.PRETRIAGE_CLIENT_ID }}
           private-key: ${{ secrets.PRETRIAGE_APP_KEY }}
-          permission-issues: write
+          permission-issues: ${{ vars.TRIAGE_POST == 'true' && 'write' || 'read' }}
       - run: python3 -B tools/triage.py post triage "$ISSUE" --bot "$BOT" $MODE
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
