@@ -186,8 +186,9 @@ pub(super) fn run(
     let (globals, mut events) = registry_queue_init::<State>(&connection)?;
     let q = events.handle();
     let compositor: WlCompositor = globals.bind(&q, 1..=4, ())?;
-    let layer: ZwlrLayerShellV1 = globals
-        .bind(&q, 1..=4, ())
+    let layer: Option<ZwlrLayerShellV1> = (!targets.is_empty())
+        .then(|| globals.bind(&q, 1..=4, ()))
+        .transpose()
         .context("this compositor needs the exclusive display layout for privacy")?;
     let mut state = State {
         shm: globals.bind(&q, 1..=1, ())?,
@@ -214,14 +215,17 @@ pub(super) fn run(
             .find(|(_, name, _)| *name == target.display_name)
             .context("privacy output no longer available")?;
         let surface = compositor.create_surface(&q, ());
-        let role = layer.get_layer_surface(
-            &surface,
-            Some(output),
-            Layer::Overlay,
-            "rubylight".into(),
-            &q,
-            state.covers.len(),
-        );
+        let role = layer
+            .as_ref()
+            .context("missing layer shell")?
+            .get_layer_surface(
+                &surface,
+                Some(output),
+                Layer::Overlay,
+                "rubylight".into(),
+                &q,
+                state.covers.len(),
+            );
         role.set_size(0, 0);
         role.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
         role.set_exclusive_zone(-1);

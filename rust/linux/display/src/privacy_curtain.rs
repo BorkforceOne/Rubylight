@@ -176,11 +176,11 @@ impl CurtainHandle {
             stop: None,
             worker: None,
         };
-        if targets.is_empty() {
-            return Ok(handle);
-        }
+        // Keep listening to output events even if only the captured display is
+        // attached. A hotplug can then raise the first cover without a polling job.
         let poster = spec.poster.filter(|image| {
-            spec.mode == PrivacyCurtainMode::Poster
+            !targets.is_empty()
+                && spec.mode == PrivacyCurtainMode::Poster
                 && image.width > 0
                 && image.height > 0
                 && image
