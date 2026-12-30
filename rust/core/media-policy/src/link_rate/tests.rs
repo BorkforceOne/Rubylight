@@ -376,3 +376,47 @@ fn the_opening_cut_uses_packet_receipts_only_for_sustained_severe_overload() {
         }
     }
 }
+
+#[test]
+fn measured_start_uses_one_wire_budget_then_climbs_to_the_full_ceiling() {
+    let mut rig = Rig::new(40_000);
+    let at = rig.now();
+    let period = Duration::from_micros(16_667);
+    rig.lr.start_measured(at, 15_000, 20, period);
+    let change = rig.lr.take_change().unwrap();
+    assert_eq!(change.reason, "rate_check");
+    assert_eq!(change.delivered_kbps, 15_000);
+    assert_eq!(rig.lr.current, 15_000_000);
+    assert_eq!(rig.lr.bad, Some(15_000_000));
+    assert_eq!(rig.lr.ceiling_kbps(), 40_000);
+    assert_eq!(rig.lr.learned_bps(), 0);
+    assert_eq!(
+        rig.lr.budget().encoder_kbps(15_000_000, 40_000, 20, period),
+        change.to_kbps
+    );
+    rig.kbps = change.to_kbps;
+    rig.clean(2_100);
+    assert!(rig.lr.current > 15_000_000 && rig.lr.current < 15_000_000 * 9 / 8);
+    assert_eq!(rig.lr.bad, Some(15_000_000));
+    rig.clean(60_000);
+    assert_eq!(rig.lr.bad, None);
+    assert_eq!(rig.lr.state(), State::Full);
+    assert_eq!(rig.lr.ceiling_kbps(), 40_000);
+}
+
+#[test]
+fn no_seed_after_a_picture_or_client_takeover_or_on_a_link_that_fits() {
+    for case in 0..4 {
+        let mut rig = Rig::new(40_000);
+        let at = rig.now();
+        match case {
+            0 => rig.lr.client_takeover(),
+            1 => rig.lr.on_sent(1, PACKETS, WIRE_BYTES, at),
+            _ => {}
+        }
+        let delivered = [9000, 9000, 0, 90_000][case];
+        rig.lr
+            .start_measured(at, delivered, 20, Duration::from_micros(16_667));
+        assert!(rig.lr.take_change().is_none());
+    }
+}

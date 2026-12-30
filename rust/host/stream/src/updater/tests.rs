@@ -850,6 +850,7 @@ mod hsc16_tests {
         assert_eq!(active_status["phase"], "active", "{active_status}");
         assert_eq!(active_status["ready"], true, "{active_status}");
         assert_blocked(h, "active Work session");
+        assert!(crate::auto_lock::busy_for_check(h, None));
 
         // 5. Detached Work session (controller disconnected; child apps still running).
         let _ = runtime
