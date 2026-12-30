@@ -1,0 +1,18 @@
+cask "rubylight" do
+  version "@VERSION@"
+  sha256 "@SHA256@"
+
+  url "https://github.com/RamazanKara/Rubylight/releases/download/v#{version}/rubylight-#{version}-macos-arm64.dmg"
+  name "Rubylight"
+  desc "Stream this Mac to Nightjar and Moonlight"
+  homepage "https://github.com/RamazanKara/Rubylight"
+
+  depends_on arch: :arm64
+  depends_on macos: ">= :ventura"
+
+  app "Rubylight.app"
+
+  uninstall quit: "io.github.ramazankara.rubylight"
+
+  zap trash: "~/Library/Application Support/Rubylight"
+end

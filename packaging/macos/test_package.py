@@ -1,0 +1,56 @@
+"""Portable checks of the release plan. Run without Xcode or a signing identity."""
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import package
+
+
+class MacPackage(unittest.TestCase):
+    def test_bundle_identity_and_version(self):
+        info = package.info("8.2.1-rc.2")
+        self.assertEqual(info["CFBundleVersion"], "8.2.1")
+        self.assertEqual(info["CFBundleShortVersionString"], "8.2.1-rc.2")
+        self.assertEqual(info["CFBundleIdentifier"], "io.github.ramazankara.rubylight")
+        self.assertEqual(info["LSMinimumSystemVersion"], "13.0")
+        self.assertTrue(info["LSUIElement"])
+        for bad in ("v8.2.1", "../8.2.1", "8"):
+            with self.assertRaises(ValueError):
+                package.info(bad)
+
+    def test_library_paths_and_os_floor(self):
+        with patch.object(package, "run"), patch.object(package.desktop, "minimum_version") as minimum, \
+                patch.object(package.desktop, "dependencies") as libraries:
+            minimum.return_value = (13, 0)
+            libraries.return_value = ["/usr/lib/libSystem.B.dylib"]
+            package.check_binary(Path("Rubylight"))
+            minimum.return_value = (14, 0)
+            with self.assertRaisesRegex(ValueError, "newer macOS"):
+                package.check_binary(Path("Rubylight"))
+            minimum.return_value = (11, 0)
+            libraries.return_value = ["/opt/homebrew/lib/libopus.dylib"]
+            with self.assertRaisesRegex(ValueError, "outside"):
+                package.check_binary(Path("Rubylight"))
+
+    def test_signing_requires_runtime_and_timestamp_without_exceptions(self):
+        target = Path("Rubylight.app")
+        self.assertEqual(package.sign_command("-", target), ["codesign", "--force", "--sign", "-", str(target)])
+        self.assertEqual(package.sign_command("Developer ID Application", target),
+                         ["codesign", "--force", "--sign", "Developer ID Application",
+                          "--options", "runtime", "--timestamp", str(target)])
+
+    def test_notarization_staples_the_app_and_final_image(self):
+        with tempfile.TemporaryDirectory() as work, patch.object(package, "run") as run:
+            root = Path(work)
+            app, archive, image = root / "Rubylight.app", root / "app.zip", root / "host.dmg"
+            package.notarize(app, "profile", archive=archive)
+            package.notarize(image, "profile")
+            self.assertEqual([call.args for call in run.call_args_list], [
+                ("xcrun", "notarytool", "submit", archive, "--keychain-profile", "profile", "--wait"),
+                ("xcrun", "stapler", "staple", app),
+                ("xcrun", "stapler", "validate", app),
+                ("xcrun", "notarytool", "submit", image, "--keychain-profile", "profile", "--wait"),
+                ("xcrun", "stapler", "staple", image),
+                ("xcrun", "stapler", "validate", image),
+            ])
