@@ -1,3 +1,7 @@
+2026-12-30 — Nightjar overlapped video receive, decoder and audio startup in
+client/protocol/client/src/session/{start.rs,video.rs,video/queue.rs}
+(moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
+
 2026-12-30 — Nightjar updated app-list launch by UUID in
 client/app/src/main/java/com/limelight/nvstream/{ConnectionContext,NvConnectionPreflight,NvConnectionLaunch}.java
 (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
