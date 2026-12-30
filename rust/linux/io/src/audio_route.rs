@@ -284,7 +284,7 @@ impl Route {
         if let Some(sink) = &self.private {
             return sink.warning(self.host_audio);
         }
-        (!host_audio && !self.capture_only && !self.virtual_sink).then_some(
+        (!host_audio && (!self.capture_only || self.host_audio) && !self.virtual_sink).then_some(
             "The selected output is not a virtual device, so game audio also plays on this PC.",
         )
     }

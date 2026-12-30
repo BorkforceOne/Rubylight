@@ -10,7 +10,11 @@ fn main() {
         println!("cargo:rerun-if-changed={path}");
         let mut catalogue: Value = serde_json::from_slice(&fs::read(&path).unwrap())
             .unwrap_or_else(|error| panic!("{path}: {error}"));
-        menus.insert(lang.into(), catalogue["couch_menu"].take());
+        let mut menu = catalogue["couch_menu"].take();
+        for key in ["clipboard_read", "clipboard_set"] {
+            menu[key] = catalogue["permissions"][key].take();
+        }
+        menus.insert(lang.into(), menu);
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(

@@ -357,6 +357,35 @@ fn frame(origin: [u32; 2], size: [u32; 2]) -> Frame {
 }
 
 #[test]
+fn clipboard_progress_cannot_switch_a_converted_picture_to_rgb() {
+    let shared = menu::Shared::new();
+    let mut video = VideoOverlay::default();
+    let banner = || Arc::new(frame([64, 64], [256, 128]));
+    assert!(shared.progress(Some(banner()), None));
+    video.poll(&shared, [1920, 1080]);
+    assert!(video.has_overlay());
+    // AMF and NVENC remember the last submitted overlay independently.
+    let mut encoder_overlay = video.for_encoder([1920, 1080]);
+    assert!(encoder_overlay.is_some());
+    video.follow_conversion(&shared, true, || encoder_overlay = None);
+    assert!(encoder_overlay.is_none());
+    assert!(!video.has_overlay());
+    let revision = shared.load();
+    assert!(!shared.progress(Some(banner()), None));
+    assert_eq!(shared.load(), revision);
+    video.poll(&shared, [1920, 1080]);
+    assert!(!video.has_overlay());
+    // A real privacy warning must still be shown.
+    shared.warning(Some(frame([64, 64], [256, 128])));
+    video.poll(&shared, [1920, 1080]);
+    assert!(video.has_overlay());
+    video.follow_conversion(&shared, true, || panic!("privacy warning"));
+    shared.warning(None);
+    video.follow_conversion(&shared, false, || panic!("ordinary RGB picture"));
+    assert!(shared.progress(Some(banner()), None));
+}
+
+#[test]
 fn couch_menu_video_overlay_follows_the_shared_state() {
     let shared = menu::Shared::new();
     let mut video = VideoOverlay::default();

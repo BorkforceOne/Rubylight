@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
+use axum::body::Bytes;
 use butterpollo_session::clipboard_image::{self, ImageError};
 use butterpollo_session::session::Warnings;
 use rubylight_protocol::clipboard_sync::{
@@ -18,7 +19,7 @@ use rubylight_protocol::clipboard_sync::{
     content_hash_text,
 };
 
-use super::super::clipboard_blobs::{CLIPBOARD_BLOBS, StagingGuard};
+use super::super::clipboard_blobs::{CLIPBOARD_BLOBS, CopyProgress, StagingGuard};
 use super::{Allowed, Clipboard, Closed, ECHO, ECHO_TOKENS, Inbox, Item, Outbox, POLL, WARNING};
 
 /// Computes canonical pixel hash for PNG bytes (falling back to byte hash if decode fails).
@@ -420,7 +421,7 @@ impl<C: Clipboard> Watch<C> {
         };
 
         let mut frames = Vec::new();
-        match (!text.is_empty(), png) {
+        match (!text.is_empty(), png.map(Bytes::from)) {
             (true, Some(png)) if text.len() <= MAX_PAYLOAD_BYTES => {
                 let th = content_hash_text(&text);
                 let ph = png_content_hash(&png);
@@ -485,12 +486,12 @@ impl<C: Clipboard> Watch<C> {
         Ok(self.poll_frames()?.into_iter().next())
     }
 
-    fn encode_png_frame(&self, token: u32, png: Vec<u8>) -> Result<Frame> {
+    fn encode_png_frame(&self, token: u32, png: Bytes) -> Result<Frame> {
         if png.len() <= INLINE_THRESHOLD_BYTES {
             return Ok(Frame {
                 kind: KIND_PNG,
                 token,
-                payload: png,
+                payload: png.to_vec(),
             });
         }
         let max = self.allowed.png.unwrap_or(MAX_BLOB_BYTES);
@@ -546,7 +547,7 @@ pub(super) fn materialize_client_offer_cancellable(
     }
     let cancelled = || closed.load(Ordering::SeqCst) || cancel.load(Ordering::SeqCst);
     let guard = StagingGuard::create(session_id, &offer.id)?;
-    let started = Instant::now();
+    let mut progress = CopyProgress::new(offer.total_size);
     for (idx, entry) in offer.files.iter().enumerate() {
         if cancelled() {
             bail!("clipboard sync session closed or offer superseded");
@@ -565,12 +566,13 @@ pub(super) fn materialize_client_offer_cancellable(
             if cancelled() {
                 bail!("clipboard sync session closed or offer superseded");
             }
-            if started.elapsed() > MAX_MATERIALIZE_AGE {
+            if progress.elapsed_unpaced() > MAX_MATERIALIZE_AGE {
                 bail!("clipboard file download is taking too long; dropped");
             }
             let remaining = entry.size - offset;
             let req_len = remaining.min(DEFAULT_FILE_CHUNK_BYTES as u64) as usize;
-            let (ticket, rx) = CLIPBOARD_BLOBS.register_chunk_ticket(device_uuid, req_len);
+            let (ticket, rx) =
+                CLIPBOARD_BLOBS.register_chunk_ticket(device_uuid, req_len, progress.clone());
             if cancelled() {
                 let _ = CLIPBOARD_BLOBS.complete_chunk_ticket(
                     device_uuid,
@@ -610,6 +612,7 @@ pub(super) fn materialize_client_offer_cancellable(
             }
             file.write_all(&chunk)?;
             offset += chunk.len() as u64;
+            progress.done += chunk.len() as u64;
         }
     }
     let top_paths = guard.top_level_paths(offer)?;
