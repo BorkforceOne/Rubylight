@@ -29,6 +29,13 @@ test('the platform is one of Windows, Linux and macOS', () => {
   assert.deepEqual(flags(platform), ['macos', false, false, true, true]);
 });
 
+test('Mac host wording preserves names and source keys', async () => {
+  const { t, sourceText } = await load('/src/lib/i18n.ts');
+  assert.equal(t('This PC'), 'This Mac');
+  assert.equal(sourceText('This Mac'), 'This PC');
+  assert.equal(t('On this PC: {title}', { title: 'This PC' }), 'On this Mac: This PC');
+});
+
 test('a Mac build quotes paths as POSIX does', async () => {
   const { commandFor } = await load('/src/lib/paths.ts');
   assert.equal(commandFor('/Applications/A B/a'), '"/Applications/A B/a"');
