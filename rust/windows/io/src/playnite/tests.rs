@@ -280,6 +280,29 @@ fn discovery_skips_stale_paths_and_finds_either_mode_with_unicode() {
 }
 
 #[test]
+fn remember_a_portable_copy_after_it_closes_but_prefer_an_installation_and_forget_missing_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("portable");
+    std::fs::create_dir(&dir).unwrap();
+    let exe = dir.join(PROCESSES[0]);
+    std::fs::write(&exe, []).unwrap();
+    let record = Some(temp.path().join("account.txt"));
+    assert_eq!(resolve_from(record.clone(), None, || None), None);
+    assert_eq!(
+        resolve_from(record.clone(), Some(&exe), || None),
+        Some(dir.clone())
+    );
+    assert_eq!(resolve_from(record.clone(), None, || None), Some(dir));
+    let installed = temp.path().join("installed");
+    assert_eq!(
+        resolve_from(record.clone(), None, || Some(installed.clone())),
+        Some(installed)
+    );
+    std::fs::remove_file(exe).unwrap();
+    assert_eq!(resolve_from(record, None, || None), None);
+}
+
+#[test]
 fn extensions_follow_playnites_portable_detection() {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path();

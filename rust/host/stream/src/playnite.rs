@@ -234,8 +234,8 @@ pub fn set_cover(h: &Shared, id: &str, key: &str) -> Result<PathBuf> {
 }
 /// Start Playnite, closing it first if it runs, as Vibepollo's
 /// `/api/playnite/launch`.
-pub fn restart() -> Result<()> {
-    let program = butterpollo_win_io::playnite::install_dir()
+pub fn restart(h: &Shared) -> Result<()> {
+    let program = butterpollo_win_io::playnite::install_dir(&h.directory)
         .and_then(|dir| butterpollo_win_io::playnite::executable(&dir))
         .context("no Playnite executable found; open Playnite once or repair its installation")?;
     let running: BTreeMap<u32, u64> = butterpollo_win_io::playnite::session_processes()?
@@ -541,16 +541,19 @@ pub fn watch(h: &Shared) {
         .then(butterpollo_win_io::playnite::running)
         .flatten();
     #[cfg(windows)]
-    let found = running.is_some()
-        || (settings.enabled
-            && settings.fullscreen_entry.is_none()
-            && butterpollo_win_io::playnite::registered_dir().is_some());
+    let found = settings.enabled
+        && (running.is_some() || settings.fullscreen_entry.is_none())
+        && butterpollo_win_io::playnite::resolve_dir(
+            &h.directory,
+            running.as_ref().map(|(_, program)| program.as_path()),
+        )
+        .is_some();
     #[cfg(not(windows))]
     let found = false;
     refresh_fullscreen(h, &settings, found, cfg!(windows));
     if settings.auto_sync
         && let Some((pid, _)) = running
-        && installed_plugin().is_some_and(|path| plugin_present(&path))
+        && installed_plugin(h).is_some_and(|path| plugin_present(&path))
     {
         let settings_key = format!("{settings:?}");
         let at = Instant::now();
@@ -597,11 +600,13 @@ fn refresh_fullscreen(h: &Shared, settings: &Settings, found: bool, supported: b
 /// plugin installed. The launcher sync then leaves the other launchers' games to it.
 pub fn syncs_launchers(h: &Shared) -> bool {
     let settings = Settings::from_config(&h.config.read().unwrap());
-    settings.enabled && settings.auto_sync && installed_plugin().is_some_and(|t| plugin_present(&t))
+    settings.enabled
+        && settings.auto_sync
+        && installed_plugin(h).is_some_and(|t| plugin_present(&t))
 }
 pub fn status(h: &Shared) -> Value {
     let settings = Settings::from_config(&h.config.read().unwrap());
-    let target = installed_plugin();
+    let target = installed_plugin(h);
     let installed_version = target.as_deref().and_then(version);
     let packaged_version = packaged_version(&packaged_plugin(h));
     let installed = target.as_deref().is_some_and(plugin_present);
@@ -610,7 +615,7 @@ pub fn status(h: &Shared) -> Value {
         "status": true,
         "enabled": settings.enabled,
         "active": butterpollo_win_io::playnite::running().is_some(),
-        "available": butterpollo_win_io::playnite::install_dir().is_some(),
+        "available": butterpollo_win_io::playnite::install_dir(&h.directory).is_some(),
         "installed": installed,
         "extensions_dir": target.as_ref().and_then(|t| t.parent()),
         "installed_version": installed_version,

@@ -866,7 +866,7 @@ These limits apply to the Moonlight app list and Nightjar’s Home library. They
 
 ## When a Playnite game closes
 
-On Windows, **Playnite (Fullscreen)** appears beside **Steam Big Picture** when Rubylight finds Playnite. Open a portable copy once so the host can find it while it runs. Select the tile to browse with a controller. Close a game to return to Playnite, then exit Playnite to end the stream. If Playnite was in Desktop mode, Rubylight switches it back when you finish.
+On Windows, **Playnite (Fullscreen)** appears beside **Steam Big Picture** when Rubylight finds Playnite. Open a portable copy once. Rubylight remembers its folder until the copy is removed. Select the tile to browse with a controller. Close a game to return to Playnite, then exit Playnite to end the stream. If Playnite was in Desktop mode, Rubylight switches it back when you finish.
 
 In **Settings → Games → Playnite**, **Playnite Fullscreen app** (`playnite_fullscreen_entry_enabled`) defaults to **Automatic** (`auto`). **On** (`true`) keeps the tile even while Playnite is unavailable. **Off** (`false`) hides it. Saved choices still apply. Automatic leaves edited tiles alone when Playnite disappears. To undo a deletion, use **Games → Restore removed games**.
 

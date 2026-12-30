@@ -88,14 +88,38 @@ fn find_running(
 }
 /// The running Playnite's folder, then the user's association, installer
 /// record and default installation folder.
-pub fn install_dir() -> Option<PathBuf> {
-    if let Some((_, exe)) = running() {
-        return exe.parent().map(PathBuf::from);
-    }
-    registered_dir()
+pub fn install_dir(state: &Path) -> Option<PathBuf> {
+    resolve_dir(state, running().as_ref().map(|(_, exe)| exe.as_path()))
 }
-/// The idle library check has already looked for a running portable copy.
-pub fn registered_dir() -> Option<PathBuf> {
+
+/// Keep a portable installation discoverable across restarts. Like the user's registry
+/// association, this hint belongs to the Windows account that ran Playnite.
+pub fn resolve_dir(state: &Path, running: Option<&Path>) -> Option<PathBuf> {
+    let record = crate::process::user_sid().map(|sid| state.join(format!("playnite-{sid}.txt")));
+    resolve_from(record, running, registered_dir)
+}
+
+fn resolve_from(
+    record: Option<PathBuf>,
+    running: Option<&Path>,
+    registered: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    if let Some(dir) = running.and_then(Path::parent) {
+        if let (Some(file), Some(path)) = (&record, dir.to_str())
+            && std::fs::read_to_string(file).ok().as_deref() != Some(path)
+            && let Err(error) = butterpollo_session::state::atomic_write(file, path.as_bytes())
+        {
+            tracing::debug!(%error, "could not remember the Playnite folder");
+        }
+        return Some(dir.to_owned());
+    }
+    registered().or_else(|| {
+        let path = PathBuf::from(std::fs::read_to_string(record?).ok()?);
+        (path.is_absolute() && executable(&path).is_some()).then_some(path)
+    })
+}
+
+fn registered_dir() -> Option<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(sid) = crate::process::user_sid() {
         if let Some(command) = registry_string(
@@ -178,8 +202,8 @@ pub fn executable(dir: &Path) -> Option<PathBuf> {
 }
 /// Where Playnite loads extensions from: the user's roaming folder for an
 /// installed Playnite, the program folder for a portable one.
-pub fn extensions_dir() -> Option<PathBuf> {
-    let dir = install_dir()?;
+pub fn extensions_dir(state: &Path) -> Option<PathBuf> {
+    let dir = install_dir(state)?;
     let environment = crate::process::user_environment().ok();
     extensions_at(
         &dir,
@@ -197,6 +221,29 @@ fn extensions_at(dir: &Path, roaming: Option<&Path>) -> Option<PathBuf> {
         Some(dir.join("Extensions"))
     }
 }
+/// The fullscreen window has this title. Its untitled loading window can take
+/// focus first, before the controller can actually operate the menu.
+pub fn focus_menu(pid: u32) -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowTextW};
+    crate::lossless::windows_of(pid).into_iter().any(|window| {
+        let mut title = [0; 32];
+        // SAFETY: the title buffer outlives the read. A closed window yields zero.
+        let len = unsafe { GetWindowTextW(window, &mut title) } as usize;
+        title[..len].iter().copied().eq("Playnite".encode_utf16())
+            // SAFETY: no arguments, only comparing the borrowed window handle.
+            && (unsafe { GetForegroundWindow() } == window || crate::lossless::to_front(window))
+    })
+}
+
+/// Do not start Desktop mode while Windows is leaving the user's session.
+pub fn can_restore_desktop() -> bool {
+    use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
+    // SAFETY: GetSystemMetrics reads only the given system metric.
+    (unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } == 0)
+        && crate::process::user_signed_in()
+        && matches!(crate::process::session_locked(), Ok(false))
+}
+
 /// Start the resolved executable in the signed-in user's session, without
 /// depending on a URI association or cmd.exe reporting a launch failure.
 pub fn launch(

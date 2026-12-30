@@ -50,13 +50,13 @@ impl Launch {
             .context("Playnite launch failed: invalid game ID")?
             .map(|id| id.to_string())
             .unwrap_or_default();
-        let program = butterpollo_win_io::playnite::install_dir()
+        let program = butterpollo_win_io::playnite::install_dir(&h.directory)
             .and_then(|dir| butterpollo_win_io::playnite::executable(&dir))
             .context("Playnite launch failed: no Desktop or Fullscreen executable found; open Playnite once or repair its installation")?;
         tracing::info!(id, fullscreen, executable = %program.display(), running = butterpollo_win_io::playnite::running().is_some(), "Playnite launch prepared");
         // The menu works on its own. Never install a plugin to open it.
         let connector = if fullscreen {
-            if installed_plugin().is_some_and(|path| plugin_present(&path)) {
+            if installed_plugin(h).is_some_and(|path| plugin_present(&path)) {
                 Connector::Script
             } else {
                 Connector::Missing
@@ -739,6 +739,11 @@ fn bring_forward(menu: bool, install_dir: &str, exe: &str) -> bool {
         })
         .map(|p| p.pid)
         .collect();
+    if menu {
+        return candidates
+            .into_iter()
+            .any(butterpollo_win_io::playnite::focus_menu);
+    }
     if butterpollo_win_graphics::foreground::process().is_some_and(|p| candidates.contains(&p)) {
         return true;
     }
@@ -764,9 +769,10 @@ impl Menu {
             return;
         };
         if self.restore_desktop {
-            if !processes
-                .iter()
-                .any(|p| p.name.eq_ignore_ascii_case("Playnite.DesktopApp.exe"))
+            if butterpollo_win_io::playnite::can_restore_desktop()
+                && !processes
+                    .iter()
+                    .any(|p| p.name.eq_ignore_ascii_case("Playnite.DesktopApp.exe"))
                 && let Err(error) = butterpollo_win_io::playnite::launch(
                     &self.program,
                     &["--startdesktop"],
