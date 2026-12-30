@@ -109,3 +109,42 @@ fn control_bind_failure_is_recognized_through_the_anyhow_chain() {
     assert!(!control_bind_failed(&refused));
     assert!(!control_bind_failed(&anyhow::anyhow!("worker stopped")));
 }
+
+#[test]
+fn wifi_port_rebind_preserves_pacing_but_a_new_address_drops_the_hints() {
+    let f = Fixture::new();
+    let mut launch = f.launch(f.client(u32::MAX), Role::Stream);
+    launch.peer = "192.168.1.50".parse().unwrap();
+    let s = Session::new(
+        launch,
+        butterpollo_media_policy::rtsp::Negotiated {
+            codec: 1,
+            client_wireless: true,
+            wifi_keepawake_ms: 8,
+            bitrate_kbps: 20_000,
+            pyrowave_client_link_mbps: 100,
+            ..Default::default()
+        },
+    );
+    let config = Config::default();
+    s.configure_automatic_pacing(true);
+    s.video_pacing_bps(100_000_000, 30_000_000);
+    let pace = || s.automatic_pacing.lock().unwrap().snapshot();
+    let before = pace();
+    let original = s.client_ip();
+    s.roamed(original, Instant::now());
+    restart_on_new_path(&s, &config);
+    assert!(s.client_wireless() && s.automatic_pacing_enabled());
+    assert_eq!(pace(), before);
+    assert_eq!(s.client_link_mbps(), 100);
+    assert_eq!(s.wifi_keepawake_ms(), 8);
+
+    for ip in ["192.168.1.51".parse().unwrap(), original] {
+        s.roamed(ip, Instant::now());
+        restart_on_new_path(&s, &config);
+        assert!(!s.client_wireless());
+        assert!(!s.automatic_pacing_enabled());
+        assert_eq!(s.client_link_mbps(), 0);
+        assert_eq!(s.wifi_keepawake_ms(), 0);
+    }
+}

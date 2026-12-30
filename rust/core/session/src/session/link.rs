@@ -146,6 +146,15 @@ impl<P, A> Session<P, A> {
             congestion.link_wanted = None;
         }
         self.rate_changes.forget_lowest();
+        // Mode changes and rollbacks can still carry the original ANNOUNCE hint.
+        let mut moved;
+        let stream = if stream.client_wireless && !self.client_wireless() {
+            moved = stream.clone();
+            moved.client_wireless = false;
+            &moved
+        } else {
+            stream
+        };
         let rate = link
             .rate
             .rebuild(enabled, stream, maximum_kbps, self.fec_percent());

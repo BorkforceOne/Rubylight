@@ -511,6 +511,8 @@ A device that supports it (Nightjar) chooses its own share of error-correction p
 
 **Client roaming** lets a device whose address changes, such as a phone moving from Wi-Fi to mobile data, keep its stream. The device proves the new address with the stream key first; the host then sends there and drops what arrives from the old address. Only devices that support it (Nightjar) use it; other Moonlight clients stream as before. The earlier `client_roaming` setting is retired: a saved value is dropped when the host loads it.
 
+A change of port at the same address keeps the current packet spacing and Wi-Fi settings. After an address change, the host forgets the previous link speed and Wi-Fi hint and checks the new route. Both ends stop sending Wi-Fi keep-awake packets when their address for the client changes.
+
 ## Prioritize stream traffic (DSCP)
 
 **Prioritize stream traffic (DSCP)** (`dscp_tagging`, under **Settings → Network → Streams**, default `true`) marks the stream's packets for devices on the local network, when the device asks for it as Moonlight does there: video as audio-video traffic (DSCP 40, 802.1p 5) and audio as voice (DSCP 56, 802.1p 7), through Windows' qWAVE service. Wi-Fi sends marked packets from its video and voice queues, ahead of other traffic, and switches that honour the marks do the same. Devices outside the local network ask for no marks and get none.

@@ -1,0 +1,1 @@
+- When only the network port changes, the stream keeps its Wi-Fi pacing. A new address clears the old network settings.

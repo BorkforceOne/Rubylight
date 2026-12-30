@@ -1389,10 +1389,7 @@ fn bursty_startup_delivery_with_no_loss_never_lowers_the_rate() {
     }
 }
 
-#[test]
-fn progress_ping_can_name_a_picture_sent_since_the_previous_tick() {
-    use rubylight_protocol::control::progress_ping;
-
+fn wifi_session() -> Arc<Session> {
     let s = Session::new(
         launch("progress", Role::Stream),
         Negotiated {
@@ -1404,6 +1401,12 @@ fn progress_ping_can_name_a_picture_sent_since_the_previous_tick() {
         },
     );
     s.configure_link_rate(true, 0);
+    s
+}
+
+fn progress_cut(s: &Session) -> Option<u32> {
+    use rubylight_protocol::control::progress_ping;
+
     let start = Instant::now();
     let rtt = Duration::from_millis(7);
     s.tick_link_rate(start, rtt);
@@ -1424,5 +1427,30 @@ fn progress_ping_can_name_a_picture_sent_since_the_previous_tick() {
             break;
         }
     }
-    assert_eq!(cut, Some(156), "four pings in 300 ms");
+    cut
+}
+
+#[test]
+fn progress_ping_can_name_a_picture_sent_since_the_previous_tick() {
+    assert_eq!(
+        progress_cut(&wifi_session()),
+        Some(156),
+        "four pings in 300 ms"
+    );
+}
+
+#[test]
+fn only_an_address_change_retires_wifi_progress_even_after_a_mode_rebuild() {
+    for changed in [false, true] {
+        let s = wifi_session();
+        let ip = if changed { "127.0.0.2" } else { "127.0.0.1" };
+        s.roamed(ip.parse().unwrap(), Instant::now());
+        s.roamed(ip.parse().unwrap(), Instant::now()); // Another port before the next ping.
+        assert_eq!(s.new_network_path(), changed);
+        let mut mode = s.config.clone();
+        mode.width = 1920;
+        mode.height = 1080;
+        s.rebuild_link_rate(&mode, true, 0);
+        assert_eq!(progress_cut(&s), (!changed).then_some(156));
+    }
 }
