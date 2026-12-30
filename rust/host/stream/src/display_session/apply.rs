@@ -522,8 +522,9 @@ impl Prepared {
             relaunch_client: (virtual_mode
                 && launch.role == Role::Stream
                 && !joined_any
-                && !background)
-                .then(|| launch.client.uuid.clone()),
+                && !background
+                && !super::mac_release::game_keeps(h, &shared_id))
+            .then(|| launch.client.uuid.clone()),
             skip_hotplug_settle: should_skip_hotplug_settle(
                 virtual_mode,
                 retained.is_some(),
