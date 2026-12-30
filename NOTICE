@@ -1,6 +1,14 @@
 2026-12-28 — RamazanKara's Rubylight (formerly Butterpollo)
 https://github.com/RamazanKara/Rubylight — GPL-3.0-only
 
+2026-12-30 — Nightjar updated the stream activity based on Moonlight Android
+(https://github.com/moonlight-stream/moonlight-android, Cameron Gutman and
+contributors, GPL-3.0). Under client/app/src/main/java/com/limelight, Game.java,
+GameVideoOutput.java, ui/StreamWindow.java and ui/AdaptiveLayout.java handle
+Fit beside a camera cutout. GameMenuActions.java, ui/StreamMenu.java,
+ui/StreamMenuModulePage.java and SplitSide.java keep the Control Center's
+place while changing settings.
+
 2026-12-29 — Rubylight adjusted short UDP batch tails in rust/transport/src/
 (batch.rs and tests.rs, ouryuk attribution below). Nightjar updated receive
 splitting and Windows socket handoff in client/protocol/client/src/session/net/

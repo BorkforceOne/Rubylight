@@ -357,6 +357,8 @@ export interface PrivacyCurtainStatus {
   emergency_dismissed: boolean;
   can_toggle: boolean;
   monitors_covered: number;
+  monitors_total?: number;
+  coverage_complete?: boolean;
 }
 export interface LimiterStatus {
   status: true;

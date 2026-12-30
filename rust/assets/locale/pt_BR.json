@@ -1459,7 +1459,9 @@
       "save_clip": "Salvar clipe"
     },
     "curtain_blank": "Preto",
-    "curtain_poster": "Pôster"
+    "curtain_poster": "Pôster",
+    "curtain_warning": "Cobertura incompleta. A tela do PC pode estar visível.",
+    "curtain_unknown": "Cobertura não confirmada"
   },
   "support": {
     "bundle_desc": "O pacote de suporte inclui os logs e diagnósticos do host para solução de problemas, com endereços, nomes de usuários e dispositivos e títulos de jogos substituídos por marcas.",

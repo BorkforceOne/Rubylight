@@ -1,0 +1,1 @@
+- **Privacy curtain** shows how many physical monitors are covered and warns you in the stream if coverage drops. Turn on **Require full monitor coverage** to end the stream after three seconds without full coverage, including a dismissal at the PC.

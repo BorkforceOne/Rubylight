@@ -235,6 +235,62 @@ pub fn select_target_monitors(
         .collect()
 }
 
+/// One coherent observation. Count physical outputs *before* applying capture exclusions.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Coverage {
+    pub covered: u32,
+    pub total: u32,
+}
+
+impl Coverage {
+    pub fn complete(self) -> bool {
+        self.total > 0 && self.covered == self.total
+    }
+
+    pub fn physical(monitors: &[MonitorRect]) -> u32 {
+        monitors.iter().filter(|m| !m.is_virtual).count() as u32
+    }
+}
+
+/// One lease's uninterrupted gap. Changing counts or curtain styles cannot restart the grace.
+#[derive(Default)]
+pub struct CoverageWatch {
+    since: Option<std::time::Instant>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum CoverageAction {
+    Clear,
+    Warn,
+    Wait,
+    Stop,
+}
+
+impl CoverageWatch {
+    pub fn observe(
+        &mut self,
+        now: std::time::Instant,
+        requested: bool,
+        coverage: Coverage,
+        required: bool,
+    ) -> CoverageAction {
+        use CoverageAction::*;
+        if !requested || coverage.complete() {
+            self.since = None;
+            return Clear;
+        }
+        let Some(since) = self.since else {
+            self.since = Some(now);
+            return Warn;
+        };
+        if required && now.saturating_duration_since(since) >= std::time::Duration::from_secs(3) {
+            Stop
+        } else {
+            Wait
+        }
+    }
+}
+
 /// Windows 10 version 2004 (build 19041) introduced `WDA_EXCLUDEFROMCAPTURE`.
 pub const WDA_EXCLUDE_MIN_BUILD: u32 = 19041;
 
@@ -306,6 +362,13 @@ fn mode_rank(mode: PrivacyCurtainMode) -> u8 {
 }
 
 fn collect_captured_outputs(sessions: &BTreeMap<String, StreamEntry>) -> Option<String> {
+    if sessions.values().any(|s| {
+        s.captured_output
+            .as_deref()
+            .is_none_or(|out| out.trim().is_empty())
+    }) {
+        return None;
+    }
     let outputs: std::collections::BTreeSet<&str> = sessions
         .values()
         .filter_map(|s| s.captured_output.as_deref().map(str::trim))
@@ -319,6 +382,18 @@ fn collect_captured_outputs(sessions: &BTreeMap<String, StreamEntry>) -> Option<
 }
 
 impl CurtainState {
+    /// Emergency dismissal lowers windows but preserves each stream's intent.
+    pub fn requested(&self, id: &str) -> bool {
+        self.sessions
+            .get(id)
+            .is_some_and(|s| self.override_mode.unwrap_or(s.mode) != PrivacyCurtainMode::Off)
+    }
+
+    /// Fast session tick check, without allocating a desired image path or output list.
+    pub fn raised(&self) -> bool {
+        !self.emergency_dismissed && self.sessions.keys().any(|id| self.requested(id))
+    }
+
     pub fn active_session_count(&self) -> usize {
         self.sessions.len()
     }
@@ -376,7 +451,6 @@ impl CurtainState {
         let was_active = self.desired().active;
         if !self.sessions.is_empty() {
             self.emergency_dismissed = true;
-            self.override_mode = Some(PrivacyCurtainMode::Off);
         }
         (was_active, self.desired())
     }
@@ -550,6 +624,7 @@ mod tests {
             },
         ];
 
+        assert_eq!(Coverage::physical(&monitors), 2);
         // With WDA_EXCLUDEFROMCAPTURE supported, both physical monitors are covered, never virtual.
         let targets = select_target_monitors(&monitors, Some(r"\\.\DISPLAY1"), true);
         assert_eq!(targets.len(), 2);
@@ -661,6 +736,40 @@ mod tests {
         let d = state.begin_stream("s3", PrivacyCurtainMode::Poster, r"C:\poster.png", None);
         assert_eq!(d.mode, PrivacyCurtainMode::Poster);
         assert_eq!(d.image_path.as_deref(), Some(r"C:\poster.png"));
+    }
+
+    #[test]
+    fn coverage_grace_follows_intent_and_continuous_loss() {
+        use CoverageAction::*;
+        let mut state = CurtainState::default();
+        state.begin_stream("off", PrivacyCurtainMode::Off, "", None);
+        state.begin_stream("on", PrivacyCurtainMode::Blank, "", None);
+        let mut w = CoverageWatch::default();
+        let start = std::time::Instant::now();
+        let at = |s| start + std::time::Duration::from_secs(s);
+        let none = Coverage::default();
+        let partial = Coverage {
+            covered: 1,
+            total: 2,
+        };
+        let full = Coverage {
+            covered: 2,
+            total: 2,
+        };
+        assert_eq!(w.observe(at(0), state.requested("off"), none, true), Clear);
+        assert_eq!(w.observe(at(0), true, partial, true), Warn);
+        assert_eq!(w.observe(at(2), true, none, true), Wait);
+        assert_eq!(w.observe(at(3), true, partial, true), Stop);
+        assert_eq!(w.observe(at(4), true, full, true), Clear);
+        assert_eq!(w.observe(at(5), true, partial, true), Warn);
+        assert_eq!(w.observe(at(6), true, full, true), Clear);
+        state.emergency_dismiss();
+        assert_eq!(w.observe(at(7), state.requested("on"), none, true), Warn);
+        assert_eq!(w.observe(at(10), state.requested("on"), none, false), Wait);
+        assert_eq!(w.observe(at(10), state.requested("on"), none, true), Stop);
+        assert!(!state.requested("off"));
+        state.set_override(PrivacyCurtainMode::Off);
+        assert_eq!(w.observe(at(11), state.requested("on"), none, true), Clear);
     }
 
     #[test]
