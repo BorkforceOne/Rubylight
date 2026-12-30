@@ -196,6 +196,7 @@ impl<P, A> Session<P, A> {
         &self,
         status: &rubylight_wire::fec_status::Status,
         network_loss: bool,
+        startup_loss: bool,
         keyframe: bool,
         now: Instant,
     ) {
@@ -205,8 +206,13 @@ impl<P, A> Session<P, A> {
         let mut link = self.link_rate.lock().unwrap();
         link.drain(&self.link_sent);
         link.rate.on_status(status, now);
-        if network_loss && (self.config.fec_gf16 || link.rate.frame_lost(status)) {
-            link.rate.on_unrecoverable(status.frame, keyframe, now);
+        if (network_loss || startup_loss) && (self.config.fec_gf16 || link.rate.frame_lost(status))
+        {
+            if startup_loss {
+                link.rate.on_startup_loss(status, now);
+            } else {
+                link.rate.on_unrecoverable(status.frame, keyframe, now);
+            }
         }
     }
     /// The link-rate state for the session API and the `stream timings` line.

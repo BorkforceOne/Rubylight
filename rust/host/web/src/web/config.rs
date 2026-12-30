@@ -393,6 +393,35 @@ enum CachedMetadata {
     FullResponse(Value),
 }
 
+/// A virtual display can mirror its rendering GPU under a separate device ID (#383).
+/// Only collapse copies in the picker. Capture still needs the original IDs and LUIDs.
+#[cfg(any(windows, test))]
+fn listed_cards(
+    mut cards: Vec<butterpollo_win_graphics::capture::Gpu>,
+) -> Vec<butterpollo_win_graphics::capture::Gpu> {
+    let bus = |id: &str, kind: &str| {
+        id.split_once('\\')
+            .is_some_and(|(b, _)| b.eq_ignore_ascii_case(kind))
+    };
+    let pci: Vec<_> = cards
+        .iter()
+        .filter(|card| card.pnp_id.as_deref().is_some_and(|id| bus(id, "PCI")))
+        .map(|card| (card.vendor, card.device, card.name.clone()))
+        .collect();
+    cards.retain(|card| {
+        !card
+            .pnp_id
+            .as_deref()
+            .is_some_and(|id| bus(id, "ROOT") || bus(id, "SWD"))
+            || !pci.iter().any(|(vendor, device, name)| {
+                *vendor == card.vendor
+                    && *device == card.device
+                    && name.eq_ignore_ascii_case(&card.name)
+            })
+    });
+    cards
+}
+
 /// Expensive hardware/OS inventory cached in `Host::metadata` (30 s TTL while idle, reused
 /// without re-enumeration while a stream is active). Cheap in-memory fields are assembled fresh
 /// on every `GET /api/metadata` call.
@@ -424,6 +453,8 @@ fn hardware_inventory(
     // Whoever looks at Home learns of a driver another program removed meanwhile.
     butterpollo_stream::gamepad_driver::look(shared);
     let gpus = gpu_inventory();
+    #[cfg(any(windows, test))]
+    let gpus = gpus.map(listed_cards);
     let displays = display_inventory();
     // Only the settings picker offers connected but inactive Linux outputs.
     // Keep them out of capture and the list for live monitor switching.

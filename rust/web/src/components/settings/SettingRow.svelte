@@ -3,6 +3,7 @@
   import { windowsHost } from '../../lib/platform';
   import MicrophoneCheck from './MicrophoneCheck.svelte';
   import InfoTip from '../InfoTip.svelte';
+  import Badge from '../Badge.svelte';
   import DisplayLayoutPreview from './DisplayLayoutPreview.svelte';
   import SettingControl from './SettingControl.svelte';
   import type { ConfigValue } from '../../lib/api';
@@ -158,7 +159,7 @@
         </span>
         {#if place && place !== setting.label}<span class="tag">{place}</span>{/if}
         {#if unavailable}<span class="tag" data-unavailable>{unavailable}</span>{/if}
-        {#if setting.restart}<span class="tag">Applies after a restart</span>{/if}
+        {#if setting.restart}<Badge tone="warn">Applies after a restart</Badge>{/if}
         {#if compact && canReset && !marked}
           <button type="button" class="reset" title="Reset to {fallback.text}"
             aria-label="Reset to default for {setting.label}" onclick={onreset} use:returnFocus={toControl}>Reset</button>

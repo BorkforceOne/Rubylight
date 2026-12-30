@@ -1,11 +1,12 @@
 //! Test only the selected virtual microphone. Never open a physical input,
 //! install drivers or change recording levels.
-use super::{Policy, check_matched, describe_format, endpoints_for, enumerator};
+use super::super::policy::idle_endpoint;
+use super::{Policy, check_matched, describe_format, endpoints_for};
 use crate::{
     mic::Render,
     os_helpers::{ComGuard, qpc_ms},
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use butterpollo_session::mic::{
     Playout, RATE,
     check::{detect, stimulus},
@@ -14,10 +15,7 @@ use std::{
     sync::{Mutex, MutexGuard},
     time::{Duration, Instant},
 };
-use windows::{
-    Win32::{Media::Audio::*, System::Com::CLSCTX_ALL},
-    core::PCWSTR,
-};
+use windows::Win32::{Media::Audio::*, System::Com::CLSCTX_ALL};
 
 static USE: Mutex<()> = Mutex::new(());
 const BUSY: &str = "Microphone in use. Close voice apps and stop forwarding before testing.";
@@ -57,23 +55,6 @@ pub fn run(choice: &str) -> Report {
     report
 }
 
-fn idle(id: &str) -> Result<IMMDevice> {
-    let wide: Vec<_> = id.encode_utf16().chain([0]).collect();
-    // SAFETY: COM is initialized and the terminated ID lives through GetDevice.
-    unsafe {
-        let device = enumerator()?.GetDevice(PCWSTR(wide.as_ptr()))?;
-        let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
-        let sessions = manager.GetSessionEnumerator()?;
-        for i in 0..sessions.GetCount()? {
-            ensure!(
-                sessions.GetSession(i)?.GetState()? != AudioSessionStateActive,
-                BUSY
-            );
-        }
-        Ok(device)
-    }
-}
-
 fn measure(report: &mut Report, choice: &str) -> Result<()> {
     let _guard = USE.try_lock().map_err(|_| anyhow::anyhow!(BUSY))?;
     let _com = ComGuard::new()?;
@@ -108,7 +89,7 @@ fn measure(report: &mut Report, choice: &str) -> Result<()> {
     let policy = Policy::new()?;
     let recording = policy.format(&input.id)?;
     report.format = Some(describe_format(&recording));
-    let device = idle(&input.id)?;
+    let device = idle_endpoint(&input.id, BUSY)?;
     let client = capture(&device)
         .context("Allow desktop apps to use the microphone in Windows Privacy settings.")?;
     let mut render = if usb {
@@ -117,7 +98,7 @@ fn measure(report: &mut Report, choice: &str) -> Result<()> {
         let output = steam(eRender)?;
         check_matched(&policy.format(&output.id)?, &recording)
             .context("Choose the same playback and recording format in Windows Sound settings.")?;
-        idle(&output.id)?;
+        idle_endpoint(&output.id, BUSY)?;
         Some(Render::open(&output.id).context("Enable playback on Steam Streaming Microphone.")?)
     };
     let tone = stimulus();

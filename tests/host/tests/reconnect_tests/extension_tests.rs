@@ -44,7 +44,7 @@ async fn describe_for_a_default_config_is_byte_identical() -> Result<()> {
              a=x-ss-general.penBarrelRoll:1\r\n\
              a=x-rl-video.fecGf16:1\r\n\
              a=x-rl-video.wifiKeepAwake:1\r\n\
-             a=x-rl-audio.pcmFormats:176400,24\r\n\
+             a=x-rl-audio.pcmFormats:48000,24\r\n\
              a=x-rl-cipher:7\r\n\
              a=x-rl-control:0x5539,0x553b,0x553d,0x553e,0x5543,0x5544,0x5545,0x5546,0x5549,0x554a\r\n\
              m=audio {mic} RTP/AVP 96\r\n\
@@ -223,7 +223,7 @@ async fn describe_with_packed_444_and_the_microphone_is_byte_identical() -> Resu
              a=x-ss-general.penBarrelRoll:1\r\n\
              a=x-rl-video.fecGf16:1\r\n\
              a=x-rl-video.wifiKeepAwake:1\r\n\
-             a=x-rl-audio.pcmFormats:176400,24\r\n\
+             a=x-rl-audio.pcmFormats:48000,24\r\n\
              a=x-rl-cipher:7\r\n\
              a=x-rl-control:0x5539,0x553b,0x553d,0x553e,0x5543,0x5544,0x5545,0x5546,0x5549,0x554a\r\n\
              m=audio {mic} RTP/AVP 96\r\n\

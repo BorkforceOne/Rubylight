@@ -1,3 +1,11 @@
+2026-12-30 — Nightjar updated rotation in GameVideoOutput.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar limited screen measurements in binding/video/MediaCodecDecoderRenderer.java and MediaCodecVsyncPacer.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar updated callback monitoring in binding/video/MediaCodecDecoderRenderer.java (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
+2026-12-30 — Nightjar updated USB handling in binding/input/driver/{UsbDriverService,AbstractXboxController,Xbox360Controller}.java, preferences/StreamSettingsFragment.java and res/xml/usb_device_filter.xml (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
+
 2026-12-30 — Nightjar updated PyroWave bitrate fallback in GameConnection.java, nvstream/NvConnection.java and NvConnectionPreflight.java (Moonlight Android) and client/protocol/client/src/rtsp/handshake.rs (moonlight-common-c), Cameron Gutman and contributors, GPL-3.0.
 
 2026-12-30 — Nightjar updated HEVC Main10 negotiation in client/protocol/client/src/rtsp/describe.rs (Moonlight Android and moonlight-common-c, Cameron Gutman and contributors, GPL-3.0).
@@ -1329,6 +1337,11 @@ https://github.com/RamazanKara/Rubylight, GPL-3.0-only, and stay under that lice
 adapts or shares files of rust/linux/io/, and so builds on Joar Fogler's work in #337 and
 ouryuk's in #366 and #365; rust/mac/graphics/ and rust/mac/display/ adapt rust/linux/graphics/
 and rust/linux/display/.
+
+2026-12-30 — Kamil Postrożny’s test-only MoonshinePhaseLock in
+client/protocol/webos/src/phase.rs adapts the phase controller from Moonshine
+by Hans Gaiser (BSD-2-Clause, ae28881d). The license is in client/CONTRIBUTORS.md.
+https://github.com/hgaiser/moonshine/blob/ae28881d7e1cf08d7b2550f34c10b164fe6112b1/src/session/stream/control/phase_lock.rs
 
 Design references (no source copied): PipeWire cursor metadata, sync timelines, pixel format negotiation
 and paced packet batches in Punktfunk (Enrico Bühler, MIT, c52f2e06, pf-capture/src/linux/
