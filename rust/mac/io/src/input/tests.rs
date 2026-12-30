@@ -1611,6 +1611,13 @@ fn cg_event_builder_populates_coregraphics_fields_without_posting() {
     // Constructs real `CGEvent` objects in memory and reads every field back; NEVER calls post().
     let sink = CgEventSink::open().expect("CGEventSource::new(Private) must succeed");
 
+    for down in [true, false] {
+        let media = sink
+            .build_cg_event(&PostedEvent::Media { key: 16, down })
+            .unwrap();
+        assert_eq!(CGEvent::r#type(Some(&media)).0, 14);
+    }
+
     // 1. Relative MouseMove with raw delta fields and flags.
     let flags = CGEventFlags::MaskCommand.bits() | NX_DEVICE_LCMD_MASK;
     let mv = sink
