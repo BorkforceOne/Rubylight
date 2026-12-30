@@ -10,6 +10,16 @@ impl<T: Target> Dispatch<T> {
     /// Apply a pass of events in order, with one native call where the
     /// order allows; returns why events failed.
     pub fn apply_all(&mut self, events: &[Event]) -> Vec<anyhow::Error> {
+        self.apply_if_current(events, || true).unwrap_or_default()
+    }
+
+    /// Check again after waiting for another injector. An expired desktop
+    /// batch must not start a click after a different device stalled.
+    pub fn apply_if_current(
+        &mut self,
+        events: &[Event],
+        current: impl FnOnce() -> bool,
+    ) -> Option<Vec<anyhow::Error>> {
         if tracing::enabled!(target: "input_timing", tracing::Level::TRACE) {
             for e in events {
                 if let Event::Relative { x, y } = e {
@@ -41,7 +51,7 @@ impl<T: Target> Dispatch<T> {
                 }
             }
             self.flush_pad_batch();
-            return std::mem::take(&mut self.pending.errors);
+            return Some(std::mem::take(&mut self.pending.errors));
         }
         self.pending.pad_batch.clear();
         // Initialize the gamepad thread outside `SEND_ORDER` when a configured
@@ -49,6 +59,9 @@ impl<T: Target> Dispatch<T> {
         // global keyboard/mouse dispatch.
         self.ensure_gamepads_for_guide(events);
         let order = SEND_ORDER.lock().unwrap();
+        if !current() {
+            return None;
+        }
         for e in events {
             if is_gamepad_event(e) && !matches!(e, Event::Haptics(_)) {
                 if self.policy.allows(e) {
@@ -67,12 +80,16 @@ impl<T: Target> Dispatch<T> {
         drop(order);
         self.tell_clicks();
         self.flush_pad_batch();
-        std::mem::take(&mut self.pending.errors)
+        Some(std::mem::take(&mut self.pending.errors))
     }
     /// Pre-initializes `self.gamepads` outside `SEND_ORDER` when `events` will press
     /// `guide_button_hotkey`.
     pub(super) fn ensure_gamepads_for_guide(&mut self, events: &[Event]) {
-        if self.gamepads.is_some() || !self.policy.controller || !self.client_controller_allowed {
+        if self.gamepads.is_some()
+            || self.guide_pads.is_some()
+            || !self.policy.controller
+            || !self.client_controller_allowed
+        {
             return;
         }
         let Some(binding) = self.policy.guide_button_hotkey else {
@@ -352,21 +369,15 @@ impl<T: Target> Dispatch<T> {
                         .on_key(guide_binding, *key, *modifiers, *down)
                     {
                         GuideAction::PressGuide => {
-                            if let Some(pads) = &self.gamepads {
-                                pads.set_guide_override(true);
-                            }
+                            self.set_guide(true);
                             return Ok(None);
                         }
                         GuideAction::ReleaseGuideSwallow => {
-                            if let Some(pads) = &self.gamepads {
-                                pads.set_guide_override(false);
-                            }
+                            self.set_guide(false);
                             return Ok(None);
                         }
                         GuideAction::ReleaseGuideAndPass => {
-                            if let Some(pads) = &self.gamepads {
-                                pads.set_guide_override(false);
-                            }
+                            self.set_guide(false);
                         }
                         GuideAction::Swallow => return Ok(None),
                         GuideAction::Pass => {}
@@ -517,7 +528,7 @@ impl<T: Target> Dispatch<T> {
     }
 }
 
-fn is_gamepad_event(e: &Event) -> bool {
+pub fn is_gamepad_event(e: &Event) -> bool {
     matches!(
         e,
         Event::Controller { .. }
