@@ -907,7 +907,14 @@ impl AdaptivePacing {
                             self.recovery_hold = wifi::SHORTEST_HOLD;
                         }
                         if old == self.ceiling {
-                            self.limit = None;
+                            // A lower cut may have recovered to a learned wired
+                            // limit. Keep sampling clean time there for a retry.
+                            if !self
+                                .post_loss
+                                .is_some_and(|p| p.learned_ceiling() == Some(old))
+                            {
+                                self.limit = None;
+                            }
                             self.startup = false;
                         }
                     }
@@ -975,10 +982,8 @@ impl AdaptivePacing {
                             if self.known_pace() {
                                 self.wifi.hurried = Some(now);
                             }
-                        } else if let Some(post_loss) = &mut self.post_loss
-                            && now.saturating_duration_since(clean) >= Duration::from_secs(60)
-                        {
-                            post_loss.retry_after_clean(old);
+                        } else if let Some(post_loss) = &mut self.post_loss {
+                            post_loss.retry_after_clean(old, now.saturating_duration_since(clean));
                         } else if self.startup {
                             // The initial wire-demand floor can already equal a
                             // low physical ceiling. Confirm it without probing.

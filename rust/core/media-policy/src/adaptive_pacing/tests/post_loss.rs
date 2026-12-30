@@ -197,3 +197,34 @@ fn one_repaired_packet_during_wired_recovery_allows_only_one_clean_retry() {
         );
     }
 }
+
+#[test]
+fn a_wired_limit_allows_one_small_step_after_increasing_clean_intervals() {
+    let mut stream = wired_recovery_probe();
+    for minutes in [5, 15, 30, 60, 60] {
+        let frame = stream.last + 1;
+        stream.report(frame, frame, Block::Recovered { lost: 2, data: 100 });
+        assert_eq!(stream.healthy(), Some((210_000_000, 200_000_000)));
+        // A pause mid-hold starts the clean interval over.
+        for _ in 0..200 {
+            assert_eq!(stream.pacing.rate(FAST, DEMAND, 40_000), 200_000_000);
+            assert_eq!(stream.healthy(), None);
+        }
+        stream.step(Some(&PING), 0, 0, Duration::from_millis(2));
+        for _ in 0..minutes * 120 {
+            assert_eq!(stream.pacing.rate(FAST, DEMAND, 40_000), 200_000_000);
+            assert_eq!(stream.healthy(), None);
+        }
+        for _ in 0..3 {
+            stream.pacing.rate(FAST, DEMAND, 40_000);
+            stream.healthy();
+        }
+        assert_eq!(stream.pacing.current(), 210_000_000);
+    }
+    // With no further loss it can reach the original failed-rate bound again.
+    for _ in 0..240 {
+        assert!(stream.pacing.rate(FAST, DEMAND, 40_000) <= 400_000_000);
+        stream.healthy();
+    }
+    assert_eq!(stream.pacing.current(), 400_000_000);
+}
