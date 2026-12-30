@@ -344,7 +344,8 @@ impl Pen {
         sent
     }
 }
-/// Windows' tilt along each axis from a lean of `tilt` degrees towards `rotation`.
+/// Positive evdev tilt is right and down. This inverts Nightjar's atan2(-x, y), as in
+/// LizardByte Sunshine's inputtino_pen.cpp (GPL-3.0, LizardByte and contributors).
 fn tilt_axes(tilt: u8, rotation: u16) -> Option<(i32, i32)> {
     if tilt == u8::MAX || rotation == u16::MAX {
         return None;
@@ -353,7 +354,7 @@ fn tilt_axes(tilt: u8, rotation: u16) -> Option<(i32, i32)> {
     let tilt = f64::from(tilt.min(90)).to_radians();
     let up = tilt.cos().max(0.);
     let along = |side: f64| (side * tilt.sin()).atan2(up).to_degrees().round() as i32;
-    Some((along(-(-angle).sin()), along(-(angle).cos())))
+    Some((along((-angle).sin()), along((-angle).cos())))
 }
 
 /// A client's touchpad, as large as it says.
@@ -841,8 +842,10 @@ mod tests {
     fn tilt_is_split_by_its_direction() {
         assert_eq!(tilt_axes(u8::MAX, 0), None);
         assert_eq!(tilt_axes(0, 90), Some((0, 0)));
-        let (x, y) = tilt_axes(45, 90).unwrap();
-        assert_eq!((x.abs(), y), (45, 0));
+        assert_eq!(tilt_axes(45, 0), Some((0, 45)));
+        assert_eq!(tilt_axes(45, 90), Some((-45, 0)));
+        assert_eq!(tilt_axes(45, 180), Some((0, -45)));
+        assert_eq!(tilt_axes(45, 270), Some((45, 0)));
     }
     #[test]
     fn contact_output_borrows_the_window_display_or_stream_output() {

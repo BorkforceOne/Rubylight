@@ -425,6 +425,10 @@ MIT License; full text in third-party/licenses/mac-precision-touchpad-LICENSE.tx
 
 LizardByte Sunshine
 
+2026-12-30 — Rubylight corrected the tilt signs in rust/linux/io/src/input/touch_pen.rs.
+Its pen axes follow LizardByte Sunshine's src/platform/linux/input/inputtino_pen.cpp
+(a991a9622cd01f06217d32e1a129b6601b8683e6, LizardByte and contributors, GPL-3.0).
+
 The NVIDIA encoder's native YUV 4:4:4 path is ported from LizardByte Sunshine
 (https://github.com/LizardByte/Sunshine) commit
 ec2676b60bb8220a1807fc761bc2157e5e6dba63: the input formats, 8-bit AYUV written
