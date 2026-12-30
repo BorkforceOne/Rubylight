@@ -6,6 +6,44 @@ use crate::topology::{Kind, Mode, Node, Position};
 mod arrangement;
 mod watch;
 
+#[test]
+fn automatic_encoder_follows_the_virtual_display_when_available() {
+    use butterpollo_config::config::Config;
+    let host = Config::default();
+    let unused = || panic!("this target does not need driver discovery");
+    assert!(use_render_gpu(&host, true, None, || true));
+    assert!(!use_render_gpu(&host, false, None, unused));
+    assert!(!use_render_gpu(&host, true, None, || false));
+    assert!(!use_render_gpu(&host, true, Some(false), unused));
+    let physical = Config::parse("virtual_display_mode=disabled").unwrap();
+    assert!(!use_render_gpu(&physical, true, None, unused));
+    assert!(use_render_gpu(&physical, true, Some(true), unused));
+    let saved = Config::parse("output_name=DISPLAY2").unwrap();
+    assert!(use_render_gpu(&saved, true, None, || true));
+    assert!(use_render_gpu(&saved, true, Some(true), unused));
+    assert!(!use_render_gpu(&saved, true, Some(false), unused));
+    let physical = Config::parse("output_name=DISPLAY2\nvirtual_display_mode=disabled").unwrap();
+    assert!(!use_render_gpu(&physical, true, None, unused));
+    let named =
+        Config::parse("output_name=virtual_display\nvirtual_display_mode=disabled").unwrap();
+    assert!(use_render_gpu(&named, true, None, || true));
+    assert!(!use_render_gpu(&named, true, None, || false));
+    for setting in [
+        "adapter_name=Radeon",
+        "adapter_pnp_id=PCI",
+        "capture=ddx",
+        "capture=DXGI",
+        "capture=dda",
+    ] {
+        let config = Config::parse(setting).unwrap();
+        assert!(!use_render_gpu(&config, true, None, unused), "{setting}");
+        assert!(
+            !use_render_gpu(&config, true, Some(true), unused),
+            "{setting}"
+        );
+    }
+}
+
 fn node(id: &str, x: i32) -> Node {
     Node {
         id: id.into(),

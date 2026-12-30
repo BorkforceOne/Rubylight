@@ -187,10 +187,7 @@ impl Session {
         warnings.clear("capture_fence_ring");
         // Before the first frame the driver may not know the surface yet: guess from the
         // display's colour state, and rebuild once it reports the real one.
-        let native_hdr = hdr
-            || gpu
-                .color_description()?
-                .is_some_and(|d| d.color_space == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020);
+        let native_hdr = gpu.display_in_hdr().unwrap_or(hdr);
         let (width, height, format) = ring_shape(&status, native_hdr);
         let layout = Layout {
             kind: Kind::Fence,

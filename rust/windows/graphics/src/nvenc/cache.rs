@@ -9,7 +9,7 @@
 use super::Kept;
 use crate::capture::{GpuImage, Pixel};
 use crate::overlay::Overlay;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::core::Interface;
 
@@ -61,6 +61,8 @@ struct MetaKey {
     display_in_hdr: Option<bool>,
     hdr_max_nits: u16,
     origin: u64,
+    // Tools can supply pictures without a capture publication number.
+    unstamped: Option<std::time::Instant>,
     ready: Option<(usize, u64)>,
     luminance: [u32; 2],
     cursor: Option<CursorKey>,
@@ -79,6 +81,7 @@ impl MetaKey {
             display_in_hdr: image.in_hdr(),
             hdr_max_nits,
             origin: image.origin,
+            unstamped: (image.origin == 0).then_some(image.acquired),
             ready: image
                 .ready
                 .as_ref()
@@ -105,9 +108,9 @@ impl MetaKey {
 
 /// Last converted input surface retained for static repeat-frame reuse.
 pub(super) struct CachedConversion {
-    /// Keeps the capture texture pinned (`Arc::strong_count >= 2`) so
-    /// `GpuPool` cannot overwrite it while cached.
-    source_texture: Arc<ID3D11Texture2D>,
+    /// A repeat submits the converted slot in `kept`. Remember the source
+    /// only for identity so slow viewers leave the capture pool free to write.
+    source_texture: Weak<ID3D11Texture2D>,
     /// Keeps cursor and overlay pixel allocations pinned so their pointer
     /// addresses cannot be recycled while cached.
     _cursor_pixels: Option<Arc<[u8]>>,
@@ -140,7 +143,7 @@ impl CachedConversion {
         kept: Kept,
     ) -> Self {
         Self {
-            source_texture: image.texture.clone(),
+            source_texture: Arc::downgrade(&image.texture),
             _cursor_pixels: image.cursor.as_ref().map(|c| c.pixels.clone()),
             _overlay_rgba: overlay.map(|o| o.rgba.clone()),
             meta: MetaKey::from_inputs(image, luminance, overlay, hdr_max_nits),
@@ -151,8 +154,14 @@ impl CachedConversion {
         }
     }
 
+    fn same_texture(&self, image: &GpuImage) -> bool {
+        // The weak reference keeps the allocation's address unique. The
+        // live image already owns the texture, so no upgrade is needed.
+        std::ptr::eq(self.source_texture.as_ptr(), Arc::as_ptr(&image.texture))
+    }
+
     pub(super) fn shareable_if_same(&self, image: &GpuImage) -> Option<bool> {
-        Arc::ptr_eq(&self.source_texture, &image.texture).then_some(self.shareable)
+        self.same_texture(image).then_some(self.shareable)
     }
 
     pub(super) fn matches(
@@ -162,7 +171,7 @@ impl CachedConversion {
         overlay: Option<&Overlay>,
         hdr_max_nits: u16,
     ) -> bool {
-        Arc::ptr_eq(&self.source_texture, &image.texture)
+        self.same_texture(image)
             && self.meta == MetaKey::from_inputs(image, luminance, overlay, hdr_max_nits)
     }
 }
@@ -171,12 +180,66 @@ impl CachedConversion {
 mod tests {
     use super::*;
 
+    #[test]
+    fn slow_viewers_leave_room_for_new_capture_and_still_frames_hit() {
+        use crate::capture::{Device, GpuPool};
+        use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+
+        let gpu = Device::warp_for_test().unwrap();
+        let mut pool = GpuPool::default();
+        let mut acquire = |origin| {
+            let texture = pool
+                .acquire_texture(&gpu, 16, 16, DXGI_FORMAT_B8G8R8A8_UNORM)
+                .unwrap()?;
+            let mut image =
+                GpuImage::from_texture(gpu.clone(), texture, 16, 16, Pixel::Bgra8, None);
+            image.origin = origin;
+            Some(image)
+        };
+        let cache = |image: &GpuImage| {
+            CachedConversion::new(
+                image,
+                [1.0; 2],
+                None,
+                1000,
+                true,
+                0,
+                0,
+                Kept::Imported { _texture: None },
+            )
+        };
+        // Three viewers each last encoded a different picture. Only the latest is still live.
+        let old = [1, 2, 3].map(|origin| acquire(origin).unwrap());
+        let latest = acquire(4).unwrap();
+        let slow = old.each_ref().map(cache);
+        let owner = cache(&latest);
+        assert!(acquire(5).is_none());
+        drop(old);
+        let recycled = [5, 6, 7]
+            .map(|origin| acquire(origin).expect("a slow viewer pinned a capture texture"));
+        assert!(acquire(8).is_none());
+        for (cached, next) in slow.iter().zip(&recycled) {
+            assert_eq!(cached.shareable_if_same(next), Some(true));
+            assert!(!cached.matches(next, [1.0; 2], None, 1000));
+        }
+        assert!(owner.matches(&latest, [1.0; 2], None, 1000));
+        assert_eq!(owner.shareable_if_same(&latest), Some(true));
+
+        let [mut unstamped, ..] = recycled;
+        unstamped.origin = 0;
+        let cached = cache(&unstamped);
+        assert!(cached.matches(&unstamped, [1.0; 2], None, 1000));
+        unstamped.acquired += std::time::Duration::from_millis(1);
+        assert!(!cached.matches(&unstamped, [1.0; 2], None, 1000));
+    }
+
     fn sample_meta() -> MetaKey {
         MetaKey {
             source: (1920, 1080, Pixel::Bgra8),
             display_in_hdr: Some(true),
             hdr_max_nits: 1000,
             origin: 42,
+            unstamped: None,
             ready: Some((0x1000, 7)),
             luminance: [100.0_f32.to_bits(), 1.0_f32.to_bits()],
             cursor: Some(CursorKey {
