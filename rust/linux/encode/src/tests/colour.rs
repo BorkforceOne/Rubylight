@@ -6,16 +6,26 @@ const SIZE: usize = WIDTH * 16;
 
 /// A PQ desktop into the given BT.2020 transfer. Read the ten-bit codes from P010.
 fn from_pq(buffer: bool, transfer: i32, pixels: &[[u8; 3]], width: usize) -> Option<Vec<u16>> {
+    let view = ffi::View {
+        source_pq: 1,
+        white_nits: 203.,
+        ..Default::default()
+    };
+    ten_bit(buffer, transfer, pixels, width, view)
+}
+
+fn ten_bit(
+    buffer: bool,
+    transfer: i32,
+    pixels: &[[u8; 3]],
+    width: usize,
+    view: ffi::View,
+) -> Option<Vec<u16>> {
     let raw = ffi::Settings {
         ten_bit: 1,
         matrix: 9,
         transfer,
         ..target(WIDTH, SIZE / WIDTH, buffer)
-    };
-    let view = ffi::View {
-        source_pq: 1,
-        white_nits: 203.,
-        ..Default::default()
     };
     let out = converted_with(&raw, pixels, width, view, 1)?;
     Some(
@@ -147,6 +157,73 @@ fn pq_highlights_are_reduced_before_sdr_tone_mapping() {
             assert!(y.abs_diff(224) <= 1, "Y {y}");
         }
         assert_eq!(&out[SIZE..SIZE * 3 / 2], &[128; SIZE / 2]);
+    }
+}
+
+#[test]
+fn sdr_white_and_black_in_an_hdr_stream_give_half_the_reference_white() {
+    let stripes = [[255; 3], [0; 3]].repeat(SIZE * 2);
+    for buffer in [false, true] {
+        let view = ffi::View {
+            white_nits: 203.,
+            ..Default::default()
+        };
+        let Some(out) = ten_bit(buffer, 16, &stripes, WIDTH * 2, view) else {
+            return;
+        };
+        // 101.5 nits in limited-range ten-bit PQ.
+        for &code in &out[..SIZE] {
+            assert!(code.abs_diff(510) <= 1, "Y {code}");
+        }
+    }
+}
+
+#[test]
+fn reduced_pq_keeps_the_panel_and_pointer_in_their_own_colour_spaces() {
+    // Red PQ stripes at 202 nits and black. The pointer covers the first
+    // four output columns in half-transparent sRGB blue. The panel is opaque
+    // sRGB green. Values below are limited-range PQ Y, Cb, Cr for BT.2020.
+    let menu = [0u8, 255, 0, 255].repeat(8 * 4);
+    for (period, desktop, pointer) in [
+        (2, [181, 448, 740], [287, 628, 630]),
+        (3, [188, 445, 753], [293, 625, 642]),
+    ] {
+        let width = if period == 2 {
+            WIDTH * 2
+        } else {
+            WIDTH * 3 / 2
+        };
+        let pixels: Vec<_> = (0..width * width / 2)
+            .map(|i| [if i % period == 1 { 0 } else { 148 }, 0, 0])
+            .collect();
+        let size = 4 * width / WIDTH;
+        let cursor = [0u8, 0, 255, 128].repeat(size * size);
+        for buffer in [false, true] {
+            let view = ffi::View {
+                source_pq: 1,
+                white_nits: 203.,
+                cursor: ffi::Layer {
+                    rgba: cursor.as_ptr(),
+                    at: [0, 0],
+                    size: [size as u32; 2],
+                },
+                menu: ffi::Layer {
+                    rgba: menu.as_ptr(),
+                    at: [8, 0],
+                    size: [8, 4],
+                },
+                ..Default::default()
+            };
+            let Some(out) = ten_bit(buffer, 16, &pixels, width, view) else {
+                return;
+            };
+            for (x, expected) in [(2, pointer), (10, [529, 424, 474]), (20, desktop)] {
+                let actual = [out[x], out[SIZE + x], out[SIZE + x + 1]];
+                for (a, e) in actual.into_iter().zip(expected) {
+                    assert!(a.abs_diff(e) <= 1, "{width} {buffer} x{x}: {actual:?}");
+                }
+            }
+        }
     }
 }
 

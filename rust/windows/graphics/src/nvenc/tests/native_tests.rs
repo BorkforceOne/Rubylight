@@ -459,7 +459,7 @@ fn native_444_keeps_a_one_pixel_chroma_checkerboard() -> Result<()> {
 }
 
 /// Hardware-gated Windows NVIDIA matrix exercising H.264, HEVC 10-bit, AV1
-/// (including hardware 8->10-bit SDR NV12 upconversion), D3D11 async vs D3D12
+/// (including ten-bit SDR with P010 input), D3D11 async vs D3D12
 /// compute fences (`max_in_flight = 1` and `2`), split-frame encode, weighted
 /// prediction, in-place bitrate step, RFI, and `probe_focus()` using synthetic
 /// shared GPU textures only.
