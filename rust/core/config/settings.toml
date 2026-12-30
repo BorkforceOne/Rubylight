@@ -3704,6 +3704,7 @@ validate = { kind = "swap_chain" }
 
 [[setting]]
 key = "dd_configuration_option"
+search = ["kscreen doctor", "enable monitor", "switch display", "edid"]
 part = "display_screen"
 type = "enum"
 default = "verify_only"

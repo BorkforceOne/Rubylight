@@ -33,6 +33,37 @@ pub struct Session {
 }
 impl Session {
     pub fn open(name: &str, hdr: bool, config: &Config) -> Result<Self> {
+        use rubylight_linux_desktop as desktop;
+        // The output may be replaced between display preparation and the first
+        // capture request. Rebuild the device as well as the capture in that
+        // case. Never repeat a portal selection or substitute another screen.
+        if name.is_empty()
+            || super::WindowTarget::parse(name)?.is_some()
+            || name == desktop::gamescope::OUTPUT
+            || desktop::game_mode::active()
+        {
+            return Self::start(name, hdr, config);
+        }
+        let before = desktop::outputs_generation().ok();
+        let result = Self::start(name, hdr, config);
+        let Err(error) = result else { return result };
+        if matches!(
+            error.downcast_ref(),
+            Some(rubylight_linux_screencast::Error::Selection(_))
+        ) {
+            return Err(error);
+        }
+        let present = |outputs: &[desktop::Output]| outputs.iter().any(|o| o.name == name);
+        let changed = before.is_some_and(|(outputs, generation)| {
+            !present(&outputs)
+                || desktop::outputs_generation().is_ok_and(|(_, now)| now != generation)
+        });
+        if changed && desktop::wait_outputs(SETTLE, present)?.is_some() {
+            return Self::start(name, hdr, config);
+        }
+        Err(error)
+    }
+    fn start(name: &str, hdr: bool, config: &Config) -> Result<Self> {
         let target = super::WindowTarget::parse(name)?;
         let device = Device::for_display(
             target.as_ref().map_or(name, |t| &t.display),

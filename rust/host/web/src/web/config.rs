@@ -423,6 +423,14 @@ fn hardware_inventory(
     butterpollo_stream::gamepad_driver::look(shared);
     let gpus = gpu_inventory();
     let displays = display_inventory();
+    // Only the settings picker offers connected but inactive Linux outputs.
+    // Keep them out of capture and the list for live monitor switching.
+    #[cfg(target_os = "linux")]
+    let inactive = butterpollo_win_display::display::Topology::query_all()
+        .map(|all| json!(all.inactive_connectors()))
+        .unwrap_or_default();
+    #[cfg(not(target_os = "linux"))]
+    let inactive = Value::Null;
     let config = shared.config.read().unwrap().clone();
     // What Automatic does here with `virtual_display_d3d12`, which only this PC can say.
     #[cfg(windows)]
@@ -440,6 +448,7 @@ fn hardware_inventory(
         "gpus": gpus.as_ref().ok(),
         "gpu_error": gpus.as_ref().err().map(|e| e.to_string()),
         "displays": displays.as_ref().ok(),
+        "inactive_connectors": inactive,
         "display_error": displays.as_ref().err().map(|e| e.to_string()),
         "audio_sinks": audio.as_ref().ok(),
         "audio_error": audio.as_ref().err().map(|e| e.to_string()),
@@ -543,6 +552,7 @@ fn metadata(
             "configured_backend": config.get("capture", "auto"),
             "virtual_display_configured": config.virtual_display_mode(virtual_display_os) != "disabled",
             "displays": inventory["displays"],
+            "inactive_connectors": inventory["inactive_connectors"],
             "error": inventory["display_error"],
             "game_mode": game_mode,
         },

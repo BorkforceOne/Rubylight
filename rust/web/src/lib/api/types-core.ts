@@ -171,6 +171,7 @@ export interface Metadata {
     configured_backend: string;
     virtual_display_configured: boolean;
     displays: CaptureDisplay[] | null;
+    inactive_connectors?: string[] | null;
     error: string | null;
     /** The login is SteamOS' Game Mode, not a desktop. */
     game_mode?: boolean;

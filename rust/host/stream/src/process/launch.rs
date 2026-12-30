@@ -115,6 +115,20 @@ pub fn launch(
     app: &App,
     args: &HashMap<String, String>,
 ) -> Result<RunningApp> {
+    launch_after_prep(
+        h,
+        app,
+        args,
+        #[cfg(target_os = "linux")]
+        || Ok(()),
+    )
+}
+pub(crate) fn launch_after_prep(
+    h: &crate::state::Shared,
+    app: &App,
+    args: &HashMap<String, String>,
+    #[cfg(target_os = "linux")] after_prep: impl FnOnce() -> Result<()>,
+) -> Result<RunningApp> {
     // Reading the signed-in user's environment opens their token: a launch stage of its own.
     let environment = crate::nvhttp::launch::timed("app environment", || {
         // "I forgot my PIN" signs in an account of Windows' own for a moment. The game waits for
@@ -125,13 +139,37 @@ pub fn launch(
         );
         butterpollo_win_io::process::user_environment()
     });
-    launch_with_environment(h, app, args, environment)
+    launch_in(
+        h,
+        app,
+        args,
+        environment,
+        #[cfg(target_os = "linux")]
+        after_prep,
+    )
 }
+#[cfg(test)]
 pub(super) fn launch_with_environment(
     h: &crate::state::Shared,
     app: &App,
     args: &HashMap<String, String>,
     environment: Result<BTreeMap<String, String>>,
+) -> Result<RunningApp> {
+    launch_in(
+        h,
+        app,
+        args,
+        environment,
+        #[cfg(target_os = "linux")]
+        || Ok(()),
+    )
+}
+fn launch_in(
+    h: &crate::state::Shared,
+    app: &App,
+    args: &HashMap<String, String>,
+    environment: Result<BTreeMap<String, String>>,
+    #[cfg(target_os = "linux")] after_prep: impl FnOnce() -> Result<()>,
 ) -> Result<RunningApp> {
     let background = args.get(BACKGROUND_ARG).is_some_and(|v| v == "1");
     let pair = super::split_games::check_app(app)?.is_some();
@@ -525,6 +563,8 @@ pub(super) fn launch_with_environment(
         exit_grace,
         steam_big_picture.then(|| h.directory.clone()),
         sdl_gamepad,
+        #[cfg(target_os = "linux")]
+        after_prep,
         #[cfg(windows)]
         args.get(super::split_games::OUTPUT)
             .map_or("", String::as_str),

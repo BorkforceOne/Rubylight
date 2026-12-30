@@ -478,6 +478,17 @@ test('zero delay disables key repeat rate and turning the keyboard off locks pen
   assert.deepEqual(writes, []);
 });
 
+test('the display picker offers connected monitors that are off', async t => {
+  const { page, writes } = await fixture(t, { virtual_display_mode: 'disabled' }, {
+    platform: 'linux',
+    capture_status: { displays: [{ display_name: 'DP-1' }], inactive_connectors: ['HDMI-A-1'] },
+  });
+  await page.goto(base + '/settings/picture?setting=output_name');
+  await setting(page, 'output_name').getByRole('combobox').selectOption({ label: 'HDMI-A-1 · Off' });
+  await save(page);
+  assert.deepEqual(writes, [{ output_name: 'HDMI-A-1' }]);
+});
+
 test('host-wide HDR and VSync switches remain editable with a physical display', async t => {
   const { page, writes } = await fixture(t, { virtual_display_mode: 'disabled', encoder: 'nvenc' }, {
     capture_status: { displays: [{ display_name: 'Desk' }], virtual_display_configured: false },
