@@ -526,6 +526,12 @@ fn metadata(
         status["permission"] = json!(butterpollo_win_io::permission::missing());
         status
     };
+    // A Mac can capture HDR on a physical screen from macOS 15, but it
+    // also needs an encoder that actually produced a Main10 picture.
+    #[cfg(target_os = "macos")]
+    let hdr = codecs & 0x200 != 0 && butterpollo_win_graphics::capture::hdr_capture_available();
+    #[cfg(not(target_os = "macos"))]
+    let hdr = true;
     let metadata = json!({
         "status": true,
         "platform": std::env::consts::OS,
@@ -563,8 +569,7 @@ fn metadata(
         "audio_enabled": config.boolean("stream_audio", true),
         "features": {
             "rust_host": true,
-            // macOS has no HDR encoding yet.
-            "hdr": !cfg!(target_os = "macos"),
+            "hdr": hdr,
             "pyrowave": codecs & 0x800000 != 0,
             "virtual_display": capable,
             "virtual_display_os": virtual_display_os,
