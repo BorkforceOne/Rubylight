@@ -33,6 +33,10 @@ def start(exe, profile, port, log):
     began = time.monotonic()
     host = subprocess.Popen([exe, '--config-dir', str(profile), '--assets', str(ROOT / 'rust/web/dist'),
                              '--bind', '127.0.0.1', '--no-tray'], stdout=log, stderr=subprocess.STDOUT)
+    return wait_ready(host, port, began)
+
+
+def wait_ready(host, port, began):
     try:
         while time.monotonic() - began < 20:
             if host.poll() is not None:
