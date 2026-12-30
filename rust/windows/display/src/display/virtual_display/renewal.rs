@@ -111,7 +111,7 @@ fn blocked_reopen_never_owns_the_display_and_cannot_authorize_creation() {
             let resume = scope.spawn(move || {
                 let opened = replacement(&check, true, || {
                     started.send(()).unwrap();
-                    super::super::super::driver_probe::wait_for_open(
+                    super::super::driver_probe::wait_for_open(
                         reply,
                         &OnceLock::new(),
                         Duration::from_millis(100),
