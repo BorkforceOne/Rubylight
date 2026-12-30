@@ -146,6 +146,7 @@ This table has the areas whose files are named differently, and what their heade
 | --- | --- |
 | App, signing and login | [Package the app](../packaging/macos/README.md), `packaging/macos/{main,Menu,Permissions}.swift`, `rust/mac/io/src/{tray,permission}.rs`. Run `python3 -m unittest discover -s packaging/macos` and the Mac IO tests. |
 | Update and rollback | `rust/host/stream/src/updater/macos.rs`, `packaging/macos/Update.swift`, `.github/workflows/macos-host.yml`. Run the stream crate’s `updater::platform` tests on Mac. |
+| Publish the Mac host cask | [Signing and publication](../packaging/macos/README.md), `rust/release/publish_homebrew.py` and `rust/release/packages.py`. Run `python3 -m unittest discover -s rust/release -p 'test_p*.py'`. |
 | What a Mac host can do | [Stream from a Mac](macos.md). `rust/mac/graphics/src/capture.rs`, `rust/mac/graphics/src/encoder.rs` and `rust/mac/io/src/input.rs` refuse by name what is missing. |
 | Mac video | `rust/mac/graphics/src/capture/stream.rs` sets SDR or PQ per capture. `encoder/plan.rs`, `session.rs` and `convert.rs` select rate control, hardware profile and format. Run `cargo test --release -p rubylight-mac-graphics --lib` on a Mac. Add `-- --ignored --nocapture measure_motion measure_after_stillness` for the rate matrix and the idle transition. |
 | Processes, folders and IPC | `rust/mac/io/src/process.rs`, `rust/mac/io/src/user_folder.rs`, `rust/mac/io/src/ipc.rs`. Files that need no change come from `rust/linux/io` by `#[path]`. |

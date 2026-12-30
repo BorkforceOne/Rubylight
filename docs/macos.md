@@ -26,7 +26,8 @@ A Windows executable alone does not tell Rubylight which bottle to use.
 
 ## Install and start
 
-1. Download the **macos-arm64.dmg** and its **.sha256** file from the
+1. With Homebrew, run `brew install --cask ramazankara/tap/rubylight` and open Rubylight in Applications.
+   Or download the **macos-arm64.dmg** and its **.sha256** file from the
    [Rubylight releases](https://github.com/RamazanKara/Rubylight/releases). Open the image,
    drag Rubylight to **Applications**, eject the image and open the installed copy.
 2. Rubylight is signed by the project. Apple has not notarized it. If macOS says Apple cannot
@@ -66,6 +67,9 @@ again. Respond on the Mac. The host cannot answer for you.
 
 ## Update or go back
 
+Finish streaming before `brew upgrade --cask --greedy rubylight`. Homebrew can quit the host and end your stream.
+Homebrew also keeps **Start at login** when you run `brew reinstall --cask rubylight`.
+
 Choose **Check for updates** from the menu, or open **Settings → This Mac → Updates**. Install now
 ends streams. Install when idle waits until streams and apps have stopped. The host checks the
 GitHub download and signing certificate, then restarts. Settings and pairings stay in your profile.
@@ -79,7 +83,11 @@ to grant Screen Recording and Accessibility again on the Mac.
 
 ## Remove
 
-Turn off **Start at login**, choose **Quit Rubylight**, and move Rubylight and any previous copies
+With Homebrew, turn off **Start at login**, then run `brew uninstall --cask rubylight` to keep your settings.
+Use `brew uninstall --cask --zap rubylight` instead to remove the login item, settings and pairings too.
+Move any **Rubylight Previous** folder left by the in-app updater to the Trash separately.
+
+For a disk image install, turn off **Start at login**, choose **Quit Rubylight**, and move Rubylight and any previous copies
 to the Trash. If you already deleted the app with login enabled, use **Go → Go to Folder** in Finder
 to open `~/Library/LaunchAgents` and remove `io.github.ramazankara.rubylight.plist`.
 Remove Rubylight from both permission lists. To erase settings and pairings as well,

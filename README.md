@@ -406,7 +406,7 @@ The same server also works with Nightjar on a computer ([setup](client/README.md
 | --- | --- |
 | **Windows** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. Work needs Windows Pro, Education, or Enterprise. |
 | **Linux** | Debian, Ubuntu, Fedora, openSUSE, Arch or SteamOS, x64, with a Wayland or X11 desktop and PipeWire. [Install guide](docs/linux-install.md) |
-| **Mac** | A Mac with Apple silicon. [Set-up guide](docs/macos.md). The Mac host is the work of [Karan Misra](https://github.com/kidoman). |
+| **Mac** | Apple silicon, macOS 13 or later. Drag the app from the disk image to Applications or run `brew install --cask ramazankara/tap/rubylight`. Update with `brew upgrade --cask --greedy rubylight`. Remove with `brew uninstall --cask rubylight`. [Set-up guide](docs/macos.md). The Mac host is the work of [Karan Misra](https://github.com/kidoman). |
 | **Graphics** | AMD Radeon with AMF and AMD Software, NVIDIA with [NVENC](docs/nvenc.md), or Intel with [Quick Sync](docs/quick-sync.md). On Linux, VA-API or NVENC. Rubylight finds out by itself which codecs your graphics card encodes. |
 | **Network** | Your home network, a private network, or [direct play over the internet](docs/internet-play.md). Connect the PC by cable if you can. PyroWave works best on Gigabit Ethernet or Wi-Fi 6E/7. |
 | **Client** | Any [Moonlight-compatible client](#works-with-the-client-you-already-have) or a modern browser. |
