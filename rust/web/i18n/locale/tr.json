@@ -1,4 +1,8 @@
 {
+"AMD could not encode the first picture directly. The same encoder now reads pictures from system memory.": "AMD ilk kareyi doğrudan kodlayamadı. Aynı kodlayıcı artık kareleri sistem belleğinden okuyor.",
+"AMD video is paused": "AMD video işleme duraklatıldı",
+"AMD video stopped responding. Choose Try again on Home. If it stays paused, restart the PC.": "AMD video işleme yanıt vermiyor. Ana sayfada “Tekrar dene”yi seçin. Duraklama sürerse bilgisayarı yeniden başlatın.",
+"Another copy of Rubylight is using AMD video. Close it and choose Try again on Home.": "Başka bir Rubylight kopyası AMD video işlemeyi kullanıyor. Onu kapatıp Ana sayfada “Tekrar dene”yi seçin.",
 "Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "Yayın sırasında fiziksel monitörleri siyah ekran veya posterle kapatır. Kullanılabilir kısayol genel bakışta gösterilir.",
 "Dismiss curtain <dismissShortcut/>": "Perdeyi kaldır <dismissShortcut/>",
 "End the stream to dismiss the curtain.": "Perdeyi kaldırmak için yayını sonlandırın.",

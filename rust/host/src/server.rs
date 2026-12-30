@@ -349,11 +349,19 @@ pub(crate) async fn run(args: crate::cli::Args, assets: PathBuf) -> Result<()> {
     }
     let h = state::Host::load(directory, assets, args.port)?;
     #[cfg(target_os = "linux")]
-    if butterpollo_win_graphics::encoder::interrupted::initialize(&h.directory) {
-        h.warnings.set(
-            butterpollo_win_graphics::encoder::interrupted::WARNING,
-            "AMD video stopped answering during the last session. Hardware encoding is paused to protect the desktop. Check the graphics driver before selecting Try again.",
-        );
+    {
+        use butterpollo_win_graphics::encoder::interrupted;
+        let host = std::sync::Arc::downgrade(&h);
+        let show = move |reason: &'static str| {
+            if let Some(host) = host.upgrade() {
+                host.warnings.set(interrupted::WARNING, reason);
+                host.warnings.set("video_encoder", reason);
+            }
+        };
+        interrupted::initialize(&h.directory, show.clone());
+        if let Some(reason) = interrupted::selected(&h.config.read().unwrap()) {
+            show(reason);
+        }
     }
     butterpollo_stream::dvr_store::recover_at_start(&h);
     // Crash reporting must not keep the host from starting, e.g. when the

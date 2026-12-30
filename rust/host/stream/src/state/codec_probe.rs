@@ -374,13 +374,11 @@ impl Host {
                 if h.stop.load(Ordering::Acquire) {
                     return;
                 }
-                if crate::win_bridge::encoder_stopped(&config) {
+                if let Some(reason) = crate::win_bridge::encoder_stop_reason(&config) {
                     h.codecs.store(0, Ordering::Release);
                     h.metadata.lock().unwrap().take();
-                    h.warnings
-                        .set("video_encoder", crate::win_bridge::GPU_STOPPED);
-                    *h.encoder_probe_error.lock().unwrap() =
-                        Some(crate::win_bridge::GPU_STOPPED.into());
+                    h.warnings.set("video_encoder", reason);
+                    *h.encoder_probe_error.lock().unwrap() = Some(reason.into());
                     return;
                 }
                 let now = Instant::now();
@@ -422,10 +420,21 @@ impl Host {
     /// Uses again what the warning `code` says is left out since the graphics driver crashed:
     /// checked once no stream runs, and left out again if the host dies of it.
     pub fn retry_encoder_starts(self: &Arc<Self>, code: &str) -> Result<()> {
-        let forgotten = self
-            .encoder_starts
-            .try_again(code)
-            .with_context(|| format!("there is nothing to try again for {code:?}"))?;
+        let retry = || {
+            self.encoder_starts
+                .try_again(code)
+                .with_context(|| format!("there is nothing to try again for {code:?}"))
+        };
+        #[cfg(target_os = "linux")]
+        let forgotten = if code == butterpollo_win_graphics::encoder::interrupted::WARNING {
+            let resumed = butterpollo_win_graphics::encoder::interrupted::retry()?;
+            self.warnings.clear("video_encoder");
+            resumed
+        } else {
+            retry()?
+        };
+        #[cfg(not(target_os = "linux"))]
+        let forgotten = retry()?;
         self.warnings.clear(code);
         if !forgotten {
             return Ok(());

@@ -254,7 +254,7 @@ pub(crate) fn enter_streaming_scope() -> StreamingScope {
 
 /// Keep the process away from the Linux video driver after a fatal submission.
 /// A newly disconnected device still follows ordinary hotplug recovery.
-pub(crate) const GPU_STOPPED: &str = "Hardware encoding is paused after a possible video driver failure. Check the system log, then select Try again on the host if shown, or restart Rubylight.";
+pub(crate) const GPU_STOPPED: &str = "The video driver stopped responding. Hardware encoding is paused. Check the system log and restart Rubylight when the driver is healthy.";
 
 pub(crate) fn hardware_stopped() -> bool {
     #[cfg(target_os = "linux")]
@@ -275,8 +275,15 @@ pub(crate) fn report_display(
     let _ = (registration, event);
 }
 
+pub(crate) fn encoder_stop_reason(config: &Config) -> Option<&'static str> {
+    #[cfg(target_os = "linux")]
+    if let Some(reason) = butterpollo_win_graphics::encoder::interrupted::selected(config) {
+        return Some(reason);
+    }
+    (hardware_stopped() && config.get("encoder", "auto") != "software").then_some(GPU_STOPPED)
+}
 pub(crate) fn encoder_stopped(config: &Config) -> bool {
-    hardware_stopped() && config.get("encoder", "auto") != "software"
+    encoder_stop_reason(config).is_some()
 }
 
 pub(crate) fn probe_packed(
@@ -284,7 +291,9 @@ pub(crate) fn probe_packed(
     stream: &Negotiated,
     stop: &dyn Fn() -> bool,
 ) -> Result<()> {
-    anyhow::ensure!(!encoder_stopped(config), GPU_STOPPED);
+    if let Some(reason) = encoder_stop_reason(config) {
+        anyhow::bail!(reason);
+    }
     #[cfg(target_os = "linux")]
     let _lease = butterpollo_win_graphics::encoder::child_check(config)?;
     butterpollo_win_graphics::codec_probe::packed_with(config, stream, stop, &HostUserLauncher)
@@ -296,7 +305,9 @@ pub fn check_graphics(
     case: butterpollo_media_policy::graphics_check::Case,
     stop: &dyn Fn() -> bool,
 ) -> Result<butterpollo_media_policy::graphics_check::Outcome> {
-    anyhow::ensure!(!encoder_stopped(config), GPU_STOPPED);
+    if let Some(reason) = encoder_stop_reason(config) {
+        anyhow::bail!(reason);
+    }
     #[cfg(target_os = "linux")]
     let _lease = butterpollo_win_graphics::encoder::child_check(config)?;
     butterpollo_win_graphics::codec_probe::check_with(config, case, stop, &HostUserLauncher)

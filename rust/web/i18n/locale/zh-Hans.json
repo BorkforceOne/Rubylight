@@ -1,4 +1,8 @@
 {
+"AMD could not encode the first picture directly. The same encoder now reads pictures from system memory.": "AMD 无法直接编码第一帧。现在由同一编码器从系统内存读取画面。",
+"AMD video is paused": "AMD 视频已暂停",
+"AMD video stopped responding. Choose Try again on Home. If it stays paused, restart the PC.": "AMD 视频已停止响应。请在主页选择“重试”。如果仍处于暂停状态，请重启电脑。",
+"Another copy of Rubylight is using AMD video. Close it and choose Try again on Home.": "另一个 Rubylight 实例正在使用 AMD 视频。请将其关闭，然后在主页选择“重试”。",
 "Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "串流时用黑屏或海报遮住实体显示器。概览中会显示可用的快捷键。",
 "Dismiss curtain <dismissShortcut/>": "移除遮罩 <dismissShortcut/>",
 "End the stream to dismiss the curtain.": "结束串流即可移除遮罩。",

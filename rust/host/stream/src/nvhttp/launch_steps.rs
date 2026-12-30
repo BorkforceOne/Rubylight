@@ -154,8 +154,10 @@ pub const CARD_HUNG: &str = "The PC's graphics driver isn't responding. Wait unt
 /// a launch learns which one it streams on only with its display, further down.
 pub(super) fn card_answers(h: &Shared, role: Role) -> Result<()> {
     #[cfg(target_os = "linux")]
-    if role != Role::InputOnly && crate::win_bridge::encoder_stopped(&h.config.read().unwrap()) {
-        return Err(LaunchFailure(503, crate::win_bridge::GPU_STOPPED).into());
+    if role != Role::InputOnly
+        && let Some(reason) = crate::win_bridge::encoder_stop_reason(&h.config.read().unwrap())
+    {
+        return Err(LaunchFailure(503, reason).into());
     }
     if role == Role::InputOnly || !h.cards.answers_nothing() {
         return Ok(());

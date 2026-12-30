@@ -1,4 +1,8 @@
 {
+"AMD could not encode the first picture directly. The same encoder now reads pictures from system memory.": "AMD konnte das erste Bild nicht direkt kodieren. Derselbe Encoder liest die Bilder jetzt aus dem Arbeitsspeicher.",
+"AMD video is paused": "AMD-Video pausiert",
+"AMD video stopped responding. Choose Try again on Home. If it stays paused, restart the PC.": "AMD-Video reagiert nicht mehr. Wähle auf der Startseite „Erneut versuchen“. Bleibt die Wiedergabe pausiert, starte den PC neu.",
+"Another copy of Rubylight is using AMD video. Close it and choose Try again on Home.": "Eine andere Instanz von Rubylight verwendet AMD-Video. Schließe sie und wähle auf der Startseite „Erneut versuchen“.",
 "Cover physical monitors with a black screen or poster while streaming. Overview shows the available shortcut.": "Deckt physische Monitore beim Streamen mit Schwarz oder einem Poster ab. Das verfügbare Tastenkürzel wird in der Übersicht angezeigt.",
 "Dismiss curtain <dismissShortcut/>": "Sichtschutz aufheben <dismissShortcut/>",
 "End the stream to dismiss the curtain.": "Beende den Stream, um den Sichtschutz aufzuheben.",
