@@ -213,13 +213,14 @@ fn passes_dropped_in_flight_are_kept_without_a_wait_and_hold_back_only_their_lik
     assert!(fence.upgrade().is_none());
     assert_eq!(capture.holders(), free + 1, "still read by the card");
     assert!(capture.left_beside().is_some());
+    // A second queue is made neither while the pass may still finish nor once it is overdue. Asked
+    // first, because the converter and the device made below can take longer than the pass may.
+    assert!(FrameWarpGpu::beside(&capture.queue, &capture.source)?.is_none());
     // The conversions go on, on a queue made now too.
     capture.converts()?;
     // SAFETY: Reads the live device.
     let luid = unsafe { capture.queue.device.GetAdapterLuid() };
     drop(Compute::new(luid)?);
-    // A second queue is made neither while the pass may still finish nor once it is overdue.
-    assert!(FrameWarpGpu::beside(&capture.queue, &capture.source)?.is_none());
     std::thread::sleep(STALLED_BESIDE + Duration::from_millis(50));
     let error = FrameWarpGpu::beside(&capture.queue, &capture.source)
         .err()
