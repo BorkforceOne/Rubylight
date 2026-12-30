@@ -1,0 +1,1 @@
+- When you turn the virtual display off for one device, an old setting saved with a game no longer turns it on again.

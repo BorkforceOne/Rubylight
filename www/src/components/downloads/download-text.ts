@@ -243,7 +243,7 @@ const en = {
       get: 'Rubylight for Mac',
       install: 'Open the disk image, drag Rubylight to <b>Applications</b> and open it there. Or use Homebrew.',
       first: 'If macOS stops Rubylight on first launch, click <b>Done</b>. For a download you trust, go to <b>System Settings → Privacy & Security</b> and click <b>Open Anyway</b>.',
-      updates: 'Choose <b>Check for updates</b> in the menu bar or run <code>brew upgrade --cask rubylight</code>.',
+      updates: 'Choose <b>Check for updates</b> in the menu bar or run <code>brew upgrade --cask --greedy rubylight</code>.',
     },
     linux: {
       needs: 'Ubuntu, Debian, Fedora, openSUSE, Arch, SteamOS and their relatives, with Radeon, GeForce or Intel graphics',
@@ -576,7 +576,7 @@ const de: DownloadText = {
       get: 'Rubylight für den Mac',
       install: 'Öffne das Image, zieh Rubylight in den Ordner <b>Programme</b> und öffne es dort. Oder nutze Homebrew.',
       first: 'Hält macOS Rubylight beim ersten Start an, klick auf <b>Fertig</b>. Wenn du dem Download vertraust, geh zu <b>Systemeinstellungen → Datenschutz & Sicherheit</b> und klick auf <b>Dennoch öffnen</b>.',
-      updates: 'Wähl in der Menüleiste <b>Nach Updates suchen</b> oder nutze <code>brew upgrade --cask rubylight</code>.',
+      updates: 'Wähl in der Menüleiste <b>Nach Updates suchen</b> oder nutze <code>brew upgrade --cask --greedy rubylight</code>.',
     },
     linux: {
       needs: 'Ubuntu, Debian, Fedora, openSUSE, Arch, SteamOS und ihre Verwandten, mit Radeon-, GeForce- oder Intel-Grafik',

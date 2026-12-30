@@ -5,13 +5,14 @@
   </picture>
 </h1>
 <p align="center">
-  <strong>PC game streaming, engineered for low latency and smooth motion.</strong><br>
-  Play on your TV, phone, handheld or in a browser. Free and open source, for Windows and <a href="docs/linux.md">Linux</a>.<br>
+  <strong>Game streaming from your PC or Mac, engineered for low latency and smooth motion.</strong><br>
+  Play on your TV, phone, handheld or in a browser. Free and open source, for Windows, <a href="docs/macos.md">Mac</a> and <a href="docs/linux.md">Linux</a>.<br>
   Works with Moonlight. <strong>Coming from Sunshine, Apollo or Vibepollo?</strong> <a href="docs/getting-started.md#coming-from-another-host">Your devices stay paired.</a>
 </p>
 <p align="center">
   <a href="https://github.com/RamazanKara/Rubylight/releases/latest"><img src="docs/media/readme/button-windows.svg" width="267" height="48" alt="Download for Windows"></a>
-  <a href="docs/linux-install.md"><img src="docs/media/readme/button-linux.svg" width="197" height="48" alt="Install on Linux"></a>
+  <a href="docs/macos.md#install-and-start"><img src="docs/media/readme/button-mac.svg" width="187" height="48" alt="Install on Mac"></a>
+  <a href="docs/linux-install.md"><img src="docs/media/readme/button-linux.svg" width="197" height="48" alt="Install on Linux"></a><br>
   <a href="client/README.md#download"><img src="docs/media/readme/button-nightjar.svg" width="245" height="48" alt="Get the Nightjar app"></a>
 </p>
 <p align="center">
@@ -22,6 +23,7 @@
   <a href="#friends-join-with-a-link">Friends</a> ·
   <a href="#from-the-couch">Couch</a> ·
   <a href="#the-console">Console</a><br>
+  <a href="#mac">Mac</a> ·
   <a href="#linux-and-steam-deck">Linux and Steam Deck</a> ·
   <a href="#work">Work</a> ·
   <a href="#ai-assistants">AI assistants</a> ·
@@ -34,11 +36,12 @@
 </p>
 
 - **Low latency, smooth motion.** Each picture goes straight to your graphics card's own encoder. In Nightjar, **Display phase lock** and **Real VRR** keep game and screen in step, and **Frame Warp** shows a turn of the camera on your next refresh. [How it works](#engineered-for-low-latency)
-- **A display made for each device.** On Windows 11, your phone, TV or ultrawide gets a virtual display in its own shape and refresh rate, with HDR. Your monitors come back afterwards.
+- **A display made for each device.** On Windows 11, your phone, TV or ultrawide gets a virtual display in its own shape and refresh rate, with HDR. A Mac makes one in standard color. Your monitors come back afterwards.
 - **Play away from home.** Directly, or over Tailscale and ZeroTier, which are built in. There is no VPN app to install. [How it finds your PC](#away-from-home)
 - **Friends join with a link.** They watch or play along in their browser, without an app or an account. [Invite a friend](#friends-join-with-a-link)
 - **Keep the moment.** Instant replay has the last 30 to 120 seconds ready to save. [From the couch](#from-the-couch)
 - **A console in your browser.** Games, displays, devices and live stream details, on the PC or on your phone, in 15 languages. [Take the tour](#the-console)
+- **Your Mac streams, too.** Steam, Epic, GOG and Heroic games, or the whole desktop, from any Mac with Apple silicon. [How it works on a Mac](#mac)
 - **Linux and Steam Deck too.** One command installs the host on Linux. On a Steam Deck, an optional panel puts it into Quick Access. [How it runs there](#linux-and-steam-deck)
 - **A second desktop for work.** Your editor, terminal and folders from a laptop, a tablet or a browser, while the game at the desk keeps its focus. [Work](#work)
 - **AI assistants, on your terms.** Claude, Codex or Cursor can use the PC once you approve, and moving your own mouse ends it. [What limits them](#ai-assistants)
@@ -97,6 +100,12 @@ Then the timing. Nightjar has three ways to make the picture move the way the ga
    curl -fsSL https://rubylight.de/install.sh | sh
    ```
 
+   On a Mac with Apple silicon, use Homebrew, or [drag the app to Applications](docs/macos.md#install-and-start). The guide also shows how to allow it the first time:
+
+   ```sh
+   brew install --cask ramazankara/tap/rubylight
+   ```
+
 2. **Pair on your home network.** Open [https://localhost:47990](https://localhost:47990) on the PC and choose a password. Under **Devices**, select **Pair a device** and scan the QR code with [Nightjar](client/README.md#download). With Moonlight, enter the PIN it shows.
 3. **Start Desktop or a game.** Begin with 1080p60 without HDR to check picture, sound and controls, then go up. **Home** shows how the stream is doing.
 
@@ -136,7 +145,7 @@ Use the version number on the [latest download page](https://github.com/RamazanK
 
 - **Copy on one side, paste on the other.** Turn on **Clipboard sync** in Nightjar's settings. The PC must allow the clipboard for that device.
 - **Aim with your phone.** Turn on **Use device motion sensors** in Nightjar on Android, iPhone and iPad, for a controller without a gyro.
-- **Talk in voice chat.** Turn on **Microphone forwarding** in Nightjar's audio settings. The PC needs Steam installed.
+- **Talk in voice chat.** Turn on **Microphone forwarding** in Nightjar's audio settings. On Windows, the PC needs Steam or Rubylight's [USB audio support](docs/microphone.md).
 - **Use the device as a controller only.** On the PC, turn on **Remote Input app entry** (**Settings → Sound & controls → Input devices**), then choose **Remote Input** in Nightjar's library.
 - **Start a game from your home screen.** Choose **Create shortcut** on a game to put it on the Android home screen, the Windows desktop or in the Linux app menu.
 - **Less banding in skies and gradients.** Turn on **10-bit SDR color** in Nightjar's video settings, for streams without HDR.
@@ -297,6 +306,16 @@ You set Rubylight up in a browser. **Home** shows the running stream, **Games** 
 
 [Games and apps](docs/everyday-use.md#games-and-apps) · [Display setup](docs/getting-started.md#virtual-displays-and-updates) · [Settings for one game or device](docs/configuration.md#settings-for-one-app-or-device)
 
+## Mac
+
+A Mac with Apple silicon streams its games and its desktop to every screen that a PC can reach: Nightjar, Moonlight or a browser. Each device gets a virtual display in its own size and refresh rate, and your own arrangement returns afterwards. Games from Steam, Epic, GOG and Heroic are in the library by themselves.
+
+Sound, keyboard, mouse and clipboard work right away. Controllers with rumble, gyro and touchpad need one more free app, [MacUSBIP](docs/macos.md#controllers). [What works on a Mac](docs/macos.md) lists the rest, with HDR, 4:4:4 color and browser play.
+
+The Mac host is the work of [Karan Misra](https://github.com/kidoman).
+
+[Stream from a Mac](docs/macos.md) · [Permissions](docs/macos.md#permissions) · [Controllers on a Mac](docs/macos.md#controllers)
+
 ## Linux and Steam Deck
 
 The Linux host streams your Wayland or X11 desktop, a single window, or a game in a Gamescope session with its own screen, sound and controls. It installs with one command on Debian, Ubuntu, Fedora, openSUSE, Arch and SteamOS.
@@ -407,7 +426,7 @@ The same server also works with Nightjar on a computer ([setup](client/README.md
 | **Windows** | Windows 10 or Windows 11, x64. Virtual displays need Windows 11 23H2 or later. Work needs Windows Pro, Education, or Enterprise. |
 | **Linux** | Debian, Ubuntu, Fedora, openSUSE, Arch or SteamOS, x64, with a Wayland or X11 desktop and PipeWire. [Install guide](docs/linux-install.md) |
 | **Mac** | Apple silicon, macOS 13 or later. Drag the app from the disk image to Applications or run `brew install --cask ramazankara/tap/rubylight`. Update with `brew upgrade --cask --greedy rubylight`. Remove with `brew uninstall --cask rubylight`. [Set-up guide](docs/macos.md). The Mac host is the work of [Karan Misra](https://github.com/kidoman). |
-| **Graphics** | AMD Radeon with AMF and AMD Software, NVIDIA with [NVENC](docs/nvenc.md), or Intel with [Quick Sync](docs/quick-sync.md). On Linux, VA-API or NVENC. Rubylight finds out by itself which codecs your graphics card encodes. |
+| **Graphics** | AMD Radeon with AMF and AMD Software, NVIDIA with [NVENC](docs/nvenc.md), or Intel with [Quick Sync](docs/quick-sync.md). On Linux, VA-API or NVENC. On a Mac, VideoToolbox. Rubylight finds out by itself which codecs your graphics card encodes. |
 | **Network** | Your home network, a private network, or [direct play over the internet](docs/internet-play.md). Connect the PC by cable if you can. PyroWave works best on Gigabit Ethernet or Wi-Fi 6E/7. |
 | **Client** | Any [Moonlight-compatible client](#works-with-the-client-you-already-have) or a modern browser. |
 
@@ -418,6 +437,7 @@ The [hardware matrix](docs/hardware-matrix.md) lists the codecs and features by 
 | Topic | Document |
 | --- | --- |
 | Installing, pairing, and the first stream | [Getting started](docs/getting-started.md) |
+| The Mac host | [Stream from a Mac](docs/macos.md) |
 | The Linux host and SteamOS | [Install on Linux](docs/linux-install.md) · [Linux guide](docs/linux.md) |
 | Playing away from home | [Play over the internet](docs/internet-play.md) · [Private networks](docs/internet-play.md#private-networks) |
 | Co-op, guests, and browsers | [Co-op](docs/nucleus-coop.md) · [Guests in the browser](docs/browser-guests.md) · [Browser streaming](docs/webrtc.md) |
@@ -468,7 +488,7 @@ Report problems in [GitHub issues](https://github.com/RamazanKara/Rubylight/issu
 
 ## Project status
 
-- Rubylight is developed on `main` for Windows and Linux PCs with AMD, NVIDIA and Intel graphics. Nightjar is the matching client. Patch releases fix bugs and minor releases add features. The [release notes](rust/RELEASE_NOTES.md) list every change.
+- Rubylight is developed on `main` for Windows and Linux PCs with AMD, NVIDIA and Intel graphics and for Macs with Apple silicon. Nightjar is the matching client. Patch releases fix bugs and minor releases add features. The [release notes](rust/RELEASE_NOTES.md) list every change.
 - Rubylight was called **Butterpollo** until October 2026. The executable (`butterpollo.exe`), the profile folder (`%ProgramData%\Butterpollo`), and the `BUTTERPOLLO_*` environment variables keep that name, so existing installations and scripts continue to work.
 
 ## Credits and license
