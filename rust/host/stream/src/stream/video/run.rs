@@ -371,6 +371,10 @@ impl SessionThread<'_> {
                         std::mem::replace(&mut base_config, effective_config(&h, &s.launch)?);
                     rtx_hdr_display.follow(self, &before, &base_config, &prepared, &enhancer);
                     config_version = version;
+                    let minimum = config::minimum_fps_target(&base_config);
+                    if minimum != config::minimum_fps_target(&before) {
+                        still.retarget(Instant::now(), &stream, minimum, desktop);
+                    }
                     runtime_config = base_config.clone();
                     s.phase_sync
                         .lock()

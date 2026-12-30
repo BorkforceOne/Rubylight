@@ -108,6 +108,13 @@ impl StillRefresh {
             between: None,
         }
     }
+    /// Recompute the resend clock on a live settings change. A still
+    /// desktop may never supply another picture to start Automatic's backoff.
+    pub fn retarget(&mut self, now: Instant, stream: &Negotiated, minimum: &str, desktop: bool) {
+        let since = self.since.unwrap_or(now);
+        *self = Self::new(now, stream, minimum, desktop);
+        self.since = Some(since);
+    }
     /// Whether the pictures of a steady slower game are sent again between its
     /// new ones: only for a client that asks for it. They cost bitrate and a
     /// few milliseconds, and not every device shows a gain, so one that says
