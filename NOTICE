@@ -2,6 +2,13 @@
 client/app/src/main/java/com/limelight/binding/video/MediaCodecVsyncPacer.java
 (Moonlight Android, Cameron Gutman and contributors, GPL-3.0).
 
+2026-12-30 — RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) updated Android performance reporting in Nightjar's
+VulkanRendererBridge.java, vulkan_bridge.cpp, vulkan_renderer.{cpp,h},
+vulkan_renderer_frame.cpp, perf_hint.{cpp,h} and ndk_api.{cpp,h} (MoreOrLessSoftware's
+Moonlight Android fork), and MediaCodecVulkanHelper.java (Moonlight Android,
+Cameron Gutman and contributors). Both are GPL-3.0.
+
 2026-12-30 — Nightjar moved startup and timing file writes off the main
 streaming paths in GameConnection.java, nvstream/NvConnection.java,
 GameVideoRefresh.java, binding/video/{MediaCodecDecoderRenderer,
