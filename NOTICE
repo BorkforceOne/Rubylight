@@ -737,7 +737,7 @@ formerly Butterpollo) connected Nightjar's desktop quick wheel to Guide and Star
 in client/protocol/desktop/src/app/session.rs, session/runtime.rs, split.rs and
 client/protocol/desktop-media/src/stream/direct_motion.rs, gamepad.rs,
 gamepad/{controls,protocol}.rs and steam_controller_2026/{controller,manager,
-mapping,reports}.rs. The Moonlight V+ wheel and Steam Controller credits below apply.
+mapping,reports,scan}.rs. The Moonlight V+ wheel and Steam Controller credits below apply.
 
 Steam Controller (2026)
 
