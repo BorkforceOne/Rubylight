@@ -68,7 +68,10 @@ def main():
     p.add_argument('--port', type=int, default=42689); p.add_argument('--min-fps-share', type=float, default=.9)
     p.add_argument('--keep', type=pathlib.Path, help='an empty or new folder for the logs')
     p.add_argument('--slot', type=pathlib.Path, help='signed app launcher with lock, stage and run commands')
+    p.add_argument('--short', action='store_true', help='reconnect, resize, replay, quit, restart and crash recovery (needs ffmpeg)')
     a = p.parse_args(); failed = 0
+    if a.short:
+        a.config.append('dvr_enabled=true')
     if a.slot:
         # lockf may fork. Pass the marker through env to the child, never to the invoking shell.
         if os.environ.pop('RUBYLIGHT_STREAM_LOCK', None) != 'held':
@@ -78,7 +81,7 @@ def main():
     if b'CGSSessionScreenIsLocked' in subprocess.check_output(['ioreg', '-n', 'Root', '-d1', '-a']): sys.exit('unlock the Mac first')
     work = a.keep or pathlib.Path(tempfile.mkdtemp(prefix='rl-stream-')); work.mkdir(parents=True, exist_ok=True); work = work.resolve()
     motion = work / 'motion'
-    subprocess.run(['cc', '-fobjc-arc', '-O2', '-framework', 'AppKit', '-framework', 'QuartzCore', str(pathlib.Path(__file__).with_name('motion.m')), '-o', str(motion)], check=True)
+    subprocess.run(['cc', '-fobjc-arc', '-O2', '-framework', 'AppKit', '-framework', 'QuartzCore', '-framework', 'CoreAudio', str(pathlib.Path(__file__).with_name('motion.m')), '-o', str(motion)], check=True)
     profile = work / 'config'; write_profile(profile, a.port)
     with (profile / 'sunshine.conf').open('a') as conf: conf.writelines(line.replace('=', ' = ', 1) + '\n' for line in a.config)
     log = work / 'host.log'; print('logs in', work, flush=True)
@@ -86,10 +89,22 @@ def main():
         exe = pathlib.Path(a.exe).resolve(strict=True)
         if a.slot:
             subprocess.run([a.slot, 'stage', exe, ROOT / 'rust/web/dist'], check=True)
-            began = time.monotonic()
-            host, took = wait_ready(SlotHost(a.slot, profile, out), a.port, began)
-        else:
-            host, took = start(exe, profile, a.port, out)
+
+        def launch_host():
+            if a.slot:
+                began = time.monotonic()
+                return wait_ready(SlotHost(a.slot, profile, out), a.port, began)[0]
+            return start(exe, profile, a.port, out)[0]
+
+        if a.short:
+            from lifecycle import exercise
+            with subprocess.Popen([str(motion)]) as moving:
+                try:
+                    exercise(a, work, launch_host, motion)
+                finally:
+                    moving.kill()
+            return
+        host = launch_host()
         moving = None
         try:
             moving = subprocess.Popen([str(motion)])
