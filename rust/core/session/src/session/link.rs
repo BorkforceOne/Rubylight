@@ -127,10 +127,32 @@ impl<P, A> Session<P, A> {
         );
         let _ = self.tick_link_rate(now, Duration::ZERO);
     }
-    /// A controller for a stream whose mode changed (0x5532). A bitrate it had
-    /// lowered goes back to the requested one; what it learned about the link
-    /// is forgotten, and a client that took the bitrate over keeps it.
+    /// A new path starts at the requested rate. A client takeover still applies.
     pub fn rebuild_link_rate(&self, stream: &Negotiated, enabled: bool, maximum_kbps: u32) {
+        self.reset_link_rate(stream, enabled, maximum_kbps, false);
+    }
+
+    /// The mode changed on the same path. Apply the carried rate through the
+    /// normal congestion and restore path before encoding the first picture.
+    pub fn rebuild_mode_rates(
+        &self,
+        stream: &Negotiated,
+        enabled: bool,
+        maximum_kbps: u32,
+        (congestion, shadow): (bool, bool),
+    ) {
+        self.reset_link_rate(stream, enabled, maximum_kbps, true);
+        self.rebuild_congestion(stream, congestion, maximum_kbps, shadow);
+        self.tick_link_rate(Instant::now(), Duration::ZERO);
+    }
+
+    fn reset_link_rate(
+        &self,
+        stream: &Negotiated,
+        enabled: bool,
+        maximum_kbps: u32,
+        same_path: bool,
+    ) {
         let mut link = self.link_rate.lock().unwrap();
         // Before the bitrate from before the cut: see `store_limited`.
         self.fec_split_full.store(0, Ordering::Release);
@@ -155,14 +177,21 @@ impl<P, A> Session<P, A> {
         } else {
             stream
         };
-        let rate = link
+        let mut rate = link
             .rate
             .rebuild(enabled, stream, maximum_kbps, self.fec_percent());
+        if same_path && stream.codec != 3 {
+            rate.resume_mode(&link.rate, self.fec_percent(), self.stream_mode().period());
+        }
+        let resumed = rate.state() == butterpollo_media_policy::link_rate::State::Limited;
         self.link_sent
             .set_live(rate.state() != butterpollo_media_policy::link_rate::State::Off);
         *link =
             butterpollo_media_policy::link_control::LinkControl::new(rate, self.link_sent.head());
         drop(link);
+        if resumed {
+            return;
+        }
         self.launch.warnings.clear(LINK_WARNING);
         self.link_notices
             .note_full(self.bitrate.load(Ordering::Acquire));

@@ -58,13 +58,13 @@ pub(super) fn apply_pending_reconfigure(
             if to.fps_millihz != from.fps_millihz {
                 follow_rate_change(thread, runtime_config, prepared, stream, picked);
             }
-            s.rebuild_link_rate(
+            s.set_applied_mode(butterpollo_media_policy::reconfigure::Mode::applied(stream));
+            s.rebuild_mode_rates(
                 stream,
                 runtime_config.link_rate_adaptation(),
                 max_bitrate_kbps(s, runtime_config),
+                congestion_mode(runtime_config),
             );
-            rebuild_congestion(s, stream, runtime_config);
-            s.set_applied_mode(butterpollo_media_policy::reconfigure::Mode::applied(stream));
             recovery.switch(from, Instant::now());
             *rebuild_encoder = true;
         }
@@ -91,8 +91,6 @@ pub(super) fn rollback_mode_switch(
     report_stream_resolution_cap(stream, resolution_cap, &s.launch.warnings);
     // The link rate, and the display or co-op window, were
     // already set for the refused mode.
-    s.rebuild_link_rate(stream, c.link_rate_adaptation(), max_bitrate_kbps(s, c));
-    rebuild_congestion(s, stream, c);
     if (to.width, to.height) != (from.width, from.height) {
         thread.follow_size(prepared, stream.display_size());
     }
@@ -104,6 +102,12 @@ pub(super) fn rollback_mode_switch(
         from,
         butterpollo_media_policy::reconfigure::Mode::applied(stream),
         butterpollo_media_policy::rate_change::Reason::EncoderFailed,
+    );
+    s.rebuild_mode_rates(
+        stream,
+        c.link_rate_adaptation(),
+        max_bitrate_kbps(s, c),
+        congestion_mode(c),
     );
     tracing::info!(
         client = %s.launch.client.name,

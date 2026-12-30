@@ -1454,3 +1454,51 @@ fn only_an_address_change_retires_wifi_progress_even_after_a_mode_rebuild() {
         assert_eq!(progress_cut(&s), (!changed).then_some(156));
     }
 }
+
+#[test]
+fn a_new_resolution_keeps_the_measured_wire_rate_and_can_probe_again() {
+    let s = Session::new(
+        launch("measured-mode", Role::Stream),
+        Negotiated {
+            width: 1920,
+            height: 1080,
+            fps: 60,
+            bitrate_kbps: 60_000,
+            configured_bitrate_kbps: 60_000,
+            ..Default::default()
+        },
+    );
+    s.configure_link_rate(true, 0);
+    s.start_measured(15_000);
+    let initial = s.encoder_bitrate(true);
+    assert!((1..15_000).contains(&initial));
+    let mut mode = s.config.clone();
+    mode.width = 1280;
+    mode.height = 720;
+    s.set_applied_mode(butterpollo_media_policy::reconfigure::Mode::applied(&mode));
+    s.rebuild_mode_rates(&mode, true, 0, (false, false));
+    assert_eq!(s.encoder_bitrate(true), initial);
+    assert_eq!(s.link_rate.lock().unwrap().rate.ceiling_kbps(), 60_000);
+    let start = Instant::now();
+    for ms in (8..=3_000).step_by(8) {
+        recovery_tick(&s, start, ms, 5, true);
+    }
+    assert!(s.encoder_bitrate(false) > initial);
+    s.roamed("127.0.0.2".parse().unwrap(), Instant::now());
+    assert!(s.new_network_path());
+    s.rebuild_link_rate(&mode, true, 0);
+    assert_eq!(s.encoder_bitrate(true), 60_000);
+}
+
+#[test]
+fn a_mode_change_during_a_reported_cut_does_not_announce_a_false_recovery() {
+    let (s, end) = link_session(60, true);
+    ask_for_notices(&s);
+    lose_frames(&s, 50..=54);
+    let at = end + Duration::from_millis(200);
+    let (_, cut) = s.tick_link_rate(at, Duration::from_millis(10)).unwrap();
+    assert!(notice_at(&s, at).unwrap().limited());
+    s.rebuild_mode_rates(&s.config, true, 0, (false, false));
+    assert!(s.bitrate.load(Ordering::Acquire).abs_diff(cut) <= 1);
+    assert!(notice_at(&s, at + Duration::from_secs(2)).is_none_or(|n| n.limited()));
+}
