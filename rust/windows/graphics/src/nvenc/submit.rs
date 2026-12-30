@@ -173,7 +173,7 @@ impl Session {
             && !idr
             && !self.force_idr
             && !metadata_changed
-            && self.needs_idr_rollover(frame);
+            && self.needs_idr_rollover(frame, false);
         if rollover_idr {
             tracing::info!(
                 frame,

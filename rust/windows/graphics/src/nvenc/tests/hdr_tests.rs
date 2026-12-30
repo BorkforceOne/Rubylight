@@ -338,6 +338,10 @@ fn hevc_forces_idr_rollover_before_16bit_poc_overflow_and_skips_other_codecs() -
     assert!(hevc.poll()?[0].idr);
     assert_eq!(hevc.last_idr, 1);
 
+    assert!(!hevc.needs_idr_rollover(rollover - 600, true));
+    assert!(hevc.needs_idr_rollover(rollover - 599, true));
+    assert!(!hevc.needs_idr_rollover(rollover - 599, false));
+
     // Just before the rollover boundary: normal inter frame.
     hevc.next = rollover;
     assert!(!hevc.keyframe(false));

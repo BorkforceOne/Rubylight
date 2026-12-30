@@ -393,8 +393,9 @@ impl Session {
     /// Whether `frame` should force a fresh keyframe to reset HEVC
     /// `PicOrderCntVal` before signed 16-bit rollover (`2^15`), matching AMF
     /// (`Rubylight#213`).
-    pub(super) fn needs_idr_rollover(&self, frame: u64) -> bool {
-        if self.stream.codec != 1 {
+    pub(super) fn needs_idr_rollover(&self, frame: u64, repeat: bool) -> bool {
+        let limit = butterpollo_media_policy::ltr::hevc_rollover_frames(repeat);
+        if self.stream.codec != 1 || frame.saturating_sub(self.last_idr) < limit {
             return false;
         }
         let last_idr = self
@@ -403,9 +404,7 @@ impl Session {
             .rev()
             .find(|pending| pending.idr)
             .map_or(self.last_idr, |pending| pending.frame.max(self.last_idr));
-        last_idr > 0
-            && frame.saturating_sub(last_idr)
-                >= butterpollo_media_policy::ltr::HEVC_POC_ROLLOVER_FRAMES
+        last_idr > 0 && frame.saturating_sub(last_idr) >= limit
     }
     /// Whether the next picture, asked as `idr`, is coded as a keyframe. The
     /// driver emits HDR metadata on keyframes, so a change in the values
@@ -414,7 +413,7 @@ impl Session {
     pub(super) fn keyframe(&self, idr: bool) -> bool {
         idr || self.force_idr
             || self.encoded_metadata() != self.submitted_metadata
-            || self.needs_idr_rollover(self.next)
+            || self.needs_idr_rollover(self.next, false)
     }
 }
 /// A drain's view of a session: its frames in flight and the time it has

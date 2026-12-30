@@ -706,7 +706,9 @@ impl Encoder {
         let needs_idr = idr
             || self.hdr_metadata.needs_idr()
             || self.recover
-            || self.references.needs_idr_rollover(self.index as u64 + 1);
+            || self
+                .references
+                .needs_idr_rollover(self.index as u64 + 1, repeat);
         let must_submit = recovery_submission(needs_idr, self.invalidation_pending());
         match self.wait_capacity(must_submit, output)? {
             CapacityWait::Ready => (),
@@ -726,7 +728,9 @@ impl Encoder {
         let rollover_idr = !idr
             && !self.hdr_metadata.needs_idr()
             && !self.recover
-            && self.references.needs_idr_rollover(self.index as u64 + 1);
+            && self
+                .references
+                .needs_idr_rollover(self.index as u64 + 1, repeat);
         if rollover_idr {
             tracing::info!(
                 frame = self.index as u64 + 1,

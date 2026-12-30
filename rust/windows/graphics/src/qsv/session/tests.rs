@@ -983,7 +983,12 @@ fn hevc_gets_a_keyframe_before_its_picture_order_count_reaches_16_bits() -> Resu
         session.coded.codec = codec;
         let now = Instant::now();
         assert!(session.submit(&mut slot, false, now, now, 0)?.idr);
-        session.frame_index = rollover - 1;
+        session.frame_index = rollover - 601;
+        session.set_repeat(true);
+        assert!(!session.submit(&mut slot, false, now, now, 0)?.idr);
+        assert_eq!(session.submit(&mut slot, false, now, now, 0)?.idr, keyframe);
+        session.set_repeat(false);
+        session.frame_index = session.last_idr_frame + rollover - 1;
         for expected in [false, keyframe, false] {
             assert_eq!(
                 session.submit(&mut slot, false, now, now, 0)?.idr,
