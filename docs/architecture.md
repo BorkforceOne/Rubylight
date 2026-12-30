@@ -188,10 +188,13 @@ automatically. Work sessions, described below, open with software and say so.
 
 On AMD, the host checks DMA-BUF import through conversion and the VA surface wait.
 It asks VA-API for the requested encode profile, entry point and size limits without
-opening a codec. Packed ANNOUNCE uses the advertised startup result. Child checks
-hold a lease in the parent. A stream waits up to two seconds for a check or closing
-worker on its render node. Simultaneous active streams can still share it. A clean
-first-picture refusal can change capture to shared memory on the same encoder.
+opening a codec. Packed ANNOUNCE checks the full coded size before PLAY. A busy
+card defers a check. A crashed or hung child pauses that card and the parent
+keeps its lease until the child exits. A stream waits up to two seconds for a
+check or closing worker on its render node. Active streams can still share it.
+A clean first-picture failure can move that capture to shared memory on the
+same encoder. Only a confirmed buffer incompatibility affects later captures.
+Each affected stream shows a notice.
 
 The Linux host maps one small file per AMD render node and profile in the login’s
 runtime directory, with the profile as a fallback. The encoder records an outstanding
@@ -200,7 +203,8 @@ same boot a lost context or a picture pending for at least one second at the las
 heartbeat pauses checks on that card. Another host holding the file also blocks it.
 Missing storage disables the note. A live AMD stall requires two seconds of polling
 without a gap over half a second. **Try again** releases the pause once the workers
-have closed. A native driver I/O failure still requires restarting Rubylight.
+have closed. A native driver I/O failure blocks the affected render node until
+Rubylight restarts. Home shows the pause for the selected card.
 
 [The shared UDP transport](../rust/transport/src) owns batching, per-frame retry limits and
 reply address selection. Only socket operations, control messages and timers are platform

@@ -307,11 +307,14 @@ Work opens all the same, and Rubylight's start page says why:
   On Sway and other wlroots desktops, a turned or mirrored monitor goes through shared memory.
 - On AMD the host checks that the driver supports the requested codec and size.
   If the first direct encode fails cleanly, the host can try shared memory during the
-  same launch. The stream shows a notice and continues to use the selected GPU.
+  same launch. Each affected stream shows a notice and keeps using the selected
+  GPU. If the driver was only busy, the next stream tries direct capture again.
 - After two seconds of continuous polling without a picture, Rubylight stops streams
   on the affected AMD card. Check the system log for a graphics driver reset. On a
   Radeon 780M the kernel can report `vcn_unified_0 timeout`. A driver that crashed
-  during a stream can leave the card paused on the next launch too.
+  during a stream can leave the card paused on the next launch too. A codec
+  check that crashes or hangs also pauses that card. You can still select
+  another card or use software encoding.
 - Close any other copy of Rubylight using the same profile. When the driver responds
   again, choose **Try again** on Home. If the card stays paused, restart the PC.
   Without the console, the same retry is available through the
