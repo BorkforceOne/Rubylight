@@ -255,3 +255,18 @@ fn pq_four_to_three_reduction_keeps_each_columns_share_of_light() {
         }
     }
 }
+
+#[test]
+fn pyrowave_worker_builds_every_scale_before_ready() {
+    unsafe extern "C" {
+        fn rl_test_worker_prime(hdr: i32) -> i32;
+    }
+    for hdr in [0, 1] {
+        // SAFETY: the fixture owns its Vulkan device and all test pictures.
+        match unsafe { rl_test_worker_prime(hdr) } {
+            0 => (),
+            1 => eprintln!("SKIPPED: no Vulkan device, even on the CPU"),
+            _ => panic!("worker left shaders to build after ready, HDR {hdr}"),
+        }
+    }
+}

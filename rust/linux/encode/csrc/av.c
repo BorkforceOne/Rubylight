@@ -843,8 +843,9 @@ int rl_worker_prime(struct rl_av *e)
 		.format = AV_PIX_FMT_BGR0, .width = 64, .height = 64,
 		.data = { (uint8_t *)black }, .linesize = { 64 * 4 } }, 0) < 0) goto done;
 	e->convert = rl_convert_open(e->vulkan, &e->s, wave_format(&e->s), RL_PLANAR, 0, error, sizeof(error));
-	/* Once at the picture's own size and once made smaller, which has a shader of its own. */
-	ok = e->convert != NULL;
+	/* A desktop can change size or switch to PQ after the worker is ready.
+	 * Build every variant outside the reply deadline, then exercise both sizes. */
+	ok = e->convert && rl_convert_prime(e->convert) >= 0;
 	for (int i = 0; ok && i < 2; i++) {
 		const struct rl_view view = { .active = { 0, 0, i ? 32 : 0, i ? 32 : 0 } };
 		av_frame_unref(planes);
@@ -855,6 +856,18 @@ done:
 	av_frame_free(&rgb);
 	av_buffer_unref(&frames);
 	return ok;
+}
+
+/* Run the worker's real startup without the optional wavelet SDK. */
+int rl_test_worker_prime(int hdr)
+{
+	struct rl_av e = { .card = current_card, .s = { .width = 96, .height = 96, .ten_bit = hdr,
+		.matrix = hdr ? AVCOL_SPC_BT2020_NCL : AVCOL_SPC_BT709, .transfer = hdr ? AVCOL_TRC_SMPTE2084 : AVCOL_TRC_BT709 } };
+	if (av_hwdevice_ctx_create(&e.vulkan, AV_HWDEVICE_TYPE_VULKAN, NULL, NULL, 0) < 0) return 1;
+	int ready = rl_worker_prime(&e) && rl_convert_prime(e.convert) == 0;
+	int closed = rl_convert_close(e.convert);
+	av_buffer_unref(&e.vulkan);
+	return ready && closed ? 0 : -1;
 }
 
 /* The way through Vulkan: the source is mapped into it and a shader of ours writes the planes. */

@@ -181,6 +181,17 @@ static VkResult build(struct rl_convert *c, unsigned index)
 	return r;
 }
 
+int rl_convert_prime(struct rl_convert *c)
+{
+	int built = 0;
+	for (unsigned i = 0; i < sizeof(c->pipelines) / sizeof(*c->pipelines); ++i) {
+		if (c->pipelines[i]) continue;
+		if (vk_result(build(c, i)) != VK_SUCCESS) return -1;
+		++built;
+	}
+	return built;
+}
+
 static int make_pipeline(struct rl_convert *c, char *error, size_t room)
 {
 	const int warp = c->target == RL_WARP;
