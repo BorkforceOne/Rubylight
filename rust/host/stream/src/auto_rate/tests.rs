@@ -74,6 +74,14 @@ fn the_paired_address_has_to_answer_and_still_have_permission() {
         panic!()
     };
     assert_eq!(ticket, token);
+    let other = UdpSocket::bind("127.0.0.1:0").unwrap();
+    receive(h, &sender, &hello, other.local_addr().unwrap(), None);
+    receive(h, &sender, &hello, addr, None);
+    assert_eq!(socket.recv(&mut reply).unwrap(), wire::HEADER);
+    assert_eq!(
+        Message::decode(&reply),
+        Some((token, Message::Challenge(nonce)))
+    );
     receive(
         h,
         &sender,
