@@ -181,6 +181,12 @@ impl CurtainHandle {
         sample
     }
 
+    pub fn signal_stop(&self) {
+        if let Some(shutdown) = &self.shutdown {
+            shutdown.set();
+        }
+    }
+
     pub fn take_loss(&self) -> bool {
         std::mem::take(&mut self.coverage.lock().unwrap().lost)
     }
@@ -264,9 +270,7 @@ impl Drop for CurtainHandle {
         // Signal by event, never by thread id: the manual-reset event stays
         // valid (and harmless) even if the worker already exited, and wakes
         // its message loop immediately if it has not.
-        if let Some(shutdown) = &self.shutdown {
-            shutdown.set();
-        }
+        self.signal_stop();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
@@ -278,13 +282,14 @@ pub fn current_monitor_rects() -> Result<Vec<MonitorRect>> {
     crate::desktop::on_input_desktop(monitor_rects)
 }
 
+type LayoutReply = mpsc::SyncSender<Result<Vec<MonitorRect>>>;
+
 /// One outstanding driver call for the whole process. The HWND owner must
 /// always get back to its shutdown event, even when QueryDisplayConfig hangs.
 fn read_layout(timeout: Duration) -> Result<Vec<MonitorRect>> {
-    type Reply = mpsc::SyncSender<Result<Vec<MonitorRect>>>;
-    static READER: std::sync::OnceLock<mpsc::SyncSender<Reply>> = std::sync::OnceLock::new();
+    static READER: std::sync::OnceLock<mpsc::SyncSender<LayoutReply>> = std::sync::OnceLock::new();
     let reader = READER.get_or_init(|| {
-        let (tx, rx) = mpsc::sync_channel::<Reply>(1);
+        let (tx, rx) = mpsc::sync_channel::<LayoutReply>(1);
         let _ = thread::Builder::new()
             .name("curtain-layout".into())
             .spawn(move || {
@@ -294,12 +299,28 @@ fn read_layout(timeout: Duration) -> Result<Vec<MonitorRect>> {
             });
         tx
     });
+    query_layout(reader, timeout)
+}
+
+fn query_layout(
+    reader: &mpsc::SyncSender<LayoutReply>,
+    timeout: Duration,
+) -> Result<Vec<MonitorRect>> {
     let (tx, rx) = mpsc::sync_channel(1);
     reader
         .try_send(tx)
         .map_err(|_| anyhow::anyhow!("monitor query busy"))?;
     rx.recv_timeout(timeout)
         .context("monitor query timed out")?
+}
+
+#[test]
+fn stalled_driver_cannot_block_the_popup_owner_or_queue_unbounded_queries() {
+    let (reader, stalled) = mpsc::sync_channel(1);
+    assert!(query_layout(&reader, Duration::ZERO).is_err());
+    assert!(query_layout(&reader, Duration::ZERO).is_err());
+    assert!(stalled.try_recv().unwrap().send(Ok(vec![])).is_err());
+    assert!(stalled.try_recv().is_err());
 }
 
 fn monitor_rects() -> Result<Vec<MonitorRect>> {

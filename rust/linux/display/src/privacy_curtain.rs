@@ -202,6 +202,10 @@ impl CurtainHandle {
         sample
     }
 
+    pub fn signal_stop(&self) {
+        self.stop.dismiss();
+    }
+
     pub fn needs_retry(&self) -> bool {
         self.worker.is_finished() || self.stop.stopped.load(Ordering::Acquire)
     }
