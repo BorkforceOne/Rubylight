@@ -483,9 +483,11 @@ pub(super) fn apply_input(
         .is_some_and(Injector::queued_desktop_input);
     #[cfg(not(windows))]
     let queued = false;
-    if !queued && measured {
+    if !queued {
         p.inject_max = p.inject_max.max(injected - injecting);
-        note_delivery(s, &p.inputs, received, injected);
+        // Input that reached no injector still moved the client's own pointer: it has to hear
+        // where the PC's stayed. It says nothing about the time injection takes.
+        note_delivery(s, &p.inputs, received.filter(|_| measured), injected);
     }
     if let Some(reason) = batch.refused {
         tracing::warn!(client = %s.launch.client.name, "{reason}");
