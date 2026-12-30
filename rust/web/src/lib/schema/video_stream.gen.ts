@@ -253,7 +253,7 @@ export const settings: Setting[] = [
     key: 'packet_pacing',
     label: 'Packet pacing',
     description: 'Controls how evenly video packets are spaced on the network. Set a fixed Mbps limit only for networks that drop traffic bursts.',
-    details: 'Automatic enables adaptive pacing on Wi-Fi/cellular clients (H.264/HEVC/AV1) and route pacing on wired links. Always uses adaptive pacing for all streams including PyroWave. Off uses route pacing with loss fallback. A numeric value in Mbps sets a fixed pacing cap. Reconnect to apply.',
+    details: 'Automatic enables adaptive pacing on Wi-Fi/cellular clients (H.264/HEVC/AV1) and route pacing on wired links. Always uses adaptive pacing for all streams including PyroWave. Off always keeps route pacing, even after losses or with a small receive buffer. A numeric value in Mbps sets a fixed pacing cap. Reconnect to apply.',
     category: 'video',
     group: 'Bitrate and network',
     control: { kind: 'text', presets: [{ value: 'auto', label: 'Automatic (adaptive for Wi-Fi devices)' }, { value: 'always', label: 'Always adaptive' }, { value: 'off', label: 'Off' }], placeholder: '120 Mbps' },

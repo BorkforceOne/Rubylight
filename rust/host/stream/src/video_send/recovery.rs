@@ -194,8 +194,8 @@ impl PacingConfig {
         }
     }
 
-    /// The receive buffer the sending rate keeps to. `packet_pacing = off` means off (#476): only
-    /// a loss still slows such a stream.
+    /// The receive buffer the sending rate keeps to. `packet_pacing = off` means off (#476), as it
+    /// does for the slower pace after a loss (`Config::keyframe_loss_pacing`).
     pub(crate) fn recv_buf_kib(self, reported: u32) -> u32 {
         if self.manual_pacing_kbps > 0 || self.wan_pacing {
             reported

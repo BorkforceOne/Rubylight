@@ -272,8 +272,7 @@ fn ordinary_pictures_never_wait_for_the_receive_window() {
     }
 }
 
-/// #476: with Off, no picture keeps to the receive buffer. After a loss the stream slows as it does
-/// for every other device.
+/// #476: with Off, neither the receive buffer nor lost pictures slow the stream.
 #[test]
 fn off_has_no_receive_buffer_limit() {
     let fixture = crate::state::test_support::Fixture::new();
@@ -298,8 +297,18 @@ fn off_has_no_receive_buffer_limit() {
         let config = Config::parse(&format!("packet_pacing={value}")).unwrap();
         session.configure_keyframe_loss(configure(&session, &config));
         if lost {
-            *session.keyframe_loss.lock().unwrap() =
-                butterpollo_media_policy::keyframe_loss::KeyframeLoss::remembered("test");
+            session.keyframe_loss.lock().unwrap().sending_at(
+                1,
+                true,
+                Instant::now() - Duration::from_secs(1),
+            );
+            session
+                .stats
+                .video_frame
+                .store(40, std::sync::atomic::Ordering::Release);
+            for frame in [10, 20, 30] {
+                session.record_fec_status(&loss_fec_report(frame));
+            }
         }
         let pacing = PacingConfig::from_config(&config, false);
         let ordinary = pace_with(&session, pacing, &packetizer, period, peer, route);
@@ -309,5 +318,6 @@ fn off_has_no_receive_buffer_limit() {
     };
     assert_eq!(paces(256, "off", false), (800_000_000, 800_000_000));
     assert_eq!(paces(256, "auto", false), (98_304_000, 98_304_000));
-    assert_eq!(paces(256, "off", true), paces(4096, "off", true));
+    assert_eq!(paces(256, "off", true), (800_000_000, 800_000_000));
+    assert!(paces(4096, "auto", true).0 < 800_000_000);
 }
