@@ -239,8 +239,7 @@ pub fn focus_menu(pid: u32) -> bool {
 pub fn can_restore_desktop() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_SHUTTINGDOWN};
     // SAFETY: GetSystemMetrics reads only the given system metric.
-    (unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } == 0)
-        && crate::process::active_user_desktop()
+    (unsafe { GetSystemMetrics(SM_SHUTTINGDOWN) } == 0) && crate::process::active_user_desktop()
 }
 
 /// Start the resolved executable in the signed-in user's session, without
