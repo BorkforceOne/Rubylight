@@ -639,6 +639,8 @@ mod tests {
 
     #[test]
     fn hdmi_snapshot_follows_the_selected_display_including_physical_fallback() {
+        use butterpollo_media_policy::display_policy::DisplayRequest;
+
         let f = crate::state::test_support::Fixture::new();
         let launch = f.launch(f.client(u32::MAX), Role::Stream);
         let remote = f.launch(f.client(u32::MAX), Role::RemoteMonitor);
@@ -653,7 +655,7 @@ mod tests {
                 "dd_configuration_option={physical}\nvirtual_display_layout={virtual_layout}"
             ))
             .unwrap();
-            let mut request = butterpollo_media_policy::display_policy::DisplayRequest {
+            let mut request = DisplayRequest {
                 resolution: None,
                 refresh: None,
                 prefer_highest: false,
@@ -666,13 +668,17 @@ mod tests {
             if physical == "disabled" {
                 continue;
             }
-            let real = |r| may_disconnect_audio(&launch, None, &config, None, false, r);
+            let real =
+                |r: &DisplayRequest| may_disconnect_audio(&launch, None, &config, None, false, r);
             request.resolution = Some((3840, 2160));
             assert!(real(&request));
             request.resolution = None;
             request.refresh = Some(120_000);
             assert!(real(&request));
             request.refresh = None;
+            request.prefer_highest = true;
+            assert!(real(&request));
+            request.prefer_highest = false;
             request.hdr = Some(true);
             assert!(real(&request));
             assert_eq!(
