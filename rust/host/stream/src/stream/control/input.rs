@@ -515,13 +515,18 @@ pub(super) fn apply_input(
 }
 
 /// Release already injected input, including controllers and delayed button taps.
-pub(super) fn release_input(_h: &Shared, p: &mut ControlPeer) {
+/// With `revoke` what still waits is dropped, otherwise a paste finishes.
+pub(super) fn release_input(_h: &Shared, p: &mut ControlPeer, revoke: bool) {
     #[cfg(any(test, feature = "test-support"))]
     if let Some(fixture) = _h.reconnect_fixture() {
         fixture.input_releases.fetch_add(1, Ordering::Release);
     }
     if let Some(injector) = &mut p.injector {
-        injector.release_all();
+        if revoke {
+            injector.revoke_all();
+        } else {
+            injector.release_all();
+        }
     }
     if let Some(player) = &p.coop {
         player.release_all();
@@ -555,7 +560,7 @@ fn follow_guest_access(h: &Shared, p: &mut ControlPeer) {
     if let Some(cache) = &mut p.announcements {
         cache.require_replay();
     }
-    release_input(h, p);
+    release_input(h, p, true);
 }
 
 /// Lets go of the input kinds in `kind`: mouse handoffs release only mouse/pointer state so held

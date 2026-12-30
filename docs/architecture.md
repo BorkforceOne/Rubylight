@@ -346,7 +346,8 @@ modifier press and release. A controller update goes straight to the controller 
 The desktop worker opens the virtual devices before processing the first queued input.
 It owns the state used to route a release back to the device that
 accepted its press. Disconnect, suspension and loss of permission cancel pending
-input and release held controls on that worker.
+input and release held controls on that worker. A second without packets and the opening
+Couch Menu release held controls after the pending input.
 [Pending input](../rust/windows/io/src/input/worker/queue.rs) combines neighbouring
 moves and wheel deltas without crossing a click, key or state change. Moves from
 different fingers can interleave. There is one pending refresh. The worker drains

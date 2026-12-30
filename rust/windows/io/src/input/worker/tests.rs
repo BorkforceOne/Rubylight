@@ -369,7 +369,15 @@ fn stalled_absolute_drag_releases_at_b_before_moving_to_c() -> Result<()> {
     Ok(())
 }
 
-fn revoke_with_paste(disconnect: bool, pointer_only: bool) -> Result<()> {
+#[derive(Clone, Copy, PartialEq)]
+enum End {
+    Disconnect,
+    Pointer,
+    Release,
+    Revoke,
+}
+
+fn end_with_paste(end: End) -> Result<()> {
     let second = Duration::from_secs(2);
     let (tx, rx) = mpsc::channel();
     let mut peer = Injector::new("", "vhf")?;
@@ -393,14 +401,14 @@ fn revoke_with_paste(disconnect: bool, pointer_only: bool) -> Result<()> {
         button: 2,
         down: true,
     })?;
-    if disconnect {
+    if end == End::Disconnect {
         drop(peer);
         go.send(())?;
     } else {
-        if pointer_only {
-            peer.release_for_handoff(false);
-        } else {
-            peer.release_all();
+        match end {
+            End::Pointer => peer.release_for_handoff(false),
+            End::Release => peer.release_all(),
+            _ => peer.revoke_all(),
         }
         let (done, drained) = mpsc::channel();
         peer.desktop
@@ -414,28 +422,44 @@ fn revoke_with_paste(disconnect: bool, pointer_only: bool) -> Result<()> {
     let reports = rx.into_iter().collect::<Vec<_>>();
     let up = (KEYEVENTF_KEYUP.0, -1);
     let end_drag = (MOUSEEVENTF_LEFTUP.0, 0);
-    if pointer_only {
-        assert_eq!(reports[0], end_drag);
-        assert_eq!(reports.len(), 402);
-        assert_eq!(reports[401], up);
-    } else {
-        assert_eq!(reports.len(), 2);
-        assert_eq!(reports, [up, end_drag]);
+    match end {
+        End::Pointer => {
+            assert_eq!(reports[0], end_drag);
+            assert_eq!(reports.len(), 402);
+            assert_eq!(reports[401], up);
+        }
+        End::Release => {
+            // Every character down and up, the click, then all three let go.
+            assert_eq!(reports.len(), 404);
+            assert!(reports[..400].iter().all(|(_, x)| *x == -1));
+            assert_eq!(reports[400], (MOUSEEVENTF_MIDDLEDOWN.0, 0));
+            for release in [up, end_drag, (MOUSEEVENTF_MIDDLEUP.0, 0)] {
+                assert!(reports[401..].contains(&release), "{reports:?}");
+            }
+        }
+        _ => assert_eq!(reports, [up, end_drag]),
     }
     Ok(())
 }
 
 #[test]
 fn disconnect_discards_paste_and_click_and_releases_held_controls() -> Result<()> {
-    revoke_with_paste(true, false)
+    end_with_paste(End::Disconnect)
 }
 
 #[test]
-fn release_all_discards_paste_and_click_before_role_change() -> Result<()> {
-    revoke_with_paste(false, false)
+fn revoke_all_discards_paste_and_click_before_role_change() -> Result<()> {
+    end_with_paste(End::Revoke)
+}
+
+/// A second of network silence and the opening Couch Menu only let go: the PC
+/// already has the whole text.
+#[test]
+fn release_all_types_the_whole_paste_before_it_lets_go() -> Result<()> {
+    end_with_paste(End::Release)
 }
 
 #[test]
 fn pointer_release_precedes_paste_but_preserves_all_text() -> Result<()> {
-    revoke_with_paste(false, true)
+    end_with_paste(End::Pointer)
 }
