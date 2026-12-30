@@ -1,0 +1,1 @@
+- **Windows controls.** A slow mouse, keyboard or touchpad driver is less likely to delay other players or your controller. Shortcuts such as Ctrl+click keep their order.

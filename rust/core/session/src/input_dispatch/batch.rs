@@ -517,7 +517,7 @@ impl<T: Target> Dispatch<T> {
     }
 }
 
-fn is_gamepad_event(e: &Event) -> bool {
+pub fn is_gamepad_event(e: &Event) -> bool {
     matches!(
         e,
         Event::Controller { .. }

@@ -139,7 +139,13 @@ impl Injector {
     /// The stream's size, so absolute input skips the bars around a display of
     /// another shape, as the encoder adds them.
     pub fn set_stream_size(&mut self, width: u32, height: u32) {
-        self.stream = (width > 0 && height > 0).then_some((width, height));
+        let size = (width > 0 && height > 0).then_some((width, height));
+        if self.stream != size
+            && let Some(worker) = &self.desktop
+        {
+            worker.update(move |i| i.set_stream_size(width, height));
+        }
+        self.stream = size;
     }
     /// Where the display's picture sits in the stream, when it does not fill it.
     pub(super) fn picture(&self) -> Option<(Size, Picture)> {
@@ -208,6 +214,10 @@ impl Injector {
     /// Map absolute input onto `output` from now on: the stream's display can
     /// be created, recreated or renamed after input began.
     pub fn set_output(&mut self, output: &str) {
+        if let Some(worker) = &self.desktop {
+            let output = output.to_owned();
+            worker.update(move |i| i.set_output(&output));
+        }
         if output.is_empty() {
             return;
         }
@@ -248,8 +258,13 @@ impl Injector {
         if hold == self.resizing {
             return;
         }
+        if let Some(worker) = &self.desktop {
+            worker.update(move |i| i.hold_positions(hold));
+        }
         if hold {
-            self.release_mouse();
+            if self.desktop.is_none() {
+                self.release_mouse();
+            }
             self.resizing = true;
             return;
         }

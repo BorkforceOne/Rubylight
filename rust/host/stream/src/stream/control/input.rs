@@ -286,12 +286,29 @@ pub(super) fn ensure_input_ready(
         } else {
             &output
         };
-        match Injector::new_options_reported(
+        #[cfg(windows)]
+        let injector = {
+            let session = Arc::downgrade(s);
+            Injector::new_control(
+                target,
+                config::gamepad_setting(&c),
+                &c,
+                s.launch.warnings.clone(),
+                move |events, received, injected| {
+                    if let Some(session) = session.upgrade() {
+                        note_delivery(&session, events, received, injected);
+                    }
+                },
+            )
+        };
+        #[cfg(not(windows))]
+        let injector = Injector::new_options_reported(
             target,
             config::gamepad_setting(&c),
             &c,
             s.launch.warnings.clone(),
-        ) {
+        );
+        match injector {
             Ok(mut i) => {
                 i.set_feedback_waker(control_wake.clone());
                 i.set_client_controller_allowed(
@@ -385,6 +402,24 @@ pub(super) fn follow_session(h: &Shared, p: &mut ControlPeer, s: &Session) {
     }
 }
 
+/// Record completed desktop input, including time spent waiting for the
+/// driver. Only a capture after injection can prove the cursor was held.
+fn note_delivery(
+    s: &Session,
+    events: &[input::Input],
+    received: Option<Instant>,
+    injected: Instant,
+) {
+    s.client_cursor.note_mouse_input(events, injected);
+    if let Some(received) = received {
+        s.stats
+            .input_latency
+            .lock()
+            .unwrap()
+            .record(injected.saturating_duration_since(received));
+    }
+}
+
 /// Applies `p`'s queued input: a co-op player's goes to its slot, and otherwise the
 /// couch menu takes what it needs and the game gets the rest. `received` is when the
 /// pass read its first datagram; the wait to injection goes to `stream timings`.
@@ -424,22 +459,24 @@ pub(super) fn apply_input(
     if s.launch.nucleus.is_none() && p.injector.is_some() {
         crate::mcp_bridge::note_stream_input(h, &p.inputs);
     }
+    #[cfg(windows)]
+    if let Some(i) = &mut p.injector {
+        i.begin_input_pass(received);
+    }
     let injecting = Instant::now();
     let batch =
         crate::couch_menu::apply_batch(&mut p.couch, p.injector.as_mut(), &mut p.inputs, injecting);
     let injected = Instant::now();
-    // Automatic mouse mode: record injected mouse input with the post-injection timestamp so only
-    // a genuinely post-injection capture sample can prove the PC held the cursor against it.
-    if s.client_cursor.state_session() {
-        s.client_cursor.note_mouse_input(&p.inputs, injected);
-    }
     p.inject_max = p.inject_max.max(injected - injecting);
-    if measured && let Some(received) = received {
-        s.stats
-            .input_latency
-            .lock()
-            .unwrap()
-            .record(injected.saturating_duration_since(received));
+    #[cfg(windows)]
+    let queued = p
+        .injector
+        .as_ref()
+        .is_some_and(Injector::queued_desktop_input);
+    #[cfg(not(windows))]
+    let queued = false;
+    if !queued && measured {
+        note_delivery(s, &p.inputs, received, injected);
     }
     if let Some(reason) = batch.refused {
         tracing::warn!(client = %s.launch.client.name, "{reason}");

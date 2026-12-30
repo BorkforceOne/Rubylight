@@ -306,6 +306,15 @@ The host keeps an explicit session state (idle, preparing, launching, streaming,
 
 Audio uses [WASAPI loopback capture and Opus encoding](../rust/windows/io/src/audio.rs) on its own worker. Client input follows the control path back to Windows. [Virtual controllers have a separate worker](../rust/core/session/src/gamepad_thread.rs), so a blocking controller-driver call does not hold up keyboard, mouse or touch input. [Control messages](control-messages.md) and [microphone transport](microphone.md) describe Rubylight's client extensions.
 
+On Windows, each ENet peer has one [desktop input worker](../rust/windows/io/src/input/worker.rs).
+Key, mouse, touch and pen events share its queue so a click stays between the same
+modifier press and release. A controller update goes straight to the controller worker.
+The desktop worker owns the state used to route a release back to the device that
+accepted its press. On disconnect it drains the queue and releases held controls.
+The queue can hold 256 batches. If the driver stops responding long enough to fill
+it, the producer waits for space to preserve every release. The stream timing field
+`input_receive_to_injected_ms` includes the queue and the desktop driver call.
+
 ## Stream extensions
 
 Each of these sits beside the paths above; none replaces one.

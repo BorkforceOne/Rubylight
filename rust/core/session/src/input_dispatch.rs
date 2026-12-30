@@ -11,6 +11,7 @@ use std::{
 };
 
 mod batch;
+pub use batch::is_gamepad_event;
 mod coordinates;
 use butterpollo_input_policy::keyboard_layout::SCANCODES;
 pub use coordinates::{Mapping, Picture, Rect, Size, on_display};
@@ -445,6 +446,17 @@ impl<R, L, D: Driver> State<R, L, D> {
         }
         self.gamepads = Some(gamepads);
     }
+    /// The desktop worker may use the controller thread's Guide override.
+    /// Its owner alone activates, parks and changes the feedback waker.
+    #[cfg(windows)]
+    pub fn share_for_guide(&mut self, pads: Arc<GamepadThread<D>>) {
+        self.gamepads = Some(pads);
+    }
+    pub fn release_gamepads(&self) {
+        if let Some(gamepads) = &self.gamepads {
+            gamepads.release_all();
+        }
+    }
     pub fn detach_gamepads(&mut self) {
         if let Some(gamepads) = &self.gamepads {
             gamepads.park();
@@ -592,9 +604,7 @@ impl<T: Target> Dispatch<T> {
         }
     }
     pub fn release_all(&mut self) {
-        if let Some(gamepads) = &self.gamepads {
-            gamepads.release_all();
-        }
+        self.release_gamepads();
         if let Err(error) = self.release_pointers_with(true) {
             tracing::warn!(%error, "input cleanup incomplete");
         }
