@@ -1,0 +1,1 @@
+- **Clipboard images** and file transfers can be turned on or off during a stream. The change now counts in both directions without a reconnect.
