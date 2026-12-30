@@ -33,6 +33,7 @@ const source = { text: 'This guide on GitHub', href: sourceOf(guide.file) }
   <Frame title={text.title} headings={text.headings} seed={section?.hills ?? 14.5} shelf="Guides">
     <Trail slot="crumbs" way={[{ text: name, href: home, mark: guide.product }, ...(section ? [{ text: section.title, href: `${home}#${section.id}` }] : [])]} />
     <Shelf slot="shelf" name={`${name} guides`} product={guide.product} homes={homes} groups={groups} here={guide.address} />
+    {guide.file === 'docs/getting-started.md' && <p>On a Mac? <a href="/docs/macos/">Start here to stream from your Mac.</a></p>}
     <Fragment set:html={text.html} />
     <Onward slot="end" source={source} before={link(before)} after={link(after)} />
   </Frame>

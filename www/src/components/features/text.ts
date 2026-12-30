@@ -60,6 +60,7 @@ const from: Record<NonNullable<Feature['pc']>, Text> = {
   windows: { en: ', from a Windows PC', de: ', von einem Windows-PC aus' },
   windows11: { en: ', from Windows 11', de: ', von Windows 11 aus' },
   editions: { en: ', from Windows Pro, Education or Enterprise', de: ', von Windows Pro, Education oder Enterprise aus' },
+  mac: { en: ', from a Mac', de: ', vom Mac aus' },
   linux: { en: ', from a Linux PC', de: ', von einem Linux-PC aus' },
 }
 
@@ -68,6 +69,7 @@ const machines: Record<NonNullable<Feature['pc']>, Text> = {
   windows: { en: 'PC with Windows', de: 'PC mit Windows' },
   windows11: { en: 'PC with Windows 11', de: 'PC mit Windows 11' },
   editions: { en: 'PC with Windows Pro', de: 'PC mit Windows Pro' },
+  mac: { en: 'Mac with Apple silicon', de: 'Mac mit Apple-Chip' },
   linux: { en: 'PC with Linux', de: 'PC mit Linux' },
 }
 

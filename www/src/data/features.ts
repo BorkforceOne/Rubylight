@@ -84,7 +84,7 @@ export interface Feature {
   text: Text
   on: Where
   /** The system it takes on the PC, if not every one will do. */
-  pc?: 'windows' | 'windows11' | 'editions' | 'linux'
+  pc?: 'windows' | 'windows11' | 'editions' | 'linux' | 'mac'
   /** The guide behind /docs/, with its heading. */
   guide: string
   /** The version that brought it, for the mark "New in ...". Only the current one is shown. */
@@ -455,8 +455,8 @@ export const features: Feature[] = [
     area: 'picture',
     name: { en: 'Unfold it, and the game follows', de: 'Klapp es auf, und das Spiel macht mit' },
     text: {
-      en: 'Open or close a foldable while you play, and the PC’s screen takes the new shape without a new connection.',
-      de: 'Klapp dein Foldable beim Spielen auf oder zu, und der Bildschirm am PC nimmt die neue Form an, ohne neu zu verbinden.',
+      en: 'Open or close your phone without reconnecting. On supported Android foldables, use the outer screen for four buttons while you play inside.',
+      de: 'Klapp dein Handy auf oder zu, ohne neu zu verbinden. Auf unterstützten Android-Foldables spielst du innen und belegst den Außenbildschirm mit vier Tasten.',
     },
     on: ['android'],
     guide: 'nightjar/video-and-latency/#foldables',
@@ -571,8 +571,8 @@ export const features: Feature[] = [
     area: 'sound',
     name: { en: 'Join the voice chat', de: 'Beim Sprachchat mitreden' },
     text: {
-      en: 'The microphone in your phone, headset or laptop works on the PC as if it were plugged in there.',
-      de: 'Das Mikrofon von Handy, Headset oder Laptop funktioniert am PC, als wäre es dort eingesteckt.',
+      en: 'Use your phone, headset or laptop microphone on Windows without Steam. In Setup, install USB audio and haptics support.',
+      de: 'Nutze das Mikrofon von Handy, Headset oder Laptop unter Windows auch ohne Steam. Installiere im Setup die Unterstützung für USB-Audio und Haptik.',
     },
     on: [...both, 'ios'],
     guide: 'microphone/',
@@ -982,12 +982,24 @@ export const features: Feature[] = [
     guide: 'everyday-use/#games-and-apps',
   },
   {
+    id: 'mac-host',
+    area: 'games',
+    name: { en: 'Stream from your Mac', de: 'Streame von deinem Mac' },
+    text: {
+      en: 'Play games from Steam, Epic, GOG and Heroic or use your whole desktop. A virtual display matches the size and refresh rate of your device.',
+      de: 'Spiel deine Spiele aus Steam, Epic, GOG und Heroic oder nutze den ganzen Desktop. Ein virtuelles Display übernimmt Größe und Bildrate deines Geräts.',
+    },
+    on: 'any',
+    guide: 'macos/',
+    pc: 'mac',
+  },
+  {
     id: 'linux-pc',
     area: 'games',
     name: { en: 'Your Linux PC streams, too', de: 'Auch dein Linux-PC streamt' },
     text: {
-      en: 'One line installs Rubylight on Ubuntu, Debian, Fedora, openSUSE, Arch or SteamOS. Then your games, or the whole desktop, are on every screen. New versions install right from Nightjar.',
-      de: 'Eine Zeile installiert Rubylight auf Ubuntu, Debian, Fedora, openSUSE, Arch oder SteamOS. Danach sind deine Spiele oder dein Desktop auf jedem Bildschirm. Updates startest du aus Nightjar.',
+      en: 'Choose a connected monitor even when it’s off. For a steady frame rate even on a still desktop, choose Constant under Picture → Frame pacing.',
+      de: 'Wähl einen angeschlossenen Monitor, auch wenn er aus ist. Für eine gleichmäßige Bildrate auch auf einem ruhenden Desktop wähl unter Bild → Frame-Pacing die Option „Konstant“.',
     },
     on: 'any',
     guide: 'linux-install/',
@@ -1263,8 +1275,8 @@ export const features: Feature[] = [
     area: 'playing',
     name: { en: 'The Control Center', de: 'Das Kontrollzentrum' },
     text: {
-      en: 'One row along the bottom, and the game stays bright behind it. Change the picture and see it at once, or choose “More” for sound, clips, guests and everything else.',
-      de: 'Eine Reihe am unteren Rand, und das Spiel bleibt dahinter hell. Änder das Bild und sieh es sofort, oder wähl „Mehr“ für Ton, Clips, Gäste und alles andere.',
+      en: 'Pin up to seven actions on the first page or choose a compact panel. You can edit both while you play.',
+      de: 'Leg bis zu sieben Aktionen auf die erste Seite oder wähl die kompakte Ansicht. Das geht auch mitten im Spiel.',
     },
     on: 'nightjar',
     guide: 'nightjar/controls/#the-control-center',
@@ -1569,8 +1581,8 @@ export const features: Feature[] = [
     area: 'away',
     name: { en: 'Back in the game automatically', de: 'Von allein zurück im Spiel' },
     text: {
-      en: 'After a tunnel or a dead spot, Nightjar brings you back on its own, and the PC holds the game and its screen ready for you.',
-      de: 'Nach einem Tunnel oder Funkloch bringt Nightjar dich von allein zurück, und der PC hält das Spiel und seinen Bildschirm für dich bereit.',
+      en: 'Nightjar brings you back after a dead spot. If the network keeps dropping frames, Stream Doctor can reconnect with smaller video packets.',
+      de: 'Nach einem Funkloch bringt Nightjar dich zurück ins Spiel. Gehen immer wieder Bilder verloren, kann Stream Doctor die Verbindung mit kleineren Videopaketen neu aufbauen.',
     },
     on: 'nightjar',
     guide: 'nightjar/recovery-and-quality/#recovering-a-connection',
@@ -1861,8 +1873,8 @@ export const features: Feature[] = [
     area: 'yours',
     name: { en: 'Nobody at the PC sees what you do', de: 'Am PC liest niemand mit' },
     text: {
-      en: 'A black screen or a picture of your choice covers the PC’s monitors, while your stream goes on underneath.',
-      de: 'Ein schwarzes Bild oder eins deiner Wahl verdeckt die Monitore am PC, und dein Stream läuft darunter weiter.',
+      en: 'See how many monitors the curtain covers. You can have the stream stop if a monitor stays uncovered for three seconds.',
+      de: 'Du siehst, wie viele Monitore der Vorhang verdeckt. Wenn ein Monitor drei Sekunden lang sichtbar bleibt, kannst du den Stream automatisch beenden lassen.',
     },
     on: 'any',
     guide: 'configuration/#this-pc',
