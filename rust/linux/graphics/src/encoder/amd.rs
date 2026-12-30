@@ -104,6 +104,7 @@ impl Gate {
 
 impl Drop for Lease {
     fn drop(&mut self) {
+        drop(self.recording.take());
         let mut users = self.gate.users.lock().unwrap_or_else(|e| e.into_inner());
         if *self.closing.get_mut() {
             users.closing -= 1;

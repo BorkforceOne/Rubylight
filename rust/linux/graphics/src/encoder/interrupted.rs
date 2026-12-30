@@ -145,25 +145,33 @@ impl Journal {
         if let Some(reason) = self.reason(node) {
             anyhow::bail!(reason);
         }
+        let ours = nodes.contains_key(&path);
         let entry = nodes.entry(path.clone()).or_default();
         let page = if let Some(page) = entry.upgrade() {
             page
         } else {
-            let created = match Page::create(&path, &self.boot) {
-                Err(error)
-                    if error
-                        .downcast_ref::<std::io::Error>()
-                        .is_some_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists) =>
-                {
-                    // Another host started after us, or the previous owner
-                    // has just released its last reference.
-                    self.inspect(&path)?;
-                    if let Some(reason) = self.reason(node) {
-                        anyhow::bail!(reason);
+            let until = std::time::Instant::now() + std::time::Duration::from_millis(50);
+            let created = loop {
+                match Page::create(&path, &self.boot) {
+                    Err(error)
+                        if error
+                            .downcast_ref::<std::io::Error>()
+                            .is_some_and(|e| e.kind() == std::io::ErrorKind::AlreadyExists) =>
+                    {
+                        // Weak::upgrade fails as soon as the last strong
+                        // reference is gone, before Page::drop unlinks the file.
+                        if ours && std::time::Instant::now() < until {
+                            std::thread::sleep(std::time::Duration::from_millis(1));
+                            continue;
+                        }
+                        self.inspect(&path)?;
+                        if let Some(reason) = self.reason(node) {
+                            anyhow::bail!(reason);
+                        }
+                        break Page::create(&path, &self.boot)?;
                     }
-                    Page::create(&path, &self.boot)?
+                    result => break result?,
                 }
-                result => result?,
             };
             let page = Arc::new(created);
             *entry = Arc::downgrade(&page);
