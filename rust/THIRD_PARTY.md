@@ -4,6 +4,8 @@ On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight
 
 On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated heat handling in the Nightjar streaming activity and video paths based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors and [joemossjr16's PyroWave renderer](https://github.com/joemossjr16/artemis-android-pyrowave), both GPL-3.0. [NOTICE](../NOTICE) lists the files.
 
+On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) added HEVC startup feedback to Nightjar's video receive and control paths, based on [moonlight-common-c](https://github.com/moonlight-stream/moonlight-common-c) by Cameron Gutman and contributors (GPL-3.0). [NOTICE](../NOTICE) lists the files.
+
 On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) updated camera input in Nightjar's `GameOnscreenControls.java`, based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0).
 
 On 2026-12-30 [RamazanKara’s Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated USB receiver detection, display reports, decoder timing, stall recovery and rotation in Nightjar, based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0). [NOTICE](../NOTICE) lists the files.

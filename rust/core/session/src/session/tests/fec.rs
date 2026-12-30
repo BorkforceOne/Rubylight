@@ -1282,3 +1282,53 @@ fn missing_packets_are_remembered_whether_or_not_they_were_repaired() {
     assert!(s.packets_lost_within(later, TEN));
     assert!(!s.packets_lost_within(later + TEN, TEN));
 }
+
+#[test]
+fn qsv_hevc_waiting_for_a_picture_warns_only_on_receiver_evidence() {
+    use butterpollo_media_policy::statistical_fec::FecReport;
+    for (codec, encoder) in [(1, "qsv"), (1, "amf"), (0, "qsv"), (2, "qsv")] {
+        let session = Session::new(
+            launch("waiting", Role::Stream),
+            Negotiated {
+                codec,
+                packet_size: 1392,
+                ..Default::default()
+            },
+        );
+        *session.encoder.write().unwrap() = encoder.to_owned();
+        session.stats.frames.store(122, Ordering::Relaxed);
+        session.stats.idr_requests.store(5, Ordering::Relaxed);
+        let feedback = |seq, flags| {
+            let mut wire = FecReport {
+                seq,
+                data_shards: 180,
+                interval_ms: 1000,
+                ..Default::default()
+            }
+            .encode();
+            wire[1] = flags;
+            wire[2] = u8::from(flags == 1);
+            session.record_fec_report(&wire).unwrap();
+        };
+        let warned = || {
+            session.warnings().iter().any(|w| {
+                w.code == "qsv_hevc_start"
+                    && w.message.contains("AV1")
+                    && w.message.contains("H.264")
+            })
+        };
+        // A pre-extension client can send many IDR requests for other reasons.
+        feedback(0, 0);
+        feedback(1, 0);
+        assert!(!warned());
+        feedback(2, 1);
+        assert_eq!(warned(), encoder == "qsv" && codec == 1);
+        assert_eq!(session.config.codec, codec);
+        assert!(!session.stopping());
+        feedback(3, 0);
+        assert!(!warned());
+        feedback(4, 3);
+        feedback(40, 1);
+        assert!(!warned());
+    }
+}

@@ -267,8 +267,8 @@ The layouts below are little-endian; byte 0 is the version, `1`.
 | Offset | Type | Field | Rule |
 | --- | --- | --- | --- |
 | 0 | u8 | version | 1 |
-| 1 | u8 | flags | 0 (reserved) |
-| 2 | u16 | reserved | 0 |
+| 1 | u8 | flags | 1 while waiting for the first HEVC keyframe after two seconds of video traffic, otherwise 0 |
+| 2 | u16 | first skipped frame | With flags 1, the first whole frame skipped while waiting for a keyframe, or 0 if unknown. Otherwise 0. |
 | 4 | u32 | seq | 0 for the stream's first report, then +1 |
 | 8 | u32 | data_shards | data shards of the video FEC blocks finished in this interval whose fate the client could see: up to the last shard that arrived in a block that recovered, all of a block that did not, and whole blocks that never arrived |
 | 12 | u32 | parity_shards | parity shards of those blocks |
@@ -276,7 +276,7 @@ The layouts below are little-endian; byte 0 is the version, `1`.
 | 20 | u16 | unrecovered_blocks | blocks that lost more shards than they had parity |
 | 22 | u16 | interval_ms | the measured interval, 250-5000 (nominally 1000) |
 
-The client sends one every second while `0x5539` is offered, from its first video block on; a second without video sends one with zero shards, which keeps the host's reports fresh. The host acts on it only when the launch asked for `rlFecPercentage=auto`, and logs it otherwise.
+The client sends one every second while `0x5539` is offered, from its first video block on; a second without video sends one with zero shards, which keeps the host's reports fresh. Only `rlFecPercentage=auto` uses it to adjust FEC. The optional HEVC diagnostic uses bytes that older hosts ignore. A zero flag also covers older clients. A Quick Sync host uses the flag to show a warning and leaves the codec alone.
 
 ### 0x553A USB forwarding
 
