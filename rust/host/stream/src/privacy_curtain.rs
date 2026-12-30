@@ -915,6 +915,7 @@ mod tests {
         assert_eq!(snap.mode, PrivacyCurtainMode::Poster);
         assert_eq!(snap.monitors_covered, 1);
         assert!(!snap.emergency_dismissed);
+        settled(&curtain);
         assert_eq!(
             Journal::read(dir.path()).is_some(),
             !cfg!(target_os = "macos")
