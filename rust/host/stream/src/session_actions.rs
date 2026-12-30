@@ -168,11 +168,16 @@ fn guest_refusal(client: &Client, code: ErrorCode) -> Option<Failure> {
         })
 }
 
+pub fn permission_required_for(client: &Client, name: &str) -> Failure {
+    guest_refusal(client, ErrorCode::PermissionRequired)
+        .unwrap_or_else(|| permission_required(name))
+}
+
 pub fn require(client: &Client, bits: u32, name: &str) -> Result<(), Failure> {
-    client.allows(bits).then_some(()).ok_or_else(|| {
-        guest_refusal(client, ErrorCode::PermissionRequired)
-            .unwrap_or_else(|| permission_required(name))
-    })
+    client
+        .allows(bits)
+        .then_some(())
+        .ok_or_else(|| permission_required_for(client, name))
 }
 
 /// View streams or Launch apps: what seeing and leaving a session needs.

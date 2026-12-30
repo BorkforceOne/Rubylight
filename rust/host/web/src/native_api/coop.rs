@@ -2,7 +2,7 @@
 //! Co-op and the co-op sessions a device can join (the wire types are
 //! `rubylight_native_api::coop`). Both answer 503 while this host
 //! cannot run Nucleus Co-op sessions, when `coop` is not a feature.
-use super::{Failure, Reply, caller, json, permission_required, read_body, require};
+use super::{Failure, Reply, caller, json, permission_required_for, read_body, require};
 use axum::{
     Extension,
     extract::{Request, State},
@@ -165,7 +165,7 @@ pub async fn join(
             Err(Failure::new(ErrorCode::NoSession, "There is no such co-op session.").into())
         }
         Err(JoinError::Refused(Refused::NotPermitted)) => {
-            Err(permission_required("“Can join co-op games”").into())
+            Err(permission_required_for(&client, "“Can join co-op games”").into())
         }
         Err(JoinError::Refused(refused)) => {
             Err(Failure::new(ErrorCode::CoopRefused, refused.to_string()).into())

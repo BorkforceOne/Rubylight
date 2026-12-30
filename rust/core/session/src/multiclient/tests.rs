@@ -269,6 +269,9 @@ fn a_guest_place_remembers_the_stream_of_every_screen() {
     let mut guests = playing();
     let id = join(&mut guests, None);
     assert_eq!(guests.kick(id), Ok(both()));
+    assert!(!guests.knows("phone"));
+    assert!(guests.quit_restricted_in("game-1", "phone"));
+    assert!(!guests.quit_restricted_in("game-2", "phone"));
     let id = join(&mut guests, None);
     assert_eq!(guests.remove_device("phone"), vec![(id, both())]);
     let _ = join(&mut guests, None);
@@ -276,6 +279,9 @@ fn a_guest_place_remembers_the_stream_of_every_screen() {
     let mut guests = playing();
     let _ = join(&mut guests, Some(MIN_LIFETIME));
     assert_eq!(guests.expire(NOW + MIN_LIFETIME.as_secs()), both());
+    assert!(!guests.knows("phone"));
+    assert!(guests.quit_restricted_in("game-1", "phone"));
+    assert!(!guests.quit_restricted_in("game-2", "phone"));
     let id = join(&mut guests, None);
     // One screen closed: the other still streams.
     guests.left("second");

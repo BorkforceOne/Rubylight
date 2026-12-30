@@ -835,20 +835,8 @@ fn poll_peer(
             .insert(&p.id, &s.launch.key, address);
         p.roaming = true;
     }
-    if !p.input_released && p.seen.elapsed() >= Duration::from_secs(1) {
-        #[cfg(any(test, feature = "test-support"))]
-        if let Some(fixture) = h.reconnect_fixture() {
-            fixture.input_releases.fetch_add(1, Ordering::Release);
-        }
-        if let Some(injector) = &mut p.injector {
-            injector.release_all();
-        }
-        if let Some(player) = &p.coop {
-            player.release_all();
-        }
-        p.let_go();
-        p.monitor_switch.reset();
-        p.input_released = true;
+    if !p.guest_blocked && !p.input_released && p.seen.elapsed() >= Duration::from_secs(1) {
+        super::input::release_input(h, p);
     }
     tick_and_send_qos(host, peer_id, p, &s, poll_feedback);
     send_extension_updates(h, control_wake, host, peer_id, p, &s);

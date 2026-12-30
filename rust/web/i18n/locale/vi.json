@@ -6200,6 +6200,7 @@
 "While nothing is chosen here, a lost connection keeps the display for up to a minute so the device can come back. Under Exclusive layout, physical monitors stay off meanwhile; using this PC's mouse or keyboard brings them back at once, a controller doesn't. Custom values are in milliseconds and apply to both. The longest is 30 days.": "Khi chưa chọn gì ở đây, nếu mất kết nối thì màn hình được giữ tối đa một phút để thiết bị có thể quay lại. Với bố trí “Độc quyền”, các màn hình vật lý vẫn tắt trong lúc đó; chuột hoặc bàn phím của PC này sẽ bật lại chúng ngay, tay cầm thì không. Giá trị tùy chỉnh tính bằng mili giây và áp dụng cho cả hai trường hợp. Tối đa 30 ngày.",
 "While the app runs, Lossless Scaling scales the game. Choose Lossless Scaling under Frame generation for generated frames.": "Khi ứng dụng chạy, Lossless Scaling co giãn hình ảnh của trò chơi. Để tạo thêm khung hình, hãy chọn Lossless Scaling trong mục “Tạo khung hình”.",
 "While this app runs, devices see only its own commands.": "Khi ứng dụng này chạy, thiết bị chỉ thấy các lệnh của riêng ứng dụng.",
+"While you play as a guest, use the controls in your game stream.": "Khi chơi với tư cách khách, hãy dùng các nút điều khiển trong luồng trò chơi.",
 "Why": "Lý do",
 "Why this tip?": "Tại sao có mẹo này?",
 "Why?": "Tại sao?",

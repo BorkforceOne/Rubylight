@@ -6200,6 +6200,7 @@
 "While nothing is chosen here, a lost connection keeps the display for up to a minute so the device can come back. Under Exclusive layout, physical monitors stay off meanwhile; using this PC's mouse or keyboard brings them back at once, a controller doesn't. Custom values are in milliseconds and apply to both. The longest is 30 days.": "Finché qui non scegli nulla, se la connessione cade lo schermo resta attivo fino a un minuto perché il dispositivo possa tornare. Con «Esclusiva» i monitor fisici restano spenti nel frattempo; il mouse o la tastiera di questo PC li riattivano subito, un controller no. I valori personalizzati sono in millisecondi e valgono per entrambi i casi. Il massimo è 30 giorni.",
 "While the app runs, Lossless Scaling scales the game. Choose Lossless Scaling under Frame generation for generated frames.": "Mentre l’app è in esecuzione, Lossless Scaling ridimensiona il gioco. Per i fotogrammi generati scegli «Lossless Scaling» in «Frame generation».",
 "While this app runs, devices see only its own commands.": "Mentre questa app è in esecuzione, i dispositivi vedono solo i suoi comandi.",
+"While you play as a guest, use the controls in your game stream.": "Quando giochi come ospite, usa i comandi nello streaming del gioco.",
 "Why": "Perché",
 "Why this tip?": "Perché questo consiglio?",
 "Why?": "Perché?",
