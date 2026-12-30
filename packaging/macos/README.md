@@ -10,7 +10,7 @@ python3 packaging/macos/package.py --binary <printed-target>/release/butterpollo
   --prefix "$HOME/Library/Caches/rubylight-opus" --version 8.2.1
 ```
 
-Substitute the Cargo workspace version. Opus is loaded at runtime. Build it from pinned source because Homebrew bottles may require a newer system. The app checks every Mach-O deployment target against macOS 13, the first version with ScreenCaptureKit audio and SMAppService. The app ships with the macOS console, licences, and all non-system libraries. Use `python3 -m unittest discover -s packaging/macos` for the signing and packaging checks. The workflow's test mode runs these and produces a real ad hoc disk image with a separate development identifier. No signing secrets are needed. The image is for testing only.
+Substitute the Cargo workspace version. Opus is loaded at runtime. Build it from pinned source because Homebrew bottles may require a newer system. The app checks every Mach-O deployment target against macOS 13, the first version with ScreenCaptureKit audio. The app ships with the macOS console, licences, and all non-system libraries. Use `python3 -m unittest discover -s packaging/macos` for the signing and packaging checks. The workflow's test mode runs these and produces a real ad hoc disk image with a separate development identifier. No signing secrets are needed. The image is for testing only.
 
 ## One signing identity for public releases
 

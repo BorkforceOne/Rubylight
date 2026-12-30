@@ -1,5 +1,8 @@
 """Portable checks of the release plan. Run without Xcode or a signing identity."""
 from pathlib import Path
+import plistlib
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -18,6 +21,31 @@ class MacPackage(unittest.TestCase):
         for bad in ("v8.2.1", "../8.2.1", "8"):
             with self.assertRaises(ValueError):
                 package.info(bad)
+
+    @unittest.skipUnless(sys.platform == "darwin", "requires Swift on macOS")
+    def test_login_opens_installed_bundle_in_background(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            main = root / "main.swift"
+            main.write_text("""
+import Foundation
+func command(_ executable: String, _ arguments: [String]) throws {}
+let home = URL(fileURLWithPath: CommandLine.arguments[1])
+let item = LoginItem(label: "test.login", app: home.appendingPathComponent("My Host.app"), home: home)
+try item.register()
+precondition(item.enabled)
+let data = try Data(contentsOf: item.plist)
+try item.unregister()
+precondition(!item.enabled)
+FileHandle.standardOutput.write(data)
+""")
+            binary = root / "login"
+            subprocess.run(["xcrun", "swiftc", Path(__file__).with_name("Login.swift"),
+                            main, "-o", binary], check=True)
+            job = plistlib.loads(subprocess.check_output([binary, root]))
+            self.assertTrue(job["RunAtLoad"])
+            self.assertEqual(job["ProgramArguments"],
+                             ["/usr/bin/open", "-gn", str(root / "My Host.app"), "--args", "--background"])
 
     def test_library_paths_and_os_floor(self):
         with patch.object(package, "run"), patch.object(package.desktop, "minimum_version") as minimum, \

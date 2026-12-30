@@ -16,7 +16,7 @@ ROOT = HERE.parents[1]
 sys.path.insert(0, str(ROOT / "client/protocol/desktop"))
 desktop = importlib.import_module("package-macos")
 ID = "io.github.ramazankara.rubylight"
-MINIMUM = "13.0"  # ScreenCaptureKit audio, SMAppService
+MINIMUM = "13.0"  # ScreenCaptureKit audio
 
 
 def run(*args):
@@ -69,15 +69,12 @@ def check_binary(path):
 def build(args, work):
     app = work / "Rubylight.app"
     contents = app / "Contents"
-    mac, resources, frameworks, agents = [contents / part for part in
-                                          ("MacOS", "Resources", "Frameworks", "Library/LaunchAgents")]
-    for folder in (mac, resources, frameworks, agents):
+    mac, resources, frameworks = [contents / part for part in
+                                          ("MacOS", "Resources", "Frameworks")]
+    for folder in (mac, resources, frameworks):
         folder.mkdir(parents=True)
     identifier = bundle_id(args.identity)
     (contents / "Info.plist").write_bytes(plistlib.dumps(info(args.version, identifier)))
-    (agents / f"{identifier}.plist").write_bytes(plistlib.dumps(dict(
-        Label=identifier, BundleProgram="Contents/MacOS/Rubylight", ProgramArguments=["Rubylight", "--background"],
-        RunAtLoad=True, LimitLoadToSessionType="Aqua")))
     web = ROOT / "rust/web/dist"
     if (web / ".rubylight-target").read_text().strip() != "macos":
         raise ValueError("Build the console with RUBYLIGHT_TARGET=macos")

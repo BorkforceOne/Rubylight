@@ -1,7 +1,6 @@
 // The system launches the menu app. Keep AppKit off the streaming runtime's threads.
 import AppKit
 import UserNotifications
-import ServiceManagement
 
 let bundle = Bundle.main
 let args = CommandLine.arguments

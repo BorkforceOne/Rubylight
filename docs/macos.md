@@ -66,7 +66,9 @@ to grant Screen Recording and Accessibility again on the Mac.
 ## Remove
 
 Turn off **Start at login**, choose **Quit Rubylight**, and move Rubylight and any previous copies
-to the Trash. Remove Rubylight from both permission lists. To erase settings and pairings as well,
+to the Trash. If you already deleted the app with login enabled, use **Go → Go to Folder** in Finder
+to open `~/Library/LaunchAgents` and remove `io.github.ramazankara.rubylight.plist`.
+Remove Rubylight from both permission lists. To erase settings and pairings as well,
 use **Go → Go to Folder** in Finder to open `~/Library/Application Support` and remove only the
 `Rubylight` folder.
 

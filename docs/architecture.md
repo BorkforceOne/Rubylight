@@ -38,7 +38,7 @@ captures, VideoToolbox encodes and CoreGraphics events carry the input. What [a 
 yet](macos.md) reports that it isn't available.
 
 The host runs as the signed-in user. The menu app owns AppKit, the per-user lock, and an optional
-SMAppService login agent. It supervises the Rust host over a private socket and reloads itself on
+per-user LaunchAgent. It supervises the Rust host over a private socket and reloads itself on
 restart. Only a local setup button requests capture or control. A stream wakes the screen and
 requires capture access. Keyboard and mouse access are optional. A command-line build can ask for
 capture when a stream starts.

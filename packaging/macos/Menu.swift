@@ -1,11 +1,10 @@
 // Menu items retain the exact game ID displayed, even if a different game starts meanwhile.
 import AppKit
-import ServiceManagement
 import UserNotifications
 
 final class Menu: NSObject, NSMenuDelegate {
     let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    let login = SMAppService.agent(plistName: bundle.bundleIdentifier! + ".plist")
+    let login = LoginItem(label: bundle.bundleIdentifier!, app: bundle.bundleURL, home: files.homeDirectoryForCurrentUser)
     var send: (String) -> Void = { _ in }
     var state = "Starting Rubylight…"
     var problem: String?
@@ -66,7 +65,7 @@ final class Menu: NSObject, NSMenuDelegate {
         add("Review permissions…", "permissions")
         add("Notifications…", "notifications")
         add("Start at login", "login")
-        menu.items.last?.state = login.status == .enabled ? .on : .off
+        menu.items.last?.state = login.enabled ? .on : .off
         if let update { add("Update to " + update + "…", "update") }
         else { add("Check for updates…", "check") }
         if !hidden {
@@ -88,12 +87,8 @@ final class Menu: NSObject, NSMenuDelegate {
             }
         case "login":
             do {
-                switch login.status {
-                case .enabled: try login.unregister()
-                case .requiresApproval: SMAppService.openSystemSettingsLoginItems()
-                default: try login.register()
-                }
-                if login.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+                if login.enabled { try login.unregister() }
+                else { try login.register() }
             } catch { NSAlert(error: error).runModal() }
         default: send(command)
         }
