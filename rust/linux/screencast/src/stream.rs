@@ -170,6 +170,7 @@ fn text(message: &[u8]) -> String {
 impl Stream {
     /// KWin takes 0 for "as they are drawn" and marks unchanged pictures.
     pub(super) fn open(cast: &mut Cast, options: &Options, way: Way) -> Result<Self, Error> {
+        // Portal casts identify their producer on the restricted PipeWire socket.
         let unpaced = way == Way::Kwin;
         let (cookie, serial) = match way {
             Way::Gamescope { serial: 0, .. } => {
@@ -414,5 +415,29 @@ impl Drop for Buffer {
         // SAFETY: released once; without its stream only the memory is given up.
         self.open
             .with(|cast| unsafe { rl_cast_release(cast, &mut self.raw) });
+    }
+}
+
+#[test]
+fn only_a_kwin_video_producer_gets_the_portal_exception() {
+    unsafe extern "C" {
+        fn rl_cast_is_kwin(name: *const c_char, kind: *const c_char) -> bool;
+    }
+    let output = c"Stream/Output/Video".as_ptr();
+    // SAFETY: the two properties are either null or live C strings.
+    unsafe {
+        assert!(rl_cast_is_kwin(c"kwin_wayland".as_ptr(), output));
+        for other in [
+            c"gnome-shell".as_ptr(),
+            c"kwin_wayland_test".as_ptr(),
+            std::ptr::null(),
+        ] {
+            assert!(!rl_cast_is_kwin(other, output));
+        }
+        assert!(!rl_cast_is_kwin(
+            c"kwin_wayland".as_ptr(),
+            c"Video/Source".as_ptr()
+        ));
+        assert!(!rl_cast_is_kwin(c"kwin_wayland".as_ptr(), std::ptr::null()));
     }
 }
