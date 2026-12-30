@@ -20,6 +20,7 @@ struct Fake {
     linger: Cell<bool>,
     refused_mode: Cell<Option<Timing>>,
     lost_apply: Cell<Option<Timing>>,
+    stuck: Cell<Option<u32>>,
     /// What macOS shows whatever is applied, until a mode is picked.
     remembered: Cell<Option<Timing>>,
     picked: RefCell<Vec<Timing>>,
@@ -41,6 +42,7 @@ impl Default for Fake {
             linger: Cell::new(false),
             refused_mode: Cell::default(),
             lost_apply: Cell::default(),
+            stuck: Cell::default(),
             remembered: Cell::default(),
             picked: RefCell::default(),
             pick_hangs: Cell::default(),
@@ -78,6 +80,10 @@ impl Platform for Fake {
         Ok(self.awake.get())
     }
 
+    fn can_relaunch(&self) -> bool {
+        self.awake().unwrap_or(false)
+    }
+
     fn online(&self) -> Result<Vec<OnlineDisplay>> {
         Ok(self.native.borrow().clone())
     }
@@ -99,7 +105,7 @@ impl Platform for Fake {
             self.refused_mode.get() != Some(mode),
             "fake refused the mode"
         );
-        if self.lost_apply.get() != Some(mode) {
+        if self.lost_apply.get() != Some(mode) && self.stuck.get() != Some(*id) {
             let shown = self.remembered.get().unwrap_or(mode);
             self.modes.borrow_mut().insert(*id, shown);
         }
@@ -113,6 +119,7 @@ impl Platform for Fake {
             self.now.set(until + Duration::from_millis(500));
             anyhow::bail!("fake helper hangs");
         }
+        ensure!(self.stuck.get() != Some(id), "stuck on the previous mode");
         ensure!(self.lost_apply.get() != Some(mode), "fake lists no mode");
         self.modes.borrow_mut().insert(id, mode);
         Ok(())
@@ -407,4 +414,136 @@ fn deferred_removal_never_keeps_a_power_assertion_indefinitely() {
         assert!(owner.settled());
         assert_eq!(owner.platform.holds.get(), 0);
     }
+}
+
+fn stream_options(device: &str) -> VirtualOptions {
+    VirtualOptions {
+        relaunch_client: Some(device.into()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn the_same_device_can_resize_the_panel_in_place_and_cancel_again() {
+    let mut owner = Owner::new(Fake::default());
+    let key = identity("shared");
+    let options = stream_options("phone");
+    let first = owner.acquire(key, INITIAL, &options).unwrap().0;
+    owner.release(key);
+    assert!(owner.view().is_empty());
+    assert_eq!(owner.platform.holds.get(), 0);
+    assert!(!owner.settled());
+    owner.platform.pause(Duration::from_millis(10));
+    let (next, joined) = owner.acquire(key, SMALLER, &options).unwrap();
+    assert!(!joined);
+    assert_eq!((next.id, next.mode, next.users), (first.id, SMALLER, 1));
+    assert_eq!(owner.platform.shown(first.id), Some(SMALLER));
+    assert_eq!(owner.platform.holds.get(), 1);
+    // Launch cancelled before the receiver attached. Nobody claims this panel again.
+    owner.release(key);
+    owner.platform.pause(Duration::from_secs(1));
+    owner.maintain();
+    owner.maintain();
+    assert!(owner.settled());
+    assert_eq!(owner.platform.holds.get(), 0);
+    assert_eq!(*owner.platform.released.borrow(), [first.id]);
+}
+
+#[test]
+fn a_restart_ahead_of_the_last_release_has_the_display_to_itself() {
+    let mut owner = Owner::new(Fake::default());
+    let key = identity("shared");
+    let options = stream_options("phone");
+    let first = owner.acquire(key, INITIAL, &options).unwrap().0;
+    let slower = (INITIAL.0, INITIAL.1, 60_000);
+    // The last stream's release is still queued behind this.
+    let (next, attached) = owner.acquire(key, slower, &options).unwrap();
+    assert!(!attached);
+    assert_eq!((next.id, next.mode), (first.id, slower));
+    assert_eq!(owner.platform.shown(first.id), Some(slower));
+    owner.release(key);
+    assert_eq!(owner.view()[&key].users, 1);
+    // And the next restart still finds the panel.
+    owner.release(key);
+    let (again, attached) = owner.acquire(key, SMALLER, &options).unwrap();
+    assert!(!attached);
+    assert_eq!(again.id, first.id);
+    // Another device only joins, and never slows the display down.
+    let tablet = stream_options("tablet");
+    let (_, attached) = owner.acquire(key, SMALLER, &tablet).unwrap();
+    assert!(attached);
+    let (_, attached) = owner
+        .acquire(key, (SMALLER.0, SMALLER.1, 30_000), &options)
+        .unwrap();
+    assert!(attached);
+    assert_eq!(owner.view()[&key].mode, SMALLER);
+}
+
+#[test]
+fn another_identity_or_device_and_a_stale_mode_never_claim_the_panel() {
+    for case in ["identity", "device", "mode", "serial", "expired", "gone"] {
+        let mut owner = Owner::new(Fake::default());
+        let mut key = identity("shared");
+        let mut options = stream_options("phone");
+        let first = owner.acquire(key, INITIAL, &options).unwrap().0;
+        owner.release(key);
+        match case {
+            "identity" => key = identity("different"),
+            "device" => options = stream_options("tablet"),
+            "mode" => {
+                owner.platform.modes.borrow_mut().insert(first.id, SMALLER);
+            }
+            "serial" => owner.platform.native.borrow_mut()[0].serial ^= 1,
+            "expired" => owner.platform.pause(Duration::from_secs(1)),
+            "gone" => owner.platform.unplug(first.id),
+            _ => unreachable!(),
+        }
+        let began = owner.platform.now();
+        let next = owner.acquire(key, INITIAL, &options).unwrap().0;
+        assert_ne!(next.id, first.id, "{case}");
+        assert!(owner.platform.now() - began <= POLL, "{case}");
+        owner.stop();
+    }
+}
+
+#[test]
+fn stop_and_sleep_end_the_opportunity_to_reclaim_immediately() {
+    for sleep in [false, true] {
+        let mut owner = Owner::new(Fake::default());
+        let key = identity("shared");
+        let first = owner
+            .acquire(key, INITIAL, &stream_options("phone"))
+            .unwrap()
+            .0;
+        owner.release(key);
+        if sleep {
+            owner.platform.awake.set(false);
+            owner.maintain();
+            assert!(owner.idle.is_none());
+            assert!(owner.platform.released.borrow().is_empty());
+            assert_eq!(owner.platform.holds.get(), 0);
+            owner.platform.awake.set(true);
+        }
+        owner.stop();
+        assert_eq!(*owner.platform.released.borrow(), [first.id]);
+        owner.maintain();
+        assert!(owner.stopped());
+    }
+}
+
+#[test]
+fn a_stuck_panel_leaves_time_for_an_ordinary_launch() {
+    let mut owner = Owner::new(Fake::default());
+    let key = identity("shared");
+    let options = stream_options("phone");
+    let first = owner.acquire(key, INITIAL, &options).unwrap().0;
+    owner.release(key);
+    owner.platform.stuck.set(Some(first.id));
+    let began = owner.platform.now();
+    let (fresh, joined) = owner.acquire(key, SMALLER, &options).unwrap();
+    assert!(!joined);
+    assert_ne!(fresh.id, first.id);
+    assert_eq!(owner.platform.shown(fresh.id), Some(SMALLER));
+    assert!(owner.platform.now() - began <= handoff::RESIZE + POLL);
+    assert!(handoff::RESIZE + DISAPPEAR + 2 * APPEAR + CHANGE < super::super::COMMAND_BUDGET);
 }

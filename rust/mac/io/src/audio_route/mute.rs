@@ -298,12 +298,7 @@ mod tests {
         let owner = Mute::new(folder.path());
         owner.hold(&devices).unwrap();
         std::fs::copy(folder.path().join(JOURNAL), other.path().join(JOURNAL)).unwrap();
-        let refused = super::super::Active {
-            mute: Mute::new(other.path()),
-            guard: None,
-            routes: Default::default(),
-            heard: Heard::Yes,
-        };
+        let refused = super::super::Active::new(other.path());
         refused.release(&devices).unwrap();
         assert!(devices.is_muted("speakers"));
         assert!(other.path().join(JOURNAL).exists());
@@ -314,6 +309,50 @@ mod tests {
         assert!(!devices.is_muted("speakers"));
         refused.release(&devices).unwrap();
         assert!(other.path().join(JOURNAL).exists());
+    }
+
+    #[test]
+    fn a_helper_that_ends_is_started_again_and_the_volume_keys_stay_without_effect() {
+        use super::super::{Active, RETRY, guard};
+        use std::{process::Command, time::Instant};
+        let (folder, login) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let devices = Fake::new("speakers", &[SPEAKERS]);
+        let mut active = Active::new(folder.path());
+        active.routes.insert(1, false);
+        let helper = |script: &'static str| {
+            let lock = guard::exclusive(login.path());
+            move |_: &Path| {
+                let mut command = Command::new("/bin/sh");
+                command.args(["-c", script]);
+                guard::Guard::run(lock?, command)
+            }
+        };
+        let now = Instant::now();
+        // Ready, and gone at once.
+        let ends = r"printf '\001' >&0";
+        active.settle_with(&devices, now, helper(ends)).unwrap();
+        assert!(devices.is_muted("speakers"));
+        let gone = Instant::now() + Duration::from_secs(5);
+        while active.guard.as_mut().unwrap().check().is_ok() {
+            assert!(Instant::now() < gone);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        devices.change("speakers", |device| device.2 = Some(false));
+        let refuse = |_: &Path| anyhow::bail!("no helper");
+        assert!(active.settle_with(&devices, now, refuse).is_err());
+        assert_eq!(active.heard, Heard::Yes, "the player is told");
+        assert!(active.unguarded, "what is muted is still put back");
+        // Not a new one every second.
+        let early = |_: &Path| unreachable!();
+        assert!(active.settle_with(&devices, now, early).is_err());
+        let stays = r"printf '\001' >&0; read -r _";
+        active
+            .settle_with(&devices, now + RETRY, helper(stays))
+            .unwrap();
+        assert_eq!(active.heard, Heard::No);
+        assert!(devices.is_muted("speakers"));
+        active.release(&devices).unwrap();
+        assert!(!devices.is_muted("speakers"));
     }
 
     #[test]

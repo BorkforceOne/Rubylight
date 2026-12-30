@@ -4,6 +4,7 @@ mod adapters;
 #[path = "../../../linux/graphics/src/capture/ahead.rs"]
 pub mod ahead;
 mod device;
+pub(crate) use device::Loan;
 mod exact;
 mod output;
 mod picture;
@@ -69,9 +70,48 @@ pub fn enable_dpi_awareness() {}
 /// No portal token directory is used on macOS.
 pub fn set_portal_directory(_profile: &Path) {}
 
+/// A matching 8-bit, video-range BT.709 stream may share this capture.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct Yuv420 {
+    pub(crate) size: (u32, u32),
+}
+
+impl Yuv420 {
+    pub fn matches(self, size: (u32, u32)) -> bool {
+        self.size == size
+    }
+}
+
+/// Actual pixel dimensions of the prepared output, independent of UI scaling.
+pub fn display_pixels(name: &str) -> Option<(u32, u32)> {
+    Some(
+        rubylight_mac_display::display::find_monitor(name)
+            .ok()?
+            .pixel_size(),
+    )
+}
+
+/// Clones follow one shared capture worker through cursor and display changes.
+#[derive(Clone, Default)]
+pub struct YuvRequest {
+    pub wanted: Option<Yuv420>,
+    declined: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl YuvRequest {
+    fn decline(&self) {
+        self.declined
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    fn available(&self) -> bool {
+        !self.declined.load(std::sync::atomic::Ordering::Relaxed)
+    }
+}
+
 /// What the host lends to a capture.
 #[derive(Clone, Default)]
 pub struct CaptureEnv {
+    pub yuv: YuvRequest,
     pub user_launcher: Option<Arc<dyn butterpollo_media_policy::user_helper::UserLauncher>>,
 }
 
@@ -165,7 +205,7 @@ impl Capture {
 
     pub fn set_cursor_capture(&mut self, enabled: bool) -> Result<()> {
         if self.cursor != enabled {
-            match self.stream.with_cursor(&self.gpu, enabled) {
+            match self.stream.with_cursor(&mut self.gpu, enabled) {
                 Ok(stream) => self.stream = stream,
                 Err(error) => {
                     // The host logs a failed policy update and continues. Force a reopen
@@ -217,7 +257,7 @@ impl Capture {
         hdr: bool,
         config: &Config,
         warnings: Arc<dyn WarningSink>,
-        _env: &CaptureEnv,
+        env: &CaptureEnv,
     ) -> Result<Self> {
         for code in ["capture_compute", "capture_adapter", "capture_idd_push"] {
             warnings.clear(code);
@@ -230,7 +270,13 @@ impl Capture {
         } else {
             warnings.clear("capture_backend");
         }
-        Self::open(name, hdr, config, dispatch2::DispatchQoS::UserInteractive)
+        Self::open(
+            name,
+            hdr,
+            config,
+            dispatch2::DispatchQoS::UserInteractive,
+            env.yuv.clone(),
+        )
     }
 
     /// The host uses this shortcut for window overlays on the same display. A display
@@ -259,10 +305,22 @@ impl Capture {
             !windows_only(kind),
             "The capture method {kind} is unavailable on macOS"
         );
-        Self::open(name, hdr, config, dispatch2::DispatchQoS::Default)
+        Self::open(
+            name,
+            hdr,
+            config,
+            dispatch2::DispatchQoS::Default,
+            YuvRequest::default(),
+        )
     }
 
-    fn open(name: &str, hdr: bool, config: &Config, qos: dispatch2::DispatchQoS) -> Result<Self> {
+    fn open(
+        name: &str,
+        hdr: bool,
+        config: &Config,
+        qos: dispatch2::DispatchQoS,
+        request: YuvRequest,
+    ) -> Result<Self> {
         ensure!(
             name != WAITING_WINDOW
                 && !name.starts_with(butterpollo_media_policy::app_window::WINDOW_TARGET_PREFIX),
@@ -288,8 +346,25 @@ impl Capture {
         gpu.hdr = hdr;
         let mode = device::Mode::current(&gpu)?;
         let cursor = config.boolean("wgc_cursor_capture", true);
-        let stream = stream::Stream::open(mode.display, &gpu, cursor, qos)?;
+        let yuv = request.wanted;
+        gpu.request = request;
+        gpu.yuv = gpu.matching_format(yuv);
+        let stream = stream::Stream::open(mode.display, &mut gpu, cursor, qos)?;
         mode.check()?;
+        let path = match (hdr, gpu.yuv, yuv) {
+            (true, _, _) => "HDR10, full chroma PQ",
+            (_, Some(_), _) => "native 420v, matching BT.709 video",
+            (_, None, Some(request)) if request.size != (gpu.display.width, gpu.display.height) => {
+                "BGRA for scaling"
+            }
+            (_, None, Some(_)) => "BGRA after 420v was unavailable",
+            _ => "BGRA for other formats or non-video readers",
+        };
+        tracing::info!(
+            display = mode.display,
+            path,
+            "ScreenCaptureKit capture started"
+        );
         Ok(Self {
             stream,
             gpu,
@@ -303,6 +378,29 @@ impl Capture {
         self.next_gpu(0)?
             .map(|picture| picture.readback())
             .transpose()
+    }
+
+    /// Re-evaluate the live subscribers on the existing mode-check cadence.
+    /// A size change can leave the display alone while the encoder starts scaling.
+    pub fn refresh_format(&mut self, current: impl FnOnce() -> Option<Yuv420>) -> Result<()> {
+        if self.gpu.hdr || !self.gpu.request.available() || Instant::now() < self.next_check {
+            return Ok(());
+        }
+        self.mode.check()?;
+        self.next_check = Instant::now() + MODE_CHECK;
+        let wanted = self.gpu.matching_format(current());
+        if self.gpu.yuv != wanted {
+            let mut gpu = self.gpu.clone();
+            gpu.yuv = wanted;
+            let stream = self.stream.with_cursor(&mut gpu, self.cursor)?;
+            tracing::info!(
+                native = gpu.yuv.is_some(),
+                "ScreenCaptureKit format changed with stream size"
+            );
+            self.stream = stream;
+            self.gpu = gpu;
+        }
+        Ok(())
     }
 
     pub fn next_gpu(&mut self, origin: u64) -> Result<Option<Arc<GpuImage>>> {

@@ -2,6 +2,7 @@
 use super::super::{limiter_warning, sign_in::PendingSignIn, warning_for_state};
 use super::*;
 use butterpollo_config::config::Config;
+use std::sync::{Mutex, MutexGuard, PoisonError, atomic::AtomicUsize};
 
 fn policy(settings: &str, rate: u32) -> Policy {
     let config = Config::parse(settings).unwrap();
@@ -146,18 +147,100 @@ fn the_console_hears_which_limiter_holds_and_why() {
     assert_eq!(held_in(&state, &left), Held::none("not_available"));
 }
 
-/// The whole way over the process's own state: a lease asks, the host reports, a game's start
-/// waits no longer than for that.
-#[test]
-fn a_lease_asks_the_driver_and_a_games_start_waits_for_it() {
-    use std::sync::atomic::AtomicUsize;
-    static CHANGED: AtomicUsize = AtomicUsize::new(0);
+static CHANGED: AtomicUsize = AtomicUsize::new(0);
+/// A driver that only counts how often it was woken, for the tests over the process's own state.
+fn counting_driver() -> MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    let alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
     set_driver(Driver {
         usable: Box::new(|| true),
         changed: Box::new(|| {
             CHANGED.fetch_add(1, Ordering::SeqCst);
         }),
     });
+    CHANGED.store(0, Ordering::SeqCst);
+    alone
+}
+
+#[test]
+fn the_driver_stays_out_while_rtss_takes_the_cap() {
+    let _alone = counting_driver();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().join("RTSS");
+    std::fs::create_dir(&root).unwrap();
+    for file in ["RTSS.exe", "RTSSHooks64.dll"] {
+        std::fs::write(root.join(file), []).unwrap();
+    }
+    let config = Config::parse(&format!("rtss_install_path={}", root.display())).unwrap();
+    let asked = policy("frame_limiter_enable=always", 59_940);
+    let by_rtss = Held::by("rtss", Rate(59_940), "");
+    for taken in [true, false] {
+        // What a game that starts now, the console and Stream Details find.
+        let under_way = || {
+            assert_eq!(driver_wanted(), None);
+            let began = std::time::Instant::now();
+            settle_driver(Duration::from_secs(20));
+            assert!(began.elapsed() < Duration::from_secs(10));
+            assert_eq!(held(&asked), by_rtss);
+            assert_eq!(super::super::status(&config)["active_provider"], "rtss");
+            assert_eq!(super::super::current_warning(&asked, true), None);
+            assert_eq!(CHANGED.load(Ordering::SeqCst), 0);
+        };
+        super::super::Lease::acquire_with(
+            directory.path(),
+            &config,
+            &asked,
+            under_way,
+            state(),
+            |_, _, _, _, _| {
+                under_way();
+                anyhow::ensure!(taken, "RTSS did not answer");
+                Ok(vec![])
+            },
+            || {},
+        )
+        .unwrap();
+        if taken {
+            assert_eq!(driver_wanted(), None);
+            assert_eq!(held(&asked), by_rtss);
+            assert_eq!(CHANGED.load(Ordering::SeqCst), 0);
+        } else {
+            // Only now it is the driver's turn.
+            assert_eq!(driver_wanted(), Some(60));
+            assert_eq!(CHANGED.load(Ordering::SeqCst), 1);
+        }
+        let mut state = state().lock().unwrap();
+        *state = State::default();
+        sync(&state);
+    }
+}
+
+#[test]
+fn a_games_start_stops_waiting_once_the_driver_is_not_wanted() {
+    let _alone = counting_driver();
+    let asked = stream(&policy("", 60_000));
+    sync(&asked);
+    *state().lock().unwrap() = asked;
+    let start = std::thread::spawn(|| {
+        let began = std::time::Instant::now();
+        settle_driver(Duration::from_secs(20));
+        began.elapsed()
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    {
+        let mut state = state().lock().unwrap();
+        *state = State::default();
+        sync(&state);
+    }
+    assert!(start.join().unwrap() < Duration::from_secs(10));
+    assert!(!SLOW.load(Ordering::Acquire), "the driver was not slow");
+}
+
+/// The whole way over the process's own state: a lease asks, the host reports, a game's start
+/// waits no longer than for that.
+#[test]
+fn a_lease_asks_the_driver_and_a_games_start_waits_for_it() {
+    let _alone = counting_driver();
     assert!(driver_usable());
     let directory = tempfile::tempdir().unwrap();
     // A folder without RTSS.

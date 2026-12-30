@@ -16,7 +16,7 @@ pub use opus::{Opus, OpusDecoder};
 const ROOM: Duration = Duration::from_millis(200);
 /// macOS delivers this much at a time. Everything whole is read as it arrives, so only a late
 /// reader finds several of them.
-const DELIVERY_MS: u32 = 20;
+pub const DELIVERY_MS: u32 = 20;
 /// macOS delivers silence as well: with nothing for this long, the capture is dead.
 const DEAD: Duration = Duration::from_secs(3);
 /// Front left and front right.

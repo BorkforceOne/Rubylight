@@ -122,6 +122,8 @@ impl Host {
     pub fn packed_settings_saved(self: &Arc<Self>, before: &Config) {
         #[cfg(target_os = "linux")]
         self.card_changed(before);
+        #[cfg(windows)]
+        self.check_saved_display(before);
         self.packed_settings_saved_with(before, crate::win_bridge::probe_packed);
     }
 
@@ -316,7 +318,7 @@ impl Host {
         )
     }
 
-    fn announce_on(
+    pub(super) fn announce_on(
         &self,
         config: &Config,
         negotiated: &butterpollo_media_policy::rtsp::Negotiated,
@@ -346,7 +348,7 @@ impl Host {
                 height = negotiated.height,
                 fps = negotiated.fps,
                 codec = negotiated.codec,
-                "skipping packed 4:4:4 ANNOUNCE hardware probe while another video stream is active"
+                "skipping ANNOUNCE hardware probe while another video stream is active"
             );
             return Ok(());
         }

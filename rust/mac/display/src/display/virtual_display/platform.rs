@@ -104,6 +104,11 @@ impl Platform for Mac {
         cg::output_awake()
     }
 
+    fn can_relaunch(&self) -> bool {
+        let state = awake::state();
+        !state.locked && !state.asleep
+    }
+
     fn online(&self) -> Result<Vec<cg::OnlineDisplay>> {
         cg::online_displays()
     }

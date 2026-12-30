@@ -9,10 +9,10 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 mod guard;
 pub use guard::watch_mac_audio;
@@ -177,35 +177,84 @@ impl Drop for PendingRestoreWatch {
 struct Active {
     mute: Mute,
     guard: Option<guard::Guard>,
+    /// The recovery helper ended by itself, and what this host muted may still be.
+    unguarded: bool,
+    /// When a helper that did not start gets another try.
+    retry: Option<Instant>,
     /// Whether each route wants the sound heard on the Mac as well.
     routes: BTreeMap<u64, bool>,
     heard: Heard,
 }
 impl Active {
-    fn release(&self, devices: &dyn Outputs) -> Result<()> {
-        if self.guard.is_some() {
-            Mute::release(self.mute.directory(), devices)?;
+    fn new(directory: &Path) -> Self {
+        Self {
+            mute: Mute::new(directory),
+            guard: None,
+            unguarded: false,
+            retry: None,
+            routes: BTreeMap::new(),
+            heard: Heard::No,
         }
-        Ok(())
+    }
+    fn release(&self, devices: &dyn Outputs) -> Result<()> {
+        let _lease = match (&self.guard, self.unguarded) {
+            (Some(_), _) => None,
+            (None, true) => Some(guard::lock()?),
+            (None, false) => return Ok(()),
+        };
+        Mute::release(self.mute.directory(), devices)
     }
     fn settle(&mut self, devices: &dyn Outputs) -> Result<()> {
+        self.settle_with(devices, Instant::now(), guard::Guard::start)
+    }
+    fn settle_with(
+        &mut self,
+        devices: &dyn Outputs,
+        now: Instant,
+        start: impl FnOnce(&Path) -> Result<guard::Guard>,
+    ) -> Result<()> {
         if self.routes.values().any(|&aloud| aloud) {
             self.heard = Heard::OnRequest;
             return self.release(devices);
         }
-        if let Some(guard) = self.guard.as_mut() {
-            guard.check()?;
-        } else {
-            self.guard = Some(guard::Guard::start(self.mute.directory())?);
+        if let Some(guard) = self.guard.as_mut()
+            && let Err(error) = guard.check()
+        {
+            tracing::warn!("starting the sound recovery helper again: {error:#}");
+            self.guard = None;
+            self.unguarded = true;
+        }
+        if self.guard.is_none() {
+            // The volume keys may unmute the Mac meanwhile, so the player is told.
+            self.heard = Heard::Yes;
+            if self.retry.is_some_and(|at| now < at) {
+                bail!("the sound recovery helper did not start");
+            }
+            self.retry = Some(now + RETRY);
+            self.guard = Some(start(self.mute.directory())?);
+            self.unguarded = false;
+            self.retry = None;
         }
         self.heard = self.mute.hold(devices)?;
         Ok(())
     }
 }
+/// A helper that does not answer takes three seconds to say so.
+const RETRY: Duration = Duration::from_secs(10);
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
+/// What [`ACTIVE`] says, for the threads that send sound: starting the helper and putting a
+/// device back can hold the lock for a second and more.
+static HEARD: AtomicBool = AtomicBool::new(false);
+static ROUTES: AtomicUsize = AtomicUsize::new(0);
 static NEXT_ROUTE: AtomicU64 = AtomicU64::new(1);
 fn active() -> std::sync::MutexGuard<'static, Option<Active>> {
     ACTIVE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+fn publish(active: Option<&Active>) {
+    let heard = active.is_some_and(|active| active.heard == Heard::Yes);
+    HEARD.store(heard, Ordering::Release);
+    let routes = active.map_or(0, |active| active.routes.len());
+    ROUTES.store(routes, Ordering::Release);
 }
 
 /// macOS captures all devices together: there is one source, and it never changes.
@@ -245,14 +294,10 @@ impl Route {
     }
     /// Whether no other live stream shares the output.
     pub fn is_sole_active(&self) -> bool {
-        active()
-            .as_ref()
-            .is_some_and(|active| active.routes.len() == 1)
+        ROUTES.load(Ordering::Acquire) == 1
     }
     pub fn warning(&self, host_audio: bool) -> Option<&'static str> {
-        let heard = active()
-            .as_ref()
-            .is_some_and(|active| active.heard == Heard::Yes);
+        let heard = HEARD.load(Ordering::Acquire);
         (!host_audio && !self.aloud && heard).then_some(
             "This sound output can't be muted from here, so game audio also plays on the Mac.",
         )
@@ -280,18 +325,14 @@ impl Route {
             id: NEXT_ROUTE.fetch_add(1, Ordering::Relaxed),
         };
         let mut slot = active();
-        let active = slot.get_or_insert_with(|| Active {
-            mute: Mute::new(directory),
-            guard: None,
-            routes: BTreeMap::new(),
-            heard: Heard::No,
-        });
+        let active = slot.get_or_insert_with(|| Active::new(directory));
         active.routes.insert(route.id, route.aloud);
         if let Err(error) = active.settle(&CoreAudio) {
             // The stream has its sound all the same.
             tracing::warn!("the Mac's sound output was not muted: {error:#}");
             active.heard = Heard::Yes;
         }
+        publish(slot.as_ref());
         drop(slot);
         Ok(route)
     }
@@ -301,9 +342,12 @@ impl Route {
         if !self.keep {
             return Ok(());
         }
-        active()
+        let mut slot = active();
+        let settled = slot
             .as_mut()
-            .map_or(Ok(()), |active| active.settle(&CoreAudio))
+            .map_or(Ok(()), |active| active.settle(&CoreAudio));
+        publish(slot.as_ref());
+        settled
     }
     pub fn capture_sink(&self, _config: &Config) -> Result<String> {
         Ok(self.sink.clone())
@@ -336,6 +380,7 @@ impl Drop for Route {
         } else {
             active.settle(&CoreAudio)
         };
+        publish(slot.as_ref());
         if let Err(error) = settled {
             tracing::warn!(
                 "the Mac's sound output was not put back; trying again when a device changes: {error:#}"

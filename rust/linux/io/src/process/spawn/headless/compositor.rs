@@ -1,6 +1,8 @@
 //! Optional Gamescope for a private launch. Only the matching compositor, helper and
 //! Vulkan layer understand this combination of fractional refresh, pacing and HDR.
-use super::{BTreeMap, Command, CommandCancellation, Path, PathBuf, Rate, Result, find_program};
+use super::{
+    App, BTreeMap, Command, CommandCancellation, Path, PathBuf, Rate, Result, find_program,
+};
 use std::{env, ffi::OsString, io::Write, process::ChildStdin, time::Duration};
 
 /// How long a compositor may take until it names its picture and its display.
@@ -126,16 +128,28 @@ pub(super) fn release(
     Ok(())
 }
 
+/// The setting, unless `RUBYLIGHT_GAMESCOPE` decides: 0 is the system's, any other word Automatic.
+fn wants_system(variable: Option<&std::ffi::OsStr>, app: &App) -> bool {
+    match variable {
+        Some(word) if !word.is_empty() => word == "0",
+        _ => app
+            .extra
+            .get("gamescope-provider")
+            .is_some_and(|provider| provider == "system"),
+    }
+}
+
 pub(super) fn launch<T>(
+    app: &App,
     rate: Rate,
     hdr: bool,
     cancel: Option<&CommandCancellation>,
     attempt: impl FnMut(Command, Option<&Path>, Duration) -> Result<T>,
 ) -> Result<T> {
-    let setting = env::var_os("RUBYLIGHT_GAMESCOPE");
+    let variable = env::var_os("RUBYLIGHT_GAMESCOPE");
     select(
         find_program("gamescope"),
-        setting.as_deref(),
+        wants_system(variable.as_deref(), app),
         || find_program("rubylight-gamescope"),
         rate,
         hdr,
@@ -146,16 +160,14 @@ pub(super) fn launch<T>(
 
 fn select<T>(
     stock: Option<PathBuf>,
-    setting: Option<&std::ffi::OsStr>,
+    system: bool,
     lookup: impl FnOnce() -> Option<PathBuf>,
     rate: Rate,
     hdr: bool,
     cancel: Option<&CommandCancellation>,
     mut attempt: impl FnMut(Command, Option<&Path>, Duration) -> Result<T>,
 ) -> Result<T> {
-    if setting != Some("0".as_ref())
-        && let Some(binary) = lookup()
-    {
+    if !system && let Some(binary) = lookup() {
         if let Some(mut command) = private(binary) {
             configure(&mut command, rate, true, hdr);
             let dir = Path::new(command.get_program())
@@ -355,18 +367,36 @@ fn fake_package(root: &Path, script: &str) -> PathBuf {
 }
 
 #[test]
+fn the_variable_wins_over_the_chosen_gamescope() {
+    for (variable, setting, system) in [
+        (None, "auto", false),
+        (None, "system", true),
+        (Some(""), "system", true),
+        (Some("0"), "auto", true),
+        (Some("1"), "system", false),
+    ] {
+        let word = variable.map(AsRef::as_ref);
+        let mut app = App::desktop();
+        assert!(!wants_system(None, &app));
+        app.extra
+            .insert("gamescope-provider".into(), setting.into());
+        assert_eq!(wants_system(word, &app), system, "{variable:?} {setting}");
+    }
+}
+
+#[test]
 fn installed_package_is_preferred_and_failed_launch_retries_only_once() {
     let temp = tempfile::tempdir().unwrap();
     let binary = fake_package(temp.path(), "#!/missing/interpreter\n");
-    for (setting, fail, expect) in [
-        (None, false, vec![true]),
-        (Some("0"), false, vec![false]),
-        (None, true, vec![true, false]),
+    for (system, fail, expect) in [
+        (false, false, vec![true]),
+        (true, false, vec![false]),
+        (false, true, vec![true, false]),
     ] {
         let mut calls = Vec::new();
         select(
-            (fail || setting.is_some()).then(|| "/bin/true".into()),
-            setting.map(AsRef::as_ref),
+            (fail || system).then(|| "/bin/true".into()),
+            system,
             || Some(binary.clone()),
             Rate(60_000),
             true,
@@ -405,7 +435,7 @@ fn a_cancelled_launch_is_not_tried_again() {
     let mut calls = 0;
     let result = select(
         Some("/bin/true".into()),
-        None,
+        false,
         || Some(binary.clone()),
         Rate(120_000),
         false,
@@ -441,7 +471,7 @@ fn run_game(private: &str, expected: &str) {
     executable(&stock, READY);
     let (child, gate) = select(
         Some(stock),
-        None,
+        false,
         || Some(binary),
         Rate(60_000),
         false,

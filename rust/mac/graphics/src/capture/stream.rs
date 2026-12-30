@@ -17,7 +17,49 @@ use objc2_foundation::{NSArray, NSError};
 use objc2_screen_capture_kit::{
     SCContentFilter, SCShareableContent, SCStream, SCStreamConfiguration, SCStreamOutputType,
 };
-use std::{sync::mpsc, time::Instant};
+use std::{
+    sync::mpsc,
+    time::{Duration, Instant},
+};
+
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FormatError(pub(super) &'static str);
+
+impl std::fmt::Display for FormatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct Unavailable(String);
+impl std::fmt::Display for Unavailable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Unavailable {}
+
+/// ScreenCaptureKit can report the same failure synchronously, at start,
+/// or to the delegate while waiting for the first picture.
+pub(super) fn capture_error(action: &str, error: &NSError) -> anyhow::Error {
+    use objc2_screen_capture_kit::{SCStreamErrorCode, SCStreamErrorDomain};
+    let message = format!("{action}: {error}");
+    // SAFETY: ScreenCaptureKit exports a constant error domain.
+    let domain = unsafe { SCStreamErrorDomain };
+    if &*error.domain() == domain
+        && [
+            SCStreamErrorCode::UserDeclined.0,
+            SCStreamErrorCode::MissingEntitlements.0,
+            SCStreamErrorCode::NoDisplayList.0,
+        ]
+        .contains(&error.code())
+    {
+        anyhow!(Unavailable(message))
+    } else {
+        anyhow::Error::msg(message)
+    }
+}
 
 struct Filter(Retained<SCContentFilter>);
 
@@ -62,6 +104,7 @@ fn configuration(
     height: u32,
     cursor: bool,
     hdr: bool,
+    yuv: Option<super::Yuv420>,
 ) -> Retained<SCStreamConfiguration> {
     // SAFETY: The new configuration is private until passed to SCStream. Both framework
     // constants are available on every supported macOS version.
@@ -80,8 +123,15 @@ fn configuration(
             config.setColorSpaceName(objc2_core_graphics::kCGColorSpaceITUR_2100_PQ);
             config.setColorMatrix(objc2_core_video::kCVImageBufferYCbCrMatrix_ITU_R_2020);
         } else {
-            config.setPixelFormat(kCVPixelFormatType_32BGRA);
             config.setColorSpaceName(kCGColorSpaceSRGB);
+            if yuv.is_some() {
+                config.setPixelFormat(
+                    objc2_core_video::kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                );
+                config.setColorMatrix(objc2_core_video::kCVImageBufferYCbCrMatrix_ITU_R_709_2);
+            } else {
+                config.setPixelFormat(kCVPixelFormatType_32BGRA);
+            }
         }
         config.setShowsCursor(cursor);
         // Zero follows the display, avoiding the default 60 Hz cap and fractional
@@ -104,8 +154,49 @@ pub(super) struct Stream {
 // ownership. The only objects accessed concurrently are the thread-safe callback ivars.
 unsafe impl Send for Stream {}
 
+/// Keep the filter, queue and original deadline on a retry. A slow display
+/// lookup also consumes the native path's three seconds.
+fn start_compatible<T>(
+    gpu: &mut Device,
+    deadline: Instant,
+    mut attempt: impl FnMut(&Device, Instant) -> Result<T>,
+    can_retry: impl FnOnce(&Device) -> bool,
+) -> Result<T> {
+    // A replacement stream owns a separate pool even on the same display.
+    // Publish its budget only once the output has delivered a picture.
+    let mut start = |gpu: &mut Device, until| {
+        let mut next = gpu.clone();
+        next.surfaces = Default::default();
+        let stream = attempt(&next, until)?;
+        *gpu = next;
+        Ok::<_, anyhow::Error>(stream)
+    };
+    if gpu.yuv.is_some() {
+        let native_end = deadline - (WGC_START_TIMEOUT - Duration::from_secs(3));
+        let result = if Instant::now() < native_end {
+            start(gpu, native_end)
+        } else {
+            Err(anyhow!("No time left for a native capture attempt"))
+        };
+        match result {
+            Ok(stream) => return Ok(stream),
+            Err(error)
+                if error.is::<Unavailable>() || Instant::now() >= deadline || !can_retry(gpu) =>
+            {
+                return Err(error);
+            }
+            Err(error) => {
+                tracing::warn!(%error, "ScreenCaptureKit could not start video-range 420v, using BGRA");
+                gpu.request.decline();
+                gpu.yuv = None;
+            }
+        }
+    }
+    start(gpu, deadline)
+}
+
 impl Stream {
-    pub(super) fn open(id: u32, gpu: &Device, cursor: bool, qos: DispatchQoS) -> Result<Self> {
+    pub(super) fn open(id: u32, gpu: &mut Device, cursor: bool, qos: DispatchQoS) -> Result<Self> {
         autoreleasepool(|_| {
             let deadline = Instant::now() + WGC_START_TIMEOUT;
             let filter = filter(id, deadline)?;
@@ -117,7 +208,7 @@ impl Stream {
 
     /// Use a fresh output so even a frame already queued with the old cursor policy
     /// cannot leak into the new stream. Keep the original display selection.
-    pub(super) fn with_cursor(&self, gpu: &Device, cursor: bool) -> Result<Self> {
+    pub(super) fn with_cursor(&self, gpu: &mut Device, cursor: bool) -> Result<Self> {
         autoreleasepool(|_| {
             Self::start(
                 Filter(self.filter.0.clone()),
@@ -131,13 +222,37 @@ impl Stream {
 
     fn start(
         filter: Filter,
+        gpu: &mut Device,
+        cursor: bool,
+        deadline: Instant,
+        queue: DispatchRetained<DispatchQueue>,
+    ) -> Result<Self> {
+        start_compatible(
+            gpu,
+            deadline,
+            |gpu, end| Self::attempt(Filter(filter.0.clone()), gpu, cursor, end, queue.clone()),
+            |gpu| {
+                objc2_core_graphics::CGPreflightScreenCaptureAccess()
+                    && super::device::Mode::current(gpu).is_ok()
+            },
+        )
+    }
+
+    fn attempt(
+        filter: Filter,
         gpu: &Device,
         cursor: bool,
         deadline: Instant,
         queue: DispatchRetained<DispatchQueue>,
     ) -> Result<Self> {
         let output = Output::new(gpu.clone())?;
-        let config = configuration(gpu.display.width, gpu.display.height, cursor, gpu.hdr);
+        let config = configuration(
+            gpu.display.width,
+            gpu.display.height,
+            cursor,
+            gpu.hdr,
+            gpu.yuv,
+        );
         // SAFETY: All inputs are live, the configuration is local and the output and
         // its serial callback queue live with the stream. No main queue is involved.
         let stream = unsafe {
@@ -153,7 +268,7 @@ impl Stream {
                     SCStreamOutputType::Screen,
                     Some(&queue),
                 )
-                .map_err(|e| anyhow!("Cannot attach ScreenCaptureKit output: {e}"))?;
+                .map_err(|e| capture_error("Cannot attach ScreenCaptureKit output", &e))?;
             stream
         };
         let session = Self {
@@ -168,7 +283,7 @@ impl Stream {
             let result = autoreleasepool(|_| {
                 // SAFETY: The completion borrows a nullable NSError until it returns.
                 unsafe { error.as_ref() }.map_or(Ok(()), |e| {
-                    Err(anyhow!("Cannot start ScreenCaptureKit: {e}"))
+                    Err(capture_error("Cannot start ScreenCaptureKit", e))
                 })
             });
             // Stop may have been requested before the asynchronous start finished.
@@ -217,13 +332,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_failure_keeps_time_for_bgra_and_respects_access_and_display_loss() {
+        let start = Instant::now();
+        let end = start + WGC_START_TIMEOUT;
+        let mut gpu = Device::none();
+        gpu.yuv = Some(crate::capture::Yuv420 { size: (1920, 1080) });
+        for (access, present) in [(false, true), (true, false), (true, true)] {
+            let mut attempts = Vec::new();
+            let result = start_compatible(
+                &mut gpu,
+                end,
+                |gpu, until| {
+                    attempts.push(until);
+                    if !access {
+                        return Err(anyhow!(Unavailable("access denied".into())));
+                    }
+                    if gpu.yuv.is_some() {
+                        bail!("Timed out starting ScreenCaptureKit");
+                    }
+                    Ok(())
+                },
+                |_| present,
+            );
+            assert_eq!(result.is_ok(), access && present);
+            assert_eq!(attempts[0], start + Duration::from_secs(3));
+            assert_eq!(attempts.get(1).copied(), (access && present).then_some(end));
+            assert_eq!(gpu.request.available(), !(access && present));
+        }
+    }
+
+    #[test]
+    fn replacement_output_and_capture_share_a_fresh_pool() {
+        let mut gpu = Device::none();
+        let old = gpu.clone();
+        old.surfaces.lend().unwrap().finish(true);
+        assert!(gpu.surfaces.lend().is_none());
+        let output = start_compatible(
+            &mut gpu,
+            Instant::now() + WGC_START_TIMEOUT,
+            |next, _| Ok(next.clone()),
+            |_| true,
+        )
+        .unwrap();
+        let held = std::array::from_fn::<_, 3, _>(|_| output.surfaces.lend().unwrap());
+        assert!(gpu.surfaces.lend().is_none());
+        drop(held);
+        assert!(gpu.surfaces.lend().is_some());
+        assert!(old.surfaces.lend().is_none());
+    }
+
+    #[test]
     fn hdr_is_scoped_to_one_capture() {
         if !super::super::hdr_capture_available() {
             return;
         }
         autoreleasepool(|_| {
-            let hdr = configuration(1920, 1080, true, true);
-            let sdr = configuration(1920, 1080, true, false);
+            let hdr = configuration(1920, 1080, true, true, None);
+            let sdr = configuration(1920, 1080, true, false, None);
             // SAFETY: Both configurations are local and this Mac supports HDR capture.
             unsafe {
                 assert_eq!(
@@ -246,7 +411,7 @@ mod tests {
     fn native_rate_and_cursor_policy_reach_the_screen_configuration() {
         autoreleasepool(|_| {
             for cursor in [false, true] {
-                let config = configuration(2560, 1440, cursor, false);
+                let config = configuration(2560, 1440, cursor, false, None);
                 // SAFETY: Reading the private configuration starts no stream.
                 unsafe {
                     assert_eq!((config.width(), config.height()), (2560, 1440));

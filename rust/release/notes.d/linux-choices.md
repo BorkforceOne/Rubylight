@@ -1,0 +1,1 @@
+- **Linux choices in the console.** Under Settings → Games, choose whether private games use Rubylight’s own Gamescope or the system’s. Under Settings → Expert, choose whether the stream or the game goes first when a game fills the graphics card.

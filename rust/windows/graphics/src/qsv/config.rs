@@ -151,7 +151,11 @@ pub(super) fn fourcc(coded: &Negotiated) -> u32 {
 pub(super) fn coded_config(config: &Negotiated) -> Result<Negotiated> {
     config.validate()?;
     if config.yuv444 {
-        bail!("Intel Quick Sync supports only 4:2:0; turn off YUV 4:4:4 or use PyroWave for 4:4:4");
+        return Err(crate::encoder::NotOnThisGpu(
+            "Intel Quick Sync supports only 4:2:0; turn off YUV 4:4:4 or use PyroWave for 4:4:4"
+                .into(),
+        )
+        .into());
     }
     if config.codec > 2 {
         bail!("Intel Quick Sync does not encode PyroWave streams");

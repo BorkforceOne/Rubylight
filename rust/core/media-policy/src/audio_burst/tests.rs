@@ -255,6 +255,47 @@ fn concealed(sent_ms: &[f64], phase_ms: f64) -> usize {
     concealed
 }
 
+/// 20 ms at a time out of a device's periods of 1024 samples, as ScreenCaptureKit delivers it: how
+/// far apart the earliest and the latest packet are, against an even beat, and the most packets
+/// that leave within a millisecond.
+fn from_a_mac(mut schedule: BurstSchedule) -> (Duration, usize) {
+    let start = Instant::now();
+    let period = Duration::from_nanos(1024 * 1_000_000_000 / 48_000);
+    let arrives = |delivery: u32| start + period * ((delivery + 1) * 960).div_ceil(1024);
+    let (mut sent, mut read, mut free) = (Vec::new(), 0, start);
+    while read < 200 {
+        let now = arrives(read).max(free);
+        let mut packets = 0;
+        while arrives(read) <= now {
+            (read, packets) = (read + 1, packets + 4);
+        }
+        let pass = schedule.pass(now, MS5, packets);
+        for index in 0..packets {
+            free = pass.send_at(index).unwrap_or(now).max(now);
+            sent.push(free);
+        }
+    }
+    // Without the first second, where the schedule settles.
+    let late = |(number, at): (usize, &Instant)| *at + ms(1000) - MS5 * number as u32;
+    let late: Vec<_> = sent.iter().enumerate().skip(200).map(late).collect();
+    let together = |at: &Instant| {
+        let near = |other: &&Instant| **other >= *at && **other - *at < ms(1);
+        sent.iter().filter(near).count()
+    };
+    (
+        *late.iter().max().unwrap() - *late.iter().min().unwrap(),
+        sent[200..].iter().map(together).max().unwrap(),
+    )
+}
+
+#[test]
+fn two_mac_deliveries_together_keep_the_packets_apart() {
+    let (spread, together) = from_a_mac(BurstSchedule::default());
+    assert!(spread > ms(30) && together == 8, "{spread:?} {together}");
+    let (spread, together) = from_a_mac(BurstSchedule::for_double_deliveries(ms(20)));
+    assert!(spread < ms(21) && together <= 2, "{spread:?} {together}");
+}
+
 /// A stream whose endpoint delivers 10 ms at a time, with the deliveries `held` (by number) read
 /// together with the next one, through the cadence trace the host can record.
 fn stream(held: std::ops::Range<u64>, scheduled: bool) -> Trace {
