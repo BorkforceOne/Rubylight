@@ -383,7 +383,7 @@ fn a_shared_virtual_display_raised_by_a_joining_stream_is_no_finding() {
 fn a_display_that_cannot_follow_a_turned_stream_says_so_on_the_card() {
     let first = Arc::new(Warnings::default());
     let report = ModeReport::new(first.clone(), (None, None, None), 60_000);
-    report.followed(&Err(anyhow::anyhow!("rotation refused")));
+    report.followed::<()>(&Err(anyhow::anyhow!("rotation refused")));
     assert_eq!(codes(&first), ["display_follow"]);
     assert!(first.snapshot()[0].message.contains("rotation refused"));
     // A later mode finding keeps it; a resumed launch sees it on its own card.
