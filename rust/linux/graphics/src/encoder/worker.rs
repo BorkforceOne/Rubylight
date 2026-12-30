@@ -568,7 +568,7 @@ fn copy_packet(av1: bool, packet: &native::Packet<'_>, whole: Option<Vec<u8>>) -
 
 /// A failed send/receive is no completion fence. On a hung GPU, leave the
 /// capture alive with the abandoned conversion resources.
-fn retire_failed_input(source: Arc<Picture>, wait: impl FnOnce() -> bool) {
+pub(super) fn retire_failed_input(source: Arc<Picture>, wait: impl FnOnce() -> bool) {
     if !wait() {
         std::mem::forget(source);
     }

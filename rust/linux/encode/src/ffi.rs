@@ -182,6 +182,12 @@ unsafe extern "C" {
         room: usize,
     ) -> c_int;
     pub fn rl_av_can_repeat(e: *const Av) -> c_int;
+    pub fn rl_av_check_import(
+        e: *mut Av,
+        image: *const DmaBuf,
+        error: *mut c_char,
+        room: usize,
+    ) -> c_int;
     pub fn rl_av_encode(
         e: *mut Av,
         image: *const DmaBuf,

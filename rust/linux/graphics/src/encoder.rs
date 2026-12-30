@@ -156,19 +156,29 @@ pub(crate) fn prepare(adapter: &str, pnp_id: &str, setting: &str) -> Result<Opti
         Ok(Some(native::Vaapi::open(node)?))
     }
 }
-/// Encodes one picture's GPU buffer to learn whether the GPU of its stream can read it.
+/// Learn whether the encoder can use the compositor's buffer. On AMD,
+/// opening a small encoder and replacing it immediately can hang VCN.
+fn check_import<T>(
+    backend: &str,
+    device: &mut T,
+    convert: impl FnOnce(&mut T) -> Result<()>,
+    encode: impl FnOnce(&mut T) -> Result<()>,
+) -> Result<()> {
+    match backend {
+        "amf" => convert(device),
+        _ => encode(device),
+    }
+}
+
 pub(crate) fn imports(image: &GpuImage) -> Result<()> {
     crate::device_loss::DeviceLost::check()?;
     let buffer = image
         .texture
         .dmabuf()?
         .context("the picture is in memory")?;
+    let backend = encoder_policy::backend("auto", image.gpu.vendor, &image.gpu.display.adapter)?;
     let settings = native::Settings {
-        backend: match encoder_policy::backend(
-            "auto",
-            image.gpu.vendor,
-            &image.gpu.display.adapter,
-        )? {
+        backend: match backend {
             "nvenc" => native::Backend::Nvenc,
             _ => native::Backend::Vaapi,
         },
@@ -192,17 +202,27 @@ pub(crate) fn imports(image: &GpuImage) -> Result<()> {
         nvenc: native::Nvenc::default(),
         options: None,
     };
-    let mut bytes = 0;
-    let mut encoder = native::Encoder::open(&settings).map_err(anyhow::Error::new)?;
-    let result = encoder.encode_dmabuf(&buffer, 0, true, &mut |packet| bytes += packet.data.len());
+    let mut encoder = native::Encoder::open(&settings)?;
+    let result = check_import(
+        backend,
+        &mut encoder,
+        |encoder| encoder.check_import(&buffer).map_err(Into::into),
+        |encoder| {
+            let mut bytes = 0;
+            encoder.encode_dmabuf(&buffer, 0, true, &mut |packet| bytes += packet.data.len())?;
+            ensure!(bytes > 0, "the encoder gave no picture");
+            Ok(())
+        },
+    );
+    if result.is_err() {
+        worker::retire_failed_input(image.texture.clone(), || encoder.wait_for_inputs());
+    }
     if (result.is_ok() || encoder.refused_buffer())
         && let Some(maker) = image.texture.maker()
     {
         route::learn(image.gpu.key(), maker, result.is_ok());
     }
-    result.map_err(anyhow::Error::new)?;
-    ensure!(bytes > 0, "the encoder gave no picture");
-    Ok(())
+    result
 }
 
 fn encoding_threads() -> u32 {

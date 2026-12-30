@@ -564,3 +564,41 @@ fn hevc_rollover_uses_the_first_eligible_repeat_in_a_long_stream() {
     }
     assert_eq!(keys, [0, 29_400]);
 }
+
+#[test]
+fn amd_checks_the_import_without_starting_a_small_encoder() {
+    for backend in ["amf", "nvenc", "qsv"] {
+        let mut actions = Vec::new();
+        check_import(
+            backend,
+            &mut actions,
+            |log| {
+                log.push("convert");
+                Ok(())
+            },
+            |log| {
+                log.push("encode");
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            actions,
+            [if backend == "amf" {
+                "convert"
+            } else {
+                "encode"
+            }]
+        );
+    }
+    for reason in ["format", "modifier", "import", "conversion", "fence"] {
+        let err = check_import(
+            "amf",
+            &mut (),
+            |_| anyhow::bail!("{reason}"),
+            |_| panic!("unexpected encode"),
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), reason);
+    }
+}

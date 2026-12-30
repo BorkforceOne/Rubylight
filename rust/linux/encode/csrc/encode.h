@@ -101,6 +101,7 @@ int rl_av_planes(struct rl_av *e, struct rl_plane planes[3], char *error, size_t
 /* What rl_av_encode returns when this GPU cannot read the buffer */
 #define RL_REFUSED (-0x7265)
 int rl_av_can_repeat(const struct rl_av *e);
+int rl_av_check_import(struct rl_av *e, const struct rl_dmabuf *image, char *error, size_t room);
 int rl_av_encode(struct rl_av *e, const struct rl_dmabuf *image, int64_t number, int keyframe, int repeat,
 		 rl_emit emit, void *context, char *error, size_t room);
 /* PyroWave 1.x: encode and size, then packetize straight into the caller's buffer. */

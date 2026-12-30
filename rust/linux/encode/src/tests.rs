@@ -1299,3 +1299,12 @@ fn intel_can_cache_imports_without_requiring_dedicated_memory() {
         assert_eq!(rl_import_mapping(0), 0); // keep FFmpeg's own import
     }
 }
+
+#[test]
+fn vaapi_import_check_rejects_bad_formats_and_modifiers_before_encoding() {
+    unsafe extern "C" {
+        fn rl_test_check_import() -> i32;
+    }
+    // SAFETY: the fixture owns its descriptors and opens no device.
+    assert_eq!(unsafe { rl_test_check_import() }, 1);
+}

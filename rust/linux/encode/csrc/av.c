@@ -903,6 +903,35 @@ static int imported(int ret)
 	return RL_REFUSED;
 }
 
+/* Exercise exactly the import, shader, VA mapping and completion wait of
+ * the first stream picture, without starting a second VCN encode session. */
+int rl_av_check_import(struct rl_av *e, const struct rl_dmabuf *image, char *error, size_t room)
+{
+	if (rl_gpu_stopped()) return stopped(error, room);
+	if (e->kind != VAAPI || e->ctx || e->input) return fail(error, room, "expected a new VA-API device", AVERROR(EINVAL));
+	AVFrame *frame = av_frame_alloc();
+	if (!frame) return fail(error, room, "no memory for a picture", AVERROR(ENOMEM));
+	int ret = imported(from_dmabuf(e, image, frame, error, room));
+	av_frame_free(&frame);
+	return ret;
+}
+
+/* No render node: a bad layout must fail before any driver work, exactly
+ * as a normal encode would, and without even allocating a codec context. */
+int rl_test_check_import(void)
+{
+	struct rl_av e = { .kind = VAAPI };
+	struct rl_dmabuf source = { .width = 960, .height = 540 };
+	char error[128];
+	if (rl_av_check_import(&e, &source, error, sizeof(error)) != RL_REFUSED ||
+	    !strstr(error, "format is unknown") || e.ctx) return 0;
+	source.fourcc = DRM_FORMAT_XRGB8888;
+	source.modifier = DRM_FORMAT_MOD_INVALID;
+	source.view.packing = 1;
+	return rl_av_check_import(&e, &source, error, sizeof(error)) == RL_REFUSED &&
+	       strstr(error, "needs an explicit buffer layout") && !e.ctx;
+}
+
 struct rl_av *rl_warp_open(const char *node)
 {
 	struct rl_av *e = av_mallocz(sizeof(*e));

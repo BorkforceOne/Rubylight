@@ -630,6 +630,25 @@ impl Encoder {
         Ok(())
     }
 
+    /// Import and convert into a VA surface, without opening a codec. As for
+    /// encode_view, on failure retire outstanding reads before recycling the source.
+    pub fn check_import(&mut self, image: &DmaBuf) -> Result<(), Error> {
+        let Inner::Av(e) = self.inner else {
+            return Err(Error("expected a VA-API device".into()));
+        };
+        let raw = Self::dma(image, &View::default())?;
+        let mut error = [0; ROOM];
+        // SAFETY: the encoder is borrowed exclusively. The caller retains
+        // the DMA-BUF while the device reads it and the error array is live.
+        let result = unsafe { ffi::rl_av_check_import(e.as_ptr(), &raw, error.as_mut_ptr(), ROOM) };
+        self.refused = result == ffi::REFUSED;
+        if result < 0 {
+            Err(text(&error))
+        } else {
+            Ok(())
+        }
+    }
+
     /// Encodes a GPU buffer, scaled and converted on the GPU.
     pub fn encode_dmabuf(
         &mut self,

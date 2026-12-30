@@ -203,6 +203,7 @@ fn settle(
             result = %result.as_ref().map_or_else(|error| format!("{error:#}"), |()| "works".into()),
             "tested whether the encoder's GPU reads the desktop's pictures"
         );
+        crate::device_loss::DeviceLost::check()?;
         if result.is_ok() {
             slot.put(image);
         } else {
