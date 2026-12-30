@@ -1388,3 +1388,41 @@ fn bursty_startup_delivery_with_no_loss_never_lowers_the_rate() {
         assert!(notice_at(&s, end).is_none());
     }
 }
+
+#[test]
+fn progress_ping_can_name_a_picture_sent_since_the_previous_tick() {
+    use rubylight_protocol::control::progress_ping;
+
+    let s = Session::new(
+        launch("progress", Role::Stream),
+        Negotiated {
+            client_wireless: true,
+            fps: 120,
+            bitrate_kbps: 50_188,
+            configured_bitrate_kbps: 50_188,
+            ..Default::default()
+        },
+    );
+    s.configure_link_rate(true, 0);
+    let start = Instant::now();
+    let rtt = Duration::from_millis(7);
+    s.tick_link_rate(start, rtt);
+    // Warm up the traffic sample, then send 12 frames per ping interval.
+    // The first ping beats the next tick. Then the client falls behind.
+    let mut cut = None;
+    for frame in 1..=156u32 {
+        let now = start + Duration::from_micros(u64::from(frame) * 1_000_000 / 120);
+        s.record_link_sent_at(frame, 48, 69_000, now);
+        s.stats.frames.fetch_add(1, Ordering::Relaxed);
+        s.stats.bytes.fetch_add(69_000, Ordering::Relaxed);
+        if frame >= 120 && frame.is_multiple_of(12) {
+            s.record_control_ping(now, &progress_ping(120 + (frame - 120) / 3));
+        }
+        if let Some((from, to)) = s.tick_link_rate(now, rtt) {
+            assert!(to < from);
+            cut = Some(frame);
+            break;
+        }
+    }
+    assert_eq!(cut, Some(156), "four pings in 300 ms");
+}
