@@ -233,7 +233,9 @@ test('a setting read only at the start says beside it that it waits for a restar
   const note = (html) => html.match(/data-restart[^>]*>([^<]*)</)?.[1];
   const key = 'nvenc_latency_over_power';
   // The mark is there before anything is touched, on the short start page too.
-  assert.match(row(key, { compact: true }), /Applies after a restart/);
+  for (const compact of [false, true]) {
+    assert.match(row(key, { compact }), /class="badge warn[^"]*"[^>]*>.*Applies after a restart/s);
+  }
   assert.equal(note(row(key)), undefined);
   assert.match(note(row(key, { changed: true })), /^Save it, then restart Rubylight/);
   assert.match(note(row(key, { resetting: true })), /^Save it, then restart Rubylight/);
