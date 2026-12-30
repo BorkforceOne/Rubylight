@@ -1327,3 +1327,37 @@ fn only_unrepaired_ordinary_pictures_after_the_opening_keyframe_can_cut_early() 
         assert!(!s.keyframe_loss_ever_latched());
     }
 }
+
+#[test]
+fn bursty_startup_delivery_with_no_loss_never_lowers_the_rate() {
+    // At 100 Hz a radio can release four, six or eight pictures together.
+    // Tick the link between batches and feed every real FEC status only
+    // when the batch arrives, with all its data and parity accounted for.
+    for batch in [4_u32, 6, 8] {
+        let (s, start) = link_session(0, true);
+        s.configure_keyframe_loss(true);
+        ask_for_notices(&s);
+        for frame in 1..=48 {
+            let at = start + Duration::from_millis(u64::from(frame) * 10);
+            s.stats
+                .video_frame
+                .store(u64::from(frame + 1), Ordering::Release);
+            s.keyframe_loss
+                .lock()
+                .unwrap()
+                .sending_at(frame, frame == 1, at);
+            s.record_link_sent_at(frame, 12, 13_512, at);
+            if frame % batch == 0 {
+                for arrived in frame - batch + 1..=frame {
+                    s.record_fec_status(&fec_report(arrived, 10, 2));
+                }
+            }
+            assert_eq!(s.tick_link_rate(at, Duration::from_millis(5)), None);
+        }
+        let end = start + Duration::from_millis(620);
+        assert_eq!(s.tick_link_rate(end, Duration::from_millis(5)), None);
+        assert_eq!(s.bitrate.load(Ordering::Acquire), 20_000);
+        assert!(!s.keyframe_loss_ever_latched());
+        assert!(notice_at(&s, end).is_none());
+    }
+}
