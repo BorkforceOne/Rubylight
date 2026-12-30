@@ -256,7 +256,12 @@ fn a_removed_host_cap_gives_the_bitrate_back_after_a_dip_under_it() {
     config::reload_video_config(&f.host, &s, &s.config, &mut current).unwrap();
     assert_eq!(s.bitrate.load(Ordering::Acquire), 5_000);
     s.start_measured(3_000);
-    assert!(s.bitrate.load(Ordering::Acquire) < 5_000);
+    let held = s.bitrate.load(Ordering::Acquire);
+    assert!(held < 5_000);
+    // Another limit above what the network carries changes nothing yet.
+    cap("4500");
+    config::reload_video_config(&f.host, &s, &s.config, &mut current).unwrap();
+    assert_eq!(s.bitrate.load(Ordering::Acquire), held);
     cap("0");
     config::reload_video_config(&f.host, &s, &s.config, &mut current).unwrap();
     assert_eq!(s.bitrate.load(Ordering::Acquire), 20_000);

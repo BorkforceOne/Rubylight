@@ -48,6 +48,13 @@ impl Bitrate {
         self.target.store(kbps, order);
     }
 
+    /// What was asked for, under the ceiling.
+    pub(super) fn full(&self) -> u32 {
+        self.requested
+            .load(Ordering::Acquire)
+            .min(self.ceiling.load(Ordering::Acquire))
+    }
+
     /// A controller's bitrate: what was asked for stays known.
     pub(super) fn limit(&self, kbps: u32) {
         self.target.store(kbps, Ordering::Release);

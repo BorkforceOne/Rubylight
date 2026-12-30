@@ -1031,15 +1031,16 @@ impl<P, A> Session<P, A> {
     /// encoder reads the two without the controllers' lock, so they are written in the
     /// order that gives a frame in between too little, never a bitrate without its split.
     fn store_limited(&self, current: u32, applied: u32, full: Option<u32>) {
-        if full.is_none() {
+        let Some(full) = full else {
             self.fec_split_full.store(0, Ordering::Release);
-        }
+            // Also where the last step already reached the host's ceiling, which can move.
+            self.bitrate.lift_limit();
+            return;
+        };
         if applied != current {
             self.bitrate.limit(applied);
         }
-        if let Some(full) = full {
-            self.fec_split_full.store(full, Ordering::Release);
-        }
+        self.fec_split_full.store(full, Ordering::Release);
     }
     /// Moves the split after an accepted statistical FEC report instead of
     /// waiting for the next fence: at the first report, which replaces the

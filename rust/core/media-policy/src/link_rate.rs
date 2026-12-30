@@ -570,6 +570,23 @@ impl LinkRate {
         self.ceiling_kbps
     }
 
+    /// The user's `max_bitrate` moved and stays above the bitrate in use:
+    /// what was learned about the network still holds.
+    pub fn move_ceiling(&mut self, stream: &Negotiated, max_kbps: u32, fec: usize) {
+        let Some(budget) = self.budget else { return };
+        let bounds = crate::adaptive_bitrate::BitrateBounds::for_stream(stream, max_kbps, true);
+        let ceiling = bounds.ceiling_kbps;
+        let period = crate::reconfigure::Mode::of(stream).period();
+        let minimum = budget
+            .minimum_encoder_kbps(ceiling, fec, period)
+            .unwrap_or(ceiling);
+        self.pyrowave_no_room = bounds.pyrowave_no_room;
+        self.own_floor_kbps = bounds.floor_kbps.max(minimum).min(ceiling);
+        self.floor_kbps = self.own_floor_kbps;
+        self.ceiling_kbps = ceiling;
+        self.cache = None;
+    }
+
     /// The client set the bitrate itself (`/bitrate`); this controller stays
     /// off until the stream is reconfigured.
     pub fn client_takeover(&mut self) {

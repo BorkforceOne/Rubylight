@@ -404,7 +404,7 @@ pub(super) fn reload_video_config(
 ) -> Result<Config> {
     let next = video_config(s, effective_config(h, &s.launch)?);
     let maximum = max_bitrate_kbps(&s.config, &next);
-    if maximum != max_bitrate_kbps(&s.config, current) {
+    if maximum != max_bitrate_kbps(&s.config, current) && !s.move_bitrate_ceiling(stream, maximum) {
         s.rebuild_link_rate(stream, next.link_rate_adaptation(), maximum);
         rebuild_congestion(s, stream, &next);
     }
