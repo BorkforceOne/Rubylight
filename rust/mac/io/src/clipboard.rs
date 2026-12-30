@@ -369,9 +369,10 @@ mod tests {
     }
     #[test]
     fn tiff_only_item_uses_the_same_png_budget() -> Result<()> {
+        use image::ImageEncoder;
         let rgba = [10, 20, 30, 255, 42, 99, 50, 128];
         let mut bytes = std::io::Cursor::new(Vec::new());
-        image::codecs::tiff::TiffEncoder::new(&mut bytes).encode(
+        image::codecs::tiff::TiffEncoder::new(&mut bytes).write_image(
             &rgba,
             2,
             1,
@@ -397,7 +398,7 @@ mod tests {
         assert!(tiff_png(b"bad TIFF", 1024).is_err());
         let width = clipboard_image::MAX_SIDE + 1;
         let mut wide = std::io::Cursor::new(Vec::new());
-        image::codecs::tiff::TiffEncoder::new(&mut wide).encode(
+        image::codecs::tiff::TiffEncoder::new(&mut wide).write_image(
             &vec![0; width as usize],
             width,
             1,
