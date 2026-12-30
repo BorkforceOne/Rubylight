@@ -111,6 +111,22 @@ impl<P, A> Session<P, A> {
     pub fn configure_link_rate(&self, enabled: bool, maximum_kbps: u32) {
         self.rebuild_link_rate(&self.config, enabled, maximum_kbps);
     }
+    /// Apply a fresh measurement through the same congestion limits, notices,
+    /// warning and restore path as a step the running controller takes.
+    pub fn start_measured(&self, delivered_kbps: u32) {
+        if self.config.codec == 3 {
+            return;
+        }
+        let now = Instant::now();
+        let period = self.stream_mode().period();
+        self.link_rate.lock().unwrap().rate.start_measured(
+            now,
+            delivered_kbps,
+            self.fec_percent(),
+            period,
+        );
+        let _ = self.tick_link_rate(now, Duration::ZERO);
+    }
     /// A controller for a stream whose mode changed (0x5532). A bitrate it had
     /// lowered goes back to the requested one; what it learned about the link
     /// is forgotten, and a client that took the bitrate over keeps it.
@@ -326,6 +342,12 @@ impl<P, A> Session<P, A> {
             lowest_kbps,
             log_info,
         } = report;
+        if change.kind == ChangeKind::StepDown
+            && change.reason != "send_losses"
+            && self.started.elapsed() <= Duration::from_secs(3)
+        {
+            self.stats.early_link_cut.store(true, Ordering::Release);
+        }
         let e = change.evidence;
         let kind = match change.kind {
             ChangeKind::StepDown => "step_down",
@@ -338,6 +360,11 @@ impl<P, A> Session<P, A> {
         match change.kind {
             ChangeKind::StepDown | ChangeKind::Floor | ChangeKind::EncoderFloor => {
                 let message = match change.kind {
+                    ChangeKind::StepDown if change.reason == "rate_check" => format!(
+                        "The connection check showed that {} of video would not fit. Video starts at {} and rises as the connection allows.",
+                        mbps(ceiling),
+                        mbps(lowest_kbps)
+                    ),
                     ChangeKind::StepDown | ChangeKind::Floor | ChangeKind::EncoderFloor
                         if change.reason == "send_losses" =>
                     {
