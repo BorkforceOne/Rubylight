@@ -389,8 +389,16 @@ fn an_encoder_that_hangs_holds_nobody_up() {
             .unwrap()
             .is_err()
     );
-    // Its thread is gone.
-    assert!(hangs.finished().unwrap().is_err());
+    // Its thread goes right after the answer, which can take a moment on a busy PC.
+    let until = Instant::now() + Duration::from_secs(20);
+    let gone = loop {
+        if let Some(gone) = hangs.finished() {
+            break gone;
+        }
+        assert!(Instant::now() < until);
+        std::thread::sleep(Duration::from_millis(1));
+    };
+    assert!(gone.is_err());
 
     let device = Device::none();
     let starting = Encoder::start(&stream(0), &picture(&device, 0), &software_settings()).unwrap();

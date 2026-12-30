@@ -5,6 +5,13 @@ mod gamepad_access;
 mod named_files;
 mod profile;
 mod side_by_side;
+
+/// The service must hear directly from the installed host before restarting
+/// a live device. Even an absent host is not a positive answer here.
+pub(crate) fn idle_for_display_restart() -> bool {
+    side_by_side::ensure_idle_positive(&side_by_side::serverinfo(probe(&profile())), || true, false)
+        .is_ok()
+}
 mod staging;
 
 pub use driver_repair::{Driver, RepairRun, repair_drivers};

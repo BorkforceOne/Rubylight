@@ -218,7 +218,7 @@ rubylight-setup.exe --repair [--quiet]\n\n\
 --repair-drivers sets the virtual display and gamepad drivers up again from this installation, or only those --driver names. The Rubylight service runs it by itself for a driver that went missing, at most once a day per driver and version, never during a stream and never for a driver left out with --no-display-driver or --no-gamepad-driver. --now is for a person: it shows progress and the result (with --quiet only its log and exit code do) and ignores those limits, though it still refuses while a stream runs.\n\n\
 --repair repairs the installed Rubylight once: it starts the service again when it is stopped or does not answer (or puts the service back when only the Apps entry and package remain), sets both drivers up again (without the daily limit, but never one left out at install) and puts back the Windows Firewall rule, the Start menu shortcut, the console certificate trust and the Apps entry.\n\n\
 A quiet setup refuses to install while Rubylight is streaming or a game or Work is still open; --end-streams ends that instead, and the client can reconnect once setup has finished.\n\n\
---usbip-driver installs the bundled Steam Deck and DualSense USB audio and haptics driver. It is optional, off by default, and its choice is kept for updates. --no-usbip-driver skips it without removing a shared driver.\n\n\
+--usbip-driver installs USB audio and haptics support for Rubylight Microphone without Steam, Steam Deck controllers and DualSense audio. It is optional, off by default, and its choice is kept for updates. --no-usbip-driver skips it without removing a shared driver.\n\n\
 --wake-on-lan turns on the wake settings of the wired network adapters, so a client can wake this PC from sleep. It is optional, off by default, and its choice is kept for updates. --no-wake-on-lan leaves the adapters as they are.\n\n\
 By default setup uninstalls Vibepollo, Apollo and Sunshine and imports their settings. --side-by-side keeps them instead: Rubylight installs alongside with its own service (RubylightService), its own ports and new settings, and clients add this PC with the port setup reports. Updates, repairs and uninstalling keep to that. Without another host on this PC it installs the same way, so another host can follow. An installed Rubylight that runs as ApolloService is refused: uninstall it first. Setup does not turn a side-by-side installation into a replacing one; uninstall it and delete its settings first.\n\n\
 --installed-by is for the packages of winget and Chocolatey. Setup remembers the name, so Rubylight can say which command updates it, and removing the package also removes Rubylight's drivers. Such a quiet setup never replaces another streaming host by itself: it stops with exit code 4 until --side-by-side or --replace-host says what to do.\n\n\
@@ -235,6 +235,15 @@ fn main() {
         };
         // SAFETY: `LOAD_LIBRARY_SEARCH_SYSTEM32` is a valid flag constant.
         let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+    }
+    // Internal, read-only service task. Never enter setup or show a dialog.
+    if std::env::args_os()
+        .skip(1)
+        .eq([std::ffi::OsString::from("--check-display-idle")])
+    {
+        std::process::exit(i32::from(
+            !(system::is_local_system() && install::idle_for_display_restart()),
+        ));
     }
     // Before any window, so every dialog renders sharp on every monitor.
     ui_theme::per_monitor_dpi();
@@ -673,7 +682,7 @@ fn run_install(args: &Arguments) -> i32 {
             let choice = ui::ask(
                 TITLE,
                 "Steam Deck and DualSense USB audio and haptics",
-                "The bundled usbip-win2 driver enables native Steam Deck controllers and DualSense USB audio for waveform haptics. A compatible client is required.\n\nInstalling it can reconnect USB devices and require a Windows restart. Setup never restarts Windows automatically. Existing USB/IP installations are kept, and this shared driver remains installed when Rubylight is removed.",
+                "The bundled usbip-win2 driver lets you use your device’s microphone without Steam. It also enables native Steam Deck controllers and DualSense USB audio for waveform haptics. A compatible client is required.\n\nInstalling it can reconnect USB devices and require a Windows restart. Setup never restarts Windows automatically. Existing USB/IP installations are kept, and this shared driver remains installed when Rubylight is removed.",
                 if pages.wake {
                     "Next"
                 } else {

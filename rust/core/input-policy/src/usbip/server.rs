@@ -222,12 +222,13 @@ fn serve<D: Device>(shared: &Shared<D>, stream: TcpStream) -> io::Result<()> {
                     let mut link = shared.link.lock().unwrap();
                     let now = Instant::now();
                     let cursor = &mut link.iso_next[endpoint as usize];
-                    let start = cursor
-                        .filter(|last| {
-                            now.saturating_duration_since(*last) <= Duration::from_millis(50)
-                        })
-                        .unwrap_or(now);
-                    let due = start + Duration::from_millis(packets as u64);
+                    let (start_frame, due) = iso_schedule(
+                        *cursor,
+                        now,
+                        packets as u32,
+                        shared.epoch,
+                        shared.first_frame,
+                    );
                     let transfer = IsoTransfer {
                         seqnum,
                         endpoint: endpoint as u8,
@@ -236,7 +237,7 @@ fn serve<D: Device>(shared: &Shared<D>, stream: TcpStream) -> io::Result<()> {
                         packets: descriptors,
                         data,
                         due,
-                        start_frame: due.duration_since(shared.epoch).as_millis() as u32,
+                        start_frame,
                     };
                     if !valid || link.iso.len() >= 64 {
                         drop(link);
@@ -563,4 +564,20 @@ pub(super) fn report<D: Device>(shared: &Shared<D>) {
             link = shared.link.lock().unwrap();
         }
     }
+}
+
+// The ASAP reply names the first packet on the importer's bus clock.
+// Keep scheduling from the preceding transfer even if the worker woke late.
+pub(super) fn iso_schedule(
+    cursor: Option<Instant>,
+    now: Instant,
+    packets: u32,
+    epoch: Instant,
+    first_frame: u32,
+) -> (u32, Instant) {
+    let start = cursor
+        .filter(|last| now.saturating_duration_since(*last) <= Duration::from_millis(50))
+        .unwrap_or(now);
+    let frame = first_frame.wrapping_add(start.duration_since(epoch).as_millis() as u32);
+    (frame, start + Duration::from_millis(u64::from(packets)))
 }

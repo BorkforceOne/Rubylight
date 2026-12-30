@@ -169,7 +169,7 @@ impl VirtualDisplay {
         // What the driver has to say about it comes before the display goes.
         self.drain_log();
         tracing::warn!(output = %self.name, ?trouble, "the virtual display failed with D3D12; creating it again with D3D11");
-        DisplayProvider::remove(&self.driver, self.id);
+        DisplayProvider::remove(&*self.driver, self.id);
         Ok(Some(arrival))
     }
 }

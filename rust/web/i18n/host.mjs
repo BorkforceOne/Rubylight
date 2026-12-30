@@ -29,7 +29,7 @@ const PLACES = [
   'host/web/src/card_hdr.rs', 'host/stream/src/stream_tips.rs', 'host/stream/src/state/graphics_check.rs',
   '../client/protocol/native-api/src/mcp_ipc/assist/proposals.rs',
   '../client/protocol/traverse/src/overlay/messages.rs',
-  'windows/io/src/audio_route/microphone/check.rs',
+  'windows/io/src/audio_route/microphone/check.rs', 'windows/io/src/audio_route/microphone/usb.rs',
   'windows/io/src/nucleus/session.rs', 'windows/io/src/nucleus/session/launch.rs',
   'windows/io/src/split_games.rs', 'windows/io/src/split_games/helper.rs',
   'host/stream/src/process/split_games.rs',
@@ -45,7 +45,7 @@ const PLACES = [
 const WARNINGS = [
   'core/media-policy/src/audio_dsp/mod.rs', 'core/media-policy/src/display_policy.rs', 'host/src/server.rs',
   'host/stream/src/controller_sessions.rs', 'host/stream/src/dsu.rs', 'host/stream/src/game_settings.rs', 'host/stream/src/hub_store.rs',
-  'host/stream/src/mic.rs', 'host/stream/src/nvhttp/launch.rs', 'host/stream/src/nvhttp/launch_steps.rs', 'host/stream/src/process.rs', 'host/stream/src/nvidia_enhance.rs', 'host/stream/src/process/launch.rs',
+  'host/stream/src/mic.rs', 'host/stream/src/mic/usb.rs', 'host/stream/src/nvhttp/launch.rs', 'host/stream/src/nvhttp/launch_steps.rs', 'host/stream/src/process.rs', 'host/stream/src/nvidia_enhance.rs', 'host/stream/src/process/launch.rs',
   'host/stream/src/remote_display.rs', 'host/stream/src/rtsp_server.rs', 'host/stream/src/session_control.rs', 'host/stream/src/session_history.rs',
   'host/stream/src/state/codec_probe.rs', 'host/stream/src/state/encoder_starts.rs', 'host/stream/src/steamgriddb.rs', 'host/stream/src/stream/app_window.rs',
   'host/stream/src/stream/audio.rs', 'host/stream/src/stream/audio_haptics.rs', 'host/stream/src/stream/audio_sink.rs',

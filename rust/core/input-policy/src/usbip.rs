@@ -269,6 +269,7 @@ struct Shared<D> {
     stop: AtomicBool,
     period: Duration,
     epoch: Instant,
+    first_frame: u32,
     /// How late an OUT transfer may complete and still play its audio.
     late: Duration,
 }
@@ -360,7 +361,7 @@ impl<D: Device> Export<D> {
         start: ThreadStart,
         driver: DriverCheck,
     ) -> io::Result<Self> {
-        Self::serve(device, period, crate::haptics::MAX_AGE, start, driver)
+        Self::serve(device, period, crate::haptics::MAX_AGE, start, driver, || 0)
     }
     /// As [`Export::listen`], playing the audio of OUT transfers that complete at most `late` after
     /// they were due.
@@ -370,7 +371,7 @@ impl<D: Device> Export<D> {
         late: Duration,
         start: ThreadStart,
     ) -> io::Result<Self> {
-        Self::serve(device, period, late, start, |_, _| true)
+        Self::serve(device, period, late, start, |_, _| true, || 0)
     }
     fn serve(
         device: D,
@@ -378,6 +379,7 @@ impl<D: Device> Export<D> {
         late: Duration,
         start: ThreadStart,
         driver: DriverCheck,
+        bus_frame: fn() -> u32,
     ) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
@@ -391,6 +393,7 @@ impl<D: Device> Export<D> {
             stop: AtomicBool::new(false),
             period,
             epoch: Instant::now(),
+            first_frame: bus_frame(),
             late,
         });
         let mut threads = vec![];

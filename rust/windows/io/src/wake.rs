@@ -602,34 +602,44 @@ fn only_the_hosts_wake_may_intervene_before_window_restore() {
     assert!(!unchanged_input(11, 23, Some((17, 23))));
     assert!(!unchanged_input(11, 28, Some((11, 23))));
     assert!(!unchanged_input(11, 23, None));
+    // A key pressed during the old two-move gap now lands immediately
+    // before or after the atomic pair. Neither order may pass as our wake.
+    assert!(!unchanged_input(11, 30, Some((29, 30))));
+    assert!(!unchanged_input(11, 31, Some((11, 30))));
 }
 
 /// Wake an off console display with the net-zero mouse move the clients use:
 /// a relative +1 then -1, 10 ms apart, on the input desktop. A wrong desktop
 /// or a refused SendInput is logged.
 pub fn wake_console(reason: &str) -> Result<()> {
+    send_wake(reason, false)
+}
+
+fn send_wake(reason: &str, launch: bool) -> Result<()> {
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT, SendInput,
     };
     let idle = idle_seconds().ok();
-    let input = |dx: i32, dy: i32| INPUT {
+    let input = |delta: i32, time: u32| INPUT {
         r#type: INPUT_MOUSE,
         Anonymous: INPUT_0 {
             mi: MOUSEINPUT {
-                dx,
-                dy,
+                dx: delta,
+                dy: delta,
                 mouseData: 0,
                 dwFlags: MOUSEEVENTF_MOVE,
-                time: 0,
+                time,
                 dwExtraInfo: 0,
             },
         },
     };
-    let send = |dx: i32, dy: i32| -> Result<()> {
-        let input = input(dx, dy);
-        // SAFETY: `input` is one initialized INPUT and is copied by SendInput.
-        let sent = unsafe { SendInput(&[input], std::mem::size_of::<INPUT>() as i32) };
-        anyhow::ensure!(sent == 1, "Windows refused the display wake input");
+    let send = |inputs: &[INPUT]| -> Result<()> {
+        // SAFETY: the initialized slice lives through SendInput.
+        let sent = unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) };
+        anyhow::ensure!(
+            sent as usize == inputs.len(),
+            "Windows refused the display wake input"
+        );
         Ok(())
     };
     // The first-frame retry runs on the video session thread, which may own a
@@ -637,9 +647,23 @@ pub fn wake_console(reason: &str) -> Result<()> {
     // stay there after unlock. `on_input_desktop` runs inline when the thread is
     // already there and otherwise on a fresh scoped thread.
     crate::input::on_input_desktop(|| -> Result<()> {
-        send(1, 1)?;
-        std::thread::sleep(Duration::from_millis(10));
-        send(-1, -1)
+        if launch {
+            // SendInput guarantees events in one batch cannot be interleaved
+            // with keyboard or mouse input. Use our own timestamp, never a
+            // post-send sample which might already belong to a person.
+            let before = last_input_tick().ok();
+            // SAFETY: GetTickCount only reads a clock. One millisecond behind
+            // it distinguishes the wake from physical input on this same tick.
+            let stamp = unsafe { windows::Win32::System::SystemInformation::GetTickCount() }
+                .wrapping_sub(1);
+            send(&[input(1, stamp), input(-1, stamp)])?;
+            *LAUNCH_WAKE.lock().unwrap() = before.zip((stamp != 0).then_some(stamp));
+            Ok(())
+        } else {
+            send(&[input(1, 0)])?;
+            std::thread::sleep(Duration::from_millis(10));
+            send(&[input(-1, 0)])
+        }
     })?;
     tracing::info!(
         reason,
@@ -661,12 +685,8 @@ pub fn wake_console_if_idle(reason: &str) -> bool {
         idle_seconds = idle,
         "the console display may be off; waking it before the stream"
     );
-    let before = last_input_tick().ok();
-    match wake_console(reason) {
-        Ok(()) => {
-            *LAUNCH_WAKE.lock().unwrap() = before.zip(last_input_tick().ok());
-            true
-        }
+    match send_wake(reason, true) {
+        Ok(()) => true,
         Err(error) => {
             tracing::warn!(reason, error = %format!("{error:#}"), "could not wake the console display");
             false

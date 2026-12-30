@@ -103,15 +103,20 @@ a Windows reboot through this path; an unelevated process may be unable to resta
 
 Each [successful assignment](https://learn.microsoft.com/en-us/windows-hardware/drivers/ddi/iddcx/nc-iddcx-evt_idd_cx_monitor_assign_swapchain)
 has one owner, with a WDF reference held through deletion. If the worker fails to exit
-within five seconds of a stop, the isolated driver process ends. The INF disables process sharing.
+within five seconds of a stop, or monitor callbacks fail to drain in six seconds,
+the isolated driver process ends. The INF disables process sharing.
 
 Discovery shares a single worker and a two-second cache. Cold status reads wait up
 to 150 ms and subsequent reads can use the previous answer. Launch probes and new
 display handles each allow one second for a cold start, including named outputs
 that skip discovery. Only a pending or successful PnP restart extends that wait
 to the existing three-second recovery deadline.
+Resume and the game heartbeat check the lease outside the session and display
+locks, with one second for renewal and a separate deadline for reopening.
 On an IOCTL timeout the host signals the service to check independently. Two handshake
-timeouts a minute apart on a present device trigger one PnP restart by hardware ID.
+timeouts in a row a minute apart on a present device allow one PnP restart by
+hardware ID. Setup must first confirm the host has no streams, pending launches or
+active application. A busy or unknown host defers the attempt.
 The watch waits for a successful check before allowing another restart.
 
 The mode callbacks append 60 Hz 4:3 sizes that fit, including a full-height size when

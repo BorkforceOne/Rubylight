@@ -302,6 +302,10 @@ test('the microphone check stays on the Windows host and sends no recording to t
   assert.match(row, /windowsHost && setting.key === 'stream_mic'.*<MicrophoneCheck/);
   const check = await source('components/settings/MicrophoneCheck.svelte');
   assert.match(check, /api\.config\.testMicrophone\(\)/);
+  assert.match(check, /The virtual microphone received the test signal/);
+  assert.match(check, /Level .*peak_db/);
+  assert.match(check, /delay_ms === null[\s\S]*Delay couldn't be measured[\s\S]*Delay .*delay_ms/);
+  assert.match(check, /Choose \{result.endpoint\} in your game or voice app/);
   assert.doesNotMatch(check, /getUserMedia|MediaRecorder|AudioContext/);
   for (const field of ['endpoint', 'format', 'peak_db', 'delay_ms', 'clipped', 'error']) {
     assert.ok(check.includes(field), field);

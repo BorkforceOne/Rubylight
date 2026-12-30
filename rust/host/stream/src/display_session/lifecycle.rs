@@ -243,12 +243,36 @@ impl Ready {
                     if needs_work {
                         butterpollo_win_io::input::keep_on_input_desktop();
                     }
-                    let mut prepared = worker_state.lock().unwrap();
-                    let result = if needs_work {
-                        prepared.feed(active)
+                    // Even a paused heartbeat may need a new driver handle.
+                    // Do the native wait outside both the session and display locks.
+                    #[cfg(windows)]
+                    let check = if needs_work {
+                        let run = worker_state
+                            .lock()
+                            .unwrap()
+                            .display
+                            .as_ref()
+                            .and_then(|guard| guard.lease_check(active, false));
+                        run.map(|run| run())
                     } else {
-                        Ok(())
+                        None
                     };
+                    let mut prepared = worker_state.lock().unwrap();
+                    let result =
+                        if needs_work && active == (worker_active.load(Ordering::Acquire) != 0) {
+                            #[cfg(windows)]
+                            let renewed = match (check, prepared.display.as_mut()) {
+                                (Some(answer), Some(guard)) => {
+                                    answer.and_then(|check| guard.finish_heartbeat(active, check))
+                                }
+                                _ => Ok(()),
+                            };
+                            #[cfg(not(windows))]
+                            let renewed: Result<()> = Ok(());
+                            renewed.and_then(|_| prepared.feed(active))
+                        } else {
+                            Ok(())
+                        };
                     if let Some(to) = taken {
                         let followed = prepared.follow_shape(to);
                         prepared.mode_report.followed(&followed);
@@ -454,9 +478,27 @@ impl Ready {
         self.screens.release();
         retry_refused_layout(|| {
             butterpollo_win_io::input::on_input_desktop(|| -> Result<()> {
+                #[cfg(windows)]
+                let checked = {
+                    let check = self
+                        .settled_state()
+                        .display
+                        .as_ref()
+                        .and_then(|guard| guard.lease_check(true, true));
+                    check.map(|run| run()).transpose()?
+                };
                 let mut prepared = self.settled_state();
                 let has_arrangement = prepared._arrangement.is_some();
-                let warm = prepared.try_warm_resume();
+                #[cfg(windows)]
+                let renewed = checked.as_ref().is_none_or(|check| {
+                    prepared
+                        .display
+                        .as_mut()
+                        .is_some_and(|guard| guard.warm_renewed(check))
+                });
+                #[cfg(not(windows))]
+                let renewed = true;
+                let warm = renewed.then(|| prepared.try_warm_resume()).flatten();
                 resume_or_fallback(
                     warm,
                     |applied| {
@@ -465,6 +507,12 @@ impl Ready {
                         }
                     },
                     || {
+                        #[cfg(windows)]
+                        let fed = prepared
+                            .display
+                            .as_mut()
+                            .map_or(Ok(false), |guard| guard.resume(checked));
+                        #[cfg(not(windows))]
                         let fed = prepared.display.as_mut().map_or(Ok(false), Guard::resume);
                         prepared.finish_feed_with(fed, false)?;
                         if prepared._arrangement.is_some() {
@@ -1239,6 +1287,7 @@ impl Prepared {
         if !check.is_warm_noop() {
             return None;
         }
+        #[cfg(not(windows))]
         if let Err(error) = self.display.as_mut()?.renew_virtual() {
             tracing::debug!(
                 output = %self.output,

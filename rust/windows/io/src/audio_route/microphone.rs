@@ -1,5 +1,6 @@
-//! Steam Streaming Microphone routing, driver installation, format matching, and gain capping.
+//! Virtual microphone routing and gain capping, plus Steam installation and format matching.
 pub mod check;
+pub mod usb;
 
 use super::{
     ACTIVE, ReleaseOutcome, clear_pending_capture_before,
@@ -238,6 +239,9 @@ pub struct MicrophoneRoute {
 }
 impl MicrophoneRoute {
     pub fn acquire(directory: &Path) -> Result<Self> {
+        Self::acquire_endpoint(directory, None)
+    }
+    pub fn acquire_endpoint(directory: &Path, recording: Option<&str>) -> Result<Self> {
         use butterpollo_media_policy::audio_defaults::MicrophoneDefaults;
         let _com = crate::os_helpers::ComGuard::new()?;
         let active = ACTIVE.lock().unwrap();
@@ -251,8 +255,14 @@ impl MicrophoneRoute {
             bail!("audio is owned by another host configuration");
         }
         let available = endpoints_for(eCapture)?;
-        let selected = steam_microphone(&available)
-            .context("Steam Streaming Microphone recording endpoint is unavailable")?;
+        let selected = match recording {
+            Some(id) => available
+                .iter()
+                .find(|e| e.id == id)
+                .context("Rubylight Microphone disconnected.")?,
+            None => steam_microphone(&available)
+                .context("Steam Streaming Microphone recording endpoint is unavailable")?,
+        };
         let policy = Policy::new()?;
         let current = defaults_for(eCapture)?;
         let pending_mic = microphone_pending(directory)?;
@@ -601,7 +611,10 @@ impl SteamMicrophoneGain {
             .context("Microphone (Steam Streaming Microphone) is not present")?
             .id
             .clone();
-        let wide = crate::text::to_wide(&recording);
+        Self::for_endpoint(&recording)
+    }
+    pub fn for_endpoint(recording: &str) -> Result<Self> {
+        let wide = crate::text::to_wide(recording);
         // SAFETY: the caller initialised COM, and `wide` is NUL-terminated and outlives the call.
         unsafe {
             let device = enumerator()?.GetDevice(PCWSTR(wide.as_ptr()))?;
