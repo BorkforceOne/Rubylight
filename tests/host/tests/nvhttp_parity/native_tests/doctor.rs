@@ -207,16 +207,11 @@ async fn guests_bodies_and_permissions_are_refused() {
         read.eligible_remedies[0].reason.as_deref(),
         Some("not_owner")
     );
-    apply(&s, &s.connection, STEP_DOWN)
-        .await
-        .assert_error(409, "not_session_owner");
-    apply(
-        &s,
-        &s.connection,
-        r#"{"action":"apply","remedy":"fec_auto"}"#,
-    )
-    .await
-    .assert_error(422, "invalid_value");
+    for body in [STEP_DOWN, r#"{"action":"apply","remedy":"fec_auto"}"#] {
+        apply(&s, &s.connection, body)
+            .await
+            .assert_error(403, "permission_required");
+    }
     assert_eq!(guest.bitrate.load(Ordering::Acquire), 20_000);
     // A device that may only watch its stream is told why before it asks.
     let viewer = Setup::with(LIST | VIEW_BIT);
