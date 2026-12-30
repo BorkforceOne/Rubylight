@@ -34,7 +34,8 @@ export class QrRequest {
     while (!this.disposed) {
       const generation = this.generation;
       try {
-        const result = await api.clients.pairingQr(this.chosen, this.access);
+        // The answer holds every address. Naming the chosen one would only be refused once the PC lost it.
+        const result = await api.clients.pairingQr('', this.access);
         if (this.disposed || generation !== this.generation) continue;
         this.codes = result.codes;
         this.chosen = this.code?.address ?? '';
