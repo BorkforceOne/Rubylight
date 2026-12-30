@@ -1,5 +1,7 @@
 # Third-party code
 
+On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) updated camera input in Nightjar's `GameOnscreenControls.java`, based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0).
+
 On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) connected rear touch controls to Nightjar's stream and gamepad handling based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0). [NOTICE](../NOTICE) lists the files.
 
 On 2026-12-30 [RamazanKara's Rubylight](https://github.com/RamazanKara/Rubylight) (formerly Butterpollo) updated camera cutout handling and Control Center navigation in Nightjar's stream activity, based on [Moonlight Android](https://github.com/moonlight-stream/moonlight-android) by Cameron Gutman and contributors (GPL-3.0). [NOTICE](../NOTICE) lists the changed files.

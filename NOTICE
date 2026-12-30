@@ -657,6 +657,11 @@ commit bfdadbb8, GPL-3.0). Modified for Rubylight/Nightjar by RamazanKara
 signaling, direct BufferInfo forwarding, format-change propagation, strict 1:1 rate
 matching, bounded drain/wait/spin, static rate tables, and propagated codec errors.
 
+On 2026-12-30 RamazanKara's Rubylight (https://github.com/RamazanKara/Rubylight,
+formerly Butterpollo) separated Nightjar camera motion from desktop pointer movement
+in client/app/src/main/java/com/limelight/GameOnscreenControls.java, split from the
+Moonlight Android stream activity by Cameron Gutman and contributors (GPL-3.0).
+
 Moonlight iOS/tvOS (Apple TV controller selection)
 
 Nightjar's Apple TV controller filter (client/protocol/desktop-media/src/gamepad.rs)
