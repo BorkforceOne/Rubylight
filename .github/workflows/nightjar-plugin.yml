@@ -17,10 +17,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Check one plugin folder against the merge commit’s first parent
+      - name: Check one plugin.json against the merge commit’s first parent
         run: |
-          if ! git diff --quiet HEAD^1 HEAD -- . ':(exclude,glob)client/plugins/*/**'; then
-            echo "Change one plugin folder only. Submit other files separately."
+          if ! git diff --quiet HEAD^1 HEAD -- . ':(exclude,glob)client/plugins/*/plugin.json'; then
+            echo "Submit only plugin.json. Nightjar makes the pictures for you."
             exit 1
           fi
           python3 -m pip install -r tools/requirements-plugin.txt
