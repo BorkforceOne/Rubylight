@@ -42,8 +42,16 @@ Instant replay uses frames from the running encoder. A reconnect without a mode 
 retained virtual display geometry. The crash handler reads bounded image metadata collected when
 libraries load, so it needs no live loader queries during a fault.
 
-The host runs as the signed-in user, never as root. macOS has to allow it to record the screen and
-to control the Mac. It asks when a stream starts, never at startup, and a stream wakes the screen.
+The host runs as the signed-in user. The menu app owns AppKit, the per-user lock, and an optional
+per-user LaunchAgent. It supervises the Rust host over a private socket and reloads itself on
+restart. Only a local setup button requests capture or control. A stream wakes the screen and
+requires capture access. Keyboard and mouse access are optional. A command-line build can ask for
+capture when a stream starts.
+
+The shared updater checks GitHub origin, size and digest. The installed Mac app checks the staged
+bundle signature and exact certificate, then swaps directories on one volume with RENAME_SWAP.
+[Signing and handoff](../packaging/macos/README.md) explains the separate test identity and the
+old key's authorization of a later Developer ID team.
 
 Virtual displays use CoreGraphics' private `CGVirtualDisplay`, resolved when needed, so a macOS
 without it streams the Mac's own screen. One thread owns them all. macOS removes one only while the

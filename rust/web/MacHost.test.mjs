@@ -81,12 +81,10 @@ test('the Mac power panel offers the four explicit actions without a Windows ada
   assert.doesNotMatch(body, /Fast Startup|Apply changes/);
 });
 
-test('the update panel shows the host’s own words', async () => {
-  for (const [panel, text] of [['UpdatesPanel', platform.MAC_UNAVAILABLE.updates]]) {
-    const body = await page(`/src/components/maintenance/${panel}.svelte`);
-    says(body, text);
-    assert.doesNotMatch(body, /<button|<input|<select/, panel);
-  }
+test('the update panel offers updates on a Mac', async () => {
+  const panel = await page('/src/components/maintenance/UpdatesPanel.svelte');
+  says(panel, 'Updates');
+  assert.doesNotMatch(panel, /unavailable|aren.t available/i);
 });
 
 test('Home checks picture, display and sound on a Mac', async () => {
@@ -105,18 +103,25 @@ test('Home checks picture, display and sound on a Mac', async () => {
     encoder_status: { state: 'ready', h264: true, hevc: true }, virtual_display: { ready: true },
     capture_status: { virtual_display_configured: true, displays: [], permission: 'Allow it.' },
   }).at(-1);
+  const input = hostChecks({
+    encoder_status: { state: 'ready', h264: true, hevc: true }, virtual_display: { ready: true },
+    capture_status: { virtual_display_configured: true, displays: [], input_denied: true },
+  }).at(-1);
+  assert.equal(input.id, 'accessibility');
+  assert.equal(input.tone, 'warn');
+  assert.ok(!input.blocking);
   assert.deepEqual([refused.id, refused.blocking, refused.text], ['capture', true, 'Allow it.']);
 });
 
 test('Mac settings offer picture, sound, input and controllers, but no controller type or Windows setting', async () => {
   const { schema, otherPlatform } = await load('/src/lib/settings-schema.ts');
   const keys = new Set(schema.settings.map((setting) => setting.key));
-  for (const key of ['encoder', 'virtual_display_layout', 'virtual_sink', 'gamepad', 'updates', 'sleep_after_idle_minutes', 'system_tray',
+  for (const key of ['encoder', 'virtual_display_layout', 'virtual_sink', 'gamepad', 'sleep_after_idle_minutes', 'system_tray',
     'playnite_enabled', 'rtss_install_path', 'lossless_scaling_path', 'internet_play']) {
     assert.ok(!keys.has(key), key);
     assert.ok(otherPlatform.has(key), `${key} stays a known key`);
   }
-  for (const key of ['sunshine_name', 'port', 'steam_enabled', 'library_local_folders', 'virtual_display_mode', 'max_bitrate', 'keyboard', 'stream_audio', 'play_audio_on_pc',
+  for (const key of ['updates', 'update_check_interval', 'sunshine_name', 'port', 'steam_enabled', 'library_local_folders', 'virtual_display_mode', 'max_bitrate', 'keyboard', 'stream_audio', 'play_audio_on_pc',
     'clipboard_image', 'clipboard_image_max_mb', 'controller', 'forward_rumble', 'back_button_timeout', 'guide_button_chord']) assert.ok(keys.has(key), key);
   assert.deepEqual(schema.settings.find(({ key }) => key === 'audio_capture_mode').control.options.map(({ value }) => value), ['system', 'game']);
   assert.deepEqual(schema.settings.find(({ key }) => key === 'privacy_curtain_mode').control.options.map(({ value }) => value), ['off', 'blank']);

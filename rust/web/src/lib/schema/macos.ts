@@ -4,6 +4,7 @@ import type { Setting } from '../settings-types';
 import { linuxSettings } from './linux';
 
 const offered = new Set([
+  'updates', 'update_check_interval', 'update_check_time', 'notify_pre_releases',
   'sunshine_name', 'enable_pairing', 'min_log_level', 'log_path',
   'quick_suspend', 'dvr_enabled', 'dvr_ring_seconds', 'dvr_max_ram_mb', 'dvr_quota_gb', 'dvr_directory',
   'webrtc_server', 'webrtc_port', 'webrtc_media_port',

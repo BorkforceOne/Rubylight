@@ -273,6 +273,12 @@ class Handoff(unittest.TestCase):
         for key in ("host_publication", "host_validation", "host_smoke"):
             self.assertEqual(stages[key]["status"], "passed")
         self.assertEqual(stages["host_follow_up"]["status"], "manual")
+        self.assertNotIn("host_macos", stages)
+        image, checksum = sorted(status.release_host.macos_files(self.version))
+        release["assets"].append(dict(name=image, state="uploaded", size=100))
+        self.assertEqual(self.stages(get)["host_macos"]["status"], "missing")
+        release["assets"].append(dict(name=checksum, state="uploaded", size=100))
+        self.assertEqual(self.stages(get)["host_macos"]["status"], "passed")
         self.record["artifact_id"] = 42
         self.assertEqual(self.stages(get)["host_validation"]["status"], "unverified")
         self.record["artifact_id"] = 8

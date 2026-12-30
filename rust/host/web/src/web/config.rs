@@ -526,7 +526,7 @@ fn metadata(
         status["permission"] = json!(butterpollo_win_io::permission::missing());
         status
     };
-    Ok(json!({
+    let metadata = json!({
         "status": true,
         "platform": std::env::consts::OS,
         "version": env!("CARGO_PKG_VERSION"),
@@ -574,7 +574,16 @@ fn metadata(
         "nvidia_enhancements": enhancements,
         "credentials_exists": shared.credentials.read().unwrap().is_some(),
         "webrtc": webrtc_status,
-    }))
+    });
+    #[cfg(target_os = "macos")]
+    let metadata = {
+        use butterpollo_win_io::permission;
+        let mut metadata = metadata;
+        metadata["capture_status"]["input_denied"] =
+            json!(permission::needs_input(&config) && !permission::post_events());
+        metadata
+    };
+    Ok(metadata)
 }
 
 #[cfg(test)]
