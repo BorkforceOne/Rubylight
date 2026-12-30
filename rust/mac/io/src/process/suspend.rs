@@ -22,6 +22,7 @@ fn usable_pages(
 pub fn available_memory() -> Option<u64> {
     unsafe extern "C" {
         static mach_task_self_: libc::mach_port_t;
+        fn mach_host_self() -> libc::mach_port_t;
         fn mach_port_deallocate(task: libc::mach_port_t, name: libc::mach_port_t) -> i32;
     }
     let mut pressure = 0i32;
@@ -41,7 +42,7 @@ pub fn available_memory() -> Option<u64> {
             return None;
         }
         let mut stats: libc::vm_statistics64 = std::mem::zeroed();
-        let host = libc::mach_host_self();
+        let host = mach_host_self();
         let mut count = libc::HOST_VM_INFO64_COUNT;
         let result = libc::host_statistics64(
             host,
