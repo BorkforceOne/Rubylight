@@ -99,6 +99,12 @@ impl LinkRate {
             // rolled back by the host's own refused sends says nothing about
             // where that edge is.
             if !host_only {
+                // In a measured climb the rollback can still be far above
+                // a new bottleneck. A second loss within the evidence window
+                // can use the delivered rate instead of another half step.
+                if self.measured_start_only() && self.failed_at.is_none() && back_to < failed {
+                    self.last_cut = Some(now);
+                }
                 self.learn(back_to, failed, now, retry, true);
             }
             self.hold = (self.hold * 2).min(MAX_HOLD);
