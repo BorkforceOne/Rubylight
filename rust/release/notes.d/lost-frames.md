@@ -1,0 +1,1 @@
+- Nightjar now tells you when smoothing over lost frames switches Android video to Vulkan or OpenGL ES. On compatible Android 13 and newer devices, OpenGL ES can keep HDR10 during short gaps.
