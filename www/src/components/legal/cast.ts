@@ -34,6 +34,7 @@ export const cast: readonly Group[] = [
     title: { en: 'Guest stars', de: 'Gastrollen' },
     line: { en: 'Their code is in Rubylight and Nightjar. The names lead to their pages on GitHub.', de: 'Ihr Code steckt in Rubylight und Nightjar. Die Namen führen zu ihren Seiten bei GitHub.' },
     credits: [
+      { role: { en: 'Mac host', de: 'Mac-Host' }, by: [['Karan Misra', github('kidoman')]] },
       { role: { en: 'Linux host', de: 'Linux-Host' }, by: [['Joar Fogler', github('JorreFog')], ['ouryuk', github('ouryuk')]] },
       { role: { en: 'Steam Controller input and reconnects', de: 'Eingaben und Wiederverbindung beim Steam Controller' }, by: [['Jonathan LoBue', github('jlobue10')]] },
       { role: { en: 'Browsing games on TV and navigating by touch', de: 'Spiele auf dem Fernseher durchsuchen und per Touch navigieren' }, by: [['freender', github('freender')]] },
