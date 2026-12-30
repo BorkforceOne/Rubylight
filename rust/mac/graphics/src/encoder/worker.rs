@@ -404,7 +404,6 @@ fn run(plan: Plan, mut session: Session, shared: &Arc<Shared>) -> Result<()> {
                         kbps
                     };
                     session.set_kbps(rate)?;
-                    session.limit_after_idle(asked.submitted, kbps);
                     session.encode(&picture, keyframe, asked.submitted, move |answer| {
                         ticket.answer(answer);
                     })
